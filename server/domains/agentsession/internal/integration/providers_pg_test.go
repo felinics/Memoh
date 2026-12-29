@@ -2,10 +2,13 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,7 +91,7 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	testDB := sharedCluster.NewDatabase(t)
 	rolePools := testDB.OpenRolePools(t)
-	upstream := newMockResponsesProbeServer(t)
+	upstream := newMockResponsesProbeServer(t, nil)
 
 	cursorKR, err := crypto.NewKeyringFromSecret("v1", testSecretKeyV1, nil)
 	if err != nil {
@@ -157,6 +160,7 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		!pA.GetHasSecret() || pA.GetSecretHint() != "...9876" || strings.Contains(pA.String(), initialRawKey) ||
 		pA.GetAuthMode() != llmrequestsv1.AuthMode_AUTH_MODE_API_KEY ||
 		len(pA.GetModels()) != 1 || pA.GetModels()[0].GetId() != "gpt-5.2" ||
+		pA.GetModels()[0].GetContextWindow() != 200000 ||
 		pA.GetCapabilities().GetSupportsContinuation() ||
 		pA.GetCapabilities().GetSupportsStore() || !pA.GetCapabilities().GetSupportsEncryptedReasoning() ||
 		!pA.GetCapabilities().GetSupportsDeveloperRole() {
@@ -227,6 +231,17 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		t.Fatalf("ParseProviderID: %v", err)
 	}
 	before = len(metering.snapshot())
+	boundSmall, bindErr := modV1.Client().BindModel(admin, tenantA, providerID, "")
+	if bindErr != nil || boundSmall == nil || len(metering.snapshot()) != before {
+		t.Fatalf("small default model should be eligible for execution without metering: (%+v, %v)", boundSmall, bindErr)
+	}
+	model := pA.GetModels()[0]
+	model.ContextWindow = new(int64(256000))
+	if _, err = cli.UpdateProvider(ctxA, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId: pA.GetId(), ModelCatalog: &llmrequestsv1.ModelCatalog{Models: []*llmrequestsv1.ModelSpec{model}},
+	}); err != nil {
+		t.Fatalf("update execution window: %v", err)
+	}
 	consumerStopErr := errors.New("caller aborted stream")
 	_, abortErr := modV1.Client().Stream(admin, llm.StreamRequest{
 		TenantID:   tenantA,
@@ -560,6 +575,12 @@ func verifyPaginationAndCleanup(
 	if err != nil || len(page1.GetItems()) != 2 || page1.GetNextPageToken() == "" || page1.GetPrevPageToken() != "" {
 		t.Fatalf("unexpected page1: len=%d next=%q prev=%q err=%v", len(page1.GetItems()), page1.GetNextPageToken(), page1.GetPrevPageToken(), err)
 	}
+	// Mutating a non-key attribute must preserve the partition at the cursor.
+	if _, renameErr := cli.UpdateProvider(ctx, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId: firstID, DisplayName: new("Renamed after first page"),
+	}); renameErr != nil {
+		t.Fatal(renameErr)
+	}
 	page2, err := cli.ListProviders(ctx, &llmrequestsv1.ListProvidersRequest{PageSize: 2, PageToken: page1.GetNextPageToken()})
 	if err != nil || len(page2.GetItems()) != 1 || page2.GetNextPageToken() != "" || page2.GetPrevPageToken() == "" {
 		t.Fatalf("unexpected page2: len=%d next=%q prev=%q err=%v", len(page2.GetItems()), page2.GetNextPageToken(), page2.GetPrevPageToken(), err)
@@ -567,6 +588,28 @@ func verifyPaginationAndCleanup(
 	backTo1, err := cli.ListProviders(ctx, &llmrequestsv1.ListProvidersRequest{PageSize: 2, PageToken: page2.GetPrevPageToken()})
 	if err != nil || len(backTo1.GetItems()) != 2 || backTo1.GetItems()[0].GetId() != page1.GetItems()[0].GetId() {
 		t.Fatalf("backward pagination mismatch: got=%+v err=%v", backTo1.GetItems(), err)
+	}
+
+	for i, item := range page1.GetItems() {
+		if item.GetId() != backTo1.GetItems()[i].GetId() {
+			t.Fatal("backward traversal changed page order")
+		}
+	}
+	remaining := map[string]bool{firstID: true, p2.GetProvider().GetId(): true, p3.GetProvider().GetId(): true}
+	items := slices.Concat(page1.GetItems(), page2.GetItems())
+	for i, item := range items {
+		if !remaining[item.GetId()] || item.GetHasSecret() != (item.GetSecretHint() != "") {
+			t.Fatal("unexpected ID or inconsistent projection")
+		}
+		delete(remaining, item.GetId())
+		if i == 0 {
+			continue
+		}
+		prev := items[i-1]
+		order := prev.GetCreatedAt().AsTime().Compare(item.GetCreatedAt().AsTime())
+		if order < 0 || order == 0 && prev.GetId() <= item.GetId() {
+			t.Fatal("pages are not strictly descending by creation time and ID")
+		}
 	}
 
 	// Clearing secret on an enabled api_key provider must be rejected with FailedPrecondition,
@@ -679,6 +722,7 @@ func verifyPolymorphicACPAndKeylessProviders(
 	if err != nil || keylessResp.GetProvider().GetHasSecret() ||
 		keylessResp.GetProvider().GetDeepSeekResponses().GetBaseUrl() != upstreamURL+"/keyless" ||
 		keylessResp.GetProvider().GetDeepSeekResponses().GetDefaultModel() != "local-llm" ||
+		len(keylessResp.GetProvider().GetModels()) != 1 || keylessResp.GetProvider().GetModels()[0].GetContextWindow() != 32768 ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsContinuation() ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsStore() ||
 		keylessResp.GetProvider().GetCapabilities().GetSupportsEncryptedReasoning() ||
@@ -865,6 +909,15 @@ func verifyStoredProviderOperations(t *testing.T, appPool *db.Pool, superConn *p
 	svc := clientservice.New(clientservice.Dependencies{
 		TenantTx: pool, Store: store.New(), Wire: wire, TargetResolver: unownedTarget{},
 	})
+	boundUncatalogued, err := svc.BindModel(ctx, tenantID, p.ID, "")
+	if err != nil || boundUncatalogued.Profile().Model.ID != "gpt-5" || counts.resolutions != 1 {
+		t.Fatalf("missing catalog should allow default_model execution: (%+v, %v), reads=%d", boundUncatalogued, err, counts.resolutions)
+	}
+	models := []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}
+	if _, _, err = providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenantID, ProviderID: p.ID, Models: &models}); err != nil || counts.updates != 1 {
+		t.Fatalf("supply eligible catalog: %v, writes=%d", err, counts.updates)
+	}
+	counts.resolutions, counts.updates = 0, 0
 	bound, err := svc.BindModel(ctx, tenantID, p.ID, "")
 	if err != nil || bound.Profile().Protocol != llm.ProtocolResponses || bound.Profile().EndpointDigest != crypto.SHA256Hex(route) {
 		t.Fatalf("BindModel(db) = (%+v, %v)", bound, err)
@@ -1009,10 +1062,26 @@ func withTestTenantHeader(ctx context.Context, tenantID uuid.UUID) context.Conte
 	return nextCtx
 }
 
-func newMockResponsesProbeServer(t *testing.T) *httptest.Server {
+func newMockResponsesProbeServer(t *testing.T, gate *openingGate) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/keyless/responses" {
+			if gate != nil {
+				gate.modelCalls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, "invalid body", http.StatusBadRequest)
+					return
+				}
+				gate.lastRequest.Store(&body)
+				select {
+				case <-gate.advance:
+				case <-r.Context().Done():
+					return
+				case <-t.Context().Done():
+					return
+				}
+			}
 			if r.Header.Get("Authorization") != "" {
 				http.Error(w, `{"error":{"code":"unexpected_auth","message":"expected no auth header"}}`, http.StatusBadRequest)
 				return
@@ -1037,11 +1106,262 @@ func newMockResponsesProbeServer(t *testing.T) *httptest.Server {
 			http.NotFound(w, r)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	return srv
 }
 
 func isPGInsufficientPrivilege(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	return ok && pgErr.Code == pgerrcode.InsufficientPrivilege
+}
+
+func TestLLMProvidersListPaginationExplainPG18(t *testing.T) {
+	ctx := t.Context()
+	testDB, pools, st := openTestEnv(t)
+
+	const (
+		targetRows  = 1500
+		otherTenant = 3
+		otherRows   = 1000
+		pageLimit   = int32(11)
+		wantIndex   = "idx_llm_providers_tenant_created"
+	)
+
+	targetTenant := uuid.NewV7()
+	tenants := make([]uuid.UUID, 0, 1+otherTenant)
+	tenants = append(tenants, targetTenant)
+	for range otherTenant {
+		tenants = append(tenants, uuid.NewV7())
+	}
+
+	// Seed a multi-tenant dataset with varied protocols, enabled flags, created_at ties,
+	// and reverse-skewed updated_at so statistics reflect real pagination selectivity.
+	protocols := []llm.Protocol{
+		llm.ProtocolResponses,
+		llm.ProtocolResponses,
+		llm.ProtocolMessages,
+		llm.ProtocolChatCompletions,
+		llm.ProtocolGeminiInteractions,
+		llm.ProtocolACP,
+	}
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	seedRows := make([][]any, 0, targetRows+otherTenant*otherRows)
+	for ti, tid := range tenants {
+		count := otherRows
+		if ti == 0 {
+			count = targetRows
+		}
+		for i := range count {
+			proto := protocols[i%len(protocols)]
+			enabled := (i/len(protocols))%3 != 0
+			cfgJSON := `{"base_url":"https://gw.example/v1","default_model":"m"}`
+			modelsJSON := `[]`
+			if proto == llm.ProtocolACP {
+				cfgJSON = `{"environment_id":"env-1","command":"agy"}`
+				modelsJSON = `null`
+			}
+			createdAt := baseTime.Add(time.Duration(i/2) * time.Second)
+			updatedAt := baseTime.Add(time.Duration(count-i) * time.Second)
+			seedRows = append(seedRows, []any{
+				uuid.NewV7(),
+				tid,
+				fmt.Sprintf("provider-%d-%04d", ti, i),
+				string(proto),
+				cfgJSON,
+				modelsJSON,
+				string(llm.AuthModeNone),
+				nil,
+				"",
+				enabled,
+				createdAt,
+				updatedAt,
+			})
+		}
+	}
+
+	superConn, err := pgx.Connect(ctx, testDB.Superuser)
+	if err != nil {
+		t.Fatalf("connect superuser for fixture seed: %v", err)
+	}
+	t.Cleanup(func() { _ = superConn.Close(context.WithoutCancel(ctx)) })
+	if _, err = superConn.CopyFrom(
+		ctx,
+		pgx.Identifier{"public", "llm_providers"},
+		[]string{
+			"id", "tenant_id", "display_name", "protocol", "config_json", "models_json",
+			"auth_mode", "secret_ciphertext", "secret_hint", "enabled", "created_at", "updated_at",
+		},
+		pgx.CopyFromRows(seedRows),
+	); err != nil {
+		t.Fatalf("seed llm_providers via CopyFrom: %v", err)
+	}
+	migConn := testDB.OpenMigrator(t)
+	if _, err = migConn.Exec(ctx, `VACUUM ANALYZE public.llm_providers`); err != nil {
+		t.Fatalf("VACUUM ANALYZE public.llm_providers: %v", err)
+	}
+
+	// Verify RLS and FORCE RLS are active and the pooled role cannot bypass RLS.
+	var rlsEnabled, forceRLS bool
+	if err = migConn.QueryRow(ctx, `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'public.llm_providers'::regclass`).Scan(&rlsEnabled, &forceRLS); err != nil || !rlsEnabled || !forceRLS {
+		t.Fatalf("public.llm_providers (relrowsecurity, relforcerowsecurity) = (%t, %t, %v), want (true, true)", rlsEnabled, forceRLS, err)
+	}
+	var currentRole string
+	var rolSuper, rolBypassRLS, rlsActive bool
+	if err = pools.App.RawPool().QueryRow(ctx, `SELECT current_user, rolsuper, rolbypassrls, row_security_active('public.llm_providers'::regclass) FROM pg_roles WHERE rolname = current_user`).Scan(&currentRole, &rolSuper, &rolBypassRLS, &rlsActive); err != nil {
+		t.Fatalf("inspect app role: %v", err)
+	}
+	if currentRole != "role_app_tenant" || rolSuper || rolBypassRLS || !rlsActive {
+		t.Fatalf("unexpected app role (%q, super=%t, bypassrls=%t, rls_active=%t), want non-bypass role_app_tenant with active RLS", currentRole, rolSuper, rolBypassRLS, rlsActive)
+	}
+
+	// Trace the exact production sqlc queries emitted by Store.ListProviders under role_app_tenant.
+	reads, tracer := traceSessionQueries(t, pools.App)
+
+	explainAndCheck := func(
+		t *testing.T,
+		caseName string,
+		wantSQLName string,
+		q store.ProviderListQuery,
+		forbidSort bool,
+	) []store.ProviderView {
+		t.Helper()
+		tracer.query = pgx.TraceQueryStartData{}
+		var rows []store.ProviderView
+		if readErr := reads.WithinTenantRead(ctx, targetTenant, func(txCtx context.Context, r db.Reader) error {
+			var listErr error
+			rows, listErr = st.ListProviders(txCtx, r, q)
+			return listErr
+		}); readErr != nil {
+			t.Fatalf("%s: Store.ListProviders failed: %v", caseName, readErr)
+		}
+		if !strings.HasPrefix(tracer.query.SQL, "-- name: "+wantSQLName+" ") {
+			t.Fatalf("%s: captured SQL %q, want prefix %q", caseName, tracer.query.SQL, "-- name: "+wantSQLName+" ")
+		}
+		if len(rows) == 0 {
+			t.Fatalf("%s: expected non-empty page", caseName)
+		}
+		for _, row := range rows {
+			if row.TenantID != targetTenant {
+				t.Fatalf("%s: FORCE RLS leaked foreign tenant %s", caseName, row.TenantID)
+			}
+			if q.Protocol != "" && row.Protocol != q.Protocol {
+				t.Fatalf("%s: protocol = %q, want %q", caseName, row.Protocol, q.Protocol)
+			}
+			if q.Enabled != nil && row.Enabled != *q.Enabled {
+				t.Fatalf("%s: enabled = %t, want %t", caseName, row.Enabled, *q.Enabled)
+			}
+		}
+
+		tx, txErr := pools.App.RawPool().BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if txErr != nil {
+			t.Fatalf("%s: begin EXPLAIN tx: %v", caseName, txErr)
+		}
+		if _, txErr = tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, targetTenant.String()); txErr != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: set app.tenant_id: %v", caseName, txErr)
+		}
+		var planJSON []byte
+		txErr = tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON)\n"+tracer.query.SQL, tracer.query.Args...).Scan(&planJSON)
+		_ = tx.Rollback(ctx)
+		if txErr != nil {
+			t.Fatalf("%s: EXPLAIN (FORMAT JSON) failed: %v", caseName, txErr)
+		}
+
+		var docs []explainDoc
+		if umErr := json.Unmarshal(planJSON, &docs); umErr != nil || len(docs) == 0 {
+			t.Fatalf("%s: invalid EXPLAIN JSON: %v\n%s", caseName, umErr, string(planJSON))
+		}
+		var (
+			summary       []string
+			usedWantIndex bool
+			usedAnyIndex  bool
+			hasSort       bool
+		)
+		const legacyIndex = "idx_llm_providers_tenant_updated"
+		var walk func(node explainPlanNode)
+		walk = func(node explainPlanNode) {
+			if node.RelationName == "llm_providers" {
+				summary = append(summary, fmt.Sprintf("%s(%s)", node.NodeType, node.IndexName))
+				if node.NodeType == "Seq Scan" {
+					t.Fatalf("%s: unexpected Seq Scan on llm_providers:\n%s", caseName, string(planJSON))
+				}
+			} else {
+				summary = append(summary, node.NodeType)
+			}
+			if node.NodeType == "Sort" {
+				hasSort = true
+			}
+			if node.IndexName != "" && (node.RelationName == "llm_providers" || node.NodeType == "Bitmap Index Scan") {
+				if node.IndexName == legacyIndex {
+					t.Fatalf("%s: unexpected scan on legacy index %q:\n%s", caseName, legacyIndex, string(planJSON))
+				}
+				usedAnyIndex = true
+				if node.IndexName == wantIndex {
+					usedWantIndex = true
+				}
+			}
+			for _, child := range node.Plans {
+				walk(child)
+			}
+		}
+		walk(docs[0].Plan)
+		t.Logf("EXPLAIN %-34s -> %s", caseName, strings.Join(summary, " -> "))
+
+		if !usedAnyIndex {
+			t.Fatalf("%s: expected index access path on llm_providers:\n%s", caseName, string(planJSON))
+		}
+		if forbidSort {
+			if !usedWantIndex {
+				t.Fatalf("%s: expected index %q in unfiltered pagination plan:\n%s", caseName, wantIndex, string(planJSON))
+			}
+			if hasSort {
+				t.Fatalf("%s: unexpected Sort node in unfiltered pagination plan:\n%s", caseName, string(planJSON))
+			}
+		}
+		return rows
+	}
+
+	boolTrue := true
+	boolFalse := false
+	filters := []struct {
+		name       string
+		protocol   llm.Protocol
+		enabled    *bool
+		forbidSort bool
+	}{
+		{name: "unfiltered", forbidSort: true},
+		{name: "protocol_responses", protocol: llm.ProtocolResponses},
+		{name: "enabled_true", enabled: &boolTrue},
+		{name: "protocol_acp_enabled_false", protocol: llm.ProtocolACP, enabled: &boolFalse},
+	}
+
+	for _, f := range filters {
+		t.Run(f.name, func(t *testing.T) {
+			base := store.ProviderListQuery{
+				TenantID:  targetTenant,
+				Protocol:  f.protocol,
+				Enabled:   f.enabled,
+				PageLimit: pageLimit,
+			}
+			page1 := explainAndCheck(t, f.name+"/first", "ListProvidersFirst", base, f.forbidSort)
+			if len(page1) < 2 {
+				t.Fatalf("%s/first: need at least 2 rows to seek, got %d", f.name, len(page1))
+			}
+			nextCursorTS := page1[len(page1)-2].CreatedAt
+			nextCursorID := page1[len(page1)-2].ID.UUID()
+			descQuery := base
+			descQuery.CursorTS = &nextCursorTS
+			descQuery.CursorID = &nextCursorID
+			page2 := explainAndCheck(t, f.name+"/desc_seek", "ListProvidersDescSeek", descQuery, f.forbidSort)
+
+			prevCursorTS := page2[0].CreatedAt
+			prevCursorID := page2[0].ID.UUID()
+			ascQuery := base
+			ascQuery.CursorTS = &prevCursorTS
+			ascQuery.CursorID = &prevCursorID
+			ascQuery.Backward = true
+			pageBack := explainAndCheck(t, f.name+"/asc_seek", "ListProvidersAscSeek", ascQuery, f.forbidSort)
+			if pageBack[0].ID != page1[len(page1)-2].ID {
+				t.Fatalf("%s/asc_seek: first backward row = %s, want %s", f.name, pageBack[0].ID, page1[len(page1)-2].ID)
+			}
+		})
+	}
 }

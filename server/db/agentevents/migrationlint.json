@@ -1,0 +1,7 @@
+{
+  "migrationSchemas": { ".": "public" },
+  "allowedMigrationTables": [
+    "pending_events"
+  ],
+  "forbiddenMigrationTables": []
+}

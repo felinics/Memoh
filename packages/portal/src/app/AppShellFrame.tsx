@@ -39,9 +39,10 @@ import {
   hasPendingConditionalPasskeyUpgrade,
 } from '#shared/session/conditionalPasskeyUpgrade';
 import { subscribePortalSessionEnded } from '#shared/session/sessionSync';
+import { useActiveTenantUserId } from '#shared/session/tenantStore';
 import { OfflineBanner } from './OfflineBanner';
-import { preloadCoreSettingsSections } from './RoutePrimitives';
-import { SettingsOverlay, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
+import { isLegacyWorkspacePathname, preloadCoreSettingsSections, useChatAccess } from './RoutePrimitives';
+import { SettingsOverlay, canToggleSettings, useCoreSettingsGroups, type SettingsNavGroup } from './SettingsOverlay';
 import { useCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { UserAccountMenu } from './UserAccountMenu';
 
@@ -146,13 +147,22 @@ export function AppShellFrame({
     select: (state) => state.location.pathname,
   });
   const nonSettingsHref = useRouterState({
-    select: (state) =>
-      parseSettingsPathname(state.location.pathname).isSettingsRoute ? null : state.location.href || '/',
+    select: (state) => {
+      if (
+        parseSettingsPathname(state.location.pathname).isSettingsRoute ||
+        isLegacyWorkspacePathname(state.location.pathname)
+      ) {
+        return null;
+      }
+      return state.location.href || '/';
+    },
   });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { capabilities, tenants, activeTenantId, activeMembership, currentRole } = usePortalAccess();
+  const access = usePortalAccess();
+  const { capabilities, tenants, activeTenantId, currentRole } = access;
+  const activeTenantUserId = useActiveTenantUserId();
   const meQuery = useMeQuery();
   const unreadQuery = useUnreadCountQuery();
   const switchTenant = useSwitchTenant();
@@ -161,6 +171,7 @@ export function AppShellFrame({
   const coreSearchEntries = useCoreSettingsSearchEntries({ capabilities, currentRole, activeTenantId });
 
   const authenticatedUserId = meQuery.data?.user?.id?.trim() ?? '';
+  const sectionResetKey = `${authenticatedUserId}:${activeTenantUserId ?? ''}:${activeTenantId ?? ''}`;
   const capabilitiesLoaded = capabilities !== undefined;
   const passkeyFeatureEnabled = hasSiteFeature(capabilities, FEATURE_IAM_PASSKEY);
   const [conditionalUpgradeRecoveryCodes, setConditionalUpgradeRecoveryCodes] = useState<string[] | null>(null);
@@ -171,12 +182,6 @@ export function AppShellFrame({
   const notifyPasskeyUpgradeSaved = useEffectEvent(() => {
     toast.success(m.common_saved());
   });
-
-  useEffect(() => {
-    return subscribePortalSessionEnded(() => {
-      clearPendingConditionalPasskeyUpgrade();
-    });
-  }, []);
 
   useEffect(() => {
     if (!authenticatedUserId || !capabilitiesLoaded) {
@@ -250,9 +255,11 @@ export function AppShellFrame({
   const [mobileNavPath, setMobileNavPath] = useState<string | null>(null);
   const [settingsMobileInitialView, setSettingsMobileInitialView] = useState<ModalShellMobileView>('detail');
   const mobileOpen = mobile && mobileNavPath === pathname;
-  const sessionsEnabled =
-    !!activeTenantId && activeMembership?.tenant?.id === activeTenantId && !activeMembership.tenant.suspended;
-  const chats = useChatSessions(sessionsEnabled, mobile ? mobileOpen : !collapsed);
+  const chatAccess = useChatAccess(access);
+  const chats = useChatSessions(
+    chatAccess === 'active',
+    pathname === PORTAL_ROUTE_PATHS.settingsSchedules || (mobile ? mobileOpen : !collapsed),
+  );
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
   useModalDrawer(mobileOpen, mobileDrawerRef, () => setMobileNavPath(null));
 
@@ -262,9 +269,33 @@ export function AppShellFrame({
   const settingsOpen = settingsRoute.isSettingsRoute;
   const activeSettingsSection = settingsRoute.section ?? DEFAULT_SETTINGS_SECTION;
 
-  const [lastNonSettingsHref, setLastNonSettingsHref] = useState(() => nonSettingsHref ?? '/');
-  if (nonSettingsHref !== null && nonSettingsHref !== lastNonSettingsHref) {
-    setLastNonSettingsHref(nonSettingsHref);
+  const [lastNonSettingsState, setLastNonSettingsState] = useState<{
+    readonly resetKey: string;
+    readonly href: string;
+  }>(() => ({
+    resetKey: sectionResetKey,
+    href: nonSettingsHref ?? '/',
+  }));
+  useEffect(() => {
+    return subscribePortalSessionEnded(() => {
+      clearPendingConditionalPasskeyUpgrade();
+      setLastNonSettingsState({
+        resetKey: '',
+        href: '/',
+      });
+    });
+  }, []);
+  const lastNonSettingsHref = lastNonSettingsState.resetKey === sectionResetKey ? lastNonSettingsState.href : '/';
+  if (lastNonSettingsState.resetKey !== sectionResetKey) {
+    setLastNonSettingsState({
+      resetKey: sectionResetKey,
+      href: nonSettingsHref ?? '/',
+    });
+  } else if (nonSettingsHref !== null && nonSettingsHref !== lastNonSettingsState.href) {
+    setLastNonSettingsState({
+      resetKey: sectionResetKey,
+      href: nonSettingsHref,
+    });
   }
 
   function handlePreloadSettings() {
@@ -328,23 +359,16 @@ export function AppShellFrame({
     typeof userMenuSupportItems === 'function' ? userMenuSupportItems(slotContext) : userMenuSupportItems;
   const renderedExtraOverlays = typeof extraOverlays === 'function' ? extraOverlays(slotContext) : extraOverlays;
 
-  const toggleSettingsShortcut = useEffectEvent(() => {
-    if (settingsOpen) {
-      closeSettings();
-    } else {
-      openSettings(DEFAULT_SETTINGS_SECTION);
-    }
+  const toggleSettingsShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!canToggleSettings(event, settingsOpen)) return;
+    event.preventDefault();
+    if (settingsOpen) closeSettings();
+    else openSettings(DEFAULT_SETTINGS_SECTION);
   });
 
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key === ',') {
-        event.preventDefault();
-        toggleSettingsShortcut();
-      }
-    }
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', toggleSettingsShortcut);
+    return () => window.removeEventListener('keydown', toggleSettingsShortcut);
   }, []);
 
   const sidebarContent = (isMobileDrawer: boolean) => {
@@ -387,7 +411,7 @@ export function AppShellFrame({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1" data-slot="sidebar-sessions-rail">
-          {sessionsEnabled && (
+          {chats && (
             <Link
               to={PORTAL_ROUTE_PATHS.chat}
               onClick={() => setMobileNavPath(null)}
@@ -407,6 +431,7 @@ export function AppShellFrame({
             <ConversationBrowser
               conversationID={pathname === PORTAL_ROUTE_PATHS.chat ? chats.session.conversationId : ''}
               directory={chats.directory}
+              onDeleted={chats.onDeleted}
               onSelect={(id) => {
                 chats.select(id);
                 setMobileNavPath(null);
@@ -504,26 +529,28 @@ export function AppShellFrame({
         </main>
       </div>
 
-      <SettingsOverlay
-        open={settingsOpen}
-        section={activeSettingsSection}
-        groups={resolvedSettingsGroups}
-        capabilities={capabilities}
-        currentRole={currentRole}
-        initialMobileView={settingsMobileInitialView}
-        sectionResetKey={activeTenantId ?? ''}
-        onClose={closeSettings}
-        onSelectSection={(next, query) => openSettings(next, query)}
-        searchEntries={resolvedSettingsSearchEntries}
-        onSelectSearchEntry={handleSelectSearchEntry}
-        onPreloadSettings={onPreloadSettings}
-        tenants={tenants}
-        activeTenantId={activeTenantId}
-        onSwitchTenant={switchTenant}
-        onCreateTenant={() => openSettings('team', { modal: 'create-team' })}
-        onLogout={() => logoutMutation.mutateAsync()}
-        loggingOut={logoutMutation.isPending}
-      />
+      <ChatSessions value={chats}>
+        <SettingsOverlay
+          open={settingsOpen}
+          section={activeSettingsSection}
+          groups={resolvedSettingsGroups}
+          capabilities={capabilities}
+          currentRole={currentRole}
+          initialMobileView={activeSettingsSection === DEFAULT_SETTINGS_SECTION ? settingsMobileInitialView : 'detail'}
+          sectionResetKey={sectionResetKey}
+          onClose={closeSettings}
+          onSelectSection={(next, query) => openSettings(next, query)}
+          searchEntries={resolvedSettingsSearchEntries}
+          onSelectSearchEntry={handleSelectSearchEntry}
+          onPreloadSettings={onPreloadSettings}
+          tenants={tenants}
+          activeTenantId={activeTenantId}
+          onSwitchTenant={switchTenant}
+          onCreateTenant={() => openSettings('team', { modal: 'create-team' })}
+          onLogout={() => logoutMutation.mutateAsync()}
+          loggingOut={logoutMutation.isPending}
+        />
+      </ChatSessions>
 
       {renderedExtraOverlays}
     </div>

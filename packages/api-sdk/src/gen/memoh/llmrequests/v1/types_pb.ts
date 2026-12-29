@@ -26,6 +26,8 @@ export type CompactionStrategy = Message<"memoh.llmrequests.v1.CompactionStrateg
   mode: CompactionStrategyMode;
 
   /**
+   * Preserved for compatibility. Local compaction ignores this value.
+   *
    * @generated from field: string summary_model = 2;
    */
   summaryModel: string;
@@ -361,6 +363,8 @@ export type ModelSpec = Message<"memoh.llmrequests.v1.ModelSpec"> & {
   displayName: string;
 
   /**
+   * Execution requires at least 256000 tokens. Catalogs and probes allow smaller or unknown windows.
+   *
    * @generated from field: optional int64 context_window = 3;
    */
   contextWindow?: bigint | undefined;
@@ -686,7 +690,7 @@ export const ProviderTransportSchema: GenEnum<ProviderTransport> = /*@__PURE__*/
   enumDesc(file_memoh_llmrequests_v1_types, 2);
 
 /**
- * CompactionStrategyMode controls automatic summarization. Manual requests remain available.
+ * CompactionStrategyMode controls automatic local compaction. Manual compaction remains available.
  *
  * @generated from enum memoh.llmrequests.v1.CompactionStrategyMode
  */

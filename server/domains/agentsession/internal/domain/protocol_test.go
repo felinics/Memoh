@@ -13,6 +13,41 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
+func TestContextWindowEligibility(t *testing.T) {
+	t.Parallel()
+	for _, window := range []*int64{nil, new(int64(-1)), new(int64(0)), new(int64(32768)), new(int64(128000)), new(int64(200000)), new(int64(255999)), new(int64(256000)), new(int64(1000000))} {
+		err := domain.ValidateContextWindowEligible(llm.ModelSpec{ContextWindow: window})
+		eligible := window == nil || *window > 0
+		if (err == nil) != eligible || err != nil && !isErrCode(err, llm.CodeProviderInvalidInput) {
+			t.Fatalf("window=%v: eligible=%t, err=%v", window, eligible, err)
+		}
+	}
+}
+
+func TestLegacySummaryModelSurvivesCatalogAndConnectionChanges(t *testing.T) {
+	t.Parallel()
+	cfg := llm.DeepSeekResponses("old")
+	cfg.CompactionStrategy = &llm.CompactionStrategy{Mode: llm.CompactionStrategyAuto, SummaryModel: "legacy"}
+	for _, models := range [][]llm.ModelSpec{nil, {{ID: "old"}, {ID: "legacy"}}} {
+		if err := domain.ValidateProviderAggregate(cfg, models, llm.AuthModeAPIKey, true, true); err != nil {
+			t.Fatalf("legacy selection should not require a default effort: %v", err)
+		}
+	}
+	before, err := domain.ResolveEndpoint(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []llm.ProtocolConfig{
+		domain.ReconcileModelChoices(cfg, []llm.ModelSpec{{ID: "other"}}),
+		domain.ClearInheritedModelChoices(cfg, before),
+	} {
+		ep, err := domain.ResolveEndpoint(next)
+		if err != nil || ep.DefaultModel != "" || ep.CompactionStrategy.SummaryModel != "legacy" {
+			t.Fatalf("unexpected model choices: %+v, %v", ep, err)
+		}
+	}
+}
+
 func TestProtocolConfigPointerSafetyDefaultsAndACP(t *testing.T) {
 	t.Parallel()
 
@@ -206,7 +241,7 @@ func TestProviderAggregateAuthAndCatalogInvariants(t *testing.T) {
 		t.Fatalf("OAuth reserved = %v, want %s", err, llm.CodeAuthUnsupported)
 	}
 
-	// Default model and summary_model membership when catalog is non-empty.
+	// Only the default model must belong to the catalog.
 	otherModels := []llm.ModelSpec{{ID: "gpt-4.1"}}
 	if err := domain.ValidateProviderAggregate(officialHTTP, otherModels, llm.AuthModeAPIKey, true, true); !isErrCode(err, llm.CodeProviderInvalidInput) {
 		t.Fatalf("default_model missing from non-empty catalog = %v, want %s", err, llm.CodeProviderInvalidInput)
@@ -219,8 +254,8 @@ func TestProviderAggregateAuthAndCatalogInvariants(t *testing.T) {
 			DefaultModel:       "gpt-5",
 			CompactionStrategy: &llm.CompactionStrategy{Mode: mode, SummaryModel: "missing-summary"},
 		}
-		if err := domain.ValidateProviderAggregate(cfg, validModels, llm.AuthModeAPIKey, true, true); !isErrCode(err, llm.CodeProviderInvalidInput) {
-			t.Fatalf("summary_model missing from catalog for mode %q = %v, want %s", mode, err, llm.CodeProviderInvalidInput)
+		if err := domain.ValidateProviderAggregate(cfg, validModels, llm.AuthModeAPIKey, true, true); err != nil {
+			t.Fatalf("legacy summary_model rejected for mode %q: %v", mode, err)
 		}
 	}
 
@@ -269,12 +304,16 @@ func TestSecretEnvelopeAndModelValidation(t *testing.T) {
 	if err != nil || hint != "...9999" || len(ct) == 0 {
 		t.Fatalf("EncryptProviderSecret = (len=%d, %q, %v)", len(ct), hint, err)
 	}
-	plain, err := domain.DecryptProviderSecret(kr, tenantID, providerID, ct)
-	if err != nil || plain.Reveal() != "sk-valid-secret-9999" {
-		t.Fatalf("DecryptProviderSecret = (%q, %v)", plain.Reveal(), err)
+	resolved, err := domain.DecryptProviderSecret(kr, tenantID, providerID, ct)
+	if key, ok := resolved.APIKey(); err != nil || !ok || key.Reveal() != "sk-valid-secret-9999" {
+		t.Fatalf("credential round trip failed: %v", err)
 	}
-	if _, aadErr := domain.DecryptProviderSecret(kr, uuid.NewV7(), providerID, ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) {
-		t.Fatalf("wrong tenant AAD = %v, want %s", aadErr, llm.CodeProviderStoreFailed)
+
+	if cred, aadErr := domain.DecryptProviderSecret(kr, uuid.NewV7(), providerID, ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) || cred.Mode() != "" {
+		t.Fatal("credential not bound to tenant")
+	}
+	if cred, aadErr := domain.DecryptProviderSecret(kr, tenantID, llm.NewProviderID(), ct); !isErrCode(aadErr, llm.CodeProviderStoreFailed) || cred.Mode() != "" {
+		t.Fatal("credential not bound to provider")
 	}
 	if _, corruptErr := domain.DecryptProviderSecret(kr, tenantID, providerID, []byte("not-json")); !isErrCode(corruptErr, llm.CodeProviderStoreFailed) {
 		t.Fatalf("corrupted ciphertext = %v, want %s", corruptErr, llm.CodeProviderStoreFailed)
@@ -300,7 +339,7 @@ func TestSecretEnvelopeAndModelValidation(t *testing.T) {
 
 	for _, badKey := range []string{"sk-bad\r\nX-Injected: 1", "sk-bad\x00key", strings.Repeat("a", 4097)} {
 		if _, _, encErr := domain.EncryptProviderSecret(kr, tenantID, providerID, crypto.NewBearer(badKey)); !isErrCode(encErr, llm.CodeProviderInvalidInput) {
-			t.Fatalf("EncryptProviderSecret(%q...) = %v, want %s", badKey[:min(12, len(badKey))], encErr, llm.CodeProviderInvalidInput)
+			t.Fatal("invalid credential was not rejected with the expected code")
 		}
 	}
 

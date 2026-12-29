@@ -1,0 +1,500 @@
+package sessionoperator
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"path"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+
+const (
+	managedSpawn          = "session spawn"
+	managedSessionSubmit  = "session submit"
+	managedSessionCommit  = "session commit"
+	managedSubmit         = "agent submit"
+	managedCommit         = "agent commit"
+	managedResume         = "agent resume"
+	managedConfigSet      = "agent config set"
+	managedStop           = "agent stop"
+	managedCompact        = "agent compact"
+	managedScheduleCreate = "schedule create"
+	managedScheduleList   = "schedule list"
+	managedScheduleUpdate = "schedule update"
+	managedScheduleDelete = "schedule delete"
+)
+
+var _ op.ManagedCommands = (*Operator)(nil)
+
+// ManagedCommand accepts only the credential for the originating execution.
+// ToolService checks the member's live permissions before use and delivery.
+func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, managedAskTimeout)
+	defer cancel()
+	if !managedToolCredential(ctx, caller, req.Path) {
+		return nil, managedAskDenied()
+	}
+	originRevision := req.RevertClock
+	if req.Target != "" && req.Path != managedSpawn {
+		originRevision = nil
+	}
+	view, err := s.readManagedAsk(ctx, caller, nil, originRevision)
+	if err != nil {
+		return nil, err
+	}
+	view, err = s.resolveManagedView(ctx, caller, view, req)
+	if err != nil {
+		return nil, err
+	}
+	switch req.Path {
+	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
+		managedACPClientList, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
+		return s.managedProvider(ctx, caller, req)
+	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
+		return s.managedSchedule(ctx, caller, view, req)
+	case managedList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
+		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
+		return o.managedRead(ctx, view, req)
+	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
+		return s.managedWrite(ctx, caller, view, req)
+	default:
+		return nil, managedAskDenied()
+	}
+}
+
+func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskCaller, origin managedAskView, req op.ManagedRequest) (managedAskView, error) {
+	if req.Path == managedSpawn || req.Target == "" || req.Target == origin.conversation.String() {
+		if req.Path != managedSpawn && req.RevertClock != nil && *req.RevertClock != origin.session.RevertClock {
+			return managedAskView{}, turncontrol.Conflict()
+		}
+		return origin, nil
+	}
+	switch req.Path {
+	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
+		managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
+		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
+		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
+	default:
+		return managedAskView{}, managedAskDenied()
+	}
+}
+
+// readOwnedManagedSession resolves another conversation owned by the same tenant
+// and actor (never across tenants or members) for read-only managed queries.
+func (s *Operator) readOwnedManagedSession(ctx context.Context, caller op.ManagedAskCaller, target string, revision *int64) (managedAskView, error) {
+	conv, id, err := parseOwnedTarget(caller, target)
+	if err != nil {
+		return managedAskView{}, managedAskDenied()
+	}
+	var view managedAskView
+	err = db.WithinTenantReadOpts(ctx, s.pool, caller.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		view, readErr = s.loadOwnedSession(ctx, r, caller, id, conv, revision)
+		return readErr
+	})
+	if turncontrol.MissingSession(err) || errors.Is(err, store.ErrTurnConflict) {
+		return managedAskView{}, managedAskDenied()
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return managedAskView{}, err
+	}
+	return view, nil
+}
+
+func parseOwnedTarget(caller op.ManagedAskCaller, target string) (uuid.UUID, public.SessionID, error) {
+	conv, err := uuid.Parse(target)
+	if err != nil || conv == uuid.Nil() || conv.String() != target {
+		return uuid.Nil(), public.SessionID{}, managedAskDenied()
+	}
+	id, err := turncontrol.SessionID(caller.TenantID, caller.ActorID, target)
+	if err != nil {
+		return uuid.Nil(), public.SessionID{}, managedAskDenied()
+	}
+	return conv, id, nil
+}
+
+func (s *Operator) loadOwnedSession(
+	ctx context.Context, r db.Reader, caller op.ManagedAskCaller,
+	id public.SessionID, conv uuid.UUID, revision *int64,
+) (managedAskView, error) {
+	session, err := s.store.GetSession(ctx, r, caller.TenantID, id)
+	if err != nil {
+		return managedAskView{}, err
+	}
+	actor, conversation, err := s.store.ManagedAskOwner(ctx, r, session)
+	if err != nil {
+		return managedAskView{}, err
+	}
+	if session.TenantID != caller.TenantID || actor != caller.ActorID || conversation != conv {
+		return managedAskView{}, managedAskDenied()
+	}
+	if revision != nil && *revision != session.RevertClock {
+		return managedAskView{}, turncontrol.Conflict()
+	}
+	return managedAskView{session: session, conversation: conversation}, nil
+}
+
+func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path string) bool {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine ||
+		ac.TenantSuspended || ac.TenantID != caller.TenantID || len(ac.Permissions) != 1 {
+		return false
+	}
+	permission := workspace.PermTool
+	switch path {
+	case managedProviderList, managedProviderGet, managedProviderModels, managedACPClientList:
+		permission = public.PermProvidersRead
+	case managedProbe, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
+		permission = public.PermProvidersWrite
+	}
+	return ac.Permissions[0] == permission && ac.CredentialID == "tool:"+caller.ExecutionID &&
+		workspace.ExecutionIDFromUUID(ac.ActorID).String() == caller.ExecutionID
+}
+
+func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	if req.Path == managedStop && req.MessageID == "" {
+		return s.managedStopActive(ctx, caller, view, req)
+	}
+	if req.MessageID == "" || turnview.CustomerMessageID(req.MessageID) != req.MessageID {
+		return nil, turncontrol.Invalid("message_id", apperr.ViolationInvalidFormat, "expected a canonical message UUID")
+	}
+	// A caller may have lost the admission response before the worker advanced
+	// the turn. A stale explicit clock can recover a receipt, never enqueue.
+	if req.Path != managedSpawn && req.Path != managedStop && req.Clock != nil && *req.Clock != view.session.TurnClock {
+		return s.recoverManagedAdmission(ctx, caller, view, req)
+	}
+	key, conversation, clock, err := managedTarget(caller, view, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.Path == managedStop {
+		fence := view.session.Fence()
+		err = s.stopMessage(ctx, key, req.MessageID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}, &fence)
+		if err != nil {
+			return nil, managedWriteError(err)
+		}
+		return managedReceipt("cancel_requested", req, public.SessionID{})
+	}
+	return s.managedSubmitWrite(ctx, caller, view, key, conversation, clock, req)
+}
+
+func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, key store.TurnKey, conversation uuid.UUID, clock int64, req op.ManagedRequest) ([]byte, error) {
+	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := managedSubmission(caller, prepared, attachments, clock, view.session.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	wake, err := s.admit(ctx, key, caller.ActorID, conversation, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	return s.managedAdmission(ctx, key, cmd.reason, wake, prepared)
+}
+
+func (s *Operator) managedStopActive(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	live, err := s.turns.Inspect(ctx, key)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	targetID := turnview.CustomerMessageID(activeTarget(live))
+	if targetID != "" {
+		req.MessageID = targetID
+		fence := view.session.Fence()
+		if err = s.stopMessage(ctx, key, targetID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}, &fence); err != nil {
+			return nil, managedWriteError(err)
+		}
+		return managedReceipt("cancel_requested", req, public.SessionID{})
+	}
+	return s.managedStopTurnTarget(ctx, key, view, live)
+}
+
+func (s *Operator) managedStopTurnTarget(ctx context.Context, key store.TurnKey, view managedAskView, live store.TurnSnapshot) ([]byte, error) {
+	target := op.TurnTarget{RevertClock: view.session.RevertClock, TurnClock: view.session.TurnClock}
+	if target.TurnClock < 1 {
+		return nil, managedWriteError(turncontrol.Conflict())
+	}
+	var auth store.TurnCancelAuth
+	err := db.WithinTenantReadOpts(ctx, s.pool, key.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
+		var checkErr error
+		auth, checkErr = s.checkStopTurnTarget(ctx, r, key, target, live)
+		return checkErr
+	})
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	stopID := "target:" + strconv.FormatInt(target.RevertClock, 10) + ":" + strconv.FormatInt(target.TurnClock, 10)
+	reason := domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}
+	if err = s.turns.CancelTurn(ctx, key, store.TurnTarget{
+		RevertClock: target.RevertClock, TurnClock: target.TurnClock,
+	}, auth, stopID, reason); err != nil {
+		return nil, managedWriteError(err)
+	}
+	if err = turncontrol.Wake(ctx, s.enqueue, key, domain.WakeupReasonStop); err != nil {
+		return nil, managedAskUnknown()
+	}
+	return json.Marshal(struct {
+		Status      string `json:"status"`
+		RevertClock int64  `json:"revert_clock"`
+		TurnClock   int64  `json:"turn_clock"`
+	}{"cancel_requested", target.RevertClock, target.TurnClock})
+}
+
+func (s *Operator) recoverManagedAdmission(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := managedSubmission(caller, prepared, attachments, *req.Clock, view.session.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	prior, err := s.checkAdmission(ctx, key, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	if !prior.Admitted {
+		return nil, turncontrol.Conflict()
+	}
+	return s.managedAdmission(ctx, key, cmd.reason, !prior.Consumed, req)
+}
+
+func (s *Operator) managedAdmission(ctx context.Context, key store.TurnKey, reason domain.WakeupReason, wake bool, req op.ManagedRequest) ([]byte, error) {
+	if wake {
+		if err := turncontrol.Wake(ctx, s.enqueue, key, reason); err != nil {
+			return nil, managedAskUnknown()
+		}
+	}
+	return managedReceipt("admitted", req, key.SessionID)
+}
+
+func managedTarget(caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) (store.TurnKey, uuid.UUID, int64, error) {
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
+	conversation, clock := view.conversation, view.session.TurnClock
+	if req.Path == managedSpawn {
+		target, err := uuid.Parse(req.Target)
+		if err != nil || target == uuid.Nil() || target.String() != req.Target || target == conversation {
+			return store.TurnKey{}, uuid.Nil(), 0, managedAskDenied()
+		}
+		key.SessionID, err = turncontrol.SessionID(caller.TenantID, caller.ActorID, req.Target)
+		if err != nil {
+			return store.TurnKey{}, uuid.Nil(), 0, err
+		}
+		conversation, clock = target, 0
+	}
+	if req.Clock != nil && *req.Clock != clock {
+		return store.TurnKey{}, uuid.Nil(), 0, turncontrol.Conflict()
+	}
+	return key, conversation, clock, nil
+}
+
+// The execution and revision participate in receipt identity, not the live owner.
+// A spawn opens an ordinary new conversation with no inherited workspace or clocks.
+func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, attachments []op.Attachment, clock, revision int64) (submission, error) {
+	action, err := managedAction(req, attachments)
+	if err != nil {
+		return submission{}, err
+	}
+	cmd, err := newSubmission(req.MessageID, clock, action)
+	if err != nil {
+		return submission{}, err
+	}
+	cmd.control.Intent = "tool:" + caller.ExecutionID + ":" + strconv.FormatInt(revision, 10) + ":" +
+		cmp.Or(cmd.control.Intent, cmd.control.Payload)
+	if req.Path != managedSpawn {
+		cmd.managedRevertClock = &revision
+		if req.Clock == nil {
+			cmd.managedImplicitClock = true
+			cmd.control.Intent = "implicit:" + cmd.control.Intent
+		}
+		if cmd.command != nil {
+			err = cmd.encodeInput(turncontrol.Input{Command: cmd.command})
+		}
+	}
+	return cmd, err
+}
+
+func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Command, error) {
+	switch req.Path {
+	case managedSessionSubmit, managedSubmit:
+		return &op.InputCommand{Text: req.Message, Attachments: attachments}, nil
+	case managedCommit, managedSessionCommit:
+		return &op.ProgressCommand{Text: req.Message}, nil
+	case managedResume:
+		return &op.ResumeCommand{}, nil
+	case managedCompact, managedConfigSet:
+		if req.Resume == nil {
+			return nil, turncontrol.Invalid("resume", apperr.ViolationRequired, "specify whether to resume")
+		}
+		if req.Path == managedCompact {
+			return &op.CompactCommand{Resume: *req.Resume}, nil
+		}
+	case managedSpawn:
+		// The first input must specify a provider, never a workspace.
+	default:
+		return nil, managedAskDenied()
+	}
+	var provider llm.ProviderID
+	if req.Provider != "" || req.Path == managedSpawn {
+		id, err := llm.ParseProviderID(req.Provider)
+		if err != nil {
+			return nil, turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
+		}
+		provider = id
+	}
+	tier := (*llm.ServiceTier)(req.ServiceTier)
+	if req.Path == managedSpawn {
+		return &op.InputCommand{
+			Text: req.Message, ProviderID: provider, Model: req.Model,
+			ReasoningEffort: (*llm.ReasoningEffort)(req.ReasoningEffort), ServiceTier: tier,
+		}, nil
+	}
+	config := &op.ConfigCommand{ProviderID: provider, Model: req.Model, ServiceTier: tier, Resume: *req.Resume}
+	if req.ReasoningEffort != nil {
+		config.ReasoningEffort = llm.ReasoningEffort(*req.ReasoningEffort)
+	}
+	if req.ThinkingBudget != nil {
+		config.ThinkingBudgetTokens = new(int(*req.ThinkingBudget))
+	}
+	return config, nil
+}
+
+func managedWriteError(err error) error {
+	if failure, ok := errors.AsType[*apperr.Error](controlError(err)); ok {
+		switch failure.Kind {
+		case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied, apperr.KindPrecondition, apperr.KindResourceExhausted, apperr.KindNotFound:
+			return apperr.New(failure.Kind, failure.Code, "managed command rejected")
+		default:
+			// Coordination failures may follow a committed write.
+		}
+	}
+	return managedAskUnknown()
+}
+
+func managedReceipt(status string, req op.ManagedRequest, sessionID public.SessionID) ([]byte, error) {
+	var conversation, completionEventID string
+	if req.Path == managedSpawn {
+		conversation = req.Target
+		if ev, err := eventbuspub.SessionCompleted(sessionID); err == nil {
+			completionEventID = ev.String()
+		}
+	}
+	return json.Marshal(struct {
+		Status            string `json:"status"`
+		MessageID         string `json:"message_id"`
+		ConversationID    string `json:"conversation_id,omitzero"`
+		CompletionEventID string `json:"completion_event_id,omitzero"`
+	}{status, req.MessageID, conversation, completionEventID})
+}
+
+func (s *Operator) prepareManagedSubmit(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
+	if req.Path != managedSessionSubmit && req.Path != managedSubmit {
+		return req, nil, nil
+	}
+	if req.File == "" && len(req.FileData) == 0 {
+		return req, nil, nil
+	}
+	if len(req.FileData) == 0 {
+		return req, nil, apperr.FieldError("workspace.invalid_file", "file payload is empty", "file", apperr.ViolationRequired, "file payload must not be empty")
+	}
+	name := media.SanitizeFilename(cmp.Or(req.FileName, path.Base(strings.ReplaceAll(req.File, "\\", "/"))))
+	if media.DetectImageMIME(req.FileData) != "" {
+		att, err := s.storeManagedImage(ctx, caller.TenantID, name, req.Detail, req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	if req.Detail != "" {
+		return req, nil, apperr.FieldError("workspace.invalid_file", "--detail is only supported for image files", "detail", apperr.ViolationNotAllowed, "detail is only supported for image files")
+	}
+	return s.prepareManagedNonImageSubmit(ctx, caller.TenantID, name, req)
+}
+
+func (s *Operator) prepareManagedNonImageSubmit(ctx context.Context, tenantID uuid.UUID, name string, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
+	if bytes.HasPrefix(req.FileData, []byte("%PDF-")) {
+		att, err := s.storeManagedFile(ctx, tenantID, name, "application/pdf", req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	if utf8.Valid(req.FileData) && !bytes.ContainsRune(req.FileData, 0) {
+		if req.Message == "" && len(req.FileData) <= toolipc.MaxStream && strings.TrimSpace(string(req.FileData)) != "" {
+			req.Message = string(req.FileData)
+			return req, nil, nil
+		}
+		att, err := s.storeManagedFile(ctx, tenantID, name, "text/plain", req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	return req, nil, apperr.FieldError("workspace.invalid_file", "unsupported file type", "file", apperr.ViolationNotAllowed, "unsupported file type")
+}
+
+func (s *Operator) storeManagedImage(ctx context.Context, tenantID uuid.UUID, name, detail string, raw []byte) (op.Attachment, error) {
+	processed, err := media.ValidateAndProcessImage(raw, detail)
+	if err != nil {
+		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid image file", "file", apperr.ViolationInvalidFormat, "invalid image file")
+	}
+	return s.persistManagedAttachment(ctx, tenantID, media.KindImage, processed.MIMEType, name, processed.Detail, processed.Data)
+}
+
+func (s *Operator) storeManagedFile(ctx context.Context, tenantID uuid.UUID, name, contentType string, raw []byte) (op.Attachment, error) {
+	validated, err := media.ValidateAttachmentBytes(name, contentType, raw)
+	if err != nil {
+		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid attachment file", "file", apperr.ViolationInvalidFormat, "invalid attachment file")
+	}
+	return s.persistManagedAttachment(ctx, tenantID, validated.Kind, validated.MIMEType, validated.Name, "", validated.Data)
+}
+
+func (s *Operator) persistManagedAttachment(ctx context.Context, tenantID uuid.UUID, kind, mimeType, name, detail string, data []byte) (op.Attachment, error) {
+	out := op.Attachment{
+		Kind:      kind,
+		MIMEType:  mimeType,
+		Name:      name,
+		SizeBytes: int64(len(data)),
+		Detail:    detail,
+	}
+	if s != nil && s.mediaStore != nil {
+		key, err := s.mediaStore.Put(ctx, tenantID, media.ScopeMedia, mimeType, data)
+		if err != nil {
+			return op.Attachment{}, err
+		}
+		out.StorageKey = key
+		return out, nil
+	}
+	if len(data) > media.MaxInlineDataURLBytes {
+		return op.Attachment{}, apperr.FieldError("workspace.invalid_file", "media exceeds inline size limit", "file", apperr.ViolationMaxValue, "media exceeds inline size limit")
+	}
+	out.URL = media.FormatDataURL(mimeType, data)
+	return out, nil
+}

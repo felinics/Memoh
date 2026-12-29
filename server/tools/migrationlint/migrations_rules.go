@@ -663,9 +663,6 @@ func checkCrossDomainSQLReferencesAST(
 	peerCatalog peerMigrationCatalog,
 	pubCtx publicMigrationContext,
 ) []Violation {
-	if expectedSchema == schemaPublic {
-		return checkPublicCrossDomainDDLAST(stmts, baseName, displayPath, cfg, pubCtx)
-	}
 	tempTables := make(map[string]bool)
 	triggerTransitions := collectTriggerTransitionTablesAST(stmts, expectedSchema)
 	var violations []Violation
@@ -675,10 +672,97 @@ func checkCrossDomainSQLReferencesAST(
 		if s.inFunction {
 			visibleTemps = nil
 		}
+		if expectedSchema == schemaPublic {
+			violations = append(violations, checkPublicStmtTableRefsAST(s, displayPath, visibleTemps, triggerTransitions, cfg)...)
+			continue
+		}
+		violations = append(violations, checkExtensionForbiddenTableRefsAST(s, displayPath, visibleTemps, triggerTransitions, cfg)...)
 		if isAllowedExtensionPublicMigrationStmt(s, expectedSchema, visibleTemps, peerCatalog) {
 			continue
 		}
 		violations = append(violations, checkExtensionStmtTableRefsAST(s, displayPath, expectedSchema, visibleTemps, triggerTransitions)...)
+	}
+	if expectedSchema == schemaPublic {
+		violations = append(violations, checkPublicCrossDomainDDLAST(stmts, baseName, displayPath, cfg, pubCtx)...)
+	}
+	return violations
+}
+
+func checkPublicStmtTableRefsAST(
+	s parsedMigrationStmt,
+	displayPath string,
+	visibleTemps map[string]bool,
+	triggerTransitions map[string]map[string]bool,
+	cfg Config,
+) []Violation {
+	var violations []Violation
+	for _, ref := range collectLexicalTableRefsAST(s.node) {
+		if isPGSystemCatalogRef(ref) || (ref.Schema == "" && visibleTemps[ref.Table]) {
+			continue
+		}
+		if isTriggerTransitionRefAST(s, ref, schemaPublic, triggerTransitions) {
+			continue
+		}
+		if ref.Schema == "" {
+			violations = append(violations, Violation{
+				Check:   checkCrossDomainSQLReference,
+				File:    displayPath,
+				Message: fmt.Sprintf("public migration must explicitly qualify table %q with schema %q (e.g. public.%s)", ref.Table, schemaPublic, ref.Table),
+			})
+			continue
+		}
+		if !strings.EqualFold(ref.Schema, schemaPublic) {
+			violations = append(violations, Violation{
+				Check:   checkCrossDomainSQLReference,
+				File:    displayPath,
+				Message: fmt.Sprintf("public migration must not reference external schema table %q", ref.Canonical()),
+			})
+			continue
+		}
+		if cfg.isForbiddenMigrationTable(ref.Table) {
+			violations = append(violations, Violation{
+				Check:   checkCrossDomainSQLReference,
+				File:    displayPath,
+				Message: fmt.Sprintf("migration must not reference isolated database table %q", ref.Canonical()),
+			})
+			continue
+		}
+		if !cfg.isAllowedMigrationTable(ref.Table) {
+			violations = append(violations, Violation{
+				Check:   checkCrossDomainSQLReference,
+				File:    displayPath,
+				Message: fmt.Sprintf("migration must only reference allowed tables %v, got %q", normalizeTableList(cfg.AllowedMigrationTables), ref.Canonical()),
+			})
+		}
+	}
+	return violations
+}
+
+func checkExtensionForbiddenTableRefsAST(
+	s parsedMigrationStmt,
+	displayPath string,
+	visibleTemps map[string]bool,
+	triggerTransitions map[string]map[string]bool,
+	cfg Config,
+) []Violation {
+	if len(cfg.ForbiddenMigrationTables) == 0 {
+		return nil
+	}
+	var violations []Violation
+	for _, ref := range collectLexicalTableRefsAST(s.node) {
+		if isPGSystemCatalogRef(ref) || (ref.Schema == "" && visibleTemps[ref.Table]) {
+			continue
+		}
+		if isTriggerTransitionRefAST(s, ref, schemaPublic, triggerTransitions) {
+			continue
+		}
+		if cfg.isForbiddenMigrationTable(ref.Table) {
+			violations = append(violations, Violation{
+				Check:   checkCrossDomainSQLReference,
+				File:    displayPath,
+				Message: fmt.Sprintf("extension migration must not reference isolated database table %q", ref.Canonical()),
+			})
+		}
 	}
 	return violations
 }

@@ -3,7 +3,8 @@ package integration_test
 import (
 	"context"
 	"errors"
-	"maps"
+	"io/fs"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -11,13 +12,18 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 type processLink struct {
 	*fakeDaemon
-	data    map[domain.Channel]string
-	frames  []domain.ViewerFrame
-	updates []process.UpdateViewerInput
+	data    string
+	offset  int64
+	eof     bool
 	readErr error
 	onRead  func()
 }
@@ -26,7 +32,7 @@ type processCase struct {
 	*workspaceCase
 	link      *processLink
 	svc       *process.Service
-	trm       domain.Terminal
+	execution domain.Execution
 	principal uuid.UUID
 }
 
@@ -37,189 +43,161 @@ func (d *processLink) ReadOutput(_ context.Context, r process.ReadOutputRequest)
 	if d.readErr != nil {
 		return domain.OutputChunk{}, d.readErr
 	}
-	data := d.data[r.Channel]
-	if r.Offset >= int64(len(data)) {
-		return domain.OutputChunk{NextOffset: r.Offset}, nil
+	if r.Offset >= int64(len(d.data)) {
+		return domain.OutputChunk{Offset: r.Offset, NextOffset: r.Offset, EOF: d.eof}, nil
 	}
-	end := min(r.Offset+2, int64(len(data)))
-	return domain.OutputChunk{Data: []byte(data[r.Offset:end]), NextOffset: end}, nil
+	start := max(d.offset, r.Offset)
+	if start >= int64(len(d.data)) {
+		return domain.OutputChunk{Offset: start, NextOffset: start, EOF: d.eof}, nil
+	}
+	end := min(start+2, int64(len(d.data)))
+	return domain.OutputChunk{Data: []byte(d.data[start:end]), Offset: start, NextOffset: end, EOF: end == int64(len(d.data))}, nil
 }
 
-func (d *processLink) ReadViewer(_ context.Context, _ domain.Terminal, after uint64) (domain.ViewerFrame, error) {
-	if d.onRead != nil {
-		d.onRead()
-	}
-	if d.readErr != nil {
-		return domain.ViewerFrame{}, d.readErr
-	}
-	if after >= uint64(len(d.frames)) {
-		return domain.ViewerFrame{}, nil
-	}
-	return d.frames[after], nil
-}
-
-func (d *processLink) UpdateViewer(_ context.Context, _ domain.Terminal, in process.UpdateViewerInput) error {
-	d.updates = append(d.updates, in)
-	return nil
-}
-
-func newProcessCase(t *testing.T, interactive bool) *processCase {
+func newProcessCase(t *testing.T, _ bool) *processCase {
 	t.Helper()
 	p := newWorkspaceCase(t)
-	p.daemon.pty = interactive
-	size := domain.PTYSize{}
-	if interactive {
-		size = domain.PTYSize{Rows: 24, Cols: 80}
-	}
-	trm, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: domain.NewTerminalID(), Argv: []string{"true"}, PTY: size})
+	p.daemon.pty = true
+	execution, err := p.svc.Launch(tenantMember(t.Context(), p.tenantID), process.LaunchInput{
+		TenantID: p.tenantID, WorkspaceID: p.ID, ExecutionID: domain.NewExecutionID(), Script: "true",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &processLink{fakeDaemon: p.daemon, data: map[domain.Channel]string{domain.ChannelStdout: "abcd", domain.ChannelStderr: "efg"}}
-	svc := process.New(process.Dependencies{Base: p.svc.terminalService.Base, Daemon: d, Viewers: d, Keyring: p.keyring, Timing: process.Timing{WriteRetry: time.Millisecond}})
-	return &processCase{workspaceCase: p, link: d, svc: svc, trm: trm, principal: uuid.NewV7()}
+	d := &processLink{fakeDaemon: p.daemon, data: "abcd"}
+	svc := process.New(process.Dependencies{
+		Base: p.svc.processService.Base, Daemon: d, Events: p.events,
+		Terminals: p.termAdapter, ToolIndex: p.toolIndex, Routes: d.routeLookup,
+	})
+	return &processCase{workspaceCase: p, link: d, svc: svc, execution: execution, principal: execution.Initiator}
 }
 
-func (p *processCase) bind(t *testing.T, from public.Offsets) public.Process {
+func (p *processCase) initiator(t *testing.T) context.Context {
 	t.Helper()
-	proc, err := p.svc.BindProcess(p.trm, from, p.principal)
-	if err != nil || proc.Ref() != p.trm.Ref || proc.Ref() == "" {
-		t.Fatalf("bind: %v", err)
+	return authctxtest.WithCustomer(t.Context(), p.principal, p.tenantID, public.PermUse)
+}
+
+func attachProcess(ctx context.Context, t *testing.T, svc *process.Service, execution domain.Execution, from int64) public.Process {
+	t.Helper()
+	ws, err := svc.Open(ctx, execution.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc, err := ws.Attach(ctx, execution.ID, from)
+	if err != nil || proc.ExecutionID() != execution.ID || execution.ID.IsZero() {
+		t.Fatalf("attach: %v", err)
 	}
 	return proc
 }
 
-func (p *processCase) complete(t *testing.T, r domain.TerminalResult) {
+func (p *processCase) complete(t *testing.T, r domain.ExecutionResult) {
 	t.Helper()
-	if _, err := p.workspaceCase.svc.RecordExit(t.Context(), process.RecordExitInput{TenantID: p.tenantID, CredentialID: p.credentialID, TerminalID: p.trm.ID, Result: r}); err != nil {
+	if r.Result == domain.ResultLost {
+		requireResult(t, p.expireAndSweepLost(t, p.execution.ID), domain.ResultLost)
+		return
+	}
+	if _, err := p.workspaceCase.svc.RecordExit(t.Context(), process.RecordExitInput{
+		TenantID: p.tenantID, WorkspaceID: p.ID, CredentialID: p.credentialID,
+		ExecutionID: p.execution.ID, BootSequence: p.execution.BootSequence,
+		EventID: "event-" + p.execution.ID.String(),
+		Result:  r,
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func nextOutput(t *testing.T, proc public.Process, want error) public.Output {
+func drained(ctx context.Context, t *testing.T, proc public.Process) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	for out, err := range proc.Output(ctx) {
-		if !errors.Is(err, want) {
-			t.Fatalf("read error %v, want %v", err, want)
-		}
-		return out
-	}
-	t.Fatal("unexpected EOF")
-	return public.Output{}
-}
-
-func drained(t *testing.T, proc public.Process) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	for out, err := range proc.Output(ctx) {
 		t.Fatalf("after EOF: %+v %v", out, err)
 	}
 }
 
-func TestUserProcessReadsBothPipesAndWaitsIndependently(t *testing.T) {
+func TestUserProcessReadsOutputAndWaitsIndependently(t *testing.T) {
 	t.Parallel()
-	p := newProcessCase(t, false)
-	from := public.Offsets{public.StreamStdout: 1, public.StreamStderr: 2}
-	proc := p.bind(t, from)
-	from[public.StreamStdout] = 0
-	p.complete(t, domain.TerminalResult{Result: domain.ResultExit, ExitCode: new(int32(23)), StdoutOffset: new(int64(4)), StderrOffset: new(int64(3))})
-	state, err := proc.Wait(t.Context())
+	p := newProcessCase(t, true)
+	ctx := p.initiator(t)
+	proc := attachProcess(ctx, t, p.svc, p.execution, 1)
+	p.complete(t, domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32(23)), StdoutOffset: new(int64(4))})
+	state, err := proc.Wait(ctx)
 	if err != nil || state.ExitCode != 23 || state.Success() {
 		t.Fatalf("exit %+v, %v", state, err)
 	}
-	if got := nextOutput(t, proc, nil); got.Stream != public.StreamStdout || got.Offset != 1 || string(got.Data) != "bc" {
+	if got := readProcessFrame(ctx, t, proc, nil); got.Offset != 1 || string(got.Data) != "bc" {
 		t.Fatal(got)
 	}
-	saved := proc.Offsets()
-	saved[public.StreamStdout] = 0
-	got := map[public.Stream]string{}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	if proc.Offset() != 3 {
+		t.Fatalf("offset = %d, want 3", proc.Offset())
+	}
+	read, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	for chunk, readErr := range proc.Output(ctx) {
+	var tail strings.Builder
+	for chunk, readErr := range proc.Output(read) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		got[chunk.Stream] += string(chunk.Data)
-		nextOutput(t, proc, public.ErrAlreadyReading)
+		tail.Write(chunk.Data)
+		readProcessFrame(ctx, t, proc, public.ErrAlreadyReading)
 	}
-	if got[public.StreamStdout] != "d" || got[public.StreamStderr] != "g" {
-		t.Fatal(got)
+	if got := tail.String(); got != "d" {
+		t.Fatalf("tail = %q, want %q", got, "d")
 	}
-	drained(t, proc)
-	drained(t, p.bind(t, proc.Offsets()))
-	for _, unsupported := range []error{proc.SendInput(ctx, []byte("x")), proc.CloseStdin(ctx), proc.Resize(ctx, public.TerminalSize{Rows: 1, Columns: 1})} {
-		if !errors.Is(unsupported, public.ErrUnsupported) {
-			t.Fatal(unsupported)
-		}
-	}
+	drained(ctx, t, proc)
+	drained(ctx, t, attachProcess(ctx, t, p.svc, p.execution, proc.Offset()))
 }
 
 func TestUserProcessReportsMissingOutputAndUnknownResults(t *testing.T) {
 	for name, tc := range map[string]struct {
-		r          domain.TerminalResult
+		r          domain.ExecutionResult
 		wait, read error
 	}{
-		"unknown":          {domain.TerminalResult{Result: domain.ResultLost}, public.ErrOutcomeUnknown, public.ErrOutcomeUnknown},
-		"never started":    {domain.TerminalResult{Result: domain.ResultStartFailed, FailureReason: "not found"}, public.ErrStartFailed, public.ErrStartFailed},
-		"missing bytes":    {domain.TerminalResult{Result: domain.ResultExit, ExitCode: new(int32), StdoutOffset: new(int64(1)), StderrOffset: new(int64)}, nil, public.ErrOutputLost},
-		"no final offsets": {domain.TerminalResult{Result: domain.ResultDied}, nil, public.ErrOutputLost},
+		"unknown":          {domain.ExecutionResult{Result: domain.ResultLost}, public.ErrOutcomeUnknown, public.ErrOutcomeUnknown},
+		"never started":    {domain.ExecutionResult{Result: domain.ResultStartFailed, FailureReason: "not found"}, public.ErrStartFailed, public.ErrStartFailed},
+		"missing bytes":    {domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32), StdoutOffset: new(int64(1))}, nil, public.ErrOutputLost},
+		"no final offsets": {domain.ExecutionResult{Result: domain.ResultDied}, nil, public.ErrOutputLost},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := newProcessCase(t, false)
-			p.link.data = nil
-			proc := p.bind(t, nil)
+			p := newProcessCase(t, true)
+			ctx := p.initiator(t)
+			p.link.data = ""
+			p.link.eof = true
+			proc := attachProcess(ctx, t, p.svc, p.execution, 0)
 			p.complete(t, tc.r)
-			state, err := proc.Wait(t.Context())
+			state, err := proc.Wait(ctx)
 			if !errors.Is(err, tc.wait) || tc.wait != nil && state != nil {
 				t.Fatalf("Wait returned %+v %v", state, err)
 			}
-			nextOutput(t, proc, tc.read)
+			readProcessFrame(ctx, t, proc, tc.read)
 		})
 	}
 }
 
-func TestUserProcessViewerResumesBySequenceAndScopesControls(t *testing.T) {
+func TestUserProcessResumesByOffsetAndDoesNotRetryUncertainInput(t *testing.T) {
 	t.Parallel()
 	p := newProcessCase(t, true)
-	proc := p.bind(t, nil)
-	ctx := t.Context()
-	p.link.frames = []domain.ViewerFrame{{Seq: 1, Size: p.trm.PTY}, {Seq: 2, Output: []byte("one")}, {Seq: 3, Size: p.trm.PTY}, {Seq: 4, Output: []byte("next")}, {EOF: true}}
-	if got := nextOutput(t, proc, nil); got.Stream != public.StreamTerminal || string(got.Data) != "one" || got.Offset != 2 || proc.Offsets()[public.StreamTerminal] != 2 {
+	ctx := p.initiator(t)
+	proc := attachProcess(ctx, t, p.svc, p.execution, 0)
+	if got := readProcessFrame(ctx, t, proc, nil); string(got.Data) != "ab" || got.Offset != 0 || proc.Offset() != 2 {
 		t.Fatal(got)
 	}
-	again := p.bind(t, proc.Offsets())
-	if got := nextOutput(t, again, nil); got.Offset != 4 || string(got.Data) != "next" {
+	again := attachProcess(ctx, t, p.svc, p.execution, proc.Offset())
+	if got := readProcessFrame(ctx, t, again, nil); got.Offset != 2 || string(got.Data) != "cd" || again.Offset() != 4 {
 		t.Fatal(got)
 	}
-	drained(t, again)
-	if err := proc.CloseStdin(ctx); !errors.Is(err, public.ErrUnsupported) || len(p.daemon.writes) != 0 {
-		t.Fatal("closing input sent a command to a PTY")
+	p.daemon.writeReplies = []writeReply{{outcome: domain.WriteUnknown}, {outcome: domain.WriteOK}}
+	if err := proc.SendInput(ctx, []byte("foo")); !errors.Is(err, public.ErrOutcomeUnknown) {
+		t.Fatalf("SendInput = %v, want ErrOutcomeUnknown", err)
 	}
-	p.daemon.writeReplies = []writeReply{{outcome: domain.WriteUnknown}, {outcome: domain.WriteOK}, {outcome: domain.WriteOK}}
-	for range 2 {
-		if err := proc.SendInput(ctx, []byte("foo")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writes := p.daemon.writes
-	if len(writes) != 3 || writes[0].WriteID == uuid.Nil() || writes[0].WriteID != writes[1].WriteID || writes[2].WriteID == writes[1].WriteID {
-		t.Fatal("write identity changed across retries or leaked to a new write")
-	}
-	size := public.TerminalSize{Rows: 30, Columns: 90}
-	for _, v := range []public.Process{proc, again} {
-		if err := v.Resize(ctx, size); err != nil {
-			t.Fatal(err)
-		}
+	if len(p.daemon.writes) != 1 {
+		t.Fatalf("uncertain input retried: %d writes", len(p.daemon.writes))
 	}
 	proc.Detach()
 	proc.Detach()
-	u := p.link.updates
-	if len(u) != 3 || u[0].ViewerID == u[1].ViewerID || u[0].PrincipalID != p.principal || u[0].Size.Cols != 90 || !u[2].Detach || u[2].ViewerID != u[0].ViewerID || u[2].Seq <= u[0].Seq || u[2].PrincipalID != p.principal {
-		t.Fatalf("updates: %+v", u)
+	if !errors.Is(proc.SendInput(ctx, []byte("late")), public.ErrDetached) || len(p.daemon.writes) != 1 {
+		t.Fatal("a detached handle still controlled the terminal")
 	}
 	if err := proc.Kill(ctx); !errors.Is(err, public.ErrDetached) || len(p.daemon.kills) != 0 {
 		t.Fatal(err)
@@ -227,22 +205,24 @@ func TestUserProcessViewerResumesBySequenceAndScopesControls(t *testing.T) {
 	if err := again.Kill(ctx); err != nil || len(p.daemon.kills) != 1 {
 		t.Fatal(err)
 	}
+	again.Detach()
 }
 
 func TestUserProcessDetachAndCancellationDoNotKill(t *testing.T) {
 	t.Parallel()
-	p := newProcessCase(t, false)
-	p.link.data = nil
-	proc := p.bind(t, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	p := newProcessCase(t, true)
+	ctx := p.initiator(t)
+	p.link.data = ""
+	proc := attachProcess(ctx, t, p.svc, p.execution, 0)
+	waiting, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
-	if _, err := proc.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := proc.Wait(waiting); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 2)
-	go func() { _, err := proc.Wait(t.Context()); done <- err }()
+	go func() { _, err := proc.Wait(ctx); done <- err }()
 	go func() {
-		for _, err := range proc.Output(t.Context()) {
+		for _, err := range proc.Output(ctx) {
 			done <- err
 			return
 		}
@@ -259,135 +239,178 @@ func TestUserProcessDetachAndCancellationDoNotKill(t *testing.T) {
 			t.Fatal("detach did not unblock the caller")
 		}
 	}
-	if len(p.daemon.kills) != 0 || !maps.Equal(proc.Offsets(), p.bind(t, nil).Offsets()) {
+	if len(p.daemon.kills) != 0 || proc.Offset() != attachProcess(ctx, t, p.svc, p.execution, 0).Offset() {
 		t.Fatal("detaching changed the terminal or cursor")
 	}
 }
 
-func TestUserProcessViewerGapAndRestart(t *testing.T) {
+func TestUserProcessOutputGapAndRestart(t *testing.T) {
 	t.Parallel()
 	p := newProcessCase(t, true)
-	p.link.frames = []domain.ViewerFrame{{SnapshotRequired: true}}
-	proc := p.bind(t, nil)
-	nextOutput(t, proc, public.ErrOutputLost)
+	ctx := p.initiator(t)
+	p.link.offset = 2
+	proc := attachProcess(ctx, t, p.svc, p.execution, 0)
+	if got := readProcessFrame(ctx, t, proc, nil); got.Lost != 2 || got.Offset != 2 || string(got.Data) != "cd" {
+		t.Fatalf("gap frame = %+v, want Lost=2 Offset=2 Data=cd", got)
+	}
 	p.link.readErr = process.ErrBootChanged
-	nextOutput(t, proc, public.ErrWorkspaceRestarted)
+	readProcessFrame(ctx, t, proc, public.ErrWorkspaceRestarted)
 	p.link.readErr = process.ErrNotConnected
-	nextOutput(t, proc, public.ErrWorkspaceOffline)
-	if proc.Offsets()[public.StreamTerminal] != 0 {
-		t.Fatal("gap changed the cursor")
+	readProcessFrame(ctx, t, proc, public.ErrWorkspaceOffline)
+	if proc.Offset() != 4 {
+		t.Fatalf("offset changed after errors: %d", proc.Offset())
 	}
 }
 
 func TestUserProcessLiveEmptyReadsWaitForEvidence(t *testing.T) {
-	for _, pty := range []bool{false, true} {
-		name := "pipes"
-		if pty {
-			name = "pty"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := newProcessCase(t, pty)
-			proc := p.bind(t, nil)
-			p.link.data = nil
-			ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-			defer cancel()
-			var stopped error
-			for _, err := range proc.Output(ctx) {
-				stopped = err
-				break
-			}
-			if !errors.Is(stopped, context.DeadlineExceeded) {
-				t.Fatalf("empty feed incorrectly ended: %v", stopped)
-			}
-			p.complete(t, domain.TerminalResult{Result: domain.ResultLost})
-			nextOutput(t, proc, public.ErrOutcomeUnknown)
-			if state, err := proc.Wait(t.Context()); state != nil || !errors.Is(err, public.ErrOutcomeUnknown) {
-				t.Fatal("lost became an exit status")
-			}
-		})
+	t.Parallel()
+	p := newProcessCase(t, true)
+	ctx := p.initiator(t)
+	proc := attachProcess(ctx, t, p.svc, p.execution, 0)
+	p.link.data = ""
+	read, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
+	defer cancel()
+	var stopped error
+	for _, err := range proc.Output(read) {
+		stopped = err
+		break
+	}
+	if !errors.Is(stopped, context.DeadlineExceeded) {
+		t.Fatalf("empty feed incorrectly ended: %v", stopped)
+	}
+	p.complete(t, domain.ExecutionResult{Result: domain.ResultLost})
+	readProcessFrame(ctx, t, proc, public.ErrOutcomeUnknown)
+	if state, err := proc.Wait(ctx); state != nil || !errors.Is(err, public.ErrOutcomeUnknown) {
+		t.Fatal("lost became an exit status")
 	}
 }
 
 func TestUserProcessDrainAfterExitKeepsTruncationVisible(t *testing.T) {
 	t.Parallel()
-	p := newProcessCase(t, false)
-	proc := p.bind(t, public.Offsets{public.StreamStdout: 2, public.StreamStderr: 3})
-	p.complete(t, domain.TerminalResult{Result: domain.ResultExit, ExitCode: new(int32), StdoutOffset: new(int64(4)), StderrOffset: new(int64(3)), OutputMayBeIncomplete: true})
-	state, err := proc.Wait(t.Context())
+	p := newProcessCase(t, true)
+	ctx := p.initiator(t)
+	proc := attachProcess(ctx, t, p.svc, p.execution, 2)
+	p.complete(t, domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32), StdoutOffset: new(int64(4)), OutputMayBeIncomplete: true})
+	state, err := proc.Wait(ctx)
 	if err != nil || !state.Success() || !state.OutputIncomplete {
 		t.Fatal("output loss changed exit status or became invisible")
 	}
-	if got := nextOutput(t, proc, nil); string(got.Data) != "cd" {
+	if got := readProcessFrame(ctx, t, proc, nil); string(got.Data) != "cd" {
 		t.Fatal(got)
 	}
-	nextOutput(t, proc, public.ErrOutputLost)
+	readProcessFrame(ctx, t, proc, public.ErrOutputLost)
 }
 
-func TestUserProcessRejectsIncompatibleCursorsAndUncertainInput(t *testing.T) {
+func TestUserProcessRejectsInvalidOffsetAndOversizedInput(t *testing.T) {
 	t.Parallel()
 	p := newProcessCase(t, true)
-	for _, from := range []public.Offsets{{public.StreamTerminal: -1}, {public.StreamStderr: 0}} {
-		if _, err := p.svc.BindProcess(p.trm, from, p.principal); !errors.Is(err, public.ErrUnsupported) {
-			t.Fatalf("invalid cursor %v: %v", from, err)
-		}
-	}
-	proc := p.bind(t, nil)
-	if err := proc.Resize(t.Context(), public.TerminalSize{Rows: domain.MaxPTYDimension + 1, Columns: 1}); !errors.Is(err, public.ErrUnsupported) || len(p.link.updates) != 0 {
-		t.Fatal("sent an invalid size")
-	}
-	if err := proc.SendInput(t.Context(), make([]byte, domain.MaxWriteBytes+1)); !errors.Is(err, public.ErrUnsupported) || len(p.daemon.writes) != 0 {
-		t.Fatal("silently split or truncated oversized input")
-	}
-	p.daemon.writeReplies = []writeReply{{outcome: domain.WriteUnknown}, {outcome: domain.WriteUnknown}, {outcome: domain.WriteUnknown}}
-	if err := proc.SendInput(t.Context(), []byte("x")); !errors.Is(err, public.ErrOutcomeUnknown) {
+	ctx := p.initiator(t)
+	ws, err := p.svc.Open(ctx, p.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range p.daemon.writes {
-		if w.WriteID != p.daemon.writes[0].WriteID {
-			t.Fatal("uncertain input replayed as a new write")
-		}
+	if _, err := ws.Attach(ctx, p.execution.ID, -1); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("negative offset = %v, want fs.ErrInvalid", err)
+	}
+	proc := attachProcess(ctx, t, p.svc, p.execution, 0)
+	if err := proc.SendInput(ctx, make([]byte, domain.MaxWriteBytes+1)); !errors.Is(err, public.ErrUnsupported) || len(p.daemon.writes) != 0 {
+		t.Fatal("silently split or truncated oversized input")
 	}
 }
 
-func TestReplacedInteractiveProcessCannotReceiveInputOrResize(t *testing.T) {
+func TestReplacedTerminalCannotReceiveInput(t *testing.T) {
 	t.Parallel()
 	c := newProcessCase(t, true)
-	p := c.bind(t, nil)
-	ctx := t.Context()
-	if _, err := c.db.OpenSuperuser(t).Exec(ctx, `UPDATE public.ws_terminals SET created_at=created_at+interval '1 second' WHERE id=$1`, c.trm.ID.UUID()); err != nil {
-		t.Fatal(err)
+	ctx := c.initiator(t)
+	p := attachProcess(ctx, t, c.svc, c.execution, 0)
+	replacement := c.execution
+	replacement.CreatedAt = replacement.CreatedAt.Add(time.Microsecond)
+	replaceAttempt(ctx, t, c.redis, replacement, c.daemon.epoch)
+	key := spi.ProcessKey{WorkspaceID: c.ID, ExecutionID: c.execution.ID}
+	info, err := c.svc.GetProcess(ctx, key)
+	if err != nil || info.ProcessKey != key || info.Initiator != replacement.Initiator {
+		t.Fatal("fresh lookup did not observe the replacement terminal", err)
 	}
 	if err := p.SendInput(ctx, []byte("must not arrive")); !errors.Is(err, public.ErrProcessNotFound) {
 		t.Fatalf("old writer: %v", err)
 	}
-	if err := p.Resize(ctx, public.TerminalSize{Rows: 80, Columns: 120}); !errors.Is(err, public.ErrProcessNotFound) {
-		t.Fatalf("old viewer: %v", err)
-	}
 	p.Detach()
-	if len(c.link.updates) != 0 || len(c.link.writes) != 0 {
+	if len(c.link.writes) != 0 {
 		t.Fatal("old process handle changed its replacement")
 	}
 }
 
-func TestSequentialPTYReattachmentKeepsViewerHistoryBounded(t *testing.T) {
+func readProcessFrame(ctx context.Context, t *testing.T, proc public.Process, want error) public.Output {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for out, err := range proc.Output(ctx) {
+		if !errors.Is(err, want) || want != nil && (len(out.Data) != 0 || out.Offset != 0 || out.EOF) {
+			t.Fatalf("output = %+v, error = %v, want %v", out, err, want)
+		}
+		return out
+	}
+	t.Fatal("unexpected EOF")
+	return public.Output{}
+}
+
+func TestProcessDispatchRejectsZeroCredential(t *testing.T) {
 	t.Parallel()
-	p := newProcessCase(t, true)
-	var prior process.UpdateViewerInput
-	for range 300 {
-		proc := p.bind(t, nil)
-		if err := proc.Resize(t.Context(), public.TerminalSize{Rows: 30, Columns: 90}); err != nil {
-			t.Fatal(err)
+	p := newWorkspaceCase(t)
+	ctx := tenantMember(t.Context(), p.tenantID)
+	delete(p.daemon.credentials, p.ID)
+	_, err := p.svc.SpawnProcess(ctx, p.ID, public.CommandSpec{Script: "never"})
+	if !errors.Is(err, public.ErrWorkspaceOffline) || len(p.daemon.spawns) != 0 || p.events.Len() != 0 {
+		t.Fatal("a machine without a credential reached the daemon", err)
+	}
+}
+
+func TestKillRechecksOpeningRevisionAfterRegistrationLock(t *testing.T) {
+	t.Parallel()
+	p := newWorkspaceCase(t)
+	id := p.ID
+	ctx, cancel := context.WithTimeout(tenantMember(t.Context(), p.tenantID), 5*time.Second)
+	defer cancel()
+	w, err := p.svc.Open(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := w.Command("once").Spawn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Detach()
+	execution := p.storedExecution(t, p.tenantID, p.daemon.spawns[0].ExecutionID)
+	if execution.ID != handle.ExecutionID() {
+		t.Fatal("handle does not identify the stored attempt")
+	}
+	key := spi.ProcessKey{WorkspaceID: id, ExecutionID: execution.ID}
+	_, err = p.svc.RequestKill(t.Context(), key)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeUnauthenticated)
+
+	err = p.whileHolding(t, func(c context.Context, tx db.Tx) error {
+		record, e := p.store.LockRegistration(c, tx, p.tenantID, id)
+		if e != nil {
+			return e
 		}
-		proc.Detach()
-		updates := p.link.updates
-		if len(updates) != 2 || !updates[1].Detach || updates[1].Session != updates[0].Session || updates[1].ViewerID != updates[0].ViewerID {
-			t.Fatal("missing ordered detach")
+		for _, change := range []domain.Change{domain.Disable, domain.Enable} {
+			if e = record.Apply(change, ""); e != nil {
+				return e
+			}
+			if record, e = p.store.UpdateRegistration(c, tx, record); e != nil {
+				return e
+			}
 		}
-		if prior.Session > 0 && (updates[0].ViewerID != prior.ViewerID || updates[0].Session <= prior.Session) {
-			t.Fatal("reattachment consumed a new slot or accepted an old session")
-		}
-		prior = updates[1]
-		p.link.updates = nil
+		return nil
+	}, func() error { return handle.Kill(ctx) }, func() {})
+	if !errors.Is(err, public.ErrWorkspaceRestarted) || !errors.Is(handle.Kill(ctx), public.ErrWorkspaceRestarted) {
+		t.Fatal("an old handle survived a pause", err)
+	}
+	if p.storedExecution(t, p.tenantID, execution.ID) != execution || len(p.daemon.kills) != 0 || p.events.Len() != 0 {
+		t.Fatal("a stale stop changed the original execution")
+	}
+	fresh, err := p.svc.RequestKill(ctx, key)
+	if err != nil || fresh.Outcome != nil || len(p.daemon.kills) != 1 || p.daemon.kills[0].ExecutionID != execution.ID {
+		t.Fatal("a newly authorized stop did not reach the original execution", err)
 	}
 }

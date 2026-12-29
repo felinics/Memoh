@@ -1,0 +1,340 @@
+// Package toolcli implements server-side commands whose results can be shared
+// with all viewers of a managed execution. Clients submit argv to ToolService.
+package toolcli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"slices"
+	"strings"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	exitUsage       = 64
+	exitData        = 65
+	exitUnavailable = 69
+	exitNoPerm      = 77
+)
+
+const (
+	list      = "list"
+	help      = "help"
+	ask       = "ask"
+	flagJSON  = "--json"
+	listUsage = "Usage: memoh tool list [--json]\n"
+)
+
+// Caller identifies the original operator and execution verified by the server
+// for this call. Only agent starts carry an agent session ID.
+type Caller struct {
+	TenantID, WorkspaceID, ExecutionID uuid.UUID
+	PrincipalID, MemberID              uuid.UUID
+	Origin, AgentSessionID             string
+}
+
+// Result keeps command output separate from diagnostics.
+type Result struct {
+	Stdout, Stderr []byte
+	ExitCode       int
+}
+
+type directory struct {
+	canAsk bool
+	access agentcli.Access
+}
+
+func (c Caller) complete() bool {
+	if c.TenantID == uuid.Nil() || c.WorkspaceID == uuid.Nil() || c.ExecutionID == uuid.Nil() ||
+		c.PrincipalID == uuid.Nil() || c.MemberID == uuid.Nil() {
+		return false
+	}
+	switch c.Origin {
+	case "agent":
+		return strings.TrimSpace(c.AgentSessionID) != ""
+	case "session", "pat", "tenant_api_key":
+		return c.AgentSessionID == ""
+	default:
+		return false
+	}
+}
+
+// UsageError returns a short hint for a request rejected before dispatch.
+func UsageError() Result {
+	return Result{Stderr: []byte("Usage: memoh tool --help\n"), ExitCode: exitUsage}
+}
+
+// InputTooLarge reports that stdin exceeded the request limit.
+func InputTooLarge() Result {
+	return Result{Stderr: []byte("Input too large.\n"), ExitCode: exitData}
+}
+
+// Unavailable reports a failed call without implying access was revoked.
+func Unavailable() Result {
+	return Result{Stderr: []byte("Tool unavailable.\n"), ExitCode: exitUnavailable}
+}
+
+// Denied reports an access refusal without exposing the reason.
+func Denied() Result {
+	return Result{Stderr: []byte("Tool access denied.\n"), ExitCode: exitNoPerm}
+}
+
+// Run accepts managed wire arguments and a separately authorized caller.
+func Run(ctx context.Context, caller Caller, args []string, stdin []byte) Result {
+	return RunWithAsk(ctx, caller, args, stdin, nil)
+}
+
+// IsAsk distinguishes a session operation from optional command discovery.
+func IsAsk(args []string) bool {
+	return len(args) > 0 && args[0] == ask
+}
+
+// RunWithAsk exposes the session commands only with a server-bound capability.
+func RunWithAsk(ctx context.Context, caller Caller, args []string, stdin []byte, invoke AskFunc) Result {
+	return RunManaged(ctx, caller, args, stdin, invoke, agentcli.Access{}, nil)
+}
+
+// RunManaged accepts only capabilities verified by ToolService for this call.
+// The session operator checks the execution again before applying the command.
+func RunManaged(ctx context.Context, caller Caller, args []string, stdin []byte, askFn AskFunc, access agentcli.Access, invoke func(context.Context, op.ManagedRequest) ([]byte, error)) Result {
+	if ctx.Err() != nil {
+		return Unavailable()
+	}
+	if !caller.complete() {
+		return Denied()
+	}
+	agent := caller.Origin == "agent" && caller.PrincipalID == caller.MemberID
+	if !agent {
+		invoke = nil
+	}
+	if invoke == nil {
+		access = agentcli.Access{}
+	}
+	d := directory{canAsk: agent && askFn != nil, access: access}
+	if IsAsk(args) {
+		if !d.canAsk {
+			return Denied()
+		}
+		return runAsk(ctx, args[1:], stdin, askFn)
+	}
+	if len(args) > 0 && !slices.Contains([]string{list, help, "--help"}, args[0]) {
+		return runCommand(ctx, args, stdin, access, invoke)
+	}
+	return d.runShared(args, stdin)
+}
+
+func runCommand(ctx context.Context, args []string, stdin []byte, access agentcli.Access, invoke func(context.Context, op.ManagedRequest) ([]byte, error)) Result {
+	req, err := agentcli.Parse(ctx, args)
+	if err != nil {
+		return invalidCommand()
+	}
+	if invoke == nil || !agentcli.Allowed(req.Path, access) {
+		return Denied()
+	}
+	switch {
+	case agentcli.IsSubmit(req.Path):
+		if len(stdin) != 0 {
+			return unexpectedInput()
+		}
+	case req.File != "":
+		if !validFilePayload(stdin) {
+			return unexpectedInput()
+		}
+		req.Message = string(stdin)
+	case len(stdin) != 0:
+		return unexpectedInput()
+	}
+	data, err := invoke(ctx, toManagedRequest(req))
+	if ctx.Err() != nil || err != nil {
+		if req.Path == agentcli.ProviderTest {
+			if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindInvalidInput {
+				return Result{Stderr: []byte(toolipc.ProviderModelRequired), ExitCode: exitData}
+			}
+		}
+		return commandFailure(ctx, err, unconfirmed(&req))
+	}
+	return commandReceipt(&req, data)
+}
+
+func toManagedRequest(req agentcli.Request) op.ManagedRequest {
+	return op.ManagedRequest{
+		Path: req.Path, Target: req.Target, MessageID: req.MessageID, Provider: req.Provider,
+		Model: req.Model, Message: req.Message, File: req.File, Detail: req.Detail, Description: req.Description,
+		ScheduleID: req.ScheduleID, At: req.At, Cron: req.Cron, PageToken: req.PageToken,
+		CheckMessageID: req.CheckMessageID, Clock: req.Clock, From: req.From, To: req.To,
+		DelaySeconds: req.DelaySeconds, Resume: req.Resume, Enabled: req.Enabled,
+		Limit: req.Limit, First: req.First, Last: req.Last, Count: req.Count, Types: req.Types,
+		ReasoningEffort: req.ReasoningEffort, ServiceTier: req.ServiceTier,
+		ThinkingBudget: req.ThinkingBudget, Protocol: req.Protocol, Before: req.Before,
+		RevertClock: req.RevertClock, CheckMessageIDs: req.CheckMessageIDs,
+		Label: req.Label,
+		Env:   req.Env, Command: req.Command, Args: req.Args, Cwd: req.Cwd, Probe: req.Probe,
+	}
+}
+
+func unconfirmed(req *agentcli.Request) Result {
+	if req.HasSideEffects() {
+		return Result{Stderr: []byte(toolipc.CommandOutcomeUnknown), ExitCode: exitUnavailable}
+	}
+	return Unavailable()
+}
+
+func commandReceipt(req *agentcli.Request, data []byte) Result {
+	// Trust only the operator's typed projection. Reject a broken or oversized
+	// receipt as a whole; a partial result cannot confirm a mutation.
+	if len(data) == 0 || len(data) >= toolipc.MaxStream || (data[0] != '{' && data[0] != '[') ||
+		bytes.ContainsAny(data, "\r\n") || !jsontext.Value(data).IsValid() {
+		return unconfirmed(req)
+	}
+	code := 0
+	if req.Path == agentcli.ProviderTest {
+		var probe struct {
+			ProviderID string `json:"provider_id"`
+			OK         *bool  `json:"ok"`
+		}
+		if err := json.Unmarshal(data, &probe, json.RejectUnknownMembers(true)); err != nil || probe.ProviderID != req.Provider || probe.OK == nil {
+			return unconfirmed(req)
+		}
+		if !*probe.OK {
+			code = 1
+		}
+	}
+	return Result{Stdout: append(data, '\n'), ExitCode: code}
+}
+
+func commandFailure(ctx context.Context, err error, unknown Result) Result {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	if ok {
+		if ae.Code == op.CodeManagedAskOutcomeUnknown {
+			return unknown
+		}
+		switch ae.Kind {
+		case apperr.KindPermissionDenied, apperr.KindUnauthenticated, apperr.KindNotFound:
+			return Denied()
+		case apperr.KindInvalidInput:
+			if ae.Code == "workspace.invalid_file" {
+				return unexpectedInput()
+			}
+			return UsageError()
+		default:
+		}
+	}
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return unknown
+	}
+	return Unavailable()
+}
+
+func invalidCommand() Result {
+	return Result{Stderr: []byte(ManagedUsage(false)), ExitCode: exitUsage}
+}
+
+func unexpectedInput() Result {
+	return Result{Stderr: []byte("Unexpected input.\n"), ExitCode: exitData}
+}
+
+// Only exact command forms may select fixed responses. Never echo input or
+// pass the caller's identity into shared output.
+func (d directory) runShared(args []string, stdin []byte) Result {
+	var output string
+	switch {
+	case slices.Equal(args, []string{list}), slices.Equal(args, []string{list, flagJSON}):
+		output = d.list(len(args) == 2)
+	case slices.Equal(args, []string{"--help"}), slices.Equal(args, []string{help}):
+		output = ManagedUsage(d.canAsk, d.access)
+	case slices.Equal(args, []string{help, "--stdin"}):
+		return d.stdinHelp(string(stdin))
+	case len(args) >= 2 && args[0] == help:
+		output = d.topicHelp(args[1:])
+	}
+	if output == "" {
+		return invalidCommand()
+	}
+	if len(stdin) != 0 {
+		return unexpectedInput()
+	}
+	if len(output) > toolipc.MaxStream {
+		return Unavailable()
+	}
+	return Result{Stdout: []byte(output)}
+}
+
+func (d directory) list(asJSON bool) string {
+	names := d.names()
+	slices.Sort(names)
+	if !asJSON {
+		return strings.Join(names, "\n") + "\n"
+	}
+	data, err := json.Marshal(names)
+	if err != nil {
+		return ""
+	}
+	return string(data) + "\n"
+}
+
+func (d directory) names() []string {
+	names := []string{list, help}
+	if d.canAsk {
+		names = []string{ask, list, help}
+	}
+	return slices.Concat(names, agentcli.Domains(d.access))
+}
+
+func (d directory) helpUsage() string {
+	return "memoh tool help [" + strings.Join(d.names(), "|") + "]\n       memoh tool help --stdin\n"
+}
+
+func (d directory) stdinHelp(input string) Result {
+	name, crlf := strings.CutSuffix(input, "\r\n")
+	if !crlf {
+		name = strings.TrimSuffix(name, "\n")
+	}
+	if text := d.topicHelp([]string{name}); text != "" && len(text) <= toolipc.MaxStream {
+		return Result{Stdout: []byte(text)}
+	}
+	return Result{Stderr: []byte("Expected one command name on stdin.\n"), ExitCode: exitData}
+}
+
+func (d directory) topicHelp(path []string) string {
+	switch {
+	case slices.Equal(path, []string{list}):
+		return listUsage + "List available commands, one per line or as a JSON array.\n"
+	case slices.Equal(path, []string{help}):
+		return "Usage: " + d.helpUsage() + "Read one command name from stdin with --stdin.\n"
+	case d.canAsk && slices.Equal(path, []string{ask}):
+		return askHelp
+	default:
+		return agentcli.Help(path, d.access)
+	}
+}
+
+// ManagedUsage projects the managed command set without invoking a command.
+// Clients without agent command discovery retain the original help surface.
+func ManagedUsage(canAsk bool, access ...agentcli.Access) string {
+	d := directory{canAsk: canAsk}
+	if len(access) == 1 {
+		d.access = access[0]
+	}
+	usage := listUsage + "       " + d.helpUsage() + "       memoh tool --help\n"
+	if canAsk {
+		usage += askUsage
+	}
+	return usage + agentcli.Usage(d.access)
+}
+
+// ManagedHint describes the optional managed memoh CLI available alongside regular shell commands.
+func ManagedHint(canAsk bool) string {
+	hint := "The managed `memoh` CLI is also available in this shell (run `memoh tool list` or `memoh tool help` for available `memoh` subcommands)."
+	if canAsk {
+		hint += " Use `memoh ask create` to ask the user in this session."
+	}
+	return hint
+}

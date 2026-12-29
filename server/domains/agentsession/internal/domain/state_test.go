@@ -13,7 +13,10 @@ import (
 func TestProjectStateFromGroup(t *testing.T) {
 	awaitDeadline := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
 	normalCall := domain.PendingToolCall{InstanceID: "ti-1", CallID: "c1", Name: "run_cmd"}
-	awaitCall := domain.PendingToolCall{InstanceID: "ti-2", CallID: "c2", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &awaitDeadline}
+	awaitCall := domain.PendingToolCall{
+		InstanceID: "ti-2", CallID: "c2", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d2", TimeoutAt: &awaitDeadline,
+	}
 
 	rec := func(ci int64, part int32, p domain.CommitPayload) domain.CommitRecord {
 		return domain.CommitRecord{
@@ -120,7 +123,7 @@ func TestProjectStateFromGroup(t *testing.T) {
 		},
 		{
 			name:      "Work.Event maps to UserMessage",
-			group:     []domain.CommitRecord{rec(10, 0, domain.TerminalExitedPayload{TerminalID: "t1"})},
+			group:     []domain.CommitRecord{rec(10, 0, domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1", ExecutionID: "exec_1", Status: "outcome_unknown"})},
 			wantStage: domain.StateStageUserMessage,
 		},
 	}
@@ -141,13 +144,277 @@ func TestProjectStateFromGroup(t *testing.T) {
 	}
 }
 
+func TestExecutionWaitKeepsOriginalInvocation(t *testing.T) {
+	deadline := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	start := domain.PendingToolCall{
+		InstanceID: "i1", CallID: "c1", ItemID: "item", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
+		Signature: "sig", OutputIndex: new(0), Arguments: jsontext.Value(`{"script":"pwd"}`),
+		Raw: jsontext.Value(`{"n":9007199254740993}`), Extra: jsontext.Value(`{"future":true}`),
+	}
+	bound := start
+	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "ws_1", "exec_1", "d1"
+	bound.TimeoutAt = &deadline
+	wait := bound
+	wait.Kind = domain.PendingCallKindAwaitExecution
+	if !start.SameInvocation(bound) || !bound.SameInvocation(wait) || !start.SameInvocation(wait) || !domain.ToolCallMatchesPending(wait.ToolCall(), start) {
+		t.Fatal("binding and waiting must retain the original tool descriptor")
+	}
+	if start.Equal(bound) || bound.Equal(wait) || wait.SameInvocation(bound) || bound.SameInvocation(start) {
+		t.Fatal("a stale start cannot settle or replace a registered wait")
+	}
+	for _, change := range []func(*domain.PendingToolCall){
+		func(c *domain.PendingToolCall) { c.WorkspaceID = "ws_2" },
+		func(c *domain.PendingToolCall) { c.ExecutionID = "exec_2" },
+		func(c *domain.PendingToolCall) { c.DispatchID = "d2" },
+		func(c *domain.PendingToolCall) { c.TimeoutAt = new(deadline.Add(time.Second)) },
+		func(c *domain.PendingToolCall) { c.InstanceID = "i2" },
+		func(c *domain.PendingToolCall) { c.Arguments = jsontext.Value(`{"script":"ls"}`) },
+		func(c *domain.PendingToolCall) { c.Raw = jsontext.Value(`{"n":9007199254740992}`) },
+		func(c *domain.PendingToolCall) { c.Signature = "other" },
+		func(c *domain.PendingToolCall) { c.OutputIndex = new(1) },
+		func(c *domain.PendingToolCall) { c.Extra = nil },
+	} {
+		changed := wait
+		change(&changed)
+		if bound.SameInvocation(changed) || wait.Equal(changed) {
+			t.Fatalf("accepted a changed execution or invocation: %+v", changed)
+		}
+	}
+	event := domain.PendingToolCall{
+		InstanceID: "i2", CallID: "c1", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d2", TimeoutAt: &deadline,
+		Arguments: jsontext.Value(`{"execution_id":"exec_1","yield_time_ms":30000}`),
+	}
+	for _, c := range []domain.PendingToolCall{start, bound, wait, event} {
+		if err := c.Validate(); err != nil {
+			t.Fatalf("%s: %v", c.Kind, err)
+		}
+		wantWait := c.Kind != domain.PendingCallKindStartExecution
+		if c.IsAwaitCall() != wantWait || c.MatchesExecution("ws_1", "exec_1") != wantWait ||
+			c.MatchesExecution("ws_2", "exec_1") || c.MatchesExecution("ws_1", "exec_2") {
+			t.Fatalf("unexpected execution match for %+v", c)
+		}
+	}
+}
+
+func TestReadOutputDispatchNeverParks(t *testing.T) {
+	t.Parallel()
+	checkNonWaitingDispatch(t, domain.PendingToolCall{
+		InstanceID: "i1", CallID: "c1", Name: "read_output", Kind: domain.PendingCallKindReadOutput,
+		Arguments: jsontext.Value(`{"execution_id":"exec_1","offset":9007199254740993}`),
+	})
+}
+
+func TestWriteStdinDispatchNeverParksAndSharesSingleClaimSlot(t *testing.T) {
+	t.Parallel()
+	write := domain.PendingToolCall{
+		InstanceID: "i1", CallID: "c1", Name: "write_stdin", Kind: domain.PendingCallKindWriteStdin,
+		Arguments: jsontext.Value(`{"execution_id":"exec_1","data":"ok"}`),
+	}
+	checkNonWaitingDispatch(t, write)
+	boundWrite := write
+	boundWrite.WorkspaceID, boundWrite.ExecutionID, boundWrite.DispatchID = "ws_1", "exec_1", "d1"
+	boundStart := domain.PendingToolCall{
+		InstanceID: "i2", CallID: "c2", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d2",
+		Arguments: jsontext.Value(`{"script":"pwd"}`),
+	}
+	boundStop := domain.PendingToolCall{
+		InstanceID: "i3", CallID: "c3", Name: "stop_execution", Kind: domain.PendingCallKindStopExecution,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d3",
+		Arguments: jsontext.Value(`{"execution_id":"exec_1"}`),
+	}
+	boundPatch := domain.PendingToolCall{
+		InstanceID: "i4", CallID: "c4", Name: "apply_patch", Kind: domain.PendingCallKindApplyPatch,
+		WorkspaceID: "ws_1", DispatchID: "d4",
+		Arguments: jsontext.Value(`{"patch":"draft\n"}`),
+	}
+	boundCalls := []domain.PendingToolCall{boundWrite, boundStart, boundStop, boundPatch}
+	for i := range boundCalls {
+		for j := i + 1; j < len(boundCalls); j++ {
+			if (domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{boundCalls[i], boundCalls[j]}}).Validate() == nil {
+				t.Fatalf("allowed two bound mutating calls together: %s and %s", boundCalls[i].Kind, boundCalls[j].Kind)
+			}
+		}
+	}
+	unboundSibling := write
+	unboundSibling.InstanceID, unboundSibling.CallID = "i5", "c5"
+	if err := (domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{boundWrite, unboundSibling}}).Validate(); err != nil {
+		t.Fatalf("bound write must preserve unbound sibling: %v", err)
+	}
+	readSibling := domain.PendingToolCall{
+		InstanceID: "i6", CallID: "c6", Name: "read_output", Kind: domain.PendingCallKindReadOutput,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d6",
+		Arguments: jsontext.Value(`{"execution_id":"exec_1"}`),
+	}
+	if err := (domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{boundWrite, readSibling}}).Validate(); err != nil {
+		t.Fatalf("read-only dispatch must not collide with claim slot: %v", err)
+	}
+}
+
+func TestStopExecutionDispatchNeverParks(t *testing.T) {
+	t.Parallel()
+	checkNonWaitingDispatch(t, domain.PendingToolCall{
+		InstanceID: "i1", CallID: "c1", Name: "stop_execution", Kind: domain.PendingCallKindStopExecution,
+		Arguments: jsontext.Value(`{"execution_id":"exec_1"}`),
+	})
+}
+
+func TestPatchRecoveryKeepsOneFileDispatch(t *testing.T) {
+	t.Parallel()
+	request := domain.PendingToolCall{
+		InstanceID: "i1", CallID: "c1", Name: "apply_patch", Kind: domain.PendingCallKindApplyPatch,
+		Arguments: jsontext.Value(`{"patch":"draft\n"}`),
+	}
+	bound := request
+	bound.WorkspaceID, bound.DispatchID = "ws_1", "d1"
+	if !request.SameInvocation(bound) || bound.SameInvocation(request) || !domain.ToolCallMatchesPending(bound.ToolCall(), request) {
+		t.Fatal("a patch can acquire its binding once, never lose it")
+	}
+	sibling := request
+	sibling.InstanceID, sibling.CallID = "i2", "c2"
+	for _, call := range []domain.PendingToolCall{request, bound} {
+		snapshot := domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call, sibling}}
+		kind, raw, err := domain.MarshalCommitPayload(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := domain.UnmarshalCommitPayload(kind, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, ok := restored.(domain.PendingToolsSnapshotPayload)
+		if !ok {
+			t.Fatalf("expected pending tools snapshot, got %T", restored)
+		}
+		state := domain.ProjectStateFromGroup(pending, 1, nil)
+		if state.Stage != domain.StateStageToolPending || state.CanPark(true) || len(state.PendingCalls) != 2 ||
+			!call.Equal(state.PendingCalls[0]) || !sibling.Equal(state.PendingCalls[1]) || call.RequiresExecutionOrigin() || call.IsAwaitCall() {
+			t.Fatal("recovery must preserve both patch instances without an execution wait")
+		}
+		for _, change := range []func(*domain.PendingToolCall){
+			func(c *domain.PendingToolCall) { c.Kind = domain.PendingCallKindTool },
+			func(c *domain.PendingToolCall) { c.Name = "spawn_script" },
+			func(c *domain.PendingToolCall) { c.ExecutionID = "exec_1" },
+			func(c *domain.PendingToolCall) { c.TimeoutAt = new(time.Unix(100, 0)) },
+			func(c *domain.PendingToolCall) { c.AwaitMeta = jsontext.Value(`{}`) },
+			func(c *domain.PendingToolCall) { c.ImmediateOutcome = jsontext.Value(`{}`) },
+			func(c *domain.PendingToolCall) { c.WorkspaceID = " " },
+			func(c *domain.PendingToolCall) { c.DispatchID = " " },
+		} {
+			invalid := call
+			change(&invalid)
+			if invalid.Validate() == nil {
+				t.Fatal("accepted invalid patch binding")
+			}
+		}
+	}
+	for _, change := range []func(*domain.PendingToolCall){
+		func(c *domain.PendingToolCall) { c.WorkspaceID = "ws_2" },
+		func(c *domain.PendingToolCall) { c.DispatchID = "d2" },
+		func(c *domain.PendingToolCall) { c.Arguments = jsontext.Value(`{"patch":"changed"}`) },
+	} {
+		changed := bound
+		change(&changed)
+		if bound.SameInvocation(changed) {
+			t.Fatal("a bound patch cannot change its dispatch, workspace or text")
+		}
+	}
+	sibling.WorkspaceID, sibling.DispatchID = "ws_1", "d2"
+	if (domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{bound, sibling}}).Validate() == nil {
+		t.Fatal("two patches cannot compete for the session's send receipt")
+	}
+}
+
+func checkNonWaitingDispatch(t *testing.T, request domain.PendingToolCall) {
+	t.Helper()
+	bound := request
+	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "ws_1", "exec_1", "d1"
+	if !request.SameInvocation(bound) || bound.SameInvocation(request) || bound.Equal(request) || !domain.ToolCallMatchesPending(bound.ToolCall(), request) {
+		t.Fatalf("%s may acquire its own dispatch once without changing the invocation", request.Name)
+	}
+	wait := domain.PendingToolCall{
+		InstanceID: "i2", CallID: "c2", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+		WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d2", TimeoutAt: new(time.Unix(100, 0)),
+	}
+	for _, call := range []domain.PendingToolCall{request, bound} {
+		snapshot := domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{wait, call}}
+		if err := snapshot.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		state := domain.ProjectStateFromGroup(snapshot, 1, nil)
+		if !call.RequiresExecutionOrigin() || call.IsAwaitCall() || call.MatchesExecution("ws_1", "exec_1") || state.Stage != domain.StateStageToolPending || state.CanPark(true) {
+			t.Fatalf("%s must require a start and stay runnable beside a wait for the same execution", call.Name)
+		}
+		for _, change := range []func(*domain.PendingToolCall){
+			func(c *domain.PendingToolCall) { c.Name = "spawn_script" },
+			func(c *domain.PendingToolCall) { c.TimeoutAt = wait.TimeoutAt },
+			func(c *domain.PendingToolCall) { c.AwaitMeta = jsontext.Value(`{}`) },
+			func(c *domain.PendingToolCall) { c.ImmediateOutcome = jsontext.Value(`{}`) },
+		} {
+			invalid := call
+			change(&invalid)
+			if invalid.Validate() == nil {
+				t.Fatalf("accepted invalid %s: %+v", call.Name, invalid)
+			}
+		}
+		for _, kind := range []domain.PendingCallKind{
+			"", domain.PendingCallKindTool, domain.PendingCallKindStartExecution, domain.PendingCallKindAwaitExecution,
+			domain.PendingCallKindAwaitEvent, domain.PendingCallKindReadOutput, domain.PendingCallKindStopExecution,
+		} {
+			if kind == call.Kind {
+				continue
+			}
+			changed := call
+			changed.Kind = kind
+			if changed.Validate() == nil || call.SameInvocation(changed) || changed.SameInvocation(bound) {
+				t.Fatalf("%s cannot be reclassified as %q", call.Name, kind)
+			}
+		}
+	}
+	changed := bound
+	changed.DispatchID = wait.DispatchID
+	if bound.SameInvocation(changed) {
+		t.Fatalf("%s cannot adopt a sibling's dispatch", bound.Name)
+	}
+}
+
+func TestExecutionWaitRejectsIncompleteBindings(t *testing.T) {
+	deadline := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		call domain.PendingToolCall
+	}{
+		{"unregistered start wait", domain.PendingToolCall{Name: "spawn_script", Kind: domain.PendingCallKindAwaitExecution}},
+		{"unregistered execution deadline", domain.PendingToolCall{Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &deadline, Arguments: jsontext.Value(`{"execution_id":"exec_1"}`)}},
+		{"missing workspace", domain.PendingToolCall{Name: "spawn_script", Kind: domain.PendingCallKindAwaitExecution, ExecutionID: "exec_1", DispatchID: "d1"}},
+		{"missing dispatch", domain.PendingToolCall{Name: "await_event", Kind: domain.PendingCallKindAwaitEvent, WorkspaceID: "ws_1", ExecutionID: "exec_1", TimeoutAt: &deadline}},
+		{"read without workspace", domain.PendingToolCall{Name: "read_output", Kind: domain.PendingCallKindReadOutput, ExecutionID: "exec_1", DispatchID: "d1"}},
+		{"read without execution", domain.PendingToolCall{Name: "read_output", Kind: domain.PendingCallKindReadOutput, WorkspaceID: "ws_1", DispatchID: "d1"}},
+		{"read without dispatch", domain.PendingToolCall{Name: "read_output", Kind: domain.PendingCallKindReadOutput, WorkspaceID: "ws_1", ExecutionID: "exec_1"}},
+		{"stop without workspace", domain.PendingToolCall{Name: "stop_execution", Kind: domain.PendingCallKindStopExecution, ExecutionID: "exec_1", DispatchID: "d1"}},
+		{"stop without execution", domain.PendingToolCall{Name: "stop_execution", Kind: domain.PendingCallKindStopExecution, WorkspaceID: "ws_1", DispatchID: "d1"}},
+		{"stop without dispatch", domain.PendingToolCall{Name: "stop_execution", Kind: domain.PendingCallKindStopExecution, WorkspaceID: "ws_1", ExecutionID: "exec_1"}},
+		{"ordinary tool with dispatch", domain.PendingToolCall{Name: "run", Kind: domain.PendingCallKindTool, WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d1"}},
+		{"wrong descriptor", domain.PendingToolCall{Name: "await_event", Kind: domain.PendingCallKindAwaitExecution, WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d1"}},
+	} {
+		tc.call.InstanceID, tc.call.CallID = "i1", "c1"
+		if err := tc.call.Validate(); err == nil {
+			t.Errorf("%s: invalid pending call accepted", tc.name)
+		}
+	}
+}
+
 func TestValidateAndNormalizeCommitBatch(t *testing.T) {
 	awaitDeadline := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
 	normalPending := func() ([]domain.PendingToolCall, error) {
 		return []domain.PendingToolCall{{InstanceID: "ti-c1", CallID: "c1", Name: "run"}}, nil
 	}
 	awaitPending := func() ([]domain.PendingToolCall, error) {
-		return []domain.PendingToolCall{{InstanceID: "ti-a1", CallID: "a1", Name: "await", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &awaitDeadline}}, nil
+		return []domain.PendingToolCall{{
+			InstanceID: "ti-a1", CallID: "a1", Name: "await_event", Kind: domain.PendingCallKindAwaitEvent,
+			WorkspaceID: "ws_1", ExecutionID: "exec_1", DispatchID: "d1", TimeoutAt: &awaitDeadline,
+		}}, nil
 	}
 
 	// Completion with open pending calls requests an automatic empty Snapshot.PendingTools reset.

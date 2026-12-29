@@ -95,7 +95,7 @@ type Config struct {
 	Password config.Secret `json:"password,omitzero" doc:"Optional Redis authentication password (prefer MEMOH_REDIS__PASSWORD or _FILE secret injection)"`
 	// DB selects the logical Redis database index (must be 0 in cluster mode).
 	DB int `json:"db,omitzero" doc:"Logical Redis database index (must be 0 in cluster mode; default 0)"`
-	// KeyPrefix namespaces keys created via Client.Key.
+	// KeyPrefix namespaces keys created via Client.Key. Cluster prefixes must leave hash tags to the keys.
 	KeyPrefix string `json:"key_prefix" doc:"Namespace prefix prepended to keys and Pub/Sub channels (default \"memoh:\")"`
 	// TLSEnabled enables TLS transport encryption to Redis nodes.
 	TLSEnabled bool `json:"tls_enabled,omitzero" doc:"Enable TLS transport encryption (required outside dev when strict TLS is active)"`
@@ -307,13 +307,9 @@ func (c Config) appendTopologyErrors(errs *[]error) {
 }
 
 func (c Config) appendModeErrors(errs *[]error) {
-	mode := c.Mode
-	if mode == "" {
-		mode = ModeStandalone
-	}
 	hasMasterName := strings.TrimSpace(c.MasterName) != ""
 	hasSentinelAuth := strings.TrimSpace(c.SentinelUsername) != "" || !c.SentinelPassword.IsEmpty()
-	switch mode {
+	switch c.resolvedMode() {
 	case ModeStandalone:
 		if len(c.Addrs) > 1 {
 			*errs = append(*errs, errors.New("redis: standalone mode requires a single address (set mode=cluster or mode=sentinel for multiple addrs)"))
@@ -325,6 +321,9 @@ func (c Config) appendModeErrors(errs *[]error) {
 			*errs = append(*errs, errors.New("redis: sentinel_username and sentinel_password require mode=sentinel"))
 		}
 	case ModeCluster:
+		if strings.ContainsAny(c.KeyPrefix, "{}") {
+			*errs = append(*errs, errors.New("redis: key_prefix must not contain '{' or '}' in cluster mode"))
+		}
 		if hasMasterName {
 			*errs = append(*errs, errors.New("redis: master_name is forbidden in cluster mode"))
 		}
@@ -534,19 +533,20 @@ func (c *Client) buildRueidisOption() rueidis.ClientOption {
 	dialer := net.Dialer{Timeout: c.cfg.DialTimeout, KeepAlive: pingInterval}
 	// ConnLifetime is intentionally omitted so rueidis never emits errConnExpired and replays
 	// non-idempotent commands (INCR, PUBLISH, Lua scripts) across connection rotation.
+	// Leave PipelineMultiplex at 0 (rueidis default: up to 4 multiplexed pipes per node) so
+	// concurrent commands spread across TCP connections while noreply SUBSCRIBE stays pinned to pipe 0.
 	opt := rueidis.ClientOption{
-		InitAddress:       slices.Clone(c.cfg.Addrs),
-		Username:          c.cfg.Username,
-		Password:          c.cfg.Password.ExposeSecret(),
-		SelectDB:          c.cfg.DB,
-		TLSConfig:         c.tlsCfg,
-		Dialer:            dialer,
-		ConnWriteTimeout:  ioTimeout,
-		ClientSetInfo:     rueidis.DisableClientSetInfo,
-		DisableCache:      true,
-		PipelineMultiplex: -1,
-		RetryDelay:        c.retryDelayFunc(),
-		DialCtxFn:         c.dialWithClose,
+		InitAddress:      slices.Clone(c.cfg.Addrs),
+		Username:         c.cfg.Username,
+		Password:         c.cfg.Password.ExposeSecret(),
+		SelectDB:         c.cfg.DB,
+		TLSConfig:        c.tlsCfg,
+		Dialer:           dialer,
+		ConnWriteTimeout: ioTimeout,
+		ClientSetInfo:    rueidis.DisableClientSetInfo,
+		DisableCache:     true,
+		RetryDelay:       c.retryDelayFunc(),
+		DialCtxFn:        c.dialWithClose,
 	}
 	switch c.cfg.resolvedMode() {
 	case ModeSentinel:

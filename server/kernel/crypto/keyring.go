@@ -13,6 +13,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -43,11 +44,17 @@ type SealedEnvelope struct {
 	CT string `json:"ct"`
 }
 
+type keyringAEADKey struct {
+	keyID   string
+	purpose string
+}
+
 // Keyring is an immutable, versioned AES-256-GCM key ring supporting seamless key rotation
 // and per-(kid, purpose) subkey derivation via HKDF-SHA256.
 type Keyring struct {
 	currentID string
 	keys      map[string][]byte
+	gcmCache  sync.Map // map[keyringAEADKey]cipher.AEAD
 }
 
 // NewKeyring constructs an immutable Keyring with an active signing/encryption key (currentID, currentKey)
@@ -164,6 +171,12 @@ func (k *Keyring) Decrypt(purpose string, env SealedEnvelope, aad string) ([]byt
 }
 
 func (k *Keyring) deriveGCM(keyID, purpose string) (cipher.AEAD, error) {
+	cacheKey := keyringAEADKey{keyID: keyID, purpose: purpose}
+	if cached, ok := k.gcmCache.Load(cacheKey); ok {
+		if aead, valid := cached.(cipher.AEAD); valid {
+			return aead, nil
+		}
+	}
 	rootKey, ok := k.keys[keyID]
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownKeyID, keyID)
@@ -180,6 +193,10 @@ func (k *Keyring) deriveGCM(keyID, purpose string) (cipher.AEAD, error) {
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
 		return nil, fmt.Errorf("crypto: init AES-256-GCM: %w", err)
+	}
+	actual, _ := k.gcmCache.LoadOrStore(cacheKey, gcm)
+	if aead, valid := actual.(cipher.AEAD); valid {
+		return aead, nil
 	}
 	return gcm, nil
 }

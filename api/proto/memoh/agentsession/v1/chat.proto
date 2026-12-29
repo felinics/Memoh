@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package memoh.agentsession.v1;
 
+import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
@@ -14,12 +15,21 @@ message WatchTurnRequest {
   string after_offset = 3;
 }
 
-// StopTurnRequest targets one submission, never a later turn on the same conversation.
+// SessionTurnTarget identifies one parked or active turn by revision and turn clock.
+message SessionTurnTarget {
+  int64 revert_clock = 1;
+  int64 turn_clock = 2;
+}
+
+// StopTurnRequest targets either one submission message_id or one parked/active
+// turn via target_turn, never a later turn on the same conversation.
 message StopTurnRequest {
   string conversation_id = 1;
   string message_id = 2;
   // Omit for cancellation. A nonblank message explicitly fails the target turn.
   optional string failure_message = 3;
+  // Target a parked or system-awakened turn when no customer active_message_id is visible.
+  SessionTurnTarget target_turn = 4;
 }
 
 // Cancellation is asynchronous. Read the final outcome from GetConversation.
@@ -42,13 +52,88 @@ message SubmitControlRequest {
     ChatCompact compact = 6;
     ChatProgress progress = 9;
     ChatInput input = 10;
+    SubmitAskResponse submit_ask_response = 11;
   }
+}
+
+message AskOption {
+  string label = 1;
+  string description = 2;
+}
+
+message AskQuestion {
+  string id = 1;
+  string header = 2;
+  string question = 3;
+  repeated AskOption options = 4;
+  bool is_multi_select = 5;
+  bool is_secret = 6;
+}
+
+message PendingAsk {
+  int64 ask_id = 1;
+  repeated AskQuestion questions = 2;
+}
+
+message QuestionAnswer {
+  repeated string answers = 1;
+  optional string user_note = 2;
+  bool skipped = 3;
+}
+
+message SubmitAskResponse {
+  int64 ask_id = 1;
+  optional int64 expected_revert_clock = 2;
+  map<string, QuestionAnswer> answers = 3;
+}
+
+// A non-skipped secret answer has neither choices nor a note in history.
+message AnsweredAsk {
+  PendingAsk form = 1;
+  map<string, QuestionAnswer> answers = 2;
+  string message_id = 3;
 }
 
 // Identifies the admitted command. Use these IDs to watch its result.
 message SubmitControlResponse {
   string conversation_id = 1;
   string message_id = 2;
+}
+
+// ChatAttachment describes a single image or file attachment on a chat message.
+message ChatAttachment {
+  // Kind is "image" or "file".
+  string kind = 1;
+  // Validated MIME type (e.g. "image/png", "application/pdf", "text/plain").
+  string mime_type = 2;
+  // Display filename for the attachment.
+  string name = 3;
+  // Inline data URL when media storage is not used, or omitted when storage_key is set.
+  string url = 4;
+  // Byte length of the attachment payload when known.
+  int64 size_bytes = 5;
+  // Tenant-scoped object storage key returned by UploadAttachment.
+  string storage_key = 6;
+}
+
+message UploadAttachmentRequest {
+  string filename = 1;
+  string content_type = 2;
+  bytes data = 3;
+}
+
+message UploadAttachmentResponse {
+  ChatAttachment attachment = 1;
+}
+
+message GetAttachmentRequest {
+  string storage_key = 1;
+}
+
+message GetAttachmentResponse {
+  bytes data = 1;
+  string mime_type = 2;
+  string name = 3;
 }
 
 // Start a turn or append to the active turn. Only the first input of a new
@@ -59,6 +144,12 @@ message ChatInput {
   string model = 3;
   optional string reasoning_effort = 4;
   optional string service_tier = 5;
+  // Only the first input can bind a workspace. Each operation still requires authorization.
+  optional string workspace_id = 6;
+  // Only valid with workspace_id on the first input. Defaults to ".".
+  optional string working_directory = 7;
+  // Optional validated image or file attachments submitted with this message.
+  repeated ChatAttachment attachments = 8;
 }
 
 message ChatResume {}
@@ -70,8 +161,18 @@ message ChatConfig {
   optional int32 thinking_budget_tokens = 4;
   // Required. False applies the change without continuing inference.
   optional bool resume = 5;
-  // Omit for no explicit change. Send "default" to return to standard service.
+  // Omission keeps the preference for the same provider, protocol and model,
+  // but resets it if any of them changes. Sending "" alone clears the preference:
+  // observations show "" and subsequent requests omit service_tier.
+  // "default" explicitly requests standard service. Nonempty values require
+  // OpenAI Responses; other tiers must also be advertised by the selected model.
   optional string service_tier = 6;
+  // Optional workspace binding update. Set clear_workspace to remove the binding.
+  optional string workspace_id = 7;
+  // Working directory for the bound workspace. Defaults to "." when binding a workspace.
+  optional string working_directory = 8;
+  // Explicitly clears the workspace binding when true.
+  bool clear_workspace = 9;
 }
 
 message ChatCompact {
@@ -94,25 +195,28 @@ message WatchTurnResponse {
 
   oneof event {
     string text_delta = 13;
+    // Provisional reasoning text. Append separately from text_delta.
+    string reasoning_delta = 14;
     ChatTool tool = 2;
     // A successful turn may complete several commands.
     int64 completed_turn_clock = 3;
     ControlApplied control_applied = 12;
     // A committed customer notice, not the provider's diagnostic.
     string failure_notice = 8;
-    // Retire all text previews for this request once history reaches this
-    // commit group, even if the request produced no visible text.
+    // Retire all text and reasoning previews for this request once history
+    // reaches this commit group, even if the request produced no visible output.
     int64 request_commit_index = 9;
   }
   // One-based within this turn. Keep provisional replies from different model calls separate.
   int32 request_index = 4;
-  // Native text item index within the request. Not a tool or history position.
+  // Stable preview item index within this request. The adapter assigns
+  // distinct indexes when the provider omits them. Not a history position.
   int64 output_index = 5;
   // Pass the last nonempty offset to WatchTurn after applying the event.
   string offset = 7;
   // Commit group of this tool result. Zero while the invocation is pending.
   int64 tool_commit_index = 10;
-  // History head used to generate this text delta, including any preflight
+  // History head used to generate this text or reasoning delta, including any preflight
   // compaction or retry. Unlike request_commit_index, this is not a receipt.
   int64 request_base_commit_index = 11;
 }
@@ -133,6 +237,8 @@ message GetConversationRequest {
   optional int64 known_head_commit_index = 4;
   // Check these user message IDs against the same snapshot, independently of paging.
   repeated string check_message_ids = 5;
+  // Include the latest visible segments of the open work group on a fresh head.
+  bool include_open_work = 6;
 }
 
 // The history window and checked message IDs refer to the head in state.
@@ -148,6 +254,8 @@ message GetConversationResponse {
   bool unchanged = 9;
   // Subset of check_message_ids already persisted, even on an unchanged read.
   repeated string recorded_message_ids = 18;
+  // Current pending forms, independent of the latest window and its unchanged flag.
+  repeated PendingAsk pending_asks = 20;
 }
 
 // Replace the whole observation, including empty fields. The revision and
@@ -189,6 +297,8 @@ message ObservedTool {
   string instance_id = 1;
   string name = 2;
   bool is_error = 5;
+  // Public single-line intent label, never raw arguments or results.
+  string title = 6;
 }
 
 message ObservedSettings {
@@ -198,6 +308,8 @@ message ObservedSettings {
   string reasoning_effort = 4;
   int64 thinking_budget_tokens = 5;
   string service_tier = 6;
+  string workspace_id = 7;
+  string working_directory = 8;
 }
 
 // Absent token counts were not reported. No provider metadata is included.
@@ -223,25 +335,98 @@ message GetChatWorkRequest {
   int64 expected_revert_clock = 2;
   ChatPosition first = 3;
   ChatPosition last = 4;
+  // Return progress summaries and only the direct work after the last note.
+  // Omit to read individual items in an expanded note, oldest first.
+  bool segmented = 5;
+  // Exclusive upper bound for older segments. Keep first and last fixed.
+  ChatPosition before = 6;
 }
 
 message GetChatWorkResponse {
   repeated ChatItem items = 1;
   // First unread position within the original interval, if any.
   ChatPosition next_first = 2;
+  // True only when the server applied the requested segmentation.
+  bool segmented = 3;
+  // Older segments exist. Use this as before, never as next_first.
+  ChatPosition next_before = 4;
 }
 
 message ChatUserMessage {
   string message_id = 1;
   string text = 2;
+  repeated ChatAttachment attachments = 3;
 }
 
-// ChatWorkGroup summarizes displayable work without loading its payloads.
+// ChatScheduleEvent represents a fired schedule trigger steered into the session.
+message ChatScheduleEvent {
+  string schedule_id = 1;
+  string description = 2;
+  string message = 3;
+}
+
+// ChatExternalEvent represents an external IM or webhook event steered into the session.
+message ChatExternalEvent {
+  string source = 1;
+  string event_id = 2;
+  string text = 3;
+}
+
+// ChatSubagentEventKind classifies one child-session lifecycle notification.
+enum ChatSubagentEventKind {
+  CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED = 0;
+  CHAT_SUBAGENT_EVENT_KIND_CREATED = 1;
+  CHAT_SUBAGENT_EVENT_KIND_COMPLETED = 2;
+  CHAT_SUBAGENT_EVENT_KIND_FAILED = 3;
+  CHAT_SUBAGENT_EVENT_KIND_ASK = 4;
+}
+
+// ChatSubagentEvent represents a child-session lifecycle or question notification.
+message ChatSubagentEvent {
+  ChatSubagentEventKind kind = 1;
+  string subagent_id = 2;
+  string child_name = 3;
+  string role = 4;
+  int64 ask_id = 5;
+  string summary = 6;
+}
+
+// ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+message ChatCompactionRejected {
+  string reason = 1;
+}
+
+// ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+enum ChatWorkEventKind {
+  CHAT_WORK_EVENT_KIND_UNSPECIFIED = 0;
+  CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED = 1;
+  CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED = 2;
+  CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT = 3;
+}
+
+// ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+message ChatWorkEvent {
+  ChatWorkEventKind kind = 1;
+  string execution_id = 2;
+  string status = 3;
+  optional int32 exit_code = 4;
+  string event_id = 5;
+  repeated string event_ids = 6;
+  string message = 7;
+}
+
+// ChatWorkGroup summarizes displayable work without returning its payloads.
 message ChatWorkGroup {
   ChatPosition first = 1;
   ChatPosition last = 2;
   int64 tool_count = 3;
   int64 progress_count = 4;
+  // Number of reasoning items with nonblank text in this interval.
+  int64 reasoning_count = 5;
+  // Present only for the trailing group on the latest conversation window.
+  GetChatWorkResponse open_page = 6;
+  // Number of structured work events in this interval.
+  int64 event_count = 7;
 }
 
 // ChatOutcome is safe to display without exposing upstream error details.
@@ -263,6 +448,9 @@ enum ChatOutcome {
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 message ChatItem {
   ChatPosition pos = 1;
+  // On a segmented progress row, the preceding work summarized by this note.
+  // Absent on a leaf note or on an unsegmented page.
+  ChatWorkGroup progress_work = 11;
   oneof content {
     ChatUserMessage user = 2;
     string commentary = 3;
@@ -272,6 +460,14 @@ message ChatItem {
     ChatOutcome outcome = 7;
     ChatWorkGroup work = 8;
     string failure_notice = 9;
+    // Committed reasoning text returned by GetChatWork, without replay state.
+    string reasoning_text = 10;
+    AnsweredAsk answered_ask = 12;
+    ChatScheduleEvent schedule = 13;
+    ChatExternalEvent external_event = 14;
+    ChatSubagentEvent subagent_event = 15;
+    ChatCompactionRejected compaction_rejected = 16;
+    ChatWorkEvent work_event = 17;
   }
 }
 
@@ -284,7 +480,66 @@ message ChatTool {
   // Empty until the result is available.
   string result_json = 4;
   bool is_error = 5;
+  // Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
+  google.protobuf.Timestamp timeout_at = 6;
+  // Sanitized single-line intent label for this invocation.
+  string title = 7;
 }
+
+// RevertConversationRequest truncates committed history after target_commit_index.
+message RevertConversationRequest {
+  string conversation_id = 1;
+  int64 expected_revert_clock = 2;
+  int64 target_commit_index = 3;
+  bool resume = 4;
+}
+
+message RevertConversationResponse {
+  ConversationState state = 1;
+}
+
+// ForkConversationRequest clones committed history through target_commit_index into a new conversation.
+message ForkConversationRequest {
+  string conversation_id = 1;
+  string target_conversation_id = 2;
+  int64 expected_revert_clock = 3;
+  optional int64 target_commit_index = 4;
+}
+
+message ForkConversationResponse {
+  string conversation_id = 1;
+  ConversationState state = 2;
+}
+
+// CancelPendingInputRequest withdraws one unconsumed queued user message.
+message CancelPendingInputRequest {
+  string conversation_id = 1;
+  string message_id = 2;
+}
+
+message CancelPendingInputResponse {
+  bool removed = 1;
+}
+
+message RenameConversationRequest {
+  string conversation_id = 1;
+  string title = 2;
+}
+
+message RenameConversationResponse {}
+
+message SetConversationArchivedRequest {
+  string conversation_id = 1;
+  bool archived = 2;
+}
+
+message SetConversationArchivedResponse {}
+
+message DeleteConversationRequest {
+  string conversation_id = 1;
+}
+
+message DeleteConversationResponse {}
 
 // AgentChatService serves the signed-in customer's conversations in the active tenant.
 service AgentChatService {
@@ -297,20 +552,7 @@ service AgentChatService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
-      permission: "agentsession:chat:use"
-    };
-  }
-
-  // Reconnect with the last applied offset. Disconnecting never stops the turn.
-  // A failed command names the requested ID in error metadata settled_message_id.
-  // Without that receipt an observation error does not settle the command.
-  rpc WatchTurn(WatchTurnRequest) returns (stream WatchTurnResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -320,7 +562,7 @@ service AgentChatService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -331,18 +573,99 @@ service AgentChatService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
 
-  // GetChatWork reads tool calls and progress notes on demand.
+  // GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
   rpc GetChatWork(GetChatWorkRequest) returns (GetChatWorkResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // RevertConversation rewinds an idle conversation to target_commit_index.
+  rpc RevertConversation(RevertConversationRequest) returns (RevertConversationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // ForkConversation clones an idle conversation prefix into a new independent conversation.
+  rpc ForkConversation(ForkConversationRequest) returns (ForkConversationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // CancelPendingInput removes one queued, unconsumed user message from the active turn queue.
+  rpc CancelPendingInput(CancelPendingInputRequest) returns (CancelPendingInputResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // RenameConversation sets or clears a custom title for an owned conversation.
+  rpc RenameConversation(RenameConversationRequest) returns (RenameConversationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // SetConversationArchived archives or unarchives an owned conversation.
+  rpc SetConversationArchived(SetConversationArchivedRequest) returns (SetConversationArchivedResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // DeleteConversation permanently deletes an idle owned conversation.
+  rpc DeleteConversation(DeleteConversationRequest) returns (DeleteConversationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // UploadAttachment validates and stores one image or file attachment for the active tenant.
+  rpc UploadAttachment(UploadAttachmentRequest) returns (UploadAttachmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
+  rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }

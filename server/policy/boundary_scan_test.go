@@ -18,6 +18,7 @@ const (
 	ruleNoDevToolImports         = "rule_no_dev_tool_imports"
 	ruleIAMNoNotificationsImport = "rule_iam_no_notifications_import"
 	ruleKernelNoDomainImports    = "rule_kernel_no_domain_imports"
+	ruleAgentCLIImports          = "rule_agentcli_imports"
 )
 
 type parsedGoFile struct {
@@ -55,11 +56,11 @@ func evaluateBoundaries(files map[string]string) ([]policy.Violation, error) {
 	}
 	violations = append(violations, kernelImportViolations...)
 
-	devToolViolations, err := evaluateRuleNoDevToolImports(files)
+	runtimeViolations, err := evaluateRuntimeImports(files)
 	if err != nil {
 		return nil, err
 	}
-	violations = append(violations, devToolViolations...)
+	violations = append(violations, runtimeViolations...)
 
 	iamCouplingViolations, err := evaluateRuleIAMNoNotificationsImport(files)
 	if err != nil {
@@ -179,7 +180,7 @@ func evaluateRuleIAMNoNotificationsImport(files map[string]string) ([]policy.Vio
 	return violations, nil
 }
 
-func evaluateRuleNoDevToolImports(files map[string]string) ([]policy.Violation, error) {
+func evaluateRuntimeImports(files map[string]string) ([]policy.Violation, error) {
 	var violations []policy.Violation
 	for _, relPath := range slices.Sorted(maps.Keys(files)) {
 		if !isProdRuntimePath(relPath) {
@@ -195,18 +196,62 @@ func evaluateRuleNoDevToolImports(files map[string]string) ([]policy.Violation, 
 				continue
 			}
 			pkgPath, unqErr := strconv.Unquote(imp.Path.Value)
-			if unqErr != nil || !isDevToolImportPath(pkgPath) {
+			if unqErr != nil {
+				continue
+			}
+			var rule, message string
+			switch {
+			case isDevToolImportPath(pkgPath):
+				rule = ruleNoDevToolImports
+				message = fmt.Sprintf("production package %q must not import dev/tooling package %q", relPath, pkgPath)
+			case strings.HasPrefix(relPath, "cli/agentcli/") && isAgentCLIForbiddenImport(pkgPath):
+				rule = ruleAgentCLIImports
+				message = fmt.Sprintf("agent CLI package %q must not import %q", relPath, pkgPath)
+			default:
 				continue
 			}
 			violations = append(violations, policy.Violation{
-				Rule:    ruleNoDevToolImports,
+				Rule:    rule,
 				File:    relPath,
 				Line:    fset.Position(imp.Pos()).Line,
-				Message: fmt.Sprintf("production package %q must not import dev/tooling package %q", relPath, pkgPath),
+				Message: message,
 			})
 		}
 	}
 	return violations, nil
+}
+
+func isAgentCLIForbiddenImport(pkgPath string) bool {
+	lower := strings.ToLower(pkgPath)
+	if strings.Contains(lower, "/admin/") || strings.HasSuffix(lower, "/admin") || strings.Contains(lower, "adminv1") {
+		return true
+	}
+	if !matchesPackagePrefix(pkgPath, ossModulePath) {
+		first, _, _ := strings.Cut(pkgPath, "/")
+		if !strings.Contains(first, ".") {
+			return matchesPackagePrefix(pkgPath, "database")
+		}
+		return !matchesPackagePrefix(pkgPath, "connectrpc.com/connect/v2") &&
+			!matchesPackagePrefix(pkgPath, "google.golang.org/protobuf")
+	}
+	if pkgPath == ossModulePath+"/server/kernel/httpclient" {
+		return false
+	}
+	for _, prefix := range []string{
+		"api/gen/go/memoh/agentsession/v1",
+		"api/gen/go/memoh/common/v1",
+		"api/gen/go/memoh/iam/v1",
+		"api/gen/go/memoh/llmrequests/v1",
+		"cli/agentcli",
+		"cli/clikit",
+		"server/kernel/httpkit",
+		"server/kernel/typeid",
+	} {
+		if matchesPackagePrefix(pkgPath, ossModulePath+"/"+prefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func isProdRuntimePath(relPath string) bool {

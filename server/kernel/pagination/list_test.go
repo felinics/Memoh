@@ -23,6 +23,33 @@ func hasAppErrCode(err error, code string) bool {
 	return ok && ae.Code == code
 }
 
+func TestPrepareListPageBounds(t *testing.T) {
+	t.Parallel()
+	sealer := paginationtest.NewSealer()
+	req := pagination.ListRequest{
+		Procedure: "/memoh.test.v1.Service/List", PrincipalScope: pagination.PrincipalStaffGlobal,
+		SortField: "created_at", SortDirection: pagination.SortDesc, DefaultPageSize: math.MaxInt32,
+	}
+	for _, bound := range []int32{1, pagination.DefaultPageSize, math.MaxInt32 - 1, math.MaxInt32} {
+		req.MaxPageSize = bound
+		for _, size := range []int32{0, 1, bound, math.MaxInt32} {
+			req.PageSize = size
+			plan, err := pagination.PrepareList(sealer, req)
+			want := min(bound, size)
+			if size == 0 {
+				want = bound
+			}
+			if want == math.MaxInt32 {
+				if !errors.Is(err, pagination.ErrPageLimitOverflow) || plan != (pagination.PreparedList{}) {
+					t.Fatalf("overflow: plan=%+v err=%v", plan, err)
+				}
+			} else if err != nil || plan.PageSize != want || int64(plan.Limit) != int64(want)+1 {
+				t.Fatalf("size=%d bound=%d: plan=%+v err=%v", size, bound, plan, err)
+			}
+		}
+	}
+}
+
 func TestPrepareListSortResolution(t *testing.T) {
 	t.Parallel()
 

@@ -31,6 +31,20 @@ type modelCatalog struct {
 	indexByID map[string]int
 }
 
+// A JSON decoder may accept a complete document returned alongside a read
+// error. Keep the first failure and never fetch another chunk after it.
+type catalogReader struct {
+	io.LimitedReader
+	err error
+}
+
+// The external catalog is not a provider protocol. Keep transport diagnostics
+// available to errors.Is/As without exposing them in the error message.
+type windowCatalogError struct {
+	message string
+	cause   error
+}
+
 type catalogPage struct {
 	Data          catalogRows `json:"data"`
 	Models        catalogRows `json:"models"`
@@ -89,14 +103,14 @@ type catalogDataModel struct {
 
 // FetchModelCatalog reads the upstream model list without selecting a model
 // or making an inference request. A successful empty catalog is non-nil.
-func (e *Executor) FetchModelCatalog(ctx context.Context, target domain.ResolvedTarget) ([]llm.ModelSpec, error) {
+func (e *Executor) FetchModelCatalog(parent context.Context, target domain.ResolvedTarget) ([]llm.ModelSpec, error) {
 	if target.Capabilities.Transport != llm.TransportHTTP {
 		return nil, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "provider does not execute over HTTP")
 	}
 	if err := e.checkTargetURL(target); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.requestTimeout)
+	ctx, cancel := context.WithTimeout(parent, e.requestTimeout)
 	defer cancel()
 	baseReq, err := modelCatalogRequest(ctx, target)
 	if err != nil {
@@ -109,10 +123,7 @@ func (e *Executor) FetchModelCatalog(ctx context.Context, target domain.Resolved
 	cursors := make(map[string]bool)
 	req := baseReq
 	for range maxCatalogPages {
-		param, cursor, err := e.fetchCatalogPage(req, &catalog)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+		param, cursor, err := e.fetchCatalogPage(parent, req, &catalog)
 		if err != nil {
 			return nil, err
 		}
@@ -168,14 +179,14 @@ func completeCatalogResponse(resp *http.Response) bool {
 	return resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) == 0
 }
 
-func (e *Executor) fetchCatalogPage(req *http.Request, catalog *modelCatalog) (string, string, error) {
+func (e *Executor) fetchCatalogPage(parent context.Context, req *http.Request, catalog *modelCatalog) (string, string, error) {
 	ep := catalog.target.Endpoint
 	resp, err := e.httpClient(ep.IsCustomBaseURL).Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return "", "", context.DeadlineExceeded
+		return "", "", &llm.ProtocolError{
+			Protocol: ep.Protocol, Message: "model catalog request failed", Retryable: true,
+			Err: errors.Join(err, req.Context().Err(), parent.Err()),
 		}
-		return "", "", &llm.ProtocolError{Protocol: ep.Protocol, Message: "model catalog request failed", Retryable: true}
 	}
 	body := newIdleTimeoutReader(resp.Body, e.streamIdleTimeout)
 	resp.Body = body
@@ -184,15 +195,41 @@ func (e *Executor) fetchCatalogPage(req *http.Request, catalog *modelCatalog) (s
 		return "", "", &llm.ProtocolError{
 			Protocol: ep.Protocol, StatusCode: resp.StatusCode,
 			Message: "upstream rejected model catalog request", Retryable: isRetryableStatus(resp.StatusCode),
+			Err: errors.Join(req.Context().Err(), parent.Err()),
 		}
 	}
 	if !completeCatalogResponse(resp) {
-		return "", "", protocolViolationError(ep.Protocol, "incomplete model catalog response", false)
+		pe := protocolViolationError(ep.Protocol, "incomplete model catalog response", false)
+		pe.Err = errors.Join(req.Context().Err(), parent.Err())
+		return "", "", pe
 	}
-	return catalog.readPage(body)
+	return catalog.readPage(parent, req.Context(), body)
 }
 
-func (catalog *modelCatalog) readPage(body *idleTimeoutReader) (string, string, error) {
+func (r *catalogReader) Read(p []byte) (int, error) {
+	if r.err != nil {
+		return 0, r.err
+	}
+	n, err := r.LimitedReader.Read(p)
+	// A wrapped or joined EOF can carry another transport failure.
+	_, joined := err.(interface{ Unwrap() []error })
+	if err != nil && (joined || errors.Unwrap(err) != nil || !errors.Is(err, io.EOF)) {
+		r.err = err
+	}
+	return n, err
+}
+
+func decodeCatalog(parent, ctx context.Context, body *idleTimeoutReader, limit int64, dst any) (int64, error, error) {
+	reader := new(catalogReader)
+	reader.R, reader.N = body, limit+1
+	decodeErr := json.UnmarshalRead(reader, dst)
+	if body.timedOut.Load() {
+		reader.err = errors.Join(reader.err, context.DeadlineExceeded)
+	}
+	return reader.N - 1, errors.Join(reader.err, ctx.Err(), parent.Err()), decodeErr
+}
+
+func (catalog *modelCatalog) readPage(parent, ctx context.Context, body *idleTimeoutReader) (string, string, error) {
 	ep := catalog.target.Endpoint
 	var page catalogPage
 	switch ep.Protocol {
@@ -204,18 +241,21 @@ func (catalog *modelCatalog) readPage(body *idleTimeoutReader) (string, string, 
 	default:
 		page.Data.catalog = catalog
 	}
-	reader := &io.LimitedReader{R: body, N: catalog.remaining + 1}
-	err := json.UnmarshalRead(reader, &page)
-	catalog.remaining = reader.N - 1
+	remaining, readErr, err := decodeCatalog(parent, ctx, body, catalog.remaining, &page)
+	catalog.remaining = remaining
 	switch {
-	case body.timedOut.Load():
-		return "", "", context.DeadlineExceeded
+	case errors.Is(readErr, context.Canceled), domain.IsTimeout(readErr):
+		return "", "", &llm.ProtocolError{Protocol: ep.Protocol, Message: "model catalog read interrupted", Err: readErr}
 	case catalog.remaining < 0:
-		return "", "", protocolViolationError(ep.Protocol, "model catalog response size limit exceeded", false)
-	case err != nil || page.Data.present == page.Models.present || page.Error != nil:
+		pe := protocolViolationError(ep.Protocol, "model catalog response size limit exceeded", false)
+		pe.Err = readErr
+		return "", "", pe
+	case readErr != nil || err != nil || page.Data.present == page.Models.present || page.Error != nil:
 		// Require exactly one recognized array, including an explicit empty array.
 		// Neither decoder errors nor HTTP errors may carry upstream text.
-		return "", "", protocolViolationError(ep.Protocol, "invalid model catalog response", false)
+		pe := protocolViolationError(ep.Protocol, "invalid model catalog response", false)
+		pe.Err = readErr
+		return "", "", pe
 	}
 	param, cursor := page.nextCursor(ep.Protocol)
 	return param, cursor, nil
@@ -338,8 +378,11 @@ func (e *Executor) FillContextWindows(ctx context.Context, source string, models
 	return filled, nil
 }
 
-func (e *Executor) fetchContextWindows(ctx context.Context, source string) (map[string]contextWindowEntry, error) {
-	ctx, cancel := context.WithTimeout(ctx, e.requestTimeout)
+func (e *windowCatalogError) Error() string { return e.message }
+func (e *windowCatalogError) Unwrap() error { return e.cause }
+
+func (e *Executor) fetchContextWindows(parent context.Context, source string) (map[string]contextWindowEntry, error) {
+	ctx, cancel := context.WithTimeout(parent, e.requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://models.dev/api.json", nil)
 	if err != nil {
@@ -353,36 +396,23 @@ func (e *Executor) fetchContextWindows(ctx context.Context, source string) (map[
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, context.DeadlineExceeded
-		}
-		return nil, errors.New("context window catalog request failed")
+		return nil, &windowCatalogError{"context window catalog request failed", errors.Join(err, ctx.Err(), parent.Err())}
 	}
 	body := newIdleTimeoutReader(resp.Body, e.streamIdleTimeout)
 	resp.Body = body
 	defer func() { _ = resp.Body.Close() }()
 	if !completeCatalogResponse(resp) {
-		return nil, errors.New("context window catalog request rejected")
+		return nil, &windowCatalogError{"context window catalog request rejected", errors.Join(ctx.Err(), parent.Err())}
 	}
-	return readContextWindows(ctx, body, source)
-}
-
-func readContextWindows(ctx context.Context, body *idleTimeoutReader, source string) (map[string]contextWindowEntry, error) {
 	catalog := contextWindowCatalog{source: source}
-	reader := &io.LimitedReader{R: body, N: maxCatalogBytes + 1}
-	err := json.UnmarshalRead(reader, &catalog)
+	remaining, readErr, err := decodeCatalog(parent, ctx, body, maxCatalogBytes, &catalog)
 	switch {
-	case ctx.Err() != nil:
-		return nil, ctx.Err()
-	case body.timedOut.Load():
-		return nil, context.DeadlineExceeded
-	case reader.N == 0:
-		return nil, errors.New("context window catalog response size limit exceeded")
-	case err != nil:
-		return nil, errors.New("invalid context window catalog response")
+	case errors.Is(readErr, context.Canceled), domain.IsTimeout(readErr):
+		return nil, &windowCatalogError{"context window catalog read interrupted", readErr}
+	case remaining < 0:
+		return nil, &windowCatalogError{"context window catalog response size limit exceeded", readErr}
+	case readErr != nil || err != nil:
+		return nil, &windowCatalogError{"invalid context window catalog response", readErr}
 	}
 	return catalog.selected.Models, nil
 }
@@ -484,9 +514,9 @@ func (rows *catalogRows) readModel(dec *jsontext.Decoder) error {
 		if err := json.UnmarshalDecode(dec, &m); err != nil {
 			return err
 		}
-		m.SupportsTools = cmp.Or(m.SupportsTools, m.Capabilities.ToolUse.Supported)
-		m.SupportsReasoning = cmp.Or(m.SupportsReasoning, m.Capabilities.Thinking.Supported)
-		m.SupportsVision = cmp.Or(m.SupportsVision, m.Capabilities.ImageInput.Supported)
+		m.SupportsTools = cmp.Or(m.Capabilities.ToolUse.Supported, m.SupportsTools)
+		m.SupportsReasoning = cmp.Or(m.Capabilities.Thinking.Supported, m.SupportsReasoning)
+		m.SupportsVision = cmp.Or(m.Capabilities.ImageInput.Supported, m.SupportsVision)
 		data = m.catalogDataModel
 		maxInputTokens, maxTokens = m.MaxInputTokens, m.MaxTokens
 	default:
@@ -495,10 +525,11 @@ func (rows *catalogRows) readModel(dec *jsontext.Decoder) error {
 		if err != nil {
 			return err
 		}
+		domain.NormalizeModelEffort(protocol, data.Effort)
 	}
 	return rows.addModel(data.spec(), true,
-		[]*int64{data.ContextWindow, maxInputTokens, data.ContextLength},
-		[]*int64{data.MaxOutputTokens, maxTokens, data.TopProvider.MaxCompletionTokens})
+		[]*int64{maxInputTokens, data.ContextWindow, data.ContextLength},
+		[]*int64{maxTokens, data.MaxOutputTokens, data.TopProvider.MaxCompletionTokens})
 }
 
 func readOpenAIModel(dec *jsontext.Decoder, protocol llm.Protocol) (catalogDataModel, error) {
@@ -514,7 +545,6 @@ func readOpenAIModel(dec *jsontext.Decoder, protocol llm.Protocol) (catalogDataM
 		if err := json.Unmarshal(m.RawEffort, &m.Effort); err != nil {
 			return catalogDataModel{}, errors.New("invalid model effort")
 		}
-		m.filterEffort(llm.ReasoningEffort.IsDeepSeekLevel)
 	}
 	return m, nil
 }
@@ -544,7 +574,6 @@ func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, error) {
 		if m.Levels == nil && m.DefaultLevel != "" {
 			m.Effort.SupportedLevels = []llm.ReasoningEffort{m.Effort.DefaultLevel}
 		}
-		m.filterEffort(llm.ReasoningEffort.IsValid)
 	}
 	for _, tier := range m.Tiers {
 		if tier.ID.IsExplicit() && !slices.Contains(m.ServiceTiers, tier.ID) {
@@ -562,31 +591,13 @@ func openAIReasoningLevel(level llm.ReasoningEffort) llm.ReasoningEffort {
 	return level
 }
 
-func (m *catalogDataModel) filterEffort(valid func(llm.ReasoningEffort) bool) {
-	if m.Effort == nil {
-		return
-	}
-	levels := m.Effort.SupportedLevels[:0]
-	for _, level := range m.Effort.SupportedLevels {
-		if valid(level) && !slices.Contains(levels, level) {
-			levels = append(levels, level)
-		}
-	}
-	m.Effort.SupportedLevels = levels
-	if !slices.Contains(levels, m.Effort.DefaultLevel) {
-		m.Effort.DefaultLevel = ""
-	}
-	if m.SupportsReasoning == nil && len(levels) != 0 {
-		m.SupportsReasoning = new(true)
-	}
-}
-
 func (m *catalogDataModel) spec() llm.ModelSpec {
 	m.DisplayName = cmp.Or(m.DisplayName, m.Name)
 	if m.SupportsTools == nil && slices.Contains(m.SupportedParameters, "tools") {
 		m.SupportsTools = new(true)
 	}
-	if m.SupportsReasoning == nil && slices.Contains(m.SupportedParameters, "reasoning") {
+	if m.SupportsReasoning == nil && ((m.Effort != nil && len(m.Effort.SupportedLevels) > 0) ||
+		slices.Contains(m.SupportedParameters, "reasoning")) {
 		m.SupportsReasoning = new(true)
 	}
 	if m.SupportsVision == nil && slices.Contains(m.Architecture.InputModalities, "image") {

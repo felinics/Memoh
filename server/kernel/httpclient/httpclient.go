@@ -309,6 +309,7 @@ func newTrustedBaseTransport(cfg Config) *http.Transport {
 	return &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
 		TLSClientConfig:       outboundTLSConfig(cfg),
 		MaxIdleConns:          cfg.MaxIdleConns,
 		MaxIdleConnsPerHost:   cfg.MaxIdleConnsPerHost,
@@ -327,6 +328,7 @@ func newUntrustedBaseTransport(cfg Config) *http.Transport {
 	return &http.Transport{
 		Proxy:                 nil, // Never honor HTTP_PROXY for untrusted egress.
 		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
 		TLSClientConfig:       outboundTLSConfig(cfg),
 		MaxIdleConns:          cfg.MaxIdleConns,
 		MaxIdleConnsPerHost:   cfg.MaxIdleConnsPerHost,

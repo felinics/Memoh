@@ -13,7 +13,10 @@ func TestWireModelUsesBindingOrValidatesDirectRequest(t *testing.T) {
 	t.Parallel()
 	target := domain.ResolvedTarget{
 		Endpoint: domain.ResolvedEndpoint{DefaultModel: "default"},
-		Models:   []llm.ModelSpec{{ID: "default"}, {ID: "chosen"}},
+		Models:   []llm.ModelSpec{{ID: "default"}, {ID: "chosen", ContextWindow: new(int64(32768))}},
+	}
+	if id, err := validateNonEmptyModel("chosen", target); err != nil || id != "chosen" {
+		t.Fatalf("direct probe of small model = %q, %v", id, err)
 	}
 	if id, err := validateNonEmptyModel("", target); err != nil || id != "default" {
 		t.Fatalf("direct default = %q, %v", id, err)

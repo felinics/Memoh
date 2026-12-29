@@ -2,6 +2,32 @@ const MAX_RETURN_TO_LEN = 2048;
 const SENTINEL_ORIGIN = 'http://memoh.local';
 const BLOCKED_SEGMENT_PREFIXES = ['/login', '/logout', '/signup', '/auth'] as const;
 const BLOCKED_RAW_PREFIXES = ['/memoh.'] as const;
+const LEGACY_WORKSPACE_PATH = '/workspace';
+const SETTINGS_WORKSPACES_PATH = '/settings/workspaces';
+const TEAM_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+/**
+ * Returns the canonical /settings/workspaces redirect target when pathname is the legacy
+ * /workspace route, preserving only a well-formed team_id query parameter, or null otherwise.
+ */
+export function resolveLegacyWorkspaceRedirect(pathname: string, search?: string | null): string | null {
+  const normalizedPath = pathname.trim().replace(/\/+$/, '') || '/';
+  if (normalizedPath !== LEGACY_WORKSPACE_PATH) {
+    return null;
+  }
+  if (!search) {
+    return SETTINGS_WORKSPACES_PATH;
+  }
+  const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
+  if (!normalizedSearch) {
+    return SETTINGS_WORKSPACES_PATH;
+  }
+  const teamId = new URLSearchParams(normalizedSearch).get('team_id')?.trim();
+  if (teamId && TEAM_ID_PATTERN.test(teamId)) {
+    return `${SETTINGS_WORKSPACES_PATH}?team_id=${encodeURIComponent(teamId)}`;
+  }
+  return SETTINGS_WORKSPACES_PATH;
+}
 
 function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -63,6 +89,11 @@ function parseSafeRelativeUrl(raw: string | null | undefined): string | null {
   }
   if (isBlockedAuthLoopPath(decodedPath)) {
     return null;
+  }
+
+  const legacyRedirect = resolveLegacyWorkspaceRedirect(decodedPath, parsed.search);
+  if (legacyRedirect !== null) {
+    return legacyRedirect;
   }
 
   const normalized = `${parsed.pathname}${parsed.search}${parsed.hash}`;

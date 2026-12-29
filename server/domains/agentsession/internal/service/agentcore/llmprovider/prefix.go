@@ -1,0 +1,161 @@
+package llmprovider
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/toolcli"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+)
+
+// Preserve Markdown line breaks in documents, but keep labels on a single line.
+var (
+	documentText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	fieldText    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", "&#10;", "\r", "&#13;")
+)
+
+// All HTTP providers consume the same text through their native system field.
+// Use the final tool offer, never the cached catalog, to describe available actions.
+func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
+	canRun := s.offers(string(domain.PendingCallKindStartExecution))
+	w := view.Workspace
+	var b strings.Builder
+	if canRun && w.CLI {
+		b.WriteString("<tool_cli_instructions>\n")
+		b.WriteString(toolcli.ManagedUsage(w.CanAsk, agentcli.Access{
+			Session:        w.CanAgent,
+			ProvidersRead:  w.CanReadProviders,
+			ProvidersWrite: w.CanWriteProviders,
+		}))
+		b.WriteString("</tool_cli_instructions>\n\n")
+	}
+	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
+	b.WriteString(s.basePrompt)
+	if view.Cwd.EnvironmentID == "" {
+		s.writeEnvironmentContext(&b, "", "", nil, false, view.SessionName, false)
+		return b.String()
+	}
+	label := fieldText.Replace(w.Name)
+	if label == "" {
+		label = "Unknown"
+	}
+	cwd := view.Cwd.Path
+	if p := w.Project; p != nil {
+		cwd = p.Cwd
+		if canRun && len(p.Skills) > 0 {
+			writeSkills(&b, label, p.Skills)
+		}
+		if len(p.Instructions) > 0 {
+			writeInstructions(&b, label, p.Instructions)
+		}
+	}
+	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	return b.String()
+}
+
+func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd string, interpreters []string, canRun bool, sessionName string, incomplete bool) {
+	b.WriteString("\n\n<environment_context>\n")
+	if label != "" {
+		fmt.Fprintf(b, "  <cwd>%s:%s</cwd>\n", label, fieldText.Replace(cwd))
+	}
+	if canRun && len(interpreters) > 0 {
+		b.WriteString("  <interpreters>\n")
+		for _, interp := range interpreters {
+			fmt.Fprintf(b, "    <interpreter>%s</interpreter>\n", fieldText.Replace(interp))
+		}
+		b.WriteString("  </interpreters>\n")
+	}
+	now := s.currentTime()
+	fmt.Fprintf(b, "  <current_date>%s</current_date>\n", now.Format(time.DateOnly))
+	fmt.Fprintf(b, "  <timezone>%s</timezone>\n", fieldText.Replace(timezoneName(now)))
+	if name := strings.TrimSpace(sessionName); name != "" {
+		fmt.Fprintf(b, "  <current_session>\n    <name>%s</name>\n  </current_session>\n", fieldText.Replace(name))
+	}
+	if incomplete {
+		b.WriteString("  <notice>Project context is incomplete. Missing entries do not imply that files are absent.</notice>\n")
+	}
+	b.WriteString("</environment_context>")
+}
+
+func (s *step) currentTime() time.Time {
+	if s.Owner != nil && s.Owner.Spec.Now != nil {
+		return s.Owner.Spec.Now()
+	}
+	return time.Now()
+}
+
+func timezoneName(now time.Time) string {
+	if loc := now.Location(); loc != nil {
+		if name := strings.TrimSpace(loc.String()); name != "" && name != "Local" {
+			return name
+		}
+	}
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return tz
+	}
+	if zone, _ := now.Zone(); zone != "" {
+		return zone
+	}
+	return "UTC"
+}
+
+func (s *step) offers(name string) bool {
+	return slices.ContainsFunc(s.tools, func(t llm.ToolDefinition) bool { return t.Name == name })
+}
+
+func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
+	canWait := s.offers(domain.AwaitEventToolName)
+	canPatch := s.offers(string(domain.PendingCallKindApplyPatch))
+	if !canRun && !canWait && !canPatch {
+		return
+	}
+	b.WriteString("<built_in_session_runtime_instructions>\n")
+	if canRun {
+		b.WriteString("- Use `spawn_script` to run regular workspace shell commands or scripts in a PTY, combining related operations in one call. If a process is still running, keep its `execution_id` instead of restarting it.\n")
+		if canWait && s.offers(string(domain.PendingCallKindReadOutput)) {
+			b.WriteString("- Use `read_output` to read available output or `await_event(execution_id)` to wait for a running execution, continuing from `next_offset`.\n")
+		}
+		if canAsk {
+			b.WriteString("- " + toolcli.AskHint + "\n")
+		}
+		if canAgent {
+			b.WriteString("- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n")
+		}
+	}
+	if canWait {
+		b.WriteString("- When work is pending, use `await_event(message, timeout)` with a short, single-line `message` and a positive integer `timeout` in seconds. Never use `sleep` to wait.\n")
+		if s.acceptsNewDynamicWaits() {
+			b.WriteString("  Pass known canonical event IDs in `events` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `events` for a pure timed delay or recheck. Do not mix `message`/`timeout`/`events` with `execution_id`/`offset`/`yield_time_ms`.\n")
+		} else {
+			b.WriteString("  Dynamic event waits are unavailable. Omit events.\n")
+		}
+	}
+	if canPatch {
+		b.WriteString("- Use `apply_patch` to edit workspace files.\n")
+	}
+	b.WriteString("- End your turn only when work is complete and only the user's next input remains. Give the result or blocker directly in the conversation's language.\n")
+	b.WriteString("- Before ending your turn, ask yourself what you would do next if the user simply replied \"keep going.\" If that next step would meaningfully improve, complete, or verify the requested result within scope, do it now and reassess.\n")
+	b.WriteString("</built_in_session_runtime_instructions>\n\n")
+}
+
+func writeSkills(b *strings.Builder, label string, skills []public.Skill) {
+	b.WriteString("\n\n<skills_instructions>\n## Skills\n\n### Available skills\n")
+	for _, skill := range skills {
+		fmt.Fprintf(b, "- name: %s\n  description: %s\n  path: %s:%s\n", fieldText.Replace(skill.Name), fieldText.Replace(skill.Description), label, fieldText.Replace(skill.Path))
+	}
+	b.WriteString("</skills_instructions>")
+}
+
+func writeInstructions(b *strings.Builder, label string, docs []public.ProjectInstruction) {
+	b.WriteString("\n\n# AGENTS.md instructions\n\n<INSTRUCTIONS>")
+	for _, doc := range docs {
+		fmt.Fprintf(b, "\nSource: %s:%s\n%s\n", label, fieldText.Replace(doc.Path), documentText.Replace(doc.Text))
+	}
+	b.WriteString("</INSTRUCTIONS>")
+}

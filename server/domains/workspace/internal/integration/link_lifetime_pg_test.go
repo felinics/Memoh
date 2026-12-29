@@ -66,7 +66,7 @@ func (s *scriptedStream) Send(msg any) error {
 	return nil
 }
 
-func (s slowExits) RecordExit(ctx context.Context, in process.RecordExitInput) (domain.Terminal, error) {
+func (s slowExits) RecordExit(ctx context.Context, in process.RecordExitInput) (domain.Execution, error) {
 	close(s.started)
 	<-s.release
 	return s.api.RecordExit(ctx, in)
@@ -78,14 +78,19 @@ func TestNothingIsSentAfterTheConnectionReturned(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	terminal := f.createTerminal(t, tenantID, w.ID, domain.NewTerminalID())
+	execution := f.launchExecution(t, tenantID, w.ID, domain.NewExecutionID())
 	exits := slowExits{api: f.svc, started: make(chan struct{}), release: make(chan struct{})}
 	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store, Flags: enabledFlags()}), f.events)
 	server := connect.NewServer()
-	linkv1connect.RegisterLinkServiceHandler(server, link.NewService(allocator, exits, nil, nil, link.Timing{}))
+	linkSvc := link.NewService(allocator, exits, nil, link.Timing{})
+	linkSvc.TerminalsEnabled = true
+	linkv1connect.RegisterLinkServiceHandler(server, linkSvc)
 
 	stream := &scriptedStream{incoming: make(chan *linkv1.ConnectRequest, 3), sent: make(chan *linkv1.ConnectResponse, 8)}
-	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{WorkspaceId: w.ID.String(), InstanceId: "instance", ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT}}}
+	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
+		WorkspaceId: w.ID.String(), InstanceId: "first",
+		MinProtocolVersion: uint32(linkVersion), ProtocolVersion: linkVersion,
+	}}}
 	principal := authctxtest.Machine(w.credentialID.UUID(), tenantID, authctx.CredentialMachine, public.PermConnect)
 	ctx, cancel := context.WithCancel(authctx.WithContext(t.Context(), principal))
 	defer cancel()
@@ -96,17 +101,20 @@ func TestNothingIsSentAfterTheConnectionReturned(t *testing.T) {
 		stream.returned.Store(true)
 	}()
 	welcome := <-stream.sent
+	if welcome.GetWelcome().GetStartSequence() != execution.BootSequence {
+		t.Fatal("the final event must come from the boot that started the process")
+	}
 	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: &linkv1.Hello{StartSequence: welcome.GetWelcome().GetStartSequence()}}}
 	code := int32(0)
 	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Event{Event: &linkv1.FinalEvent{
-		EventId: "event", TerminalId: terminal.ID.String(), Result: linkv1.ResultKind_RESULT_KIND_EXIT, ExitCode: &code,
+		EventId: "event", ExecutionId: execution.ID.String(), Result: linkv1.ResultKind_RESULT_KIND_EXIT, ExitCode: &code,
 	}}}
 	<-exits.started
 	cancel()
 	<-returned
 	close(exits.release)
 	deadline := time.Now().Add(5 * time.Second)
-	for f.storedTerminal(t, tenantID, terminal.ID).Result == nil {
+	for f.storedExecution(t, tenantID, w.ID, execution.ID).Result == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the event was not committed")
 		}
@@ -123,15 +131,17 @@ func TestReconnectAndHeartbeatsNeverStartOldCommands(t *testing.T) {
 	p := newWorkspaceCase(t)
 	first := p.connectRun(t, "instance")
 	p.daemon.bootSequence = first.StartSequence
-	unsent, unanswered := domain.NewTerminalID(), domain.NewTerminalID()
+	unsent, unanswered := domain.NewExecutionID(), domain.NewExecutionID()
 	p.storeUnsent(t, unsent)
 	p.daemon.spawnErr = context.DeadlineExceeded
-	_, err := p.svc.Launch(teamManager(t.Context(), p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, TerminalID: unanswered, Argv: []string{"once"}})
+	_, err := p.svc.Launch(tenantMember(t.Context(), p.tenantID), process.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, ExecutionID: unanswered, Script: "once"})
 	_ = apperrtest.RequireCode(t, err, public.CodeOutcomeUnknown)
 	p.daemon.spawnErr = nil
 
 	server := connect.NewServer()
-	linkv1connect.RegisterLinkServiceHandler(server, link.NewService(p.connections, p.svc, nil, nil, link.Timing{}))
+	linkSvc := link.NewService(p.connections, p.svc, nil, link.Timing{})
+	linkSvc.TerminalsEnabled = true
+	linkv1connect.RegisterLinkServiceHandler(server, linkSvc)
 	stream := &scriptedStream{incoming: make(chan *linkv1.ConnectRequest, 4), sent: make(chan *linkv1.ConnectResponse, 8)}
 	principal := authctxtest.Machine(p.credentialID.UUID(), p.tenantID, authctx.CredentialMachine, public.PermConnect)
 	ctx, cancel := context.WithTimeout(authctx.WithContext(t.Context(), principal), 5*time.Second)
@@ -160,26 +170,27 @@ func TestReconnectAndHeartbeatsNeverStartOldCommands(t *testing.T) {
 		}
 	}
 	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
-		WorkspaceId: p.ID.String(), InstanceId: "instance", ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT,
+		WorkspaceId: p.ID.String(), InstanceId: "instance",
+		MinProtocolVersion: uint32(linkVersion), ProtocolVersion: linkVersion,
 	}}}
 	welcome := receive().GetWelcome()
 	if welcome.GetStartSequence() != first.StartSequence || welcome.GetEpoch() <= first.Epoch {
 		t.Fatal("the reconnect did not replace the connection of the same instance")
 	}
-	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: &linkv1.Hello{StartSequence: first.StartSequence, Complete: true}}}
+	stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: &linkv1.Hello{StartSequence: first.StartSequence}}}
 	for i := range 3 {
 		stream.incoming <- &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Heartbeat{Heartbeat: &linkv1.Heartbeat{}}}
 		if receive().GetHeartbeat() == nil {
 			t.Fatalf("unexpected message instead of heartbeat at cycle %d", i)
 		}
 	}
-	for _, id := range []domain.TerminalID{unsent, unanswered} {
-		got := p.storedTerminal(t, p.tenantID, id)
+	for _, id := range []domain.ExecutionID{unsent, unanswered} {
+		got := p.storedExecution(t, p.tenantID, id)
 		if got.SpawnMayHaveBeenSent != (id == unanswered) || got.Result != nil || got.BootSequence != first.StartSequence {
 			t.Fatalf("reconnect changed the command: %+v", got)
 		}
 	}
-	if len(p.daemon.spawns) != 1 || p.daemon.spawns[0].TerminalID != unanswered || p.daemon.bootCalls != 1 {
+	if len(p.daemon.spawns) != 1 || p.daemon.spawns[0].ExecutionID != unanswered || p.daemon.bootCalls != 1 {
 		t.Fatal("a retained command was dispatched again")
 	}
 	p.requireNoJobs(t)

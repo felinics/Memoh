@@ -1,18 +1,27 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  EnvironmentAvailability,
+  ExecutionPhase,
+  ExecutionService,
+  GetCurrentTenantResponseSchema,
+  GetExecutionResponseSchema,
   GetMFAStatusResponseSchema,
   GetMeResponseSchema,
   GetSiteMetaResponseSchema,
   GetUnreadCountResponseSchema,
   ListConversationsResponseSchema,
+  ListExecutionsResponseSchema,
   ListMyTenantsResponseSchema,
   ListOAuthIdentitiesResponseSchema,
+  ListWorkspacesResponseSchema,
   SiteCapabilitiesSchema,
   TenantMemberSchema,
   TenantMembershipSchema,
   TenantSchema,
   TenancyMode,
   UserSchema,
+  WorkspaceLifecycle,
+  WorkspaceService,
 } from '@memoh/api-sdk';
 import {
   PortalEmbeddedRouteError,
@@ -22,6 +31,7 @@ import {
   authClient,
   notificationClient,
   observationClient,
+  portalTransport,
   setActiveLocale,
   setActiveTenantId,
   siteClient,
@@ -40,6 +50,41 @@ function createTestQueryClient() {
       mutations: { retry: false },
     },
   });
+}
+
+function mockWorkspaceSession(permissions: string[], currentTenantId = 'tenant_oss_1') {
+  const tenant = { id: 'tenant_oss_1', displayName: 'Local team' };
+  vi.mocked(siteClient.getSiteMeta).mockResolvedValue(
+    create(GetSiteMetaResponseSchema, {
+      capabilities: { tenancyMode: TenancyMode.SINGLE, features: ['workspace'] },
+    }),
+  );
+  vi.spyOn(accountClient, 'getMe').mockResolvedValue(create(GetMeResponseSchema, { user: { id: 'usr_oss_1' } }));
+  vi.spyOn(tenantClient, 'listMyTenants').mockResolvedValue(
+    create(ListMyTenantsResponseSchema, {
+      items: [{ tenant, member: { role: 'MEMBER' } }],
+    }),
+  );
+  vi.spyOn(tenantClient, 'getCurrentTenant').mockResolvedValue(
+    create(GetCurrentTenantResponseSchema, {
+      tenant: { ...tenant, id: currentTenantId },
+      myRole: 'MEMBER',
+      permissions,
+    }),
+  );
+  vi.spyOn(notificationClient, 'getUnreadCount').mockResolvedValue(create(GetUnreadCountResponseSchema));
+  return tenant;
+}
+
+function renderWorkspaceHost(path: string) {
+  const queryClient = createTestQueryClient();
+  const router = createOssRouter({ history: createMemoryHistory({ initialEntries: [path] }) });
+  render(
+    <PortalProviders queryClient={queryClient}>
+      <RouterProvider router={router} />
+    </PortalProviders>,
+  );
+  return { queryClient, router };
 }
 
 describe('OSS host router composition', () => {
@@ -109,6 +154,143 @@ describe('OSS host router composition', () => {
     queryClient.clear();
   });
 
+  it('opens workspaces inside settings without a top-level rail entry or starting a process', async () => {
+    const tenant = mockWorkspaceSession(['workspace:use']);
+    const rpc = vi.spyOn(portalTransport, 'unary').mockResolvedValue({
+      stream: false,
+      service: WorkspaceService,
+      method: WorkspaceService.method.listWorkspaces,
+      header: new Headers(),
+      trailer: new Headers(),
+      message: create(ListWorkspacesResponseSchema, { items: [{ id: 'ws_1', name: 'Team machine' }] }),
+    });
+    const { queryClient, router } = renderWorkspaceHost('/settings/workspaces');
+    expect(await screen.findByText('Team machine')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/settings/workspaces');
+    expect(screen.queryByRole('link', { name: 'Workspace terminal' })).toBeNull();
+    expect(rpc.mock.calls.map(([method]) => method.name)).toEqual(['ListWorkspaces']);
+    expect(new Headers(rpc.mock.calls[0][3]).get('X-Memoh-Tenant-ID')).toBe(tenant.id);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    queryClient.clear();
+  });
+
+  it.each([WorkspaceLifecycle.REGISTERED, WorkspaceLifecycle.DISABLED])(
+    'opens shared history without attaching to a process (lifecycle %s)',
+    async (lifecycle) => {
+      const tenant = mockWorkspaceSession(['workspace:use']);
+      const workspace = {
+        id: 'ws_1',
+        name: 'Team machine',
+        lifecycle,
+        environment: {
+          availability: EnvironmentAvailability.ONLINE,
+          process: true,
+          processInspection: true,
+          pty: true,
+        },
+      };
+      const execution = {
+        workspaceId: workspace.id,
+        executionId: 'exec_01h455vb4pex5vsknk084sn02q',
+        initiatorId: 'usr_initiator',
+        phase: ExecutionPhase.RUNNING,
+      };
+      const response = { stream: false, header: new Headers(), trailer: new Headers() } as const;
+      const rpc = vi
+        .spyOn(portalTransport, 'unary')
+        .mockRejectedValue(new Error('Unexpected request'))
+        .mockResolvedValueOnce({
+          ...response,
+          service: WorkspaceService,
+          method: WorkspaceService.method.listWorkspaces,
+          message: create(ListWorkspacesResponseSchema, { items: [workspace] }),
+        })
+        .mockResolvedValueOnce({
+          ...response,
+          service: ExecutionService,
+          method: ExecutionService.method.listExecutions,
+          message: create(ListExecutionsResponseSchema, { items: [execution] }),
+        })
+        .mockResolvedValueOnce({
+          ...response,
+          service: ExecutionService,
+          method: ExecutionService.method.getExecution,
+          message: create(GetExecutionResponseSchema, { execution }),
+        });
+      const stream = vi.spyOn(portalTransport, 'stream').mockRejectedValue(new Error('Unexpected stream'));
+      const { queryClient, router } = renderWorkspaceHost('/settings/workspaces');
+
+      expect(await screen.findByText(workspace.name)).toBeTruthy();
+      expect(router.state.location.pathname).toBe('/settings/workspaces');
+      const registered = lifecycle === WorkspaceLifecycle.REGISTERED;
+      expect(Boolean(screen.queryByRole('button', { name: 'Open terminal' }))).toBe(registered);
+      fireEvent.click(screen.getByRole('button', { name: 'Execution history' }));
+      expect(await screen.findByText(execution.executionId)).toBeTruthy();
+      expect(screen.getByText('Start confirmed, no result yet')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Execution details' }));
+      expect(await screen.findByText(/usr_initiator/)).toBeTruthy();
+      expect(screen.getByText(execution.executionId)).toBeTruthy();
+      for (const name of ['Resume terminal', 'Request stop']) {
+        expect(Boolean(screen.queryByRole('button', { name }))).toBe(registered);
+      }
+      expect(screen.queryByRole('button', { name: 'View only' })).toBeNull();
+      expect(rpc.mock.calls.map(([method]) => method.name)).toEqual([
+        'ListWorkspaces',
+        'ListExecutions',
+        'GetExecution',
+      ]);
+      for (const [, , , headers] of rpc.mock.calls) {
+        expect(new Headers(headers).get('X-Memoh-Tenant-ID')).toBe(tenant.id);
+      }
+      expect(rpc.mock.calls[1][4]).toMatchObject({ workspaceId: workspace.id });
+      expect(rpc.mock.calls[2][4]).toMatchObject({ workspaceId: workspace.id, executionId: execution.executionId });
+      expect(stream).not.toHaveBeenCalled();
+      cleanup();
+      queryClient.clear();
+    },
+  );
+
+  it.each([
+    { tenant: 'tenant_oss_1', permissions: [] },
+    { tenant: 'tenant_oss_2', permissions: ['workspace:use'] },
+  ])(
+    'rejects direct workspace access without the shared scope or for another tenant: $tenant',
+    async ({ tenant, permissions }) => {
+      mockWorkspaceSession(permissions, tenant);
+      const rpc = vi.spyOn(portalTransport, 'unary').mockRejectedValue(new Error('Unexpected request'));
+      const stream = vi.spyOn(portalTransport, 'stream').mockRejectedValue(new Error('Unexpected stream'));
+      const { queryClient, router } = renderWorkspaceHost('/workspace');
+      await waitFor(() => expect(router.state.location.pathname).toBe('/settings/workspaces'));
+      expect(await screen.findByText('Section unavailable')).toBeTruthy();
+      expect(tenantClient.getCurrentTenant).toHaveBeenCalled();
+      expect(screen.queryByRole('link', { name: 'Workspace terminal' })).toBeNull();
+      expect(rpc).not.toHaveBeenCalled();
+      expect(stream).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+      queryClient.clear();
+    },
+  );
+
+  it('redirects legacy /workspace with valid team_id to /settings/workspaces and closes to / without looping', async () => {
+    mockWorkspaceSession(['workspace:use']);
+    vi.spyOn(portalTransport, 'unary').mockResolvedValue({
+      stream: false,
+      service: WorkspaceService,
+      method: WorkspaceService.method.listWorkspaces,
+      header: new Headers(),
+      trailer: new Headers(),
+      message: create(ListWorkspacesResponseSchema, { items: [{ id: 'ws_1', name: 'Team machine' }] }),
+    });
+    const { queryClient, router } = renderWorkspaceHost('/workspace?team_id=tenant_oss_1&extra=1');
+    expect(await screen.findByText('Team machine')).toBeTruthy();
+    await waitFor(() => expect(router.state.location.href).toBe('/settings/workspaces'));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'));
+    queryClient.clear();
+  });
+
   it('exposes the session rail after closing the settings overlay at /settings/appearance', async () => {
     vi.spyOn(accountClient, 'getMe').mockResolvedValue(
       create(GetMeResponseSchema, {
@@ -126,6 +308,7 @@ describe('OSS host router composition', () => {
             member: create(TenantMemberSchema, { role: 'OWNER' }),
             tenant: create(TenantSchema, {
               id: 'tenant_oss_1',
+              status: 'ACTIVE',
               slug: 'default',
               displayName: 'Self Hosted Team',
             }),

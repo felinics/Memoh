@@ -111,7 +111,6 @@ type chatStreamState struct {
 	finishReason    llm.FinishReason
 	usage           llm.Usage
 	hasUsage        bool
-	sawDone         bool
 	sawRefusal      bool
 }
 
@@ -121,11 +120,7 @@ func (e *Executor) streamChatCompletions(
 	req llm.StreamRequest,
 	onEvent func(llm.StreamEvent) error,
 ) (llm.StreamResult, error) {
-	model, err := validateNonEmptyModel(req.Model, target)
-	if err != nil {
-		return llm.StreamResult{}, err
-	}
-	payload, err := buildChatCompletionsRequest(target.Capabilities, model, req)
+	payload, err := buildChatCompletionsRequest(target.Capabilities, req)
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
@@ -139,44 +134,46 @@ func (e *Executor) streamChatCompletions(
 	state := &chatStreamState{
 		toolCalls: make(map[int]*chatToolAccumulator),
 	}
-	var ttft time.Duration
-	partialResult := func() llm.StreamResult {
-		return llm.StreamResult{
-			Model:   model,
-			Usage:   state.usage,
-			TTFT:    ttft,
-			Elapsed: time.Since(start),
+	ttft, done, streamErr := e.readSSEStream(ctx, llm.ProtocolChatCompletions, resp.Body, start, &state.responseStarted, state.handleEvent, onEvent)
+	if streamErr == nil {
+		if !done && state.finishReason == "" {
+			streamErr = streamTruncatedError(llm.ProtocolChatCompletions, "chat completions stream ended before finish_reason or [DONE]")
+		} else if err := state.finalize(onEvent); err != nil {
+			streamErr = classifyStreamFailure(ctx, llm.ProtocolChatCompletions, err, false, state.responseStarted)
 		}
 	}
-	streamErr := e.readSSEStream(ctx, llm.ProtocolChatCompletions, resp.Body, start, func() bool { return state.responseStarted }, func(d time.Duration) { ttft = d }, func(ev sse.Event) error {
-		return state.handleEvent(ev, onEvent)
-	})
+	res := llm.StreamResult{Model: req.Model, Usage: state.usage, TTFT: ttft, Elapsed: time.Since(start)}
 	if streamErr != nil {
-		return partialResult(), streamErr
+		return res, streamErr
 	}
-	if !state.sawDone && state.finishReason == "" {
-		return partialResult(), streamTruncatedError(llm.ProtocolChatCompletions, "chat completions stream ended before finish_reason or [DONE]")
-	}
-	if err := state.finalize(onEvent); err != nil {
-		return partialResult(), classifyStreamFailure(ctx, llm.ProtocolChatCompletions, err, false, state.responseStarted)
-	}
-	res := partialResult()
 	res.FinishReason = state.finishReason
 	return res, nil
 }
 
-func (s *chatStreamState) handleEvent(ev sse.Event, onEvent func(llm.StreamEvent) error) error {
-	trimmed := strings.TrimSpace(ev.Data)
-	if trimmed == "" {
-		return nil
+func (chunk chatSSEChunk) madeProgress() bool {
+	if len(chunk.Choices) == 0 {
+		return false
 	}
-	if trimmed == sseDoneToken {
-		s.sawDone = true
+	choice := chunk.Choices[0]
+	delta := choice.Delta
+	if choice.FinishReason != "" || delta.Content != "" || delta.ReasoningContent != "" || delta.Refusal != "" {
+		return true
+	}
+	return slices.ContainsFunc(delta.ToolCalls, func(call chatToolCallDelta) bool {
+		return call.ID != "" || call.Function.Name != "" || len(call.Function.Arguments) > 2
+	})
+}
+
+func (s *chatStreamState) handleEvent(ev sse.Event, progress streamProgress, onEvent func(llm.StreamEvent) error) error {
+	if ev.Data == sseDoneToken {
 		return errStreamDone
 	}
 	var chunk chatSSEChunk
-	if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
+	if err := json.Unmarshal([]byte(ev.Data), &chunk); err != nil {
 		return err
+	}
+	if progress != nil && chunk.madeProgress() {
+		progress()
 	}
 	if chunk.Usage != nil {
 		s.usage = mapChatUsage(chunk.Usage)
@@ -184,7 +181,7 @@ func (s *chatStreamState) handleEvent(ev sse.Event, onEvent func(llm.StreamEvent
 	}
 	if chunk.Error != nil {
 		return streamProtocolError(llm.ProtocolChatCompletions, chunk.Error, errorClassificationCtx{
-			responseStarted: s.responseStarted,
+			responseStarted: s.responseStarted || len(chunk.Choices) > 0,
 		})
 	}
 	s.responseStarted = true
@@ -200,6 +197,7 @@ func (s *chatStreamState) handleChoice(
 	toolCalls []chatToolCallDelta,
 	onEvent func(llm.StreamEvent) error,
 ) error {
+	stopped := s.finishReason == llm.FinishReasonStop
 	if finishReason != "" {
 		reason := normalizeChatFinishReason(finishReason)
 		if s.finishReason != "" && s.finishReason != reason {
@@ -212,29 +210,39 @@ func (s *chatStreamState) handleChoice(
 	}
 	if reasoningDelta != "" {
 		s.reasoning.WriteString(reasoningDelta)
-		if err := onEvent(llm.ReasoningDeltaEvent{Text: reasoningDelta}); err != nil {
+		if err := onEvent(llm.ReasoningDeltaEvent{OutputIndex: 0, Text: reasoningDelta}); err != nil {
 			return err
 		}
 	}
 	if contentDelta != "" {
 		s.text.WriteString(contentDelta)
-		if err := onEvent(llm.TextDeltaEvent{Text: contentDelta}); err != nil {
+		if err := onEvent(llm.TextDeltaEvent{OutputIndex: 1, Text: contentDelta}); err != nil {
 			return err
 		}
 	}
 	if refusalDelta != "" {
 		s.sawRefusal = true
 		s.text.WriteString(refusalDelta)
-		if err := onEvent(llm.TextDeltaEvent{Text: refusalDelta}); err != nil {
+		if err := onEvent(llm.TextDeltaEvent{OutputIndex: 1, Text: refusalDelta}); err != nil {
 			return err
 		}
 	}
-	return s.handleToolCallDeltas(toolCalls, onEvent)
+	return s.handleToolCallDeltas(toolCalls, stopped, onEvent)
 }
 
-func (s *chatStreamState) handleToolCallDeltas(deltas []chatToolCallDelta, onEvent func(llm.StreamEvent) error) error {
+func (acc *chatToolAccumulator) empty() bool {
+	return acc == nil || acc.callID == "" && acc.name == "" && acc.args.Len() == 0
+}
+
+func (s *chatStreamState) handleToolCallDeltas(deltas []chatToolCallDelta, stopped bool, onEvent func(llm.StreamEvent) error) error {
 	for _, tc := range deltas {
+		if tc.Index < 0 {
+			return protocolViolationError(llm.ProtocolChatCompletions, "negative tool call index", s.responseStarted)
+		}
 		acc := s.toolCalls[tc.Index]
+		if stopped && acc.empty() {
+			return protocolViolationError(llm.ProtocolChatCompletions, "new tool call after stop", s.responseStarted)
+		}
 		if acc == nil {
 			acc = &chatToolAccumulator{}
 			s.toolCalls[tc.Index] = acc
@@ -246,6 +254,9 @@ func (s *chatStreamState) handleToolCallDeltas(deltas []chatToolCallDelta, onEve
 			acc.callID = tc.ID
 		}
 		if tc.Function.Name != "" {
+			if acc.name != "" && tc.Function.Name != acc.name {
+				return invalidToolCallError(llm.ProtocolChatCompletions, fmt.Sprintf("upstream tool call index %d changed name", tc.Index))
+			}
 			acc.name = tc.Function.Name
 		}
 		argDelta, err := decodeJSONStringArg(llm.ProtocolChatCompletions, acc.name, tc.Function.Arguments, true)
@@ -267,6 +278,9 @@ func (s *chatStreamState) handleToolCallDeltas(deltas []chatToolCallDelta, onEve
 }
 
 func (s *chatStreamState) resolveTerminalState() error {
+	if s.finishReason == llm.FinishReasonToolCalls && len(s.toolCalls) == 0 {
+		return protocolViolationError(llm.ProtocolChatCompletions, "tool_calls finish without a tool call", s.responseStarted)
+	}
 	if s.sawRefusal && len(s.toolCalls) > 0 && !isToolInputCutoff(s.finishReason) {
 		return protocolViolationError(llm.ProtocolChatCompletions, "chat completions output combined refusal with tool calls", s.responseStarted)
 	}
@@ -300,12 +314,7 @@ func (s *chatStreamState) finalize(onEvent func(llm.StreamEvent) error) error {
 			return err
 		}
 	}
-	if s.hasUsage {
-		if err := onEvent(llm.UsageEvent{Usage: s.usage}); err != nil {
-			return err
-		}
-	}
-	return onEvent(llm.CompletedEvent{FinishReason: s.finishReason})
+	return emitCompletion(onEvent, s.finishReason, s.usage, s.hasUsage)
 }
 
 func (s *chatStreamState) materializeToolCalls() ([]llm.ToolCallItem, error) {
@@ -348,19 +357,19 @@ func (s *chatStreamState) materializeToolCalls() ([]llm.ToolCallItem, error) {
 	return items, nil
 }
 
-func buildChatCompletionsRequest(caps llm.ProviderCapabilities, model string, req llm.StreamRequest) (chatCompletionsRequest, error) {
+func buildChatCompletionsRequest(caps llm.ProviderCapabilities, req llm.StreamRequest) (chatCompletionsRequest, error) {
 	msgs, err := encodeChatMessages(caps.SupportsDeveloperRole, req.SystemPrompt, req.Input)
 	if err != nil {
 		return chatCompletionsRequest{}, err
 	}
 	out := chatCompletionsRequest{
-		Model:           model,
+		Model:           req.Model,
 		Messages:        msgs,
 		Stream:          true,
 		StreamOptions:   &chatStreamOptions{IncludeUsage: true},
 		MaxTokens:       req.MaxOutputTokens,
 		Temperature:     req.Temperature,
-		ReasoningEffort: mapChatReasoningEffort(req.ReasoningEffort),
+		ReasoningEffort: string(domain.WireEffortLevel(llm.ProtocolChatCompletions, req.ReasoningEffort)),
 	}
 	for _, t := range req.Tools {
 		params, paramErr := validateToolSchemaObject(t.Parameters, t.Name)
@@ -377,17 +386,6 @@ func buildChatCompletionsRequest(caps llm.ProviderCapabilities, model string, re
 		})
 	}
 	return out, nil
-}
-
-func mapChatReasoningEffort(e llm.ReasoningEffort) string {
-	switch e {
-	case "", llm.ReasoningEffortAuto:
-		return ""
-	case llm.ReasoningEffortMax:
-		return string(llm.ReasoningEffortHigh)
-	default:
-		return string(e)
-	}
 }
 
 func encodeChatMessages(supportsDeveloperRole bool, systemPrompt string, items []llm.InputItem) ([]chatMessage, error) {
@@ -558,9 +556,17 @@ func encodeChatContentParts(parts []llm.ContentPart) []map[string]any {
 		case llm.ContentPartTypeText:
 			out = append(out, map[string]any{wireKeyType: wireTypeText, wireTypeText: p.Text})
 		case llm.ContentPartTypeImageURL:
-			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: map[string]string{wireKeyURL: p.URL}})
+			img := map[string]string{wireKeyURL: p.URL}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: img})
 		case llm.ContentPartTypeImageBase64:
-			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: map[string]string{wireKeyURL: toDataURL(p.MIMEType, p.Data)}})
+			img := map[string]string{wireKeyURL: toDataURL(p.MIMEType, p.Data)}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: img})
 		case llm.ContentPartTypeFile:
 			f := map[string]string{}
 			if p.Filename != "" {
@@ -606,7 +612,7 @@ func mapChatUsage(u *chatUsage) llm.Usage {
 		OutputTokens:    output,
 		CachedTokens:    cached,
 		ReasoningTokens: reasoning,
-		TotalTokens:     totalTokens(u.TotalTokens, input, output),
+		TotalTokens:     tokenCount(u.TotalTokens),
 	}
 }
 

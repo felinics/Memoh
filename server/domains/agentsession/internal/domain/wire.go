@@ -1,22 +1,19 @@
 package domain
 
 import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
-	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 )
 
 // ConsumerError wraps an error returned by the caller's Stream onEvent callback
 // so service boundaries preserve caller-aborted errors instead of reclassifying them as retryable upstream failures.
 type ConsumerError struct {
 	Err error
-}
-
-// ResolvedCredential encapsulates a validated execution credential without exposing raw secret strings.
-// The zero value is invalid and must be constructed via NoCredential or APIKeyCredential.
-type ResolvedCredential struct {
-	mode llm.AuthMode
-	key  crypto.Bearer
 }
 
 // ResolvedTarget combines a provider's resolved HTTP endpoint, its scoped state digest,
@@ -26,46 +23,28 @@ type ResolvedTarget struct {
 	Endpoint       ResolvedEndpoint
 	EndpointDigest string
 	Capabilities   llm.ProviderCapabilities
-	Credential     ResolvedCredential
+	Credential     spi.ResolvedCredential
 	Models         []llm.ModelSpec
 	boundModelID   string
 }
 
-// NoCredential constructs a credential-free authentication value for keyless custom endpoints or ACP.
-func NoCredential() ResolvedCredential {
-	return ResolvedCredential{mode: llm.AuthModeNone}
+// IsTimeout checks the entire transport error tree. A wrapper that reports
+// Timeout() == false may still contain a timeout in one of its causes.
+func IsTimeout(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded) || hasNetTimeout(err)
 }
 
-// APIKeyCredential validates key and constructs an API-key ResolvedCredential.
-func APIKeyCredential(key crypto.Bearer) (ResolvedCredential, error) {
-	trimmed, err := ValidateAPIKey(key)
-	if err != nil {
-		return ResolvedCredential{}, err
+func hasNetTimeout(err error) bool {
+	for err != nil {
+		if ne, ok := any(err).(net.Error); ok && ne.Timeout() {
+			return true
+		}
+		if group, ok := err.(interface{ Unwrap() []error }); ok {
+			return slices.ContainsFunc(group.Unwrap(), hasNetTimeout)
+		}
+		err = errors.Unwrap(err)
 	}
-	if trimmed == "" {
-		return ResolvedCredential{}, apperr.New(
-			apperr.KindPrecondition,
-			llm.CodeMissingSecret,
-			"LLM provider does not have an API key configured",
-		)
-	}
-	return ResolvedCredential{
-		mode: llm.AuthModeAPIKey,
-		key:  crypto.NewBearer(trimmed),
-	}, nil
-}
-
-// Mode reports the authentication policy represented by c, or "" for an uninitialized zero value.
-func (c ResolvedCredential) Mode() llm.AuthMode {
-	return c.mode
-}
-
-// APIKey returns the protected bearer credential and true when c represents an API-key credential.
-func (c ResolvedCredential) APIKey() (crypto.Bearer, bool) {
-	if c.mode != llm.AuthModeAPIKey || c.key.IsEmpty() {
-		return crypto.Bearer{}, false
-	}
-	return c.key, true
+	return false
 }
 
 // BindModel selects the catalog row and pins its validated ID for wire dispatch.

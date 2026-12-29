@@ -203,6 +203,7 @@ describe('TenantInfoCard', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.currentTenant('tnt_01a2694a0b817b47abe81b5f38a6aae2'),
+      exact: true,
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.myTenants,
@@ -337,6 +338,7 @@ describe('TenantInfoCard', () => {
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.currentTenant('tnt_01a2694a0b817b47abe81b5f38a6aae2'),
+      exact: true,
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: portalQueryKeys.myTenants,
@@ -549,7 +551,7 @@ describe('TenantInfoCard', () => {
           qc.getQueryData<{ items?: readonly { tenant?: Tenant }[] }>(portalQueryKeys.myTenants)?.items?.[0]?.tenant
             ?.avatarUrl,
         ).toBe('/avatars/t/acme-v2.png');
-        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.currentTenant(tenantId) });
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.currentTenant(tenantId), exact: true });
         expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.myTenants });
         expect(mocks.toastSuccess).toHaveBeenCalledWith('Saved');
         expect(screen.queryByRole('dialog')).toBeNull();

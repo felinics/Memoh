@@ -34,7 +34,7 @@ func validateGlobalFlags(app *App) (map[string]string, map[string]string, []erro
 	all := app.allGlobalFlags()
 	errs := make([]error, 0, len(all))
 	for _, spec := range all {
-		errs = append(errs, validateFlagSpec("global", spec, names, shorts)...)
+		errs = append(errs, validateFlagSpec("global", spec, names, shorts, app.Strict)...)
 	}
 	return names, shorts, errs
 }
@@ -58,7 +58,7 @@ func validateCommandNode(
 	shorts := maps.Clone(inheritedShorts)
 	if !isRoot {
 		for _, spec := range cmd.Flags {
-			errs = append(errs, validateFlagSpec(loc, spec, names, shorts)...)
+			errs = append(errs, validateFlagSpec(loc, spec, names, shorts, app.Strict)...)
 		}
 	}
 	errs = append(errs, validateArgSpecList(loc, cmd.Args)...)
@@ -120,7 +120,7 @@ func validateCommandAliases(loc string, cmd *Command) []error {
 	return errs
 }
 
-func validateFlagSpec(loc string, spec FlagSpec, names, shorts map[string]string) []error {
+func validateFlagSpec(loc string, spec FlagSpec, names, shorts map[string]string, strict bool) []error {
 	var errs []error
 	if err := validateFlagName(spec.Name); err != nil {
 		errs = append(errs, fmt.Errorf("%s: invalid flag name %q: %w", loc, spec.Name, err))
@@ -141,7 +141,7 @@ func validateFlagSpec(loc string, spec FlagSpec, names, shorts map[string]string
 	if !spec.Type.IsValid() {
 		errs = append(errs, fmt.Errorf("%s: flag --%s has unknown type %q", loc, spec.Name, spec.Type))
 	} else if spec.Default != "" {
-		pf := newParsedFlags([]FlagSpec{spec})
+		pf := newParsedFlags([]FlagSpec{spec}, strict)
 		if err := pf.record(spec, spec.Default, false); err != nil {
 			errs = append(errs, fmt.Errorf("%s: flag --%s invalid default %q: %w", loc, spec.Name, spec.Default, err))
 		}

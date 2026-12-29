@@ -91,18 +91,15 @@ func (h *Handler) GetProvider(
 	ctx context.Context,
 	req *llmrequestsv1.GetProviderRequest,
 ) (*llmrequestsv1.GetProviderResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
 	if err != nil {
 		return nil, err
 	}
-	providerID, err := parseProviderID(req.GetProviderId())
+	item, err := h.svc.GetProvider(ctx, tenantID, providerID)
 	if err != nil {
 		return nil, err
 	}
-	item, err := h.svc.GetProvider(ctx, ac.TenantID, providerID)
-	if err != nil {
-		return nil, err
-	}
+	setNoStore(ctx)
 	return &llmrequestsv1.GetProviderResponse{Provider: toProtoProvider(item)}, nil
 }
 
@@ -111,15 +108,11 @@ func (h *Handler) GetModelCatalog(
 	ctx context.Context,
 	req *llmrequestsv1.GetModelCatalogRequest,
 ) (*llmrequestsv1.GetModelCatalogResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
 	if err != nil {
 		return nil, err
 	}
-	id, err := parseProviderID(req.GetProviderId())
-	if err != nil {
-		return nil, err
-	}
-	catalog, err := h.svc.ListModels(ctx, ac.TenantID, id)
+	catalog, err := h.svc.ListModels(ctx, tenantID, providerID)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +133,7 @@ func (h *Handler) GetModelCatalog(
 	default:
 		return nil, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unsupported model catalog")
 	}
+	setNoStore(ctx)
 	return out, nil
 }
 
@@ -148,6 +142,27 @@ func (h *Handler) RefreshModelCatalog(
 	ctx context.Context,
 	req *llmrequestsv1.RefreshModelCatalogRequest,
 ) (*llmrequestsv1.RefreshModelCatalogResponse, error) {
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.svc.RefreshModelCatalog(ctx, llm.RefreshModelCatalogInput{
+		TenantID: tenantID, ProviderID: providerID, ModelsDevSource: req.GetModelsDevSource(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	return &llmrequestsv1.RefreshModelCatalogResponse{
+		Provider: toProtoProvider(result.Provider), FilledContextWindows: result.FilledContextWindows,
+	}, nil
+}
+
+// ProbeAcpProvider connects to the bound workspace daemon, discovers ACP options, and persists them.
+func (h *Handler) ProbeAcpProvider(
+	ctx context.Context,
+	req *llmrequestsv1.ProbeAcpProviderRequest,
+) (*llmrequestsv1.ProbeAcpProviderResponse, error) {
 	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
 		return nil, err
@@ -156,15 +171,18 @@ func (h *Handler) RefreshModelCatalog(
 	if err != nil {
 		return nil, err
 	}
-	result, err := h.svc.RefreshModelCatalog(ctx, llm.RefreshModelCatalogInput{
-		TenantID: ac.TenantID, ProviderID: providerID, ModelsDevSource: req.GetModelsDevSource(),
+	prov, err := h.svc.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
+		TenantID:         ac.TenantID,
+		ActorID:          ac.ActorID,
+		ProviderID:       providerID,
+		WorkingDirectory: req.GetWorkingDirectory(),
 	})
 	if err != nil {
 		return nil, err
 	}
 	setNoStore(ctx)
-	return &llmrequestsv1.RefreshModelCatalogResponse{
-		Provider: toProtoProvider(result.Provider), FilledContextWindows: result.FilledContextWindows,
+	return &llmrequestsv1.ProbeAcpProviderResponse{
+		Provider: toProtoProvider(prov),
 	}, nil
 }
 
@@ -195,6 +213,7 @@ func (h *Handler) ListProviders(
 	for _, p := range page.Items {
 		items = append(items, toProtoProvider(p))
 	}
+	setNoStore(ctx)
 	return &llmrequestsv1.ListProvidersResponse{
 		Items:         items,
 		NextPageToken: page.NextPageToken,
@@ -228,15 +247,11 @@ func (h *Handler) DeleteProvider(
 	ctx context.Context,
 	req *llmrequestsv1.DeleteProviderRequest,
 ) (*llmrequestsv1.DeleteProviderResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
 	if err != nil {
 		return nil, err
 	}
-	providerID, err := parseProviderID(req.GetProviderId())
-	if err != nil {
-		return nil, err
-	}
-	if err := h.svc.DeleteProvider(ctx, ac.TenantID, providerID); err != nil {
+	if err := h.svc.DeleteProvider(ctx, tenantID, providerID); err != nil {
 		return nil, err
 	}
 	return &llmrequestsv1.DeleteProviderResponse{}, nil
@@ -247,16 +262,12 @@ func (h *Handler) ProbeProvider(
 	ctx context.Context,
 	req *llmrequestsv1.ProbeProviderRequest,
 ) (*llmrequestsv1.ProbeProviderResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	providerID, err := parseProviderID(req.GetProviderId())
+	tenantID, providerID, err := providerTarget(ctx, req.GetProviderId())
 	if err != nil {
 		return nil, err
 	}
 	res, err := h.svc.ProbeProvider(ctx, llm.ProbeProviderInput{
-		TenantID:   ac.TenantID,
+		TenantID:   tenantID,
 		ProviderID: providerID,
 		Model:      req.GetModel(),
 	})
@@ -323,6 +334,15 @@ func buildUpdateProviderInput(
 	}, nil
 }
 
+func providerTarget(ctx context.Context, raw string) (uuid.UUID, llm.ProviderID, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return uuid.Nil(), llm.ProviderID{}, err
+	}
+	id, err := parseProviderID(raw)
+	return ac.TenantID, id, err
+}
+
 func parseProviderID(raw string) (llm.ProviderID, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -357,21 +377,17 @@ func fromProtoProtocolFilter(p llmrequestsv1.Protocol) (llm.Protocol, error) {
 }
 
 func fromProtoCreateAuthMode(m llmrequestsv1.AuthMode) (llm.AuthMode, error) {
-	switch m {
-	case llmrequestsv1.AuthMode_AUTH_MODE_UNSPECIFIED:
+	if m == llmrequestsv1.AuthMode_AUTH_MODE_UNSPECIFIED {
 		return "", nil
-	case llmrequestsv1.AuthMode_AUTH_MODE_API_KEY:
-		return llm.AuthModeAPIKey, nil
-	case llmrequestsv1.AuthMode_AUTH_MODE_NONE:
-		return llm.AuthModeNone, nil
-	case llmrequestsv1.AuthMode_AUTH_MODE_OAUTH:
-		return llm.AuthModeOAuth, nil
-	default:
-		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "invalid auth_mode", "auth_mode", apperr.ViolationInvalidEnum, "unsupported auth_mode")
 	}
+	return fromProtoExplicitAuthMode(m, "unsupported auth_mode")
 }
 
 func fromProtoUpdateAuthMode(m llmrequestsv1.AuthMode) (llm.AuthMode, error) {
+	return fromProtoExplicitAuthMode(m, "auth_mode must be explicitly specified")
+}
+
+func fromProtoExplicitAuthMode(m llmrequestsv1.AuthMode, description string) (llm.AuthMode, error) {
 	switch m {
 	case llmrequestsv1.AuthMode_AUTH_MODE_API_KEY:
 		return llm.AuthModeAPIKey, nil
@@ -380,7 +396,7 @@ func fromProtoUpdateAuthMode(m llmrequestsv1.AuthMode) (llm.AuthMode, error) {
 	case llmrequestsv1.AuthMode_AUTH_MODE_OAUTH:
 		return llm.AuthModeOAuth, nil
 	default:
-		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "invalid auth_mode", "auth_mode", apperr.ViolationInvalidEnum, "auth_mode must be explicitly specified")
+		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "invalid auth_mode", "auth_mode", apperr.ViolationInvalidEnum, description)
 	}
 }
 
@@ -487,17 +503,18 @@ func fromProtoUpdateProtocolConfig(req *llmrequestsv1.UpdateProviderRequest) (ll
 	}
 }
 
+func missingProviderConfig(field string) error {
+	message := field + " config is required"
+	return apperr.FieldError(llm.CodeProviderInvalidInput, message, field, apperr.ViolationRequired, message)
+}
+
 func fromProtoResponses(p *llmrequestsv1.ResponsesProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "responses config is required", "responses", apperr.ViolationRequired, "responses config is required")
+		return nil, missingProviderConfig("responses")
 	}
-	var compaction *llm.CompactionStrategy
-	if raw := p.GetCompactionStrategy(); raw != nil {
-		var err error
-		compaction, err = fromProtoCompactionStrategy(raw, "responses.compaction_strategy")
-		if err != nil {
-			return nil, err
-		}
+	compaction, err := fromProtoCompactionStrategy(p.GetCompactionStrategy(), "responses.compaction_strategy")
+	if err != nil {
+		return nil, err
 	}
 	return llm.ResponsesConfig{
 		BaseURL:            p.GetBaseUrl(),
@@ -509,15 +526,11 @@ func fromProtoResponses(p *llmrequestsv1.ResponsesProviderConfig) (llm.ProtocolC
 
 func fromProtoDeepSeekResponses(p *llmrequestsv1.DeepSeekResponsesProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "deep_seek_responses config is required", "deep_seek_responses", apperr.ViolationRequired, "deep_seek_responses config is required")
+		return nil, missingProviderConfig("deep_seek_responses")
 	}
-	var compaction *llm.CompactionStrategy
-	if raw := p.GetCompactionStrategy(); raw != nil {
-		var err error
-		compaction, err = fromProtoCompactionStrategy(raw, "deep_seek_responses.compaction_strategy")
-		if err != nil {
-			return nil, err
-		}
+	compaction, err := fromProtoCompactionStrategy(p.GetCompactionStrategy(), "deep_seek_responses.compaction_strategy")
+	if err != nil {
+		return nil, err
 	}
 	return llm.DeepSeekResponsesConfig{
 		BaseURL:            p.GetBaseUrl(),
@@ -528,15 +541,11 @@ func fromProtoDeepSeekResponses(p *llmrequestsv1.DeepSeekResponsesProviderConfig
 
 func fromProtoChatCompletions(p *llmrequestsv1.ChatCompletionsProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "chat_completions config is required", "chat_completions", apperr.ViolationRequired, "chat_completions config is required")
+		return nil, missingProviderConfig("chat_completions")
 	}
-	var compaction *llm.CompactionStrategy
-	if raw := p.GetCompactionStrategy(); raw != nil {
-		var err error
-		compaction, err = fromProtoCompactionStrategy(raw, "chat_completions.compaction_strategy")
-		if err != nil {
-			return nil, err
-		}
+	compaction, err := fromProtoCompactionStrategy(p.GetCompactionStrategy(), "chat_completions.compaction_strategy")
+	if err != nil {
+		return nil, err
 	}
 	return llm.ChatCompletionsConfig{
 		BaseURL:            p.GetBaseUrl(),
@@ -549,15 +558,11 @@ func fromProtoChatCompletions(p *llmrequestsv1.ChatCompletionsProviderConfig) (l
 
 func fromProtoMessages(p *llmrequestsv1.MessagesProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "messages config is required", "messages", apperr.ViolationRequired, "messages config is required")
+		return nil, missingProviderConfig("messages")
 	}
-	var compaction *llm.CompactionStrategy
-	if raw := p.GetCompactionStrategy(); raw != nil {
-		var err error
-		compaction, err = fromProtoCompactionStrategy(raw, "messages.compaction_strategy")
-		if err != nil {
-			return nil, err
-		}
+	compaction, err := fromProtoCompactionStrategy(p.GetCompactionStrategy(), "messages.compaction_strategy")
+	if err != nil {
+		return nil, err
 	}
 	return llm.MessagesConfig{
 		BaseURL:            p.GetBaseUrl(),
@@ -570,15 +575,11 @@ func fromProtoMessages(p *llmrequestsv1.MessagesProviderConfig) (llm.ProtocolCon
 
 func fromProtoGeminiInteractions(p *llmrequestsv1.GeminiInteractionsProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "gemini_interactions config is required", "gemini_interactions", apperr.ViolationRequired, "gemini_interactions config is required")
+		return nil, missingProviderConfig("gemini_interactions")
 	}
-	var compaction *llm.CompactionStrategy
-	if raw := p.GetCompactionStrategy(); raw != nil {
-		var err error
-		compaction, err = fromProtoCompactionStrategy(raw, "gemini_interactions.compaction_strategy")
-		if err != nil {
-			return nil, err
-		}
+	compaction, err := fromProtoCompactionStrategy(p.GetCompactionStrategy(), "gemini_interactions.compaction_strategy")
+	if err != nil {
+		return nil, err
 	}
 	return llm.GeminiInteractionsConfig{
 		BaseURL:            p.GetBaseUrl(),
@@ -590,7 +591,7 @@ func fromProtoGeminiInteractions(p *llmrequestsv1.GeminiInteractionsProviderConf
 
 func fromProtoACP(p *llmrequestsv1.AcpProviderConfig) (llm.ProtocolConfig, error) {
 	if p == nil {
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "acp config is required", "acp", apperr.ViolationRequired, "acp config is required")
+		return nil, missingProviderConfig("acp")
 	}
 	cachedOpts, err := fromProtoACPOptions(p.GetCachedConfigOptions())
 	if err != nil {
@@ -606,20 +607,20 @@ func fromProtoACP(p *llmrequestsv1.AcpProviderConfig) (llm.ProtocolConfig, error
 }
 
 func fromProtoCompactionStrategy(p *llmrequestsv1.CompactionStrategy, field string) (*llm.CompactionStrategy, error) {
-	var mode llm.CompactionStrategyMode
-	switch p.GetMode() {
-	case llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_UNSPECIFIED,
-		llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_AUTO:
-		mode = llm.CompactionStrategyAuto
-	case llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_DISABLED:
-		mode = llm.CompactionStrategyDisabled
-	default:
-		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid compaction_strategy mode", field+".mode", apperr.ViolationInvalidEnum, "unsupported compaction_strategy mode")
+	var strategy *llm.CompactionStrategy
+	if p != nil {
+		strategy = &llm.CompactionStrategy{SummaryModel: p.GetSummaryModel()}
+		switch p.GetMode() {
+		case llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_UNSPECIFIED,
+			llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_AUTO:
+			strategy.Mode = llm.CompactionStrategyAuto
+		case llmrequestsv1.CompactionStrategyMode_COMPACTION_STRATEGY_MODE_DISABLED:
+			strategy.Mode = llm.CompactionStrategyDisabled
+		default:
+			return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid compaction_strategy mode", field+".mode", apperr.ViolationInvalidEnum, "unsupported compaction_strategy mode")
+		}
 	}
-	return &llm.CompactionStrategy{
-		Mode:         mode,
-		SummaryModel: p.GetSummaryModel(),
-	}, nil
+	return strategy, nil
 }
 
 func fromProtoACPOptions(raw []*llmrequestsv1.AcpConfigOption) ([]llm.ACPConfigOption, error) {

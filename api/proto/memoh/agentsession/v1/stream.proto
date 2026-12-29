@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "memoh/agentsession/v1/chat.proto";
+import "memoh/agentsession/v1/observe.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+// AgentStreamService streams the signed-in customer's turn output and conversation state.
+service AgentStreamService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Reconnect with the last applied offset. Disconnecting never stops the turn.
+  // A failed command names the requested ID in error metadata settled_message_id.
+  // Without that receipt an observation error does not settle the command.
+  rpc WatchTurn(WatchTurnRequest) returns (stream WatchTurnResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // Each subscription starts with a full state. Use WatchTurn with the
+  // active_message_id for temporary output, not for the history window.
+  rpc Observe(ObserveRequest) returns (stream ObserveResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+}

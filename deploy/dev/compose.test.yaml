@@ -1,6 +1,10 @@
-# Ephemeral test infrastructure for Go integration suites (PostgreSQL 18 tmpfs, PgBouncer transaction pooler, Redis 8).
+# Go integration tests use PostgreSQL 18 (primary and events on tmpfs), PgBouncer in transaction mode,
+# standalone Redis 8, and a three-master Redis 8 Cluster.
 # Used identically by CI workflows and local `mise run test:infra:*` / `with_test_infra` tasks.
-# Ports default to 25432 / 26432 / 26379 (never overlapping local dev 15432 / 16379) and accept `0` for random host ports.
+# Only PostgreSQL, PgBouncer and standalone Redis (25432 / 25433 / 26432 / 26379) accept `0` for random host ports.
+# Keep test ports separate from local development ports (15432 / 15433 / 16379).
+# Cluster nodes advertise their mapped ports (default 26381-26383). Use three distinct ports in 1-65535
+# outside the cluster bus range 16381-16383. The temporary stack selects free ports before startup.
 name: ${MEMOH_TEST_COMPOSE_PROJECT:-memoh-test}
 
 services:
@@ -33,6 +37,41 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:${MEMOH_TEST_PG_PORT:-25432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  postgres-events-test:
+    image: postgres:18-alpine
+    shm_size: 256m
+    tmpfs:
+      - /var/lib/postgresql:rw,noexec,nosuid,size=1g
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - wal_level=minimal
+      - -c
+      - max_wal_senders=0
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - max_connections=200
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: "${MEMOH_TEST_PG_PASSWORD:-memoh_test_pg}"
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_EVENTS_PG_PORT:-25433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
       interval: 1s
@@ -74,6 +113,97 @@ services:
       - "127.0.0.1:${MEMOH_TEST_REDIS_PORT:-26379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  redis-cluster-test:
+    image: redis:8-alpine
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    environment:
+      RC_PORT_1: "${MEMOH_TEST_REDIS_CLUSTER_PORT_1:-26381}"
+      RC_PORT_2: "${MEMOH_TEST_REDIS_CLUSTER_PORT_2:-26382}"
+      RC_PORT_3: "${MEMOH_TEST_REDIS_CLUSTER_PORT_3:-26383}"
+    ports:
+      - "127.0.0.1:${MEMOH_TEST_REDIS_CLUSTER_PORT_1:-26381}:${MEMOH_TEST_REDIS_CLUSTER_PORT_1:-26381}"
+      - "127.0.0.1:${MEMOH_TEST_REDIS_CLUSTER_PORT_2:-26382}:${MEMOH_TEST_REDIS_CLUSTER_PORT_2:-26382}"
+      - "127.0.0.1:${MEMOH_TEST_REDIS_CLUSTER_PORT_3:-26383}:${MEMOH_TEST_REDIS_CLUSTER_PORT_3:-26383}"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        rm -f /tmp/.redis-cluster-ready
+        pids=""
+        cleanup() {
+          rc=$${1:-0}
+          for pid in $$pids; do
+            kill -TERM "$$pid" 2>/dev/null || true
+          done
+          wait || true
+          exit "$$rc"
+        }
+        trap 'cleanup 0' TERM INT
+
+        idx=1
+        for port in "$$RC_PORT_1" "$$RC_PORT_2" "$$RC_PORT_3"; do
+          bus_port=$$((16380 + idx))
+          dir="/tmp/rc-$$idx"
+          mkdir -p "$$dir"
+          redis-server \
+            --bind 0.0.0.0 \
+            --protected-mode no \
+            --port "$$port" \
+            --cluster-enabled yes \
+            --cluster-config-file "$$dir/nodes.conf" \
+            --cluster-node-timeout 5000 \
+            --cluster-port "$$bus_port" \
+            --cluster-bus-port-protected-mode no \
+            --cluster-announce-ip 127.0.0.1 \
+            --cluster-announce-port "$$port" \
+            --cluster-announce-bus-port "$$bus_port" \
+            --dir "$$dir" \
+            --save "" \
+            --appendonly no &
+          pids="$$pids $$!"
+          idx=$$((idx + 1))
+        done
+
+        for port in "$$RC_PORT_1" "$$RC_PORT_2" "$$RC_PORT_3"; do
+          attempt=0
+          until redis-cli -h 127.0.0.1 -p "$$port" ping >/dev/null 2>&1; do
+            attempt=$$((attempt + 1))
+            if [ "$$attempt" -ge 50 ]; then
+              echo "redis-cluster node on port $$port did not start in time" >&2
+              cleanup 1
+            fi
+            sleep 0.1
+          done
+        done
+
+        redis-cli --cluster create \
+          "127.0.0.1:$$RC_PORT_1" \
+          "127.0.0.1:$$RC_PORT_2" \
+          "127.0.0.1:$$RC_PORT_3" \
+          --cluster-replicas 0 \
+          --cluster-yes >/dev/null
+
+        for port in "$$RC_PORT_1" "$$RC_PORT_2" "$$RC_PORT_3"; do
+          attempt=0
+          until redis-cli -h 127.0.0.1 -p "$$port" cluster info 2>/dev/null | grep -q 'cluster_state:ok' && \
+                redis-cli -h 127.0.0.1 -p "$$port" cluster info 2>/dev/null | grep -q 'cluster_slots_assigned:16384'; do
+            attempt=$$((attempt + 1))
+            if [ "$$attempt" -ge 100 ]; then
+              echo "redis-cluster node on port $$port did not reach cluster_state:ok" >&2
+              cleanup 1
+            fi
+            sleep 0.1
+          done
+        done
+
+        touch /tmp/.redis-cluster-ready
+        wait
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/.redis-cluster-ready && redis-cli -h 127.0.0.1 -p \"$${RC_PORT_1}\" cluster info | grep -q 'cluster_state:ok'"]
       interval: 1s
       timeout: 2s
       retries: 30

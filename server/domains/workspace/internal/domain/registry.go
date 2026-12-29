@@ -21,16 +21,6 @@ const (
 	Disable             Change    = "disable"
 	Enable              Change    = "enable"
 	Delete              Change    = "delete"
-	UserMachine         Provider  = "user_machine"
-	Managed             Provider  = "managed"
-	Team                          = "tenant"
-	Personal                      = "personal"
-	NoAccess                      = "none"
-	ReadAccess                    = "read"
-	WriteAccess                   = "write"
-	ExecuteAccess                 = "execute"
-	WriteExecuteAccess            = "write_execute"
-	InheritAccess                 = "inherit"
 )
 
 // Lifecycle is administrative state, not machine availability.
@@ -38,15 +28,10 @@ type Lifecycle string
 
 type Change string
 
-// Provider selects the execution backend independently of ownership.
-type Provider string
-
-// Registration holds durable facts only. A nil owner identifies a team resource.
+// Registration holds durable facts about a tenant's workspace.
 type Registration struct {
 	ID             public.WorkspaceID
 	TenantID       uuid.UUID
-	Owner          *uuid.UUID
-	Provider       Provider
 	Lifecycle      Lifecycle
 	AccessRevision int64
 	Name           string
@@ -59,19 +44,11 @@ type WorkspaceInfo struct {
 	Environment public.EnvironmentInfo
 }
 
-type Visibility struct {
-	Team   bool
-	Viewer *uuid.UUID
-	// TeamSubject is the member whose overrides limit team scope. Owners
-	// have no ceiling. Machine credentials cannot access personal workspaces.
-	TeamSubject *uuid.UUID
-}
-
-// Grant applies only to a team workspace and never confers management. Denial takes priority over action flags.
-type Grant struct {
-	Denied, Write, Execute bool
-	// Only a limit set by the tenant owner overrides default team access.
-	RestrictTeam bool
+// Caller identifies the member to recheck, not the credential acting for them.
+type Caller struct {
+	MemberID uuid.UUID
+	// Session identifies a login or a verified agent session, never a token or key.
+	Session bool
 }
 
 func NewRegistration(tenantID uuid.UUID, name string, now time.Time) (Registration, error) {
@@ -82,15 +59,7 @@ func NewRegistration(tenantID uuid.UUID, name string, now time.Time) (Registrati
 	if err != nil {
 		return Registration{}, err
 	}
-	return Registration{Lifecycle: Registered, Provider: UserMachine, ID: public.NewWorkspaceID(), TenantID: tenantID, Name: validated, CreatedAt: now.UTC()}, nil
-}
-
-// Ownership is derived from the owner, never from the execution backend.
-func (r *Registration) Ownership() string {
-	if r.Owner != nil {
-		return Personal
-	}
-	return Team
+	return Registration{Lifecycle: Registered, ID: public.NewWorkspaceID(), TenantID: tenantID, Name: validated, CreatedAt: now.UTC()}, nil
 }
 
 func validateWorkspaceName(raw string) (string, error) {

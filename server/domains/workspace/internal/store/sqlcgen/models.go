@@ -10,48 +10,25 @@ import (
 	"uuid"
 )
 
-type WsTerminal struct {
-	ID                    uuid.UUID
-	TenantID              uuid.UUID
-	WorkspaceID           uuid.UUID
-	CredentialID          uuid.UUID
-	ProcessRef            string
-	BootSequence          int64
-	SpawnMayHaveBeenSent  bool
-	KillRequested         bool
-	CreatedAt             time.Time
-	Result                *string
-	ExitCode              *int32
-	Signal                *string
-	FailureReason         *string
-	StdoutOffset          *int64
-	StderrOffset          *int64
-	OutputMayBeIncomplete bool
-	FinishedAt            *time.Time
-	AccessRevokedAt       *time.Time
-	// Daemon event the result came from; NULL when the server produced the result
-	FinalEventID *string
-	// When the daemon first reported a result of this terminal that could not be stored; such a terminal must not be declared lost
-	UnresolvedReportedAt *time.Time
-	PtyRows              int32
-	PtyCols              int32
-}
-
 type WsWorkspace struct {
 	ID             uuid.UUID
 	TenantID       uuid.UUID
 	Name           string
-	CreatedAt      time.Time
-	OwnerUserID    *uuid.UUID
-	Provider       string
+	RegisteredAt   time.Time
 	Lifecycle      string
 	AccessRevision int64
 }
 
-type WsWorkspaceRuntime struct {
-	TenantID             uuid.UUID
-	WorkspaceID          uuid.UUID
-	CurrentInstanceID    *string
-	EpochCounter         int64
-	ConnectionGeneration int64
+type WsWorkspacePairing struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	ProofSha256 []byte
+	CodeSha256  []byte
+	Environment string
+	TokenSha256 []byte
+	TokenPrefix *string
+	ExpiresAt   time.Time
+	ResolvedAt  *time.Time
+	Status      string
+	WorkspaceID *uuid.UUID
 }

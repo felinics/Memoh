@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"uuid"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/db/migrations"
@@ -118,6 +117,7 @@ func TestOSSConfigAndOfflineAssembly(t *testing.T) {
 		redisClient:     &redis.Client{},
 		workerPool:      &db.Pool{},
 		agentWorkerPool: &db.Pool{},
+		agentEventsPool: &db.Pool{},
 	})
 	if len(checksWithRedis) != 4 || checksWithRedis[1].Name != "redis" || checksWithRedis[2].Name != "worker_db" || checksWithRedis[3].Name != "agent_worker_db" {
 		t.Fatalf("expected db + redis + worker_db + agent_worker_db readiness checks, got %+v", checksWithRedis)
@@ -307,16 +307,83 @@ func TestWorkerInfraDepsDoesNotPromoteTenantPoolToSystemReader(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
+func TestOSSReadinessDuringEventStoreOutage(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	dbtest.RequireAgentEventsPostgres(t)
+	primary := ossRuntimeCluster.NewDatabase(t)
+	events := dbtest.OpenCluster(t, dbtest.ClusterSpec{
+		DSNEnv: dbtest.AgentEventsPostgresDSNEnv, RoleSpecs: dbtest.AgentEventsRoleSpecs(), Migrate: bootstrap.RunAgentEventMigrations,
+	}).NewDatabase(t)
+	cfg := defaultOSSConfig().AllInOneConfig
+	cfg.AgentWorker.Enabled, cfg.AgentEvents.Enabled = true, true
+	cfg.AgentEvents.DB = events.PoolConfig(dbtest.RoleWorker, 2)
+	deps := &ossRuntimeDeps{pool: primary.OpenRolePool(t, dbtest.RoleAppTenant, 2), workerPool: primary.OpenRolePool(t, dbtest.RoleWorker, 2)}
+	if err := initOSSAgentEventsPool(t.Context(), cfg, deps, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	router := httpkit.NewRouter()
+	router.RegisterProbes(buildOSSReadinessChecks(deps)...)
+	for _, tc := range []struct {
+		pool *db.Pool
+		want int
+	}{{deps.agentEventsPool, http.StatusOK}, {deps.pool, http.StatusServiceUnavailable}} {
+		tc.pool.Close()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
+		if rec.Code != tc.want {
+			t.Fatalf("/readyz = %d %s, want %d", rec.Code, rec.Body, tc.want)
+		}
+	}
+}
+
+func TestCanceledSingleDSNPreflightCannotEnableOwnerTimers(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := defaultOSSConfig().AllInOneConfig
+	deps := &ossRuntimeDeps{}
+	if err := initOSSAgentEventsPool(ctx, cfg, deps, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentWorker.Enabled = true
+	if err := initOSSAgentEventsPool(ctx, cfg, deps, nil, nil, nil); !errors.Is(err, context.Canceled) || deps.ownerTimers || deps.agentEventsPool != nil {
+		t.Fatalf("canceled single DSN preflight: %v", err)
+	}
+}
+
+func TestEmbeddedAwaitReaderRequiresCompleteVisibility(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	database := ossRuntimeCluster.NewDatabase(t)
+	cfg := defaultOSSConfig().AllInOneConfig
+	cfg.AgentWorker.Enabled = true
+	deps := &ossRuntimeDeps{pool: database.OpenRolePool(t, dbtest.RoleAppTenant, 2)}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	if err := initOSSAgentEventsPool(t.Context(), cfg, deps, logger, nil, nil); err == nil || deps.ownerTimers {
+		t.Fatal("a tenant connection alone must not certify a drained database")
+	}
+	if strings.Contains(logs.String(), "stage=pending_intents result=ok") || !strings.Contains(logs.String(), "stage=disable_system_reads result=failed") {
+		t.Fatalf("owner fallback must not certify intent visibility: %s", logs.String())
+	}
+	deps.workerPool = database.OpenRolePool(t, dbtest.RoleWorker, 2)
+	if err := initOSSAgentEventsPool(t.Context(), cfg, deps, nil, nil, nil); err != nil || deps.ownerTimers {
+		t.Fatalf("dedicated worker preflight: %v", err)
+	}
+	shared := &ossRuntimeDeps{pool: deps.workerPool}
+	if err := initOSSAgentEventsPool(t.Context(), cfg, shared, nil, nil, nil); err != nil || shared.ownerTimers {
+		t.Fatalf("a shared worker role must still switch roles: %v", err)
+	}
+}
+
+func TestWorkersNeverRunTerminalJobs(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
-	ctx := t.Context()
 	database := ossRuntimeCluster.NewDatabase(t)
 	deps := &ossRuntimeDeps{pool: database.OpenRolePool(t, dbtest.RoleAppTenant, 2)}
 	cfg := defaultOSSConfig()
 	cfg.Security.SecretKey = config.NewSecret("self-hosted-test-master-secret-32-chars")
 	cfg.DB = database.PoolConfig(dbtest.RoleAppTenant, 2)
-	const retention = "workspace.terminal.retention"
+	const retention = "workspace.execution.retention"
 	assemble := func() *bootstrap.WorkerAssembly {
 		t.Helper()
 		api, err := assembleOSSAPIAssembly(cfg, nil, deps)
@@ -329,7 +396,7 @@ func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = workers.Close() })
-		if slices.Contains(workers.Registry.Kinds(), "workspace.terminal.spawn") {
+		if slices.Contains(workers.Registry.Kinds(), "workspace.execution.spawn") {
 			t.Fatal("a background worker could start a command")
 		}
 		return workers
@@ -340,42 +407,8 @@ func TestWorkspaceRetentionUsesDedicatedWorkerPool(t *testing.T) {
 
 	cfg.WorkerDB = database.PoolConfig(dbtest.RoleWorker, 2)
 	deps.workerPool = database.OpenRolePool(t, dbtest.RoleWorker, 2)
-	workers := assemble()
-	// The API pool must not be needed for the scan or the tenant delete.
-	deps.pool.Close()
-	conn := database.OpenConn(t, dbtest.RoleAppTenant)
-	tenant := uuid.NewV7()
-	beginTenant := func() {
-		t.Helper()
-		if _, err := conn.Exec(ctx, `BEGIN`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant.String()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	beginTenant()
-	id := uuid.NewV7()
-	if _, err := conn.Exec(ctx, `INSERT INTO public.ws_workspaces (id, tenant_id, name) VALUES ($1, $2, 'builder')`, id, tenant); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `INSERT INTO public.ws_terminals (id, tenant_id, workspace_id, credential_id, process_ref, boot_sequence, result, finished_at)
-		VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), 'old', 1, 'exit', now() - interval '31 days'),
-		       (gen_random_uuid(), $1, $2, gen_random_uuid(), 'recent', 1, 'exit', now()),
-		       (gen_random_uuid(), $1, $2, gen_random_uuid(), 'running', 1, NULL, NULL)`, tenant, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `COMMIT`); err != nil {
-		t.Fatal(err)
-	}
-	if err := workers.Registry.RunPeriodic(ctx, retention); err != nil {
-		t.Fatal(err)
-	}
-	beginTenant()
-	defer func() { _, _ = conn.Exec(ctx, `ROLLBACK`) }()
-	var remaining []string
-	if err := conn.QueryRow(ctx, `SELECT array_agg(process_ref ORDER BY process_ref) FROM public.ws_terminals`).Scan(&remaining); err != nil || !slices.Equal(remaining, []string{"recent", "running"}) {
-		t.Fatalf("remaining processes = %v, err = %v", remaining, err)
+	if slices.Contains(assemble().Registry.PeriodicIDs(), retention) {
+		t.Fatal("dedicated worker pool scheduled a retired execution scan")
 	}
 }
 
@@ -542,4 +575,32 @@ func TestStartOSSBackgroundRunnersDrainsAndCancelsOnUnexpectedExit(t *testing.T)
 			t.Fatalf("/readyz status = %d, want 200 after graceful shutdown cancel", rec.Code)
 		}
 	})
+}
+
+func TestOSSDisabledAgentWorkerAllowsLegacyAttemptMismatch(t *testing.T) {
+	clearMemohEnv(t)
+	ossYAML := filepath.Join("..", "..", "..", "deploy", "configs", "oss.yaml")
+	legacyOverlay := filepath.Join(t.TempDir(), "legacy-attempts.yaml")
+	if err := os.WriteFile(legacyOverlay, []byte("agent_worker:\n  wakeup_max_attempts: 5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMOH_LLM_REQUESTS__WAKEUP_MAX_ATTEMPTS", "3")
+
+	cfg, err := config.Load(defaultOSSConfig(), []string{ossYAML, legacyOverlay}, "MEMOH_")
+	if err != nil {
+		t.Fatalf("memoh-oss disabled agent_worker must load legacy 5 + env 3: %v", err)
+	}
+	cfg.IAM.AvatarStorage.Local.Dir = t.TempDir()
+	asm, err := assembleOSSAPIAssembly(cfg, slog.New(slog.DiscardHandler), &ossRuntimeDeps{})
+	if err != nil {
+		t.Fatalf("assembleOSSAPIAssembly(disabled agent_worker) failed: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	// Enabling embedded agent_worker on the same config must reject the conflict.
+	t.Setenv("MEMOH_AGENT_WORKER__ENABLED", "true")
+	t.Setenv("MEMOH_REDIS__ADDRS", "127.0.0.1:6379")
+	if _, enabledErr := config.Load(defaultOSSConfig(), []string{ossYAML, legacyOverlay}, "MEMOH_"); enabledErr == nil || !strings.Contains(enabledErr.Error(), "must match llm_requests.wakeup_max_attempts") {
+		t.Fatalf("memoh-oss enabled agent_worker err = %v, want conflict", enabledErr)
+	}
 }

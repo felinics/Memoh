@@ -1,157 +1,158 @@
 package integration_test
 
 import (
+	"context"
+	"errors"
+	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
-	"uuid"
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 )
 
-func TestWriteReachesTheDaemonWithItsIDAndBoundBoot(t *testing.T) {
+func TestWriteReachesTheDaemonWithItsBoundBoot(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		status linkv1.ReplyStatus
-		want   domain.WriteOutcome
+		status     linkv1.ReplyStatus
+		disconnect bool
+		wantErr    error
 	}{
-		"applied":        {linkv1.ReplyStatus_REPLY_STATUS_OK, domain.WriteOK},
-		"not applied":    {linkv1.ReplyStatus_REPLY_STATUS_NOT_APPLIED, domain.WriteFailed},
-		"unknown":        {linkv1.ReplyStatus_REPLY_STATUS_UNKNOWN_OUTCOME, domain.WriteUnknown},
-		"earlier run":    {linkv1.ReplyStatus_REPLY_STATUS_STALE_BOOT, domain.WriteUnknown},
-		"internal error": {linkv1.ReplyStatus_REPLY_STATUS_ERROR, domain.WriteUnknown},
+		"applied":                   {status: linkv1.ReplyStatus_REPLY_STATUS_OK, wantErr: nil},
+		"not applied":               {status: linkv1.ReplyStatus_REPLY_STATUS_NOT_APPLIED, wantErr: io.ErrClosedPipe},
+		"unknown":                   {status: linkv1.ReplyStatus_REPLY_STATUS_UNKNOWN_OUTCOME, wantErr: public.ErrOutcomeUnknown},
+		"earlier run":               {status: linkv1.ReplyStatus_REPLY_STATUS_STALE_BOOT, wantErr: public.ErrOutcomeUnknown},
+		"internal error":            {status: linkv1.ReplyStatus_REPLY_STATUS_ERROR, wantErr: public.ErrOutcomeUnknown},
+		"disconnected before reply": {disconnect: true, wantErr: public.ErrOutcomeUnknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv := newLinkServer(t)
 			writes := make(chan *linkv1.Command, 8)
-			connectLinkAnswering(t, srv, "instance", func(command *linkv1.Command) (linkv1.ReplyStatus, bool) {
-				if command.GetKind() != linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN {
-					return linkv1.ReplyStatus_REPLY_STATUS_OK, true
+			connectLinkAnswering(t, srv, "instance", func(command *linkv1.Command) *linkv1.CommandReply {
+				if command.GetWriteStdin() == nil {
+					return linkDefaultReply(command)
 				}
 				writes <- command
-				return tc.status, true
+				if tc.disconnect {
+					return nil
+				}
+				return linkStatusReply(tc.status)
 			})
-			terminal := linkLaunchPTY(t, srv)
-			id := uuid.NewV7()
-			if got, err := linkWritePTY(t, srv, terminal, id); err != nil || got != tc.want {
-				t.Fatalf("WriteStdin = (%q, %v), want %q", got, err, tc.want)
+			ctx, execution := linkLaunchPTY(t, srv)
+			key := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: execution.ID}
+			err := srv.API.SendInput(ctx, key, []byte("yes\n"))
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("SendInput = %v, want nil", err)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("SendInput = %v, want %v", err, tc.wantErr)
+			}
+			if len(writes) != 1 {
+				t.Fatalf("%s: got %d attempts, want 1", name, len(writes))
 			}
 			got := <-writes
-			if got.GetWriteId() != id.String() || string(got.GetData()) != "yes\n" || got.GetStartSequence() != terminal.BootSequence || got.GetTerminalId() != terminal.ID.String() {
-				t.Fatalf("command = %+v", got)
+			write := got.GetWriteStdin()
+			if string(write.GetData()) != "yes\n" || write.GetWriteId() == "" ||
+				got.GetStartSequence() != execution.BootSequence || got.GetExecutionId() != execution.ID.String() {
+				t.Fatal("write identity, data or target changed")
 			}
 		})
 	}
 }
 
-func TestWriteWhoseConnectionEndsWithoutAReplyIsUnknown(t *testing.T) {
-	t.Parallel()
-	srv := newLinkServer(t)
-	connectLinkAnswering(t, srv, "instance", func(command *linkv1.Command) (linkv1.ReplyStatus, bool) {
-		return linkv1.ReplyStatus_REPLY_STATUS_OK, command.GetKind() != linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN
-	})
-	terminal := linkLaunchPTY(t, srv)
-	if got, err := linkWritePTY(t, srv, terminal, uuid.NewV7()); err != nil || got != domain.WriteUnknown {
-		t.Fatalf("WriteStdin = (%q, %v), want unknown", got, err)
-	}
-}
-
-func TestWriteWhileOfflineIsAnErrorAndToALaterRunIsUnknown(t *testing.T) {
+func TestWriteWhileOfflineOrToALaterRunIsRejected(t *testing.T) {
 	t.Parallel()
 	srv := newLinkServer(t)
 	connectLinkAnswering(t, srv, "instance", nil)
-	terminal := linkLaunchPTY(t, srv)
+	ctx, execution := linkLaunchPTY(t, srv)
+	key := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: execution.ID}
 	srv.Restart(t)
-	_, err := linkWritePTY(t, srv, terminal, uuid.NewV7())
-	_ = apperrtest.RequireCode(t, err, public.CodeDaemonFailed)
-	connectLinkAnswering(t, srv, "restarted", func(command *linkv1.Command) (linkv1.ReplyStatus, bool) {
-		if command.GetKind() == linkv1.CommandKind_COMMAND_KIND_WRITE_STDIN {
-			t.Error("input was sent to a run the terminal is not bound to")
-		}
-		return linkv1.ReplyStatus_REPLY_STATUS_OK, true
-	})
-	if got, err := linkWritePTY(t, srv, terminal, uuid.NewV7()); err != nil || got != domain.WriteUnknown {
-		t.Fatalf("WriteStdin = (%q, %v), want unknown", got, err)
+	if err := srv.API.SendInput(ctx, key, []byte("yes\n")); !errors.Is(err, public.ErrWorkspaceOffline) {
+		t.Fatalf("offline SendInput = %v, want ErrWorkspaceOffline", err)
 	}
-}
-
-func linkWritePTY(t *testing.T, srv *linkServer, terminal domain.Terminal, writeID uuid.UUID) (domain.WriteOutcome, error) {
-	t.Helper()
-	return srv.API.SendPTYInput(t.Context(), terminal, writeID, []byte("yes\n"))
+	connectLinkAnswering(t, srv, "restarted", func(command *linkv1.Command) *linkv1.CommandReply {
+		if command.GetWriteStdin() != nil {
+			t.Error("input was sent to a run the execution is not bound to")
+		}
+		return linkDefaultReply(command)
+	})
+	if err := srv.API.SendInput(ctx, key, []byte("yes\n")); !errors.Is(err, public.ErrWorkspaceRestarted) {
+		t.Fatalf("SendInput after restart = %v, want ErrWorkspaceRestarted", err)
+	}
 }
 
 func TestFailedOutputReadDoesNotExposeDaemonText(t *testing.T) {
-	t.Parallel()
-	srv := newLinkServer(t)
-	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.failureMessage = "sensitive-command-argument"
-	p.answer = func(cmd *linkv1.Command) (linkv1.ReplyStatus, bool) {
-		if cmd.GetKind() == linkv1.CommandKind_COMMAND_KIND_READ_OUTPUT {
-			return linkv1.ReplyStatus_REPLY_STATUS_ERROR, true
-		}
-		return linkv1.ReplyStatus_REPLY_STATUS_OK, true
-	}
-	p.handshake(t, srv.WorkspaceID, "run")
-	p.hello(t, p.next(t).GetWelcome().GetStartSequence())
-	waitForLinkRoute(t, srv, srv.WorkspaceID)
-	trm := linkCreateTerminal(t, srv, srv.WorkspaceID)
-	_, err := srv.Daemon.ReadOutput(t.Context(), process.ReadOutputRequest{
-		CredentialID: trm.CredentialID, TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID,
-		TerminalID: trm.ID, Channel: domain.ChannelStdout, Limit: 20,
-	})
-	if err == nil || strings.Contains(err.Error(), p.failureMessage) {
-		t.Fatalf("expected a sanitized read failure, got %v", err)
+	const text = "sensitive-command-argument"
+	for name, reply := range map[string]*linkv1.CommandReply{
+		"daemon error":   linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_ERROR),
+		"missing result": {},
+		"unspecified":    linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_UNSPECIFIED),
+		"unknown":        linkStatusReply(linkv1.ReplyStatus(999)),
+		"bare OK":        linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_OK),
+		"oversized data": linkOutputReply([]byte(text), 0, false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readLinkOutput(t, 0, reply)
+			if err == nil || strings.Contains(err.Error(), text) || len(got.Data) != 0 {
+				t.Fatalf("expected a sanitized read failure, got %d bytes, %v", len(got.Data), err)
+			}
+		})
 	}
 }
 
-func linkLaunchPTY(t *testing.T, srv *linkServer) domain.Terminal {
+func TestExplicitEmptyOutputAndGapPreserveOffset(t *testing.T) {
+	t.Parallel()
+	got, err := readLinkOutput(t, 7, linkOutputReply([]byte{}, 7, false))
+	if err != nil || len(got.Data) != 0 || got.Offset != 7 || got.NextOffset != 7 || got.EOF {
+		t.Fatalf("empty read: %+v, %v", got, err)
+	}
+	gap, err := readLinkOutput(t, 3, linkOutputReply([]byte("tail"), 9, true))
+	if err != nil || string(gap.Data) != "tail" || gap.Offset != 9 || gap.NextOffset != 13 || !gap.EOF {
+		t.Fatalf("gap read: %+v, %v", gap, err)
+	}
+}
+
+func readLinkOutput(t *testing.T, offset int64, reply *linkv1.CommandReply) (domain.OutputChunk, error) {
 	t.Helper()
-	record, err := srv.API.Launch(srv.Manager(t.Context()), process.LaunchInput{
-		TerminalID: domain.NewTerminalID(), TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID,
-		Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80},
+	srv := newLinkServer(t)
+	var reads atomic.Int32
+	connectLinkAnswering(t, srv, "run", func(cmd *linkv1.Command) *linkv1.CommandReply {
+		if read := cmd.GetReadOutput(); read != nil {
+			reads.Add(1)
+			if read.GetOffset() != offset || read.GetLimit() != 20 {
+				t.Errorf("read = %v, want offset %d with limit 20", read, offset)
+			}
+			return reply
+		}
+		return linkDefaultReply(cmd)
+	})
+	execution := linkLaunchExecution(t, srv, srv.WorkspaceID)
+	got, err := srv.Daemon.ReadOutput(t.Context(), process.ReadOutputRequest{
+		CredentialID: execution.CredentialID, TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID,
+		ExecutionID: execution.ID, BootSequence: execution.BootSequence, Offset: offset, Limit: 20,
+	})
+	if n := reads.Load(); n != 1 {
+		t.Fatalf("got %d output reads, want one: %v", n, err)
+	}
+	return got, err
+}
+
+func linkLaunchPTY(t *testing.T, srv *linkServer) (context.Context, domain.Execution) {
+	t.Helper()
+	ctx := srv.Member(t.Context())
+	record, err := srv.API.Launch(ctx, process.LaunchInput{
+		ExecutionID: domain.NewExecutionID(), TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID,
+		Script: "sh",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return record
-}
-
-func TestRevokedCredentialCannotExtendFinishedOutputOnBackfill(t *testing.T) {
-	t.Parallel()
-	srv := newLinkServer(t)
-	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.failureMessage = "late"
-	p.handshake(t, srv.WorkspaceID, "readback")
-	p.hello(t, p.next(t).GetWelcome().GetStartSequence())
-	waitForLinkRoute(t, srv, srv.WorkspaceID)
-	record := linkCreateTerminal(t, srv, srv.WorkspaceID)
-	p.sendOutput(t, record.ID, "first")
-	if ack := p.next(t).GetOutputAck(); !ack.GetAccepted() || ack.GetLength() != 5 {
-		t.Fatal(ack)
-	}
-	e := linkExitEvent(record.ID)
-	e.StdoutOffset, e.StderrOffset = new(int64(9)), new(int64)
-	p.sendEvent(t, e)
-	p.requireEventAck(t, record.ID)
-	srv.RevokeElsewhere(t)
-	req := process.ReadOutputRequest{
-		CredentialID: record.CredentialID, TenantID: srv.TenantID, WorkspaceID: record.WorkspaceID,
-		TerminalID: record.ID, Channel: domain.ChannelStdout, Limit: 5,
-	}
-	cached, err := srv.Daemon.ReadOutput(t.Context(), req)
-	if err != nil || string(cached.Data) != "first" {
-		t.Fatal("lost authorized prefix", err)
-	}
-	req.Offset, req.Limit = 5, 4
-	tail, err := srv.Daemon.ReadOutput(t.Context(), req)
-	if err == nil || len(tail.Data) != 0 {
-		t.Error("readback returned data from a revoked source")
-	}
-	if got := srv.Output.Read(t.Context(), record, domain.ChannelStdout, 0, 9); string(got) != "first" {
-		t.Fatal("revoked readback extended prefix")
-	}
+	return ctx, record
 }

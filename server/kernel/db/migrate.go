@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -80,6 +82,79 @@ func MigrateUp(ctx context.Context, cfg MigrateConfig, migrationsFS fs.FS) error
 	}
 	if _, err := provider.Up(ctx); err != nil {
 		return fmt.Errorf("db: goose up: %w", err)
+	}
+	return nil
+}
+
+// RequiredMigrationVersions collects the sorted positive Goose SQL migration version IDs embedded
+// at the root of migrationsFS. Startup preflight uses the complete set (never MAX(version_id))
+// because MigrateUp runs with goose.WithAllowOutofOrder(true).
+func RequiredMigrationVersions(migrationsFS fs.FS) ([]int64, error) {
+	if migrationsFS == nil {
+		return nil, errors.New("db: migrations fs is required")
+	}
+	entries, err := fs.ReadDir(migrationsFS, ".")
+	if err != nil {
+		return nil, fmt.Errorf("db: list migration files: %w", err)
+	}
+	seen := make(map[int64]struct{}, len(entries))
+	versions := make([]int64, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		prefix, _, ok := strings.Cut(entry.Name(), "_")
+		if !ok || prefix == "" {
+			return nil, fmt.Errorf("db: invalid migration filename %q", entry.Name())
+		}
+		version, parseErr := strconv.ParseInt(prefix, 10, 64)
+		if parseErr != nil || version <= 0 {
+			return nil, fmt.Errorf("db: invalid migration version in %q", entry.Name())
+		}
+		if _, dup := seen[version]; dup {
+			return nil, fmt.Errorf("db: duplicate migration version %d", version)
+		}
+		seen[version] = struct{}{}
+		versions = append(versions, version)
+	}
+	if len(versions) == 0 {
+		return nil, errors.New("db: no sql migration files found")
+	}
+	slices.Sort(versions)
+	return versions, nil
+}
+
+// GrantGooseVersionReadOnly grants column-level SELECT (id, version_id, is_applied) on
+// public.goose_db_version to roleName using migrator credentials so standalone workers can
+// verify applied migration versions at startup without holding migrator privileges.
+func GrantGooseVersionReadOnly(ctx context.Context, cfg MigrateConfig, roleName string) error {
+	trimmedRole := strings.TrimSpace(roleName)
+	if trimmedRole == "" {
+		return errors.New("db: role name is required for goose metadata grant")
+	}
+	conn, err := connectMigratePreflight(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("db: connect migrator for goose metadata grant: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+
+	return grantGooseVersionReadOnlyConn(ctx, conn, trimmedRole)
+}
+
+func grantGooseVersionReadOnlyConn(ctx context.Context, conn *pgx.Conn, roleName string) error {
+	var canGrant bool
+	if err := conn.QueryRow(ctx, `
+		SELECT to_regclass('public.goose_db_version') IS NOT NULL
+		   AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)
+	`, roleName).Scan(&canGrant); err != nil {
+		return fmt.Errorf("db: probe goose_db_version and role %q: %w", roleName, err)
+	}
+	if !canGrant {
+		return nil
+	}
+	grantSQL := "GRANT SELECT (id, version_id, is_applied) ON public.goose_db_version TO " + pgx.Identifier{roleName}.Sanitize()
+	if _, err := conn.Exec(ctx, grantSQL); err != nil {
+		return fmt.Errorf("db: grant read-only goose_db_version metadata to %q: %w", roleName, err)
 	}
 	return nil
 }

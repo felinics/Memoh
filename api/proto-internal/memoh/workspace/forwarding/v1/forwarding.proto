@@ -1,0 +1,143 @@
+syntax = "proto3";
+
+package memoh.workspace.forwarding.v1;
+
+import "memoh/common/v1/options.proto";
+import "memoh/workspace/link/v1/filesystem.proto";
+import "memoh/workspace/link/v1/link.proto";
+import "memoh/workspace/v1/workspace.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1;forwardingv1";
+
+// The holder is an identifier, never a network address. The credential names
+// the selected user machine connection.
+message Target {
+  reserved 6;
+
+  string holder_id = 1;
+  string workspace_id = 2;
+  string credential_id = 3;
+  uint64 start_sequence = 4;
+  uint64 epoch = 5;
+}
+
+// Keyring envelope. Only authenticated binary protobufs cross this boundary
+// using the v3 holder binding prefix.
+message Sealed {
+  int32 version = 1;
+  string key_id = 2;
+  string ciphertext = 3;
+}
+
+// The principal acts on the request. For a tenant key, the member is its
+// issuer, not the actor. Only a verified member session acts as itself.
+message Access {
+  reserved 4 to 6;
+
+  string principal_id = 1;
+  string actor_type = 2;
+  int64 revision = 3;
+  string member_id = 7;
+  bool session = 8;
+}
+
+// Spawn is sealed separately from all other operations. Local CLI bindings
+// cannot be represented.
+message Spawn {
+  reserved 3;
+  reserved "stdin";
+
+  // Only session starts need a second decision from the original authority.
+  // The sealed binding already identifies the tenant, workspace and execution.
+  message ClientStart {
+    string session_id = 1;
+    string instance_id = 2;
+    string dispatch_id = 3;
+    string worker_fence = 4;
+  }
+
+  Access access = 1;
+  memoh.workspace.link.v1.SpawnSpec spec = 2;
+  ClientStart client_start = 4;
+}
+
+message ForwardSpawnRequest {
+  reserved 5;
+  reserved "pty_size";
+
+  Target target = 1;
+  string tenant_id = 2;
+  string execution_id = 3;
+  int64 expires_unix_millis = 4;
+  Sealed sealed_command = 6;
+}
+
+// A sealed CommandReply confirms this attempt only.
+message ForwardSpawnResponse {
+  Sealed sealed_reply = 1;
+}
+
+// Each operation carries its own one-use request ID. Commands must name the
+// original execution boot. Neither form of spawn is valid here.
+message Call {
+  reserved 4;
+
+  // Only apply_patch carries this dispatch. The sealed target and call bind
+  // the workspace and tenant. Never send these fields to the daemon.
+  message ClientPatch {
+    string session_id = 1;
+    string instance_id = 2;
+    string dispatch_id = 3;
+    string worker_fence = 4;
+  }
+
+  int64 expires_unix_millis = 1;
+  string tenant_id = 2;
+  Access access = 3;
+  oneof operation {
+    string probe_id = 5;
+    memoh.workspace.link.v1.Command command = 6;
+    memoh.workspace.link.v1.FileSystemRequest file = 7;
+  }
+  ClientPatch client_patch = 8;
+  // A connector-initiated project scan is read-only and never claims a dispatch.
+  bool context_read = 9;
+  // A managed CLI file read (e.g. memoh session submit --file) is read-only and scoped to the caller's workspace.
+  bool tool_read = 10;
+}
+
+// Failures carry only stable classifications, never diagnostic text.
+message Reply {
+  oneof result {
+    memoh.workspace.v1.Environment environment = 1;
+    memoh.workspace.link.v1.CommandReply command = 2;
+    memoh.workspace.link.v1.FileSystemReply file = 3;
+    string failure = 4;
+  }
+  // Negotiated command discovery, only present on environment probes.
+  bool cli = 5;
+}
+
+message ForwardCallRequest {
+  Target target = 1;
+  Sealed sealed_call = 2;
+}
+
+message ForwardCallResponse {
+  Sealed sealed_reply = 1;
+}
+
+// HolderService accepts live requests only on the authenticated internal plane.
+service HolderService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
+
+  // ForwardSpawn does not retarget a request when the connection changes.
+  rpc ForwardSpawn(ForwardSpawnRequest) returns (ForwardSpawnResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  // ForwardCall never redirects or queues an operation for a later connection.
+  rpc ForwardCall(ForwardCallRequest) returns (ForwardCallResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+}

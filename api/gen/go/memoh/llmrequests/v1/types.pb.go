@@ -187,7 +187,7 @@ func (ProviderTransport) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{2}
 }
 
-// CompactionStrategyMode controls automatic summarization. Manual requests remain available.
+// CompactionStrategyMode controls automatic local compaction. Manual compaction remains available.
 type CompactionStrategyMode int32
 
 const (
@@ -239,9 +239,10 @@ func (CompactionStrategyMode) EnumDescriptor() ([]byte, []int) {
 
 // CompactionStrategy configures provider-level default compaction behavior.
 type CompactionStrategy struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mode          CompactionStrategyMode `protobuf:"varint,1,opt,name=mode,proto3,enum=memoh.llmrequests.v1.CompactionStrategyMode" json:"mode,omitempty"`
-	SummaryModel  string                 `protobuf:"bytes,2,opt,name=summary_model,json=summaryModel,proto3" json:"summary_model,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Mode  CompactionStrategyMode `protobuf:"varint,1,opt,name=mode,proto3,enum=memoh.llmrequests.v1.CompactionStrategyMode" json:"mode,omitempty"`
+	// Preserved for compatibility. Local compaction ignores this value.
+	SummaryModel  string `protobuf:"bytes,2,opt,name=summary_model,json=summaryModel,proto3" json:"summary_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -913,15 +914,16 @@ func (x *ModelEffort) GetDefaultLevel() string {
 
 // ModelSpec describes one addressable model and optional declared capability metadata.
 type ModelSpec struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	DisplayName       string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	ContextWindow     *int64                 `protobuf:"varint,3,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
-	MaxOutputTokens   *int64                 `protobuf:"varint,4,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
-	SupportsTools     *bool                  `protobuf:"varint,5,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
-	SupportsReasoning *bool                  `protobuf:"varint,6,opt,name=supports_reasoning,json=supportsReasoning,proto3,oneof" json:"supports_reasoning,omitempty"`
-	SupportsVision    *bool                  `protobuf:"varint,7,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
-	Effort            *ModelEffort           `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	DisplayName string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Execution requires at least 256000 tokens. Catalogs and probes allow smaller or unknown windows.
+	ContextWindow     *int64       `protobuf:"varint,3,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
+	MaxOutputTokens   *int64       `protobuf:"varint,4,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
+	SupportsTools     *bool        `protobuf:"varint,5,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
+	SupportsReasoning *bool        `protobuf:"varint,6,opt,name=supports_reasoning,json=supportsReasoning,proto3,oneof" json:"supports_reasoning,omitempty"`
+	SupportsVision    *bool        `protobuf:"varint,7,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
+	Effort            *ModelEffort `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
 	// Raw service tier IDs advertised for this exact OpenAI Responses model, e.g. "priority".
 	ServiceTiers  []string `protobuf:"bytes,9,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
 	unknownFields protoimpl.UnknownFields

@@ -19,6 +19,8 @@ const (
 
 	// PermSelfRead authorizes account-scoped self profile and tenant-membership reads.
 	PermSelfRead authctx.Permission = authctx.SelfRead
+	// PermPATManage authorizes creating, rotating, and revoking personal access tokens.
+	PermPATManage authctx.Permission = "iam:pat:manage"
 	// PermTenantRead authorizes reading tenant settings and metadata.
 	PermTenantRead authctx.Permission = "iam:tenant:read"
 	// PermTenantWrite authorizes updating tenant profile and settings.
@@ -40,17 +42,6 @@ const (
 )
 
 var rolePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
-
-// MemberAccess describes a member's live role, not a session or a key's scopes.
-// A suspended user retains a role for administration but cannot act.
-type MemberAccess struct {
-	// Active reports a live member of a visible tenant.
-	Active bool
-	// Owner reports whether the current policy recognizes the tenant owner.
-	Owner bool
-	// Permissions is the role ceiling, not authority to use a specific resource.
-	Permissions []authctx.Permission
-}
 
 // Role represents a user's membership tier within a Tenant.
 type Role string

@@ -1327,6 +1327,67 @@ func (q *Queries) ListTenantInvitationsFirst(ctx context.Context, db DBTX, arg L
 	return items, nil
 }
 
+const resolveMemberCredential = `-- name: ResolveMemberCredential :one
+WITH credential AS (
+    SELECT k.created_by_user_id AS user_id, k.scopes, k.expires_at, k.grace_ends_at, k.revoked_at
+    FROM public.iam_tenant_api_keys AS k
+    WHERE $3::text = 'tenant_api_key' AND k.id = $4::uuid
+      AND k.tenant_id = $1::uuid AND k.environment = $5::text
+    UNION ALL
+    SELECT p.user_id, p.scopes, p.expires_at, p.grace_ends_at, p.revoked_at
+    FROM public.iam_personal_access_tokens AS p
+    WHERE $3::text = 'pat' AND p.id = $4::uuid
+      AND (p.scoped_tenant_id IS NULL OR p.scoped_tenant_id = $1::uuid)
+      AND p.environment = $5::text
+    UNION ALL
+    SELECT s.user_id, NULL::text[], s.expires_at, NULL::timestamptz, s.revoked_at
+    FROM public.iam_sessions AS s
+    WHERE $3::text = 'session' AND s.id = $4::uuid
+)
+SELECT m.role, c.scopes, c.expires_at, c.grace_ends_at, c.revoked_at
+FROM credential AS c
+JOIN public.iam_users AS u ON u.id = c.user_id
+JOIN public.iam_tenant_members AS m ON m.user_id = c.user_id AND m.tenant_id = $1::uuid
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
+WHERE c.user_id = $2::uuid AND u.status = 'ACTIVE'
+  AND t.status = 'ACTIVE' AND t.suspended_at IS NULL
+`
+
+type ResolveMemberCredentialParams struct {
+	TenantID     uuid.UUID
+	MemberID     uuid.UUID
+	Kind         string
+	CredentialID uuid.UUID
+	Environment  string
+}
+
+type ResolveMemberCredentialRow struct {
+	Role        string
+	Scopes      []string
+	ExpiresAt   *time.Time
+	GraceEndsAt *time.Time
+	RevokedAt   *time.Time
+}
+
+func (q *Queries) ResolveMemberCredential(ctx context.Context, db DBTX, arg ResolveMemberCredentialParams) (ResolveMemberCredentialRow, error) {
+	row := db.QueryRow(ctx, resolveMemberCredential,
+		arg.TenantID,
+		arg.MemberID,
+		arg.Kind,
+		arg.CredentialID,
+		arg.Environment,
+	)
+	var i ResolveMemberCredentialRow
+	err := row.Scan(
+		&i.Role,
+		&i.Scopes,
+		&i.ExpiresAt,
+		&i.GraceEndsAt,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const resolvePAT = `-- name: ResolvePAT :one
 SELECT p.id, p.user_id, p.scopes, p.scoped_tenant_id, p.expires_at, p.grace_ends_at, p.last_used_at, p.revoked_at,
        u.status AS user_status

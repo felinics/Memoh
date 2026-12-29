@@ -13,6 +13,7 @@ option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/
 message ListConversationsRequest {
   int32 page_size = 1;
   string page_token = 2;
+  bool include_archived = 3;
 }
 
 message ConversationSummary {
@@ -23,6 +24,10 @@ message ConversationSummary {
   int64 turn_clock = 5;
   // Logical activity, including queued work. Not a writer lease.
   bool turn_open = 6;
+  // Parked with unsettled wait calls and no active turn.
+  bool waiting = 7;
+  string title = 8;
+  google.protobuf.Timestamp archived_at = 9;
 }
 
 message ListConversationsResponse {
@@ -170,7 +175,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -180,7 +185,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -190,7 +195,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -200,7 +205,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -210,7 +215,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -220,19 +225,7 @@ service AgentObservationService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
-      permission: "agentsession:chat:use"
-    };
-  }
-
-  // Each subscription starts with a full state. Use WatchTurn with the
-  // active_message_id for temporary output, not for the history window.
-  rpc Observe(ObserveRequest) returns (stream ObserveResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }

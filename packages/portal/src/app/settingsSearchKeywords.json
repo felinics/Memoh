@@ -97,6 +97,26 @@
     "チームから退出"
   ],
   "providers.overview": ["provider", "models", "LLM", "模型", "服务商", "模型提供商", "モデル", "プロバイダー"],
+  "schedules.overview": ["schedule", "reminder", "cron", "日程", "定时任务", "提醒", "スケジュール", "リマインダー"],
+  "workspaces.overview": [
+    "workspaces",
+    "workspace",
+    "terminal",
+    "machine",
+    "device",
+    "pair",
+    "connect",
+    "工作环境",
+    "终端",
+    "设备",
+    "配对",
+    "接入",
+    "ワークスペース",
+    "端末",
+    "デバイス",
+    "ペアリング",
+    "接続"
+  ],
   "account.profile": [
     "profile",
     "display name",

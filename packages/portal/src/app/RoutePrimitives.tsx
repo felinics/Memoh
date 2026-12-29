@@ -1,19 +1,40 @@
-import { Spinner } from '@memoh/ui';
-import { Navigate, createRoute, useLocation, useNavigate, type AnyRoute } from '@tanstack/react-router';
-import { Suspense, useEffect, useRef, type ReactNode } from 'react';
-import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
-import { usePortalAccess, useSiteMetaQuery } from '#shared/auth/useAuth';
+import { Button, EmptyState, Spinner } from '@memoh/ui';
+import {
+  CatchBoundary,
+  Navigate,
+  createRoute,
+  redirect,
+  useLocation,
+  useMatch,
+  useNavigate,
+  type AnyRoute,
+} from '@tanstack/react-router';
+import { Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChatSessions } from '#features/chat/ChatSessions';
+import {
+  FEATURE_WORKSPACE,
+  hasFeatureRoleAccess,
+  hasSiteFeature,
+  type FeatureRoleGate,
+} from '#shared/auth/capabilities';
+import { usePortalAccess, useSiteMetaQuery, useWorkspaceSession } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
+  LEGACY_WORKSPACE_ROUTE_PATH,
   PORTAL_ROUTE_PATHS,
   ossPortalHref,
   parseSettingsRouteSearch,
   searchStrToRecord,
   type PortalSettingsSearch,
 } from '#shared/deeplink/catalog';
+import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
+import { resolveLegacyWorkspaceRedirect } from '#shared/deeplink/safeReturnTo';
 import { useMessages } from '#shared/i18n';
-import { useActiveTenantId } from '#shared/session/tenantStore';
+import { useActiveTenantUserId, type ScopedTenantRecord } from '#shared/session/tenantStore';
+import { QueryErrorState } from '#shared/ui/QueryErrorState';
+import { SectionErrorBoundary } from '#shared/ui/SectionErrorBoundary';
 import { lazyPanel } from '#shared/ui/lazyPanel';
+import { PortalEmbeddedRouteError } from './PortalRouteError';
 
 export const LazyLoginPage = lazyPanel(() =>
   import('#features/auth/LoginPage').then((mod) => ({ default: mod.LoginPage })),
@@ -41,6 +62,9 @@ export const LazyHomePage = lazyPanel(() =>
   import('#features/home/HomePage').then((mod) => ({ default: mod.HomePage })),
 );
 const LazyChatPage = lazyPanel(() => import('#features/chat/ChatPage').then((mod) => ({ default: mod.ChatPage })));
+export const LazyWorkspacePage = lazyPanel(() =>
+  import('#features/workspace/WorkspacePage').then((mod) => ({ default: mod.WorkspacePage })),
+);
 export const LazyNotificationsPage = lazyPanel(() =>
   import('#features/notifications/NotificationsPage').then((mod) => ({ default: mod.NotificationsPage })),
 );
@@ -52,6 +76,9 @@ export const LazyTenantSection = lazyPanel(() =>
 );
 export const LazyProvidersSection = lazyPanel(() =>
   import('#features/chat/ProviderManager').then((mod) => ({ default: mod.ProviderManager })),
+);
+export const LazySchedulesSection = lazyPanel(() =>
+  import('#features/chat/ScheduleManager').then((mod) => ({ default: mod.ScheduleManager })),
 );
 export const LazyAccountSection = lazyPanel(() =>
   import('#features/account/AccountSection').then((mod) => ({ default: mod.AccountSection })),
@@ -91,13 +118,74 @@ export function LazyRoute({ children, fallback }: LazyRouteProps) {
   return <Suspense fallback={fallback ?? <RouteFallback />}>{children}</Suspense>;
 }
 
-function ChatRouteContent() {
-  const activeTenantId = useActiveTenantId();
-  if (!activeTenantId) return <Navigate to="/" replace />;
+export function useChatAccess(access: ReturnType<typeof usePortalAccess>) {
+  const userId = useActiveTenantUserId();
+  const { isPending, activeTenantId, tenants, activeMembership } = access;
+  if (isPending) return 'waiting';
+  if (!activeTenantId) return tenants.length ? 'waiting' : 'empty';
+  const tenant = activeMembership?.tenant;
+  if (!userId || tenant?.id !== activeTenantId) return 'waiting';
+  if (tenant.suspended) return 'suspended';
+  const status = tenant.status?.trim().toUpperCase();
+  if (status === 'ACTIVE') return 'active';
+  return status === 'PENDING_DELETION' ? 'deleting' : 'unknown';
+}
+
+function useChatFallback(page: 'chat' | 'providers' | 'schedules') {
+  const access = useChatAccess(usePortalAccess());
+  const { navigateHref } = useOptionalPortalLocation();
+  const m = useMessages();
+  const settings = page !== 'chat';
+  if (access === 'active') return null;
+  if (access === 'waiting') return <RouteFallback />;
+  if (access === 'empty') return settings ? <p>{m.tenant_noTenantTitle()}</p> : <Navigate to="/" replace />;
+
+  const title = <span data-sentry-unmask="">{m.settings_accessDeniedTitle()}</span>;
+  if (access === 'unknown') return <EmptyState title={title} />;
+  const [description, label, href] =
+    access === 'suspended'
+      ? [m.error_code_auth_tenant_suspended(), m.nav_notifications(), PORTAL_ROUTE_PATHS.notifications]
+      : [m.tenant_pendingDeletionNotice(), m.nav_tenant(), ossPortalHref.settings('team')];
   return (
-    <LazyRoute>
-      <LazyChatPage />
-    </LazyRoute>
+    <EmptyState
+      title={title}
+      description={<span data-sentry-unmask="">{description}</span>}
+      action={
+        <Button size="sm" data-sentry-unmask="" onClick={() => navigateHref(href, { replace: settings })}>
+          {label}
+        </Button>
+      }
+    />
+  );
+}
+
+export function ProvidersSection() {
+  return useChatFallback('providers') ?? <LazyProvidersSection />;
+}
+
+export function SchedulesSection() {
+  const fallback = useChatFallback('schedules');
+  const chats = useContext(ChatSessions);
+  if (fallback || !chats) return fallback ?? <RouteFallback />;
+  return <LazySchedulesSection key={`${chats.session.userId}:${chats.session.tenantId}`} chats={chats} />;
+}
+
+function ChatRouteContent() {
+  const fallback = useChatFallback('chat');
+  const chats = useContext(ChatSessions);
+  const match = useMatch({ strict: false });
+  if (fallback || !chats) return fallback;
+  const { userId, tenantId } = chats.session;
+  return (
+    <CatchBoundary
+      key={`${userId}:${tenantId}:${chats.editorKey}`}
+      getResetKey={() => match}
+      errorComponent={PortalEmbeddedRouteError}
+    >
+      <LazyRoute>
+        <LazyChatPage chats={chats} />
+      </LazyRoute>
+    </CatchBoundary>
   );
 }
 
@@ -106,6 +194,73 @@ export function createChatRoute<TParentRoute extends AnyRoute>(getParentRoute: (
     getParentRoute,
     path: PORTAL_ROUTE_PATHS.chat,
     component: ChatRouteContent,
+    errorComponent: PortalEmbeddedRouteError,
+  });
+}
+
+export function isLegacyWorkspacePathname(pathname: string): boolean {
+  return resolveLegacyWorkspaceRedirect(pathname) !== null;
+}
+
+export function WorkspacesSection() {
+  const access = usePortalAccess();
+  const { activeTenantId: tenantId, capabilities, isPending } = access;
+  const { eligible, allowed, current, userId, error, canPause } = useWorkspaceSession(access);
+  const m = useMessages();
+  const [screen, setScreen] = useState<ScopedTenantRecord | null>(null);
+  if (screen && (screen.tenantId !== tenantId || screen.userId !== userId)) {
+    setScreen(null);
+  }
+  if (isPending || (eligible && current.isPending)) return <RouteFallback />;
+  if (!hasSiteFeature(capabilities, FEATURE_WORKSPACE)) {
+    return <EmptyState title={<span data-sentry-unmask="">{m.workspace_feature_disabled()}</span>} />;
+  }
+  const failure = error && { error, onRetry: () => void current.refetch(), retrying: current.isFetching };
+  // Only an already mounted screen can survive a failed access check, never a new visit.
+  const paused = canPause && screen?.tenantId === tenantId && screen.userId === userId;
+  if (eligible && failure && !paused) return <QueryErrorState compact {...failure} />;
+  if ((!allowed && !paused) || !tenantId || !userId) {
+    return (
+      <EmptyState
+        title={<span data-sentry-unmask="">{m.settings_accessDeniedTitle()}</span>}
+        description={
+          <span data-sentry-unmask="">{tenantId ? m.settings_accessDeniedDesc() : m.tenant_noTenantTitle()}</span>
+        }
+      />
+    );
+  }
+  return (
+    <SectionErrorBoundary featureName="workspace" resetKey={`${userId}:${tenantId}`}>
+      <LazyRoute>
+        <LazyWorkspacePage
+          key={`${userId}:${tenantId}`}
+          tenantId={tenantId}
+          userId={userId}
+          onScreenChange={setScreen}
+          accessError={failure}
+        />
+      </LazyRoute>
+    </SectionErrorBoundary>
+  );
+}
+
+/**
+ * Compatibility redirect from legacy /workspace to /settings/workspaces before route load.
+ * Preserves a well-formed team_id for AuthGuard reconciliation and drops all other query params.
+ */
+export function createWorkspaceRoute<TParentRoute extends AnyRoute>(getParentRoute: () => TParentRoute) {
+  return createRoute({
+    getParentRoute,
+    path: LEGACY_WORKSPACE_ROUTE_PATH,
+    beforeLoad: ({ location }) => {
+      throw redirect({
+        href:
+          resolveLegacyWorkspaceRedirect(location.pathname, location.searchStr) ??
+          PORTAL_ROUTE_PATHS.settingsWorkspaces,
+        replace: true,
+      });
+    },
+    component: () => null,
   });
 }
 

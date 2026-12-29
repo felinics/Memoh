@@ -42,6 +42,7 @@ type fakeCustomerServer struct {
 	sitev1connect.UnimplementedSiteServiceHandler
 
 	polls             atomic.Int32
+	requests          atomic.Int32
 	createTeamCalls   atomic.Int32
 	mu                sync.Mutex
 	lastAuth          string
@@ -85,7 +86,7 @@ func (s *fakeCustomerServer) PollDeviceToken(_ context.Context, req *iamv1.PollD
 		AccessToken: "mc_pat_test_device_token",
 		TokenType:   "Bearer",
 		ExpiresAt:   timestamppb.New(time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)),
-		Pat:         &iamv1.PersonalAccessToken{Id: "pat_1", Name: "memoh-cli"},
+		Pat:         &iamv1.PersonalAccessToken{Id: "pat_1", Name: "memohctl"},
 	}, nil
 }
 
@@ -151,6 +152,17 @@ func (s *fakeCustomerServer) ListMyTenants(_ context.Context, req *iamv1.ListMyT
 			{Tenant: &iamv1.Tenant{Id: "tnt_1", Slug: "acme", DisplayName: "Acme"}},
 		},
 		NextPageToken: "page-2",
+	}, nil
+}
+
+func (s *fakeCustomerServer) GetCurrentTenant(_ context.Context, _ *iamv1.GetCurrentTenantRequest) (*iamv1.GetCurrentTenantResponse, error) {
+	_, tenant := s.headers()
+	if tenant == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, "active tenant context required")
+	}
+	return &iamv1.GetCurrentTenantResponse{
+		Tenant: &iamv1.Tenant{Id: tenant, Slug: "beta", DisplayName: "Beta"},
+		MyRole: "OWNER",
 	}, nil
 }
 
@@ -253,6 +265,7 @@ func newTestServer(t *testing.T, svc *fakeCustomerServer) *httptest.Server {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		svc.requests.Add(1)
 		svc.mu.Lock()
 		svc.lastAuth = r.Header.Get("Authorization")
 		svc.lastTenantHdr = r.Header.Get(httpkit.DefaultTenantHeader)
@@ -276,6 +289,62 @@ func TestValidateApp(t *testing.T) {
 	}
 	if app.NoInputEnv != runtime.EnvNoInput {
 		t.Fatalf("NoInputEnv = %q, want %q", app.NoInputEnv, runtime.EnvNoInput)
+	}
+}
+
+func TestManagedCustomerCLI(t *testing.T) {
+	t.Parallel()
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	app := memohcli.NewApp(memohcli.WithBrowserOpener(func(context.Context, string) error {
+		t.Fatal("managed process opened a browser")
+		return nil
+	}))
+	input := strings.NewReader("test-token\n")
+	app.Stdin, app.Stdout, app.Stderr = input, io.Discard, io.Discard
+	env := map[string]string{runtime.EnvNoProfile: "1", runtime.EnvServer: srv.URL}
+	app.Getenv = func(key string) string {
+		if key == "XDG_CONFIG_HOME" || key == "HOME" {
+			t.Fatalf("managed invocation looked up %s", key)
+		}
+		return env[key]
+	}
+	for _, args := range []string{
+		"profile list", "profile current", "profile show", "profile use work", "profile delete work", "profile rm work",
+		"auth login", "auth login --prompt", "auth login --token test-token", "auth set-token --stdin",
+		"auth status", "auth logout", "team switch acme --token test-token",
+		"auth whoami --profile work --token test-token", "site meta --profile work",
+	} {
+		err := app.Execute(t.Context(), strings.Fields(args))
+		if clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), runtime.EnvNoProfile) {
+			t.Fatalf("%s: expected profiles disabled, got %v", args, err)
+		}
+	}
+	if err := app.Execute(t.Context(), []string{"auth", "whoami"}); clikit.ExitCode(err) != clikit.ExitConfig {
+		t.Fatalf("missing explicit token: %v", err)
+	}
+	if svc.requests.Load() != 0 || input.Len() != len("test-token\n") {
+		t.Fatal("blocked commands must not start an RPC or read a secret")
+	}
+	if err := app.Execute(t.Context(), []string{"site", "meta"}); err != nil {
+		t.Fatalf("public RPC without credentials: %v", err)
+	}
+	if auth, team := svc.headers(); svc.requests.Load() != 1 || auth != "" || team != "" {
+		t.Fatal("public RPC inherited a token or team")
+	}
+	env[runtime.EnvToken], env[runtime.EnvTeam] = "mc_pat_env", "tnt_env"
+	for _, tc := range []struct{ args, auth, team string }{
+		{"auth whoami --server " + srv.URL + " --token mc_pat_flag --team tnt_flag", "Bearer mc_pat_flag", "tnt_flag"},
+		{"auth whoami", "Bearer mc_pat_env", "tnt_env"},
+		{"site meta", "", "tnt_env"},
+	} {
+		before := svc.requests.Load()
+		if err := app.Execute(t.Context(), strings.Fields(tc.args)); err != nil {
+			t.Fatalf("%s: %v", tc.args, err)
+		}
+		if auth, team := svc.headers(); svc.requests.Load() != before+1 || auth != tc.auth || team != tc.team {
+			t.Fatalf("%s: expected one request with the selected credentials and team", tc.args)
+		}
 	}
 }
 
@@ -346,6 +415,9 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "whoami"}); code != clikit.ExitConfig {
 		t.Fatalf("unauthenticated whoami exit=%d, want %d", code, clikit.ExitConfig)
 	}
+	if !strings.Contains(stderr.String(), "memoh config login") {
+		t.Fatalf("missing management login hint: %s", stderr.String())
+	}
 
 	// 3. Device flow login opens browser URL, passes --scoped-tenant-id, polls pending -> token, and persists profile.
 	stdout.Reset()
@@ -355,6 +427,9 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	}
 	if svc.lastStartDeviceIn.GetScopedTenantId() != "tnt_1" {
 		t.Fatalf("StartDeviceAuthorization ScopedTenantId = %q, want tnt_1", svc.lastStartDeviceIn.GetScopedTenantId())
+	}
+	if svc.lastStartDeviceIn.GetClientName() != runtime.AppName {
+		t.Fatalf("unexpected device login client: %q", svc.lastStartDeviceIn.GetClientName())
 	}
 	if openedURL != "https://app.example.test/device?code=BCDF-GHJK" {
 		t.Fatalf("openedURL = %q", openedURL)
@@ -985,5 +1060,81 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	}
 	if !rmSchema.Annotations.Destructive || !rmSchema.Annotations.RequiresAuth || !rmSchema.Annotations.SupportsDryRun {
 		t.Fatalf("unexpected member-remove annotations: %+v", rmSchema.Annotations)
+	}
+}
+
+func TestAuthLoginStaticTokenPersistsTeam(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Stdin = strings.NewReader("")
+	app.Getenv = func(key string) string {
+		if key == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	// 1. auth login --token <PAT> --team <tnt_...> persists tenant_id and subsequent team get sends X-Memoh-Tenant-ID.
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "tnt_2", "auth", "login", "--token", "mc_pat_static_1", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth login --token --team exit=%d stderr=%s", code, stderr.String())
+	}
+	var loginOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &loginOut); err != nil {
+		t.Fatalf("unmarshal bind token JSON: %v\n%s", err, stdout.String())
+	}
+	if loginOut["tenant_id"] != "tnt_2" {
+		t.Fatalf("expected tenant_id=tnt_2 in login output, got %v", loginOut)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "get", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("team get after static token login exit=%d stderr=%s", code, stderr.String())
+	}
+	lastAuth, lastTenant := svc.headers()
+	if lastAuth != "Bearer mc_pat_static_1" || lastTenant != "tnt_2" {
+		t.Fatalf("team get headers = (%q, %q), want (Bearer mc_pat_static_1, tnt_2)", lastAuth, lastTenant)
+	}
+
+	// 2. auth set-token --team <slug> resolves slug to canonical tenant_id and persists it.
+	stdout.Reset()
+	stderr.Reset()
+	app.Stdin = strings.NewReader("mc_pat_static_2\n")
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "acme", "auth", "set-token", "--stdin", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth set-token --team acme exit=%d stderr=%s", code, stderr.String())
+	}
+	var setOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &setOut); err != nil {
+		t.Fatalf("unmarshal set-token JSON: %v\n%s", err, stdout.String())
+	}
+	if setOut["tenant_id"] != "tnt_1" {
+		t.Fatalf("expected resolved tenant_id=tnt_1, got %v", setOut)
+	}
+
+	// 3. Unknown --team fails closed without overwriting stored profile.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "tnt_unknown", "auth", "login", "--token", "mc_pat_static_3"}); code != clikit.ExitUsage {
+		t.Fatalf("unknown --team exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"auth", "status", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth status exit=%d stderr=%s", code, stderr.String())
+	}
+	var statusOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &statusOut); err != nil {
+		t.Fatalf("unmarshal auth status JSON: %v", err)
+	}
+	if statusOut["tenant_id"] != "tnt_1" {
+		t.Fatalf("failed login must not overwrite tenant_id: got %v", statusOut)
 	}
 }

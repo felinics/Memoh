@@ -502,20 +502,39 @@ func browserTenantActor(ctx context.Context) (public.TenantActor, error) {
 	return tenantActor(ctx)
 }
 
-func keyMutationSessionActor(ctx context.Context) (public.TenantActor, uuid.UUID, error) {
-	ac, _ := authctx.FromContext(ctx)
-	if ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
-		return public.TenantActor{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "browser session required to manage tenant keys")
+func patMutationActor(ctx context.Context) (public.UserID, uuid.UUID, error) {
+	ac, err := authctx.RequireCustomerActor(ctx)
+	if err != nil {
+		return public.UserID{}, uuid.Nil(), err
+	}
+	if ac.CredentialKind == authctx.CredentialPAT {
+		return public.UserIDFromUUID(ac.ActorID), uuid.Nil(), nil
 	}
 	id, err := public.ParseSessionUUID(ac.SessionID)
-	if err != nil || ac.ActorID == uuid.Nil() {
-		return public.TenantActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+	if err != nil {
+		return public.UserID{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+	}
+	return public.UserIDFromUUID(ac.ActorID), id, nil
+}
+
+func keyMutationActor(ctx context.Context) (public.TenantActor, uuid.UUID, error) {
+	ac, err := authctx.RequireCustomerActor(ctx)
+	if err != nil {
+		return public.TenantActor{}, uuid.Nil(), err
+	}
+	var sessionID uuid.UUID
+	if ac.CredentialKind != authctx.CredentialPAT {
+		id, parseErr := public.ParseSessionUUID(ac.SessionID)
+		if parseErr != nil {
+			return public.TenantActor{}, uuid.Nil(), apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
+		}
+		sessionID = id
 	}
 	actor, err := tenantActor(ctx)
 	if err != nil {
 		return public.TenantActor{}, uuid.Nil(), err
 	}
-	return actor, id, nil
+	return actor, sessionID, nil
 }
 
 func parseRole(raw string) public.Role {

@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -18,12 +23,25 @@ import (
 // must not inherit the outcome of the preceding conversation turn.
 var errCommandDone = errors.New("chat: standalone command settled")
 
-func controlSource(id string) string { return "control:" + id }
+type controlOutcome struct {
+	join           bool
+	clearsRecovery bool
+}
+
+// Only the form store can certify that this delivery exceeds a fixed limit.
+// The same code from a tool budget or a transient resource failure is not a receipt.
+type askLimitError struct{ error }
+
+func (e askLimitError) Unwrap() error { return e.error }
+
+func askWriteError(err error) error {
+	if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindResourceExhausted && ae.Code == public.CodeToolLimit {
+		return askLimitError{err}
+	}
+	return err
+}
 
 func controlRejection(decision *domain.CommitRecord) string {
-	if decision == nil {
-		return ""
-	}
 	rejection, _ := decision.Payload.(domain.DiagnosticLogPayload)
 	return rejection.Code
 }
@@ -32,10 +50,31 @@ func joinsTurn(cmd turncontrol.Command) bool {
 	return cmd.Kind == turncontrol.CommandResume || cmd.Resume != nil && *cmd.Resume
 }
 
-// Follow-ups can outlive their predecessor. A command can only cross its
-// admission clock if it opened this turn itself or already has a decision.
+// Form creation is revision-bound. A managed note also follows its original
+// message across lease changes, but never into a different conversation turn.
 func (t *turn) staleCommand(c store.TurnControl, in turncontrol.Input) bool {
-	return in.Command != nil && c.MessageID != t.messageID && c.ExpectedTurnClock != t.session.TurnClock
+	return in.Command != nil && in.Command.Kind != turncontrol.CommandCreateAsk &&
+		(t.scope == store.ScopeSystem || c.MessageID != t.messageID) && c.ExpectedTurnClock != t.session.TurnClock &&
+		!t.carriesManagedProgress(c, in)
+}
+
+func (t *turn) carriesManagedProgress(c store.TurnControl, in turncontrol.Input) bool {
+	if in.Command.Kind != turncontrol.CommandProgress || in.ManagedRevertClock == nil || *in.ManagedRevertClock != t.session.RevertClock ||
+		in.Predecessor == "" || in.Predecessor != t.messageID || c.Scope != store.ScopeClient || t.scope != store.ScopeClient {
+		return false
+	}
+	view := t.controls()
+	return view.Running && view.Scope == store.ScopeClient && view.MessageID == in.Predecessor &&
+		t.reacquiredClientClock(view.ActiveTarget, c.ExpectedTurnClock)
+}
+
+// The first Ack publishes the lower bound. A takeover keeps that bound
+// while publishing the new fence; the note must predate this acquisition.
+func (t *turn) reacquiredClientClock(active *store.InternalTurnTarget, expected int64) bool {
+	return t.baseline.TurnOpen && customerTurnOpen(t.session) && active != nil &&
+		t.baseline.RevertClock == t.session.RevertClock && active.RevertClock == t.session.RevertClock &&
+		active.TurnClock == t.session.TurnClock && active.OriginTurnClock > 0 &&
+		active.OriginTurnClock <= expected && expected <= t.baseline.TurnClock && t.baseline.TurnClock < active.TurnClock
 }
 
 func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (string, bool) {
@@ -46,123 +85,330 @@ func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (strin
 	return code, code == "" && joinsTurn(cmd)
 }
 
-func (t *turn) consume(ctx context.Context, c store.TurnControl, state domain.AgentState) error {
-	var in turncontrol.Input
-	if err := json.Unmarshal([]byte(c.Payload), &in); err != nil {
-		return t.receipt(ctx, c.MessageID, public.CodeInvalidPayload, false, state)
+func (t *turn) consume(ctx context.Context, machine domain.AgentStateMachine, c store.TurnControl, state domain.AgentState) error {
+	in, isSystem, decErr := turncontrol.DecodeTurnControl(c)
+	if decErr != nil {
+		return t.discardInvalid(ctx, c)
 	}
+	if isSystem {
+		if in.System.RecoveryResume == nil {
+			return t.consumeSystemControl(ctx, c, *in.System, state)
+		}
+		if err := t.applyRecoveryResumeControl(ctx, machine, *in.System.RecoveryResume, state); err != nil {
+			return handoff{err}
+		}
+		return t.consumeReceipt(ctx, c, "")
+	}
+	return t.consumeCustomerControl(ctx, c, in)
+}
+
+func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, in turncontrol.Input) error {
 	if t.staleCommand(c, in) {
-		decision, err := t.readControl(ctx, c.MessageID, in.Command.Kind)
+		decision, err := t.readControl(ctx, c.MessageID, in)
 		if err != nil {
+			if in.ManagedRevertClock != nil && controlErrorCode(ctx, in.Command, err) == public.CodeClockConflict {
+				return t.receipt(ctx, c, public.CodeClockConflict, false)
+			}
 			return handoff{err}
 		}
 		code, join := staleReceipt(*in.Command, decision)
-		return t.receipt(ctx, c.MessageID, code, join, state)
+		return t.receipt(ctx, c, code, join)
 	}
-	join, err := t.applyControl(ctx, c.MessageID, in)
-	code := rejectionCode(err)
-	if err != nil && in.Command != nil && in.Command.Kind == turncontrol.CommandCompact {
-		var failure error
-		code, failure = t.compactFailure(ctx, c.MessageID, err, code)
-		if failure != nil {
-			return failure
+	outcome, err := t.applyControl(ctx, c, in)
+	var code string
+	if err != nil {
+		code = controlErrorCode(ctx, in.Command, err)
+		if code == "" {
+			return handoff{err}
 		}
 	}
-	if err != nil && code == "" {
-		return handoff{err}
+	if outcome.clearsRecovery {
+		t.recovering = false
 	}
-	return t.receipt(ctx, c.MessageID, code, join, state)
+	return t.receipt(ctx, c, code, outcome.join)
 }
 
-func (t *turn) applyControl(ctx context.Context, id string, in turncontrol.Input) (bool, error) {
-	if in.Command == nil {
-		if in.Text == "" {
-			return false, apperr.New(apperr.KindPrecondition, public.CodeInvalidPayload, "empty turn control")
+func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
+	if ctrl.ScheduleDelivery != nil {
+		return t.consumeScheduleDelivery(ctx, c, *ctrl.ScheduleDelivery)
+	}
+	if ctrl.ExecutionUpdated != nil {
+		return t.consumeExecutionUpdated(ctx, c, *ctrl.ExecutionUpdated, state)
+	}
+	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
+	if err != nil {
+		if !retryableWaitControl(err) || t.turns == nil {
+			return handoff{err}
 		}
-		return true, t.locked(ctx, t.store, func(ctx context.Context, tx db.Tx, current domain.Session) error {
-			return statemachine.AppendUserTx(ctx, tx, t.store, current, id, in.Text, in.Settings)
+		return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+			_, deferErr := t.turns.DeferSystemControl(ctx, t.lease, store.DeferSystemControlParams{
+				Control: entry, ExpectedCurrent: t.messageID, RetryTimer: errors.Is(err, errAwaitNotDue),
+			})
+			return deferErr
 		})
 	}
-	cmd := *in.Command
-	if _, err := turncontrol.WakeupReason(cmd); err != nil {
-		return false, err
+	if len(decisions) == 0 {
+		return t.consumeReceipt(ctx, c, "")
 	}
-	if cmd.Kind == turncontrol.CommandProgress {
-		return false, t.appendProgress(ctx, id, cmd.Text)
+	if err := t.settleActiveAwaits(ctx, state.PendingCalls, decisions); err != nil {
+		return err
 	}
-	return joinsTurn(cmd), t.modelCommand(ctx, id, cmd)
+	if err := t.consumeReceipt(ctx, c, ""); err != nil {
+		return err
+	}
+	return t.notifyProgress(ctx)
 }
 
-// An unresolved dispatch needs durable termination even when a provider
-// returns what looks like a business rejection.
-func (t *turn) compactFailure(ctx context.Context, id string, cause error, code string) (string, error) {
-	if ctx.Err() != nil {
-		return "", handoff{cause}
+func (t *turn) discardInvalid(ctx context.Context, c store.TurnControl) error {
+	return t.consumeReceipt(ctx, c, public.CodeInvalidPayload)
+}
+
+func (t *turn) consumeReceipt(ctx context.Context, c store.TurnControl, code string) error {
+	return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+		return t.turns.Consume(ctx, t.lease, entry, store.TurnResult{Code: code})
+	})
+}
+
+func (t *turn) removeEntry(ctx context.Context, c store.TurnControl, write func(store.TurnControl) error) error {
+	return t.confirmEntry(ctx, c, func(entry store.TurnControl) (store.TurnSnapshot, error) {
+		if err := write(entry); err != nil {
+			return store.TurnSnapshot{}, err
+		}
+		return t.turns.Inspect(ctx, t.lease.TurnKey)
+	})
+}
+
+// Only the lease holder removes entries. Producers may append while a PG
+// commit is in progress. Retry only the receipt, never the committed effect,
+// and only if the original delivery is still at the same index.
+func (t *turn) confirmEntry(ctx context.Context, c store.TurnControl, write func(store.TurnControl) (store.TurnSnapshot, error)) error {
+	t.refreshMu.Lock()
+	defer t.refreshMu.Unlock()
+	for {
+		view, err := write(c)
+		conflict := errors.Is(err, store.ErrTurnConflict)
+		if conflict {
+			view, err = t.turns.Inspect(ctx, t.lease.TurnKey)
+		}
+		if err != nil {
+			return handoff{err}
+		}
+		if refreshErr := t.storeMirror(view); refreshErr != nil {
+			return handoff{refreshErr}
+		}
+		if !conflict {
+			return nil
+		}
+		if view.Version <= c.Version || c.Index < 0 || c.Index >= len(view.Pending) || view.Pending[c.Index].Raw != c.Raw {
+			return handoff{store.ErrTurnConflict}
+		}
+		c = view.Pending[c.Index]
 	}
-	var source string
-	err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		var readErr error
-		source, readErr = t.store.RequestSource(ctx, r, t.session.TenantID, t.session.ID)
-		return readErr
+}
+
+func (b openBaseline) matches(ctrl turncontrol.RecoveryResumeControl) bool {
+	return ctrl.RevertClock == b.RevertClock && ctrl.InterruptedTurnClock == b.TurnClock &&
+		ctrl.MainTrackCommitIndex == b.MainTrackCommitIndex
+}
+
+func (t *turn) applyRecoveryResumeControl(
+	ctx context.Context,
+	machine domain.AgentStateMachine,
+	ctrl turncontrol.RecoveryResumeControl,
+	state domain.AgentState,
+) error {
+	if !t.recovering {
+		return nil
+	}
+	// Validate against both the pre-BeginTurn baseline and the live PostgreSQL
+	// MainTrackCommitIndex so an already-recovered or advanced turn never double-resumes.
+	if !t.baseline.matches(ctrl) {
+		return nil
+	}
+	if t.pool != nil {
+		var live domain.Session
+		if err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(rCtx context.Context, r db.Reader) error {
+			var readErr error
+			live, readErr = t.store.GetSession(rCtx, r, t.session.TenantID, t.session.ID)
+			return readErr
+		}); err != nil {
+			return err
+		}
+		if live.RevertClock != ctrl.RevertClock || live.MainTrackCommitIndex != ctrl.MainTrackCommitIndex {
+			return nil
+		}
+	}
+	if err := t.runRecoveryStep(ctx, machine, state); err != nil {
+		return err
+	}
+	t.recovering = false
+	return nil
+}
+
+func (t *turn) inputCommits(ctx context.Context, tx db.Tx, current domain.Session, id string, in turncontrol.Input) ([]store.CommitInput, error) {
+	if in.Answer != nil {
+		commits, err := t.store.AnswerCommits(ctx, tx, current, id, in.Answer)
+		return commits, askWriteError(err)
+	}
+	return statemachine.UserMessageCommitsWithAttachments(id, in.Text, in.Attachments, in.Settings), nil
+}
+
+// Check the delivery in the same transaction as the input, progress note or
+// prior decision. LockTurn also pins this revision in the model writer's fence.
+func (t *turn) lockedInput(ctx context.Context, in turncontrol.Input, fn func(context.Context, db.Tx, domain.Session) error) error {
+	return t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		if !in.MatchesManagedRevision(current.RevertClock) {
+			return turncontrol.Conflict()
+		}
+		return fn(ctx, tx, current)
+	})
+}
+
+func (t *turn) appendInput(ctx context.Context, id string, in turncontrol.Input) (controlOutcome, error) {
+	var (
+		settledAwaits []domain.PendingToolCall
+		commitIndex   int64
+	)
+	err := t.lockedInput(ctx, in, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		// A lost Join can leave an already answered form at the queue head.
+		if in.Answer != nil {
+			if done, err := t.store.CheckAskSource(ctx, tx, current, id, in.Answer); err != nil || done {
+				return err
+			}
+		}
+		commits, appendErr := t.inputCommits(ctx, tx, current, id, in)
+		if appendErr != nil {
+			return appendErr
+		}
+		settledAwaits, commitIndex, appendErr = statemachine.AppendInputTx(ctx, tx, t.store, current, commits)
+		return appendErr
 	})
 	if err != nil {
-		return "", handoff{err}
+		return controlOutcome{}, err
 	}
-	if source == controlSource(id) {
-		return "", cause
+	if in.Answer != nil {
+		t.publishAskAnswered(ctx, in.Answer.AskID)
 	}
-	if ae, ok := errors.AsType[*apperr.Error](cause); code == "" && (!ok || ae.Code != public.CodeStoreFailed) {
-		code = public.CodeInvalidInput
+	t.deleteWaitListeners(ctx, settledAwaits...)
+	if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
+		return controlOutcome{}, handoff{err}
 	}
-	return code, nil
+	return controlOutcome{join: true, clearsRecovery: true}, nil
 }
 
-func (t *turn) receipt(ctx context.Context, id, code string, join bool, state domain.AgentState) error {
-	standalone := t.controls().MessageID == ""
-	if standalone && (code != "" || !join && turncontrol.Completed(state)) {
-		t.resultCode = code
-		return errCommandDone
+func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncontrol.Input) (controlOutcome, error) {
+	id := c.MessageID
+	if in.Command == nil {
+		return t.appendInput(ctx, id, in)
 	}
-	var err error
-	switch {
-	case standalone:
-		err = t.ack(ctx)
-	case code == "" && join:
-		err = t.turns.Join(ctx, t.lease, id)
-	default:
-		// Only Finish can certify that this turn has closed.
-		err = t.turns.Consume(ctx, t.lease, id, store.TurnResult{Code: code})
+	cmd := *in.Command
+	if cmd.Kind == turncontrol.CommandCreateAsk {
+		return controlOutcome{}, t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+			return askWriteError(t.store.CreateAskLocked(ctx, tx, current, id, cmd.CreateAsk))
+		})
 	}
-	if err == nil && !standalone {
-		err = t.refresh(ctx)
+	if cmd.Kind == turncontrol.CommandProgress {
+		return controlOutcome{}, t.appendProgress(ctx, id, in)
 	}
-	if err != nil {
-		return handoff{err}
+	if err := t.modelCommand(ctx, c, in); err != nil {
+		return controlOutcome{}, err
+	}
+	return controlOutcome{
+		join:           joinsTurn(cmd),
+		clearsRecovery: joinsTurn(cmd),
+	}, nil
+}
+
+// A non-joining command never authorizes inference, even at a resumable head.
+func settlesIndependently(code string, join bool) bool {
+	return code != "" || !join
+}
+
+// The client stream marks interruption as an error. Model replay uses the
+// structured user_input outcome from the atomic settlement instead.
+func (t *turn) emitInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {
+	for _, call := range calls {
+		res := domain.ToolResult{
+			IsError: true, Output: []byte(`"Await interrupted by new user message."`),
+		}
+		if call.IsExecutionAwait() && call.ExecutionID != "" {
+			res = domain.ExecutionAwaitInterruptedByUserResult(call.ExecutionID, time.Now().UTC())
+			res.IsError = true
+		}
+		visible := turnview.VisibleSettledCall(call, res)
+		if err := t.emit(ctx, op.Event{RequestIndex: t.toolRequestIndex(), CommitIndex: commitIndex, Content: visible}); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// Only a command or provider rejection consumes the command. Coordination
+// failures and unconfirmed writes leave it for the next lease holder.
+func controlErrorCode(ctx context.Context, cmd *turncontrol.Command, cause error) string {
+	if ctx.Err() != nil || errors.Is(cause, context.Canceled) ||
+		errors.Is(cause, domain.ErrDispatchCheckFailed) || errors.Is(cause, domain.ErrDispatchYielded) || errors.Is(cause, store.ErrTurnLeaseLost) {
+		return ""
+	}
+	if cmd != nil && cmd.Kind == turncontrol.CommandCompact {
+		ae, _ := errors.AsType[*apperr.Error](cause)
+		if _, protocol := errors.AsType[*llm.ProtocolError](cause); protocol || ae != nil && ae.Code == llm.CodeUpstreamFailed {
+			return llm.CodeUpstreamFailed
+		}
+	}
+	return rejectionCode(cause)
+}
+
+func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, join bool) error {
+	standalone := t.controls().MessageID == ""
+	if standalone && settlesIndependently(code, join) {
+		t.result = store.TurnResult{Code: code}
+		return errCommandDone
+	}
+	if standalone {
+		return t.ack(ctx, c)
+	}
+	if code == "" && join && t.scope != store.ScopeSystem {
+		return t.removeEntry(ctx, c, func(entry store.TurnControl) error {
+			return t.turns.Join(ctx, t.lease, entry)
+		})
+	}
+	return t.consumeReceipt(ctx, c, code)
+}
+
 func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*domain.CommitRecord, bool, error) {
 	current := t.session
-	decision, found, err := t.owner.FindInput(ctx, r, current.TenantID, current.ID, controlSource(id))
+	decision, found, err := t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ControlSourceID(id))
 	if err != nil || found || kind != turncontrol.CommandProgress {
 		return decision, found, err
 	}
-	return t.owner.FindInput(ctx, r, current.TenantID, current.ID, "progress:"+id)
+	return t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ProgressSourceID(id))
 }
 
-func (t *turn) readControl(ctx context.Context, id, kind string) (*domain.CommitRecord, error) {
+func (t *turn) readControl(ctx context.Context, id string, in turncontrol.Input) (*domain.CommitRecord, error) {
 	var decision *domain.CommitRecord
-	err := t.pool.WithinTenantRead(ctx, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
-		var readErr error
-		decision, _, readErr = t.findControl(ctx, r, id, kind)
-		return readErr
-	})
+	read := func(ctx context.Context, r db.Reader) error {
+		var err error
+		decision, _, err = t.findControl(ctx, r, id, in.Command.Kind)
+		return err
+	}
+	var err error
+	switch {
+	case in.ManagedRevertClock != nil:
+		err = t.lockedInput(ctx, in, func(c context.Context, tx db.Tx, _ domain.Session) error {
+			return read(c, tx)
+		})
+	case in.Command.Kind == turncontrol.CommandProgress:
+		err = t.pool.WithinTenantRead(ctx, t.session.TenantID, read)
+	default:
+		err = db.SingleTenantRead(ctx, t.pool, t.session.TenantID, read)
+	}
 	return decision, err
 }
 
-func (t *turn) modelCommand(ctx context.Context, id string, cmd turncontrol.Command) error {
-	decision, err := t.readControl(ctx, id, cmd.Kind)
+func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncontrol.Input) error {
+	cmd := *in.Command
+	decision, err := t.readControl(ctx, c.MessageID, in)
 	if err != nil {
 		return err
 	}
@@ -172,9 +418,37 @@ func (t *turn) modelCommand(ctx context.Context, id string, cmd turncontrol.Comm
 		}
 		return nil
 	}
-	machine, err := t.machine(t.store.WithControl(controlSource(id)))
+	machine, err := t.machine(domain.ControlSourceID(c.MessageID))
 	if err != nil {
 		return err
 	}
-	return t.applyModelControl(ctx, machine, cmd)
+	_, err = t.applyModelControl(ctx, machine, cmd)
+	return err
+}
+
+func (t *turn) publishAskAnswered(ctx context.Context, askID int64) {
+	if t.events == nil || !t.events.DynamicEnabled() || askID <= 0 || t.session.ID.IsZero() {
+		return
+	}
+	evID, err := eventbuspub.AskAnswered(t.session.ID, askID)
+	if err != nil {
+		return
+	}
+	payload, err := json.Marshal(struct {
+		SessionID string `json:"session_id"`
+		AskID     int64  `json:"ask_id"`
+	}{
+		SessionID: t.session.ID.String(),
+		AskID:     askID,
+	})
+	if err != nil {
+		return
+	}
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.eventsTimeout())
+	defer cancel()
+	_, _ = t.events.Publisher().Occur(pubCtx, eventbuspub.OccurRequest{
+		TenantID: t.session.TenantID,
+		EventID:  evID,
+		Payload:  payload,
+	})
 }

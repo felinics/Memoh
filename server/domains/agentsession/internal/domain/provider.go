@@ -46,16 +46,19 @@ func NormalizeAndValidateModels(protocol llm.Protocol, models []llm.ModelSpec) (
 		if err != nil {
 			return nil, err
 		}
-		if norm.Effort != nil {
-			normalizeModelEffort(protocol, norm.Effort)
-		}
+		NormalizeModelEffort(protocol, norm.Effort)
 		norm.ServiceTiers = normalizeServiceTiers(protocol, norm.ServiceTiers)
 		out = append(out, norm)
 	}
 	return out, nil
 }
 
-func normalizeModelEffort(protocol llm.Protocol, e *llm.ModelEffort) {
+// NormalizeModelEffort filters a newly decoded or deep-cloned menu in place.
+// The caller must own both the menu and its levels.
+func NormalizeModelEffort(protocol llm.Protocol, e *llm.ModelEffort) {
+	if e == nil {
+		return
+	}
 	levels := e.SupportedLevels[:0]
 	for _, advertised := range e.SupportedLevels {
 		level := catalogEffortLevel(protocol, advertised)
@@ -79,6 +82,11 @@ func catalogEffortLevel(protocol llm.Protocol, level llm.ReasoningEffort) llm.Re
 	if llm.ValidateReasoning(protocol, level, 0) != nil {
 		return ""
 	}
+	return WireEffortLevel(protocol, level)
+}
+
+// WireEffortLevel maps a validated effort to the level sent by the protocol.
+func WireEffortLevel(protocol llm.Protocol, level llm.ReasoningEffort) llm.ReasoningEffort {
 	if protocol == llm.ProtocolChatCompletions && level == llm.ReasoningEffortMax {
 		return llm.ReasoningEffortHigh
 	}
@@ -141,56 +149,39 @@ func normalizeOneModelSpec(spec llm.ModelSpec, seen map[string]struct{}) (llm.Mo
 	return CloneModelSpec(spec), nil
 }
 
-// ReconcileModelChoices clears retired choices without selecting a replacement
-// or touching the model recorded in an existing conversation.
+// ReconcileModelChoices clears a retired default without choosing a replacement.
 func ReconcileModelChoices(cfg llm.ProtocolConfig, models []llm.ModelSpec) llm.ProtocolConfig {
-	return mapModelChoices(cfg, func(model, summary string) (string, string) {
-		if !summaryModelAvailable(cfg.Protocol(), models, summary) {
-			summary = ""
-		}
-		return retainedModelID(models, model), summary
+	return mapDefaultModel(cfg, func(model string) string {
+		return retainedModelID(models, model)
 	})
 }
 
-// ClearInheritedModelChoices drops unchanged selections when a connection changes.
-// A newly selected default may still match the previous summary model, or vice versa.
+// ClearInheritedModelChoices drops an unchanged default when a connection changes.
 func ClearInheritedModelChoices(cfg llm.ProtocolConfig, before ResolvedEndpoint) llm.ProtocolConfig {
-	return mapModelChoices(cfg, func(model, summary string) (string, string) {
+	return mapDefaultModel(cfg, func(model string) string {
 		if model == before.DefaultModel {
-			model = ""
+			return ""
 		}
-		if summary == before.CompactionStrategy.SummaryModel {
-			summary = ""
-		}
-		return model, summary
+		return model
 	})
 }
 
-func mapModelChoices(cfg llm.ProtocolConfig, update func(string, string) (string, string)) llm.ProtocolConfig {
-	reconcile := func(id *string, strategy **llm.CompactionStrategy) {
-		if *strategy == nil {
-			*id, _ = update(*id, "")
-			return
-		}
-		next := **strategy
-		*id, next.SummaryModel = update(*id, next.SummaryModel)
-		*strategy = &next
-	}
+func mapDefaultModel(cfg llm.ProtocolConfig, update func(string) string) llm.ProtocolConfig {
 	switch c := cfg.(type) {
 	case llm.ResponsesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.DeepSeekResponsesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.ChatCompletionsConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.MessagesConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	case llm.GeminiInteractionsConfig:
-		reconcile(&c.DefaultModel, &c.CompactionStrategy)
+		c.DefaultModel = update(c.DefaultModel)
 		return c
 	default:
 		return cfg
@@ -202,23 +193,6 @@ func retainedModelID(models []llm.ModelSpec, id string) string {
 		return id
 	}
 	return ""
-}
-
-// An implicit summary uses the active model's reasoning selection. A dedicated
-// DeepSeek model must be able to run without borrowing that selection.
-func summaryModelAvailable(protocol llm.Protocol, models []llm.ModelSpec, id string) bool {
-	if id == "" {
-		return true
-	}
-	i := slices.IndexFunc(models, func(m llm.ModelSpec) bool { return m.ID == id })
-	if i < 0 {
-		return false
-	}
-	if protocol != llm.ProtocolDeepSeekResponses {
-		return true
-	}
-	_, err := models[i].ResolveDeepSeekEffort("")
-	return err == nil
 }
 
 // CloneModelSpec isolates catalog constraints from both resolvers and profile readers.
@@ -380,19 +354,17 @@ func (ep ResolvedEndpoint) validateModelChoices(models []llm.ModelSpec) error {
 		return apperr.FieldError(llm.CodeProviderInvalidInput, "default_model must exist in provider model catalog",
 			"default_model", apperr.ViolationNotAllowed, "default_model must match one of the configured models")
 	}
-	if models == nil && ep.Protocol != llm.ProtocolDeepSeekResponses {
-		return nil
+	return nil
+}
+
+// ValidateContextWindowEligible allows unknown or any positive context window,
+// rejecting only invalid non-positive explicit values.
+func ValidateContextWindowEligible(spec llm.ModelSpec) error {
+	if spec.ContextWindow != nil && *spec.ContextWindow <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "context_window must be positive",
+			"model", apperr.ViolationMinValue, "context_window must be positive when specified")
 	}
-	if summaryModelAvailable(ep.Protocol, models, ep.CompactionStrategy.SummaryModel) {
-		return nil
-	}
-	const field = "compaction_strategy.summary_model"
-	if ep.Protocol == llm.ProtocolDeepSeekResponses {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "DeepSeek summary model requires a valid default reasoning level",
-			field, apperr.ViolationNotAllowed, "choose a catalog model with a supported default level or omit summary_model")
-	}
-	return apperr.FieldError(llm.CodeProviderInvalidInput, field+" must exist in provider model catalog",
-		field, apperr.ViolationNotAllowed, field+" must match one of the configured models")
+	return nil
 }
 
 // ListModels projects one saved connection, including disabled providers for management.

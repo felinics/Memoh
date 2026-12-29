@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -17,17 +16,11 @@ import (
 // RefreshModelCatalog performs discovery or fills gaps in a saved catalog.
 // Both paths fetch outside the transaction and reject a stale snapshot.
 func (s *Service) RefreshModelCatalog(ctx context.Context, in llm.RefreshModelCatalogInput) (llm.RefreshModelCatalogResult, error) {
-	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
+	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
 	if source := strings.TrimSpace(in.ModelsDevSource); source != "" {
 		return s.fillCatalogWindows(ctx, in, source)
-	}
-	if err := domain.ValidateTenantAndProvider(in.TenantID, in.ProviderID); err != nil {
-		return llm.RefreshModelCatalogResult{}, err
-	}
-	if err := s.requireStore(); err != nil {
-		return llm.RefreshModelCatalogResult{}, err
 	}
 	if s.fetchModels == nil {
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "model discovery is not configured")
@@ -64,8 +57,8 @@ func (s *Service) fillCatalogWindows(ctx context.Context, in llm.RefreshModelCat
 	if err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
-	if !p.Enabled {
-		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "provider is disabled")
+	if enabledErr := requireEnabled(p.Enabled); enabledErr != nil {
+		return llm.RefreshModelCatalogResult{}, enabledErr
 	}
 	if s.fillWindows == nil || p.Config.Protocol() == llm.ProtocolACP || p.Models == nil {
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "a stored HTTP model catalog is required")
@@ -75,15 +68,32 @@ func (s *Service) fillCatalogWindows(ctx context.Context, in llm.RefreshModelCat
 		return llm.RefreshModelCatalogResult{}, err
 	}
 	if filled == 0 {
-		return llm.RefreshModelCatalogResult{Provider: p}, nil
+		err = s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+			enabled, updatedAt, lockErr := s.store.LockProviderVersion(txCtx, tx, in.TenantID, in.ProviderID)
+			if lockErr != nil {
+				return lockErr
+			}
+			if versionErr := checkProviderVersion(updatedAt, &p.UpdatedAt); versionErr != nil {
+				return versionErr
+			}
+			return requireEnabled(enabled)
+		})
+	} else {
+		p, _, err = s.updateProvider(ctx, llm.UpdateProviderInput{
+			TenantID: in.TenantID, ProviderID: in.ProviderID, Models: &p.Models,
+		}, &p.UpdatedAt)
 	}
-	updated, _, err := s.updateProvider(ctx, llm.UpdateProviderInput{
-		TenantID: in.TenantID, ProviderID: in.ProviderID, Models: &p.Models,
-	}, &p.UpdatedAt)
 	if err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
-	return llm.RefreshModelCatalogResult{Provider: updated, FilledContextWindows: filled}, nil
+	return llm.RefreshModelCatalogResult{Provider: p, FilledContextWindows: filled}, nil
+}
+
+func requireEnabled(enabled bool) error {
+	if !enabled {
+		return apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "provider is disabled")
+	}
+	return nil
 }
 
 func changesCredentials(cur store.ProviderRecord, in *llm.UpdateProviderInput) bool {
@@ -113,7 +123,7 @@ func resolveHTTPConfig(cur store.ProviderRecord, old llm.ProtocolConfig, in *llm
 	}
 	in.Models = new([]llm.ModelSpec)
 	if in.Config == nil {
-		if before.DefaultModel == "" && before.CompactionStrategy.SummaryModel == "" {
+		if before.DefaultModel == "" {
 			return old, nil
 		}
 		in.Config = domain.ReconcileModelChoices(old, nil)

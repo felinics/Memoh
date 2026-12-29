@@ -51,6 +51,8 @@ CREATE TABLE iam_users (
     email TEXT NOT NULL UNIQUE,
     legacy_col TEXT
 );
+GRANT SELECT (email, legacy_col) ON iam_users TO role_reader;
+GRANT UPDATE (legacy_col) ON iam_users TO role_legacy;
 
 CREATE TABLE iam_tenants (
     id UUID PRIMARY KEY,
@@ -188,6 +190,9 @@ END $$;
 	if strings.Contains(iamDoc, "legacy_col") {
 		t.Errorf("dropped column legacy_col must not appear in generated IAM doc")
 	}
+	if strings.Contains(iamDoc, "role_legacy") || !strings.Contains(iamDoc, "- `role_reader`: `SELECT (email)`") {
+		t.Errorf("dropping a column must remove only its grants:\n%s", iamDoc)
+	}
 	if strings.Contains(iamDoc, "iam_tenants_old_pol") {
 		t.Errorf("dropped policy iam_tenants_old_pol must not appear in generated IAM doc")
 	}
@@ -238,6 +243,33 @@ END $$;
 	}
 	if !strings.Contains(extraText, "CONSTRAINT TRIGGER AFTER INSERT DEFERRABLE INITIALLY DEFERRED") {
 		t.Errorf("expected constraint trigger details")
+	}
+}
+
+func TestSingleTargetWholeSchema(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTestFiles(t, dir, map[string]string{
+		"001_init.sql": `-- +goose Up
+CREATE TABLE public.pending_events (id INT);
+CREATE TABLE public.another_fixture (id INT);
+CREATE TABLE other.unrelated (id INT);
+`,
+	})
+	cfg, err := parseConfig(flag.NewFlagSet("schemadoc", flag.ContinueOnError), []string{
+		"-migrations", dir, "-schema", "public", "-prefix", "*", "-title", "Events", "-out", "events.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := Generate(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(docs[0].Content)
+	if !strings.Contains(doc, "`public.*`") || !strings.Contains(doc, "### `public.pending_events`") ||
+		!strings.Contains(doc, "### `public.another_fixture`") || strings.Contains(doc, "unrelated") {
+		t.Errorf("expected all and only public tables:\n%s", doc)
 	}
 }
 
@@ -413,20 +445,7 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 		t.Errorf("partition children must be collapsed into parent notes in live Notifications doc")
 	}
 
-	wsText := byPath["domains/workspace/schema.gen.md"]
-	for _, wantTable := range []string{
-		"### `public.ws_workspaces`",
-		"### `public.ws_workspace_runtime`",
-		"### `public.ws_daemon_instances`",
-		"### `public.ws_workspace_credentials`",
-		"### `public.ws_workspace_grants`",
-		"### `public.ws_terminals`",
-		"### `public.ws_installation`",
-	} {
-		if !strings.Contains(wsText, wantTable) {
-			t.Errorf("expected %s in live Workspace schema doc", wantTable)
-		}
-	}
+	assertWorkspaceDictionary(t, byPath["domains/workspace/schema.gen.md"])
 
 	// Write to temp dir and verify -check succeeds against live output.
 	if err := Run(cfg); err != nil {
@@ -435,6 +454,83 @@ func TestLiveRepositoryMigrationsDeterminismAndMermaidValidity(t *testing.T) {
 	cfg.Check = true
 	if err := Run(cfg); err != nil {
 		t.Fatalf("Run -check on temp dir failed: %v", err)
+	}
+}
+
+func assertWorkspaceDictionary(t *testing.T, doc string) {
+	t.Helper()
+
+	const tenant = "(`tenant_id = (SELECT NULLIF(current_setting('app.tenant_id', true), '')::uuid)`)"
+	const isolation = "USING " + tenant + " WITH CHECK " + tenant
+	want := map[string][]string{
+		"ws_workspaces": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"| `access_revision` | `BIGINT` | NO |",
+			"`uq_ws_workspaces_tenant_id`: UNIQUE (`tenant_id`, `id`)",
+			"`idx_ws_workspaces_page`: INDEX (`tenant_id`, `id`) INCLUDE (`registered_at`, `lifecycle`, `access_revision`, `name`) WHERE `lifecycle <> 'deleted'`",
+			"`ws_workspaces_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_workspace_runtime": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`pk_ws_workspace_runtime`: PRIMARY KEY (`tenant_id`, `workspace_id`)",
+			"`fk_ws_workspace_runtime_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_workspace_runtime_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_daemon_instances": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`pk_ws_daemon_instances`: PRIMARY KEY (`tenant_id`, `workspace_id`, `instance_id`)",
+			"`uq_ws_daemon_instances_boot`: UNIQUE (`tenant_id`, `workspace_id`, `boot_sequence`)",
+			"`fk_ws_daemon_instances_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_daemon_instances_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_workspace_credentials": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_workspace_credentials_pkey`: PRIMARY KEY (`id`)",
+			"`uq_ws_workspace_credentials_token`: UNIQUE (`token_sha256`)",
+			"`uq_ws_workspace_credentials_active`: UNIQUE INDEX (`tenant_id`, `workspace_id`) WHERE `revoked_at IS NULL`",
+			"`fk_ws_workspace_credentials_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_active_machine_credential` (AS RESTRICTIVE FOR INSERT TO `role_app_tenant`)",
+		},
+		"ws_workspace_pairings": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_workspace_pairings_pkey`: PRIMARY KEY (`id`)",
+			"`uq_ws_workspace_pairings_code`: UNIQUE (`code_sha256`)",
+			"`uq_ws_workspace_pairings_proof`: UNIQUE (`proof_sha256`)",
+			"`uq_ws_workspace_pairings_token`: UNIQUE INDEX (`token_sha256`) WHERE `token_sha256 IS NOT NULL`",
+			"`fk_ws_workspace_pairings_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_workspace_pairings_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
+		"ws_workspace_enrollments": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_workspace_enrollments_pkey`: PRIMARY KEY (`id`)",
+			"`uq_ws_workspace_enrollments_token`: UNIQUE (`token_sha256`)",
+			"`fk_ws_workspace_enrollments_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
+			"`ws_workspace_enrollments_read` (FOR SELECT TO `role_app_tenant`)",
+		},
+		"ws_installation": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_installation_pkey`: PRIMARY KEY (`singleton`)",
+			"`ws_installation_read` (FOR SELECT TO `PUBLIC`): USING (`true`)",
+		},
+	}
+	if strings.Contains(doc, "ws_executions") {
+		t.Errorf("retired public.ws_executions must not appear in live Workspace schema doc")
+	}
+	if got := strings.Count(doc, "\n### `public.ws_"); got != len(want) {
+		t.Errorf("expected %d Workspace tables, got %d", len(want), got)
+	}
+	for name, entries := range want {
+		_, rest, found := strings.Cut(doc, "\n### `public."+name+"`\n")
+		if !found {
+			t.Errorf("missing public.%s in live Workspace schema doc", name)
+			continue
+		}
+		section, _, _ := strings.Cut(rest, "\n### ")
+		for _, entry := range entries {
+			if !strings.Contains(section, entry) {
+				t.Errorf("public.%s: missing %q in live Workspace schema doc", name, entry)
+			}
+		}
 	}
 }
 

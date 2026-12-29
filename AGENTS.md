@@ -10,19 +10,11 @@ Compiler checks, `golangci-lint`, `migrationlint`, and `server/policy/` enforce 
 2. **Domain Decoupling & Runtime Boundaries**: Keep `server/domains/iam` completely decoupled from `server/domains/notifications` (integrate via `server/domains/iam/spi.OutboundMailer` and domain events), and keep `server/domains/notifications` strictly scoped to personal in-app inbox items and 4NF preferences. Access PostgreSQL 18 exclusively via `server/kernel/db` scoped helpers (`FORCE ROW LEVEL SECURITY` on every tenant table; zero cross-domain FKs or joins), and never gate dev-only logic with environment checks or build tags inside production packages (keep seeding and simulation in `server/cmd/seed` and `server/tools/devsim`).
 3. **3-Strike Stop & Escalate**: If the same test or gate fails 3 consecutive fix attempts, stop and report the root cause to a human. Never add bare `//nolint`, `//nolint:all`, unreasoned `-- squawk-ignore`/`eslint-disable`/`@ts-ignore`/`@ts-expect-error`, or non-`-short` bare `t.Skip(`, weaken assertions, or loosen `server/policy/` checks.
 4. **Commit & PR Hygiene**: Never add `Co-authored-by: <AI>`, `Assisted-by:`, or any other AI tool/model attribution trailers to Git commit messages, and never forge `Signed-off-by:`. Use English Conventional Commits `<type>(<scope>):` prefixes (never `wip:`), keep zero `- [ ]` checkboxes in PR descriptions, describe PRs strictly as final net changes against `main` (no drafting or splitting narratives; update open PRs in place instead of opening follow-up patch PRs, and avoid cross-PR ping-pong), list multiple file paths or commands one per line for human vertical scannability (front-load conclusions, collapse long logs in `<details>`, omit inapplicable template lines), and disclose AI assistance in plain text per [`CONTRIBUTING.md`](CONTRIBUTING.md).
-5. **Maker-Checker Adversarial Review**: Before human review on migrations/RLS, auth/crypto, kernel boundaries, or CI/policy files, run a fresh-context adversarial review using only `git diff` and module contracts (no author rationale).
+5. **Independent Adversarial Review (Maker-Checker)**: Before human review, changes to migrations/RLS, auth/crypto, kernel boundaries, or CI/policy files require an independent adversarial assessment in a fresh context, using only the actual diff and module contracts, without author rationale. This is a repository review requirement, not authorization for an agent to initiate an additional review or multiple review rounds without explicit human authorization. Reuse a valid review for the same diff and scope; report missing reviews or evidence gaps to the maintainer rather than approving them.
 
 ## Verification Anchors (`mise`)
 
-All dev, seed, simulation, codegen, and verification tasks live in [`mise.toml`](mise.toml); run `mise tasks` for the live catalog (or `mise run seed` for local dev credentials). Core verification loop:
-
-```sh
-mise run migration:new -- <slug>  # Scaffold a UTC YYYYMMDDHHMMSS Goose SQL migration (never hand-type counters)
-mise run test:fast                # L0 -short -race unit, policy & offline bootstrap tests (no Docker)
-mise run lint:diff                # L0 golangci-lint v2 on changed Go packages
-mise run gen                      # Regenerate Protobuf, Web SDK, sqlc & config JSON schemas
-mise run check                    # L2 full pre-PR gate (mod-tidy, fmt, lint, proto, sqlc, web & -race tests)
-```
+All dev, seed, simulation, codegen, and verification tasks live in [`mise.toml`](mise.toml); run `mise tasks` for the live catalog. Git hooks and GitHub CI perform routine automated checks. Run local checks only within the agreed scope; a commit, delivery, or risk label does not by itself authorize a full local gate, isolated environment, end-to-end acceptance, or additional review. Report missing evidence honestly rather than assuming a check passed, and follow the contributor expectations in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Task-to-Truth Routing
 

@@ -16,7 +16,7 @@ function connection() {
       displayName: 'One',
       enabled: true,
       authMode: AuthMode.NONE,
-      protocolConfig: { case: 'responses', value: { baseUrl } },
+      protocolConfig: { case: 'responses', value: { baseUrl, compactionStrategy: { summaryModel: 'retired' } } },
       hasModelCatalog: true,
       models: [{ id: 'first', contextWindow: 8192n }],
     },
@@ -37,6 +37,10 @@ it('keeps the server discovery decision for an equivalent URL and a stale whole-
   const slash = await saveProvider(options, provider, { ...fields, baseUrl: `${baseUrl}/` }, undefined);
   expect(slash?.discoverModels).toBe(false);
   expect(slash?.provider?.models[0]?.contextWindow).toBe(8192n);
+  expect(update.mock.calls[0][0].modelCatalog).toBeUndefined();
+  expect(update.mock.calls[0][0].protocolConfig).toMatchObject({
+    value: { compactionStrategy: { summaryModel: 'retired' } },
+  });
 
   update.mockResolvedValueOnce(
     create(response, { provider: { ...provider, hasModelCatalog: false, models: [] }, discoverModels: true }),

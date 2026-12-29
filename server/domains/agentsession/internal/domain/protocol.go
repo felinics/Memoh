@@ -176,7 +176,7 @@ func ResolveEndpoint(cfg llm.ProtocolConfig) (ResolvedEndpoint, error) {
 	case llm.DeepSeekResponsesConfig:
 		return buildBaseEndpoint(c, c.BaseURL, llm.DeepSeekBaseURL, "", c.DefaultModel, c.CompactionStrategy), nil
 	case llm.ChatCompletionsConfig:
-		if strings.TrimSpace(c.BaseURL) == "" {
+		if c.BaseURL == "" {
 			return ResolvedEndpoint{}, missingChatEndpoint()
 		}
 		ep := buildBaseEndpoint(c, c.BaseURL, "", "", c.DefaultModel, c.CompactionStrategy)
@@ -511,19 +511,21 @@ func validateACPOverrides(raw map[string]string) (map[string]string, error) {
 }
 
 func validateOptionalBaseURL(raw, field string, allowInsecure bool) (string, error) {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
+	if raw == "" {
 		return "", nil
 	}
-	if err := httpclient.ValidateExternalURL(trimmed, allowInsecure); err != nil {
+	if strings.ContainsFunc(raw, unicode.IsSpace) {
+		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "invalid base_url", field, apperr.ViolationInvalidFormat, "base_url must not contain whitespace")
+	}
+	if err := httpclient.ValidateExternalURL(raw, allowInsecure); err != nil {
 		return "", apperr.WrapFieldError(err, llm.CodeProviderInvalidInput, "invalid base_url", field, apperr.ViolationInvalidFormat, "must be a valid external HTTPS URL")
 	}
 	// Adapters append paths to the base URL. Even a bare '?' or '#' would
 	// turn that path into a query or fragment instead of an endpoint.
-	if strings.ContainsAny(trimmed, "?#") {
+	if strings.ContainsAny(raw, "?#") {
 		return "", apperr.FieldError(llm.CodeProviderInvalidInput, "base_url must not contain query parameters or fragments", field, apperr.ViolationInvalidFormat, "query parameters and URL fragments are not allowed in base_url")
 	}
-	return trimmed, nil
+	return raw, nil
 }
 
 func validateOptionalToken(raw, field string) (string, error) {
@@ -559,27 +561,25 @@ func validateBetaHeaders(raw []string) ([]string, error) {
 }
 
 func resolveBaseURL(configured, defaultURL, defaultVersionPrefix string) (string, bool) {
-	trimmed := strings.TrimRight(strings.TrimSpace(configured), "/")
-	if trimmed == "" {
+	if configured == "" {
 		return defaultURL, false
 	}
-	normCfg, _, ok := normalizeEndpointURL(trimmed)
+	normCfg, _, ok := normalizeEndpointURL(configured)
 	normDefault, _, defOK := normalizeEndpointURL(defaultURL)
 	if !ok || !defOK {
-		return trimmed, true
+		return configured, true
 	}
 	if normCfg == normDefault || (defaultVersionPrefix != "" && normCfg == normDefault+defaultVersionPrefix) {
-		return trimmed, false
+		return configured, false
 	}
-	return trimmed, true
+	return configured, true
 }
 
 func normalizeEndpointURL(raw string) (string, string, bool) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.ContainsAny(trimmed, "?#") {
+	if raw == "" || strings.ContainsAny(raw, "?#") || strings.ContainsFunc(raw, unicode.IsSpace) {
 		return "", "", false
 	}
-	u, err := url.Parse(trimmed)
+	u, err := url.Parse(raw)
 	if err != nil || !isUsableEndpointURL(u) {
 		return "", "", false
 	}
@@ -609,4 +609,10 @@ func ensureVersionSuffix(base, path, prefix string) string {
 		return base
 	}
 	return base + prefix
+}
+
+// CanReplayAnthropicThinking reports whether a native thinking block has
+// redacted data or a signature. A signed block may have empty text.
+func CanReplayAnthropicThinking(item llm.ReasoningItem) bool {
+	return item.RedactedData != "" || strings.TrimSpace(item.Signature) != ""
 }

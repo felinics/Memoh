@@ -132,10 +132,14 @@ type ContentPart struct {
 	URL string `json:"url,omitzero"`
 	// MIMEType carries the MIME type for inline base64 images or file attachments (e.g. "image/png", "application/pdf").
 	MIMEType string `json:"mime_type,omitzero"`
+	// MediaType preserves an explicit audio or video file kind even without a MIME type.
+	MediaType string `json:"media_type,omitzero"`
 	// Data carries base64-encoded binary content when Type is ContentPartTypeImageBase64 or inline ContentPartTypeFile.
 	Data string `json:"data,omitzero"`
 	// Filename optionally carries the attachment display filename for ContentPartTypeFile.
 	Filename string `json:"filename,omitzero"`
+	// Detail optionally carries image inspection detail ("high" or "original") for image parts.
+	Detail string `json:"detail,omitzero"`
 }
 
 // MessageItem carries text or multimodal content attributed to a user, developer, or assistant role.
@@ -210,6 +214,25 @@ type UnknownItem struct {
 	Parts []ContentPart `json:"parts,omitzero"`
 }
 
+// CompactionItem carries an OpenAI Responses native remote_v2 compaction artifact for same-origin replay.
+type CompactionItem struct {
+	// ID optionally carries the upstream compaction item identifier.
+	ID string `json:"id,omitzero"`
+	// EncryptedContent carries the opaque encrypted compaction state returned by remote_v2.
+	EncryptedContent string `json:"encrypted_content"`
+}
+
+// CustomToolFormat describes a freeform grammar-constrained tool format used by
+// protocols that support native custom tools (such as OpenAI Responses).
+type CustomToolFormat struct {
+	// Type identifies the format kind (e.g. "grammar").
+	Type string `json:"type"`
+	// Syntax identifies the grammar syntax (e.g. "lark").
+	Syntax string `json:"syntax,omitzero"`
+	// Definition holds the grammar definition text.
+	Definition string `json:"definition,omitzero"`
+}
+
 // ToolDefinition declares one callable function tool exposed to the model.
 type ToolDefinition struct {
 	// Name uniquely identifies the tool within a request.
@@ -218,6 +241,11 @@ type ToolDefinition struct {
 	Description string `json:"description,omitzero"`
 	// Parameters holds the JSON Schema object describing accepted tool arguments.
 	Parameters jsontext.Value `json:"parameters,omitzero"`
+	// Custom optionally declares a native freeform custom tool format for protocols
+	// that support it (OpenAI Responses). Other protocols use Parameters as a JSON function tool.
+	Custom *CustomToolFormat `json:"custom,omitzero"`
+	// CustomDescription optionally overrides Description when emitted as a freeform custom tool.
+	CustomDescription string `json:"custom_description,omitzero"`
 }
 
 // Usage captures normalized token accounting across protocols.
@@ -233,7 +261,7 @@ type Usage struct {
 	CacheCreationTokens *int64 `json:"cache_creation_tokens,omitzero"`
 	// ReasoningTokens is the subset of output tokens spent on reasoning/thinking when reported.
 	ReasoningTokens *int64 `json:"reasoning_tokens,omitzero"`
-	// TotalTokens is the total token count reported or derived as InputTokens + OutputTokens.
+	// TotalTokens is the upstream total, or nil when no valid total was reported.
 	TotalTokens *int64 `json:"total_tokens,omitzero"`
 }
 
@@ -244,8 +272,8 @@ type StreamEvent interface {
 
 // TextDeltaEvent delivers an incremental assistant text fragment.
 type TextDeltaEvent struct {
-	// OutputIndex identifies the output item within this request, not the chunk.
-	// Protocols with a single assistant message use zero.
+	// OutputIndex identifies the stable preview item within this request, not the chunk.
+	// Adapters assign distinct indexes when providers omit them.
 	OutputIndex int
 	// Text is the incremental assistant text delta.
 	Text string
@@ -253,6 +281,9 @@ type TextDeltaEvent struct {
 
 // ReasoningDeltaEvent delivers an incremental reasoning/thinking text fragment.
 type ReasoningDeltaEvent struct {
+	// OutputIndex identifies the stable preview item within this request, not the chunk.
+	// Adapters assign distinct indexes when providers omit them.
+	OutputIndex int
 	// Text is the incremental reasoning or thinking text delta.
 	Text string
 }
@@ -307,6 +338,10 @@ type StreamRequest struct {
 	Tools []ToolDefinition
 	// ContinuationID optionally references a previous Gemini interaction.
 	ContinuationID string
+	// PromptCacheKey optionally supplies a stable cache-routing key for OpenAI Responses.
+	PromptCacheKey string
+	// ResponsesSessionKey optionally scopes persistent Responses WebSocket v2 connection reuse within a turn.
+	ResponsesSessionKey string
 	// Store optionally overrides storage for Gemini Interactions.
 	Store *bool
 	// ReasoningEffort optionally configures reasoning depth where supported.
@@ -340,6 +375,27 @@ type StreamResult struct {
 	TTFT time.Duration
 	// Elapsed is the total wall-clock duration of the stream call.
 	Elapsed time.Duration
+}
+
+// RemoteCompactionResult holds the artifact returned by OpenAI Responses remote_v2 compaction.
+type RemoteCompactionResult struct {
+	// ID optionally carries the upstream compaction item identifier.
+	ID string
+	// EncryptedContent carries the opaque encrypted compaction payload.
+	EncryptedContent string
+	// Model is the resolved model identifier used for compaction.
+	Model string
+	// Usage holds the reported token accounting when present.
+	Usage Usage
+	// Elapsed is the total wall-clock duration of the compaction call.
+	Elapsed time.Duration
+}
+
+// RemoteCompactor is optionally implemented by a BoundModel whose protocol supports
+// native OpenAI Responses remote_v2 compaction.
+type RemoteCompactor interface {
+	// CompactRemoteV2 executes one stateless Responses remote_v2 compaction request.
+	CompactRemoteV2(ctx context.Context, req StreamRequest) (RemoteCompactionResult, error)
 }
 
 // ModelProfile describes the non-secret execution profile of a bound provider and effective model.
@@ -643,10 +699,48 @@ func hasDataURLPrefix(raw string) bool {
 	return len(raw) >= len(dataURLPrefix) && strings.EqualFold(raw[:len(dataURLPrefix)], dataURLPrefix)
 }
 
+func mediaBase(raw string) string {
+	base, _, _ := strings.Cut(raw, ";")
+	return strings.ToLower(strings.TrimSpace(base))
+}
+
 func isImageMediaType(raw string) bool {
-	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ";")
-	base = strings.TrimSpace(base)
+	base := mediaBase(raw)
 	return strings.HasPrefix(base, imageMediaTypePrefix) && len(base) > len(imageMediaTypePrefix)
+}
+
+// FileMediaType returns audio, video, or an empty kind for an ordinary file.
+// The boolean rejects misplaced or contradictory explicit media kinds.
+func (p ContentPart) FileMediaType() (string, bool) {
+	if p.Type != ContentPartTypeFile {
+		return "", p.MediaType == ""
+	}
+	if p.MediaType != "" && p.MediaType != "audio" && p.MediaType != "video" {
+		return "", false
+	}
+	base := p.fileMediaBase()
+	kind, subtype, _ := strings.Cut(base, "/")
+	if subtype != "" && (kind == "audio" || kind == "video") {
+		return kind, p.MediaType == "" || p.MediaType == kind
+	}
+	if p.MediaType != "" && (base == "application/pdf" || subtype != "" && (kind == "image" || kind == "text")) {
+		return "", false
+	}
+	return p.MediaType, true
+}
+
+func (p ContentPart) fileMediaBase() string {
+	for _, source := range []string{p.Data, p.URL} {
+		source = strings.TrimSpace(source)
+		if !hasDataURLPrefix(source) {
+			continue
+		}
+		meta, data, ok := strings.Cut(source[len(dataURLPrefix):], ";base64,")
+		if ok && strings.TrimSpace(meta) != "" && strings.TrimSpace(data) != "" {
+			return mediaBase(meta)
+		}
+	}
+	return mediaBase(p.MIMEType)
 }
 
 // CanReplayOn admits only typed items for DeepSeek. The caller checks the
@@ -676,6 +770,7 @@ func (ReasoningItem) sealedInputItem()  {}
 func (ToolCallItem) sealedInputItem()   {}
 func (ToolResultItem) sealedInputItem() {}
 func (UnknownItem) sealedInputItem()    {}
+func (CompactionItem) sealedInputItem() {}
 
 func (TextDeltaEvent) sealedStreamEvent()      {}
 func (ReasoningDeltaEvent) sealedStreamEvent() {}

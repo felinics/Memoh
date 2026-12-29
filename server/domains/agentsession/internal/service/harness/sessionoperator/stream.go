@@ -42,6 +42,13 @@ func (s *Operator) watch(ctx context.Context, key store.TurnKey, messageID, afte
 	if err := ctx.Err(); err != nil {
 		return op.Settlement{}, err
 	}
+	if after == "" {
+		return s.watchShared(ctx, key, messageID, emit)
+	}
+	return s.watchDirect(ctx, key, messageID, after, emit)
+}
+
+func (s *Operator) watchDirect(ctx context.Context, key store.TurnKey, messageID, after string, emit func(op.Event) error) (op.Settlement, error) {
 	sub, err := s.turns.Subscribe(ctx, key)
 	if err != nil {
 		return op.Settlement{}, err
@@ -63,8 +70,9 @@ func (s *Operator) watch(ctx context.Context, key store.TurnKey, messageID, afte
 		if page.Result != nil {
 			return emitResult(messageID, *page.Result, emit)
 		}
-		// One signal can cover several pages and the final receipt.
-		if len(page.Frames) != 0 {
+		// Only a full page can leave unread frames or a deferred receipt behind;
+		// short pages already checked the receipt atomically inside readFrames.
+		if len(page.Frames) >= store.FramePageSize {
 			continue
 		}
 		signal, nextErr := sub.Next(ctx)
@@ -78,6 +86,16 @@ func (s *Operator) watch(ctx context.Context, key store.TurnKey, messageID, afte
 }
 
 func emitResult(messageID string, result store.TurnResult, emit func(op.Event) error) (op.Settlement, error) {
+	// Older receipts duplicated these structured outcomes in English.
+	switch result.Code {
+	case turnview.ErrorCode(op.OutcomeMaxTokens), turnview.ErrorCode(op.OutcomeContentFilter),
+		turnview.ErrorCode(op.OutcomeIncomplete):
+		result.Notice = ""
+	case turnview.ErrorCode(op.OutcomeUpstreamFailed):
+		if result.Notice == "The provider could not complete the request." {
+			result.Notice = ""
+		}
+	}
 	if result.Notice != "" {
 		if err := emit(op.Event{Content: op.FailureNotice(result.Notice)}); err != nil {
 			return op.Settlement{}, err

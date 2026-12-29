@@ -14,17 +14,29 @@ export const PORTAL_ROUTE_PATHS = {
   settingsAccount: '/settings/account',
   settingsTenant: '/settings/team',
   settingsProviders: '/settings/providers',
+  settingsSchedules: '/settings/schedules',
+  settingsWorkspaces: '/settings/workspaces',
   settingsNotifications: '/settings/notifications',
   settingsAppearance: '/settings/appearance',
   settingsAbout: '/settings/about',
 } as const;
 export type PortalRoutePath = (typeof PORTAL_ROUTE_PATHS)[keyof typeof PORTAL_ROUTE_PATHS];
 
+export const LEGACY_WORKSPACE_ROUTE_PATH = '/workspace';
 export const SETTINGS_PATH_PREFIX = '/settings';
 export const TENANT_INVITE_PATH_PREFIX = '/teams/invites/';
 export const PUBLIC_SETTINGS_PATHS = [PORTAL_ROUTE_PATHS.settingsEmailChange] as const;
 
-export const OSS_SETTINGS_SECTIONS = ['account', 'team', 'providers', 'notifications', 'appearance', 'about'] as const;
+export const OSS_SETTINGS_SECTIONS = [
+  'account',
+  'team',
+  'providers',
+  'schedules',
+  'workspaces',
+  'notifications',
+  'appearance',
+  'about',
+] as const;
 export type OssSettingsSection = (typeof OSS_SETTINGS_SECTIONS)[number];
 
 export const DEFAULT_SETTINGS_SECTION: OssSettingsSection = 'account';
@@ -524,6 +536,20 @@ export const OSS_DEEP_LINK_CATALOG: readonly DeepLinkCatalogEntry[] = [
   {
     id: 'settings.providers',
     path: PORTAL_ROUTE_PATHS.settingsProviders,
+    allowedParams: ['team_id'],
+    anchors: [],
+    modals: [],
+  },
+  {
+    id: 'settings.schedules',
+    path: PORTAL_ROUTE_PATHS.settingsSchedules,
+    allowedParams: ['team_id'],
+    anchors: [],
+    modals: [],
+  },
+  {
+    id: 'settings.workspaces',
+    path: PORTAL_ROUTE_PATHS.settingsWorkspaces,
     allowedParams: ['team_id'],
     anchors: [],
     modals: [],

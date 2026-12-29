@@ -18,6 +18,15 @@ import (
 )
 
 type (
+	// MemberCredential contains only the authorization state for an active member.
+	MemberCredential struct {
+		Role        public.Role
+		Scopes      []string
+		ExpiresAt   *time.Time
+		GraceEndsAt *time.Time
+		RevokedAt   *time.Time
+	}
+
 	apiKeyHashBatchDBTX struct {
 		bs       raw.BatchDBTX
 		setSQL   string
@@ -290,6 +299,20 @@ func (s *Store) ResolvePATWithTenant(ctx context.Context, r db.Reader, tenantID 
 		return ResolvedUserCredential{}, keyError(err, "failed to query personal access token")
 	}
 	return toResolvedPAT(row.ID, row.UserID, row.UserStatus, row.Scopes, row.ScopedTenantID, row.ExpiresAt, row.GraceEndsAt, row.LastUsedAt, row.RevokedAt, row.TenantStatus, row.TenantSuspendedAt != nil, row.TenantRole), nil
+}
+
+// ResolveMemberCredential reads the original record and its member in one tenant snapshot.
+func (s *Store) ResolveMemberCredential(ctx context.Context, r db.Reader, tenant, member, id uuid.UUID, kind, environment string) (MemberCredential, error) {
+	row, err := s.q.ResolveMemberCredential(ctx, raw.UnwrapReader(r), sqlcgen.ResolveMemberCredentialParams{
+		TenantID: tenant, MemberID: member, CredentialID: id, Kind: kind, Environment: environment,
+	})
+	if err != nil {
+		return MemberCredential{}, keyError(err, "failed to check member credential")
+	}
+	return MemberCredential{
+		Role: public.Role(row.Role), Scopes: row.Scopes, ExpiresAt: row.ExpiresAt,
+		GraceEndsAt: row.GraceEndsAt, RevokedAt: row.RevokedAt,
+	}, nil
 }
 
 // ResolveTenantAPIKey resolves a Tenant API key joined with its owning tenant's status and suspension state in a single tenant-scoped read.

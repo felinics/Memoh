@@ -4,6 +4,8 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -11,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/agentsession/v1/chat.proto.
  */
 export const file_memoh_agentsession_v1_chat: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC9hZ2VudHNlc3Npb24vdjEvY2hhdC5wcm90bxIVbWVtb2guYWdlbnRzZXNzaW9uLnYxIlUKEFdhdGNoVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFAoMYWZ0ZXJfb2Zmc2V0GAMgASgJInAKD1N0b3BUdXJuUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIcCg9mYWlsdXJlX21lc3NhZ2UYAyABKAlIAIgBAUISChBfZmFpbHVyZV9tZXNzYWdlIhIKEFN0b3BUdXJuUmVzcG9uc2UikAMKFFN1Ym1pdENvbnRyb2xSZXF1ZXN0EhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRISCgptZXNzYWdlX2lkGAIgASgJEhsKE2V4cGVjdGVkX3R1cm5fY2xvY2sYAyABKAMSMwoGcmVzdW1lGAQgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRSZXN1bWVIABIzCgZjb25maWcYBSABKAsyIS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdENvbmZpZ0gAEjUKB2NvbXBhY3QYBiABKAsyIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdENvbXBhY3RIABI3Cghwcm9ncmVzcxgJIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UHJvZ3Jlc3NIABIxCgVpbnB1dBgKIAEoCzIgLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0SW5wdXRIAEIICgZhY3Rpb25KBAgHEAhKBAgIEAlSA2Fza1IGYW5zd2VyIkQKFVN1Ym1pdENvbnRyb2xSZXNwb25zZRIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCSKdAQoJQ2hhdElucHV0EgwKBHRleHQYASABKAkSEwoLcHJvdmlkZXJfaWQYAiABKAkSDQoFbW9kZWwYAyABKAkSHQoQcmVhc29uaW5nX2VmZm9ydBgEIAEoCUgAiAEBEhkKDHNlcnZpY2VfdGllchgFIAEoCUgBiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0Qg8KDV9zZXJ2aWNlX3RpZXIiDAoKQ2hhdFJlc3VtZSLwAQoKQ2hhdENvbmZpZxITCgtwcm92aWRlcl9pZBgBIAEoCRINCgVtb2RlbBgCIAEoCRIdChByZWFzb25pbmdfZWZmb3J0GAMgASgJSACIAQESIwoWdGhpbmtpbmdfYnVkZ2V0X3Rva2VucxgEIAEoBUgBiAEBEhMKBnJlc3VtZRgFIAEoCEgCiAEBEhkKDHNlcnZpY2VfdGllchgGIAEoCUgDiAEBQhMKEV9yZWFzb25pbmdfZWZmb3J0QhkKF190aGlua2luZ19idWRnZXRfdG9rZW5zQgkKB19yZXN1bWVCDwoNX3NlcnZpY2VfdGllciItCgtDaGF0Q29tcGFjdBITCgZyZXN1bWUYASABKAhIAIgBAUIJCgdfcmVzdW1lIhwKDENoYXRQcm9ncmVzcxIMCgR0ZXh0GAEgASgJIhAKDkNvbnRyb2xBcHBsaWVkIpgDChFXYXRjaFR1cm5SZXNwb25zZRIUCgp0ZXh0X2RlbHRhGA0gASgJSAASLwoEdG9vbBgCIAEoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VG9vbEgAEh4KFGNvbXBsZXRlZF90dXJuX2Nsb2NrGAMgASgDSAASQAoPY29udHJvbF9hcHBsaWVkGAwgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNvbnRyb2xBcHBsaWVkSAASGAoOZmFpbHVyZV9ub3RpY2UYCCABKAlIABIeChRyZXF1ZXN0X2NvbW1pdF9pbmRleBgJIAEoA0gAEhUKDXJlcXVlc3RfaW5kZXgYBCABKAUSFAoMb3V0cHV0X2luZGV4GAUgASgDEg4KBm9mZnNldBgHIAEoCRIZChF0b29sX2NvbW1pdF9pbmRleBgKIAEoAxIhChlyZXF1ZXN0X2Jhc2VfY29tbWl0X2luZGV4GAsgASgDQgcKBWV2ZW50SgQIARACSgQIBhAHUgZ1cGRhdGVSCGFjY2VwdGVkIjgKDENoYXRQb3NpdGlvbhIUCgxjb21taXRfaW5kZXgYASABKAMSEgoKcGFydF9pbmRleBgCIAEoBSKBAgoWR2V0Q29udmVyc2F0aW9uUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSMwoGYmVmb3JlGAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAyABKANIAIgBARIkChdrbm93bl9oZWFkX2NvbW1pdF9pbmRleBgEIAEoA0gBiAEBEhkKEWNoZWNrX21lc3NhZ2VfaWRzGAUgAygJQhgKFl9leHBlY3RlZF9yZXZlcnRfY2xvY2tCGgoYX2tub3duX2hlYWRfY29tbWl0X2luZGV4IpACChdHZXRDb252ZXJzYXRpb25SZXNwb25zZRI3CgVzdGF0ZRgTIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Db252ZXJzYXRpb25TdGF0ZRIuCgVpdGVtcxgFIAMoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0SXRlbRI4CgtuZXh0X2JlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJdW5jaGFuZ2VkGAkgASgIEhwKFHJlY29yZGVkX21lc3NhZ2VfaWRzGBIgAygJSgQIARAFSgQIBxAISgQICBAJSgQIChASUglxdWVzdGlvbnMiygQKEUNvbnZlcnNhdGlvblN0YXRlEhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRITCgtpbml0aWFsaXplZBgCIAEoCBIUCgxyZXZlcnRfY2xvY2sYAyABKAMSGQoRaGVhZF9jb21taXRfaW5kZXgYBCABKAMSEgoKdHVybl9jbG9jaxgFIAEoAxIRCgl0dXJuX29wZW4YBiABKAgSDQoFc3RhZ2UYByABKAkSDQoFcGhhc2UYCCABKAkSGQoRYWN0aXZlX21lc3NhZ2VfaWQYCSABKAkSNwoHcGVuZGluZxgKIAMoCzImLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0VXNlck1lc3NhZ2USEgoKZXJyb3JfY29kZRgLIAEoCRIzCgdvdXRjb21lGAwgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lEjoKDXBlbmRpbmdfdG9vbHMYDSADKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRUb29sEjkKCHNldHRpbmdzGA4gASgLMicubWVtb2guYWdlbnRzZXNzaW9uLnYxLk9ic2VydmVkU2V0dGluZ3MSFQoNcmVzdW1lX3JlYXNvbhgPIAEoCRI6CgxsYXRlc3RfdXNhZ2UYECABKAsyJC5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRVc2FnZRIWCg5mYWlsdXJlX25vdGljZRgRIAEoCRISCgpjYW5fYXBwZW5kGBIgASgIImUKDE9ic2VydmVkVG9vbBITCgtpbnN0YW5jZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGlzX2Vycm9yGAUgASgISgQIAxAESgQIBBAFUghhd2FpdGluZ1IKdGltZW91dF9hdCKYAQoQT2JzZXJ2ZWRTZXR0aW5ncxITCgtwcm92aWRlcl9pZBgBIAEoCRIQCghwcm90b2NvbBgCIAEoCRINCgVtb2RlbBgDIAEoCRIYChByZWFzb25pbmdfZWZmb3J0GAQgASgJEh4KFnRoaW5raW5nX2J1ZGdldF90b2tlbnMYBSABKAMSFAoMc2VydmljZV90aWVyGAYgASgJIuADCg1PYnNlcnZlZFVzYWdlEhMKC3Byb3ZpZGVyX2lkGAEgASgJEhAKCHByb3RvY29sGAIgASgJEg0KBW1vZGVsGAMgASgJEhkKDGlucHV0X3Rva2VucxgEIAEoA0gAiAEBEhoKDW91dHB1dF90b2tlbnMYBSABKANIAYgBARIaCg1jYWNoZWRfdG9rZW5zGAYgASgDSAKIAQESIgoVY2FjaGVfY3JlYXRpb25fdG9rZW5zGAcgASgDSAOIAQESHQoQcmVhc29uaW5nX3Rva2VucxgIIAEoA0gEiAEBEhkKDHRvdGFsX3Rva2VucxgJIAEoA0gFiAEBEiIKFWNvbnRleHRfd2luZG93X3Rva2VucxgKIAEoA0gGiAEBEhMKC2R1cmF0aW9uX21zGAsgASgDEg8KB3R0ZnRfbXMYDCABKAMSDwoHcmV0cmllcxgNIAEoBUIPCg1faW5wdXRfdG9rZW5zQhAKDl9vdXRwdXRfdG9rZW5zQhAKDl9jYWNoZWRfdG9rZW5zQhgKFl9jYWNoZV9jcmVhdGlvbl90b2tlbnNCEwoRX3JlYXNvbmluZ190b2tlbnNCDwoNX3RvdGFsX3Rva2Vuc0IYChZfY29udGV4dF93aW5kb3dfdG9rZW5zIrMBChJHZXRDaGF0V29ya1JlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh0KFWV4cGVjdGVkX3JldmVydF9jbG9jaxgCIAEoAxIyCgVmaXJzdBgDIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgEIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24ifgoTR2V0Q2hhdFdvcmtSZXNwb25zZRIuCgVpdGVtcxgBIAMoCzIfLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0SXRlbRI3CgpuZXh0X2ZpcnN0GAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbiIzCg9DaGF0VXNlck1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJIqIBCg1DaGF0V29ya0dyb3VwEjIKBWZpcnN0GAEgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIxCgRsYXN0GAIgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhISCgp0b29sX2NvdW50GAMgASgDEhYKDnByb2dyZXNzX2NvdW50GAQgASgDIvcCCghDaGF0SXRlbRIwCgNwb3MYASABKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFBvc2l0aW9uEjYKBHVzZXIYAiABKAsyJi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFVzZXJNZXNzYWdlSAASFAoKY29tbWVudGFyeRgDIAEoCUgAEhQKCmZpbmFsX3RleHQYBCABKAlIABIvCgR0b29sGAUgASgLMh8ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRUb29sSAASEgoIcHJvZ3Jlc3MYBiABKAlIABI1CgdvdXRjb21lGAcgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lSAASNAoEd29yaxgIIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0V29ya0dyb3VwSAASGAoOZmFpbHVyZV9ub3RpY2UYCSABKAlIAEIJCgdjb250ZW50ImwKCENoYXRUb29sEhMKC2luc3RhbmNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSEwoLcmVzdWx0X2pzb24YBCABKAkSEAoIaXNfZXJyb3IYBSABKAgq9gIKC0NoYXRPdXRjb21lEhwKGENIQVRfT1VUQ09NRV9VTlNQRUNJRklFRBAAEhgKFENIQVRfT1VUQ09NRV9TVUNDRVNTEAESFwoTQ0hBVF9PVVRDT01FX0ZBSUxFRBACEhoKFkNIQVRfT1VUQ09NRV9DQU5DRUxMRUQQAxIcChhDSEFUX09VVENPTUVfSU5URVJSVVBURUQQBBIbChdDSEFUX09VVENPTUVfTUFYX1RPS0VOUxAFEh8KG0NIQVRfT1VUQ09NRV9DT05URU5UX0ZJTFRFUhAGEhsKF0NIQVRfT1VUQ09NRV9JTkNPTVBMRVRFEAcSIgoeQ0hBVF9PVVRDT01FX0RFQURMSU5FX0VYQ0VFREVEEAgSIAocQ0hBVF9PVVRDT01FX1VQU1RSRUFNX0ZBSUxFRBAJEh4KGkNIQVRfT1VUQ09NRV9SRVFVRVNUX0xJTUlUEAoSGwoXQ0hBVF9PVVRDT01FX1RPT0xfTElNSVQQCzLPBQoQQWdlbnRDaGF0U2VydmljZRKLAQoNU3VibWl0Q29udHJvbBIrLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdWJtaXRDb250cm9sUmVxdWVzdBosLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdWJtaXRDb250cm9sUmVzcG9uc2UiH4q1GBsIAhACIhVhZ2VudHNlc3Npb246Y2hhdDp1c2UShAEKCVdhdGNoVHVybhInLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5XYXRjaFR1cm5SZXF1ZXN0GigubWVtb2guYWdlbnRzZXNzaW9uLnYxLldhdGNoVHVyblJlc3BvbnNlIiKQAgGKtRgbCAIQAiIVYWdlbnRzZXNzaW9uOmNoYXQ6dXNlMAESfAoIU3RvcFR1cm4SJi5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3RvcFR1cm5SZXF1ZXN0GicubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN0b3BUdXJuUmVzcG9uc2UiH4q1GBsIAhACIhVhZ2VudHNlc3Npb246Y2hhdDp1c2USlAEKD0dldENvbnZlcnNhdGlvbhItLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRDb252ZXJzYXRpb25SZXF1ZXN0Gi4ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENvbnZlcnNhdGlvblJlc3BvbnNlIiKQAgGKtRgbCAIQAiIVYWdlbnRzZXNzaW9uOmNoYXQ6dXNlEogBCgtHZXRDaGF0V29yaxIpLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRDaGF0V29ya1JlcXVlc3QaKi5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q2hhdFdvcmtSZXNwb25zZSIikAIBirUYGwgCEAIiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRoGirUYAggBQk5aTGdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9hZ2VudHNlc3Npb24vdjE7YWdlbnRzZXNzaW9udjFiBnByb3RvMw", [file_memoh_common_v1_options]);
+  fileDesc("CiBtZW1vaC9hZ2VudHNlc3Npb24vdjEvY2hhdC5wcm90bxIVbWVtb2guYWdlbnRzZXNzaW9uLnYxIlUKEFdhdGNoVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSFAoMYWZ0ZXJfb2Zmc2V0GAMgASgJIj0KEVNlc3Npb25UdXJuVGFyZ2V0EhQKDHJldmVydF9jbG9jaxgBIAEoAxISCgp0dXJuX2Nsb2NrGAIgASgDIq8BCg9TdG9wVHVyblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkSHAoPZmFpbHVyZV9tZXNzYWdlGAMgASgJSACIAQESPQoLdGFyZ2V0X3R1cm4YBCABKAsyKC5tZW1vaC5hZ2VudHNlc3Npb24udjEuU2Vzc2lvblR1cm5UYXJnZXRCEgoQX2ZhaWx1cmVfbWVzc2FnZSISChBTdG9wVHVyblJlc3BvbnNlItkDChRTdWJtaXRDb250cm9sUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkSEgoKbWVzc2FnZV9pZBgCIAEoCRIbChNleHBlY3RlZF90dXJuX2Nsb2NrGAMgASgDEjMKBnJlc3VtZRgEIAEoCzIhLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UmVzdW1lSAASMwoGY29uZmlnGAUgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb25maWdIABI1Cgdjb21wYWN0GAYgASgLMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRDb21wYWN0SAASNwoIcHJvZ3Jlc3MYCSABKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFByb2dyZXNzSAASMQoFaW5wdXQYCiABKAsyIC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdElucHV0SAASRwoTc3VibWl0X2Fza19yZXNwb25zZRgLIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5TdWJtaXRBc2tSZXNwb25zZUgAQggKBmFjdGlvbkoECAcQCEoECAgQCVIDYXNrUgZhbnN3ZXIiLwoJQXNrT3B0aW9uEg0KBWxhYmVsGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJIpoBCgtBc2tRdWVzdGlvbhIKCgJpZBgBIAEoCRIOCgZoZWFkZXIYAiABKAkSEAoIcXVlc3Rpb24YAyABKAkSMQoHb3B0aW9ucxgEIAMoCzIgLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Bc2tPcHRpb24SFwoPaXNfbXVsdGlfc2VsZWN0GAUgASgIEhEKCWlzX3NlY3JldBgGIAEoCCJTCgpQZW5kaW5nQXNrEg4KBmFza19pZBgBIAEoAxI1CglxdWVzdGlvbnMYAiADKAsyIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQXNrUXVlc3Rpb24iWAoOUXVlc3Rpb25BbnN3ZXISDwoHYW5zd2VycxgBIAMoCRIWCgl1c2VyX25vdGUYAiABKAlIAIgBARIPCgdza2lwcGVkGAMgASgIQgwKCl91c2VyX25vdGUigAIKEVN1Ym1pdEFza1Jlc3BvbnNlEg4KBmFza19pZBgBIAEoAxIiChVleHBlY3RlZF9yZXZlcnRfY2xvY2sYAiABKANIAIgBARJGCgdhbnN3ZXJzGAMgAygLMjUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN1Ym1pdEFza1Jlc3BvbnNlLkFuc3dlcnNFbnRyeRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4AUIYChZfZXhwZWN0ZWRfcmV2ZXJ0X2Nsb2NrIusBCgtBbnN3ZXJlZEFzaxIvCgRmb3JtGAEgASgLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLlBlbmRpbmdBc2sSQAoHYW5zd2VycxgCIAMoCzIvLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5BbnN3ZXJlZEFzay5BbnN3ZXJzRW50cnkSEgoKbWVzc2FnZV9pZBgDIAEoCRpVCgxBbnN3ZXJzRW50cnkSCwoDa2V5GAEgASgJEjQKBXZhbHVlGAIgASgLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLlF1ZXN0aW9uQW5zd2VyOgI4ASJEChVTdWJtaXRDb250cm9sUmVzcG9uc2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkidQoOQ2hhdEF0dGFjaG1lbnQSDAoEa2luZBgBIAEoCRIRCgltaW1lX3R5cGUYAiABKAkSDAoEbmFtZRgDIAEoCRILCgN1cmwYBCABKAkSEgoKc2l6ZV9ieXRlcxgFIAEoAxITCgtzdG9yYWdlX2tleRgGIAEoCSJPChdVcGxvYWRBdHRhY2htZW50UmVxdWVzdBIQCghmaWxlbmFtZRgBIAEoCRIUCgxjb250ZW50X3R5cGUYAiABKAkSDAoEZGF0YRgDIAEoDCJVChhVcGxvYWRBdHRhY2htZW50UmVzcG9uc2USOQoKYXR0YWNobWVudBgBIAEoCzIlLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0QXR0YWNobWVudCIrChRHZXRBdHRhY2htZW50UmVxdWVzdBITCgtzdG9yYWdlX2tleRgBIAEoCSJGChVHZXRBdHRhY2htZW50UmVzcG9uc2USDAoEZGF0YRgBIAEoDBIRCgltaW1lX3R5cGUYAiABKAkSDAoEbmFtZRgDIAEoCSK7AgoJQ2hhdElucHV0EgwKBHRleHQYASABKAkSEwoLcHJvdmlkZXJfaWQYAiABKAkSDQoFbW9kZWwYAyABKAkSHQoQcmVhc29uaW5nX2VmZm9ydBgEIAEoCUgAiAEBEhkKDHNlcnZpY2VfdGllchgFIAEoCUgBiAEBEhkKDHdvcmtzcGFjZV9pZBgGIAEoCUgCiAEBEh4KEXdvcmtpbmdfZGlyZWN0b3J5GAcgASgJSAOIAQESOgoLYXR0YWNobWVudHMYCCADKAsyJS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEF0dGFjaG1lbnRCEwoRX3JlYXNvbmluZ19lZmZvcnRCDwoNX3NlcnZpY2VfdGllckIPCg1fd29ya3NwYWNlX2lkQhQKEl93b3JraW5nX2RpcmVjdG9yeSIMCgpDaGF0UmVzdW1lIusCCgpDaGF0Q29uZmlnEhMKC3Byb3ZpZGVyX2lkGAEgASgJEg0KBW1vZGVsGAIgASgJEh0KEHJlYXNvbmluZ19lZmZvcnQYAyABKAlIAIgBARIjChZ0aGlua2luZ19idWRnZXRfdG9rZW5zGAQgASgFSAGIAQESEwoGcmVzdW1lGAUgASgISAKIAQESGQoMc2VydmljZV90aWVyGAYgASgJSAOIAQESGQoMd29ya3NwYWNlX2lkGAcgASgJSASIAQESHgoRd29ya2luZ19kaXJlY3RvcnkYCCABKAlIBYgBARIXCg9jbGVhcl93b3Jrc3BhY2UYCSABKAhCEwoRX3JlYXNvbmluZ19lZmZvcnRCGQoXX3RoaW5raW5nX2J1ZGdldF90b2tlbnNCCQoHX3Jlc3VtZUIPCg1fc2VydmljZV90aWVyQg8KDV93b3Jrc3BhY2VfaWRCFAoSX3dvcmtpbmdfZGlyZWN0b3J5Ii0KC0NoYXRDb21wYWN0EhMKBnJlc3VtZRgBIAEoCEgAiAEBQgkKB19yZXN1bWUiHAoMQ2hhdFByb2dyZXNzEgwKBHRleHQYASABKAkiEAoOQ29udHJvbEFwcGxpZWQiswMKEVdhdGNoVHVyblJlc3BvbnNlEhQKCnRleHRfZGVsdGEYDSABKAlIABIZCg9yZWFzb25pbmdfZGVsdGEYDiABKAlIABIvCgR0b29sGAIgASgLMh8ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRUb29sSAASHgoUY29tcGxldGVkX3R1cm5fY2xvY2sYAyABKANIABJACg9jb250cm9sX2FwcGxpZWQYDCABKAsyJS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ29udHJvbEFwcGxpZWRIABIYCg5mYWlsdXJlX25vdGljZRgIIAEoCUgAEh4KFHJlcXVlc3RfY29tbWl0X2luZGV4GAkgASgDSAASFQoNcmVxdWVzdF9pbmRleBgEIAEoBRIUCgxvdXRwdXRfaW5kZXgYBSABKAMSDgoGb2Zmc2V0GAcgASgJEhkKEXRvb2xfY29tbWl0X2luZGV4GAogASgDEiEKGXJlcXVlc3RfYmFzZV9jb21taXRfaW5kZXgYCyABKANCBwoFZXZlbnRKBAgBEAJKBAgGEAdSBnVwZGF0ZVIIYWNjZXB0ZWQiOAoMQ2hhdFBvc2l0aW9uEhQKDGNvbW1pdF9pbmRleBgBIAEoAxISCgpwYXJ0X2luZGV4GAIgASgFIpwCChZHZXRDb252ZXJzYXRpb25SZXF1ZXN0EhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRIzCgZiZWZvcmUYAiABKAsyIy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFBvc2l0aW9uEiIKFWV4cGVjdGVkX3JldmVydF9jbG9jaxgDIAEoA0gAiAEBEiQKF2tub3duX2hlYWRfY29tbWl0X2luZGV4GAQgASgDSAGIAQESGQoRY2hlY2tfbWVzc2FnZV9pZHMYBSADKAkSGQoRaW5jbHVkZV9vcGVuX3dvcmsYBiABKAhCGAoWX2V4cGVjdGVkX3JldmVydF9jbG9ja0IaChhfa25vd25faGVhZF9jb21taXRfaW5kZXgiyQIKF0dldENvbnZlcnNhdGlvblJlc3BvbnNlEjcKBXN0YXRlGBMgASgLMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNvbnZlcnNhdGlvblN0YXRlEi4KBWl0ZW1zGAUgAygLMh8ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRJdGVtEjgKC25leHRfYmVmb3JlGAYgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbhIRCgl1bmNoYW5nZWQYCSABKAgSHAoUcmVjb3JkZWRfbWVzc2FnZV9pZHMYEiADKAkSNwoMcGVuZGluZ19hc2tzGBQgAygLMiEubWVtb2guYWdlbnRzZXNzaW9uLnYxLlBlbmRpbmdBc2tKBAgBEAVKBAgHEAhKBAgIEAlKBAgKEBJSCXF1ZXN0aW9ucyLKBAoRQ29udmVyc2F0aW9uU3RhdGUSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhMKC2luaXRpYWxpemVkGAIgASgIEhQKDHJldmVydF9jbG9jaxgDIAEoAxIZChFoZWFkX2NvbW1pdF9pbmRleBgEIAEoAxISCgp0dXJuX2Nsb2NrGAUgASgDEhEKCXR1cm5fb3BlbhgGIAEoCBINCgVzdGFnZRgHIAEoCRINCgVwaGFzZRgIIAEoCRIZChFhY3RpdmVfbWVzc2FnZV9pZBgJIAEoCRI3CgdwZW5kaW5nGAogAygLMiYubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRVc2VyTWVzc2FnZRISCgplcnJvcl9jb2RlGAsgASgJEjMKB291dGNvbWUYDCABKA4yIi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdE91dGNvbWUSOgoNcGVuZGluZ190b29scxgNIAMoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5PYnNlcnZlZFRvb2wSOQoIc2V0dGluZ3MYDiABKAsyJy5tZW1vaC5hZ2VudHNlc3Npb24udjEuT2JzZXJ2ZWRTZXR0aW5ncxIVCg1yZXN1bWVfcmVhc29uGA8gASgJEjoKDGxhdGVzdF91c2FnZRgQIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5PYnNlcnZlZFVzYWdlEhYKDmZhaWx1cmVfbm90aWNlGBEgASgJEhIKCmNhbl9hcHBlbmQYEiABKAgidAoMT2JzZXJ2ZWRUb29sEhMKC2luc3RhbmNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEAoIaXNfZXJyb3IYBSABKAgSDQoFdGl0bGUYBiABKAlKBAgDEARKBAgEEAVSCGF3YWl0aW5nUgp0aW1lb3V0X2F0IskBChBPYnNlcnZlZFNldHRpbmdzEhMKC3Byb3ZpZGVyX2lkGAEgASgJEhAKCHByb3RvY29sGAIgASgJEg0KBW1vZGVsGAMgASgJEhgKEHJlYXNvbmluZ19lZmZvcnQYBCABKAkSHgoWdGhpbmtpbmdfYnVkZ2V0X3Rva2VucxgFIAEoAxIUCgxzZXJ2aWNlX3RpZXIYBiABKAkSFAoMd29ya3NwYWNlX2lkGAcgASgJEhkKEXdvcmtpbmdfZGlyZWN0b3J5GAggASgJIuADCg1PYnNlcnZlZFVzYWdlEhMKC3Byb3ZpZGVyX2lkGAEgASgJEhAKCHByb3RvY29sGAIgASgJEg0KBW1vZGVsGAMgASgJEhkKDGlucHV0X3Rva2VucxgEIAEoA0gAiAEBEhoKDW91dHB1dF90b2tlbnMYBSABKANIAYgBARIaCg1jYWNoZWRfdG9rZW5zGAYgASgDSAKIAQESIgoVY2FjaGVfY3JlYXRpb25fdG9rZW5zGAcgASgDSAOIAQESHQoQcmVhc29uaW5nX3Rva2VucxgIIAEoA0gEiAEBEhkKDHRvdGFsX3Rva2VucxgJIAEoA0gFiAEBEiIKFWNvbnRleHRfd2luZG93X3Rva2VucxgKIAEoA0gGiAEBEhMKC2R1cmF0aW9uX21zGAsgASgDEg8KB3R0ZnRfbXMYDCABKAMSDwoHcmV0cmllcxgNIAEoBUIPCg1faW5wdXRfdG9rZW5zQhAKDl9vdXRwdXRfdG9rZW5zQhAKDl9jYWNoZWRfdG9rZW5zQhgKFl9jYWNoZV9jcmVhdGlvbl90b2tlbnNCEwoRX3JlYXNvbmluZ190b2tlbnNCDwoNX3RvdGFsX3Rva2Vuc0IYChZfY29udGV4dF93aW5kb3dfdG9rZW5zIvsBChJHZXRDaGF0V29ya1JlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh0KFWV4cGVjdGVkX3JldmVydF9jbG9jaxgCIAEoAxIyCgVmaXJzdBgDIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgEIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAUgASgIEjMKBmJlZm9yZRgGIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24iywEKE0dldENoYXRXb3JrUmVzcG9uc2USLgoFaXRlbXMYASADKAsyHy5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEl0ZW0SNwoKbmV4dF9maXJzdBgCIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEQoJc2VnbWVudGVkGAMgASgIEjgKC25leHRfYmVmb3JlGAQgASgLMiMubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRQb3NpdGlvbiJvCg9DaGF0VXNlck1lc3NhZ2USEgoKbWVzc2FnZV9pZBgBIAEoCRIMCgR0ZXh0GAIgASgJEjoKC2F0dGFjaG1lbnRzGAMgAygLMiUubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRBdHRhY2htZW50Ik4KEUNoYXRTY2hlZHVsZUV2ZW50EhMKC3NjaGVkdWxlX2lkGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEg8KB21lc3NhZ2UYAyABKAkiQwoRQ2hhdEV4dGVybmFsRXZlbnQSDgoGc291cmNlGAEgASgJEhAKCGV2ZW50X2lkGAIgASgJEgwKBHRleHQYAyABKAkipwEKEUNoYXRTdWJhZ2VudEV2ZW50EjoKBGtpbmQYASABKA4yLC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFN1YmFnZW50RXZlbnRLaW5kEhMKC3N1YmFnZW50X2lkGAIgASgJEhIKCmNoaWxkX25hbWUYAyABKAkSDAoEcm9sZRgEIAEoCRIOCgZhc2tfaWQYBSABKAMSDwoHc3VtbWFyeRgGIAEoCSIoChZDaGF0Q29tcGFjdGlvblJlamVjdGVkEg4KBnJlYXNvbhgBIAEoCSLJAQoNQ2hhdFdvcmtFdmVudBI2CgRraW5kGAEgASgOMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRXb3JrRXZlbnRLaW5kEhQKDGV4ZWN1dGlvbl9pZBgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFgoJZXhpdF9jb2RlGAQgASgFSACIAQESEAoIZXZlbnRfaWQYBSABKAkSEQoJZXZlbnRfaWRzGAYgAygJEg8KB21lc3NhZ2UYByABKAlCDAoKX2V4aXRfY29kZSKPAgoNQ2hhdFdvcmtHcm91cBIyCgVmaXJzdBgBIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SMQoEbGFzdBgCIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SEgoKdG9vbF9jb3VudBgDIAEoAxIWCg5wcm9ncmVzc19jb3VudBgEIAEoAxIXCg9yZWFzb25pbmdfY291bnQYBSABKAMSPQoJb3Blbl9wYWdlGAYgASgLMioubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENoYXRXb3JrUmVzcG9uc2USEwoLZXZlbnRfY291bnQYByABKAMi2gYKCENoYXRJdGVtEjAKA3BvcxgBIAEoCzIjLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0UG9zaXRpb24SOwoNcHJvZ3Jlc3Nfd29yaxgLIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0V29ya0dyb3VwEjYKBHVzZXIYAiABKAsyJi5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFVzZXJNZXNzYWdlSAASFAoKY29tbWVudGFyeRgDIAEoCUgAEhQKCmZpbmFsX3RleHQYBCABKAlIABIvCgR0b29sGAUgASgLMh8ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRUb29sSAASEgoIcHJvZ3Jlc3MYBiABKAlIABI1CgdvdXRjb21lGAcgASgOMiIubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRPdXRjb21lSAASNAoEd29yaxgIIAEoCzIkLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0V29ya0dyb3VwSAASGAoOZmFpbHVyZV9ub3RpY2UYCSABKAlIABIYCg5yZWFzb25pbmdfdGV4dBgKIAEoCUgAEjoKDGFuc3dlcmVkX2FzaxgMIAEoCzIiLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5BbnN3ZXJlZEFza0gAEjwKCHNjaGVkdWxlGA0gASgLMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNoYXRTY2hlZHVsZUV2ZW50SAASQgoOZXh0ZXJuYWxfZXZlbnQYDiABKAsyKC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdEV4dGVybmFsRXZlbnRIABJCCg5zdWJhZ2VudF9ldmVudBgPIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5DaGF0U3ViYWdlbnRFdmVudEgAEkwKE2NvbXBhY3Rpb25fcmVqZWN0ZWQYECABKAsyLS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdENvbXBhY3Rpb25SZWplY3RlZEgAEjoKCndvcmtfZXZlbnQYESABKAsyJC5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2hhdFdvcmtFdmVudEgAQgkKB2NvbnRlbnQiqwEKCENoYXRUb29sEhMKC2luc3RhbmNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFgoOYXJndW1lbnRzX2pzb24YAyABKAkSEwoLcmVzdWx0X2pzb24YBCABKAkSEAoIaXNfZXJyb3IYBSABKAgSLgoKdGltZW91dF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFdGl0bGUYByABKAkigAEKGVJldmVydENvbnZlcnNhdGlvblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh0KFWV4cGVjdGVkX3JldmVydF9jbG9jaxgCIAEoAxIbChN0YXJnZXRfY29tbWl0X2luZGV4GAMgASgDEg4KBnJlc3VtZRgEIAEoCCJVChpSZXZlcnRDb252ZXJzYXRpb25SZXNwb25zZRI3CgVzdGF0ZRgBIAEoCzIoLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Db252ZXJzYXRpb25TdGF0ZSKrAQoXRm9ya0NvbnZlcnNhdGlvblJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEh4KFnRhcmdldF9jb252ZXJzYXRpb25faWQYAiABKAkSHQoVZXhwZWN0ZWRfcmV2ZXJ0X2Nsb2NrGAMgASgDEiAKE3RhcmdldF9jb21taXRfaW5kZXgYBCABKANIAIgBAUIWChRfdGFyZ2V0X2NvbW1pdF9pbmRleCJsChhGb3JrQ29udmVyc2F0aW9uUmVzcG9uc2USFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEjcKBXN0YXRlGAIgASgLMigubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNvbnZlcnNhdGlvblN0YXRlIkgKGUNhbmNlbFBlbmRpbmdJbnB1dFJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhIKCm1lc3NhZ2VfaWQYAiABKAkiLQoaQ2FuY2VsUGVuZGluZ0lucHV0UmVzcG9uc2USDwoHcmVtb3ZlZBgBIAEoCCJDChlSZW5hbWVDb252ZXJzYXRpb25SZXF1ZXN0EhcKD2NvbnZlcnNhdGlvbl9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCSIcChpSZW5hbWVDb252ZXJzYXRpb25SZXNwb25zZSJLCh5TZXRDb252ZXJzYXRpb25BcmNoaXZlZFJlcXVlc3QSFwoPY29udmVyc2F0aW9uX2lkGAEgASgJEhAKCGFyY2hpdmVkGAIgASgIIiEKH1NldENvbnZlcnNhdGlvbkFyY2hpdmVkUmVzcG9uc2UiNAoZRGVsZXRlQ29udmVyc2F0aW9uUmVxdWVzdBIXCg9jb252ZXJzYXRpb25faWQYASABKAkiHAoaRGVsZXRlQ29udmVyc2F0aW9uUmVzcG9uc2Uq1gEKFUNoYXRTdWJhZ2VudEV2ZW50S2luZBIoCiRDSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIkCiBDSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfQ1JFQVRFRBABEiYKIkNIQVRfU1VCQUdFTlRfRVZFTlRfS0lORF9DT01QTEVURUQQAhIjCh9DSEFUX1NVQkFHRU5UX0VWRU5UX0tJTkRfRkFJTEVEEAMSIAocQ0hBVF9TVUJBR0VOVF9FVkVOVF9LSU5EX0FTSxAEKsABChFDaGF0V29ya0V2ZW50S2luZBIkCiBDSEFUX1dPUktfRVZFTlRfS0lORF9VTlNQRUNJRklFRBAAEioKJkNIQVRfV09SS19FVkVOVF9LSU5EX0VYRUNVVElPTl9VUERBVEVEEAESLworQ0hBVF9XT1JLX0VWRU5UX0tJTkRfRFlOQU1JQ19FVkVOVF9PQlNFUlZFRBACEigKJENIQVRfV09SS19FVkVOVF9LSU5EX0FXQUlUX1RJTUVEX09VVBADKvYCCgtDaGF0T3V0Y29tZRIcChhDSEFUX09VVENPTUVfVU5TUEVDSUZJRUQQABIYChRDSEFUX09VVENPTUVfU1VDQ0VTUxABEhcKE0NIQVRfT1VUQ09NRV9GQUlMRUQQAhIaChZDSEFUX09VVENPTUVfQ0FOQ0VMTEVEEAMSHAoYQ0hBVF9PVVRDT01FX0lOVEVSUlVQVEVEEAQSGwoXQ0hBVF9PVVRDT01FX01BWF9UT0tFTlMQBRIfChtDSEFUX09VVENPTUVfQ09OVEVOVF9GSUxURVIQBhIbChdDSEFUX09VVENPTUVfSU5DT01QTEVURRAHEiIKHkNIQVRfT1VUQ09NRV9ERUFETElORV9FWENFRURFRBAIEiAKHENIQVRfT1VUQ09NRV9VUFNUUkVBTV9GQUlMRUQQCRIeChpDSEFUX09VVENPTUVfUkVRVUVTVF9MSU1JVBAKEhsKF0NIQVRfT1VUQ09NRV9UT09MX0xJTUlUEAsyvw4KEEFnZW50Q2hhdFNlcnZpY2USjQEKDVN1Ym1pdENvbnRyb2wSKy5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3VibWl0Q29udHJvbFJlcXVlc3QaLC5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3VibWl0Q29udHJvbFJlc3BvbnNlIiGKtRgdCAIQAhgBIhVhZ2VudHNlc3Npb246Y2hhdDp1c2USfgoIU3RvcFR1cm4SJi5tZW1vaC5hZ2VudHNlc3Npb24udjEuU3RvcFR1cm5SZXF1ZXN0GicubWVtb2guYWdlbnRzZXNzaW9uLnYxLlN0b3BUdXJuUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKWAQoPR2V0Q29udmVyc2F0aW9uEi0ubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENvbnZlcnNhdGlvblJlcXVlc3QaLi5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q29udmVyc2F0aW9uUmVzcG9uc2UiJJACAYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKKAQoLR2V0Q2hhdFdvcmsSKS5tZW1vaC5hZ2VudHNlc3Npb24udjEuR2V0Q2hhdFdvcmtSZXF1ZXN0GioubWVtb2guYWdlbnRzZXNzaW9uLnYxLkdldENoYXRXb3JrUmVzcG9uc2UiJJACAYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKcAQoSUmV2ZXJ0Q29udmVyc2F0aW9uEjAubWVtb2guYWdlbnRzZXNzaW9uLnYxLlJldmVydENvbnZlcnNhdGlvblJlcXVlc3QaMS5tZW1vaC5hZ2VudHNlc3Npb24udjEuUmV2ZXJ0Q29udmVyc2F0aW9uUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKWAQoQRm9ya0NvbnZlcnNhdGlvbhIuLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Gb3JrQ29udmVyc2F0aW9uUmVxdWVzdBovLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5Gb3JrQ29udmVyc2F0aW9uUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKcAQoSQ2FuY2VsUGVuZGluZ0lucHV0EjAubWVtb2guYWdlbnRzZXNzaW9uLnYxLkNhbmNlbFBlbmRpbmdJbnB1dFJlcXVlc3QaMS5tZW1vaC5hZ2VudHNlc3Npb24udjEuQ2FuY2VsUGVuZGluZ0lucHV0UmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKcAQoSUmVuYW1lQ29udmVyc2F0aW9uEjAubWVtb2guYWdlbnRzZXNzaW9uLnYxLlJlbmFtZUNvbnZlcnNhdGlvblJlcXVlc3QaMS5tZW1vaC5hZ2VudHNlc3Npb24udjEuUmVuYW1lQ29udmVyc2F0aW9uUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKrAQoXU2V0Q29udmVyc2F0aW9uQXJjaGl2ZWQSNS5tZW1vaC5hZ2VudHNlc3Npb24udjEuU2V0Q29udmVyc2F0aW9uQXJjaGl2ZWRSZXF1ZXN0GjYubWVtb2guYWdlbnRzZXNzaW9uLnYxLlNldENvbnZlcnNhdGlvbkFyY2hpdmVkUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKcAQoSRGVsZXRlQ29udmVyc2F0aW9uEjAubWVtb2guYWdlbnRzZXNzaW9uLnYxLkRlbGV0ZUNvbnZlcnNhdGlvblJlcXVlc3QaMS5tZW1vaC5hZ2VudHNlc3Npb24udjEuRGVsZXRlQ29udmVyc2F0aW9uUmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKWAQoQVXBsb2FkQXR0YWNobWVudBIuLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5VcGxvYWRBdHRhY2htZW50UmVxdWVzdBovLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5VcGxvYWRBdHRhY2htZW50UmVzcG9uc2UiIYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRKQAQoNR2V0QXR0YWNobWVudBIrLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRBdHRhY2htZW50UmVxdWVzdBosLm1lbW9oLmFnZW50c2Vzc2lvbi52MS5HZXRBdHRhY2htZW50UmVzcG9uc2UiJJACAYq1GB0IAhACGAEiFWFnZW50c2Vzc2lvbjpjaGF0OnVzZRoGirUYAggBQk5aTGdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9hZ2VudHNlc3Npb24vdjE7YWdlbnRzZXNzaW9udjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
  * WatchTurnRequest observes one command without submitting it.
@@ -45,7 +47,32 @@ export const WatchTurnRequestSchema: GenMessage<WatchTurnRequest> = /*@__PURE__*
   messageDesc(file_memoh_agentsession_v1_chat, 0);
 
 /**
- * StopTurnRequest targets one submission, never a later turn on the same conversation.
+ * SessionTurnTarget identifies one parked or active turn by revision and turn clock.
+ *
+ * @generated from message memoh.agentsession.v1.SessionTurnTarget
+ */
+export type SessionTurnTarget = Message<"memoh.agentsession.v1.SessionTurnTarget"> & {
+  /**
+   * @generated from field: int64 revert_clock = 1;
+   */
+  revertClock: bigint;
+
+  /**
+   * @generated from field: int64 turn_clock = 2;
+   */
+  turnClock: bigint;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.SessionTurnTarget.
+ * Use `create(SessionTurnTargetSchema)` to create a new message.
+ */
+export const SessionTurnTargetSchema: GenMessage<SessionTurnTarget> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 1);
+
+/**
+ * StopTurnRequest targets either one submission message_id or one parked/active
+ * turn via target_turn, never a later turn on the same conversation.
  *
  * @generated from message memoh.agentsession.v1.StopTurnRequest
  */
@@ -66,6 +93,13 @@ export type StopTurnRequest = Message<"memoh.agentsession.v1.StopTurnRequest"> &
    * @generated from field: optional string failure_message = 3;
    */
   failureMessage?: string | undefined;
+
+  /**
+   * Target a parked or system-awakened turn when no customer active_message_id is visible.
+   *
+   * @generated from field: memoh.agentsession.v1.SessionTurnTarget target_turn = 4;
+   */
+  targetTurn?: SessionTurnTarget | undefined;
 };
 
 /**
@@ -73,7 +107,7 @@ export type StopTurnRequest = Message<"memoh.agentsession.v1.StopTurnRequest"> &
  * Use `create(StopTurnRequestSchema)` to create a new message.
  */
 export const StopTurnRequestSchema: GenMessage<StopTurnRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 1);
+  messageDesc(file_memoh_agentsession_v1_chat, 2);
 
 /**
  * Cancellation is asynchronous. Read the final outcome from GetConversation.
@@ -88,7 +122,7 @@ export type StopTurnResponse = Message<"memoh.agentsession.v1.StopTurnResponse">
  * Use `create(StopTurnResponseSchema)` to create a new message.
  */
 export const StopTurnResponseSchema: GenMessage<StopTurnResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 2);
+  messageDesc(file_memoh_agentsession_v1_chat, 3);
 
 /**
  * SubmitControlRequest admits one operation. A receipt does not mean it has run.
@@ -150,6 +184,12 @@ export type SubmitControlRequest = Message<"memoh.agentsession.v1.SubmitControlR
      */
     value: ChatInput;
     case: "input";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.SubmitAskResponse submit_ask_response = 11;
+     */
+    value: SubmitAskResponse;
+    case: "submitAskResponse";
   } | { case: undefined; value?: undefined };
 };
 
@@ -158,7 +198,176 @@ export type SubmitControlRequest = Message<"memoh.agentsession.v1.SubmitControlR
  * Use `create(SubmitControlRequestSchema)` to create a new message.
  */
 export const SubmitControlRequestSchema: GenMessage<SubmitControlRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 3);
+  messageDesc(file_memoh_agentsession_v1_chat, 4);
+
+/**
+ * @generated from message memoh.agentsession.v1.AskOption
+ */
+export type AskOption = Message<"memoh.agentsession.v1.AskOption"> & {
+  /**
+   * @generated from field: string label = 1;
+   */
+  label: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.AskOption.
+ * Use `create(AskOptionSchema)` to create a new message.
+ */
+export const AskOptionSchema: GenMessage<AskOption> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 5);
+
+/**
+ * @generated from message memoh.agentsession.v1.AskQuestion
+ */
+export type AskQuestion = Message<"memoh.agentsession.v1.AskQuestion"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string header = 2;
+   */
+  header: string;
+
+  /**
+   * @generated from field: string question = 3;
+   */
+  question: string;
+
+  /**
+   * @generated from field: repeated memoh.agentsession.v1.AskOption options = 4;
+   */
+  options: AskOption[];
+
+  /**
+   * @generated from field: bool is_multi_select = 5;
+   */
+  isMultiSelect: boolean;
+
+  /**
+   * @generated from field: bool is_secret = 6;
+   */
+  isSecret: boolean;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.AskQuestion.
+ * Use `create(AskQuestionSchema)` to create a new message.
+ */
+export const AskQuestionSchema: GenMessage<AskQuestion> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 6);
+
+/**
+ * @generated from message memoh.agentsession.v1.PendingAsk
+ */
+export type PendingAsk = Message<"memoh.agentsession.v1.PendingAsk"> & {
+  /**
+   * @generated from field: int64 ask_id = 1;
+   */
+  askId: bigint;
+
+  /**
+   * @generated from field: repeated memoh.agentsession.v1.AskQuestion questions = 2;
+   */
+  questions: AskQuestion[];
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.PendingAsk.
+ * Use `create(PendingAskSchema)` to create a new message.
+ */
+export const PendingAskSchema: GenMessage<PendingAsk> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 7);
+
+/**
+ * @generated from message memoh.agentsession.v1.QuestionAnswer
+ */
+export type QuestionAnswer = Message<"memoh.agentsession.v1.QuestionAnswer"> & {
+  /**
+   * @generated from field: repeated string answers = 1;
+   */
+  answers: string[];
+
+  /**
+   * @generated from field: optional string user_note = 2;
+   */
+  userNote?: string | undefined;
+
+  /**
+   * @generated from field: bool skipped = 3;
+   */
+  skipped: boolean;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.QuestionAnswer.
+ * Use `create(QuestionAnswerSchema)` to create a new message.
+ */
+export const QuestionAnswerSchema: GenMessage<QuestionAnswer> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 8);
+
+/**
+ * @generated from message memoh.agentsession.v1.SubmitAskResponse
+ */
+export type SubmitAskResponse = Message<"memoh.agentsession.v1.SubmitAskResponse"> & {
+  /**
+   * @generated from field: int64 ask_id = 1;
+   */
+  askId: bigint;
+
+  /**
+   * @generated from field: optional int64 expected_revert_clock = 2;
+   */
+  expectedRevertClock?: bigint | undefined;
+
+  /**
+   * @generated from field: map<string, memoh.agentsession.v1.QuestionAnswer> answers = 3;
+   */
+  answers: { [key: string]: QuestionAnswer };
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.SubmitAskResponse.
+ * Use `create(SubmitAskResponseSchema)` to create a new message.
+ */
+export const SubmitAskResponseSchema: GenMessage<SubmitAskResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 9);
+
+/**
+ * A non-skipped secret answer has neither choices nor a note in history.
+ *
+ * @generated from message memoh.agentsession.v1.AnsweredAsk
+ */
+export type AnsweredAsk = Message<"memoh.agentsession.v1.AnsweredAsk"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.PendingAsk form = 1;
+   */
+  form?: PendingAsk | undefined;
+
+  /**
+   * @generated from field: map<string, memoh.agentsession.v1.QuestionAnswer> answers = 2;
+   */
+  answers: { [key: string]: QuestionAnswer };
+
+  /**
+   * @generated from field: string message_id = 3;
+   */
+  messageId: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.AnsweredAsk.
+ * Use `create(AnsweredAskSchema)` to create a new message.
+ */
+export const AnsweredAskSchema: GenMessage<AnsweredAsk> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 10);
 
 /**
  * Identifies the admitted command. Use these IDs to watch its result.
@@ -182,7 +391,151 @@ export type SubmitControlResponse = Message<"memoh.agentsession.v1.SubmitControl
  * Use `create(SubmitControlResponseSchema)` to create a new message.
  */
 export const SubmitControlResponseSchema: GenMessage<SubmitControlResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 4);
+  messageDesc(file_memoh_agentsession_v1_chat, 11);
+
+/**
+ * ChatAttachment describes a single image or file attachment on a chat message.
+ *
+ * @generated from message memoh.agentsession.v1.ChatAttachment
+ */
+export type ChatAttachment = Message<"memoh.agentsession.v1.ChatAttachment"> & {
+  /**
+   * Kind is "image" or "file".
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * Validated MIME type (e.g. "image/png", "application/pdf", "text/plain").
+   *
+   * @generated from field: string mime_type = 2;
+   */
+  mimeType: string;
+
+  /**
+   * Display filename for the attachment.
+   *
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * Inline data URL when media storage is not used, or omitted when storage_key is set.
+   *
+   * @generated from field: string url = 4;
+   */
+  url: string;
+
+  /**
+   * Byte length of the attachment payload when known.
+   *
+   * @generated from field: int64 size_bytes = 5;
+   */
+  sizeBytes: bigint;
+
+  /**
+   * Tenant-scoped object storage key returned by UploadAttachment.
+   *
+   * @generated from field: string storage_key = 6;
+   */
+  storageKey: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatAttachment.
+ * Use `create(ChatAttachmentSchema)` to create a new message.
+ */
+export const ChatAttachmentSchema: GenMessage<ChatAttachment> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 12);
+
+/**
+ * @generated from message memoh.agentsession.v1.UploadAttachmentRequest
+ */
+export type UploadAttachmentRequest = Message<"memoh.agentsession.v1.UploadAttachmentRequest"> & {
+  /**
+   * @generated from field: string filename = 1;
+   */
+  filename: string;
+
+  /**
+   * @generated from field: string content_type = 2;
+   */
+  contentType: string;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.UploadAttachmentRequest.
+ * Use `create(UploadAttachmentRequestSchema)` to create a new message.
+ */
+export const UploadAttachmentRequestSchema: GenMessage<UploadAttachmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 13);
+
+/**
+ * @generated from message memoh.agentsession.v1.UploadAttachmentResponse
+ */
+export type UploadAttachmentResponse = Message<"memoh.agentsession.v1.UploadAttachmentResponse"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ChatAttachment attachment = 1;
+   */
+  attachment?: ChatAttachment | undefined;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.UploadAttachmentResponse.
+ * Use `create(UploadAttachmentResponseSchema)` to create a new message.
+ */
+export const UploadAttachmentResponseSchema: GenMessage<UploadAttachmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 14);
+
+/**
+ * @generated from message memoh.agentsession.v1.GetAttachmentRequest
+ */
+export type GetAttachmentRequest = Message<"memoh.agentsession.v1.GetAttachmentRequest"> & {
+  /**
+   * @generated from field: string storage_key = 1;
+   */
+  storageKey: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.GetAttachmentRequest.
+ * Use `create(GetAttachmentRequestSchema)` to create a new message.
+ */
+export const GetAttachmentRequestSchema: GenMessage<GetAttachmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 15);
+
+/**
+ * @generated from message memoh.agentsession.v1.GetAttachmentResponse
+ */
+export type GetAttachmentResponse = Message<"memoh.agentsession.v1.GetAttachmentResponse"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+
+  /**
+   * @generated from field: string mime_type = 2;
+   */
+  mimeType: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.GetAttachmentResponse.
+ * Use `create(GetAttachmentResponseSchema)` to create a new message.
+ */
+export const GetAttachmentResponseSchema: GenMessage<GetAttachmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 16);
 
 /**
  * Start a turn or append to the active turn. Only the first input of a new
@@ -215,6 +568,27 @@ export type ChatInput = Message<"memoh.agentsession.v1.ChatInput"> & {
    * @generated from field: optional string service_tier = 5;
    */
   serviceTier?: string | undefined;
+
+  /**
+   * Only the first input can bind a workspace. Each operation still requires authorization.
+   *
+   * @generated from field: optional string workspace_id = 6;
+   */
+  workspaceId?: string | undefined;
+
+  /**
+   * Only valid with workspace_id on the first input. Defaults to ".".
+   *
+   * @generated from field: optional string working_directory = 7;
+   */
+  workingDirectory?: string | undefined;
+
+  /**
+   * Optional validated image or file attachments submitted with this message.
+   *
+   * @generated from field: repeated memoh.agentsession.v1.ChatAttachment attachments = 8;
+   */
+  attachments: ChatAttachment[];
 };
 
 /**
@@ -222,7 +596,7 @@ export type ChatInput = Message<"memoh.agentsession.v1.ChatInput"> & {
  * Use `create(ChatInputSchema)` to create a new message.
  */
 export const ChatInputSchema: GenMessage<ChatInput> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 5);
+  messageDesc(file_memoh_agentsession_v1_chat, 17);
 
 /**
  * @generated from message memoh.agentsession.v1.ChatResume
@@ -235,7 +609,7 @@ export type ChatResume = Message<"memoh.agentsession.v1.ChatResume"> & {
  * Use `create(ChatResumeSchema)` to create a new message.
  */
 export const ChatResumeSchema: GenMessage<ChatResume> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 6);
+  messageDesc(file_memoh_agentsession_v1_chat, 18);
 
 /**
  * @generated from message memoh.agentsession.v1.ChatConfig
@@ -269,11 +643,36 @@ export type ChatConfig = Message<"memoh.agentsession.v1.ChatConfig"> & {
   resume?: boolean | undefined;
 
   /**
-   * Omit for no explicit change. Send "default" to return to standard service.
+   * Omission keeps the preference for the same provider, protocol and model,
+   * but resets it if any of them changes. Sending "" alone clears the preference:
+   * observations show "" and subsequent requests omit service_tier.
+   * "default" explicitly requests standard service. Nonempty values require
+   * OpenAI Responses; other tiers must also be advertised by the selected model.
    *
    * @generated from field: optional string service_tier = 6;
    */
   serviceTier?: string | undefined;
+
+  /**
+   * Optional workspace binding update. Set clear_workspace to remove the binding.
+   *
+   * @generated from field: optional string workspace_id = 7;
+   */
+  workspaceId?: string | undefined;
+
+  /**
+   * Working directory for the bound workspace. Defaults to "." when binding a workspace.
+   *
+   * @generated from field: optional string working_directory = 8;
+   */
+  workingDirectory?: string | undefined;
+
+  /**
+   * Explicitly clears the workspace binding when true.
+   *
+   * @generated from field: bool clear_workspace = 9;
+   */
+  clearWorkspace: boolean;
 };
 
 /**
@@ -281,7 +680,7 @@ export type ChatConfig = Message<"memoh.agentsession.v1.ChatConfig"> & {
  * Use `create(ChatConfigSchema)` to create a new message.
  */
 export const ChatConfigSchema: GenMessage<ChatConfig> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 7);
+  messageDesc(file_memoh_agentsession_v1_chat, 19);
 
 /**
  * @generated from message memoh.agentsession.v1.ChatCompact
@@ -300,7 +699,7 @@ export type ChatCompact = Message<"memoh.agentsession.v1.ChatCompact"> & {
  * Use `create(ChatCompactSchema)` to create a new message.
  */
 export const ChatCompactSchema: GenMessage<ChatCompact> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 8);
+  messageDesc(file_memoh_agentsession_v1_chat, 20);
 
 /**
  * @generated from message memoh.agentsession.v1.ChatProgress
@@ -317,7 +716,7 @@ export type ChatProgress = Message<"memoh.agentsession.v1.ChatProgress"> & {
  * Use `create(ChatProgressSchema)` to create a new message.
  */
 export const ChatProgressSchema: GenMessage<ChatProgress> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 9);
+  messageDesc(file_memoh_agentsession_v1_chat, 21);
 
 /**
  * The command took effect without closing a turn.
@@ -332,7 +731,7 @@ export type ControlApplied = Message<"memoh.agentsession.v1.ControlApplied"> & {
  * Use `create(ControlAppliedSchema)` to create a new message.
  */
 export const ControlAppliedSchema: GenMessage<ControlApplied> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 10);
+  messageDesc(file_memoh_agentsession_v1_chat, 22);
 
 /**
  * The final event on success is either a positive completed_turn_clock or
@@ -350,6 +749,14 @@ export type WatchTurnResponse = Message<"memoh.agentsession.v1.WatchTurnResponse
      */
     value: string;
     case: "textDelta";
+  } | {
+    /**
+     * Provisional reasoning text. Append separately from text_delta.
+     *
+     * @generated from field: string reasoning_delta = 14;
+     */
+    value: string;
+    case: "reasoningDelta";
   } | {
     /**
      * @generated from field: memoh.agentsession.v1.ChatTool tool = 2;
@@ -380,8 +787,8 @@ export type WatchTurnResponse = Message<"memoh.agentsession.v1.WatchTurnResponse
     case: "failureNotice";
   } | {
     /**
-     * Retire all text previews for this request once history reaches this
-     * commit group, even if the request produced no visible text.
+     * Retire all text and reasoning previews for this request once history
+     * reaches this commit group, even if the request produced no visible output.
      *
      * @generated from field: int64 request_commit_index = 9;
      */
@@ -397,7 +804,8 @@ export type WatchTurnResponse = Message<"memoh.agentsession.v1.WatchTurnResponse
   requestIndex: number;
 
   /**
-   * Native text item index within the request. Not a tool or history position.
+   * Stable preview item index within this request. The adapter assigns
+   * distinct indexes when the provider omits them. Not a history position.
    *
    * @generated from field: int64 output_index = 5;
    */
@@ -418,7 +826,7 @@ export type WatchTurnResponse = Message<"memoh.agentsession.v1.WatchTurnResponse
   toolCommitIndex: bigint;
 
   /**
-   * History head used to generate this text delta, including any preflight
+   * History head used to generate this text or reasoning delta, including any preflight
    * compaction or retry. Unlike request_commit_index, this is not a receipt.
    *
    * @generated from field: int64 request_base_commit_index = 11;
@@ -431,7 +839,7 @@ export type WatchTurnResponse = Message<"memoh.agentsession.v1.WatchTurnResponse
  * Use `create(WatchTurnResponseSchema)` to create a new message.
  */
 export const WatchTurnResponseSchema: GenMessage<WatchTurnResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 11);
+  messageDesc(file_memoh_agentsession_v1_chat, 23);
 
 /**
  * ChatPosition identifies a part within an ordered commit group.
@@ -455,7 +863,7 @@ export type ChatPosition = Message<"memoh.agentsession.v1.ChatPosition"> & {
  * Use `create(ChatPositionSchema)` to create a new message.
  */
 export const ChatPositionSchema: GenMessage<ChatPosition> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 12);
+  messageDesc(file_memoh_agentsession_v1_chat, 24);
 
 /**
  * GetConversationRequest reads the latest window unless before is set.
@@ -493,6 +901,13 @@ export type GetConversationRequest = Message<"memoh.agentsession.v1.GetConversat
    * @generated from field: repeated string check_message_ids = 5;
    */
   checkMessageIds: string[];
+
+  /**
+   * Include the latest visible segments of the open work group on a fresh head.
+   *
+   * @generated from field: bool include_open_work = 6;
+   */
+  includeOpenWork: boolean;
 };
 
 /**
@@ -500,7 +915,7 @@ export type GetConversationRequest = Message<"memoh.agentsession.v1.GetConversat
  * Use `create(GetConversationRequestSchema)` to create a new message.
  */
 export const GetConversationRequestSchema: GenMessage<GetConversationRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 13);
+  messageDesc(file_memoh_agentsession_v1_chat, 25);
 
 /**
  * The history window and checked message IDs refer to the head in state.
@@ -538,6 +953,13 @@ export type GetConversationResponse = Message<"memoh.agentsession.v1.GetConversa
    * @generated from field: repeated string recorded_message_ids = 18;
    */
   recordedMessageIds: string[];
+
+  /**
+   * Current pending forms, independent of the latest window and its unchanged flag.
+   *
+   * @generated from field: repeated memoh.agentsession.v1.PendingAsk pending_asks = 20;
+   */
+  pendingAsks: PendingAsk[];
 };
 
 /**
@@ -545,7 +967,7 @@ export type GetConversationResponse = Message<"memoh.agentsession.v1.GetConversa
  * Use `create(GetConversationResponseSchema)` to create a new message.
  */
 export const GetConversationResponseSchema: GenMessage<GetConversationResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 14);
+  messageDesc(file_memoh_agentsession_v1_chat, 26);
 
 /**
  * Replace the whole observation, including empty fields. The revision and
@@ -666,7 +1088,7 @@ export type ConversationState = Message<"memoh.agentsession.v1.ConversationState
  * Use `create(ConversationStateSchema)` to create a new message.
  */
 export const ConversationStateSchema: GenMessage<ConversationState> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 15);
+  messageDesc(file_memoh_agentsession_v1_chat, 27);
 
 /**
  * No arguments, dispatch tickets, event identifiers or result payloads.
@@ -688,6 +1110,13 @@ export type ObservedTool = Message<"memoh.agentsession.v1.ObservedTool"> & {
    * @generated from field: bool is_error = 5;
    */
   isError: boolean;
+
+  /**
+   * Public single-line intent label, never raw arguments or results.
+   *
+   * @generated from field: string title = 6;
+   */
+  title: string;
 };
 
 /**
@@ -695,7 +1124,7 @@ export type ObservedTool = Message<"memoh.agentsession.v1.ObservedTool"> & {
  * Use `create(ObservedToolSchema)` to create a new message.
  */
 export const ObservedToolSchema: GenMessage<ObservedTool> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 16);
+  messageDesc(file_memoh_agentsession_v1_chat, 28);
 
 /**
  * @generated from message memoh.agentsession.v1.ObservedSettings
@@ -730,6 +1159,16 @@ export type ObservedSettings = Message<"memoh.agentsession.v1.ObservedSettings">
    * @generated from field: string service_tier = 6;
    */
   serviceTier: string;
+
+  /**
+   * @generated from field: string workspace_id = 7;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string working_directory = 8;
+   */
+  workingDirectory: string;
 };
 
 /**
@@ -737,7 +1176,7 @@ export type ObservedSettings = Message<"memoh.agentsession.v1.ObservedSettings">
  * Use `create(ObservedSettingsSchema)` to create a new message.
  */
 export const ObservedSettingsSchema: GenMessage<ObservedSettings> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 17);
+  messageDesc(file_memoh_agentsession_v1_chat, 29);
 
 /**
  * Absent token counts were not reported. No provider metadata is included.
@@ -816,7 +1255,7 @@ export type ObservedUsage = Message<"memoh.agentsession.v1.ObservedUsage"> & {
  * Use `create(ObservedUsageSchema)` to create a new message.
  */
 export const ObservedUsageSchema: GenMessage<ObservedUsage> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 18);
+  messageDesc(file_memoh_agentsession_v1_chat, 30);
 
 /**
  * GetChatWorkRequest expands an inclusive interval from a single revision.
@@ -843,6 +1282,21 @@ export type GetChatWorkRequest = Message<"memoh.agentsession.v1.GetChatWorkReque
    * @generated from field: memoh.agentsession.v1.ChatPosition last = 4;
    */
   last?: ChatPosition | undefined;
+
+  /**
+   * Return progress summaries and only the direct work after the last note.
+   * Omit to read individual items in an expanded note, oldest first.
+   *
+   * @generated from field: bool segmented = 5;
+   */
+  segmented: boolean;
+
+  /**
+   * Exclusive upper bound for older segments. Keep first and last fixed.
+   *
+   * @generated from field: memoh.agentsession.v1.ChatPosition before = 6;
+   */
+  before?: ChatPosition | undefined;
 };
 
 /**
@@ -850,7 +1304,7 @@ export type GetChatWorkRequest = Message<"memoh.agentsession.v1.GetChatWorkReque
  * Use `create(GetChatWorkRequestSchema)` to create a new message.
  */
 export const GetChatWorkRequestSchema: GenMessage<GetChatWorkRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 19);
+  messageDesc(file_memoh_agentsession_v1_chat, 31);
 
 /**
  * @generated from message memoh.agentsession.v1.GetChatWorkResponse
@@ -867,6 +1321,20 @@ export type GetChatWorkResponse = Message<"memoh.agentsession.v1.GetChatWorkResp
    * @generated from field: memoh.agentsession.v1.ChatPosition next_first = 2;
    */
   nextFirst?: ChatPosition | undefined;
+
+  /**
+   * True only when the server applied the requested segmentation.
+   *
+   * @generated from field: bool segmented = 3;
+   */
+  segmented: boolean;
+
+  /**
+   * Older segments exist. Use this as before, never as next_first.
+   *
+   * @generated from field: memoh.agentsession.v1.ChatPosition next_before = 4;
+   */
+  nextBefore?: ChatPosition | undefined;
 };
 
 /**
@@ -874,7 +1342,7 @@ export type GetChatWorkResponse = Message<"memoh.agentsession.v1.GetChatWorkResp
  * Use `create(GetChatWorkResponseSchema)` to create a new message.
  */
 export const GetChatWorkResponseSchema: GenMessage<GetChatWorkResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 20);
+  messageDesc(file_memoh_agentsession_v1_chat, 32);
 
 /**
  * @generated from message memoh.agentsession.v1.ChatUserMessage
@@ -889,6 +1357,11 @@ export type ChatUserMessage = Message<"memoh.agentsession.v1.ChatUserMessage"> &
    * @generated from field: string text = 2;
    */
   text: string;
+
+  /**
+   * @generated from field: repeated memoh.agentsession.v1.ChatAttachment attachments = 3;
+   */
+  attachments: ChatAttachment[];
 };
 
 /**
@@ -896,10 +1369,180 @@ export type ChatUserMessage = Message<"memoh.agentsession.v1.ChatUserMessage"> &
  * Use `create(ChatUserMessageSchema)` to create a new message.
  */
 export const ChatUserMessageSchema: GenMessage<ChatUserMessage> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 21);
+  messageDesc(file_memoh_agentsession_v1_chat, 33);
 
 /**
- * ChatWorkGroup summarizes displayable work without loading its payloads.
+ * ChatScheduleEvent represents a fired schedule trigger steered into the session.
+ *
+ * @generated from message memoh.agentsession.v1.ChatScheduleEvent
+ */
+export type ChatScheduleEvent = Message<"memoh.agentsession.v1.ChatScheduleEvent"> & {
+  /**
+   * @generated from field: string schedule_id = 1;
+   */
+  scheduleId: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: string message = 3;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatScheduleEvent.
+ * Use `create(ChatScheduleEventSchema)` to create a new message.
+ */
+export const ChatScheduleEventSchema: GenMessage<ChatScheduleEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 34);
+
+/**
+ * ChatExternalEvent represents an external IM or webhook event steered into the session.
+ *
+ * @generated from message memoh.agentsession.v1.ChatExternalEvent
+ */
+export type ChatExternalEvent = Message<"memoh.agentsession.v1.ChatExternalEvent"> & {
+  /**
+   * @generated from field: string source = 1;
+   */
+  source: string;
+
+  /**
+   * @generated from field: string event_id = 2;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: string text = 3;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatExternalEvent.
+ * Use `create(ChatExternalEventSchema)` to create a new message.
+ */
+export const ChatExternalEventSchema: GenMessage<ChatExternalEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 35);
+
+/**
+ * ChatSubagentEvent represents a child-session lifecycle or question notification.
+ *
+ * @generated from message memoh.agentsession.v1.ChatSubagentEvent
+ */
+export type ChatSubagentEvent = Message<"memoh.agentsession.v1.ChatSubagentEvent"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ChatSubagentEventKind kind = 1;
+   */
+  kind: ChatSubagentEventKind;
+
+  /**
+   * @generated from field: string subagent_id = 2;
+   */
+  subagentId: string;
+
+  /**
+   * @generated from field: string child_name = 3;
+   */
+  childName: string;
+
+  /**
+   * @generated from field: string role = 4;
+   */
+  role: string;
+
+  /**
+   * @generated from field: int64 ask_id = 5;
+   */
+  askId: bigint;
+
+  /**
+   * @generated from field: string summary = 6;
+   */
+  summary: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatSubagentEvent.
+ * Use `create(ChatSubagentEventSchema)` to create a new message.
+ */
+export const ChatSubagentEventSchema: GenMessage<ChatSubagentEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 36);
+
+/**
+ * ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+ *
+ * @generated from message memoh.agentsession.v1.ChatCompactionRejected
+ */
+export type ChatCompactionRejected = Message<"memoh.agentsession.v1.ChatCompactionRejected"> & {
+  /**
+   * @generated from field: string reason = 1;
+   */
+  reason: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatCompactionRejected.
+ * Use `create(ChatCompactionRejectedSchema)` to create a new message.
+ */
+export const ChatCompactionRejectedSchema: GenMessage<ChatCompactionRejected> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 37);
+
+/**
+ * ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+ *
+ * @generated from message memoh.agentsession.v1.ChatWorkEvent
+ */
+export type ChatWorkEvent = Message<"memoh.agentsession.v1.ChatWorkEvent"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ChatWorkEventKind kind = 1;
+   */
+  kind: ChatWorkEventKind;
+
+  /**
+   * @generated from field: string execution_id = 2;
+   */
+  executionId: string;
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status: string;
+
+  /**
+   * @generated from field: optional int32 exit_code = 4;
+   */
+  exitCode?: number | undefined;
+
+  /**
+   * @generated from field: string event_id = 5;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: repeated string event_ids = 6;
+   */
+  eventIds: string[];
+
+  /**
+   * @generated from field: string message = 7;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ChatWorkEvent.
+ * Use `create(ChatWorkEventSchema)` to create a new message.
+ */
+export const ChatWorkEventSchema: GenMessage<ChatWorkEvent> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 38);
+
+/**
+ * ChatWorkGroup summarizes displayable work without returning its payloads.
  *
  * @generated from message memoh.agentsession.v1.ChatWorkGroup
  */
@@ -923,6 +1566,27 @@ export type ChatWorkGroup = Message<"memoh.agentsession.v1.ChatWorkGroup"> & {
    * @generated from field: int64 progress_count = 4;
    */
   progressCount: bigint;
+
+  /**
+   * Number of reasoning items with nonblank text in this interval.
+   *
+   * @generated from field: int64 reasoning_count = 5;
+   */
+  reasoningCount: bigint;
+
+  /**
+   * Present only for the trailing group on the latest conversation window.
+   *
+   * @generated from field: memoh.agentsession.v1.GetChatWorkResponse open_page = 6;
+   */
+  openPage?: GetChatWorkResponse | undefined;
+
+  /**
+   * Number of structured work events in this interval.
+   *
+   * @generated from field: int64 event_count = 7;
+   */
+  eventCount: bigint;
 };
 
 /**
@@ -930,7 +1594,7 @@ export type ChatWorkGroup = Message<"memoh.agentsession.v1.ChatWorkGroup"> & {
  * Use `create(ChatWorkGroupSchema)` to create a new message.
  */
 export const ChatWorkGroupSchema: GenMessage<ChatWorkGroup> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 22);
+  messageDesc(file_memoh_agentsession_v1_chat, 39);
 
 /**
  * ChatItem represents a visible history row. Pending tools use their instance ID.
@@ -942,6 +1606,14 @@ export type ChatItem = Message<"memoh.agentsession.v1.ChatItem"> & {
    * @generated from field: memoh.agentsession.v1.ChatPosition pos = 1;
    */
   pos?: ChatPosition | undefined;
+
+  /**
+   * On a segmented progress row, the preceding work summarized by this note.
+   * Absent on a leaf note or on an unsegmented page.
+   *
+   * @generated from field: memoh.agentsession.v1.ChatWorkGroup progress_work = 11;
+   */
+  progressWork?: ChatWorkGroup | undefined;
 
   /**
    * @generated from oneof memoh.agentsession.v1.ChatItem.content
@@ -994,6 +1666,50 @@ export type ChatItem = Message<"memoh.agentsession.v1.ChatItem"> & {
      */
     value: string;
     case: "failureNotice";
+  } | {
+    /**
+     * Committed reasoning text returned by GetChatWork, without replay state.
+     *
+     * @generated from field: string reasoning_text = 10;
+     */
+    value: string;
+    case: "reasoningText";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.AnsweredAsk answered_ask = 12;
+     */
+    value: AnsweredAsk;
+    case: "answeredAsk";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatScheduleEvent schedule = 13;
+     */
+    value: ChatScheduleEvent;
+    case: "schedule";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatExternalEvent external_event = 14;
+     */
+    value: ChatExternalEvent;
+    case: "externalEvent";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatSubagentEvent subagent_event = 15;
+     */
+    value: ChatSubagentEvent;
+    case: "subagentEvent";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatCompactionRejected compaction_rejected = 16;
+     */
+    value: ChatCompactionRejected;
+    case: "compactionRejected";
+  } | {
+    /**
+     * @generated from field: memoh.agentsession.v1.ChatWorkEvent work_event = 17;
+     */
+    value: ChatWorkEvent;
+    case: "workEvent";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1002,7 +1718,7 @@ export type ChatItem = Message<"memoh.agentsession.v1.ChatItem"> & {
  * Use `create(ChatItemSchema)` to create a new message.
  */
 export const ChatItemSchema: GenMessage<ChatItem> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 23);
+  messageDesc(file_memoh_agentsession_v1_chat, 40);
 
 /**
  * ChatTool represents one invocation, including any pending wait.
@@ -1038,6 +1754,20 @@ export type ChatTool = Message<"memoh.agentsession.v1.ChatTool"> & {
    * @generated from field: bool is_error = 5;
    */
   isError: boolean;
+
+  /**
+   * Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
+   *
+   * @generated from field: google.protobuf.Timestamp timeout_at = 6;
+   */
+  timeoutAt?: Timestamp | undefined;
+
+  /**
+   * Sanitized single-line intent label for this invocation.
+   *
+   * @generated from field: string title = 7;
+   */
+  title: string;
 };
 
 /**
@@ -1045,7 +1775,326 @@ export type ChatTool = Message<"memoh.agentsession.v1.ChatTool"> & {
  * Use `create(ChatToolSchema)` to create a new message.
  */
 export const ChatToolSchema: GenMessage<ChatTool> = /*@__PURE__*/
-  messageDesc(file_memoh_agentsession_v1_chat, 24);
+  messageDesc(file_memoh_agentsession_v1_chat, 41);
+
+/**
+ * RevertConversationRequest truncates committed history after target_commit_index.
+ *
+ * @generated from message memoh.agentsession.v1.RevertConversationRequest
+ */
+export type RevertConversationRequest = Message<"memoh.agentsession.v1.RevertConversationRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: int64 expected_revert_clock = 2;
+   */
+  expectedRevertClock: bigint;
+
+  /**
+   * @generated from field: int64 target_commit_index = 3;
+   */
+  targetCommitIndex: bigint;
+
+  /**
+   * @generated from field: bool resume = 4;
+   */
+  resume: boolean;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.RevertConversationRequest.
+ * Use `create(RevertConversationRequestSchema)` to create a new message.
+ */
+export const RevertConversationRequestSchema: GenMessage<RevertConversationRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 42);
+
+/**
+ * @generated from message memoh.agentsession.v1.RevertConversationResponse
+ */
+export type RevertConversationResponse = Message<"memoh.agentsession.v1.RevertConversationResponse"> & {
+  /**
+   * @generated from field: memoh.agentsession.v1.ConversationState state = 1;
+   */
+  state?: ConversationState | undefined;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.RevertConversationResponse.
+ * Use `create(RevertConversationResponseSchema)` to create a new message.
+ */
+export const RevertConversationResponseSchema: GenMessage<RevertConversationResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 43);
+
+/**
+ * ForkConversationRequest clones committed history through target_commit_index into a new conversation.
+ *
+ * @generated from message memoh.agentsession.v1.ForkConversationRequest
+ */
+export type ForkConversationRequest = Message<"memoh.agentsession.v1.ForkConversationRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string target_conversation_id = 2;
+   */
+  targetConversationId: string;
+
+  /**
+   * @generated from field: int64 expected_revert_clock = 3;
+   */
+  expectedRevertClock: bigint;
+
+  /**
+   * @generated from field: optional int64 target_commit_index = 4;
+   */
+  targetCommitIndex?: bigint | undefined;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ForkConversationRequest.
+ * Use `create(ForkConversationRequestSchema)` to create a new message.
+ */
+export const ForkConversationRequestSchema: GenMessage<ForkConversationRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 44);
+
+/**
+ * @generated from message memoh.agentsession.v1.ForkConversationResponse
+ */
+export type ForkConversationResponse = Message<"memoh.agentsession.v1.ForkConversationResponse"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: memoh.agentsession.v1.ConversationState state = 2;
+   */
+  state?: ConversationState | undefined;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.ForkConversationResponse.
+ * Use `create(ForkConversationResponseSchema)` to create a new message.
+ */
+export const ForkConversationResponseSchema: GenMessage<ForkConversationResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 45);
+
+/**
+ * CancelPendingInputRequest withdraws one unconsumed queued user message.
+ *
+ * @generated from message memoh.agentsession.v1.CancelPendingInputRequest
+ */
+export type CancelPendingInputRequest = Message<"memoh.agentsession.v1.CancelPendingInputRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string message_id = 2;
+   */
+  messageId: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.CancelPendingInputRequest.
+ * Use `create(CancelPendingInputRequestSchema)` to create a new message.
+ */
+export const CancelPendingInputRequestSchema: GenMessage<CancelPendingInputRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 46);
+
+/**
+ * @generated from message memoh.agentsession.v1.CancelPendingInputResponse
+ */
+export type CancelPendingInputResponse = Message<"memoh.agentsession.v1.CancelPendingInputResponse"> & {
+  /**
+   * @generated from field: bool removed = 1;
+   */
+  removed: boolean;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.CancelPendingInputResponse.
+ * Use `create(CancelPendingInputResponseSchema)` to create a new message.
+ */
+export const CancelPendingInputResponseSchema: GenMessage<CancelPendingInputResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 47);
+
+/**
+ * @generated from message memoh.agentsession.v1.RenameConversationRequest
+ */
+export type RenameConversationRequest = Message<"memoh.agentsession.v1.RenameConversationRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.RenameConversationRequest.
+ * Use `create(RenameConversationRequestSchema)` to create a new message.
+ */
+export const RenameConversationRequestSchema: GenMessage<RenameConversationRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 48);
+
+/**
+ * @generated from message memoh.agentsession.v1.RenameConversationResponse
+ */
+export type RenameConversationResponse = Message<"memoh.agentsession.v1.RenameConversationResponse"> & {
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.RenameConversationResponse.
+ * Use `create(RenameConversationResponseSchema)` to create a new message.
+ */
+export const RenameConversationResponseSchema: GenMessage<RenameConversationResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 49);
+
+/**
+ * @generated from message memoh.agentsession.v1.SetConversationArchivedRequest
+ */
+export type SetConversationArchivedRequest = Message<"memoh.agentsession.v1.SetConversationArchivedRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+
+  /**
+   * @generated from field: bool archived = 2;
+   */
+  archived: boolean;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.SetConversationArchivedRequest.
+ * Use `create(SetConversationArchivedRequestSchema)` to create a new message.
+ */
+export const SetConversationArchivedRequestSchema: GenMessage<SetConversationArchivedRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 50);
+
+/**
+ * @generated from message memoh.agentsession.v1.SetConversationArchivedResponse
+ */
+export type SetConversationArchivedResponse = Message<"memoh.agentsession.v1.SetConversationArchivedResponse"> & {
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.SetConversationArchivedResponse.
+ * Use `create(SetConversationArchivedResponseSchema)` to create a new message.
+ */
+export const SetConversationArchivedResponseSchema: GenMessage<SetConversationArchivedResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 51);
+
+/**
+ * @generated from message memoh.agentsession.v1.DeleteConversationRequest
+ */
+export type DeleteConversationRequest = Message<"memoh.agentsession.v1.DeleteConversationRequest"> & {
+  /**
+   * @generated from field: string conversation_id = 1;
+   */
+  conversationId: string;
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.DeleteConversationRequest.
+ * Use `create(DeleteConversationRequestSchema)` to create a new message.
+ */
+export const DeleteConversationRequestSchema: GenMessage<DeleteConversationRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 52);
+
+/**
+ * @generated from message memoh.agentsession.v1.DeleteConversationResponse
+ */
+export type DeleteConversationResponse = Message<"memoh.agentsession.v1.DeleteConversationResponse"> & {
+};
+
+/**
+ * Describes the message memoh.agentsession.v1.DeleteConversationResponse.
+ * Use `create(DeleteConversationResponseSchema)` to create a new message.
+ */
+export const DeleteConversationResponseSchema: GenMessage<DeleteConversationResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_agentsession_v1_chat, 53);
+
+/**
+ * ChatSubagentEventKind classifies one child-session lifecycle notification.
+ *
+ * @generated from enum memoh.agentsession.v1.ChatSubagentEventKind
+ */
+export enum ChatSubagentEventKind {
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_CREATED = 1;
+   */
+  CREATED = 1,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_COMPLETED = 2;
+   */
+  COMPLETED = 2,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_FAILED = 3;
+   */
+  FAILED = 3,
+
+  /**
+   * @generated from enum value: CHAT_SUBAGENT_EVENT_KIND_ASK = 4;
+   */
+  ASK = 4,
+}
+
+/**
+ * Describes the enum memoh.agentsession.v1.ChatSubagentEventKind.
+ */
+export const ChatSubagentEventKindSchema: GenEnum<ChatSubagentEventKind> = /*@__PURE__*/
+  enumDesc(file_memoh_agentsession_v1_chat, 0);
+
+/**
+ * ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+ *
+ * @generated from enum memoh.agentsession.v1.ChatWorkEventKind
+ */
+export enum ChatWorkEventKind {
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED = 1;
+   */
+  EXECUTION_UPDATED = 1,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED = 2;
+   */
+  DYNAMIC_EVENT_OBSERVED = 2,
+
+  /**
+   * @generated from enum value: CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT = 3;
+   */
+  AWAIT_TIMED_OUT = 3,
+}
+
+/**
+ * Describes the enum memoh.agentsession.v1.ChatWorkEventKind.
+ */
+export const ChatWorkEventKindSchema: GenEnum<ChatWorkEventKind> = /*@__PURE__*/
+  enumDesc(file_memoh_agentsession_v1_chat, 1);
 
 /**
  * ChatOutcome is safe to display without exposing upstream error details.
@@ -1118,7 +2167,7 @@ export enum ChatOutcome {
  * Describes the enum memoh.agentsession.v1.ChatOutcome.
  */
 export const ChatOutcomeSchema: GenEnum<ChatOutcome> = /*@__PURE__*/
-  enumDesc(file_memoh_agentsession_v1_chat, 0);
+  enumDesc(file_memoh_agentsession_v1_chat, 2);
 
 /**
  * AgentChatService serves the signed-in customer's conversations in the active tenant.
@@ -1137,18 +2186,6 @@ export const AgentChatService: GenService<{
     methodKind: "unary";
     input: typeof SubmitControlRequestSchema;
     output: typeof SubmitControlResponseSchema;
-  },
-  /**
-   * Reconnect with the last applied offset. Disconnecting never stops the turn.
-   * A failed command names the requested ID in error metadata settled_message_id.
-   * Without that receipt an observation error does not settle the command.
-   *
-   * @generated from rpc memoh.agentsession.v1.AgentChatService.WatchTurn
-   */
-  watchTurn: {
-    methodKind: "server_streaming";
-    input: typeof WatchTurnRequestSchema;
-    output: typeof WatchTurnResponseSchema;
   },
   /**
    * StopTurn requests cancellation or explicit failure without closing subscriptions.
@@ -1171,7 +2208,7 @@ export const AgentChatService: GenService<{
     output: typeof GetConversationResponseSchema;
   },
   /**
-   * GetChatWork reads tool calls and progress notes on demand.
+   * GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
    *
    * @generated from rpc memoh.agentsession.v1.AgentChatService.GetChatWork
    */
@@ -1179,6 +2216,86 @@ export const AgentChatService: GenService<{
     methodKind: "unary";
     input: typeof GetChatWorkRequestSchema;
     output: typeof GetChatWorkResponseSchema;
+  },
+  /**
+   * RevertConversation rewinds an idle conversation to target_commit_index.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.RevertConversation
+   */
+  revertConversation: {
+    methodKind: "unary";
+    input: typeof RevertConversationRequestSchema;
+    output: typeof RevertConversationResponseSchema;
+  },
+  /**
+   * ForkConversation clones an idle conversation prefix into a new independent conversation.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.ForkConversation
+   */
+  forkConversation: {
+    methodKind: "unary";
+    input: typeof ForkConversationRequestSchema;
+    output: typeof ForkConversationResponseSchema;
+  },
+  /**
+   * CancelPendingInput removes one queued, unconsumed user message from the active turn queue.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.CancelPendingInput
+   */
+  cancelPendingInput: {
+    methodKind: "unary";
+    input: typeof CancelPendingInputRequestSchema;
+    output: typeof CancelPendingInputResponseSchema;
+  },
+  /**
+   * RenameConversation sets or clears a custom title for an owned conversation.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.RenameConversation
+   */
+  renameConversation: {
+    methodKind: "unary";
+    input: typeof RenameConversationRequestSchema;
+    output: typeof RenameConversationResponseSchema;
+  },
+  /**
+   * SetConversationArchived archives or unarchives an owned conversation.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.SetConversationArchived
+   */
+  setConversationArchived: {
+    methodKind: "unary";
+    input: typeof SetConversationArchivedRequestSchema;
+    output: typeof SetConversationArchivedResponseSchema;
+  },
+  /**
+   * DeleteConversation permanently deletes an idle owned conversation.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.DeleteConversation
+   */
+  deleteConversation: {
+    methodKind: "unary";
+    input: typeof DeleteConversationRequestSchema;
+    output: typeof DeleteConversationResponseSchema;
+  },
+  /**
+   * UploadAttachment validates and stores one image or file attachment for the active tenant.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.UploadAttachment
+   */
+  uploadAttachment: {
+    methodKind: "unary";
+    input: typeof UploadAttachmentRequestSchema;
+    output: typeof UploadAttachmentResponseSchema;
+  },
+  /**
+   * GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
+   *
+   * @generated from rpc memoh.agentsession.v1.AgentChatService.GetAttachment
+   */
+  getAttachment: {
+    methodKind: "unary";
+    input: typeof GetAttachmentRequestSchema;
+    output: typeof GetAttachmentResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_agentsession_v1_chat, 0);

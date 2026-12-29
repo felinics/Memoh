@@ -2,6 +2,7 @@ import type { SiteCapabilities } from '@memoh/api-sdk';
 import {
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_PASSKEY,
+  FEATURE_WORKSPACE,
   hasFeatureRoleAccess,
   isMultiTenantDeployment,
   parseAuthCapabilities,
@@ -15,7 +16,9 @@ import {
   LazyAppearanceSection,
   LazyNotificationsPanel,
   LazyProvidersSection,
+  LazySchedulesSection,
   LazyTenantSection,
+  LazyWorkspacePage,
 } from './RoutePrimitives';
 import coreSearchKeywords from './settingsSearchKeywords.json';
 
@@ -563,6 +566,27 @@ export function buildCoreSettingsSearchEntries(
       destination: { kind: 'settings', section: 'providers' },
       accessDenied: !hasActiveTenant,
       preload: () => void LazyProvidersSection.preload(),
+    },
+    {
+      id: 'schedules.overview',
+      sectionId: 'schedules',
+      label: m.schedule_title(),
+      sectionLabel: teamLabel,
+      keywords: coreSearchKeywords['schedules.overview'],
+      destination: { kind: 'settings', section: 'schedules' },
+      accessDenied: !hasActiveTenant,
+      preload: () => void LazySchedulesSection.preload(),
+    },
+    {
+      id: 'workspaces.overview',
+      sectionId: 'workspaces',
+      label: m.settings_workspaces(),
+      sectionLabel: teamLabel,
+      keywords: coreSearchKeywords['workspaces.overview'],
+      destination: { kind: 'settings', section: 'workspaces' },
+      gate: { requiredFeatures: [FEATURE_WORKSPACE] },
+      accessDenied: !hasActiveTenant,
+      preload: () => void LazyWorkspacePage.preload(),
     },
     {
       id: 'account.profile',

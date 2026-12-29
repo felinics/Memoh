@@ -10,7 +10,7 @@ import {
   createRouter,
   useLocation,
 } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
@@ -175,9 +175,13 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
   });
 
   it('keeps notifications available without loading sessions for a suspended team', async () => {
+    setActiveTenantId('tenant_1', { userId: 'user_1' });
     mocks.listMyTenants.mockResolvedValue({
       items: [
-        { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', suspended: true }, member: { role: 'OWNER' } },
+        {
+          tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme', status: 'ACTIVE', suspended: true },
+          member: { role: 'OWNER' },
+        },
       ],
     });
     renderAppShellFrame({ initialEntry: '/notifications' });
@@ -375,6 +379,9 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       expect(router.state.location.pathname).toBe('/settings/team');
       expect(router.state.location.searchStr).toBe('?modal=create-team');
     });
+
+    // Dismiss the child route before using the settings shortcut.
+    await act(() => router.navigate({ href: '/settings/team', replace: true }));
 
     // Close settings overlay and verify logout lifecycle hooks.
     fireEvent.keyDown(window, { key: ',', metaKey: true });
@@ -1182,5 +1189,193 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     } finally {
       matchMediaSpy.mockRestore();
     }
+  });
+
+  it('gates workspaces settings nav by feature, resets return href on tenant switch, and unmounts workspaces on mobile back', async () => {
+    const user = userEvent.setup();
+    let isMobileViewport = false;
+    const matchMediaSpy = mockMobileViewport(() => isMobileViewport);
+    const mountSpy = vi.fn<() => void>();
+    const unmountSpy = vi.fn<() => void>();
+
+    function WorkspaceProbe() {
+      return (
+        <div
+          data-testid="workspace-probe"
+          ref={(node) => {
+            if (node) mountSpy();
+            return () => {
+              if (node) unmountSpy();
+            };
+          }}
+        >
+          Workspaces Probe
+        </div>
+      );
+    }
+
+    try {
+      mocks.getSiteMeta.mockResolvedValue({
+        edition: 'oss',
+        cellId: 'local',
+        defaultLocale: 'en-US',
+        supportedLocales: ['en-US'],
+        capabilities: {
+          tenancyMode: TenancyMode.MULTI,
+          authMethods: ['password'],
+          features: ['iam.multi_tenant', 'workspace'],
+        },
+      });
+      mocks.listMyTenants.mockResolvedValue({
+        items: [
+          { tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'MEMBER' } },
+          { tenant: { id: 'tenant_2', slug: 'beta', displayName: 'Beta' }, member: { role: 'MEMBER' } },
+        ],
+      });
+
+      isMobileViewport = true;
+      const { router } = renderAppShellFrame({
+        initialEntry: '/notifications?filter=unread',
+        shellProps: {
+          settingsGroups: ({ coreGroups }) =>
+            coreGroups.map((group) =>
+              group.id === 'team'
+                ? {
+                    ...group,
+                    items: group.items.map((item) =>
+                      item.id === 'workspaces' ? { ...item, render: () => <WorkspaceProbe /> } : item,
+                    ),
+                  }
+                : group,
+            ),
+        },
+      });
+
+      expect(await screen.findByRole('button', { name: 'Settings' })).toBeTruthy();
+      // No top-level terminal link in sidebar.
+      expect(screen.queryByRole('link', { name: 'Workspace terminal' })).toBeNull();
+
+      await router.navigate({ href: '/settings/workspaces' });
+      expect(await screen.findByTestId('workspace-probe')).toBeTruthy();
+      expect(mountSpy).toHaveBeenCalledTimes(1);
+
+      // Mobile back unmounts workspaces immediately instead of waiting for fade-out animations.
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await waitFor(() => {
+        expect(screen.queryByTestId('workspace-probe')).toBeNull();
+      });
+      expect(unmountSpy).toHaveBeenCalledTimes(1);
+
+      // Re-open workspaces, switch tenant, then close settings: return href resets to '/'.
+      await user.click(screen.getByRole('button', { name: 'Workspaces' }));
+      expect(await screen.findByTestId('workspace-probe')).toBeTruthy();
+      act(() => {
+        setActiveTenantId('tenant_2', { userId: 'user_1' });
+      });
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(router.state.location.href).toBe('/');
+      });
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
+  });
+
+  it('resets return href and remounts settings section boundary when user changes within the same tenant or session ends', async () => {
+    const user = userEvent.setup();
+    const mountSpy = vi.fn<() => void>();
+    const unmountSpy = vi.fn<() => void>();
+
+    function WorkspaceIdentityProbe() {
+      return (
+        <div
+          data-testid="workspace-identity-probe"
+          ref={(node) => {
+            if (node) mountSpy();
+            return () => {
+              if (node) unmountSpy();
+            };
+          }}
+        >
+          Workspace Identity Probe
+        </div>
+      );
+    }
+
+    setActiveTenantId('tenant_1', { userId: 'user_1' });
+    mocks.getSiteMeta.mockResolvedValue({
+      edition: 'oss',
+      cellId: 'local',
+      defaultLocale: 'en-US',
+      supportedLocales: ['en-US'],
+      capabilities: {
+        tenancyMode: TenancyMode.MULTI,
+        authMethods: ['password'],
+        features: ['iam.multi_tenant', 'workspace'],
+      },
+    });
+    mocks.listMyTenants.mockResolvedValue({
+      items: [{ tenant: { id: 'tenant_1', slug: 'acme', displayName: 'Acme' }, member: { role: 'MEMBER' } }],
+    });
+
+    const { router } = renderAppShellFrame({
+      initialEntry: '/notifications?filter=unread',
+      shellProps: {
+        settingsGroups: ({ coreGroups }) =>
+          coreGroups.map((group) =>
+            group.id === 'team'
+              ? {
+                  ...group,
+                  items: group.items.map((item) =>
+                    item.id === 'workspaces' ? { ...item, render: () => <WorkspaceIdentityProbe /> } : item,
+                  ),
+                }
+              : group,
+          ),
+      },
+    });
+
+    expect(await screen.findByText('Alice')).toBeTruthy();
+    await router.navigate({ href: '/settings/workspaces' });
+    expect(await screen.findByTestId('workspace-identity-probe')).toBeTruthy();
+    expect(mountSpy).toHaveBeenCalledTimes(1);
+
+    // Switch user within the exact same tenant: SectionErrorBoundary resets/remounts and return href clears to '/'.
+    act(() => {
+      setActiveTenantId('tenant_1', { userId: 'user_2' });
+    });
+    await waitFor(() => {
+      expect(mountSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(unmountSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(router.state.location.href).toBe('/');
+    });
+
+    // Returning to a non-settings page and ending the session also resets the remembered return href to '/'.
+    await router.navigate({ href: '/notifications?filter=unread' });
+    await router.navigate({ href: '/settings/workspaces' });
+    expect(await screen.findByTestId('workspace-identity-probe')).toBeTruthy();
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: PORTAL_LOGOUT_STORAGE_KEY,
+          newValue: JSON.stringify({
+            type: 'session_ended',
+            eventId: 'evt-ws-logout-reset-1',
+            senderId: 'other-tab',
+            reason: 'logout',
+            at: Date.now(),
+          }),
+        }),
+      );
+    });
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(router.state.location.href).toBe('/');
+    });
   });
 });

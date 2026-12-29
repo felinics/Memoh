@@ -998,3 +998,102 @@ func TestSessionActivitySlidingRenewalCommitGuardAndExpiredNegativeCachePG(t *te
 		t.Fatalf("idle-expired sliding session past grace window negHits delta = %d, want 1", h.negCache.Hits()-negBefore)
 	}
 }
+
+func TestPATCredentialManagementPreventsScopeEscalationPG(t *testing.T) {
+	t.Parallel()
+
+	h := newIAMServiceHarness(t)
+	now := h.now
+	owner := h.seedUser()
+	tenantRec := h.seedTenant(owner.ID)
+	h.seedMember(tenantRec.ID, owner.ID, public.RoleOwner, now)
+
+	narrowIssued, err := h.credSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID,
+		Name:   "narrow-pat",
+		Scopes: []string{
+			string(authctx.SelfRead),
+			string(public.PermPATManage),
+			string(public.PermTenantRead),
+			string(public.PermTenantKeyManage),
+		},
+	})
+	okResult(t, err)
+	wideIssued, err := h.credSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID,
+		Name:   "wide-pat",
+		Scopes: []string{
+			string(authctx.SelfRead),
+			string(public.PermTenantRead),
+			string(public.PermTenantWrite),
+		},
+	})
+	okResult(t, err)
+	selfOnlyIssued, err := h.credSvc.CreatePersonalAccessToken(t.Context(), public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID,
+		Name:   "self-only-pat",
+		Scopes: []string{
+			string(authctx.SelfRead),
+			string(public.PermTenantRead),
+		},
+	})
+	okResult(t, err)
+	narrowPAT := narrowIssued.PAT
+	widePAT := wideIssued.PAT
+	selfOnlyPAT := selfOnlyIssued.PAT
+
+	narrowCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		CredentialID:   public.FormatPersonalAccessTokenID(narrowPAT.ID),
+		ActorID:        owner.ID.UUID(),
+		TenantID:       tenantRec.ID.UUID(),
+		Permissions:    []authctx.Permission{authctx.SelfRead, public.PermPATManage, public.PermTenantRead, public.PermTenantKeyManage},
+	})
+	selfOnlyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialPAT,
+		CredentialID:   public.FormatPersonalAccessTokenID(selfOnlyPAT.ID),
+		ActorID:        owner.ID.UUID(),
+		TenantID:       tenantRec.ID.UUID(),
+		Permissions:    []authctx.Permission{authctx.SelfRead, public.PermTenantRead},
+	})
+
+	// 1. PAT with iam:pat:manage can mint subset PATs, cannot escalate to scopes it lacks, and cannot rotate wider PATs.
+	subPAT, err := h.credSvc.CreatePersonalAccessToken(narrowCtx, public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID, Name: "child-pat", Scopes: []string{string(authctx.SelfRead), string(public.PermTenantRead)},
+	})
+	okResult(t, err)
+	_, err = h.credSvc.CreatePersonalAccessToken(narrowCtx, public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID, Name: "escalated-pat", Scopes: []string{string(authctx.SelfRead), string(public.PermTenantWrite)},
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, err = h.credSvc.RotatePersonalAccessToken(narrowCtx, owner.ID, public.RotateCredentialInput{ID: widePAT.ID})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
+	rotatedSub, err := h.credSvc.RotatePersonalAccessToken(narrowCtx, owner.ID, public.RotateCredentialInput{ID: subPAT.PAT.ID})
+	okResult(t, err)
+	okResult(t, h.credSvc.RevokePersonalAccessToken(narrowCtx, owner.ID, rotatedSub.PAT.ID))
+
+	// 2. PAT without iam:pat:manage can revoke itself (logout), cannot revoke another PAT or create/rotate PATs.
+	_, err = h.credSvc.CreatePersonalAccessToken(selfOnlyCtx, public.CreatePersonalAccessTokenInput{
+		UserID: owner.ID, Name: "blocked", Scopes: []string{string(authctx.SelfRead)},
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeTenantForbidden)
+	err = h.credSvc.RevokePersonalAccessToken(selfOnlyCtx, owner.ID, widePAT.ID)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
+	okResult(t, h.credSvc.RevokePersonalAccessToken(selfOnlyCtx, owner.ID, selfOnlyPAT.ID))
+
+	// 3. PAT with iam:tenant_key:manage can create/rotate/revoke subset tenant API keys, cannot escalate tenant key scopes.
+	actor := public.TenantActor{TenantID: tenantRec.ID, ActorID: owner.ID}
+	subKey, err := h.credSvc.CreateTenantAPIKey(narrowCtx, public.CreateTenantAPIKeyInput{
+		TenantActor: actor, Name: "sub-key", Scopes: []string{string(public.PermTenantRead)},
+	})
+	okResult(t, err)
+	_, err = h.credSvc.CreateTenantAPIKey(narrowCtx, public.CreateTenantAPIKeyInput{
+		TenantActor: actor, Name: "escalated-key", Scopes: []string{string(public.PermTenantWrite)},
+	})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	rotatedKey, err := h.credSvc.RotateTenantAPIKey(narrowCtx, actor, public.RotateCredentialInput{ID: subKey.Key.ID})
+	okResult(t, err)
+	okResult(t, h.credSvc.RevokeTenantAPIKey(narrowCtx, actor, rotatedKey.Key.ID))
+}

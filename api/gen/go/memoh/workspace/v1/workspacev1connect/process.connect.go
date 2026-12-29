@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// ProcessServiceName is the fully-qualified name of the ProcessService service.
-	ProcessServiceName = "memoh.workspace.v1.ProcessService"
+	// ProcessControlServiceName is the fully-qualified name of the ProcessControlService service.
+	ProcessControlServiceName = "memoh.workspace.v1.ProcessControlService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -24,243 +24,174 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// ProcessServiceSpawnProcessProcedure is the procedure name of the ProcessService's SpawnProcess
-	// RPC.
-	ProcessServiceSpawnProcessProcedure = "/memoh.workspace.v1.ProcessService/SpawnProcess"
-	// ProcessServiceGetProcessProcedure is the procedure name of the ProcessService's GetProcess RPC.
-	ProcessServiceGetProcessProcedure = "/memoh.workspace.v1.ProcessService/GetProcess"
-	// ProcessServiceKillProcessProcedure is the procedure name of the ProcessService's KillProcess RPC.
-	ProcessServiceKillProcessProcedure = "/memoh.workspace.v1.ProcessService/KillProcess"
-	// ProcessServiceReadOutputProcedure is the procedure name of the ProcessService's ReadOutput RPC.
-	ProcessServiceReadOutputProcedure = "/memoh.workspace.v1.ProcessService/ReadOutput"
-	// ProcessServiceSendInputProcedure is the procedure name of the ProcessService's SendInput RPC.
-	ProcessServiceSendInputProcedure = "/memoh.workspace.v1.ProcessService/SendInput"
-	// ProcessServiceCloseStdinProcedure is the procedure name of the ProcessService's CloseStdin RPC.
-	ProcessServiceCloseStdinProcedure = "/memoh.workspace.v1.ProcessService/CloseStdin"
-	// ProcessServiceUpdatePtyViewerProcedure is the procedure name of the ProcessService's
-	// UpdatePtyViewer RPC.
-	ProcessServiceUpdatePtyViewerProcedure = "/memoh.workspace.v1.ProcessService/UpdatePtyViewer"
-	// ProcessServiceReadPtyViewerProcedure is the procedure name of the ProcessService's ReadPtyViewer
-	// RPC.
-	ProcessServiceReadPtyViewerProcedure = "/memoh.workspace.v1.ProcessService/ReadPtyViewer"
+	// ProcessControlServiceSpawnProcessProcedure is the procedure name of the ProcessControlService's
+	// SpawnProcess RPC.
+	ProcessControlServiceSpawnProcessProcedure = "/memoh.workspace.v1.ProcessControlService/SpawnProcess"
+	// ProcessControlServiceGetProcessProcedure is the procedure name of the ProcessControlService's
+	// GetProcess RPC.
+	ProcessControlServiceGetProcessProcedure = "/memoh.workspace.v1.ProcessControlService/GetProcess"
+	// ProcessControlServiceKillProcessProcedure is the procedure name of the ProcessControlService's
+	// KillProcess RPC.
+	ProcessControlServiceKillProcessProcedure = "/memoh.workspace.v1.ProcessControlService/KillProcess"
+	// ProcessControlServiceReadOutputProcedure is the procedure name of the ProcessControlService's
+	// ReadOutput RPC.
+	ProcessControlServiceReadOutputProcedure = "/memoh.workspace.v1.ProcessControlService/ReadOutput"
+	// ProcessControlServiceSendInputProcedure is the procedure name of the ProcessControlService's
+	// SendInput RPC.
+	ProcessControlServiceSendInputProcedure = "/memoh.workspace.v1.ProcessControlService/SendInput"
 )
 
 var (
-	processServiceSpawnProcessSpec = sync.OnceValue(func() connect.Spec {
+	processControlServiceSpawnProcessSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("SpawnProcess"),
-			Procedure:  ProcessServiceSpawnProcessProcedure,
+			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService").Methods().ByName("SpawnProcess"),
+			Procedure:  ProcessControlServiceSpawnProcessProcedure,
 		}
 	})
-	processServiceGetProcessSpec = sync.OnceValue(func() connect.Spec {
+	processControlServiceGetProcessSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("GetProcess"),
-			Procedure:        ProcessServiceGetProcessProcedure,
+			Schema:           v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService").Methods().ByName("GetProcess"),
+			Procedure:        ProcessControlServiceGetProcessProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	processServiceKillProcessSpec = sync.OnceValue(func() connect.Spec {
+	processControlServiceKillProcessSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("KillProcess"),
-			Procedure:  ProcessServiceKillProcessProcedure,
+			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService").Methods().ByName("KillProcess"),
+			Procedure:  ProcessControlServiceKillProcessProcedure,
 		}
 	})
-	processServiceReadOutputSpec = sync.OnceValue(func() connect.Spec {
+	processControlServiceReadOutputSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("ReadOutput"),
-			Procedure:        ProcessServiceReadOutputProcedure,
+			Schema:           v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService").Methods().ByName("ReadOutput"),
+			Procedure:        ProcessControlServiceReadOutputProcedure,
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	processServiceSendInputSpec = sync.OnceValue(func() connect.Spec {
+	processControlServiceSendInputSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("SendInput"),
-			Procedure:  ProcessServiceSendInputProcedure,
-		}
-	})
-	processServiceCloseStdinSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("CloseStdin"),
-			Procedure:  ProcessServiceCloseStdinProcedure,
-		}
-	})
-	processServiceUpdatePtyViewerSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("UpdatePtyViewer"),
-			Procedure:  ProcessServiceUpdatePtyViewerProcedure,
-		}
-	})
-	processServiceReadPtyViewerSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessService").Methods().ByName("ReadPtyViewer"),
-			Procedure:        ProcessServiceReadPtyViewerProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+			Schema:     v1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService").Methods().ByName("SendInput"),
+			Procedure:  ProcessControlServiceSendInputProcedure,
 		}
 	})
 )
 
-// ProcessServiceClient is a client for the memoh.workspace.v1.ProcessService service.
-type ProcessServiceClient interface {
+// ProcessControlServiceClient is a client for the memoh.workspace.v1.ProcessControlService service.
+type ProcessControlServiceClient interface {
 	// Never repeat startup on timeout, disconnection or an unconfirmed outcome.
 	SpawnProcess(context.Context, *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error)
 	GetProcess(context.Context, *v1.GetProcessRequest) (*v1.GetProcessResponse, error)
 	KillProcess(context.Context, *v1.KillProcessRequest) (*v1.KillProcessResponse, error)
 	ReadOutput(context.Context, *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error)
 	SendInput(context.Context, *v1.SendInputRequest) (*v1.SendInputResponse, error)
-	CloseStdin(context.Context, *v1.CloseStdinRequest) (*v1.CloseStdinResponse, error)
-	UpdatePtyViewer(context.Context, *v1.UpdatePtyViewerRequest) (*v1.UpdatePtyViewerResponse, error)
-	ReadPtyViewer(context.Context, *v1.ReadPtyViewerRequest) (*v1.ReadPtyViewerResponse, error)
 }
 
-// NewProcessServiceClient constructs a client for the memoh.workspace.v1.ProcessService service.
-// Multiple service clients may share a single connect.Client.
-func NewProcessServiceClient(client *connect.Client) ProcessServiceClient {
-	return &processServiceClient{client: client}
+// NewProcessControlServiceClient constructs a client for the
+// memoh.workspace.v1.ProcessControlService service. Multiple service clients may share a single
+// connect.Client.
+func NewProcessControlServiceClient(client *connect.Client) ProcessControlServiceClient {
+	return &processControlServiceClient{client: client}
 }
 
-// ProcessServiceHandler is an implementation of the memoh.workspace.v1.ProcessService service.
-type ProcessServiceHandler interface {
+// ProcessControlServiceHandler is an implementation of the memoh.workspace.v1.ProcessControlService
+// service.
+type ProcessControlServiceHandler interface {
 	// Never repeat startup on timeout, disconnection or an unconfirmed outcome.
 	SpawnProcess(context.Context, *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error)
 	GetProcess(context.Context, *v1.GetProcessRequest) (*v1.GetProcessResponse, error)
 	KillProcess(context.Context, *v1.KillProcessRequest) (*v1.KillProcessResponse, error)
 	ReadOutput(context.Context, *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error)
 	SendInput(context.Context, *v1.SendInputRequest) (*v1.SendInputResponse, error)
-	CloseStdin(context.Context, *v1.CloseStdinRequest) (*v1.CloseStdinResponse, error)
-	UpdatePtyViewer(context.Context, *v1.UpdatePtyViewerRequest) (*v1.UpdatePtyViewerResponse, error)
-	ReadPtyViewer(context.Context, *v1.ReadPtyViewerRequest) (*v1.ReadPtyViewerResponse, error)
 }
 
-// RegisterProcessServiceHandler registers svc as the memoh.workspace.v1.ProcessService
-// implementation on server.
-func RegisterProcessServiceHandler(server *connect.Server, svc ProcessServiceHandler) {
-	adapter := processServiceHandler{svc: svc}
+// RegisterProcessControlServiceHandler registers svc as the
+// memoh.workspace.v1.ProcessControlService implementation on server.
+func RegisterProcessControlServiceHandler(server *connect.Server, svc ProcessControlServiceHandler) {
+	adapter := processControlServiceHandler{svc: svc}
 	server.Register(
-		connect.Method{Spec: processServiceSpawnProcessSpec(), Handler: adapter.spawnProcess},
-		connect.Method{Spec: processServiceGetProcessSpec(), Handler: adapter.getProcess},
-		connect.Method{Spec: processServiceKillProcessSpec(), Handler: adapter.killProcess},
-		connect.Method{Spec: processServiceReadOutputSpec(), Handler: adapter.readOutput},
-		connect.Method{Spec: processServiceSendInputSpec(), Handler: adapter.sendInput},
-		connect.Method{Spec: processServiceCloseStdinSpec(), Handler: adapter.closeStdin},
-		connect.Method{Spec: processServiceUpdatePtyViewerSpec(), Handler: adapter.updatePtyViewer},
-		connect.Method{Spec: processServiceReadPtyViewerSpec(), Handler: adapter.readPtyViewer},
+		connect.Method{Spec: processControlServiceSpawnProcessSpec(), Handler: adapter.spawnProcess},
+		connect.Method{Spec: processControlServiceGetProcessSpec(), Handler: adapter.getProcess},
+		connect.Method{Spec: processControlServiceKillProcessSpec(), Handler: adapter.killProcess},
+		connect.Method{Spec: processControlServiceReadOutputSpec(), Handler: adapter.readOutput},
+		connect.Method{Spec: processControlServiceSendInputSpec(), Handler: adapter.sendInput},
 	)
 }
 
-// UnimplementedProcessServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedProcessServiceHandler struct{}
+// UnimplementedProcessControlServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedProcessControlServiceHandler struct{}
 
-func (UnimplementedProcessServiceHandler) SpawnProcess(context.Context, *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.SpawnProcess is not implemented")
+func (UnimplementedProcessControlServiceHandler) SpawnProcess(context.Context, *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessControlService.SpawnProcess is not implemented")
 }
 
-func (UnimplementedProcessServiceHandler) GetProcess(context.Context, *v1.GetProcessRequest) (*v1.GetProcessResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.GetProcess is not implemented")
+func (UnimplementedProcessControlServiceHandler) GetProcess(context.Context, *v1.GetProcessRequest) (*v1.GetProcessResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessControlService.GetProcess is not implemented")
 }
 
-func (UnimplementedProcessServiceHandler) KillProcess(context.Context, *v1.KillProcessRequest) (*v1.KillProcessResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.KillProcess is not implemented")
+func (UnimplementedProcessControlServiceHandler) KillProcess(context.Context, *v1.KillProcessRequest) (*v1.KillProcessResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessControlService.KillProcess is not implemented")
 }
 
-func (UnimplementedProcessServiceHandler) ReadOutput(context.Context, *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.ReadOutput is not implemented")
+func (UnimplementedProcessControlServiceHandler) ReadOutput(context.Context, *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessControlService.ReadOutput is not implemented")
 }
 
-func (UnimplementedProcessServiceHandler) SendInput(context.Context, *v1.SendInputRequest) (*v1.SendInputResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.SendInput is not implemented")
+func (UnimplementedProcessControlServiceHandler) SendInput(context.Context, *v1.SendInputRequest) (*v1.SendInputResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessControlService.SendInput is not implemented")
 }
 
-func (UnimplementedProcessServiceHandler) CloseStdin(context.Context, *v1.CloseStdinRequest) (*v1.CloseStdinResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.CloseStdin is not implemented")
-}
-
-func (UnimplementedProcessServiceHandler) UpdatePtyViewer(context.Context, *v1.UpdatePtyViewerRequest) (*v1.UpdatePtyViewerResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.UpdatePtyViewer is not implemented")
-}
-
-func (UnimplementedProcessServiceHandler) ReadPtyViewer(context.Context, *v1.ReadPtyViewerRequest) (*v1.ReadPtyViewerResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.ProcessService.ReadPtyViewer is not implemented")
-}
-
-type processServiceClient struct {
+type processControlServiceClient struct {
 	client *connect.Client
 }
 
-func (c *processServiceClient) SpawnProcess(ctx context.Context, req *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error) {
+func (c *processControlServiceClient) SpawnProcess(ctx context.Context, req *v1.SpawnProcessRequest) (*v1.SpawnProcessResponse, error) {
 	var res v1.SpawnProcessResponse
-	if err := c.client.CallUnary(ctx, processServiceSpawnProcessSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, processControlServiceSpawnProcessSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *processServiceClient) GetProcess(ctx context.Context, req *v1.GetProcessRequest) (*v1.GetProcessResponse, error) {
+func (c *processControlServiceClient) GetProcess(ctx context.Context, req *v1.GetProcessRequest) (*v1.GetProcessResponse, error) {
 	var res v1.GetProcessResponse
-	if err := c.client.CallUnary(ctx, processServiceGetProcessSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, processControlServiceGetProcessSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *processServiceClient) KillProcess(ctx context.Context, req *v1.KillProcessRequest) (*v1.KillProcessResponse, error) {
+func (c *processControlServiceClient) KillProcess(ctx context.Context, req *v1.KillProcessRequest) (*v1.KillProcessResponse, error) {
 	var res v1.KillProcessResponse
-	if err := c.client.CallUnary(ctx, processServiceKillProcessSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, processControlServiceKillProcessSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *processServiceClient) ReadOutput(ctx context.Context, req *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error) {
+func (c *processControlServiceClient) ReadOutput(ctx context.Context, req *v1.ReadOutputRequest) (*v1.ReadOutputResponse, error) {
 	var res v1.ReadOutputResponse
-	if err := c.client.CallUnary(ctx, processServiceReadOutputSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, processControlServiceReadOutputSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *processServiceClient) SendInput(ctx context.Context, req *v1.SendInputRequest) (*v1.SendInputResponse, error) {
+func (c *processControlServiceClient) SendInput(ctx context.Context, req *v1.SendInputRequest) (*v1.SendInputResponse, error) {
 	var res v1.SendInputResponse
-	if err := c.client.CallUnary(ctx, processServiceSendInputSpec(), req, &res); err != nil {
+	if err := c.client.CallUnary(ctx, processControlServiceSendInputSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *processServiceClient) CloseStdin(ctx context.Context, req *v1.CloseStdinRequest) (*v1.CloseStdinResponse, error) {
-	var res v1.CloseStdinResponse
-	if err := c.client.CallUnary(ctx, processServiceCloseStdinSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
+type processControlServiceHandler struct{ svc ProcessControlServiceHandler }
 
-func (c *processServiceClient) UpdatePtyViewer(ctx context.Context, req *v1.UpdatePtyViewerRequest) (*v1.UpdatePtyViewerResponse, error) {
-	var res v1.UpdatePtyViewerResponse
-	if err := c.client.CallUnary(ctx, processServiceUpdatePtyViewerSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *processServiceClient) ReadPtyViewer(ctx context.Context, req *v1.ReadPtyViewerRequest) (*v1.ReadPtyViewerResponse, error) {
-	var res v1.ReadPtyViewerResponse
-	if err := c.client.CallUnary(ctx, processServiceReadPtyViewerSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-type processServiceHandler struct{ svc ProcessServiceHandler }
-
-func (h processServiceHandler) spawnProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h processControlServiceHandler) spawnProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SpawnProcessRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
@@ -272,7 +203,7 @@ func (h processServiceHandler) spawnProcess(ctx context.Context, _ connect.Spec,
 	return stream.Send(res)
 }
 
-func (h processServiceHandler) getProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h processControlServiceHandler) getProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.GetProcessRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
@@ -284,7 +215,7 @@ func (h processServiceHandler) getProcess(ctx context.Context, _ connect.Spec, s
 	return stream.Send(res)
 }
 
-func (h processServiceHandler) killProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h processControlServiceHandler) killProcess(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.KillProcessRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
@@ -296,7 +227,7 @@ func (h processServiceHandler) killProcess(ctx context.Context, _ connect.Spec, 
 	return stream.Send(res)
 }
 
-func (h processServiceHandler) readOutput(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h processControlServiceHandler) readOutput(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.ReadOutputRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
@@ -308,48 +239,12 @@ func (h processServiceHandler) readOutput(ctx context.Context, _ connect.Spec, s
 	return stream.Send(res)
 }
 
-func (h processServiceHandler) sendInput(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+func (h processControlServiceHandler) sendInput(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.SendInputRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
 	res, err := h.svc.SendInput(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h processServiceHandler) closeStdin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.CloseStdinRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.CloseStdin(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h processServiceHandler) updatePtyViewer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.UpdatePtyViewerRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.UpdatePtyViewer(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h processServiceHandler) readPtyViewer(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ReadPtyViewerRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.ReadPtyViewer(ctx, &req)
 	if err != nil {
 		return err
 	}

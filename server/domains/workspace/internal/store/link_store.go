@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -16,9 +15,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-// killPageSize is how many terminals one query of ListTerminalsToKill reads.
-const killPageSize = 500
-
 // DaemonAssignment is the allocated daemon boot and connection epoch.
 type DaemonAssignment struct {
 	StartSequence uint64
@@ -30,7 +26,6 @@ type AllocateDaemonInput struct {
 	TenantID    uuid.UUID
 	WorkspaceID public.WorkspaceID
 	InstanceID  string
-	Now         time.Time
 }
 
 // AllocateDaemon allocates a stable boot for instanceID and advances the
@@ -43,10 +38,6 @@ func (s *Store) AllocateDaemon(ctx context.Context, tx db.Tx, input AllocateDaem
 	instanceID, err := domain.NormalizeDaemonInstanceID(input.InstanceID)
 	if err != nil {
 		return DaemonAssignment{}, err
-	}
-	now := input.Now
-	if now.IsZero() {
-		now = time.Now().UTC()
 	}
 	conn := raw.UnwrapTx(tx)
 	workspace := sqlcgen.EnsureWorkspaceRuntimeParams{TenantID: input.TenantID, WorkspaceID: input.WorkspaceID.UUID()}
@@ -68,7 +59,7 @@ func (s *Store) AllocateDaemon(ctx context.Context, tx db.Tx, input AllocateDaem
 		if err == nil {
 			err = s.q.InsertDaemonInstance(ctx, conn, sqlcgen.InsertDaemonInstanceParams{
 				TenantID: input.TenantID, WorkspaceID: input.WorkspaceID.UUID(), InstanceID: instanceID,
-				BootSequence: seq, CreatedAt: now,
+				BootSequence: seq,
 			})
 		}
 	}
@@ -119,51 +110,6 @@ func (s *Store) LockGeneration(ctx context.Context, tx db.Tx, tenantID uuid.UUID
 	return runtime.ConnectionGeneration > 0 && uint64(runtime.ConnectionGeneration) == epoch, nil
 }
 
-// LoseUnreportedTerminals ends the unfinished terminals bound to a boot before
-// bootSequence as lost and returns them. It leaves out the terminals in
-// reported, those with an undelivered result, and those whose spawn was never
-// sent. All conditions are part of one update, so a terminal that changes at
-// the same time is judged by its new state.
-func (s *Store) LoseUnreportedTerminals(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, bootSequence uint64, reported []domain.TerminalID, now time.Time) ([]domain.Terminal, error) {
-	if bootSequence == 0 || bootSequence > domain.MaxBootSequence {
-		return nil, invalidBootSequence()
-	}
-	rows, err := s.q.LoseUnreportedTerminals(ctx, raw.UnwrapTx(tx), sqlcgen.LoseUnreportedTerminalsParams{
-		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), BootSequence: int64(bootSequence), ReportedIds: terminalUUIDs(reported), FinishedAt: &now,
-	})
-	if err != nil {
-		return nil, translateError(err)
-	}
-	return toTerminals(rows, nil)
-}
-
-// ListTerminalsToKill returns the unfinished terminals with a kill request
-// whose command may have been sent.
-func (s *Store) ListTerminalsToKill(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, sequence uint64, live []domain.TerminalID) ([]domain.Terminal, error) {
-	if sequence == 0 || sequence > domain.MaxBootSequence {
-		return nil, invalidBootSequence()
-	}
-	params := sqlcgen.ListTerminalsToKillParams{StartSequence: int64(sequence), LiveIds: terminalUUIDs(live), TenantID: tenantID, WorkspaceID: workspaceID.UUID(), PageSize: killPageSize}
-	var terminals []domain.Terminal
-	for {
-		page, err := toTerminals(s.q.ListTerminalsToKill(ctx, raw.UnwrapTx(tx), params))
-		if err != nil {
-			return nil, err
-		}
-		terminals = append(terminals, page...)
-		if len(page) < killPageSize {
-			return terminals, nil
-		}
-		params.AfterID = page[len(page)-1].ID.UUID()
-	}
-}
-
-// ListFinishedAmong returns the terminals in ids that have a result.
-func (s *Store) ListFinishedAmong(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, ids []domain.TerminalID) ([]domain.Terminal, error) {
-	rows, err := s.q.ListFinishedAmong(ctx, raw.UnwrapTx(tx), sqlcgen.ListFinishedAmongParams{TenantID: tenantID, WorkspaceID: workspaceID.UUID(), TerminalIds: terminalUUIDs(ids)})
-	return toTerminals(rows, err)
-}
-
 // GetInstallationID returns the ID generated once for this database.
 func (s *Store) GetInstallationID(ctx context.Context, tx db.Tx) (uuid.UUID, error) {
 	id, err := s.q.GetInstallationID(ctx, raw.UnwrapTx(tx))
@@ -171,35 +117,6 @@ func (s *Store) GetInstallationID(ctx context.Context, tx db.Tx) (uuid.UUID, err
 		return uuid.Nil(), apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to read the installation ID")
 	}
 	return id, nil
-}
-
-// MarkTerminalsUnresolved records that the daemon holds an undelivered result
-// of the unfinished terminals in ids that belong to workspaceID.
-func (s *Store) MarkTerminalsUnresolved(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, ids []domain.TerminalID, now time.Time) error {
-	return translateError(s.q.MarkTerminalsUnresolved(ctx, raw.UnwrapTx(tx), sqlcgen.MarkTerminalsUnresolvedParams{
-		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), TerminalIds: terminalUUIDs(ids), ReportedAt: &now,
-	}))
-}
-
-// terminalUUIDs never returns nil, which PostgreSQL would read as NULL and
-// match nothing against.
-func terminalUUIDs(ids []domain.TerminalID) []uuid.UUID {
-	raws := make([]uuid.UUID, len(ids))
-	for i, id := range ids {
-		raws[i] = id.UUID()
-	}
-	return raws
-}
-
-func toTerminals(rows []sqlcgen.WsTerminal, err error) ([]domain.Terminal, error) {
-	if err != nil {
-		return nil, translateError(err)
-	}
-	terminals := make([]domain.Terminal, len(rows))
-	for i, row := range rows {
-		terminals[i] = toTerminal(row)
-	}
-	return terminals, nil
 }
 
 // AdvanceGeneration makes epoch the connection generation of a Workspace. It returns false if a later connection has

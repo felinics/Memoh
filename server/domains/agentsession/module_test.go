@@ -22,9 +22,12 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
@@ -142,6 +145,107 @@ func TestConfigValidationAndKeyringRotation(t *testing.T) {
 	}
 }
 
+func TestManagedAskHostCapabilities(t *testing.T) {
+	t.Parallel()
+	cache, err := redis.Open(redis.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	complete := agentsession.Dependencies{
+		Redis: cache, TenantTx: stubTenantTransactor{}, WakeupEnqueuer: stubWakeupEnqueuer{},
+	}
+	connector, business, worker := complete, complete, complete
+	connector.Role, business.Role, worker.Worker = app.RoleClientConnector, app.RoleBusinessAPI, true
+	noDB, noRedis, noQueue := connector, connector, connector
+	noDB.TenantTx, noRedis.Redis, noQueue.WakeupEnqueuer = nil, nil, nil
+	for _, tc := range []struct {
+		name string
+		deps agentsession.Dependencies
+		want bool
+	}{
+		{"combined", complete, true},
+		{"connector", connector, true},
+		{"business API", business, false},
+		{"worker", worker, false},
+		{"no tenant storage", noDB, false},
+		{"no turn coordination", noRedis, false},
+		{"no producer", noQueue, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := agentsession.New(agentsession.DefaultConfig(), tc.deps)
+			t.Cleanup(func() { _ = mod.Close() })
+			t.Cleanup(mod.OnDrain)
+			asks := mod.ManagedAsks()
+			if (asks != nil) != tc.want {
+				t.Fatalf("managed asks available = %t, want %t", asks != nil, tc.want)
+			}
+			if _, ok := asks.(sessionoperator.Service); ok {
+				t.Fatal("managed port exposed customer operations")
+			}
+			if _, ok := mod.Operator().(sessionoperator.ManagedAsks); ok {
+				t.Fatal("customer operator exposed managed asks")
+			}
+			if tc.deps.Role != app.RoleClientConnector {
+				return
+			}
+			if mod.Operator() == nil || mod.StartTurns(t.Context()) == nil || mod.EventPublisher() != nil {
+				t.Fatal("the connector must serve observations without a turn worker or event publisher")
+			}
+			tenant, actor := uuid.NewV7(), uuid.NewV7()
+			ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse)
+			req := sessionoperator.Submission{
+				TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(),
+				Action: &sessionoperator.ResumeCommand{},
+			}
+			_, err := mod.Operator().SubmitControl(ctx, req)
+			_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+			err = mod.Operator().StopTurn(ctx, tenant, actor, req.ConversationID, req.MessageID, nil)
+			_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+			err = mod.Operator().StopTurnTarget(ctx, tenant, actor, req.ConversationID, sessionoperator.TurnTarget{TurnClock: 1}, nil)
+			_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+		})
+	}
+}
+
+func TestModuleCustomerRPCSurfaces(t *testing.T) {
+	t.Parallel()
+
+	business := []string{
+		agentsessionv1connect.AgentChatServiceName,
+		agentsessionv1connect.AgentObservationServiceName,
+		agentsessionv1connect.AgentScheduleServiceName,
+		llmrequestsv1connect.LlmProviderServiceName,
+	}
+	streams := []string{agentsessionv1connect.AgentStreamServiceName}
+	combined := slices.Concat(business, streams)
+	slices.Sort(combined)
+	for _, tc := range []struct {
+		name string
+		deps agentsession.Dependencies
+		want []string
+	}{
+		{"single process", agentsession.Dependencies{}, combined},
+		{"business API", agentsession.Dependencies{Role: app.RoleBusinessAPI}, business},
+		{"client connector", agentsession.Dependencies{Role: app.RoleClientConnector}, streams},
+		{"conflicting roles", agentsession.Dependencies{Role: app.RoleBusinessAPI | app.RoleClientConnector}, nil},
+		{"connector as worker", agentsession.Dependencies{Role: app.RoleClientConnector, Worker: true}, nil},
+		{"business API as worker", agentsession.Dependencies{Role: app.RoleBusinessAPI, Worker: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mod := agentsession.New(agentsession.DefaultConfig(), tc.deps)
+			if (mod == nil) != (tc.want == nil) {
+				t.Fatalf("host accepted = %t, want %t", mod != nil, tc.want != nil)
+			}
+			reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
+			mod.RegisterPublic(reg, httpkit.NewRouter())
+			if got := reg.RegisteredServices(); !slices.Equal(got, tc.want) {
+				t.Fatalf("customer services = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 	t.Parallel()
 
@@ -155,27 +259,36 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 	}
 	procs := reg.Procedures()
 	wantProcs := []string{
+		agentsessionv1connect.AgentChatServiceSubmitControlProcedure,
+		agentsessionv1connect.AgentChatServiceStopTurnProcedure,
+		agentsessionv1connect.AgentChatServiceGetConversationProcedure,
+		agentsessionv1connect.AgentObservationServiceListConversationsProcedure,
+		agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure,
+		agentsessionv1connect.AgentObservationServiceGetConversationIndexProcedure,
+		agentsessionv1connect.AgentObservationServiceGetConversationHistoryProcedure,
+		agentsessionv1connect.AgentObservationServiceCountConversationHistoryProcedure,
+		agentsessionv1connect.AgentObservationServiceGetConversationUsageProcedure,
+		agentsessionv1connect.AgentScheduleServiceListSchedulesProcedure,
+		agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure,
 		llmrequestsv1connect.LlmProviderServiceCreateProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceGetProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceListProvidersProcedure,
 		llmrequestsv1connect.LlmProviderServiceUpdateProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceDeleteProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceProbeProviderProcedure,
-		agentsessionv1connect.AgentChatServiceSubmitControlProcedure,
-		agentsessionv1connect.AgentChatServiceWatchTurnProcedure,
-		agentsessionv1connect.AgentChatServiceStopTurnProcedure,
-		agentsessionv1connect.AgentChatServiceGetConversationProcedure,
+		agentsessionv1connect.AgentStreamServiceWatchTurnProcedure,
 		agentsessionv1connect.AgentChatServiceGetChatWorkProcedure,
-		agentsessionv1connect.AgentObservationServiceObserveProcedure,
-		agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure,
+		agentsessionv1connect.AgentStreamServiceObserveProcedure,
 	}
 	gotProcs := make([]string, 0, len(procs))
 	for _, p := range procs {
 		gotProcs = append(gotProcs, p.Procedure)
 		if strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentChatServiceName+"/") ||
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentScheduleServiceName+"/") ||
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentStreamServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") {
 			if p.Plane != commonv1.Plane_PLANE_CUSTOMER || p.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
-				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.AllowMachine || p.Permission != public.PermChatUse {
+				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.Permission != public.PermChatUse || !p.AllowMachine {
 				t.Errorf("unexpected conversation authorization: %+v", p)
 			}
 		}
@@ -213,7 +326,7 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 
 	// Nil *Module receivers remain safe across all exported methods.
 	var nilMod *agentsession.Module
-	if nilMod.Client() != nil || nilMod.Providers() != nil || nilMod.Operator() != nil {
+	if nilMod.Client() != nil || nilMod.Providers() != nil || nilMod.Operator() != nil || nilMod.ManagedAsks() != nil {
 		t.Fatal("nil *Module must not expose services")
 	}
 	nilMod.RegisterPublic(nil, nil)
@@ -259,6 +372,7 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 						TenantID:   tid,
 						ProviderID: pid,
 						Config:     llm.GeminiInteractionsConfig{BaseURL: srv.URL, DefaultModel: "gemini-2.5-flash"},
+						Models:     []llm.ModelSpec{{ID: "gemini-2.5-flash", ContextWindow: new(int64(256000))}},
 						Credential: spi.NoCredential(),
 					}, true, nil
 				}
@@ -266,6 +380,10 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 					TenantID:   tid,
 					ProviderID: pid,
 					Config:     llm.ResponsesConfig{BaseURL: srv.URL + "/v1", DefaultModel: "gpt-5"},
+					Models: []llm.ModelSpec{
+						{ID: "gpt-5", ContextWindow: new(int64(256000))},
+						{ID: "small", ContextWindow: new(int64(255999))},
+					},
 					Credential: spi.NoCredential(),
 				}, true, nil
 			}),

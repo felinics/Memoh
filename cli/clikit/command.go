@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -95,6 +96,15 @@ type App struct {
 	Root *Command
 	// GlobalFlags declares application-specific global flags available on every command.
 	GlobalFlags []FlagSpec
+	// DisableDefaultGlobalFlags keeps only -h/--help and removes the built-in schema command.
+	DisableDefaultGlobalFlags bool
+	// Strict requires the command path before flags and shows help for bare groups.
+	// Short flags cannot be clustered or take attached values: use -n 1, not -n1
+	// or -n=1. Long flags still accept --name=value. Duplicate scalar flags,
+	// negated switches, nonliteral booleans, padded integers and empty list items
+	// are rejected. Positional arguments still follow Command.Args and ValidateArgs,
+	// not the strict flag rules.
+	Strict bool
 	// OutputEnv names an environment variable providing the default --output value.
 	OutputEnv string
 	// NoInputEnv names an optional environment variable that disables prompts when truthy.
@@ -215,6 +225,15 @@ func (inv *Invocation) Bool(name string) bool { return inv.flags.boolVal(name) }
 // Int returns the parsed integer value of the named flag.
 func (inv *Invocation) Int(name string) int { return inv.flags.intVal(name) }
 
+// Int32 returns the named integer flag, or zero if unset or outside the signed 32-bit range.
+func (inv *Invocation) Int32(name string) int32 {
+	n := inv.Int64(name)
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return 0
+	}
+	return int32(n)
+}
+
 // Int64 returns the parsed 64-bit integer value of the named flag.
 func (inv *Invocation) Int64(name string) int64 { return inv.flags.int64Val(name) }
 
@@ -311,7 +330,7 @@ func (inv *Invocation) NewRPC(cfg ClientConfig) (*RPC, error) {
 // Run executes args (excluding the program name), writes any error to stderr in the resolved
 // output format, and returns the process exit code.
 func (a *App) Run(ctx context.Context, args []string) int {
-	prescan := prescanOutputMode(args, a.OutputEnv, a.getenv, IsTerminal(a.stdout()))
+	prescan := a.prescan(args)
 	inv, err := a.execute(ctx, args, prescan)
 	if err == nil {
 		return ExitOK
@@ -332,9 +351,15 @@ func (a *App) Run(ctx context.Context, args []string) int {
 
 // Execute runs args (excluding the program name) and returns any command error.
 func (a *App) Execute(ctx context.Context, args []string) error {
-	prescan := prescanOutputMode(args, a.OutputEnv, a.getenv, IsTerminal(a.stdout()))
-	_, err := a.execute(ctx, args, prescan)
+	_, err := a.execute(ctx, args, a.prescan(args))
 	return err
+}
+
+func (a *App) prescan(args []string) prescanOutput {
+	if a.DisableDefaultGlobalFlags {
+		return prescanOutput{format: FormatTable}
+	}
+	return prescanOutputMode(args, a.OutputEnv, a.getenv, IsTerminal(a.stdout()))
 }
 
 func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput) (*Invocation, error) {
@@ -353,7 +378,7 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 	globalFlags := a.allGlobalFlags()
 	table := newFlagTable(slices.Concat(cmdFlags, globalFlags))
 
-	pf, positional, err := parseFlags(table, res.rest, a.getenv)
+	pf, positional, err := parseFlags(table, res.rest, a.getenv, a.Strict)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +392,7 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 	if reqErr := checkRequiredFlags(pf); reqErr != nil {
 		return nil, reqErr
 	}
-	if argErr := validatePositionalArgs(cmd, positional); argErr != nil {
+	if argErr := validatePositionalArgs(cmd, positional, a.Strict); argErr != nil {
 		return nil, argErr
 	}
 	inv, err := a.buildInvocation(res.path, cmd, positional, pf)
@@ -384,9 +409,15 @@ func (a *App) handleSpecialModes(
 	pf *parsedFlags,
 	prescan prescanOutput,
 ) (bool, error) {
-	if res.helpRequested || pf.boolVal(flagHelp) {
-		a.printHelp(a.stdout(), res.path, cmd, cmdFlags, globalFlags)
+	if res.helpRequested || pf.boolVal(flagHelp) || (a.Strict && cmd.Run == nil && len(res.rest) == 0) {
+		err := a.printHelp(a.stdout(), res.path, cmd, cmdFlags, globalFlags)
+		if a.Strict {
+			return true, err
+		}
 		return true, nil
+	}
+	if a.DisableDefaultGlobalFlags {
+		return false, nil
 	}
 	if a.Version != "" && pf.boolVal(flagVersion) {
 		return true, a.printVersion(pf, prescan)
@@ -409,7 +440,7 @@ func (a *App) missingSubcommandError(
 		return a.unknownSubcommandError(cmd, full, positional[0])
 	}
 	if prescan.format == FormatTable {
-		a.printHelp(a.stderr(), res.path, cmd, cmdFlags, globalFlags)
+		_ = a.printHelp(a.stderr(), res.path, cmd, cmdFlags, globalFlags)
 	}
 	return UsageWithHint(
 		"a subcommand is required",
@@ -418,40 +449,29 @@ func (a *App) missingSubcommandError(
 }
 
 func (a *App) buildInvocation(path []string, cmd *Command, positional []string, pf *parsedFlags) (*Invocation, error) {
+	inv := &Invocation{
+		App: a, Command: cmd, Path: path, Args: positional, flags: pf,
+		Stdin: a.stdin(), Stdout: a.stdout(), Stderr: a.stderr(),
+		Printer: &Printer{W: a.stdout(), Format: FormatTable},
+	}
+	if a.DisableDefaultGlobalFlags {
+		inv.NoInput = true
+		return inv, nil
+	}
 	format, err := a.resolveOutputFormat(pf)
 	if err != nil {
 		return nil, err
 	}
-	stdout := a.stdout()
-	stdin := a.stdin()
-	compact := pf.boolVal(flagCompact) || format == FormatJSONL
-	fields := SplitCSV(pf.stringVal(flagFields))
-	noInput := pf.boolVal(flagNoInput)
+	inv.Printer.Format = format
+	inv.Printer.Color = ColorEnabled(inv.Stdout, a.getenv)
+	inv.Printer.Compact = pf.boolVal(flagCompact) || format == FormatJSONL
+	inv.Printer.Fields = SplitCSV(pf.stringVal(flagFields))
+	inv.NoInput = pf.boolVal(flagNoInput)
 	if !pf.flagSet(flagNoInput) {
-		if (a.NoInputEnv != "" && isTruthyEnv(a.getenv(a.NoInputEnv))) ||
-			isTruthyEnv(a.getenv("CI")) ||
-			!IsTerminal(stdin) {
-			noInput = true
-		}
+		inv.NoInput = (a.NoInputEnv != "" && isTruthyEnv(a.getenv(a.NoInputEnv))) ||
+			isTruthyEnv(a.getenv("CI")) || !IsTerminal(inv.Stdin)
 	}
-	return &Invocation{
-		App:     a,
-		Command: cmd,
-		Path:    path,
-		Args:    positional,
-		NoInput: noInput,
-		Stdin:   stdin,
-		Stdout:  stdout,
-		Stderr:  a.stderr(),
-		Printer: &Printer{
-			W:       stdout,
-			Format:  format,
-			Color:   ColorEnabled(stdout, a.getenv),
-			Compact: compact,
-			Fields:  fields,
-		},
-		flags: pf,
-	}, nil
+	return inv, nil
 }
 
 func (a *App) runChain(ctx context.Context, chain []*Command, inv *Invocation) error {
@@ -473,25 +493,25 @@ func (a *App) runChain(ctx context.Context, chain []*Command, inv *Invocation) e
 func (a *App) resolve(args []string) (resolvedCommand, error) {
 	cur := a.Root
 	res := resolvedCommand{chain: []*Command{cur}}
-	knownFlags := newFlagTable(slices.Concat(a.allGlobalFlags(), cur.Flags))
+	knownFlags := newFlagTable(a.allGlobalFlags())
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if a.Strict && (cur.Run != nil || strings.HasPrefix(arg, "-")) {
+			res.rest = args[i:]
+			return res, a.checkStrictTail(cur, res)
+		}
 		if arg == "--" {
 			res.rest = append(res.rest, args[i:]...)
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
-			res.rest = append(res.rest, arg)
-			if knownFlags.tokenTakesValue(arg) && i+1 < len(args) {
-				i++
-				res.rest = append(res.rest, args[i])
-			}
+			i = res.collectFlag(knownFlags, args, i)
 			continue
 		}
-		next, isHelp, descend, err := a.stepSubcommand(cur, res.path, arg)
+		next, isHelp, descend, err := a.stepSubcommand(cur, res, arg)
 		if err != nil {
-			return resolvedCommand{}, err
+			return res, err
 		}
 		if isHelp {
 			res.helpRequested = true
@@ -504,31 +524,52 @@ func (a *App) resolve(args []string) (resolvedCommand, error) {
 		cur = next
 		res.chain = append(res.chain, next)
 		res.path = append(res.path, next.Name)
-		if len(next.Flags) > 0 {
+		if !a.Strict && len(next.Flags) > 0 {
 			knownFlags = newFlagTable(slices.Concat(knownFlags.specs, next.Flags))
 		}
 	}
 	return res, nil
 }
 
-func (a *App) stepSubcommand(cur *Command, path []string, token string) (*Command, bool, bool, error) {
+// Keep an interleaved flag and its value together so a value cannot select a subcommand.
+func (res *resolvedCommand) collectFlag(table *flagTable, args []string, i int) int {
+	res.rest = append(res.rest, args[i])
+	if table.tokenTakesValue(args[i]) && i+1 < len(args) {
+		i++
+		res.rest = append(res.rest, args[i])
+	}
+	return i
+}
+
+func (a *App) checkStrictTail(cmd *Command, res resolvedCommand) error {
+	first := res.rest[0]
+	if res.helpRequested || (cmd.Run == nil && first != "-h" && first != "--help") {
+		return a.unknownSubcommandError(cmd, a.fullPath(res.path), first)
+	}
+	return nil
+}
+
+func (a *App) stepSubcommand(cur *Command, res resolvedCommand, token string) (*Command, bool, bool, error) {
 	subs := a.effectiveSubcommands(cur)
 	if len(subs) == 0 {
 		return nil, false, false, nil
 	}
-	if cur.Run == nil && token == cmdHelp && findInSlice(subs, cmdHelp) == nil {
-		return nil, true, false, nil
-	}
 	if next := findInSlice(subs, token); next != nil {
 		return next, false, true, nil
+	}
+	if cur.Run == nil && token == cmdHelp && (!a.Strict || (cur == a.Root && !res.helpRequested)) {
+		return nil, true, false, nil
 	}
 	if cur.Run != nil {
 		return nil, false, false, nil
 	}
-	return nil, false, false, a.unknownSubcommandError(cur, a.fullPath(path), token)
+	return nil, false, false, a.unknownSubcommandError(cur, a.fullPath(res.path), token)
 }
 
 func (a *App) unknownSubcommandError(parent *Command, fullPath, token string) error {
+	if a.Strict {
+		return Usagef("unknown command for %q", fullPath)
+	}
 	subs := a.effectiveSubcommands(parent)
 	cands := make([]string, 0, len(subs)+1)
 	for _, sub := range subs {
@@ -552,7 +593,7 @@ func (a *App) effectiveSubcommands(cmd *Command) []*Command {
 	if cmd == nil {
 		return nil
 	}
-	if cmd != a.Root || cmd.Find(cmdSchema) != nil {
+	if a.DisableDefaultGlobalFlags || cmd != a.Root || cmd.Find(cmdSchema) != nil {
 		return cmd.Subcommands
 	}
 	out := make([]*Command, 0, len(cmd.Subcommands)+1)
@@ -562,6 +603,10 @@ func (a *App) effectiveSubcommands(cmd *Command) []*Command {
 }
 
 func (a *App) builtInGlobalFlags() []FlagSpec {
+	help := FlagSpec{Name: flagHelp, Short: shortHelp, Type: FlagBool, Description: "Show help for this command"}
+	if a.DisableDefaultGlobalFlags {
+		return []FlagSpec{help}
+	}
 	flags := []FlagSpec{
 		{
 			Name:        flagOutput,
@@ -598,12 +643,7 @@ func (a *App) builtInGlobalFlags() []FlagSpec {
 			Type:        FlagBool,
 			Description: "Output JSON Schema 2020-12 description of this command",
 		},
-		{
-			Name:        flagHelp,
-			Short:       shortHelp,
-			Type:        FlagBool,
-			Description: "Show help for this command",
-		},
+		help,
 	}
 	if a.Version != "" {
 		flags = append(flags, FlagSpec{
@@ -679,7 +719,8 @@ func (a *App) printDescribe(path []string, pf *parsedFlags) error {
 	return p.Print(doc)
 }
 
-func (a *App) printHelp(w io.Writer, path []string, cmd *Command, cmdFlags, globalFlags []FlagSpec) {
+func (a *App) printHelp(dst io.Writer, path []string, cmd *Command, cmdFlags, globalFlags []FlagSpec) error {
+	w := new(strings.Builder)
 	full := a.fullPath(path)
 	if cmd.Short != "" {
 		_, _ = fmt.Fprintf(w, "%s\n\n", cmd.Short)
@@ -692,6 +733,8 @@ func (a *App) printHelp(w io.Writer, path []string, cmd *Command, cmdFlags, glob
 	writeHelpFlagSection(w, "Command Flags", cmdFlags)
 	writeHelpFlagSection(w, "Global Flags", globalFlags)
 	writeHelpExamples(w, cmd.Examples)
+	_, err := io.WriteString(dst, w.String())
+	return err
 }
 
 func (a *App) writeHelpUsageAndSubs(w io.Writer, full string, cmd *Command) {
@@ -759,10 +802,13 @@ func findInSlice(cmds []*Command, name string) *Command {
 	return nil
 }
 
-func validatePositionalArgs(cmd *Command, positional []string) error {
+func validatePositionalArgs(cmd *Command, positional []string, strict bool) error {
 	if len(cmd.Args) == 0 {
 		if cmd.ValidateArgs != nil {
 			return cmd.ValidateArgs(positional)
+		}
+		if strict && len(positional) != 0 {
+			return Usagef("unexpected positional argument")
 		}
 		return NoArgs(positional)
 	}
@@ -885,9 +931,14 @@ func formatFlagLabel(s FlagSpec) string {
 	b.WriteString("--")
 	b.WriteString(s.Name)
 	if t := s.EffectiveType(); t != FlagBool {
-		b.WriteString(" <")
-		b.WriteString(string(t))
-		b.WriteString(">")
+		switch {
+		case s.ValueName != "":
+			b.WriteString(" " + s.ValueName)
+		case t == FlagExplicitBool:
+			b.WriteString(" true|false")
+		default:
+			b.WriteString(" <" + string(t) + ">")
+		}
 	}
 	return b.String()
 }

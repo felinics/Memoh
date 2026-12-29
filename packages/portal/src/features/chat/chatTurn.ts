@@ -1,9 +1,15 @@
 import {
   apiRetryDelay,
+  ChatOutcome,
   parseApiError,
+  type ApiErrorKind,
+  type ChatAttachment,
   type ChatInput,
   type ChatItem,
+  type ChatPosition,
   type ChatUserMessage,
+  type PendingAsk,
+  type QuestionAnswer,
   type WatchTurnResponse,
 } from '@memoh/api-sdk';
 import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -12,13 +18,15 @@ import { isUnauthenticatedError } from '#shared/api/errors';
 import {
   activeMessage,
   chatClient,
-  chatConversationsKey,
   chatOptions,
+  chatStreamClient,
   currentTenant,
   firstSendWindow,
   initializationFailed,
+  invalidateConversationDirectory,
+  isWaitingTurn,
   readForTenant,
-  retryRead,
+  retryStream,
   useChatHistory,
   type ChatSession,
   type ConversationView,
@@ -27,15 +35,21 @@ import {
 
 export type ChatRow = {
   key: string;
+  pos?: ChatPosition;
   previewKey?: string;
   hasNotice?: boolean;
   content: ChatItem['content'] | { case: 'preview'; value: string };
 };
 export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'>;
-type ChatAction = Extract<
+export type ChatWorkspace = { workspaceId: string; workingDirectory: string };
+export type ChatControlAction = Extract<
   NonNullable<Parameters<typeof chatClient.submitControl>[0]['action']>,
-  { case: 'input' | 'config' }
+  { case: 'config' | 'compact' | 'resume' }
 >;
+type ChatAction =
+  | Extract<NonNullable<Parameters<typeof chatClient.submitControl>[0]['action']>, { case: 'input' }>
+  | ChatControlAction;
+export type ControlKind = ChatControlAction['case'];
 
 export interface ChatDraft {
   draft: string;
@@ -58,7 +72,42 @@ function storageKey(userId: string, tenantId: string) {
   return `memoh:chat:${userId}:${tenantId}`;
 }
 
+const CONVERSATION_SEARCH_PARAM = 'conversation';
+
+export function readUrlConversationId(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const value = new URLSearchParams(window.location.search).get(CONVERSATION_SEARCH_PARAM)?.trim();
+    return value || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function syncUrlConversationId(conversationId: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.pathname.endsWith('/chat')) return;
+    const current = url.searchParams.get(CONVERSATION_SEARCH_PARAM);
+    if (conversationId) {
+      if (current === conversationId) return;
+      url.searchParams.set(CONVERSATION_SEARCH_PARAM, conversationId);
+    } else {
+      if (current === null) return;
+      url.searchParams.delete(CONVERSATION_SEARCH_PARAM);
+    }
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Ignore history errors in restricted environments.
+  }
+}
+
 export function currentSession(userId: string, tenantId: string): ChatSession & { sentAt?: number } {
+  const urlConversationId = readUrlConversationId();
+  if (urlConversationId) {
+    return { tenantId, userId, conversationId: urlConversationId, resume: true };
+  }
   try {
     const saved = sessionStorage.getItem(storageKey(userId, tenantId));
     // Settled sessions store just the ID. A pending first send also carries its original start.
@@ -81,43 +130,101 @@ export function currentSession(userId: string, tenantId: string): ChatSession & 
   return { tenantId, userId, conversationId: newChatId(), resume: false };
 }
 
-export function rememberSession({ userId, tenantId, conversationId }: ChatSession, clear = false, sentAt?: number) {
-  const key = storageKey(userId, tenantId);
+// A late receipt may retire only its own registration, never its successor.
+function storeId(key: string, value: string | null, expected?: string) {
   try {
-    if (clear) sessionStorage.removeItem(key);
-    else {
-      const saved = sentAt === undefined ? conversationId : JSON.stringify({ conversationId, sentAt });
-      sessionStorage.setItem(key, saved);
-    }
+    if (value !== null) sessionStorage.setItem(key, value);
+    else if (expected === undefined || sessionStorage.getItem(key) === expected) sessionStorage.removeItem(key);
   } catch {
     // The current conversation remains usable in memory.
   }
 }
 
+export function rememberSession({ userId, tenantId, conversationId }: ChatSession, clear = false, sentAt?: number) {
+  const pending = sentAt === undefined ? undefined : JSON.stringify({ conversationId, sentAt });
+  storeId(storageKey(userId, tenantId), clear ? null : (pending ?? conversationId), pending);
+}
+
+const systemFailures = new Set([ChatOutcome.MAX_TOKENS, ChatOutcome.CONTENT_FILTER, ChatOutcome.INCOMPLETE]);
+
 export function savedRows(items: ChatItem[] = []): ChatRow[] {
-  const notices = new Set<bigint>();
+  if (!items.length) return emptyRows;
+  // A legacy notice and its localized outcome may arrive on separate pages.
+  const notices = new Map<bigint, boolean>();
   for (const { pos, content } of items) {
-    if (pos && content.case === 'failureNotice' && content.value.trim()) notices.add(pos.commitIndex);
+    if (!pos) continue;
+    if (content.case === 'outcome' && systemFailures.has(content.value)) notices.set(pos.commitIndex, false);
+    if (
+      content.case === 'failureNotice' &&
+      content.value.trim() &&
+      content.value.trim() !== 'The provider could not complete the request.' &&
+      !notices.has(pos.commitIndex)
+    ) {
+      notices.set(pos.commitIndex, true);
+    }
   }
-  return items.map(({ pos, content }) => {
+  const rows: ChatRow[] = [];
+  for (const { pos, content } of items) {
     // Only inputs and tools have an exact identity shared with the stream.
     let previewKey: string | undefined;
     if (content.case === 'user' && content.value.messageId) {
       previewKey = `user:${content.value.messageId}`;
     } else if (content.case === 'tool') {
       previewKey = `tool:${content.value.instanceId}`;
-      if (!pos) return { key: previewKey, content };
+      if (!pos) {
+        rows.push({ key: previewKey, content });
+        continue;
+      }
     }
     if (!pos) throw new Error('Missing conversation position');
-    const hasNotice = content.case === 'outcome' && notices.has(pos.commitIndex);
-    return { key: `${pos.commitIndex}:${pos.partIndex}`, previewKey, content, hasNotice };
-  });
+    const notice = notices.get(pos.commitIndex);
+    if (content.case === 'failureNotice' && notice === false) continue;
+    const hasNotice = content.case === 'outcome' && !!notice;
+    const posKey = `${pos.commitIndex}:${pos.partIndex}`;
+    rows.push({ key: content.case === 'work' ? `group:${posKey}` : posKey, pos, previewKey, content, hasNotice });
+  }
+  return rows;
+}
+
+type SavedRows = {
+  rows: ChatRow[];
+  tools: Map<string, number>;
+  users: Map<string, number>;
+  notices: Map<string, number>;
+};
+
+const emptyRows: ChatRow[] = [];
+const emptyIndex = new Map<string, number>();
+const emptySaved: SavedRows = {
+  rows: emptyRows,
+  tools: emptyIndex,
+  users: emptyIndex,
+  notices: emptyIndex,
+};
+
+function indexSavedRows(rows: ChatRow[]): SavedRows {
+  if (!rows.length) return emptySaved;
+  const tools = new Map<string, number>();
+  const users = new Map<string, number>();
+  const notices = new Map<string, number>();
+  for (let i = 0; i < rows.length; i++) {
+    const { content } = rows[i];
+    if (content.case === 'tool') tools.set(content.value.instanceId, i);
+    else if (content.case === 'user') users.set(content.value.messageId, i);
+    else if (content.case === 'failureNotice') notices.set(content.value, i);
+  }
+  return { rows, tools, users, notices };
 }
 
 type PreviewRow = ChatRow & { commitIndex?: bigint };
+type LiveItem = PreviewRow & { through: bigint };
+
+const emptyLiveItems: LiveItem[] = [];
 
 interface RequestOutput {
+  base: bigint;
   commitIndex?: bigint;
+  reasoning: Map<bigint, string>;
   text: Map<bigint, string>;
   tools: Map<string, PreviewRow>;
 }
@@ -127,28 +234,38 @@ interface Subscription {
   target: ChatTarget;
   configuring?: boolean;
   draft?: string;
+  user?: ChatUserMessage;
   accepted: boolean;
   completedClock?: bigint;
   controlApplied?: boolean;
   failureNotice?: string;
   afterOffset: string;
-  committedThrough: bigint;
   outputs: Map<number, RequestOutput>;
+  lastTools: LiveItem[];
   controller: AbortController;
   retryTimer?: number;
   retries: number;
   error?: unknown;
 }
 
-export function subscription(messageId: string, target: ChatTarget, draft?: string): Subscription {
+export function subscription(
+  messageId: string,
+  target: ChatTarget,
+  draft?: string,
+  attachments: ChatAttachment[] = [],
+): Subscription {
+  const hasUser = Boolean(draft || attachments.length > 0);
   return {
     messageId,
     target,
     draft,
-    accepted: draft === undefined,
+    user: hasUser
+      ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft?.trim() ?? '', attachments }
+      : undefined,
+    accepted: !hasUser,
     afterOffset: '',
-    committedThrough: 0n,
     outputs: new Map(),
+    lastTools: emptyLiveItems,
     controller: new AbortController(),
     retries: 0,
   };
@@ -156,34 +273,85 @@ export function subscription(messageId: string, target: ChatTarget, draft?: stri
 
 interface LiveTurn extends Pick<Subscription, 'messageId' | 'target' | 'accepted' | 'failureNotice' | 'configuring'> {
   user?: ChatUserMessage;
-  committedThrough: bigint;
-  items: PreviewRow[];
+  items: LiveItem[];
+  tools: LiveItem[];
   phase: string;
 }
 
 export function preview(turn: Subscription, phase: string): LiveTurn {
-  const { messageId, target, draft, accepted, outputs } = turn;
-  const items: PreviewRow[] = [];
-  // Requests run sequentially. Only text within one request shares native
-  // indices; tools follow the response in settlement order.
-  for (const [request, { text, tools, commitIndex }] of outputs) {
-    for (const [index, value] of [...text].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (value.trim()) {
-        items.push({ key: `reply:${messageId}:${request}:${index}`, commitIndex, content: { case: 'preview', value } });
-      }
+  const { messageId, target, user, accepted, outputs } = turn;
+  const items: LiveItem[] = [];
+  const toolItems: LiveItem[] = [];
+  let toolsChanged = false;
+  let through = 0n;
+  // Requests run sequentially. Reasoning and text within one request share
+  // native indices; tools follow the response in settlement order.
+  for (const [request, { reasoning, text, tools, commitIndex, base }] of outputs) {
+    if (base > through) through = base;
+    const drafts: { index: bigint; kind: 'reasoning' | 'text'; value: string }[] = [];
+    for (const [index, value] of reasoning) {
+      if (value.trim()) drafts.push({ index, kind: 'reasoning', value });
     }
-    items.push(...tools.values());
+    for (const [index, value] of text) {
+      if (value.trim()) drafts.push({ index, kind: 'text', value });
+    }
+    drafts.sort((a, b) =>
+      a.index < b.index ? -1 : a.index > b.index ? 1 : a.kind === b.kind ? 0 : a.kind === 'reasoning' ? -1 : 1,
+    );
+    for (const { index, kind, value } of drafts) {
+      items.push(
+        kind === 'reasoning'
+          ? {
+              key: `reasoning:${messageId}:${request}:${index}`,
+              through,
+              commitIndex,
+              content: { case: 'reasoningText', value },
+            }
+          : {
+              key: `reply:${messageId}:${request}:${index}`,
+              through,
+              commitIndex,
+              content: { case: 'preview', value },
+            },
+      );
+    }
+    // A receipt advances later requests, never a sibling or a missing earlier marker.
+    let next = commitIndex && commitIndex > through ? commitIndex : through;
+    for (const tool of tools.values()) {
+      const commit = tool.commitIndex || commitIndex;
+      let row = turn.lastTools[toolItems.length];
+      if (
+        !row ||
+        row.key !== tool.key ||
+        row.content !== tool.content ||
+        row.commitIndex !== commit ||
+        row.through !== through
+      ) {
+        toolsChanged = true;
+        row = { ...tool, through, commitIndex: commit };
+      }
+      items.push(row);
+      toolItems.push(row);
+      if (tool.commitIndex && tool.commitIndex > next) next = tool.commitIndex;
+    }
+    through = next;
   }
+  const stableTools = !toolItems.length
+    ? emptyLiveItems
+    : !toolsChanged && toolItems.length === turn.lastTools.length
+      ? turn.lastTools
+      : toolItems;
+  turn.lastTools = stableTools;
   return {
     messageId,
     target,
     accepted,
     configuring: turn.configuring,
     failureNotice: turn.failureNotice,
-    committedThrough: turn.committedThrough,
     phase,
-    user: draft ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft.trim() } : undefined,
+    user,
     items,
+    tools: stableTools,
   };
 }
 
@@ -205,29 +373,26 @@ export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
       break;
     case 'requestCommitIndex':
     case 'tool':
-    case 'textDelta': {
+    case 'textDelta':
+    case 'reasoningDelta': {
       let output = turn.outputs.get(requestIndex);
       if (!output) {
-        output = { text: new Map(), tools: new Map() };
+        output = { base: 0n, reasoning: new Map(), text: new Map(), tools: new Map() };
         turn.outputs.set(requestIndex, output);
       }
       if (event.case === 'requestCommitIndex') {
         output.commitIndex = event.value;
-        turn.committedThrough = event.value;
         phase = 'streaming';
       } else if (event.case === 'tool') {
         const key = `tool:${event.value.instanceId}`;
-        const commitIndex = update.toolCommitIndex || output.commitIndex;
-        if (update.toolCommitIndex) turn.committedThrough = update.toolCommitIndex;
-        output.tools.set(key, { key, content: event, commitIndex });
+        output.tools.set(key, { key, content: event, commitIndex: update.toolCommitIndex });
         phase = 'executing';
       } else if (event.value) {
         // Resume, progress, compaction and retries may advance history without
         // a preview marker. The dispatch head already includes those commits.
-        if (update.requestBaseCommitIndex > turn.committedThrough) {
-          turn.committedThrough = update.requestBaseCommitIndex;
-        }
-        output.text.set(outputIndex, (output.text.get(outputIndex) ?? '') + event.value);
+        if (update.requestBaseCommitIndex > output.base) output.base = update.requestBaseCommitIndex;
+        const target = event.case === 'reasoningDelta' ? output.reasoning : output.text;
+        target.set(outputIndex, (target.get(outputIndex) ?? '') + event.value);
         phase = 'streaming';
       }
       break;
@@ -256,70 +421,131 @@ function hasMessage(head: ConversationView | null | undefined, messageId: string
 // A delta precedes its commit marker. Until the stream catches up, even the
 // first fragment can belong to an earlier page. Trailing inputs have no
 // marker of their own; only skip contiguous groups, never a gap in history.
-function replaying(head: ConversationView, live: LiveTurn) {
+function replayHead(head: ConversationView, messageId: string) {
   let through = head.headCommitIndex;
-  for (let i = head.items.length - 1; i >= 0 && through > live.committedThrough; i--) {
+  for (let i = head.items.length - 1; i >= 0 && through > 0n; i--) {
     const { pos, content } = head.items[i];
     if (!pos) continue;
     if (pos.commitIndex !== through || content.case !== 'user') break;
-    if (content.value.messageId === live.messageId) return false;
+    if (content.value.messageId === messageId) return 0n;
     through--;
   }
-  return through > live.committedThrough;
+  return through;
 }
 
-export function transcript(rows: ChatRow[], head: ConversationView | null | undefined, live: LiveTurn | null) {
-  if (!live && !head?.pending.length) return rows;
-  const pending = new Map(head?.pending.map((user) => [user.messageId, user]));
+type PreviewGate = { through: bigint; replay: bigint; hideUncommitted: boolean };
+
+type LiveEvidence = {
+  pending: Map<string, ChatUserMessage>;
+  livePending: boolean;
+  gate?: PreviewGate;
+  showNotice: boolean;
+};
+
+const emptyPending = new Map<string, ChatUserMessage>();
+const emptyEvidence: LiveEvidence = { pending: emptyPending, livePending: false, showNotice: false };
+
+function visiblePreviewRow(row: LiveItem, gate: PreviewGate) {
+  if (row.commitIndex !== undefined) return row.commitIndex > gate.through;
+  return !gate.hideUncommitted && gate.replay <= row.through;
+}
+
+function deriveLiveEvidence(
+  saved: SavedRows,
+  head: ConversationView | null | undefined,
+  liveMessageId: string | undefined,
+  liveUser: ChatUserMessage | undefined,
+  liveFailure: string | undefined,
+): LiveEvidence {
+  if (!liveMessageId && !head?.pending.length) return emptyEvidence;
+  const pending = head?.pending.length
+    ? new Map(head.pending.map((user) => [user.messageId, user]))
+    : new Map<string, ChatUserMessage>();
+  const queued = !!liveMessageId && pending.has(liveMessageId);
   // A paged head can omit the original user row while the subscription is
   // still running. A receipt also retires an echo before the queue catches up.
-  if (live?.user && !pending.has(live.messageId) && !(head?.nextBefore && head.activeMessageId === live.messageId)) {
-    pending.set(live.messageId, live.user);
+  if (liveMessageId && liveUser && !queued && !(head?.nextBefore && head.activeMessageId === liveMessageId)) {
+    pending.set(liveMessageId, liveUser);
   }
-  for (const id of head?.recordedMessageIds ?? []) pending.delete(id);
-  const tools = new Map<string, number>();
-  let anchor = -1;
-  rows.forEach(({ content }, index) => {
-    if (content.case === 'tool') tools.set(content.value.instanceId, index);
-    if (content.case !== 'user') return;
-    pending.delete(content.value.messageId);
-    if (content.value.messageId === live?.messageId) anchor = index;
-  });
-  const items = [...rows];
+  if (pending.size) {
+    const recorded = head?.recordedMessageIds.length ? new Set(head.recordedMessageIds) : undefined;
+    for (const id of pending.keys()) {
+      if (recorded?.has(id) || saved.users.has(id)) pending.delete(id);
+    }
+  }
+  const livePending = !!liveMessageId && pending.has(liveMessageId);
   // The fixed head covers entire commit groups, including invisible items,
   // folded work and earlier pages. An outcome does not close the subscription.
-  function appendPreview(turn: LiveTurn) {
-    const through = head?.headCommitIndex ?? 0n;
-    const hold = turn.failureNotice !== undefined || (head && !pending.has(turn.messageId) && replaying(head, turn));
+  const gate =
+    liveMessageId && (livePending || activeMessage(head) === liveMessageId)
+      ? {
+          through: head?.headCommitIndex ?? 0n,
+          replay: head && !(queued && livePending) ? replayHead(head, liveMessageId) : 0n,
+          hideUncommitted: liveFailure !== undefined,
+        }
+      : undefined;
+  const anchor = liveMessageId ? (saved.users.get(liveMessageId) ?? -1) : -1;
+  const showNotice = !!liveFailure && (saved.notices.get(liveFailure) ?? -1) <= anchor;
+  if (!pending.size && !gate && !showNotice) return emptyEvidence;
+  return { pending: pending.size ? pending : emptyPending, livePending, gate, showNotice };
+}
+
+function stableRows(saved: SavedRows, evidence: LiveEvidence, liveTools: LiveItem[]): ChatRow[] {
+  const { gate } = evidence;
+  if (!gate || !liveTools.length) return saved.rows;
+  let next: ChatRow[] | undefined;
+  for (const row of liveTools) {
+    if (row.content.case !== 'tool' || !row.content.value.resultJson || !visiblePreviewRow(row, gate)) continue;
+    const index = saved.tools.get(row.content.value.instanceId);
+    if (index === undefined || saved.rows[index].key !== row.key) continue;
+    if (!next) next = saved.rows.slice();
+    next[index] = row;
+  }
+  return next ?? saved.rows;
+}
+
+function tailRows(saved: SavedRows, evidence: LiveEvidence, live: LiveTurn | null): ChatRow[] {
+  const { pending, livePending, gate, showNotice } = evidence;
+  if (!pending.size && !(live && gate) && !showNotice) return emptyRows;
+  const items: ChatRow[] = [];
+  let tailTools: Map<string, number> | undefined;
+  function appendPreview(turn: LiveTurn, previewGate: PreviewGate) {
     for (const row of turn.items) {
-      if (row.commitIndex !== undefined ? row.commitIndex <= through : hold) continue;
+      if (!visiblePreviewRow(row, previewGate)) continue;
       if (row.content.case === 'tool') {
-        const index = tools.get(row.content.value.instanceId);
-        if (index !== undefined) {
-          if (row.content.value.resultJson && items[index].key === row.key) items[index] = row;
+        const id = row.content.value.instanceId;
+        if (saved.tools.has(id)) continue;
+        const tailIndex = tailTools?.get(id);
+        if (tailIndex !== undefined) {
+          if (row.content.value.resultJson && items[tailIndex].key === row.key) items[tailIndex] = row;
           continue;
         }
-        tools.set(row.content.value.instanceId, items.length);
+        (tailTools ??= new Map()).set(id, items.length);
       }
       items.push(row);
     }
   }
-  if (live && !pending.has(live.messageId) && activeMessage(head) === live.messageId) appendPreview(live);
+  if (live && gate && !livePending) appendPreview(live, gate);
   for (const [messageId, user] of pending) {
     items.push({ key: `user:${messageId}`, content: { case: 'user', value: user } });
-    if (live?.messageId === messageId) appendPreview(live);
+    if (live && gate && live.messageId === messageId) appendPreview(live, gate);
   }
-  if (
-    live?.failureNotice &&
-    !rows.some(
-      ({ content }, index) =>
-        index > anchor && content.case === 'failureNotice' && content.value === live.failureNotice,
-    )
-  ) {
+  if (live?.failureNotice && showNotice) {
     items.push({ key: `notice:${live.messageId}`, content: { case: 'failureNotice', value: live.failureNotice } });
   }
-  return items;
+  return items.length ? items : emptyRows;
 }
+
+export function transcript(rows: ChatRow[], head: ConversationView | null | undefined, live: LiveTurn | null) {
+  if (!live && !head?.pending.length) return rows;
+  const saved = indexSavedRows(rows);
+  const evidence = deriveLiveEvidence(saved, head, live?.messageId, live?.user, live?.failureNotice);
+  const stable = stableRows(saved, evidence, live?.tools ?? emptyLiveItems);
+  const tail = tailRows(saved, evidence, live);
+  return tail.length ? [...stable, ...tail] : stable;
+}
+
+const unknownAdmission = new Set<ApiErrorKind>(['network', 'timeout', 'dependency', 'internal', 'canceled']);
 
 type ControlSubmission = {
   action: ChatAction;
@@ -336,16 +562,32 @@ type ControlResult =
 type ControlReceipt = {
   messageId: string;
   admitted: boolean;
+  kind?: ControlKind;
   result?: ControlResult;
 };
+
+type StopTarget =
+  | { kind: 'message'; key: string; messageId: string }
+  | { kind: 'turn'; key: string; revertClock: bigint; turnClock: bigint };
 
 // Queue state describes what can run next. Only a matching durable row or
 // receipt confirms an input, including one that has already left the page.
 function recordedInput(head: ConversationView | null | undefined, messageId: string) {
   return (
     head?.recordedMessageIds.includes(messageId) ||
-    head?.items.some(({ content }) => content.case === 'user' && content.value.messageId === messageId)
+    head?.items.some(
+      ({ content }) =>
+        (content.case === 'user' || content.case === 'answeredAsk') && content.value.messageId === messageId,
+    )
   );
+}
+
+const emptyPendingAsks: PendingAsk[] = [];
+
+export interface AskAnswerSubmission {
+  askId: bigint;
+  expectedRevertClock: bigint;
+  answers: Record<string, QuestionAnswer>;
 }
 
 // Only the stream for this submission can confirm it. A different action can
@@ -364,7 +606,7 @@ function settlement(turn: Subscription): ControlResult {
 export function useChatTurn(
   session: ChatSession,
   drafts: Map<string, ChatDraft>,
-  onFirstSend: (text: string) => void,
+  onFirstSend: (text: string) => () => boolean,
   directoryItem?: DirectoryItem,
 ) {
   const client = useQueryClient();
@@ -385,11 +627,14 @@ export function useChatTurn(
   const historyOnly = useRef('');
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [draft, setText] = useState(() => drafts.get(conversationId)?.draft ?? '');
+  const [sentVersion, setSentVersion] = useState(0);
   const { queryKey, reload, missing, ...chatHistory } = useChatHistory(session, active, directoryItem, () =>
     drafts.get(conversationId)?.unconfirmed.map(({ messageId }) => messageId),
   );
   const { history } = chatHistory;
-  const saved = history.data;
+  const revoked =
+    chatHistory.accessLost || (!!history.data && history.data.revertClock < (chatHistory.revisionFloor ?? 0n));
+  const saved = revoked ? undefined : history.data;
   const watchId = activeMessage(saved);
   const pendingControl = receipts.find((entry) => !entry.result || entry.result.status === 'unconfirmed');
   const unconfirmed = pendingControl?.result?.status === 'unconfirmed';
@@ -397,9 +642,26 @@ export function useChatTurn(
   const readBack = history.isSuccess && history.fetchStatus === 'idle' && history.isFetchedAfterMount;
   const appendId = saved?.turnOpen && saved.canAppend ? saved.activeMessageId : '';
   const failedStart = !session.listed && initializationFailed(saved) && !live && readBack && drafts.has(conversationId);
-  const unknownTurn = !!saved?.turnOpen && !appendId && !pendingControl && !live?.configuring;
-  const rows = useMemo(() => savedRows(saved?.items), [saved?.items]);
-  const items = useMemo(() => transcript(rows, saved, live), [live, rows, saved]);
+  const waitingTurn = isWaitingTurn(saved);
+  // System work can have a phase and a clock without a customer message ID.
+  const ownerlessTurn = !!saved?.turnOpen && !watchId && !pendingControl && !live?.configuring;
+  const systemTurn = ownerlessTurn && !!saved.phase && saved.phase !== 'failed' && saved.turnClock > 0n;
+  const unknownTurn = ownerlessTurn && !systemTurn;
+  const indexed = useMemo(() => indexSavedRows(savedRows(saved?.items)), [saved?.items]);
+  const liveMessageId = live?.messageId;
+  const liveUser = live?.user;
+  const liveFailure = live?.failureNotice;
+  const liveTools = live?.tools ?? emptyLiveItems;
+  const evidence = useMemo(
+    () => deriveLiveEvidence(indexed, saved, liveMessageId, liveUser, liveFailure),
+    [indexed, liveFailure, liveMessageId, liveUser, saved],
+  );
+  const stableItems = useMemo(() => stableRows(indexed, evidence, liveTools), [evidence, indexed, liveTools]);
+  const tailItems = useMemo(() => tailRows(indexed, evidence, live), [evidence, indexed, live]);
+  const readItems = useMemo(() => {
+    let merged: ChatRow[] | undefined;
+    return () => (tailItems.length ? (merged ??= [...stableItems, ...tailItems]) : stableItems);
+  }, [stableItems, tailItems]);
   // Write through before starting either request. Switching can unmount the composer
   // before React renders the cleared input or the transport returns a receipt.
   const storeInput = useCallback(
@@ -417,11 +679,6 @@ export function useChatTurn(
 
   function setDraft(value: string) {
     saveInput({ ...(drafts.get(conversationId) ?? emptyDraft), draft: value });
-  }
-
-  function submitDraft(messageId: string) {
-    const pending = drafts.get(conversationId)?.unconfirmed ?? [];
-    saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft }] });
   }
 
   function resolveDraft(messageId: string, receipt?: { admitted: boolean } | { error: unknown }) {
@@ -443,7 +700,7 @@ export function useChatTurn(
   }, [conversationId, drafts, saved, session, storeInput]);
 
   const resumeReadback = useEffectEvent(() => {
-    if (live?.phase === 'retained' && history.fetchStatus === 'idle') void refresh();
+    if (live?.phase === 'retained' && history.fetchStatus === 'idle') void refresh('background');
   });
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -474,19 +731,11 @@ export function useChatTurn(
     return active.current === turn && !!boundSignal();
   }
 
-  function forgetControl(messageId: string) {
-    try {
-      if (sessionStorage.getItem(controlKey) === messageId) sessionStorage.removeItem(controlKey);
-    } catch {
-      // The in-memory receipt still works when tab storage is unavailable.
-    }
-  }
-
   function release(turn: Subscription, receipt?: ControlResult) {
     if (active.current !== turn) return;
     window.clearTimeout(turn.retryTimer);
     if (turn.configuring) {
-      if (receipt?.status !== 'unconfirmed') forgetControl(turn.messageId);
+      if (receipt?.status !== 'unconfirmed') storeId(controlKey, null, turn.messageId);
       setReceipts((list) =>
         receipt
           ? list.map((entry) => (entry.messageId === turn.messageId ? { ...entry, result: receipt } : entry))
@@ -505,7 +754,7 @@ export function useChatTurn(
       const { signal } = turn.controller;
       if (!current(turn) || signal.aborted) return;
       try {
-        const stream = chatClient.watchTurn(
+        const stream = chatStreamClient.watchTurn(
           { conversationId, messageId: turn.messageId, afterOffset: turn.afterOffset },
           chatOptions(session, signal),
         );
@@ -558,7 +807,8 @@ export function useChatTurn(
       }
     }
     if (!current(turn)) return;
-    await settle(turn);
+    // A configuration watch can also be reattached by a manual retry.
+    await settle(turn, turn.configuring ? 'manual' : 'background');
   }
 
   // Re-entering the route has no preview buffer. Replay from the start using
@@ -578,24 +828,30 @@ export function useChatTurn(
   });
   const phase = live?.phase;
   useEffect(() => {
-    if (!history.isSuccess || history.fetchStatus !== 'idle') return;
+    if (revoked || !history.isSuccess || history.fetchStatus !== 'idle') return;
     if (phase === 'retained') resumeReadback();
     else if ((controlId || watchId) && !phase) attach();
-  }, [history.isSuccess, history.fetchStatus, watchId, controlId, phase]);
+  }, [revoked, history.isSuccess, history.fetchStatus, watchId, controlId, phase]);
+
+  // The query can advance between rendering a choice and acting on it.
+  function matchesHistory(intent: 'submit' | 'recover') {
+    const state = client.getQueryState(queryKey);
+    if (state?.data !== saved || state?.status === 'error') return false;
+    if (intent === 'submit' && !saved) return true;
+    return state?.status === 'success' && state.fetchStatus === 'idle' && (intent !== 'submit' || !state.isInvalidated);
+  }
 
   function confirmSettings() {
     if (!unconfirmed || !pendingControl || active.current || !boundSignal()) return;
-    const state = client.getQueryState(queryKey);
-    if (!saved || saved.turnOpen || state?.status !== 'success' || state.fetchStatus !== 'idle' || state.data !== saved)
-      return;
+    if (!saved || saved.turnOpen || !matchesHistory('recover')) return;
     // Acknowledge the displayed settings, not success of the missing command.
-    forgetControl(pendingControl.messageId);
+    storeId(controlKey, null, pendingControl.messageId);
     setReceipts((list) => list.filter((entry) => entry !== pendingControl));
   }
 
   // Automatic and manual readback settle the same submission. A failed read is
   // not a rejection: keep the preview and never offer an unverified resend.
-  async function refresh() {
+  async function refresh(source: 'manual' | 'background' = 'manual') {
     const turn = active.current;
     if (!boundSignal()) return;
     if (submission.isError) submission.reset();
@@ -604,13 +860,26 @@ export function useChatTurn(
       setReceipts((list) => list.map((entry) => (entry === pendingControl ? { ...entry, result: undefined } : entry)));
       return;
     }
-    if (turn && live?.phase === 'retained') await settle(turn);
-    else await reload();
+    if (turn && live?.phase === 'retained') await settle(turn, source);
+    else {
+      const seq = stopSeq.current;
+      const result = await reload(source);
+      if (
+        boundSignal() &&
+        stopSeq.current === seq &&
+        result.isSuccess &&
+        stop.variables?.kind === 'turn' &&
+        (stop.isSuccess || stop.isError) &&
+        result.data?.phase !== 'cancelling'
+      ) {
+        stop.reset();
+      }
+    }
   }
 
-  async function settle(turn: Subscription) {
+  async function settle(turn: Subscription, source: 'manual' | 'background') {
     setLive((value) => value && { ...value, phase: 'syncing' });
-    const result = await reload();
+    const result = await reload(source);
     if (!current(turn)) return;
     if (result.isError && isUnauthenticatedError(result.error)) {
       historyOnly.current = turn.messageId;
@@ -633,7 +902,7 @@ export function useChatTurn(
       // A lost admission is not evidence of ongoing work. Limit speculative
       // reads to the SDK budget; only a live target warrants continued recovery.
       const retry = turn.error
-        ? (queued || turn.retries < 2) && retryRead(turn.retries, turn.error)
+        ? (queued || turn.retries < 2) && retryStream(turn.retries, turn.error)
         : queued || turn.controller.signal.aborted;
       if (retry) {
         turn.accepted ||= queued;
@@ -641,9 +910,10 @@ export function useChatTurn(
       }
     }
     if (queued || receipt.status !== 'unconfirmed') historyOnly.current = messageId;
-    if (turn.configuring) return release(turn, receipt);
-    if (!recorded && turn.error && receipt.status !== 'unconfirmed') resolveDraft(messageId, { error: turn.error });
-    release(turn);
+    if (!turn.configuring && !recorded && turn.error && receipt.status !== 'unconfirmed') {
+      resolveDraft(messageId, { error: turn.error });
+    }
+    release(turn, receipt);
   }
 
   const submission = useMutation({
@@ -659,50 +929,90 @@ export function useChatTurn(
       } catch (error) {
         // Lost, cancelled and mismatched responses leave admission unknown.
         // Only an explicit rejection ends the command without observing its ID.
-        const { kind, code, metadata } = parseApiError(error);
+        const { kind, code, metadata, status } = parseApiError(error);
+        const needsReceipt = action.case !== 'input' || expectedTurnClock === 0n;
+        if (needsReceipt && isUnauthenticatedError(error)) throw error;
         if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
           return { admitted: true, dispatchId: messageId };
         }
-        if (
-          code === 'agentcore.wakeup_enqueue_failed' ||
-          kind === 'network' ||
-          kind === 'timeout' ||
-          kind === 'dependency' ||
-          kind === 'internal' ||
-          kind === 'canceled'
-        ) {
-          return { admitted: false };
-        }
+        const partial = 'admitted_conversation_id' in metadata || 'admitted_message_id' in metadata;
+        if (needsReceipt && (partial || status < 400 || status >= 500 || status === 408)) return { admitted: false };
+        if (code === 'agentcore.wakeup_enqueue_failed' || unknownAdmission.has(kind)) return { admitted: false };
         throw error;
       }
     },
   });
 
-  const stopId = watchId || (live?.accepted && live.phase !== 'syncing' ? live.messageId : '');
+  const stopId = revoked ? '' : watchId || (live?.accepted && live.phase !== 'syncing' ? live.messageId : '');
+  const stopTarget: StopTarget | null = stopId
+    ? { kind: 'message', key: `msg:${stopId}`, messageId: stopId }
+    : !live && !submission.isPending && (waitingTurn || systemTurn) && saved && saved.turnClock > 0n
+      ? {
+          kind: 'turn',
+          key: `turn:${saved.revertClock}:${saved.turnClock}`,
+          revertClock: saved.revertClock,
+          turnClock: saved.turnClock,
+        }
+      : null;
+  const stopSeq = useRef(0);
   const stop = useMutation({
     gcTime: 0,
     retry: false,
     networkMode: 'always',
-    mutationFn: async (messageId: string) => {
+    mutationFn: async (target: StopTarget) => {
       const signal = boundSignal();
       if (!signal) return;
       await readForTenant(session, signal, (options) =>
-        chatClient.stopTurn({ conversationId: session.conversationId, messageId }, options),
+        chatClient.stopTurn(
+          target.kind === 'message'
+            ? { conversationId: session.conversationId, messageId: target.messageId }
+            : {
+                conversationId: session.conversationId,
+                targetTurn: { revertClock: target.revertClock, turnClock: target.turnClock },
+              },
+          options,
+        ),
       );
     },
-    onSettled: () => {
-      if (boundSignal()) void reload();
+    onMutate: () => ++stopSeq.current,
+    onSettled: async (_data, error, target, seq) => {
+      if (!boundSignal()) return;
+      // Publish errors immediately. Only a clock-targeted stop needs the refreshed phase to release its lock.
+      const read = reload();
+      if (error || target.kind === 'message') return;
+      const result = await read;
+      if (boundSignal() && stopSeq.current === seq && result.isSuccess) stop.reset();
     },
   });
-  const stopping =
-    !!stopId &&
-    ((watchId === stopId && saved?.phase === 'cancelling') ||
-      (stop.variables === stopId && (stop.isPending || stop.isSuccess)));
+  const stopKey = stopTarget?.key ?? '';
+  const sameStop = !!stopTarget && stop.variables?.key === stopKey;
+  const byTurn = stopTarget?.kind === 'turn';
+  const cancelling = (byTurn || !!watchId) && saved?.phase === 'cancelling';
+  const dispatched = sameStop && (stop.isPending || stop.isSuccess);
+  const stopping = cancelling || dispatched;
+  const stopError = sameStop && stop.isError ? stop.error : null;
+  const stopDisabled = byTurn
+    ? stopping || (!!stopError && !readBack)
+    : dispatched || ((cancelling || !!stopError) && (!readBack || (!!saved && !watchId)));
+  const clickableStop = useRef('');
+  useLayoutEffect(() => {
+    clickableStop.current = stopDisabled ? '' : stopKey;
+    return () => {
+      clickableStop.current = '';
+    };
+  });
+  function stopTurn() {
+    if (!stopTarget || stopDisabled || !boundSignal() || clickableStop.current !== stopKey) return;
+    // Consume the click before mutation observers publish their pending state.
+    clickableStop.current = '';
+    stop.mutate(stopTarget);
+  }
   const busy =
+    revoked ||
     stopping ||
     submission.isPending ||
     !!pendingControl ||
-    unknownTurn ||
+    (!!saved?.turnOpen && !appendId) ||
     (!!live && live.messageId !== appendId) ||
     (!!saved && !readBack) ||
     history.isError ||
@@ -711,17 +1021,27 @@ export function useChatTurn(
     (!!live && (!saved?.turnClock || live.phase === 'syncing' || live.phase === 'retained')) ||
     (session.resume && !saved && !missing);
 
-  async function submit(action: ChatAction, target: ChatTarget) {
+  async function submit(action: ChatAction, target: ChatTarget): Promise<void> {
     const binding = boundSignal();
-    if (busy || submitting.current || !binding || !onlineManager.isOnline()) return;
-    const state = client.getQueryState(queryKey);
-    if (state?.data !== saved || state?.status === 'error') return;
-    if (saved && (state?.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated)) return;
-    const configuring = action.case === 'config';
+    if (!onlineManager.isOnline()) return;
+    const isControl = action.case !== 'input';
+    const allowLiveConfig = action.case === 'config' && !!saved?.turnOpen && !!saved.turnClock;
+    if (submitting.current || !binding) return;
+    if (allowLiveConfig) {
+      if (revoked || stopping || submission.isPending || !!pendingControl || history.isError || history.isPaused)
+        return;
+    } else {
+      if (busy || !matchesHistory('submit')) return;
+    }
+    const configuring = isControl;
     const append = !!saved?.turnOpen;
     if (append) {
-      if (configuring || !saved.turnClock || !appendId || active.current?.configuring) return;
-      if ((active.current?.messageId ?? watchId) !== appendId) return;
+      if (allowLiveConfig) {
+        if (active.current?.configuring) return;
+      } else {
+        if (configuring || !saved.turnClock || !appendId || active.current?.configuring) return;
+        if ((active.current?.messageId ?? watchId) !== appendId) return;
+      }
     } else if (active.current) return;
 
     const controller = new AbortController();
@@ -730,121 +1050,338 @@ export function useChatTurn(
     const messageId = newChatId();
     // Joined inputs share the owner's output and cursor. Only a new owner or
     // an independent control needs a subscription of its own.
-    const turn = append ? null : subscription(messageId, target, configuring ? undefined : draft);
+    const inputAttachments = action.case === 'input' ? (action.value.attachments ?? []) : [];
+    const turn = append
+      ? null
+      : subscription(
+          messageId,
+          target,
+          configuring ? undefined : draft,
+          configuring ? [] : (inputAttachments as ChatAttachment[]),
+        );
     if (turn) {
       turn.configuring = configuring;
       turn.accepted = false;
       active.current = turn;
       setLive(preview(turn, 'submitting'));
     }
+    let rejectFirst: (() => boolean) | undefined;
     if (configuring) {
-      try {
-        sessionStorage.setItem(controlKey, messageId);
-      } catch {
-        // Keep tracking in this view even if the browser disallows persistence.
-      }
+      if (!append) storeId(controlKey, messageId);
     } else {
-      submitDraft(messageId);
-      if (!saved) onFirstSend(draft.trim());
-      else if (!append) rememberSession(session);
+      const firstLabel = draft.trim() || inputAttachments[0]?.name || '[attachment]';
+      if (!saved) rejectFirst = onFirstSend(firstLabel);
+      setSentVersion((version) => version + 1);
+      const pending = drafts.get(conversationId)?.unconfirmed ?? [];
+      saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft }] });
+      if (saved && !append) rememberSession(session);
     }
 
-    let admitted: boolean;
-    try {
-      ({ admitted } = await submission.mutateAsync({
-        action,
-        messageId,
-        expectedTurnClock: saved?.turnClock ?? 0n,
-        signal,
-      }));
-    } catch (error) {
-      if (submitting.current !== controller || !currentTenant(session)) return;
+    const result = await submission
+      .mutateAsync({ action, messageId, expectedTurnClock: saved?.turnClock ?? 0n, signal })
+      .catch((error: unknown) => ({ error }));
+    if (submitting.current !== controller) return;
+    submitting.current = null;
+    if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return;
+    if ('error' in result) {
+      const { error } = result;
+      const signedOut = isUnauthenticatedError(error);
+      if (configuring && signedOut) return;
       if (!configuring) resolveDraft(messageId, { error });
       if (turn) release(turn);
-      if (!isUnauthenticatedError(error)) void reload();
+      if (!signedOut && !rejectFirst?.()) void reload();
       return;
-    } finally {
-      if (submitting.current === controller) submitting.current = null;
     }
-    if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return;
-    if (configuring) setReceipts((list) => [...list, { messageId, admitted }]);
-    else resolveDraft(messageId, { admitted });
+    const { admitted } = result;
+    if (configuring) {
+      const extra = action.case === 'config' ? {} : { kind: action.case };
+      setReceipts((list) => [
+        ...list,
+        append
+          ? { messageId, admitted, ...extra, result: admitted ? { status: 'completed' } : undefined }
+          : { messageId, admitted, ...extra },
+      ]);
+    } else resolveDraft(messageId, { admitted });
     if (!saved && admitted) {
-      void client.invalidateQueries({ queryKey: chatConversationsKey(session), exact: true }, { cancelRefetch: false });
+      invalidateConversationDirectory(client, session);
     }
     void reload();
-    if (!turn) return;
-    turn.accepted = admitted;
-    setLive(preview(turn, admitted ? 'queued' : 'reconnecting'));
-    void listen(turn);
+    if (turn) {
+      turn.accepted = admitted;
+      setLive(preview(turn, admitted ? 'queued' : 'reconnecting'));
+      void listen(turn);
+    }
   }
 
-  async function send(target: ChatTarget) {
+  async function send(target: ChatTarget, workspace?: ChatWorkspace, attachments: ChatAttachment[] = []) {
     if (session.resume && !saved?.turnClock) return;
-    if (!draft.trim() || !target.providerId || !target.model.trim()) return;
-    await submit({ case: 'input', value: { text: draft.trim(), ...(saved ? {} : target) } }, target);
+    if (
+      (!draft.trim() && attachments.length === 0) ||
+      !target.providerId ||
+      !(saved ? target.model : target.model.trim())
+    )
+      return;
+    const initial = saved ? {} : { ...target, ...workspace };
+    await submit(
+      { case: 'input', value: { text: draft.trim(), ...(attachments.length > 0 ? { attachments } : {}), ...initial } },
+      target,
+    );
   }
 
-  async function submitControl(action: Extract<ChatAction, { case: 'config' }>) {
+  async function submitControl(action: ChatControlAction) {
     if (!saved?.turnClock) return;
-    await submit(action, { providerId: saved.providerId, model: saved.model });
+    return submit(action, { providerId: saved.providerId, model: saved.model });
   }
 
-  const previous =
-    readBack && !submission.isPending
-      ? drafts
-          .get(conversationId)
-          ?.unconfirmed.findLast(({ messageId }) => messageId !== live?.messageId && !hasMessage(saved, messageId))
-      : undefined;
-  const recoverable = previous?.draft ?? '';
+  const [cancellingPendingId, setCancellingPendingId] = useState<string | null>(null);
+  const [historyActionPending, setHistoryActionPending] = useState(false);
+  const [historyActionError, setHistoryActionError] = useState<unknown>(null);
+
+  async function cancelPendingInput(messageId: string): Promise<boolean> {
+    const signal = boundSignal();
+    if (!signal || !messageId || cancellingPendingId) return false;
+    setCancellingPendingId(messageId);
+    setHistoryActionError(null);
+    try {
+      const res = await readForTenant(session, signal, (options) =>
+        chatClient.cancelPendingInput({ conversationId, messageId }, options),
+      );
+      void reload();
+      return res.removed;
+    } catch (error) {
+      if (!signal.aborted && currentTenant(session)) setHistoryActionError(error);
+      return false;
+    } finally {
+      setCancellingPendingId((currentId) => (currentId === messageId ? null : currentId));
+    }
+  }
+
+  async function revertConversation(targetCommitIndex: bigint, resume: boolean): Promise<boolean> {
+    const signal = boundSignal();
+    if (!signal || !saved?.turnClock || saved.turnOpen || waitingTurn || historyActionPending) return false;
+    setHistoryActionPending(true);
+    setHistoryActionError(null);
+    try {
+      await readForTenant(session, signal, (options) =>
+        chatClient.revertConversation(
+          {
+            conversationId,
+            expectedRevertClock: saved.revertClock,
+            targetCommitIndex,
+            resume,
+          },
+          options,
+        ),
+      );
+      chatHistory.onWorkConflict(saved.revertClock);
+      invalidateConversationDirectory(client, session);
+      return true;
+    } catch (error) {
+      if (!signal.aborted && currentTenant(session)) setHistoryActionError(error);
+      return false;
+    } finally {
+      setHistoryActionPending(false);
+    }
+  }
+
+  async function forkConversation(targetCommitIndex?: bigint): Promise<string | null> {
+    const signal = boundSignal();
+    if (!signal || !saved?.turnClock || saved.turnOpen || waitingTurn || historyActionPending) return null;
+    setHistoryActionPending(true);
+    setHistoryActionError(null);
+    try {
+      const targetConversationId = newChatId();
+      const res = await readForTenant(session, signal, (options) =>
+        chatClient.forkConversation(
+          {
+            conversationId,
+            targetConversationId,
+            expectedRevertClock: saved.revertClock,
+            ...(targetCommitIndex !== undefined ? { targetCommitIndex } : {}),
+          },
+          options,
+        ),
+      );
+      invalidateConversationDirectory(client, session);
+      return res.conversationId || targetConversationId;
+    } catch (error) {
+      if (!signal.aborted && currentTenant(session)) setHistoryActionError(error);
+      return null;
+    } finally {
+      setHistoryActionPending(false);
+    }
+  }
+
+  const canResume =
+    !!saved &&
+    saved.turnClock > 0n &&
+    !saved.turnOpen &&
+    !waitingTurn &&
+    saved.stage !== '' &&
+    saved.stage !== 'empty' &&
+    saved.stage !== 'await_pending';
+
+  const canCompact =
+    !!saved &&
+    saved.turnClock > 0n &&
+    !saved.turnOpen &&
+    !waitingTurn &&
+    saved.stage !== '' &&
+    saved.stage !== 'empty' &&
+    saved.stage !== 'tool_pending' &&
+    saved.stage !== 'await_pending';
+
+  async function submitAskResponse(input: AskAnswerSubmission): Promise<void> {
+    const binding = boundSignal();
+    if (!onlineManager.isOnline()) throw new Error('Offline');
+    if (busy || submitting.current || !binding || !matchesHistory('submit') || !saved?.turnClock) {
+      throw new Error('Cannot submit form in the current session state');
+    }
+    const append = !!saved.turnOpen;
+    if (append) {
+      if (!appendId || active.current?.configuring || (active.current?.messageId ?? watchId) !== appendId) {
+        throw new Error('Cannot submit form while another operation is active');
+      }
+    } else if (active.current) {
+      throw new Error('Cannot submit form while another turn is active');
+    }
+
+    const controller = new AbortController();
+    submitting.current = controller;
+    const signal = AbortSignal.any([binding, controller.signal]);
+    const messageId = newChatId();
+    const target = { providerId: saved.providerId, model: saved.model };
+    const turn = append ? null : subscription(messageId, target);
+    if (turn) {
+      turn.accepted = false;
+      active.current = turn;
+      setLive(preview(turn, 'submitting'));
+    }
+    setSentVersion((version) => version + 1);
+    if (!append) rememberSession(session);
+
+    try {
+      let admitted = false;
+      try {
+        const admission = await readForTenant(session, signal, (options) =>
+          chatClient.submitControl(
+            {
+              conversationId,
+              messageId,
+              expectedTurnClock: saved.turnClock,
+              action: {
+                case: 'submitAskResponse',
+                value: {
+                  askId: input.askId,
+                  expectedRevertClock: input.expectedRevertClock,
+                  answers: input.answers,
+                },
+              },
+            },
+            options,
+          ),
+        );
+        admitted = admission.conversationId === conversationId && admission.messageId === messageId;
+      } catch (error) {
+        const { metadata } = parseApiError(error);
+        if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
+          admitted = true;
+        } else {
+          throw error;
+        }
+      }
+
+      if (submitting.current !== controller) return;
+      submitting.current = null;
+      if (binding.aborted || !currentTenant(session) || (turn && !current(turn))) return;
+      void reload();
+      if (turn) {
+        turn.accepted = admitted;
+        setLive(preview(turn, admitted ? 'queued' : 'reconnecting'));
+        void listen(turn);
+      }
+    } catch (error) {
+      if (submitting.current === controller) submitting.current = null;
+      if (turn && active.current === turn) release(turn);
+      if (!isUnauthenticatedError(error) && !binding.aborted && currentTenant(session)) {
+        void reload();
+      }
+      throw error;
+    }
+  }
+
+  const local = !session.resume && !saved;
+  const pendingInputs = drafts.get(conversationId)?.unconfirmed;
+  const previous = !submission.isPending
+    ? pendingInputs?.findLast(({ messageId, error }) =>
+        local ? !!error : readBack && messageId !== live?.messageId && !hasMessage(saved, messageId),
+      )
+    : undefined;
   const dispatchId = submission.data?.dispatchId;
   const awaitingDispatch =
     dispatchId &&
     (dispatchId === controlId ||
-      drafts
-        .get(conversationId)
-        ?.unconfirmed.some(
-          ({ messageId, error }) => messageId === dispatchId && !error && !recordedInput(saved, messageId),
-        ));
+      pendingInputs?.some(
+        ({ messageId, error }) => messageId === dispatchId && !error && !recordedInput(saved, messageId),
+      ));
+  const controlErrorId =
+    submission.isError && submission.variables.action.case !== 'input' ? submission.variables.messageId : undefined;
   return {
     ...chatHistory,
     refresh,
-    controlError: awaitingDispatch
-      ? ('dispatch' as const)
-      : submission.variables?.action.case === 'config'
-        ? submission.error
-        : null,
+    reload,
+    controlErrorId,
+    controlError: awaitingDispatch ? ('dispatch' as const) : controlErrorId ? submission.error : null,
     dismissControlError: submission.reset,
     receipts: unconfirmed ? receipts.filter((entry) => entry !== pendingControl) : receipts,
     unconfirmed: unconfirmed && !live?.configuring,
     unknownTurn,
+    waitingTurn,
+    systemTurn,
     confirmSettings,
     dismissReceipt: (id: string) => setReceipts((list) => list.filter((entry) => entry.messageId !== id)),
     submitControl,
+    canResume,
+    canCompact,
+    cancelPendingInput,
+    cancellingPendingId,
+    revertConversation,
+    forkConversation,
+    historyActionPending,
+    historyActionError,
+    dismissHistoryActionError: () => setHistoryActionError(null),
+    submitAskResponse,
+    pendingAsks: saved?.pendingAsks ?? emptyPendingAsks,
+    canAnswerAsk: !busy && !!saved?.turnClock && (!saved.turnOpen || !!appendId),
     appending:
       submission.isPending &&
       submission.variables.action.case === 'input' &&
       submission.variables.messageId !== live?.messageId,
-    items,
+    stableItems,
+    tailItems,
+    sentVersion,
+    get items(): ChatRow[] {
+      return readItems();
+    },
     live,
     busy,
     missing: (missing && !live) || failedStart,
     draft,
     setDraft,
-    recoverable,
+    recoverable: previous?.draft ?? '',
     restore: () => {
       if (!previous || busy || !boundSignal()) return;
       const input = drafts.get(conversationId);
       if (!input || input.draft || !input.unconfirmed.includes(previous)) return;
-      const state = client.getQueryState<ConversationView | null>(queryKey);
-      if (state?.status !== 'success' || state.fetchStatus !== 'idle' || state.data !== saved) return;
-      if (hasMessage(state.data, previous.messageId)) return;
+      if (!local && (!matchesHistory('recover') || hasMessage(saved, previous.messageId))) return;
       saveInput({ draft: previous.draft, unconfirmed: input.unconfirmed.filter((entry) => entry !== previous) });
     },
     send,
-    stop: stopId ? () => !stopping && stop.mutate(stopId) : undefined,
+    stop: stopTarget ? stopTurn : undefined,
+    stopId: stopId || stopKey,
+    stopDisabled,
     stopping,
-    stopError: stopId && stop.variables === stopId ? stop.error : null,
+    stopError,
     turnError: previous?.error,
   };
 }

@@ -265,6 +265,13 @@ func (s *stubTransportService) ConfirmEmailChange(_ context.Context, _ public.Se
 	return public.RotatedSession{Token: "rotated", ExpiresAt: time.Now().UTC().Add(time.Hour)}, nil
 }
 
+func (s *stubTransportService) CreateTenantAPIKey(_ context.Context, in public.CreateTenantAPIKeyInput) (public.IssuedTenantAPIKey, error) {
+	return public.IssuedTenantAPIKey{
+		Key:   public.TenantAPIKey{ID: uuid.NewV7(), TenantID: in.TenantID, CreatedByUserID: in.ActorID, Name: in.Name, Scopes: in.Scopes, CreatedAt: time.Now().UTC()},
+		Token: "mc_tk_live_created",
+	}, nil
+}
+
 func (s *stubTransportService) RotateTenantAPIKey(_ context.Context, actor public.TenantActor, in public.RotateCredentialInput) (public.IssuedTenantAPIKey, error) {
 	return public.IssuedTenantAPIKey{
 		Key:   public.TenantAPIKey{ID: uuid.NewV7(), TenantID: actor.TenantID, CreatedByUserID: actor.ActorID, RotatedFromID: &in.ID, CreatedAt: time.Now().UTC()},
@@ -274,6 +281,14 @@ func (s *stubTransportService) RotateTenantAPIKey(_ context.Context, actor publi
 
 func (s *stubTransportService) RevokeTenantAPIKey(_ context.Context, _ public.TenantActor, _ uuid.UUID) error {
 	return nil
+}
+
+func (s *stubTransportService) CreatePersonalAccessToken(_ context.Context, in public.CreatePersonalAccessTokenInput) (public.IssuedPersonalAccessToken, error) {
+	now := time.Now().UTC()
+	return public.IssuedPersonalAccessToken{
+		PAT:   public.PersonalAccessToken{ID: uuid.NewV7(), UserID: in.UserID, Name: in.Name, Scopes: in.Scopes, ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now},
+		Token: "mc_pat_live_created",
+	}, nil
 }
 
 func (s *stubTransportService) RotatePersonalAccessToken(_ context.Context, user public.UserID, in public.RotateCredentialInput) (public.IssuedPersonalAccessToken, error) {

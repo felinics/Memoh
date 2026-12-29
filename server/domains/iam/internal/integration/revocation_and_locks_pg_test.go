@@ -189,6 +189,51 @@ func assertNoPGDeadlock(t *testing.T, err error) {
 	}
 }
 
+func TestMemberPermissionAfterConcurrentRemovalPG(t *testing.T) {
+	t.Parallel()
+	h := newIAMServiceHarness(t)
+	owner := h.seedUser()
+	member := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "bob@example.com", "bob@example.com" })
+	tid := h.seedTenant(owner.ID).ID
+	h.seedMember(tid, owner.ID, public.RoleOwner, h.currentNow())
+	h.seedMember(tid, member.ID, public.RoleMember, h.currentNow())
+	actor := public.TenantActor{TenantID: tid, ActorID: member.ID}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	removal, pid := beginRawBlockerTx(t, h.appPool)
+	_, err := removal.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tid.UUID().String())
+	okResult(t, err)
+	_, err = removal.Exec(ctx, `SELECT id FROM public.iam_tenants WHERE id = $1 FOR UPDATE`, tid.UUID())
+	okResult(t, err)
+	_, err = removal.Exec(ctx, `DELETE FROM public.iam_tenant_members WHERE tenant_id = $1 AND user_id = $2`, tid.UUID(), member.ID.UUID())
+	okResult(t, err)
+
+	// Preflight still sees the member. The locked check must see the removal.
+	okResult(t, h.appPool.WithinTenantRead(ctx, tid.UUID(), func(c context.Context, r db.Reader) error {
+		before, readErr := h.tenantSvc.HasMemberPermissionTx(c, r, actor, public.PermTenantRead)
+		if readErr == nil && !before {
+			return errors.New("preflight did not see the original membership")
+		}
+		return readErr
+	}))
+	var allowed bool
+	done := make(chan error, 1)
+	go func() {
+		done <- h.appPool.WithinTenantTx(ctx, tid.UUID(), &db.TxOptions{IsoLevel: db.IsoReadCommitted}, func(c context.Context, tx db.Tx) error {
+			var lockErr error
+			allowed, lockErr = h.tenantSvc.LockMemberForPermissionTx(c, tx, actor, public.PermTenantRead)
+			return lockErr
+		})
+	}()
+	waitForOSSBlockedByPID(t, h.observer, pid)
+	okResult(t, removal.Commit(ctx))
+	okResult(t, <-done)
+	if allowed {
+		t.Fatal("the locked check accepted a member removed while it waited")
+	}
+}
+
 func TestOSSAdminRevocationGrantsMigrationUpDownUpAndLeastPrivilege(t *testing.T) {
 	t.Parallel()
 	f := newOSSConcurrencyFixture(t, 0)

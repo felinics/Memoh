@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/wire"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
@@ -286,10 +287,11 @@ func TestResponsesWireAndStreamErrors(t *testing.T) {
 		t.Fatalf("unexpected DeepSeek history: %s", body)
 	}
 	for i, id := range []string{"a", "b"} {
-		call, _ := in[1+i].(map[string]any)
-		result, _ := in[3+i].(map[string]any)
-		if call["type"] != "function_call" || call["call_id"] != id || result["type"] != "function_call_output" || result["call_id"] != id {
-			t.Fatalf("unexpected DeepSeek tool grouping: %+v", in)
+		call, _ := in[1+2*i].(map[string]any)
+		result, _ := in[2+2*i].(map[string]any)
+		if call["type"] != "function_call" || call["call_id"] != id || call["arguments"] != "{}" ||
+			result["type"] != "function_call_output" || result["call_id"] != id || result["output"] != []string{"first", "second"}[i] {
+			t.Fatalf("unexpected DeepSeek tool order: %+v", in)
 		}
 	}
 }
@@ -462,6 +464,10 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		Credential:   mustAPIKeyCred(t, "sk-ant-test"),
 	}
 
+	unsigned := &llm.ReasoningItem{Text: "unsigned", Signature: " \t"}
+	if _, err := exec.Stream(t.Context(), target, llm.StreamRequest{Input: []llm.InputItem{unsigned}}, nil); !isAppErrCode(err, llm.CodeProviderInvalidInput) || capturedBody != nil {
+		t.Fatalf("unsigned-only input must fail before HTTP: %v, %+v", err, capturedBody)
+	}
 	var items []llm.InputItem
 	var textDeltas, reasoningDeltas []string
 	var toolDeltaCallIDs []string
@@ -470,7 +476,9 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		ThinkingBudgetTokens: 2048,
 		Input: []llm.InputItem{
 			llm.MessageItem{Role: llm.RoleUser, Text: "go"},
+			unsigned,
 			llm.ReasoningItem{Text: "old", Signature: "sig_0"},
+			llm.ReasoningItem{Text: "unsigned", EncryptedContent: "not-a-signature"},
 			llm.ReasoningItem{RedactedData: "red_0"},
 			llm.UnknownItem{Protocol: llm.ProtocolMessages, Raw: jsontext.Value(`{"type":"server_tool_use","id":"srv_prev","name":"web_search","input":{"q":"prev"}}`)},
 			llm.ToolCallItem{CallID: "toolu_0", Name: "calc", Arguments: jsontext.Value(`{"n":1}`)},
@@ -506,6 +514,11 @@ func TestAnthropicMessagesWireThinkingSignatureCacheAndGuards(t *testing.T) {
 		blocks, _ := assistantMsg["content"].([]any)
 		if len(blocks) != 4 {
 			t.Fatalf("expected 4 coalesced assistant blocks including opaque server_tool_use, got %+v", blocks)
+		}
+		signed, _ := blocks[0].(map[string]any)
+		redacted, _ := blocks[1].(map[string]any)
+		if signed["signature"] != "sig_0" || signed["thinking"] != "old" || redacted["type"] != "redacted_thinking" || redacted["data"] != "red_0" {
+			t.Fatalf("unexpected native thinking blocks: %+v", blocks)
 		}
 		opaqueBlk, ok := blocks[2].(map[string]any)
 		if !ok || opaqueBlk["type"] != "server_tool_use" || opaqueBlk["id"] != "srv_prev" {
@@ -776,7 +789,7 @@ func TestWireErrorsConsumerAbortStrictArgsAndSSRF(t *testing.T) {
 	abortRes, cbErr := exec.Stream(t.Context(), streamTarget, llm.StreamRequest{}, func(llm.StreamEvent) error {
 		return sentinel
 	})
-	if ce, ok := errors.AsType[*domain.ConsumerError](cbErr); !ok || !errors.Is(ce, sentinel) || abortRes.TTFT <= 0 {
+	if ce, ok := errors.AsType[*domain.ConsumerError](cbErr); !ok || !errors.Is(ce, sentinel) || abortRes.TTFT <= 0 || abortRes.FinishReason != "" {
 		t.Fatalf("expected *domain.ConsumerError wrapping sentinel with partial TTFT, got res=%+v err=%v", abortRes, cbErr)
 	}
 
@@ -1126,11 +1139,11 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 		authHeader string
 	}{
 		{
-			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "local-m"}, Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}), Credential: domain.NoCredential()},
+			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "local-m"}, Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}), Credential: spi.NoCredential()},
 			"Authorization",
 		},
 		{
-			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "local-c"}, Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}), Credential: domain.NoCredential()},
+			domain.ResolvedTarget{ProviderID: llm.NewProviderID(), Endpoint: domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "local-c"}, Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}), Credential: spi.NoCredential()},
 			"x-api-key",
 		},
 		{
@@ -1154,7 +1167,7 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/dup", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	var finalizedEmitted int
 	_, dupErr := exec.Stream(t.Context(), dupChatTarget, llm.StreamRequest{
@@ -1175,7 +1188,7 @@ func TestCapabilitiesGatingKeylessHeadersAndDuplicateChatCallIDs(t *testing.T) {
 	acpTarget := domain.ResolvedTarget{
 		ProviderID:   llm.NewProviderID(),
 		Capabilities: llm.CapabilitiesFor(llm.ACPConfig{EnvironmentID: "env-1", Command: "agy"}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), acpTarget, llm.StreamRequest{}, nil); !isAppErrCode(err, llm.CodeTransportUnsupported) {
 		t.Fatalf("ACP Stream = %v, want %s", err, llm.CodeTransportUnsupported)
@@ -1250,7 +1263,7 @@ func TestWireErrorBodiesDuplicateCallIDsAndAnthropicFinishNormalization(t *testi
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/tool-endturn", IsCustomBaseURL: true, DefaultModel: "claude-haiku-4.5"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, req, nil)
 	if err != nil || anthRes.FinishReason != llm.FinishReasonToolCalls {
 		t.Fatalf("Anthropic tool_use+end_turn = (%+v, %v), want FinishReasonToolCalls", anthRes, err)
@@ -1259,7 +1272,7 @@ func TestWireErrorBodiesDuplicateCallIDsAndAnthropicFinishNormalization(t *testi
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/dup", IsCustomBaseURL: true, DefaultModel: "claude-haiku-4.5"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, req, nil); !isProtocolCode(err, "duplicate_tool_call_id", false) {
 		t.Fatalf("Anthropic duplicate call_id = %v, want duplicate_tool_call_id", err)
 	}
@@ -1502,13 +1515,16 @@ func TestGeminiInteractionsStateMachineHardening(t *testing.T) {
 		res.Usage.InputTokens == nil || *res.Usage.InputTokens != 10 ||
 		res.Usage.OutputTokens == nil || *res.Usage.OutputTokens != 10 ||
 		res.Usage.ReasoningTokens == nil || *res.Usage.ReasoningTokens != 3 ||
-		res.Usage.TotalTokens == nil || *res.Usage.TotalTokens != 20 {
+		res.Usage.TotalTokens != nil {
 		t.Fatalf("ordered Interactions stream failed: res=%+v sawCont=%v err=%v", res, sawCont, err)
 	}
-	if len(items) != 3 ||
-		mustItem[llm.ReasoningItem](t, items[0]).Text != "init-deep" ||
-		mustItem[llm.ReasoningItem](t, items[0]).Signature != "sig_same" ||
-		mustItem[llm.MessageItem](t, items[1]).Text != "head-tail" ||
+	if len(items) != 3 {
+		t.Fatalf("unexpected ordered Interactions output count: %+v", items)
+	}
+	if got := mustItem[llm.ReasoningItem](t, items[0]); got.Text != "init-deep" || got.Signature != "sig_same" {
+		t.Fatalf("unexpected ordered reasoning item: %+v", got)
+	}
+	if mustItem[llm.MessageItem](t, items[1]).Text != "head-tail" ||
 		mustItem[llm.UnknownItem](t, items[2]).Protocol != llm.ProtocolGeminiInteractions {
 		t.Fatalf("unexpected ordered Interactions output items: %+v", items)
 	}
@@ -1623,7 +1639,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolResponses, BaseURL: srv.URL + "/idle/v1", IsCustomBaseURL: true, DefaultModel: "gpt-5"},
 		Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), idleTarget, llm.StreamRequest{}, nil); !isProtocolCode(err, "stream_idle_timeout", true) || !llm.IsOutcomeUncertain(err) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("idle stream = %v, want retryable stream_idle_timeout with uncertain outcome and deadline cause", err)
@@ -1639,7 +1655,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/ctx", IsCustomBaseURL: true, DefaultModel: "claude"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), ctxAnth, llm.StreamRequest{}, nil); !llm.IsContextWindowExceeded(err) {
 		t.Fatalf("Anthropic prompt too long = %v, want IsContextWindowExceeded", err)
@@ -1650,7 +1666,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), chatTarget, llm.StreamRequest{ReasoningEffort: llm.ReasoningEffortMedium, Input: multimodalInput}, nil); err != nil {
 		t.Fatalf("Chat Completions multimodal + reasoning_effort failed: %v", err)
@@ -1674,7 +1690,7 @@ func TestAnthropicChatGeminiParityIdleTimeoutAndContextWindow(t *testing.T) {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL, IsCustomBaseURL: true, DefaultModel: "claude"},
 		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if res, err := exec.Stream(t.Context(), anthTarget, llm.StreamRequest{Input: multimodalInput}, nil); err != nil || res.TTFT <= 0 || lastAnthBody["messages"] == nil {
 		t.Fatalf("Anthropic multimodal stream failed: res=%+v err=%v", res, err)
@@ -2111,7 +2127,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolResponses, BaseURL: srv.URL + "/slowerr", IsCustomBaseURL: true, DefaultModel: "gpt-5"},
 		Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, llm.StreamRequest{}, nil); !isProtocolCode(err, "stream_idle_timeout", true) || llm.IsOutcomeUncertain(err) {
 		t.Fatalf("stalled 500 error body = %v, want retryable stream_idle_timeout with OutcomeUncertain=false", err)
 	}
@@ -2122,7 +2138,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 			ProviderID:   llm.NewProviderID(),
 			Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + pfx, IsCustomBaseURL: true, DefaultModel: "claude"},
 			Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
-			Credential:   domain.NoCredential(),
+			Credential:   spi.NoCredential(),
 		}, llm.StreamRequest{}, nil); !isProtocolCode(err, "protocol_violation", false) {
 			t.Fatalf("Anthropic %s = %v, want protocol_violation", pfx, err)
 		}
@@ -2132,7 +2148,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/badfin/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}, llm.StreamRequest{}, nil); !isProtocolCode(err, "invalid_tool_arguments", false) || !llm.IsOutcomeUncertain(err) {
 		t.Fatalf("Chat finalize error = %v, want invalid_tool_arguments with OutcomeUncertain=true", err)
 	}
@@ -2143,7 +2159,7 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/v1", IsCustomBaseURL: true, DefaultModel: "custom-model"},
 		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{SystemForDeveloper: true}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 	if _, err := exec.Stream(t.Context(), customChat, llm.StreamRequest{
 		Input: []llm.InputItem{
@@ -2190,9 +2206,9 @@ func TestErrorBodyTimeoutAnthropicDuplicateBlocksAndChatDeveloperFallback(t *tes
 	}
 }
 
-func mustAPIKeyCred(t *testing.T, key string) domain.ResolvedCredential {
+func mustAPIKeyCred(t *testing.T, key string) spi.ResolvedCredential {
 	t.Helper()
-	cred, err := domain.APIKeyCredential(crypto.NewBearer(key))
+	cred, err := spi.APIKeyCredential(crypto.NewBearer(key))
 	if err != nil {
 		t.Fatalf("APIKeyCredential: %v", err)
 	}
@@ -2229,7 +2245,7 @@ func newResponsesTestTarget(cfg llm.ProtocolConfig, baseURL string) domain.Resol
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: cfg.Protocol(), BaseURL: baseURL, IsCustomBaseURL: true, DefaultModel: "test-model"},
 		Capabilities: llm.CapabilitiesFor(cfg),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 }
 
@@ -2238,7 +2254,7 @@ func newGeminiInteractionsTestTarget(baseURL string) domain.ResolvedTarget {
 		ProviderID:   llm.NewProviderID(),
 		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolGeminiInteractions, BaseURL: baseURL, IsCustomBaseURL: true, DefaultModel: "gemini-2.5-flash"},
 		Capabilities: llm.CapabilitiesFor(llm.GeminiInteractionsConfig{}),
-		Credential:   domain.NoCredential(),
+		Credential:   spi.NoCredential(),
 	}
 }
 
@@ -2255,5 +2271,196 @@ func writeSSE(w http.ResponseWriter, eventType, data string) {
 	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
+	}
+}
+
+func TestReasoningVisibilityAndOutputIndexAcrossProtocols(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch r.URL.Path {
+		case "/openai/responses":
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":2,"delta":"sum"}`)
+			writeSSE(w, "response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","output_index":3,"delta":"raw"}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"rs_sum","summary":[{"type":"summary_text","text":"pub"}],"encrypted_content":"enc_1"}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"rs_mix","summary":[{"type":"summary_text","text":"pub"},{"type":"other","text":"x"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{"type":"reasoning","id":"rs_blank","summary":[{"type":"summary_text","text":"  \n"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{"type":"reasoning","id":"rs_fb","summary":[],"content":[{"type":"reasoning_text","text":"fallback"}]}}`)
+			writeSSE(w, "response.completed", `{"type":"response.completed","response":{"status":"completed"}}`)
+		case "/openai-neg/responses":
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":-1,"delta":"bad"}`)
+		case "/deepseek/responses":
+			writeSSE(w, "response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","output_index":1,"delta":"ds"}`)
+			writeSSE(w, "response.reasoning_summary_text.delta", `{"type":"response.reasoning_summary_text.delta","output_index":2,"delta":"sum"}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":0,"item":{"type":"reasoning","id":"ds_ok","content":[{"type":"reasoning_text","text":"strict"},{"type":"text","text":""}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":1,"item":{"type":"reasoning","id":"ds_mix","content":[{"type":"reasoning_text","text":"strict"},{"type":"output_text","text":"fb"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":2,"item":{"type":"reasoning","id":"ds_fb","content":[{"type":"text","text":"fb"}]}}`)
+			writeSSE(w, "response.output_item.done", `{"type":"response.output_item.done","output_index":3,"item":{"type":"reasoning","id":"ds_blank","content":[{"type":"reasoning_text","text":"   "}]}}`)
+			writeSSE(w, "response.completed", `{"type":"response.completed","response":{"status":"completed"}}`)
+		case "/anthropic/v1/messages":
+			writeSSE(w, "message_start", `{"type":"message_start"}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","text":"leak","thinking":"init"}}`)
+			writeSSE(w, "content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":" more"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":0}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":"   "}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":1}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":2,"content_block":{"type":"redacted_thinking","data":"red"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":2}`)
+			writeSSE(w, "content_block_start", `{"type":"content_block_start","index":3,"content_block":{"type":"text","text":"msg","thinking":"leak"}}`)
+			writeSSE(w, "content_block_stop", `{"type":"content_block_stop","index":3}`)
+			writeSSE(w, "message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"}}`)
+			writeSSE(w, "message_stop", `{"type":"message_stop"}`)
+		case "/chat/chat/completions":
+			writeSSE(w, "", `{"choices":[{"delta":{"reasoning_content":"ext"}}]}`)
+			writeSSE(w, "", `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+			writeSSE(w, "", `[DONE]`)
+		case "/gemini/v1beta/interactions":
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":0,"step":{"type":"thought","summary":[{"type":"text","text":"s1"},{"text":"s2"}]}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","content":{"type":"text","text":"s3"}}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":0,"delta":{"type":"thought_summary","text":"s4"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":0}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":1,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":1,"delta":{"type":"thought_summary","thought":"raw"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":1}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":2,"step":{"type":"thought","content":"fb"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":2}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":3,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":3,"delta":{"type":"thought_summary","content":{"type":"thought","text":"x"}}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":3}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":4,"step":{"type":"thought","summary":"ok"}}`)
+			writeSSE(w, "step.delta", `{"event_type":"step.delta","index":4,"delta":{"type":"text","text":"x"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":4}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":5,"step":{"type":"thought","signature":"sig_only"}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":5}`)
+			writeSSE(w, "step.start", `{"event_type":"step.start","index":6,"step":{"type":"model_output","content":[{"type":"text","text":"done"}]}}`)
+			writeSSE(w, "step.stop", `{"event_type":"step.stop","index":6}`)
+			writeSSE(w, "interaction.completed", `{"event_type":"interaction.completed","interaction":{"id":"i1","status":"completed"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	exec := wire.NewExecutor(wire.Options{AllowInsecureCustomBaseURL: true, HTTPClient: srv.Client()})
+	collect := func(target domain.ResolvedTarget, req llm.StreamRequest) ([]llm.ReasoningDeltaEvent, []llm.TextDeltaEvent, []llm.InputItem, error) {
+		var deltas []llm.ReasoningDeltaEvent
+		var texts []llm.TextDeltaEvent
+		var items []llm.InputItem
+		_, err := exec.Stream(t.Context(), target, req, func(ev llm.StreamEvent) error {
+			switch e := ev.(type) {
+			case llm.ReasoningDeltaEvent:
+				deltas = append(deltas, e)
+			case llm.TextDeltaEvent:
+				texts = append(texts, e)
+			case llm.OutputItemEvent:
+				items = append(items, e.Item)
+			}
+			return nil
+		})
+		return deltas, texts, items, err
+	}
+
+	deltas, _, items, err := collect(newResponsesTestTarget(llm.ResponsesConfig{}, srv.URL+"/openai"), llm.StreamRequest{})
+	if err != nil || len(deltas) != 4 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 2, Text: "sum"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "pub"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "pub"}) ||
+		deltas[3] != (llm.ReasoningDeltaEvent{OutputIndex: 3, Text: "fallback"}) {
+		t.Fatalf("openai deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "pub" || mustItem[llm.ReasoningItem](t, items[0]).EncryptedContent != "enc_1" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "pub" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "fallback" {
+		t.Fatalf("openai items = %+v", items)
+	}
+
+	if _, _, _, negErr := collect(newResponsesTestTarget(llm.ResponsesConfig{}, srv.URL+"/openai-neg"), llm.StreamRequest{}); negErr == nil || !strings.Contains(negErr.Error(), "negative reasoning output_index") {
+		t.Fatalf("expected negative reasoning output_index error, got %v", negErr)
+	}
+
+	deltas, _, items, err = collect(newResponsesTestTarget(llm.DeepSeekResponsesConfig{}, srv.URL+"/deepseek"), llm.StreamRequest{ReasoningEffort: llm.ReasoningEffortHigh})
+	if err != nil || len(deltas) != 3 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "ds"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "strict\n\n"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 2, Text: "fb"}) {
+		t.Fatalf("deepseek deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "strict\n\n" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "strict\n\nfb" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "fb" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "   " {
+		t.Fatalf("deepseek items = %+v", items)
+	}
+
+	antTarget := domain.ResolvedTarget{
+		ProviderID:   llm.NewProviderID(),
+		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolMessages, BaseURL: srv.URL + "/anthropic", IsCustomBaseURL: true, DefaultModel: "claude"},
+		Capabilities: llm.CapabilitiesFor(llm.MessagesConfig{}),
+		Credential:   spi.NoCredential(),
+	}
+	deltas, _, items, err = collect(antTarget, llm.StreamRequest{})
+	if err != nil || len(deltas) != 3 ||
+		deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "init"}) ||
+		deltas[1] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: " more"}) ||
+		deltas[2] != (llm.ReasoningDeltaEvent{OutputIndex: 1, Text: "   "}) {
+		t.Fatalf("anthropic deltas = %+v, err = %v", deltas, err)
+	}
+	if len(items) != 4 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "init more" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "   " ||
+		mustItem[llm.ReasoningItem](t, items[2]).RedactedData != "red" || mustItem[llm.ReasoningItem](t, items[2]).Text != "" ||
+		mustItem[llm.MessageItem](t, items[3]).Text != "msg" {
+		t.Fatalf("anthropic items = %+v", items)
+	}
+
+	chatTarget := domain.ResolvedTarget{
+		ProviderID:   llm.NewProviderID(),
+		Endpoint:     domain.ResolvedEndpoint{Protocol: llm.ProtocolChatCompletions, BaseURL: srv.URL + "/chat", IsCustomBaseURL: true, DefaultModel: "m"},
+		Capabilities: llm.CapabilitiesFor(llm.ChatCompletionsConfig{}),
+		Credential:   spi.NoCredential(),
+	}
+	deltas, texts, items, err := collect(chatTarget, llm.StreamRequest{})
+	if err != nil || len(deltas) != 1 || deltas[0] != (llm.ReasoningDeltaEvent{OutputIndex: 0, Text: "ext"}) {
+		t.Fatalf("chat deltas = %+v, err = %v", deltas, err)
+	}
+	if len(texts) != 1 || texts[0] != (llm.TextDeltaEvent{OutputIndex: 1, Text: "ok"}) {
+		t.Fatalf("chat texts = %+v", texts)
+	}
+	if len(items) != 2 || mustItem[llm.ReasoningItem](t, items[0]).Text != "ext" || mustItem[llm.MessageItem](t, items[1]).Text != "ok" {
+		t.Fatalf("chat items = %+v", items)
+	}
+
+	deltas, _, items, err = collect(newGeminiInteractionsTestTarget(srv.URL+"/gemini"), llm.StreamRequest{})
+	wantGem := []llm.ReasoningDeltaEvent{
+		{OutputIndex: 0, Text: "s1\n\ns2"},
+		{OutputIndex: 0, Text: "s3"},
+		{OutputIndex: 0, Text: "s4"},
+		{OutputIndex: 1, Text: "ok"},
+		{OutputIndex: 1, Text: "raw"},
+		{OutputIndex: 2, Text: "fb"},
+		{OutputIndex: 3, Text: "ok"},
+		{OutputIndex: 4, Text: "ok"},
+		{OutputIndex: 4, Text: "x"},
+	}
+	if err != nil || len(deltas) != len(wantGem) {
+		t.Fatalf("gemini deltas = %+v, want %+v, err = %v", deltas, wantGem, err)
+	}
+	for i := range wantGem {
+		if deltas[i] != wantGem[i] {
+			t.Fatalf("gemini delta[%d] = %+v, want %+v", i, deltas[i], wantGem[i])
+		}
+	}
+	if len(items) != 7 ||
+		mustItem[llm.ReasoningItem](t, items[0]).Text != "s1\n\ns2s3s4" ||
+		mustItem[llm.ReasoningItem](t, items[1]).Text != "okraw" ||
+		mustItem[llm.ReasoningItem](t, items[2]).Text != "fb" ||
+		mustItem[llm.ReasoningItem](t, items[3]).Text != "ok" ||
+		mustItem[llm.ReasoningItem](t, items[4]).Text != "okx" ||
+		mustItem[llm.ReasoningItem](t, items[5]).Text != "" || mustItem[llm.ReasoningItem](t, items[5]).Signature != "sig_only" {
+		t.Fatalf("gemini items = %+v", items)
 	}
 }

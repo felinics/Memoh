@@ -2,27 +2,38 @@ package agentsession
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
+	"uuid"
 
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/client"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/authority"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/runner"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/schedule"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/wire"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -32,22 +43,56 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
+)
+
+const (
+	defaultModuleCloseTimeout   = 5 * time.Second
+	completionRelayCapSnooze    = 100 * time.Millisecond
+	dynamicRelayConflictSnooze  = 250 * time.Millisecond
+	dynamicRelayOwnerWaitSnooze = 500 * time.Millisecond
 )
 
 var (
 	_ app.PublicMounter             = (*Module)(nil)
 	_ app.RolePermissionContributor = (*Module)(nil)
 	_ app.DrainHook                 = (*Module)(nil)
+	_ app.Closer                    = (*Module)(nil)
 )
 
 // Dependencies supplies the session and provider services. Zero values allow offline wiring.
 type Dependencies struct {
 	// Pool provides primary tenant-scoped FORCE RLS PostgreSQL access.
 	Pool *db.Pool
+	// AgentEventsPool optionally provides the dedicated PostgreSQL 18 pool for dynamic AgentSession events.
+	// When nil, dynamic event operations fail closed.
+	AgentEventsPool *db.Pool
+	// ScanTimersAsOwner selects the verified single-DSN path for timer-only scans.
+	ScanTimersAsOwner bool
+	// AuthorizeSchedule checks tenant, owner and conversation access outside the
+	// firing transaction. Nil disables discovery of user schedules.
+	AuthorizeSchedule func(ctx context.Context, tenant, owner, conversation uuid.UUID) error
+	// AcceptNewDynamicWaits optionally overrides admission of new dynamic waits when AgentEventsPool is set.
+	// Nil inherits AgentEventsPool != nil; explicit false enters drain mode while keeping delivery, GC, and relay active.
+	AcceptNewDynamicWaits *bool
+	// EventPublisher optionally overrides the dynamic event publisher used by execution subscribers.
+	EventPublisher eventbuspub.Publisher
 	// Redis holds control intent and provisional output, not session history.
 	Redis *redis.Client
 	// Worker enables turn handoff only in a worker assembly.
 	Worker bool
+	// WorkspaceOperations connects the worker to the selected workspace.
+	WorkspaceOperations public.WorkspaceOperations
+	// WorkspaceConnectIssuer mints single-use one-line device connect commands during turns.
+	WorkspaceConnectIssuer public.WorkspaceConnectIssuer
+	// MediaStorage optionally provides tenant-isolated object storage for chat attachments and workspace media.
+	MediaStorage storage.Store
+	// ACPBridge connects provider probing and worker turns to external ACP subprocesses on workspaces.
+	ACPBridge public.ACPBridge
+	// CheckWorkspaceBinding checks tenant membership and registration on first input.
+	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
+	// Role selects the customer RPCs to mount on a non-worker host.
+	Role app.Role
 	// TenantTx optionally overrides Pool for tenant-scoped FORCE RLS transactions in unit tests.
 	TenantTx db.TenantTransactor
 	// Keyring optionally overrides the AEAD Keyring built from Config.
@@ -75,17 +120,45 @@ type Dependencies struct {
 // Module binds session turns and provider management to the same tenant store.
 // It deliberately does not implement app.WorkerRegistrar: wakeups require a separate River schema.
 type Module struct {
-	pool           *db.Pool
-	clientSvc      *client.Service
-	providerSvc    llm.Service
-	operator       sessionoperator.Service
-	drainObservers context.CancelFunc
-	runner         *runner.Runner
-	wakeupConfig   WakeupConfig
-	logger         *slog.Logger
-	meterProvider  metric.MeterProvider
-	tracerProvider trace.TracerProvider
+	pool                     *db.Pool
+	clientSvc                *client.Service
+	providerSvc              llm.Service
+	operator                 sessionoperator.Service
+	managedAsks              sessionoperator.ManagedAsks
+	schedules                *schedule.Service
+	authority                *authority.Resolver
+	role                     app.Role
+	drainObservers           context.CancelFunc
+	drainTimedOut            atomic.Bool
+	runner                   *runner.Runner
+	executionTurns           *store.TurnStore
+	systemDelivery           turncontrol.SystemDelivery
+	wakeupDrain              *kerneljobs.DrainStop
+	stopWakeupRunner         func(context.Context) error
+	metrics                  *metrics.Recorder
+	timeoutHandler           domain.AwaitTimeoutHandler
+	completionRelayHandler   domain.CompletionRelayHandler
+	dynamicEventRelayHandler domain.DynamicEventRelayHandler
+	eventBus                 *eventbus.AgentEventBus
+	deliveryWorker           *eventbus.DeliveryWorker
+	scheduleWorker           *schedule.Worker
+	completionRelay          *eventbus.CompletionRelay
+	dynamicEventRelay        *eventbus.DynamicEventRelay
+	timeoutScanner           *runner.AwaitTimeoutScanner
+	wakeupConfig             WakeupConfig
+	logger                   *slog.Logger
+	meterProvider            metric.MeterProvider
+	tracerProvider           trace.TracerProvider
 }
+
+// Neither caller can recover the other capability by asserting the operator's type.
+type (
+	customerPort   struct{ sessionoperator.Service }
+	managedAskPort struct {
+		sessionoperator.ManagedAsks
+		sessionoperator.ManagedCommands
+	}
+)
 
 func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*client.Service, llm.Service) {
 	keyring := deps.Keyring
@@ -109,6 +182,7 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 	clientSvc := client.New(client.Dependencies{
 		TenantTx:                   deps.TenantTx,
 		Store:                      st,
+		Redis:                      deps.Redis,
 		Keyring:                    keyring,
 		Wire:                       wireExec,
 		TargetResolver:             deps.Extension.TargetResolver,
@@ -127,18 +201,75 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		Keyring:      keyring,
 		CursorSealer: deps.CursorSealer,
 		Prober:       clientSvc,
+		ACPBridge:    deps.ACPBridge,
 		FetchModels:  client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
 		FillWindows: func(ctx context.Context, source string, catalog []llm.ModelSpec) (int32, error) {
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
 			return filled, client.MapWireError(err)
 		},
-		Logger: deps.Logger,
-		Now:    deps.Now,
+		OnProviderChanged: clientSvc.InvalidateProvider,
+		Logger:            deps.Logger,
+		Now:               deps.Now,
 	})
 }
 
+func wakeupProducer(queue kerneljobs.Enqueuer, attempts int, turns *store.TurnStore) *agentjobs.WakeupEnqueuer {
+	return agentjobs.NewWakeupEnqueuer(queue, attempts).WithNudger(func(ctx context.Context, req domain.WakeupRequest) {
+		_ = turns.PushWakeupNudge(ctx, store.TurnKey{TenantID: req.TenantID, SessionID: req.SessionID})
+	})
+}
+
+func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.WakeupHandler) {
+	if !deps.Redis.Enabled() || (deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer == nil) {
+		return nil, nil
+	}
+	turns := store.NewTurnStore(deps.Redis)
+	// The connector's customer operator can observe turns but never submit them.
+	if turns == nil || deps.Role == app.RoleClientConnector {
+		return turns, nil
+	}
+	configureExecutionWaits(m, turns, deps)
+	wakeups := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns)
+	if deps.Worker {
+		wakeups.WithoutBatching()
+	}
+	return turns, wakeups.Dispatch
+}
+
+func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *store.TurnStore, enqueue domain.WakeupHandler) {
+	mediaStore := media.NewStore(deps.MediaStorage)
+	op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
+		WithCursorSealer(deps.CursorSealer).
+		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
+		WithMediaStore(mediaStore)
+	m.drainObservers = op.BindObservationDrain()
+	m.operator = customerPort{op}
+	if deps.Role == app.RoleBusinessAPI {
+		return
+	}
+	m.authority = authority.New(deps.TenantTx, st, turns)
+	if deps.TenantTx == nil || turns == nil || deps.WakeupEnqueuer == nil {
+		return
+	}
+	// Managed calls must retain their own deadline, not a shared batch's.
+	wake := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns).WithoutBatching()
+	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
+		WithCursorSealer(deps.CursorSealer).
+		WithManagedProviders(m.providerSvc)
+	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed}
+	drainCustomer, drainManaged := m.drainObservers, managed.BindObservationDrain()
+	m.drainObservers = func() {
+		drainCustomer()
+		drainManaged()
+	}
+}
+
 // New constructs the session module. Validate custom wakeup settings before use.
+// Invalid host roles and dedicated hosts configured as workers return nil.
 func New(cfg Config, deps Dependencies) *Module {
+	if !deps.Role.Valid() || (deps.Worker && deps.Role != app.RoleCombined) {
+		return nil
+	}
 	if deps.TenantTx == nil && deps.Pool != nil {
 		deps.TenantTx = deps.Pool
 	}
@@ -152,25 +283,36 @@ func New(cfg Config, deps Dependencies) *Module {
 		pool:           deps.Pool,
 		clientSvc:      clientSvc,
 		providerSvc:    providerSvc,
+		role:           deps.Role,
 		wakeupConfig:   wakeupConfig,
 		logger:         deps.Logger,
 		meterProvider:  deps.MeterProvider,
 		tracerProvider: deps.TracerProvider,
 	}
-	var turns *store.TurnStore
-	var enqueue domain.WakeupHandler
-	if deps.Redis.Enabled() && deps.WakeupEnqueuer != nil {
-		turns = store.NewTurnStore(deps.Redis)
-		enqueue = agentjobs.NewWakeupEnqueuer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts).Dispatch
+	turns, enqueue := configureTurns(m, deps)
+	var (
+		wakeups            *agentjobs.WakeupEnqueuer
+		timeoutEnq         *agentjobs.AwaitTimeoutEnqueuer
+		completionRelayEnq *agentjobs.CompletionRelayEnqueuer
+		dynamicRelayEnq    *agentjobs.DynamicEventRelayEnqueuer
+		systemDelivery     turncontrol.SystemDelivery
+	)
+	if turns != nil && deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer != nil {
+		wakeups = wakeupProducer(deps.WakeupEnqueuer, wakeupConfig.WakeupMaxAttempts, turns)
+		if deps.Worker {
+			wakeups.WithoutBatching()
+		}
+		timeoutEnq = agentjobs.NewAwaitTimeoutEnqueuer(deps.WakeupEnqueuer)
+		completionRelayEnq = agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
+		dynamicRelayEnq = agentjobs.NewDynamicEventRelayEnqueuer(deps.WakeupEnqueuer)
+		systemDelivery = turncontrol.NewSystemDeliverer(turns, wakeups.Dispatch)
+		m.systemDelivery = systemDelivery
 	}
 	if deps.Worker {
-		if turns != nil && enqueue != nil && deps.TenantTx != nil {
-			m.runner = runner.New(deps.TenantTx, st, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.WakeupWorkers)
-		}
+		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, dynamicRelayEnq, systemDelivery, wakeupConfig)
 	} else {
-		op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).WithCursorSealer(deps.CursorSealer)
-		m.drainObservers = op.BindObservationDrain()
-		m.operator = op
+		configureOperators(m, deps, st, turns, enqueue)
+		m.schedules = schedule.New(deps.TenantTx, st, deps.CursorSealer)
 	}
 	return m
 }
@@ -200,6 +342,25 @@ func (m *Module) Operator() sessionoperator.Service {
 	return m.operator
 }
 
+// ManagedAsks exposes only the in-process ask operations on execution hosts.
+// It returns nil without tenant storage, turn coordination or a wakeup producer.
+func (m *Module) ManagedAsks() sessionoperator.ManagedAsks {
+	if m == nil {
+		return nil
+	}
+	return m.managedAsks
+}
+
+// EventPublisher exposes the narrow external dynamic event publisher on worker assemblies
+// configured with a dedicated events database. Returns nil on API assemblies or when dynamic
+// events are disabled.
+func (m *Module) EventPublisher() eventbuspub.Publisher {
+	if m == nil || m.eventBus == nil {
+		return nil
+	}
+	return m.eventBus.Publisher()
+}
+
 // DrainObservers ends live observations without stopping any turns.
 func (m *Module) DrainObservers() {
 	if m != nil && m.drainObservers != nil {
@@ -212,15 +373,67 @@ func (m *Module) OnDrain() {
 	m.DrainObservers()
 }
 
-// RegisterPublic mounts the same provider and session services available to Go callers.
+// Close releases observers and metric callbacks even if turn shutdown timed out.
+func (m *Module) Close() error {
+	if m == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultModuleCloseTimeout)
+	defer cancel()
+	return m.CloseContext(ctx)
+}
+
+// CloseContext releases observers and metric callbacks, stopping active turns under ctx
+// unless an earlier shutdown drain already timed out.
+func (m *Module) CloseContext(ctx context.Context) error {
+	if m == nil {
+		return nil
+	}
+	m.DrainObservers()
+	// Join the module-owned drain even if an earlier waiter timed out.
+	if m.wakeupDrain != nil {
+		return errors.Join(m.wakeupDrain.Wait(context.WithoutCancel(ctx)), m.metrics.Close())
+	}
+	if m.drainTimedOut.Load() {
+		return m.metrics.Close()
+	}
+	if m.stopWakeupRunner != nil {
+		return errors.Join(m.stopWakeupRunner(context.WithoutCancel(ctx)), m.metrics.Close())
+	}
+	return errors.Join(
+		m.StopTurns(ctx),
+		m.stopBackgroundLoops(ctx),
+		m.drainCompletionIntentsFinal(ctx),
+		m.metrics.Close(),
+	)
+}
+
+// RegisterPublic mounts both customer surfaces unless the process has a dedicated role.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
-	if m == nil || m.providerSvc == nil {
+	m.RegisterBusiness(reg, router)
+	m.RegisterStreams(reg, router)
+}
+
+// RegisterBusiness mounts unary provider, chat and conversation RPCs.
+func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m == nil || m.role == app.RoleClientConnector || m.providerSvc == nil {
 		return
 	}
 	transport.NewHandler(m.providerSvc).RegisterPublic(reg, router)
 	if m.operator != nil {
-		transport.NewChatHandler(m.operator).RegisterPublic(reg, router)
+		transport.NewChatHandler(m.operator).RegisterBusiness(reg, router)
 	}
+	if m.schedules != nil {
+		transport.NewScheduleHandler(m.schedules).RegisterPublic(reg, router)
+	}
+}
+
+// RegisterStreams mounts only turn output and conversation subscriptions.
+func (m *Module) RegisterStreams(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if m == nil || m.role == app.RoleBusinessAPI || m.operator == nil {
+		return
+	}
+	transport.NewChatHandler(m.operator).RegisterStreams(reg, router)
 }
 
 // RolePermissions contributes tenant-scoped provider and chat permissions to IAM.
@@ -232,4 +445,191 @@ func (*Module) RolePermissions() app.RolePermissionSet {
 			"MEMBER": {public.PermProvidersRead, public.PermChatUse},
 		},
 	}
+}
+
+func (m *Module) initWorker(
+	deps Dependencies,
+	st *store.Store,
+	clientSvc *client.Service,
+	turns *store.TurnStore,
+	wakeups *agentjobs.WakeupEnqueuer,
+	timeoutEnq *agentjobs.AwaitTimeoutEnqueuer,
+	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
+	dynamicRelayEnq *agentjobs.DynamicEventRelayEnqueuer,
+	systemDelivery turncontrol.SystemDelivery,
+	wakeupConfig WakeupConfig,
+) {
+	if turns == nil || wakeups == nil || deps.TenantTx == nil {
+		return
+	}
+	enqueue := wakeups.Dispatch
+	workerStore := configureWorkerStore(st, deps.AgentEventsPool != nil, completionRelayEnq, dynamicRelayEnq)
+	eventsStore := store.NewEventStore()
+	var eventsTx eventbus.EventsTransactor
+	if deps.AgentEventsPool != nil {
+		eventsTx = deps.AgentEventsPool
+	}
+	m.eventBus = eventbus.New(eventsTx, eventsStore, systemDelivery, eventbus.Config{
+		Logger:                deps.Logger,
+		MeterProvider:         deps.MeterProvider,
+		Now:                   deps.Now,
+		AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
+	})
+	m.metrics = metrics.New(deps.MeterProvider, deps.Logger)
+	opts := []runner.Option{
+		runner.WithMetrics(m.metrics),
+		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
+		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
+		runner.WithMediaStore(media.NewStore(deps.MediaStorage)),
+		runner.WithACPBridge(deps.ACPBridge),
+		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
+		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
+	}
+	if deps.TenantTx != nil {
+		opts = append(opts, runner.WithAwaitAuthorizer(defaultAwaitAuthorizer(deps.TenantTx, workerStore)))
+	}
+	m.runner = runner.New(
+		deps.TenantTx, workerStore, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns,
+		opts...,
+	)
+	m.timeoutHandler = runner.NewAwaitTimeoutHandler(deps.TenantTx, workerStore, m.eventBus, systemDelivery, enqueue, deps.Now)
+	m.initBackgroundWorkers(deps, workerStore, eventsStore, systemDelivery, timeoutEnq, wakeups)
+}
+
+func (m *Module) initBackgroundWorkers(
+	deps Dependencies,
+	workerStore *store.Store,
+	eventsStore *store.EventStore,
+	systemDelivery turncontrol.SystemDelivery,
+	timeoutEnq *agentjobs.AwaitTimeoutEnqueuer,
+	wakeups *agentjobs.WakeupEnqueuer,
+) {
+	timerReader := resolveTimerReader(deps)
+	if deps.AuthorizeSchedule != nil && timerReader != nil {
+		m.scheduleWorker = &schedule.Worker{
+			Reader: timerReader, Pool: deps.TenantTx, Store: workerStore,
+			Delivery: systemDelivery, Authorize: deps.AuthorizeSchedule, Logger: deps.Logger,
+		}
+	}
+	if deps.AgentEventsPool != nil {
+		m.deliveryWorker = eventbus.NewDeliveryWorker(
+			deps.AgentEventsPool,
+			eventsStore,
+			systemDelivery,
+			eventbus.NewPrimaryWaitChecker(deps.TenantTx, workerStore),
+			eventbus.DeliveryWorkerConfig{
+				Logger:        deps.Logger,
+				MeterProvider: deps.MeterProvider,
+				Now:           deps.Now,
+			},
+		)
+		if deps.Pool != nil {
+			m.completionRelay = eventbus.NewCompletionRelay(
+				deps.Pool,
+				workerStore,
+				m.eventBus,
+				eventbus.RelayConfig{
+					Logger:        deps.Logger,
+					MeterProvider: deps.MeterProvider,
+					Now:           deps.Now,
+				},
+			)
+		}
+	}
+	m.completionRelayHandler = func(ctx context.Context, req domain.CompletionRelayRequest) error {
+		if m.completionRelay == nil {
+			return eventbus.ErrDynamicEventsDisabled
+		}
+		report, err := m.completionRelay.RelaySession(ctx, req.TenantID, req.SessionID)
+		if err != nil {
+			return err
+		}
+		if report.HitCap {
+			return kerneljobs.Snooze(completionRelayCapSnooze)
+		}
+		return nil
+	}
+	m.initDynamicEventRelay(deps, timerReader, workerStore, systemDelivery)
+	if timerReader != nil && timeoutEnq != nil {
+		m.timeoutScanner = runner.NewAwaitTimeoutScanner(
+			timerReader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
+			runner.AwaitTimeoutScannerConfig{Logger: deps.Logger, Now: deps.Now},
+		)
+	}
+}
+
+func (m *Module) initDynamicEventRelay(
+	deps Dependencies,
+	timerReader db.SystemReadRunner,
+	workerStore *store.Store,
+	systemDelivery turncontrol.SystemDelivery,
+) {
+	if deps.TenantTx != nil {
+		m.dynamicEventRelay = eventbus.NewDynamicEventRelay(
+			timerReader,
+			deps.TenantTx,
+			workerStore,
+			m.eventBus,
+			systemDelivery,
+			eventbus.DynamicRelayConfig{
+				Logger: deps.Logger,
+				Now:    deps.Now,
+			},
+		)
+	}
+	m.dynamicEventRelayHandler = func(ctx context.Context, req domain.DynamicEventRelayRequest) error {
+		if m.dynamicEventRelay == nil {
+			return eventbus.ErrDynamicRelayNotConfigured
+		}
+		err := m.dynamicEventRelay.RelayEvent(ctx, req.TenantID, req.EventID)
+		switch {
+		case errors.Is(err, eventbus.ErrOwnerWaitActive):
+			return kerneljobs.Snooze(dynamicRelayOwnerWaitSnooze)
+		case errors.Is(err, store.ErrTurnConflict):
+			return kerneljobs.Snooze(dynamicRelayConflictSnooze)
+		default:
+			return err
+		}
+	}
+}
+
+func resolveTimerReader(deps Dependencies) db.SystemReadRunner {
+	if deps.Pool == nil {
+		return nil
+	}
+	if deps.ScanTimersAsOwner && deps.AgentEventsPool == nil {
+		return ownerAwaitReader{pool: deps.Pool}
+	}
+	return deps.Pool
+}
+
+func configureWorkerStore(
+	st *store.Store,
+	eventsEnabled bool,
+	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
+	dynamicRelayEnq *agentjobs.DynamicEventRelayEnqueuer,
+) *store.Store {
+	workerStore := st
+	if eventsEnabled {
+		workerStore = st.WithCompletionIntentsEnabled(true)
+		if completionRelayEnq != nil {
+			workerStore = workerStore.WithCompletionRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID) error {
+				_, err := completionRelayEnq.EnqueueTx(ctx, tx, domain.CompletionRelayRequest{
+					TenantID:  tenantID,
+					SessionID: sessionID,
+				})
+				return err
+			})
+		}
+	}
+	if dynamicRelayEnq != nil {
+		workerStore = workerStore.WithDynamicEventRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, eventID string) error {
+			_, err := dynamicRelayEnq.EnqueueTx(ctx, tx, domain.DynamicEventRelayRequest{
+				TenantID: tenantID,
+				EventID:  eventID,
+			})
+			return err
+		})
+	}
+	return workerStore
 }

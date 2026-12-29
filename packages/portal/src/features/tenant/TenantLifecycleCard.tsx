@@ -8,6 +8,7 @@ import { tenantClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isStepUpCanceledError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
+import { TENANT_ID_HEADER } from '#shared/api/transport';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { useStepUp } from '#shared/auth/stepUpContext';
 import {
@@ -18,6 +19,7 @@ import {
 import { useSwitchTenant } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import {
+  getActiveTenantId,
   readUserLastTenantId,
   selectDefaultTenantId,
   setActiveTenantId,
@@ -79,17 +81,19 @@ export function TenantLifecycleCard({
   });
 
   const restoreTenantMutation = useMutation({
-    mutationFn: () => runWithStepUp(() => tenantClient.restoreTenant({})),
-    onSuccess(resp) {
+    mutationFn: (tenantId: string) =>
+      runWithStepUp(() => tenantClient.restoreTenant({}, { headers: { [TENANT_ID_HEADER]: tenantId } })),
+    onSuccess(resp, tenantId) {
+      if (!getActiveTenantId()) return;
       if (resp.tenant) {
         updateTenantInMyTenantsCache(queryClient, resp.tenant);
       }
-      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(activeTenantId) });
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(tenantId) });
       void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
-      toast.success(m.common_saved());
+      if (getActiveTenantId() === tenantId) toast.success(m.common_saved());
     },
-    onError(mutationError) {
-      if (isStepUpCanceledError(mutationError)) return;
+    onError(mutationError, tenantId) {
+      if (getActiveTenantId() !== tenantId || isStepUpCanceledError(mutationError)) return;
       toast.error(formatError(mutationError, m.common_unknownError()));
     },
   });
@@ -174,7 +178,9 @@ export function TenantLifecycleCard({
                 size="sm"
                 data-sentry-unmask=""
                 loading={restoreTenantMutation.isPending}
-                onClick={() => restoreTenantMutation.mutate()}
+                onClick={() => {
+                  if (activeTenantId) restoreTenantMutation.mutate(activeTenantId);
+                }}
               >
                 {m.tenant_restoreTenant()}
               </Button>

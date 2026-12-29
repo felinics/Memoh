@@ -15,20 +15,21 @@ import { Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
+import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
 import { useCurrentTenantQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
-import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
-import { QueryErrorState } from '#shared/ui/QueryErrorState';
-import { CatalogStatus, ModelPicker, ModelStatus } from './ModelPicker';
+import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
 import { ProviderEditor } from './ProviderEditor';
 import {
+  editableConfig,
   httpConfig,
   modelCatalogKey,
   protocolLabels,
   providerClient,
   providerKey,
   reconcileSavedCatalog,
+  supportsChat,
   useCatalogRefresh,
   useChatProviders,
   useHttpModel,
@@ -39,7 +40,7 @@ import {
   type SavedProvider,
 } from './providerApi';
 
-type Action = 'toggle' | 'probe' | 'delete';
+type Action = 'toggle' | 'probe' | 'probeAcp' | 'delete';
 type Panel =
   | { kind: 'edit'; provider?: LlmProvider }
   | { kind: 'probe'; provider: LlmProvider; selection?: ModelSelection }
@@ -50,6 +51,10 @@ interface ProbeResult {
   ok: boolean;
   model: string;
   elapsedMs: bigint;
+}
+interface AcpProbeResult {
+  acpProbed: true;
+  provider?: LlmProvider;
 }
 
 function canFillWindows(provider: LlmProvider) {
@@ -76,10 +81,21 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   const providers = useChatProviders();
   const tenant = useCurrentTenantQuery();
   const role = tenant.data?.myRole;
-  const roleConfirmed = tenant.isSuccess;
-  const writable = roleConfirmed && (role === 'OWNER' || role === 'ADMIN');
+  const manager = role === 'OWNER' || role === 'ADMIN';
+  const writable = tenant.isSuccess && manager;
   const { formatError } = usePortalErrorFormatter();
   const [panel, setPanel] = useState<Panel | null>(null);
+  const tenantError = queryError(tenant);
+  if (panel && !writable && panel.kind !== 'catalog') {
+    // Only an existing editor can survive a transient loss of role confirmation.
+    const paused = panel.kind === 'edit' && manager && tenant.isError;
+    if (!paused || isUnauthenticatedError(tenant.error) || isTenantAccessRevokedError(tenant.error)) setPanel(null);
+  }
+
+  function closePanel() {
+    setPanel((open) => (open === panel ? null : open));
+  }
+
   const fillProvider = panel?.kind === 'fill' && providers.data?.find(({ id }) => id === panel.providerId);
   const probe = useHttpModel(
     providers,
@@ -121,7 +137,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
 
   const { refresh, refreshing } = useCatalogRefresh(tenantId, userId, {
     onSuccess({ provider, filledContextWindows }, { providerId, modelsDevSource }) {
-      if (modelsDevSource) setPanel((open) => (open === panel ? null : open));
+      if (modelsDevSource) closePanel();
       if (!updateList(provider)) return;
       reloadCatalog(providerId);
       if (modelsDevSource) {
@@ -139,7 +155,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   });
 
   function saved(result: SavedProvider) {
-    setPanel((open) => (open === panel ? null : open));
+    closePanel();
     const { provider, providerId, discoverModels } = result;
     if (!updateList(provider, !providerId)) return;
     const id = provider?.id || providerId;
@@ -150,7 +166,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     }
   }
 
-  const execute = useProviderMutation<ActionInput, ProbeResult | SavedProvider | undefined>(
+  const execute = useProviderMutation<ActionInput, ProbeResult | AcpProbeResult | SavedProvider | undefined>(
     tenantId,
     async ({ action, providerId, enabled, model }, options) => {
       if (action === 'probe') {
@@ -160,6 +176,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           elapsedMs,
         } = await providerClient.probeProvider({ providerId, model }, options);
         return { ok, model: testedModel, elapsedMs };
+      }
+      if (action === 'probeAcp') {
+        const result = await providerClient.probeAcpProvider({ providerId }, options);
+        return { acpProbed: true, provider: result.provider };
       }
       if (action === 'delete') {
         await providerClient.deleteProvider({ providerId }, options);
@@ -171,15 +191,19 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     {
       onSuccess(result, { providerId }) {
         if (!result) {
-          setPanel((open) => (open === panel ? null : open));
+          closePanel();
           void queryClient.cancelQueries(listFilter);
           queryClient.setQueryData<LlmProvider[]>(listKey, (list) => list?.filter((item) => item.id !== providerId));
           queryClient.removeQueries({ queryKey: modelCatalogKey(tenantId, userId, providerId) });
           void queryClient.invalidateQueries(listFilter);
+        } else if ('acpProbed' in result) {
+          if (result.provider) updateList(result.provider);
+          reloadCatalog(providerId);
+          toast.success(m.chat_provider_acpProbed());
         } else if ('ok' in result) {
           if (result.ok) {
             toast.success(m.chat_provider_connected({ model: result.model, ms: String(result.elapsedMs) }));
-            setPanel((open) => (open === panel ? null : open));
+            closePanel();
           } else {
             toast.error(m.chat_provider_failed());
           }
@@ -194,7 +218,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   );
 
   function run(action: Action, provider: LlmProvider, model = '') {
-    if (!writable || execute.isPending || refreshing.includes(provider.id) || !httpConfig(provider)) return;
+    if (!writable || execute.isPending || refreshing.includes(provider.id) || !editableConfig(provider)) return;
     void execute.submit({ action, providerId: provider.id, enabled: provider.enabled, model });
   }
 
@@ -211,36 +235,17 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
       }
     >
       {(tenant.isPending || providers.isPending) && <Skeleton className="h-20 w-full" />}
-      {tenant.isError &&
-        (tenant.data ? (
-          <InlineRefreshErrorBanner
-            error={tenant.error}
-            retrying={tenant.isFetching}
-            onRetry={() => void tenant.refetch()}
-          />
-        ) : (
-          <QueryErrorState error={tenant.error} retrying={tenant.isFetching} onRetry={() => void tenant.refetch()} />
-        ))}
-      {providers.isError &&
-        (providers.data ? (
-          <InlineRefreshErrorBanner
-            error={providers.error}
-            retrying={providers.isFetching}
-            onRetry={() => void providers.refetch()}
-          />
-        ) : (
-          <QueryErrorState
-            error={providers.error}
-            retrying={providers.isFetching}
-            onRetry={() => void providers.refetch()}
-          />
-        ))}
+      {panel?.kind !== 'edit' && tenantError}
+      {queryError(providers)}
       {providers.data && (
         <ul className="divide-y divide-card-border rounded-[var(--radius-card)] border border-card-border bg-surface">
           {!providers.data.length && <li className="p-6 text-center text-sm text-ink-2">{m.chat_provider_empty()}</li>}
           {providers.data.map((provider) => {
             const config = httpConfig(provider);
-            const model = config?.value.defaultModel;
+            const editable = editableConfig(provider);
+            const acpCfg = provider.protocolConfig.case === 'acp' ? provider.protocolConfig.value : undefined;
+            const isAcp = !!acpCfg;
+            const model = config ? config.value.defaultModel : acpCfg?.defaultConfigOverrides['model'];
             const discovering = refreshing.includes(provider.id);
             const busy = execute.isPending || discovering;
             return (
@@ -253,57 +258,80 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     </Badge>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-[12.5px] text-ink-2">
-                    <span>
-                      {config
-                        ? labels[config.case]
-                        : provider.protocolConfig.case === 'acp'
-                          ? 'ACP'
-                          : m.chat_provider_unknown()}
-                    </span>
+                    <span>{config ? labels[config.case] : isAcp ? labels.acp : m.chat_provider_unknown()}</span>
                     {model && <span className="break-all font-mono">{model}</span>}
+                    {acpCfg && <span className="break-all font-mono">{acpCfg.command}</span>}
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
-                    {(!config || (roleConfirmed && !writable)) && <span>{m.chat_provider_readOnly()}</span>}
+                    {config && !provider.hasModelCatalog && (
+                      <span className="[overflow-wrap:anywhere]">{m.chat_model_noCatalog()}</span>
+                    )}
+                    {config &&
+                      provider.hasModelCatalog &&
+                      provider.models.length > 0 &&
+                      !provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) && (
+                        <span>{m.chat_model_window()}</span>
+                      )}
+                    {(!editable || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
                   </div>
                 </div>
-                {provider.protocolConfig.case === 'acp' && (
+                {isAcp && (
                   <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'catalog', provider })}>
                     {m.chat_provider_catalog()}
                   </Button>
                 )}
-                {writable && config && (
+                {writable && editable && (
                   <div className="flex flex-wrap gap-1">
                     <Button size="xs" disabled={busy} onClick={() => setPanel({ kind: 'edit', provider })}>
                       {m.common_edit()}
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={busy || !provider.enabled}
-                      loading={discovering}
-                      onClick={() => refresh({ providerId: provider.id })}
-                    >
-                      {m.chat_provider_refresh()}
-                    </Button>
-                    {canFillWindows(provider) && (
+                    {isAcp && (
                       <Button
                         size="xs"
                         variant="ghost"
-                        disabled={busy}
-                        onClick={() => setPanel({ kind: 'fill', providerId: provider.id })}
+                        disabled={busy || !provider.enabled}
+                        loading={
+                          execute.isPending &&
+                          execute.variables?.action === 'probeAcp' &&
+                          execute.variables?.providerId === provider.id
+                        }
+                        onClick={() => run('probeAcp', provider)}
                       >
-                        {m.chat_provider_fillWindows()}
+                        {m.chat_provider_acpProbe()}
                       </Button>
                     )}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={busy || !provider.enabled}
-                      onClick={() => setPanel({ kind: 'probe', provider })}
-                    >
-                      {m.chat_provider_probe()}
-                    </Button>
+                    {config && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy || !provider.enabled}
+                          loading={discovering}
+                          onClick={() => refresh({ providerId: provider.id })}
+                        >
+                          {m.chat_provider_refresh()}
+                        </Button>
+                        {canFillWindows(provider) && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setPanel({ kind: 'fill', providerId: provider.id })}
+                          >
+                            {m.chat_provider_fillWindows()}
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy || !provider.enabled}
+                          onClick={() => setPanel({ kind: 'probe', provider })}
+                        >
+                          {m.chat_provider_probe()}
+                        </Button>
+                      </>
+                    )}
                     <Button
                       size="xs"
                       variant="ghost"
@@ -332,8 +360,14 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           })}
         </ul>
       )}
-      {writable && panel?.kind === 'edit' && (
-        <ProviderEditor tenantId={tenantId} provider={panel.provider} onClose={() => setPanel(null)} onSaved={saved} />
+      {panel?.kind === 'edit' && (
+        <ProviderEditor
+          tenantId={tenantId}
+          provider={panel.provider}
+          refreshError={tenantError}
+          onClose={closePanel}
+          onSaved={saved}
+        />
       )}
       {writable && panel?.kind === 'delete' && (
         <AlertDialog
@@ -343,18 +377,16 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           detail={panel.provider.displayName}
           confirmLabel={m.common_delete()}
           loading={execute.isPending}
-          onOpenChange={(open) => {
-            if (!open) setPanel(null);
-          }}
+          onOpenChange={(open) => !open && closePanel()}
           onConfirm={() => run('delete', panel.provider)}
         />
       )}
-      {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={() => setPanel(null)} />}
+      {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={closePanel} />}
       {writable && fillProvider && canFillWindows(fillProvider) && (
         <FillContextWindows
           provider={fillProvider}
           busy={execute.isPending || refreshing.includes(fillProvider.id)}
-          close={() => setPanel(null)}
+          close={closePanel}
           onFill={(modelsDevSource) => refresh({ providerId: fillProvider.id, modelsDevSource })}
         />
       )}
@@ -364,9 +396,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           title={m.chat_provider_probe()}
           description={panel.provider.displayName}
           loading={execute.isPending}
-          onOpenChange={(open) => {
-            if (!open && !execute.isPending) setPanel(null);
-          }}
+          onOpenChange={(open) => !open && closePanel()}
         >
           <DialogBody>
             <FieldStack label={m.chat_provider_probeModel()} htmlFor={modelInputId} hint={m.chat_provider_probeHint()}>
@@ -381,7 +411,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
             </FieldStack>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" disabled={execute.isPending} onClick={() => setPanel(null)}>
+            <Button variant="ghost" disabled={execute.isPending} onClick={closePanel}>
               {m.common_cancel()}
             </Button>
             <Button
@@ -423,9 +453,7 @@ function FillContextWindows({
       description={provider.displayName}
       mobilePresentation="sheet"
       loading={busy}
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
-      }}
+      onOpenChange={(open) => !open && close()}
     >
       <form
         className="flex min-h-0 flex-col"

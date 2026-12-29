@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// Recent projection of one terminal execution attempt, without command text,
+// input, output, or historical logs.
+message Execution {
+  // Use this execution TypeID (exec_<base32>) for process operations.
+  // It grants no access to the process or its output.
+  string execution_id = 1;
+  string workspace_id = 2;
+  reserved 3, 7, 15;
+  reserved "kill_requested", "interactive";
+  // Initiating user's TypeID. Omitted for personal access tokens and tenant API keys.
+  optional string initiator_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+  ExecutionPhase phase = 6;
+  // Loss of access does not prove that the process exited.
+  bool access_revoked = 8;
+  optional google.protobuf.Timestamp finished_at = 9;
+  optional int32 exit_code = 10;
+  optional string signal = 11;
+  ExecutionExitKind exit_kind = 12;
+  ExecutionTerminationReason termination_reason = 13;
+  // Public label supplied at launch, never inferred from the command.
+  optional string display_name = 14;
+}
+
+enum ExecutionPhase {
+  EXECUTION_PHASE_UNSPECIFIED = 0;
+  EXECUTION_PHASE_REGISTERED = 1;
+  EXECUTION_PHASE_START_UNCONFIRMED = 2;
+  // Startup was confirmed and no outcome is recorded. This is not a liveness check.
+  EXECUTION_PHASE_RUNNING = 3;
+  EXECUTION_PHASE_FINISHED = 4;
+  // The outcome is unavailable. The process may still be running.
+  EXECUTION_PHASE_OUTCOME_UNKNOWN = 5;
+}
+
+enum ExecutionExitKind {
+  EXECUTION_EXIT_KIND_UNSPECIFIED = 0;
+  EXECUTION_EXIT_KIND_EXIT = 1;
+  EXECUTION_EXIT_KIND_SIGNAL = 2;
+  EXECUTION_EXIT_KIND_NOT_STARTED = 3;
+  EXECUTION_EXIT_KIND_DIED = 4;
+  EXECUTION_EXIT_KIND_UNKNOWN = 5;
+}
+
+enum ExecutionTerminationReason {
+  EXECUTION_TERMINATION_REASON_UNSPECIFIED = 0;
+  EXECUTION_TERMINATION_REASON_KILL = 1;
+  EXECUTION_TERMINATION_REASON_TIMEOUT = 2;
+  EXECUTION_TERMINATION_REASON_CANCELED = 3;
+  EXECUTION_TERMINATION_REASON_START_FAILED = 4;
+  reserved 5, 6;
+  reserved "EXECUTION_TERMINATION_REASON_OUT_OF_MEMORY", "EXECUTION_TERMINATION_REASON_MEMORY_SATURATED";
+}
+
+message ListExecutionsRequest {
+  string workspace_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message ListExecutionsResponse {
+  repeated Execution items = 1;
+  string next_page_token = 2;
+  string prev_page_token = 3;
+}
+message GetExecutionRequest {
+  string workspace_id = 1;
+  string execution_id = 2;
+}
+message GetExecutionResponse {
+  Execution execution = 1;
+}
+
+service ExecutionService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+  rpc GetExecution(GetExecutionRequest) returns (GetExecutionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+}

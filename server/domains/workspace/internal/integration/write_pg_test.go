@@ -2,13 +2,17 @@ package integration_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"testing"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	service "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 // writeReply is what the daemon port returns for one attempt.
@@ -17,88 +21,87 @@ type writeReply struct {
 	err     error
 }
 
-func TestWriteReportsWhetherTheInputWasApplied(t *testing.T) {
+func TestWriteSendsOnceWithoutRetrying(t *testing.T) {
 	t.Parallel()
-	unanswered := writeReply{outcome: domain.WriteUnknown}
-	offline := writeReply{err: service.ErrNotConnected}
 	for name, tc := range map[string]struct {
-		replies      []writeReply
-		want         domain.WriteOutcome
-		wantCode     string
-		wantAttempts int
+		reply    writeReply
+		wantErr  error
+		wantCode string
 	}{
-		"applied":                            {replies: []writeReply{{outcome: domain.WriteOK}}, want: domain.WriteOK, wantAttempts: 1},
-		"process has ended":                  {replies: []writeReply{{outcome: domain.WriteFailed}}, want: domain.WriteFailed, wantAttempts: 1},
-		"reply lost, then confirmed":         {replies: []writeReply{unanswered, {outcome: domain.WriteOK}}, want: domain.WriteOK, wantAttempts: 2},
-		"reply lost, then offline":           {replies: []writeReply{unanswered, offline, offline}, want: domain.WriteUnknown, wantAttempts: 3},
-		"never answered":                     {replies: []writeReply{unanswered, unanswered, unanswered}, want: domain.WriteUnknown, wantAttempts: 3},
-		"daemon restarted":                   {replies: []writeReply{{err: service.ErrBootChanged}}, want: domain.WriteUnknown, wantAttempts: 1},
-		"reply lost, then daemon restarted":  {replies: []writeReply{unanswered, {err: service.ErrBootChanged}}, want: domain.WriteUnknown, wantAttempts: 2},
-		"never sent":                         {replies: []writeReply{offline, offline, offline}, wantCode: public.CodeDaemonFailed, wantAttempts: 3},
-		"never sent, then the process ended": {replies: []writeReply{offline, {outcome: domain.WriteFailed}}, want: domain.WriteFailed, wantAttempts: 2},
+		"applied":          {reply: writeReply{outcome: domain.WriteOK}},
+		"not applied":      {reply: writeReply{outcome: domain.WriteFailed}, wantErr: io.ErrClosedPipe},
+		"unknown outcome":  {reply: writeReply{outcome: domain.WriteUnknown}, wantErr: public.ErrOutcomeUnknown},
+		"daemon restarted": {reply: writeReply{err: service.ErrBootChanged}, wantErr: public.ErrWorkspaceRestarted},
+		"offline":          {reply: writeReply{err: service.ErrNotConnected}, wantErr: public.ErrWorkspaceOffline},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f, tenantID := newFixture(t), uuid.NewV7()
 			w := f.createWorkspace(t, tenantID)
-			id := domain.NewTerminalID()
-			f.daemon.pty = true
-			record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
-			if launchErr != nil {
-				t.Fatal(launchErr)
+			ctx := tenantMember(t.Context(), tenantID)
+			exec, err := f.svc.Launch(ctx, service.LaunchInput{
+				TenantID: tenantID, WorkspaceID: w.ID, ExecutionID: domain.NewExecutionID(), Script: "cat",
+			})
+			if err != nil {
+				t.Fatal(err)
 			}
-			f.daemon.writeReplies = tc.replies
-			writeID := uuid.NewV7()
-			got, err := f.svc.SendPTYInput(t.Context(), record, writeID, []byte("yes\n"))
-			if tc.wantCode != "" {
+			f.daemon.writeReplies = []writeReply{tc.reply}
+			err = f.svc.SendInput(ctx, spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: exec.ID}, []byte("yes\n"))
+			switch {
+			case tc.wantCode != "":
 				_ = apperrtest.RequireCode(t, err, tc.wantCode)
-			} else if err != nil || got != tc.want {
-				t.Fatalf("WriteStdin = (%q, %v), want %q", got, err, tc.want)
-			}
-			if len(f.daemon.writes) != tc.wantAttempts {
-				t.Fatalf("attempts = %d, want %d", len(f.daemon.writes), tc.wantAttempts)
-			}
-			for _, req := range f.daemon.writes {
-				if req.WriteID != writeID || req.BootSequence != f.daemon.bootSequence || string(req.Data) != "yes\n" {
-					t.Fatalf("attempt = %+v, want the same write ID and the bound boot", req)
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("SendInput err = %v, want %v", err, tc.wantErr)
 				}
+			case err != nil:
+				t.Fatalf("SendInput err = %v, want nil", err)
+			}
+			if len(f.daemon.writes) != 1 {
+				t.Fatalf("attempts = %d, want 1", len(f.daemon.writes))
+			}
+			req := f.daemon.writes[0]
+			if req.WriteID == uuid.Nil() || req.ExecutionID != exec.ID || req.BootSequence != f.daemon.bootSequence || string(req.Data) != "yes\n" {
+				t.Fatalf("attempt = %+v", req)
 			}
 		})
 	}
 }
 
-func TestWriteRejectsInvalidInputAndOtherTenants(t *testing.T) {
+func TestWriteRejectsInvalidInputOtherInitiatorsAndOtherTenants(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	id := domain.NewTerminalID()
-	f.daemon.pty = true
-	record, launchErr := f.svc.Launch(teamManager(t.Context(), tenantID), service.LaunchInput{TenantID: tenantID, WorkspaceID: w.ID, TerminalID: id, Argv: []string{"sh"}, PTY: domain.PTYSize{Rows: 24, Cols: 80}})
-	if launchErr != nil {
-		t.Fatal(launchErr)
+	id := domain.NewExecutionID()
+	ctx := tenantMember(t.Context(), tenantID)
+	if _, err := f.svc.Launch(ctx, service.LaunchInput{
+		TenantID: tenantID, WorkspaceID: w.ID, ExecutionID: id, Script: "sh",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for name, input := range map[string]struct {
-		id   uuid.UUID
-		data []byte
-	}{
-		"no write ID": {uuid.Nil(), []byte("x")}, "no data": {uuid.NewV7(), nil}, "too long": {uuid.NewV7(), make([]byte, domain.MaxWriteBytes+1)},
-	} {
-		_, err := f.svc.SendPTYInput(t.Context(), record, input.id, input.data)
-		if err == nil {
-			t.Fatal("accepted " + name)
-		}
-		_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+	key := spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: id}
+	if err := f.svc.SendInput(ctx, key, nil); err != nil {
+		t.Fatalf("empty input should be a no-op: %v", err)
 	}
-	_, err := f.svc.GetTerminal(t.Context(), service.GetTerminalInput{TenantID: uuid.NewV7(), TerminalID: id})
+	if err := f.svc.SendInput(ctx, key, make([]byte, domain.MaxWriteBytes+1)); !errors.Is(err, public.ErrUnsupported) {
+		t.Fatalf("oversized input err = %v, want ErrUnsupported", err)
+	}
+	err := f.svc.SendInput(tenantMember(t.Context(), tenantID), key, []byte("x"))
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	_, err = f.svc.GetExecutionRecord(t.Context(), service.GetExecutionRecordInput{
+		TenantID: uuid.NewV7(), WorkspaceID: w.ID, ExecutionID: id,
+	})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(f.daemon.writes) != 0 {
-		t.Fatal("a refused write was sent")
+		t.Fatalf("a refused write was sent: %+v", f.daemon.writes)
 	}
 }
 
 // WriteStdin records the attempt and returns the next configured reply.
 func (f *fakeDaemon) WriteStdin(_ context.Context, req service.WriteRequest) (domain.WriteOutcome, error) {
 	f.writes = append(f.writes, req)
-	reply := f.writeReplies[len(f.writes)-1]
-	return reply.outcome, reply.err
+	if len(f.writeReplies) == 0 {
+		return domain.WriteOK, nil
+	}
+	return f.writeReplies[len(f.writes)-1].outcome, f.writeReplies[len(f.writes)-1].err
 }

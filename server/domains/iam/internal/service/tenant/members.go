@@ -2,6 +2,7 @@ package tenant
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -167,49 +169,52 @@ func (s *Service) LeaveTenant(ctx context.Context, in public.TenantActor) error 
 	})
 }
 
-// MemberAccessTx reads role permissions and ownership from the same membership.
-func (s *Service) MemberAccessTx(ctx context.Context, r db.Reader, actor public.TenantActor) (public.MemberAccess, error) {
-	tenant, err := s.store.GetTenantByID(ctx, r, actor.TenantID)
-	if shared.HasCode(err, public.CodeTenantNotFound) {
-		return public.MemberAccess{}, nil
-	}
-	if err != nil {
-		return public.MemberAccess{}, err
-	}
-	if !domain.RehydrateTenant(tenant, nil).IsVisible() {
-		return public.MemberAccess{}, nil
-	}
-	return s.memberAccess(ctx, r, actor)
-}
-
-func (s *Service) memberAccess(ctx context.Context, r db.Reader, actor public.TenantActor) (public.MemberAccess, error) {
-	member, err := s.store.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
-	if shared.HasCode(err, public.CodeMemberNotFound) {
-		return public.MemberAccess{}, nil
-	}
-	if err != nil {
-		return public.MemberAccess{}, err
-	}
-	// Keep the role visible for access administration during a temporary suspension.
-	return public.MemberAccess{Active: member.UserStatus == public.UserActive, Owner: s.policy.IsOwnerRole(member.Role), Permissions: s.policy.RolePermissions(member.Role)}, nil
-}
-
-// LockMembersTx uses the same tenant lock as removal and account erasure.
-// Read the members after acquiring the lock to observe a preceding removal.
-func (s *Service) LockMembersTx(ctx context.Context, tx db.Tx, tenant public.TenantID, users ...public.UserID) (bool, error) {
-	if len(users) == 0 {
+// HasMemberPermissionTx checks the active member's role without locking the tenant.
+func (s *Service) HasMemberPermissionTx(ctx context.Context, r db.Reader, actor public.TenantActor, required authctx.Permission) (bool, error) {
+	if required == "" {
 		return false, nil
 	}
-	if _, err := s.lockTenant(ctx, tx, tenant); err != nil {
+	role, err := s.activeMemberRole(ctx, r, actor)
+	return role != "" && slices.Contains(s.policy.RolePermissions(role), required), err
+}
+
+// LockMemberForPermissionTx serializes the check with member removal and tenant suspension.
+func (s *Service) LockMemberForPermissionTx(ctx context.Context, tx db.Tx, actor public.TenantActor, required authctx.Permission) (bool, error) {
+	if required == "" {
+		return false, nil
+	}
+	if _, err := s.lockTenant(ctx, tx, actor.TenantID); err != nil {
+		if shared.HasCode(err, public.CodeTenantNotFound) {
+			return false, nil
+		}
 		return false, err
 	}
-	for _, id := range users {
-		member, err := s.memberAccess(ctx, tx, public.TenantActor{TenantID: tenant, ActorID: id})
-		if err != nil || !member.Active {
-			return false, err
-		}
+	// A separate statement sees membership changes committed while we waited for the lock.
+	role, err := s.activeRoleInVisibleTenant(ctx, tx, actor)
+	return role != "" && slices.Contains(s.policy.RolePermissions(role), required), err
+}
+
+// An empty role means there is no active membership in a visible tenant.
+func (s *Service) activeMemberRole(ctx context.Context, r db.Reader, actor public.TenantActor) (public.Role, error) {
+	tenant, err := s.store.GetTenantByID(ctx, r, actor.TenantID)
+	if shared.HasCode(err, public.CodeTenantNotFound) {
+		return "", nil
 	}
-	return true, nil
+	if err != nil || !domain.RehydrateTenant(tenant, nil).IsVisible() {
+		return "", err
+	}
+	return s.activeRoleInVisibleTenant(ctx, r, actor)
+}
+
+func (s *Service) activeRoleInVisibleTenant(ctx context.Context, r db.Reader, actor public.TenantActor) (public.Role, error) {
+	member, err := s.store.GetTenantMember(ctx, r, actor.TenantID, actor.ActorID)
+	if shared.HasCode(err, public.CodeMemberNotFound) {
+		return "", nil
+	}
+	if err != nil || member.UserStatus != public.UserActive {
+		return "", err
+	}
+	return member.Role, nil
 }
 
 // RemoveMemberTx deletes a tenant membership, runs registered member-removal hooks in order,

@@ -15,47 +15,86 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
-// CommitType constants store the 18 coarse-grained index categories persisted in
-// public.agent_session_commits.commit_type.
 const (
-	// CommitTypeIndexEventSteer marks user inputs and external wakeup events routed through steer.
-	CommitTypeIndexEventSteer CommitType = "IndexEvent.Steer"
-	// CommitTypeIndexEventNoSteer marks top-level non-steering side effects and notices.
-	CommitTypeIndexEventNoSteer CommitType = "IndexEvent.NoSteer"
+	// NoticeUnset omits system_notice on the wire and only excludes exact LegacyRevertNoticeText from trim history.
+	NoticeUnset NoticeState = iota
+	// NoticeNormal encodes explicit "system_notice": false so ordinary notes stay distinct from legacy revert notices.
+	NoticeNormal
+	// NoticeSystem encodes explicit "system_notice": true for system notices excluded from customer display and trim history.
+	NoticeSystem
+)
+
+// CommitType constants store the index categories persisted in
+// public.agent_session_commits.commit_type, including fine-grained event subtypes
+// and legacy coarse parent categories preserved for historical rows.
+const (
+	// CommitTypeIndexEventSteer is the legacy coarse category for steering index events.
+	CommitTypeIndexEventSteer = CommitType(op.HistoryIndexEventSteer)
+	// CommitTypeIndexEventSteerUserMessage marks a genuine user multimodal message steer event.
+	CommitTypeIndexEventSteerUserMessage = CommitType(op.HistoryIndexEventSteerUserMessage)
+	// CommitTypeIndexEventSteerAskUserAnswered marks a user answer to an ask-user form.
+	CommitTypeIndexEventSteerAskUserAnswered = CommitType(op.HistoryIndexEventSteerAskUserAnswered)
+	// CommitTypeIndexEventSteerSchedule marks a fired schedule trigger steer event.
+	CommitTypeIndexEventSteerSchedule = CommitType(op.HistoryIndexEventSteerSchedule)
+	// CommitTypeIndexEventSteerImEvent marks an external IM or webhook steer event.
+	CommitTypeIndexEventSteerImEvent = CommitType(op.HistoryIndexEventSteerImEvent)
+	// CommitTypeIndexEventSteerSubagentCompleted marks a child session completion steer event.
+	CommitTypeIndexEventSteerSubagentCompleted = CommitType(op.HistoryIndexEventSteerSubagentCompleted)
+	// CommitTypeIndexEventSteerSubagentAsk marks a child session question steer event.
+	CommitTypeIndexEventSteerSubagentAsk = CommitType(op.HistoryIndexEventSteerSubagentAsk)
+	// CommitTypeIndexEventSteerTurnAborted marks an explicit abort notice replayed to the model.
+	CommitTypeIndexEventSteerTurnAborted = CommitType(op.HistoryIndexEventSteerTurnAborted)
+	// CommitTypeIndexEventNoSteer is the legacy coarse category for non-steering index events.
+	CommitTypeIndexEventNoSteer = CommitType(op.HistoryIndexEventNoSteer)
+	// CommitTypeIndexEventNoSteerProgressNote marks a non-steering progress note or system notice.
+	CommitTypeIndexEventNoSteerProgressNote = CommitType(op.HistoryIndexEventNoSteerProgressNote)
+	// CommitTypeIndexEventNoSteerSubagentCreated marks a non-steering child session creation record.
+	CommitTypeIndexEventNoSteerSubagentCreated = CommitType(op.HistoryIndexEventNoSteerSubagentCreated)
+	// CommitTypeIndexEventNoSteerCompactionRejected marks a non-steering manual compaction rejection notice.
+	CommitTypeIndexEventNoSteerCompactionRejected = CommitType(op.HistoryIndexEventNoSteerCompactionRej)
+	// CommitTypeIndexEventNoSteerFailureNotice marks a UI-only failure or cancellation notice.
+	CommitTypeIndexEventNoSteerFailureNotice = CommitType(op.HistoryIndexEventNoSteerFailureNotice)
 	// CommitTypeAssistantMessageCommentary marks interim assistant commentary rendered top-level.
-	CommitTypeAssistantMessageCommentary CommitType = "AssistantMessage.Commentary"
+	CommitTypeAssistantMessageCommentary = CommitType(op.HistoryAssistantMessageCommentary)
 	// CommitTypeAssistantMessageFinal marks the final assistant reply for a turn.
-	CommitTypeAssistantMessageFinal CommitType = "AssistantMessage.Final"
+	CommitTypeAssistantMessageFinal = CommitType(op.HistoryAssistantMessageFinal)
 	// CommitTypeCompactionPoint marks a new context-window replay boundary.
-	CommitTypeCompactionPoint CommitType = "CompactionPoint"
+	CommitTypeCompactionPoint = CommitType(op.HistoryCompactionPoint)
 	// CommitTypeContinuation marks a remote provider continuation identifier or explicit invalidation.
-	CommitTypeContinuation CommitType = "Continuation"
+	CommitTypeContinuation = CommitType(op.HistoryContinuation)
 	// CommitTypeCompletedSuccess marks a clean turn completion lifecycle anchor.
-	CommitTypeCompletedSuccess CommitType = "Completed.Success"
+	CommitTypeCompletedSuccess = CommitType(op.HistoryCompletedSuccess)
 	// CommitTypeCompletedFailure marks a failed or cancelled turn lifecycle anchor.
-	CommitTypeCompletedFailure CommitType = "Completed.Failure"
+	CommitTypeCompletedFailure = CommitType(op.HistoryCompletedFailure)
 	// CommitTypeResume marks an explicit resume lifecycle anchor.
-	CommitTypeResume CommitType = "Resume"
+	CommitTypeResume = CommitType(op.HistoryResume)
 	// CommitTypeWorkCompletedTool marks a paired tool call and result collapsed in work groups.
-	CommitTypeWorkCompletedTool CommitType = "Work.CompletedTool"
-	// CommitTypeWorkEvent marks a process-level wakeup event collapsed in work groups.
-	CommitTypeWorkEvent CommitType = "Work.Event"
+	CommitTypeWorkCompletedTool = CommitType(op.HistoryWorkCompletedTool)
+	// CommitTypeWorkEvent is the legacy coarse category for process-level work events.
+	CommitTypeWorkEvent = CommitType(op.HistoryWorkEvent)
+	// CommitTypeWorkEventExecutionUpdated marks an execution update event collapsed in work groups.
+	CommitTypeWorkEventExecutionUpdated = CommitType(op.HistoryWorkEventExecutionUpdated)
+	// CommitTypeWorkEventDynamicEventObserved marks an observed dynamic wait event collapsed in work groups.
+	CommitTypeWorkEventDynamicEventObserved = CommitType(op.HistoryWorkEventDynamicEventObserved)
+	// CommitTypeWorkEventAwaitTimedOut marks an await timeout event collapsed in work groups.
+	CommitTypeWorkEventAwaitTimedOut = CommitType(op.HistoryWorkEventAwaitTimedOut)
 	// CommitTypeWorkReasoning marks model reasoning output (visible or provider-encrypted).
-	CommitTypeWorkReasoning CommitType = "Work.Reasoning"
+	CommitTypeWorkReasoning = CommitType(op.HistoryWorkReasoning)
 	// CommitTypeWorkUnknown marks an unrecognized native provider item preserved losslessly.
-	CommitTypeWorkUnknown CommitType = "Work.Unknown"
+	CommitTypeWorkUnknown = CommitType(op.HistoryWorkUnknown)
 	// CommitTypeSnapshotLlmSettings marks an effective LLM execution configuration snapshot.
-	CommitTypeSnapshotLlmSettings CommitType = "Snapshot.LlmSettings"
+	CommitTypeSnapshotLlmSettings = CommitType(op.HistorySnapshotLlmSettings)
 	// CommitTypeSnapshotPendingTools marks the current snapshot of pending tool and await calls.
-	CommitTypeSnapshotPendingTools CommitType = "Snapshot.PendingTools"
+	CommitTypeSnapshotPendingTools = CommitType(op.HistorySnapshotPendingTools)
 	// CommitTypeSnapshotAskUser marks the current state of pending and answered ask-user forms.
-	CommitTypeSnapshotAskUser CommitType = "Snapshot.AskUser"
+	CommitTypeSnapshotAskUser = CommitType(op.HistorySnapshotAskUser)
 	// CommitTypeLogProviderRequest marks token usage and latency telemetry for a provider call.
-	CommitTypeLogProviderRequest CommitType = "Log.ProviderRequest"
+	CommitTypeLogProviderRequest = CommitType(op.HistoryLogProviderRequest)
 	// CommitTypeLogOther marks auxiliary diagnostic, observation, and retry logs excluded from model replay.
-	CommitTypeLogOther CommitType = "Log.Other"
+	CommitTypeLogOther = CommitType(op.HistoryLogOther)
 )
 
 // Discriminated payload.type values for leaf commit subtypes.
@@ -77,6 +116,8 @@ const (
 
 	// PayloadTypeProgressNote identifies a non-steering progress note or system notice.
 	PayloadTypeProgressNote = "IndexEvent.NoSteer.ProgressNote"
+	// LegacyRevertNoticeText is the text emitted by older revert notices that lacked an explicit system_notice flag.
+	LegacyRevertNoticeText = "History reverted."
 	// PayloadTypeSubagentCreated identifies a non-steering child session creation record.
 	PayloadTypeSubagentCreated = "IndexEvent.NoSteer.SubagentCreated"
 	// PayloadTypeCompactionRejected identifies a non-steering manual compaction rejection notice.
@@ -100,8 +141,8 @@ const (
 	// PayloadTypeContinuationInvalid identifies an explicit remote continuation invalidation marker.
 	PayloadTypeContinuationInvalid = "Continuation.Invalid"
 
-	// PayloadTypeTerminalExited identifies a terminal exit process wakeup event.
-	PayloadTypeTerminalExited = "Work.Event.TerminalExited"
+	// PayloadTypeExecutionUpdated identifies a change to the original execution's result.
+	PayloadTypeExecutionUpdated = "Work.Event.ExecutionUpdated"
 	// PayloadTypeDynamicEventObserved identifies an observed dynamic wait event delivered as work.
 	PayloadTypeDynamicEventObserved = "Work.Event.DynamicEventObserved"
 	// PayloadTypeAwaitTimedOut identifies an await timeout signal delivered as work.
@@ -123,6 +164,16 @@ const (
 	FailureKindFailed FailureKind = "failed"
 	// FailureKindCancelled indicates an explicit stop or cancellation.
 	FailureKindCancelled FailureKind = "cancelled"
+)
+
+// ToolSettlementKind classifies how a pending tool call was settled for budget accounting.
+const (
+	// SettlementExecuted marks a tool call that was actually executed (including tool errors).
+	SettlementExecuted ToolSettlementKind = "executed"
+	// SettlementCancelled marks a tool call cleared by stop, recovery, or revert without execution.
+	SettlementCancelled ToolSettlementKind = "cancelled"
+	// SettlementInterrupted marks an await call interrupted by new user input.
+	SettlementInterrupted ToolSettlementKind = "interrupted"
 )
 
 // AbortReason classifies why an execution turn was aborted or failed.
@@ -171,12 +222,20 @@ const (
 const (
 	// PendingCallKindTool identifies an ordinary synchronous or parallel tool invocation.
 	PendingCallKindTool PendingCallKind = "tool"
-	// PendingCallKindSpawnTerminal identifies a two-phase terminal spawn invocation.
-	PendingCallKindSpawnTerminal PendingCallKind = "spawn_terminal"
-	// PendingCallKindSpawnTerminalAwait identifies an upgraded await on a running spawned terminal.
-	PendingCallKindSpawnTerminalAwait PendingCallKind = "spawn_terminal_await"
-	// PendingCallKindAwaitEvent identifies a generic asynchronous event await invocation.
+	// PendingCallKindStartExecution identifies a request to start a workspace execution.
+	PendingCallKindStartExecution PendingCallKind = "spawn_script"
+	// PendingCallKindAwaitExecution follows the original start without dispatching it again.
+	PendingCallKindAwaitExecution PendingCallKind = "await_execution"
+	// PendingCallKindAwaitEvent requests an update on an existing execution.
 	PendingCallKindAwaitEvent PendingCallKind = "await_event"
+	// PendingCallKindReadOutput reads an existing execution without registering a wait.
+	PendingCallKindReadOutput PendingCallKind = "read_output"
+	// PendingCallKindWriteStdin writes verbatim UTF-8 input to an active execution.
+	PendingCallKindWriteStdin PendingCallKind = "write_stdin"
+	// PendingCallKindStopExecution requests a stop without waiting for exit.
+	PendingCallKindStopExecution PendingCallKind = "stop_execution"
+	// PendingCallKindApplyPatch changes project files without creating an execution.
+	PendingCallKindApplyPatch PendingCallKind = "apply_patch"
 )
 
 // AskUserStatus represents the two-state lifecycle of an AskUserEntry record.
@@ -204,30 +263,49 @@ const (
 )
 
 var (
-	knownCommitTypes = map[CommitType]struct{}{
-		CommitTypeIndexEventSteer:            {},
-		CommitTypeIndexEventNoSteer:          {},
-		CommitTypeAssistantMessageCommentary: {},
-		CommitTypeAssistantMessageFinal:      {},
-		CommitTypeCompactionPoint:            {},
-		CommitTypeContinuation:               {},
-		CommitTypeCompletedSuccess:           {},
-		CommitTypeCompletedFailure:           {},
-		CommitTypeResume:                     {},
-		CommitTypeWorkCompletedTool:          {},
-		CommitTypeWorkEvent:                  {},
-		CommitTypeWorkReasoning:              {},
-		CommitTypeWorkUnknown:                {},
-		CommitTypeSnapshotLlmSettings:        {},
-		CommitTypeSnapshotPendingTools:       {},
-		CommitTypeSnapshotAskUser:            {},
-		CommitTypeLogProviderRequest:         {},
-		CommitTypeLogOther:                   {},
+	// ErrNativeNUL signals that JSONB storage would change a provider identity or replay value.
+	ErrNativeNUL = errors.New("agentcore: native value contains NUL")
+
+	indexEventSteerCommitTypes = []CommitType{
+		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
+	}
+
+	indexEventNoSteerCommitTypes = []CommitType{
+		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
+	}
+
+	workEventCommitTypes = []CommitType{
+		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
 	}
 
 	topLevelCommitTypes = []CommitType{
 		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
 		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
 		CommitTypeAssistantMessageCommentary,
 		CommitTypeAssistantMessageFinal,
 		CommitTypeCompactionPoint,
@@ -236,12 +314,22 @@ var (
 	workCommitTypes = []CommitType{
 		CommitTypeWorkCompletedTool,
 		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
 		CommitTypeWorkReasoning,
 		CommitTypeWorkUnknown,
 	}
 
 	stateHistoryCommitTypes = []CommitType{
 		CommitTypeIndexEventSteer,
+		CommitTypeIndexEventSteerUserMessage,
+		CommitTypeIndexEventSteerAskUserAnswered,
+		CommitTypeIndexEventSteerSchedule,
+		CommitTypeIndexEventSteerImEvent,
+		CommitTypeIndexEventSteerSubagentCompleted,
+		CommitTypeIndexEventSteerSubagentAsk,
+		CommitTypeIndexEventSteerTurnAborted,
 		CommitTypeAssistantMessageCommentary,
 		CommitTypeAssistantMessageFinal,
 		CommitTypeCompactionPoint,
@@ -250,12 +338,19 @@ var (
 		CommitTypeResume,
 		CommitTypeWorkCompletedTool,
 		CommitTypeWorkEvent,
+		CommitTypeWorkEventExecutionUpdated,
+		CommitTypeWorkEventDynamicEventObserved,
+		CommitTypeWorkEventAwaitTimedOut,
 		CommitTypeWorkReasoning,
 		CommitTypeWorkUnknown,
 	}
 
 	nonMainTrackCommitTypes = []CommitType{
 		CommitTypeIndexEventNoSteer,
+		CommitTypeIndexEventNoSteerProgressNote,
+		CommitTypeIndexEventNoSteerSubagentCreated,
+		CommitTypeIndexEventNoSteerCompactionRejected,
+		CommitTypeIndexEventNoSteerFailureNotice,
 		CommitTypeSnapshotAskUser,
 		CommitTypeLogProviderRequest,
 		CommitTypeLogOther,
@@ -269,6 +364,9 @@ type CommitType string
 
 // FailureKind classifies a Completed.Failure commit.
 type FailureKind string
+
+// ToolSettlementKind classifies how a completed tool call was settled.
+type ToolSettlementKind string
 
 // AbortReason classifies why a turn failed or aborted.
 type AbortReason string
@@ -315,6 +413,17 @@ type Session struct {
 	HeadCommitIndex int64
 	// MainTrackCommitIndex is the highest committed logical index excluding non-main-track commit types.
 	MainTrackCommitIndex int64
+	// NextAwaitTimeoutAt is a recovery check time. Only a parked session projects its exact earliest deadline.
+	NextAwaitTimeoutAt *time.Time
+	// SystemOriginTurnClock records the pre-advance parked turn_clock of an active system-initiated turn (nil for user turns or closed turns).
+	SystemOriginTurnClock *int64
+	// CompletionSeq is the monotonic primary lifecycle sequence watermark for session completion intents.
+	CompletionSeq int64
+	// CompletionResetPending records that this session changed completion state while the dedicated
+	// events database was disabled and must emit a reconciling Reset before any new completion read or write.
+	CompletionResetPending bool
+	// CommitSeq is the monotonic per-session commit-mutation sequence stored on agent_sessions.
+	CommitSeq int64
 	// CreatedAt is the UTC creation timestamp of the session.
 	CreatedAt time.Time
 	// UpdatedAt is the UTC timestamp of the latest session or commit mutation.
@@ -428,11 +537,15 @@ type PendingToolCall struct {
 	OutputIndex *int `json:"output_index,omitzero"`
 	// Arguments holds the raw JSON arguments for the pending tool call.
 	Arguments jsontext.Value `json:"arguments,omitzero"`
-	// TerminalID optionally pre-binds a terminal session ID during two-phase spawn_terminal persistence.
-	TerminalID string `json:"terminal_id,omitzero"`
-	// DispatchTicket optionally binds the unique dispatch attempt token paired with TerminalID.
-	DispatchTicket string `json:"dispatch_ticket,omitzero"`
-	// TimeoutAt optionally records the absolute deadline for an await call.
+	// WorkspaceID binds the invocation to the workspace selected by the user.
+	WorkspaceID string `json:"workspace_id,omitzero"`
+	// ExecutionID identifies the original attempt, even if its outcome is unknown.
+	ExecutionID string `json:"execution_id,omitzero"`
+	// DispatchID identifies the worker's persisted dispatch for this invocation.
+	DispatchID string `json:"dispatch_id,omitzero"`
+	// TimeoutDuration is an uncommitted intent. Only the anchored deadline is durable.
+	TimeoutDuration time.Duration `json:"-"`
+	// TimeoutAt records the absolute deadline for an await call, not the lifetime of a process.
 	TimeoutAt *time.Time `json:"timeout_at,omitzero"`
 	// ImmediateOutcome optionally records an already-observed event payload requiring immediate settlement.
 	ImmediateOutcome jsontext.Value `json:"immediate_outcome,omitzero"`
@@ -464,6 +577,8 @@ type AskUserAnsweredPayload struct {
 type SchedulePayload struct {
 	// ScheduleID identifies the schedule that triggered this wakeup.
 	ScheduleID string `json:"schedule_id"`
+	// Description optionally carries the human-readable schedule summary.
+	Description string `json:"description,omitzero"`
 	// Message carries the schedule prompt text.
 	Message string `json:"message"`
 	// Metadata optionally preserves schedule trigger metadata.
@@ -518,13 +633,15 @@ type TurnAbortedPayload struct {
 	RawStopReason string `json:"raw_stop_reason,omitzero"`
 }
 
+// NoticeState encodes ProgressNotePayload.system_notice as omitted, false, or true.
+type NoticeState uint8
+
 // ProgressNotePayload holds an IndexEvent.NoSteer.ProgressNote payload.
 type ProgressNotePayload struct {
 	// Message carries the human-readable progress note or system notice.
 	Message string `json:"message"`
-	// SystemNotice marks notices such as "History reverted." that seal outer Level-0 work groups
-	// instead of folding inside a work group.
-	SystemNotice bool `json:"system_notice,omitzero"`
+	// SystemNotice distinguishes omitted legacy notes, explicit normal notes, and system notices.
+	SystemNotice NoticeState `json:"system_notice,omitzero"`
 }
 
 // SubagentCreatedPayload holds an IndexEvent.NoSteer.SubagentCreated payload.
@@ -589,8 +706,9 @@ type payloadCodec struct {
 }
 
 type payloadCodecRegistry struct {
-	byName map[string]payloadCodec
-	byType map[reflect.Type]payloadCodec
+	byName     map[string]payloadCodec
+	byType     map[reflect.Type]payloadCodec
+	categories map[CommitType]struct{}
 }
 
 // Fence extracts the current two-clock write fence from s.
@@ -609,11 +727,90 @@ func (r CommitRecord) Pos() public.CommitPos {
 	}
 }
 
-// IsValid reports whether t is one of the 18 canonical CommitType categories.
+// IsValid reports whether k is a recognized non-empty ToolSettlementKind.
+func (k ToolSettlementKind) IsValid() bool {
+	return k == SettlementExecuted || k == SettlementCancelled || k == SettlementInterrupted
+}
+
+// IsValid reports whether t is a recognized persisted CommitType category or subtype.
 func (t CommitType) IsValid() bool {
-	_, ok := knownCommitTypes[t]
+	_, ok := payloadCodecs.categories[t]
 	return ok
 }
+
+// IsIndexEventSteer reports whether t is the legacy IndexEvent.Steer category or one of its subtypes.
+func (t CommitType) IsIndexEventSteer() bool {
+	return slices.Contains(indexEventSteerCommitTypes, t)
+}
+
+// IsIndexEventNoSteer reports whether t is the legacy IndexEvent.NoSteer category or one of its subtypes.
+func (t CommitType) IsIndexEventNoSteer() bool {
+	return slices.Contains(indexEventNoSteerCommitTypes, t)
+}
+
+// IsWorkEvent reports whether t is the legacy Work.Event category or one of its subtypes.
+func (t CommitType) IsWorkEvent() bool {
+	return slices.Contains(workEventCommitTypes, t)
+}
+
+// ParentCategory returns the legacy coarse parent category for fine-grained event subtypes,
+// or t itself when t is already a top-level category.
+func (t CommitType) ParentCategory() CommitType {
+	switch {
+	case t.IsIndexEventSteer():
+		return CommitTypeIndexEventSteer
+	case t.IsIndexEventNoSteer():
+		return CommitTypeIndexEventNoSteer
+	case t.IsWorkEvent():
+		return CommitTypeWorkEvent
+	default:
+		return t
+	}
+}
+
+// ExpandCommitTypes expands any legacy coarse event category (IndexEvent.Steer, IndexEvent.NoSteer,
+// Work.Event) to include both the coarse category and all of its fine-grained subtypes.
+func ExpandCommitTypes(types []CommitType) []CommitType {
+	if len(types) == 0 {
+		return nil
+	}
+	out := make([]CommitType, 0, len(types))
+	seen := make(map[CommitType]struct{}, len(types))
+	add := func(ct CommitType) {
+		if _, ok := seen[ct]; !ok {
+			seen[ct] = struct{}{}
+			out = append(out, ct)
+		}
+	}
+	for _, t := range types {
+		switch t {
+		case CommitTypeIndexEventSteer:
+			for _, sub := range indexEventSteerCommitTypes {
+				add(sub)
+			}
+		case CommitTypeIndexEventNoSteer:
+			for _, sub := range indexEventNoSteerCommitTypes {
+				add(sub)
+			}
+		case CommitTypeWorkEvent:
+			for _, sub := range workEventCommitTypes {
+				add(sub)
+			}
+		default:
+			add(t)
+		}
+	}
+	return out
+}
+
+// IndexEventSteerCommitTypes returns a fresh copy of IndexEvent.Steer and all of its subtypes.
+func IndexEventSteerCommitTypes() []CommitType { return slices.Clone(indexEventSteerCommitTypes) }
+
+// IndexEventNoSteerCommitTypes returns a fresh copy of IndexEvent.NoSteer and all of its subtypes.
+func IndexEventNoSteerCommitTypes() []CommitType { return slices.Clone(indexEventNoSteerCommitTypes) }
+
+// WorkEventCommitTypes returns a fresh copy of Work.Event and all of its subtypes.
+func WorkEventCommitTypes() []CommitType { return slices.Clone(workEventCommitTypes) }
 
 // IsLifecycleDecision reports whether t is Completed.Success, Completed.Failure, or Resume.
 func (t CommitType) IsLifecycleDecision() bool {
@@ -702,17 +899,42 @@ func MarshalCommitPayload(p CommitPayload) (CommitType, []byte, error) {
 	return codec.commitType, sanitized, nil
 }
 
-// SanitizeJSONForPostgres recursively replaces U+0000 inside JSON object keys and string values
-// with U+FFFD so the encoded document is always accepted by PostgreSQL JSONB without corrupting
-// literal backslash escapes.
+// ValidateNativeStrings rejects values that cannot survive JSONB storage verbatim.
+func ValidateNativeStrings(values ...string) error {
+	for _, value := range values {
+		if strings.IndexByte(value, 0) >= 0 {
+			return ErrNativeNUL
+		}
+	}
+	return nil
+}
+
+// SanitizeTextForPostgres returns the stored representation of free text.
+func SanitizeTextForPostgres(text string) string {
+	return strings.ReplaceAll(text, "\x00", "\uFFFD")
+}
+
+// SanitizeJSONForPostgres replaces NUL in decoded keys and strings, rejecting key collisions.
 func SanitizeJSONForPostgres(raw []byte) ([]byte, error) {
+	return processJSONForPostgres(raw, false)
+}
+
+func checkNativeJSON(raw jsontext.Value) error {
+	_, err := processJSONForPostgres(raw, true)
+	return err
+}
+
+func processJSONForPostgres(raw []byte, rejectNUL bool) ([]byte, error) {
 	if bytes.IndexByte(raw, 0) < 0 && !bytes.Contains(raw, []byte(`\u`)) {
 		return raw, nil
 	}
 	var out bytes.Buffer
-	out.Grow(len(raw))
+	var enc *jsontext.Encoder
+	if !rejectNUL {
+		out.Grow(len(raw))
+		enc = jsontext.NewEncoder(&out)
+	}
 	dec := jsontext.NewDecoder(bytes.NewReader(raw))
-	enc := jsontext.NewEncoder(&out)
 	for {
 		tok, err := dec.ReadToken()
 		if errors.Is(err, io.EOF) {
@@ -723,11 +945,20 @@ func SanitizeJSONForPostgres(raw []byte) ([]byte, error) {
 		}
 		if tok.Kind() == '"' {
 			s := tok.String()
-			if strings.ContainsRune(s, '\x00') {
-				tok = jsontext.String(strings.ReplaceAll(s, "\x00", "\uFFFD"))
+			if err := ValidateNativeStrings(s); err != nil {
+				if rejectNUL {
+					return nil, err
+				}
+				tok = jsontext.String(SanitizeTextForPostgres(s))
 			}
 		}
+		if rejectNUL {
+			continue
+		}
 		if err := enc.WriteToken(tok); err != nil {
+			if errors.Is(err, jsontext.ErrDuplicateName) {
+				return nil, fmt.Errorf("JSON key collision after NUL replacement: %w", err)
+			}
 			return nil, err
 		}
 	}
@@ -779,7 +1010,7 @@ func UnmarshalCommitPayload(commitType CommitType, raw []byte) (CommitPayload, e
 			Raw:             jsontext.Value(slices.Clone(raw)),
 		}, nil
 	}
-	if codec.commitType != commitType {
+	if codec.commitType != commitType && commitType != codec.commitType.ParentCategory() {
 		return nil, fmt.Errorf("agentcore: payload.type %q requires commit_type %q, got %q", hdr.Type, codec.commitType, commitType)
 	}
 	decoded, err := codec.unmarshal(raw)
@@ -830,10 +1061,13 @@ func (c ToolCall) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("agentcore: tool name must not be empty")
 	}
-	if err := validateOptionalJSON("tool_call.arguments", c.Arguments); err != nil {
+	if err := ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature); err != nil {
 		return err
 	}
-	return validateOptionalJSON("tool_call.raw", c.Raw)
+	if err := validateNativeJSON("tool_call.arguments", c.Arguments); err != nil {
+		return err
+	}
+	return validateNativeJSON("tool_call.raw", c.Raw)
 }
 
 // Validate checks ToolResult structural invariants.
@@ -848,12 +1082,52 @@ func (r ToolResult) Validate() error {
 	} else if err := validateOptionalJSON("tool_result.output", r.Output); err != nil {
 		return err
 	}
-	return validateOptionalJSON("tool_result.raw", r.Raw)
+	return validateNativeJSON("tool_result.raw", r.Raw)
 }
 
-// IsAwaitCall reports whether c represents an asynchronous await invocation.
+// HasExecutionIDArg reports whether raw JSON arguments represent a workspace
+// execution call by containing an execution_id member.
+func HasExecutionIDArg(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]jsontext.Value
+	if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
+		return false
+	}
+	_, ok := obj["execution_id"]
+	return ok
+}
+
+// RequiresExecutionOrigin reports whether this call needs a separate start
+// reservation in the same session and workspace.
+func (c PendingToolCall) RequiresExecutionOrigin() bool {
+	return (c.Kind == PendingCallKindAwaitEvent && !c.IsEventAwait()) ||
+		c.Kind == PendingCallKindReadOutput ||
+		c.Kind == PendingCallKindWriteStdin || c.Kind == PendingCallKindStopExecution
+}
+
+// IsExecutionAwait reports whether the worker has bound a workspace execution wait.
+func (c PendingToolCall) IsExecutionAwait() bool {
+	return (c.Kind == PendingCallKindAwaitExecution || c.Kind == PendingCallKindAwaitEvent) && c.hasExecutionBinding()
+}
+
+// IsEventAwait reports whether c is a durable event-bus or timer await_event call.
+func (c PendingToolCall) IsEventAwait() bool {
+	return c.Kind == PendingCallKindAwaitEvent && !c.hasExecutionBinding() && !HasExecutionIDArg(c.Arguments) &&
+		(c.TimeoutDuration != 0 || c.TimeoutAt != nil || hasNonNullJSON(c.AwaitMeta) || c.HasImmediateOutcome())
+}
+
+// IsAwaitCall reports whether c is a registered execution wait or an event/timer wait.
+// An unbound workspace await_event(execution_id) still needs validation before parking.
 func (c PendingToolCall) IsAwaitCall() bool {
-	return c.Kind == PendingCallKindAwaitEvent || c.Kind == PendingCallKindSpawnTerminalAwait
+	return c.IsExecutionAwait() || c.IsEventAwait()
+}
+
+// MatchesExecution identifies a wait to recheck, not proof that the process exited.
+func (c PendingToolCall) MatchesExecution(workspaceID, executionID string) bool {
+	return c.IsAwaitCall() && c.WorkspaceID == workspaceID && c.ExecutionID == executionID
 }
 
 // HasImmediateOutcome reports whether c carries an already-observed non-null immediate outcome.
@@ -865,6 +1139,12 @@ func (c PendingToolCall) HasImmediateOutcome() bool {
 func (c PendingToolCall) Validate() error {
 	if err := c.validateCoreIdentity(); err != nil {
 		return err
+	}
+	if err := c.validateToolKind(); err != nil {
+		return err
+	}
+	if c.TimeoutDuration != 0 && (c.Kind != PendingCallKindAwaitEvent || c.hasExecutionBinding() || c.TimeoutDuration < time.Second || c.TimeoutDuration%time.Second != 0 || c.TimeoutAt != nil) {
+		return errors.New("agentcore: invalid relative await timeout")
 	}
 	if err := c.validateAwaitAndDispatch(); err != nil {
 		return err
@@ -885,19 +1165,29 @@ func (c PendingToolCall) ToolCall() ToolCall {
 	}
 }
 
-// SameInvocation reports whether c and other describe the same persisted tool invocation,
-// permitting only runtime execution fields (Kind, TerminalID, DispatchTicket, TimeoutAt,
-// ImmediateOutcome, and AwaitMeta) to differ.
+// SameInvocation reports whether a later snapshot preserves the original
+// descriptor and any dispatch already committed for this instance.
 func (c PendingToolCall) SameInvocation(other PendingToolCall) bool {
-	c = clearExecutionFields(c)
-	other = clearExecutionFields(other)
-	return c.Equal(other)
+	if c.DispatchID != "" && (c.WorkspaceID != other.WorkspaceID || c.ExecutionID != other.ExecutionID || c.DispatchID != other.DispatchID) {
+		return false
+	}
+	// Only a start can change kind, and only to wait for its own result.
+	if c.Kind == PendingCallKindStartExecution && other.Kind == PendingCallKindAwaitExecution {
+		other.Kind = c.Kind
+	}
+	if c.TimeoutAt != nil && (other.TimeoutAt == nil || !c.TimeoutAt.Equal(*other.TimeoutAt)) {
+		return false
+	}
+	return clearExecutionFields(c).Equal(clearExecutionFields(other))
 }
 
 func clearExecutionFields(c PendingToolCall) PendingToolCall {
-	c.Kind = ""
-	c.TerminalID = ""
-	c.DispatchTicket = ""
+	if c.Kind == "" {
+		c.Kind = PendingCallKindTool
+	}
+	c.WorkspaceID = ""
+	c.ExecutionID = ""
+	c.DispatchID = ""
 	c.TimeoutAt = nil
 	c.ImmediateOutcome = nil
 	c.AwaitMeta = nil
@@ -915,6 +1205,10 @@ func (c PendingToolCall) Equal(other PendingToolCall) bool {
 	return JSONValuesEqualLossless(jsontext.Value(a), jsontext.Value(b))
 }
 
+func (c PendingToolCall) hasExecutionBinding() bool {
+	return strings.TrimSpace(c.WorkspaceID) != "" && strings.TrimSpace(c.ExecutionID) != "" && strings.TrimSpace(c.DispatchID) != ""
+}
+
 func (c PendingToolCall) validateCoreIdentity() error {
 	if strings.TrimSpace(c.InstanceID) == "" {
 		return errors.New("agentcore: pending tool instance_id must not be empty")
@@ -928,31 +1222,23 @@ func (c PendingToolCall) validateCoreIdentity() error {
 	if c.OutputIndex != nil && *c.OutputIndex < 0 {
 		return errors.New("agentcore: pending tool output_index must be non-negative")
 	}
-	switch c.Kind {
-	case "", PendingCallKindTool, PendingCallKindSpawnTerminal, PendingCallKindSpawnTerminalAwait, PendingCallKindAwaitEvent:
-		return nil
-	default:
-		return fmt.Errorf("agentcore: invalid pending tool kind %q", c.Kind)
-	}
+	return ValidateNativeStrings(c.InstanceID, c.CallID, c.Name, c.ItemID, c.Signature, c.WorkspaceID, c.ExecutionID, c.DispatchID)
 }
 
-func (c PendingToolCall) validateAwaitAndDispatch() error {
-	if strings.TrimSpace(c.DispatchTicket) != "" && strings.TrimSpace(c.TerminalID) == "" {
-		return errors.New("agentcore: pending tool dispatch_ticket requires terminal_id")
-	}
-	if c.IsAwaitCall() && c.TimeoutAt != nil && c.TimeoutAt.IsZero() {
-		return errors.New("agentcore: pending tool timeout_at must be non-zero")
-	}
+func (c PendingToolCall) validateToolKind() error {
 	switch c.Kind {
-	case "", PendingCallKindTool, PendingCallKindSpawnTerminal:
-		return c.validateNoAwaitFields()
-	case PendingCallKindSpawnTerminalAwait:
-		if strings.TrimSpace(c.TerminalID) == "" {
-			return errors.New("agentcore: spawn_terminal_await requires terminal_id")
+	case "", PendingCallKindTool:
+		if c.Name == string(PendingCallKindReadOutput) || c.Name == string(PendingCallKindWriteStdin) || c.Name == string(PendingCallKindStopExecution) || c.Name == string(PendingCallKindApplyPatch) {
+			return fmt.Errorf("agentcore: %s requires a dedicated pending call", c.Name)
 		}
-	case PendingCallKindAwaitEvent:
-		if c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
-			return errors.New("agentcore: await_event requires timeout_at, await_meta, or immediate_outcome")
+		return nil
+	case PendingCallKindStartExecution, PendingCallKindAwaitExecution:
+		if c.Name != string(PendingCallKindStartExecution) {
+			return errors.New("agentcore: execution start and its wait require spawn_script")
+		}
+	case PendingCallKindAwaitEvent, PendingCallKindReadOutput, PendingCallKindWriteStdin, PendingCallKindStopExecution, PendingCallKindApplyPatch:
+		if c.Name != string(c.Kind) {
+			return fmt.Errorf("agentcore: pending call kind %s requires a matching tool name", c.Kind)
 		}
 	default:
 		return fmt.Errorf("agentcore: invalid pending tool kind %q", c.Kind)
@@ -960,15 +1246,73 @@ func (c PendingToolCall) validateAwaitAndDispatch() error {
 	return nil
 }
 
+func (c PendingToolCall) validateUnboundCall() error {
+	switch c.Kind {
+	case PendingCallKindAwaitExecution:
+		return errors.New("agentcore: execution wait requires a dispatch")
+	case PendingCallKindAwaitEvent:
+		if c.TimeoutAt != nil && HasExecutionIDArg(c.Arguments) {
+			return errors.New("agentcore: execution wait deadline requires a dispatch")
+		}
+		return nil
+	default:
+		if c.TimeoutAt != nil {
+			return errors.New("agentcore: execution deadline requires a dispatch")
+		}
+		return c.validateNoAwaitFields()
+	}
+}
+
+func (c PendingToolCall) validateAwaitAndDispatch() error {
+	if c.TimeoutAt != nil && c.TimeoutAt.IsZero() {
+		return errors.New("agentcore: pending tool timeout_at must be non-zero")
+	}
+	if c.WorkspaceID == "" && c.ExecutionID == "" && c.DispatchID == "" {
+		return c.validateUnboundCall()
+	}
+	if c.Kind == PendingCallKindApplyPatch {
+		if strings.TrimSpace(c.WorkspaceID) == "" || strings.TrimSpace(c.DispatchID) == "" || c.ExecutionID != "" || c.TimeoutAt != nil {
+			return errors.New("agentcore: apply_patch requires only workspace_id and dispatch_id when bound")
+		}
+		return c.validateNoAwaitFields()
+	}
+	if !c.hasExecutionBinding() {
+		return errors.New("agentcore: execution binding requires workspace_id, execution_id and dispatch_id together")
+	}
+	return c.validateBoundCall()
+}
+
+func (c PendingToolCall) validateBoundCall() error {
+	switch c.Kind {
+	case PendingCallKindStartExecution:
+		// The worker records the deadline before sending the start.
+		return c.validateNoAwaitFields()
+	case PendingCallKindReadOutput, PendingCallKindWriteStdin, PendingCallKindStopExecution:
+		if c.TimeoutAt != nil {
+			return fmt.Errorf("agentcore: %s cannot have a deadline", c.Kind)
+		}
+		return c.validateNoAwaitFields()
+	case PendingCallKindAwaitExecution:
+		return nil
+	case PendingCallKindAwaitEvent:
+		if c.TimeoutAt == nil && !hasNonNullJSON(c.AwaitMeta) && !c.HasImmediateOutcome() {
+			return errors.New("agentcore: await_event requires timeout_at, await_meta, or immediate_outcome")
+		}
+		return nil
+	default:
+		return errors.New("agentcore: ordinary tool cannot carry an execution binding")
+	}
+}
+
 func (c PendingToolCall) validateNoAwaitFields() error {
-	if len(bytes.TrimSpace(c.AwaitMeta)) > 0 || c.TimeoutAt != nil || len(bytes.TrimSpace(c.ImmediateOutcome)) > 0 {
+	if len(bytes.TrimSpace(c.AwaitMeta)) > 0 || len(bytes.TrimSpace(c.ImmediateOutcome)) > 0 {
 		return errors.New("agentcore: await fields require an await pending tool call")
 	}
 	return nil
 }
 
 func (c PendingToolCall) validateJSONFields() error {
-	if err := validateOptionalJSON("pending_tool.arguments", c.Arguments); err != nil {
+	if err := validateNativeJSON("pending_tool.arguments", c.Arguments); err != nil {
 		return err
 	}
 	if err := validateOptionalJSON("pending_tool.await_meta", c.AwaitMeta); err != nil {
@@ -977,11 +1321,14 @@ func (c PendingToolCall) validateJSONFields() error {
 	if err := validateOptionalJSON("pending_tool.immediate_outcome", c.ImmediateOutcome); err != nil {
 		return err
 	}
-	return validateOptionalJSON("pending_tool.raw", c.Raw)
+	if err := validateNativeJSON("pending_tool.raw", c.Raw); err != nil {
+		return err
+	}
+	return validateNativeJSON("pending_tool.extra", c.Extra)
 }
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (UserMessagePayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerUserMessage.
+func (UserMessagePayload) CommitType() CommitType { return CommitTypeIndexEventSteerUserMessage }
 
 // PayloadType returns PayloadTypeUserMessage.
 func (UserMessagePayload) PayloadType() string { return PayloadTypeUserMessage }
@@ -992,8 +1339,10 @@ func (p UserMessagePayload) Validate() error { return validateNonEmptyParts(p.Pa
 func (UserMessagePayload) sealedCommitPayload() {
 }
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (AskUserAnsweredPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerAskUserAnswered.
+func (AskUserAnsweredPayload) CommitType() CommitType {
+	return CommitTypeIndexEventSteerAskUserAnswered
+}
 
 // PayloadType returns PayloadTypeAskUserAnswered.
 func (AskUserAnsweredPayload) PayloadType() string { return PayloadTypeAskUserAnswered }
@@ -1010,8 +1359,8 @@ func (p AskUserAnsweredPayload) Validate() error {
 }
 func (AskUserAnsweredPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SchedulePayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSchedule.
+func (SchedulePayload) CommitType() CommitType { return CommitTypeIndexEventSteerSchedule }
 
 // PayloadType returns PayloadTypeSchedule.
 func (SchedulePayload) PayloadType() string { return PayloadTypeSchedule }
@@ -1028,8 +1377,8 @@ func (p SchedulePayload) Validate() error {
 }
 func (SchedulePayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (ImEventPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerImEvent.
+func (ImEventPayload) CommitType() CommitType { return CommitTypeIndexEventSteerImEvent }
 
 // PayloadType returns PayloadTypeImEvent.
 func (ImEventPayload) PayloadType() string { return PayloadTypeImEvent }
@@ -1046,8 +1395,10 @@ func (p ImEventPayload) Validate() error {
 }
 func (ImEventPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SubagentCompletedPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSubagentCompleted.
+func (SubagentCompletedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventSteerSubagentCompleted
+}
 
 // PayloadType returns PayloadTypeSubagentCompleted.
 func (SubagentCompletedPayload) PayloadType() string { return PayloadTypeSubagentCompleted }
@@ -1064,8 +1415,8 @@ func (p SubagentCompletedPayload) Validate() error {
 }
 func (SubagentCompletedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (SubagentAskPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerSubagentAsk.
+func (SubagentAskPayload) CommitType() CommitType { return CommitTypeIndexEventSteerSubagentAsk }
 
 // PayloadType returns PayloadTypeSubagentAsk.
 func (SubagentAskPayload) PayloadType() string { return PayloadTypeSubagentAsk }
@@ -1085,8 +1436,8 @@ func (p SubagentAskPayload) Validate() error {
 }
 func (SubagentAskPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventSteer.
-func (TurnAbortedPayload) CommitType() CommitType { return CommitTypeIndexEventSteer }
+// CommitType returns CommitTypeIndexEventSteerTurnAborted.
+func (TurnAbortedPayload) CommitType() CommitType { return CommitTypeIndexEventSteerTurnAborted }
 
 // PayloadType returns PayloadTypeTurnAborted.
 func (TurnAbortedPayload) PayloadType() string { return PayloadTypeTurnAborted }
@@ -1115,23 +1466,61 @@ func (r AbortReason) IsValid() bool {
 	}
 }
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (ProgressNotePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerProgressNote.
+func (ProgressNotePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteerProgressNote }
 
 // PayloadType returns PayloadTypeProgressNote.
 func (ProgressNotePayload) PayloadType() string { return PayloadTypeProgressNote }
 
-// Validate ensures Message is non-empty.
+// MarshalJSON encodes NoticeNormal as false and NoticeSystem as true while rejecting unset or invalid values.
+func (s NoticeState) MarshalJSON() ([]byte, error) {
+	switch s {
+	case NoticeNormal:
+		return []byte("false"), nil
+	case NoticeSystem:
+		return []byte("true"), nil
+	case NoticeUnset:
+		return nil, errors.New("agentcore: unset notice state must be omitted")
+	default:
+		return nil, fmt.Errorf("agentcore: invalid notice state %d", s)
+	}
+}
+
+// UnmarshalJSON strictly decodes true or false while rejecting null and non-boolean values.
+func (s *NoticeState) UnmarshalJSON(raw []byte) error {
+	switch string(bytes.TrimSpace(raw)) {
+	case "false":
+		*s = NoticeNormal
+		return nil
+	case "true":
+		*s = NoticeSystem
+		return nil
+	default:
+		return errors.New("agentcore: progress_note system_notice must be a boolean")
+	}
+}
+
+// ExcludedFromTrim reports whether the progress note must be omitted from local trim history.
+func (p ProgressNotePayload) ExcludedFromTrim() bool {
+	return p.SystemNotice == NoticeSystem || (p.SystemNotice == NoticeUnset && p.Message == LegacyRevertNoticeText)
+}
+
+// Validate ensures Message is non-empty and SystemNotice is a recognized NoticeState.
 func (p ProgressNotePayload) Validate() error {
 	if strings.TrimSpace(p.Message) == "" {
 		return errors.New("agentcore: progress_note message must not be empty")
+	}
+	if p.SystemNotice > NoticeSystem {
+		return fmt.Errorf("agentcore: invalid notice state %d", p.SystemNotice)
 	}
 	return nil
 }
 func (ProgressNotePayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (SubagentCreatedPayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerSubagentCreated.
+func (SubagentCreatedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventNoSteerSubagentCreated
+}
 
 // PayloadType returns PayloadTypeSubagentCreated.
 func (SubagentCreatedPayload) PayloadType() string { return PayloadTypeSubagentCreated }
@@ -1145,8 +1534,10 @@ func (p SubagentCreatedPayload) Validate() error {
 }
 func (SubagentCreatedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (CompactionRejectedPayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerCompactionRejected.
+func (CompactionRejectedPayload) CommitType() CommitType {
+	return CommitTypeIndexEventNoSteerCompactionRejected
+}
 
 // PayloadType returns PayloadTypeCompactionRejected.
 func (CompactionRejectedPayload) PayloadType() string { return PayloadTypeCompactionRejected }
@@ -1160,8 +1551,8 @@ func (p CompactionRejectedPayload) Validate() error {
 }
 func (CompactionRejectedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeIndexEventNoSteer.
-func (FailureNoticePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteer }
+// CommitType returns CommitTypeIndexEventNoSteerFailureNotice.
+func (FailureNoticePayload) CommitType() CommitType { return CommitTypeIndexEventNoSteerFailureNotice }
 
 // PayloadType returns PayloadTypeFailureNotice.
 func (FailureNoticePayload) PayloadType() string { return PayloadTypeFailureNotice }
@@ -1187,7 +1578,7 @@ func (AssistantCommentaryPayload) PayloadType() string {
 
 // Validate accepts a standalone signed assistant part even without visible text.
 func (p AssistantCommentaryPayload) Validate() error {
-	return validateAssistantContent("assistant_commentary", p.Parts, p.ProviderItem, p.Signature)
+	return validateAssistantContent("assistant_commentary", p.Parts, p.ProviderItem, p.ItemID, p.Signature)
 }
 func (AssistantCommentaryPayload) sealedCommitPayload() {}
 
@@ -1199,6 +1590,6 @@ func (AssistantFinalPayload) PayloadType() string { return string(CommitTypeAssi
 
 // Validate accepts a standalone signed assistant part even without visible text.
 func (p AssistantFinalPayload) Validate() error {
-	return validateAssistantContent("assistant_final", p.Parts, p.ProviderItem, p.Signature)
+	return validateAssistantContent("assistant_final", p.Parts, p.ProviderItem, p.ItemID, p.Signature)
 }
 func (AssistantFinalPayload) sealedCommitPayload() {}

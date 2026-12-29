@@ -15,9 +15,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
-// CreateWorkspaceInput carries Workspace creation parameters.
-type CreateWorkspaceInput struct {
-	Ownership string
+// RegisterMachineInput names a machine in the caller's tenant.
+type RegisterMachineInput struct {
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
 	// Name is the requested display name.
@@ -32,29 +31,35 @@ type GetWorkspaceInput struct {
 	WorkspaceID public.WorkspaceID
 }
 
-// AccessInput carries a member grant override request on a team workspace.
-type AccessInput struct {
-	RestrictTeam bool
-	WorkspaceID  public.WorkspaceID
-	User         uuid.UUID
-	Access       string
+// ExecutionReader serves recent execution projections from Redis.
+type ExecutionReader interface {
+	Enabled() bool
+	GetSummary(context.Context, uuid.UUID, public.WorkspaceID, domain.ExecutionID) (domain.ExecutionSummary, bool, error)
+	ListSummaries(context.Context, uuid.UUID, public.WorkspaceID, int, string) ([]domain.ExecutionSummary, string, error)
 }
 
 // Dependencies carries the registry feature collaborators.
 type Dependencies struct {
 	*shared.Base
 	Credentials  *credential.Service
-	Machines     shared.MachineReader
+	Machines     shared.MachineDiscovery
 	CursorSealer *pagination.Sealer
+	Executions   ExecutionReader
 }
 
 // Service creates and reads Workspace records.
 type Service struct {
 	*shared.Base
 	credentials  *credential.Service
-	machines     shared.MachineReader
+	machines     shared.MachineDiscovery
 	cursorSealer *pagination.Sealer
+	executions   ExecutionReader
 }
+
+// Only the source query is optional when returning a committed change.
+type routeLookupError struct{ error }
+
+func (e *routeLookupError) Unwrap() error { return e.error }
 
 // New returns a registry service.
 func New(deps Dependencies) *Service {
@@ -63,11 +68,12 @@ func New(deps Dependencies) *Service {
 		credentials:  deps.Credentials,
 		machines:     deps.Machines,
 		cursorSealer: deps.CursorSealer,
+		executions:   deps.Executions,
 	}
 }
 
-// CreateWorkspace creates a Workspace.
-func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) (domain.WorkspaceInfo, error) {
+// RegisterMachine creates a registration for a user machine.
+func (s *Service) RegisterMachine(ctx context.Context, in RegisterMachineInput) (domain.WorkspaceInfo, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
@@ -75,64 +81,52 @@ func (s *Service) CreateWorkspace(ctx context.Context, in CreateWorkspaceInput) 
 	if err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
-	v, err := shared.Visibility(ctx, in.TenantID, public.PermManage)
+	caller, err := shared.Caller(ctx, in.TenantID)
 	if err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
 	var created domain.Registration
-	if err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		if e := s.LockActor(txCtx, tx, in.TenantID); e != nil {
-			return e
-		}
-		current, e := s.CurrentVisibility(txCtx, tx, in.TenantID, v, public.PermManage)
-		if e != nil {
-			return e
-		}
-		if e = assignOwner(&candidate, in.Ownership, current); e != nil {
-			return e
-		}
-		var insertErr error
-		created, insertErr = s.Store.InsertWorkspace(txCtx, tx, candidate)
-		return insertErr
+	if err := s.MemberTx(ctx, in.TenantID, caller, func(txCtx context.Context, tx db.Tx) error {
+		var e error
+		created, e = s.Store.InsertWorkspace(txCtx, tx, candidate)
+		return e
 	}); err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
-	return s.describe(ctx, created), nil
+	// At commit the new ID has no machine credential yet.
+	// A failed probe must not turn a committed creation into an error.
+	info := workspaceInfo(created)
+	if s.canObserve(created) {
+		info.Environment.Availability = public.Offline
+	}
+	return info, nil
 }
 
 // GetWorkspace returns one visible Workspace.
 func (s *Service) GetWorkspace(ctx context.Context, in GetWorkspaceInput) (domain.WorkspaceInfo, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.WorkspaceInfo{}, err
-	}
-	var workspace domain.Registration
-	err := s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
-		var getErr error
-		workspace, getErr = s.Accessible(readCtx, r, in.TenantID, in.WorkspaceID, public.PermRead)
-		return getErr
-	})
+	workspace, err := s.readWorkspace(ctx, in)
 	if err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
-	return s.describe(ctx, workspace), nil
+	return s.describe(ctx, workspace)
+}
+
+// CheckWorkspaceBinding requires an active registration, not a live machine.
+func (s *Service) CheckWorkspaceBinding(ctx context.Context, id public.WorkspaceID) error {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return err
+	}
+	workspace, err := s.readWorkspace(ctx, GetWorkspaceInput{TenantID: ac.TenantID, WorkspaceID: id})
+	if err != nil {
+		return err
+	}
+	return workspace.RequireActive()
 }
 
 // ListWorkspaces pages over registrations, not the changing set of online machines.
 func (s *Service) ListWorkspaces(ctx context.Context, size int32, token string) (pagination.PageResult[domain.WorkspaceInfo], error) {
 	var page pagination.PageResult[domain.WorkspaceInfo]
-	registrations, err := s.listRegistrations(ctx, size, token)
-	if err != nil {
-		return page, err
-	}
-	// Only observe the visible page, after releasing the database transaction.
-	page.NextPageToken, page.PrevPageToken = registrations.NextPageToken, registrations.PrevPageToken
-	page.NeedsFirstPageFallback = registrations.NeedsFirstPageFallback
-	page.Items = s.describePage(ctx, registrations.Items)
-	return page, nil
-}
-
-func (s *Service) listRegistrations(ctx context.Context, size int32, token string) (pagination.PageResult[domain.Registration], error) {
-	var page pagination.PageResult[domain.Registration]
 	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
 		return page, err
@@ -144,27 +138,72 @@ func (s *Service) listRegistrations(ctx context.Context, size int32, token strin
 	if err != nil {
 		return page, err
 	}
-	v, err := shared.Visibility(ctx, ac.TenantID, public.PermRead)
+	caller, actor, err := shared.ExecutionActor(ctx, ac.TenantID)
 	if err != nil {
 		return page, err
 	}
-	err = s.AccessTx(ctx, ac.TenantID, func(c context.Context, r db.Tx) error {
-		current, e := s.CurrentVisibility(c, r, ac.TenantID, v, public.PermRead)
-		if e != nil {
+	// Bind both directions to the acting credential and its member, not just the tenant.
+	filter := pagination.NewFilterHasher().UUID("actor", &actor.ActorID).
+		String("credential_kind", string(actor.CredentialKind)).UUID("member", &caller.MemberID).Hex()
+	var registrations pagination.PageResult[domain.Registration]
+	err = s.AccessTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {
+		if e := s.CheckMember(c, tx, ac.TenantID, caller); e != nil {
 			return e
 		}
-		page, e = s.visiblePage(c, r, ac, current, size, token)
+		var e error
+		registrations, e = s.registrationPage(c, tx, ac.TenantID, filter, size, token)
 		return e
 	})
-	return page, err
+	if err != nil {
+		return page, err
+	}
+	var observe []public.WorkspaceID
+	for _, w := range registrations.Items {
+		if s.canObserve(w) {
+			observe = append(observe, w.ID)
+		}
+	}
+	if len(observe) == 0 {
+		// Without discovery the selection snapshot is also the delivery snapshot.
+		page.Items = make([]domain.WorkspaceInfo, len(registrations.Items))
+		for i, w := range registrations.Items {
+			page.Items[i] = workspaceInfo(w)
+		}
+	} else {
+		targets := s.machines.Machines(ctx, ac.TenantID, observe)
+		page.Items, err = s.describePage(ctx, ac.TenantID, registrations.Items, targets)
+		if err != nil {
+			return pagination.PageResult[domain.WorkspaceInfo]{}, err
+		}
+	}
+	page.NextPageToken, page.PrevPageToken = registrations.NextPageToken, registrations.PrevPageToken
+	page.NeedsFirstPageFallback = registrations.NeedsFirstPageFallback
+	return page, nil
 }
 
-// Bind both directions to the effective scope, not the original session snapshot.
-func (s *Service) visiblePage(ctx context.Context, r db.Reader, ac authctx.AuthContext, v domain.Visibility, size int32, token string) (pagination.PageResult[domain.Registration], error) {
+func (s *Service) readWorkspace(ctx context.Context, in GetWorkspaceInput) (domain.Registration, error) {
+	if err := s.Enabled(ctx, in.TenantID); err != nil {
+		return domain.Registration{}, err
+	}
+	caller, err := shared.Caller(ctx, in.TenantID)
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	var workspace domain.Registration
+	err = s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
+		var getErr error
+		workspace, getErr = s.VisibleRegistrationTx(readCtx, r, in.TenantID, in.WorkspaceID, caller)
+		return getErr
+	})
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	return workspace, nil
+}
+
+func (s *Service) registrationPage(ctx context.Context, r db.Reader, tenant uuid.UUID, filter string, size int32, token string) (pagination.PageResult[domain.Registration], error) {
 	var page pagination.PageResult[domain.Registration]
-	principal := authctx.ResolveTenantAuditActor(ctx, ac.ActorID).ActorID
-	filter := pagination.NewFilterHasher().UUID("actor", &principal).UUID("viewer", v.Viewer).Bool("team", v.Team).UUID("team_subject", v.TeamSubject).Hex()
-	scope, err := pagination.BindScope("/memoh.workspace.v1.WorkspaceService/ListWorkspaces", pagination.PrincipalTenant(ac.TenantID), "id", pagination.SortDesc, filter)
+	scope, err := pagination.BindScope("/memoh.workspace.v1.WorkspaceService/ListWorkspaces", pagination.PrincipalTenant(tenant), "id", pagination.SortDesc, filter)
 	if err != nil {
 		return page, err
 	}
@@ -178,62 +217,124 @@ func (s *Service) visiblePage(ctx context.Context, r db.Reader, ac authctx.AuthC
 	if err = cursor.RequireUUID(); err != nil {
 		return page, err
 	}
-	rows, listErr := s.Store.ListWorkspaces(ctx, r, ac.TenantID, v, cursor.UUIDParam(), cursor.IsBackward(), size+1)
+	rows, listErr := s.Store.ListWorkspaces(ctx, r, tenant, cursor.UUIDParam(), cursor.IsBackward(), size+1)
 	if listErr != nil {
 		return page, listErr
 	}
 	return pagination.FinalizePageWithFallback(ctx, s.cursorSealer, scope, cursor, rows, size,
 		func(w domain.Registration) pagination.Cursor { return pagination.UUIDKeyCursor(w.ID.UUID()) },
 		func(fbCtx context.Context) ([]domain.Registration, error) {
-			return s.Store.ListWorkspaces(fbCtx, r, ac.TenantID, v, nil, false, size+1)
+			return s.Store.ListWorkspaces(fbCtx, r, tenant, nil, false, size+1)
 		})
 }
 
-func (s *Service) describe(ctx context.Context, record domain.Registration) domain.WorkspaceInfo {
-	return s.describePage(ctx, []domain.Registration{record})[0]
+func workspaceInfo(record domain.Registration) domain.WorkspaceInfo {
+	return domain.WorkspaceInfo{Registration: record, Environment: public.EnvironmentInfo{Availability: public.UnknownAvailability}}
 }
 
-// An access revision fences users, not machines. A route survives a pause,
-// but a revoked credential may linger locally while its close notice is in flight.
-func (s *Service) describePage(ctx context.Context, records []domain.Registration) []domain.WorkspaceInfo {
-	items := make([]domain.WorkspaceInfo, len(records))
-	targets := make(map[int]shared.Machine)
-	var ids []uuid.UUID
-	for i, record := range records {
-		items[i] = domain.WorkspaceInfo{Registration: record, Environment: public.EnvironmentInfo{Availability: public.UnknownAvailability}}
-		if record.Lifecycle != domain.Registered || record.Provider != domain.UserMachine || s.machines == nil {
-			continue
-		}
-		target, err := s.machines.Machine(record.TenantID, record.ID)
-		if errors.Is(err, public.ErrWorkspaceOffline) {
-			items[i].Environment.Availability = public.Offline
-			continue
-		}
-		if err != nil || target.Tenant != record.TenantID || target.Workspace != record.ID || target.Credential.IsZero() {
-			continue
-		}
-		targets[i] = target
-		ids = append(ids, record.ID.UUID())
+func (s *Service) describe(ctx context.Context, record domain.Registration) (domain.WorkspaceInfo, error) {
+	if !s.canObserve(record) {
+		return workspaceInfo(record), nil
 	}
-	if len(ids) == 0 {
-		return items
+	target, err := s.machines.Machine(ctx, record.TenantID, record.ID)
+	if errors.Is(err, public.ErrWorkspaceOffline) {
+		target = shared.Machine{Tenant: record.TenantID, Workspace: record.ID, Environment: public.EnvironmentInfo{Availability: public.Offline}}
+	} else if err != nil {
+		// Discovery reports unavailable observations as unknown. A forwarded
+		// probe can also fail while authorizing the caller.
+		return domain.WorkspaceInfo{}, err
 	}
-	tenant := records[0].TenantID
-	var active map[public.WorkspaceID]domain.CredentialID
-	err := s.ReadTx(ctx, tenant, func(c context.Context, r db.Reader) error {
-		var e error
-		active, e = s.Store.ActiveRoutes(c, r, tenant, ids)
-		return e
+	items, err := s.describePage(ctx, record.TenantID, []domain.Registration{record}, map[public.WorkspaceID]shared.Machine{record.ID: target})
+	if err != nil {
+		return domain.WorkspaceInfo{}, err
+	}
+	if len(items) == 0 {
+		return domain.WorkspaceInfo{}, public.ErrNotFound()
+	}
+	return items[0], nil
+}
+
+func (s *Service) canObserve(record domain.Registration) bool {
+	return s.machines != nil && record.Lifecycle == domain.Registered
+}
+
+// Discovery runs outside both transactions. Even a failed or empty observation
+// must not deliver a stale registration or cursor after membership is revoked.
+func (s *Service) describePage(ctx context.Context, tenant uuid.UUID, records []domain.Registration, targets map[public.WorkspaceID]shared.Machine) ([]domain.WorkspaceInfo, error) {
+	if err := s.Enabled(ctx, tenant); err != nil {
+		return nil, err
+	}
+	caller, err := shared.Caller(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(records))
+	for i, w := range records {
+		ids[i] = w.ID.UUID()
+	}
+	items := make([]domain.WorkspaceInfo, 0, len(records))
+	var visible []int
+	err = s.AccessTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
+		items = items[:0]
+		visible = visible[:0]
+		if e := s.CheckMember(c, tx, tenant, caller); e != nil {
+			return e
+		}
+		page, e := s.Store.RecheckWorkspacePage(c, tx, tenant, ids)
+		if e != nil {
+			return e
+		}
+		for _, prior := range records {
+			w, ok := page[prior.ID]
+			if !ok {
+				continue
+			}
+			items = append(items, workspaceInfo(w))
+			if prior.AccessRevision == w.AccessRevision && s.canObserve(w) {
+				visible = append(visible, len(items)-1)
+			}
+		}
+		return s.verifyMachines(c, tx, tenant, items, visible, targets)
 	})
 	if err != nil {
-		return items
+		return nil, err
 	}
-	for i, target := range targets {
-		if active[target.Workspace] != target.Credential {
-			items[i].Environment.Availability = public.Offline
+	return items, nil
+}
+
+// A route can outlive its credential. Verify the visible candidates together
+// before exposing any capabilities.
+func (s *Service) verifyMachines(ctx context.Context, r db.Reader, tenant uuid.UUID, items []domain.WorkspaceInfo, visible []int, targets map[public.WorkspaceID]shared.Machine) error {
+	ids := make([]uuid.UUID, 0, len(visible))
+	candidates := make([]int, 0, len(visible))
+	for _, idx := range visible {
+		item := &items[idx]
+		target, ok := targets[item.ID]
+		if !ok || target.Tenant != tenant || target.Workspace != item.ID {
 			continue
 		}
-		items[i].Environment = target.Environment
+		if target.Environment.Availability == public.Offline {
+			item.Environment.Availability = public.Offline
+		} else if target.Environment.Availability == public.Online && target.Matches(item.Registration) {
+			ids = append(ids, item.ID.UUID())
+			candidates = append(candidates, idx)
+		}
 	}
-	return items
+	if len(ids) == 0 {
+		return nil
+	}
+	active, err := s.Store.ActiveRoutes(ctx, r, tenant, ids)
+	if err != nil {
+		return &routeLookupError{err}
+	}
+	for _, idx := range candidates {
+		item := &items[idx]
+		target := targets[item.ID]
+		if !active[item.ID].Matches(target.Credential, target.Start, target.Epoch) {
+			item.Environment.Availability = public.Offline
+			continue
+		}
+		item.Environment = target.Environment
+	}
+	return nil
 }

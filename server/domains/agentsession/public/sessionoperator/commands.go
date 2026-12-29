@@ -37,14 +37,66 @@ type Settlement struct {
 	CompletedTurnClock *int64
 }
 
+// TurnTarget identifies one parked or active turn by history revision and turn clock.
+type TurnTarget struct {
+	// RevertClock pins the expected history revision.
+	RevertClock int64
+	// TurnClock identifies the target parked or active turn clock.
+	TurnClock int64
+}
+
 // Command is a non-nil pointer to one of the supported actions.
 type Command interface{ command() }
+
+// Attachment describes a validated image or file attachment on a chat message.
+type Attachment struct {
+	// Kind classifies the attachment as "image" or "file".
+	Kind string `json:"kind"`
+	// MIMEType is the validated MIME type of the attachment payload.
+	MIMEType string `json:"mime_type,omitzero"`
+	// Name is the sanitized display filename for the attachment.
+	Name string `json:"name,omitzero"`
+	// URL optionally carries an inline data URL when object storage is not used.
+	URL string `json:"url,omitzero"`
+	// SizeBytes is the byte length of the attachment payload.
+	SizeBytes int64 `json:"size_bytes,omitzero"`
+	// StorageKey is the tenant-scoped object storage key for persisted attachments.
+	StorageKey string `json:"storage_key,omitzero"`
+	// Detail optionally records image inspection detail ("high" or "original").
+	Detail string `json:"detail,omitzero"`
+}
+
+// UploadAttachmentInput carries raw file bytes uploaded by a customer in the active tenant.
+type UploadAttachmentInput struct {
+	// TenantID identifies the owning tenant for object storage isolation.
+	TenantID uuid.UUID
+	// ActorID identifies the authenticated customer uploading the attachment.
+	ActorID uuid.UUID
+	// Filename is the caller-provided original filename before sanitization.
+	Filename string
+	// ContentType is the optional caller-declared MIME type checked against magic bytes.
+	ContentType string
+	// Data holds the raw attachment payload bytes.
+	Data []byte
+}
+
+// AttachmentData carries downloaded attachment bytes and metadata for tenant-authorized preview.
+type AttachmentData struct {
+	// Data holds the raw attachment bytes returned to the caller.
+	Data []byte
+	// MIMEType is the validated MIME type of the attachment payload.
+	MIMEType string
+	// Name is the sanitized download filename for the attachment.
+	Name string
+}
 
 // InputCommand starts a turn or appends to the active turn. Only the first
 // input of a new conversation selects the initial settings.
 type InputCommand struct {
 	// Text contains the user's nonblank input.
 	Text string
+	// Attachments optionally carries validated image or file attachments submitted with this message.
+	Attachments []Attachment
 	// ProviderID is required on creation and must be zero on subsequent turns.
 	ProviderID llm.ProviderID
 	// Model selects an initial catalog entry. Empty uses the provider default.
@@ -53,6 +105,10 @@ type InputCommand struct {
 	ReasoningEffort *llm.ReasoningEffort
 	// ServiceTier optionally selects an initial service tier.
 	ServiceTier *llm.ServiceTier
+	// WorkspaceID binds a workspace on creation only. It grants no access.
+	WorkspaceID *string
+	// WorkingDirectory requires WorkspaceID and defaults to "." when omitted.
+	WorkingDirectory *string
 }
 
 // ConfigCommand changes at least one setting for the conversation.
@@ -65,10 +121,20 @@ type ConfigCommand struct {
 	ReasoningEffort llm.ReasoningEffort
 	// ThinkingBudgetTokens sets the reasoning budget. Nil leaves it unspecified.
 	ThinkingBudgetTokens *int
-	// ServiceTier sets the tier, including an explicit return to default. Nil requests no change.
+	// ServiceTier, when nil, keeps the preference for the same provider, protocol
+	// and model, but resets it if any of them changes. Sending "" alone clears
+	// the preference: observations show "" and subsequent requests omit service_tier.
+	// "default" explicitly requests standard service. Nonempty values require
+	// OpenAI Responses; other tiers must also be advertised by the selected model.
 	ServiceTier *llm.ServiceTier
 	// Resume requests inference after applying the settings.
 	Resume bool
+	// WorkspaceID optionally binds or switches the workspace.
+	WorkspaceID *string
+	// WorkingDirectory optionally updates the working directory within the bound workspace.
+	WorkingDirectory *string
+	// ClearWorkspace removes the workspace binding when true.
+	ClearWorkspace bool
 }
 
 // CompactCommand requests manual compaction of the conversation.
@@ -84,6 +150,38 @@ type ResumeCommand struct{}
 type ProgressCommand struct {
 	// Text contains the nonblank progress note.
 	Text string
+}
+
+// RevertRequest truncates an idle conversation back to TargetCommitIndex.
+type RevertRequest struct {
+	// ConversationID is the caller's conversation UUID scoped to tenant and actor.
+	ConversationID string
+	// ExpectedRevertClock pins the history revision to prevent stale rewinds.
+	ExpectedRevertClock int64
+	// TargetCommitIndex is the last commit group to retain (>= 1).
+	TargetCommitIndex int64
+	// Resume starts a resume turn immediately after reverting when true.
+	Resume bool
+}
+
+// ForkRequest clones an idle conversation prefix into a new independent conversation.
+type ForkRequest struct {
+	// ConversationID is the source conversation UUID.
+	ConversationID string
+	// TargetConversationID is the caller-assigned UUID for the new conversation.
+	TargetConversationID string
+	// ExpectedRevertClock pins the source history revision.
+	ExpectedRevertClock int64
+	// TargetCommitIndex optionally bounds the copied prefix. Nil forks at current head.
+	TargetCommitIndex *int64
+}
+
+// ForkResult identifies the newly created conversation and its initial observation.
+type ForkResult struct {
+	// ConversationID is the new conversation's UUID.
+	ConversationID string
+	// State is the initial persisted state of the forked conversation.
+	State Observation
 }
 
 func (*InputCommand) command()    {}

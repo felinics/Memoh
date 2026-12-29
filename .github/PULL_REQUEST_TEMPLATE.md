@@ -28,7 +28,7 @@ By submitting this PR, you confirm you understand every line changed and take fu
 
 ## Verification
 
-<!-- Lead with what was verified and observed outcomes; place exact commands inside the collapsible block below (or in trailing parentheses if only 1-2 short commands). Put long EXPLAIN/logs in <details> blocks. -->
+<!-- Record actual observed results, including CI checks or only checks executed locally. If no local commands were run, state "No local checks run" with the CI status and omit the collapsible command block below; never fabricate unrun commands or report an unverified commit as passed. Put long EXPLAIN/logs in <details> blocks. -->
 **Verified at**: `<7-char HEAD SHA>`
 
 - **<what was verified and result>**: <scope and key observations>
@@ -38,7 +38,7 @@ By submitting this PR, you confirm you understand every line changed and take fu
 <summary>Reproduction commands</summary>
 
 ```sh
-# Exact commands executed and passed locally
+# Exact commands executed and passed locally (omit this block if relying on CI with no local checks run)
 ```
 
 </details>

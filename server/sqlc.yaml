@@ -67,6 +67,19 @@ sql:
         omit_unused_structs: true
 
   - engine: "postgresql"
+    schema: "db/agentevents/migrations"
+    queries: "domains/agentsession/internal/store/events/queries"
+    gen:
+      go:
+        package: "events"
+        out: "domains/agentsession/internal/store/sqlcgen/events"
+        sql_package: "pgx/v5"
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+
+  - engine: "postgresql"
     schema: "db/migrations"
     queries: "domains/workspace/internal/store/queries"
     gen:

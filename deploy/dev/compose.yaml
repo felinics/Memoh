@@ -19,6 +19,24 @@ services:
       timeout: 2s
       retries: 15
 
+  postgres-events:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev
+      POSTGRES_DB: postgres
+    ports:
+      - "${DEV_EVENTS_PG_PORT:-15433}:5432"
+    volumes:
+      - pgeventsdata:/var/lib/postgresql
+      - ../../server/db/agentevents/roles/init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d memoh_agent_events"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
   redis:
     image: redis:8-alpine
     restart: unless-stopped
@@ -188,5 +206,6 @@ services:
 
 volumes:
   pgdata:
+  pgeventsdata:
   s3data:
   memoh_data:

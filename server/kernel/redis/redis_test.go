@@ -55,7 +55,7 @@ func TestRedisConfigValidateAndUniversalTopologies(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = singleClient.Close() })
 	singleOpt := singleClient.RueidisOptionForTest()
-	if !singleOpt.ForceSingleClient || singleOpt.Sentinel.MasterSet != "" || singleOpt.PipelineMultiplex != -1 || !singleOpt.DisableCache {
+	if !singleOpt.ForceSingleClient || singleOpt.Sentinel.MasterSet != "" || singleOpt.PipelineMultiplex != 0 || !singleOpt.DisableCache {
 		t.Fatalf("unexpected single-node rueidis option: %+v", singleOpt)
 	}
 	if singleOpt.ConnWriteTimeout != 5*time.Second || singleOpt.Dialer.KeepAlive != 3*time.Second {

@@ -19,6 +19,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -30,6 +32,7 @@ import (
 
 const (
 	serviceName              = "memoh-oss"
+	defaultProductionEnv     = "production"
 	envPrefix                = "MEMOH_"
 	publicHTTPAddrEnv        = envPrefix + "PUBLIC_HTTP__ADDR"
 	telemetryShutdownTimeout = 5 * time.Second
@@ -39,6 +42,8 @@ type ossRuntimeDeps struct {
 	pool            *db.Pool
 	workerPool      *db.Pool
 	agentWorkerPool *db.Pool
+	agentEventsPool *db.Pool
+	ownerTimers     bool
 	redisClient     *redis.Client
 	enqueuer        jobs.Enqueuer
 	readyChecks     []httpkit.ReadinessCheck
@@ -57,7 +62,7 @@ type ossBackgroundHandle struct {
 
 func defaultOSSConfig() bootstrap.StandaloneConfig {
 	cfg := bootstrap.DefaultStandaloneConfig()
-	cfg.Env = "production"
+	cfg.Env = defaultProductionEnv
 	cfg.Security.TransportMode = bootstrap.TransportModePrivateNetwork
 	cfg.Telemetry = telemetry.DefaultConfig(serviceName)
 	return cfg
@@ -80,6 +85,12 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == transferTenantOwnerSubcommand {
 		os.Exit(runTransferTenantOwnerCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == migrateAgentEventsSubcommand {
+		os.Exit(runMigrateAgentEventsCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == drainAgentEventsSubcommand {
+		os.Exit(runDrainAgentEventsCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
 
 	cfgPath := flag.String("config", "", "optional path to Memoh OSS YAML configuration file (omit to load purely from MEMOH_* environment variables)")
@@ -125,6 +136,9 @@ func (d *ossRuntimeDeps) Close(ctx context.Context) {
 		if err := d.redisClient.Close(); err != nil && d.logger != nil {
 			d.logger.WarnContext(context.WithoutCancel(ctx), "oss_redis_close_failed", slog.String("error", err.Error()))
 		}
+	}
+	if d.agentEventsPool != nil {
+		d.agentEventsPool.Close()
 	}
 	if d.agentWorkerPool != nil {
 		d.agentWorkerPool.Close()
@@ -228,7 +242,31 @@ func openOSSDBPools(
 			return nil, err
 		}
 	}
+	if err = initOSSAgentEventsPool(ctx, cfg, deps, logger, mp, tp); err != nil {
+		deps.Close(ctx)
+		return nil, err
+	}
 	return deps, nil
+}
+
+func initOSSAgentEventsPool(
+	ctx context.Context,
+	cfg bootstrap.AllInOneConfig,
+	deps *ossRuntimeDeps,
+	logger *slog.Logger,
+	mp metric.MeterProvider,
+	tp trace.TracerProvider,
+) error {
+	if !cfg.AgentWorker.Enabled {
+		return nil
+	}
+	singleDSN := deps.workerPool == nil && deps.agentWorkerPool == nil && cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle
+	var err error
+	deps.agentEventsPool, deps.ownerTimers, err = cfg.ToAgentWorkerConfig().PreflightEvents(ctx,
+		deps.effectiveAgentWorkerPool(), singleDSN, logger, func(check context.Context, events db.PoolConfig) (*db.Pool, error) {
+			return openNamedPool(check, events, "agent_events", logger, mp, tp)
+		})
+	return err
 }
 
 func openNamedPool(
@@ -263,6 +301,7 @@ func buildOSSReadinessChecks(deps *ossRuntimeDeps) []httpkit.ReadinessCheck {
 	if deps.agentWorkerPool != nil {
 		checks = append(checks, httpkit.ReadinessCheck{Name: "agent_worker_db", Check: deps.agentWorkerPool.Ping})
 	}
+	// Event maintenance reports outages separately. Keep user input and cancellation available.
 	return checks
 }
 
@@ -349,9 +388,20 @@ func runOSSWithTelemetry(
 			slog.String("fallback_dsn_field", "db.dsn"),
 		)
 	}
+	if cfg.AgentWorker.Enabled && cfg.AgentEvents.Enabled {
+		if preflightErr := bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, migCfg, cfg.AgentEventsMigrator, cfg.AgentEvents.DB); preflightErr != nil {
+			return preflightErr
+		}
+	}
 	logger.InfoContext(ctx, "memoh_oss_migrating_database")
 	if migErr := bootstrap.RunMigrations(ctx, migCfg); migErr != nil {
 		return migErr
+	}
+	if cfg.AgentWorker.Enabled && cfg.AgentEvents.Enabled {
+		logger.InfoContext(ctx, "memoh_oss_migrating_agent_events_database")
+		if eventsMigErr := bootstrap.RunAgentEventMigrations(ctx, cfg.AgentEventsMigrator); eventsMigErr != nil {
+			return eventsMigErr
+		}
 	}
 
 	deps, err := openOSSRuntimeDeps(ctx, cfg.AllInOneConfig, logger, telRuntime)
@@ -380,20 +430,22 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 	}
 	defer logOSSCloseErr(ctx, logger, "worker", workerAsm.Close)
 
-	var agentAsm *bootstrap.AgentWorkerAssembly
-	if cfg.AgentWorker.Enabled {
-		agentAsm, err = assembleOSSAgentWorker(cfg.AllInOneConfig, logger, deps)
-		if err != nil {
-			return err
-		}
+	agentAsm, watchdogAsm, err := assembleOSSAgentComponents(ctx, cfg.AllInOneConfig, logger, deps, asm)
+	if err != nil {
+		return err
+	}
+	if agentAsm != nil {
 		defer logOSSCloseErr(ctx, logger, "agent_worker", agentAsm.Close)
+	}
+	if watchdogAsm != nil {
+		defer logOSSCloseErr(ctx, logger, "agent_watchdog", watchdogAsm.Close)
 	}
 
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
 
 	bg := startManagedOSSBackground(ctx, asm, logger, cancelServe)
-	drainers, err := startOSSWorkers(serveCtx, cfg.AllInOneConfig, logger, deps, workerAsm, agentAsm)
+	drainers, err := startOSSWorkers(serveCtx, cfg.AllInOneConfig, logger, deps, workerAsm, agentAsm, watchdogAsm)
 	if err != nil {
 		return errors.Join(err, bg.Stop())
 	}
@@ -405,26 +457,60 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 }
 
 func logOSSCloseErr(ctx context.Context, logger *slog.Logger, component string, closeFn func() error) {
-	if closeErr := closeFn(); closeErr != nil {
+	_ = closeOSSAssembly(ctx, logger, component, closeFn)
+}
+
+func closeOSSAssembly(ctx context.Context, logger *slog.Logger, component string, closeFn func() error) error {
+	closeErr := closeFn()
+	if closeErr != nil && logger != nil {
 		logger.WarnContext(context.WithoutCancel(ctx), "oss_assembly_close_failed",
 			slog.String("component", component),
 			slog.String("error", closeErr.Error()),
 		)
 	}
+	return closeErr
 }
 
-func assembleOSSAgentWorker(
+func assembleOSSAgentComponents(
+	ctx context.Context,
 	cfg bootstrap.AllInOneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
-) (*bootstrap.AgentWorkerAssembly, error) {
-	return bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
-		Pool:           deps.effectiveAgentWorkerPool(),
-		Redis:          deps.redisClient,
-		Logger:         logger,
-		MeterProvider:  deps.mp,
-		TracerProvider: deps.tp,
+	asm *bootstrap.Assembly,
+) (*bootstrap.AgentWorkerAssembly, *bootstrap.AgentWatchdogAssembly, error) {
+	if !cfg.AgentWorker.Enabled {
+		return nil, nil, nil
+	}
+	pool := deps.effectiveAgentWorkerPool()
+	var connectIssuer sessionpub.WorkspaceConnectIssuer
+	if asm.Workspace != nil && asm.Workspace.CanIssueConnect() {
+		connectIssuer = asm.Workspace.IssueAgentConnectCommand
+	}
+	agentAsm, err := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
+		WorkspaceOperations:    asm.WorkspaceOperations,
+		WorkspaceConnectIssuer: connectIssuer,
+		ACPBridge:              asm.Workspace,
+		Pool:                   pool,
+		ScanTimersAsOwner:      deps.ownerTimers,
+		AgentEventsPool:        deps.agentEventsPool,
+		Redis:                  deps.redisClient,
+		Logger:                 logger,
+		MeterProvider:          deps.mp,
+		TracerProvider:         deps.tp,
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	watchdogAsm, err := bootstrap.AssembleAgentWatchdog(cfg.ToAgentWatchdogConfig(), bootstrap.AgentWatchdogDeps{
+		Pool:          pool,
+		Redis:         deps.redisClient,
+		Logger:        logger,
+		MeterProvider: deps.mp,
+	})
+	if err != nil {
+		return nil, nil, errors.Join(err, closeOSSAssembly(ctx, logger, "agent_worker", agentAsm.Close))
+	}
+	return agentAsm, watchdogAsm, nil
 }
 
 func startOSSWorkers(
@@ -434,6 +520,7 @@ func startOSSWorkers(
 	deps *ossRuntimeDeps,
 	workerAsm *bootstrap.WorkerAssembly,
 	agentAsm *bootstrap.AgentWorkerAssembly,
+	watchdogAsm *bootstrap.AgentWatchdogAssembly,
 ) ([]*jobs.DrainStop, error) {
 	workerClient, err := jobs.NewWorkerClient(deps.effectiveWorkerPool(), workerAsm.Registry, cfg.Worker)
 	if err != nil {
@@ -446,16 +533,12 @@ func startOSSWorkers(
 	logger.InfoContext(ctx, "worker_client_started")
 
 	drainers := []*jobs.DrainStop{platformDrainer}
-	if agentAsm != nil {
-		agentDrainer, startErr := agentAsm.Start(ctx)
+	if agentAsm != nil || watchdogAsm != nil {
+		orderedAgentDrainer, startErr := agentAsm.StartWithWatchdog(ctx, watchdogAsm)
 		if startErr != nil {
 			return nil, errors.Join(startErr, platformDrainer.Wait(context.WithoutCancel(ctx)))
 		}
-		drainers = append(drainers, agentDrainer)
-		logger.InfoContext(ctx, "agent_worker_started",
-			slog.String("wakeup_river_schema", cfg.AgentWorker.Normalized().WakeupRiverSchema),
-			slog.Int("wakeup_workers", cfg.AgentWorker.WakeupWorkers),
-		)
+		drainers = append(drainers, orderedAgentDrainer)
 	}
 	return drainers, nil
 }
@@ -492,6 +575,7 @@ func assembleOSSAPIAssembly(
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
 ) (*bootstrap.Assembly, error) {
+	wakeup := cfg.AgentWorker.WakeupConfig()
 	return bootstrap.AssembleStandalone(
 		cfg,
 		bootstrap.InfraDeps{
@@ -505,7 +589,7 @@ func assembleOSSAPIAssembly(
 			Env:                cfg.Env,
 			Security:           &cfg.Security,
 			Worker:             &cfg.Worker,
-			AgentWakeup:        &cfg.AgentWorker.WakeupConfig,
+			AgentWakeup:        &wakeup,
 			DisableAgentWakeup: !cfg.AgentWorker.Enabled,
 			Events:             &cfg.Events,
 			MeterProvider:      deps.mp,
@@ -551,6 +635,9 @@ func assembleOSSWorkerAssembly(
 		return nil, err
 	}
 	workerDeps := buildOSSWorkerInfraDeps(cfg.ToWorkerProcessConfig(), logger, deps, workerEnqueuer)
+	wakeup := cfg.AgentWorker.WakeupConfig()
+	workerDeps.AgentWakeup = &wakeup
+	workerDeps.AgentEventsPool = deps.agentEventsPool
 	workerDeps.BreakerRegistry = asm.BreakerRegistry
 	return bootstrap.AssembleWorkers(workerDeps)
 }

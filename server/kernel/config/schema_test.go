@@ -1050,6 +1050,172 @@ func TestBuildJSONSchemaDocumentSameDepthDominantFieldRules(t *testing.T) {
 	})
 }
 
+func TestBuildJSONSchemaDocumentRangeTag(t *testing.T) {
+	t.Parallel()
+
+	type rangeValidConfig struct {
+		Required        int  `json:"required" schema:"range=1..8"`
+		Optional        *int `json:"optional,omitzero" schema:"range=1..8"`
+		ZeroMin         int  `json:"zero_min" schema:"range=0..8"`
+		OptionalZeroMin *int `json:"optional_zero_min,omitzero" schema:"range=0..8"`
+		ZeroMax         int  `json:"zero_max" schema:"range=-2..0"`
+		ExactZero       *int `json:"exact_zero,omitzero" schema:"range=0..0"`
+	}
+
+	const schemaID = "https://example.com/schemas/range.schema.json"
+	doc, err := config.BuildJSONSchemaDocument(schemaID, "Range Config", rangeValidConfig{
+		Required: 3,
+		ZeroMin:  0,
+		ZeroMax:  0,
+	})
+	if err != nil {
+		t.Fatalf("BuildJSONSchemaDocument(rangeValidConfig) failed: %v", err)
+	}
+
+	encoded, err := json.Marshal(doc, json.Deterministic(true), jsontext.WithIndent("  "))
+	if err != nil {
+		t.Fatalf("marshal range schema: %v", err)
+	}
+
+	var rawDoc map[string]any
+	if err := json.Unmarshal(encoded, &rawDoc); err != nil {
+		t.Fatalf("unmarshal raw range schema: %v", err)
+	}
+	rawProps, ok := rawDoc["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("missing properties in raw range schema")
+	}
+
+	for _, tc := range []struct {
+		field   string
+		wantMin float64
+		wantMax float64
+	}{
+		{field: "required", wantMin: 1, wantMax: 8},
+		{field: "optional", wantMin: 1, wantMax: 8},
+		{field: "zero_min", wantMin: 0, wantMax: 8},
+		{field: "optional_zero_min", wantMin: 0, wantMax: 8},
+		{field: "zero_max", wantMin: -2, wantMax: 0},
+		{field: "exact_zero", wantMin: 0, wantMax: 0},
+	} {
+		prop := mustRawProp(t, rawProps, tc.field)
+		if prop["type"] != "integer" {
+			t.Fatalf("property %q type = %v, want integer", tc.field, prop["type"])
+		}
+		gotMin, hasMin := prop["minimum"]
+		if !hasMin || gotMin != tc.wantMin {
+			t.Fatalf("property %q minimum = (%v, %v), want (%v, true)", tc.field, gotMin, hasMin, tc.wantMin)
+		}
+		gotMax, hasMax := prop["maximum"]
+		if !hasMax || gotMax != tc.wantMax {
+			t.Fatalf("property %q maximum = (%v, %v), want (%v, true)", tc.field, gotMax, hasMax, tc.wantMax)
+		}
+	}
+
+	compiled := compileOfflineSchema(t, schemaID, encoded)
+	for _, valid := range []map[string]any{
+		{},
+		{"required": 1, "optional": 1, "zero_min": 0, "optional_zero_min": 0, "zero_max": -2, "exact_zero": 0},
+		{"required": 8, "optional": 8, "zero_min": 8, "optional_zero_min": 8, "zero_max": 0, "exact_zero": 0},
+	} {
+		if err := compiled.Validate(valid); err != nil {
+			t.Fatalf("expected %v to satisfy range schema, got %v", valid, err)
+		}
+	}
+	for _, invalid := range []map[string]any{
+		{"required": 0},
+		{"required": -1},
+		{"required": 9},
+		{"optional": 0},
+		{"optional": 9},
+		{"zero_min": -1},
+		{"zero_min": 9},
+		{"optional_zero_min": -1},
+		{"optional_zero_min": 9},
+		{"zero_max": -3},
+		{"zero_max": 1},
+		{"exact_zero": -1},
+		{"exact_zero": 1},
+	} {
+		if err := compiled.Validate(invalid); err == nil {
+			t.Fatalf("expected %v to be rejected by range schema", invalid)
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		defaults any
+	}{
+		{
+			name: "reversed_bounds",
+			defaults: struct {
+				Val int `json:"val" schema:"range=8..1"`
+			}{},
+		},
+		{
+			name: "missing_upper_bound",
+			defaults: struct {
+				Val int `json:"val" schema:"range=1.."`
+			}{},
+		},
+		{
+			name: "missing_lower_bound",
+			defaults: struct {
+				Val int `json:"val" schema:"range=..8"`
+			}{},
+		},
+		{
+			name: "missing_separator",
+			defaults: struct {
+				Val int `json:"val" schema:"range=1"`
+			}{},
+		},
+		{
+			name: "extra_separator",
+			defaults: struct {
+				Val int `json:"val" schema:"range=1..4..8"`
+			}{},
+		},
+		{
+			name: "non_integer_bound",
+			defaults: struct {
+				Val int `json:"val" schema:"range=a..8"`
+			}{},
+		},
+		{
+			name: "non_int_string",
+			defaults: struct {
+				Val string `json:"val" schema:"range=1..8"`
+			}{},
+		},
+		{
+			name: "non_int_int64",
+			defaults: struct {
+				Val int64 `json:"val" schema:"range=1..8"`
+			}{},
+		},
+		{
+			name: "non_int_uint",
+			defaults: struct {
+				Val uint `json:"val" schema:"range=1..8"`
+			}{},
+		},
+		{
+			name: "non_int_ptr_string",
+			defaults: struct {
+				Val *string `json:"val" schema:"range=1..8"`
+			}{},
+		},
+	} {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := config.BuildJSONSchemaDocument("", "Invalid Range", tc.defaults); err == nil || !strings.Contains(err.Error(), "schema range") {
+				t.Fatalf("BuildJSONSchemaDocument(%s) = %v, want schema range error", tc.name, err)
+			}
+		})
+	}
+}
+
 func mustRawProp(t *testing.T, props map[string]any, name string) map[string]any {
 	t.Helper()
 	raw, ok := props[name].(map[string]any)

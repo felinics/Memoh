@@ -3,8 +3,10 @@ package transport
 import (
 	"context"
 	"errors"
+	"uuid"
 
 	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
@@ -27,8 +29,8 @@ func NewChatHandler(svc sessionoperator.Service) *ChatHandler {
 	return &ChatHandler{svc: svc}
 }
 
-// RegisterPublic mounts AgentChatService with the customer authorization and error interceptors.
-func (h *ChatHandler) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+// RegisterBusiness mounts the unary chat and conversation services.
+func (h *ChatHandler) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if reg == nil {
 		return
 	}
@@ -44,61 +46,20 @@ func chatActor(ctx context.Context) (authctx.AuthContext, error) {
 	if err != nil {
 		return authctx.AuthContext{}, err
 	}
-	if ac.Plane != authctx.PlaneCustomer || !ac.IsCustomerActor() {
-		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "customer session required")
+	if !isChatPrincipal(ac) {
+		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "customer actor or tenant key required")
 	}
-	if err := authctx.AuthorizeTenant(ctx, false, public.PermChatUse); err != nil {
+	if err := authctx.AuthorizeTenant(ctx, true, public.PermChatUse); err != nil {
 		return authctx.AuthContext{}, err
 	}
 	return ac, nil
 }
 
-// WatchTurn observes the original submission without resubmitting it.
-func (h *ChatHandler) WatchTurn(
-	ctx context.Context,
-	req *agentsessionv1.WatchTurnRequest,
-	stream agentsessionv1connect.AgentChatServiceWatchTurnServerStream,
-) error {
-	ac, err := chatActor(ctx)
-	if err != nil {
-		return err
+func isChatPrincipal(ac authctx.AuthContext) bool {
+	if ac.IsCustomerActor() {
+		return true
 	}
-	setNoStore(ctx)
-	emit := func(event sessionoperator.Event) error {
-		resp := &agentsessionv1.WatchTurnResponse{RequestIndex: event.RequestIndex, Offset: event.Offset}
-		switch content := event.Content.(type) {
-		case sessionoperator.FailureNotice:
-			resp.Event = &agentsessionv1.WatchTurnResponse_FailureNotice{FailureNotice: string(content)}
-		case sessionoperator.TextDelta:
-			resp.RequestBaseCommitIndex = content.RequestBaseCommitIndex
-			resp.OutputIndex = int64(content.OutputIndex)
-			resp.Event = &agentsessionv1.WatchTurnResponse_TextDelta{TextDelta: content.Text}
-		case sessionoperator.RequestCommitted:
-			resp.Event = &agentsessionv1.WatchTurnResponse_RequestCommitIndex{RequestCommitIndex: event.CommitIndex}
-		case sessionoperator.Tool:
-			resp.ToolCommitIndex = event.CommitIndex
-			resp.Event = &agentsessionv1.WatchTurnResponse_Tool{Tool: toChatTool(content)}
-		default:
-			return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat stream content")
-		}
-		return stream.Send(resp)
-	}
-	result, err := h.svc.WatchTurn(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId(), req.GetAfterOffset(), emit)
-	if err != nil {
-		return err
-	}
-	clock := result.CompletedTurnClock
-	if clock == nil {
-		return stream.Send(&agentsessionv1.WatchTurnResponse{
-			Event: &agentsessionv1.WatchTurnResponse_ControlApplied{ControlApplied: &agentsessionv1.ControlApplied{}},
-		})
-	}
-	if *clock <= 0 {
-		return apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "invalid completed turn clock")
-	}
-	return stream.Send(&agentsessionv1.WatchTurnResponse{
-		Event: &agentsessionv1.WatchTurnResponse_CompletedTurnClock{CompletedTurnClock: *clock},
-	})
+	return ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialTenantAPIKey && ac.ActorID != uuid.Nil()
 }
 
 // StopTurn accepts a stop reason, not a completion acknowledgement.
@@ -111,6 +72,24 @@ func (h *ChatHandler) StopTurn(
 		return nil, err
 	}
 	setNoStore(ctx)
+	hasMessage := req.GetMessageId() != ""
+	hasTarget := req.GetTargetTurn() != nil
+	if hasMessage && hasTarget {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid stop request", "target_turn", apperr.ViolationConflict, "specify either message_id or target_turn, not both")
+	}
+	if !hasMessage && !hasTarget {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid stop request", "message_id", apperr.ViolationRequired, "specify either message_id or target_turn")
+	}
+	if hasTarget {
+		target := sessionoperator.TurnTarget{
+			RevertClock: req.GetTargetTurn().GetRevertClock(),
+			TurnClock:   req.GetTargetTurn().GetTurnClock(),
+		}
+		if err := h.svc.StopTurnTarget(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), target, req.FailureMessage); err != nil {
+			return nil, err
+		}
+		return &agentsessionv1.StopTurnResponse{}, nil
+	}
 	if err := h.svc.StopTurn(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId(), req.FailureMessage); err != nil {
 		return nil, err
 	}
@@ -136,21 +115,25 @@ func (h *ChatHandler) SubmitControl(
 		ConversationID: req.GetConversationId(), MessageID: req.GetMessageId(),
 		ExpectedTurnClock: req.GetExpectedTurnClock(), Action: cmd,
 	})
-	if err != nil {
-		// A unary error has no response body. Keep the admission on the error
-		// without presenting a failed dispatch as successful execution.
-		if admission.MessageID != "" && admission.ConversationID != "" {
-			failure, ok := errors.AsType[*apperr.Error](err)
-			if !ok {
-				failure = apperr.Wrap(err, apperr.KindInternal, public.CodeWakeupEnqueueFailed, "failed to schedule admitted command")
-			}
-			return nil, failure.WithField("admitted_conversation_id", admission.ConversationID).WithField("admitted_message_id", admission.MessageID)
-		}
+	if err == nil {
+		return &agentsessionv1.SubmitControlResponse{
+			ConversationId: admission.ConversationID, MessageId: admission.MessageID,
+		}, nil
+	}
+	if admission.MessageID == "" || admission.ConversationID == "" {
 		return nil, err
 	}
-	return &agentsessionv1.SubmitControlResponse{
-		ConversationId: admission.ConversationID, MessageId: admission.MessageID,
-	}, nil
+	// A unary error has no response body. Keep the admission on the error
+	// without presenting a failed dispatch as successful execution.
+	failure, ok := errors.AsType[*apperr.Error](err)
+	if !ok {
+		kind := apperr.KindInternal
+		if errors.Is(err, context.DeadlineExceeded) {
+			kind = apperr.KindTimeout
+		}
+		failure = apperr.Wrap(err, kind, public.CodeWakeupEnqueueFailed, "failed to schedule admitted command")
+	}
+	return nil, failure.WithField("admitted_conversation_id", admission.ConversationID).WithField("admitted_message_id", admission.MessageID)
 }
 
 func chatProviderID(raw string) (llm.ProviderID, error) {
@@ -166,10 +149,6 @@ func chatProviderID(raw string) (llm.ProviderID, error) {
 
 func chatCommand(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Command, error) {
 	switch action := req.GetAction().(type) {
-	case *agentsessionv1.SubmitControlRequest_Input:
-		if action != nil && action.Input != nil {
-			return chatInputCommand(action.Input)
-		}
 	case *agentsessionv1.SubmitControlRequest_Resume:
 		if action != nil {
 			return &sessionoperator.ResumeCommand{}, nil
@@ -188,6 +167,20 @@ func chatCommand(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Comm
 			return &sessionoperator.ProgressCommand{Text: action.Progress.GetText()}, nil
 		}
 	}
+	return chatUserInput(req)
+}
+
+func chatUserInput(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Command, error) {
+	switch action := req.GetAction().(type) {
+	case *agentsessionv1.SubmitControlRequest_SubmitAskResponse:
+		if action != nil {
+			return answerCommand(action.SubmitAskResponse)
+		}
+	case *agentsessionv1.SubmitControlRequest_Input:
+		if action != nil && action.Input != nil {
+			return chatInputCommand(action.Input)
+		}
+	}
 	return nil, apperr.FieldError(public.CodeInvalidInput, "action is required", "action", apperr.ViolationRequired, "select an action")
 }
 
@@ -196,7 +189,11 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 	if err != nil {
 		return nil, err
 	}
-	cmd := &sessionoperator.InputCommand{Text: input.GetText(), ProviderID: id, Model: input.GetModel()}
+	cmd := &sessionoperator.InputCommand{
+		Text: input.GetText(), Attachments: fromChatAttachments(input.GetAttachments()),
+		ProviderID: id, Model: input.GetModel(),
+		WorkspaceID: input.WorkspaceId, WorkingDirectory: input.WorkingDirectory,
+	}
 	if input.ReasoningEffort != nil {
 		cmd.ReasoningEffort = new(llm.ReasoningEffort(input.GetReasoningEffort()))
 	}
@@ -216,7 +213,8 @@ func chatConfigCommand(cfg *agentsessionv1.ChatConfig) (sessionoperator.Command,
 	}
 	cmd := &sessionoperator.ConfigCommand{
 		ProviderID: id, Model: cfg.GetModel(), ReasoningEffort: llm.ReasoningEffort(cfg.GetReasoningEffort()),
-		Resume: cfg.GetResume(),
+		Resume:      cfg.GetResume(),
+		WorkspaceID: cfg.WorkspaceId, WorkingDirectory: cfg.WorkingDirectory, ClearWorkspace: cfg.GetClearWorkspace(),
 	}
 	if cfg.ServiceTier != nil {
 		cmd.ServiceTier = new(llm.ServiceTier(cfg.GetServiceTier()))
@@ -243,6 +241,7 @@ func (h *ChatHandler) GetConversation(
 		Before:               fromChatPosition(req.GetBefore()),
 		ExpectedRevertClock:  req.ExpectedRevertClock,
 		KnownHeadCommitIndex: req.KnownHeadCommitIndex,
+		IncludeOpenWork:      req.GetIncludeOpenWork(),
 	})
 	if err != nil {
 		return nil, err
@@ -252,6 +251,7 @@ func (h *ChatHandler) GetConversation(
 		return nil, err
 	}
 	return &agentsessionv1.GetConversationResponse{
+		PendingAsks:        toPendingAsks(page.PendingAsks),
 		State:              toConversationState(page.State),
 		Items:              items,
 		NextBefore:         toChatPosition(page.NextBefore),
@@ -275,17 +275,168 @@ func (h *ChatHandler) GetChatWork(
 		ExpectedRevertClock: req.GetExpectedRevertClock(),
 		First:               fromChatPosition(req.GetFirst()),
 		Last:                fromChatPosition(req.GetLast()),
+		Segmented:           req.GetSegmented(),
+		Before:              fromChatPosition(req.GetBefore()),
 	})
 	if err != nil {
 		return nil, err
 	}
-	items, err := toChatItems(page.Items)
+	return toChatWorkPage(page)
+}
+
+// RevertConversation truncates committed history after target_commit_index.
+func (h *ChatHandler) RevertConversation(
+	ctx context.Context,
+	req *agentsessionv1.RevertConversationRequest,
+) (*agentsessionv1.RevertConversationResponse, error) {
+	ac, err := chatActor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &agentsessionv1.GetChatWorkResponse{
-		Items:     items,
-		NextFirst: toChatPosition(page.NextFirst),
+	setNoStore(ctx)
+	state, err := h.svc.RevertConversation(ctx, ac.TenantID, ac.ActorID, sessionoperator.RevertRequest{
+		ConversationID:      req.GetConversationId(),
+		ExpectedRevertClock: req.GetExpectedRevertClock(),
+		TargetCommitIndex:   req.GetTargetCommitIndex(),
+		Resume:              req.GetResume(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.RevertConversationResponse{State: toConversationState(state)}, nil
+}
+
+// ForkConversation clones committed history through target_commit_index into a new conversation.
+func (h *ChatHandler) ForkConversation(
+	ctx context.Context,
+	req *agentsessionv1.ForkConversationRequest,
+) (*agentsessionv1.ForkConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	res, err := h.svc.ForkConversation(ctx, ac.TenantID, ac.ActorID, sessionoperator.ForkRequest{
+		ConversationID:       req.GetConversationId(),
+		TargetConversationID: req.GetTargetConversationId(),
+		ExpectedRevertClock:  req.GetExpectedRevertClock(),
+		TargetCommitIndex:    req.TargetCommitIndex,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.ForkConversationResponse{
+		ConversationId: res.ConversationID,
+		State:          toConversationState(res.State),
+	}, nil
+}
+
+// CancelPendingInput withdraws one unconsumed queued user message.
+func (h *ChatHandler) CancelPendingInput(
+	ctx context.Context,
+	req *agentsessionv1.CancelPendingInputRequest,
+) (*agentsessionv1.CancelPendingInputResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	removed, err := h.svc.CancelPendingInput(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId())
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.CancelPendingInputResponse{Removed: removed}, nil
+}
+
+// RenameConversation updates the custom display title of an owned conversation.
+func (h *ChatHandler) RenameConversation(
+	ctx context.Context,
+	req *agentsessionv1.RenameConversationRequest,
+) (*agentsessionv1.RenameConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.RenameConversation(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetTitle()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.RenameConversationResponse{}, nil
+}
+
+// SetConversationArchived archives or unarchives an owned conversation.
+func (h *ChatHandler) SetConversationArchived(
+	ctx context.Context,
+	req *agentsessionv1.SetConversationArchivedRequest,
+) (*agentsessionv1.SetConversationArchivedResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.SetConversationArchived(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetArchived()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.SetConversationArchivedResponse{}, nil
+}
+
+// DeleteConversation permanently removes an idle owned conversation.
+func (h *ChatHandler) DeleteConversation(
+	ctx context.Context,
+	req *agentsessionv1.DeleteConversationRequest,
+) (*agentsessionv1.DeleteConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.DeleteConversation(ctx, ac.TenantID, ac.ActorID, req.GetConversationId()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.DeleteConversationResponse{}, nil
+}
+
+// UploadAttachment validates and stores one attachment in the active tenant scope.
+func (h *ChatHandler) UploadAttachment(
+	ctx context.Context,
+	req *agentsessionv1.UploadAttachmentRequest,
+) (*agentsessionv1.UploadAttachmentResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	att, err := h.svc.UploadAttachment(ctx, sessionoperator.UploadAttachmentInput{
+		TenantID:    ac.TenantID,
+		ActorID:     ac.ActorID,
+		Filename:    req.GetFilename(),
+		ContentType: req.GetContentType(),
+		Data:        req.GetData(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.UploadAttachmentResponse{Attachment: toChatAttachment(att)}, nil
+}
+
+// GetAttachment returns a tenant-owned attachment or workspace media payload by storage key.
+func (h *ChatHandler) GetAttachment(
+	ctx context.Context,
+	req *agentsessionv1.GetAttachmentRequest,
+) (*agentsessionv1.GetAttachmentResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	data, err := h.svc.GetAttachment(ctx, ac.TenantID, ac.ActorID, req.GetStorageKey())
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.GetAttachmentResponse{
+		Data:     data.Data,
+		MimeType: data.MIMEType,
+		Name:     data.Name,
 	}, nil
 }
 
@@ -304,39 +455,161 @@ func toChatPosition(pos *public.CommitPos) *agentsessionv1.ChatPosition {
 }
 
 func toChatUserMessage(message sessionoperator.UserMessage) *agentsessionv1.ChatUserMessage {
-	return &agentsessionv1.ChatUserMessage{MessageId: message.MessageID, Text: message.Text}
+	return &agentsessionv1.ChatUserMessage{
+		MessageId:   message.MessageID,
+		Text:        message.Text,
+		Attachments: toChatAttachments(message.Attachments),
+	}
+}
+
+func fromChatAttachments(items []*agentsessionv1.ChatAttachment) []sessionoperator.Attachment {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]sessionoperator.Attachment, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, sessionoperator.Attachment{
+			Kind:       item.GetKind(),
+			MIMEType:   item.GetMimeType(),
+			Name:       item.GetName(),
+			URL:        item.GetUrl(),
+			SizeBytes:  item.GetSizeBytes(),
+			StorageKey: item.GetStorageKey(),
+		})
+	}
+	return out
+}
+
+func toChatAttachment(att sessionoperator.Attachment) *agentsessionv1.ChatAttachment {
+	return &agentsessionv1.ChatAttachment{
+		Kind:       att.Kind,
+		MimeType:   att.MIMEType,
+		Name:       att.Name,
+		Url:        att.URL,
+		SizeBytes:  att.SizeBytes,
+		StorageKey: att.StorageKey,
+	}
+}
+
+func toChatAttachments(items []sessionoperator.Attachment) []*agentsessionv1.ChatAttachment {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]*agentsessionv1.ChatAttachment, len(items))
+	for i, item := range items {
+		out[i] = toChatAttachment(item)
+	}
+	return out
+}
+
+func toChatWorkPage(page sessionoperator.WorkPage) (*agentsessionv1.GetChatWorkResponse, error) {
+	items, err := toChatItems(page.Items)
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.GetChatWorkResponse{
+		Items:      items,
+		NextFirst:  toChatPosition(page.NextFirst),
+		Segmented:  page.Segmented,
+		NextBefore: toChatPosition(page.NextBefore),
+	}, nil
+}
+
+func toChatWorkGroup(group sessionoperator.WorkGroup) (*agentsessionv1.ChatWorkGroup, error) {
+	var openPage *agentsessionv1.GetChatWorkResponse
+	if group.OpenPage != nil {
+		page, err := toChatWorkPage(*group.OpenPage)
+		if err != nil {
+			return nil, err
+		}
+		openPage = page
+	}
+	return &agentsessionv1.ChatWorkGroup{
+		First:          toChatPosition(group.First),
+		Last:           toChatPosition(group.Last),
+		ToolCount:      group.ToolCount,
+		ProgressCount:  group.ProgressCount,
+		ReasoningCount: group.ReasoningCount,
+		EventCount:     group.EventCount,
+		OpenPage:       openPage,
+	}, nil
 }
 
 func toChatItems(items []sessionoperator.Item) ([]*agentsessionv1.ChatItem, error) {
 	rows := make([]*agentsessionv1.ChatItem, 0, len(items))
 	for _, item := range items {
-		out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
-		switch content := item.Content.(type) {
-		case sessionoperator.UserMessage:
-			out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
-		case sessionoperator.Commentary:
-			out.Content = &agentsessionv1.ChatItem_Commentary{Commentary: string(content)}
-		case sessionoperator.FinalText:
-			out.Content = &agentsessionv1.ChatItem_FinalText{FinalText: string(content)}
-		case sessionoperator.Tool:
-			out.Content = &agentsessionv1.ChatItem_Tool{Tool: toChatTool(content)}
-		case sessionoperator.Progress:
-			out.Content = &agentsessionv1.ChatItem_Progress{Progress: string(content)}
-		case sessionoperator.FailureNotice:
-			out.Content = &agentsessionv1.ChatItem_FailureNotice{FailureNotice: string(content)}
-		case sessionoperator.Outcome:
-			out.Content = &agentsessionv1.ChatItem_Outcome{Outcome: toChatOutcome(content)}
-		case sessionoperator.WorkGroup:
-			out.Content = &agentsessionv1.ChatItem_Work{Work: &agentsessionv1.ChatWorkGroup{
-				First: toChatPosition(content.First), Last: toChatPosition(content.Last),
-				ToolCount: content.ToolCount, ProgressCount: content.ProgressCount,
-			}}
-		default:
-			return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")
+		out, err := toChatItem(item)
+		if err != nil {
+			return nil, err
+		}
+		if item.ProgressWork != nil {
+			out.ProgressWork, err = toChatWorkGroup(*item.ProgressWork)
+			if err != nil {
+				return nil, err
+			}
 		}
 		rows = append(rows, out)
 	}
 	return rows, nil
+}
+
+func toChatItem(item sessionoperator.Item) (*agentsessionv1.ChatItem, error) {
+	out := &agentsessionv1.ChatItem{Pos: toChatPosition(item.Pos)}
+	if setChatEventContent(out, item.Content) {
+		return out, nil
+	}
+	switch content := item.Content.(type) {
+	case sessionoperator.UserMessage:
+		out.Content = &agentsessionv1.ChatItem_User{User: toChatUserMessage(content)}
+	case sessionoperator.Commentary:
+		out.Content = &agentsessionv1.ChatItem_Commentary{Commentary: string(content)}
+	case sessionoperator.FinalText:
+		out.Content = &agentsessionv1.ChatItem_FinalText{FinalText: string(content)}
+	case sessionoperator.Tool:
+		out.Content = &agentsessionv1.ChatItem_Tool{Tool: toChatTool(content)}
+	case sessionoperator.Progress:
+		out.Content = &agentsessionv1.ChatItem_Progress{Progress: string(content)}
+	case sessionoperator.ReasoningText:
+		out.Content = &agentsessionv1.ChatItem_ReasoningText{ReasoningText: string(content)}
+	case sessionoperator.FailureNotice:
+		out.Content = &agentsessionv1.ChatItem_FailureNotice{FailureNotice: string(content)}
+	case sessionoperator.Outcome:
+		out.Content = &agentsessionv1.ChatItem_Outcome{Outcome: toChatOutcome(content)}
+	case sessionoperator.WorkGroup:
+		work, err := toChatWorkGroup(content)
+		if err != nil {
+			return nil, err
+		}
+		out.Content = &agentsessionv1.ChatItem_Work{Work: work}
+	default:
+		return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected chat history content")
+	}
+	return out, nil
+}
+
+func setChatEventContent(out *agentsessionv1.ChatItem, content sessionoperator.ItemContent) bool {
+	switch ev := content.(type) {
+	case sessionoperator.AnsweredAsk:
+		out.Content = &agentsessionv1.ChatItem_AnsweredAsk{AnsweredAsk: toAnsweredAsk(ev)}
+	case sessionoperator.ScheduleEvent:
+		out.Content = &agentsessionv1.ChatItem_Schedule{Schedule: toChatScheduleEvent(ev)}
+	case sessionoperator.ExternalEvent:
+		out.Content = &agentsessionv1.ChatItem_ExternalEvent{ExternalEvent: toChatExternalEvent(ev)}
+	case sessionoperator.SubagentEvent:
+		out.Content = &agentsessionv1.ChatItem_SubagentEvent{SubagentEvent: toChatSubagentEvent(ev)}
+	case sessionoperator.CompactionRejected:
+		out.Content = &agentsessionv1.ChatItem_CompactionRejected{
+			CompactionRejected: &agentsessionv1.ChatCompactionRejected{Reason: ev.Reason},
+		}
+	case sessionoperator.WorkEvent:
+		out.Content = &agentsessionv1.ChatItem_WorkEvent{WorkEvent: toChatWorkEvent(ev)}
+	default:
+		return false
+	}
+	return true
 }
 
 func toChatOutcome(outcome sessionoperator.Outcome) agentsessionv1.ChatOutcome {
@@ -369,11 +642,83 @@ func toChatOutcome(outcome sessionoperator.Outcome) agentsessionv1.ChatOutcome {
 }
 
 func toChatTool(call sessionoperator.Tool) *agentsessionv1.ChatTool {
-	return &agentsessionv1.ChatTool{
+	out := &agentsessionv1.ChatTool{
 		InstanceId:    call.InstanceID,
 		Name:          call.Name,
+		Title:         call.Title,
 		ArgumentsJson: call.ArgumentsJSON,
 		ResultJson:    call.ResultJSON,
 		IsError:       call.IsError,
 	}
+	if call.TimeoutAt != nil && !call.TimeoutAt.IsZero() {
+		out.TimeoutAt = timestamppb.New(call.TimeoutAt.UTC())
+	}
+	return out
+}
+
+func toChatScheduleEvent(ev sessionoperator.ScheduleEvent) *agentsessionv1.ChatScheduleEvent {
+	return &agentsessionv1.ChatScheduleEvent{
+		ScheduleId:  ev.ScheduleID,
+		Description: ev.Description,
+		Message:     ev.Message,
+	}
+}
+
+func toChatExternalEvent(ev sessionoperator.ExternalEvent) *agentsessionv1.ChatExternalEvent {
+	return &agentsessionv1.ChatExternalEvent{
+		Source:  ev.Source,
+		EventId: ev.EventID,
+		Text:    ev.Text,
+	}
+}
+
+func toChatSubagentEvent(ev sessionoperator.SubagentEvent) *agentsessionv1.ChatSubagentEvent {
+	var kind agentsessionv1.ChatSubagentEventKind
+	switch ev.Kind {
+	case sessionoperator.SubagentEventCreated:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_CREATED
+	case sessionoperator.SubagentEventCompleted:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_COMPLETED
+	case sessionoperator.SubagentEventFailed:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_FAILED
+	case sessionoperator.SubagentEventAsk:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_ASK
+	default:
+		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED
+	}
+	return &agentsessionv1.ChatSubagentEvent{
+		Kind:       kind,
+		SubagentId: ev.SubagentID,
+		ChildName:  ev.ChildName,
+		Role:       ev.Role,
+		AskId:      ev.AskID,
+		Summary:    ev.Summary,
+	}
+}
+
+func toChatWorkEvent(ev sessionoperator.WorkEvent) *agentsessionv1.ChatWorkEvent {
+	var kind agentsessionv1.ChatWorkEventKind
+	switch ev.Kind {
+	case sessionoperator.WorkEventExecutionUpdated:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED
+	case sessionoperator.WorkEventDynamicEventObserved:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED
+	case sessionoperator.WorkEventAwaitTimedOut:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT
+	default:
+		kind = agentsessionv1.ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED
+	}
+	out := &agentsessionv1.ChatWorkEvent{
+		Kind:        kind,
+		ExecutionId: ev.ExecutionID,
+		Status:      ev.Status,
+		EventId:     ev.EventID,
+		EventIds:    ev.EventIDs,
+		Message:     ev.Message,
+	}
+	if ev.ExitCode != nil {
+		v := *ev.ExitCode
+		out.ExitCode = &v
+	}
+	return out
 }

@@ -1,0 +1,312 @@
+package agentcli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/server/kernel/typeid"
+)
+
+var errInvalid = errors.New("invalid command arguments")
+
+// Request contains only the requested operation. The execution supplies all
+// authority, including the bound conversation when Target is omitted.
+type Request struct {
+	Path                                                     string
+	Target, MessageID, Provider, Model, Message, Description string
+	File, Detail                                             string
+	ScheduleID, At, Cron, PageToken, CheckMessageID          string
+	Clock, From, To, DelaySeconds                            *int64
+	Resume, Enabled                                          *bool
+	Limit, First, Last                                       int32
+	Count                                                    bool
+	Types                                                    []string
+	ReasoningEffort, ServiceTier                             *string
+	ThinkingBudget                                           *int32
+	Protocol, Before                                         string
+	RevertClock                                              *int64
+	CheckMessageIDs                                          []string
+	Label, Env, Command, Cwd                                 string
+	Args                                                     []string
+	Probe                                                    bool
+}
+
+// HasSideEffects reports whether losing the receipt leaves an operation in
+// doubt. Every write command and live provider probe can take effect remotely.
+func (r *Request) HasSideEffects() bool {
+	switch r.Path {
+	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete:
+		return true
+	default:
+		return isWritePath(r.Path)
+	}
+}
+
+// Parse accepts a single managed command without the executable name.
+// Never return parser diagnostics: they can contain private arguments.
+func Parse(ctx context.Context, args []string) (Request, error) {
+	if !toolipc.ValidArgs(args) {
+		return Request{}, errInvalid
+	}
+	var req Request
+	app := parser(func(_ context.Context, inv *clikit.Invocation) error {
+		req = bind(inv)
+		if err := req.validate(inv); err != nil {
+			return err
+		}
+		if autoMessageID(req.Path) && req.MessageID == "" {
+			req.MessageID = uuid.NewV7().String()
+		}
+		return nil
+	})
+	err := app.Execute(ctx, args)
+	if err != nil || req.Path == "" {
+		return Request{}, errInvalid
+	}
+	return req, nil
+}
+
+func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
+	app := clikit.NewApp("memoh", "")
+	app.Strict, app.DisableDefaultGlobalFlags = true, true
+	app.Stdin, app.Stdout, app.Stderr = strings.NewReader(""), io.Discard, io.Discard
+	app.Getenv = func(string) string { return "" }
+	for _, c := range commands {
+		node := app.Root
+		for name := range strings.SplitSeq(c.path, " ") {
+			next := node.Find(name)
+			if next == nil {
+				next = &clikit.Command{Name: name}
+				node.Add(next)
+			}
+			node = next
+		}
+		node.Flags, node.Run = c.flags, run
+		if c.takesID() {
+			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
+		}
+	}
+	return app
+}
+
+func optional[T any](inv *clikit.Invocation, name string, get func(string) T) *T {
+	if !inv.FlagSet(name) {
+		return nil
+	}
+	return new(get(name))
+}
+
+func bind(inv *clikit.Invocation) Request {
+	req := Request{
+		Path: strings.Join(inv.Path, " "), Target: inv.String(agentFlag), MessageID: inv.String("message-id"),
+		Provider: strings.TrimSpace(inv.String(providerFlag)), Model: inv.String(modelFlag),
+		Message: inv.String(messageFlag), Description: inv.String(descriptionFlag),
+		File: inv.String(fileFlag), Detail: strings.TrimSpace(inv.String(detailFlag)),
+		At: inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
+		Clock: optional(inv, "expected-turn-clock", inv.Int64), RevertClock: optional(inv, revertFlag, inv.Int64),
+		From: optional(inv, "from", inv.Int64), To: optional(inv, "to", inv.Int64),
+		DelaySeconds: optional(inv, delayFlag, inv.Int64),
+		Resume:       optional(inv, "resume", inv.Bool), Enabled: optional(inv, "enabled", inv.Bool),
+		Limit: inv.Int32("limit"), First: inv.Int32(firstFlag), Last: inv.Int32(lastFlag),
+		Count: inv.Bool("count"), Types: inv.Strings("types"),
+		ReasoningEffort: optional(inv, "reasoning-effort", inv.String),
+		ServiceTier:     optional(inv, tierFlag, inv.String),
+		ThinkingBudget:  optional(inv, "thinking-budget-tokens", inv.Int32),
+		Protocol:        strings.TrimSpace(inv.String("protocol")), Before: strings.TrimSpace(inv.String("before")),
+		CheckMessageIDs: inv.Strings(checkFlag),
+		Label:           strings.TrimSpace(inv.String(nameFlag)),
+		Env:             strings.TrimSpace(inv.String(envFlag)),
+		Command:         strings.TrimSpace(inv.String(commandFlag)),
+		Args:            inv.Strings(argFlag),
+		Cwd:             strings.TrimSpace(inv.String(cwdFlag)),
+		Probe:           inv.Bool(probeFlag),
+	}
+	if len(inv.Args) != 0 {
+		req.ScheduleID = inv.Args[0]
+	}
+	if inv.FlagSet(afterFlag) {
+		req.PageToken = inv.String(afterFlag)
+	}
+	if inv.FlagSet(sessionFlag) && req.Target == "" {
+		req.Target = inv.String(sessionFlag)
+	}
+	if inv.FlagSet(mediaFlag) && req.File == "" {
+		req.File = inv.String(mediaFlag)
+	}
+	if req.Path == ProviderTest {
+		req.Model = strings.TrimSpace(req.Model)
+	}
+	if req.Path == acpClientAdd {
+		req.Model = strings.TrimSpace(req.Model)
+	}
+	return req
+}
+
+func (r *Request) validate(inv *clikit.Invocation) error {
+	for _, f := range inv.Command.Flags {
+		if f.EffectiveType() == clikit.FlagString && f.Name != tierFlag && inv.FlagSet(f.Name) && strings.TrimSpace(inv.String(f.Name)) == "" {
+			return errInvalid
+		}
+	}
+	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() {
+		return errInvalid
+	}
+	return r.validateInput(inv)
+}
+
+func (r *Request) validateInput(inv *clikit.Invocation) error {
+	if err := r.validateSubmitFlags(inv); err != nil {
+		return err
+	}
+	switch {
+	case IsSubmit(r.Path):
+		if !inv.FlagSet(messageFlag) && !inv.FlagSet(fileFlag) && !inv.FlagSet(mediaFlag) {
+			return errInvalid
+		}
+	case requiresTextInput(r.Path):
+		if inv.FlagSet(fileFlag) == inv.FlagSet(messageFlag) {
+			return errInvalid
+		}
+	case r.Path == scheduleUpdate:
+		if inv.FlagSet(fileFlag) && inv.FlagSet(messageFlag) {
+			return errInvalid
+		}
+	}
+	return nil
+}
+
+func (r *Request) validateSubmitFlags(inv *clikit.Invocation) error {
+	if inv.FlagSet(agentFlag) && inv.FlagSet(sessionFlag) || inv.FlagSet(fileFlag) && inv.FlagSet(mediaFlag) {
+		return errInvalid
+	}
+	if inv.FlagSet(detailFlag) {
+		if !IsSubmit(r.Path) || r.File == "" || (r.Detail != "high" && r.Detail != "original") {
+			return errInvalid
+		}
+	}
+	return nil
+}
+
+func isWritePath(path string) bool {
+	return autoMessageID(path) || path == stop
+}
+
+func autoMessageID(path string) bool {
+	switch path {
+	case spawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact",
+		scheduleCreate, scheduleUpdate, scheduleDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func validUUID(raw string) bool {
+	id, err := uuid.Parse(raw)
+	return err == nil && id != uuid.Nil() && raw == id.String()
+}
+
+func (r *Request) validIDs() bool {
+	if r.Target != "" && !validUUID(r.Target) || r.MessageID != "" && !validUUID(r.MessageID) {
+		return false
+	}
+	if (r.Path == scheduleDelete || r.Path == scheduleUpdate) && !validUUID(r.ScheduleID) {
+		return false
+	}
+	for i, raw := range r.CheckMessageIDs {
+		id, err := uuid.Parse(raw)
+		if err != nil || id == uuid.Nil() {
+			return false
+		}
+		r.CheckMessageIDs[i] = id.String()
+	}
+	if len(r.CheckMessageIDs) == 1 {
+		r.CheckMessageID = r.CheckMessageIDs[0]
+	}
+	return true
+}
+
+func (r *Request) validSettings() bool {
+	if r.Provider != "" {
+		if prefix, _, err := typeid.ParseAny(r.Provider); err != nil || prefix != "llmp" {
+			return false
+		}
+	}
+	if !r.validProviderOps() {
+		return false
+	}
+	if r.Clock != nil && (*r.Clock < 0 || r.Path == spawn && *r.Clock != 0 || IsSubmit(r.Path) && *r.Clock == 0) {
+		return false
+	}
+	if r.ThinkingBudget != nil && *r.ThinkingBudget < 0 {
+		return false
+	}
+	switch r.Protocol {
+	case "", "responses", "deepseek_responses", "chat_completions", "messages", "gemini_interactions", "acp":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Request) validProviderOps() bool {
+	if r.Path == acpClientAdd {
+		if prefix, _, err := typeid.ParseAny(r.Env); err != nil || prefix != "wks" {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *Request) validRange() bool {
+	if r.RevertClock != nil && *r.RevertClock < 0 {
+		return false
+	}
+	if r.Before != "" {
+		return r.RevertClock != nil && validPosition(r.Before)
+	}
+	return (r.From == nil || *r.From >= 1) && (r.To == nil || *r.To >= 1) &&
+		(r.From == nil || r.To == nil || *r.From <= *r.To)
+}
+
+func (r *Request) validPage(inv *clikit.Invocation) bool {
+	if r.Limit < 0 {
+		return false
+	}
+	if inv.FlagSet(firstFlag) {
+		return r.First > 0 && !r.Count && !inv.FlagSet(lastFlag)
+	}
+	return !inv.FlagSet(lastFlag) || r.Last > 0 && !r.Count
+}
+
+func validPosition(before string) bool {
+	commit, part, _ := strings.Cut(before, ":")
+	i, err := strconv.ParseInt(commit, 10, 64)
+	j, partErr := strconv.ParseInt(part, 10, 32)
+	return err == nil && partErr == nil && i > 0 && j >= 0
+}
+
+func (r *Request) validSchedule() bool {
+	switch {
+	case r.DelaySeconds != nil:
+		return *r.DelaySeconds > 0 && r.At == "" && r.Cron == ""
+	case r.At != "":
+		_, err := time.ParseInLocation(time.RFC3339Nano, r.At, time.UTC)
+		return err == nil && r.Cron == ""
+	case r.Cron != "":
+		// The scheduler resolves the time zone and calendar against the database clock.
+		fields := strings.Fields(r.Cron)
+		return len(fields) == 6 && strings.HasPrefix(fields[0], "CRON_TZ=") && fields[0] != "CRON_TZ="
+	case r.Path == scheduleUpdate:
+		return r.Description != "" || r.Message != "" || r.File != "" || r.Enabled != nil
+	default:
+		return r.Path != scheduleCreate
+	}
+}

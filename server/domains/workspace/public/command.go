@@ -7,42 +7,39 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-const (
-	commandCleanupTimeout = 2 * time.Second
-	commandStderrLimit    = 8 << 10
-)
+const commandCleanupTimeout = 2 * time.Second
 
 // ErrOutputTruncated means a caller-selected capture limit dropped bytes.
 // It does not imply that the target lost output or that the command failed.
 var ErrOutputTruncated = errors.New("workspace: captured output truncated")
 
-// Command describes one execution. Configure it before starting and do not
-// copy it or change its fields while it runs. A failed start consumes it too.
+// Command describes one PTY script execution. Configure it before starting and
+// do not copy it or change its fields while it runs. A failed start consumes it too.
 type Command struct {
-	// Args includes the executable as its first element. No shell is implied.
-	Args []string
+	// DisplayName is an optional public label in execution projections. Do not
+	// include secrets. Use at most 120 Unicode code points and no controls
+	// or line separators. Surrounding whitespace is trimmed.
+	DisplayName string
+	// Script is the shell script executed inside a PTY.
+	Script string
 	// Dir requests a working directory in the workspace.
 	Dir string
 	// Env supplies environment variables for this command.
 	Env map[string]string
 	// Timeout is a process limit requested from the executor.
 	Timeout time.Duration
-	// Terminal selects a PTY. The zero size requests ordinary pipes.
-	Terminal TerminalSize
 	// Stdin supplies input. A reader blocked in Read must be released by its owner.
 	Stdin io.Reader
-	// Stdout receives stdout or the merged PTY stream. Nil discards it.
+	// Stdout receives the merged terminal output stream. Nil discards it.
 	// Writers must eventually return from Write, even after cancellation.
 	Stdout io.Writer
-	// Stderr receives the separate stderr stream when available.
-	Stderr io.Writer
-	// MaxCaptureBytes limits the prefix returned by Output or CombinedOutput.
+	// MaxCaptureBytes limits the prefix returned by Output.
 	// Zero collects all bytes. Excess bytes are drained, not treated as a write failure.
 	MaxCaptureBytes int64
 	// Process is set on a successful start, including a direct Spawn.
@@ -59,8 +56,6 @@ type Command struct {
 // ExitError exposes the final state of an unsuccessful command.
 type ExitError struct {
 	*ProcessState
-	// Stderr is the last 8 KiB of diagnostics captured by Output when Stderr was nil.
-	Stderr []byte
 }
 
 // Remote executors must recheck the caller before releasing a cached result.
@@ -76,18 +71,15 @@ type commandResult struct {
 }
 
 type commandIO struct {
-	writing        sync.Mutex
-	stdin          io.Reader
-	stdout, stderr io.Writer
-	pty            bool
+	writing sync.Mutex
+	stdin   io.Reader
+	stdout  io.Writer
 }
 
 type streamResult struct {
 	err   error
 	local bool
 }
-
-type stderrTail []byte
 
 type captureBuffer struct {
 	data      bytes.Buffer
@@ -112,7 +104,7 @@ func (b *captureBuffer) result(err error) ([]byte, error) {
 	return b.data.Bytes(), err
 }
 
-// Error describes the termination without including the command or its output.
+// Error describes the termination without including the script or its output.
 func (e *ExitError) Error() string {
 	if e.Signal != "" {
 		return "workspace: process terminated by signal " + e.Signal
@@ -120,22 +112,21 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("workspace: process %s with exit code %d", e.TerminationReason, e.ExitCode)
 }
 
-// NewCommand prepares an execution without contacting the workspace.
-func NewCommand(exec Executor, name string, args ...string) *Command {
-	return &Command{executor: exec, Args: append([]string{name}, args...)}
+// NewCommand prepares a PTY script execution without contacting the workspace.
+func NewCommand(exec Executor, script string) *Command {
+	return &Command{executor: exec, Script: script}
 }
 
 // Spawn returns the process directly. The caller owns output, input and
-// waiting. Pipe processes have writable input until CloseStdin. A PTY
-// uses terminal input instead. Do not supply Stdin, Stdout or Stderr here.
+// waiting. Do not supply Stdin or Stdout here.
 func (c *Command) Spawn(ctx context.Context) (Process, error) {
 	if err := c.claim(); err != nil {
 		return nil, err
 	}
-	if c.Stdin != nil || c.Stdout != nil || c.Stderr != nil {
+	if c.Stdin != nil || c.Stdout != nil {
 		return nil, errors.New("workspace: Spawn cannot use command I/O")
 	}
-	return c.spawn(ctx, true)
+	return c.spawn(ctx)
 }
 
 // Run starts the command and waits for its exit and output. Cancellation
@@ -144,13 +135,13 @@ func (c *Command) Run(ctx context.Context) error {
 	if err := c.claim(); err != nil {
 		return err
 	}
-	if err := c.startAndWait(ctx, c.Stdout, c.Stderr); err != nil {
+	if err := c.startAndWait(ctx, c.Stdout); err != nil {
 		return err
 	}
 	return c.result.err
 }
 
-// Output collects stdout or PTY bytes. Diagnostics still go to Stderr if set.
+// Output collects the merged terminal output stream.
 func (c *Command) Output(ctx context.Context) ([]byte, error) {
 	if err := c.claim(); err != nil {
 		return nil, err
@@ -159,31 +150,7 @@ func (c *Command) Output(ctx context.Context) ([]byte, error) {
 		return nil, errors.New("workspace: stdout already configured")
 	}
 	out := captureBuffer{limit: c.MaxCaptureBytes}
-	var tail stderrTail
-	stderr := c.Stderr
-	if stderr == nil {
-		stderr = &tail
-	}
-	if err := c.startAndWait(ctx, &out, stderr); err != nil {
-		return nil, err
-	}
-	err := c.result.err
-	if exit, ok := errors.AsType[*ExitError](err); ok && c.Stderr == nil {
-		exit.Stderr = tail
-	}
-	return out.result(err)
-}
-
-// CombinedOutput collects the streams in the order delivered by the executor.
-func (c *Command) CombinedOutput(ctx context.Context) ([]byte, error) {
-	if err := c.claim(); err != nil {
-		return nil, err
-	}
-	if c.Stdout != nil || c.Stderr != nil {
-		return nil, errors.New("workspace: output already configured")
-	}
-	out := captureBuffer{limit: c.MaxCaptureBytes}
-	if err := c.startAndWait(ctx, &out, &out); err != nil {
+	if err := c.startAndWait(ctx, &out); err != nil {
 		return nil, err
 	}
 	return out.result(c.result.err)
@@ -195,7 +162,7 @@ func (c *Command) Start(ctx context.Context) error {
 	if err := c.claim(); err != nil {
 		return err
 	}
-	return c.start(ctx, context.WithoutCancel(ctx), c.Stdout, c.Stderr)
+	return c.start(ctx, context.WithoutCancel(ctx), c.Stdout)
 }
 
 // Wait collects the outcome of Start. Canceling this wait leaves the process
@@ -242,30 +209,40 @@ func (c *Command) claim() error {
 	return nil
 }
 
-func (c *Command) spawn(ctx context.Context, pipe bool) (Process, error) {
+func (c *Command) spawn(ctx context.Context) (Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.executor == nil || len(c.Args) == 0 || c.Args[0] == "" || c.Timeout < 0 || c.MaxCaptureBytes < 0 ||
-		(c.Terminal != (TerminalSize{}) && (c.Terminal.Rows <= 0 || c.Terminal.Columns <= 0)) {
+	if c.executor == nil || strings.TrimSpace(c.Script) == "" || c.Timeout < 0 || c.MaxCaptureBytes < 0 {
 		return nil, fmt.Errorf("%w: invalid command specification", ErrStartFailed)
 	}
-	p, err := c.executor.Spawn(ctx, CommandSpec{Args: slices.Clone(c.Args), Dir: c.Dir, Env: maps.Clone(c.Env), Timeout: c.Timeout, Terminal: c.Terminal, Stdin: pipe && c.Terminal == (TerminalSize{})})
+	p, err := c.executor.Spawn(ctx, CommandSpec{
+		DisplayName: c.DisplayName,
+		Script:      c.Script,
+		Dir:         c.Dir,
+		Env:         maps.Clone(c.Env),
+		Timeout:     c.Timeout,
+	})
 	if err != nil {
 		return nil, err
 	}
 	if p == nil {
 		return nil, ErrStartFailed
 	}
+	if p.ExecutionID().IsZero() {
+		// The command may already have started, but there is no attempt to follow.
+		p.Detach()
+		return nil, ErrOutcomeUnknown
+	}
 	c.Process = p
 	return p, nil
 }
 
-func (c *Command) startAndWait(ctx context.Context, stdout, stderr io.Writer) error {
-	if err := c.start(ctx, ctx, stdout, stderr); err != nil {
+func (c *Command) startAndWait(ctx context.Context, stdout io.Writer) error {
+	if err := c.start(ctx, ctx, stdout); err != nil {
 		return err
 	}
-	// Finish cleanup and release the writers even on cancellation. Only the
+	// Finish cleanup and release the writer even on cancellation. Only the
 	// delivery check below is subject to this additional time limit.
 	<-c.done
 	// Report an unconfirmed stop without disclosing the cached result or
@@ -278,18 +255,18 @@ func (c *Command) startAndWait(ctx context.Context, stdout, stderr io.Writer) er
 	return c.deliverResult(delivery)
 }
 
-func (c *Command) start(ctx, lifetime context.Context, stdout, stderr io.Writer) error {
-	p, err := c.spawn(ctx, c.Stdin != nil)
+func (c *Command) start(ctx, lifetime context.Context, stdout io.Writer) error {
+	p, err := c.spawn(ctx)
 	if err != nil {
 		return err
 	}
-	streams := commandIO{stdin: c.Stdin, stdout: stdout, stderr: stderr, pty: c.Terminal != (TerminalSize{})}
+	streams := commandIO{stdin: c.Stdin, stdout: stdout}
 	c.done = make(chan struct{})
 	go func() {
 		defer close(c.done)
 		c.result = streams.follow(lifetime, p)
 		// Only the command owns this reader. Release it on every abandoned
-		// observation, after any bounded kill attempt. Keep the reference.
+		// observation, after any bounded kill attempt. Keep the execution ID.
 		if c.result.state == nil {
 			p.Detach()
 		}
@@ -301,12 +278,10 @@ func (c *Command) start(ctx, lifetime context.Context, stdout, stderr io.Writer)
 // iterator first, including any tail emitted after the process has exited.
 func (s *commandIO) follow(ctx context.Context, p Process) commandResult {
 	work, stop := context.WithCancel(ctx)
-	// The iterator might be blocked in a remote read when cancellation or
-	// an input failure ends this run. Wait only for an active local Write.
 	defer func() {
 		stop()
 		s.writing.Lock()
-		s.stdout, s.stderr = nil, nil
+		s.stdout = nil
 		s.writing.Unlock()
 	}()
 	input, output := make(chan streamResult, 1), make(chan streamResult, 1)
@@ -331,8 +306,6 @@ func (s *commandIO) follow(ctx context.Context, p Process) commandResult {
 				return out.failure(ctx, p, nil)
 			}
 			outputErr = out.err
-			// A broken stream can leave a live process behind. Keep its
-			// handle and give the executor a bounded chance to report exit.
 			if outputErr != nil {
 				timeout = time.After(commandCleanupTimeout)
 			}
@@ -343,8 +316,6 @@ func (s *commandIO) follow(ctx context.Context, p Process) commandResult {
 			if ctx.Err() != nil {
 				return stopCommand(ctx, p, ctx.Err())
 			}
-			// Preserve an input failure already reported before exit. Never
-			// wait for a reader that the child has no interest in consuming.
 			select {
 			case in := <-input:
 				result.err = errors.Join(result.err, in.err)
@@ -397,7 +368,7 @@ func stopCommand(ctx context.Context, p Process, cause error) commandResult {
 
 func (s *commandIO) copyOutput(ctx context.Context, p Process) streamResult {
 	var gap error
-	offsets := Offsets{}
+	var offset int64
 	for chunk, err := range p.Output(ctx) {
 		if ctx.Err() != nil {
 			return streamResult{err: ctx.Err()}
@@ -405,15 +376,10 @@ func (s *commandIO) copyOutput(ctx context.Context, p Process) streamResult {
 		if err != nil {
 			return streamResult{err: errors.Join(gap, err)}
 		}
-		if chunk.Lost != 0 {
+		if chunk.Lost != 0 || chunk.Offset != offset {
 			gap = ErrOutputLost
 		}
-		if chunk.Stream != StreamTerminal {
-			if chunk.Offset != offsets[chunk.Stream] {
-				gap = ErrOutputLost
-			}
-			offsets[chunk.Stream] = chunk.Offset + int64(len(chunk.Data))
-		}
+		offset = chunk.Offset + int64(len(chunk.Data))
 		if result := s.write(ctx, chunk); result.err != nil {
 			return result
 		}
@@ -427,19 +393,10 @@ func (s *commandIO) write(ctx context.Context, chunk Output) streamResult {
 	if ctx.Err() != nil {
 		return streamResult{err: ctx.Err()}
 	}
-	var dst io.Writer
-	switch chunk.Stream {
-	case StreamStdout, StreamTerminal:
-		dst = s.stdout
-	case StreamStderr:
-		dst = s.stderr
-	default:
-		return streamResult{err: ErrOutputLost}
-	}
-	if dst == nil || len(chunk.Data) == 0 {
+	if s.stdout == nil || len(chunk.Data) == 0 {
 		return streamResult{}
 	}
-	n, err := dst.Write(chunk.Data)
+	n, err := s.stdout.Write(chunk.Data)
 	if err == nil && n != len(chunk.Data) {
 		err = io.ErrShortWrite
 	}
@@ -459,26 +416,10 @@ func (s *commandIO) copyInput(ctx context.Context, p Process) streamResult {
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			if s.pty {
-				return streamResult{}
-			}
-			return streamResult{err: p.CloseStdin(ctx)}
+			return streamResult{}
 		}
 		if err != nil {
 			return streamResult{err: err, local: true}
 		}
 	}
-}
-
-func (t *stderrTail) Write(data []byte) (int, error) {
-	n := len(data)
-	if n >= commandStderrLimit {
-		data = data[n-commandStderrLimit:]
-		*t = (*t)[:0]
-	}
-	if drop := len(*t) + len(data) - commandStderrLimit; drop > 0 {
-		*t = (*t)[drop:]
-	}
-	*t = append(*t, data...)
-	return n, nil
 }

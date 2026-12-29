@@ -1,24 +1,19 @@
-// Command memoh is the open-source customer command line client.
+// Command memoh is the unified memoh-core binary combining customer CLI
+// commands, managed PTY tool dispatch, and the workspace daemon.
 package main
 
 import (
-	"context"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/felinics/memoh/v2/cli/memohcli"
+	"github.com/felinics/memoh/v2/daemon/coreapp"
 )
 
 var version = "dev"
 
-func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	app := memohcli.NewApp(memohcli.WithVersion(version))
-	return app.Run(ctx, os.Args[1:])
-}
-
 func main() {
-	os.Exit(run())
+	if len(os.Args) == 0 {
+		os.Exit(64)
+	}
+	os.Exit(coreapp.Run(os.Args[1:], os.Stdout, os.Stderr, memohcli.WithVersion(version)))
 }

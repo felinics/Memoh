@@ -34,7 +34,7 @@ func TestSettingsHandoverAfterFailedTurn(t *testing.T) {
 	lease := store.TurnLease{TurnKey: key}
 	appendAndClose := func(worker *turn, st *store.Store, payload domain.CommitPayload) {
 		t.Helper()
-		if err := worker.locked(ctx, worker.owner, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		if err := worker.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
 			_, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
 				TenantID: tenant, SessionID: id, Fence: current.Fence(), ExpectedMainTrackIndex: &current.MainTrackCommitIndex,
 				Commits: []store.CommitInput{{Payload: payload}},
@@ -42,20 +42,20 @@ func TestSettingsHandoverAfterFailedTurn(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = worker.owner.StopTurn(ctx, tx, worker.stopParams())
+			_, err = worker.store.StopTurn(ctx, tx, worker.stopParams())
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	user := turn{pool: pool, store: st, owner: st, lease: lease, messageID: "first"}
+	user := turn{pool: pool, store: st, lease: lease, messageID: "first"}
 	if err := user.open(ctx, first, store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: user.messageID}}}); err != nil {
 		t.Fatal(err)
 	}
 	failure := domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, Message: "previous failure"}
 	appendAndClose(&user, st, failure)
 
-	worker := turn{pool: pool, store: st, owner: st, lease: lease, messageID: "switch"}
+	worker := turn{pool: pool, store: st, lease: lease, messageID: "switch"}
 	view := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: worker.messageID, ExpectedTurnClock: user.session.TurnClock}}}
 	command := turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandConfig, Model: "next", Resume: new(false)}}
 	if err := worker.open(ctx, command, view); err != nil {
@@ -63,16 +63,16 @@ func TestSettingsHandoverAfterFailedTurn(t *testing.T) {
 	}
 	updated := settings
 	updated.Model = command.Command.Model
-	source := controlSource(worker.messageID)
+	source := domain.ControlSourceID(worker.messageID)
 	appendAndClose(&worker, st.WithControl(source), updated)
 
 	// The queue still holds the command at its admission clock because Finish was lost.
-	next := turn{pool: pool, store: st, owner: st, lease: lease, messageID: worker.messageID}
+	next := turn{pool: pool, store: st, lease: lease, messageID: worker.messageID}
 	if err := next.open(ctx, command, view); err != nil {
 		t.Fatal(err)
 	}
-	if next.session.TurnOpen || next.session.TurnClock != 2 || next.resultCode != "" {
-		t.Fatalf("switch handover: open=%t clock=%d code=%q", next.session.TurnOpen, next.session.TurnClock, next.resultCode)
+	if next.session.TurnOpen || next.session.TurnClock != 2 || next.result != (store.TurnResult{}) {
+		t.Fatalf("switch handover: open=%t clock=%d result=%+v", next.session.TurnOpen, next.session.TurnClock, next.result)
 	}
 	if err := pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
 		receipt, found, err := st.FindInput(ctx, r, tenant, id, source)

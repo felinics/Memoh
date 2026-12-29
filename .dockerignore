@@ -32,8 +32,6 @@ pnpm-workspace.yaml
 pnpm-lock.yaml
 .oxlintrc.json
 .oxfmtrc.json
-cli/
-daemon/
 docs/
 deploy/
 api/proto/

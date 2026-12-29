@@ -10,6 +10,7 @@ import (
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -21,6 +22,115 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+// ChatSubagentEventKind classifies one child-session lifecycle notification.
+type ChatSubagentEventKind int32
+
+const (
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED ChatSubagentEventKind = 0
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_CREATED     ChatSubagentEventKind = 1
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_COMPLETED   ChatSubagentEventKind = 2
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_FAILED      ChatSubagentEventKind = 3
+	ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_ASK         ChatSubagentEventKind = 4
+)
+
+// Enum value maps for ChatSubagentEventKind.
+var (
+	ChatSubagentEventKind_name = map[int32]string{
+		0: "CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED",
+		1: "CHAT_SUBAGENT_EVENT_KIND_CREATED",
+		2: "CHAT_SUBAGENT_EVENT_KIND_COMPLETED",
+		3: "CHAT_SUBAGENT_EVENT_KIND_FAILED",
+		4: "CHAT_SUBAGENT_EVENT_KIND_ASK",
+	}
+	ChatSubagentEventKind_value = map[string]int32{
+		"CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED": 0,
+		"CHAT_SUBAGENT_EVENT_KIND_CREATED":     1,
+		"CHAT_SUBAGENT_EVENT_KIND_COMPLETED":   2,
+		"CHAT_SUBAGENT_EVENT_KIND_FAILED":      3,
+		"CHAT_SUBAGENT_EVENT_KIND_ASK":         4,
+	}
+)
+
+func (x ChatSubagentEventKind) Enum() *ChatSubagentEventKind {
+	p := new(ChatSubagentEventKind)
+	*p = x
+	return p
+}
+
+func (x ChatSubagentEventKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ChatSubagentEventKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[0].Descriptor()
+}
+
+func (ChatSubagentEventKind) Type() protoreflect.EnumType {
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[0]
+}
+
+func (x ChatSubagentEventKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ChatSubagentEventKind.Descriptor instead.
+func (ChatSubagentEventKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{0}
+}
+
+// ChatWorkEventKind classifies one structured work-level wakeup or wait event.
+type ChatWorkEventKind int32
+
+const (
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED            ChatWorkEventKind = 0
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED      ChatWorkEventKind = 1
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED ChatWorkEventKind = 2
+	ChatWorkEventKind_CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT        ChatWorkEventKind = 3
+)
+
+// Enum value maps for ChatWorkEventKind.
+var (
+	ChatWorkEventKind_name = map[int32]string{
+		0: "CHAT_WORK_EVENT_KIND_UNSPECIFIED",
+		1: "CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED",
+		2: "CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED",
+		3: "CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT",
+	}
+	ChatWorkEventKind_value = map[string]int32{
+		"CHAT_WORK_EVENT_KIND_UNSPECIFIED":            0,
+		"CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED":      1,
+		"CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED": 2,
+		"CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT":        3,
+	}
+)
+
+func (x ChatWorkEventKind) Enum() *ChatWorkEventKind {
+	p := new(ChatWorkEventKind)
+	*p = x
+	return p
+}
+
+func (x ChatWorkEventKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ChatWorkEventKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[1].Descriptor()
+}
+
+func (ChatWorkEventKind) Type() protoreflect.EnumType {
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[1]
+}
+
+func (x ChatWorkEventKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ChatWorkEventKind.Descriptor instead.
+func (ChatWorkEventKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{1}
+}
 
 // ChatOutcome is safe to display without exposing upstream error details.
 type ChatOutcome int32
@@ -83,11 +193,11 @@ func (x ChatOutcome) String() string {
 }
 
 func (ChatOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_memoh_agentsession_v1_chat_proto_enumTypes[0].Descriptor()
+	return file_memoh_agentsession_v1_chat_proto_enumTypes[2].Descriptor()
 }
 
 func (ChatOutcome) Type() protoreflect.EnumType {
-	return &file_memoh_agentsession_v1_chat_proto_enumTypes[0]
+	return &file_memoh_agentsession_v1_chat_proto_enumTypes[2]
 }
 
 func (x ChatOutcome) Number() protoreflect.EnumNumber {
@@ -96,7 +206,7 @@ func (x ChatOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ChatOutcome.Descriptor instead.
 func (ChatOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{0}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{2}
 }
 
 // WatchTurnRequest observes one command without submitting it.
@@ -161,20 +271,76 @@ func (x *WatchTurnRequest) GetAfterOffset() string {
 	return ""
 }
 
-// StopTurnRequest targets one submission, never a later turn on the same conversation.
+// SessionTurnTarget identifies one parked or active turn by revision and turn clock.
+type SessionTurnTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RevertClock   int64                  `protobuf:"varint,1,opt,name=revert_clock,json=revertClock,proto3" json:"revert_clock,omitempty"`
+	TurnClock     int64                  `protobuf:"varint,2,opt,name=turn_clock,json=turnClock,proto3" json:"turn_clock,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionTurnTarget) Reset() {
+	*x = SessionTurnTarget{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionTurnTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionTurnTarget) ProtoMessage() {}
+
+func (x *SessionTurnTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionTurnTarget.ProtoReflect.Descriptor instead.
+func (*SessionTurnTarget) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *SessionTurnTarget) GetRevertClock() int64 {
+	if x != nil {
+		return x.RevertClock
+	}
+	return 0
+}
+
+func (x *SessionTurnTarget) GetTurnClock() int64 {
+	if x != nil {
+		return x.TurnClock
+	}
+	return 0
+}
+
+// StopTurnRequest targets either one submission message_id or one parked/active
+// turn via target_turn, never a later turn on the same conversation.
 type StopTurnRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
 	MessageId      string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	// Omit for cancellation. A nonblank message explicitly fails the target turn.
 	FailureMessage *string `protobuf:"bytes,3,opt,name=failure_message,json=failureMessage,proto3,oneof" json:"failure_message,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Target a parked or system-awakened turn when no customer active_message_id is visible.
+	TargetTurn    *SessionTurnTarget `protobuf:"bytes,4,opt,name=target_turn,json=targetTurn,proto3" json:"target_turn,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StopTurnRequest) Reset() {
 	*x = StopTurnRequest{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[1]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -186,7 +352,7 @@ func (x *StopTurnRequest) String() string {
 func (*StopTurnRequest) ProtoMessage() {}
 
 func (x *StopTurnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[1]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -199,7 +365,7 @@ func (x *StopTurnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopTurnRequest.ProtoReflect.Descriptor instead.
 func (*StopTurnRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{1}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StopTurnRequest) GetConversationId() string {
@@ -223,6 +389,13 @@ func (x *StopTurnRequest) GetFailureMessage() string {
 	return ""
 }
 
+func (x *StopTurnRequest) GetTargetTurn() *SessionTurnTarget {
+	if x != nil {
+		return x.TargetTurn
+	}
+	return nil
+}
+
 // Cancellation is asynchronous. Read the final outcome from GetConversation.
 type StopTurnResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -232,7 +405,7 @@ type StopTurnResponse struct {
 
 func (x *StopTurnResponse) Reset() {
 	*x = StopTurnResponse{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[2]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -244,7 +417,7 @@ func (x *StopTurnResponse) String() string {
 func (*StopTurnResponse) ProtoMessage() {}
 
 func (x *StopTurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[2]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -257,7 +430,7 @@ func (x *StopTurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopTurnResponse.ProtoReflect.Descriptor instead.
 func (*StopTurnResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{2}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{3}
 }
 
 // SubmitControlRequest admits one operation. A receipt does not mean it has run.
@@ -276,6 +449,7 @@ type SubmitControlRequest struct {
 	//	*SubmitControlRequest_Compact
 	//	*SubmitControlRequest_Progress
 	//	*SubmitControlRequest_Input
+	//	*SubmitControlRequest_SubmitAskResponse
 	Action        isSubmitControlRequest_Action `protobuf_oneof:"action"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -283,7 +457,7 @@ type SubmitControlRequest struct {
 
 func (x *SubmitControlRequest) Reset() {
 	*x = SubmitControlRequest{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[3]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -295,7 +469,7 @@ func (x *SubmitControlRequest) String() string {
 func (*SubmitControlRequest) ProtoMessage() {}
 
 func (x *SubmitControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[3]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -308,7 +482,7 @@ func (x *SubmitControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitControlRequest.ProtoReflect.Descriptor instead.
 func (*SubmitControlRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{3}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *SubmitControlRequest) GetConversationId() string {
@@ -384,6 +558,15 @@ func (x *SubmitControlRequest) GetInput() *ChatInput {
 	return nil
 }
 
+func (x *SubmitControlRequest) GetSubmitAskResponse() *SubmitAskResponse {
+	if x != nil {
+		if x, ok := x.Action.(*SubmitControlRequest_SubmitAskResponse); ok {
+			return x.SubmitAskResponse
+		}
+	}
+	return nil
+}
+
 type isSubmitControlRequest_Action interface {
 	isSubmitControlRequest_Action()
 }
@@ -408,6 +591,10 @@ type SubmitControlRequest_Input struct {
 	Input *ChatInput `protobuf:"bytes,10,opt,name=input,proto3,oneof"`
 }
 
+type SubmitControlRequest_SubmitAskResponse struct {
+	SubmitAskResponse *SubmitAskResponse `protobuf:"bytes,11,opt,name=submit_ask_response,json=submitAskResponse,proto3,oneof"`
+}
+
 func (*SubmitControlRequest_Resume) isSubmitControlRequest_Action() {}
 
 func (*SubmitControlRequest_Config) isSubmitControlRequest_Action() {}
@@ -417,6 +604,377 @@ func (*SubmitControlRequest_Compact) isSubmitControlRequest_Action() {}
 func (*SubmitControlRequest_Progress) isSubmitControlRequest_Action() {}
 
 func (*SubmitControlRequest_Input) isSubmitControlRequest_Action() {}
+
+func (*SubmitControlRequest_SubmitAskResponse) isSubmitControlRequest_Action() {}
+
+type AskOption struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AskOption) Reset() {
+	*x = AskOption{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AskOption) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AskOption) ProtoMessage() {}
+
+func (x *AskOption) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AskOption.ProtoReflect.Descriptor instead.
+func (*AskOption) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AskOption) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *AskOption) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+type AskQuestion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Header        string                 `protobuf:"bytes,2,opt,name=header,proto3" json:"header,omitempty"`
+	Question      string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	Options       []*AskOption           `protobuf:"bytes,4,rep,name=options,proto3" json:"options,omitempty"`
+	IsMultiSelect bool                   `protobuf:"varint,5,opt,name=is_multi_select,json=isMultiSelect,proto3" json:"is_multi_select,omitempty"`
+	IsSecret      bool                   `protobuf:"varint,6,opt,name=is_secret,json=isSecret,proto3" json:"is_secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AskQuestion) Reset() {
+	*x = AskQuestion{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AskQuestion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AskQuestion) ProtoMessage() {}
+
+func (x *AskQuestion) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AskQuestion.ProtoReflect.Descriptor instead.
+func (*AskQuestion) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *AskQuestion) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AskQuestion) GetHeader() string {
+	if x != nil {
+		return x.Header
+	}
+	return ""
+}
+
+func (x *AskQuestion) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+func (x *AskQuestion) GetOptions() []*AskOption {
+	if x != nil {
+		return x.Options
+	}
+	return nil
+}
+
+func (x *AskQuestion) GetIsMultiSelect() bool {
+	if x != nil {
+		return x.IsMultiSelect
+	}
+	return false
+}
+
+func (x *AskQuestion) GetIsSecret() bool {
+	if x != nil {
+		return x.IsSecret
+	}
+	return false
+}
+
+type PendingAsk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AskId         int64                  `protobuf:"varint,1,opt,name=ask_id,json=askId,proto3" json:"ask_id,omitempty"`
+	Questions     []*AskQuestion         `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PendingAsk) Reset() {
+	*x = PendingAsk{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PendingAsk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PendingAsk) ProtoMessage() {}
+
+func (x *PendingAsk) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PendingAsk.ProtoReflect.Descriptor instead.
+func (*PendingAsk) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PendingAsk) GetAskId() int64 {
+	if x != nil {
+		return x.AskId
+	}
+	return 0
+}
+
+func (x *PendingAsk) GetQuestions() []*AskQuestion {
+	if x != nil {
+		return x.Questions
+	}
+	return nil
+}
+
+type QuestionAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Answers       []string               `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty"`
+	UserNote      *string                `protobuf:"bytes,2,opt,name=user_note,json=userNote,proto3,oneof" json:"user_note,omitempty"`
+	Skipped       bool                   `protobuf:"varint,3,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QuestionAnswer) Reset() {
+	*x = QuestionAnswer{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuestionAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuestionAnswer) ProtoMessage() {}
+
+func (x *QuestionAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuestionAnswer.ProtoReflect.Descriptor instead.
+func (*QuestionAnswer) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *QuestionAnswer) GetAnswers() []string {
+	if x != nil {
+		return x.Answers
+	}
+	return nil
+}
+
+func (x *QuestionAnswer) GetUserNote() string {
+	if x != nil && x.UserNote != nil {
+		return *x.UserNote
+	}
+	return ""
+}
+
+func (x *QuestionAnswer) GetSkipped() bool {
+	if x != nil {
+		return x.Skipped
+	}
+	return false
+}
+
+type SubmitAskResponse struct {
+	state               protoimpl.MessageState     `protogen:"open.v1"`
+	AskId               int64                      `protobuf:"varint,1,opt,name=ask_id,json=askId,proto3" json:"ask_id,omitempty"`
+	ExpectedRevertClock *int64                     `protobuf:"varint,2,opt,name=expected_revert_clock,json=expectedRevertClock,proto3,oneof" json:"expected_revert_clock,omitempty"`
+	Answers             map[string]*QuestionAnswer `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *SubmitAskResponse) Reset() {
+	*x = SubmitAskResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SubmitAskResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SubmitAskResponse) ProtoMessage() {}
+
+func (x *SubmitAskResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SubmitAskResponse.ProtoReflect.Descriptor instead.
+func (*SubmitAskResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SubmitAskResponse) GetAskId() int64 {
+	if x != nil {
+		return x.AskId
+	}
+	return 0
+}
+
+func (x *SubmitAskResponse) GetExpectedRevertClock() int64 {
+	if x != nil && x.ExpectedRevertClock != nil {
+		return *x.ExpectedRevertClock
+	}
+	return 0
+}
+
+func (x *SubmitAskResponse) GetAnswers() map[string]*QuestionAnswer {
+	if x != nil {
+		return x.Answers
+	}
+	return nil
+}
+
+// A non-skipped secret answer has neither choices nor a note in history.
+type AnsweredAsk struct {
+	state         protoimpl.MessageState     `protogen:"open.v1"`
+	Form          *PendingAsk                `protobuf:"bytes,1,opt,name=form,proto3" json:"form,omitempty"`
+	Answers       map[string]*QuestionAnswer `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	MessageId     string                     `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnsweredAsk) Reset() {
+	*x = AnsweredAsk{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnsweredAsk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnsweredAsk) ProtoMessage() {}
+
+func (x *AnsweredAsk) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnsweredAsk.ProtoReflect.Descriptor instead.
+func (*AnsweredAsk) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AnsweredAsk) GetForm() *PendingAsk {
+	if x != nil {
+		return x.Form
+	}
+	return nil
+}
+
+func (x *AnsweredAsk) GetAnswers() map[string]*QuestionAnswer {
+	if x != nil {
+		return x.Answers
+	}
+	return nil
+}
+
+func (x *AnsweredAsk) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
 
 // Identifies the admitted command. Use these IDs to watch its result.
 type SubmitControlResponse struct {
@@ -429,7 +987,7 @@ type SubmitControlResponse struct {
 
 func (x *SubmitControlResponse) Reset() {
 	*x = SubmitControlResponse{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[4]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -441,7 +999,7 @@ func (x *SubmitControlResponse) String() string {
 func (*SubmitControlResponse) ProtoMessage() {}
 
 func (x *SubmitControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[4]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -454,7 +1012,7 @@ func (x *SubmitControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitControlResponse.ProtoReflect.Descriptor instead.
 func (*SubmitControlResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{4}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SubmitControlResponse) GetConversationId() string {
@@ -471,6 +1029,305 @@ func (x *SubmitControlResponse) GetMessageId() string {
 	return ""
 }
 
+// ChatAttachment describes a single image or file attachment on a chat message.
+type ChatAttachment struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Kind is "image" or "file".
+	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Validated MIME type (e.g. "image/png", "application/pdf", "text/plain").
+	MimeType string `protobuf:"bytes,2,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	// Display filename for the attachment.
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Inline data URL when media storage is not used, or omitted when storage_key is set.
+	Url string `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	// Byte length of the attachment payload when known.
+	SizeBytes int64 `protobuf:"varint,5,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Tenant-scoped object storage key returned by UploadAttachment.
+	StorageKey    string `protobuf:"bytes,6,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatAttachment) Reset() {
+	*x = ChatAttachment{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatAttachment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatAttachment) ProtoMessage() {}
+
+func (x *ChatAttachment) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatAttachment.ProtoReflect.Descriptor instead.
+func (*ChatAttachment) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ChatAttachment) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ChatAttachment) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *ChatAttachment) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ChatAttachment) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *ChatAttachment) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *ChatAttachment) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+type UploadAttachmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Filename      string                 `protobuf:"bytes,1,opt,name=filename,proto3" json:"filename,omitempty"`
+	ContentType   string                 `protobuf:"bytes,2,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadAttachmentRequest) Reset() {
+	*x = UploadAttachmentRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadAttachmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadAttachmentRequest) ProtoMessage() {}
+
+func (x *UploadAttachmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadAttachmentRequest.ProtoReflect.Descriptor instead.
+func (*UploadAttachmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *UploadAttachmentRequest) GetFilename() string {
+	if x != nil {
+		return x.Filename
+	}
+	return ""
+}
+
+func (x *UploadAttachmentRequest) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+func (x *UploadAttachmentRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type UploadAttachmentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Attachment    *ChatAttachment        `protobuf:"bytes,1,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadAttachmentResponse) Reset() {
+	*x = UploadAttachmentResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadAttachmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadAttachmentResponse) ProtoMessage() {}
+
+func (x *UploadAttachmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadAttachmentResponse.ProtoReflect.Descriptor instead.
+func (*UploadAttachmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *UploadAttachmentResponse) GetAttachment() *ChatAttachment {
+	if x != nil {
+		return x.Attachment
+	}
+	return nil
+}
+
+type GetAttachmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StorageKey    string                 `protobuf:"bytes,1,opt,name=storage_key,json=storageKey,proto3" json:"storage_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAttachmentRequest) Reset() {
+	*x = GetAttachmentRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAttachmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAttachmentRequest) ProtoMessage() {}
+
+func (x *GetAttachmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAttachmentRequest.ProtoReflect.Descriptor instead.
+func (*GetAttachmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetAttachmentRequest) GetStorageKey() string {
+	if x != nil {
+		return x.StorageKey
+	}
+	return ""
+}
+
+type GetAttachmentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	MimeType      string                 `protobuf:"bytes,2,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetAttachmentResponse) Reset() {
+	*x = GetAttachmentResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetAttachmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetAttachmentResponse) ProtoMessage() {}
+
+func (x *GetAttachmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetAttachmentResponse.ProtoReflect.Descriptor instead.
+func (*GetAttachmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetAttachmentResponse) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *GetAttachmentResponse) GetMimeType() string {
+	if x != nil {
+		return x.MimeType
+	}
+	return ""
+}
+
+func (x *GetAttachmentResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 // Start a turn or append to the active turn. Only the first input of a new
 // conversation selects a provider, model, reasoning level or service tier.
 type ChatInput struct {
@@ -480,13 +1337,19 @@ type ChatInput struct {
 	Model           string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	ReasoningEffort *string                `protobuf:"bytes,4,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
 	ServiceTier     *string                `protobuf:"bytes,5,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Only the first input can bind a workspace. Each operation still requires authorization.
+	WorkspaceId *string `protobuf:"bytes,6,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
+	// Only valid with workspace_id on the first input. Defaults to ".".
+	WorkingDirectory *string `protobuf:"bytes,7,opt,name=working_directory,json=workingDirectory,proto3,oneof" json:"working_directory,omitempty"`
+	// Optional validated image or file attachments submitted with this message.
+	Attachments   []*ChatAttachment `protobuf:"bytes,8,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatInput) Reset() {
 	*x = ChatInput{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[5]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -498,7 +1361,7 @@ func (x *ChatInput) String() string {
 func (*ChatInput) ProtoMessage() {}
 
 func (x *ChatInput) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[5]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -511,7 +1374,7 @@ func (x *ChatInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatInput.ProtoReflect.Descriptor instead.
 func (*ChatInput) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{5}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ChatInput) GetText() string {
@@ -549,6 +1412,27 @@ func (x *ChatInput) GetServiceTier() string {
 	return ""
 }
 
+func (x *ChatInput) GetWorkspaceId() string {
+	if x != nil && x.WorkspaceId != nil {
+		return *x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ChatInput) GetWorkingDirectory() string {
+	if x != nil && x.WorkingDirectory != nil {
+		return *x.WorkingDirectory
+	}
+	return ""
+}
+
+func (x *ChatInput) GetAttachments() []*ChatAttachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
+}
+
 type ChatResume struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -557,7 +1441,7 @@ type ChatResume struct {
 
 func (x *ChatResume) Reset() {
 	*x = ChatResume{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[6]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -569,7 +1453,7 @@ func (x *ChatResume) String() string {
 func (*ChatResume) ProtoMessage() {}
 
 func (x *ChatResume) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[6]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -582,7 +1466,7 @@ func (x *ChatResume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatResume.ProtoReflect.Descriptor instead.
 func (*ChatResume) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{6}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{18}
 }
 
 type ChatConfig struct {
@@ -593,15 +1477,25 @@ type ChatConfig struct {
 	ThinkingBudgetTokens *int32                 `protobuf:"varint,4,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3,oneof" json:"thinking_budget_tokens,omitempty"`
 	// Required. False applies the change without continuing inference.
 	Resume *bool `protobuf:"varint,5,opt,name=resume,proto3,oneof" json:"resume,omitempty"`
-	// Omit for no explicit change. Send "default" to return to standard service.
-	ServiceTier   *string `protobuf:"bytes,6,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Omission keeps the preference for the same provider, protocol and model,
+	// but resets it if any of them changes. Sending "" alone clears the preference:
+	// observations show "" and subsequent requests omit service_tier.
+	// "default" explicitly requests standard service. Nonempty values require
+	// OpenAI Responses; other tiers must also be advertised by the selected model.
+	ServiceTier *string `protobuf:"bytes,6,opt,name=service_tier,json=serviceTier,proto3,oneof" json:"service_tier,omitempty"`
+	// Optional workspace binding update. Set clear_workspace to remove the binding.
+	WorkspaceId *string `protobuf:"bytes,7,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
+	// Working directory for the bound workspace. Defaults to "." when binding a workspace.
+	WorkingDirectory *string `protobuf:"bytes,8,opt,name=working_directory,json=workingDirectory,proto3,oneof" json:"working_directory,omitempty"`
+	// Explicitly clears the workspace binding when true.
+	ClearWorkspace bool `protobuf:"varint,9,opt,name=clear_workspace,json=clearWorkspace,proto3" json:"clear_workspace,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ChatConfig) Reset() {
 	*x = ChatConfig{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[7]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -613,7 +1507,7 @@ func (x *ChatConfig) String() string {
 func (*ChatConfig) ProtoMessage() {}
 
 func (x *ChatConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[7]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -626,7 +1520,7 @@ func (x *ChatConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatConfig.ProtoReflect.Descriptor instead.
 func (*ChatConfig) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{7}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ChatConfig) GetProviderId() string {
@@ -671,6 +1565,27 @@ func (x *ChatConfig) GetServiceTier() string {
 	return ""
 }
 
+func (x *ChatConfig) GetWorkspaceId() string {
+	if x != nil && x.WorkspaceId != nil {
+		return *x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ChatConfig) GetWorkingDirectory() string {
+	if x != nil && x.WorkingDirectory != nil {
+		return *x.WorkingDirectory
+	}
+	return ""
+}
+
+func (x *ChatConfig) GetClearWorkspace() bool {
+	if x != nil {
+		return x.ClearWorkspace
+	}
+	return false
+}
+
 type ChatCompact struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Required. False compacts without continuing inference.
@@ -681,7 +1596,7 @@ type ChatCompact struct {
 
 func (x *ChatCompact) Reset() {
 	*x = ChatCompact{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[8]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -693,7 +1608,7 @@ func (x *ChatCompact) String() string {
 func (*ChatCompact) ProtoMessage() {}
 
 func (x *ChatCompact) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[8]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -706,7 +1621,7 @@ func (x *ChatCompact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatCompact.ProtoReflect.Descriptor instead.
 func (*ChatCompact) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{8}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ChatCompact) GetResume() bool {
@@ -725,7 +1640,7 @@ type ChatProgress struct {
 
 func (x *ChatProgress) Reset() {
 	*x = ChatProgress{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[9]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -737,7 +1652,7 @@ func (x *ChatProgress) String() string {
 func (*ChatProgress) ProtoMessage() {}
 
 func (x *ChatProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[9]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -750,7 +1665,7 @@ func (x *ChatProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatProgress.ProtoReflect.Descriptor instead.
 func (*ChatProgress) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{9}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ChatProgress) GetText() string {
@@ -769,7 +1684,7 @@ type ControlApplied struct {
 
 func (x *ControlApplied) Reset() {
 	*x = ControlApplied{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[10]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -781,7 +1696,7 @@ func (x *ControlApplied) String() string {
 func (*ControlApplied) ProtoMessage() {}
 
 func (x *ControlApplied) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[10]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -794,7 +1709,7 @@ func (x *ControlApplied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControlApplied.ProtoReflect.Descriptor instead.
 func (*ControlApplied) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{10}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{22}
 }
 
 // The final event on success is either a positive completed_turn_clock or
@@ -804,6 +1719,7 @@ type WatchTurnResponse struct {
 	// Types that are valid to be assigned to Event:
 	//
 	//	*WatchTurnResponse_TextDelta
+	//	*WatchTurnResponse_ReasoningDelta
 	//	*WatchTurnResponse_Tool
 	//	*WatchTurnResponse_CompletedTurnClock
 	//	*WatchTurnResponse_ControlApplied
@@ -812,13 +1728,14 @@ type WatchTurnResponse struct {
 	Event isWatchTurnResponse_Event `protobuf_oneof:"event"`
 	// One-based within this turn. Keep provisional replies from different model calls separate.
 	RequestIndex int32 `protobuf:"varint,4,opt,name=request_index,json=requestIndex,proto3" json:"request_index,omitempty"`
-	// Native text item index within the request. Not a tool or history position.
+	// Stable preview item index within this request. The adapter assigns
+	// distinct indexes when the provider omits them. Not a history position.
 	OutputIndex int64 `protobuf:"varint,5,opt,name=output_index,json=outputIndex,proto3" json:"output_index,omitempty"`
 	// Pass the last nonempty offset to WatchTurn after applying the event.
 	Offset string `protobuf:"bytes,7,opt,name=offset,proto3" json:"offset,omitempty"`
 	// Commit group of this tool result. Zero while the invocation is pending.
 	ToolCommitIndex int64 `protobuf:"varint,10,opt,name=tool_commit_index,json=toolCommitIndex,proto3" json:"tool_commit_index,omitempty"`
-	// History head used to generate this text delta, including any preflight
+	// History head used to generate this text or reasoning delta, including any preflight
 	// compaction or retry. Unlike request_commit_index, this is not a receipt.
 	RequestBaseCommitIndex int64 `protobuf:"varint,11,opt,name=request_base_commit_index,json=requestBaseCommitIndex,proto3" json:"request_base_commit_index,omitempty"`
 	unknownFields          protoimpl.UnknownFields
@@ -827,7 +1744,7 @@ type WatchTurnResponse struct {
 
 func (x *WatchTurnResponse) Reset() {
 	*x = WatchTurnResponse{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[11]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -839,7 +1756,7 @@ func (x *WatchTurnResponse) String() string {
 func (*WatchTurnResponse) ProtoMessage() {}
 
 func (x *WatchTurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[11]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -852,7 +1769,7 @@ func (x *WatchTurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTurnResponse.ProtoReflect.Descriptor instead.
 func (*WatchTurnResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{11}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *WatchTurnResponse) GetEvent() isWatchTurnResponse_Event {
@@ -866,6 +1783,15 @@ func (x *WatchTurnResponse) GetTextDelta() string {
 	if x != nil {
 		if x, ok := x.Event.(*WatchTurnResponse_TextDelta); ok {
 			return x.TextDelta
+		}
+	}
+	return ""
+}
+
+func (x *WatchTurnResponse) GetReasoningDelta() string {
+	if x != nil {
+		if x, ok := x.Event.(*WatchTurnResponse_ReasoningDelta); ok {
+			return x.ReasoningDelta
 		}
 	}
 	return ""
@@ -959,6 +1885,11 @@ type WatchTurnResponse_TextDelta struct {
 	TextDelta string `protobuf:"bytes,13,opt,name=text_delta,json=textDelta,proto3,oneof"`
 }
 
+type WatchTurnResponse_ReasoningDelta struct {
+	// Provisional reasoning text. Append separately from text_delta.
+	ReasoningDelta string `protobuf:"bytes,14,opt,name=reasoning_delta,json=reasoningDelta,proto3,oneof"`
+}
+
 type WatchTurnResponse_Tool struct {
 	Tool *ChatTool `protobuf:"bytes,2,opt,name=tool,proto3,oneof"`
 }
@@ -978,12 +1909,14 @@ type WatchTurnResponse_FailureNotice struct {
 }
 
 type WatchTurnResponse_RequestCommitIndex struct {
-	// Retire all text previews for this request once history reaches this
-	// commit group, even if the request produced no visible text.
+	// Retire all text and reasoning previews for this request once history
+	// reaches this commit group, even if the request produced no visible output.
 	RequestCommitIndex int64 `protobuf:"varint,9,opt,name=request_commit_index,json=requestCommitIndex,proto3,oneof"`
 }
 
 func (*WatchTurnResponse_TextDelta) isWatchTurnResponse_Event() {}
+
+func (*WatchTurnResponse_ReasoningDelta) isWatchTurnResponse_Event() {}
 
 func (*WatchTurnResponse_Tool) isWatchTurnResponse_Event() {}
 
@@ -1006,7 +1939,7 @@ type ChatPosition struct {
 
 func (x *ChatPosition) Reset() {
 	*x = ChatPosition{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[12]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1018,7 +1951,7 @@ func (x *ChatPosition) String() string {
 func (*ChatPosition) ProtoMessage() {}
 
 func (x *ChatPosition) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[12]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1031,7 +1964,7 @@ func (x *ChatPosition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatPosition.ProtoReflect.Descriptor instead.
 func (*ChatPosition) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{12}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ChatPosition) GetCommitIndex() int64 {
@@ -1059,13 +1992,15 @@ type GetConversationRequest struct {
 	KnownHeadCommitIndex *int64 `protobuf:"varint,4,opt,name=known_head_commit_index,json=knownHeadCommitIndex,proto3,oneof" json:"known_head_commit_index,omitempty"`
 	// Check these user message IDs against the same snapshot, independently of paging.
 	CheckMessageIds []string `protobuf:"bytes,5,rep,name=check_message_ids,json=checkMessageIds,proto3" json:"check_message_ids,omitempty"`
+	// Include the latest visible segments of the open work group on a fresh head.
+	IncludeOpenWork bool `protobuf:"varint,6,opt,name=include_open_work,json=includeOpenWork,proto3" json:"include_open_work,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetConversationRequest) Reset() {
 	*x = GetConversationRequest{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[13]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1077,7 +2012,7 @@ func (x *GetConversationRequest) String() string {
 func (*GetConversationRequest) ProtoMessage() {}
 
 func (x *GetConversationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[13]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1090,7 +2025,7 @@ func (x *GetConversationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationRequest.ProtoReflect.Descriptor instead.
 func (*GetConversationRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{13}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetConversationRequest) GetConversationId() string {
@@ -1128,6 +2063,13 @@ func (x *GetConversationRequest) GetCheckMessageIds() []string {
 	return nil
 }
 
+func (x *GetConversationRequest) GetIncludeOpenWork() bool {
+	if x != nil {
+		return x.IncludeOpenWork
+	}
+	return false
+}
+
 // The history window and checked message IDs refer to the head in state.
 type GetConversationResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1139,13 +2081,15 @@ type GetConversationResponse struct {
 	Unchanged bool `protobuf:"varint,9,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
 	// Subset of check_message_ids already persisted, even on an unchanged read.
 	RecordedMessageIds []string `protobuf:"bytes,18,rep,name=recorded_message_ids,json=recordedMessageIds,proto3" json:"recorded_message_ids,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Current pending forms, independent of the latest window and its unchanged flag.
+	PendingAsks   []*PendingAsk `protobuf:"bytes,20,rep,name=pending_asks,json=pendingAsks,proto3" json:"pending_asks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetConversationResponse) Reset() {
 	*x = GetConversationResponse{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[14]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1157,7 +2101,7 @@ func (x *GetConversationResponse) String() string {
 func (*GetConversationResponse) ProtoMessage() {}
 
 func (x *GetConversationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[14]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1170,7 +2114,7 @@ func (x *GetConversationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationResponse.ProtoReflect.Descriptor instead.
 func (*GetConversationResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{14}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetConversationResponse) GetState() *ConversationState {
@@ -1204,6 +2148,13 @@ func (x *GetConversationResponse) GetUnchanged() bool {
 func (x *GetConversationResponse) GetRecordedMessageIds() []string {
 	if x != nil {
 		return x.RecordedMessageIds
+	}
+	return nil
+}
+
+func (x *GetConversationResponse) GetPendingAsks() []*PendingAsk {
+	if x != nil {
+		return x.PendingAsks
 	}
 	return nil
 }
@@ -1244,7 +2195,7 @@ type ConversationState struct {
 
 func (x *ConversationState) Reset() {
 	*x = ConversationState{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[15]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1256,7 +2207,7 @@ func (x *ConversationState) String() string {
 func (*ConversationState) ProtoMessage() {}
 
 func (x *ConversationState) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[15]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1269,7 +2220,7 @@ func (x *ConversationState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConversationState.ProtoReflect.Descriptor instead.
 func (*ConversationState) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{15}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ConversationState) GetConversationId() string {
@@ -1400,17 +2351,19 @@ func (x *ConversationState) GetCanAppend() bool {
 
 // No arguments, dispatch tickets, event identifiers or result payloads.
 type ObservedTool struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InstanceId    string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	IsError       bool                   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InstanceId string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	IsError    bool                   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	// Public single-line intent label, never raw arguments or results.
+	Title         string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ObservedTool) Reset() {
 	*x = ObservedTool{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[16]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +2375,7 @@ func (x *ObservedTool) String() string {
 func (*ObservedTool) ProtoMessage() {}
 
 func (x *ObservedTool) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[16]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +2388,7 @@ func (x *ObservedTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedTool.ProtoReflect.Descriptor instead.
 func (*ObservedTool) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{16}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ObservedTool) GetInstanceId() string {
@@ -1459,6 +2412,13 @@ func (x *ObservedTool) GetIsError() bool {
 	return false
 }
 
+func (x *ObservedTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
 type ObservedSettings struct {
 	state                protoimpl.MessageState `protogen:"open.v1"`
 	ProviderId           string                 `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
@@ -1467,13 +2427,15 @@ type ObservedSettings struct {
 	ReasoningEffort      string                 `protobuf:"bytes,4,opt,name=reasoning_effort,json=reasoningEffort,proto3" json:"reasoning_effort,omitempty"`
 	ThinkingBudgetTokens int64                  `protobuf:"varint,5,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3" json:"thinking_budget_tokens,omitempty"`
 	ServiceTier          string                 `protobuf:"bytes,6,opt,name=service_tier,json=serviceTier,proto3" json:"service_tier,omitempty"`
+	WorkspaceId          string                 `protobuf:"bytes,7,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkingDirectory     string                 `protobuf:"bytes,8,opt,name=working_directory,json=workingDirectory,proto3" json:"working_directory,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ObservedSettings) Reset() {
 	*x = ObservedSettings{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[17]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1485,7 +2447,7 @@ func (x *ObservedSettings) String() string {
 func (*ObservedSettings) ProtoMessage() {}
 
 func (x *ObservedSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[17]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1498,7 +2460,7 @@ func (x *ObservedSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedSettings.ProtoReflect.Descriptor instead.
 func (*ObservedSettings) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{17}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ObservedSettings) GetProviderId() string {
@@ -1543,6 +2505,20 @@ func (x *ObservedSettings) GetServiceTier() string {
 	return ""
 }
 
+func (x *ObservedSettings) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ObservedSettings) GetWorkingDirectory() string {
+	if x != nil {
+		return x.WorkingDirectory
+	}
+	return ""
+}
+
 // Absent token counts were not reported. No provider metadata is included.
 type ObservedUsage struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
@@ -1565,7 +2541,7 @@ type ObservedUsage struct {
 
 func (x *ObservedUsage) Reset() {
 	*x = ObservedUsage{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[18]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1577,7 +2553,7 @@ func (x *ObservedUsage) String() string {
 func (*ObservedUsage) ProtoMessage() {}
 
 func (x *ObservedUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[18]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1590,7 +2566,7 @@ func (x *ObservedUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ObservedUsage.ProtoReflect.Descriptor instead.
 func (*ObservedUsage) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{18}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ObservedUsage) GetProviderId() string {
@@ -1691,13 +2667,18 @@ type GetChatWorkRequest struct {
 	ExpectedRevertClock int64                  `protobuf:"varint,2,opt,name=expected_revert_clock,json=expectedRevertClock,proto3" json:"expected_revert_clock,omitempty"`
 	First               *ChatPosition          `protobuf:"bytes,3,opt,name=first,proto3" json:"first,omitempty"`
 	Last                *ChatPosition          `protobuf:"bytes,4,opt,name=last,proto3" json:"last,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Return progress summaries and only the direct work after the last note.
+	// Omit to read individual items in an expanded note, oldest first.
+	Segmented bool `protobuf:"varint,5,opt,name=segmented,proto3" json:"segmented,omitempty"`
+	// Exclusive upper bound for older segments. Keep first and last fixed.
+	Before        *ChatPosition `protobuf:"bytes,6,opt,name=before,proto3" json:"before,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetChatWorkRequest) Reset() {
 	*x = GetChatWorkRequest{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[19]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1709,7 +2690,7 @@ func (x *GetChatWorkRequest) String() string {
 func (*GetChatWorkRequest) ProtoMessage() {}
 
 func (x *GetChatWorkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[19]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1722,7 +2703,7 @@ func (x *GetChatWorkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChatWorkRequest.ProtoReflect.Descriptor instead.
 func (*GetChatWorkRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{19}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetChatWorkRequest) GetConversationId() string {
@@ -1753,18 +2734,36 @@ func (x *GetChatWorkRequest) GetLast() *ChatPosition {
 	return nil
 }
 
+func (x *GetChatWorkRequest) GetSegmented() bool {
+	if x != nil {
+		return x.Segmented
+	}
+	return false
+}
+
+func (x *GetChatWorkRequest) GetBefore() *ChatPosition {
+	if x != nil {
+		return x.Before
+	}
+	return nil
+}
+
 type GetChatWorkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*ChatItem            `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
 	// First unread position within the original interval, if any.
-	NextFirst     *ChatPosition `protobuf:"bytes,2,opt,name=next_first,json=nextFirst,proto3" json:"next_first,omitempty"`
+	NextFirst *ChatPosition `protobuf:"bytes,2,opt,name=next_first,json=nextFirst,proto3" json:"next_first,omitempty"`
+	// True only when the server applied the requested segmentation.
+	Segmented bool `protobuf:"varint,3,opt,name=segmented,proto3" json:"segmented,omitempty"`
+	// Older segments exist. Use this as before, never as next_first.
+	NextBefore    *ChatPosition `protobuf:"bytes,4,opt,name=next_before,json=nextBefore,proto3" json:"next_before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetChatWorkResponse) Reset() {
 	*x = GetChatWorkResponse{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[20]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1776,7 +2775,7 @@ func (x *GetChatWorkResponse) String() string {
 func (*GetChatWorkResponse) ProtoMessage() {}
 
 func (x *GetChatWorkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[20]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1789,7 +2788,7 @@ func (x *GetChatWorkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChatWorkResponse.ProtoReflect.Descriptor instead.
 func (*GetChatWorkResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{20}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetChatWorkResponse) GetItems() []*ChatItem {
@@ -1806,17 +2805,32 @@ func (x *GetChatWorkResponse) GetNextFirst() *ChatPosition {
 	return nil
 }
 
+func (x *GetChatWorkResponse) GetSegmented() bool {
+	if x != nil {
+		return x.Segmented
+	}
+	return false
+}
+
+func (x *GetChatWorkResponse) GetNextBefore() *ChatPosition {
+	if x != nil {
+		return x.NextBefore
+	}
+	return nil
+}
+
 type ChatUserMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	MessageId     string                 `protobuf:"bytes,1,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Attachments   []*ChatAttachment      `protobuf:"bytes,3,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatUserMessage) Reset() {
 	*x = ChatUserMessage{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[21]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1828,7 +2842,7 @@ func (x *ChatUserMessage) String() string {
 func (*ChatUserMessage) ProtoMessage() {}
 
 func (x *ChatUserMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[21]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1841,7 +2855,7 @@ func (x *ChatUserMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatUserMessage.ProtoReflect.Descriptor instead.
 func (*ChatUserMessage) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{21}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ChatUserMessage) GetMessageId() string {
@@ -1858,20 +2872,378 @@ func (x *ChatUserMessage) GetText() string {
 	return ""
 }
 
-// ChatWorkGroup summarizes displayable work without loading its payloads.
+func (x *ChatUserMessage) GetAttachments() []*ChatAttachment {
+	if x != nil {
+		return x.Attachments
+	}
+	return nil
+}
+
+// ChatScheduleEvent represents a fired schedule trigger steered into the session.
+type ChatScheduleEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScheduleId    string                 `protobuf:"bytes,1,opt,name=schedule_id,json=scheduleId,proto3" json:"schedule_id,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatScheduleEvent) Reset() {
+	*x = ChatScheduleEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatScheduleEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatScheduleEvent) ProtoMessage() {}
+
+func (x *ChatScheduleEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatScheduleEvent.ProtoReflect.Descriptor instead.
+func (*ChatScheduleEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *ChatScheduleEvent) GetScheduleId() string {
+	if x != nil {
+		return x.ScheduleId
+	}
+	return ""
+}
+
+func (x *ChatScheduleEvent) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *ChatScheduleEvent) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// ChatExternalEvent represents an external IM or webhook event steered into the session.
+type ChatExternalEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	EventId       string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatExternalEvent) Reset() {
+	*x = ChatExternalEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatExternalEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatExternalEvent) ProtoMessage() {}
+
+func (x *ChatExternalEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatExternalEvent.ProtoReflect.Descriptor instead.
+func (*ChatExternalEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ChatExternalEvent) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *ChatExternalEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ChatExternalEvent) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+// ChatSubagentEvent represents a child-session lifecycle or question notification.
+type ChatSubagentEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          ChatSubagentEventKind  `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.agentsession.v1.ChatSubagentEventKind" json:"kind,omitempty"`
+	SubagentId    string                 `protobuf:"bytes,2,opt,name=subagent_id,json=subagentId,proto3" json:"subagent_id,omitempty"`
+	ChildName     string                 `protobuf:"bytes,3,opt,name=child_name,json=childName,proto3" json:"child_name,omitempty"`
+	Role          string                 `protobuf:"bytes,4,opt,name=role,proto3" json:"role,omitempty"`
+	AskId         int64                  `protobuf:"varint,5,opt,name=ask_id,json=askId,proto3" json:"ask_id,omitempty"`
+	Summary       string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatSubagentEvent) Reset() {
+	*x = ChatSubagentEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatSubagentEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatSubagentEvent) ProtoMessage() {}
+
+func (x *ChatSubagentEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatSubagentEvent.ProtoReflect.Descriptor instead.
+func (*ChatSubagentEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *ChatSubagentEvent) GetKind() ChatSubagentEventKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED
+}
+
+func (x *ChatSubagentEvent) GetSubagentId() string {
+	if x != nil {
+		return x.SubagentId
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetChildName() string {
+	if x != nil {
+		return x.ChildName
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ChatSubagentEvent) GetAskId() int64 {
+	if x != nil {
+		return x.AskId
+	}
+	return 0
+}
+
+func (x *ChatSubagentEvent) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+// ChatCompactionRejected represents a non-steering manual compaction rejection notice.
+type ChatCompactionRejected struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reason        string                 `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatCompactionRejected) Reset() {
+	*x = ChatCompactionRejected{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatCompactionRejected) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatCompactionRejected) ProtoMessage() {}
+
+func (x *ChatCompactionRejected) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatCompactionRejected.ProtoReflect.Descriptor instead.
+func (*ChatCompactionRejected) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ChatCompactionRejected) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// ChatWorkEvent represents a process-level wakeup or wait event without private diagnostics.
+type ChatWorkEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          ChatWorkEventKind      `protobuf:"varint,1,opt,name=kind,proto3,enum=memoh.agentsession.v1.ChatWorkEventKind" json:"kind,omitempty"`
+	ExecutionId   string                 `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	ExitCode      *int32                 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	EventId       string                 `protobuf:"bytes,5,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	EventIds      []string               `protobuf:"bytes,6,rep,name=event_ids,json=eventIds,proto3" json:"event_ids,omitempty"`
+	Message       string                 `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatWorkEvent) Reset() {
+	*x = ChatWorkEvent{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatWorkEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatWorkEvent) ProtoMessage() {}
+
+func (x *ChatWorkEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatWorkEvent.ProtoReflect.Descriptor instead.
+func (*ChatWorkEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ChatWorkEvent) GetKind() ChatWorkEventKind {
+	if x != nil {
+		return x.Kind
+	}
+	return ChatWorkEventKind_CHAT_WORK_EVENT_KIND_UNSPECIFIED
+}
+
+func (x *ChatWorkEvent) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetExitCode() int32 {
+	if x != nil && x.ExitCode != nil {
+		return *x.ExitCode
+	}
+	return 0
+}
+
+func (x *ChatWorkEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ChatWorkEvent) GetEventIds() []string {
+	if x != nil {
+		return x.EventIds
+	}
+	return nil
+}
+
+func (x *ChatWorkEvent) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// ChatWorkGroup summarizes displayable work without returning its payloads.
 type ChatWorkGroup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	First         *ChatPosition          `protobuf:"bytes,1,opt,name=first,proto3" json:"first,omitempty"`
 	Last          *ChatPosition          `protobuf:"bytes,2,opt,name=last,proto3" json:"last,omitempty"`
 	ToolCount     int64                  `protobuf:"varint,3,opt,name=tool_count,json=toolCount,proto3" json:"tool_count,omitempty"`
 	ProgressCount int64                  `protobuf:"varint,4,opt,name=progress_count,json=progressCount,proto3" json:"progress_count,omitempty"`
+	// Number of reasoning items with nonblank text in this interval.
+	ReasoningCount int64 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"`
+	// Present only for the trailing group on the latest conversation window.
+	OpenPage *GetChatWorkResponse `protobuf:"bytes,6,opt,name=open_page,json=openPage,proto3" json:"open_page,omitempty"`
+	// Number of structured work events in this interval.
+	EventCount    int64 `protobuf:"varint,7,opt,name=event_count,json=eventCount,proto3" json:"event_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatWorkGroup) Reset() {
 	*x = ChatWorkGroup{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[22]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1883,7 +3255,7 @@ func (x *ChatWorkGroup) String() string {
 func (*ChatWorkGroup) ProtoMessage() {}
 
 func (x *ChatWorkGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[22]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1896,7 +3268,7 @@ func (x *ChatWorkGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatWorkGroup.ProtoReflect.Descriptor instead.
 func (*ChatWorkGroup) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{22}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ChatWorkGroup) GetFirst() *ChatPosition {
@@ -1927,10 +3299,34 @@ func (x *ChatWorkGroup) GetProgressCount() int64 {
 	return 0
 }
 
+func (x *ChatWorkGroup) GetReasoningCount() int64 {
+	if x != nil {
+		return x.ReasoningCount
+	}
+	return 0
+}
+
+func (x *ChatWorkGroup) GetOpenPage() *GetChatWorkResponse {
+	if x != nil {
+		return x.OpenPage
+	}
+	return nil
+}
+
+func (x *ChatWorkGroup) GetEventCount() int64 {
+	if x != nil {
+		return x.EventCount
+	}
+	return 0
+}
+
 // ChatItem represents a visible history row. Pending tools use their instance ID.
 type ChatItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pos   *ChatPosition          `protobuf:"bytes,1,opt,name=pos,proto3" json:"pos,omitempty"`
+	// On a segmented progress row, the preceding work summarized by this note.
+	// Absent on a leaf note or on an unsegmented page.
+	ProgressWork *ChatWorkGroup `protobuf:"bytes,11,opt,name=progress_work,json=progressWork,proto3" json:"progress_work,omitempty"`
 	// Types that are valid to be assigned to Content:
 	//
 	//	*ChatItem_User
@@ -1941,6 +3337,13 @@ type ChatItem struct {
 	//	*ChatItem_Outcome
 	//	*ChatItem_Work
 	//	*ChatItem_FailureNotice
+	//	*ChatItem_ReasoningText
+	//	*ChatItem_AnsweredAsk
+	//	*ChatItem_Schedule
+	//	*ChatItem_ExternalEvent
+	//	*ChatItem_SubagentEvent
+	//	*ChatItem_CompactionRejected
+	//	*ChatItem_WorkEvent
 	Content       isChatItem_Content `protobuf_oneof:"content"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1948,7 +3351,7 @@ type ChatItem struct {
 
 func (x *ChatItem) Reset() {
 	*x = ChatItem{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[23]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1960,7 +3363,7 @@ func (x *ChatItem) String() string {
 func (*ChatItem) ProtoMessage() {}
 
 func (x *ChatItem) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[23]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1973,12 +3376,19 @@ func (x *ChatItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatItem.ProtoReflect.Descriptor instead.
 func (*ChatItem) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{23}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ChatItem) GetPos() *ChatPosition {
 	if x != nil {
 		return x.Pos
+	}
+	return nil
+}
+
+func (x *ChatItem) GetProgressWork() *ChatWorkGroup {
+	if x != nil {
+		return x.ProgressWork
 	}
 	return nil
 }
@@ -2062,6 +3472,69 @@ func (x *ChatItem) GetFailureNotice() string {
 	return ""
 }
 
+func (x *ChatItem) GetReasoningText() string {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_ReasoningText); ok {
+			return x.ReasoningText
+		}
+	}
+	return ""
+}
+
+func (x *ChatItem) GetAnsweredAsk() *AnsweredAsk {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_AnsweredAsk); ok {
+			return x.AnsweredAsk
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetSchedule() *ChatScheduleEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_Schedule); ok {
+			return x.Schedule
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetExternalEvent() *ChatExternalEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_ExternalEvent); ok {
+			return x.ExternalEvent
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetSubagentEvent() *ChatSubagentEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_SubagentEvent); ok {
+			return x.SubagentEvent
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetCompactionRejected() *ChatCompactionRejected {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_CompactionRejected); ok {
+			return x.CompactionRejected
+		}
+	}
+	return nil
+}
+
+func (x *ChatItem) GetWorkEvent() *ChatWorkEvent {
+	if x != nil {
+		if x, ok := x.Content.(*ChatItem_WorkEvent); ok {
+			return x.WorkEvent
+		}
+	}
+	return nil
+}
+
 type isChatItem_Content interface {
 	isChatItem_Content()
 }
@@ -2098,6 +3571,35 @@ type ChatItem_FailureNotice struct {
 	FailureNotice string `protobuf:"bytes,9,opt,name=failure_notice,json=failureNotice,proto3,oneof"`
 }
 
+type ChatItem_ReasoningText struct {
+	// Committed reasoning text returned by GetChatWork, without replay state.
+	ReasoningText string `protobuf:"bytes,10,opt,name=reasoning_text,json=reasoningText,proto3,oneof"`
+}
+
+type ChatItem_AnsweredAsk struct {
+	AnsweredAsk *AnsweredAsk `protobuf:"bytes,12,opt,name=answered_ask,json=answeredAsk,proto3,oneof"`
+}
+
+type ChatItem_Schedule struct {
+	Schedule *ChatScheduleEvent `protobuf:"bytes,13,opt,name=schedule,proto3,oneof"`
+}
+
+type ChatItem_ExternalEvent struct {
+	ExternalEvent *ChatExternalEvent `protobuf:"bytes,14,opt,name=external_event,json=externalEvent,proto3,oneof"`
+}
+
+type ChatItem_SubagentEvent struct {
+	SubagentEvent *ChatSubagentEvent `protobuf:"bytes,15,opt,name=subagent_event,json=subagentEvent,proto3,oneof"`
+}
+
+type ChatItem_CompactionRejected struct {
+	CompactionRejected *ChatCompactionRejected `protobuf:"bytes,16,opt,name=compaction_rejected,json=compactionRejected,proto3,oneof"`
+}
+
+type ChatItem_WorkEvent struct {
+	WorkEvent *ChatWorkEvent `protobuf:"bytes,17,opt,name=work_event,json=workEvent,proto3,oneof"`
+}
+
 func (*ChatItem_User) isChatItem_Content() {}
 
 func (*ChatItem_Commentary) isChatItem_Content() {}
@@ -2114,6 +3616,20 @@ func (*ChatItem_Work) isChatItem_Content() {}
 
 func (*ChatItem_FailureNotice) isChatItem_Content() {}
 
+func (*ChatItem_ReasoningText) isChatItem_Content() {}
+
+func (*ChatItem_AnsweredAsk) isChatItem_Content() {}
+
+func (*ChatItem_Schedule) isChatItem_Content() {}
+
+func (*ChatItem_ExternalEvent) isChatItem_Content() {}
+
+func (*ChatItem_SubagentEvent) isChatItem_Content() {}
+
+func (*ChatItem_CompactionRejected) isChatItem_Content() {}
+
+func (*ChatItem_WorkEvent) isChatItem_Content() {}
+
 // ChatTool represents one invocation, including any pending wait.
 type ChatTool struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2122,15 +3638,19 @@ type ChatTool struct {
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	ArgumentsJson string `protobuf:"bytes,3,opt,name=arguments_json,json=argumentsJson,proto3" json:"arguments_json,omitempty"`
 	// Empty until the result is available.
-	ResultJson    string `protobuf:"bytes,4,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
-	IsError       bool   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	ResultJson string `protobuf:"bytes,4,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	IsError    bool   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	// Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
+	TimeoutAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=timeout_at,json=timeoutAt,proto3" json:"timeout_at,omitempty"`
+	// Sanitized single-line intent label for this invocation.
+	Title         string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatTool) Reset() {
 	*x = ChatTool{}
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[24]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2142,7 +3662,7 @@ func (x *ChatTool) String() string {
 func (*ChatTool) ProtoMessage() {}
 
 func (x *ChatTool) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[24]
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2155,7 +3675,7 @@ func (x *ChatTool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatTool.ProtoReflect.Descriptor instead.
 func (*ChatTool) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{24}
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ChatTool) GetInstanceId() string {
@@ -2193,23 +3713,630 @@ func (x *ChatTool) GetIsError() bool {
 	return false
 }
 
+func (x *ChatTool) GetTimeoutAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.TimeoutAt
+	}
+	return nil
+}
+
+func (x *ChatTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+// RevertConversationRequest truncates committed history after target_commit_index.
+type RevertConversationRequest struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId      string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	ExpectedRevertClock int64                  `protobuf:"varint,2,opt,name=expected_revert_clock,json=expectedRevertClock,proto3" json:"expected_revert_clock,omitempty"`
+	TargetCommitIndex   int64                  `protobuf:"varint,3,opt,name=target_commit_index,json=targetCommitIndex,proto3" json:"target_commit_index,omitempty"`
+	Resume              bool                   `protobuf:"varint,4,opt,name=resume,proto3" json:"resume,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *RevertConversationRequest) Reset() {
+	*x = RevertConversationRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevertConversationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevertConversationRequest) ProtoMessage() {}
+
+func (x *RevertConversationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevertConversationRequest.ProtoReflect.Descriptor instead.
+func (*RevertConversationRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *RevertConversationRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *RevertConversationRequest) GetExpectedRevertClock() int64 {
+	if x != nil {
+		return x.ExpectedRevertClock
+	}
+	return 0
+}
+
+func (x *RevertConversationRequest) GetTargetCommitIndex() int64 {
+	if x != nil {
+		return x.TargetCommitIndex
+	}
+	return 0
+}
+
+func (x *RevertConversationRequest) GetResume() bool {
+	if x != nil {
+		return x.Resume
+	}
+	return false
+}
+
+type RevertConversationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         *ConversationState     `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevertConversationResponse) Reset() {
+	*x = RevertConversationResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevertConversationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevertConversationResponse) ProtoMessage() {}
+
+func (x *RevertConversationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevertConversationResponse.ProtoReflect.Descriptor instead.
+func (*RevertConversationResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *RevertConversationResponse) GetState() *ConversationState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+// ForkConversationRequest clones committed history through target_commit_index into a new conversation.
+type ForkConversationRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId       string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	TargetConversationId string                 `protobuf:"bytes,2,opt,name=target_conversation_id,json=targetConversationId,proto3" json:"target_conversation_id,omitempty"`
+	ExpectedRevertClock  int64                  `protobuf:"varint,3,opt,name=expected_revert_clock,json=expectedRevertClock,proto3" json:"expected_revert_clock,omitempty"`
+	TargetCommitIndex    *int64                 `protobuf:"varint,4,opt,name=target_commit_index,json=targetCommitIndex,proto3,oneof" json:"target_commit_index,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *ForkConversationRequest) Reset() {
+	*x = ForkConversationRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForkConversationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForkConversationRequest) ProtoMessage() {}
+
+func (x *ForkConversationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForkConversationRequest.ProtoReflect.Descriptor instead.
+func (*ForkConversationRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ForkConversationRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *ForkConversationRequest) GetTargetConversationId() string {
+	if x != nil {
+		return x.TargetConversationId
+	}
+	return ""
+}
+
+func (x *ForkConversationRequest) GetExpectedRevertClock() int64 {
+	if x != nil {
+		return x.ExpectedRevertClock
+	}
+	return 0
+}
+
+func (x *ForkConversationRequest) GetTargetCommitIndex() int64 {
+	if x != nil && x.TargetCommitIndex != nil {
+		return *x.TargetCommitIndex
+	}
+	return 0
+}
+
+type ForkConversationResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	State          *ConversationState     `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ForkConversationResponse) Reset() {
+	*x = ForkConversationResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForkConversationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForkConversationResponse) ProtoMessage() {}
+
+func (x *ForkConversationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForkConversationResponse.ProtoReflect.Descriptor instead.
+func (*ForkConversationResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *ForkConversationResponse) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *ForkConversationResponse) GetState() *ConversationState {
+	if x != nil {
+		return x.State
+	}
+	return nil
+}
+
+// CancelPendingInputRequest withdraws one unconsumed queued user message.
+type CancelPendingInputRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	MessageId      string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CancelPendingInputRequest) Reset() {
+	*x = CancelPendingInputRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPendingInputRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPendingInputRequest) ProtoMessage() {}
+
+func (x *CancelPendingInputRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPendingInputRequest.ProtoReflect.Descriptor instead.
+func (*CancelPendingInputRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *CancelPendingInputRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *CancelPendingInputRequest) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+type CancelPendingInputResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Removed       bool                   `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPendingInputResponse) Reset() {
+	*x = CancelPendingInputResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPendingInputResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPendingInputResponse) ProtoMessage() {}
+
+func (x *CancelPendingInputResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPendingInputResponse.ProtoReflect.Descriptor instead.
+func (*CancelPendingInputResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *CancelPendingInputResponse) GetRemoved() bool {
+	if x != nil {
+		return x.Removed
+	}
+	return false
+}
+
+type RenameConversationRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	Title          string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *RenameConversationRequest) Reset() {
+	*x = RenameConversationRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameConversationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameConversationRequest) ProtoMessage() {}
+
+func (x *RenameConversationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameConversationRequest.ProtoReflect.Descriptor instead.
+func (*RenameConversationRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *RenameConversationRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *RenameConversationRequest) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+type RenameConversationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenameConversationResponse) Reset() {
+	*x = RenameConversationResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameConversationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameConversationResponse) ProtoMessage() {}
+
+func (x *RenameConversationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameConversationResponse.ProtoReflect.Descriptor instead.
+func (*RenameConversationResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{49}
+}
+
+type SetConversationArchivedRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	Archived       bool                   `protobuf:"varint,2,opt,name=archived,proto3" json:"archived,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SetConversationArchivedRequest) Reset() {
+	*x = SetConversationArchivedRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetConversationArchivedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetConversationArchivedRequest) ProtoMessage() {}
+
+func (x *SetConversationArchivedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetConversationArchivedRequest.ProtoReflect.Descriptor instead.
+func (*SetConversationArchivedRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *SetConversationArchivedRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+func (x *SetConversationArchivedRequest) GetArchived() bool {
+	if x != nil {
+		return x.Archived
+	}
+	return false
+}
+
+type SetConversationArchivedResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetConversationArchivedResponse) Reset() {
+	*x = SetConversationArchivedResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetConversationArchivedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetConversationArchivedResponse) ProtoMessage() {}
+
+func (x *SetConversationArchivedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetConversationArchivedResponse.ProtoReflect.Descriptor instead.
+func (*SetConversationArchivedResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{51}
+}
+
+type DeleteConversationRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *DeleteConversationRequest) Reset() {
+	*x = DeleteConversationRequest{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteConversationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteConversationRequest) ProtoMessage() {}
+
+func (x *DeleteConversationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteConversationRequest.ProtoReflect.Descriptor instead.
+func (*DeleteConversationRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *DeleteConversationRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+type DeleteConversationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteConversationResponse) Reset() {
+	*x = DeleteConversationResponse{}
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteConversationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteConversationResponse) ProtoMessage() {}
+
+func (x *DeleteConversationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_chat_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteConversationResponse.ProtoReflect.Descriptor instead.
+func (*DeleteConversationResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_chat_proto_rawDescGZIP(), []int{53}
+}
+
 var File_memoh_agentsession_v1_chat_proto protoreflect.FileDescriptor
 
 const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\n" +
-	" memoh/agentsession/v1/chat.proto\x12\x15memoh.agentsession.v1\x1a\x1dmemoh/common/v1/options.proto\"}\n" +
+	" memoh/agentsession/v1/chat.proto\x12\x15memoh.agentsession.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\"}\n" +
 	"\x10WatchTurnRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12!\n" +
-	"\fafter_offset\x18\x03 \x01(\tR\vafterOffset\"\x9b\x01\n" +
+	"\fafter_offset\x18\x03 \x01(\tR\vafterOffset\"U\n" +
+	"\x11SessionTurnTarget\x12!\n" +
+	"\frevert_clock\x18\x01 \x01(\x03R\vrevertClock\x12\x1d\n" +
+	"\n" +
+	"turn_clock\x18\x02 \x01(\x03R\tturnClock\"\xe6\x01\n" +
 	"\x0fStopTurnRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12,\n" +
-	"\x0ffailure_message\x18\x03 \x01(\tH\x00R\x0efailureMessage\x88\x01\x01B\x12\n" +
+	"\x0ffailure_message\x18\x03 \x01(\tH\x00R\x0efailureMessage\x88\x01\x01\x12I\n" +
+	"\vtarget_turn\x18\x04 \x01(\v2(.memoh.agentsession.v1.SessionTurnTargetR\n" +
+	"targetTurnB\x12\n" +
 	"\x10_failure_message\"\x12\n" +
-	"\x10StopTurnResponse\"\xe8\x03\n" +
+	"\x10StopTurnResponse\"\xc4\x04\n" +
 	"\x14SubmitControlRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
@@ -2220,23 +4347,89 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\acompact\x18\x06 \x01(\v2\".memoh.agentsession.v1.ChatCompactH\x00R\acompact\x12A\n" +
 	"\bprogress\x18\t \x01(\v2#.memoh.agentsession.v1.ChatProgressH\x00R\bprogress\x128\n" +
 	"\x05input\x18\n" +
-	" \x01(\v2 .memoh.agentsession.v1.ChatInputH\x00R\x05inputB\b\n" +
-	"\x06actionJ\x04\b\a\x10\bJ\x04\b\b\x10\tR\x03askR\x06answer\"_\n" +
+	" \x01(\v2 .memoh.agentsession.v1.ChatInputH\x00R\x05input\x12Z\n" +
+	"\x13submit_ask_response\x18\v \x01(\v2(.memoh.agentsession.v1.SubmitAskResponseH\x00R\x11submitAskResponseB\b\n" +
+	"\x06actionJ\x04\b\a\x10\bJ\x04\b\b\x10\tR\x03askR\x06answer\"C\n" +
+	"\tAskOption\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\"\xd2\x01\n" +
+	"\vAskQuestion\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06header\x18\x02 \x01(\tR\x06header\x12\x1a\n" +
+	"\bquestion\x18\x03 \x01(\tR\bquestion\x12:\n" +
+	"\aoptions\x18\x04 \x03(\v2 .memoh.agentsession.v1.AskOptionR\aoptions\x12&\n" +
+	"\x0fis_multi_select\x18\x05 \x01(\bR\risMultiSelect\x12\x1b\n" +
+	"\tis_secret\x18\x06 \x01(\bR\bisSecret\"e\n" +
+	"\n" +
+	"PendingAsk\x12\x15\n" +
+	"\x06ask_id\x18\x01 \x01(\x03R\x05askId\x12@\n" +
+	"\tquestions\x18\x02 \x03(\v2\".memoh.agentsession.v1.AskQuestionR\tquestions\"t\n" +
+	"\x0eQuestionAnswer\x12\x18\n" +
+	"\aanswers\x18\x01 \x03(\tR\aanswers\x12 \n" +
+	"\tuser_note\x18\x02 \x01(\tH\x00R\buserNote\x88\x01\x01\x12\x18\n" +
+	"\askipped\x18\x03 \x01(\bR\askippedB\f\n" +
+	"\n" +
+	"_user_note\"\xb1\x02\n" +
+	"\x11SubmitAskResponse\x12\x15\n" +
+	"\x06ask_id\x18\x01 \x01(\x03R\x05askId\x127\n" +
+	"\x15expected_revert_clock\x18\x02 \x01(\x03H\x00R\x13expectedRevertClock\x88\x01\x01\x12O\n" +
+	"\aanswers\x18\x03 \x03(\v25.memoh.agentsession.v1.SubmitAskResponse.AnswersEntryR\aanswers\x1aa\n" +
+	"\fAnswersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12;\n" +
+	"\x05value\x18\x02 \x01(\v2%.memoh.agentsession.v1.QuestionAnswerR\x05value:\x028\x01B\x18\n" +
+	"\x16_expected_revert_clock\"\x91\x02\n" +
+	"\vAnsweredAsk\x125\n" +
+	"\x04form\x18\x01 \x01(\v2!.memoh.agentsession.v1.PendingAskR\x04form\x12I\n" +
+	"\aanswers\x18\x02 \x03(\v2/.memoh.agentsession.v1.AnsweredAsk.AnswersEntryR\aanswers\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\x1aa\n" +
+	"\fAnswersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12;\n" +
+	"\x05value\x18\x02 \x01(\v2%.memoh.agentsession.v1.QuestionAnswerR\x05value:\x028\x01\"_\n" +
 	"\x15SubmitControlResponse\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\"\xd4\x01\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\"\xa7\x01\n" +
+	"\x0eChatAttachment\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
+	"\tmime_type\x18\x02 \x01(\tR\bmimeType\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x05 \x01(\x03R\tsizeBytes\x12\x1f\n" +
+	"\vstorage_key\x18\x06 \x01(\tR\n" +
+	"storageKey\"l\n" +
+	"\x17UploadAttachmentRequest\x12\x1a\n" +
+	"\bfilename\x18\x01 \x01(\tR\bfilename\x12!\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"a\n" +
+	"\x18UploadAttachmentResponse\x12E\n" +
+	"\n" +
+	"attachment\x18\x01 \x01(\v2%.memoh.agentsession.v1.ChatAttachmentR\n" +
+	"attachment\"7\n" +
+	"\x14GetAttachmentRequest\x12\x1f\n" +
+	"\vstorage_key\x18\x01 \x01(\tR\n" +
+	"storageKey\"\\\n" +
+	"\x15GetAttachmentResponse\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1b\n" +
+	"\tmime_type\x18\x02 \x01(\tR\bmimeType\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"\x9e\x03\n" +
 	"\tChatInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
 	"providerId\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12.\n" +
 	"\x10reasoning_effort\x18\x04 \x01(\tH\x00R\x0freasoningEffort\x88\x01\x01\x12&\n" +
-	"\fservice_tier\x18\x05 \x01(\tH\x01R\vserviceTier\x88\x01\x01B\x13\n" +
+	"\fservice_tier\x18\x05 \x01(\tH\x01R\vserviceTier\x88\x01\x01\x12&\n" +
+	"\fworkspace_id\x18\x06 \x01(\tH\x02R\vworkspaceId\x88\x01\x01\x120\n" +
+	"\x11working_directory\x18\a \x01(\tH\x03R\x10workingDirectory\x88\x01\x01\x12G\n" +
+	"\vattachments\x18\b \x03(\v2%.memoh.agentsession.v1.ChatAttachmentR\vattachmentsB\x13\n" +
 	"\x11_reasoning_effortB\x0f\n" +
-	"\r_service_tier\"\f\n" +
+	"\r_service_tierB\x0f\n" +
+	"\r_workspace_idB\x14\n" +
+	"\x12_working_directory\"\f\n" +
 	"\n" +
-	"ChatResume\"\xbf\x02\n" +
+	"ChatResume\"\xe9\x03\n" +
 	"\n" +
 	"ChatConfig\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
@@ -2245,20 +4438,26 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x10reasoning_effort\x18\x03 \x01(\tH\x00R\x0freasoningEffort\x88\x01\x01\x129\n" +
 	"\x16thinking_budget_tokens\x18\x04 \x01(\x05H\x01R\x14thinkingBudgetTokens\x88\x01\x01\x12\x1b\n" +
 	"\x06resume\x18\x05 \x01(\bH\x02R\x06resume\x88\x01\x01\x12&\n" +
-	"\fservice_tier\x18\x06 \x01(\tH\x03R\vserviceTier\x88\x01\x01B\x13\n" +
+	"\fservice_tier\x18\x06 \x01(\tH\x03R\vserviceTier\x88\x01\x01\x12&\n" +
+	"\fworkspace_id\x18\a \x01(\tH\x04R\vworkspaceId\x88\x01\x01\x120\n" +
+	"\x11working_directory\x18\b \x01(\tH\x05R\x10workingDirectory\x88\x01\x01\x12'\n" +
+	"\x0fclear_workspace\x18\t \x01(\bR\x0eclearWorkspaceB\x13\n" +
 	"\x11_reasoning_effortB\x19\n" +
 	"\x17_thinking_budget_tokensB\t\n" +
 	"\a_resumeB\x0f\n" +
-	"\r_service_tier\"5\n" +
+	"\r_service_tierB\x0f\n" +
+	"\r_workspace_idB\x14\n" +
+	"\x12_working_directory\"5\n" +
 	"\vChatCompact\x12\x1b\n" +
 	"\x06resume\x18\x01 \x01(\bH\x00R\x06resume\x88\x01\x01B\t\n" +
 	"\a_resume\"\"\n" +
 	"\fChatProgress\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\"\x10\n" +
-	"\x0eControlApplied\"\xbc\x04\n" +
+	"\x0eControlApplied\"\xe7\x04\n" +
 	"\x11WatchTurnResponse\x12\x1f\n" +
 	"\n" +
-	"text_delta\x18\r \x01(\tH\x00R\ttextDelta\x125\n" +
+	"text_delta\x18\r \x01(\tH\x00R\ttextDelta\x12)\n" +
+	"\x0freasoning_delta\x18\x0e \x01(\tH\x00R\x0ereasoningDelta\x125\n" +
 	"\x04tool\x18\x02 \x01(\v2\x1f.memoh.agentsession.v1.ChatToolH\x00R\x04tool\x122\n" +
 	"\x14completed_turn_clock\x18\x03 \x01(\x03H\x00R\x12completedTurnClock\x12P\n" +
 	"\x0fcontrol_applied\x18\f \x01(\v2%.memoh.agentsession.v1.ControlAppliedH\x00R\x0econtrolApplied\x12'\n" +
@@ -2274,22 +4473,24 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fChatPosition\x12!\n" +
 	"\fcommit_index\x18\x01 \x01(\x03R\vcommitIndex\x12\x1d\n" +
 	"\n" +
-	"part_index\x18\x02 \x01(\x05R\tpartIndex\"\xd5\x02\n" +
+	"part_index\x18\x02 \x01(\x05R\tpartIndex\"\x81\x03\n" +
 	"\x16GetConversationRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12;\n" +
 	"\x06before\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x06before\x127\n" +
 	"\x15expected_revert_clock\x18\x03 \x01(\x03H\x00R\x13expectedRevertClock\x88\x01\x01\x12:\n" +
 	"\x17known_head_commit_index\x18\x04 \x01(\x03H\x01R\x14knownHeadCommitIndex\x88\x01\x01\x12*\n" +
-	"\x11check_message_ids\x18\x05 \x03(\tR\x0fcheckMessageIdsB\x18\n" +
+	"\x11check_message_ids\x18\x05 \x03(\tR\x0fcheckMessageIds\x12*\n" +
+	"\x11include_open_work\x18\x06 \x01(\bR\x0fincludeOpenWorkB\x18\n" +
 	"\x16_expected_revert_clockB\x1a\n" +
-	"\x18_known_head_commit_index\"\xc9\x02\n" +
+	"\x18_known_head_commit_index\"\x8f\x03\n" +
 	"\x17GetConversationResponse\x12>\n" +
 	"\x05state\x18\x13 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\x125\n" +
 	"\x05items\x18\x05 \x03(\v2\x1f.memoh.agentsession.v1.ChatItemR\x05items\x12D\n" +
 	"\vnext_before\x18\x06 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\n" +
 	"nextBefore\x12\x1c\n" +
 	"\tunchanged\x18\t \x01(\bR\tunchanged\x120\n" +
-	"\x14recorded_message_ids\x18\x12 \x03(\tR\x12recordedMessageIdsJ\x04\b\x01\x10\x05J\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\n" +
+	"\x14recorded_message_ids\x18\x12 \x03(\tR\x12recordedMessageIds\x12D\n" +
+	"\fpending_asks\x18\x14 \x03(\v2!.memoh.agentsession.v1.PendingAskR\vpendingAsksJ\x04\b\x01\x10\x05J\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\n" +
 	"\x10\x12R\tquestions\"\xa3\x06\n" +
 	"\x11ConversationState\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12 \n" +
@@ -2313,13 +4514,14 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\flatest_usage\x18\x10 \x01(\v2$.memoh.agentsession.v1.ObservedUsageR\vlatestUsage\x12%\n" +
 	"\x0efailure_notice\x18\x11 \x01(\tR\rfailureNotice\x12\x1d\n" +
 	"\n" +
-	"can_append\x18\x12 \x01(\bR\tcanAppend\"\x80\x01\n" +
+	"can_append\x18\x12 \x01(\bR\tcanAppend\"\x96\x01\n" +
 	"\fObservedTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
-	"\bis_error\x18\x05 \x01(\bR\aisErrorJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bawaitingR\n" +
-	"timeout_at\"\xe9\x01\n" +
+	"\bis_error\x18\x05 \x01(\bR\aisError\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05titleJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bawaitingR\n" +
+	"timeout_at\"\xb9\x02\n" +
 	"\x10ObservedSettings\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x1a\n" +
@@ -2327,7 +4529,9 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12)\n" +
 	"\x10reasoning_effort\x18\x04 \x01(\tR\x0freasoningEffort\x124\n" +
 	"\x16thinking_budget_tokens\x18\x05 \x01(\x03R\x14thinkingBudgetTokens\x12!\n" +
-	"\fservice_tier\x18\x06 \x01(\tR\vserviceTier\"\x8b\x05\n" +
+	"\fservice_tier\x18\x06 \x01(\tR\vserviceTier\x12!\n" +
+	"\fworkspace_id\x18\a \x01(\tR\vworkspaceId\x12+\n" +
+	"\x11working_directory\x18\b \x01(\tR\x10workingDirectory\"\x8b\x05\n" +
 	"\rObservedUsage\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
 	"providerId\x12\x1a\n" +
@@ -2351,28 +4555,69 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x16_cache_creation_tokensB\x13\n" +
 	"\x11_reasoning_tokensB\x0f\n" +
 	"\r_total_tokensB\x18\n" +
-	"\x16_context_window_tokens\"\xe5\x01\n" +
+	"\x16_context_window_tokens\"\xc0\x02\n" +
 	"\x12GetChatWorkRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x122\n" +
 	"\x15expected_revert_clock\x18\x02 \x01(\x03R\x13expectedRevertClock\x129\n" +
 	"\x05first\x18\x03 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
-	"\x04last\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\"\x90\x01\n" +
+	"\x04last\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1c\n" +
+	"\tsegmented\x18\x05 \x01(\bR\tsegmented\x12;\n" +
+	"\x06before\x18\x06 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x06before\"\xf4\x01\n" +
 	"\x13GetChatWorkResponse\x125\n" +
 	"\x05items\x18\x01 \x03(\v2\x1f.memoh.agentsession.v1.ChatItemR\x05items\x12B\n" +
 	"\n" +
-	"next_first\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\tnextFirst\"D\n" +
+	"next_first\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\tnextFirst\x12\x1c\n" +
+	"\tsegmented\x18\x03 \x01(\bR\tsegmented\x12D\n" +
+	"\vnext_before\x18\x04 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\n" +
+	"nextBefore\"\x8d\x01\n" +
 	"\x0fChatUserMessage\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x12\n" +
-	"\x04text\x18\x02 \x01(\tR\x04text\"\xc9\x01\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12G\n" +
+	"\vattachments\x18\x03 \x03(\v2%.memoh.agentsession.v1.ChatAttachmentR\vattachments\"p\n" +
+	"\x11ChatScheduleEvent\x12\x1f\n" +
+	"\vschedule_id\x18\x01 \x01(\tR\n" +
+	"scheduleId\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"Z\n" +
+	"\x11ChatExternalEvent\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x19\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\"\xda\x01\n" +
+	"\x11ChatSubagentEvent\x12@\n" +
+	"\x04kind\x18\x01 \x01(\x0e2,.memoh.agentsession.v1.ChatSubagentEventKindR\x04kind\x12\x1f\n" +
+	"\vsubagent_id\x18\x02 \x01(\tR\n" +
+	"subagentId\x12\x1d\n" +
+	"\n" +
+	"child_name\x18\x03 \x01(\tR\tchildName\x12\x12\n" +
+	"\x04role\x18\x04 \x01(\tR\x04role\x12\x15\n" +
+	"\x06ask_id\x18\x05 \x01(\x03R\x05askId\x12\x18\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\"0\n" +
+	"\x16ChatCompactionRejected\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"\x8a\x02\n" +
+	"\rChatWorkEvent\x12<\n" +
+	"\x04kind\x18\x01 \x01(\x0e2(.memoh.agentsession.v1.ChatWorkEventKindR\x04kind\x12!\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12 \n" +
+	"\texit_code\x18\x04 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x19\n" +
+	"\bevent_id\x18\x05 \x01(\tR\aeventId\x12\x1b\n" +
+	"\tevent_ids\x18\x06 \x03(\tR\beventIds\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessageB\f\n" +
+	"\n" +
+	"_exit_code\"\xdc\x02\n" +
 	"\rChatWorkGroup\x129\n" +
 	"\x05first\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x05first\x127\n" +
 	"\x04last\x18\x02 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x04last\x12\x1d\n" +
 	"\n" +
 	"tool_count\x18\x03 \x01(\x03R\ttoolCount\x12%\n" +
-	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\"\xc7\x03\n" +
+	"\x0eprogress_count\x18\x04 \x01(\x03R\rprogressCount\x12'\n" +
+	"\x0freasoning_count\x18\x05 \x01(\x03R\x0ereasoningCount\x12G\n" +
+	"\topen_page\x18\x06 \x01(\v2*.memoh.agentsession.v1.GetChatWorkResponseR\bopenPage\x12\x1f\n" +
+	"\vevent_count\x18\a \x01(\x03R\n" +
+	"eventCount\"\x9b\b\n" +
 	"\bChatItem\x125\n" +
-	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12<\n" +
+	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12I\n" +
+	"\rprogress_work\x18\v \x01(\v2$.memoh.agentsession.v1.ChatWorkGroupR\fprogressWork\x12<\n" +
 	"\x04user\x18\x02 \x01(\v2&.memoh.agentsession.v1.ChatUserMessageH\x00R\x04user\x12 \n" +
 	"\n" +
 	"commentary\x18\x03 \x01(\tH\x00R\n" +
@@ -2383,8 +4628,17 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\bprogress\x18\x06 \x01(\tH\x00R\bprogress\x12>\n" +
 	"\aoutcome\x18\a \x01(\x0e2\".memoh.agentsession.v1.ChatOutcomeH\x00R\aoutcome\x12:\n" +
 	"\x04work\x18\b \x01(\v2$.memoh.agentsession.v1.ChatWorkGroupH\x00R\x04work\x12'\n" +
-	"\x0efailure_notice\x18\t \x01(\tH\x00R\rfailureNoticeB\t\n" +
-	"\acontent\"\xa2\x01\n" +
+	"\x0efailure_notice\x18\t \x01(\tH\x00R\rfailureNotice\x12'\n" +
+	"\x0ereasoning_text\x18\n" +
+	" \x01(\tH\x00R\rreasoningText\x12G\n" +
+	"\fanswered_ask\x18\f \x01(\v2\".memoh.agentsession.v1.AnsweredAskH\x00R\vansweredAsk\x12F\n" +
+	"\bschedule\x18\r \x01(\v2(.memoh.agentsession.v1.ChatScheduleEventH\x00R\bschedule\x12Q\n" +
+	"\x0eexternal_event\x18\x0e \x01(\v2(.memoh.agentsession.v1.ChatExternalEventH\x00R\rexternalEvent\x12Q\n" +
+	"\x0esubagent_event\x18\x0f \x01(\v2(.memoh.agentsession.v1.ChatSubagentEventH\x00R\rsubagentEvent\x12`\n" +
+	"\x13compaction_rejected\x18\x10 \x01(\v2-.memoh.agentsession.v1.ChatCompactionRejectedH\x00R\x12compactionRejected\x12E\n" +
+	"\n" +
+	"work_event\x18\x11 \x01(\v2$.memoh.agentsession.v1.ChatWorkEventH\x00R\tworkEventB\t\n" +
+	"\acontent\"\xf3\x01\n" +
 	"\bChatTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x12\n" +
@@ -2392,7 +4646,54 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x0earguments_json\x18\x03 \x01(\tR\rargumentsJson\x12\x1f\n" +
 	"\vresult_json\x18\x04 \x01(\tR\n" +
 	"resultJson\x12\x19\n" +
-	"\bis_error\x18\x05 \x01(\bR\aisError*\xf6\x02\n" +
+	"\bis_error\x18\x05 \x01(\bR\aisError\x129\n" +
+	"\n" +
+	"timeout_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimeoutAt\x12\x14\n" +
+	"\x05title\x18\a \x01(\tR\x05title\"\xc0\x01\n" +
+	"\x19RevertConversationRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x122\n" +
+	"\x15expected_revert_clock\x18\x02 \x01(\x03R\x13expectedRevertClock\x12.\n" +
+	"\x13target_commit_index\x18\x03 \x01(\x03R\x11targetCommitIndex\x12\x16\n" +
+	"\x06resume\x18\x04 \x01(\bR\x06resume\"\\\n" +
+	"\x1aRevertConversationResponse\x12>\n" +
+	"\x05state\x18\x01 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\"\xf9\x01\n" +
+	"\x17ForkConversationRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x124\n" +
+	"\x16target_conversation_id\x18\x02 \x01(\tR\x14targetConversationId\x122\n" +
+	"\x15expected_revert_clock\x18\x03 \x01(\x03R\x13expectedRevertClock\x123\n" +
+	"\x13target_commit_index\x18\x04 \x01(\x03H\x00R\x11targetCommitIndex\x88\x01\x01B\x16\n" +
+	"\x14_target_commit_index\"\x83\x01\n" +
+	"\x18ForkConversationResponse\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12>\n" +
+	"\x05state\x18\x02 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\"c\n" +
+	"\x19CancelPendingInputRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\"6\n" +
+	"\x1aCancelPendingInputResponse\x12\x18\n" +
+	"\aremoved\x18\x01 \x01(\bR\aremoved\"Z\n" +
+	"\x19RenameConversationRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\"\x1c\n" +
+	"\x1aRenameConversationResponse\"e\n" +
+	"\x1eSetConversationArchivedRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1a\n" +
+	"\barchived\x18\x02 \x01(\bR\barchived\"!\n" +
+	"\x1fSetConversationArchivedResponse\"D\n" +
+	"\x19DeleteConversationRequest\x12'\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\"\x1c\n" +
+	"\x1aDeleteConversationResponse*\xd6\x01\n" +
+	"\x15ChatSubagentEventKind\x12(\n" +
+	"$CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED\x10\x00\x12$\n" +
+	" CHAT_SUBAGENT_EVENT_KIND_CREATED\x10\x01\x12&\n" +
+	"\"CHAT_SUBAGENT_EVENT_KIND_COMPLETED\x10\x02\x12#\n" +
+	"\x1fCHAT_SUBAGENT_EVENT_KIND_FAILED\x10\x03\x12 \n" +
+	"\x1cCHAT_SUBAGENT_EVENT_KIND_ASK\x10\x04*\xc0\x01\n" +
+	"\x11ChatWorkEventKind\x12$\n" +
+	" CHAT_WORK_EVENT_KIND_UNSPECIFIED\x10\x00\x12*\n" +
+	"&CHAT_WORK_EVENT_KIND_EXECUTION_UPDATED\x10\x01\x12/\n" +
+	"+CHAT_WORK_EVENT_KIND_DYNAMIC_EVENT_OBSERVED\x10\x02\x12(\n" +
+	"$CHAT_WORK_EVENT_KIND_AWAIT_TIMED_OUT\x10\x03*\xf6\x02\n" +
 	"\vChatOutcome\x12\x1c\n" +
 	"\x18CHAT_OUTCOME_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14CHAT_OUTCOME_SUCCESS\x10\x01\x12\x17\n" +
@@ -2406,13 +4707,20 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x1cCHAT_OUTCOME_UPSTREAM_FAILED\x10\t\x12\x1e\n" +
 	"\x1aCHAT_OUTCOME_REQUEST_LIMIT\x10\n" +
 	"\x12\x1b\n" +
-	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xcf\x05\n" +
-	"\x10AgentChatService\x12\x8b\x01\n" +
-	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12\x84\x01\n" +
-	"\tWatchTurn\x12'.memoh.agentsession.v1.WatchTurnRequest\x1a(.memoh.agentsession.v1.WatchTurnResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x010\x01\x12|\n" +
-	"\bStopTurn\x12&.memoh.agentsession.v1.StopTurnRequest\x1a'.memoh.agentsession.v1.StopTurnResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12\x94\x01\n" +
-	"\x0fGetConversation\x12-.memoh.agentsession.v1.GetConversationRequest\x1a..memoh.agentsession.v1.GetConversationResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\x88\x01\n" +
-	"\vGetChatWork\x12).memoh.agentsession.v1.GetChatWorkRequest\x1a*.memoh.agentsession.v1.GetChatWorkResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xbf\x0e\n" +
+	"\x10AgentChatService\x12\x8d\x01\n" +
+	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12~\n" +
+	"\bStopTurn\x12&.memoh.agentsession.v1.StopTurnRequest\x1a'.memoh.agentsession.v1.StopTurnResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x96\x01\n" +
+	"\x0fGetConversation\x12-.memoh.agentsession.v1.GetConversationRequest\x1a..memoh.agentsession.v1.GetConversationResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x8a\x01\n" +
+	"\vGetChatWork\x12).memoh.agentsession.v1.GetChatWorkRequest\x1a*.memoh.agentsession.v1.GetChatWorkResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x9c\x01\n" +
+	"\x12RevertConversation\x120.memoh.agentsession.v1.RevertConversationRequest\x1a1.memoh.agentsession.v1.RevertConversationResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x96\x01\n" +
+	"\x10ForkConversation\x12..memoh.agentsession.v1.ForkConversationRequest\x1a/.memoh.agentsession.v1.ForkConversationResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x9c\x01\n" +
+	"\x12CancelPendingInput\x120.memoh.agentsession.v1.CancelPendingInputRequest\x1a1.memoh.agentsession.v1.CancelPendingInputResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x9c\x01\n" +
+	"\x12RenameConversation\x120.memoh.agentsession.v1.RenameConversationRequest\x1a1.memoh.agentsession.v1.RenameConversationResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\xab\x01\n" +
+	"\x17SetConversationArchived\x125.memoh.agentsession.v1.SetConversationArchivedRequest\x1a6.memoh.agentsession.v1.SetConversationArchivedResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x9c\x01\n" +
+	"\x12DeleteConversation\x120.memoh.agentsession.v1.DeleteConversationRequest\x1a1.memoh.agentsession.v1.DeleteConversationResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x96\x01\n" +
+	"\x10UploadAttachment\x12..memoh.agentsession.v1.UploadAttachmentRequest\x1a/.memoh.agentsession.v1.UploadAttachmentResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x90\x01\n" +
+	"\rGetAttachment\x12+.memoh.agentsession.v1.GetAttachmentRequest\x1a,.memoh.agentsession.v1.GetAttachmentResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var (
 	file_memoh_agentsession_v1_chat_proto_rawDescOnce sync.Once
@@ -2426,79 +4734,155 @@ func file_memoh_agentsession_v1_chat_proto_rawDescGZIP() []byte {
 	return file_memoh_agentsession_v1_chat_proto_rawDescData
 }
 
-var file_memoh_agentsession_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_memoh_agentsession_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_memoh_agentsession_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_memoh_agentsession_v1_chat_proto_goTypes = []any{
-	(ChatOutcome)(0),                // 0: memoh.agentsession.v1.ChatOutcome
-	(*WatchTurnRequest)(nil),        // 1: memoh.agentsession.v1.WatchTurnRequest
-	(*StopTurnRequest)(nil),         // 2: memoh.agentsession.v1.StopTurnRequest
-	(*StopTurnResponse)(nil),        // 3: memoh.agentsession.v1.StopTurnResponse
-	(*SubmitControlRequest)(nil),    // 4: memoh.agentsession.v1.SubmitControlRequest
-	(*SubmitControlResponse)(nil),   // 5: memoh.agentsession.v1.SubmitControlResponse
-	(*ChatInput)(nil),               // 6: memoh.agentsession.v1.ChatInput
-	(*ChatResume)(nil),              // 7: memoh.agentsession.v1.ChatResume
-	(*ChatConfig)(nil),              // 8: memoh.agentsession.v1.ChatConfig
-	(*ChatCompact)(nil),             // 9: memoh.agentsession.v1.ChatCompact
-	(*ChatProgress)(nil),            // 10: memoh.agentsession.v1.ChatProgress
-	(*ControlApplied)(nil),          // 11: memoh.agentsession.v1.ControlApplied
-	(*WatchTurnResponse)(nil),       // 12: memoh.agentsession.v1.WatchTurnResponse
-	(*ChatPosition)(nil),            // 13: memoh.agentsession.v1.ChatPosition
-	(*GetConversationRequest)(nil),  // 14: memoh.agentsession.v1.GetConversationRequest
-	(*GetConversationResponse)(nil), // 15: memoh.agentsession.v1.GetConversationResponse
-	(*ConversationState)(nil),       // 16: memoh.agentsession.v1.ConversationState
-	(*ObservedTool)(nil),            // 17: memoh.agentsession.v1.ObservedTool
-	(*ObservedSettings)(nil),        // 18: memoh.agentsession.v1.ObservedSettings
-	(*ObservedUsage)(nil),           // 19: memoh.agentsession.v1.ObservedUsage
-	(*GetChatWorkRequest)(nil),      // 20: memoh.agentsession.v1.GetChatWorkRequest
-	(*GetChatWorkResponse)(nil),     // 21: memoh.agentsession.v1.GetChatWorkResponse
-	(*ChatUserMessage)(nil),         // 22: memoh.agentsession.v1.ChatUserMessage
-	(*ChatWorkGroup)(nil),           // 23: memoh.agentsession.v1.ChatWorkGroup
-	(*ChatItem)(nil),                // 24: memoh.agentsession.v1.ChatItem
-	(*ChatTool)(nil),                // 25: memoh.agentsession.v1.ChatTool
+	(ChatSubagentEventKind)(0),              // 0: memoh.agentsession.v1.ChatSubagentEventKind
+	(ChatWorkEventKind)(0),                  // 1: memoh.agentsession.v1.ChatWorkEventKind
+	(ChatOutcome)(0),                        // 2: memoh.agentsession.v1.ChatOutcome
+	(*WatchTurnRequest)(nil),                // 3: memoh.agentsession.v1.WatchTurnRequest
+	(*SessionTurnTarget)(nil),               // 4: memoh.agentsession.v1.SessionTurnTarget
+	(*StopTurnRequest)(nil),                 // 5: memoh.agentsession.v1.StopTurnRequest
+	(*StopTurnResponse)(nil),                // 6: memoh.agentsession.v1.StopTurnResponse
+	(*SubmitControlRequest)(nil),            // 7: memoh.agentsession.v1.SubmitControlRequest
+	(*AskOption)(nil),                       // 8: memoh.agentsession.v1.AskOption
+	(*AskQuestion)(nil),                     // 9: memoh.agentsession.v1.AskQuestion
+	(*PendingAsk)(nil),                      // 10: memoh.agentsession.v1.PendingAsk
+	(*QuestionAnswer)(nil),                  // 11: memoh.agentsession.v1.QuestionAnswer
+	(*SubmitAskResponse)(nil),               // 12: memoh.agentsession.v1.SubmitAskResponse
+	(*AnsweredAsk)(nil),                     // 13: memoh.agentsession.v1.AnsweredAsk
+	(*SubmitControlResponse)(nil),           // 14: memoh.agentsession.v1.SubmitControlResponse
+	(*ChatAttachment)(nil),                  // 15: memoh.agentsession.v1.ChatAttachment
+	(*UploadAttachmentRequest)(nil),         // 16: memoh.agentsession.v1.UploadAttachmentRequest
+	(*UploadAttachmentResponse)(nil),        // 17: memoh.agentsession.v1.UploadAttachmentResponse
+	(*GetAttachmentRequest)(nil),            // 18: memoh.agentsession.v1.GetAttachmentRequest
+	(*GetAttachmentResponse)(nil),           // 19: memoh.agentsession.v1.GetAttachmentResponse
+	(*ChatInput)(nil),                       // 20: memoh.agentsession.v1.ChatInput
+	(*ChatResume)(nil),                      // 21: memoh.agentsession.v1.ChatResume
+	(*ChatConfig)(nil),                      // 22: memoh.agentsession.v1.ChatConfig
+	(*ChatCompact)(nil),                     // 23: memoh.agentsession.v1.ChatCompact
+	(*ChatProgress)(nil),                    // 24: memoh.agentsession.v1.ChatProgress
+	(*ControlApplied)(nil),                  // 25: memoh.agentsession.v1.ControlApplied
+	(*WatchTurnResponse)(nil),               // 26: memoh.agentsession.v1.WatchTurnResponse
+	(*ChatPosition)(nil),                    // 27: memoh.agentsession.v1.ChatPosition
+	(*GetConversationRequest)(nil),          // 28: memoh.agentsession.v1.GetConversationRequest
+	(*GetConversationResponse)(nil),         // 29: memoh.agentsession.v1.GetConversationResponse
+	(*ConversationState)(nil),               // 30: memoh.agentsession.v1.ConversationState
+	(*ObservedTool)(nil),                    // 31: memoh.agentsession.v1.ObservedTool
+	(*ObservedSettings)(nil),                // 32: memoh.agentsession.v1.ObservedSettings
+	(*ObservedUsage)(nil),                   // 33: memoh.agentsession.v1.ObservedUsage
+	(*GetChatWorkRequest)(nil),              // 34: memoh.agentsession.v1.GetChatWorkRequest
+	(*GetChatWorkResponse)(nil),             // 35: memoh.agentsession.v1.GetChatWorkResponse
+	(*ChatUserMessage)(nil),                 // 36: memoh.agentsession.v1.ChatUserMessage
+	(*ChatScheduleEvent)(nil),               // 37: memoh.agentsession.v1.ChatScheduleEvent
+	(*ChatExternalEvent)(nil),               // 38: memoh.agentsession.v1.ChatExternalEvent
+	(*ChatSubagentEvent)(nil),               // 39: memoh.agentsession.v1.ChatSubagentEvent
+	(*ChatCompactionRejected)(nil),          // 40: memoh.agentsession.v1.ChatCompactionRejected
+	(*ChatWorkEvent)(nil),                   // 41: memoh.agentsession.v1.ChatWorkEvent
+	(*ChatWorkGroup)(nil),                   // 42: memoh.agentsession.v1.ChatWorkGroup
+	(*ChatItem)(nil),                        // 43: memoh.agentsession.v1.ChatItem
+	(*ChatTool)(nil),                        // 44: memoh.agentsession.v1.ChatTool
+	(*RevertConversationRequest)(nil),       // 45: memoh.agentsession.v1.RevertConversationRequest
+	(*RevertConversationResponse)(nil),      // 46: memoh.agentsession.v1.RevertConversationResponse
+	(*ForkConversationRequest)(nil),         // 47: memoh.agentsession.v1.ForkConversationRequest
+	(*ForkConversationResponse)(nil),        // 48: memoh.agentsession.v1.ForkConversationResponse
+	(*CancelPendingInputRequest)(nil),       // 49: memoh.agentsession.v1.CancelPendingInputRequest
+	(*CancelPendingInputResponse)(nil),      // 50: memoh.agentsession.v1.CancelPendingInputResponse
+	(*RenameConversationRequest)(nil),       // 51: memoh.agentsession.v1.RenameConversationRequest
+	(*RenameConversationResponse)(nil),      // 52: memoh.agentsession.v1.RenameConversationResponse
+	(*SetConversationArchivedRequest)(nil),  // 53: memoh.agentsession.v1.SetConversationArchivedRequest
+	(*SetConversationArchivedResponse)(nil), // 54: memoh.agentsession.v1.SetConversationArchivedResponse
+	(*DeleteConversationRequest)(nil),       // 55: memoh.agentsession.v1.DeleteConversationRequest
+	(*DeleteConversationResponse)(nil),      // 56: memoh.agentsession.v1.DeleteConversationResponse
+	nil,                                     // 57: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
+	nil,                                     // 58: memoh.agentsession.v1.AnsweredAsk.AnswersEntry
+	(*timestamppb.Timestamp)(nil),           // 59: google.protobuf.Timestamp
 }
 var file_memoh_agentsession_v1_chat_proto_depIdxs = []int32{
-	7,  // 0: memoh.agentsession.v1.SubmitControlRequest.resume:type_name -> memoh.agentsession.v1.ChatResume
-	8,  // 1: memoh.agentsession.v1.SubmitControlRequest.config:type_name -> memoh.agentsession.v1.ChatConfig
-	9,  // 2: memoh.agentsession.v1.SubmitControlRequest.compact:type_name -> memoh.agentsession.v1.ChatCompact
-	10, // 3: memoh.agentsession.v1.SubmitControlRequest.progress:type_name -> memoh.agentsession.v1.ChatProgress
-	6,  // 4: memoh.agentsession.v1.SubmitControlRequest.input:type_name -> memoh.agentsession.v1.ChatInput
-	25, // 5: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
-	11, // 6: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
-	13, // 7: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	16, // 8: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	24, // 9: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	13, // 10: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	22, // 11: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
-	0,  // 12: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	17, // 13: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
-	18, // 14: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	19, // 15: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	13, // 16: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
-	13, // 17: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
-	24, // 18: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
-	13, // 19: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
-	13, // 20: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
-	13, // 21: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
-	13, // 22: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	22, // 23: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
-	25, // 24: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
-	0,  // 25: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
-	23, // 26: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
-	4,  // 27: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
-	1,  // 28: memoh.agentsession.v1.AgentChatService.WatchTurn:input_type -> memoh.agentsession.v1.WatchTurnRequest
-	2,  // 29: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
-	14, // 30: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
-	20, // 31: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
-	5,  // 32: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
-	12, // 33: memoh.agentsession.v1.AgentChatService.WatchTurn:output_type -> memoh.agentsession.v1.WatchTurnResponse
-	3,  // 34: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
-	15, // 35: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
-	21, // 36: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
-	32, // [32:37] is the sub-list for method output_type
-	27, // [27:32] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	4,  // 0: memoh.agentsession.v1.StopTurnRequest.target_turn:type_name -> memoh.agentsession.v1.SessionTurnTarget
+	21, // 1: memoh.agentsession.v1.SubmitControlRequest.resume:type_name -> memoh.agentsession.v1.ChatResume
+	22, // 2: memoh.agentsession.v1.SubmitControlRequest.config:type_name -> memoh.agentsession.v1.ChatConfig
+	23, // 3: memoh.agentsession.v1.SubmitControlRequest.compact:type_name -> memoh.agentsession.v1.ChatCompact
+	24, // 4: memoh.agentsession.v1.SubmitControlRequest.progress:type_name -> memoh.agentsession.v1.ChatProgress
+	20, // 5: memoh.agentsession.v1.SubmitControlRequest.input:type_name -> memoh.agentsession.v1.ChatInput
+	12, // 6: memoh.agentsession.v1.SubmitControlRequest.submit_ask_response:type_name -> memoh.agentsession.v1.SubmitAskResponse
+	8,  // 7: memoh.agentsession.v1.AskQuestion.options:type_name -> memoh.agentsession.v1.AskOption
+	9,  // 8: memoh.agentsession.v1.PendingAsk.questions:type_name -> memoh.agentsession.v1.AskQuestion
+	57, // 9: memoh.agentsession.v1.SubmitAskResponse.answers:type_name -> memoh.agentsession.v1.SubmitAskResponse.AnswersEntry
+	10, // 10: memoh.agentsession.v1.AnsweredAsk.form:type_name -> memoh.agentsession.v1.PendingAsk
+	58, // 11: memoh.agentsession.v1.AnsweredAsk.answers:type_name -> memoh.agentsession.v1.AnsweredAsk.AnswersEntry
+	15, // 12: memoh.agentsession.v1.UploadAttachmentResponse.attachment:type_name -> memoh.agentsession.v1.ChatAttachment
+	15, // 13: memoh.agentsession.v1.ChatInput.attachments:type_name -> memoh.agentsession.v1.ChatAttachment
+	44, // 14: memoh.agentsession.v1.WatchTurnResponse.tool:type_name -> memoh.agentsession.v1.ChatTool
+	25, // 15: memoh.agentsession.v1.WatchTurnResponse.control_applied:type_name -> memoh.agentsession.v1.ControlApplied
+	27, // 16: memoh.agentsession.v1.GetConversationRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	30, // 17: memoh.agentsession.v1.GetConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	43, // 18: memoh.agentsession.v1.GetConversationResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	27, // 19: memoh.agentsession.v1.GetConversationResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	10, // 20: memoh.agentsession.v1.GetConversationResponse.pending_asks:type_name -> memoh.agentsession.v1.PendingAsk
+	36, // 21: memoh.agentsession.v1.ConversationState.pending:type_name -> memoh.agentsession.v1.ChatUserMessage
+	2,  // 22: memoh.agentsession.v1.ConversationState.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	31, // 23: memoh.agentsession.v1.ConversationState.pending_tools:type_name -> memoh.agentsession.v1.ObservedTool
+	32, // 24: memoh.agentsession.v1.ConversationState.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	33, // 25: memoh.agentsession.v1.ConversationState.latest_usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	27, // 26: memoh.agentsession.v1.GetChatWorkRequest.first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 27: memoh.agentsession.v1.GetChatWorkRequest.last:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 28: memoh.agentsession.v1.GetChatWorkRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	43, // 29: memoh.agentsession.v1.GetChatWorkResponse.items:type_name -> memoh.agentsession.v1.ChatItem
+	27, // 30: memoh.agentsession.v1.GetChatWorkResponse.next_first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 31: memoh.agentsession.v1.GetChatWorkResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	15, // 32: memoh.agentsession.v1.ChatUserMessage.attachments:type_name -> memoh.agentsession.v1.ChatAttachment
+	0,  // 33: memoh.agentsession.v1.ChatSubagentEvent.kind:type_name -> memoh.agentsession.v1.ChatSubagentEventKind
+	1,  // 34: memoh.agentsession.v1.ChatWorkEvent.kind:type_name -> memoh.agentsession.v1.ChatWorkEventKind
+	27, // 35: memoh.agentsession.v1.ChatWorkGroup.first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 36: memoh.agentsession.v1.ChatWorkGroup.last:type_name -> memoh.agentsession.v1.ChatPosition
+	35, // 37: memoh.agentsession.v1.ChatWorkGroup.open_page:type_name -> memoh.agentsession.v1.GetChatWorkResponse
+	27, // 38: memoh.agentsession.v1.ChatItem.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	42, // 39: memoh.agentsession.v1.ChatItem.progress_work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	36, // 40: memoh.agentsession.v1.ChatItem.user:type_name -> memoh.agentsession.v1.ChatUserMessage
+	44, // 41: memoh.agentsession.v1.ChatItem.tool:type_name -> memoh.agentsession.v1.ChatTool
+	2,  // 42: memoh.agentsession.v1.ChatItem.outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	42, // 43: memoh.agentsession.v1.ChatItem.work:type_name -> memoh.agentsession.v1.ChatWorkGroup
+	13, // 44: memoh.agentsession.v1.ChatItem.answered_ask:type_name -> memoh.agentsession.v1.AnsweredAsk
+	37, // 45: memoh.agentsession.v1.ChatItem.schedule:type_name -> memoh.agentsession.v1.ChatScheduleEvent
+	38, // 46: memoh.agentsession.v1.ChatItem.external_event:type_name -> memoh.agentsession.v1.ChatExternalEvent
+	39, // 47: memoh.agentsession.v1.ChatItem.subagent_event:type_name -> memoh.agentsession.v1.ChatSubagentEvent
+	40, // 48: memoh.agentsession.v1.ChatItem.compaction_rejected:type_name -> memoh.agentsession.v1.ChatCompactionRejected
+	41, // 49: memoh.agentsession.v1.ChatItem.work_event:type_name -> memoh.agentsession.v1.ChatWorkEvent
+	59, // 50: memoh.agentsession.v1.ChatTool.timeout_at:type_name -> google.protobuf.Timestamp
+	30, // 51: memoh.agentsession.v1.RevertConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	30, // 52: memoh.agentsession.v1.ForkConversationResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	11, // 53: memoh.agentsession.v1.SubmitAskResponse.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	11, // 54: memoh.agentsession.v1.AnsweredAsk.AnswersEntry.value:type_name -> memoh.agentsession.v1.QuestionAnswer
+	7,  // 55: memoh.agentsession.v1.AgentChatService.SubmitControl:input_type -> memoh.agentsession.v1.SubmitControlRequest
+	5,  // 56: memoh.agentsession.v1.AgentChatService.StopTurn:input_type -> memoh.agentsession.v1.StopTurnRequest
+	28, // 57: memoh.agentsession.v1.AgentChatService.GetConversation:input_type -> memoh.agentsession.v1.GetConversationRequest
+	34, // 58: memoh.agentsession.v1.AgentChatService.GetChatWork:input_type -> memoh.agentsession.v1.GetChatWorkRequest
+	45, // 59: memoh.agentsession.v1.AgentChatService.RevertConversation:input_type -> memoh.agentsession.v1.RevertConversationRequest
+	47, // 60: memoh.agentsession.v1.AgentChatService.ForkConversation:input_type -> memoh.agentsession.v1.ForkConversationRequest
+	49, // 61: memoh.agentsession.v1.AgentChatService.CancelPendingInput:input_type -> memoh.agentsession.v1.CancelPendingInputRequest
+	51, // 62: memoh.agentsession.v1.AgentChatService.RenameConversation:input_type -> memoh.agentsession.v1.RenameConversationRequest
+	53, // 63: memoh.agentsession.v1.AgentChatService.SetConversationArchived:input_type -> memoh.agentsession.v1.SetConversationArchivedRequest
+	55, // 64: memoh.agentsession.v1.AgentChatService.DeleteConversation:input_type -> memoh.agentsession.v1.DeleteConversationRequest
+	16, // 65: memoh.agentsession.v1.AgentChatService.UploadAttachment:input_type -> memoh.agentsession.v1.UploadAttachmentRequest
+	18, // 66: memoh.agentsession.v1.AgentChatService.GetAttachment:input_type -> memoh.agentsession.v1.GetAttachmentRequest
+	14, // 67: memoh.agentsession.v1.AgentChatService.SubmitControl:output_type -> memoh.agentsession.v1.SubmitControlResponse
+	6,  // 68: memoh.agentsession.v1.AgentChatService.StopTurn:output_type -> memoh.agentsession.v1.StopTurnResponse
+	29, // 69: memoh.agentsession.v1.AgentChatService.GetConversation:output_type -> memoh.agentsession.v1.GetConversationResponse
+	35, // 70: memoh.agentsession.v1.AgentChatService.GetChatWork:output_type -> memoh.agentsession.v1.GetChatWorkResponse
+	46, // 71: memoh.agentsession.v1.AgentChatService.RevertConversation:output_type -> memoh.agentsession.v1.RevertConversationResponse
+	48, // 72: memoh.agentsession.v1.AgentChatService.ForkConversation:output_type -> memoh.agentsession.v1.ForkConversationResponse
+	50, // 73: memoh.agentsession.v1.AgentChatService.CancelPendingInput:output_type -> memoh.agentsession.v1.CancelPendingInputResponse
+	52, // 74: memoh.agentsession.v1.AgentChatService.RenameConversation:output_type -> memoh.agentsession.v1.RenameConversationResponse
+	54, // 75: memoh.agentsession.v1.AgentChatService.SetConversationArchived:output_type -> memoh.agentsession.v1.SetConversationArchivedResponse
+	56, // 76: memoh.agentsession.v1.AgentChatService.DeleteConversation:output_type -> memoh.agentsession.v1.DeleteConversationResponse
+	17, // 77: memoh.agentsession.v1.AgentChatService.UploadAttachment:output_type -> memoh.agentsession.v1.UploadAttachmentResponse
+	19, // 78: memoh.agentsession.v1.AgentChatService.GetAttachment:output_type -> memoh.agentsession.v1.GetAttachmentResponse
+	67, // [67:79] is the sub-list for method output_type
+	55, // [55:67] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_chat_proto_init() }
@@ -2506,28 +4890,33 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 	if File_memoh_agentsession_v1_chat_proto != nil {
 		return
 	}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[1].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[3].OneofWrappers = []any{
+	file_memoh_agentsession_v1_chat_proto_msgTypes[2].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[4].OneofWrappers = []any{
 		(*SubmitControlRequest_Resume)(nil),
 		(*SubmitControlRequest_Config)(nil),
 		(*SubmitControlRequest_Compact)(nil),
 		(*SubmitControlRequest_Progress)(nil),
 		(*SubmitControlRequest_Input)(nil),
+		(*SubmitControlRequest_SubmitAskResponse)(nil),
 	}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[5].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[7].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_chat_proto_msgTypes[8].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[11].OneofWrappers = []any{
+	file_memoh_agentsession_v1_chat_proto_msgTypes[9].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[17].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[19].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[20].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[23].OneofWrappers = []any{
 		(*WatchTurnResponse_TextDelta)(nil),
+		(*WatchTurnResponse_ReasoningDelta)(nil),
 		(*WatchTurnResponse_Tool)(nil),
 		(*WatchTurnResponse_CompletedTurnClock)(nil),
 		(*WatchTurnResponse_ControlApplied)(nil),
 		(*WatchTurnResponse_FailureNotice)(nil),
 		(*WatchTurnResponse_RequestCommitIndex)(nil),
 	}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[13].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[18].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_chat_proto_msgTypes[23].OneofWrappers = []any{
+	file_memoh_agentsession_v1_chat_proto_msgTypes[25].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[30].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[38].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[40].OneofWrappers = []any{
 		(*ChatItem_User)(nil),
 		(*ChatItem_Commentary)(nil),
 		(*ChatItem_FinalText)(nil),
@@ -2536,14 +4925,22 @@ func file_memoh_agentsession_v1_chat_proto_init() {
 		(*ChatItem_Outcome)(nil),
 		(*ChatItem_Work)(nil),
 		(*ChatItem_FailureNotice)(nil),
+		(*ChatItem_ReasoningText)(nil),
+		(*ChatItem_AnsweredAsk)(nil),
+		(*ChatItem_Schedule)(nil),
+		(*ChatItem_ExternalEvent)(nil),
+		(*ChatItem_SubagentEvent)(nil),
+		(*ChatItem_CompactionRejected)(nil),
+		(*ChatItem_WorkEvent)(nil),
 	}
+	file_memoh_agentsession_v1_chat_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_agentsession_v1_chat_proto_rawDesc), len(file_memoh_agentsession_v1_chat_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   25,
+			NumEnums:      3,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

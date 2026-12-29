@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,27 +17,37 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
-func TestAdmittedCommandRetainsReceiptIdentity(t *testing.T) {
+func TestExecutionRequiresEligibleEffectiveTarget(t *testing.T) {
 	t.Parallel()
-	// Retries are compared to the exact payload of the admitted control.
-	const admitted = `{"command":{"kind":"config","model":"next","resume":false}}`
-	var in Input
-	if err := json.Unmarshal([]byte(admitted), &in); err != nil {
-		t.Fatal(err)
+	view := store.ProviderView{
+		ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true,
+		ConfigJSON: []byte(`{"default_model":"no-tools"}`),
+		ModelsJSON: []byte(`[{"id":"no-tools","context_window":256000,"supports_tools":false},{"id":"small","context_window":128000},{"id":"unknown"},{"id":"next","context_window":256000}]`),
 	}
-	if in.Command == nil || in.Command.Kind != CommandConfig || in.Command.Model != "next" || in.Command.Resume == nil || *in.Command.Resume {
-		t.Fatalf("lost command or explicit resume flag: %+v", in.Command)
+	// Initial admission, follow-up and a patch must agree for the same effective target.
+	for _, current := range []string{"no-tools", "small", "unknown", "next"} {
+		saved := domain.LlmSettingsSnapshotPayload{ProviderID: view.ID, Protocol: view.Protocol, Model: current}
+		for _, requested := range []string{"", "no-tools", "small", "unknown", "next"} {
+			effective := requested
+			if effective == "" {
+				effective = current
+			}
+			target := saved
+			target.Model = effective
+			_, _, initial := ResolveSettingsFromView(view, effective)
+			follow := CheckTargetFromView(target, view)
+			patch, err := ConfigChangesFromView(saved, view, Command{Kind: CommandConfig, Model: requested})
+			allowed := effective != "no-tools"
+			if (initial == nil) != allowed || (follow == nil) != allowed || (err == nil) != allowed {
+				t.Fatalf("%q + %q: initial=%v follow=%v patch=%v", current, requested, initial, follow, err)
+			}
+			if allowed && requested != "" && (patch.Model == nil || *patch.Model != requested) {
+				t.Fatalf("lost explicit target %q", requested)
+			}
+		}
 	}
-	if reason, err := WakeupReason(*in.Command); err != nil || reason != domain.WakeupReasonSwitchLLM {
-		t.Fatalf("unexpected dispatch: %q, %v", reason, err)
-	}
-	cmd, err := NewCommand(&op.ConfigCommand{Model: "next", Resume: false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	retry, err := json.Marshal(Input{Command: &cmd})
-	if err != nil || string(retry) != admitted {
-		t.Fatalf("retry payload: %s, %v", retry, err)
+	if _, _, err := ResolveSettingsFromView(view, ""); err == nil {
+		t.Fatal("implicit catalog default bypassed admission")
 	}
 }
 
@@ -56,6 +67,7 @@ func TestCommandReceiptEncoding(t *testing.T) {
 			`{"command":{"kind":"config","provider_id":"` + id.String() + `","model":"next","reasoning_effort":"high","thinking_budget_tokens":2048,"service_tier":"default","resume":true}}`,
 			domain.WakeupReasonSwitchLLM,
 		},
+		{&op.ConfigCommand{Model: "next"}, `{"command":{"kind":"config","model":"next","resume":false}}`, domain.WakeupReasonSwitchLLM},
 		{&op.ConfigCommand{ServiceTier: new(llm.ServiceTierPriority)}, `{"command":{"kind":"config","service_tier":"priority","resume":false}}`, domain.WakeupReasonSwitchLLM},
 		{&op.CompactCommand{Resume: false}, `{"command":{"kind":"compact","resume":false}}`, domain.WakeupReasonCompact},
 		{&op.ResumeCommand{}, `{"command":{"kind":"resume"}}`, domain.WakeupReasonResume},
@@ -70,11 +82,63 @@ func TestCommandReceiptEncoding(t *testing.T) {
 			t.Fatalf("%T retry: %s, %v; want %s", tc.action, retry, err, tc.admitted)
 		}
 		var in Input
-		if err = json.Unmarshal([]byte(tc.admitted), &in); err != nil || in.Command == nil {
+		if err = json.Unmarshal([]byte(tc.admitted), &in); err != nil || !reflect.DeepEqual(in.Command, &cmd) {
 			t.Fatalf("%T decode: %+v, %v", tc.action, in, err)
 		}
 		if reason, err := WakeupReason(*in.Command); err != nil || reason != tc.reason {
 			t.Fatalf("%T dispatch: %q, %v", tc.action, reason, err)
+		}
+	}
+}
+
+func TestAuthoredProgressNeverBecomesASystemNotice(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"step", "History reverted.", "History reverted. ", "History reverted"} {
+		note, err := ProgressNote(text)
+		if err != nil || note.Message != text || note.ExcludedFromTrim() || (note.SystemNotice == domain.NoticeNormal) != (text == "History reverted.") {
+			t.Fatalf("authored %q became %+v: %v", text, note, err)
+		}
+	}
+}
+
+func TestRecoveredAskEnvelope(t *testing.T) {
+	t.Parallel()
+	answer := &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 4, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"q": {Skipped: true}}}}
+	create := &op.CreateAskCommand{Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "Continue?"}}}}
+	cmd := &Command{Kind: CommandCreateAsk, CreateAsk: create}
+	decode := func(input Input) (Input, error) {
+		t.Helper()
+		data, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: string(data)})
+		return out, err
+	}
+	if in, err := decode(Input{Answer: answer}); err != nil || !in.IsInput() || in.IsFollowUp() {
+		t.Fatalf("recovered opening answer: %v", err)
+	}
+	if in, err := decode(Input{Answer: answer, Predecessor: "owner"}); err != nil || !in.IsFollowUp() || !in.Answer.Response.Answers["q"].Skipped {
+		t.Fatalf("recovered follow-up: %v", err)
+	}
+	if in, err := decode(Input{Command: cmd}); err != nil || in.IsInput() || !reflect.DeepEqual(in.Command, cmd) {
+		t.Fatalf("recovered creation: %v", err)
+	}
+	for i, input := range []Input{
+		{Answer: &op.AnswerCommand{ExpectedTurnClock: 4}},
+		{Answer: &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 3, Response: answer.Response}},
+		{Answer: answer, Text: "also text"},
+		{Answer: answer, Command: cmd},
+		{Answer: answer, Actor: uuid.NewV7()},
+		{Answer: answer, Conversation: uuid.NewV7()},
+		{Answer: answer, Settings: &domain.LlmSettingsSnapshotPayload{}},
+		{Command: cmd, Predecessor: "owner"},
+		{Command: cmd, Text: "also text"},
+		{Command: &Command{Kind: CommandCreateAsk}},
+		{Command: &Command{Kind: CommandResume, CreateAsk: create}},
+	} {
+		if _, err := decode(input); err == nil {
+			t.Errorf("accepted invalid queue envelope %d", i)
 		}
 	}
 }

@@ -4,8 +4,8 @@ package provider
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -31,7 +32,7 @@ type Prober interface {
 	Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.ProbeResult, error)
 }
 
-// Options holds normalized runtime policy settings for provider management.
+// Options configures provider management. Non-positive page bounds use kernel defaults.
 type Options struct {
 	DefaultPageSize            int32
 	MaxPageSize                int32
@@ -40,29 +41,33 @@ type Options struct {
 
 // Dependencies supplies persistence, encryption, pagination, probing, and observability handles.
 type Dependencies struct {
-	TenantTx     db.TenantTransactor
-	Store        *store.Store
-	Keyring      *crypto.Keyring
-	CursorSealer *pagination.Sealer
-	Prober       Prober
-	FetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	FillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
-	Logger       *slog.Logger
-	Now          func() time.Time
+	TenantTx          db.TenantTransactor
+	Store             *store.Store
+	Keyring           *crypto.Keyring
+	CursorSealer      *pagination.Sealer
+	Prober            Prober
+	ACPBridge         public.ACPBridge
+	FetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	FillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
+	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
+	Logger            *slog.Logger
+	Now               func() time.Time
 }
 
 // Service manages providers with tenant-isolated FORCE RLS transactions and AEAD secret encryption.
 type Service struct {
-	opts         Options
-	tenantTx     db.TenantTransactor
-	store        *store.Store
-	keyring      *crypto.Keyring
-	cursorSealer *pagination.Sealer
-	prober       Prober
-	fetchModels  func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	fillWindows  func(context.Context, string, []llm.ModelSpec) (int32, error)
-	logger       *slog.Logger
-	now          func() time.Time
+	opts              Options
+	tenantTx          db.TenantTransactor
+	store             *store.Store
+	keyring           *crypto.Keyring
+	cursorSealer      *pagination.Sealer
+	prober            Prober
+	acpBridge         public.ACPBridge
+	fetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
+	fillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
+	onProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
+	logger            *slog.Logger
+	now               func() time.Time
 }
 
 type providerUpdate struct {
@@ -72,12 +77,6 @@ type providerUpdate struct {
 
 // New constructs a provider management Service.
 func New(opts Options, deps Dependencies) *Service {
-	if opts.DefaultPageSize <= 0 {
-		opts.DefaultPageSize = pagination.DefaultPageSize
-	}
-	if opts.MaxPageSize <= 0 {
-		opts.MaxPageSize = pagination.MaxPageSize
-	}
 	logger := deps.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -87,16 +86,18 @@ func New(opts Options, deps Dependencies) *Service {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{
-		opts:         opts,
-		tenantTx:     deps.TenantTx,
-		store:        deps.Store,
-		keyring:      deps.Keyring,
-		cursorSealer: deps.CursorSealer,
-		prober:       deps.Prober,
-		fetchModels:  deps.FetchModels,
-		fillWindows:  deps.FillWindows,
-		logger:       logger,
-		now:          nowFn,
+		opts:              opts,
+		tenantTx:          deps.TenantTx,
+		store:             deps.Store,
+		keyring:           deps.Keyring,
+		cursorSealer:      deps.CursorSealer,
+		prober:            deps.Prober,
+		acpBridge:         deps.ACPBridge,
+		fetchModels:       deps.FetchModels,
+		fillWindows:       deps.FillWindows,
+		onProviderChanged: deps.OnProviderChanged,
+		logger:            logger,
+		now:               nowFn,
 	}
 }
 
@@ -160,7 +161,7 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 
 // GetProvider loads one tenant-scoped safe Provider view without returning any secret material.
 func (s *Service) GetProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
-	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersRead); err != nil {
+	if err := s.requireProviderAccess(ctx, tenantID, providerID, public.PermProvidersRead); err != nil {
 		return llm.Provider{}, err
 	}
 	return s.getProvider(ctx, tenantID, providerID)
@@ -180,33 +181,23 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 	if err := shared.AuthorizeProvider(ctx, params.TenantID, public.PermProvidersRead); err != nil {
 		return llm.ProviderPage{}, err
 	}
-	query, scope, cursor, pageSize, err := s.buildListQuery(params)
+	plan, err := s.prepareProviderList(params)
 	if err != nil {
 		return llm.ProviderPage{}, err
 	}
 	if storeErr := s.requireStore(); storeErr != nil {
 		return llm.ProviderPage{}, storeErr
 	}
-	rows, err := s.fetchProviderList(ctx, params.TenantID, query)
-	if err != nil {
-		return llm.ProviderPage{}, err
-	}
-	page, err := pagination.FinalizePageWithFallback(
-		ctx,
-		s.cursorSealer,
-		scope,
-		cursor,
-		rows,
-		pageSize,
-		func(row store.ProviderView) pagination.Cursor {
-			return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
+	page, err := pagination.FetchPage(ctx, s.cursorSealer, plan,
+		func(ctx context.Context, cur *pagination.Cursor) ([]store.ProviderView, error) {
+			return s.fetchProviderList(ctx, store.ProviderListQuery{
+				TenantID: params.TenantID, Protocol: params.Protocol, Enabled: params.Enabled,
+				CursorTS: cur.TimeParam(), CursorID: cur.UUIDParam(), Backward: cur.IsBackward(),
+				PageLimit: plan.Limit,
+			})
 		},
-		func(fbCtx context.Context) ([]store.ProviderView, error) {
-			firstQuery := query
-			firstQuery.CursorTS = nil
-			firstQuery.CursorID = nil
-			firstQuery.Backward = false
-			return s.fetchProviderList(fbCtx, params.TenantID, firstQuery)
+		func(row store.ProviderView) pagination.Cursor {
+			return pagination.TimeUUIDCursor(row.CreatedAt, row.ID.UUID())
 		},
 	)
 	if err != nil {
@@ -226,7 +217,7 @@ func (s *Service) ListProviders(ctx context.Context, params llm.ListProvidersPar
 // UpdateProvider merges and validates changes under the provider row lock.
 // It returns the saved provider and whether its HTTP connection needs model discovery.
 func (s *Service) UpdateProvider(ctx context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
-	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
+	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
 		return llm.Provider{}, false, err
 	}
 	return s.updateProvider(ctx, in, nil)
@@ -234,13 +225,7 @@ func (s *Service) UpdateProvider(ctx context.Context, in llm.UpdateProviderInput
 
 // DeleteProvider permanently removes one tenant-scoped provider row.
 func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) error {
-	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersWrite); err != nil {
-		return err
-	}
-	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
-		return err
-	}
-	if err := s.requireStore(); err != nil {
+	if err := s.requireProviderAccess(ctx, tenantID, providerID, public.PermProvidersWrite); err != nil {
 		return err
 	}
 	if err := s.tenantTx.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
@@ -254,6 +239,9 @@ func (s *Service) DeleteProvider(ctx context.Context, tenantID uuid.UUID, provid
 		return nil
 	}); err != nil {
 		return err
+	}
+	if s.onProviderChanged != nil {
+		s.onProviderChanged(ctx, tenantID, providerID)
 	}
 	s.logger.InfoContext(ctx, "llmrequests_provider_deleted",
 		slog.String("tenant_id", tenantID.String()),
@@ -273,13 +261,17 @@ func (s *Service) ProbeProvider(ctx context.Context, in llm.ProbeProviderInput) 
 	return s.prober.Probe(ctx, in)
 }
 
-func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
+func (s *Service) requireProviderAccess(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID, permission authctx.Permission) error {
+	if err := shared.AuthorizeProvider(ctx, tenantID, permission); err != nil {
+		return err
+	}
 	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
-		return llm.Provider{}, err
+		return err
 	}
-	if storeErr := s.requireStore(); storeErr != nil {
-		return llm.Provider{}, storeErr
-	}
+	return s.requireStore()
+}
+
+func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
 	var view store.ProviderView
 	err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, r db.Reader) error {
 		var loadErr error
@@ -292,13 +284,14 @@ func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerI
 	return DecodeProviderView(view)
 }
 
+func checkProviderVersion(updatedAt time.Time, expected *time.Time) error {
+	if expected != nil && !updatedAt.Equal(*expected) {
+		return apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "provider changed during discovery; refresh again")
+	}
+	return nil
+}
+
 func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput, expectedUpdatedAt *time.Time) (llm.Provider, bool, error) {
-	if err := domain.ValidateTenantAndProvider(in.TenantID, in.ProviderID); err != nil {
-		return llm.Provider{}, false, err
-	}
-	if err := s.requireStore(); err != nil {
-		return llm.Provider{}, false, err
-	}
 	var updated llm.Provider
 	var changed, discover bool
 	err := s.tenantTx.WithinTenantTx(ctx, in.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
@@ -306,8 +299,8 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		if err != nil {
 			return err
 		}
-		if expectedUpdatedAt != nil && !cur.UpdatedAt.Equal(*expectedUpdatedAt) {
-			return apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "provider changed during discovery; refresh again")
+		if versionErr := checkProviderVersion(cur.UpdatedAt, expectedUpdatedAt); versionErr != nil {
+			return versionErr
 		}
 		next, cfg, models, err := s.applyUpdate(cur, in)
 		if err != nil {
@@ -317,7 +310,7 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		if !changed {
 			updated = toSafeProvider(store.ProviderView{
 				ID: cur.ID, TenantID: cur.TenantID, DisplayName: cur.DisplayName,
-				AuthMode: cur.AuthMode, HasSecret: len(cur.SecretCiphertext) != 0, SecretHint: cur.SecretHint,
+				AuthMode: cur.AuthMode, SecretHint: cur.SecretHint,
 				Enabled: cur.Enabled, CreatedAt: cur.CreatedAt, UpdatedAt: cur.UpdatedAt,
 			}, cfg, models)
 			return nil
@@ -333,6 +326,9 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		return llm.Provider{}, false, err
 	}
 	if changed {
+		if s.onProviderChanged != nil {
+			s.onProviderChanged(ctx, in.TenantID, updated.ID)
+		}
 		s.logger.InfoContext(ctx, "llmrequests_provider_updated",
 			slog.String("tenant_id", in.TenantID.String()),
 			slog.String("provider_id", updated.ID.String()),
@@ -370,9 +366,9 @@ func (s *Service) prepareCreateCandidate(
 	return normCfg, normModels, authMode, enabled, nil
 }
 
-func (s *Service) fetchProviderList(ctx context.Context, tenantID uuid.UUID, query store.ProviderListQuery) ([]store.ProviderView, error) {
+func (s *Service) fetchProviderList(ctx context.Context, query store.ProviderListQuery) ([]store.ProviderView, error) {
 	var rows []store.ProviderView
-	if err := s.tenantTx.WithinTenantRead(ctx, tenantID, func(txCtx context.Context, r db.Reader) error {
+	if err := s.tenantTx.WithinTenantRead(ctx, query.TenantID, func(txCtx context.Context, r db.Reader) error {
 		var listErr error
 		rows, listErr = s.store.ListProviders(txCtx, r, query)
 		return listErr
@@ -607,9 +603,9 @@ func marshalProviderBlobs(cfg llm.ProtocolConfig, models []llm.ModelSpec) ([]byt
 	return cfgJSON, modelsJSON, nil
 }
 
-func (s *Service) buildListQuery(params llm.ListProvidersParams) (store.ProviderListQuery, pagination.Scope, *pagination.Cursor, int32, error) {
+func (s *Service) prepareProviderList(params llm.ListProvidersParams) (pagination.PreparedList, error) {
 	if params.Protocol != "" && !params.Protocol.Valid() {
-		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.FieldError(
+		return pagination.PreparedList{}, apperr.FieldError(
 			llm.CodeProviderInvalidInput,
 			"invalid protocol filter",
 			"protocol",
@@ -617,56 +613,30 @@ func (s *Service) buildListQuery(params llm.ListProvidersParams) (store.Provider
 			"expected a supported provider protocol",
 		)
 	}
-	pageSize, err := pagination.ValidatePageSize(params.PageSize, s.opts.DefaultPageSize, s.opts.MaxPageSize)
-	if err != nil {
-		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, err
-	}
-	if pageSize == math.MaxInt32 {
-		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.New(
+	plan, err := pagination.PrepareList(s.cursorSealer, pagination.ListRequest{
+		Procedure:      procListProviders,
+		PrincipalScope: pagination.PrincipalTenant(params.TenantID),
+		SortField:      "created_at",
+		SortDirection:  pagination.SortDesc,
+		CursorKind:     pagination.CursorTime,
+		FilterDigest: pagination.NewFilterHasher().
+			String("protocol", string(params.Protocol)).
+			OptionalBool("enabled", params.Enabled).
+			Hex(),
+		PageSize:        params.PageSize,
+		DefaultPageSize: s.opts.DefaultPageSize,
+		MaxPageSize:     s.opts.MaxPageSize,
+		PageToken:       params.PageToken,
+	})
+	if errors.Is(err, pagination.ErrPageLimitOverflow) {
+		return pagination.PreparedList{}, apperr.New(
 			apperr.KindInternal,
 			llm.CodeProviderStoreFailed,
 			"provider pagination page size exceeds int32 lookahead bound",
 		)
 	}
 
-	filterDigest := pagination.NewFilterHasher().
-		String("protocol", string(params.Protocol)).
-		OptionalBool("enabled", params.Enabled).
-		Hex()
-	scope, err := pagination.BindScope(procListProviders, pagination.PrincipalTenant(params.TenantID), "updated_at", pagination.SortDesc, filterDigest)
-	if err != nil {
-		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "failed to bind provider pagination scope")
-	}
-	cursor, err := s.openCursor(params.PageToken, scope)
-	if err != nil {
-		return store.ProviderListQuery{}, pagination.Scope{}, nil, 0, err
-	}
-	query := store.ProviderListQuery{
-		TenantID:  params.TenantID,
-		Protocol:  params.Protocol,
-		Enabled:   params.Enabled,
-		PageLimit: pageSize + 1,
-	}
-	if cursor != nil {
-		query.CursorTS = cursor.TimeParam()
-		query.CursorID = cursor.UUIDParam()
-		query.Backward = cursor.IsBackward()
-	}
-	return query, scope, cursor, pageSize, nil
-}
-
-func (s *Service) openCursor(token string, scope pagination.Scope) (*pagination.Cursor, error) {
-	cursor, err := s.cursorSealer.Open(token, scope)
-	if err != nil || cursor == nil {
-		return nil, err
-	}
-	if err := cursor.RequireTime(false); err != nil {
-		return nil, err
-	}
-	if err := cursor.RequireUUID(); err != nil {
-		return nil, err
-	}
-	return cursor, nil
+	return plan, err
 }
 
 func (s *Service) requireStore() error {
@@ -684,7 +654,7 @@ func toSafeProvider(view store.ProviderView, cfg llm.ProtocolConfig, models []ll
 		Config:      cfg,
 		Models:      models,
 		AuthMode:    view.AuthMode,
-		HasSecret:   view.HasSecret,
+		HasSecret:   view.SecretHint != "",
 		SecretHint:  view.SecretHint,
 		Enabled:     view.Enabled,
 		CreatedAt:   view.CreatedAt,

@@ -2,34 +2,28 @@ package transport
 
 import (
 	"context"
-
-	"connectrpc.com/connect/v2"
+	"errors"
+	"io/fs"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
 
-func (h *Handler) CreateWorkspace(ctx context.Context, req *workspacev1.CreateWorkspaceRequest) (*workspacev1.CreateWorkspaceResponse, error) {
+func (h *Handler) RegisterMachine(ctx context.Context, req *workspacev1.RegisterMachineRequest) (*workspacev1.RegisterMachineResponse, error) {
 	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ownership, err := fromProtoOwnership(req.GetOwnership())
+	workspace, err := h.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: ac.TenantID, Name: req.GetName()})
 	if err != nil {
 		return nil, err
 	}
-	workspace, err := h.svc.CreateWorkspace(ctx, registry.CreateWorkspaceInput{TenantID: ac.TenantID, Name: req.GetName(), Ownership: ownership})
-	if err != nil {
-		return nil, err
-	}
-	return &workspacev1.CreateWorkspaceResponse{Workspace: toProtoWorkspace(workspace)}, nil
+	return &workspacev1.RegisterMachineResponse{Workspace: toProtoWorkspace(workspace)}, nil
 }
 
 func (h *Handler) ListWorkspaces(ctx context.Context, req *workspacev1.ListWorkspacesRequest) (*workspacev1.ListWorkspacesResponse, error) {
@@ -60,81 +54,8 @@ func (h *Handler) GetWorkspace(ctx context.Context, req *workspacev1.GetWorkspac
 	return &workspacev1.GetWorkspaceResponse{Workspace: toProtoWorkspace(workspace)}, nil
 }
 
-func (h *Handler) IssueWorkspaceCredential(ctx context.Context, req *workspacev1.IssueWorkspaceCredentialRequest) (*workspacev1.IssueWorkspaceCredentialResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	workspaceID, err := public.ParseWorkspaceID(req.GetWorkspaceId())
-	if err != nil {
-		return nil, invalidID("workspace_id")
-	}
-	issued, err := h.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
-	if err != nil {
-		return nil, err
-	}
-	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		info.ResponseHeader().Set(httpkit.HeaderCacheControl, httpkit.CacheControlNoStore)
-	}
-	return &workspacev1.IssueWorkspaceCredentialResponse{Credential: toProtoCredential(issued.Credential), Token: issued.Token}, nil
-}
-
-func (h *Handler) GetWorkspaceCredential(ctx context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	workspaceID, err := public.ParseWorkspaceID(req.GetWorkspaceId())
-	if err != nil {
-		return nil, invalidID("workspace_id")
-	}
-	cred, err := h.svc.GetCredential(ctx, credential.GetCredentialInput{TenantID: ac.TenantID, WorkspaceID: workspaceID})
-	if err != nil {
-		return nil, err
-	}
-	return &workspacev1.GetWorkspaceCredentialResponse{Credential: toProtoCredential(cred)}, nil
-}
-
-func (h *Handler) RevokeWorkspaceCredential(ctx context.Context, req *workspacev1.RevokeWorkspaceCredentialRequest) (*workspacev1.RevokeWorkspaceCredentialResponse, error) {
-	ac, err := authctx.RequireTenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	credentialID, err := domain.ParseCredentialID(req.GetCredentialId())
-	if err != nil {
-		return nil, invalidID("credential_id")
-	}
-	cred, err := h.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: ac.TenantID, CredentialID: credentialID})
-	if err != nil {
-		return nil, err
-	}
-	return &workspacev1.RevokeWorkspaceCredentialResponse{Credential: toProtoCredential(cred)}, nil
-}
-
 func invalidID(field string) error {
 	return apperr.FieldError(public.CodeInvalidInput, "invalid typed ID", field, apperr.ViolationInvalidSyntax, "must be a valid typed ID")
-}
-
-func (h *Handler) SetWorkspaceAccess(ctx context.Context, req *workspacev1.SetWorkspaceAccessRequest) (*workspacev1.SetWorkspaceAccessResponse, error) {
-	if _, err := authctx.RequireTenant(ctx); err != nil {
-		return nil, err
-	}
-	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
-	if err != nil {
-		return nil, invalidID("workspace_id")
-	}
-	user, err := iampub.ParseUserID(req.GetUserId())
-	if err != nil {
-		return nil, invalidID("user_id")
-	}
-	access, err := fromProtoAccessLevel(req.GetAccess())
-	if err != nil {
-		return nil, err
-	}
-	if err = h.svc.SetWorkspaceAccess(ctx, registry.AccessInput{WorkspaceID: id, User: user.UUID(), Access: access}); err != nil {
-		return nil, err
-	}
-	return &workspacev1.SetWorkspaceAccessResponse{}, nil
 }
 
 func (h *Handler) changeWorkspace(ctx context.Context, raw string, change domain.Change, name string) (domain.WorkspaceInfo, error) {
@@ -175,4 +96,47 @@ func (h *Handler) DeleteWorkspace(ctx context.Context, req *workspacev1.DeleteWo
 		return nil, err
 	}
 	return &workspacev1.DeleteWorkspaceResponse{}, nil
+}
+
+// BrowseDirectory lists subdirectories on an online workspace with file access.
+func (h *Handler) BrowseDirectory(ctx context.Context, req *workspacev1.BrowseDirectoryRequest) (*workspacev1.BrowseDirectoryResponse, error) {
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	browser, ok := h.processes.(spi.DirectoryBrowser)
+	if !ok {
+		return nil, apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "directory browsing is unavailable")
+	}
+	listing, err := browser.BrowseDirectory(ctx, id, req.GetPath())
+	if err != nil {
+		return nil, browseError(err)
+	}
+	entries := make([]*workspacev1.DirectoryEntry, len(listing.Entries))
+	for i, entry := range listing.Entries {
+		entries[i] = &workspacev1.DirectoryEntry{
+			Name:  entry.Name,
+			Path:  entry.Path,
+			IsDir: entry.IsDir,
+		}
+	}
+	return &workspacev1.BrowseDirectoryResponse{
+		ResolvedPath: listing.ResolvedPath,
+		ParentPath:   listing.ParentPath,
+		Entries:      entries,
+		Truncated:    listing.Truncated,
+	}, nil
+}
+
+func browseError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrInvalid):
+		return apperr.FieldError(public.CodeInvalidInput, "invalid directory path", "path", apperr.ViolationInvalidFormat, "path must be valid UTF-8 without NUL")
+	case errors.Is(err, fs.ErrNotExist):
+		return apperr.New(apperr.KindNotFound, public.CodeNotFound, "directory not found")
+	case errors.Is(err, fs.ErrPermission):
+		return apperr.New(apperr.KindPermissionDenied, public.CodeAccessRevoked, "directory access denied")
+	default:
+		return rpcError(err)
+	}
 }

@@ -328,8 +328,8 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 	}
 	var isMember bool
 	err := s.tx.WithinTenantRead(ctx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
-		member, checkErr := s.MemberAccessTx(txCtx, r, public.TenantActor{TenantID: tenantID, ActorID: userID})
-		isMember = member.Active
+		role, checkErr := s.activeMemberRole(txCtx, r, public.TenantActor{TenantID: tenantID, ActorID: userID})
+		isMember = role != ""
 		return checkErr
 	})
 	if err != nil {

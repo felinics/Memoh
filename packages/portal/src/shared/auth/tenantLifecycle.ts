@@ -13,6 +13,11 @@ import { readUserLastTenantId, setActiveTenantId } from '#shared/session/tenantS
 
 const TENANT_SCOPED_SUBKEYS = new Set(['current', 'members', 'invitations', 'apiKeys']);
 
+export function invalidateTenantMetadata(queryClient: QueryClient, tenantId: string | null) {
+  if (tenantId) void queryClient.invalidateQueries({ queryKey: portalQueryKeys.currentTenant(tenantId), exact: true });
+  void queryClient.invalidateQueries({ queryKey: portalQueryKeys.myTenants });
+}
+
 /**
  * Cancels and removes all tenant-scoped core portal queries so switching or leaving a tenant
  * never flashes data from the previous tenant while preserving account-level and tenant-list caches.
@@ -78,8 +83,7 @@ export function removeTenantFromMyTenantsCache(
  * Updates a single Tenant record inside the cached ListMyTenants response (e.g. after scheduling
  * deletion or restoring a tenant) so UI transitions immediately without stale status flashes.
  */
-export function updateTenantInMyTenantsCache(queryClient: QueryClient, tenant: Tenant): void {
-  const targetId = tenant.id;
+export function updateTenantInMyTenantsCache(queryClient: QueryClient, tenant: Tenant, targetId = tenant.id): void {
   if (!targetId) return;
   queryClient.setQueryData<ListMyTenantsResponse>(portalQueryKeys.myTenants, (prev) => {
     if (!prev) return prev;
@@ -87,10 +91,7 @@ export function updateTenantInMyTenantsCache(queryClient: QueryClient, tenant: T
     const items = prev.items.map((entry) => {
       if (entry.tenant?.id !== targetId) return entry;
       changed = true;
-      return {
-        ...entry,
-        tenant,
-      };
+      return { ...entry, tenant };
     });
     return changed ? { ...prev, items } : prev;
   });

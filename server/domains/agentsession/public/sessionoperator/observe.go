@@ -20,6 +20,12 @@ type ConversationSummary struct {
 	TurnClock int64
 	// TurnOpen reports an open turn or active work known to the queue.
 	TurnOpen bool
+	// Waiting reports a parked conversation with unsettled wait calls and no active turn.
+	Waiting bool
+	// Title is the user-assigned conversation title, or empty to fall back to Preview.
+	Title string
+	// ArchivedAt records when the conversation was archived, or nil when active.
+	ArchivedAt *time.Time
 }
 
 // HistoryHead identifies one immutable prefix within a history revision.
@@ -75,6 +81,8 @@ type ObservedTool struct {
 	InstanceID string
 	// Name identifies the requested tool.
 	Name string
+	// Title is the sanitized public single-line intent label, never raw arguments or results.
+	Title string
 	// IsError marks a failed result. Pending calls also have a false value.
 	IsError bool
 }

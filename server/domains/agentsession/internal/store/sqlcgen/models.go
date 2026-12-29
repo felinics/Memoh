@@ -11,18 +11,25 @@ import (
 )
 
 type AgentSession struct {
-	ID              uuid.UUID
-	TenantID        uuid.UUID
-	RevertClock     int64
-	TurnClock       int64
-	TurnOpen        bool
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	RequestInFlight bool
-	RequestSource   string
-	LeaseTokenHash  string
-	ActorID         *uuid.UUID
-	ConversationID  *uuid.UUID
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	RevertClock            int64
+	TurnClock              int64
+	TurnOpen               bool
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	PendingDispatchSource  *string
+	LeaseTokenHash         string
+	ActorID                *uuid.UUID
+	ConversationID         *uuid.UUID
+	CommitSeq              int64
+	NextAwaitTimeoutAt     *time.Time
+	SystemOriginTurnClock  *int64
+	CompletionSeq          int64
+	CompletionResetPending bool
+	AskClock               int64
+	Title                  string
+	ArchivedAt             *time.Time
 }
 
 type AgentSessionCommit struct {
@@ -35,6 +42,41 @@ type AgentSessionCommit struct {
 	Payload        []byte
 	SourceEventID  *string
 	CreatedAt      time.Time
+}
+
+type AgentSessionCompletionIntent struct {
+	TenantID        uuid.UUID
+	SessionID       uuid.UUID
+	Seq             int64
+	Operation       string
+	SourceEventID   *string
+	ImmutableResult []byte
+	CreatedAt       time.Time
+}
+
+type AgentSessionDynamicEventIntent struct {
+	TenantID       uuid.UUID
+	EventID        string
+	EventKind      string
+	OwnerSessionID *uuid.UUID
+	NotifyOwner    bool
+	EventPublished bool
+	WorkspaceID    *string
+	ExecutionID    *string
+	Payload        []byte
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type AgentSessionScheduleDelivery struct {
+	TenantID          uuid.UUID
+	AgentSessionID    uuid.UUID
+	ScheduleID        uuid.UUID
+	FireSeq           int64
+	TargetRevertClock int64
+	DueAt             time.Time
+	Description       string
+	Message           string
 }
 
 type LlmProvider struct {

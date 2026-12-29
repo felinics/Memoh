@@ -2,6 +2,7 @@
 package bootstrap
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/notifications"
@@ -51,6 +53,7 @@ var (
 		"app.iam_erasure_email",
 		"app.invite_token_sha256",
 		"app.workspace_credential_sha256",
+		"app.workspace_enrollment_sha256",
 	}
 )
 
@@ -112,26 +115,28 @@ type StandaloneConfig struct {
 
 // AllInOneConfig composes API, migrator, and least-privilege River worker configurations for single-binary deployments.
 type AllInOneConfig struct {
-	Env           string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
-	CellID        string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
-	Security      SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
-	Telemetry     telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
-	Diagnostics   httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
-	PublicHTTP    httpkit.ServerConfig      `json:"public_http" doc:"Public customer HTTP/SSE listener configuration (:18080)"`
-	Edge          httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
-	InternalRPC   rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
-	DB            db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
-	WorkerDB      db.PoolConfig             `json:"worker_db,omitzero" doc:"Optional PostgreSQL pool (role_worker) for River workers and system reads"`
-	AgentWorkerDB db.PoolConfig             `json:"agent_worker_db,omitzero" doc:"Optional dedicated PostgreSQL pool (role_worker) for the embedded AgentCore wakeup worker when agent_worker.enabled is true"`
-	Migrator      db.MigrateConfig          `json:"migrator" doc:"Primary OLTP PostgreSQL Goose and River schema migration configuration (falls back to db.dsn when omitted)"`
-	Redis         redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
-	Worker        jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
-	AgentWorker   AllInOneAgentWorkerConfig `json:"agent_worker,omitzero" doc:"Optional embedded AgentCore session wakeup worker configuration (defaults to enabled=false; requires redis.addrs when enabled)"`
-	Events        events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
-	I18N          i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
-	IAM           iam.Config                `json:"iam" doc:"IAM domain configuration"`
-	Notifications notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
-	LLMRequests   agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+	Env                 string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
+	CellID              string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
+	Security            SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
+	Telemetry           telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
+	Diagnostics         httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
+	PublicHTTP          httpkit.ServerConfig      `json:"public_http" doc:"Public customer HTTP/SSE listener configuration (:18080)"`
+	Edge                httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
+	InternalRPC         rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
+	DB                  db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
+	WorkerDB            db.PoolConfig             `json:"worker_db,omitzero" doc:"Optional PostgreSQL pool (role_worker) for River workers and system reads"`
+	AgentWorkerDB       db.PoolConfig             `json:"agent_worker_db,omitzero" doc:"Optional dedicated PostgreSQL pool (role_worker) for the embedded AgentCore wakeup worker when agent_worker.enabled is true"`
+	Migrator            db.MigrateConfig          `json:"migrator" doc:"Primary OLTP PostgreSQL Goose and River schema migration configuration (falls back to db.dsn when omitted)"`
+	AgentEvents         AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
+	AgentEventsMigrator db.MigrateConfig          `json:"agent_events_migrator,omitzero" doc:"Dedicated PostgreSQL Goose migration configuration for the AgentSession events database (never falls back to primary db.dsn or migrator.dsn)"`
+	Redis               redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
+	Worker              jobs.WorkerConfig         `json:"worker" doc:"River worker polling and queue concurrency settings"`
+	AgentWorker         AllInOneAgentWorkerConfig `json:"agent_worker,omitzero" doc:"Optional embedded AgentCore session wakeup worker configuration (defaults to enabled=false; requires redis.addrs when enabled)"`
+	Events              events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery settings"`
+	I18N                i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
+	IAM                 iam.Config                `json:"iam" doc:"IAM domain configuration"`
+	Notifications       notifications.Config      `json:"notifications" doc:"Personal in-app inbox and 4NF notification preference configuration"`
+	LLMRequests         agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // DefaultStandaloneConfig keeps workspace access off until explicitly selected.
@@ -197,26 +202,28 @@ func DefaultAllInOneConfig() AllInOneConfig {
 	api := DefaultAPIConfig()
 	api.Telemetry = telemetry.DefaultConfig("memoh-local-allinone")
 	return AllInOneConfig{
-		Env:           api.Env,
-		CellID:        api.CellID,
-		Security:      api.Security,
-		Telemetry:     api.Telemetry,
-		Diagnostics:   api.Diagnostics,
-		PublicHTTP:    api.PublicHTTP,
-		Edge:          api.Edge,
-		InternalRPC:   api.InternalRPC,
-		DB:            api.DB,
-		WorkerDB:      db.DefaultPoolConfig(),
-		AgentWorkerDB: db.DefaultPoolConfig(),
-		Migrator:      db.DefaultMigrateConfig(),
-		Redis:         api.Redis,
-		Worker:        jobs.DefaultWorkerConfig(),
-		AgentWorker:   DefaultAllInOneAgentWorkerConfig(),
-		Events:        events.DefaultConfig(),
-		I18N:          api.I18N,
-		IAM:           api.IAM,
-		Notifications: api.Notifications,
-		LLMRequests:   api.LLMRequests,
+		Env:                 api.Env,
+		CellID:              api.CellID,
+		Security:            api.Security,
+		Telemetry:           api.Telemetry,
+		Diagnostics:         api.Diagnostics,
+		PublicHTTP:          api.PublicHTTP,
+		Edge:                api.Edge,
+		InternalRPC:         api.InternalRPC,
+		DB:                  api.DB,
+		WorkerDB:            db.DefaultPoolConfig(),
+		AgentWorkerDB:       db.DefaultPoolConfig(),
+		Migrator:            db.DefaultMigrateConfig(),
+		AgentEvents:         DefaultAgentEventsConfig(),
+		AgentEventsMigrator: db.DefaultMigrateConfig(),
+		Redis:               api.Redis,
+		Worker:              jobs.DefaultWorkerConfig(),
+		AgentWorker:         DefaultAllInOneAgentWorkerConfig(),
+		Events:              events.DefaultConfig(),
+		I18N:                api.I18N,
+		IAM:                 api.IAM,
+		Notifications:       api.Notifications,
+		LLMRequests:         api.LLMRequests,
 	}
 }
 
@@ -319,7 +326,7 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.Security.ValidateEnv(c.Env, isDev),
 		resolveErr,
 		resolved.Security.PaginationCursor.ValidateEnv(c.Env, isDev, true),
-		resolved.Security.WorkspaceProcessRef.ValidateEnv(c.Env, isDev),
+		resolved.Security.WorkspaceForwarding.ValidateEnv(c.Env, isDev),
 		c.Telemetry.Validate(),
 		c.Diagnostics.ValidateEnv(isDev),
 		c.PublicHTTP.Validate(),
@@ -391,7 +398,7 @@ func (c WorkerProcessConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.ProbeHTTP.Validate(),
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
-		c.Worker.Validate(),
+		validateSharedWorkerConfig(c.Worker, ""),
 		c.Events.Validate(),
 		validateWorkerPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.Worker, opts.ExtraWorkerQueues),
 		i18nCfg.Validate(),
@@ -456,16 +463,8 @@ func (c AllInOneConfig) ToWorkerProcessConfig() WorkerProcessConfig {
 	}
 }
 
-// ToAgentWorkerConfig projects the isolated AgentCore wakeup worker subset of AllInOneConfig,
-// using AgentWorkerDB when configured, then WorkerDB, and falling back to DB.
+// ToAgentWorkerConfig projects the isolated AgentCore wakeup worker settings.
 func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
-	agentDB := c.AgentWorkerDB
-	if agentDB.DSN.IsEmpty() {
-		agentDB = c.WorkerDB
-	}
-	if agentDB.DSN.IsEmpty() {
-		agentDB = c.DB
-	}
 	return AgentWorkerConfig{
 		Env:         c.Env,
 		CellID:      c.CellID,
@@ -473,10 +472,35 @@ func (c AllInOneConfig) ToAgentWorkerConfig() AgentWorkerConfig {
 		Telemetry:   c.Telemetry,
 		Diagnostics: c.Diagnostics,
 		ProbeHTTP:   httpkit.DefaultServerConfig(defaultAgentWorkerProbeAddr),
-		DB:          agentDB,
+		DB:          c.agentPoolConfig(),
 		Redis:       c.Redis,
 		AgentWorker: c.AgentWorker.AgentWorkerSettings,
+		AgentEvents: c.AgentEvents,
 		LLMRequests: c.LLMRequests,
+	}
+}
+
+// ToAgentWatchdogConfig shares the embedded worker's pool, retry and drain budgets.
+func (c AllInOneConfig) ToAgentWatchdogConfig() AgentWatchdogConfig {
+	wd := DefaultAgentWatchdogSettings()
+	if attempts := c.AgentWorker.WakeupMaxAttempts; attempts != nil {
+		wd.WakeupMaxAttempts = *attempts
+	} else {
+		wd.WakeupMaxAttempts = cmp.Or(c.LLMRequests.WakeupMaxAttempts, wd.WakeupMaxAttempts)
+	}
+	if c.AgentWorker.DrainTimeout > 0 {
+		wd.DrainTimeout = c.AgentWorker.DrainTimeout
+	}
+	return AgentWatchdogConfig{
+		Env:           c.Env,
+		CellID:        c.CellID,
+		Security:      AgentWatchdogSecurity{TransportMode: c.Security.TransportMode},
+		Telemetry:     c.Telemetry,
+		Diagnostics:   c.Diagnostics,
+		ProbeHTTP:     httpkit.DefaultServerConfig(defaultAgentWatchdogProbeAddr),
+		DB:            c.agentPoolConfig(),
+		Redis:         c.Redis,
+		AgentWatchdog: wd,
 	}
 }
 
@@ -517,21 +541,96 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 	isDev := c.IsDevEnv()
 	strictTLS := !isDev && !c.Security.IsPrivateNetwork()
 	effMigrator := c.EffectiveMigratorConfig()
+	var wakeupSchema string
+	if c.AgentWorker.Enabled {
+		wakeupSchema = strings.TrimSpace(c.AgentWorker.WakeupRiverSchema)
+	}
 	errs := []error{
 		c.ToAPIConfig().ValidateWithOptions(opts),
 		effMigrator.Validate(),
-		c.Worker.Validate(),
+		validateSharedWorkerConfig(c.Worker, wakeupSchema),
 	}
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "worker_db", c.WorkerDB)...)
 	errs = append(errs, ValidateOptionalPool(c.Env, isDev, strictTLS, "agent_worker_db", c.AgentWorkerDB)...)
-	if c.AgentWorker.Enabled || c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
-		errs = append(errs, c.AgentWorker.Validate())
+	if c.AgentWorker != (AllInOneAgentWorkerConfig{}) {
+		producerAttempts := 0
+		if c.AgentWorker.Enabled {
+			producerAttempts = c.LLMRequests.WakeupMaxAttempts
+		}
+		errs = append(errs, c.AgentWorker.validate(producerAttempts))
 	}
+	errs = append(errs, validateAllInOneAgentEvents(c, isDev, strictTLS)...)
 
 	errs = append(errs, validateAllInOneWorkerPools(isDev, c, opts.ExtraWorkerQueues)...)
 
 	if !isDev && !c.Migrator.DSN.IsEmpty() {
 		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "migrator.dsn", c.Migrator.DSN)...)
+	}
+	return errors.Join(errs...)
+}
+
+func validateAllInOneAgentEvents(c AllInOneConfig, isDev, strictTLS bool) []error {
+	var errs []error
+	errs = append(errs, c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS))
+	if c.AgentEvents.Enabled && !c.AgentWorker.Enabled {
+		errs = append(errs, errAgentEventsRequiresAgentWorker)
+	}
+	if c.AgentEvents.Enabled && c.AgentEventsMigrator.DSN.IsEmpty() {
+		errs = append(errs, errAgentEventsMigratorDSNRequired)
+	}
+	if !c.AgentEventsMigrator.DSN.IsEmpty() {
+		if err := c.AgentEventsMigrator.Validate(); err != nil {
+			errs = append(errs, err)
+		}
+		if !isDev {
+			errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN)...)
+		}
+	}
+
+	primaryDSNs := []struct {
+		label string
+		dsn   config.Secret
+	}{
+		{label: "db.dsn", dsn: c.DB.DSN},
+		{label: "worker_db.dsn", dsn: c.WorkerDB.DSN},
+		{label: "agent_worker_db.dsn", dsn: c.AgentWorkerDB.DSN},
+		{label: "migrator.dsn", dsn: c.Migrator.DSN},
+	}
+	for _, primary := range primaryDSNs {
+		if primary.dsn.IsEmpty() {
+			continue
+		}
+		errs = append(errs,
+			ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
+			ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN),
+		)
+	}
+	errs = append(errs, ValidateSameEventDatabaseName("agent_events.db.dsn", c.AgentEvents.DB.DSN, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN))
+	return errs
+}
+
+func (c AllInOneConfig) agentPoolConfig() db.PoolConfig {
+	if !c.AgentWorkerDB.DSN.IsEmpty() {
+		return c.AgentWorkerDB
+	}
+	if !c.WorkerDB.DSN.IsEmpty() {
+		return c.WorkerDB
+	}
+	return c.DB
+}
+
+func validateSharedWorkerConfig(w jobs.WorkerConfig, embeddedWakeupSchema string) error {
+	const reserved = sessionpub.DefaultWakeupRiverSchema
+	errs := []error{w.Validate()}
+	schema := cmp.Or(strings.TrimSpace(w.Schema), "public")
+	switch schema {
+	case reserved:
+		errs = append(errs, fmt.Errorf("worker.schema %q is reserved for AgentCore wakeups", reserved))
+	case embeddedWakeupSchema:
+		errs = append(errs, fmt.Errorf("agent_worker.wakeup_river_schema %q must differ from worker.schema %q", embeddedWakeupSchema, schema))
+	}
+	if strings.TrimSpace(w.PeriodicSchema) == reserved {
+		errs = append(errs, fmt.Errorf("worker.periodic_schema %q is reserved for AgentCore wakeups", reserved))
 	}
 	return errors.Join(errs...)
 }
@@ -554,22 +653,15 @@ func validateAllInOneWorkerPools(isDev bool, c AllInOneConfig, extraQueues map[s
 	if !c.Redis.Enabled() {
 		errs = append(errs, errAgentWorkerRedisRequired)
 	}
-	workerSchema := strings.TrimSpace(c.Worker.Schema)
-	if workerSchema == "" {
-		workerSchema = "public"
-	}
-	wakeupSchema := c.AgentWorker.Normalized().WakeupRiverSchema
-	if workerSchema == wakeupSchema {
-		errs = append(errs, fmt.Errorf("agent_worker.wakeup_river_schema %q must differ from worker.schema %q", wakeupSchema, workerSchema))
-	}
+	agentSlots := c.AgentWorker.WakeupConfig().WorkerSlots(c.AgentEvents.Enabled)
 	if !c.AgentWorkerDB.DSN.IsEmpty() {
 		return append(errs,
 			validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots),
-			validateSlotPoolHeadroom(isDev, "agent_worker_db.max_conns", c.AgentWorkerDB.MaxConns, false, c.AgentWorker.WakeupWorkers),
+			validateSlotPoolHeadroom(isDev, "agent_worker_db.max_conns", c.AgentWorkerDB.MaxConns, false, agentSlots),
 		)
 	}
 	return append(errs,
-		validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots+c.AgentWorker.WakeupWorkers),
+		validateSlotPoolHeadroom(isDev, workerPoolLabel, workerPoolMaxConns, sharedWithHTTP, platformSlots+agentSlots),
 	)
 }
 

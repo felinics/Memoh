@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -20,6 +21,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/site"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace"
+	workspacespi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -63,6 +65,7 @@ type InfraDeps struct {
 	Redis              *redis.Client
 	Limiter            redis.RateLimiter
 	IAMAvatarStorage   storage.Store
+	AgentMediaStorage  storage.Store
 	Enqueuer           jobs.Enqueuer
 	Flags              flags.Evaluator
 	FlagStore          *flags.Store
@@ -80,6 +83,7 @@ type InfraDeps struct {
 	Notifications      *notifications.Config
 	Workspace          *workspace.Config
 	AgentWakeup        *agentsession.WakeupConfig
+	AgentEventsPool    *db.Pool
 	DisableAgentWakeup bool
 	MeterProvider      metric.MeterProvider
 	TracerProvider     trace.TracerProvider
@@ -139,6 +143,12 @@ type Overlay struct {
 // Notifications inbox template packs, templates, categories, and preference channels must be supplied
 // upfront so the notifications module is ready before BuildOverlay runs.
 type Extension struct {
+	// Role defaults to a combined business and connection host.
+	Role app.Role
+	// WorkspaceOperationsServer authenticates the dedicated worker on the connector.
+	WorkspaceOperationsServer WorkspaceOperationsServerConfig
+	// WorkspaceForwarding supplies trusted peers and, on holders only, a listener.
+	WorkspaceForwarding *workspacespi.Forwarding
 	// Notifications supplies pre-core notification categories, inbox template packs, and preference channels.
 	Notifications notifspi.Extension
 	// AgentSession supplies model resolution and metering when constructing API services.
@@ -150,6 +160,8 @@ type Extension struct {
 // Assembly holds the explicitly wired app.Container, HTTP routers, ConnectRPC service registrars,
 // feature flags, transactional event publisher, and core OSS domain modules for API processes.
 type Assembly struct {
+	connectorServer   *httpkit.ManagedServer
+	workspaceServer   *httpkit.ManagedServer
 	Container         *app.Container
 	PublicRouter      *httpkit.Router
 	InternalRouter    *httpkit.Router
@@ -166,8 +178,10 @@ type Assembly struct {
 	Notifications     *notifications.Module
 	AgentSession      *agentsession.Module
 	Workspace         *workspace.Module
-	meterProvider     metric.MeterProvider
-	tracerProvider    trace.TracerProvider
+	// WorkspaceOperations is a direct port for the embedded agent worker only.
+	WorkspaceOperations sessionpub.WorkspaceOperations
+	meterProvider       metric.MeterProvider
+	tracerProvider      trace.TracerProvider
 }
 
 // WorkerAssembly holds the unified River worker registry, registered domain event subscribers,
@@ -203,7 +217,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	}
 	logDerivedSecurityKeys(deps.Logger, "api", derivedKeys)
 
-	planes, err := newAssemblyPlanes(resolvedCfg, deps)
+	planes, err := newAssemblyPlanes(resolvedCfg, deps, ext)
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +226,9 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		wsCfg = *deps.Workspace
 	}
 	core, overlay, err := assembleCore(coreConfigs{
+		role:                ext.Role,
+		workspaceForwarding: ext.WorkspaceForwarding,
+		internalRPC:         resolvedCfg.InternalRPC,
 		security:            resolvedCfg.Security,
 		notifications:       resolvedCfg.Notifications,
 		llmRequests:         resolvedCfg.LLMRequests,
@@ -226,34 +243,29 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 	if err != nil {
 		return nil, err
 	}
-	if primaryErr := core.iam.ValidatePrimaryAuth(); primaryErr != nil {
-		_ = core.container.Close()
-		return nil, primaryErr
-	}
-
-	if overlay.Captcha != nil {
-		if overlay.Captcha.Verifier == nil || overlay.Captcha.Providers == nil {
-			_ = core.container.Close()
-			return nil, errors.New("bootstrap: Overlay.Captcha requires both Verifier and Providers")
+	asm := buildAssembly(core, planes, deps)
+	if ext.Role == app.RoleClientConnector {
+		if err := asm.mountConnector(resolvedCfg, ext.WorkspaceOperationsServer, deps); err != nil {
+			return nil, errors.Join(err, asm.Close())
 		}
-		planes.publicReg.SetCaptchaVerifier(overlay.Captcha.Verifier)
+	} else {
+		// Only a host offering registration and login needs a primary method.
+		if err := configurePublicAuth(core.iam, planes.publicReg, overlay.Captcha); err != nil {
+			return nil, errors.Join(err, asm.Close())
+		}
+		asm.Site = buildSiteModule(resolvedCfg, core.iam, core.localeMatcher, core.container,
+			overlay, deps.Pool != nil, deps.MeterProvider, planes.publicReg)
+		core.container.Add(asm.Site)
+		mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, planes)
+		if ext.Role == app.RoleBusinessAPI {
+			return asm, nil
+		}
+		asm.WorkspaceOperations = asm.Workspace.WorkspaceOperations(asm.AgentSession)
 	}
-
-	siteMod := buildSiteModule(
-		resolvedCfg,
-		core.iam,
-		core.localeMatcher,
-		core.container,
-		overlay,
-		deps.Pool != nil,
-		deps.MeterProvider,
-		planes.publicReg,
-	)
-	core.container.Add(siteMod)
-
-	mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, planes)
-
-	return buildAssembly(core, planes, siteMod, deps), nil
+	if err := asm.startWorkspace(resolvedCfg.InternalRPC, deps); err != nil {
+		return nil, errors.Join(err, asm.Close())
+	}
+	return asm, nil
 }
 
 // AssembleWorkers builds the unified River worker registry and closable module container for worker entrypoints

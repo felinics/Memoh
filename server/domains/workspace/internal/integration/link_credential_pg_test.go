@@ -53,11 +53,8 @@ func TestRevokingACredentialClosesItsConnectionsAndRefusesNewOnes(t *testing.T) 
 	err := refused.requireEndedWithout(t, func(*linkv1.ConnectResponse) bool { return true })
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, public.CodeCredentialRevoked)
 
-	terminal := linkCreateTerminal(t, srv, other.WorkspaceID)
-	otherPeer.sendExit(t, terminal.ID)
-	if otherPeer.next(t).GetEventAck() == nil {
-		t.Fatal("another Workspace's connection stopped working")
-	}
+	execution := linkLaunchExecution(t, srv, other.WorkspaceID)
+	otherPeer.finishAndWait(t, srv, other.WorkspaceID, exitReport(execution.ID.String(), 0, 0))
 }
 
 func TestAReissuedCredentialConnectsAgain(t *testing.T) {
@@ -66,7 +63,7 @@ func TestAReissuedCredentialConnectsAgain(t *testing.T) {
 	connectLinkDaemon(t, srv, srv.linkWorkspace)
 	linkRevoke(t, srv, srv.linkWorkspace)
 	connectLinkDaemon(t, srv, srv.IssueCredential(t, srv.WorkspaceID))
-	linkCreateTerminal(t, srv, srv.WorkspaceID)
+	linkLaunchExecution(t, srv, srv.WorkspaceID)
 }
 
 func TestNoConnectionOutlivesAConcurrentRevocation(t *testing.T) {
@@ -104,8 +101,8 @@ func TestRevocationDoesNotWaitForAStalledDaemon(t *testing.T) {
 	srv := newLinkServer(t)
 	stalled := openLinkPeer(t, srv, srv.linkWorkspace)
 	if err := stalled.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
-		WorkspaceId: srv.WorkspaceID.String(), InstanceId: "instance",
-		ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT,
+		WorkspaceId: srv.WorkspaceID.String(), InstanceId: "instance", Capabilities: []string{"pty"},
+		MinProtocolVersion: uint32(linkVersion), ProtocolVersion: linkVersion,
 	}}}); err != nil {
 		t.Fatalf("send handshake: %v", err)
 	}
@@ -114,25 +111,25 @@ func TestRevocationDoesNotWaitForAStalledDaemon(t *testing.T) {
 		t.Fatalf("receive Welcome: %v", err)
 	}
 	stalled.hello(t, welcome.GetWelcome().GetStartSequence())
-	waitForLinkRoute(t, srv, srv.WorkspaceID)
+	waitForConnectionRoute(t, srv, srv.WorkspaceID)
 
 	argument := strings.Repeat("x", 1<<20)
 	failed := make(chan error, 16)
-	ids := make([]domain.TerminalID, cap(failed))
+	ids := make([]domain.ExecutionID, cap(failed))
 	for i := range ids {
-		id := domain.NewTerminalID()
+		id := domain.NewExecutionID()
 		ids[i] = id
 		go func() {
-			_, err := srv.API.Launch(srv.Manager(t.Context()), process.LaunchInput{
-				TenantID: srv.TenantID, TerminalID: id, WorkspaceID: srv.WorkspaceID, Argv: []string{argument},
+			_, err := srv.API.Launch(srv.Member(t.Context()), process.LaunchInput{
+				TenantID: srv.TenantID, ExecutionID: id, WorkspaceID: srv.WorkspaceID, Script: argument,
 			})
 			failed <- err
 		}()
 	}
 	for deadline := time.Now().Add(8 * time.Second); len(ids) > 0; {
-		terminal, err := srv.API.GetTerminal(t.Context(), process.GetTerminalInput{TenantID: srv.TenantID, TerminalID: ids[0]})
+		execution, err := srv.API.GetExecutionRecord(t.Context(), process.GetExecutionRecordInput{TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID, ExecutionID: ids[0]})
 		switch {
-		case err == nil && terminal.SpawnMayHaveBeenSent:
+		case err == nil && execution.SpawnMayHaveBeenSent:
 			ids = ids[1:]
 		case time.Now().After(deadline):
 			t.Fatalf("%d spawns were not sent", len(ids))

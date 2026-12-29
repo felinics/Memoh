@@ -28,6 +28,23 @@ import (
 // bearerRoundTripper sets the credential on the WebSocket handshake.
 type bearerRoundTripper struct{ token string }
 
+func inviteWorkspaceMember(t *testing.T, app *harness.OSSApp, inviter harness.Browser, tenant, name string) (harness.Browser, iampub.UserID) {
+	t.Helper()
+	email := name + "@example.com"
+	ctx := harness.BrowserTenantContext(t.Context(), inviter, tenant)
+	invite, err := inviter.CreateTenantInvitation(ctx, &iamv1.CreateTenantInvitationRequest{Email: email, Role: string(iampub.RoleMember)})
+	browser := app.NewBrowser(t)
+	joined := registerPasswordUser(t, browser, email, selfHostMemberPassword, name, extractInviteToken(t, harness.Must(t, invite, err).GetManualInvitePath()))
+	if joined.GetActiveTenantId() != tenant {
+		t.Fatal("member did not join the workspace tenant")
+	}
+	uid, err := iampub.ParseUserID(joined.GetUser().GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return browser, uid
+}
+
 func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP(), harness.WithConfigMutator(func(cfg *bootstrap.APIConfig) {
 		cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
@@ -36,34 +53,50 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
 		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
 	}}, nil)
-	owner := func(name string) (workspacev1connect.WorkspaceServiceClient, context.Context, string) {
+	owner := func(name string) (*connect.Client, context.Context) {
 		t.Helper()
 		b := app.NewBrowser(t)
 		registration := registerPasswordUser(t, b, name+"@example.com", selfHostInitialPassword, name, "")
-		return workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(b.Client, app.Public.URL)), harness.BrowserTenantContext(t.Context(), b, registration.GetActiveTenantId()), registration.GetUser().GetId()
+		return rpckit.NewClient(b.Client, app.Public.URL), harness.BrowserTenantContext(t.Context(), b, registration.GetActiveTenantId())
 	}
-	client, ctx, _ := owner("workspace-first")
-	other, otherCtx, foreignUser := owner("workspace-second")
+	localRPC, ctx := owner("workspace-first")
+	otherRPC, otherCtx := owner("workspace-second")
+	client := workspacev1connect.NewWorkspaceServiceClient(localRPC)
+	other := workspacev1connect.NewWorkspaceServiceClient(otherRPC)
 	names := []string{"laptop", "builder", "server"}
 	ids := make([]string, 0, len(names))
 	for _, name := range names {
-		created, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: name})
+		created, err := client.RegisterMachine(ctx, &workspacev1.RegisterMachineRequest{Name: name})
 		ids = append(ids, harness.Must(t, created, err).GetWorkspace().GetId())
 	}
 	slices.Sort(ids)
-	foreign, err := other.CreateWorkspace(otherCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "other"})
+	foreign, err := other.RegisterMachine(otherCtx, &workspacev1.RegisterMachineRequest{Name: "other"})
 	foreignID := harness.Must(t, foreign, err).GetWorkspace().GetId()
-	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: ids[0], UserId: foreignUser, Access: workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_WRITE})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-	_, err = client.SetWorkspaceAccess(ctx, &workspacev1.SetWorkspaceAccessRequest{WorkspaceId: foreignID, UserId: foreignUser, Access: workspacev1.WorkspaceAccessLevel_WORKSPACE_ACCESS_LEVEL_READ})
+	_, err = other.GetWorkspace(otherCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: ids[0]})
 	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
+	_, err = client.RenameWorkspace(ctx, &workspacev1.RenameWorkspaceRequest{WorkspaceId: foreignID, Name: "cross-tenant"})
+	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
+	credentials := workspacev1connect.NewMachineCredentialServiceClient(localRPC)
+	foreignCredentials := workspacev1connect.NewMachineCredentialServiceClient(otherRPC)
+	issue := &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: foreignID}
+	_, err = credentials.IssueWorkspaceCredential(ctx, issue)
+	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
+	issued, err := foreignCredentials.IssueWorkspaceCredential(otherCtx, issue)
+	credentialID := harness.Must(t, issued, err).GetCredential().GetId()
+	_, err = credentials.RevokeWorkspaceCredential(ctx, &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: credentialID})
+	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
+	current, err := foreignCredentials.GetWorkspaceCredential(otherCtx, &workspacev1.GetWorkspaceCredentialRequest{WorkspaceId: foreignID})
+	if got := harness.Must(t, current, err).GetCredential(); got.GetId() != credentialID || got.GetRevokedAt() != nil {
+		t.Fatal("cross-tenant request affected the machine credential")
+	}
 	first, err := client.ListWorkspaces(ctx, &workspacev1.ListWorkspacesRequest{PageSize: 2})
 	items := harness.Must(t, first, err).GetItems()
 	if len(items) != 2 || items[0].GetId() != ids[2] || items[1].GetId() != ids[1] || first.GetNextPageToken() == "" || first.GetPrevPageToken() != "" {
 		t.Fatal("wrong first page")
 	}
 	for _, item := range items {
-		if item.GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED || item.GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
+		if item.GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED ||
+			item.GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 			t.Fatal("registration was confused with connectivity")
 		}
 	}
@@ -79,7 +112,7 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 		t.Fatal("backwards traversal changed the order")
 	}
 	page, err := other.ListWorkspaces(otherCtx, &workspacev1.ListWorkspacesRequest{})
-	if got := harness.Must(t, page, err).GetItems(); len(got) != 1 || got[0].GetId() != foreignID {
+	if got := harness.Must(t, page, err).GetItems(); len(got) != 1 || got[0].GetId() != foreignID || got[0].GetName() != "other" {
 		t.Fatal("unexpected registrations in the second tenant")
 	}
 	_, err = other.ListWorkspaces(otherCtx, next)
@@ -91,40 +124,40 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 // TestWorkspaceCredentialThroughThePublicListener issues, uses, and revokes a
 // Workspace credential against the assembled server.
 func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
-	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
+	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP())
 	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
 		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
 	}}, nil)
 	browser := app.NewBrowser(t)
 	tenant := registerPasswordUser(t, browser, "workspace-owner@example.com", selfHostInitialPassword, "Workspace Owner", "").GetActiveTenantId()
-	owner := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(browser.Client, app.Public.URL))
+	ownerRPC := rpckit.NewClient(browser.Client, app.Public.URL)
+	owner := workspacev1connect.NewWorkspaceServiceClient(ownerRPC)
+	credentials := workspacev1connect.NewMachineCredentialServiceClient(ownerRPC)
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
 
-	created, err := owner.CreateWorkspace(asOwner(), &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "builder"})
+	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "builder"})
 	workspaceID := harness.Must(t, created, err).GetWorkspace().GetId()
-	const teammate = "workspace-member@example.com"
-	invite, err := browser.CreateTenantInvitation(asOwner(), &iamv1.CreateTenantInvitationRequest{Email: teammate, Role: string(iampub.RoleMember)})
-	member := app.NewBrowser(t)
-	joined := registerPasswordUser(t, member, teammate, selfHostMemberPassword, "Workspace Member", extractInviteToken(t, harness.Must(t, invite, err).GetManualInvitePath()))
-	if joined.GetActiveTenantId() != tenant {
-		t.Fatal("member did not join the workspace tenant")
-	}
+	member, _ := inviteWorkspaceMember(t, app, browser, tenant, "workspace-member")
 	memberClient := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(member.Client, app.Public.URL))
 	memberCtx := harness.BrowserTenantContext(t.Context(), member, tenant)
-	hidden, err := memberClient.ListWorkspaces(memberCtx, &workspacev1.ListWorkspacesRequest{})
-	if len(harness.Must(t, hidden, err).GetItems()) != 0 {
-		t.Fatal("team registration visible to member")
+	visible, err := memberClient.ListWorkspaces(memberCtx, &workspacev1.ListWorkspacesRequest{})
+	if items := harness.Must(t, visible, err).GetItems(); len(items) != 1 || items[0].GetId() != workspaceID {
+		t.Fatal("new member did not see the existing machine")
 	}
-	_, err = memberClient.GetWorkspace(memberCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
-	harness.AssertCode(t, err, connect.CodeNotFound, workspacepub.CodeNotFound)
-	_, err = memberClient.CreateWorkspace(memberCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "not allowed"})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	detail, err := memberClient.GetWorkspace(memberCtx, &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
+	if harness.Must(t, detail, err).GetWorkspace().GetName() != "builder" {
+		t.Fatal("member could not read the existing registration")
+	}
+	second, err := memberClient.RegisterMachine(memberCtx, &workspacev1.RegisterMachineRequest{Name: "laptop"})
+	secondID := harness.Must(t, second, err).GetWorkspace().GetId()
 
-	issueResp, err := owner.IssueWorkspaceCredential(asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: workspaceID})
+	issueResp, err := credentials.IssueWorkspaceCredential(asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: workspaceID})
 	issued := harness.Must(t, issueResp, err)
 
 	// The credential opens the link and nothing else.
-	machine := workspacev1connect.NewWorkspaceServiceClient(rpckit.NewClient(app.Public.Client(), app.Public.URL))
+	machineRPC := rpckit.NewClient(app.Public.Client(), app.Public.URL)
+	machine := workspacev1connect.NewWorkspaceServiceClient(machineRPC)
+	machineCredentials := workspacev1connect.NewMachineCredentialServiceClient(machineRPC)
 	_, err = machine.GetWorkspace(harness.MachineContext(t.Context(), issued.GetToken(), ""), &workspacev1.GetWorkspaceRequest{WorkspaceId: workspaceID})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = machine.ListWorkspaces(harness.MachineContext(t.Context(), issued.GetToken(), ""), &workspacev1.ListWorkspacesRequest{})
@@ -134,11 +167,15 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 		t.Fatal("a Workspace credential read an account")
 	}
 
+	_, _, err = openWorkspaceLink(t, app, issued.GetToken(), secondID)
+	harness.AssertCode(t, err, connect.CodePermissionDenied, workspacepub.CodeWorkspaceMismatch)
+	checkLegacyLinkVersionRejected(t, app, issued.GetToken(), workspaceID)
 	link, welcome, err := openWorkspaceLink(t, app, issued.GetToken(), workspaceID)
 	if err != nil || welcome.GetWelcome().GetStartSequence() == 0 {
 		t.Fatalf("open link = (%+v, %v), want a Welcome", welcome, err)
 	}
-	revokeResp, err := owner.RevokeWorkspaceCredential(asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
+	memberCredentials := workspacev1connect.NewMachineCredentialServiceClient(rpckit.NewClient(member.Client, app.Public.URL))
+	revokeResp, err := memberCredentials.RevokeWorkspaceCredential(memberCtx, &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
 	if harness.Must(t, revokeResp, err).GetCredential().GetRevokedAt() == nil {
 		t.Fatal("revoked credential has no revocation time")
 	}
@@ -149,42 +186,64 @@ func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	_, _, err = openWorkspaceLink(t, app, issued.GetToken(), workspaceID)
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, workspacepub.CodeCredentialRevoked)
 
-	readKey, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "inventory", Scopes: []string{string(workspacepub.PermRead), string(workspacepub.PermTeam)}})
-	readCtx := harness.MachineContext(t.Context(), harness.Must(t, readKey, err).GetRawKey(), tenant)
-	page, err := machine.ListWorkspaces(readCtx, &workspacev1.ListWorkspacesRequest{})
-	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != workspaceID {
-		t.Fatal("read-only client could not discover the registration")
+	key, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "automation", Scopes: []string{string(workspacepub.PermUse), string(iampub.PermTenantRead)}})
+	automation := harness.Must(t, key, err).GetRawKey()
+	registerCtx := harness.MachineContext(t.Context(), automation, tenant)
+	page, err := machine.ListWorkspaces(registerCtx, &workspacev1.ListWorkspacesRequest{})
+	if items := harness.Must(t, page, err).GetItems(); len(items) != 2 || items[0].GetId() != secondID || items[1].GetId() != workspaceID {
+		t.Fatal("scoped key could not discover both members' registrations")
 	}
-	_, err = machine.CreateWorkspace(readCtx, &workspacev1.CreateWorkspaceRequest{Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT, Name: "not allowed"})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-
-	registerKey, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "registration", Scopes: []string{string(workspacepub.PermTeam), string(workspacepub.PermManage)}})
-	registerCtx := harness.MachineContext(t.Context(), harness.Must(t, registerKey, err).GetRawKey(), tenant)
-	_, err = machine.CreateWorkspace(registerCtx, &workspacev1.CreateWorkspaceRequest{Name: "must not be personal"})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-	team, err := machine.CreateWorkspace(registerCtx, &workspacev1.CreateWorkspaceRequest{Name: "shared", Ownership: workspacev1.WorkspaceOwnership_WORKSPACE_OWNERSHIP_TENANT})
-	teamID := harness.Must(t, team, err).GetWorkspace().GetId()
-	_, err = machine.IssueWorkspaceCredential(registerCtx, &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: teamID})
+	shared, err := machine.RegisterMachine(registerCtx, &workspacev1.RegisterMachineRequest{Name: "shared"})
+	sharedID := harness.Must(t, shared, err).GetWorkspace().GetId()
+	_, err = machine.DisableWorkspace(registerCtx, &workspacev1.DisableWorkspaceRequest{WorkspaceId: sharedID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = machineCredentials.IssueWorkspaceCredential(registerCtx, &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: sharedID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = machineCredentials.GetWorkspaceCredential(registerCtx, &workspacev1.GetWorkspaceCredentialRequest{WorkspaceId: sharedID})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = machineCredentials.RevokeWorkspaceCredential(registerCtx, &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 
-	// A tenant API key cannot open the daemon link.
-	scopes := make([]string, 0, 2)
-	for _, permission := range []authctx.Permission{iampub.PermTenantRead, workspacepub.PermWrite} {
-		scopes = append(scopes, string(permission))
-	}
-	key, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "automation", Scopes: scopes})
-	// An existing mixed-scope key remains valid for its independent IAM scopes.
-	// A workspace action alone never implies access to the tenant's machines.
-	automation := harness.Must(t, key, err).GetRawKey()
-	processes := workspacev1connect.NewProcessServiceClient(rpckit.NewClient(app.Public.Client(), app.Public.URL))
-	_, err = processes.SpawnProcess(harness.MachineContext(t.Context(), automation, tenant), &workspacev1.SpawnProcessRequest{WorkspaceId: teamID, Argv: []string{"true"}})
+	unscoped, err := browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "inventory", Scopes: []string{string(iampub.PermTenantRead)}})
+	restricted := harness.MachineContext(t.Context(), harness.Must(t, unscoped, err).GetRawKey(), tenant)
+	_, err = machine.ListWorkspaces(restricted, &workspacev1.ListWorkspacesRequest{})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = machine.RegisterMachine(restricted, &workspacev1.RegisterMachineRequest{Name: "not allowed"})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	processes := workspacev1connect.NewProcessControlServiceClient(machineRPC)
+	_, err = processes.SpawnProcess(restricted, &workspacev1.SpawnProcessRequest{WorkspaceId: sharedID, Script: "true"})
+	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	// Even a scoped tenant API key cannot open the daemon link.
 	_, _, err = openWorkspaceLink(t, app, automation, workspaceID)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = browser.CreateTenantAPIKey(asOwner(), &iamv1.CreateTenantAPIKeyRequest{Name: "daemon", Scopes: []string{string(workspacepub.PermConnect)}})
 	if err == nil {
 		t.Fatal("a tenant API key was granted the link permission")
 	}
+}
+
+func checkLegacyLinkVersionRejected(t *testing.T, app *harness.OSSApp, token, workspaceID string) {
+	t.Helper()
+	httpClient := *app.Public.Client()
+	httpClient.Transport = bearerRoundTripper{token: token}
+	client := linkv1connect.NewLinkServiceClient(rpckit.NewClient(&httpClient, app.Public.URL, connecthttp.WithWebSocket()))
+	const legacyVersion = linkv1.ProtocolVersion(7)
+	_, err := client.GetIdentity(t.Context(), &linkv1.GetIdentityRequest{
+		MinProtocolVersion: uint32(legacyVersion), ProtocolVersion: legacyVersion,
+	})
+	harness.AssertCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeProtocolUnsupported)
+	stream, err := client.Connect(t.Context())
+	if err != nil {
+		t.Fatalf("Connect(legacy): %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	_ = stream.Send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
+		WorkspaceId: workspaceID, InstanceId: "legacy-instance",
+		MinProtocolVersion: uint32(legacyVersion), ProtocolVersion: legacyVersion,
+	}}})
+	_, err = stream.Receive()
+	harness.AssertCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeProtocolUnsupported)
 }
 
 func openWorkspaceLink(t *testing.T, app *harness.OSSApp, token, workspaceID string) (linkv1connect.LinkServiceConnectClientStream, *linkv1.ConnectResponse, error) {
@@ -196,7 +255,11 @@ func openWorkspaceLink(t *testing.T, app *harness.OSSApp, token, workspaceID str
 		t.Fatalf("Connect: %v", err)
 	}
 	t.Cleanup(func() { _ = stream.Close() })
-	_ = stream.Send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{WorkspaceId: workspaceID, InstanceId: "instance", ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT}}})
+	const version = linkv1.ProtocolVersion_PROTOCOL_VERSION_TERMINAL
+	_ = stream.Send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
+		WorkspaceId: workspaceID, InstanceId: "instance",
+		MinProtocolVersion: uint32(version), ProtocolVersion: version, Capabilities: nil,
+	}}})
 	msg, err := stream.Receive()
 	return stream, msg, err
 }

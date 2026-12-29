@@ -1,7 +1,6 @@
 package workspace_test
 
 import (
-	"context"
 	"reflect"
 	"slices"
 	"testing"
@@ -14,27 +13,25 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
-	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
-type stubTenantReader struct{}
-
-func (stubTenantReader) LockMembersTx(context.Context, db.Tx, iampub.TenantID, ...iampub.UserID) (bool, error) {
-	return true, nil
-}
-
-func (stubTenantReader) MemberAccessTx(context.Context, db.Reader, iampub.TenantActor) (iampub.MemberAccess, error) {
-	return iampub.MemberAccess{}, nil
-}
-
-func (stubTenantReader) GetTenantByIDGlobal(context.Context, iampub.TenantID) (iampub.Tenant, error) {
-	return iampub.Tenant{}, nil
+func newTestModule(t *testing.T, cfg workspace.Config, deps workspace.Dependencies) *workspace.Module {
+	t.Helper()
+	mod, err := workspace.New(cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := mod.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return mod
 }
 
 func TestModuleContractAndDefaultDisabledFlag(t *testing.T) {
-	mod := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{})
+	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
 	if mod.API() == nil {
 		t.Fatal("expected non-nil API")
 	}
@@ -57,15 +54,13 @@ func TestModuleContractAndDefaultDisabledFlag(t *testing.T) {
 	}
 }
 
-func TestWorkspacePermissionsDoNotAutomaticallyShareUserMachines(t *testing.T) {
-	roles := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{}).RolePermissions().TenantRoles
-	for _, role := range []string{"OWNER", "ADMIN"} {
-		if !slices.Equal(roles[role], []authctx.Permission{public.PermRead, public.PermWrite, public.PermExecute, public.PermManage, public.PermTeam}) {
+func TestWorkspaceRolesShareUseButNotDaemonAccess(t *testing.T) {
+	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
+	roles := mod.RolePermissions().TenantRoles
+	for _, role := range []string{"OWNER", "ADMIN", "MEMBER"} {
+		if !slices.Equal(roles[role], []authctx.Permission{public.PermUse}) {
 			t.Fatalf("%s permissions: %v", role, roles[role])
 		}
-	}
-	if !slices.Equal(roles["MEMBER"], []authctx.Permission{public.PermRead, public.PermWrite, public.PermExecute, public.PermManage}) || slices.Contains(roles["MEMBER"], public.PermTeam) {
-		t.Fatal("tenant membership granted machine access")
 	}
 	for role, perms := range roles {
 		if slices.Contains(perms, public.PermConnect) {
@@ -74,30 +69,11 @@ func TestWorkspacePermissionsDoNotAutomaticallyShareUserMachines(t *testing.T) {
 	}
 }
 
-func TestModuleMemberRemovalHookRequiresTenantsAndEvents(t *testing.T) {
-	t.Parallel()
-	if hook := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{}).MemberRemovalHook(); hook != nil {
-		t.Fatal("expected nil MemberRemovalHook without Tenants and Events")
-	}
-	if hook := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{Events: &eventstest.FakePublisher{}}).MemberRemovalHook(); hook != nil {
-		t.Fatal("expected nil MemberRemovalHook without Tenants")
-	}
-	if hook := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{Tenants: stubTenantReader{}}).MemberRemovalHook(); hook != nil {
-		t.Fatal("expected nil MemberRemovalHook without Events")
-	}
-	if hook := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{
-		Tenants: stubTenantReader{},
-		Events:  &eventstest.FakePublisher{},
-	}).MemberRemovalHook(); hook == nil {
-		t.Fatal("expected non-nil MemberRemovalHook when Tenants and Events are configured")
-	}
-}
-
 func TestModuleCredentialAuthenticatorMatchesAndConfigFallbackFlags(t *testing.T) {
 	t.Parallel()
 	enabledTenant := uuid.NewV7()
 	blockedTenant := uuid.NewV7()
-	mod := workspace.New(workspace.Config{
+	mod := newTestModule(t, workspace.Config{
 		EnabledTenantIDs: []string{iampub.FormatTenantID(enabledTenant)},
 	}, workspace.Dependencies{})
 
@@ -121,12 +97,12 @@ func TestModuleCredentialAuthenticatorMatchesAndConfigFallbackFlags(t *testing.T
 	}
 
 	// Blocked tenant fails closed on the feature flag before touching the store.
-	blockedCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), blockedTenant, public.PermRead)
+	blockedCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), blockedTenant, public.PermUse)
 	_, err = mod.API().Open(blockedCtx, public.NewWorkspaceID())
 	_ = apperrtest.RequireCode(t, err, public.CodeFeatureBlocked)
 
 	// Enabled tenant passes the Config fallback flag check and fails only on missing DB dependency.
-	enabledCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), enabledTenant, public.PermRead)
+	enabledCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), enabledTenant, public.PermUse)
 	_, err = mod.API().Open(enabledCtx, public.NewWorkspaceID())
 	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
 }

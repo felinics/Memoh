@@ -44,7 +44,9 @@ func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth *
 	if asm == nil {
 		asm = &Assembly{}
 	}
-	mountEnabledReflections(cfg, asm)
+	if asm.connectorServer == nil {
+		mountEnabledReflections(cfg, asm)
+	}
 
 	localeMatcher := resolveServerLocaleMatcher(cfg, asm)
 	otelOpts := edgeOTelOptions(asm)
@@ -56,11 +58,17 @@ func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth *
 	publicHandler := httpkit.EdgeMiddleware(routerOrProbes(asm.PublicRouter), pubEdge, pubAuth, logger, otelOpts...)
 
 	var internalSrv *http.Server
-	if cfg.InternalRPC.Enabled {
+	if asm.connectorServer != nil {
+		internalSrv = asm.connectorServer.Server
+	} else if cfg.InternalRPC.Enabled {
 		internalSrv = httpkit.NewHTTPServer(cfg.InternalRPC.HTTP, httpkit.InternalEdgeMiddleware(routerOrProbes(asm.InternalRouter), logger), true)
 	}
 
-	pprofManaged, pprofHTTP := optionalPprofServer(cfg.Diagnostics)
+	var pprofManaged *httpkit.ManagedServer
+	var pprofHTTP *http.Server
+	if asm.connectorServer == nil {
+		pprofManaged, pprofHTTP = optionalPprofServer(cfg.Diagnostics)
+	}
 	return HTTPServers{
 		Public:      httpkit.NewHTTPServer(cfg.PublicHTTP, WithExplicitBearer(publicHandler), false),
 		InternalRPC: internalSrv,
@@ -116,8 +124,13 @@ func (s HTTPServers) ManagedServers() []httpkit.ManagedServer {
 	managed := []httpkit.ManagedServer{
 		{Name: "public_http", Config: s.publicCfg, Server: s.Public},
 	}
-	if s.InternalRPC != nil {
+	if s.asm != nil && s.asm.connectorServer != nil {
+		managed = append(managed, *s.asm.connectorServer)
+	} else if s.InternalRPC != nil {
 		managed = append(managed, httpkit.ManagedServer{Name: "internal_rpc", Config: s.rpcCfg, Server: s.InternalRPC})
+	}
+	if s.asm != nil && s.asm.workspaceServer != nil {
+		managed = append(managed, *s.asm.workspaceServer)
 	}
 	if s.pprofSrv != nil {
 		managed = append(managed, *s.pprofSrv)
@@ -172,6 +185,9 @@ func resolveServerAuthenticators(asm *Assembly) (iampub.CredentialResolver, []Pu
 	if asm.Workspace != nil {
 		if auth := asm.Workspace.CredentialAuthenticator(); auth != nil {
 			opts = append(opts, WithMachineAuthenticator(auth))
+		}
+		if auth := asm.Workspace.ToolCredentialAuthenticator(); auth != nil {
+			opts = append(opts, WithToolAuthenticator(auth))
 		}
 	}
 	return asm.IAM.CredentialResolver(), opts

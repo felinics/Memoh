@@ -239,7 +239,10 @@ func (c *Client) Insert(ctx context.Context, args JobArgs, opts *InsertOpts) (In
 	if args == nil {
 		return InsertResult{}, errors.New("jobs: Insert: args must not be nil")
 	}
-	rOpts := c.buildRiverInsertOpts(ctx, args, opts)
+	rOpts, postpone := c.buildRiverInsertOpts(ctx, args, opts)
+	if postpone {
+		return InsertResult{}, errPostponeRequiresTx
+	}
 	res, err := c.river.Insert(ctx, args, rOpts)
 	if err != nil {
 		return InsertResult{}, fmt.Errorf("jobs: Insert (%s): %w", args.Kind(), err)
@@ -281,13 +284,6 @@ func (c *Client) InsertManyTx(ctx context.Context, tx db.WriteTx, items []BatchI
 	}
 	if len(items) == 0 {
 		return BatchResult{}, nil
-	}
-	if len(items) == 1 {
-		res, err := c.InsertTx(ctx, tx, items[0].Args, items[0].Opts)
-		if err != nil {
-			return BatchResult{}, err
-		}
-		return singleBatchResult(res), nil
 	}
 	return c.insertManyPgxTx(ctx, raw.UnwrapWriteTx(tx), "InsertManyTx", items)
 }
@@ -389,18 +385,50 @@ func (c *Client) insertPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, a
 	if args == nil {
 		return InsertResult{}, fmt.Errorf("jobs: %s: args must not be nil", method)
 	}
-	rOpts := c.buildRiverInsertOpts(ctx, args, opts)
+	rOpts, postpone := c.buildRiverInsertOpts(ctx, args, opts)
+	if postpone && (rOpts.ScheduledAt.IsZero() || !rOpts.UniqueOpts.ByArgs || !rOpts.UniqueOpts.ByQueue) {
+		return InsertResult{}, errors.New("jobs: postponing a duplicate requires ScheduledAt and uniqueness by arguments and queue")
+	}
 	res, err := c.river.InsertTx(ctx, pgxTx, args, rOpts)
 	if err != nil {
 		return InsertResult{}, fmt.Errorf("jobs: %s (%s): %w", method, args.Kind(), err)
 	}
+	if postpone && res != nil && res.UniqueSkippedAsDuplicate {
+		if err := c.postponeUnclaimed(ctx, pgxTx, res.Job, rOpts.ScheduledAt); err != nil {
+			return InsertResult{}, fmt.Errorf("jobs: postpone scheduled duplicate (%s): %w", args.Kind(), err)
+		}
+	}
 	return insertResultFromRiver(res), nil
+}
+
+// River can promote a future job to available before it is due. Both states
+// honor scheduled_at. A snooze restores attempt but not attempted_at.
+func (c *Client) postponeUnclaimed(ctx context.Context, tx pgx.Tx, job *rivertype.JobRow, at time.Time) error {
+	if job == nil {
+		return errors.New("jobs: missing duplicate job")
+	}
+	if job.AttemptedAt != nil || !job.ScheduledAt.Before(at) {
+		return nil
+	}
+	table := pgx.Identifier{c.schema, riverJobTableName}.Sanitize()
+	_, err := tx.Exec(ctx, `UPDATE `+table+` SET scheduled_at = $2
+		WHERE id = $1 AND unique_key = $3 AND scheduled_at = $4 AND scheduled_at < $2
+		  AND state IN ('scheduled', 'available') AND attempt = 0 AND attempted_at IS NULL`,
+		job.ID, at, job.UniqueKey, job.ScheduledAt)
+	return err
 }
 
 func (c *Client) insertManyPgxTx(ctx context.Context, pgxTx pgx.Tx, method string, items []BatchItem) (BatchResult, error) {
 	params, err := c.buildRiverInsertManyParams(ctx, items)
 	if err != nil {
 		return BatchResult{}, fmt.Errorf("jobs: %s: %w", method, err)
+	}
+	if len(params) == 1 {
+		res, insertErr := c.river.InsertTx(ctx, pgxTx, params[0].Args, params[0].InsertOpts)
+		if insertErr != nil {
+			return BatchResult{}, fmt.Errorf("jobs: %s: %w", method, insertErr)
+		}
+		return singleBatchResult(insertResultFromRiver(res)), nil
 	}
 	results, err := c.river.InsertManyTx(ctx, pgxTx, params)
 	if err != nil {
@@ -417,6 +445,9 @@ func (c *Client) buildRiverInsertManyParams(ctx context.Context, items []BatchIt
 			return nil, fmt.Errorf("item[%d] args must not be nil", i)
 		}
 		merged := mergeTaskInsertOpts(item.Args, item.Opts)
+		if merged.PostponeScheduledDuplicate {
+			return nil, fmt.Errorf("item[%d]: %w", i, errPostponeRequiresTx)
+		}
 		params[i] = river.InsertManyParams{
 			Args:       item.Args,
 			InsertOpts: toRiverInsertOpts(merged, meta),
@@ -425,9 +456,9 @@ func (c *Client) buildRiverInsertManyParams(ctx context.Context, items []BatchIt
 	return params, nil
 }
 
-func (*Client) buildRiverInsertOpts(ctx context.Context, args JobArgs, opts *InsertOpts) *river.InsertOpts {
+func (*Client) buildRiverInsertOpts(ctx context.Context, args JobArgs, opts *InsertOpts) (*river.InsertOpts, bool) {
 	merged := mergeTaskInsertOpts(args, opts)
-	return toRiverInsertOpts(merged, traceMetadataFromContext(ctx))
+	return toRiverInsertOpts(merged, traceMetadataFromContext(ctx)), merged.PostponeScheduledDuplicate
 }
 
 func validateSchemaName(schema string) (string, error) {
@@ -846,6 +877,7 @@ func mergeTaskInsertOpts(args JobArgs, opts *InsertOpts) *InsertOpts {
 	if !opts.ScheduledAt.IsZero() {
 		out.ScheduledAt = opts.ScheduledAt
 	}
+	out.PostponeScheduledDuplicate = out.PostponeScheduledDuplicate || opts.PostponeScheduledDuplicate
 	if len(opts.Tags) > 0 {
 		out.Tags = slices.Clone(opts.Tags)
 	}

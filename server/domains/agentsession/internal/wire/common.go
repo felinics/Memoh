@@ -12,6 +12,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptrace"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +38,8 @@ const (
 	defaultRequestTimeout        = 60 * time.Second
 	defaultResponseHeaderTimeout = 60 * time.Second
 	defaultStreamIdleTimeout     = 120 * time.Second
+	wireMaxIdleConns             = 1024
+	wireMaxIdleConnsPerHost      = 512
 	maxSSEEventSize              = 8 << 20
 	maxErrorBodyBytes            = 64 << 10
 	maxErrorMessageLen           = 512
@@ -71,6 +75,7 @@ const (
 	wireStatusIncomplete         = "incomplete"
 	wireEventResponseCompleted   = "response.completed"
 	wireEventResponseIncomplete  = "response.incomplete"
+	wireEventOutputItemDone      = "response.output_item.done"
 	codeStreamTruncated          = "stream_truncated"
 	codeStreamIdleTimeout        = "stream_idle_timeout"
 	codeInvalidToolArguments     = "invalid_tool_arguments"
@@ -79,9 +84,25 @@ const (
 	codeProtocolViolation        = "protocol_violation"
 	codeUnsupportedParameter     = "unsupported_parameter"
 	codeInvalidEncryptedContent  = "invalid_encrypted_content"
+	maxRetryAfterHeaderDuration  = 24 * time.Hour
 )
 
-var errStreamDone = errors.New("wire: stream terminated cleanly")
+var (
+	errStreamDone = errors.New("wire: stream terminated cleanly")
+
+	contextPromptTooLongRe = regexp.MustCompile(
+		`^(?:(?:the|your) )?prompt is too long(?:[.!]?$|: ([0-9]+) tokens > ([0-9]+) maximum[.!]?$)`,
+	)
+	contextGeminiLimitRe = regexp.MustCompile(
+		`^(?:the )?input token count(?: \(([0-9]+)\))? exceeds (?:the maximum input token limit|the maximum number of tokens allowed)(?: \(([0-9]+)\))?[.!]?$`,
+	)
+	contextLimitRequestedRe = regexp.MustCompile(
+		`^(?:(?:this|the) model's |the )?maximum context length is ([0-9]+) tokens[.,;: ]+(?:however[, ]+)?you requested ([0-9]+) tokens \(([0-9]+) in the messages, ([0-9]+) (?:in|for) the completion\)[.,;: ]+(?:please )?reduce the length of the messages(?: or completion)?[.!]?$`,
+	)
+	contextLimitMessagesRe = regexp.MustCompile(
+		`^(?:(?:this|the) model's |the )?maximum context length is ([0-9]+) tokens[.,;: ]+(?:however[, ]+)?your messages resulted in ([0-9]+) tokens[.,;: ]+(?:please )?reduce the length of the messages[.!]?$`,
+	)
+)
 
 // Options configures outbound HTTP timeouts, SSRF enforcement, telemetry, and optional test clients.
 type Options struct {
@@ -89,19 +110,25 @@ type Options struct {
 	ResponseHeaderTimeout      time.Duration
 	StreamIdleTimeout          time.Duration
 	AllowInsecureCustomBaseURL bool
-	MeterProvider              metric.MeterProvider
-	TracerProvider             trace.TracerProvider
-	HTTPClient                 *http.Client
+	// EnableResponsesWebSocket overrides automatic WebSocket v2 selection for OpenAI Responses.
+	// When nil, WebSocket v2 is enabled for official OpenAI endpoints without a test HTTPClient override.
+	EnableResponsesWebSocket *bool
+	MeterProvider            metric.MeterProvider
+	TracerProvider           trace.TracerProvider
+	HTTPClient               *http.Client
 }
 
 // Executor selects the catalog and streaming adapters by protocol.
 type Executor struct {
-	allowInsecure     bool
-	requestTimeout    time.Duration
-	streamIdleTimeout time.Duration
-	overrideClient    *http.Client
-	officialClient    *http.Client
-	customClient      *http.Client
+	allowInsecure            bool
+	enableResponsesWebSocket *bool
+	requestTimeout           time.Duration
+	headerTimeout            time.Duration
+	streamIdleTimeout        time.Duration
+	overrideClient           *http.Client
+	officialClient           *http.Client
+	customClient             *http.Client
+	wsSessions               *responsesWSSessionPool
 }
 
 type errorEnvelope struct {
@@ -128,19 +155,21 @@ type upstreamErrorMeta struct {
 	errType                  string
 	param                    string
 	message                  string
+	contextTextExcluded      bool
 	encryptedContentRejected bool
 }
 
 type errorClassificationCtx struct {
 	hasContinuation bool
 	responseStarted bool
+	bodyIncomplete  bool
 }
 
-// Idle accounting is independent of acceptance. Even a frame that buys no
-// more read time must reach the adapter for validation and retry decisions.
-type sseProgress struct {
-	created bool
-	status  string
+type streamProgress func()
+
+type postBody struct {
+	io.Reader
+	close func() error
 }
 
 type idleTimeoutReader struct {
@@ -150,7 +179,7 @@ type idleTimeoutReader struct {
 	mu       sync.Mutex
 	closed   bool
 	armed    bool
-	gen      uint64
+	deadline time.Time
 	timer    *time.Timer
 
 	// Only SSE carries unused read time across chunks until a substantive event.
@@ -172,10 +201,13 @@ func NewExecutor(opts Options) *Executor {
 		idleTimeout = defaultStreamIdleTimeout
 	}
 	exec := &Executor{
-		allowInsecure:     opts.AllowInsecureCustomBaseURL,
-		requestTimeout:    reqTimeout,
-		streamIdleTimeout: idleTimeout,
-		overrideClient:    opts.HTTPClient,
+		allowInsecure:            opts.AllowInsecureCustomBaseURL,
+		enableResponsesWebSocket: opts.EnableResponsesWebSocket,
+		requestTimeout:           reqTimeout,
+		headerTimeout:            hdrTimeout,
+		streamIdleTimeout:        idleTimeout,
+		overrideClient:           opts.HTTPClient,
+		wsSessions:               newResponsesWSSessionPool(),
 	}
 	if opts.HTTPClient != nil {
 		return exec
@@ -186,11 +218,15 @@ func NewExecutor(opts Options) *Executor {
 	officialCfg := httpclient.DefaultTrustedConfig()
 	officialCfg.Timeout = 0
 	officialCfg.ResponseHeaderTimeout = hdrTimeout
+	officialCfg.MaxIdleConns = wireMaxIdleConns
+	officialCfg.MaxIdleConnsPerHost = wireMaxIdleConnsPerHost
 	officialCfg.DisableRedirects = true
 
 	customCfg := httpclient.DefaultUntrustedConfig()
 	customCfg.Timeout = 0
 	customCfg.ResponseHeaderTimeout = hdrTimeout
+	customCfg.MaxIdleConns = wireMaxIdleConns
+	customCfg.MaxIdleConnsPerHost = wireMaxIdleConnsPerHost
 	customCfg.DisableRedirects = true
 
 	exec.officialClient = httpclient.NewExternal(officialCfg, otelOpts...)
@@ -212,25 +248,30 @@ func (e *Executor) Stream(
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
-	if err := checkProtocolReasoningOptions(target.Endpoint.Protocol, normReq); err != nil {
+	if err = checkProtocolReasoningOptions(target.Endpoint.Protocol, normReq); err != nil {
 		return llm.StreamResult{}, err
 	}
-	wrappedOnEvent := wrapConsumerCallback(onEvent)
-	if err := e.checkTargetURL(target); err != nil {
+	if err = e.checkTargetURL(target); err != nil {
 		return llm.StreamResult{}, err
 	}
+	var stream func(context.Context, domain.ResolvedTarget, llm.StreamRequest, func(llm.StreamEvent) error) (llm.StreamResult, error)
 	switch target.Endpoint.Protocol {
 	case llm.ProtocolResponses, llm.ProtocolDeepSeekResponses:
-		return e.streamResponses(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamResponses
 	case llm.ProtocolChatCompletions:
-		return e.streamChatCompletions(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamChatCompletions
 	case llm.ProtocolMessages:
-		return e.streamAnthropic(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamAnthropic
 	case llm.ProtocolGeminiInteractions:
-		return e.streamGeminiInteractions(ctx, target, normReq, wrappedOnEvent)
+		stream = e.streamGeminiInteractions
 	default:
 		return llm.StreamResult{}, apperr.FieldError(llm.CodeProviderInvalidInput, "unsupported LLM protocol", "protocol", apperr.ViolationInvalidEnum, "unsupported LLM protocol")
 	}
+	normReq.Model, err = validateNonEmptyModel(normReq.Model, target)
+	if err != nil {
+		return llm.StreamResult{}, err
+	}
+	return stream(ctx, target, normReq, wrapConsumerCallback(onEvent))
 }
 
 func checkStreamCapabilities(caps llm.ProviderCapabilities, req llm.StreamRequest) error {
@@ -337,7 +378,7 @@ func normalizeOneInputItem(raw llm.InputItem) (llm.InputItem, error) {
 
 func derefInputItem(raw llm.InputItem) (llm.InputItem, bool) {
 	switch item := raw.(type) {
-	case llm.MessageItem, llm.ReasoningItem, llm.ToolCallItem, llm.ToolResultItem, llm.UnknownItem:
+	case llm.MessageItem, llm.ReasoningItem, llm.ToolCallItem, llm.ToolResultItem, llm.UnknownItem, llm.CompactionItem:
 		return item, true
 	case *llm.MessageItem:
 		if item != nil {
@@ -356,6 +397,10 @@ func derefInputItem(raw llm.InputItem) (llm.InputItem, bool) {
 			return *item, true
 		}
 	case *llm.UnknownItem:
+		if item != nil {
+			return *item, true
+		}
+	case *llm.CompactionItem:
 		if item != nil {
 			return *item, true
 		}
@@ -433,6 +478,11 @@ func normalizeContentParts(parts []llm.ContentPart, field string) ([]llm.Content
 }
 
 func normalizeContentPart(p llm.ContentPart, field string) (llm.ContentPart, bool, error) {
+	if p.MediaType != "" {
+		if _, ok := p.FileMediaType(); !ok {
+			return llm.ContentPart{}, false, apperr.FieldError(llm.CodeProviderInvalidInput, "invalid media type", field, apperr.ViolationInvalidFormat, "audio and video require a compatible file part")
+		}
+	}
 	switch p.Type {
 	case llm.ContentPartTypeText:
 		// Text part may be empty only when validated by individual adapters.
@@ -557,13 +607,6 @@ func sumTokens(a, b *int64) *int64 {
 	return &sum
 }
 
-func totalTokens(reported, input, output *int64) *int64 {
-	if total := tokenCount(reported); total != nil {
-		return total
-	}
-	return sumTokens(input, output)
-}
-
 func effectiveMessageParts(item llm.MessageItem) []llm.ContentPart {
 	if len(item.Parts) > 0 {
 		return item.Parts
@@ -591,7 +634,7 @@ func joinTextParts(parts []llm.ContentPart) string {
 }
 
 func toDataURL(mimeType, b64 string) string {
-	if strings.HasPrefix(b64, "data:") {
+	if len(b64) >= 5 && strings.EqualFold(b64[:5], "data:") {
 		return b64
 	}
 	mt := strings.TrimSpace(mimeType)
@@ -653,55 +696,173 @@ func (e *Executor) doJSONPost(
 		}
 	}
 
-	resp, err := e.httpClient(target.Endpoint.IsCustomBaseURL).Do(httpReq)
+	resp, err := e.postUntilHeaders(httpReq, target.Endpoint)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, e.readProtocolError(target.Endpoint.Protocol, resp, hasContinuation)
+		return nil, e.readProtocolError(ctx, target.Endpoint.Protocol, resp, hasContinuation)
 	}
 	return resp, nil
 }
 
-func (e *Executor) errorBodyTimeout() time.Duration {
-	if e.streamIdleTimeout > 0 && e.requestTimeout > 0 {
-		return min(e.streamIdleTimeout, e.requestTimeout)
-	}
-	if e.streamIdleTimeout > 0 {
-		return e.streamIdleTimeout
-	}
-	if e.requestTimeout > 0 {
-		return e.requestTimeout
-	}
-	return defaultRequestTimeout
-}
+func (b *postBody) Close() error { return b.close() }
 
-func (e *Executor) readProtocolError(protocol llm.Protocol, resp *http.Response, hasContinuation bool) *llm.ProtocolError {
-	reader := newIdleTimeoutReader(resp.Body, e.errorBodyTimeout())
-	defer func() { _ = reader.Close() }()
-	// Only a 429 permits replay. Probe one extra byte to distinguish EOF at
-	// the limit from a prefix that could be hiding output.
-	rateLimited := resp.StatusCode == http.StatusTooManyRequests
-	limit := int64(maxErrorBodyBytes)
-	if rateLimited {
-		limit++
+// Transport.ResponseHeaderTimeout starts after the upload. Start one shared
+// budget on the first connection instead, then hand off to the body reader.
+func (e *Executor) postUntilHeaders(req *http.Request, ep domain.ResolvedEndpoint) (*http.Response, error) {
+	parent := req.Context()
+	ctx, cancel := context.WithCancelCause(parent)
+	var mu sync.Mutex
+	var deadline time.Time
+	var timer *time.Timer
+	handedOff := false
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+		mu.Lock()
+		defer mu.Unlock()
+		if handedOff || timer != nil {
+			return
+		}
+		deadline = time.Now().Add(e.headerTimeout)
+		timer = time.AfterFunc(time.Until(deadline), func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if !handedOff {
+				cancel(context.DeadlineExceeded)
+			}
+		})
+	}}
+	resp, err := e.httpClient(ep.IsCustomBaseURL).Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
+	mu.Lock()
+	handedOff = true
+	if timer != nil {
+		timer.Stop()
 	}
-	body, readErr := io.ReadAll(io.LimitReader(reader, limit))
-	if reader.timedOut.Load() {
-		return &llm.ProtocolError{
-			StatusCode:       resp.StatusCode,
-			Protocol:         protocol,
-			Code:             codeStreamIdleTimeout,
-			Message:          "upstream error response body exceeded idle timeout",
-			Retryable:        true,
-			OutcomeUncertain: rateLimited,
+	parentErr := parent.Err()
+	expired := timer != nil && !time.Now().Before(deadline)
+	mu.Unlock()
+
+	if parentErr != nil || expired {
+		cancel(cmp.Or(parentErr, context.DeadlineExceeded))
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if parentErr != nil {
+			return nil, parentErr
+		}
+		return nil, &llm.ProtocolError{
+			Protocol: ep.Protocol, Message: "upstream upload or response headers timed out",
+			Retryable: true, OutcomeUncertain: true, Err: context.DeadlineExceeded,
 		}
 	}
+	if err != nil {
+		cancel(err)
+		return nil, err
+	}
+	body := resp.Body
+	resp.Body = &postBody{Reader: body, close: sync.OnceValue(func() error {
+		defer cancel(nil)
+		return body.Close()
+	})}
+	return resp, nil
+}
+
+func (e *Executor) readProtocolError(ctx context.Context, protocol llm.Protocol, resp *http.Response, hasContinuation bool) *llm.ProtocolError {
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		_ = resp.Body.Close()
+		pe := protocolViolationError(protocol, "unexpected upstream protocol upgrade", false)
+		pe.StatusCode, pe.Err = resp.StatusCode, ctx.Err()
+		return pe
+	}
+	reader := newIdleTimeoutReader(resp.Body, min(e.streamIdleTimeout, e.requestTimeout))
+	defer func() { _ = reader.Close() }()
+	// 429 and context-window statuses can trigger replay. Probe one extra byte
+	// to distinguish EOF at the limit from a prefix that could be hiding output.
+	rateLimited := resp.StatusCode == http.StatusTooManyRequests
+	limit := int64(maxErrorBodyBytes)
+	if rateLimited || isContextWindowStatus(resp.StatusCode) {
+		limit++
+	}
+	// Bound the whole read, not the silence between individual chunks. Read
+	// directly so bytes returned with the final error still count as output.
+	start := time.Now()
+	reader.arm(reader.timeout)
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit))
+	reader.disarm()
+	var budgetErr error
+	if reader.timedOut.Load() || time.Since(start) >= reader.timeout {
+		budgetErr = context.DeadlineExceeded
+	}
+	ctxErr := ctx.Err()
+	cause := errors.Join(readErr, ctxErr, budgetErr)
 	incomplete := readErr != nil || len(body) > maxErrorBodyBytes
-	return parseProtocolError(protocol, resp.StatusCode, body[:min(len(body), maxErrorBodyBytes)], errorClassificationCtx{
+	body = body[:min(len(body), maxErrorBodyBytes)]
+	if pe := interruptedProtocolError(protocol, resp, body, rateLimited, ctxErr, budgetErr, cause); pe != nil {
+		return pe
+	}
+	pe := parseProtocolError(protocol, resp.StatusCode, body, errorClassificationCtx{
 		hasContinuation: hasContinuation,
-		responseStarted: rateLimited && incomplete,
+		bodyIncomplete:  incomplete,
 	})
+	pe.RequestID = extractResponseRequestID(resp.Header)
+	pe.RetryAfter, pe.RetryAfterAt = parseRetryAfterHeader(resp.Header.Get("Retry-After"))
+	return pe
+}
+
+func interruptedProtocolError(
+	protocol llm.Protocol,
+	resp *http.Response,
+	body []byte,
+	rateLimited bool,
+	ctxErr, budgetErr, cause error,
+) *llm.ProtocolError {
+	canceled := errors.Is(cause, context.Canceled)
+	if !canceled && !domain.IsTimeout(cause) {
+		return nil
+	}
+	code := ""
+	if !canceled && budgetErr != nil {
+		code = codeStreamIdleTimeout
+	}
+	retryAfter, retryAfterAt := parseRetryAfterHeader(resp.Header.Get("Retry-After"))
+	return &llm.ProtocolError{
+		StatusCode:       resp.StatusCode,
+		Protocol:         protocol,
+		Code:             code,
+		RequestID:        extractResponseRequestID(resp.Header),
+		Message:          "upstream error response body read interrupted",
+		Retryable:        !errors.Is(ctxErr, context.Canceled),
+		RetryAfter:       retryAfter,
+		RetryAfterAt:     retryAfterAt,
+		OutcomeUncertain: rateLimited || interruptedBodyHasOutput(protocol, body),
+		Err:              cause,
+	}
+}
+
+func interruptedBodyHasOutput(protocol llm.Protocol, body []byte) bool {
+	if !protocol.IsResponses() {
+		return false
+	}
+	if meta, _ := extractUpstreamError(body); sanitizeErrorCode(meta.code) != "" {
+		return responsesErrorMayHaveOutput(body)
+	}
+	// Without a rejection code, require positive evidence in a decodable
+	// element. A malformed sibling must not hide output in the same batch.
+	var items []jsontext.Value
+	if jsontext.Value(body).Kind() == '[' {
+		if json.Unmarshal(body, &items) != nil {
+			return false
+		}
+	} else {
+		items = []jsontext.Value{body}
+	}
+	for _, item := range items {
+		var msg responsesSSEPayload
+		if json.Unmarshal(item, &msg) == nil && msg.hasOutput() {
+			return true
+		}
+	}
+	return false
 }
 
 func wrapConsumerCallback(onEvent func(llm.StreamEvent) error) func(llm.StreamEvent) error {
@@ -748,7 +909,6 @@ func (r *idleTimeoutReader) Close() error {
 	r.mu.Lock()
 	r.closed = true
 	r.armed = false
-	r.gen++
 	if r.timer != nil {
 		r.timer.Stop()
 		r.timer = nil
@@ -764,80 +924,102 @@ func (r *idleTimeoutReader) arm(timeout time.Duration) {
 		return
 	}
 	r.armed = true
-	r.gen++
-	gen := r.gen
-	if r.timer != nil {
-		r.timer.Stop()
+	r.deadline = time.Now().Add(timeout)
+	if r.timer == nil {
+		r.timer = time.AfterFunc(timeout, r.onTimeout)
+		return
 	}
-	r.timer = time.AfterFunc(timeout, func() {
-		r.mu.Lock()
-		if r.closed || !r.armed || r.gen != gen {
-			r.mu.Unlock()
-			return
-		}
-		r.armed = false
-		r.timedOut.Store(true)
+	r.timer.Reset(timeout)
+}
+
+func (r *idleTimeoutReader) onTimeout() {
+	r.mu.Lock()
+	if r.closed || !r.armed || time.Until(r.deadline) > 0 {
 		r.mu.Unlock()
-		_ = r.body.Close()
-	})
+		return
+	}
+	r.armed = false
+	r.timedOut.Store(true)
+	r.mu.Unlock()
+	_ = r.body.Close()
 }
 
 func (r *idleTimeoutReader) disarm() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.armed = false
-	r.gen++
 	if r.timer != nil {
 		r.timer.Stop()
-		r.timer = nil
 	}
 }
 
+func (p streamProgress) mark() {
+	if p != nil {
+		p()
+	}
+}
+
+// A clean EOF is distinct from a terminal frame:
+// only Chat can finalize at EOF, and only with a finish reason.
 func (e *Executor) readSSEStream(
 	ctx context.Context,
 	protocol llm.Protocol,
 	body io.ReadCloser,
 	start time.Time,
-	isStarted func() bool,
-	onFirstEvent func(time.Duration),
-	handle func(sse.Event) error,
-) error {
+	responseStarted *bool,
+	handle func(sse.Event, streamProgress, func(llm.StreamEvent) error) error,
+	onEvent func(llm.StreamEvent) error,
+) (time.Duration, bool, error) {
 	reader := newIdleTimeoutReader(body, e.streamIdleTimeout)
 	reader.eventBudget = reader.timeout
 	defer func() { _ = reader.Close() }()
 
-	var progress sseProgress
+	var ttft time.Duration
 	seenFirst := false
-	streamAccepted := func() bool {
-		if isStarted != nil {
-			return isStarted()
+	progress := func() {
+		reader.eventBudget = reader.timeout
+		if !seenFirst {
+			ttft = time.Since(start)
+			seenFirst = true
 		}
-		return seenFirst
 	}
 	for ev, err := range sse.Read(reader, &sse.ReadConfig{MaxEventSize: maxSSEEventSize}) {
 		if err != nil {
 			// HTTP already succeeded. A broken body, even before the first
 			// event, cannot establish that the server rejected the request.
-			return classifyStreamFailure(ctx, protocol, err, reader.timedOut.Load(), true)
+			return ttft, false, classifyStreamFailure(ctx, protocol, err, reader.timedOut.Load(), true)
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return ttft, false, ctx.Err()
 		}
-		if progress.record(protocol, ev) {
-			reader.eventBudget = reader.timeout
-			if !seenFirst && onFirstEvent != nil {
-				onFirstEvent(time.Since(start))
-			}
-			seenFirst = true
+		ev.Data = strings.TrimSpace(ev.Data)
+		if ev.Data == "" {
+			continue
 		}
-		if handleErr := handle(ev); handleErr != nil {
+		// A ping can carry a real payload. Dispatch it without advancing
+		// either the read budget or the adapter's progress history.
+		notify := progress
+		ev.Type = strings.TrimSpace(ev.Type)
+		if strings.EqualFold(ev.Type, "ping") {
+			notify = nil
+		}
+		if handleErr := handle(ev, notify, onEvent); handleErr != nil {
 			if errors.Is(handleErr, errStreamDone) {
-				return nil
+				return ttft, true, nil
 			}
-			return classifyStreamFailure(ctx, protocol, handleErr, false, streamAccepted())
+			return ttft, false, classifyStreamFailure(ctx, protocol, handleErr, false, *responseStarted)
 		}
 	}
-	return ctx.Err()
+	return ttft, false, ctx.Err()
+}
+
+func emitCompletion(onEvent func(llm.StreamEvent) error, reason llm.FinishReason, usage llm.Usage, hasUsage bool) error {
+	if hasUsage {
+		if err := onEvent(llm.UsageEvent{Usage: usage}); err != nil {
+			return err
+		}
+	}
+	return onEvent(llm.CompletedEvent{FinishReason: reason})
 }
 
 func classifyStreamFailure(
@@ -885,105 +1067,12 @@ func classifyStreamFailure(
 	return truncated
 }
 
-func (p *sseProgress) advance(status string) bool {
-	if status == "" || status == p.status {
+func advanceStatus(previous *string, status string) bool {
+	if status == "" || status == *previous {
 		return false
 	}
-	p.status = status
+	*previous = status
 	return true
-}
-
-func (p *sseProgress) record(protocol llm.Protocol, ev sse.Event) bool {
-	evType := strings.TrimSpace(ev.Type)
-	data := strings.TrimSpace(ev.Data)
-	if strings.EqualFold(evType, "ping") || data == "" || data == sseDoneToken {
-		return false
-	}
-	switch protocol {
-	case llm.ProtocolGeminiInteractions:
-		return p.gemini(evType, []byte(data))
-	case llm.ProtocolChatCompletions:
-		return chatProgress([]byte(data))
-	case llm.ProtocolMessages:
-		return p.messages(evType, []byte(data))
-	default:
-		var msg struct {
-			Type  string `json:"type"`
-			Delta string `json:"delta"`
-		}
-		if json.Unmarshal([]byte(data), &msg) != nil {
-			return false
-		}
-		kind := cmp.Or(msg.Type, evType)
-		switch kind {
-		case "response.created", "response.queued", "response.in_progress":
-			return p.advance(kind)
-		case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
-			return msg.Delta != ""
-		default:
-			return strings.HasSuffix(kind, ".added") || strings.HasSuffix(kind, ".done") || kind == wireEventResponseCompleted || kind == wireEventResponseIncomplete
-		}
-	}
-}
-
-func chatProgress(data []byte) bool {
-	var chunk chatSSEChunk
-	if json.Unmarshal(data, &chunk) != nil || len(chunk.Choices) == 0 {
-		return false
-	}
-	choice := chunk.Choices[0]
-	delta := choice.Delta
-	if choice.FinishReason != "" || delta.Content != "" || delta.ReasoningContent != "" || delta.Refusal != "" {
-		return true
-	}
-	return slices.ContainsFunc(delta.ToolCalls, func(call chatToolCallDelta) bool {
-		return call.ID != "" || call.Function.Name != "" || len(call.Function.Arguments) > 2
-	})
-}
-
-func (p *sseProgress) messages(evType string, data []byte) bool {
-	var msg anthropicSSEEvent
-	if json.Unmarshal(data, &msg) != nil {
-		return false
-	}
-	kind := cmp.Or(msg.Type, evType)
-	switch kind {
-	case "message_start", "message_delta":
-		return p.advance(kind)
-	case "content_block_start", "content_block_stop", "message_stop":
-		return true
-	case "content_block_delta":
-		d := msg.Delta
-		return d != nil && (d.Text != "" || d.Thinking != "" || d.PartialJSON != "" || d.Signature != "")
-	default:
-		return false
-	}
-}
-
-func (p *sseProgress) gemini(evType string, data []byte) bool {
-	var msg geminiInteractEvent
-	if json.Unmarshal(data, &msg) != nil {
-		return false
-	}
-	kind := cmp.Or(msg.EventType, evType)
-	switch kind {
-	case "interaction.created", geminiStatusUpdate:
-		first := kind != geminiStatusUpdate && !p.created
-		p.created = p.created || first
-		status, err := resolveGeminiEventStatus(msg, true)
-		return err == nil && (p.advance(status) || first)
-	case "step.start", "step.stop", "interaction.completed":
-		return true
-	case "step.delta":
-		var delta geminiInteractDelta
-		if json.Unmarshal(msg.RawDelta, &delta) != nil {
-			return false
-		}
-		return extractGeminiThoughtDelta(delta) != "" || delta.Signature != "" || len(delta.Arguments) > 2 ||
-			isGeminiMediaContentType(delta.Type) || strings.HasSuffix(delta.Type, "_annotation_delta")
-	default:
-		return false
-	}
 }
 
 func streamTruncatedError(protocol llm.Protocol, detail string) *llm.ProtocolError {
@@ -1020,6 +1109,9 @@ func validateToolCallIdentity(protocol llm.Protocol, callID, name string) error 
 	if strings.TrimSpace(name) == "" {
 		return invalidToolCallError(protocol, "upstream tool call missing required tool name")
 	}
+	if domain.ValidateNativeStrings(callID, name) != nil {
+		return invalidToolCallError(protocol, "upstream tool identity contains NUL")
+	}
 	return nil
 }
 
@@ -1048,10 +1140,11 @@ func errorMetaFromBody(eb *errorBody) upstreamErrorMeta {
 		return upstreamErrorMeta{}
 	}
 	return upstreamErrorMeta{
-		code:                     formatErrorCode(eb),
+		code:                     selectErrorCode(eb),
 		errType:                  sanitizeErrorCode(eb.Type),
 		param:                    extractErrorParam(eb),
 		message:                  eb.Message,
+		contextTextExcluded:      excludesContextTextFallback(eb),
 		encryptedContentRejected: isExactEncryptedContentRejection(eb),
 	}
 }
@@ -1074,24 +1167,24 @@ func isExactEncryptedContentRejection(eb *errorBody) bool {
 
 func streamProtocolError(protocol llm.Protocol, eb *errorBody, errCtx errorClassificationCtx) *llm.ProtocolError {
 	meta := errorMetaFromBody(eb)
-	meta.message = sanitizeErrorMessage(meta.message)
-	if meta.message == "" {
-		meta.message = "upstream stream reported an error"
-	}
-	return classifyRejection(protocol, 0, meta, errCtx)
+	contextWindowExceeded := isContextWindowExceededError(0, meta)
+	meta.code = sanitizeErrorCode(meta.code)
+	meta.message = cmp.Or(sanitizeErrorMessage(meta.message), "upstream stream reported an error")
+	return classifyRejection(protocol, 0, meta, errCtx, contextWindowExceeded)
 }
 
 func parseProtocolError(protocol llm.Protocol, statusCode int, body []byte, errCtx errorClassificationCtx) *llm.ProtocolError {
 	meta, hasPayload := extractUpstreamError(body)
-	if meta.message == "" {
-		meta.message = http.StatusText(statusCode)
-	}
-	meta.message = sanitizeErrorMessage(meta.message)
+	contextWindowExceeded := isContextWindowExceededError(statusCode, meta)
+	meta.code = sanitizeErrorCode(meta.code)
+	meta.message = cmp.Or(sanitizeErrorMessage(meta.message), http.StatusText(statusCode))
+	errCtx.responseStarted = errCtx.responseStarted ||
+		(errCtx.bodyIncomplete && (statusCode == http.StatusTooManyRequests || contextWindowExceeded))
 	if protocol.IsResponses() && !errCtx.responseStarted &&
-		(meta.code != "" || statusCode == http.StatusTooManyRequests && hasPayload) {
+		(meta.code != "" || (hasPayload && (statusCode == http.StatusTooManyRequests || contextWindowExceeded))) {
 		errCtx.responseStarted = responsesErrorMayHaveOutput(body)
 	}
-	return classifyRejection(protocol, statusCode, meta, errCtx)
+	return classifyRejection(protocol, statusCode, meta, errCtx, contextWindowExceeded)
 }
 
 func isPresentJSONValue(raw jsontext.Value) bool {
@@ -1099,7 +1192,7 @@ func isPresentJSONValue(raw jsontext.Value) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
-func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamErrorMeta, errCtx errorClassificationCtx) *llm.ProtocolError {
+func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamErrorMeta, errCtx errorClassificationCtx, contextWindowExceeded bool) *llm.ProtocolError {
 	continued := protocol == llm.ProtocolGeminiInteractions && errCtx.hasContinuation && !errCtx.responseStarted
 	continuationExpired := continued && isInteractionExpired(statusCode, meta.code, meta.param, meta.message)
 	explicitRejection := !errCtx.responseStarted && (statusCode == 0 || statusCode == http.StatusBadRequest)
@@ -1113,14 +1206,59 @@ func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamError
 		StatusCode:               statusCode,
 		Protocol:                 protocol,
 		Code:                     meta.code,
+		ErrorType:                meta.errType,
+		ErrorParam:               sanitizeErrorCode(meta.param),
 		Message:                  meta.message,
 		Retryable:                retryable,
 		ContinuationExpired:      continuationExpired,
 		ContinuationUnsupported:  continuationUnsupported,
 		EncryptedContentRejected: encryptedContentRejected,
-		ContextWindowExceeded:    isContextWindowExceededError(statusCode, meta.code, meta.message),
+		ContextWindowExceeded:    contextWindowExceeded,
 		OutcomeUncertain:         errCtx.responseStarted,
 	}
+}
+
+// parseRetryAfterHeader parses an HTTP Retry-After header containing either
+// non-negative integer delay-seconds or an HTTP-date (RFC 1123 / RFC 850 / ANSIC).
+func parseRetryAfterHeader(raw string) (time.Duration, *time.Time) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	allDigits := true
+	for _, r := range trimmed {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		secs, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil || secs < 0 {
+			return 0, nil
+		}
+		if secs > int64(maxRetryAfterHeaderDuration/time.Second) {
+			return maxRetryAfterHeaderDuration, nil
+		}
+		return time.Duration(secs) * time.Second, nil
+	}
+	if ts, err := http.ParseTime(trimmed); err == nil {
+		utc := ts.UTC()
+		return 0, &utc
+	}
+	return 0, nil
+}
+
+func extractResponseRequestID(h http.Header) string {
+	if h == nil {
+		return ""
+	}
+	for _, key := range []string{"x-request-id", "x-oai-request-id", "request-id", "cf-ray"} {
+		if val := sanitizeErrorCode(h.Get(key)); val != "" {
+			return val
+		}
+	}
+	return ""
 }
 
 // A code-less 429 can still carry output in an object or non-empty batch.
@@ -1154,7 +1292,8 @@ func extractUpstreamError(body []byte) (upstreamErrorMeta, bool) {
 		// A scalar or plain-text gateway message carries no structured output.
 		return upstreamErrorMeta{message: string(trimmed)}, false
 	}
-	return upstreamErrorMeta{message: string(trimmed)}, hasPayload
+	// Do not infer context-window exhaustion from malformed or unrecognized JSON containers.
+	return upstreamErrorMeta{message: string(trimmed), contextTextExcluded: true}, hasPayload
 }
 
 func extractErrorParam(eb *errorBody) string {
@@ -1180,25 +1319,29 @@ func extractErrorParam(eb *errorBody) string {
 	return found
 }
 
-func formatErrorCode(eb *errorBody) string {
+func selectErrorCode(eb *errorBody) string {
 	if eb == nil {
 		return ""
 	}
 	switch v := eb.Code.(type) {
 	case string:
-		if cleaned := sanitizeErrorCode(v); cleaned != "" {
-			return cleaned
+		if sanitizeErrorCode(v) != "" {
+			return v
 		}
 	case float64:
-		if cleaned := sanitizeErrorCode(eb.Status); cleaned != "" {
-			return cleaned
+		if sanitizeErrorCode(eb.Status) != "" {
+			return eb.Status
 		}
 		return strconv.FormatInt(int64(v), 10)
 	}
-	if cleaned := sanitizeErrorCode(eb.Status); cleaned != "" {
-		return cleaned
+	if sanitizeErrorCode(eb.Status) != "" {
+		return eb.Status
 	}
-	return sanitizeErrorCode(eb.Type)
+	return eb.Type
+}
+
+func formatErrorCode(eb *errorBody) string {
+	return sanitizeErrorCode(selectErrorCode(eb))
 }
 
 func sanitizeErrorCode(raw string) string {
@@ -1397,38 +1540,125 @@ func hasContinuationRefAndExpiryPhrase(field, lowerMsg string) bool {
 	return false
 }
 
-func isContextWindowExceededError(status int, code, msg string) bool {
-	if status != 0 && status != http.StatusBadRequest && status != http.StatusRequestEntityTooLarge && status != http.StatusUnprocessableEntity {
+func excludesContextTextFallback(eb *errorBody) bool {
+	if eb == nil {
 		return false
 	}
-	lowerCode := strings.ToLower(code)
-	lowerMsg := strings.ToLower(msg)
-	for _, marker := range []string{
-		"context_length_exceeded",
-		"context_window_exceeded",
-		"input_token_limit_exceeded",
-		"prompt_too_long",
-	} {
-		if strings.Contains(lowerCode, marker) {
-			return true
+	if p := strings.TrimSpace(eb.Param); p != "" {
+		return !isAllowedContextField(p)
+	}
+	for _, d := range eb.Details {
+		for _, v := range d.FieldViolations {
+			if field := strings.TrimSpace(v.Field); field != "" && !isAllowedContextField(field) {
+				return true
+			}
 		}
 	}
-	for _, phrase := range []string{
-		"context length",
-		"context window",
-		"maximum context",
-		"prompt is too long",
-		"too many tokens",
-		"exceeds the maximum number of tokens",
-		"exceeds the maximum input token limit",
-		"input token count",
-		"reduce the length of the messages",
-	} {
-		if strings.Contains(lowerMsg, phrase) {
+	return false
+}
+
+func isAllowedContextField(field string) bool {
+	lower := strings.ToLower(strings.TrimSpace(field))
+	switch lower {
+	case "max_tokens", "max_output_tokens", "generation_config.max_output_tokens":
+		return true
+	}
+	for _, root := range []string{"input", "messages", "prompt"} {
+		if lower == root || strings.HasPrefix(lower, root+".") || strings.HasPrefix(lower, root+"[") {
 			return true
 		}
 	}
 	return false
+}
+
+func isContextWindowStatus(status int) bool {
+	return status == 0 ||
+		status == http.StatusBadRequest ||
+		status == http.StatusRequestEntityTooLarge ||
+		status == http.StatusUnprocessableEntity
+}
+
+func isContextWindowExceededError(status int, meta upstreamErrorMeta) bool {
+	if !isContextWindowStatus(status) {
+		return false
+	}
+	if isExactContextWindowCode(meta.code) {
+		return true
+	}
+	if meta.contextTextExcluded {
+		return false
+	}
+	return hasStrongContextWindowMessage(meta.message)
+}
+
+func isExactContextWindowCode(rawCode string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(rawCode))
+	if idx := strings.LastIndexByte(trimmed, '/'); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	switch trimmed {
+	case "context_length_exceeded", "context_window_exceeded", "input_token_limit_exceeded", "prompt_too_long":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasStrongContextWindowMessage(rawMessage string) bool {
+	msg := strings.ToLower(strings.Join(strings.Fields(rawMessage), " "))
+	if prefix, ok := strings.CutPrefix(msg, "error: "); ok {
+		msg = prefix
+	} else if prefix, ok := strings.CutPrefix(msg, "invalid request: "); ok {
+		msg = prefix
+	}
+	switch strings.TrimRight(msg, ".!") {
+	case "context window exceeded",
+		"context length exceeded",
+		"input length and max_tokens exceed context limit",
+		"input length and max_output_tokens exceed context limit",
+		"input and output tokens exceed the context window":
+		return true
+	}
+	return matchesOptionalLimitPair(contextPromptTooLongRe, msg) ||
+		matchesOptionalLimitPair(contextGeminiLimitRe, msg) ||
+		matchesContextLimitRequested(msg) ||
+		matchesContextLimitMessages(msg)
+}
+
+func matchesOptionalLimitPair(re *regexp.Regexp, msg string) bool {
+	m := re.FindStringSubmatch(msg)
+	if m == nil {
+		return false
+	}
+	if m[1] == "" && m[2] == "" {
+		return true
+	}
+	return m[1] != "" && m[2] != "" && exceedsTokenLimit(m[1], m[2])
+}
+
+func exceedsTokenLimit(actualRaw, limitRaw string) bool {
+	actual, err1 := strconv.ParseUint(actualRaw, 10, 64)
+	limit, err2 := strconv.ParseUint(limitRaw, 10, 64)
+	return err1 == nil && err2 == nil && limit > 0 && actual > limit
+}
+
+func matchesContextLimitRequested(msg string) bool {
+	m := contextLimitRequestedRe.FindStringSubmatch(msg)
+	if m == nil {
+		return false
+	}
+	limit, ok1 := strconv.ParseUint(m[1], 10, 64)
+	requested, ok2 := strconv.ParseUint(m[2], 10, 64)
+	input, ok3 := strconv.ParseUint(m[3], 10, 64)
+	output, ok4 := strconv.ParseUint(m[4], 10, 64)
+	return ok1 == nil && ok2 == nil && ok3 == nil && ok4 == nil &&
+		limit > 0 && input > 0 && input <= math.MaxUint64-output &&
+		requested == input+output && requested > limit
+}
+
+func matchesContextLimitMessages(msg string) bool {
+	m := contextLimitMessagesRe.FindStringSubmatch(msg)
+	return m != nil && exceedsTokenLimit(m[2], m[1])
 }
 
 func sanitizeErrorMessage(raw string) string {

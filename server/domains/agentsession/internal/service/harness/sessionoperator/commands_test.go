@@ -2,23 +2,39 @@ package sessionoperator
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
+
+func queuedClient(t *testing.T, turns *store.TurnStore, lease store.TurnLease, id string) store.TurnControl {
+	t.Helper()
+	view, err := turns.Inspect(t.Context(), lease.TurnKey)
+	if err != nil || len(view.Pending) == 0 || view.Pending[0].MessageID != id || view.Pending[0].Scope != store.ScopeClient {
+		t.Fatalf("expected queued client %q: %+v, %v", id, view, err)
+	}
+	return view.Pending[0]
+}
 
 func TestSettlementRequiresSuccessfulReceipt(t *testing.T) {
 	t.Parallel()
@@ -43,6 +59,143 @@ func TestSettlementRequiresSuccessfulReceipt(t *testing.T) {
 		if settled.CompletedTurnClock != nil || string(notice) != tc.result.Notice {
 			t.Fatalf("unexpected completion or notice for %+v: %+v %q", tc.result, settled, notice)
 		}
+	}
+}
+
+func TestFirstInputBindsOnlyTheSelectedWorkspace(t *testing.T) {
+	t.Parallel()
+	actor, conversation := uuid.NewV7(), uuid.NewV7()
+	view := store.ProviderView{
+		ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true,
+		ModelsJSON: []byte(`[{"id":"selected","context_window":256000}]`),
+	}
+	id := workspace.NewWorkspaceID().String()
+	limit := strings.Repeat("a", 4096)
+	for _, tc := range []struct {
+		name    string
+		id, dir *string
+		want    *domain.WorkspaceCwd
+	}{
+		{"unbound", nil, nil, nil},
+		{"default directory", &id, nil, &domain.WorkspaceCwd{EnvironmentID: id, Path: "."}},
+		{"exact path", &id, new("./project dir "), &domain.WorkspaceCwd{EnvironmentID: id, Path: "./project dir "}},
+		{"byte limit", &id, &limit, &domain.WorkspaceCwd{EnvironmentID: id, Path: limit}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &op.InputCommand{Text: "start", ProviderID: view.ID, Model: "selected", WorkspaceID: tc.id, WorkingDirectory: tc.dir}
+			cmd, err := newSubmission(uuid.NewV7().String(), 0, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := new(Operator).prepareFirstFromView(view, actor, conversation, &cmd); err != nil {
+				t.Fatal(err)
+			}
+			var queued turncontrol.Input
+			if err := json.Unmarshal([]byte(cmd.control.Payload), &queued); err != nil {
+				t.Fatal(err)
+			}
+			if queued.Actor != actor || queued.Conversation != conversation || queued.Settings == nil || queued.Settings.ProviderID != view.ID {
+				t.Fatalf("unexpected queued input: %+v", queued)
+			}
+			if err := queued.Settings.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if !agentcore.SameCwd(queued.Settings.Cwd, tc.want) {
+				t.Fatalf("queued workspace: got %+v, want %+v", queued.Settings.Cwd, tc.want)
+			}
+		})
+	}
+}
+
+func TestRejectInvalidOrLateWorkspaceBinding(t *testing.T) {
+	t.Parallel()
+	id := workspace.NewWorkspaceID().String()
+	for _, tc := range []struct {
+		name             string
+		clock            int64
+		id, dir          *string
+		field, violation string
+	}{
+		{"directory only", 0, nil, new("."), "workspace_id", apperr.ViolationRequired},
+		{"empty id", 0, new(""), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"wrong type", 0, new(llm.NewProviderID().String()), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"zero id", 0, new("wks_00000000000000000000000000"), nil, "workspace_id", apperr.ViolationInvalidFormat},
+		{"blank directory", 0, &id, new("  "), "working_directory", apperr.ViolationInvalidFormat},
+		{"nul", 0, &id, new("project\x00other"), "working_directory", apperr.ViolationInvalidFormat},
+		{"invalid UTF-8", 0, &id, new("\xff"), "working_directory", apperr.ViolationInvalidFormat},
+		{"byte overflow", 0, &id, new(strings.Repeat("a", 4095) + "\u00e9"), "working_directory", apperr.ViolationMaxLength},
+		{"late workspace", 1, &id, nil, "expected_turn_clock", apperr.ViolationConflict},
+		{"late directory", 1, nil, new("subdir"), "expected_turn_clock", apperr.ViolationConflict},
+		{"late reset", 1, new(""), new(""), "expected_turn_clock", apperr.ViolationConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := &op.InputCommand{Text: "start", WorkspaceID: tc.id, WorkingDirectory: tc.dir}
+			if tc.clock == 0 {
+				input.ProviderID = llm.NewProviderID()
+			}
+			_, err := newSubmission(uuid.NewV7().String(), tc.clock, input)
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+			_ = apperrtest.RequireViolation(t, err, tc.field, tc.violation)
+		})
+	}
+}
+
+func TestPATWithoutChatPermissionCannotOpenConversation(t *testing.T) {
+	t.Parallel()
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	id := workspace.NewWorkspaceID().String()
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, workspace.PermUse)
+	svc := New(nil, nil, nil, nil, nil)
+	for _, input := range []*op.InputCommand{
+		{Text: "start", ProviderID: llm.NewProviderID()},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkspaceID: &id},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkingDirectory: new(".")},
+		{Text: "start", ProviderID: llm.NewProviderID(), WorkspaceID: &id, WorkingDirectory: new("project")},
+	} {
+		got, err := svc.SubmitControl(pat, op.Submission{
+			TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(), Action: input,
+		})
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
+		if got != (op.Admission{}) {
+			t.Fatalf("PAT input returned a receipt: %+v", got)
+		}
+	}
+}
+
+func TestPendingOpeningRejectsPATCancellation(t *testing.T) {
+	t.Parallel()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	ctx := customerContext(t.Context(), tenant, actor)
+	unscopedPAT := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermProvidersRead)
+	pool := dbtest.NewFakeTransactor()
+	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
+		t.Fatal("PAT cancellation dispatched work")
+		return nil
+	}, nil)
+	for _, cwd := range []*domain.WorkspaceCwd{nil, {EnvironmentID: workspace.NewWorkspaceID().String(), Path: "."}} {
+		conversation, message := uuid.NewV7(), uuid.NewV7().String()
+		key, _, err := svc.target(ctx, tenant, actor, conversation.String(), message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := &domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model", Cwd: cwd}
+		raw, err := json.Marshal(turncontrol.Input{Text: "start", Settings: settings, Actor: actor, Conversation: conversation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: message, Payload: string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+		err = svc.StopTurn(unscopedPAT, tenant, actor, conversation.String(), message, nil)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
+		view, err := turns.Inspect(ctx, key)
+		if err != nil || view.Cancel != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != message || view.Pending[0].Payload != string(raw) {
+			t.Fatalf("PAT disturbed pending opening: %+v, %v", view, err)
+		}
+	}
+	if len(pool.ReadCalls)+len(pool.WriteCalls) != 0 {
+		t.Fatal("PAT cancellation reached storage")
 	}
 }
 
@@ -87,13 +240,13 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	if got, retryErr := svc.SubmitControl(ctx, req); retryErr != nil || got != want || wakes != 1 {
 		t.Fatalf("retry after ack: %+v, %v, wakes=%d", got, retryErr, wakes)
 	}
-	if more, err := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); err != nil || more {
+	if more, err := turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); err != nil || more {
 		t.Fatalf("duplicate queued: more=%t, err=%v", more, err)
 	}
 	// A concurrent retry can reach the final CAS with a pre-admission version.
@@ -107,6 +260,7 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 		&op.InputCommand{Text: "different", ProviderID: input.ProviderID},
 		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, Model: settings.Model},
 		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, ServiceTier: new(llm.ServiceTierDefault)},
+		&op.InputCommand{Text: input.Text, ProviderID: input.ProviderID, WorkspaceID: new(workspace.NewWorkspaceID().String())},
 		&op.ProgressCommand{Text: input.Text},
 	} {
 		req.Action = action
@@ -122,6 +276,152 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	req.MessageID, req.Action = uuid.NewV7().String(), input
 	if got, failed := svc.SubmitControl(ctx, req); !errors.Is(failed, pool.InjectError) || got != (op.Admission{}) || wakes != 1 {
 		t.Fatalf("unadmitted input: %+v, %v, wakes=%d", got, failed, wakes)
+	}
+}
+
+func TestAnswerBindsSubmissionClockOnlyToQueuedCopy(t *testing.T) {
+	t.Parallel()
+	answer := &op.AnswerCommand{AskID: 1, ExpectedTurnClock: 99, Response: op.AskResponse{
+		Answers: map[string]op.QuestionAnswer{"q": {Skipped: true}},
+	}}
+	cmd, err := newSubmission("answer", 3, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.encodeInput(turncontrol.Input{Answer: cmd.answer}); err != nil {
+		t.Fatal(err)
+	}
+	var queued turncontrol.Input
+	if err = json.Unmarshal([]byte(cmd.control.Payload), &queued); err != nil {
+		t.Fatal(err)
+	}
+	if answer.ExpectedTurnClock != 99 || queued.Answer == nil || queued.Answer.ExpectedTurnClock != 3 {
+		t.Fatal("admission changed the caller's answer or trusted its nested clock")
+	}
+	answer.ExpectedTurnClock = 0
+	retry, err := newSubmission("answer", 3, answer)
+	if err != nil || retry.control.Intent != cmd.control.Intent {
+		t.Fatal("nested clock changed receipt identity")
+	}
+}
+
+func TestAnswerRetryRequiresSameOwnerTurnAndResponse(t *testing.T) {
+	t.Parallel()
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	ctx := customerContext(t.Context(), tenant, actor)
+	pool := dbtest.NewFakeTransactor()
+	pool.InjectError = errors.New("revision unavailable")
+	wakes := 0
+	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
+		wakes++
+		return nil
+	}, nil)
+	answer := &op.AnswerCommand{AskID: 1, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{
+		"z": {Skipped: true}, "a": {UserNote: new("original")},
+	}}}
+	req := op.Submission{
+		TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(),
+		ExpectedTurnClock: 3, Action: answer,
+	}
+	key, id, err := svc.target(ctx, tenant, actor, req.ConversationID, req.MessageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := newSubmission(id, req.ExpectedTurnClock, answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = first.encodeInput(turncontrol.Input{Answer: first.answer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = turns.AdmitControl(ctx, key, "", first.control); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermProvidersRead), req)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	answer.Response.Answers = map[string]op.QuestionAnswer{"a": {UserNote: new("original")}, "z": {Skipped: true}}
+	req.ExpectedTurnClock++
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	req.ExpectedTurnClock--
+	answer.ExpectedRevertClock++
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	answer.ExpectedRevertClock--
+	answer.Response.Answers["a"] = op.QuestionAnswer{UserNote: new("different")}
+	_, err = svc.SubmitControl(ctx, req)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+	if wakes != 0 || len(pool.ReadCalls)+len(pool.WriteCalls) != 0 {
+		t.Fatal("retry bypassed receipt identity or authorization")
+	}
+	answer.Response.Answers["a"] = op.QuestionAnswer{UserNote: new("original")}
+	if got, err := svc.SubmitControl(ctx, req); !errors.Is(err, pool.InjectError) || got != (op.Admission{}) ||
+		len(pool.ReadCalls) != 1 || pool.ReadCalls[0] != tenant || len(pool.WriteCalls) != 0 || wakes != 0 {
+		t.Fatal("an unverifiable receipt must not authorize a wakeup")
+	}
+
+	pg := conversationPool(t)
+	t.Run("receipt checks only the current revision", func(t *testing.T) {
+		// No form or provider exists here. Revalidating either, or matching
+		// the live turn instead of the admitted clock, would reject this retry.
+		checked := New(pg, svc.store, turns, svc.enqueue, nil)
+		var current domain.Session
+		if err := pg.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+			var err error
+			current, _, err = svc.store.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{TenantID: tenant, ID: key.SessionID},
+				[]store.CommitInput{{Payload: domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "model"}}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := op.Admission{ConversationID: req.ConversationID, MessageID: id}
+		if got, err := checked.SubmitControl(ctx, req); err != nil || got != want || wakes != 1 {
+			t.Fatalf("exact retry: %+v, %v, wakes=%d", got, err, wakes)
+		}
+		if err := pg.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
+			_, err := svc.store.RevertTo(ctx, tx, store.RevertToParams{
+				TenantID: tenant, SessionID: key.SessionID, Fence: current.Fence(), TargetCommitIndex: 1,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := checked.SubmitControl(ctx, req)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+		wake, err := checked.finishAdmission(ctx, key, "", first, store.ErrTurnConflict)
+		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
+		if got != (op.Admission{}) || wake || wakes != 1 {
+			t.Fatal("a receipt from an earlier revision authorized a wakeup")
+		}
+	})
+}
+
+func TestStandaloneWritesDoNotAcquireAPredecessor(t *testing.T) {
+	t.Parallel()
+	svc := &Operator{}
+	create := &op.CreateAskCommand{Form: op.AskForm{Questions: []op.AskQuestion{{ID: "q", Question: "Continue?"}}}}
+	for _, tc := range []struct {
+		action op.Command
+		owner  string
+	}{
+		{&op.ProgressCommand{Text: "working"}, ""},
+		{create, ""},
+		{create, uuid.NewV7().String()},
+	} {
+		cmd, err := newSubmission(uuid.NewV7().String(), 1, tc.action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := cmd.control
+		adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: tc.owner != ""}}
+		if err = svc.prepareExistingFromAdmission(t.Context(), uuid.NewV7(), adm, tc.owner, &cmd); err != nil {
+			t.Fatal(err)
+		}
+		in, system, err := turncontrol.DecodeTurnControl(cmd.control)
+		if err != nil || system || in.Predecessor != "" || cmd.control != original {
+			t.Fatalf("%T acquired an owner or changed identity: %v", tc.action, err)
+		}
 	}
 }
 
@@ -162,7 +462,7 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, owner); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, owner), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Append(ctx, lease, owner, `{"request":1,"text":"reply"}`); err != nil {
@@ -183,6 +483,11 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 			if encodeErr := cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Predecessor: state.Current}); encodeErr != nil {
 				t.Fatal(encodeErr)
 			}
+		} else {
+			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: true}}
+			if prepareErr := reader.prepareExistingFromAdmission(ctx, tenant, adm, state.Current, &cmd); prepareErr != nil {
+				t.Fatal(prepareErr)
+			}
 		}
 		if _, queueErr := turns.AdmitControl(ctx, key, state.Current, cmd.control); queueErr != nil {
 			t.Fatal(queueErr)
@@ -195,12 +500,17 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	note := push(&op.ProgressCommand{Text: input.Text})
 	for _, id := range []string{joined.MessageID, second.MessageID} {
 		checkPage(id, id, 0, false)
-		if err = turns.Join(ctx, lease, id); err != nil {
+		if err = turns.Join(ctx, lease, queuedClient(t, turns, lease, id)); err != nil {
 			t.Fatal(err)
 		}
 		checkPage(id, owner, 1, false)
 	}
-	if err = turns.Consume(ctx, lease, note.MessageID, store.TurnResult{}); err != nil {
+	queuedNote := queuedClient(t, turns, lease, note.MessageID)
+	progress, system, decodeErr := turncontrol.DecodeTurnControl(queuedNote)
+	if decodeErr != nil || system || progress.Predecessor != owner || progress.IsFollowUp() || progress.IsInput() {
+		t.Fatalf("active progress lost its owner or became user input: %v", decodeErr)
+	}
+	if err = turns.Consume(ctx, lease, queuedNote, store.TurnResult{}); err != nil {
 		t.Fatal(err)
 	}
 	checkPage(note.MessageID, note.MessageID, 0, true)
@@ -209,7 +519,7 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil || independent.CompletedTurnClock != nil {
 		t.Fatalf("independent command: %+v, %v", independent, err)
 	}
-	if more, finishErr := turns.Finish(ctx, lease, owner, store.TurnResult{Clock: 1}); finishErr != nil || more {
+	if more, finishErr := turns.Finish(ctx, lease, store.TurnControl{MessageID: owner}, store.TurnResult{Clock: 1}); finishErr != nil || more {
 		t.Fatalf("finish: more=%t, err=%v", more, finishErr)
 	}
 	checkPage(joined.MessageID, owner, 1, true)
@@ -233,6 +543,16 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	writer := New(dbtest.NewFakeTransactor(), store.New(), turns, func(context.Context, domain.WakeupRequest) error {
 		return errors.New("already consumed input must not wake another turn")
 	}, nil)
+	retryNote := op.Submission{
+		TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: note.MessageID,
+		ExpectedTurnClock: 1, Action: &op.ProgressCommand{Text: input.Text},
+	}
+	if got, retryErr := writer.SubmitControl(ctx, retryNote); retryErr != nil || got.MessageID != note.MessageID {
+		t.Fatalf("progress retry after owner finished: %+v, %v", got, retryErr)
+	}
+	retryNote.Action = &op.ProgressCommand{Text: "changed"}
+	_, err = writer.SubmitControl(ctx, retryNote)
+	_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
 	req := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: joined.MessageID, ExpectedTurnClock: 1, Action: input}
 	if got, retryErr := writer.SubmitControl(ctx, req); retryErr != nil || got.MessageID != joined.MessageID {
 		t.Fatalf("lost predecessor after finish: %+v, %v", got, retryErr)
@@ -246,7 +566,10 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := client.Key("agentsession:{" + tenant.String() + ":" + key.SessionID.String() + "}")
+	base, err := turns.StateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = raw.Do(ctx, raw.B().Del().Key(base+":receipt:"+owner, base+":stream:"+owner).Build()).Error(); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +598,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, owner); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, owner), -1); err != nil {
 		t.Fatal(err)
 	}
 	control := store.TurnControl{MessageID: joined, ExpectedTurnClock: 1, Payload: `{}`}
@@ -286,7 +609,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, state.Current, control); err != nil {
 		t.Fatal(err)
 	}
-	if err = turns.Join(ctx, lease, joined); err != nil {
+	if err = turns.Join(ctx, lease, queuedClient(t, turns, lease, joined)); err != nil {
 		t.Fatal(err)
 	}
 	// Finish before subscribing. The last frame cannot fit in the first page.
@@ -296,7 +619,7 @@ func TestWatchTurnDrainsJoinedFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = turns.Finish(ctx, lease, owner, store.TurnResult{Clock: 1, Code: apperr.CodeRPCCanceled}); err != nil {
+	if _, err = turns.Finish(ctx, lease, store.TurnControl{MessageID: owner}, store.TurnResult{Clock: 1, Code: apperr.CodeRPCCanceled}); err != nil {
 		t.Fatal(err)
 	}
 	reader := New(nil, nil, turns, nil, nil)
@@ -329,7 +652,7 @@ func TestWatchTurnExpiresDuringDelivery(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, id); err != nil {
+	if _, err = turns.AckAndInspect(ctx, lease, queuedClient(t, turns, lease, id), -1); err != nil {
 		t.Fatal(err)
 	}
 	if err = turns.Append(ctx, lease, id, `{"request":1,"text":"last"}`); err != nil {
@@ -346,11 +669,14 @@ func TestWatchTurnExpiresDuringDelivery(t *testing.T) {
 			t.Fatalf("unexpected delivery: %+v", event)
 		}
 		delivered = true
-		if _, finishErr := turns.Finish(ctx, lease, id, store.TurnResult{Clock: 1}); finishErr != nil {
+		if _, finishErr := turns.Finish(ctx, lease, store.TurnControl{MessageID: id}, store.TurnResult{Clock: 1}); finishErr != nil {
 			return finishErr
 		}
 		// Simulate the retention window elapsing while the consumer holds this frame.
-		base := client.Key("agentsession:{" + key.TenantID.String() + ":" + key.SessionID.String() + "}")
+		base, keyErr := turns.StateKey(key)
+		if keyErr != nil {
+			return keyErr
+		}
 		return raw.Do(ctx, raw.B().Del().Key(base+":receipt:"+id, base+":stream:"+id).Build()).Error()
 	})
 	if !delivered || ctx.Err() != nil {
@@ -375,7 +701,8 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	if err = turns.Ack(ctx, lease, first.MessageID); err != nil {
+	firstEntry := queuedClient(t, turns, lease, first.MessageID)
+	if _, err = turns.AckAndInspect(ctx, lease, firstEntry, -1); err != nil {
 		t.Fatal(err)
 	}
 	late := store.TurnControl{MessageID: uuid.NewV7().String(), ExpectedTurnClock: 1, Payload: `{"text":"late"}`}
@@ -393,10 +720,10 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 		t.Fatalf("original receipt obscured by cancellation: wake=%t, %v", wake, retryErr)
 	}
 	view, err := turns.Inspect(ctx, key)
-	if err != nil || view.Stop == nil || len(view.Pending) != 0 || view.MessageID != first.MessageID {
+	if err != nil || view.Cancel == nil || len(view.Pending) != 0 || view.MessageID != first.MessageID || view.Version != firstEntry.Version+1 {
 		t.Fatalf("stop target changed: %+v, %v", view, err)
 	}
-	if _, err = turns.Finish(ctx, lease, first.MessageID, store.TurnResult{Code: apperr.CodeRPCCanceled}); err != nil {
+	if _, err = turns.Finish(ctx, lease, first, store.TurnResult{Code: apperr.CodeRPCCanceled}); err != nil {
 		t.Fatal(err)
 	}
 	state, err = turns.CheckAdmission(ctx, key, late)
@@ -406,11 +733,15 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, state.Current, late); err != nil {
 		t.Fatal(err)
 	}
-	if err = turns.Cancel(ctx, key, first.MessageID, *view.Stop); !errors.Is(err, store.ErrTurnConflict) {
+	if err = turns.Cancel(ctx, key, first.MessageID, view.Cancel.Reason); !errors.Is(err, store.ErrTurnConflict) {
 		t.Fatalf("late stop matched the next input: %v", err)
 	}
 	view, err = turns.Inspect(ctx, key)
-	if err != nil || view.Stop != nil || len(view.Pending) != 1 || view.Pending[0] != late {
+	if err != nil || view.Cancel != nil || len(view.Pending) != 1 || view.Pending[0].Raw == "" {
+		t.Fatalf("next input snapshot: %+v, %v", view, err)
+	}
+	late.Scope, late.Raw, late.Version = store.ScopeClient, view.Pending[0].Raw, view.Version
+	if view.Pending[0] != late {
 		t.Fatalf("next input disturbed: %+v, %v", view, err)
 	}
 }

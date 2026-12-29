@@ -155,6 +155,18 @@ message RefreshModelCatalogResponse {
   int32 filled_context_windows = 2;
 }
 
+// ProbeAcpProviderRequest probes a saved ACP provider over its bound workspace to discover config options.
+message ProbeAcpProviderRequest {
+  string provider_id = 1;
+  // Optional working directory relative to the bound workspace root (defaults to ".").
+  string working_directory = 2;
+}
+
+// ProbeAcpProviderResponse returns the updated ACP provider with refreshed cached_config_options.
+message ProbeAcpProviderResponse {
+  LlmProvider provider = 1;
+}
+
 // LlmProviderService manages tenant-scoped LLM provider configurations and connectivity probes.
 service LlmProviderService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
@@ -180,7 +192,9 @@ service LlmProviderService {
     };
   }
 
-  // ListProviders returns keyset-paginated tenant-scoped LLM providers.
+  // ListProviders orders tenant providers by created_at DESC, id DESC.
+  // Pages do not form a snapshot: inserts, deletions and changes to filter
+  // membership may affect subsequent pages.
   rpc ListProviders(ListProvidersRequest) returns (ListProvidersResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {
@@ -234,6 +248,16 @@ service LlmProviderService {
 
   // RefreshModelCatalog fetches and saves the model catalog using the provider's stored configuration.
   rpc RefreshModelCatalog(RefreshModelCatalogRequest) returns (RefreshModelCatalogResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "llmrequests:providers:write"
+    };
+  }
+
+  // ProbeAcpProvider connects to the bound workspace daemon, runs an ACP initialize/session probe, and caches discovered config options.
+  rpc ProbeAcpProvider(ProbeAcpProviderRequest) returns (ProbeAcpProviderResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT

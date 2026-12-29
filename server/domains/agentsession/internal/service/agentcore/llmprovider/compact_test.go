@@ -2,13 +2,15 @@ package llmprovider
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 func geminiStep() *step {
@@ -18,268 +20,195 @@ func geminiStep() *step {
 	return s
 }
 
-func TestCompactRetainedGeminiFinal(t *testing.T) {
-	t.Parallel()
-	s := geminiStep()
-	s.Settings.ProviderID = llm.NewProviderID()
-	text := func(v string) []domain.MessagePart {
-		return []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: v}}
+func freshHandoff(t *testing.T, s *step, rows []domain.CommitRecord) domain.CompactionHandoffPayload {
+	t.Helper()
+	s.Session.HeadCommitIndex = rows[len(rows)-1].CommitIndex
+	plan, err := s.planTrim(t.Context(), rows)
+	if err != nil || !plan.hasBusiness || !plan.fresh || plan.point.Prefix == nil || plan.point.ReplayBoundary == nil || plan.point.Summary != "" {
+		t.Fatalf("expected newly closed history: business=%t fresh=%t, %v", plan.hasBusiness, plan.fresh, err)
 	}
+	if err := plan.point.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return plan.point
+}
+
+func TestCompactGeminiFinalAndActiveCommentary(t *testing.T) {
+	t.Parallel()
 	native := llm.UnknownItem{
-		Protocol: s.Settings.Protocol, Text: "answer",
+		Protocol: llm.ProtocolGeminiInteractions, Text: "answer",
 		Raw: []byte(`{"type":"model_output","signature":"out","content":[{"type":"text","text":"answer","annotations":[{"id":1}]}]}`),
 	}
-	answer, final, err := s.unknownPayload(native, llm.FinishReasonStop)
-	if err != nil || !final {
-		t.Fatalf("native stop: %T, %v", answer, err)
-	}
-	log := s.requestLog(s.profile, s.Settings.Model, llm.Usage{}, 0, 0)
-	rows := appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: text(strings.Repeat("old ", 128))})
-	rows = appendReplayGroup(t, rows, domain.AssistantFinalPayload{Parts: text("done")}, domain.CompletedSuccessPayload{}, log)
-	rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: text("question")})
-	rows = appendReplayGroup(t, rows, answer, domain.CompletedSuccessPayload{}, log)
-	t.Run("answered", func(t *testing.T) {
-		checkRetainedGeminiFinal(t, s, rows, native, 0)
-	})
-	rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: text("next")})
-	// The same native output can be commentary. A second batch consumes
-	// the first exchange without answering the new question.
-	call := llm.ToolCallItem{CallID: "a", Name: "read", Arguments: []byte(`{}`)}
-	next := llm.ToolCallItem{CallID: "b", Name: "list", Arguments: []byte(`{}`)}
-	for _, output := range [][]llm.InputItem{{native, call}, {next}} {
-		parts, calls, _, collectErr := s.collectOutput(output, llm.FinishReasonToolCalls)
-		if collectErr != nil {
-			t.Fatal(collectErr)
+	for _, toolCount := range []int{1, 2} {
+		s := geminiStep()
+		answer, err := s.unknownPayload(native, llm.FinishReasonStop)
+		if _, final := answer.(domain.AssistantFinalPayload); err != nil || !final {
+			t.Fatalf("native stop: %T, %v", answer, err)
+		}
+		log := s.requestLog(s.profile, llm.StreamResult{Model: s.Settings.Model}, s.digest)
+		rows := appendReplayGroup(t, appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: replayText("question")}), answer, domain.CompletedSuccessPayload{}, log)
+		closed := freshHandoff(t, s, rows)
+		if _, raw, mErr := domain.MarshalCommitPayload(closed); mErr != nil || len(closed.RetainedItems) != 0 || len(closed.Prefix.Items) != 2 || !strings.Contains(string(raw), native.Text) || strings.Contains(string(raw), "annotations") {
+			t.Fatalf("native final leaked opaque data or kept active work: %s, %v", raw, mErr)
+		}
+		rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText("next")})
+		out := make([]llm.InputItem, 1, 1+toolCount)
+		out[0] = native
+		for i := range toolCount {
+			out = append(out, llm.ToolCallItem{CallID: fmt.Sprintf("c%d", i), Name: "read", Arguments: []byte(`{}`)})
+		}
+		parts, calls, err := s.collectOutput(out, llm.FinishReasonToolCalls)
+		if err != nil || len(calls) != toolCount {
+			t.Fatalf("tool output: %+v, %v", calls, err)
 		}
 		rows = appendReplayGroup(t, rows, append(parts, domain.PendingToolsSnapshotPayload{Calls: calls}, log)...)
-		result := domain.CompletedToolPayload{Call: calls[0].ToolCall(), Result: domain.ToolResult{Output: []byte(`"ok"`)}}
-		rows = appendReplayGroup(t, rows, result, domain.PendingToolsSnapshotPayload{})
-	}
-	t.Run("followed by tools", func(t *testing.T) {
-		checkRetainedGeminiFinal(t, s, rows, native, 2)
-	})
-}
-
-func checkRetainedGeminiFinal(t *testing.T, s *step, rows []domain.CommitRecord, native llm.UnknownItem, pending int) {
-	t.Helper()
-	w, media, err := s.compactWindow(&windowHistory{records: rows})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(w.items[3], native) || pending != 0 && !reflect.DeepEqual(w.items[5], native) {
-		t.Fatal("answer and tool commentary must replay as the same signed native item")
-	}
-	small := s.profile
-	small.Model.ID = "summary"
-	small.Model.ContextWindow = new(estimateText(summaryInstruction) + estimateItems(w.items[:2]) + 2)
-	opts := compactOptions{resume: pending != 0}
-	first, err := s.prepareSummary(w, small, opts)
-	if err != nil || first.consumed != 2 {
-		t.Fatalf("first slice: %d, %v", first.consumed, err)
-	}
-	tail, err := encodeTail(w, first.consumed, media)
-	if err != nil {
-		t.Fatal(err)
-	}
-	point := domain.CompactionSummaryPayload{Summary: "older", RetainedItems: tail.items, PendingSuffix: tail.PendingSuffix}
-	var decision domain.CommitPayload = domain.CompletedSuccessPayload{}
-	if opts.resume {
-		decision = domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
-	}
-	checkpoint := appendReplayGroup(t, rows, point, decision, s.requestLog(small, small.Model.ID, llm.Usage{}, 0, 0))[len(rows):]
-	restored, _, err := s.compactWindow(&windowHistory{records: checkpoint})
-	if err != nil || !reflect.DeepEqual(restored.items[1:], w.items[2:]) {
-		t.Fatalf("native answer unavailable after first slice: %v", err)
-	}
-	second, err := s.prepareSummary(restored, small, opts)
-	if err != nil || second.consumed != 3 || restored.pending() != pending {
-		t.Fatalf("second slice must consume the answer but not the next question: %d, %v", second.consumed, err)
-	}
-
-	// Switch models on the same provider, then read the saved portable checkpoint.
-	r := Replay{target: *s, history: windowHistory{records: checkpoint}}
-	target := &r.target
-	target.Checkpoint = checkpoint[0]
-	target.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, checkpoint)
-	target.Settings.Model, target.profile.Model.ID = "other", "other"
-	switched, err := r.Checkpoint(t.Context(), false, nil)
-	if err != nil || !domain.IsTransparentSwitchCheckpoint(switched.Payload) {
-		t.Fatalf("model switch: %T, %v", switched.Payload, err)
-	}
-	group := []domain.CommitPayload{target.Settings, switched.Payload}
-	if opts.resume {
-		group = append(group, decision)
-	}
-	saved := appendReplayGroup(t, checkpoint, group...)[len(checkpoint):]
-	target.Checkpoint = saved[1]
-	portable, _, err := target.compactWindow(&windowHistory{records: saved[1:]})
-	if err != nil {
-		t.Fatalf("restore switch checkpoint: %v", err)
-	}
-	if !reflect.DeepEqual(portable.items[2], llm.MessageItem{Role: llm.RoleAssistant, Phase: llm.MessagePhaseFinal, Text: native.Text}) {
-		t.Fatalf("portable answer: %+v", portable.items[2])
-	}
-	after, err := target.prepareSummary(portable, small, opts)
-	if err != nil || after.consumed != 3 || portable.pending() != pending || !reflect.DeepEqual(after.request.Input, second.request.Input) {
-		t.Fatalf("summary after switch: consumed=%d pending=%d input=%+v, %v", after.consumed, portable.pending(), after.request.Input, err)
-	}
-	if pending != 0 {
-		direct, err := target.projectWindow(rows, "", nil)
-		if err != nil || portable.compactable() != 3 || len(portable.items) != 9 || !reflect.DeepEqual(portable.items[5:], direct.items[6:]) ||
-			!reflect.DeepEqual(portable.portableTools, map[int]bool{5: false, 6: true, 7: false, 8: true}) {
-			t.Fatalf("switch changed the unanswered tool batches: %+v, %v", portable, err)
+		for i, call := range slices.Backward(calls) {
+			rows = appendReplayGroup(t, rows, domain.CompletedToolPayload{Call: call.ToolCall(), Result: domain.ToolResult{Output: []byte(`"ok"`)}}, domain.PendingToolsSnapshotPayload{Calls: calls[:i]})
+		}
+		p := freshHandoff(t, s, rows)
+		wantRetained := 1 + 2*toolCount
+		if len(p.RetainedItems) != wantRetained || p.PendingItems != wantRetained || len(p.ReplayBoundary.NativeFinals) != 0 || len(p.ReplayBoundary.Questions) != 0 {
+			t.Fatalf("toolCount=%d: commentary not kept with exchange: %+v", toolCount, p)
+		}
+		saved := appendReplayGroup(t, rows, p, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest})[len(rows):]
+		s.Checkpoint = saved[0]
+		if w, wErr := s.projectResolved(t.Context(), replayInput{records: saved}); wErr != nil || w.pending() != wantRetained || !reflect.DeepEqual(w.items[len(w.items)-wantRetained], native) {
+			t.Fatalf("toolCount=%d: same-origin commentary lost native data: %+v, %v", toolCount, w, wErr)
+		}
+		s.Settings.Model, s.profile.Model.ID = "other", "other"
+		if input, cpErr := replayTarget(s, saved).Checkpoint(t.Context(), false, nil, saved[0].CommitIndex); cpErr != nil || input.Payload != nil {
+			t.Fatalf("portable replay wrote switch checkpoint: %T, %v", input.Payload, cpErr)
+		}
+		portable, err := s.projectResolved(t.Context(), replayInput{records: saved})
+		base := len(portable.items) - wantRetained
+		wantTools := make(map[int]bool, 2*toolCount)
+		for i := range toolCount {
+			wantTools[base+1+i], wantTools[base+1+toolCount+i] = false, true
+		}
+		if err != nil || portable.pending() != wantRetained || base < 0 {
+			t.Fatalf("portable replay: %+v, %v", portable, err)
+		}
+		if msg, ok := portable.items[base].(llm.MessageItem); !ok || msg.Role != llm.RoleAssistant || msg.Text != native.Text || msg.Phase == llm.MessagePhaseFinal || !reflect.DeepEqual(portable.portableTools, wantTools) {
+			t.Fatalf("toolCount=%d: portable commentary or tool pairing changed: %+v", toolCount, portable)
 		}
 	}
 }
 
-func TestCompactUnansweredTurn(t *testing.T) {
+func TestCompactUnconsumedQuestions(t *testing.T) {
 	t.Parallel()
-	s := geminiStep()
-	text := func(v string) []domain.MessagePart {
-		return []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: v}}
-	}
-	comment, _, payloadErr := s.unknownPayload(llm.UnknownItem{Text: "checking", Raw: []byte(`{"type":"model_output","signature":"out","content":"checking"}`)}, llm.FinishReasonToolCalls)
-	if payloadErr != nil {
-		t.Fatal(payloadErr)
-	}
-	batch := switchHistory()[2:]
-	for i := range batch {
-		batch[i].CommitIndex += 3
-	}
-	batch[0].PartIndex = 1
-	s.Usage = domain.CommitRecord{CommitIndex: 6, PartIndex: 2, Payload: s.requestLog(s.profile, "main", llm.Usage{TotalTokens: new(int64(73))}, 0, 0)}
-	rows := make([]domain.CommitRecord, 0, 7+len(batch))
-	rows = append(rows,
-		domain.CommitRecord{CommitIndex: 1, Payload: domain.UserMessagePayload{Parts: text("old")}},
-		domain.CommitRecord{CommitIndex: 2, Payload: domain.AssistantFinalPayload{Parts: text("answered")}},
-		domain.CommitRecord{CommitIndex: 3, Payload: domain.UserMessagePayload{Parts: text("question")}},
-		domain.CommitRecord{CommitIndex: 4, Payload: domain.ProgressNotePayload{Message: "saved"}},
-		domain.CommitRecord{CommitIndex: 5, Payload: domain.AssistantCommentaryPayload{Parts: text("starting")}},
-		domain.CommitRecord{CommitIndex: 6, Payload: comment}, batch[0], s.Usage)
-	rows = append(rows, batch[1:]...)
-	for _, open := range [][]domain.CommitRecord{rows[2:5], append([]domain.CommitRecord{rows[2]}, rows[5:10]...)} {
-		live, err := s.projectWindow(open, "", nil)
-		if err != nil || s.canAutoCompact(live) || len(live.items) == 0 || !reflect.DeepEqual(live.items[0], llm.MessageItem{Role: llm.RoleUser, Text: "question"}) {
-			t.Fatalf("unanswered request alone: %+v, %v", live, err)
+	for _, qCount := range []int{1, 3} {
+		s := switchStep()
+		log := s.requestLog(s.profile, llm.StreamResult{Model: "main"}, s.digest)
+		rows := appendReplayGroup(t, appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: replayText("old")}), domain.AssistantFinalPayload{Parts: replayText("answered")}, domain.CompletedSuccessPayload{}, log)
+		priorPos := rows[len(rows)-1].Pos()
+		wantQ, wantProg := make([]int, 0, qCount), make([]int, 0, qCount-1)
+		for i := range qCount {
+			if i > 0 {
+				wantProg = append(wantProg, len(wantQ)+len(wantProg))
+				rows = appendReplayGroup(t, rows, domain.ProgressNotePayload{Message: "same"})
+			}
+			wantQ = append(wantQ, len(wantQ)+len(wantProg))
+			rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText("same")})
 		}
-		if _, _, err := s.compactWindow(&windowHistory{records: open}); !errors.Is(err, errNoCompactableHistory) {
-			t.Errorf("summary of an unanswered turn: %v", err)
+		failure := domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonUpstreamFailed, Message: "failed"}
+		// A usage receipt records an attempt, not consumption. This also holds
+		// when unfinished assistant output precedes the pending questions.
+		start := len(rows) - len(wantQ) - len(wantProg)
+		open := appendReplayGroup(t, slices.Clone(rows[:start]), domain.AssistantCommentaryPayload{Parts: replayText("working")}, log)
+		for _, input := range rows[start:] {
+			open = appendReplayGroup(t, open, input.Payload)
 		}
-	}
-	w, media, err := s.compactWindow(&windowHistory{records: rows})
-	if err != nil || w.pending() != 6 || w.metered != 8 {
-		t.Fatalf("unconsumed batch and follow-up: %+v, %v", w, err)
-	}
-	if room, _, roomErr := s.remainingWindow(w); roomErr != nil || room != 1024-73-estimateItems(w.items[8:]) {
-		t.Fatalf("measured prefix charged twice: room=%d, %v", room, roomErr)
-	}
-	part, err := s.prepareSummary(w, s.profile, compactOptions{automatic: true, resume: true})
-	if err != nil || part.consumed != 2 || len(part.request.Input) != 2 || part.replayLimit != 1024-1-estimateItems(w.items[2:]) {
-		t.Fatalf("summary consumed %d, input=%v limit=%d, %v", part.consumed, part.request.Input, part.replayLimit, err)
-	}
-	tail, err := encodeTail(w, part.consumed, media)
-	if err != nil {
-		t.Fatal(err)
-	}
-	point := domain.CompactionSummaryPayload{Summary: "old answer", RetainedItems: tail.items, PendingSuffix: tail.PendingSuffix}
-	if err = point.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	rows = []domain.CommitRecord{
-		{CommitIndex: 11, Payload: point},
-		{CommitIndex: 11, PartIndex: 1, Payload: domain.CompletedSuccessPayload{}},
-		{CommitIndex: 11, PartIndex: 2, Payload: s.Usage.Payload},
-		{CommitIndex: 12, Payload: domain.AssistantFinalPayload{Parts: text("done")}},
-	}
-	again, err := s.projectWindow(rows[:3], "", nil)
-	if err != nil || !reflect.DeepEqual(again.items[1:], w.items[2:]) || again.pending() != 6 || s.canAutoCompact(again) {
-		t.Fatalf("checkpoint changed or reopened the unanswered turn: %+v, %v", again, err)
-	}
-	done, _, err := s.compactWindow(&windowHistory{records: rows})
-	if err != nil || done.pending() != 0 || !s.canAutoCompact(done) {
-		t.Fatalf("answer did not release the turn: %+v, %v", done, err)
-	}
-}
-
-func TestSummarySliceOutputRoom(t *testing.T) {
-	t.Parallel()
-	s := step{
-		profile: llm.ModelProfile{
-			Protocol: llm.ProtocolChatCompletions,
-			Model:    llm.ModelSpec{ID: "main", ContextWindow: new(int64(1024))},
-		},
-		Owner: &agentcore.Turn{},
-	}
-	w := replayWindow{processed: 4, items: []llm.InputItem{
-		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("abcd", 256)},
-		llm.MessageItem{Role: llm.RoleAssistant, Text: "one"},
-		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("efgh", 256)},
-		llm.MessageItem{Role: llm.RoleAssistant, Text: "two"},
-		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("ijkl", 512)},
-	}}
-	full := estimateText(summaryInstruction) + estimateItems(w.items[:w.processed])
-	for _, tc := range []struct {
-		protocol llm.Protocol
-		spare    int64
-		cut, cap int
-	}{
-		{llm.ProtocolChatCompletions, 0, 2, 0},
-		{llm.ProtocolChatCompletions, 64, 4, 64},
-		{llm.ProtocolResponses, 0, 2, 0},
-		{llm.ProtocolResponses, 15, 2, 0},
-		{llm.ProtocolResponses, 16, 4, 16},
-	} {
-		target := llm.ModelProfile{Protocol: tc.protocol, Model: llm.ModelSpec{
-			ID: "summary", ContextWindow: new(full + tc.spare), MaxOutputTokens: new(int64(128)),
-		}}
-		part, err := s.prepareSummary(w, target, compactOptions{automatic: true, resume: true})
-		if err != nil || part.consumed != tc.cut || len(part.request.Input) != tc.cut ||
-			part.request.MaxOutputTokens != tc.cap || (part.replayLimit > 0) != (tc.cut == w.processed) {
-			t.Errorf("%s with %d spare: cut=%d input=%d cap=%d replay=%d err=%v",
-				tc.protocol, tc.spare, part.consumed, len(part.request.Input), part.request.MaxOutputTokens, part.replayLimit, err)
+		before := freshHandoff(t, s, open)
+		failed := appendReplayGroup(t, open, failure, log)
+		parked := freshHandoff(t, s, failed)
+		if !parked.ReplayBoundary.Failed || !reflect.DeepEqual(parked.RetainedItems, before.RetainedItems) ||
+			!slices.Equal(parked.ReplayBoundary.Questions, before.ReplayBoundary.Questions) || len(parked.RetainedItems) != 1+len(wantQ)+len(wantProg) {
+			t.Fatalf("failure changed active work: before=%+v after=%+v", before, parked)
+		}
+		closed := freshHandoff(t, s, appendReplayGroup(t, failed, domain.CompletedSuccessPayload{}, log))
+		if len(closed.RetainedItems) != 0 || len(closed.Prefix.Items) != len(before.Prefix.Items)+len(before.RetainedItems) {
+			t.Fatalf("successful stop did not release the active suffix: %+v", closed)
+		}
+		start = len(rows)
+		rows = appendReplayGroup(t, rows, domain.FailureNoticePayload{Message: failure.Message}, failure)
+		s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, rows[start:])
+		if !s.State.CanResume(domain.ResumeReasonUserRequest) {
+			t.Fatal("not a resumable failure")
+		}
+		p := freshHandoff(t, s, rows)
+		if p.ThroughCommitIndex != priorPos.CommitIndex || p.ThroughPartIndex != priorPos.PartIndex || p.PendingItems != len(wantQ) || !slices.Equal(p.ProgressOffsets, wantProg) || !slices.Equal(p.ReplayBoundary.Questions, wantQ) || !p.ReplayBoundary.Failed {
+			t.Fatalf("qCount=%d: parked questions/progress merged: %+v", qCount, p)
+		}
+		s.State = domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonUserRequest}
+		for _, history := range [][]domain.CommitRecord{rows, appendReplayGroup(t, slices.Clone(rows), domain.ResumePayload{Reason: domain.ResumeReasonUserRequest})} {
+			if resumed := freshHandoff(t, s, history); resumed.ReplayBoundary.Failed || !slices.Equal(resumed.ReplayBoundary.Questions, wantQ) || !reflect.DeepEqual(resumed.RetainedItems, p.RetainedItems) {
+				t.Fatalf("qCount=%d: resume changed active inputs: %+v", qCount, resumed)
+			}
+		}
+		saved := appendReplayGroup(t, rows, p, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest})[len(rows):]
+		s.Checkpoint, s.Session.HeadCommitIndex = saved[0], saved[0].CommitIndex
+		if plan, err := s.planTrim(t.Context(), saved); err != nil || plan.fresh || !plan.hasBusiness {
+			t.Fatalf("unchanged handoff became compactable: %+v, %v", plan, err)
+		}
+		saved = appendReplayGroup(t, saved, domain.AssistantFinalPayload{Parts: replayText("done")}, domain.CompletedSuccessPayload{}, log)
+		s.State = domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, saved[len(saved)-3:])
+		if done := freshHandoff(t, s, saved); len(done.RetainedItems) != 0 || len(done.ReplayBoundary.Questions) != 0 || done.ReplayBoundary.Failed || len(done.Prefix.Items) != len(p.Prefix.Items)+len(wantQ)+len(wantProg)+1 {
+			t.Fatalf("qCount=%d: answer did not release every occurrence once: %+v", qCount, done)
 		}
 	}
 }
 
-func TestFinalSummaryReplayBudget(t *testing.T) {
+func TestCompactHandoffReplayBudget(t *testing.T) {
 	t.Parallel()
-	s := step{
-		prompt: "instructions", profile: llm.ModelProfile{
-			Protocol: llm.ProtocolMessages,
-			Model:    llm.ModelSpec{ID: "main", MaxOutputTokens: new(int64(64))},
-		},
-		Owner: &agentcore.Turn{},
-	}
-	s.Owner.Spec.Tools = []llm.ToolDefinition{{Name: "read", Description: "read a file"}}
-	w := replayWindow{processed: 2, items: []llm.InputItem{
-		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("past", 128)},
-		llm.MessageItem{Role: llm.RoleAssistant, Text: "done"},
-		llm.MessageItem{Role: llm.RoleUser, Text: strings.Repeat("next", 4096)},
-	}}
-	target := llm.ModelProfile{Protocol: llm.ProtocolResponses, Model: llm.ModelSpec{ID: "summary"}}
-	wrapper, err := s.summaryReplayCost("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixed := estimateText(s.prompt) + estimateTools(s.Owner.Spec.Tools) + 64 + estimateItem(w.items[2]) + wrapper + 1
-	s.profile.Model.ContextWindow = new(fixed + 15)
-	auto := compactOptions{resume: true, automatic: true}
-	if _, shortErr := s.prepareSummary(w, target, auto); !errors.Is(shortErr, errNoCompactableHistory) {
-		t.Fatalf("automatic summary below the protocol minimum: %v", shortErr)
-	}
-	manual, err := s.prepareSummary(w, target, compactOptions{resume: true})
-	if err != nil || manual.request.MaxOutputTokens != 0 || manual.replayLimit != 0 {
-		t.Fatalf("manual resume inherited the automatic limit: %d, %d, %v", manual.request.MaxOutputTokens, manual.replayLimit, err)
-	}
-	s.profile.Model.ContextWindow = new(fixed + 16)
-	part, err := s.prepareSummary(w, target, auto)
-	if err != nil || part.request.MaxOutputTokens != 16 || part.replayLimit != wrapper+16 {
-		t.Fatalf("exact automatic budget: cap=%d replay=%d err=%v", part.request.MaxOutputTokens, part.replayLimit, err)
-	}
-	if err := s.checkSummaryReplay(strings.Repeat("a", 64), part.replayLimit); err != nil {
-		t.Fatalf("exact replay: %v", err)
-	}
-	if err := s.checkSummaryReplay(strings.Repeat("\\", 64), part.replayLimit); !errors.Is(err, errSummaryTooLarge) {
-		t.Fatalf("escaped replay over budget: %v", err)
+	ceilTokens := func(s string) int64 { return (3*int64(len(s)) + 9) / 10 }
+	for _, config := range []llm.ProtocolConfig{llm.ChatCompletionsConfig{}, llm.ResponsesConfig{}, llm.MessagesConfig{}, llm.DeepSeekResponsesConfig{}, llm.GeminiInteractionsConfig{}} {
+		s := switchStep()
+		s.Settings.Protocol, s.profile.Protocol = config.Protocol(), config.Protocol()
+		s.profile.Capabilities = llm.CapabilitiesFor(config)
+		if config.Protocol() == llm.ProtocolDeepSeekResponses {
+			s.Settings.ReasoningEffort = llm.ReasoningEffortHigh
+			s.profile.Model.Effort = &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{llm.ReasoningEffortHigh}, DefaultLevel: llm.ReasoningEffortHigh}
+		}
+		s.profile.Model.MaxOutputTokens = new(int64(64))
+		s.prompt = "instructions"
+		tool := llm.ToolDefinition{Name: "read", Description: "read a file", Parameters: []byte(`{"type":"object"}`)}
+		s.tools = []llm.ToolDefinition{tool}
+		rows := appendReplayGroup(t, appendReplayGroup(t, nil, domain.UserMessagePayload{Parts: replayText("past")}), domain.AssistantFinalPayload{Parts: replayText("done")}, domain.CompletedSuccessPayload{}, s.requestLog(s.profile, llm.StreamResult{Model: "main"}, s.digest))
+		rows = appendReplayGroup(t, rows, domain.UserMessagePayload{Parts: replayText("active")})
+		p := freshHandoff(t, s, rows)
+		w, err := s.projectResolved(t.Context(), replayInput{records: appendReplayGroup(t, rows, p)[len(rows):]})
+		guideIdx := len(p.Prefix.Items)
+		guideRole := llm.RoleUser
+		if config.Protocol() == llm.ProtocolResponses || config.Protocol() == llm.ProtocolChatCompletions {
+			guideRole = llm.RoleDeveloper
+		}
+		if err != nil || len(w.items) != guideIdx+1+len(p.RetainedItems) || w.pending() != 1 {
+			t.Fatalf("%s projection: %d items, %v", config.Protocol(), len(w.items), err)
+		}
+		if guide, ok := w.items[guideIdx].(llm.MessageItem); !ok || guide.Role != guideRole {
+			t.Fatalf("%s guidance role: %+v, want %s", config.Protocol(), w.items[guideIdx], guideRole)
+		}
+		// Compute budget independently from raw UTF-8 byte lengths instead of production estimators.
+		fixed := ceilTokens(s.prompt) + ceilTokens(tool.Name) + ceilTokens(tool.Description) + ceilTokens(string(tool.Parameters))
+		for i, item := range w.items {
+			msg, ok := item.(llm.MessageItem)
+			if !ok || (i < guideIdx && msg.Role == llm.RoleDeveloper) {
+				t.Fatalf("%s unexpected or privileged item %d: %+v", config.Protocol(), i, item)
+			}
+			fixed += 8 + ceilTokens(msg.Text)
+		}
+		if config.Protocol() == llm.ProtocolMessages {
+			fixed += 64
+		}
+		s.profile.Model.ContextWindow = new(fixed)
+		if _, err = s.fitReplacement(t.Context(), &trimPlan{point: p}, replaceRule{}); err == nil {
+			t.Fatalf("%s accepted zero remaining room", config.Protocol())
+		} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPrecondition || ae.Code != llm.CodeContextWindowExceeded {
+			t.Fatalf("%s unexpected zero-room error: %v", config.Protocol(), err)
+		}
+		s.profile.Model.ContextWindow = new(fixed + 1)
+		if _, err := s.fitReplacement(t.Context(), &trimPlan{point: p}, replaceRule{}); err != nil {
+			t.Fatalf("%s rejected one remaining token: %v", config.Protocol(), err)
+		}
 	}
 }

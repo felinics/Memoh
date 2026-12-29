@@ -1,6 +1,8 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
 import {
   AgentChatService,
+  AgentStreamService,
+  ChatOutcome,
   ConversationStateSchema,
   MemohApiError,
   ObservedSettingsSchema,
@@ -11,7 +13,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { useChatSessions } from './ChatSessions';
-import { chatClient } from './chatHistory';
+import { chatClient, chatStreamClient } from './chatHistory';
 import { rememberSession, useChatTurn, type ChatDraft } from './chatTurn';
 
 vi.mock('./ConversationBrowser', () => ({
@@ -28,7 +30,7 @@ vi.mock('#shared/api/transport', () => ({
 const session = { userId: 'user', tenantId: 'team', conversationId: 'saved', resume: true };
 const target = { providerId: 'provider', model: 'model' };
 const head = AgentChatService.method.getConversation.output;
-const frame = AgentChatService.method.watchTurn.output;
+const frame = AgentStreamService.method.watchTurn.output;
 const admission = AgentChatService.method.submitControl.output;
 const open = { turnClock: 5n, turnOpen: true, activeMessageId: 'owner', canAppend: true };
 const config = { case: 'config', value: { model: 'other', resume: false } } as const;
@@ -121,7 +123,7 @@ it('uses fresh v4 UUIDs for conversations and messages without crypto.randomUUID
     Promise.resolve(page({ state: { conversationId, turnClock: 1n } })),
   );
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     yield create(frame, { event: { case: 'completedTurnClock', value: 1n } });
   });
   const result = composer(false);
@@ -156,7 +158,7 @@ it('keeps a queued follow-up through rejection without overwriting newer text or
     return admit(request);
   });
   let rejected: MemohApiError | undefined;
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(({ messageId }) => {
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(({ messageId }) => {
     rejected = failure('conflict', 'agentcore.clock_conflict', 409, settlementFor(messageId));
     return failedWatch(rejected, finish.pending);
   });
@@ -190,7 +192,7 @@ it('reports a rejected submission without watching it or changing the draft ente
     await finish.pending;
     throw conflict;
   });
-  const watch = vi.spyOn(chatClient, 'watchTurn');
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
   const result = composer();
   await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
   act(() => result.current.turn.setDraft('first'));
@@ -220,7 +222,7 @@ it.each(['lost', 'other conversation', 'other message'])(
         messageId: receipt === 'other message' ? 'other' : messageId,
       });
     });
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(() => failedWatch(notFound));
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(() => failedWatch(notFound));
     const result = composer();
     await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
     act(() => result.current.turn.setDraft('  question  '));
@@ -257,7 +259,7 @@ it.each(['both', 'other conversation', 'other message'])(
       });
     });
     const finish = gate();
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
       await finish.pending;
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
     });
@@ -280,7 +282,7 @@ it('waits for the configuration receipt even when the requested settings are alr
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const finish = gate();
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     await finish.pending;
     yield create(frame, { event: { case: 'controlApplied', value: {} } });
   });
@@ -303,6 +305,7 @@ it('waits for the configuration receipt even when the requested settings are alr
   );
   expect(result.current.turn.history.data?.turnClock).toBe(4n);
   expect(result.current.turn.draft).toBe('next');
+  expect(result.current.turn.items).toEqual([]);
   expect(result.current.turn.busy).toBe(false);
   expect(sessionStorage.getItem(controlKey)).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
@@ -314,7 +317,7 @@ it('resumes a drained configuration watch until the original command settles', a
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(failure('canceled', 'rpc.canceled', 499)))
     .mockImplementationOnce(() =>
       failedWatch(failure('timeout', 'rpc.deadline_exceeded', 504, { settled_message_id: 'other' })),
@@ -341,13 +344,14 @@ it('retains a configuration ID when the failure notice arrives without its termi
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   let attempts = 0;
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* ({ messageId }) {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* ({ messageId }) {
     yield create(frame, { event: { case: 'failureNotice', value: 'Stopped' } });
     if (++attempts < 3) throw new TypeError('Connection lost before the trailer');
     throw failure('failed_precondition', 'agentcore.turn_failed', 409, settlementFor(messageId));
   });
   const result = composer();
   await act(() => vi.advanceTimersByTimeAsync(10));
+  act(() => result.current.turn.setDraft('keep this draft'));
   await act(() => result.current.turn.submitControl(config));
   const { messageId } = send.mock.calls[0][0];
   await act(() => vi.advanceTimersByTimeAsync(10));
@@ -366,6 +370,8 @@ it('retains a configuration ID when the failure notice arrives without its termi
     code: 'agentcore.turn_failed',
     notice: 'Stopped',
   });
+  expect(result.current.turn.draft).toBe('keep this draft');
+  expect(result.current.turn.items.filter(({ content }) => content.case !== 'failureNotice')).toEqual([]);
   expect(sessionStorage.getItem(controlKey)).toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
 });
@@ -374,7 +380,7 @@ it('settles cancellation only when the failed watch identifies this command', as
   vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementation(({ messageId }) =>
       failedWatch(failure('canceled', 'rpc.canceled', 499, settlementFor(messageId))),
     );
@@ -390,7 +396,7 @@ it('rechecks a lost configuration receipt on remount by its original ID, not by 
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockRejectedValue(new TypeError('Connection lost'));
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(notFound))
     .mockImplementation(async function* () {
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
@@ -420,7 +426,7 @@ it('refreshes an unconfirmed control by ID even if it is still at the head of th
     return admit(request);
   });
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(() => failedWatch(failure('invalid_input', 'agentcore.invalid_input', 400)))
     .mockImplementation(async function* () {
       yield create(frame, { event: { case: 'controlApplied', value: {} } });
@@ -450,7 +456,7 @@ it.each(['admission', 'watch'])(
       if (stage === 'admission') await finish.pending;
       return admit(request);
     });
-    const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
       await finish.pending;
       yield create(frame, { event: { case: 'completedTurnClock', value: 6n } });
     });
@@ -485,7 +491,7 @@ it.each(['admission', 'watch'])(
 
 it('allows an acknowledged owner outside the page and retains a queued append until it is recorded', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
-  const watch = vi.spyOn(chatClient, 'watchTurn');
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation((request) => {
     const { messageId } = request;
     read.mockResolvedValue(page({ state: { ...open, pending: [{ messageId, text: 'append' }] } }));
@@ -521,7 +527,7 @@ it('allows an acknowledged owner outside the page and retains a queued append un
 it('checks appends together and never uses a shared failure notice as either input receipt', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
   const finish = gate();
-  const watch = vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     await finish.pending;
     yield create(frame, { event: { case: 'failureNotice', value: 'Generation failed' } });
     throw conflict;
@@ -566,7 +572,7 @@ it('keeps a live owner and cursor through repeated connection failures', async (
   const send = vi.spyOn(chatClient, 'submitControl');
   const finish = gate();
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(async function* () {
       yield create(frame, { requestIndex: 1, offset: '3-0', event: { case: 'textDelta', value: 'one' } });
       throw new TypeError('Network interruption');
@@ -592,6 +598,107 @@ it('keeps a live owner and cursor through repeated connection failures', async (
   finish.open();
 });
 
+const owner = { conversationId: session.conversationId, messageId: 'owner' };
+
+async function failedStop(error = new Error('timeout'), request?: Promise<void>) {
+  const cancelling = page({ state: { ...open, canAppend: false, phase: 'cancelling' } });
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: open }));
+  const stop = vi
+    .spyOn(chatClient, 'stopTurn')
+    .mockImplementationOnce(async () => {
+      await request;
+      throw error;
+    })
+    .mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.stopId).toBe('owner'));
+  read.mockResolvedValue(cancelling);
+  return { result, stop, read, cancelling };
+}
+
+it('locks the confirmed owner after a successful stop retry', async () => {
+  const request = gate();
+  const refresh = gate();
+  const timeout = failure('timeout', 'rpc.deadline_exceeded', 504);
+  const { result, stop, read, cancelling } = await failedStop(timeout, request.pending);
+  const original = result.current.turn.stop!;
+  act(() => {
+    original();
+    original();
+  });
+  await waitFor(() => expect(result.current.turn.stopDisabled).toBe(true));
+  expect(stop).toHaveBeenCalledTimes(1);
+  read.mockImplementation(() => refresh.pending.then(() => cancelling));
+  request.open();
+  await waitFor(() => expect(result.current.turn.stopError).toBe(timeout));
+  expect(result.current.turn.stopDisabled).toBe(true);
+  refresh.open();
+  await waitFor(() => expect(result.current.turn.stopDisabled).toBe(false));
+  expect(result.current.turn).toMatchObject({ stopping: true, stopError: timeout });
+  const success = gate();
+  read.mockImplementation(() => success.pending.then(() => cancelling));
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn.history.fetchStatus).toBe('fetching'));
+  success.open();
+  await waitFor(() => expect(result.current.turn.history.fetchStatus).toBe('idle'));
+  expect(result.current.turn.history.data?.phase).toBe('cancelling');
+  expect(result.current.turn).toMatchObject({ stopDisabled: true, stopError: null });
+  expect(stop.mock.calls.map(([req]) => req)).toEqual([owner, owner]);
+});
+
+it('drops the old stop and ignores its callback after a handoff', async () => {
+  const { read, result, stop } = await failedStop();
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn).toMatchObject({ stopDisabled: false, stopping: true }));
+  const retry = result.current.turn.stop!;
+  read.mockResolvedValue(page({ state: { ...open, turnClock: 6n, activeMessageId: 'next' } }));
+  await act(async () => {
+    await result.current.turn.reload();
+  });
+  await waitFor(() => expect(result.current.turn.stopId).toBe('next'));
+  expect(result.current.turn).toMatchObject({ stopping: false, stopDisabled: false, stopError: null });
+  await act(async () => retry());
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+it('waits for the owner before retrying a cancellation on a cold mount', async () => {
+  const error = failure('internal', 'agentcore.wakeup_enqueue_failed', 500);
+  const { result: first, read, cancelling, stop } = await failedStop(error);
+  act(first.current.turn.stop!);
+  await waitFor(() => expect(first.current.turn.stopError).toBe(error));
+  cleanup();
+  const mount = gate();
+  read.mockImplementation(() => mount.pending.then(() => cancelling));
+  const result = composer();
+  expect(result.current.turn.history.fetchStatus).toBe('fetching');
+  expect(result.current.turn.stop).toBeUndefined();
+  mount.open();
+  await waitFor(() =>
+    expect(result.current.turn).toMatchObject({ stopping: true, stopDisabled: false, stopError: null }),
+  );
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(stop.mock.calls.map(([req]) => req)).toEqual([owner, owner]));
+});
+
+it('allows retrying an accepted first message before history exists', async () => {
+  vi.spyOn(chatClient, 'getConversation').mockRejectedValue(notFound);
+  vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
+  const stop = vi
+    .spyOn(chatClient, 'stopTurn')
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+  const result = composer(false);
+  act(() => result.current.turn.setDraft('hello'));
+  await act(() => result.current.turn.send(target));
+  await waitFor(() => expect(result.current.turn.live?.accepted).toBe(true));
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(result.current.turn.stopError).toBeTruthy());
+  await waitFor(() => expect(result.current.turn.history).toMatchObject({ data: null, fetchStatus: 'idle' }));
+  expect(result.current.turn.stopDisabled).toBe(false);
+  act(result.current.turn.stop!);
+  await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
+});
+
 it('resumes only the interrupted watch at its last offset and stops the same owner without resubmitting', async () => {
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page());
   const send = vi.spyOn(chatClient, 'submitControl').mockImplementation((request) => {
@@ -607,7 +714,7 @@ it('resumes only the interrupted watch at its last offset and stops the same own
   const first = create(frame, { requestIndex: 1, offset: '3-0', event: { case: 'textDelta', value: 'one' } });
   const finish = gate();
   const watch = vi
-    .spyOn(chatClient, 'watchTurn')
+    .spyOn(chatStreamClient, 'watchTurn')
     .mockImplementationOnce(async function* () {
       yield first;
       throw new TypeError('Connection lost');
@@ -672,7 +779,7 @@ it('checks lost receipts by ID on remount even after the input has left the late
     ),
   );
   const client = new QueryClient();
-  const { result } = renderHook(() => useChatTurn(session, drafts, vi.fn<(text: string) => void>()), {
+  const { result } = renderHook(() => useChatTurn(session, drafts, vi.fn<(text: string) => () => boolean>()), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   await waitFor(() => expect(result.current.history.isSuccess).toBe(true));
@@ -699,7 +806,7 @@ it('does not offer a committed failure for resend when the question is outside t
     });
   });
   const finish = gate();
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(async function* () {
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
     yield create(frame, { event: { case: 'failureNotice', value: 'Generation failed' } });
     await finish.pending;
     throw new TypeError('Connection lost before the trailer');
@@ -745,7 +852,9 @@ it.each(['missing', 'failed'])('keeps manual recovery across a model choice afte
     read.mockRejectedValue(notFound);
     send.mockRejectedValue(new TypeError('Lost receipt'));
   }
-  vi.spyOn(chatClient, 'watchTurn').mockImplementation(() => failedWatch(state === 'failed' ? conflict : notFound));
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(() =>
+    failedWatch(state === 'failed' ? conflict : notFound),
+  );
   const result = composer(false);
   const original = result.current.chats.session.conversationId;
   act(() => result.current.turn.setDraft('original'));
@@ -765,3 +874,77 @@ it.each(['missing', 'failed'])('keeps manual recovery across a model choice afte
   expect(turn.draft).toBe('original');
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+const parked = { revertClock: 1n, turnClock: 5n, turnOpen: false, stage: 'await_pending' };
+const continuing = { revertClock: 2n, turnClock: 7n, turnOpen: true, stage: 'tool_completed', phase: 'running' };
+
+it('wait projection: a completed watch releases the message but retains the parked tool', async () => {
+  const tool = { instanceId: 'wait-1', name: 'await_event', argumentsJson: '{"timeout":60}' };
+  const submit = vi.spyOn(chatClient, 'submitControl');
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: { ...open, revertClock: 1n } }));
+  vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
+    read.mockResolvedValue(page({ state: parked, items: [{ content: { case: 'tool', value: tool } }] }));
+    yield create(frame, { event: { case: 'completedTurnClock', value: parked.turnClock } });
+  });
+  const result = composer();
+  await waitFor(() => expect(result.current.turn).toMatchObject({ waitingTurn: true, live: null, busy: false }));
+  expect(result.current.turn.items).toMatchObject([{ content: { case: 'tool', value: tool } }]);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+const waitProjections = [
+  { state: parked, kind: 'waiting', busy: false, stoppable: true },
+  { state: { ...continuing, stage: 'await_pending' }, kind: 'system', busy: true, stoppable: true },
+  { state: { ...continuing, phase: '' }, kind: 'unknown', busy: true, stoppable: false },
+  { state: { ...parked, stage: 'tool_completed' }, kind: 'idle', busy: false, stoppable: false },
+  { state: { ...parked, outcome: ChatOutcome.SUCCESS }, kind: 'settled', busy: false, stoppable: false },
+  { state: { ...parked, turnClock: 0n }, kind: 'uninitialized', busy: true, stoppable: false },
+] as const;
+
+it.each(waitProjections)(
+  'wait projection: $kind has one classification and no message owner',
+  async ({ state, kind, busy, stoppable }) => {
+    vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state }));
+    const watch = vi.spyOn(chatStreamClient, 'watchTurn');
+    const result = composer();
+    await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
+    expect(result.current.turn).toMatchObject({
+      waitingTurn: kind === 'waiting',
+      systemTurn: kind === 'system',
+      unknownTurn: kind === 'unknown',
+      live: null,
+      busy,
+    });
+    expect(!!result.current.turn.stop).toBe(stoppable);
+    expect(watch).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { state: parked, phase: 'cancelling', stopping: true },
+  { state: parked, phase: '', stopping: false },
+  { state: continuing, phase: 'cancelling', stopping: true },
+])(
+  'wait projection: stop targets $state.stage and follows refreshed phase $phase',
+  async ({ state, phase, stopping }) => {
+    const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state }));
+    const stop = vi.spyOn(chatClient, 'stopTurn').mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+    const result = composer();
+    await waitFor(() => expect(result.current.turn.stop).toBeDefined());
+    read.mockResolvedValue(page({ state: { ...state, phase, headCommitIndex: 3n } }));
+    act(() => {
+      result.current.turn.stop?.();
+    });
+    await waitFor(() => {
+      expect(result.current.turn.history.data).toMatchObject({ headCommitIndex: 3n, phase });
+      expect(result.current.turn.stopping).toBe(stopping);
+    });
+    const { revertClock, turnClock } = state;
+    expect(stop).toHaveBeenCalledWith(
+      { conversationId: session.conversationId, targetTurn: { revertClock, turnClock } },
+      expect.anything(),
+    );
+    expect(result.current.turn.busy).toBe(stopping || state.turnOpen);
+    expect(result.current.turn.stop).toBeDefined();
+  },
+);

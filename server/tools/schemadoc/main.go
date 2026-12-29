@@ -57,7 +57,7 @@ func parseConfig(flags *flag.FlagSet, args []string) (Config, error) {
 	flags.StringVar(&migrations, "migrations", "", "SQL migrations directory (default \"server/db/migrations\")")
 	flags.StringVar(&docsDir, "docs-dir", "", "output docs directory for default core documents (default \"docs\")")
 	flags.StringVar(&target.Schema, "schema", "", "schema to document")
-	flags.StringVar(&target.Prefix, "prefix", "", "table name prefix to document")
+	flags.StringVar(&target.Prefix, "prefix", "", "table name prefix to document, or '*' for the entire schema")
 	flags.StringVar(&target.Title, "title", "", "Markdown document title")
 	flags.StringVar(&target.Out, "out", "", "output Markdown file for a single target")
 	flags.BoolVar(&cfg.Check, "check", false, "verify generated documents without writing")
@@ -133,6 +133,9 @@ func Generate(cfg Config) ([]GeneratedDoc, error) {
 	}
 
 	target := *cfg.Target
+	if target.Prefix == "*" {
+		target.Prefix = ""
+	}
 	clusters, err := loadClusters(cfg.MigrationsDir)
 	if err != nil {
 		return nil, err

@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	defaultClientName       = "memoh-cli"
 	defaultPollSec          = 5
 	defaultDeviceExpiresSec = 60
 	slowDownBump            = 5 * time.Second
 	maxStdinTokenBytes      = 4096
 	cookieHTTPTimeout       = 60 * time.Second
+	teamLookupPageSize      = int32(100)
 
 	flagNoBrowser      = "no-browser"
 	flagPrompt         = "prompt"
@@ -36,18 +36,22 @@ const (
 	flagScopes         = "scopes"
 	flagScopedTenantID = "scoped-tenant-id"
 	flagStdin          = "stdin"
+	flagBackendURL     = "backend-url"
+	flagFile           = "file"
 
 	fieldProfile = "profile"
 	fieldServer  = "server"
 	fieldSubject = "subject"
+	fieldTeamID  = "team_id"
 	fieldConfig  = "config"
 )
 
 type bindTokenResult struct {
-	Profile string `json:"profile"`
-	Server  string `json:"server"`
-	Subject string `json:"subject,omitempty"`
-	Config  string `json:"config"`
+	Profile  string `json:"profile"`
+	Server   string `json:"server"`
+	Subject  string `json:"subject,omitempty"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Config   string `json:"config"`
 }
 
 type loginResult struct {
@@ -74,11 +78,12 @@ type logoutResult struct {
 	SignedOut bool   `json:"signed_out"`
 }
 
-// NewCommand builds the auth command group.
+// NewCommand builds the config command group (aliased as auth).
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
-		Name:  "auth",
-		Short: "Authenticate and manage stored credentials",
+		Name:    "config",
+		Aliases: []string{"auth"},
+		Short:   "Authenticate and manage stored backend credentials",
 	}
 	cmd.Add(
 		loginCommand(rt),
@@ -95,28 +100,34 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "login",
 		Short: "Sign in via browser device authorization, interactive prompt, or --token",
 		Flags: []clikit.FlagSpec{
+			{Name: flagBackendURL, Type: clikit.FlagString, Description: "Backend base URL (alias for --server)"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read bearer access token from a local file"},
 			{Name: flagNoBrowser, Type: clikit.FlagBool, Description: "Print the verification URL without opening a browser"},
 			{Name: flagPrompt, Type: clikit.FlagBool, Description: "Sign in interactively in the terminal and mint a personal access token"},
 			{Name: flagOTP, Type: clikit.FlagBool, Description: "Use email one-time code instead of password with --prompt"},
 			{Name: flagEmail, Type: clikit.FlagString, Description: "Account email address for --prompt sign-in"},
-			{Name: flagName, Type: clikit.FlagString, Default: defaultClientName, Description: "Display name for the minted personal access token"},
+			{Name: flagName, Type: clikit.FlagString, Default: runtime.AppName, Description: "Display name for the minted personal access token"},
 			{Name: flagScopes, Type: clikit.FlagString, Description: "Comma-separated scopes to request"},
 			{Name: flagScopedTenantID, Type: clikit.FlagString, Description: "Optional tenant ID (tnt_...) to scope the minted token"},
 		},
 		Annotations: clikit.Annotations{Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			if inv.FlagSet(runtime.FlagToken) {
-				if tok := strings.TrimSpace(inv.String(runtime.FlagToken)); tok != "" {
-					return bindStaticToken(ctx, rt, inv, tok)
-				}
+			backendOverride, err := resolveLoginServerOverride(inv)
+			if err != nil {
+				return err
+			}
+			if tok, ok, tokErr := resolveLoginStaticToken(inv); tokErr != nil {
+				return tokErr
+			} else if ok {
+				return bindStaticToken(ctx, rt, inv, tok, backendOverride)
 			}
 			scopes := clikit.SplitCSV(inv.String(flagScopes))
 			clientName := inv.String(flagName)
 			scopedTenantID := inv.String(flagScopedTenantID)
 			if inv.Bool(flagPrompt) {
-				return loginPrompt(ctx, rt, inv, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
+				return loginPrompt(ctx, rt, inv, backendOverride, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
 			}
-			return loginDevice(ctx, rt, inv, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
+			return loginDevice(ctx, rt, inv, backendOverride, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
 		},
 	}
 }
@@ -133,11 +144,7 @@ func setTokenCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{Idempotent: true, Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			tok, err := clikit.ReadSecretInput(ctx, inv, inv.Bool(flagStdin), 0, "Token: ", maxStdinTokenBytes)
-			if err != nil {
-				return err
-			}
-			return bindStaticToken(ctx, rt, inv, tok)
+			return bindStaticToken(ctx, rt, inv, "", "")
 		},
 	}
 }
@@ -219,7 +226,7 @@ func statusFields(res statusResult) clikit.Fields {
 		{Key: fieldServer, Value: res.Server},
 		{Key: "authenticated", Value: strconv.FormatBool(res.Authenticated)},
 		{Key: fieldSubject, Value: res.Subject},
-		{Key: "team_id", Value: res.TenantID},
+		{Key: fieldTeamID, Value: res.TenantID},
 		{Key: "expires_at", Value: expires},
 		{Key: fieldConfig, Value: res.Config},
 	}
@@ -280,11 +287,12 @@ func revokeStoredToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Inv
 	_, _ = iamv1connect.NewAuthServiceClient(rpc.Conn()).Logout(ctx, &iamv1.LogoutRequest{})
 }
 
-func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token string) error {
-	if token == "" {
-		return clikit.Usagef("token must not be empty")
-	}
+func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token, serverOverride string) error {
 	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	token, err = resolveStaticTokenInput(ctx, inv, token)
 	if err != nil {
 		return err
 	}
@@ -292,17 +300,12 @@ func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoc
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
-	rpc, err := rt.NewRPCWith(inv, server, token, rt.TenantID(inv, cfg))
-	if err != nil {
-		return err
-	}
-	me, err := iamv1connect.NewAccountServiceClient(rpc.Conn()).GetMe(ctx, &iamv1.GetMeRequest{})
+	server := effectiveServer(rt, inv, cfg, serverOverride)
+	subject, resolvedTenantID, err := verifyStaticTokenAndTeam(ctx, rt, inv, cfg, server, token)
 	if err != nil {
 		return err
 	}
 	var profileName string
-	subject := formatUserSubject(me.GetUser())
 	if err := store.Update(func(c *clikit.Config) error {
 		profileName = clikit.ResolveLoginProfileName(c, rt.ProfileName(inv), server)
 		c.CurrentProfile = profileName
@@ -311,32 +314,121 @@ func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoc
 		p.Token = token
 		p.TokenID = ""
 		p.Subject = subject
+		if resolvedTenantID != "" {
+			p.TenantID = resolvedTenantID
+		}
 		p.ExpiresAt = time.Time{}
 		return nil
 	}); err != nil {
 		return err
 	}
 	res := bindTokenResult{
-		Profile: profileName,
-		Server:  server,
-		Subject: subject,
-		Config:  store.Path,
+		Profile:  profileName,
+		Server:   server,
+		Subject:  subject,
+		TenantID: resolvedTenantID,
+		Config:   store.Path,
 	}
 	return inv.Print(clikit.Result{
 		Data: res,
-		View: clikit.Fields{
-			{Key: fieldProfile, Value: res.Profile},
-			{Key: fieldServer, Value: res.Server},
-			{Key: fieldSubject, Value: res.Subject},
-			{Key: fieldConfig, Value: res.Config},
-		},
+		View: bindTokenFields(res),
 	})
+}
+
+func resolveStaticTokenInput(ctx context.Context, inv *clikit.Invocation, token string) (string, error) {
+	if token != "" {
+		return token, nil
+	}
+	secret, err := clikit.ReadSecretInput(ctx, inv, inv.Bool(flagStdin), 0, "Token: ", maxStdinTokenBytes)
+	if err != nil {
+		return "", err
+	}
+	if secret == "" {
+		return "", clikit.Usagef("token must not be empty")
+	}
+	return secret, nil
+}
+
+func verifyStaticTokenAndTeam(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	cfg *clikit.Config,
+	server, token string,
+) (string, string, error) {
+	requestedTeam := explicitTenantID(inv)
+	rpcTenant := requestedTeam
+	if rpcTenant == "" {
+		rpcTenant = rt.TenantID(inv, cfg)
+	}
+	rpc, err := rt.NewRPCWith(inv, server, token, rpcTenant)
+	if err != nil {
+		return "", "", err
+	}
+	me, err := iamv1connect.NewAccountServiceClient(rpc.Conn()).GetMe(ctx, &iamv1.GetMeRequest{})
+	if err != nil {
+		return "", "", err
+	}
+	resolvedTenantID := ""
+	if requestedTeam != "" {
+		resolvedTenantID, err = resolveMemberTenantID(ctx, iamv1connect.NewTenantServiceClient(rpc.Conn()), requestedTeam)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	return formatUserSubject(me.GetUser()), resolvedTenantID, nil
+}
+
+func bindTokenFields(res bindTokenResult) clikit.Fields {
+	fields := clikit.Fields{
+		{Key: fieldProfile, Value: res.Profile},
+		{Key: fieldServer, Value: res.Server},
+		{Key: fieldSubject, Value: res.Subject},
+	}
+	if res.TenantID != "" {
+		fields = append(fields, clikit.Field{Key: fieldTeamID, Value: res.TenantID})
+	}
+	return append(fields, clikit.Field{Key: fieldConfig, Value: res.Config})
+}
+
+func explicitTenantID(inv *clikit.Invocation) string {
+	if inv == nil {
+		return ""
+	}
+	if inv.FlagSet(runtime.FlagTeam) {
+		return strings.TrimSpace(inv.String(runtime.FlagTeam))
+	}
+	return strings.TrimSpace(inv.Getenv(runtime.EnvTeam))
+}
+
+func resolveMemberTenantID(ctx context.Context, tc iamv1connect.TenantServiceClient, target string) (string, error) {
+	pageToken := ""
+	for {
+		res, err := tc.ListMyTenants(ctx, &iamv1.ListMyTenantsRequest{
+			PageSize:  teamLookupPageSize,
+			PageToken: pageToken,
+		})
+		if err != nil {
+			return "", err
+		}
+		for _, m := range res.GetItems() {
+			if t := m.GetTenant(); t != nil && (t.GetId() == target || t.GetSlug() == target) {
+				return t.GetId(), nil
+			}
+		}
+		next := res.GetNextPageToken()
+		if next == "" || next == pageToken {
+			return "", clikit.Usagef("team %q not found in your memberships", target)
+		}
+		pageToken = next
+	}
 }
 
 func loginDevice(
 	ctx context.Context,
 	rt *runtime.Runtime,
 	inv *clikit.Invocation,
+	serverOverride string,
 	noBrowser bool,
 	clientName string,
 	scopes []string,
@@ -350,7 +442,7 @@ func loginDevice(
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
+	server := effectiveServer(rt, inv, cfg, serverOverride)
 	rpc, err := rt.NewRPCWith(inv, server, "", rt.TenantID(inv, cfg))
 	if err != nil {
 		return err
@@ -424,6 +516,7 @@ func loginPrompt(
 	ctx context.Context,
 	rt *runtime.Runtime,
 	inv *clikit.Invocation,
+	serverOverride string,
 	email string,
 	useOTP bool,
 	clientName string,
@@ -438,7 +531,7 @@ func loginPrompt(
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
+	server := effectiveServer(rt, inv, cfg, serverOverride)
 	if strings.TrimSpace(email) == "" {
 		if email, err = inv.Prompt("Email: "); err != nil {
 			return err

@@ -30,7 +30,6 @@ import { credentialClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useScopeLabels } from '#shared/api/scopeContext';
-import { validateCredentialScopes } from '#shared/api/scopes';
 import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { CredentialScopePicker, resolveExpiryOptionLabel } from '#shared/auth/scopePicker';
 import { useMyTenantsQuery, useSiteMetaQuery } from '#shared/auth/useAuth';
@@ -138,7 +137,6 @@ export function PersonalTokensCard() {
   }
 
   const effectiveScopes = draftScopes === null ? defaultScopes : pruneSelectedScopes(draftScopes, grantableScopes);
-  const scopeSelectionError = validateCredentialScopes(effectiveScopes, { messages: m });
   const showScopesRequiredError =
     !grantableScopesQuery.isPending &&
     !grantableScopesQuery.isError &&
@@ -279,7 +277,7 @@ export function PersonalTokensCard() {
     if (grantableScopesQuery.isPending || grantableScopesQuery.isError) {
       return;
     }
-    if (effectiveScopes.length === 0 || scopeSelectionError) {
+    if (effectiveScopes.length === 0) {
       setScopesTouched(true);
       return;
     }
@@ -614,9 +612,7 @@ export function PersonalTokensCard() {
                 error={grantableScopesQuery.isError ? grantableScopesQuery.error : null}
                 retrying={grantableScopesQuery.isFetching}
                 disabled={createPatMutation.isPending}
-                validationError={
-                  scopeSelectionError ?? (showScopesRequiredError ? m.credential_scopesRequired() : undefined)
-                }
+                validationError={showScopesRequiredError ? m.credential_scopesRequired() : undefined}
                 onRetry={() => void grantableScopesQuery.refetch()}
                 onChange={(next) => {
                   setScopesTouched(true);
@@ -649,8 +645,7 @@ export function PersonalTokensCard() {
                   !watchedPatName.trim() ||
                   grantableScopesQuery.isPending ||
                   grantableScopesQuery.isError ||
-                  effectiveScopes.length === 0 ||
-                  Boolean(scopeSelectionError)
+                  effectiveScopes.length === 0
                 }
               >
                 {m.common_create()}

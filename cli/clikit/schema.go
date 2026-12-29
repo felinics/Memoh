@@ -365,9 +365,9 @@ func scalarTypeSchema(t FlagType, desc, def string, enum []string) *JSONSchema {
 		Enum:        slices.Clone(enum),
 	}
 	switch t {
-	case FlagBool:
+	case FlagBool, FlagExplicitBool:
 		s.Type = jsonTypeBoolean
-	case FlagInt, FlagInt64:
+	case FlagInt, FlagInt32, FlagInt64:
 		s.Type = jsonTypeInteger
 	case FlagFloat:
 		s.Type = jsonTypeNumber

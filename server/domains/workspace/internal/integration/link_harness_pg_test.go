@@ -18,15 +18,20 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/daemon"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/linkhub"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/revocation"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/routing"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/terminals"
 	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/wiring"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -35,11 +40,16 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
+	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
-const linkWaitTimeout = 10 * time.Second
+const (
+	linkWaitTimeout = 10 * time.Second
+	linkVersion     = linkv1.ProtocolVersion_PROTOCOL_VERSION_TERMINAL
+)
 
 type (
 	linkRegistryService   = registry.Service
@@ -53,34 +63,41 @@ type linkAPI struct {
 	*linkCredentialService
 }
 
-type linkActiveTenants struct{}
-
 type linkBearerTransport struct {
 	next  http.RoundTripper
 	token string
 }
 
 type linkServer struct {
+	tenants *fakeTenants
 	linkWorkspace
-	TenantID uuid.UUID
-	API      linkAPI
-	Daemon   process.Daemon
-	Events   *eventstest.FakePublisher
-	Output   linkhub.OutputCache
-	URL      string
+	TenantID    uuid.UUID
+	API         linkAPI
+	Daemon      process.Daemon
+	Receiver    linktransport.HolderReceiver
+	Events      *eventstest.FakePublisher
+	Redis       *redis.Client
+	Terminals   *terminals.Store
+	TermAdapter *wiring.TerminalStoreAdapter
+	ToolIndex   *wiring.RedisToolIndex
+	URL         string
 
-	edge        *rpckittest.EdgeServer
-	db          *dbtest.TestDatabase
-	app         *db.Pool
-	keyring     *crypto.Keyring
-	terminals   *process.Service
-	intercepted *linkInterceptedDaemon
-	transport   *http.Transport
-	timing      linktransport.Timing
+	Checked         chan domain.CredentialID
+	revocationRedis *redis.Client
+	watchReady      <-chan struct{}
+	edge            *rpckittest.EdgeServer
+	db              *dbtest.TestDatabase
+	app             *db.Pool
+	keyring         *crypto.Keyring
+	executions      *process.Service
+	links           *linktransport.Service
+	intercepted     *linkInterceptedDaemon
+	transport       *http.Transport
+	timing          linktransport.Timing
 
 	mu      sync.Mutex
 	offline bool
-	sends   map[domain.TerminalID]int
+	sends   map[domain.ExecutionID]int
 	conns   []*linkStallableConn
 }
 
@@ -92,7 +109,7 @@ type linkStallableConn struct {
 
 type linkInterceptedDaemon struct {
 	server *linkServer
-	*linkhub.Daemon
+	*daemon.Client
 	intercept atomic.Pointer[func(send func() error) error]
 }
 
@@ -106,36 +123,77 @@ type linkWorkspace struct {
 // linkPeer is a scripted daemon. It answers every command and keeps the other
 // messages for the test.
 type linkPeer struct {
-	failureMessage string
-	supportsPTY    bool
-	viewerReply    func(*linkv1.Command) *linkv1.ViewerDelta
-	// answer returns the status of a reply, or false to end the connection
-	// without one. If nil, every command succeeds. Set it before the handshake.
-	answer   func(*linkv1.Command) (linkv1.ReplyStatus, bool)
+	manual       bool
+	welcome      *linkv1.Welcome
+	os           string
+	capabilities []string
+	epoch        uint64
+	fileReply    func(*linkv1.FileSystemRequest) *linkv1.FileSystemReply
+	// Set answer before the handshake. Returning nil drops the connection
+	// without replying. The peer fills in the command ID.
+	answer   func(*linkv1.Command) *linkv1.CommandReply
 	stream   linkv1connect.LinkServiceConnectClientStream
 	sendMu   sync.Mutex
 	received chan *linkv1.ConnectResponse
 	ended    chan error
 }
 
+func linkStatusReply(status linkv1.ReplyStatus) *linkv1.CommandReply {
+	return &linkv1.CommandReply{Result: &linkv1.CommandReply_Status{Status: status}}
+}
+
+func linkOutputReply(data []byte, offset int64, eof bool) *linkv1.CommandReply {
+	return &linkv1.CommandReply{Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
+		Data: data, Offset: offset, Eof: eof,
+	}}}
+}
+
+func linkDefaultReply(cmd *linkv1.Command) *linkv1.CommandReply {
+	switch {
+	case cmd.GetReadOutput() != nil:
+		return linkOutputReply(nil, cmd.GetReadOutput().GetOffset(), false)
+	case cmd.GetSpawn().GetSpec() != nil, cmd.GetKill() != nil, cmd.GetWriteStdin() != nil:
+		return linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_OK)
+	default:
+		return linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_ERROR)
+	}
+}
+
 func newLinkServer(t *testing.T) *linkServer {
+	t.Helper()
+	return newLinkServerWithRevocations(t, nil, nil)
+}
+
+func newLinkServerWithRevocations(t *testing.T, revocations *redis.Client, ready <-chan struct{}) *linkServer {
 	t.Helper()
 	dbtest.RequirePostgres(t)
 	keyring, err := crypto.NewKeyringFromSecret("test", rand.Text()+rand.Text(), nil)
 	if err != nil {
 		t.Fatalf("NewKeyring: %v", err)
 	}
-	srv := &linkServer{
-		sends:    make(map[domain.TerminalID]int),
-		TenantID: uuid.NewV7(),
-		Events:   &eventstest.FakePublisher{},
-		db:       workspaceCluster.NewDatabase(t),
-		keyring:  keyring,
+	termRedis := revocations
+	if termRedis == nil {
+		termRedis = redistest.Connect(t).NewClient(t)
 	}
+	termStore := terminals.New(termRedis)
+	srv := &linkServer{
+		revocationRedis: revocations,
+		watchReady:      ready,
+		Redis:           termRedis,
+		Terminals:       termStore,
+		TermAdapter:     wiring.NewTerminalStoreAdapter(termStore, true),
+		ToolIndex:       wiring.NewRedisToolIndex(termRedis),
+		sends:           make(map[domain.ExecutionID]int),
+		TenantID:        uuid.NewV7(),
+		Events:          &eventstest.FakePublisher{},
+		db:              workspaceCluster.NewDatabase(t),
+		keyring:         keyring,
+	}
+	srv.tenants = newActiveTenants()
 	srv.app = srv.db.OpenRolePools(t).App
 	srv.transport = &http.Transport{DialContext: srv.dial}
 	t.Cleanup(srv.transport.CloseIdleConnections)
-	srv.serve(t)
+	srv.serve(t, nil)
 	srv.URL = srv.edge.URL()
 	srv.linkWorkspace = srv.NewWorkspace(t)
 	return srv
@@ -144,8 +202,28 @@ func newLinkServer(t *testing.T) *linkServer {
 func (s *linkServer) Restart(t *testing.T) {
 	t.Helper()
 	s.SetOffline(true)
-	s.serve(t)
+	s.serve(t, nil)
 	s.SetOffline(false)
+}
+
+// StartAnotherHolder directs new dials to a second API listener sharing the
+// database, Redis terminal store, and keyring. Existing sockets stay on the first listener.
+func (s *linkServer) StartAnotherHolder(t *testing.T) {
+	t.Helper()
+	s.serve(t, nil)
+}
+
+// StartRevocationHolder accepts new connections on another listener with a separate Redis client.
+func (s *linkServer) StartRevocationHolder(t *testing.T, client *redis.Client) {
+	t.Helper()
+	s.revocationRedis, s.watchReady = client, nil
+	s.StartAnotherHolder(t)
+}
+
+// StartRoutedHolder directs new connections to a listener that owns shared routes.
+func (s *linkServer) StartRoutedHolder(t *testing.T, table linktransport.RouteTable) {
+	t.Helper()
+	s.serve(t, table)
 }
 
 func (s *linkServer) SetOffline(offline bool) {
@@ -178,55 +256,49 @@ func (s *linkServer) InterceptSpawn(fn func(send func() error) error) {
 
 func (s *linkServer) RevokeElsewhere(t *testing.T) {
 	t.Helper()
-	other := credential.New(credential.Dependencies{Base: s.terminals.Base, Events: s.Events})
-	if _, err := other.RevokeCredential(s.Manager(t.Context()), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID}); err != nil {
+	other := credential.New(credential.Dependencies{Base: s.executions.Base, Events: s.Events})
+	if _, err := other.RevokeCredential(s.Member(t.Context()), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (s *linkServer) SetSpawnSent(t *testing.T, id domain.TerminalID, sent bool) {
+func (s *linkServer) Finish(t *testing.T, ws public.WorkspaceID, id domain.ExecutionID, result domain.Result) {
 	t.Helper()
-	s.exec(t, `UPDATE public.ws_terminals SET spawn_may_have_been_sent = $2 WHERE id = $1`, id.UUID(), sent)
+	rec, found, err := s.Terminals.Get(t.Context(), s.TenantID, ws, id)
+	if err != nil || !found {
+		t.Fatalf("Finish missing terminal %s: found=%t err=%v", id, found, err)
+	}
+	res := domain.ExecutionResult{Result: result}
+	if result == domain.ResultStartFailed {
+		res.FailureReason = "failed"
+	}
+	if _, err = s.Terminals.Finish(t.Context(), terminals.FinishRequest{
+		TenantID: s.TenantID, WorkspaceID: ws, ExecutionID: id,
+		CredentialID: rec.CredentialID, BootSequence: rec.BootSequence,
+		EventID: "finish-" + id.String(), Result: res,
+	}); err != nil {
+		t.Fatalf("Finish: %v", err)
+	}
 }
 
-func (s *linkServer) MarkUnresolved(t *testing.T, id domain.TerminalID) {
-	t.Helper()
-	s.exec(t, `UPDATE public.ws_terminals SET unresolved_reported_at = now() WHERE id = $1`, id.UUID())
-}
-
-func (s *linkServer) Finish(t *testing.T, id domain.TerminalID, result domain.Result) {
-	t.Helper()
-	s.exec(t, `UPDATE public.ws_terminals SET result = $2, finished_at = now() WHERE id = $1`, id.UUID(), string(result))
-}
-
-func (s *linkServer) Manager(ctx context.Context) context.Context {
-	return authctx.WithContext(ctx, authctx.AuthContext{
-		TenantID: s.TenantID, ActorID: uuid.NewV7(), Plane: authctx.PlaneCustomer,
-		CredentialKind: authctx.CredentialSession, Permissions: public.DefaultOwnerPermissions(),
-	})
+func (s *linkServer) Member(ctx context.Context) context.Context {
+	return tenantMember(ctx, s.TenantID)
 }
 
 func (s *linkServer) NewWorkspace(t *testing.T) linkWorkspace {
 	t.Helper()
-	workspace, err := s.API.CreateWorkspace(s.Manager(t.Context()), registry.CreateWorkspaceInput{
-		Ownership: domain.Team, TenantID: s.TenantID, Name: "builder",
+	workspace, err := s.API.RegisterMachine(s.Member(t.Context()), registry.RegisterMachineInput{
+		TenantID: s.TenantID, Name: "builder",
 	})
 	if err != nil {
-		t.Fatalf("CreateWorkspace: %v", err)
+		t.Fatalf("RegisterMachine: %v", err)
 	}
 	return s.IssueCredential(t, workspace.ID)
 }
 
 func (s *linkServer) IssueCredential(t *testing.T, workspaceID public.WorkspaceID) linkWorkspace {
 	t.Helper()
-	issued, err := s.API.IssueCredential(s.Manager(t.Context()), credential.IssueCredentialInput{
-		TenantID: s.TenantID, WorkspaceID: workspaceID,
-	})
-	if err != nil {
-		t.Fatalf("IssueCredential: %v", err)
-	}
-	client := &http.Client{Transport: linkBearerTransport{next: s.transport, token: issued.Token}}
-	return linkWorkspace{WorkspaceID: workspaceID, CredentialID: issued.Credential.ID, client: client}
+	return s.issueFor(s.Member(t.Context()), t, workspaceID)
 }
 
 func (w linkWorkspace) HTTPClient() *http.Client { return w.client }
@@ -234,9 +306,9 @@ func (w linkWorkspace) HTTPClient() *http.Client { return w.client }
 func (d *linkInterceptedDaemon) Spawn(ctx context.Context, req process.SpawnRequest) error {
 	send := func() error {
 		d.server.mu.Lock()
-		d.server.sends[req.TerminalID]++
+		d.server.sends[req.ExecutionID]++
 		d.server.mu.Unlock()
-		return d.Daemon.Spawn(ctx, req)
+		return d.Client.Spawn(ctx, req)
 	}
 	if fn := d.intercept.Load(); fn != nil {
 		return (*fn)(send)
@@ -244,14 +316,19 @@ func (d *linkInterceptedDaemon) Spawn(ctx context.Context, req process.SpawnRequ
 	return send()
 }
 
-func (s *linkServer) SpawnCount(id domain.TerminalID) int {
+func (s *linkServer) SpawnCount(id domain.ExecutionID) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sends[id]
 }
 
+// Attempt allocates a scoped launch request for a daemon wire test.
+func (s *linkServer) Attempt(script string) process.LaunchInput {
+	return process.LaunchInput{TenantID: s.TenantID, WorkspaceID: s.WorkspaceID, ExecutionID: domain.NewExecutionID(), Script: script}
+}
+
 func (s *linkServer) Revoke(ctx context.Context) error {
-	_, err := s.API.RevokeCredential(s.Manager(ctx), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID})
+	_, err := s.API.RevokeCredential(s.Member(ctx), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID})
 	return err
 }
 
@@ -296,33 +373,74 @@ func (s *linkServer) WaitForBlockedCredentialRead(t *testing.T) {
 	}
 }
 
-func (s *linkServer) exec(t *testing.T, query string, args ...any) {
-	t.Helper()
-	if _, err := s.db.OpenSuperuser(t).Exec(t.Context(), query, args...); err != nil {
-		t.Fatalf("change terminal: %v", err)
-	}
+// RemoteCaller has no local connection. It shares the tenant store, Redis terminals,
+// and forwarding keys with the server holding the WebSocket.
+func (s *linkServer) RemoteCaller(routes routing.Table, forwarder linktransport.Forwarder) *process.Service {
+	return s.caller(s.remoteClient(routes, forwarder))
 }
 
-func (s *linkServer) serve(t *testing.T) {
+func (s *linkServer) issueFor(issuer context.Context, t *testing.T, workspaceID public.WorkspaceID) linkWorkspace {
 	t.Helper()
-	routes := linkhub.NewRegistry()
-	s.Output = linkhub.NewMemoryOutput()
-	s.intercepted = &linkInterceptedDaemon{server: s, Daemon: linkhub.NewDaemon(routes, s.Output)}
+	issued, err := s.API.IssueCredential(issuer, credential.IssueCredentialInput{
+		TenantID: s.TenantID, WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		t.Fatalf("IssueCredential: %v", err)
+	}
+	client := &http.Client{Transport: linkBearerTransport{next: s.transport, token: issued.Token}}
+	return linkWorkspace{WorkspaceID: workspaceID, CredentialID: issued.Credential.ID, client: client}
+}
+
+func (s *linkServer) remoteClient(routes routing.Table, forwarder linktransport.Forwarder) *daemon.Client {
+	forwarder.Base, forwarder.Keyring, forwarder.RouteCurrent = s.executions.Base, s.keyring, routes.Current
+	return remoteDaemon(routes, &forwarder)
+}
+
+func (s *linkServer) caller(client *daemon.Client) *process.Service {
+	return process.New(process.Dependencies{
+		Base: s.executions.Base, Daemon: client, Events: s.Events,
+		Terminals: s.TermAdapter, ToolIndex: s.ToolIndex, Routes: client.LookupRoute,
+	})
+}
+
+func remoteDaemon(routes daemon.Routes, forwarder daemon.Forwarder) *daemon.Client {
+	return daemon.NewClient(nil).WithForwarder(routes, forwarder)
+}
+
+func (s *linkServer) serve(t *testing.T, table linktransport.RouteTable) {
+	t.Helper()
+	routes := connections.NewRegistry()
+	s.intercepted = &linkInterceptedDaemon{server: s, Client: daemon.NewClient(routes)}
 	s.Daemon = s.intercepted
 	flagStore := flags.NewStore(nil, []flags.ReleaseRule{{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}})
-	base := shared.New(shared.Deps{Members: linkActiveTenants{}, TenantTx: s.app, Store: store.New(), Flags: flagStore})
-	credentials := credential.New(credential.Dependencies{
-		Base: base, GlobalRead: s.app, Tenants: linkActiveTenants{}, Connections: routes, Events: s.Events, Environment: iampub.EnvTest,
-	})
-	s.terminals = process.New(process.Dependencies{
-		Base: base, Daemon: s.Daemon, Viewers: s.intercepted, Events: s.Events, Keyring: s.keyring,
+	base := shared.New(shared.Deps{Members: s.tenants, TenantTx: s.app, Store: store.New(), Flags: flagStore})
+	deps := credential.Dependencies{
+		Base: base, GlobalRead: s.app, Tenants: s.tenants, Connections: routes, Events: s.Events, Environment: iampub.EnvTest,
+	}
+	source := revocation.Notifier{Routes: routing.Table{Client: s.revocationRedis}}
+	if s.revocationRedis != nil {
+		deps.Revocations = source
+	}
+	credentials := credential.New(deps)
+	s.executions = process.New(process.Dependencies{
+		Base: base, Daemon: s.Daemon, Events: s.Events,
+		Terminals: s.TermAdapter, ToolIndex: s.ToolIndex, Routes: s.intercepted.LookupRoute,
 	})
 	resources := registry.New(registry.Dependencies{
-		Base: base, Credentials: credentials, Machines: s.intercepted,
+		Base: base, Credentials: credentials, Machines: s.intercepted, Executions: s.TermAdapter,
 	})
-	svc := linkAPI{linkRegistryService: resources, linkProcessService: s.terminals, linkCredentialService: credentials}
+	svc := linkAPI{linkRegistryService: resources, linkProcessService: s.executions, linkCredentialService: credentials}
 	s.API = svc
-	linkService := linktransport.NewService(connection.New(base, s.Events), svc, routes, s.Output, s.timing)
+	linkService := linktransport.NewService(connection.New(base, s.Events), svc, routes, s.timing)
+	linkService.TerminalsEnabled = true
+	s.Receiver = linktransport.HolderReceiver{Holder: uuid.NewV7(), Daemon: s.intercepted.Client, Executions: s.executions, Keyring: s.keyring}
+	linkService.Holder, linkService.Routes = s.Receiver.Holder, table
+	s.links = linkService
+	if s.revocationRedis != nil {
+		s.Checked = make(chan domain.CredentialID, 32)
+		linkService.RevokeRoute = source.Routes.Revoke
+		linkService.Revocations = checkedRevocations{Notifier: source, checked: s.Checked, ready: s.watchReady}
+	}
 	authenticate := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 		token := strings.TrimPrefix(r.Header.Get(httpkit.HeaderAuthorization), httpkit.AuthSchemeBearerPrefix)
 		return credentials.AuthenticateCredential(r.Context(), token)
@@ -373,18 +491,6 @@ func (c *linkStallableConn) Close() error {
 	return c.Conn.Close()
 }
 
-func (linkActiveTenants) MemberAccessTx(_ context.Context, _ db.Reader, actor iampub.TenantActor) (iampub.MemberAccess, error) {
-	return iampub.MemberAccess{Active: !actor.ActorID.IsZero(), Permissions: public.DefaultOwnerPermissions()}, nil
-}
-
-func (linkActiveTenants) LockMembersTx(_ context.Context, _ db.Tx, _ iampub.TenantID, users ...iampub.UserID) (bool, error) {
-	return len(users) > 0, nil
-}
-
-func (linkActiveTenants) GetTenantByIDGlobal(_ context.Context, id iampub.TenantID) (iampub.Tenant, error) {
-	return iampub.Tenant{ID: id, Status: iampub.TenantActive}, nil
-}
-
 func (t linkBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	next := t.next
 	if next == nil {
@@ -419,9 +525,13 @@ func (p *linkPeer) handshake(t *testing.T, workspaceID public.WorkspaceID, insta
 
 func (p *linkPeer) tryHandshake(workspaceID public.WorkspaceID, instanceID string) error {
 	sendErr := p.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
-		WorkspaceId: workspaceID.String(), InstanceId: instanceID, SupportsPty: p.supportsPTY,
-		ProtocolVersion: linkv1.ProtocolVersion_PROTOCOL_VERSION_EXECUTION_TIMEOUT,
+		WorkspaceId: workspaceID.String(), InstanceId: instanceID, Os: p.os,
+		MinProtocolVersion: uint32(linkVersion), ProtocolVersion: linkVersion, Capabilities: p.capabilities,
 	}}})
+	answer := p.answer
+	if answer == nil {
+		answer = linkDefaultReply
+	}
 	go func() {
 		for {
 			msg, err := p.stream.Receive()
@@ -430,22 +540,18 @@ func (p *linkPeer) tryHandshake(workspaceID public.WorkspaceID, instanceID strin
 				close(p.received)
 				return
 			}
-			if command := msg.GetCommand(); command != nil {
-				status, reply := linkv1.ReplyStatus_REPLY_STATUS_OK, true
-				if p.answer != nil {
-					status, reply = p.answer(command)
-				}
-				if !reply {
+			if file := msg.GetFileRequest(); file != nil && !p.manual && p.fileReply != nil {
+				_ = p.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_FileReply{FileReply: p.fileReply(file)}})
+				continue
+			}
+			if command := msg.GetCommand(); command != nil && !p.manual {
+				reply := answer(command)
+				if reply == nil {
 					_ = p.stream.Close()
 					continue
 				}
-				var delta *linkv1.ViewerDelta
-				if p.viewerReply != nil && command.GetKind() == linkv1.CommandKind_COMMAND_KIND_READ_VIEWER {
-					delta = p.viewerReply(command)
-				}
-				_ = p.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Reply{Reply: &linkv1.CommandReply{
-					CommandId: command.GetId(), Status: status, ViewerDelta: delta, Output: []byte(p.failureMessage),
-				}}})
+				reply.CommandId = command.GetId()
+				_ = p.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Reply{Reply: reply}})
 				continue
 			}
 			p.received <- msg
@@ -457,23 +563,28 @@ func (p *linkPeer) tryHandshake(workspaceID public.WorkspaceID, instanceID strin
 func connectLinkDaemon(t *testing.T, srv *linkServer, w linkWorkspace) *linkPeer {
 	t.Helper()
 	p := openLinkPeer(t, srv, w)
+	p.capabilities = []string{"pty", "files_v3", "cli_v3"}
 	p.handshake(t, w.WorkspaceID, "instance")
-	p.hello(t, p.next(t).GetWelcome().GetStartSequence())
-	waitForLinkRoute(t, srv, w.WorkspaceID)
+	welcome := p.next(t).GetWelcome()
+	p.welcome = welcome
+	p.hello(t, welcome.GetStartSequence())
+	waitForConnectionRoute(t, srv, w.WorkspaceID)
 	return p
 }
 
-func connectLinkAnswering(t *testing.T, srv *linkServer, instanceID string, answer func(*linkv1.Command) (linkv1.ReplyStatus, bool)) {
+func connectLinkAnswering(t *testing.T, srv *linkServer, instanceID string, answer func(*linkv1.Command) *linkv1.CommandReply) {
 	t.Helper()
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.supportsPTY = true
+	p.capabilities = []string{"pty"}
 	p.answer = answer
 	p.handshake(t, srv.WorkspaceID, instanceID)
-	p.hello(t, p.next(t).GetWelcome().GetStartSequence())
-	waitForLinkRoute(t, srv, srv.WorkspaceID)
+	welcome := p.next(t).GetWelcome()
+	p.welcome = welcome
+	p.hello(t, welcome.GetStartSequence())
+	waitForConnectionRoute(t, srv, srv.WorkspaceID)
 }
 
-func waitForLinkRoute(t *testing.T, srv *linkServer, workspaceID public.WorkspaceID) {
+func waitForConnectionRoute(t *testing.T, srv *linkServer, workspaceID public.WorkspaceID) {
 	t.Helper()
 	deadline := time.Now().Add(linkWaitTimeout)
 	for {
@@ -500,9 +611,11 @@ func (p *linkPeer) send(t *testing.T, msg *linkv1.ConnectRequest) {
 	}
 }
 
-func (p *linkPeer) hello(t *testing.T, startSequence uint64) {
+func (p *linkPeer) hello(t *testing.T, startSequence uint64, liveIDs ...string) {
 	t.Helper()
-	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: &linkv1.Hello{StartSequence: startSequence}}})
+	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: &linkv1.Hello{
+		StartSequence: startSequence, LiveExecutionIds: liveIDs,
+	}}})
 }
 
 func (p *linkPeer) sendHello(t *testing.T, hello *linkv1.Hello) {
@@ -510,7 +623,7 @@ func (p *linkPeer) sendHello(t *testing.T, hello *linkv1.Hello) {
 	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: hello}})
 }
 
-func (p *linkPeer) sendExit(t *testing.T, id domain.TerminalID) {
+func (p *linkPeer) sendExit(t *testing.T, id domain.ExecutionID) {
 	t.Helper()
 	p.sendEvent(t, linkExitEvent(id))
 }
@@ -520,17 +633,10 @@ func (p *linkPeer) sendEvent(t *testing.T, event *linkv1.FinalEvent) {
 	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Event{Event: event}})
 }
 
-func linkExitEvent(id domain.TerminalID) *linkv1.FinalEvent {
+func linkExitEvent(id domain.ExecutionID) *linkv1.FinalEvent {
 	return &linkv1.FinalEvent{
-		EventId: "event-" + id.String(), TerminalId: id.String(), Result: linkv1.ResultKind_RESULT_KIND_EXIT, ExitCode: new(int32),
+		EventId: "event-" + id.String(), ExecutionId: id.String(), Result: linkv1.ResultKind_RESULT_KIND_EXIT, ExitCode: new(int32),
 	}
-}
-
-func (p *linkPeer) sendOutput(t *testing.T, id domain.TerminalID, data string) {
-	t.Helper()
-	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Output{Output: &linkv1.OutputChunk{
-		TerminalId: id.String(), Channel: linkv1.Channel_CHANNEL_STDOUT, Data: []byte(data), RequestId: 41,
-	}}})
 }
 
 func (p *linkPeer) next(t *testing.T) *linkv1.ConnectResponse {
@@ -573,53 +679,31 @@ func (p *linkPeer) requireClosedAs(t *testing.T, want linkv1.CloseReason) {
 	}
 }
 
-func (p *linkPeer) requireEventAck(t *testing.T, id domain.TerminalID) {
+func linkLaunchExecution(t *testing.T, srv *linkServer, workspaceID public.WorkspaceID) domain.Execution {
 	t.Helper()
-	msg := p.next(t)
-	if ack := msg.GetEventAck(); ack.GetEventId() != linkExitEvent(id).GetEventId() || ack.GetTerminalId() != id.String() {
-		t.Fatalf("answer = %+v, want the acknowledgement of %s", msg, id)
-	}
-}
-
-func (p *linkPeer) requireEventReject(t *testing.T, id domain.TerminalID, want linkv1.EventRejectReason) {
-	t.Helper()
-	msg := p.next(t)
-	if reject := msg.GetEventReject(); reject.GetEventId() != linkExitEvent(id).GetEventId() || reject.GetReason() != want {
-		t.Fatalf("answer = %+v, want event of %s rejected with %s", msg, id, want)
-	}
-}
-
-func (p *linkPeer) requireOutputReject(t *testing.T, want linkv1.OutputRejectReason) {
-	t.Helper()
-	msg := p.next(t)
-	if reject := msg.GetOutputReject(); reject.GetRequestId() != 41 || reject.GetReason() != want {
-		t.Fatalf("answer = %+v, want output rejected with %s", msg, want)
-	}
-}
-
-func linkCreateTerminal(t *testing.T, srv *linkServer, workspaceID public.WorkspaceID) domain.Terminal {
-	t.Helper()
-	terminal, err := srv.API.Launch(srv.Manager(t.Context()), process.LaunchInput{
-		TenantID: srv.TenantID, TerminalID: domain.NewTerminalID(), WorkspaceID: workspaceID, Argv: []string{"true"},
+	execution, err := srv.API.Launch(srv.Member(t.Context()), process.LaunchInput{
+		TenantID: srv.TenantID, ExecutionID: domain.NewExecutionID(), WorkspaceID: workspaceID, Script: "true",
 	})
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	return terminal
+	return execution
 }
 
-func linkGetTerminal(t *testing.T, srv *linkServer, id domain.TerminalID) domain.Terminal {
+func linkGetExecutionRecord(t *testing.T, srv *linkServer, workspaceID public.WorkspaceID, id domain.ExecutionID) domain.Execution {
 	t.Helper()
-	terminal, err := srv.API.GetTerminal(t.Context(), process.GetTerminalInput{TenantID: srv.TenantID, TerminalID: id})
+	execution, err := srv.API.GetExecutionRecord(t.Context(), process.GetExecutionRecordInput{
+		TenantID: srv.TenantID, WorkspaceID: workspaceID, ExecutionID: id,
+	})
 	if err != nil {
-		t.Fatalf("GetTerminal: %v", err)
+		t.Fatalf("GetExecutionRecord: %v", err)
 	}
-	return terminal
+	return execution
 }
 
 func linkRevoke(t *testing.T, srv *linkServer, w linkWorkspace) {
 	t.Helper()
-	if _, err := srv.API.RevokeCredential(srv.Manager(t.Context()), credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: w.CredentialID}); err != nil {
+	if _, err := srv.API.RevokeCredential(srv.Member(t.Context()), credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: w.CredentialID}); err != nil {
 		t.Fatalf("RevokeCredential: %v", err)
 	}
 }
@@ -632,5 +716,96 @@ func linkRequireEventually(t *testing.T, what string, done func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (p *linkPeer) barrier(t *testing.T, liveIDs ...string) {
+	t.Helper()
+	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Heartbeat{Heartbeat: &linkv1.Heartbeat{
+		LiveExecutionIds: liveIDs,
+	}}})
+	if got := p.next(t); got.GetHeartbeat() == nil {
+		t.Fatalf("expected heartbeat, received %T", got.GetBody())
+	}
+}
+
+func linkCommand[T any](t *testing.T, p *linkPeer, call func() (T, error)) (T, *linkv1.Command) {
+	t.Helper()
+	var value T
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		value, err = call()
+		done <- err
+	}()
+	var cmd *linkv1.Command
+	select {
+	case err := <-done:
+		t.Fatal("operation returned without sending a command", err)
+	case msg, ok := <-p.received:
+		if !ok {
+			t.Fatalf("connection closed waiting for command: %v", <-p.ended)
+		}
+		cmd = msg.GetCommand()
+		if cmd.GetId() == "" || cmd.GetExecutionId() == "" || cmd.GetStartSequence() != p.welcome.GetStartSequence() {
+			t.Fatalf("expected command on the original boot, received %T", msg.GetBody())
+		}
+	case <-time.After(linkWaitTimeout):
+		t.Fatal("command never reached the link")
+	}
+	p.send(t, &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Reply{Reply: &linkv1.CommandReply{
+		CommandId: cmd.GetId(), Result: &linkv1.CommandReply_Status{Status: linkv1.ReplyStatus_REPLY_STATUS_OK},
+	}}})
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(linkWaitTimeout):
+		t.Fatal("operation did not finish after the reply")
+	}
+	return value, cmd
+}
+
+func exitReport(executionID string, code int32, length int64) *linkv1.ConnectRequest {
+	return &linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Event{Event: &linkv1.FinalEvent{
+		EventId: "exit-" + executionID, ExecutionId: executionID, Result: linkv1.ResultKind_RESULT_KIND_EXIT, ExitCode: &code,
+		StdoutOffset: &length,
+	}}}
+}
+
+func (p *linkPeer) finishAndWait(t *testing.T, srv *linkServer, ws public.WorkspaceID, event *linkv1.ConnectRequest) {
+	t.Helper()
+	id, err := domain.ParseExecutionID(event.GetEvent().GetExecutionId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.send(t, event)
+	linkRequireEventually(t, "final event stored in Redis", func() bool {
+		rec, found, getErr := srv.Terminals.Get(t.Context(), srv.TenantID, ws, id)
+		return getErr == nil && found && rec.Result != nil
+	})
+}
+
+func (p *linkPeer) requireFenced(t *testing.T, srv *linkServer, ws public.WorkspaceID, executionID domain.ExecutionID) {
+	t.Helper()
+	_ = p.trySend(exitReport(executionID.String(), 99, 0))
+	deadline := time.After(linkWaitTimeout)
+	for {
+		select {
+		case msg, ok := <-p.received:
+			if !ok {
+				return
+			}
+			if msg.GetClose() == nil {
+				t.Fatalf("fenced link sent an unexpected frame: %v", msg)
+			}
+		case <-deadline:
+			rec, found, err := srv.Terminals.Get(t.Context(), srv.TenantID, ws, executionID)
+			if err == nil && found && rec.Result != nil && rec.Result.ExitCode != nil && *rec.Result.ExitCode == 99 {
+				t.Fatal("fenced link overwrote execution result")
+			}
+			t.Fatal("fenced link kept its stream open without closing")
+		}
 	}
 }

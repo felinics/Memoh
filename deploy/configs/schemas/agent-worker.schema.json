@@ -5,6 +5,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "agent_events": {
+      "description": "Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)",
+      "$ref": "#/$defs/AgentEventsConfig"
+    },
     "agent_worker": {
       "description": "Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)",
       "$ref": "#/$defs/AgentWorkerSettings"
@@ -44,15 +48,38 @@
     "telemetry": {
       "description": "Structured logging and OpenTelemetry tracing configuration",
       "$ref": "#/$defs/TelemetryConfig"
+    },
+    "workspace_operations": {
+      "description": "Dedicated connector for workspace operations; omit to disable remote execution",
+      "$ref": "#/$defs/WorkspaceOperationsConfig"
     }
   },
   "$defs": {
+    "AgentEventsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accept_new_dynamic_waits": {
+          "description": "Control admission of new dynamic await_event waits (omit to inherit enabled; set false with enabled=true for two-phase drain mode)",
+          "type": "boolean"
+        },
+        "db": {
+          "description": "Dedicated PostgreSQL connection pool (role_worker with role_system_ro membership) for dynamic agent session events",
+          "$ref": "#/$defs/DbPoolConfig"
+        },
+        "enabled": {
+          "description": "Enable the dedicated AgentSession dynamic event database (defaults to false; requires agent_events.db.dsn when enabled)",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "AgentWorkerSettings": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "drain_timeout": {
-          "description": "Single shared shutdown deadline for draining AgentCore wakeup jobs and handing off active turns (defaults to 15s)",
+          "description": "Single shared shutdown deadline for stopping AgentCore wakeup intake, soft-draining active turns, and handing off remaining turns (defaults to 15s)",
           "type": "string",
           "default": "15s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -61,10 +88,20 @@
             "250ms"
           ]
         },
-        "fetch_cooldown": {
-          "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 15ms)",
+        "event_preflight_timeout": {
+          "description": "Total startup budget for event checks, including all pages and disable checks (trial default 60s; must be > 0). Review against data volume and probe limits before production.",
           "type": "string",
-          "default": "15ms",
+          "default": "1m0s",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "fetch_cooldown": {
+          "description": "Minimum delay between consecutive AgentCore wakeup fetch cycles (defaults to 5ms)",
+          "type": "string",
+          "default": "5ms",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -72,9 +109,23 @@
           ]
         },
         "fetch_poll_interval": {
-          "description": "PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 250ms)",
+          "description": "PollOnly PostgreSQL polling interval for AgentCore wakeup jobs (defaults to 150ms)",
           "type": "string",
-          "default": "250ms",
+          "default": "150ms",
+          "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
+          "examples": [
+            "5s",
+            "250ms"
+          ]
+        },
+        "max_active_turns": {
+          "description": "Maximum concurrent active AgentCore turns owned by this worker (defaults to 1024)",
+          "type": "integer",
+          "default": 1024
+        },
+        "turn_handoff_timeout": {
+          "description": "Time reserved for handing off remaining active turns during shutdown (defaults to the smaller of 5s and drain_timeout; must be > 0 and <= drain_timeout)",
+          "type": "string",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
           "examples": [
             "5s",
@@ -82,9 +133,10 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Maximum total attempts including the initial attempt for AgentCore session wakeup jobs (defaults to 5)",
+          "description": "Total attempts per new wakeup job including the first (1..8). Omit to inherit a positive llm_requests.wakeup_max_attempts or use 5. Conflicting positive values prevent startup when the worker is enabled or standalone.",
           "type": "integer",
-          "default": 5
+          "minimum": 1,
+          "maximum": 8
         },
         "wakeup_timeout": {
           "description": "Per-attempt timeout for AgentCore session wakeup jobs (defaults to 10s)",
@@ -131,7 +183,7 @@
           }
         },
         "request_timeout": {
-          "description": "Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)",
+          "description": "Total timeout for probes and catalog requests; each inference error body has a total budget of the smaller of this and stream_idle_timeout (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -141,7 +193,7 @@
           ]
         },
         "response_header_timeout": {
-          "description": "Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)",
+          "description": "Shared upload and response header timeout from first connection acquisition to final response headers, excluding the SSE stream (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -171,9 +223,11 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)",
+          "description": "Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts when the worker is enabled or standalone.",
           "type": "integer",
-          "default": 0
+          "default": 0,
+          "minimum": 0,
+          "maximum": 8
         }
       }
     },
@@ -554,8 +608,8 @@
             "private_network"
           ]
         },
-        "workspace_process_ref": {
-          "description": "Dedicated AEAD keyring for workspace process references (derived from security.secret_key when omitted)",
+        "workspace_forwarding": {
+          "description": "Dedicated AEAD keyring for workspace forwarding (derived from security.secret_key when omitted)",
           "$ref": "#/$defs/WorkspaceKeyConfig"
         }
       }
@@ -657,22 +711,49 @@
       "additionalProperties": false,
       "properties": {
         "encryption_key": {
-          "description": "32+ char secret key used to derive AES-256-GCM subkeys for workspace process references (derived from security.secret_key when omitted)",
+          "description": "32+ character secret for AES-256-GCM encryption of forwarded workspace messages (derived from security.secret_key when omitted)",
           "type": "string",
           "writeOnly": true
         },
         "key_id": {
-          "description": "Active key identifier (kid) for workspace process reference AEAD encryption (defaults to v1)",
+          "description": "Active workspace forwarding key identifier (defaults to v1)",
           "type": "string",
           "default": "v1"
         },
         "previous_keys": {
-          "description": "Optional prior workspace process reference encryption secrets keyed by key_id for zero-downtime key rotation",
+          "description": "Previous workspace forwarding secrets indexed by key_id for key rotation",
           "type": "object",
           "additionalProperties": {
             "type": "string",
             "writeOnly": true
           }
+        }
+      }
+    },
+    "WorkspaceOperationsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "description": "Connector origin with a literal private IP and port; plain HTTP requires development loopback",
+          "type": "string"
+        },
+        "ca_file": {
+          "description": "PEM trust anchors for the connector server certificate",
+          "type": "string"
+        },
+        "cert_file": {
+          "description": "PEM worker client certificate chain",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "Worker client private key file",
+          "type": "string"
+        },
+        "shared_secret": {
+          "description": "Dedicated worker-to-connector workload token",
+          "type": "string",
+          "writeOnly": true
         }
       }
     }

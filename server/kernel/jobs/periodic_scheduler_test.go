@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -170,6 +171,54 @@ func TestBuildRiverConfigLeavesRiverMemoryPeriodicJobsEmpty(t *testing.T) {
 	entries := reg.snapshotPeriodicEntries()
 	if len(entries) != 1 || entries[0].id != "durable.ticker" || entries[0].missedRunPolicy != MissedRunCatchUp || entries[0].maxCatchUp != defaultMaxCatchUpPerTick {
 		t.Fatalf("unexpected durable periodic entries: %+v", entries)
+	}
+}
+
+func TestIsolatedTickerRequiresLeaderAndNoCatalog(t *testing.T) {
+	t.Parallel()
+	reg := NewRegistry()
+	reg.DefineQueue("scan", 1)
+	failure := errors.New("discovery failed")
+	RegisterIsolatedTicker(reg, "test.scan", "scan", time.Second, 5*time.Second, func(_ context.Context, pos *int) (bool, error) {
+		if *pos == 7 {
+			return false, nil
+		}
+		return false, failure
+	})
+	cfg := DefaultWorkerConfig()
+	cfg.Schema, cfg.PeriodicSchedulerDisabled, cfg.LeaderElectionDisabled = "private_jobs", true, false
+	rc, err := buildRiverConfig(reg, cfg)
+	if err != nil || len(rc.PeriodicJobs) != 1 || len(reg.snapshotPeriodicEntries()) != 0 {
+		t.Fatalf("isolated periodic registration: %+v %v", rc, err)
+	}
+	for _, mutate := range []func(*WorkerConfig){
+		func(c *WorkerConfig) { c.Schema = "public" },
+		func(c *WorkerConfig) { c.LeaderElectionDisabled = true },
+		func(c *WorkerConfig) { c.PeriodicSchedulerDisabled = false },
+		func(c *WorkerConfig) { c.PeriodicSchema = "public" },
+	} {
+		bad := cfg
+		mutate(&bad)
+		if _, err := buildRiverConfig(reg, bad); err == nil || !strings.Contains(err.Error(), "isolated tickers") {
+			t.Fatalf("accepted unsafe config: %v", err)
+		}
+	}
+	resume := reg.tickerRunners["test.scan"].resume
+	if err := resume(t.Context(), nil); !errors.Is(err, failure) || IsSnooze(err) {
+		t.Fatalf("first read: %v", err)
+	}
+	if err := resume(t.Context(), []byte("7")); err != nil {
+		t.Fatal(err)
+	}
+	if err := resume(t.Context(), []byte("invalid")); err == nil || !strings.Contains(err.Error(), "decode ticker cursor") {
+		t.Fatalf("invalid output: %v", err)
+	}
+	if err := reg.RunPeriodic(t.Context(), "test.scan"); err == nil {
+		t.Fatal("isolated ticker ran without River")
+	}
+	RegisterPeriodicTicker(reg, TickerSpec{ID: "shared", Queue: "scan", Interval: time.Minute, Timeout: time.Second, Run: func(context.Context, time.Time) error { return nil }})
+	if _, err := buildRiverConfig(reg, cfg); err == nil || !strings.Contains(err.Error(), "isolated tickers") {
+		t.Fatalf("mixed catalog: %v", err)
 	}
 }
 

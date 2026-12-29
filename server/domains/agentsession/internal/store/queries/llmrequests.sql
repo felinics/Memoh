@@ -22,7 +22,6 @@ RETURNING
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -37,7 +36,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -45,6 +43,13 @@ SELECT
 FROM public.llm_providers
 WHERE tenant_id = $1
   AND id = $2;
+
+-- name: LockProviderVersion :one
+SELECT enabled, updated_at
+FROM public.llm_providers
+WHERE tenant_id = $1
+  AND id = $2
+FOR UPDATE;
 
 -- name: GetProviderForResolution :one
 SELECT
@@ -103,7 +108,6 @@ RETURNING
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -123,7 +127,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -132,7 +135,7 @@ FROM public.llm_providers
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.arg(protocol)::text = '' OR protocol = sqlc.arg(protocol)::text)
   AND (sqlc.narg(enabled)::boolean IS NULL OR enabled = sqlc.narg(enabled)::boolean)
-ORDER BY updated_at DESC, id DESC
+ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListProvidersDescSeek :many
@@ -144,7 +147,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -153,8 +155,8 @@ FROM public.llm_providers
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.arg(protocol)::text = '' OR protocol = sqlc.arg(protocol)::text)
   AND (sqlc.narg(enabled)::boolean IS NULL OR enabled = sqlc.narg(enabled)::boolean)
-  AND (updated_at, id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY updated_at DESC, id DESC
+  AND (created_at, id) < (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: ListProvidersAscSeek :many
@@ -166,7 +168,6 @@ SELECT
     config_json,
     models_json,
     auth_mode,
-    (secret_hint <> '')::boolean AS has_secret,
     secret_hint,
     enabled,
     created_at,
@@ -175,6 +176,6 @@ FROM public.llm_providers
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND (sqlc.arg(protocol)::text = '' OR protocol = sqlc.arg(protocol)::text)
   AND (sqlc.narg(enabled)::boolean IS NULL OR enabled = sqlc.narg(enabled)::boolean)
-  AND (updated_at, id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY updated_at ASC, id ASC
+  AND (created_at, id) > (sqlc.arg(cursor_ts)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY created_at ASC, id ASC
 LIMIT sqlc.arg(page_limit);

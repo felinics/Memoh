@@ -44,16 +44,20 @@ const (
 	RoleWorker = "role_worker"
 	// PostgresDSNEnv names the external PostgreSQL 18 superuser DSN targeting the maintenance postgres database.
 	PostgresDSNEnv = testenv.PostgresDSNEnv
+	// AgentEventsPostgresDSNEnv names the external PostgreSQL 18 superuser DSN targeting the isolated events test cluster.
+	AgentEventsPostgresDSNEnv = testenv.AgentEventsPostgresDSNEnv
 	// PgBouncerAddrEnv names the optional PgBouncer transaction-pooler host:port fronting the test PG18 server.
 	PgBouncerAddrEnv = testenv.PgBouncerAddrEnv
-	// EmptyTemplateDBName is the shared pre-granted empty PostgreSQL 18 template database cloned by NewEmptyDatabase.
+	// EmptyTemplateDBName is the shared empty template for the default role topology.
 	EmptyTemplateDBName = "memoh_tpl_empty_v1"
 )
 
 const (
 	defaultDevPGPort         = "15432"
+	defaultDevEventsPGPort   = "15433"
 	defaultPGPort            = "5432"
 	devPGPortEnv             = "DEV_PG_PORT"
+	devEventsPGPortEnv       = "DEV_EVENTS_PG_PORT"
 	defaultTestRolePoolMax   = int32(4)
 	adminPoolMaxConns        = int32(2)
 	postgresMajorVersion     = 18
@@ -117,10 +121,15 @@ type RoleSpec struct {
 	SchemaPublicUsage bool
 }
 
-// ClusterSpec configures a shared PostgreSQL 18 template database backed by MEMOH_TEST_POSTGRES_DSN.
+// ClusterSpec configures a shared PostgreSQL 18 template database backed by DSNEnv (defaulting to MEMOH_TEST_POSTGRES_DSN).
 type ClusterSpec struct {
+	// DSNEnv optionally selects the environment variable supplying the external PostgreSQL 18 superuser DSN
+	// (defaults to PostgresDSNEnv when empty).
+	DSNEnv string
+	// RoleSpecs optionally overrides DefaultRoleSpecs() when targeting a dedicated cluster with a distinct role topology.
+	RoleSpecs []RoleSpec
 	// TemplateKey names a content-addressed cross-process template database (typically built via MigrationFingerprint).
-	// When empty and Migrate is nil, EmptyTemplateDBName is reused; when empty and Migrate is non-nil,
+	// When empty and Migrate is nil, the role-specific empty template is reused; when empty and Migrate is non-nil,
 	// an ephemeral template database is created and dropped on TemplateCluster.Close.
 	TemplateKey string
 	// Migrate optionally applies schema migrations once against the staging template database as role_migrator.
@@ -130,11 +139,14 @@ type ClusterSpec struct {
 // TemplateCluster manages a pre-migrated template database on an external PostgreSQL 18 test instance
 // for millisecond per-test database cloning with zero Docker subprocess calls.
 type TemplateCluster struct {
+	dsnEnv            string
+	roleSpecs         []RoleSpec
 	superUser         string
 	superuserPassword string
 	hostPort          string
 	dsnQuery          url.Values
 	templateDB        string
+	emptyTemplateDB   string
 	ephemeralTemplate bool
 	rolePasswords     map[string]string
 	adminPool         *pgxpool.Pool
@@ -229,17 +241,63 @@ func DefaultRoleSpecs() []RoleSpec {
 	}
 }
 
+// AgentEventsRoleSpecs returns the migrator, system reader and worker for the dedicated events cluster.
+func AgentEventsRoleSpecs() []RoleSpec {
+	return []RoleSpec{
+		{
+			Name:            RoleMigrator,
+			Login:           true,
+			NoSuperuser:     true,
+			NoBypassRLS:     true,
+			NoCreateDB:      true,
+			NoCreateRole:    true,
+			DatabaseCreate:  true,
+			SchemaPublicAll: true,
+		},
+		{
+			Name:              RoleSystemRO,
+			Login:             false,
+			NoSuperuser:       true,
+			NoBypassRLS:       true,
+			NoCreateDB:        true,
+			NoCreateRole:      true,
+			SchemaPublicUsage: true,
+		},
+		{
+			Name:         RoleWorker,
+			Login:        true,
+			NoSuperuser:  true,
+			NoBypassRLS:  true,
+			NoCreateDB:   true,
+			NoCreateRole: true,
+			GrantMemberships: []RoleMembershipGrant{
+				{Role: RoleSystemRO, InheritFalse: true},
+			},
+			SchemaPublicUsage: true,
+		},
+	}
+}
+
 // MigrationFingerprint computes a deterministic, PostgreSQL-safe template database name
 // ("memoh_tpl_<namespace>_<16hex>", <= 50 chars so staging suffixes fit within PG's 63-byte identifier limit)
 // over namespace, salt, DefaultRoleSpecs(), and all regular files inside fsys.
 func MigrationFingerprint(namespace, salt string, fsys ...fs.FS) string {
+	return MigrationFingerprintForRoles(namespace, salt, DefaultRoleSpecs(), fsys...)
+}
+
+// MigrationFingerprintForRoles computes a deterministic, PostgreSQL-safe template database name
+// over namespace, salt, roleSpecs (falling back to DefaultRoleSpecs when empty), and all regular files inside fsys.
+func MigrationFingerprintForRoles(namespace, salt string, roleSpecs []RoleSpec, fsys ...fs.FS) string {
+	if len(roleSpecs) == 0 {
+		roleSpecs = DefaultRoleSpecs()
+	}
 	cleanNS := sanitizeFingerprintNamespace(namespace)
 	h := sha256.New()
 	_, _ = h.Write([]byte(migrationFingerprintSeed + "\x00" + cleanNS + "\x00" + salt + "\x00"))
-	writeRoleSpecsDigest(h)
+	writeRoleSpecsDigest(h, roleSpecs)
 	for _, f := range fsys {
 		if err := hashMigrationFS(h, f); err != nil {
-			panic(fmt.Sprintf("dbtest: MigrationFingerprint(%q): %v", namespace, err))
+			panic(fmt.Sprintf("dbtest: MigrationFingerprintForRoles(%q): %v", namespace, err))
 		}
 		_, _ = h.Write([]byte{0x01})
 	}
@@ -251,14 +309,34 @@ func MigrationFingerprint(namespace, salt string, fsys ...fs.FS) string {
 // whenever the DSN is set but invalid, unsafe, or unreachable.
 func RequirePostgres(tb testing.TB) {
 	tb.Helper()
-	RequirePostgresWithEnv(tb, "")
+	RequirePostgresForEnv(tb, PostgresDSNEnv, "")
+}
+
+// RequireAgentEventsPostgres enforces the external isolated events PostgreSQL 18 environment contract
+// (MEMOH_TEST_AGENT_EVENTS_POSTGRES_DSN), skipping in -short mode or when unset unless MEMOH_REQUIRE_INTEGRATION=1.
+func RequireAgentEventsPostgres(tb testing.TB) {
+	tb.Helper()
+	RequirePostgresForEnv(tb, AgentEventsPostgresDSNEnv, "")
 }
 
 // RequirePostgresWithEnv behaves like RequirePostgres and additionally honors forceEnvVar=1
 // to fail instead of skipping when integration execution is required.
 func RequirePostgresWithEnv(tb testing.TB, forceEnvVar string) {
 	tb.Helper()
-	testenv.Gate(tb, "postgres", PostgresDSNEnv, forceEnvVar, verifyExternalPostgresDSN)
+	RequirePostgresForEnv(tb, PostgresDSNEnv, forceEnvVar)
+}
+
+// RequirePostgresForEnv enforces the external PostgreSQL 18 environment contract for dsnEnv
+// (defaulting to PostgresDSNEnv when blank) and optionally honors forceEnvVar=1.
+func RequirePostgresForEnv(tb testing.TB, dsnEnv, forceEnvVar string) {
+	tb.Helper()
+	resolvedEnv := strings.TrimSpace(dsnEnv)
+	if resolvedEnv == "" {
+		resolvedEnv = PostgresDSNEnv
+	}
+	testenv.Gate(tb, "postgres", resolvedEnv, forceEnvVar, func(raw string) error {
+		return verifyExternalPostgresDSNForEnv(resolvedEnv, raw)
+	})
 }
 
 // RequirePgBouncer enforces the external PgBouncer transaction-pooler contract (MEMOH_TEST_PGBOUNCER_ADDR)
@@ -274,19 +352,22 @@ func RequirePgBouncerWithEnv(tb testing.TB, forceEnvVar string) string {
 	return testenv.Gate(tb, "pgbouncer", PgBouncerAddrEnv, forceEnvVar, verifyExternalPgBouncerAddr)
 }
 
-// OpenTemplateCluster connects to MEMOH_TEST_POSTGRES_DSN, enforces the 4-layer dev-DB clobber guard,
-// idempotently provisions the canonical 6-role topology with deterministic cross-process passwords,
-// and ensures the requested template database is atomically migrated and sealed for concurrent cloning.
+// OpenTemplateCluster connects to spec.DSNEnv (defaulting to MEMOH_TEST_POSTGRES_DSN), enforces the 4-layer
+// dev-DB clobber guard, idempotently provisions spec.RoleSpecs (defaulting to DefaultRoleSpecs()) with
+// deterministic cross-process passwords, and ensures the requested template database is atomically migrated
+// and sealed for concurrent cloning.
 func OpenTemplateCluster(ctx context.Context, spec ClusterSpec) (*TemplateCluster, error) {
-	rawDSN := strings.TrimSpace(os.Getenv(PostgresDSNEnv))
+	dsnEnv := spec.resolvedDSNEnv()
+	rawDSN := strings.TrimSpace(os.Getenv(dsnEnv))
 	if rawDSN == "" {
-		return nil, fmt.Errorf("dbtest: %s is not set", PostgresDSNEnv)
+		return nil, fmt.Errorf("dbtest: %s is not set", dsnEnv)
 	}
-	parsed, err := validateAndProbeExternalPostgresDSN(ctx, rawDSN)
+	parsed, err := validateAndProbeExternalPostgresDSN(ctx, dsnEnv, rawDSN)
 	if err != nil {
 		return nil, err
 	}
-	templateDB, ephemeral, err := resolveTemplateName(spec)
+	emptyTemplateDB := spec.emptyTemplateName()
+	templateDB, ephemeral, err := resolveTemplateName(spec, emptyTemplateDB)
 	if err != nil {
 		return nil, err
 	}
@@ -294,14 +375,18 @@ func OpenTemplateCluster(ctx context.Context, spec ClusterSpec) (*TemplateCluste
 	if err != nil {
 		return nil, err
 	}
+	roleSpecs := spec.resolvedRoleSpecs()
 	cluster := &TemplateCluster{
+		dsnEnv:            dsnEnv,
+		roleSpecs:         roleSpecs,
 		superUser:         parsed.user,
 		superuserPassword: parsed.password,
 		hostPort:          parsed.hostPort,
 		dsnQuery:          parsed.query,
 		templateDB:        templateDB,
+		emptyTemplateDB:   emptyTemplateDB,
 		ephemeralTemplate: ephemeral,
-		rolePasswords:     deriveRolePasswords(parsed.password),
+		rolePasswords:     deriveRolePasswords(parsed.password, roleSpecs),
 		adminPool:         adminPool,
 	}
 	if err := cluster.bootstrap(ctx, spec.Migrate); err != nil {
@@ -387,26 +472,49 @@ func (c *TemplateCluster) Close(ctx context.Context) error {
 	return c.closeErr
 }
 
-// RunMain parses test flags, executes m, and closes any lazily opened cluster before returning the exit code.
-func (mc *ManagedCluster) RunMain(m *testing.M) int {
+// RunMain parses test flags, executes m, and closes all provided ManagedClusters in reverse order
+// before returning the exit code.
+func RunMain(m *testing.M, clusters ...*ManagedCluster) int {
 	if !flag.Parsed() {
 		flag.Parse()
 	}
 	defer func() {
-		if err := mc.Close(); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "dbtest: close managed postgres cluster: %v\n", err)
+		for _, mc := range slices.Backward(clusters) {
+			if err := mc.Close(); err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "dbtest: close managed postgres cluster: %v\n", err)
+			}
 		}
 	}()
 	return m.Run()
 }
 
-// Acquire gates execution with RequirePostgres and returns the shared TemplateCluster, opening it lazily on first use.
+func (s ClusterSpec) resolvedDSNEnv() string {
+	if trimmed := strings.TrimSpace(s.DSNEnv); trimmed != "" {
+		return trimmed
+	}
+	return PostgresDSNEnv
+}
+
+func (s ClusterSpec) resolvedRoleSpecs() []RoleSpec {
+	if len(s.RoleSpecs) > 0 {
+		return slices.Clone(s.RoleSpecs)
+	}
+	return DefaultRoleSpecs()
+}
+
+// RunMain parses test flags, executes m, and closes any lazily opened cluster before returning the exit code.
+func (mc *ManagedCluster) RunMain(m *testing.M) int {
+	return RunMain(m, mc)
+}
+
+// Acquire gates execution with RequirePostgresForEnv using mc's configured DSNEnv and returns the shared
+// TemplateCluster, opening it lazily on first use.
 func (mc *ManagedCluster) Acquire(tb testing.TB) *TemplateCluster {
 	tb.Helper()
 	if mc == nil {
 		tb.Fatal("dbtest: ManagedCluster must not be nil")
 	}
-	RequirePostgres(tb)
+	RequirePostgresForEnv(tb, mc.spec.resolvedDSNEnv(), "")
 
 	mc.mu.Lock()
 	if !mc.initialized {
@@ -456,39 +564,39 @@ func (mc *ManagedCluster) Close() error {
 	return cluster.Close(closeCtx)
 }
 
-func verifyExternalPostgresDSN(rawDSN string) error {
+func verifyExternalPostgresDSNForEnv(dsnEnv, rawDSN string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), postgresProbeTimeout)
 	defer cancel()
-	_, err := validateAndProbeExternalPostgresDSN(ctx, rawDSN)
+	_, err := validateAndProbeExternalPostgresDSN(ctx, dsnEnv, rawDSN)
 	return err
 }
 
-func validateAndProbeExternalPostgresDSN(ctx context.Context, rawDSN string) (parsedPostgresDSN, error) {
-	parsed, err := parseAndValidateExternalPostgresDSN(rawDSN)
+func validateAndProbeExternalPostgresDSN(ctx context.Context, dsnEnv, rawDSN string) (parsedPostgresDSN, error) {
+	parsed, err := parseAndValidateExternalPostgresDSN(dsnEnv, rawDSN)
 	if err != nil {
 		return parsedPostgresDSN{}, err
 	}
 	if _, ok := verifiedPostgresCache.Load(parsed.raw); ok {
 		return parsed, nil
 	}
-	if err := probeExternalPostgresServer(ctx, parsed.raw); err != nil {
+	if err := probeExternalPostgresServer(ctx, dsnEnv, parsed.raw); err != nil {
 		return parsedPostgresDSN{}, err
 	}
 	verifiedPostgresCache.Store(parsed.raw, struct{}{})
 	return parsed, nil
 }
 
-func parseAndValidateExternalPostgresDSN(rawDSN string) (parsedPostgresDSN, error) {
+func parseAndValidateExternalPostgresDSN(dsnEnv, rawDSN string) (parsedPostgresDSN, error) {
 	u, err := url.Parse(strings.TrimSpace(rawDSN))
 	if err != nil {
-		return parsedPostgresDSN{}, fmt.Errorf("dbtest: parse %s: %w", PostgresDSNEnv, err)
+		return parsedPostgresDSN{}, fmt.Errorf("dbtest: parse %s: %w", dsnEnv, err)
 	}
 	if u.Scheme != defaultPostgresName && u.Scheme != "postgresql" {
-		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s scheme %q must be postgres or postgresql", PostgresDSNEnv, u.Scheme)
+		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s scheme %q must be postgres or postgresql", dsnEnv, u.Scheme)
 	}
 	host := u.Hostname()
 	if host == "" {
-		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must specify a host", PostgresDSNEnv)
+		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must specify a host", dsnEnv)
 	}
 	if os.Getenv(testenv.AllowRemotePostgresEnv) != "1" && !testenv.IsLoopbackHost(host) {
 		return parsedPostgresDSN{}, fmt.Errorf("dbtest: refusing non-loopback postgres host %q (set %s=1 to override)", host, testenv.AllowRemotePostgresEnv)
@@ -497,18 +605,18 @@ func parseAndValidateExternalPostgresDSN(rawDSN string) (parsedPostgresDSN, erro
 	if port == "" {
 		port = defaultPGPort
 	}
-	if err := rejectDevPGPort(port); err != nil {
+	if err := rejectDevPGPort(dsnEnv, port); err != nil {
 		return parsedPostgresDSN{}, err
 	}
 	dbName := strings.TrimPrefix(u.Path, "/")
 	if dbName != "" && dbName != defaultPostgresName {
-		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must target maintenance database \"postgres\" (or empty), got %q", PostgresDSNEnv, dbName)
+		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must target maintenance database \"postgres\" (or empty), got %q", dsnEnv, dbName)
 	}
 	if dbName == "" {
 		u.Path = "/" + defaultPostgresName
 	}
 	if u.User == nil || u.User.Username() == "" {
-		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must include a superuser username", PostgresDSNEnv)
+		return parsedPostgresDSN{}, fmt.Errorf("dbtest: %s must include a superuser username", dsnEnv)
 	}
 	pw, _ := u.User.Password()
 	q := u.Query()
@@ -528,23 +636,26 @@ func parseAndValidateExternalPostgresDSN(rawDSN string) (parsedPostgresDSN, erro
 	}, nil
 }
 
-func rejectDevPGPort(port string) error {
-	if port == defaultDevPGPort {
-		return fmt.Errorf("dbtest: refusing dev PostgreSQL port %s; point %s at dedicated test infrastructure", port, PostgresDSNEnv)
+func rejectDevPGPort(dsnEnv, port string) error {
+	if port == defaultDevPGPort || port == defaultDevEventsPGPort {
+		return fmt.Errorf("dbtest: refusing dev PostgreSQL port %s; point %s at dedicated test infrastructure", port, dsnEnv)
 	}
 	if devPort := strings.TrimSpace(os.Getenv(devPGPortEnv)); devPort != "" && port == devPort {
-		return fmt.Errorf("dbtest: refusing %s=%s; point %s at dedicated test infrastructure", devPGPortEnv, devPort, PostgresDSNEnv)
+		return fmt.Errorf("dbtest: refusing %s=%s; point %s at dedicated test infrastructure", devPGPortEnv, devPort, dsnEnv)
+	}
+	if devEventsPort := strings.TrimSpace(os.Getenv(devEventsPGPortEnv)); devEventsPort != "" && port == devEventsPort {
+		return fmt.Errorf("dbtest: refusing %s=%s; point %s at dedicated test infrastructure", devEventsPGPortEnv, devEventsPort, dsnEnv)
 	}
 	return nil
 }
 
-func probeExternalPostgresServer(ctx context.Context, rawDSN string) error {
+func probeExternalPostgresServer(ctx context.Context, dsnEnv, rawDSN string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, postgresProbeTimeout)
 	defer cancel()
 
 	conn, err := pgx.Connect(probeCtx, rawDSN)
 	if err != nil {
-		return fmt.Errorf("dbtest: connect %s: %w", PostgresDSNEnv, err)
+		return fmt.Errorf("dbtest: connect %s: %w", dsnEnv, err)
 	}
 	defer func() {
 		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), advisoryUnlockOpTimeout)
@@ -553,18 +664,18 @@ func probeExternalPostgresServer(ctx context.Context, rawDSN string) error {
 	}()
 
 	var (
-		version    int
-		hasMemohDB bool
+		version  int
+		hasDevDB bool
 	)
-	const probeSQL = `SELECT current_setting('server_version_num')::int, EXISTS (SELECT 1 FROM pg_database WHERE datname = 'memoh')`
-	if scanErr := conn.QueryRow(probeCtx, probeSQL).Scan(&version, &hasMemohDB); scanErr != nil {
+	const probeSQL = `SELECT current_setting('server_version_num')::int, EXISTS (SELECT 1 FROM pg_database WHERE datname IN ('memoh', 'memoh_agent_events'))`
+	if scanErr := conn.QueryRow(probeCtx, probeSQL).Scan(&version, &hasDevDB); scanErr != nil {
 		return fmt.Errorf("dbtest: probe external PostgreSQL server: %w", scanErr)
 	}
 	if version/postgresVersionDivisor != postgresMajorVersion {
 		return fmt.Errorf("dbtest: expected PostgreSQL %d server, got server_version_num=%d", postgresMajorVersion, version)
 	}
-	if hasMemohDB {
-		return errors.New(`dbtest: refusing to run destructive tests against a PostgreSQL instance containing database "memoh"; start dedicated test infra via 'mise run test:infra:up'`)
+	if hasDevDB {
+		return errors.New(`dbtest: refusing to run destructive tests against a PostgreSQL instance containing database "memoh" or "memoh_agent_events"; start dedicated test infra via 'mise run test:infra:up'`)
 	}
 	return nil
 }
@@ -598,7 +709,7 @@ func parseAndValidatePgBouncerAddr(rawAddr string) (string, string, error) {
 	if os.Getenv(testenv.AllowRemotePostgresEnv) != "1" && !testenv.IsLoopbackHost(host) {
 		return "", "", fmt.Errorf("dbtest: refusing non-loopback pgbouncer host %q (set %s=1 to override)", host, testenv.AllowRemotePostgresEnv)
 	}
-	if err := rejectDevPGPort(port); err != nil {
+	if err := rejectDevPGPort(PgBouncerAddrEnv, port); err != nil {
 		return "", "", err
 	}
 	return host, port, nil
@@ -622,8 +733,8 @@ func sanitizeFingerprintNamespace(ns string) string {
 	return b.String()
 }
 
-func writeRoleSpecsDigest(h interface{ Write([]byte) (int, error) }) {
-	for _, spec := range DefaultRoleSpecs() {
+func writeRoleSpecsDigest(h interface{ Write([]byte) (int, error) }, specs []RoleSpec) {
+	for _, spec := range specs {
 		_, _ = fmt.Fprintf(h, "role:%s:%t:%t:%t:%t:%t:%t:%t:%t\x00",
 			spec.Name, spec.Login, spec.NoSuperuser, spec.NoBypassRLS,
 			spec.NoCreateDB, spec.NoCreateRole, spec.DatabaseCreate,
@@ -665,7 +776,15 @@ func hashMigrationFS(h interface{ Write([]byte) (int, error) }, fsys fs.FS) erro
 	return nil
 }
 
-func resolveTemplateName(spec ClusterSpec) (string, bool, error) {
+func (s ClusterSpec) emptyTemplateName() string {
+	if len(s.RoleSpecs) == 0 {
+		return EmptyTemplateDBName
+	}
+	// Schema grants are cloned with the database, even without migrations.
+	return MigrationFingerprintForRoles("empty", "", s.RoleSpecs)
+}
+
+func resolveTemplateName(spec ClusterSpec, emptyTemplateDB string) (string, bool, error) {
 	trimmed := strings.TrimSpace(spec.TemplateKey)
 	if trimmed != "" {
 		if !rePGIdentifier.MatchString(trimmed) || len(trimmed) > maxTemplateDBNameLen {
@@ -674,7 +793,7 @@ func resolveTemplateName(spec ClusterSpec) (string, bool, error) {
 		return trimmed, false, nil
 	}
 	if spec.Migrate == nil {
-		return EmptyTemplateDBName, false, nil
+		return emptyTemplateDB, false, nil
 	}
 	suffix, randErr := randomHex(randomDBSuffixByteLen)
 	if randErr != nil {

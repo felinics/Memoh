@@ -1,8 +1,15 @@
 package llmprovider
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/felinics/memoh/v2/server/kernel/textkit"
 )
 
 // Stable provider management and inference error codes.
@@ -37,6 +44,17 @@ const (
 	CodeConsumerAborted = "llmrequests.consumer_aborted"
 	// CodeProviderStoreFailed indicates an unexpected provider persistence or cryptographic operation error.
 	CodeProviderStoreFailed = "llmrequests.store_failed"
+
+	maxDiagnosticSummaryLen = 512
+)
+
+var (
+	diagAuthSchemeRe = regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)[^\s<>"',;\[\]]+`)
+	diagCredTokenRe  = regexp.MustCompile(`\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)`)
+	diagAuthValueRe  = regexp.MustCompile(
+		`(?im)(\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|openai_api_key|api[_-]key|access[_-]token|refresh[_-]token|id[_-]token|client[_-]secret|code[_-]verifier|authorization[_-]code|password)["']?\s*[:=][ \t]*)(?:"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\r\n<>,}&]+)`,
+	)
+	diagURLCredsRe = regexp.MustCompile(`(?i)(https?://)[^\s/?#<>]+@`)
 )
 
 // ProtocolError captures structured upstream HTTP/SSE error metadata.
@@ -47,10 +65,20 @@ type ProtocolError struct {
 	Protocol Protocol
 	// Code is the upstream machine error code when present.
 	Code string
+	// ErrorType is the upstream error type when distinct from Code.
+	ErrorType string
+	// ErrorParam is the offending request parameter reported by upstream, if any.
+	ErrorParam string
+	// RequestID is the sanitized upstream request or trace identifier when available.
+	RequestID string
 	// Message is a concise sanitized description of the upstream error.
 	Message string
 	// Retryable reports whether the upstream failure is transient (e.g. 408, 409, 429, or 5xx).
 	Retryable bool
+	// RetryAfter carries a parsed relative retry delay from an upstream Retry-After directive.
+	RetryAfter time.Duration
+	// RetryAfterAt carries a parsed absolute retry timestamp from an HTTP-date Retry-After header.
+	RetryAfterAt *time.Time
 	// ContinuationExpired reports a missing or expired remote history.
 	ContinuationExpired bool
 	// ContinuationUnsupported reports an explicit rejection of the continuation feature, not the ID.
@@ -59,7 +87,7 @@ type ProtocolError struct {
 	EncryptedContentRejected bool
 	// ContextWindowExceeded reports whether the upstream rejected the request for exceeding context length.
 	ContextWindowExceeded bool
-	// OutcomeUncertain reports whether the failure occurred after the upstream already accepted/started streaming the response.
+	// OutcomeUncertain rules out replay when upstream acceptance is known or cannot be excluded.
 	OutcomeUncertain bool
 	// Err optionally wraps the underlying transport or decoding error cause.
 	Err error
@@ -106,4 +134,172 @@ func IsOutcomeUncertain(err error) bool {
 func IsRetryableProtocolError(err error) bool {
 	pe, _ := errors.AsType[*ProtocolError](err)
 	return pe != nil && pe.Retryable
+}
+
+// RetryAfterDelay returns the effective non-negative delay requested by upstream
+// relative to now, preferring an absolute HTTP-date timestamp when present.
+func (e *ProtocolError) RetryAfterDelay(now time.Time) time.Duration {
+	if e == nil {
+		return 0
+	}
+	if e.RetryAfterAt != nil {
+		if d := e.RetryAfterAt.Sub(now); d > 0 {
+			return d
+		}
+		return 0
+	}
+	if e.RetryAfter > 0 {
+		return e.RetryAfter
+	}
+	return 0
+}
+
+// SanitizeDiagnosticText strips credentials, bearer tokens, API keys, and control whitespace
+// from provider diagnostic text and bounds its length.
+func SanitizeDiagnosticText(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	cleaned := diagURLCredsRe.ReplaceAllString(raw, "${1}[redacted]@")
+	cleaned = diagAuthValueRe.ReplaceAllString(cleaned, "${1}[redacted]")
+	cleaned = diagAuthSchemeRe.ReplaceAllString(cleaned, "${1}[redacted]")
+	cleaned = diagCredTokenRe.ReplaceAllString(cleaned, "[redacted]")
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	return textkit.TruncateRunes(cleaned, maxDiagnosticSummaryLen)
+}
+
+// FormatUpstreamFailureSummary builds a concise, credential-safe troubleshooting summary
+// for an upstream model failure without exposing API keys, headers, or internal stack traces.
+func FormatUpstreamFailureSummary(err error) string {
+	const fallback = "The provider could not complete the request."
+	if err == nil {
+		return fallback
+	}
+	pe, ok := errors.AsType[*ProtocolError](err)
+	if !ok || pe == nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "Provider request timed out."
+		}
+		return fallback
+	}
+	headline := classifyProtocolFailureHeadline(pe)
+	var b strings.Builder
+	b.WriteString(headline)
+	if pe.StatusCode > 0 {
+		fmt.Fprintf(&b, " (HTTP %d)", pe.StatusCode)
+	}
+	var details []string
+	if code := SanitizeDiagnosticText(pe.Code); code != "" {
+		details = append(details, "code="+code)
+	}
+	if typ := SanitizeDiagnosticText(pe.ErrorType); typ != "" && !strings.EqualFold(typ, pe.Code) {
+		details = append(details, "type="+typ)
+	}
+	if param := SanitizeDiagnosticText(pe.ErrorParam); param != "" {
+		details = append(details, "param="+param)
+	}
+	if msg := SanitizeDiagnosticText(pe.Message); msg != "" && !isRedundantStatusMessage(pe.StatusCode, msg) {
+		details = append(details, msg)
+	}
+	if reqID := SanitizeDiagnosticText(pe.RequestID); reqID != "" {
+		details = append(details, "request_id="+reqID)
+	}
+	if len(details) > 0 {
+		b.WriteString(": ")
+		b.WriteString(strings.Join(details, "; "))
+	} else {
+		b.WriteByte('.')
+	}
+	return textkit.TruncateRunes(b.String(), maxDiagnosticSummaryLen)
+}
+
+func isRedundantStatusMessage(status int, msg string) bool {
+	if status <= 0 {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(msg), http.StatusText(status))
+}
+
+func classifyProtocolFailureHeadline(pe *ProtocolError) string {
+	lowerCode := strings.ToLower(strings.TrimSpace(pe.Code))
+	lowerType := strings.ToLower(strings.TrimSpace(pe.ErrorType))
+	lowerMsg := strings.ToLower(strings.TrimSpace(pe.Message))
+	switch {
+	case pe.ContextWindowExceeded:
+		return "Context window exceeded"
+	case isQuotaFailure(lowerCode, lowerType, lowerMsg):
+		return "Insufficient provider quota"
+	case isModelNotFoundFailure(pe.StatusCode, lowerCode, lowerType, lowerMsg):
+		return "Model not found"
+	}
+	if h := classifyStatusHeadline(pe.StatusCode); h != "" {
+		return h
+	}
+	if h := classifyCodeHeadline(lowerCode, lowerType); h != "" {
+		return h
+	}
+	if pe.StatusCode >= http.StatusBadRequest && pe.StatusCode < http.StatusInternalServerError {
+		return "Provider rejected request"
+	}
+	return "Provider request failed"
+}
+
+func classifyStatusHeadline(status int) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return "Provider authentication failed"
+	case http.StatusForbidden:
+		return "Provider access denied"
+	case http.StatusTooManyRequests:
+		return "Provider rate limit exceeded"
+	case http.StatusRequestTimeout:
+		return "Provider request timed out"
+	}
+	if status >= http.StatusInternalServerError {
+		return "Provider server error"
+	}
+	return ""
+}
+
+func classifyCodeHeadline(lowerCode, lowerType string) string {
+	switch lowerCode {
+	case "stream_idle_timeout":
+		return "Provider stream timed out"
+	case "stream_truncated":
+		return "Provider stream interrupted"
+	}
+	if strings.Contains(lowerCode, "auth") || strings.Contains(lowerType, "auth") {
+		return "Provider authentication failed"
+	}
+	if strings.Contains(lowerCode, "rate_limit") || strings.Contains(lowerType, "rate_limit") {
+		return "Provider rate limit exceeded"
+	}
+	return ""
+}
+
+func isQuotaFailure(code, errType, msg string) bool {
+	for _, value := range []string{code, errType} {
+		for _, marker := range []string{
+			"insufficient_quota", "quota_exceeded", "credit_balance",
+			"insufficient_credits", "insufficient_balance", "budget_reached",
+			"spend_limit", "usage_limit_reached", "usage_not_included",
+		} {
+			if strings.Contains(value, marker) {
+				return true
+			}
+		}
+	}
+	return strings.Contains(msg, "insufficient quota") || strings.Contains(msg, "exceeded your current quota")
+}
+
+func isModelNotFoundFailure(status int, code, errType, msg string) bool {
+	for _, value := range []string{code, errType} {
+		if value == "model_not_found" || strings.Contains(value, "model_not_found") {
+			return true
+		}
+	}
+	if status == http.StatusNotFound && (strings.Contains(msg, "model") || code == "not_found") {
+		return true
+	}
+	return strings.Contains(msg, "does not exist") && strings.Contains(msg, "model")
 }

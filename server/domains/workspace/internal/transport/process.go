@@ -3,22 +3,23 @@ package transport
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"math"
+	"strings"
 	"time"
-	"uuid"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 type processRequest interface {
 	GetWorkspaceId() string
-	GetProcessRef() string
+	GetExecutionId() string
 }
 
 func rpcError(err error) error {
@@ -38,7 +39,7 @@ func rpcError(err error) error {
 	case errors.Is(err, public.ErrOutputLost):
 		return apperr.New(apperr.KindPrecondition, public.CodeOutputLost, "output unavailable")
 	case errors.Is(err, fs.ErrInvalid):
-		return apperr.FieldError(public.CodeInvalidInput, "invalid output range", "byte_offset", apperr.ViolationInvalidFormat, "offset must be within the selected stream")
+		return apperr.FieldError(public.CodeInvalidInput, "invalid output range", "byte_offset", apperr.ViolationInvalidFormat, "offset must be within the merged output stream")
 	case errors.Is(err, public.ErrStartFailed):
 		if _, ok := errors.AsType[*apperr.Error](err); ok {
 			return err
@@ -54,70 +55,93 @@ func (h *Handler) SpawnProcess(ctx context.Context, req *workspacev1.SpawnProces
 	if err != nil {
 		return nil, invalidID("workspace_id")
 	}
-	size := fromSize(req.GetPtySize())
-	if req.GetPtySize() != nil && !size.Valid() {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid terminal size", "pty_size", apperr.ViolationInvalidFormat, "rows and columns must be between 1 and 32767")
-	}
-	spec := public.CommandSpec{Args: req.GetArgv(), Dir: req.GetDir(), Env: req.GetEnv(), Timeout: time.Duration(req.GetTimeoutNanos()), Stdin: req.GetPipe().GetStdin(), Terminal: public.TerminalSize{Rows: int(size.Rows), Columns: int(size.Cols)}}
-	record, err := h.svc.SpawnProcess(ctx, id, spec)
-	if err != nil {
-		failure, ok := errors.AsType[*apperr.Error](err)
-		if !ok || failure.Code != public.CodeOutcomeUnknown || record.Ref == "" {
-			return nil, rpcError(err)
-		}
-	}
-	return &workspacev1.SpawnProcessResponse{Process: toProtoProcess(record), OutcomeUnknown: err != nil}, nil
-}
-
-func (h *Handler) resolve(ctx context.Context, req processRequest) (domain.Terminal, error) {
-	t, err := h.lookup(ctx, req)
-	if err == nil && t.AccessRevokedAt != nil {
-		return domain.Terminal{}, rpcError(public.ErrAccessRevoked)
-	}
-	return t, err
-}
-
-func (h *Handler) lookup(ctx context.Context, req processRequest) (domain.Terminal, error) {
-	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
-	if err != nil {
-		return domain.Terminal{}, invalidID("workspace_id")
-	}
-	if req.GetProcessRef() == "" {
-		return domain.Terminal{}, invalidID("process_ref")
-	}
-	t, err := h.svc.LookupProcess(ctx, id, public.ProcessRef(req.GetProcessRef()))
-	return t, rpcError(err)
-}
-
-func (h *Handler) GetProcess(ctx context.Context, req *workspacev1.GetProcessRequest) (*workspacev1.GetProcessResponse, error) {
-	t, err := h.lookup(ctx, req)
+	name, err := domain.ExecutionDisplayName(req.GetDisplayName())
 	if err != nil {
 		return nil, err
 	}
-	return &workspacev1.GetProcessResponse{Process: toProtoProcess(t)}, nil
-}
-
-func (h *Handler) KillProcess(ctx context.Context, req *workspacev1.KillProcessRequest) (*workspacev1.KillProcessResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
+	spec := public.CommandSpec{
+		DisplayName: name,
+		Script:      req.GetScript(),
+		Dir:         req.GetDir(),
+		Env:         req.GetEnv(),
+		Timeout:     time.Duration(req.GetTimeoutNanos()),
 	}
-	killed, err := h.svc.KillProcess(ctx, t)
+	if strings.TrimSpace(spec.Script) == "" {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "script is required", "script", apperr.ViolationRequired, "script must not be empty")
+	}
+	if spec.Timeout < 0 {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "negative execution timeout", "timeout_nanos", apperr.ViolationMinValue, "timeout must be nonnegative")
+	}
+	start, cancel, err := process.SpawnContext(ctx)
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &workspacev1.KillProcessResponse{Process: toProtoProcess(killed)}, nil
+	defer cancel()
+	info, err := h.processes.SpawnProcess(start, id, spec)
+	return spawnResponse(id, info, err)
+}
+
+func spawnResponse(id public.WorkspaceID, info spi.ProcessInfo, err error) (*workspacev1.SpawnProcessResponse, error) {
+	if err != nil && (errors.Is(err, public.ErrAccessRevoked) || !errors.Is(err, public.ErrOutcomeUnknown)) {
+		return nil, rpcError(err)
+	}
+	if info.ExecutionID.IsZero() || info.WorkspaceID != id {
+		return nil, rpcError(public.ErrOutcomeUnknown)
+	}
+	outcome := workspacev1.OperationOutcome_OPERATION_OUTCOME_OK
+	if err != nil {
+		start, ok := errors.AsType[*public.StartUncertainError](err)
+		if !ok || start == nil || start.ExecutionID != info.ExecutionID {
+			return nil, rpcError(public.ErrOutcomeUnknown)
+		}
+		outcome = workspacev1.OperationOutcome_OPERATION_OUTCOME_UNKNOWN
+	}
+	return &workspacev1.SpawnProcessResponse{Process: toProtoProcess(info), Outcome: outcome}, nil
+}
+
+func processKey(ctx context.Context, req processRequest) (spi.ProcessKey, error) {
+	id, err := executionWorkspace(ctx, req.GetWorkspaceId())
+	if err != nil {
+		return spi.ProcessKey{}, err
+	}
+	execution, err := public.ParseExecutionID(req.GetExecutionId())
+	if err != nil {
+		return spi.ProcessKey{}, invalidID("execution_id")
+	}
+	return spi.ProcessKey{WorkspaceID: id, ExecutionID: execution}, nil
+}
+
+func (h *Handler) GetProcess(ctx context.Context, req *workspacev1.GetProcessRequest) (*workspacev1.GetProcessResponse, error) {
+	key, err := processKey(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	info, err := h.processes.GetProcess(ctx, key)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if info.ProcessKey != key {
+		return nil, rpcError(public.ErrOutcomeUnknown)
+	}
+	return &workspacev1.GetProcessResponse{Process: toProtoProcess(info)}, nil
+}
+
+func (h *Handler) KillProcess(ctx context.Context, req *workspacev1.KillProcessRequest) (*workspacev1.KillProcessResponse, error) {
+	key, err := processKey(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	info, err := h.processes.RequestKill(ctx, key)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	if info.ProcessKey != key {
+		return nil, rpcError(public.ErrOutcomeUnknown)
+	}
+	return &workspacev1.KillProcessResponse{Process: toProtoProcess(info)}, nil
 }
 
 func (h *Handler) ReadOutput(ctx context.Context, req *workspacev1.ReadOutputRequest) (*workspacev1.ReadOutputResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	stream, err := fromProtoOutputChannel(req.GetChannel())
-	if err != nil {
-		return nil, err
-	}
 	offset, limit := req.GetByteOffset(), int64(req.GetMaxBytes())
 	if limit <= 0 {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid read limit", "max_bytes", apperr.ViolationMinValue, "use a positive read size")
@@ -125,76 +149,66 @@ func (h *Handler) ReadOutput(ctx context.Context, req *workspacev1.ReadOutputReq
 	if offset < 0 || offset > math.MaxInt64-limit {
 		return nil, rpcError(fs.ErrInvalid)
 	}
-	out, err := h.svc.ReadProcessOutput(ctx, t, stream, offset, limit)
+	key, err := processKey(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	history, ok := h.processes.(spi.OutputHistory)
+	if !ok {
+		return nil, rpcError(public.ErrUnsupported)
+	}
+	out, err := history.ReadOutput(ctx, key, offset, limit)
+	return outputRange(out, err, offset, limit)
+}
+
+func outputRange(out public.Output, err error, offset, limit int64) (*workspacev1.ReadOutputResponse, error) {
+	if errors.Is(err, public.ErrAccessRevoked) {
+		return nil, rpcError(err)
+	}
 	// An RPC error discards the response. Deliver the retained tail first
-	// and report the gap when the caller resumes at its end.
-	if errors.Is(err, public.ErrOutputLost) && len(out.Data) > 0 {
+	// and report any trailing loss when the caller resumes at its end.
+	if len(out.Data) > 0 && (errors.Is(err, public.ErrOutputLost) || errors.Is(err, public.ErrOutcomeUnknown)) {
 		out.EOF = false
 	} else if err != nil {
 		return nil, rpcError(err)
 	}
-	return &workspacev1.ReadOutputResponse{Data: out.Data, NextByteOffset: offset + int64(len(out.Data)), Eof: out.EOF}, nil
+	if out.Offset < offset || int64(len(out.Data)) > limit || (out.Lost > 0 && out.Offset == offset) {
+		return nil, rpcError(public.ErrOutputLost)
+	}
+	return &workspacev1.ReadOutputResponse{
+		Data:           out.Data,
+		ByteOffset:     out.Offset,
+		NextByteOffset: out.Offset + int64(len(out.Data)),
+		Eof:            out.EOF,
+	}, nil
 }
 
 func (h *Handler) SendInput(ctx context.Context, req *workspacev1.SendInputRequest) (*workspacev1.SendInputResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
-	}
 	if len(req.GetData()) == 0 || len(req.GetData()) > domain.MaxWriteBytes {
 		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid process input", "data", apperr.ViolationInvalidFormat, "expected 1 to 65536 bytes")
 	}
-	out, err := h.svc.ProcessInput(ctx, t, req.GetData(), false)
+	key, err := processKey(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := inputOutcome(h.processes.SendInput(ctx, key, req.GetData()))
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	return &workspacev1.SendInputResponse{Outcome: toProtoInputOutcome(out)}, nil
+	return &workspacev1.SendInputResponse{Outcome: out}, nil
 }
 
-func (h *Handler) CloseStdin(ctx context.Context, req *workspacev1.CloseStdinRequest) (*workspacev1.CloseStdinResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
+func inputOutcome(err error) (workspacev1.OperationOutcome, error) {
+	switch {
+	case err == nil:
+		return workspacev1.OperationOutcome_OPERATION_OUTCOME_OK, nil
+	case errors.Is(err, public.ErrAccessRevoked):
+		return workspacev1.OperationOutcome_OPERATION_OUTCOME_UNSPECIFIED, err
+	case errors.Is(err, public.ErrOutcomeUnknown):
+		return workspacev1.OperationOutcome_OPERATION_OUTCOME_UNKNOWN, nil
+	case errors.Is(err, io.ErrClosedPipe):
+		return workspacev1.OperationOutcome_OPERATION_OUTCOME_FAILED, nil
+	default:
+		return workspacev1.OperationOutcome_OPERATION_OUTCOME_UNSPECIFIED, err
 	}
-	out, err := h.svc.ProcessInput(ctx, t, nil, true)
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &workspacev1.CloseStdinResponse{Outcome: toProtoInputOutcome(out)}, nil
-}
-
-func (h *Handler) UpdatePtyViewer(ctx context.Context, req *workspacev1.UpdatePtyViewerRequest) (*workspacev1.UpdatePtyViewerResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	ac, err := authctx.RequireTenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	viewer, err := uuid.Parse(req.GetViewerId())
-	if err != nil || viewer == uuid.Nil() {
-		return nil, invalidID("viewer_id")
-	}
-	if req.GetDetach() && req.GetSize() != nil {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "unexpected size", "size", apperr.ViolationInvalidFormat, "omit size on detach")
-	}
-	principal := authctx.ResolveTenantAuditActor(ctx, ac.ActorID).ActorID
-	err = h.svc.UpdateProcessViewer(ctx, t, process.UpdateViewerInput{TenantID: ac.TenantID, TerminalID: t.ID, PrincipalID: principal, ViewerID: viewer, Session: req.GetSession(), Seq: req.GetSeq(), Detach: req.GetDetach(), Size: fromSize(req.GetSize())})
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &workspacev1.UpdatePtyViewerResponse{}, nil
-}
-
-func (h *Handler) ReadPtyViewer(ctx context.Context, req *workspacev1.ReadPtyViewerRequest) (*workspacev1.ReadPtyViewerResponse, error) {
-	t, err := h.resolve(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	f, err := h.svc.ReadProcessViewer(ctx, t, req.GetAfterSeq())
-	if err != nil {
-		return nil, rpcError(err)
-	}
-	return &workspacev1.ReadPtyViewerResponse{Seq: f.Seq, Output: f.Output, Size: toSize(f.Size), Eof: f.EOF, SnapshotRequired: f.SnapshotRequired}, nil
 }

@@ -95,7 +95,7 @@
           }
         },
         "request_timeout": {
-          "description": "Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)",
+          "description": "Total timeout for probes and catalog requests; each inference error body has a total budget of the smaller of this and stream_idle_timeout (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -105,7 +105,7 @@
           ]
         },
         "response_header_timeout": {
-          "description": "Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)",
+          "description": "Shared upload and response header timeout from first connection acquisition to final response headers, excluding the SSE stream (0 uses default 60s)",
           "type": "string",
           "default": "1m0s",
           "pattern": "^(?:[+-]?0|[+-]?(?:(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$",
@@ -135,9 +135,11 @@
           ]
         },
         "wakeup_max_attempts": {
-          "description": "Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)",
+          "description": "Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts when the worker is enabled or standalone.",
           "type": "integer",
-          "default": 0
+          "default": 0,
+          "minimum": 0,
+          "maximum": 8
         }
       }
     },
@@ -1501,8 +1503,8 @@
             "private_network"
           ]
         },
-        "workspace_process_ref": {
-          "description": "Dedicated AEAD keyring for workspace process references (derived from security.secret_key when omitted)",
+        "workspace_forwarding": {
+          "description": "Dedicated AEAD keyring for workspace forwarding (derived from security.secret_key when omitted)",
           "$ref": "#/$defs/WorkspaceKeyConfig"
         }
       }
@@ -1691,17 +1693,17 @@
       "additionalProperties": false,
       "properties": {
         "encryption_key": {
-          "description": "32+ char secret key used to derive AES-256-GCM subkeys for workspace process references (derived from security.secret_key when omitted)",
+          "description": "32+ character secret for AES-256-GCM encryption of forwarded workspace messages (derived from security.secret_key when omitted)",
           "type": "string",
           "writeOnly": true
         },
         "key_id": {
-          "description": "Active key identifier (kid) for workspace process reference AEAD encryption (defaults to v1)",
+          "description": "Active workspace forwarding key identifier (defaults to v1)",
           "type": "string",
           "default": "v1"
         },
         "previous_keys": {
-          "description": "Optional prior workspace process reference encryption secrets keyed by key_id for zero-downtime key rotation",
+          "description": "Previous workspace forwarding secrets indexed by key_id for key rotation",
           "type": "object",
           "additionalProperties": {
             "type": "string",

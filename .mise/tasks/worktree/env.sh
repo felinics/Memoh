@@ -19,6 +19,7 @@ fi
 
 offset="$(( slot * 200 ))"
 pg_port="$(( 15432 + offset ))"
+events_pg_port="$(( 15433 + offset ))"
 redis_port="$(( 16379 + offset ))"
 mailpit_smtp_port="$(( 11025 + offset ))"
 mailpit_http_port="$(( 18025 + offset ))"
@@ -39,6 +40,7 @@ cat > .worktree.env <<EOF
 # Do not commit this file.
 COMPOSE_PROJECT_NAME=${project_name}
 DEV_PG_PORT=${pg_port}
+DEV_EVENTS_PG_PORT=${events_pg_port}
 DEV_REDIS_PORT=${redis_port}
 DEV_MAILPIT_SMTP_PORT=${mailpit_smtp_port}
 DEV_MAILPIT_HTTP_PORT=${mailpit_http_port}
@@ -60,6 +62,8 @@ MEMOH_EDGE__TRUSTED_ORIGINS=http://localhost:${web_port},http://127.0.0.1:${web_
 MEMOH_DB__DSN=postgres://role_app_tenant:app_tenant_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
 MEMOH_WORKER_DB__DSN=postgres://role_worker:worker_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
 MEMOH_MIGRATOR__DSN=postgres://role_migrator:migrator_dev@127.0.0.1:${pg_port}/memoh?sslmode=disable
+MEMOH_AGENT_EVENTS__DB__DSN=postgres://role_worker:worker_dev@127.0.0.1:${events_pg_port}/memoh_agent_events?sslmode=disable
+MEMOH_AGENT_EVENTS_MIGRATOR__DSN=postgres://role_migrator:migrator_dev@127.0.0.1:${events_pg_port}/memoh_agent_events?sslmode=disable
 MEMOH_REDIS__ADDRS=127.0.0.1:${redis_port}
 MEMOH_IAM__PUBLIC_BASE_URL=http://localhost:${public_port}
 MEMOH_IAM__FRONTEND_BASE_URL=http://localhost:${web_port}

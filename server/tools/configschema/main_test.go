@@ -41,6 +41,8 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("unexpected $id: %q", doc.ID)
 	}
 	wantTopLevelKeys := []string{
+		"agent_events",
+		"agent_events_migrator",
 		"agent_worker",
 		"agent_worker_db",
 		"cell_id",
@@ -84,11 +86,11 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if cursorProps := doc.Defs["PaginationCursorKeyConfig"].Properties; cursorProps["encryption_key"] == nil || !cursorProps["encryption_key"].WriteOnly || cursorProps["encryption_key"].Default != nil {
 		t.Fatalf("expected write-only pagination_cursor.encryption_key without default, got %+v", cursorProps)
 	}
-	if wsKeyCfg := secProps["workspace_process_ref"]; wsKeyCfg == nil || wsKeyCfg.Ref != "#/$defs/WorkspaceKeyConfig" {
-		t.Fatalf("expected security.workspace_process_ref ref to WorkspaceKeyConfig, got %+v", wsKeyCfg)
+	if wsKeyCfg := secProps["workspace_forwarding"]; wsKeyCfg == nil || wsKeyCfg.Ref != "#/$defs/WorkspaceKeyConfig" {
+		t.Fatalf("expected security.workspace_forwarding ref to WorkspaceKeyConfig, got %+v", wsKeyCfg)
 	}
 	if wsKeyProps := doc.Defs["WorkspaceKeyConfig"].Properties; wsKeyProps["encryption_key"] == nil || !wsKeyProps["encryption_key"].WriteOnly || wsKeyProps["encryption_key"].Default != nil {
-		t.Fatalf("expected write-only workspace_process_ref.encryption_key without default, got %+v", wsKeyProps)
+		t.Fatalf("expected write-only workspace_forwarding.encryption_key without default, got %+v", wsKeyProps)
 	}
 	if _, hasAdmin := doc.Defs["AdminServerConfig"]; hasAdmin {
 		t.Fatal("pure OSS config schema must not define AdminServerConfig")
@@ -193,11 +195,36 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 	if agentWorkerProps["wakeup_workers"] == nil || agentWorkerProps["wakeup_workers"].Default != int64(16) {
 		t.Fatalf("expected agent_worker.wakeup_workers default 16, got %+v", agentWorkerProps["wakeup_workers"])
 	}
+	if agentWorkerProps["max_active_turns"] == nil || agentWorkerProps["max_active_turns"].Default != int64(1024) {
+		t.Fatalf("expected agent_worker.max_active_turns default 1024, got %+v", agentWorkerProps["max_active_turns"])
+	}
 	if agentWorkerProps["wakeup_timeout"] == nil || agentWorkerProps["wakeup_timeout"].Default != "10s" {
 		t.Fatalf("expected agent_worker.wakeup_timeout default 10s, got %+v", agentWorkerProps["wakeup_timeout"])
 	}
-	if agentWorkerProps["wakeup_max_attempts"] == nil || agentWorkerProps["wakeup_max_attempts"].Default != int64(5) {
-		t.Fatalf("expected agent_worker.wakeup_max_attempts default 5, got %+v", agentWorkerProps["wakeup_max_attempts"])
+	attempts := agentWorkerProps["wakeup_max_attempts"]
+	if attempts == nil || attempts.Type != "integer" || attempts.Default != nil ||
+		attempts.Minimum == nil || *attempts.Minimum != 1 || attempts.Maximum == nil || *attempts.Maximum != 8 {
+		t.Fatalf("expected optional agent_worker.wakeup_max_attempts in 1..8 with inherited default, got %+v", attempts)
+	}
+	if got := bootstrap.DefaultStandaloneConfig().AgentWorker.WakeupConfig().Normalized().WakeupMaxAttempts; got != 5 {
+		t.Fatalf("expected agent_worker.wakeup_max_attempts default 5, got %+v", got)
+	}
+	producer := llmProps["wakeup_max_attempts"]
+	if producer == nil || producer.Minimum == nil || *producer.Minimum != 0 || producer.Maximum == nil || *producer.Maximum != 8 {
+		t.Fatalf("expected llm_requests.wakeup_max_attempts in 0..8, got %+v", producer)
+	}
+	agentEventsProps := doc.Defs["AgentEventsConfig"].Properties
+	if agentEventsProps["enabled"] == nil || agentEventsProps["enabled"].Type != "boolean" || agentEventsProps["enabled"].Default != false {
+		t.Fatalf("expected agent_events.enabled boolean with false default, got %+v", agentEventsProps["enabled"])
+	}
+	if agentEventsProps["accept_new_dynamic_waits"] == nil || agentEventsProps["accept_new_dynamic_waits"].Type != "boolean" || agentEventsProps["accept_new_dynamic_waits"].Default != nil {
+		t.Fatalf("expected agent_events.accept_new_dynamic_waits optional boolean without default, got %+v", agentEventsProps["accept_new_dynamic_waits"])
+	}
+	if agentEventsProps["db"] == nil || agentEventsProps["db"].Ref != "#/$defs/DbPoolConfig" {
+		t.Fatalf("expected agent_events.db ref to #/$defs/DbPoolConfig, got %+v", agentEventsProps["db"])
+	}
+	if doc.Properties["agent_events_migrator"] == nil || doc.Properties["agent_events_migrator"].Ref != "#/$defs/DbMigrateConfig" {
+		t.Fatalf("expected agent_events_migrator ref to #/$defs/DbMigrateConfig, got %+v", doc.Properties["agent_events_migrator"])
 	}
 
 	dirA := t.TempDir()
@@ -209,7 +236,7 @@ func TestOSSConfigSchemaExportPropertiesAndDeterministic(t *testing.T) {
 		t.Fatalf("exportConfigSchemas(dirB): %v", err)
 	}
 
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "agent-watchdog.schema.json", "allinone.schema.json"} {
 		rel := filepath.Join("schemas", filename)
 		bytesA, err := os.ReadFile(filepath.Join(dirA, rel))
 		if err != nil {
@@ -237,8 +264,8 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 		t.Fatalf("exportConfigSchemas: %v", err)
 	}
 
-	compiled := make(map[string]*jsonschema.Schema, 4)
-	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "allinone.schema.json"} {
+	compiled := make(map[string]*jsonschema.Schema, 5)
+	for _, filename := range []string{"api.schema.json", "worker.schema.json", "agent-worker.schema.json", "agent-watchdog.schema.json", "allinone.schema.json"} {
 		raw, err := os.ReadFile(filepath.Join(outDir, "schemas", filename))
 		if err != nil {
 			t.Fatalf("read exported %s: %v", filename, err)
@@ -355,6 +382,51 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			name:       "cross_process_llm_requests_in_worker",
 			schemaFile: "worker.schema.json",
 			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
+		},
+		{
+			name:       "cross_process_agent_events_in_api",
+			schemaFile: "api.schema.json",
+			yamlBody:   "env: local\nagent_events:\n  enabled: false\n",
+		},
+		{
+			name:       "cross_process_agent_events_in_worker",
+			schemaFile: "worker.schema.json",
+			yamlBody:   "env: local\nagent_events:\n  enabled: false\n",
+		},
+		{
+			name:       "cross_process_agent_events_migrator_in_agent_worker",
+			schemaFile: "agent-worker.schema.json",
+			yamlBody:   "env: local\nagent_events_migrator:\n  connect_timeout: 5s\n",
+		},
+		{
+			name:       "cross_process_llm_requests_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
+		},
+		{
+			name:       "cross_process_agent_worker_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_worker:\n  wakeup_workers: 8\n",
+		},
+		{
+			name:       "cross_process_worker_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nworker:\n  default_queue_workers: 8\n",
+		},
+		{
+			name:       "cross_process_public_http_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\npublic_http:\n  addr: \":18080\"\n",
+		},
+		{
+			name:       "excessive_watchdog_wakeup_attempts",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_watchdog:\n  wakeup_max_attempts: 9\n",
+		},
+		{
+			name:       "fixed_wakeup_river_schema_in_agent_watchdog",
+			schemaFile: "agent-watchdog.schema.json",
+			yamlBody:   "env: local\nagent_watchdog:\n  wakeup_river_schema: custom_jobs\n",
 		},
 	}
 

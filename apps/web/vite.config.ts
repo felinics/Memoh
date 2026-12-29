@@ -97,10 +97,18 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const ports = readWorktreePorts(env);
   const publicTarget = env.PUBLIC_API_ORIGIN || `http://localhost:${ports.publicPort}`;
+  const connectorTarget = env.CLIENT_CONNECTOR_ORIGIN || publicTarget;
   const proxy = {
+    '^/memoh\\.workspace\\.v1\\.ProcessControlService/': { target: connectorTarget, changeOrigin: true },
+    '^/memoh\\.workspace\\.v1\\.ToolService/Run(?:\\?|$)': { target: connectorTarget, changeOrigin: true },
+    '^/memoh\\.workspace\\.link\\.v1\\.LinkService/': { target: connectorTarget, changeOrigin: true, ws: true },
+    '^/memoh\\.agentsession\\.v1\\.AgentStreamService/': { target: connectorTarget, changeOrigin: true },
     '^/memoh\\.': { target: publicTarget, changeOrigin: true },
     '/auth/': { target: publicTarget, changeOrigin: true },
     '/.well-known/': { target: publicTarget, changeOrigin: true },
+    '/connect.sh': { target: publicTarget, changeOrigin: true },
+    '/connect.ps1': { target: publicTarget, changeOrigin: true },
+    '/downloads/': { target: publicTarget, changeOrigin: true },
   };
 
   return {

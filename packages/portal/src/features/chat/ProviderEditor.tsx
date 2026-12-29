@@ -11,17 +11,19 @@ import {
   Switch,
   Textarea,
 } from '@memoh/ui';
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactElement } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages } from '#shared/i18n';
 import { CatalogStatus, modelOption } from './ModelPicker';
 import {
   deepSeekBaseUrl,
-  protocolFields,
+  editableProtocolFields,
+  eligibleWindow,
   protocolLabels,
   providerDefaults,
   saveProvider,
+  supportsChat,
   useModelCatalog,
   useProviderMutation,
   type LlmProvider,
@@ -32,21 +34,24 @@ import {
 interface ProviderEditorProps {
   tenantId: string;
   provider?: LlmProvider;
+  refreshError: ReactElement | null;
   onClose: () => void;
   onSaved: (result: SavedProvider) => void;
 }
 
-type ErrorField = keyof ProviderFields | 'root.key';
+type ErrorField = keyof ProviderFields | 'root.key' | 'root.clearSecret';
 const advancedFields: ErrorField[] = ['organization', 'apiVersion', 'betaHeaders', 'store'];
 
-export function ProviderEditor({ tenantId, provider, onClose, onSaved }: ProviderEditorProps) {
+export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSaved }: ProviderEditorProps) {
   const m = useMessages();
   const { applyFormError } = usePortalErrorFormatter();
   const id = useId();
   const keyInput = useRef<HTMLInputElement>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
   const labels = protocolLabels(m);
-  const protocols = Object.keys(labels) as ProviderFields['protocol'][];
+  const protocols = Object.keys(labels).filter((key): key is ProviderFields['protocol'] =>
+    Object.hasOwn(editableProtocolFields, key),
+  );
   const {
     clearErrors,
     control,
@@ -64,12 +69,13 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
     control,
     name: ['protocol', 'auth', 'enabled', 'clearSecret'],
   });
-  const needsCustomUrl = protocol === 'chatCompletions' || auth === 'none';
-  const needsKey = auth === 'key' && enabled && !provider?.hasSecret;
-  const canClear = provider?.hasSecret && (auth === 'none' || !enabled);
-  const { query } = useModelCatalog(provider?.id, 'http');
+  const isAcp = protocol === 'acp';
+  const needsCustomUrl = !isAcp && (protocol === 'chatCompletions' || auth === 'none');
+  const needsKey = !isAcp && auth === 'key' && enabled && !provider?.hasSecret;
+  const canClear = !isAcp && provider?.hasSecret && (auth === 'none' || !enabled);
+  const { query } = useModelCatalog(!isAcp ? provider?.id : undefined, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
-  const choices = http?.catalog?.models.map(modelOption) ?? [];
+  const choices = http?.catalog?.models.filter(supportsChat).map(modelOption) ?? [];
   const modelsReady = query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   // Read the password only at dispatch, never from mutation variables or form state.
   const save = useProviderMutation(
@@ -79,16 +85,27 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
     {
       onSuccess: (result) => (result ? onSaved(result) : onClose()),
       onError(error, values) {
-        const prefix = protocolFields[values.protocol];
+        const prefix = editableProtocolFields[values.protocol];
         const { summary } = applyFormError<ErrorField>(error, {
-          fields: ['displayName', 'baseUrl', 'defaultModel', 'auth', 'root.key', ...advancedFields],
+          fields: [
+            'displayName',
+            'baseUrl',
+            'defaultModel',
+            'auth',
+            'acpEnvironmentId',
+            'acpCommand',
+            'acpArgs',
+            'root.key',
+            'root.clearSecret',
+            ...advancedFields,
+          ],
           aliases: {
             display_name: 'displayName',
             base_url: 'baseUrl',
             default_model: 'defaultModel',
             auth_mode: 'auth',
             api_key: 'root.key',
-            clear_secret: 'auth',
+            clear_secret: 'root.clearSecret',
             [`${prefix}.base_url`]: 'baseUrl',
             [`${prefix}.default_model`]: 'defaultModel',
             'deepseek_responses.base_url': 'baseUrl',
@@ -98,6 +115,9 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
             'gemini_interactions.store': 'store',
             'messages.api_version': 'apiVersion',
             'messages.beta_headers': 'betaHeaders',
+            'acp.environment_id': 'acpEnvironmentId',
+            'acp.command': 'acpCommand',
+            'acp.args': 'acpArgs',
           },
           setError(name, fieldError, options) {
             if (advanced.current && advancedFields.includes(name)) advanced.current.open = true;
@@ -110,6 +130,15 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
   );
 
   const isSubmitting = submitting || save.isPending;
+  const canSubmit = !refreshError && !isSubmitting;
+  const clearError = errors.root?.clearSecret?.message;
+  const summary = [!canClear && clearError, errors.root?.server?.message].filter(Boolean).join(' ');
+
+  function editSecret(clear?: boolean) {
+    clearErrors('root.key');
+    clearErrors('root.clearSecret');
+    if (clear !== undefined) setValue('clearSecret', clear);
+  }
 
   function changeProtocol(next: ProviderFields['protocol']) {
     reset({
@@ -117,6 +146,7 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
       displayName: getValues('displayName'),
       enabled,
       protocol: next,
+      auth: next === 'acp' ? 'none' : 'key',
       baseUrl: next === 'deepSeekResponses' ? deepSeekBaseUrl : '',
     });
   }
@@ -129,8 +159,17 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
   }
 
   async function submit(values: ProviderFields) {
-    if (auth === 'none' && provider?.hasSecret && !clearSecret) {
-      setError('clearSecret', { message: m.chat_provider_confirmClear() });
+    if (
+      values.protocol !== 'acp' &&
+      values.defaultModel &&
+      values.defaultModel !== providerDefaults(provider).defaultModel &&
+      (!modelsReady || !choices.some(({ value }) => value === values.defaultModel))
+    ) {
+      setError('defaultModel', { message: m.chat_provider_notListed() });
+      return;
+    }
+    if (values.protocol !== 'acp' && values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
+      setError('root.clearSecret', { message: m.chat_provider_confirmClear() });
       return;
     }
     if (needsKey && !keyInput.current?.value.trim()) {
@@ -144,8 +183,6 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
 
   function defaultModelField() {
     const fieldId = `${id}-defaultModel`;
-    // Only a saved HTTP connection with an absent catalog permits a custom ID.
-    const custom = !!http && !http.catalog;
     return (
       <Controller
         control={control}
@@ -156,34 +193,22 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
             htmlFor={fieldId}
             error={fieldState.error?.message}
             hint={
-              modelsReady && !custom && field.value && !choices.some((choice) => choice.value === field.value)
+              modelsReady && http.catalog && field.value && !choices.some((choice) => choice.value === field.value)
                 ? m.chat_provider_notListed()
                 : undefined
             }
           >
-            {custom ? (
-              <Input
-                {...field}
-                id={fieldId}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={m.chat_model_custom()}
-                invalid={fieldState.invalid}
-                disabled={isSubmitting || !modelsReady}
-              />
-            ) : (
-              <Select
-                id={fieldId}
-                ref={field.ref}
-                variant="field"
-                value={field.value}
-                placeholder={field.value}
-                aria-invalid={fieldState.invalid}
-                disabled={isSubmitting || !modelsReady || (!choices.length && !field.value)}
-                options={[{ value: '', label: m.chat_provider_noDefault() }, ...choices]}
-                onValueChange={field.onChange}
-              />
-            )}
+            <Select
+              id={fieldId}
+              ref={field.ref}
+              variant="field"
+              value={field.value}
+              placeholder={field.value}
+              aria-invalid={fieldState.invalid}
+              disabled={isSubmitting || !modelsReady || (!choices.length && !field.value)}
+              options={[{ value: '', label: m.chat_provider_noDefault() }, ...choices]}
+              onValueChange={field.onChange}
+            />
           </FieldStack>
         )}
       />
@@ -197,17 +222,16 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
       mobilePresentation="sheet"
       title={provider ? m.chat_provider_edit() : m.chat_provider_add()}
       loading={isSubmitting}
-      onOpenChange={(open) => {
-        if (!open && !isSubmitting) onClose();
-      }}
+      onOpenChange={(open) => !open && onClose()}
     >
       <form
         className="flex min-h-0 flex-1 flex-col"
         autoComplete="off"
         noValidate
-        onSubmit={(event) => void handleSubmit(submit)(event)}
+        onSubmit={(event) => (canSubmit ? void handleSubmit(submit)(event) : event.preventDefault())}
       >
         <DialogBody>
+          {refreshError}
           <fieldset disabled={isSubmitting} className="grid min-w-0 gap-3 sm:grid-cols-2">
             <FieldStack
               label={m.chat_provider_name()}
@@ -237,54 +261,106 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                 )}
               />
             </FieldStack>
-            <FieldStack
-              className="sm:col-span-2"
-              label={m.chat_provider_url()}
-              htmlFor={`${id}-url`}
-              error={errors.baseUrl?.message}
-              required={needsCustomUrl}
-            >
-              <Input
-                id={`${id}-url`}
-                type="url"
-                placeholder={needsCustomUrl ? undefined : m.chat_provider_defaultUrl()}
-                invalid={!!errors.baseUrl}
-                {...register('baseUrl', {
-                  validate: (url) => {
-                    if (!needsCustomUrl || url.trim()) return true;
-                    if (protocol === 'chatCompletions') return m.chat_provider_compatibleUrl();
-                    return m.chat_provider_customUrl();
-                  },
-                })}
-              />
-            </FieldStack>
-            <FieldStack label={m.chat_provider_auth()} htmlFor={`${id}-auth`} error={errors.auth?.message}>
-              <Controller
-                control={control}
-                name="auth"
-                render={({ field }) => (
-                  <Select
-                    id={`${id}-auth`}
-                    ref={field.ref}
-                    variant="field"
-                    value={field.value}
-                    disabled={isSubmitting}
-                    options={[
-                      { value: 'key', label: m.chat_provider_key() },
-                      { value: 'none', label: m.chat_provider_none() },
-                    ]}
-                    onValueChange={(value) => {
-                      updateDefaultUrl(value);
-                      clearErrors(['auth', 'clearSecret']);
-                      clearErrors('root.key');
-                      field.onChange(value);
-                      setValue('clearSecret', false);
-                    }}
+            {isAcp ? (
+              <>
+                <FieldStack
+                  label={m.chat_provider_acpEnvironment()}
+                  htmlFor={`${id}-acp-env`}
+                  error={errors.acpEnvironmentId?.message}
+                  required
+                >
+                  <Input
+                    id={`${id}-acp-env`}
+                    disabled={!!provider || isSubmitting}
+                    invalid={!!errors.acpEnvironmentId}
+                    {...register('acpEnvironmentId', {
+                      validate: (val) => !!val.trim() || m.error_violation_required(),
+                    })}
                   />
-                )}
-              />
-            </FieldStack>
-            {auth === 'key' && !clearSecret && (
+                </FieldStack>
+                <FieldStack
+                  label={m.chat_provider_acpCommand()}
+                  htmlFor={`${id}-acp-cmd`}
+                  error={errors.acpCommand?.message}
+                  required
+                >
+                  <Input
+                    id={`${id}-acp-cmd`}
+                    placeholder="claude"
+                    invalid={!!errors.acpCommand}
+                    {...register('acpCommand', {
+                      validate: (val) => !!val.trim() || m.error_violation_required(),
+                    })}
+                  />
+                </FieldStack>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_acpArgs()}
+                  htmlFor={`${id}-acp-args`}
+                  error={errors.acpArgs?.message}
+                >
+                  <Textarea id={`${id}-acp-args`} rows={2} invalid={!!errors.acpArgs} {...register('acpArgs')} />
+                </FieldStack>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_acpModel()}
+                  htmlFor={`${id}-acp-model`}
+                  error={errors.defaultModel?.message}
+                >
+                  <Input id={`${id}-acp-model`} invalid={!!errors.defaultModel} {...register('defaultModel')} />
+                </FieldStack>
+              </>
+            ) : (
+              <>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_url()}
+                  htmlFor={`${id}-url`}
+                  error={errors.baseUrl?.message}
+                  required={needsCustomUrl}
+                >
+                  <Input
+                    id={`${id}-url`}
+                    type="url"
+                    placeholder={needsCustomUrl ? undefined : m.chat_provider_defaultUrl()}
+                    invalid={!!errors.baseUrl}
+                    {...register('baseUrl', {
+                      validate: (url) => {
+                        if (!needsCustomUrl || url.trim()) return true;
+                        if (protocol === 'chatCompletions') return m.chat_provider_compatibleUrl();
+                        return m.chat_provider_customUrl();
+                      },
+                    })}
+                  />
+                </FieldStack>
+                <FieldStack label={m.chat_provider_auth()} htmlFor={`${id}-auth`} error={errors.auth?.message}>
+                  <Controller
+                    control={control}
+                    name="auth"
+                    render={({ field }) => (
+                      <Select
+                        id={`${id}-auth`}
+                        ref={field.ref}
+                        variant="field"
+                        value={field.value}
+                        disabled={isSubmitting}
+                        options={[
+                          { value: 'key', label: m.chat_provider_key() },
+                          { value: 'none', label: m.chat_provider_none() },
+                        ]}
+                        onValueChange={(value) => {
+                          updateDefaultUrl(value);
+                          clearErrors('auth');
+                          field.onChange(value);
+                          editSecret(false);
+                        }}
+                      />
+                    )}
+                  />
+                </FieldStack>
+              </>
+            )}
+            {auth === 'key' && !clearSecret && !isAcp && (
               <FieldStack
                 label={m.chat_provider_key()}
                 htmlFor={`${id}-key`}
@@ -299,30 +375,38 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                   autoComplete="new-password"
                   data-sentry-block=""
                   invalid={!!errors.root?.key}
+                  onChange={() => editSecret()}
                   placeholder={provider?.hasSecret ? m.chat_provider_keep() : undefined}
                 />
               </FieldStack>
             )}
             {canClear && (
-              <FieldStack className="sm:col-span-2" error={errors.clearSecret?.message}>
+              <FieldStack className="sm:col-span-2" error={clearError}>
                 <label className="flex items-center gap-2 text-[13px] text-ink">
-                  <Checkbox checked={clearSecret} onCheckedChange={(checked) => setValue('clearSecret', checked)} />
+                  <Checkbox checked={clearSecret} disabled={isSubmitting} onCheckedChange={editSecret} />
                   {m.chat_provider_clear()}
                 </label>
               </FieldStack>
             )}
-            {provider ? (
-              <div className="grid min-w-0 gap-3 sm:col-span-2">
-                <CatalogStatus query={query} />
-                {modelsReady && http.catalog && !choices.length && (
-                  <p className="text-[13px] text-ink-2">{m.chat_model_empty()}</p>
-                )}
-                {defaultModelField()}
-              </div>
-            ) : (
-              <p className="text-[13px] text-ink-2 sm:col-span-2">{m.chat_provider_discoverHint()}</p>
-            )}
-            {protocol !== 'deepSeekResponses' && (
+            {!isAcp &&
+              (provider ? (
+                <div className="grid min-w-0 gap-3 sm:col-span-2">
+                  <CatalogStatus query={query} />
+                  {modelsReady && !choices.length && (
+                    <p className="text-[13px] text-ink-2">
+                      {!http.catalog
+                        ? m.chat_model_noCatalog()
+                        : http.catalog.models.some((spec) => !eligibleWindow(spec))
+                          ? m.chat_model_window()
+                          : m.chat_model_empty()}
+                    </p>
+                  )}
+                  {defaultModelField()}
+                </div>
+              ) : (
+                <p className="text-[13px] text-ink-2 sm:col-span-2">{m.chat_provider_discoverHint()}</p>
+              ))}
+            {protocol !== 'deepSeekResponses' && !isAcp && (
               <details key={protocol} ref={advanced} className="min-w-0 sm:col-span-2">
                 <summary className="cursor-pointer text-[13px] font-medium text-ink">
                   {m.chat_provider_advanced()}
@@ -411,15 +495,16 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
                 disabled={isSubmitting}
                 onCheckedChange={(checked) => {
                   setValue('enabled', checked);
-                  if (checked && auth === 'key') setValue('clearSecret', false);
+                  if (auth === 'key') editSecret(checked ? false : undefined);
+                  else clearErrors('root.key');
                 }}
               />
               {m.common_enabled()}
             </label>
           </fieldset>
-          {errors.root?.server?.message && (
+          {summary && (
             <CalloutBanner className="mt-3" tone="danger">
-              {errors.root.server.message}
+              {summary}
             </CalloutBanner>
           )}
         </DialogBody>
@@ -427,7 +512,7 @@ export function ProviderEditor({ tenantId, provider, onClose, onSaved }: Provide
           <Button type="button" variant="ghost" disabled={isSubmitting} onClick={onClose}>
             {m.common_cancel()}
           </Button>
-          <Button type="submit" variant="primary" loading={isSubmitting}>
+          <Button type="submit" variant="primary" loading={isSubmitting} disabled={!canSubmit}>
             {provider ? m.common_save() : m.common_create()}
           </Button>
         </DialogFooter>

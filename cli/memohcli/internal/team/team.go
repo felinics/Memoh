@@ -105,16 +105,16 @@ func switchCommand(
 		},
 		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			store, err := rt.Store(inv)
+			if err != nil {
+				return err
+			}
 			target := strings.TrimSpace(inv.Args[0])
 			tc, err := client(ctx, inv)
 			if err != nil {
 				return err
 			}
 			matched, err := findMyTeam(ctx, tc, target)
-			if err != nil {
-				return err
-			}
-			store, err := rt.Store(inv)
 			if err != nil {
 				return err
 			}

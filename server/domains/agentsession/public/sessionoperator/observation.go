@@ -29,6 +29,10 @@ type ObservedSettings struct {
 	ThinkingBudgetTokens int
 	// ServiceTier is the requested routing tier, or empty if unset.
 	ServiceTier llm.ServiceTier
+	// WorkspaceID is the bound workspace identifier, or empty when unbound.
+	WorkspaceID string
+	// WorkingDirectory is the active directory within WorkspaceID, or empty when unbound.
+	WorkingDirectory string
 }
 
 // ObservedUsage reports one model request. A nil token count is unknown;

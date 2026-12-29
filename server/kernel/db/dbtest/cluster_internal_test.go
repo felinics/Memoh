@@ -5,6 +5,40 @@ import (
 	"testing"
 )
 
+func TestAgentEventsLoginDSNs(t *testing.T) {
+	t.Parallel()
+
+	cluster := TemplateCluster{rolePasswords: deriveRolePasswords("test", AgentEventsRoleSpecs())}
+	for _, role := range []string{RoleMigrator, RoleWorker, RoleSystemRO, RoleAppTenant, RoleAdminRO, RoleAdminRW} {
+		want := role == RoleMigrator || role == RoleWorker
+		if got := cluster.optionalRoleDSN(role, "events") != ""; got != want {
+			t.Errorf("events DSN present for %s = %t, want %t", role, got, want)
+		}
+	}
+}
+
+func TestEmptyTemplateNamesSeparateRoleGrants(t *testing.T) {
+	t.Parallel()
+
+	emptyName := func(roles []RoleSpec) string {
+		t.Helper()
+		spec := ClusterSpec{RoleSpecs: roles}
+		name, ephemeral, err := resolveTemplateName(spec, spec.emptyTemplateName())
+		if err != nil || ephemeral || name == "" {
+			t.Fatalf("expected a reusable empty template, got (%q, %t, %v)", name, ephemeral, err)
+		}
+		return name
+	}
+	if got := emptyName(nil); got != EmptyTemplateDBName {
+		t.Fatalf("default empty template = %q, want %q", got, EmptyTemplateDBName)
+	}
+	events := emptyName(AgentEventsRoleSpecs())
+	withApp := emptyName(append(AgentEventsRoleSpecs(), RoleSpec{Name: RoleAppTenant, Login: true, SchemaPublicUsage: true}))
+	if events == EmptyTemplateDBName || events == withApp || events != emptyName(AgentEventsRoleSpecs()) {
+		t.Fatalf("events empty template must be stable and isolated: events=%q withApp=%q", events, withApp)
+	}
+}
+
 func TestParseAndValidateExternalPostgresDSNNormalizesEmptyDatabasePath(t *testing.T) {
 	t.Parallel()
 
@@ -13,7 +47,7 @@ func TestParseAndValidateExternalPostgresDSNNormalizesEmptyDatabasePath(t *testi
 		"postgres://admin:secret@127.0.0.1:25432/",
 		"postgres://admin:secret@127.0.0.1:25432?sslmode=disable",
 	} {
-		parsed, err := parseAndValidateExternalPostgresDSN(rawDSN)
+		parsed, err := parseAndValidateExternalPostgresDSN(PostgresDSNEnv, rawDSN)
 		if err != nil {
 			t.Fatalf("parseAndValidateExternalPostgresDSN(%q) unexpected error: %v", rawDSN, err)
 		}

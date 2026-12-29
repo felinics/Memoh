@@ -26,49 +26,6 @@ export interface VisibleScopesSummary {
   readonly overflowCount: number;
 }
 
-/**
- * Declarative bidirectional pairing constraint within a scope group:
- * selecting any scope from either side requires selecting at least one scope
- * from the other side as well.
- */
-export interface ScopePairingConstraint<TKey extends string = string> {
-  readonly id: TKey;
-  readonly domain: string;
-  readonly requiredScopes: readonly string[];
-  readonly actionScopes: readonly string[];
-}
-
-/**
- * Returns the first violated scope pairing constraint for the selected scopes,
- * or null when every constraint is satisfied.
- */
-export function findViolatedScopeConstraint<TConstraint extends ScopePairingConstraint>(
-  selectedScopes: readonly string[],
-  constraints: readonly TConstraint[],
-): TConstraint | null {
-  if (constraints.length === 0 || selectedScopes.length === 0) {
-    return null;
-  }
-  const selectedSet = new Set<string>();
-  for (const raw of selectedScopes) {
-    const scope = raw.trim();
-    if (scope) {
-      selectedSet.add(scope);
-    }
-  }
-  if (selectedSet.size === 0) {
-    return null;
-  }
-  for (const constraint of constraints) {
-    const hasRequired = constraint.requiredScopes.some((scope) => selectedSet.has(scope));
-    const hasAction = constraint.actionScopes.some((scope) => selectedSet.has(scope));
-    if (hasRequired !== hasAction) {
-      return constraint;
-    }
-  }
-  return null;
-}
-
 export function expiryDaysForOption(option: CredentialExpiryOption): number | null {
   switch (option) {
     case '30d':

@@ -1,0 +1,296 @@
+package link
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sync"
+	"time"
+	"uuid"
+
+	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+)
+
+const (
+	acpControlTimeout = 30 * time.Second
+	acpLineBufferSize = 256
+)
+
+type acpStreamBridge struct {
+	conn    *serverConn
+	id      string
+	lines   chan string
+	closed  chan struct{}
+	once    sync.Once
+	errMu   sync.Mutex
+	exitErr error
+}
+
+// SendLine forwards one JSON-RPC line to the daemon's ACP subprocess stdin.
+func (b *acpStreamBridge) SendLine(ctx context.Context, line string) error {
+	select {
+	case <-b.closed:
+		return b.err()
+	default:
+	}
+	return b.conn.sendACPRequest(ctx, &linkv1.AcpRequest{
+		BridgeId: b.id,
+		Action:   &linkv1.AcpRequest_Send{Send: &linkv1.AcpSend{Line: line}},
+	})
+}
+
+// RecvLine reads the next JSON-RPC line emitted by the ACP subprocess stdout.
+func (b *acpStreamBridge) RecvLine(ctx context.Context) (string, error) {
+	select {
+	case line := <-b.lines:
+		return line, nil
+	default:
+	}
+	select {
+	case line := <-b.lines:
+		return line, nil
+	case <-b.closed:
+		select {
+		case line := <-b.lines:
+			return line, nil
+		default:
+			return "", b.err()
+		}
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// Close requests daemon termination of the ACP subprocess and releases local state.
+func (b *acpStreamBridge) Close(ctx context.Context) error {
+	b.conn.removeACPBridge(b.id)
+	b.fail(io.EOF)
+	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.conn.sendACPRequest(closeCtx, &linkv1.AcpRequest{
+		BridgeId: b.id,
+		Action:   &linkv1.AcpRequest_Close{Close: &linkv1.AcpClose{}},
+	})
+}
+
+func (b *acpStreamBridge) fail(err error) {
+	b.errMu.Lock()
+	if b.exitErr == nil {
+		b.exitErr = err
+	}
+	b.errMu.Unlock()
+	b.once.Do(func() {
+		close(b.closed)
+	})
+}
+
+func (b *acpStreamBridge) err() error {
+	b.errMu.Lock()
+	defer b.errMu.Unlock()
+	if b.exitErr != nil {
+		return b.exitErr
+	}
+	return io.EOF
+}
+
+// OpenACP opens an ACP stdio bridge on the currently connected daemon serving req.WorkspaceID.
+func (s *Service) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+	if s == nil || s.registry == nil {
+		return nil, public.ErrWorkspaceOffline
+	}
+	entry, ok := s.registry.Current(req.WorkspaceID)
+	if !ok || entry == nil || entry.TenantID != req.TenantID || entry.Peer == nil || entry.Peer.Closed() {
+		return nil, public.ErrWorkspaceOffline
+	}
+	sc, ok := entry.Peer.(*serverConn)
+	if !ok {
+		return nil, public.ErrUnsupported
+	}
+	if !sc.caps.SupportsACP {
+		return nil, public.ErrUnsupported
+	}
+	return sc.openACP(ctx, req)
+}
+
+func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+	bridgeID := "acp_" + uuid.NewV7().String()
+	bridge := &acpStreamBridge{
+		conn:   c,
+		id:     bridgeID,
+		lines:  make(chan string, acpLineBufferSize),
+		closed: make(chan struct{}),
+	}
+	c.acpMu.Lock()
+	if c.Closed() {
+		c.acpMu.Unlock()
+		return nil, public.ErrWorkspaceOffline
+	}
+	if c.acpBridges == nil {
+		c.acpBridges = make(map[string]*acpStreamBridge)
+	}
+	c.acpBridges[bridgeID] = bridge
+	c.acpMu.Unlock()
+
+	openErr := c.sendACPRequest(ctx, &linkv1.AcpRequest{
+		BridgeId: bridgeID,
+		Action: &linkv1.AcpRequest_Open{Open: &linkv1.AcpOpen{
+			Command: req.Command,
+			Args:    slices.Clone(req.Args),
+			Dir:     req.Directory,
+			Env:     slices.Clone(req.Env),
+		}},
+	})
+	if openErr != nil {
+		c.removeACPBridge(bridgeID)
+		bridge.fail(openErr)
+		return nil, openErr
+	}
+	return bridge, nil
+}
+
+func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest) error {
+	if c.Closed() {
+		return public.ErrWorkspaceOffline
+	}
+	reqID := uuid.NewV7().String()
+	req.RequestId = reqID
+	ackCh := make(chan *linkv1.AcpAck, 1)
+	c.acpMu.Lock()
+	if c.acpPending == nil {
+		c.acpPending = make(map[string]chan *linkv1.AcpAck)
+	}
+	c.acpPending[reqID] = ackCh
+	c.acpMu.Unlock()
+	defer func() {
+		c.acpMu.Lock()
+		delete(c.acpPending, reqID)
+		c.acpMu.Unlock()
+	}()
+
+	msg := &linkv1.ConnectResponse{
+		Body: &linkv1.ConnectResponse_AcpRequest{
+			AcpRequest: req,
+		},
+	}
+	if err := c.send(ctx, msg); err != nil {
+		return err
+	}
+
+	callCtx := ctx
+	var cancel context.CancelFunc
+	if _, has := ctx.Deadline(); !has {
+		callCtx, cancel = context.WithTimeout(ctx, acpControlTimeout)
+		defer cancel()
+	}
+	select {
+	case ack := <-ackCh:
+		if ack == nil {
+			return public.ErrWorkspaceOffline
+		}
+		if !ack.GetOk() {
+			msgText := ack.GetError()
+			if msgText == "" {
+				msgText = "acp request rejected by daemon"
+			}
+			return errors.New(msgText)
+		}
+		return nil
+	case <-c.done:
+		return public.ErrWorkspaceOffline
+	case <-callCtx.Done():
+		return callCtx.Err()
+	}
+}
+
+func (c *serverConn) handleACPEvent(ev *linkv1.AcpEvent) {
+	if ev == nil {
+		return
+	}
+	switch body := ev.GetBody().(type) {
+	case *linkv1.AcpEvent_Ack:
+		c.handleACPAck(ev.GetRequestId(), body)
+	case *linkv1.AcpEvent_Line:
+		c.handleACPLine(ev.GetBridgeId(), body)
+	case *linkv1.AcpEvent_Exited:
+		c.handleACPExited(ev.GetBridgeId(), body)
+	}
+}
+
+func (c *serverConn) handleACPAck(reqID string, body *linkv1.AcpEvent_Ack) {
+	if body == nil || body.Ack == nil || reqID == "" {
+		return
+	}
+	c.acpMu.Lock()
+	ch := c.acpPending[reqID]
+	delete(c.acpPending, reqID)
+	c.acpMu.Unlock()
+	if ch != nil {
+		ch <- body.Ack
+	}
+}
+
+func (c *serverConn) handleACPLine(bridgeID string, body *linkv1.AcpEvent_Line) {
+	if body == nil || body.Line == nil {
+		return
+	}
+	c.acpMu.Lock()
+	bridge := c.acpBridges[bridgeID]
+	c.acpMu.Unlock()
+	if bridge == nil {
+		return
+	}
+	select {
+	case bridge.lines <- body.Line.GetLine():
+	case <-bridge.closed:
+	}
+}
+
+func (c *serverConn) handleACPExited(bridgeID string, body *linkv1.AcpEvent_Exited) {
+	c.acpMu.Lock()
+	bridge := c.acpBridges[bridgeID]
+	delete(c.acpBridges, bridgeID)
+	c.acpMu.Unlock()
+	if bridge == nil {
+		return
+	}
+	exitErr := io.EOF
+	if body != nil && body.Exited != nil {
+		if msg := body.Exited.GetMessage(); msg != "" {
+			exitErr = fmt.Errorf("acp subprocess exited: %s", msg)
+		} else if code := body.Exited.GetExitCode(); code != 0 {
+			exitErr = fmt.Errorf("acp subprocess exited with code %d", code)
+		}
+	}
+	bridge.fail(exitErr)
+}
+
+func (c *serverConn) removeACPBridge(bridgeID string) {
+	c.acpMu.Lock()
+	delete(c.acpBridges, bridgeID)
+	c.acpMu.Unlock()
+}
+
+func (c *serverConn) closeAllACPBridges() {
+	c.acpMu.Lock()
+	bridges := make([]*acpStreamBridge, 0, len(c.acpBridges))
+	for id, b := range c.acpBridges {
+		bridges = append(bridges, b)
+		delete(c.acpBridges, id)
+	}
+	pending := make([]chan *linkv1.AcpAck, 0, len(c.acpPending))
+	for id, ch := range c.acpPending {
+		pending = append(pending, ch)
+		delete(c.acpPending, id)
+	}
+	c.acpMu.Unlock()
+	for _, b := range bridges {
+		b.fail(public.ErrWorkspaceOffline)
+	}
+	for _, ch := range pending {
+		close(ch)
+	}
+}

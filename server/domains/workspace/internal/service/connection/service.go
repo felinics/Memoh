@@ -9,7 +9,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
@@ -19,19 +18,14 @@ type ActivateInput struct {
 	TenantID     uuid.UUID
 	CredentialID domain.CredentialID
 	Epoch        uint64
-
-	// Unresolved names the terminals whose result the daemon holds but could not deliver.
-	Unresolved []domain.TerminalID
 }
 
 // AllocateInput is the handshake of one daemon connection.
 type AllocateInput struct {
-	// TenantID and CredentialID come from the authenticated connection.
 	TenantID     uuid.UUID
 	CredentialID domain.CredentialID
-	// WorkspaceID and InstanceID are what the daemon claims.
-	WorkspaceID public.WorkspaceID
-	InstanceID  string
+	WorkspaceID  public.WorkspaceID
+	InstanceID   string
 }
 
 // Assignment identifies one accepted daemon connection.
@@ -48,39 +42,29 @@ type Identity struct {
 	WorkspaceID    public.WorkspaceID
 }
 
-// ReportUnresolvedInput names terminals whose result the daemon holds but
-// could not deliver.
-type ReportUnresolvedInput struct {
-	TenantID     uuid.UUID
-	CredentialID domain.CredentialID
-	TerminalIDs  []domain.TerminalID
-}
-
 // Service accepts daemon connections.
 type Service struct {
 	*shared.Base
 	events events.Publisher
 }
 
-// New returns a connection service for handshake, reconciliation and revocation.
+// New returns a connection service for handshake and revocation checks.
 func New(base *shared.Base, publisher events.Publisher) *Service {
 	return &Service{Base: base, events: publisher}
 }
 
-// CheckOutputSource authorizes one chunk, not the lifetime of the connection.
-func (s *Service) CheckOutputSource(ctx context.Context, source domain.Terminal) error {
-	if err := s.Enabled(ctx, source.TenantID); err != nil {
-		return err
+// LockDaemon orders incoming daemon evidence with credential revocation before
+// locking runtime or execution records.
+func LockDaemon(ctx context.Context, tx db.Tx, base *shared.Base, tenant uuid.UUID, credential domain.CredentialID) (public.WorkspaceID, error) {
+	if tenant == uuid.Nil() || credential.IsZero() {
+		return public.WorkspaceID{}, shared.Forbidden()
 	}
-	return s.ReadTx(ctx, source.TenantID, func(readCtx context.Context, r db.Reader) error {
-		return s.Store.CheckOutputSource(readCtx, r, source)
-	})
+	return base.Store.LockCredential(ctx, tx, tenant, credential)
 }
 
 // Allocate returns the stable start sequence of a daemon instance and a new
 // epoch for the connection, both assigned in one tenant transaction. The
-// credential must be active and bound to the claimed Workspace. Disabled
-// machines can still reconnect and report the outcome of earlier commands.
+// source must be active and bound to the claimed Workspace.
 func (s *Service) Allocate(ctx context.Context, in AllocateInput) (Assignment, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
 		return Assignment{}, err
@@ -88,26 +72,15 @@ func (s *Service) Allocate(ctx context.Context, in AllocateInput) (Assignment, e
 	var allocated store.DaemonAssignment
 	identity := Identity{TenantID: in.TenantID, WorkspaceID: in.WorkspaceID}
 	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		bound, err := s.Store.LockCredential(txCtx, tx, in.TenantID, in.CredentialID)
+		instance, err := s.lockMachine(txCtx, tx, in)
 		if err != nil {
 			return err
 		}
-		if bound != in.WorkspaceID {
-			return apperr.New(apperr.KindPermissionDenied, public.CodeWorkspaceMismatch, "credential is not bound to this Workspace")
-		}
-		record, err := s.Store.GetWorkspace(txCtx, tx, in.TenantID, bound)
+		allocated, err = s.Store.AllocateDaemon(txCtx, tx, instance)
 		if err != nil {
 			return err
 		}
-		if record.Provider != domain.UserMachine {
-			return public.ErrCredentialRevoked()
-		}
-		allocated, err = s.Store.AllocateDaemon(txCtx, tx, store.AllocateDaemonInput{
-			TenantID: in.TenantID, WorkspaceID: bound, InstanceID: in.InstanceID, Now: s.Now(),
-		})
-		if err != nil {
-			return err
-		}
+		identity.WorkspaceID = instance.WorkspaceID
 		identity.InstallationID, err = s.Store.GetInstallationID(txCtx, tx)
 		return err
 	})
@@ -117,7 +90,7 @@ func (s *Service) Allocate(ctx context.Context, in AllocateInput) (Assignment, e
 	return Assignment{StartSequence: allocated.StartSequence, Epoch: allocated.Epoch, Identity: identity}, nil
 }
 
-// Identify returns the identity an active credential stands for.
+// Identify returns the identity of the verified connection source.
 func (s *Service) Identify(ctx context.Context, tenantID uuid.UUID, credentialID domain.CredentialID) (Identity, error) {
 	if err := s.Enabled(ctx, tenantID); err != nil {
 		return Identity{}, err
@@ -125,7 +98,7 @@ func (s *Service) Identify(ctx context.Context, tenantID uuid.UUID, credentialID
 	identity := Identity{TenantID: tenantID}
 	err := s.WriteTx(ctx, tenantID, func(txCtx context.Context, tx db.Tx) error {
 		var err error
-		if identity.WorkspaceID, err = s.Store.LockCredential(txCtx, tx, tenantID, credentialID); err != nil {
+		if identity.WorkspaceID, err = LockDaemon(txCtx, tx, s.Base, tenantID, credentialID); err != nil {
 			return err
 		}
 		identity.InstallationID, err = s.Store.GetInstallationID(txCtx, tx)
@@ -137,25 +110,12 @@ func (s *Service) Identify(ctx context.Context, tenantID uuid.UUID, credentialID
 	return identity, nil
 }
 
-// ReportUnresolved records which unfinished terminals of the credential's
-// Workspace have a result that could not be stored. Other terminals are
-// ignored without telling the daemon.
-func (s *Service) ReportUnresolved(ctx context.Context, in ReportUnresolvedInput) error {
-	if len(in.TerminalIDs) == 0 {
-		return nil
-	}
-	return s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		workspaceID, err := s.Store.LockCredential(txCtx, tx, in.TenantID, in.CredentialID)
-		if err != nil {
-			return err
-		}
-		return s.Store.MarkTerminalsUnresolved(txCtx, tx, in.TenantID, workspaceID, in.TerminalIDs, s.Now())
-	})
-}
-
 // CredentialRevoked checks a signal under the tenant of the authenticated connection.
 // Revocation remains effective while the Workspace feature is disabled.
 func (s *Service) CredentialRevoked(ctx context.Context, tenant uuid.UUID, workspace public.WorkspaceID, id domain.CredentialID) (bool, error) {
+	if id.IsZero() || tenant == uuid.Nil() || workspace.IsZero() {
+		return false, shared.Forbidden()
+	}
 	var revoked bool
 	err := s.ReadTx(ctx, tenant, func(readCtx context.Context, r db.Reader) error {
 		var err error
@@ -165,34 +125,51 @@ func (s *Service) CredentialRevoked(ctx context.Context, tenant uuid.UUID, works
 	return revoked, err
 }
 
+// Activate advances the accepted connection generation in PostgreSQL.
 func (s *Service) Activate(ctx context.Context, in ActivateInput) (bool, error) {
 	var activated bool
 	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		workspaceID, err := s.Store.LockCredential(txCtx, tx, in.TenantID, in.CredentialID)
+		workspaceID, err := LockDaemon(txCtx, tx, s.Base, in.TenantID, in.CredentialID)
 		if err != nil {
 			return err
 		}
-		if activated, err = s.Store.AdvanceGeneration(txCtx, tx, in.TenantID, workspaceID, in.Epoch); err != nil || !activated {
+		activated, err = s.Store.AdvanceGeneration(txCtx, tx, in.TenantID, workspaceID, in.Epoch)
+		return err
+	})
+	return activated && err == nil, err
+}
+
+// CheckMachineInput authorizes a local write on a shared user machine route.
+// Allocate changes the current boot, but only Hello changes the active epoch.
+func (s *Service) CheckMachineInput(ctx context.Context, assignment Assignment, credential domain.CredentialID) error {
+	if credential.IsZero() {
+		return shared.Forbidden()
+	}
+	id := assignment.Identity
+	return s.WriteTx(ctx, id.TenantID, func(c context.Context, tx db.Tx) error {
+		if err := s.Store.LockSource(c, tx, id.TenantID, id.WorkspaceID, credential); err != nil {
 			return err
 		}
-		if len(in.Unresolved) > 0 {
-			if err = s.Store.MarkTerminalsUnresolved(txCtx, tx, in.TenantID, workspaceID, in.Unresolved, s.Now()); err != nil {
-				return err
-			}
+		current, err := s.Store.LockSpawnTarget(c, tx, id.TenantID, id.WorkspaceID, assignment.StartSequence, assignment.Epoch)
+		if err != nil || current {
+			return err
 		}
-		return nil
+		// A stale connection alone does not mean the daemon restarted.
+		if err = s.Store.CheckCurrentBoot(c, tx, id.TenantID, id.WorkspaceID, assignment.StartSequence); err != nil {
+			return err
+		}
+		return public.ErrWorkspaceOffline
 	})
-	return activated, err
 }
 
 // AdoptCurrent serializes local adoption with revocation and newer Hellos.
-// The caller must finish all directory I/O first. Adopt only updates local
+// The caller must finish all route table I/O first. Adopt only updates local
 // memory. A failed transaction requires closing the candidate connection.
 func (s *Service) AdoptCurrent(ctx context.Context, assignment Assignment, credential domain.CredentialID, adopt func() bool) (bool, error) {
 	identity := assignment.Identity
 	var adopted bool
 	err := s.WriteTx(ctx, identity.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		workspace, err := s.Store.LockCredential(txCtx, tx, identity.TenantID, credential)
+		workspace, err := LockDaemon(txCtx, tx, s.Base, identity.TenantID, credential)
 		if err != nil || workspace != identity.WorkspaceID {
 			return err
 		}

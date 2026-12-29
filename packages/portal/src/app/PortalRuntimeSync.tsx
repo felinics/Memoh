@@ -17,9 +17,10 @@ import {
 import { clearPendingMfaChallenge } from '#shared/session/mfaSession';
 import {
   PORTAL_LOGOUT_STORAGE_KEY,
+  clearChatSessionStorage,
+  parseSessionEndedPayload,
   subscribePortalSessionEnded,
   type PortalSessionEndedEvent,
-  type PortalSessionEndedReason,
 } from '#shared/session/sessionSync';
 import { removeUserLastTenantId, setActiveTenantId, useActiveTenantId } from '#shared/session/tenantStore';
 import { initThemeMode } from '#shared/theme/colorMode';
@@ -32,37 +33,10 @@ export interface PortalRuntimeSyncProps {
   readonly extraPublicPathPrefixes?: readonly string[];
 }
 
-function isValidSessionEndedReason(value: unknown): value is PortalSessionEndedReason {
-  return value === 'logout' || value === 'unauthenticated' || value === 'account_deleted';
-}
-
 function readRawLogoutStorage(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     return window.localStorage.getItem(PORTAL_LOGOUT_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function parseStoredSessionEnded(raw: string | null): PortalSessionEndedEvent | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (/^\d+$/.test(trimmed)) {
-    const at = Number.parseInt(trimmed, 10);
-    return Number.isFinite(at) ? { reason: 'logout', at } : null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    if (Reflect.get(parsed, 'type') !== 'session_ended') return null;
-    const reason = Reflect.get(parsed, 'reason');
-    const at = Reflect.get(parsed, 'at');
-    return {
-      reason: isValidSessionEndedReason(reason) ? reason : 'logout',
-      at: typeof at === 'number' && Number.isFinite(at) ? at : Date.now(),
-    };
   } catch {
     return null;
   }
@@ -117,6 +91,7 @@ export function PortalRuntimeSync({ onSessionEndedNavigate, extraPublicPathPrefi
         removeUserLastTenantId(currentUserId);
       }
       setActiveTenantId(null);
+      clearChatSessionStorage();
       clearPendingMfaChallenge();
       resetLoginLocaleState(event.reason);
       setErrorTrackingPrincipal(null);
@@ -158,7 +133,7 @@ export function PortalRuntimeSync({ onSessionEndedNavigate, extraPublicPathPrefi
       // logout marker immediately and always revalidate GetMe to catch server-side session revocations.
       const latestRaw = readRawLogoutStorage();
       if (latestRaw !== sessionBaselineRef.current.raw) {
-        const latestEnded = parseStoredSessionEnded(latestRaw);
+        const latestEnded = parseSessionEndedPayload(latestRaw, 'stored');
         if (latestEnded && latestEnded.at >= sessionBaselineRef.current.at) {
           terminateLocalSession(latestEnded);
           return;

@@ -14,6 +14,7 @@ import {
 } from '@memoh/ui';
 import {
   Bell,
+  CalendarClock,
   Check,
   ChevronRight,
   CircleUserRound,
@@ -23,11 +24,17 @@ import {
   Plug,
   Plus,
   ShieldAlert,
+  SquareTerminal,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { hasFeatureRoleAccess, isMultiTenantDeployment, type FeatureRoleGate } from '#shared/auth/capabilities';
+import {
+  FEATURE_WORKSPACE,
+  hasFeatureRoleAccess,
+  isMultiTenantDeployment,
+  type FeatureRoleGate,
+} from '#shared/auth/capabilities';
 import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection, type SettingsHrefQuery } from '#shared/deeplink/catalog';
 import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages, type PortalMessages } from '#shared/i18n';
@@ -38,7 +45,12 @@ import {
   LazyAppearanceSection,
   LazyNotificationsPanel,
   LazyProvidersSection,
+  LazySchedulesSection,
   LazyTenantSection,
+  LazyWorkspacePage,
+  ProvidersSection,
+  SchedulesSection,
+  WorkspacesSection,
 } from './RoutePrimitives';
 import { buildCoreSettingsSearchEntries, type SettingsSearchEntry } from './settingsSearch';
 import { SettingsSearchCombobox } from './SettingsSearchList';
@@ -46,6 +58,8 @@ import { SettingsSearchCombobox } from './SettingsSearchList';
 export const CORE_SETTINGS_SECTION_IDS = [
   'team',
   'providers',
+  'schedules',
+  'workspaces',
   'notifications',
   'account',
   'appearance',
@@ -133,6 +147,26 @@ function isRenderableSection(item: SettingsNavItem): item is SettingsSectionNavI
   return item.kind === 'section';
 }
 
+const settingsRoot = 'portal-settings-root';
+
+function settingsShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey) return null;
+  if (!event.metaKey && !event.ctrlKey) return event.key === '/' ? 'search' : null;
+  if (event.shiftKey) return null;
+  if (event.key === ',') return 'toggle';
+  return event.key.toLowerCase() === 'k' ? 'search' : null;
+}
+
+export function canToggleSettings(event: KeyboardEvent, open: boolean) {
+  if (settingsShortcut(event) !== 'toggle') return false;
+  for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]')) {
+    if (open && dialog.classList.contains(settingsRoot)) continue;
+    if (dialog.matches('[data-closed], [data-ending-style]')) continue;
+    if (!dialog.closest('[hidden], [inert], [aria-hidden="true"]')) return false;
+  }
+  return true;
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
@@ -166,8 +200,25 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           id: 'providers',
           label: m.chat_provider_title(),
           icon: Plug,
-          render: () => <LazyProvidersSection />,
+          render: () => <ProvidersSection />,
           preload: () => void LazyProvidersSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'schedules',
+          label: m.schedule_title(),
+          icon: CalendarClock,
+          render: () => <SchedulesSection />,
+          preload: () => void LazySchedulesSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'workspaces',
+          label: m.settings_workspaces(),
+          icon: SquareTerminal,
+          gate: { requiredFeatures: [FEATURE_WORKSPACE] },
+          render: () => <WorkspacesSection />,
+          preload: () => void LazyWorkspacePage.preload(),
         },
       ],
     },
@@ -393,18 +444,7 @@ export function SettingsOverlay({
   }
 
   const handleQuickFocusShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!open || confirmLogoutOpen || event.defaultPrevented) {
-      return;
-    }
-    if (event.isComposing || event.keyCode === 229) {
-      return;
-    }
-    const isSlash = event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey;
-    const isCmdK =
-      (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k';
-    if (!isSlash && !isCmdK) {
-      return;
-    }
+    if (!open || confirmLogoutOpen || settingsShortcut(event) !== 'search') return;
     if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) {
       return;
     }
@@ -666,6 +706,7 @@ export function SettingsOverlay({
   return (
     <>
       <ModalShell
+        className={settingsRoot}
         open={open}
         onOpenChange={(next) => {
           if (!next) onClose();
@@ -692,7 +733,9 @@ export function SettingsOverlay({
               resetKey={`${activeItem.id}:${sectionResetKey ?? ''}`}
             >
               <BorderlessFields value={true}>
-                <Suspense fallback={<SectionSkeleton />}>{activeItem.render()}</Suspense>
+                <Suspense fallback={<SectionSkeleton />}>
+                  {isMobile && mobileView !== 'detail' && activeItem.id === 'workspaces' ? null : activeItem.render()}
+                </Suspense>
               </BorderlessFields>
             </SectionErrorBoundary>
           ) : null

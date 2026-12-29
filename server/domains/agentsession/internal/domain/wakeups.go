@@ -26,6 +26,12 @@ const (
 	WakeupReasonHandoff WakeupReason = "handoff"
 	// WakeupReasonToolCompleted indicates a tool completion event requires waking the session.
 	WakeupReasonToolCompleted WakeupReason = "tool_completed"
+	// WakeupReasonEventReady indicates an awaited event became ready and was enqueued as a system control.
+	WakeupReasonEventReady WakeupReason = "event_ready"
+	// WakeupReasonAwaitTimeout indicates an await deadline expired and was enqueued as a system control.
+	WakeupReasonAwaitTimeout WakeupReason = "await_timeout"
+	// WakeupReasonRecovery signals a watchdog-detected expired lease, dropped wakeup, or pending cancellation.
+	WakeupReasonRecovery WakeupReason = "recovery"
 )
 
 // WakeupReason identifies the trigger category of a session wakeup request.
@@ -39,6 +45,8 @@ type WakeupRequest struct {
 	SessionID public.SessionID
 	// Reason records why the wakeup was emitted for observability.
 	Reason WakeupReason
+	// ExpectedWait is local to the worker, never part of a queued signal.
+	ExpectedWait *PendingToolCall `json:"-"`
 }
 
 // WakeupHandler executes a single dequeued session wakeup signal (for example acquiring a Redis turn lease).
@@ -53,7 +61,10 @@ func (r WakeupReason) IsValid() bool {
 		WakeupReasonCompact,
 		WakeupReasonSwitchLLM,
 		WakeupReasonHandoff,
-		WakeupReasonToolCompleted:
+		WakeupReasonToolCompleted,
+		WakeupReasonEventReady,
+		WakeupReasonAwaitTimeout,
+		WakeupReasonRecovery:
 		return true
 	default:
 		return false

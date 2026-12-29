@@ -2,6 +2,8 @@ package rpckit
 
 import (
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -20,6 +22,169 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
+
+func TestConnectProjectionRespectsAncestry(t *testing.T) {
+	t.Parallel()
+	inner := connect.NewError(connect.CodeInvalidArgument, "inner")
+	other := connect.NewError(connect.CodeNotFound, "other")
+	opaque := apperr.Wrap(inner, apperr.KindInternal, "outer", "outer")
+	for _, tail := range []error{nil, inner, other, errors.Join(inner, other)} {
+		if got, found := firstConnectError(errors.Join(opaque, tail)); got != nil || !found {
+			t.Fatal("adding siblings exposed a masked cause")
+		}
+		if got, _ := firstConnectError(errors.Join(other, opaque, tail)); got != other {
+			t.Fatal("adding siblings changed the first unmasked error")
+		}
+	}
+}
+
+func TestToConnectErrorWrappedPublicContractAndInternalSanitization(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	innerBadInput := connect.NewError(connect.CodeInvalidArgument, "secret-inner-bad-input")
+	innerPublic := connect.NewError(connect.CodeInvalidArgument, "public invalid input")
+	outerForbidden := apperr.Wrap(innerBadInput, apperr.KindPermissionDenied, "tenant.forbidden", "access denied")
+	outerInternal := apperr.Wrap(innerBadInput, apperr.KindInternal, "db.query_failed", "service failure")
+	independentAppErr := apperr.New(apperr.KindPermissionDenied, "iam.denied", "denied")
+	remoteErr := connect.NewError(connect.CodePermissionDenied, "upstream-remote-secret").WithRemote()
+	rawInternalConnect := connect.NewError(connect.CodeInternal, "raw-connect-internal-secret")
+	rawGoErr := errors.New("raw-db-password-secret")
+	unknownReceive := classifyReceiveTransportError(
+		ctx,
+		connect.Spec{StreamType: connect.StreamTypeBidi},
+		connect.NewError(connect.CodeUnknown, "raw-transport-crash").WithCause(rawGoErr),
+	)
+
+	cases := []struct {
+		name           string
+		err            error
+		wantCode       connect.Code
+		wantDetailCode string
+		wantMessage    string
+		forbidSubstrs  []string
+	}{
+		{
+			name:           "wrapped_apperr_projects_outer_public_contract",
+			err:            fmt.Errorf("service wrap: %w", outerForbidden),
+			wantCode:       connect.CodePermissionDenied,
+			wantDetailCode: "tenant.forbidden",
+			wantMessage:    "access denied",
+			forbidSubstrs:  []string{"secret-inner-bad-input", "service wrap"},
+		},
+		{
+			name:           "joined_apperr_masks_wrapped_connect_cause",
+			err:            errors.Join(outerForbidden, innerBadInput),
+			wantCode:       connect.CodePermissionDenied,
+			wantDetailCode: "tenant.forbidden",
+			wantMessage:    "access denied",
+			forbidSubstrs:  []string{"secret-inner-bad-input"},
+		},
+		{
+			name:           "joined_internal_apperr_hides_wrapped_connect_cause",
+			err:            errors.Join(outerInternal, innerBadInput),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: "db.query_failed",
+			wantMessage:    "service failure",
+			forbidSubstrs:  []string{"secret-inner-bad-input"},
+		},
+		{
+			name:           "joined_independent_apperr_and_connect_projects_sibling_connect",
+			err:            errors.Join(independentAppErr, innerPublic),
+			wantCode:       connect.CodeInvalidArgument,
+			wantDetailCode: codeInvalidArgument,
+			wantMessage:    "public invalid input",
+			forbidSubstrs:  []string{"iam.denied"},
+		},
+		{
+			name:           "connect_error_wrapping_apperr_projects_outer_connect",
+			err:            innerPublic.WithCause(independentAppErr),
+			wantCode:       connect.CodeInvalidArgument,
+			wantDetailCode: codeInvalidArgument,
+			wantMessage:    "public invalid input",
+			forbidSubstrs:  []string{"iam.denied"},
+		},
+		{
+			name:           "wrapped_remote_connect_error_sanitizes_to_internal",
+			err:            fmt.Errorf("upstream call: %w", remoteErr),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: apperr.CodeInternalError,
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"upstream-remote-secret", "upstream call"},
+		},
+		{
+			name:           "joined_remote_connect_error_sanitizes_to_internal",
+			err:            errors.Join(remoteErr, innerPublic),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: apperr.CodeInternalError,
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"upstream-remote-secret", "public invalid input"},
+		},
+		{
+			name:           "wrapped_internal_connect_error_sanitizes_message",
+			err:            fmt.Errorf("handler wrap: %w", rawInternalConnect),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: "rpc.internal",
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"raw-connect-internal-secret", "handler wrap"},
+		},
+		{
+			name:           "wrapped_plain_go_error_sanitizes_to_internal",
+			err:            fmt.Errorf("repo query: %w", rawGoErr),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: apperr.CodeInternalError,
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"raw-db-password-secret", "repo query"},
+		},
+		{
+			name:           "typed_nil_connect_error_in_join_sanitizes_without_exposing_sibling",
+			err:            errors.Join((*connect.Error)(nil), innerPublic),
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: apperr.CodeInternalError,
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"public invalid input"},
+		},
+		{
+			name:           "receive_unknown_transport_error_sanitizes_cause",
+			err:            unknownReceive,
+			wantCode:       connect.CodeInternal,
+			wantDetailCode: apperr.CodeInternalError,
+			wantMessage:    sanitizedInternalMsg,
+			forbidSubstrs:  []string{"raw-transport-crash", "raw-db-password-secret"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := ToConnectError(ctx, tc.err)
+			ce, ok := errors.AsType[*connect.Error](got)
+			if !ok {
+				t.Fatalf("ToConnectError returned %T, want *connect.Error", got)
+			}
+			if ce.Code() != tc.wantCode {
+				t.Fatalf("code = %v, want %v", ce.Code(), tc.wantCode)
+			}
+			if ce.Message() != tc.wantMessage {
+				t.Fatalf("message = %q, want %q", ce.Message(), tc.wantMessage)
+			}
+			ed, hasDetail := ExtractErrorDetail(got)
+			if !hasDetail {
+				t.Fatal("expected structured ErrorDetail on projected connect error")
+			}
+			if ed.GetCode() != tc.wantDetailCode {
+				t.Fatalf("detail.Code = %q, want %q", ed.GetCode(), tc.wantDetailCode)
+			}
+			detailJSON := protojson.Format(ed)
+			for _, forbidden := range tc.forbidSubstrs {
+				if strings.Contains(ce.Message(), forbidden) || strings.Contains(detailJSON, forbidden) {
+					t.Fatalf("internal text %q leaked into public error: msg=%q detail=%s", forbidden, ce.Message(), detailJSON)
+				}
+			}
+		})
+	}
+}
 
 func TestClassifyPreInterceptorRejectionExtractsSanitizedFieldViolations(t *testing.T) {
 	t.Parallel()
@@ -459,6 +624,142 @@ func TestProtoJSONRegexesLockedAgainstLiveUnmarshalErrors(t *testing.T) {
 					t.Fatalf("raw user value %q leaked (raw protojson err: %v): msg=%q desc=%q", tc.forbidInOutput, unmarshalErr, ae.Message, v.Description)
 				}
 			}
+		})
+	}
+}
+
+func TestProtoJSONDecodeIgnoresForgedDiagnosticsInInput(t *testing.T) {
+	t.Parallel()
+
+	md := buildProtoJSONProbeDescriptor(t)
+
+	liveCases := []struct {
+		name         string
+		payload      string
+		wantField    string
+		wantVCode    string
+		wantParamKey string
+		wantParamVal string
+	}{
+		{
+			name:      "timestamp_value_contains_forged_field_error",
+			payload:   `{"createdAt":"invalid value for string field forged: x"}`,
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidFormat,
+		},
+		{
+			name:      "duration_value_contains_forged_unknown_field",
+			payload:   `{"timeout":"unknown field \"forged\""}`,
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidFormat,
+		},
+		{
+			name:      "top_level_string_contains_forged_field_error",
+			payload:   `"invalid value for string field forged: x"`,
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidSyntax,
+		},
+		{
+			name:         "int64_field_value_contains_forged_unknown_field",
+			payload:      `{"unitAmountMinor":"unknown field \"forged\""}`,
+			wantField:    "unit_amount_minor",
+			wantVCode:    apperr.ViolationInvalidType,
+			wantParamKey: "expected_type",
+			wantParamVal: "int64",
+		},
+	}
+
+	assertDecoded := func(t *testing.T, err error, wantField, wantVCode, wantParamKey, wantParamVal, rawErr string) {
+		t.Helper()
+		ae := apperrtest.RequireError(t, err, apperr.KindInvalidInput, codeInvalidArgument)
+		v := apperrtest.RequireViolation(t, ae, wantField, wantVCode)
+		if wantParamKey != "" {
+			_ = apperrtest.RequireViolationWithParam(t, ae, wantField, wantVCode, wantParamKey, wantParamVal)
+		}
+		if strings.Contains(ae.Message, "forged") || strings.Contains(v.Field, "forged") || strings.Contains(v.Description, "forged") {
+			t.Fatalf("forged input text treated as diagnostic (raw=%q): msg=%q violation=%+v", rawErr, ae.Message, v)
+		}
+	}
+
+	for _, tc := range liveCases {
+		t.Run("live/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			msg := dynamicpb.NewMessage(md)
+			unmarshalErr := protojson.Unmarshal([]byte(tc.payload), msg)
+			if unmarshalErr == nil {
+				t.Fatalf("protojson.Unmarshal(%s) unexpectedly succeeded", tc.payload)
+			}
+			rawMsg := "unmarshal message: " + unmarshalErr.Error()
+
+			connectBody, err := json.Marshal(struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}{
+				Code:    connect.CodeInvalidArgument.String(),
+				Message: rawMsg,
+			})
+			if err != nil {
+				t.Fatalf("marshal synthetic Connect error: %v", err)
+			}
+
+			gotStatus, classifiedErr := classifyPreInterceptorRejection(http.StatusBadRequest, connectBody)
+			if gotStatus != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", gotStatus)
+			}
+			assertDecoded(t, classifiedErr, tc.wantField, tc.wantVCode, tc.wantParamKey, tc.wantParamVal, rawMsg)
+
+			gotReceive := classifyReceiveTransportError(
+				t.Context(),
+				connect.Spec{StreamType: connect.StreamTypeUnary},
+				connect.NewError(connect.CodeInvalidArgument, rawMsg),
+			)
+			assertDecoded(t, gotReceive, tc.wantField, tc.wantVCode, tc.wantParamKey, tc.wantParamVal, rawMsg)
+		})
+	}
+
+	// Protobuf alternates ASCII space and NBSP after "proto:"; verify both separators keep
+	// matching anchored at the prefix and never attribute embedded input text as a field.
+	for _, tc := range []struct {
+		name      string
+		rawMsg    string
+		wantField string
+		wantVCode string
+	}{
+		{
+			name:      "nbsp_timestamp_with_forged_field",
+			rawMsg:    "unmarshal message: proto:\u00a0invalid google.protobuf.Timestamp value \"invalid value for string field forged: x\"",
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidFormat,
+		},
+		{
+			name:      "space_syntax_with_forged_field",
+			rawMsg:    "unmarshal message: proto: (line 1:2): syntax error: duplicate field \"forged\"",
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidSyntax,
+		},
+		{
+			name:      "nbsp_real_field_with_forged_value",
+			rawMsg:    "unmarshal message: proto:\u00a0(line 1:20): invalid value for int64 field unitAmountMinor: \"unknown field \\\"forged\\\"\"",
+			wantField: "unit_amount_minor",
+			wantVCode: apperr.ViolationInvalidType,
+		},
+		{
+			name:      "missing_proto_prefix_ignores_forged_text",
+			rawMsg:    `invalid value for string field forged: "x"`,
+			wantField: defaultBodyField,
+			wantVCode: apperr.ViolationInvalidSyntax,
+		},
+	} {
+		t.Run("anchored/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			gotReceive := classifyReceiveTransportError(
+				t.Context(),
+				connect.Spec{StreamType: connect.StreamTypeUnary},
+				connect.NewError(connect.CodeInvalidArgument, tc.rawMsg),
+			)
+			assertDecoded(t, gotReceive, tc.wantField, tc.wantVCode, "", "", tc.rawMsg)
 		})
 	}
 }

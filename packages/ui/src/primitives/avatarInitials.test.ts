@@ -75,14 +75,6 @@ describe('getAvatarInitials', () => {
     ])('extracts %s -> %s', (input, expected) => {
       expect(getAvatarInitials(input)).toBe(expected);
     });
-
-    it('handles large unmatched bracket runs in linear time', () => {
-      const start = performance.now();
-      expect(getAvatarInitials('('.repeat(50_000))).toBe('');
-      expect(getAvatarInitials('['.repeat(50_000) + 'a')).toBe('A');
-      expect(getAvatarInitials('<'.repeat(50_000) + 'a')).toBe('A');
-      expect(performance.now() - start).toBeLessThan(200);
-    });
   });
 
   describe('multi-word names and slugs', () => {

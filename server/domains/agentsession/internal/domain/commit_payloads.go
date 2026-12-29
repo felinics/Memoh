@@ -17,13 +17,22 @@ import (
 
 const maxModelNameLen = 128 // Matches the provider model identifier limit.
 
-// PendingSuffix describes the part of a checkpoint that cannot yet be summarized.
-// Progress can occur between unanswered inputs but never starts the suffix.
+// PendingSuffix tracks unconsumed input separately from the unanswered turn.
+// Progress can occur between pending inputs but never starts the suffix.
 type PendingSuffix struct {
-	// PendingItems counts unanswered items, including whole tool exchanges.
+	// ReplayBoundary records absolute positions in the active window, excluding history.
+	ReplayBoundary *ReplayBoundary `json:"replay_boundary,omitzero"`
+	// PendingItems counts unconsumed items, including whole tool exchanges.
 	PendingItems int `json:"pending_items,omitzero"`
-	// ProgressOffsets locates non-steering notes relative to the first unanswered item.
+	// ProgressOffsets locates non-steering notes relative to the first pending item.
 	ProgressOffsets []int `json:"progress_offsets,omitzero"`
+	// UnansweredAt is a legacy 1-based retained index; nil means omitted (infer),
+	// explicit 0 means answered, and positive values convert to 0-based questions.
+	UnansweredAt *int `json:"unanswered_at,omitzero"`
+	// AfterFailure is a legacy flag parking the unanswered turn across a transparent switch.
+	AfterFailure bool `json:"after_failure,omitzero"`
+	// PendingUserAt is a legacy 1-based index for the first unread question when UnansweredAt was processed.
+	PendingUserAt int `json:"pending_user_at,omitzero"`
 }
 
 // CompactionSummaryPayload holds a CompactionPoint.Summary text-summary compaction checkpoint.
@@ -55,9 +64,29 @@ type CompactionSwitchPrunePayload struct {
 	Items []jsontext.Value `json:"items"`
 }
 
+// NativeCompactionArtifact stores an optional OpenAI Responses remote_v2 encrypted
+// compaction output alongside the portable local Prefix fallback.
+type NativeCompactionArtifact struct {
+	// ProviderID scopes replay to the originating provider.
+	ProviderID llm.ProviderID `json:"provider_id"`
+	// EndpointDigest scopes replay to the originating route and credential identity.
+	EndpointDigest string `json:"endpoint_digest"`
+	// Model scopes replay to the originating model identifier.
+	Model string `json:"model"`
+	// ID optionally preserves the upstream compaction item ID.
+	ID string `json:"id,omitzero"`
+	// EncryptedContent carries the opaque encrypted compaction blob.
+	EncryptedContent string `json:"encrypted_content"`
+}
+
 // CompactionHandoffPayload holds a transparent CompactionPoint.Handoff hard window-reset checkpoint.
 type CompactionHandoffPayload struct {
 	PendingSuffix
+	// Prefix distinguishes local history from legacy handoff guidance.
+	Prefix *TrimCompactionPrefix `json:"prefix,omitzero"`
+	// NativeCompaction optionally preserves a Responses remote_v2 encrypted checkpoint
+	// while Prefix remains available as the portable fallback.
+	NativeCompaction *NativeCompactionArtifact `json:"native_compaction,omitzero"`
 	// ThroughCommitIndex identifies the inclusive 1-based commit index covered by the handoff boundary.
 	ThroughCommitIndex int64 `json:"through_commit_index"`
 	// ThroughPartIndex identifies the inclusive 0-based part index covered by the handoff boundary.
@@ -115,6 +144,8 @@ type CompletedFailurePayload struct {
 	Message string `json:"message,omitzero"`
 	// StopCommandID optionally records the stop command identifier for idempotency.
 	StopCommandID string `json:"stop_command_id,omitzero"`
+	// CancelID identifies the accepted Redis cancellation that this failure settles.
+	CancelID string `json:"cancel_id,omitzero"`
 }
 
 // ResumePayload holds a Resume lifecycle anchor payload.
@@ -129,19 +160,27 @@ type CompletedToolPayload struct {
 	Call ToolCall `json:"call"`
 	// Result holds the completed tool output details.
 	Result ToolResult `json:"result"`
+	// SettlementKind optionally records whether the tool executed or was cancelled or interrupted.
+	SettlementKind ToolSettlementKind `json:"settlement_kind,omitzero"`
 }
 
-// TerminalExitedPayload holds a Work.Event.TerminalExited process wakeup payload.
-type TerminalExitedPayload struct {
-	// TerminalID identifies the exited background terminal session.
-	TerminalID string `json:"terminal_id"`
-	// Status optionally classifies termination status (e.g. "exited", "killed", "failed").
+// ExecutionUpdatedPayload records an update to an execution, not necessarily an exit.
+type ExecutionUpdatedPayload struct {
+	// WorkspaceID scopes the update to the original workspace.
+	WorkspaceID string `json:"workspace_id"`
+	// ExecutionID identifies the attempt to recheck.
+	ExecutionID string `json:"execution_id"`
+	// Name optionally preserves the public intent label of the originating script.
+	Name string `json:"name,omitzero"`
+	// Status optionally records the observed execution phase.
 	Status string `json:"status,omitzero"`
-	// ExitCode optionally records the process exit code when available.
+	// ExitCode is present only for a confirmed exit with a known code.
 	ExitCode *int32 `json:"exit_code,omitzero"`
-	// Output optionally carries bounded tail output from the exited terminal.
+	// Signal is present only for a confirmed finished execution terminated by a signal.
+	Signal string `json:"signal,omitzero"`
+	// Output optionally carries bounded process output.
 	Output string `json:"output,omitzero"`
-	// Metadata optionally preserves auxiliary terminal exit metadata.
+	// Metadata optionally preserves additional result information.
 	Metadata jsontext.Value `json:"metadata,omitzero"`
 }
 
@@ -216,6 +255,13 @@ type LlmSettingsSnapshotPayload struct {
 type PendingToolsSnapshotPayload struct {
 	// Calls lists all active pending tool and await calls in deterministic order.
 	Calls []PendingToolCall `json:"calls"`
+	// DispatchProof binds this snapshot's new dispatch to its issuing lease
+	// when the source key is reserved for execution lookup.
+	DispatchProof string `json:"dispatch_proof,omitzero"`
+	// StartInstanceID distinguishes the newly reserved start from bound siblings.
+	StartInstanceID string `json:"start_instance_id,omitzero"`
+	// StartRevertClock is absent on legacy reservations, distinct from revision zero.
+	StartRevertClock *int64 `json:"start_revert_clock,omitzero"`
 }
 
 // AskUserAnswer records a resolved answer or explicit dismissal on an AskUserEntry.
@@ -226,6 +272,8 @@ type AskUserAnswer struct {
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
 	// ResolvedEpoch records the session revert_clock when the answer was recorded.
 	ResolvedEpoch int64 `json:"resolved_epoch,omitzero"`
+	// ExpectedTurnClock identifies the submitted turn, not the worker's turn.
+	ExpectedTurnClock int64 `json:"expected_turn_clock,omitzero"`
 }
 
 // AskUserEntry models one pending or answered ask-user form inside Snapshot.AskUser.
@@ -244,6 +292,8 @@ type AskUserEntry struct {
 	Answer *AskUserAnswer `json:"answer,omitzero"`
 	// CreatedAt optionally records when the form was created.
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// CreatedEpoch pins the creation command to its original history revision.
+	CreatedEpoch int64 `json:"created_epoch,omitzero"`
 	// Extra preserves unknown forward-compatible JSON fields across updates.
 	Extra jsontext.Value `json:",embed"`
 }
@@ -349,26 +399,84 @@ func (p PendingSuffix) Span() int {
 	return p.PendingItems + len(p.ProgressOffsets)
 }
 
-func (p PendingSuffix) validateReplayItems(field string, items []jsontext.Value) error {
+// EffectiveReplayBoundary returns the active boundary or translates legacy
+// 1-based fields to 0-based indices. Only an all-omitted legacy suffix returns
+// nil so callers may still infer; an explicit zero returns a non-nil empty boundary.
+func (p PendingSuffix) EffectiveReplayBoundary() *ReplayBoundary {
+	if p.ReplayBoundary != nil {
+		return p.ReplayBoundary
+	}
+	if !p.hasLegacyBoundary() {
+		return nil
+	}
+	b := &ReplayBoundary{Failed: p.AfterFailure}
+	if p.UnansweredAt != nil && *p.UnansweredAt > 0 {
+		b.Questions = append(b.Questions, *p.UnansweredAt-1)
+	}
+	if p.PendingUserAt > 0 {
+		b.Questions = append(b.Questions, p.PendingUserAt-1)
+	}
+	return b
+}
+
+func (p PendingSuffix) hasLegacyBoundary() bool {
+	return p.UnansweredAt != nil || p.AfterFailure || p.PendingUserAt != 0
+}
+
+func (p PendingSuffix) validateWindow(field string, items []jsontext.Value, prefix *TrimCompactionPrefix) error {
 	if p.PendingItems < 0 || p.PendingItems > len(items)-len(p.ProgressOffsets) {
 		return fmt.Errorf("agentcore: pending item count outside %s", field)
 	}
-	prev := 0
-	for _, offset := range p.ProgressOffsets {
-		if offset <= prev || offset >= p.Span() || p.PendingItems == 0 {
-			return fmt.Errorf("agentcore: invalid progress offset in %s", field)
+	if !orderedWithin(p.ProgressOffsets, 1, p.Span()) {
+		return fmt.Errorf("agentcore: invalid progress offset in %s", field)
+	}
+	first := len(items) - p.Span()
+	if err := p.validateQuestionPositions(field, first, len(items), prefix != nil); err != nil {
+		return err
+	}
+	boundary := p.EffectiveReplayBoundary()
+	var sources replaySources
+	if prefix != nil {
+		if err := prefix.validate(&sources); err != nil {
+			return err
 		}
-		prev = offset
 	}
 	progress := p.ProgressOffsets
 	for i, raw := range items {
-		note := len(progress) > 0 && i == len(items)-p.Span()+progress[0]
+		note := len(progress) > 0 && i == first+progress[0]
 		if note {
 			progress = progress[1:]
 		}
-		if err := validateRetainedItem(raw, note); err != nil {
+		item, err := DecodeRetained(raw)
+		if err != nil {
 			return fmt.Errorf("agentcore: %s[%d]: %w", field, i, err)
 		}
+		if err := sources.add(item.SourcePos); err != nil {
+			return err
+		}
+		if err := boundary.validateItem(i, item, note, prefix != nil); err != nil {
+			return fmt.Errorf("agentcore: %s[%d]: %w", field, i, err)
+		}
+	}
+	return nil
+}
+
+func (p PendingSuffix) validateQuestionPositions(field string, processed, count int, trim bool) error {
+	if p.ReplayBoundary != nil {
+		if p.hasLegacyBoundary() {
+			return fmt.Errorf("agentcore: %s mixes replay_boundary with legacy question fields", field)
+		}
+		return p.ReplayBoundary.validate(processed, count, trim)
+	}
+	at := 0
+	if p.UnansweredAt != nil {
+		at = *p.UnansweredAt
+	}
+	if at < 0 || at > count || (p.AfterFailure && at == 0) {
+		return fmt.Errorf("agentcore: invalid unanswered position in %s", field)
+	}
+	if b := p.PendingUserAt; b != 0 && (at == 0 || at > processed || b <= processed || b > count) {
+		return fmt.Errorf("agentcore: invalid pending user position in %s", field)
 	}
 	return nil
 }
@@ -384,7 +492,10 @@ func (p CompactionSummaryPayload) Validate() error {
 	if strings.TrimSpace(p.Summary) == "" {
 		return errors.New("agentcore: compaction summary must not be empty")
 	}
-	return p.validateReplayItems("compaction_summary.retained_items", p.RetainedItems)
+	if p.AfterFailure {
+		return errors.New("agentcore: summary cannot park a failed turn")
+	}
+	return p.validateWindow("compaction_summary.retained_items", p.RetainedItems, nil)
 }
 func (CompactionSummaryPayload) sealedCommitPayload() {}
 
@@ -402,11 +513,14 @@ func (p CompactionSwitchRepairPayload) Validate() error {
 	if len(p.Items) == 0 {
 		return errors.New("agentcore: compaction switch_repair items must not be empty")
 	}
-	if err := p.validateReplayItems("compaction_switch_repair.items", p.Items); err != nil || !p.HasSummary {
+	if err := p.validateWindow("compaction_switch_repair.items", p.Items, nil); err != nil || !p.HasSummary {
 		return err
 	}
 	if p.Span() == len(p.Items) {
 		return errors.New("agentcore: switch summary cannot be pending")
+	}
+	if p.EffectiveReplayBoundary().isQuestion(0) {
+		return errors.New("agentcore: switch summary cannot be a question")
 	}
 	item, err := DecodeRetainedItem(p.Items[0])
 	if err != nil {
@@ -434,7 +548,7 @@ func (p CompactionSwitchPrunePayload) Validate() error {
 	if len(p.Items) == 0 {
 		return errors.New("agentcore: compaction switch_prune items must not be empty")
 	}
-	return p.validateReplayItems("compaction_switch_prune.items", p.Items)
+	return p.validateWindow("compaction_switch_prune.items", p.Items, nil)
 }
 func (CompactionSwitchPrunePayload) sealedCommitPayload() {}
 
@@ -452,7 +566,22 @@ func (p CompactionHandoffPayload) Validate() error {
 	if p.ThroughPartIndex < 0 {
 		return errors.New("agentcore: compaction handoff through_part_index must be non-negative")
 	}
-	return p.validateReplayItems("compaction_handoff.retained_items", p.RetainedItems)
+	if p.Prefix != nil && (p.Summary != "" || p.ReplayBoundary == nil) {
+		return errors.New("agentcore: history prefix requires a replay boundary and no summary")
+	}
+	if p.AfterFailure {
+		return errors.New("agentcore: handoff cannot park a failed turn")
+	}
+	if p.NativeCompaction != nil {
+		if p.NativeCompaction.ProviderID.IsZero() || strings.TrimSpace(p.NativeCompaction.EndpointDigest) == "" ||
+			strings.TrimSpace(p.NativeCompaction.Model) == "" || strings.TrimSpace(p.NativeCompaction.EncryptedContent) == "" {
+			return errors.New("agentcore: native compaction artifact is incomplete")
+		}
+		if err := ValidateNativeStrings(p.NativeCompaction.ID, p.NativeCompaction.EncryptedContent, p.NativeCompaction.Model); err != nil {
+			return err
+		}
+	}
+	return p.validateWindow("compaction_handoff.retained_items", p.RetainedItems, p.Prefix)
 }
 func (CompactionHandoffPayload) sealedCommitPayload() {}
 
@@ -469,6 +598,9 @@ func (p ContinuationGeminiPayload) Validate() error {
 	}
 	if strings.TrimSpace(p.InteractionID) == "" {
 		return errors.New("agentcore: continuation.gemini interaction_id must not be empty")
+	}
+	if err := ValidateNativeStrings(p.InteractionID); err != nil {
+		return err
 	}
 	return validateSettingsModel(llm.ProtocolGeminiInteractions, p.Model)
 }
@@ -487,6 +619,9 @@ func (p ContinuationACPPayload) Validate() error {
 	}
 	if strings.TrimSpace(p.ExternalSessionID) == "" {
 		return errors.New("agentcore: continuation.acp external_session_id must not be empty")
+	}
+	if err := ValidateNativeStrings(p.ExternalSessionID); err != nil {
+		return err
 	}
 	if p.LastDispatchedCommitIndex != nil && *p.LastDispatchedCommitIndex < 0 {
 		return errors.New("agentcore: continuation.acp last_dispatched_commit_index must be non-negative")
@@ -571,32 +706,46 @@ func (CompletedToolPayload) CommitType() CommitType { return CommitTypeWorkCompl
 // PayloadType returns "Work.CompletedTool".
 func (CompletedToolPayload) PayloadType() string { return string(CommitTypeWorkCompletedTool) }
 
-// Validate checks both Call and Result.
+// Validate checks Call, Result, and optional SettlementKind.
 func (p CompletedToolPayload) Validate() error {
 	if err := p.Call.Validate(); err != nil {
 		return err
 	}
-	return p.Result.Validate()
+	if err := p.Result.Validate(); err != nil {
+		return err
+	}
+	if p.SettlementKind != "" && !p.SettlementKind.IsValid() {
+		return fmt.Errorf("agentcore: invalid tool settlement_kind %q", p.SettlementKind)
+	}
+	return nil
 }
 func (CompletedToolPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (TerminalExitedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventExecutionUpdated.
+func (ExecutionUpdatedPayload) CommitType() CommitType { return CommitTypeWorkEventExecutionUpdated }
 
-// PayloadType returns PayloadTypeTerminalExited.
-func (TerminalExitedPayload) PayloadType() string { return PayloadTypeTerminalExited }
+// PayloadType returns PayloadTypeExecutionUpdated.
+func (ExecutionUpdatedPayload) PayloadType() string { return PayloadTypeExecutionUpdated }
 
-// Validate ensures TerminalID is non-empty and Metadata is valid JSON.
-func (p TerminalExitedPayload) Validate() error {
-	if strings.TrimSpace(p.TerminalID) == "" {
-		return errors.New("agentcore: terminal_exited terminal_id must not be empty")
+// Validate checks the execution reference and any reported exit code.
+func (p ExecutionUpdatedPayload) Validate() error {
+	if strings.TrimSpace(p.WorkspaceID) == "" || strings.TrimSpace(p.ExecutionID) == "" {
+		return errors.New("agentcore: execution update requires workspace_id and execution_id")
 	}
-	return validateOptionalJSON("terminal_exited.metadata", p.Metadata)
+	if (p.ExitCode != nil || p.Signal != "") && p.Status != "finished" {
+		return errors.New("agentcore: only a finished execution may have an exit_code or signal")
+	}
+	if p.Name != "" && !IsValidToolTitle(p.Name) {
+		return errors.New("agentcore: execution update name must be valid single-line text")
+	}
+	return validateOptionalJSON("execution_updated.metadata", p.Metadata)
 }
-func (TerminalExitedPayload) sealedCommitPayload() {}
+func (ExecutionUpdatedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (DynamicEventObservedPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventDynamicEventObserved.
+func (DynamicEventObservedPayload) CommitType() CommitType {
+	return CommitTypeWorkEventDynamicEventObserved
+}
 
 // PayloadType returns PayloadTypeDynamicEventObserved.
 func (DynamicEventObservedPayload) PayloadType() string { return PayloadTypeDynamicEventObserved }
@@ -610,8 +759,8 @@ func (p DynamicEventObservedPayload) Validate() error {
 }
 func (DynamicEventObservedPayload) sealedCommitPayload() {}
 
-// CommitType returns CommitTypeWorkEvent.
-func (AwaitTimedOutPayload) CommitType() CommitType { return CommitTypeWorkEvent }
+// CommitType returns CommitTypeWorkEventAwaitTimedOut.
+func (AwaitTimedOutPayload) CommitType() CommitType { return CommitTypeWorkEventAwaitTimedOut }
 
 // PayloadType returns PayloadTypeAwaitTimedOut.
 func (AwaitTimedOutPayload) PayloadType() string { return PayloadTypeAwaitTimedOut }
@@ -621,7 +770,7 @@ func (p AwaitTimedOutPayload) Validate() error {
 	if strings.TrimSpace(p.CallID) == "" && len(p.EventIDs) == 0 && strings.TrimSpace(p.Message) == "" {
 		return errors.New("agentcore: await_timed_out requires call_id, event_ids, or message")
 	}
-	return nil
+	return ValidateNativeStrings(p.CallID)
 }
 func (AwaitTimedOutPayload) sealedCommitPayload() {}
 
@@ -641,16 +790,30 @@ func (p ReasoningPayload) Validate() error {
 		strings.TrimSpace(p.EncryptedContent) != "" ||
 		strings.TrimSpace(p.Signature) != "" ||
 		strings.TrimSpace(p.RedactedData) != ""
-	hasRaw := hasNonNullJSON(p.Raw)
-	if !hasCanonical && !hasRaw {
+	if !hasCanonical && !hasNonNullJSON(p.Raw) {
 		return errors.New("agentcore: reasoning requires visible_text, encrypted_content, signature, redacted_data, or non-null raw payload")
 	}
 	if !hasCanonical && !p.Protocol.Valid() {
 		return errors.New("agentcore: raw-only reasoning requires a valid protocol")
 	}
-	return validateOptionalJSON("reasoning.raw", p.Raw)
+	if err := validateReasoningIdentity(p.ID, p.Signature, p.VisibleText, p.EncryptedContent, p.RedactedData); err != nil {
+		return err
+	}
+	return validateNativeJSON("reasoning.raw", p.Raw)
 }
 func (ReasoningPayload) sealedCommitPayload() {}
+
+func validateReasoningIdentity(id, signature, text, encrypted, redacted string) error {
+	return ValidateNativeStrings(id, signature, signedText(signature, text), encrypted, redacted)
+}
+
+// Only signed text is part of the provider's replay identity.
+func signedText(signature, text string) string {
+	if signature == "" {
+		return ""
+	}
+	return text
+}
 
 // CommitType returns CommitTypeWorkUnknown.
 func (WorkUnknownPayload) CommitType() CommitType { return CommitTypeWorkUnknown }
@@ -663,7 +826,10 @@ func (p WorkUnknownPayload) Validate() error {
 	if !p.Protocol.Valid() {
 		return fmt.Errorf("agentcore: work_unknown invalid protocol %q", p.Protocol)
 	}
-	return validateRequiredJSON("work_unknown.raw", p.Raw)
+	if err := validateRequiredJSON("work_unknown.raw", p.Raw); err != nil {
+		return err
+	}
+	return checkNativeJSON(p.Raw)
 }
 func (WorkUnknownPayload) sealedCommitPayload() {}
 
@@ -706,6 +872,9 @@ func validateSettingsModel(protocol llm.Protocol, model string) error {
 			return errors.New("agentcore: llm_settings model must not be empty for non-acp protocol")
 		}
 		return nil
+	}
+	if err := ValidateNativeStrings(model); err != nil {
+		return err
 	}
 	if strings.ContainsFunc(model, unicode.IsControl) {
 		return errors.New("agentcore: llm_settings model must not contain control characters")
@@ -752,15 +921,33 @@ func (PendingToolsSnapshotPayload) PayloadType() string {
 	return string(CommitTypeSnapshotPendingTools)
 }
 
-// Validate checks every pending tool entry and rejects duplicate CallIDs,
-// duplicate InstanceIDs, and duplicate non-nil OutputIndex values.
+// RequiresDispatchClaim identifies mutating tools whose one-shot send eligibility
+// must be consumed atomically from the session's pending dispatch slot.
+func (c PendingToolCall) RequiresDispatchClaim() bool {
+	switch c.Kind {
+	case PendingCallKindApplyPatch, PendingCallKindStartExecution, PendingCallKindWriteStdin, PendingCallKindStopExecution:
+		return true
+	default:
+		return false
+	}
+}
+
+// Validate checks call identities and allows only one bound call to occupy
+// the session's send slot. Unbound siblings do not compete for it.
 func (p PendingToolsSnapshotPayload) Validate() error {
 	seenCallIDs := make(map[string]struct{}, len(p.Calls))
 	seenInstanceIDs := make(map[string]struct{}, len(p.Calls))
 	seenOutputIndexes := make(map[int]struct{}, len(p.Calls))
+	var hasBoundDispatch bool
 	for _, call := range p.Calls {
 		if err := call.Validate(); err != nil {
 			return err
+		}
+		if call.RequiresDispatchClaim() && call.DispatchID != "" {
+			if hasBoundDispatch {
+				return errors.New("agentcore: only one pending dispatch can require a send claim at a time")
+			}
+			hasBoundDispatch = true
 		}
 		if _, dup := seenCallIDs[call.CallID]; dup {
 			return fmt.Errorf("agentcore: duplicate pending tool call_id %q", call.CallID)
@@ -786,6 +973,9 @@ func (e AskUserEntry) Validate() error {
 	if e.AskID <= 0 {
 		return errors.New("agentcore: ask_user ask_id must be positive")
 	}
+	if e.CreatedEpoch < 0 {
+		return errors.New("agentcore: ask_user created_epoch must be non-negative")
+	}
 	if err := validateRequiredJSON("ask_user.questions", e.Questions); err != nil {
 		return err
 	}
@@ -802,16 +992,23 @@ func (e AskUserEntry) Validate() error {
 		}
 		return nil
 	case AskUserStatusAnswered:
-		if e.Answer == nil {
-			return errors.New("agentcore: answered ask_user entry requires answer")
-		}
-		if e.Answer.ResolvedEpoch < 0 {
-			return errors.New("agentcore: ask_user resolved_epoch must be non-negative")
-		}
-		return validateRequiredJSON("ask_user.answer.response", e.Answer.Response)
+		return validateAskAnswer(e.Answer)
 	default:
 		return fmt.Errorf("agentcore: invalid ask_user status %q", e.Status)
 	}
+}
+
+func validateAskAnswer(answer *AskUserAnswer) error {
+	if answer == nil {
+		return errors.New("agentcore: answered ask_user entry requires answer")
+	}
+	if answer.ResolvedEpoch < 0 {
+		return errors.New("agentcore: ask_user resolved_epoch must be non-negative")
+	}
+	if answer.ExpectedTurnClock < 0 {
+		return errors.New("agentcore: ask_user expected_turn_clock must be non-negative")
+	}
+	return validateRequiredJSON("ask_user.answer.response", answer.Response)
 }
 
 // CommitType returns CommitTypeSnapshotAskUser.
@@ -852,6 +1049,9 @@ func (p ProviderRequestLogPayload) Validate() error {
 	}
 	if p.Protocol != llm.ProtocolACP && strings.TrimSpace(p.Model) == "" {
 		return errors.New("agentcore: provider_request model must not be empty for non-acp protocol")
+	}
+	if err := ValidateNativeStrings(p.Model); err != nil {
+		return err
 	}
 	if err := validateOptionalNonNegInt64s(p.InputTokens, p.OutputTokens, p.CachedTokens, p.CacheCreationTokens, p.ReasoningTokens, p.TotalTokens, p.ContextWindowTokens); err != nil {
 		return err
@@ -931,7 +1131,18 @@ func (p GeminiModelStepsPayload) Validate() error {
 	if len(p.Steps) == 0 {
 		return errors.New("agentcore: gemini_model_steps steps must not be empty")
 	}
-	return validateJSONSlice("gemini_model_steps.steps", p.Steps)
+	if err := ValidateNativeStrings(p.InteractionID); err != nil {
+		return err
+	}
+	for i, raw := range p.Steps {
+		if err := validateRequiredJSON(fmt.Sprintf("gemini_model_steps.steps[%d]", i), raw); err != nil {
+			return err
+		}
+		if err := checkNativeJSON(raw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func (GeminiModelStepsPayload) sealedCommitPayload() {}
 
@@ -949,9 +1160,14 @@ func (RawPayload) sealedCommitPayload() {}
 
 func buildPayloadCodecs() payloadCodecRegistry {
 	reg := payloadCodecRegistry{
-		byName: make(map[string]payloadCodec, 40),
-		byType: make(map[reflect.Type]payloadCodec, 40),
+		byName:     make(map[string]payloadCodec, 40),
+		byType:     make(map[reflect.Type]payloadCodec, 40),
+		categories: make(map[CommitType]struct{}),
 	}
+	// Keep legacy coarse parent categories valid for historical rows and unknown future subtypes.
+	reg.categories[CommitTypeIndexEventSteer] = struct{}{}
+	reg.categories[CommitTypeIndexEventNoSteer] = struct{}{}
+	reg.categories[CommitTypeWorkEvent] = struct{}{}
 	registerEventAndMessagePayloads(&reg)
 	registerLifecycleAndBoundaryPayloads(&reg)
 	registerWorkSnapshotAndLogPayloads(&reg)
@@ -989,20 +1205,14 @@ func registerLifecycleAndBoundaryPayloads(reg *payloadCodecRegistry) {
 
 func registerWorkSnapshotAndLogPayloads(reg *payloadCodecRegistry) {
 	registerPayload[CompletedToolPayload](reg)
-	registerPayload[TerminalExitedPayload](reg)
+	registerPayload[ExecutionUpdatedPayload](reg)
 	registerPayload[DynamicEventObservedPayload](reg)
 	registerPayload[AwaitTimedOutPayload](reg)
 	registerPayload[ReasoningPayload](reg)
 	registerPayload[WorkUnknownPayload](reg)
 	registerPayload[LlmSettingsSnapshotPayload](reg)
-	registerArraySnapshotPayload(reg,
-		func(p *PendingToolsSnapshotPayload) *[]PendingToolCall { return &p.Calls },
-		"agentcore: pending_tools snapshot missing calls array",
-	)
-	registerArraySnapshotPayload(reg,
-		func(p *AskUserSnapshotPayload) *[]AskUserEntry { return &p.Entries },
-		"agentcore: ask_user snapshot missing entries array",
-	)
+	registerPayload[PendingToolsSnapshotPayload](reg)
+	registerPayload[AskUserSnapshotPayload](reg)
 	registerPayload[ProviderRequestLogPayload](reg)
 	registerPayload[RetryLogPayload](reg)
 	registerPayload[DiagnosticLogPayload](reg)
@@ -1024,9 +1234,25 @@ func registerPayload[T CommitPayload](reg *payloadCodecRegistry) {
 			return json.Marshal(typedEnvelope[T]{Type: pt, Body: v})
 		},
 		unmarshal: func(raw []byte) (CommitPayload, error) {
+			if ct == CommitTypeCompactionPoint {
+				if err := checkCheckpointFields(raw, pt); err != nil {
+					return nil, err
+				}
+			}
 			var env typedEnvelope[T]
 			if err := json.Unmarshal(raw, &env); err != nil {
 				return nil, err
+			}
+			// JSON v2 writes nil slices as []. On read, missing and null are not empty snapshots.
+			switch p := any(&env.Body).(type) {
+			case *PendingToolsSnapshotPayload:
+				if p.Calls == nil {
+					return nil, errors.New("agentcore: pending_tools snapshot missing calls array")
+				}
+			case *AskUserSnapshotPayload:
+				if p.Entries == nil {
+					return nil, errors.New("agentcore: ask_user snapshot missing entries array")
+				}
 			}
 			if err := env.Body.Validate(); err != nil {
 				return nil, err
@@ -1036,44 +1262,7 @@ func registerPayload[T CommitPayload](reg *payloadCodecRegistry) {
 	}
 	reg.byName[pt] = codec
 	reg.byType[reflect.TypeFor[T]()] = codec
-}
-
-func registerArraySnapshotPayload[T CommitPayload, E any](
-	reg *payloadCodecRegistry,
-	sliceField func(*T) *[]E,
-	missingErr string,
-) {
-	var zero T
-	pt := zero.PayloadType()
-	codec := payloadCodec{
-		commitType: zero.CommitType(),
-		marshal: func(p CommitPayload) ([]byte, error) {
-			v, ok := p.(T)
-			if !ok {
-				return nil, fmt.Errorf("unexpected payload Go type %T for %q", p, pt)
-			}
-			field := sliceField(&v)
-			if *field == nil {
-				*field = []E{}
-			}
-			return json.Marshal(typedEnvelope[T]{Type: pt, Body: v})
-		},
-		unmarshal: func(raw []byte) (CommitPayload, error) {
-			var env typedEnvelope[T]
-			if err := json.Unmarshal(raw, &env); err != nil {
-				return nil, err
-			}
-			if *sliceField(&env.Body) == nil {
-				return nil, errors.New(missingErr)
-			}
-			if err := env.Body.Validate(); err != nil {
-				return nil, err
-			}
-			return env.Body, nil
-		},
-	}
-	reg.byName[pt] = codec
-	reg.byType[reflect.TypeFor[T]()] = codec
+	reg.categories[ct] = struct{}{}
 }
 
 func validateNonEmptyParts(parts []MessagePart) error {
@@ -1088,7 +1277,10 @@ func validateNonEmptyParts(parts []MessagePart) error {
 	return nil
 }
 
-func validateAssistantContent(label string, parts []MessagePart, providerItem jsontext.Value, signature string) error {
+func validateAssistantContent(label string, parts []MessagePart, providerItem jsontext.Value, itemID, signature string) error {
+	if err := ValidateNativeStrings(itemID, signature); err != nil {
+		return err
+	}
 	if len(parts) == 0 && strings.TrimSpace(signature) == "" {
 		return fmt.Errorf("agentcore: %s requires parts or a non-empty signature", label)
 	}
@@ -1096,8 +1288,11 @@ func validateAssistantContent(label string, parts []MessagePart, providerItem js
 		if err := part.Validate(); err != nil {
 			return err
 		}
+		if err := ValidateNativeStrings(signedText(signature, part.Text)); err != nil {
+			return err
+		}
 	}
-	return validateOptionalJSON(label+".provider_item", providerItem)
+	return validateNativeJSON(label+".provider_item", providerItem)
 }
 
 func hasNonNullJSON(raw jsontext.Value) bool {
@@ -1106,8 +1301,7 @@ func hasNonNullJSON(raw jsontext.Value) bool {
 }
 
 func validateRequiredJSON(field string, raw jsontext.Value) error {
-	trimmed := jsontext.Value(bytes.TrimSpace(raw))
-	if len(trimmed) == 0 || !trimmed.IsValid() || trimmed.Kind() == 'n' {
+	if !hasNonNullJSON(raw) {
 		return fmt.Errorf("agentcore: %s must be valid non-null JSON", field)
 	}
 	return nil
@@ -1124,13 +1318,11 @@ func validateOptionalJSON(field string, raw jsontext.Value) error {
 	return nil
 }
 
-func validateJSONSlice(field string, items []jsontext.Value) error {
-	for i, raw := range items {
-		if err := validateRequiredJSON(fmt.Sprintf("%s[%d]", field, i), raw); err != nil {
-			return err
-		}
+func validateNativeJSON(field string, raw jsontext.Value) error {
+	if err := validateOptionalJSON(field, raw); err != nil {
+		return err
 	}
-	return nil
+	return checkNativeJSON(raw)
 }
 
 func validateOptionalEndpointDigest(field, digest string) error {

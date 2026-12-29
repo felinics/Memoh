@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 	"os"
@@ -28,6 +27,7 @@ type resultExecutor struct {
 
 type localProcess struct {
 	public.Process
+	id    public.ExecutionID
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	out   chan public.Output
@@ -37,13 +37,13 @@ type localProcess struct {
 
 type childWriter struct {
 	p      *localProcess
-	stream public.Stream
 	offset int64
 	ctx    context.Context
 }
 
 type observedProcess struct {
 	public.Process
+	id                public.ExecutionID
 	stream            iter.Seq2[public.Output, error]
 	state             *public.ProcessState
 	waitErr           error
@@ -69,17 +69,15 @@ func TestCommandChild(_ *testing.T) {
 	switch os.Args[len(os.Args)-1] {
 	case "copy":
 		_, _ = io.Copy(os.Stdout, os.Stdin)
-		_, _ = fmt.Fprint(os.Stderr, "diagnostic")
 	case "fail":
-		_, _ = fmt.Fprint(os.Stdout, "partial")
-		_, _ = fmt.Fprint(os.Stderr, "bad input")
+		_, _ = os.Stdout.WriteString("partial")
 		os.Exit(17)
 	case "block":
-		_, _ = fmt.Fprint(os.Stdout, "ready")
+		_, _ = os.Stdout.WriteString("ready")
 		time.Sleep(time.Minute)
 	case "directory":
 		dir, _ := os.Getwd()
-		_, _ = fmt.Fprint(os.Stdout, dir, " ", os.Getenv("WORKSPACE_MARKER"))
+		_, _ = os.Stdout.WriteString(dir + " " + os.Getenv("WORKSPACE_MARKER"))
 	}
 	os.Exit(0)
 }
@@ -94,23 +92,21 @@ func child(t *testing.T, action string) *public.Command {
 	if err != nil {
 		t.Fatal(err)
 	}
+	script := action
 	return public.NewCommand(executorFunc(func(ctx context.Context, spec public.CommandSpec) (public.Process, error) {
-		if spec.Timeout != 0 || spec.Terminal != (public.TerminalSize{}) {
-			return nil, public.ErrUnsupported
-		}
-		if !slices.Equal(spec.Args, []string{file, "-test.run=^TestCommandChild$", "--", action}) {
+		if spec.Timeout != 0 || spec.Script != script {
 			return nil, public.ErrStartFailed
 		}
 		//nolint:gosec // G204: launch only this test binary as the child process.
 		p := &localProcess{cmd: exec.CommandContext(context.WithoutCancel(ctx), file, "-test.run=^TestCommandChild$", "--", action), out: make(chan public.Output), done: make(chan struct{})}
+		p.id = public.NewExecutionID()
 		p.cmd.Dir = spec.Dir
 		p.cmd.Env = append(os.Environ(), "WORKSPACE_COMMAND_CHILD=1")
 		for k, v := range spec.Env {
 			p.cmd.Env = append(p.cmd.Env, k+"="+v)
 		}
-		p.cmd.Stdout = &childWriter{p: p, stream: public.StreamStdout, ctx: t.Context()}
-		p.cmd.Stderr = &childWriter{p: p, stream: public.StreamStderr, ctx: t.Context()}
-		if spec.Stdin {
+		p.cmd.Stdout = &childWriter{p: p, ctx: t.Context()}
+		if action == "copy" {
 			pipe, pipeErr := p.cmd.StdinPipe()
 			if pipeErr != nil {
 				return nil, pipeErr
@@ -131,12 +127,12 @@ func child(t *testing.T, action string) *public.Command {
 			close(p.done)
 		}()
 		return p, nil
-	}), file, "-test.run=^TestCommandChild$", "--", action)
+	}), script)
 }
 
 func (w *childWriter) Write(b []byte) (int, error) {
 	select {
-	case w.p.out <- public.Output{Stream: w.stream, Offset: w.offset, Data: slices.Clone(b)}:
+	case w.p.out <- public.Output{Offset: w.offset, Data: slices.Clone(b)}:
 		w.offset += int64(len(b))
 		return len(b), nil
 	case <-w.ctx.Done():
@@ -159,6 +155,8 @@ func (p *localProcess) Output(ctx context.Context) iter.Seq2[public.Output, erro
 	}
 }
 
+func (p *localProcess) ExecutionID() public.ExecutionID { return p.id }
+
 func (p *localProcess) Wait(ctx context.Context) (*public.ProcessState, error) {
 	select {
 	case <-ctx.Done():
@@ -173,23 +171,29 @@ func (p *localProcess) SendInput(_ context.Context, data []byte) error {
 	_, err := p.in.Write(data)
 	return err
 }
-func (p *localProcess) CloseStdin(context.Context) error { return p.in.Close() }
-func (p *localProcess) Detach()                          {}
+func (p *localProcess) Detach() {}
 
-func TestCommandRunsAnExternalProcessAndDrainsBothStreams(t *testing.T) {
+func TestCommandRunsExternalScriptAndDrainsOutput(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := child(t, "copy")
-	input := strings.Repeat("stdin\n", 32000)
+	input := strings.Repeat("stdin\n", 1000)
 	cmd.Stdin = strings.NewReader(input)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output(ctx)
-	if err != nil || string(out) != input || stderr.String() != "diagnostic" || !cmd.State.Success() {
-		t.Fatalf("stdout size=%d stderr=%q state=%+v err=%v", len(out), stderr.String(), cmd.State, err)
+	p, err := cmd.Spawn(ctx)
+	if err == nil {
+		t.Fatalf("Spawn with Stdin set should fail, got %v", p)
 	}
-	if err = cmd.Run(ctx); err == nil {
+	cmd2 := child(t, "directory")
+	cmd2.Dir = t.TempDir()
+	cmd2.Env = map[string]string{"WORKSPACE_MARKER": "set"}
+	out, err := cmd2.Output(ctx)
+	got, resolveErr := filepath.EvalSymlinks(strings.TrimSuffix(string(out), " set"))
+	want, pathErr := filepath.EvalSymlinks(cmd2.Dir)
+	if err != nil || resolveErr != nil || pathErr != nil || !bytes.HasSuffix(out, []byte(" set")) || got != want || !cmd2.State.Success() {
+		t.Fatalf("directory and env: %q %v %v %v state=%+v", out, err, resolveErr, pathErr, cmd2.State)
+	}
+	if err = cmd2.Run(ctx); err == nil {
 		t.Fatal("started a completed command again")
 	}
 }
@@ -199,8 +203,8 @@ func (e resultExecutor) AuthorizeCommandResult(ctx context.Context) error { retu
 func TestSynchronousResultAuthorizationHonorsCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited"}, stream: func(yield func(public.Output, error) bool) {
-		yield(public.Output{Stream: public.StreamStdout, Data: []byte("done")}, nil)
+	p := &observedProcess{id: public.NewExecutionID(), state: &public.ProcessState{TerminationReason: "exited"}, stream: func(yield func(public.Output, error) bool) {
+		yield(public.Output{Data: []byte("done")}, nil)
 	}}
 	cmd := public.NewCommand(resultExecutor{
 		executorFunc: func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil },
@@ -221,26 +225,17 @@ func TestSynchronousResultAuthorizationHonorsCancel(t *testing.T) {
 }
 
 func TestCommandDeniesCapturedOutputAtDelivery(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		capture func(*public.Command, context.Context) ([]byte, error)
-	}{
-		{"stdout", (*public.Command).Output},
-		{"combined", (*public.Command).CombinedOutput},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited", ExitCode: 17}, stream: func(yield func(public.Output, error) bool) {
-				if yield(public.Output{Stream: public.StreamStdout, Data: []byte("first")}, nil) {
-					yield(public.Output{Stream: public.StreamStderr, Data: []byte("second")}, nil)
-				}
-			}}
-			cmd := public.NewCommand(resultExecutor{executorFunc: func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil }, authorize: func(context.Context) error { return os.ErrPermission }}, "task")
-			cmd.MaxCaptureBytes = 3
-			out, err := tc.capture(cmd, t.Context())
-			if !p.drained.Load() || p.waiting.Load() != 1 || out != nil || cmd.State != nil || !errors.Is(err, os.ErrPermission) || errors.Is(err, public.ErrOutputTruncated) {
-				t.Fatalf("denied delivery: got %d bytes, state %v, error %v", len(out), cmd.State, err)
-			}
-		})
+	p := &observedProcess{id: public.NewExecutionID(), state: &public.ProcessState{TerminationReason: "exited", ExitCode: 17}, stream: func(yield func(public.Output, error) bool) {
+		yield(public.Output{Data: []byte("firstsecond")}, nil)
+	}}
+	cmd := public.NewCommand(resultExecutor{
+		executorFunc: func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil },
+		authorize:    func(context.Context) error { return os.ErrPermission },
+	}, "task")
+	cmd.MaxCaptureBytes = 3
+	out, err := cmd.Output(t.Context())
+	if !p.drained.Load() || p.waiting.Load() != 1 || out != nil || cmd.State != nil || !errors.Is(err, os.ErrPermission) || errors.Is(err, public.ErrOutputTruncated) {
+		t.Fatalf("denied delivery: got %d bytes, state %v, error %v", len(out), cmd.State, err)
 	}
 }
 
@@ -249,12 +244,8 @@ func TestCommandPreservesPartialOutputAndNonzeroExit(t *testing.T) {
 	cmd := child(t, "fail")
 	out, err := cmd.Output(t.Context())
 	exit, ok := errors.AsType[*public.ExitError](err)
-	if !ok || exit.ProcessState != cmd.State || exit.ExitCode != 17 || string(exit.Stderr) != "bad input" || string(out) != "partial" {
+	if !ok || exit.ProcessState != cmd.State || exit.ExitCode != 17 || string(out) != "partial" {
 		t.Fatalf("output=%q state=%+v err=%v", out, cmd.State, err)
-	}
-	combined, err := child(t, "fail").CombinedOutput(t.Context())
-	if _, ok = errors.AsType[*public.ExitError](err); !ok || !bytes.Contains(combined, []byte("bad input")) || !bytes.Contains(combined, []byte("partial")) {
-		t.Fatalf("combined=%q err=%v", combined, err)
 	}
 }
 
@@ -273,7 +264,24 @@ func TestCommandCannotRetryAnUncertainStart(t *testing.T) {
 	}
 }
 
+func TestCommandRejectsAnUnidentifiedProcessWithoutReplay(t *testing.T) {
+	t.Parallel()
+	var calls int
+	cmd := public.NewCommand(executorFunc(func(context.Context, public.CommandSpec) (public.Process, error) {
+		calls++
+		return &observedProcess{}, nil
+	}), "once")
+	if p, err := cmd.Spawn(t.Context()); p != nil || cmd.Process != nil || !errors.Is(err, public.ErrOutcomeUnknown) {
+		t.Fatalf("unidentified start: process=%v err=%v", p, err)
+	}
+	if err := cmd.Start(t.Context()); err == nil || calls != 1 {
+		t.Fatalf("started %d times: %v", calls, err)
+	}
+}
+
 func (w writerFunc) Write(b []byte) (int, error) { return w(b) }
+
+func (p *observedProcess) ExecutionID() public.ExecutionID { return p.id }
 
 func (p *observedProcess) Output(context.Context) iter.Seq2[public.Output, error] {
 	return func(yield func(public.Output, error) bool) {
@@ -306,7 +314,7 @@ func (p *observedProcess) SendInput(ctx context.Context, _ []byte) error {
 	}
 	return p.inputErr
 }
-func (p *observedProcess) CloseStdin(context.Context) error { return nil }
+
 func (p *observedProcess) Kill(context.Context) error {
 	p.killed.Add(1)
 	if p.killStarted != nil {
@@ -317,7 +325,8 @@ func (p *observedProcess) Kill(context.Context) error {
 
 func (p *observedProcess) Detach() {}
 
-func commandFor(p public.Process) *public.Command {
+func commandFor(p *observedProcess) *public.Command {
+	p.id = public.NewExecutionID()
 	return public.NewCommand(executorFunc(func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil }), "program")
 }
 
@@ -339,7 +348,7 @@ func TestCommandReportsOutputLossWithoutKillingTheProcess(t *testing.T) {
 			t.Parallel()
 			p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited", OutputIncomplete: tc.incomplete}}
 			p.stream = func(yield func(public.Output, error) bool) {
-				if !yield(public.Output{Stream: public.StreamStdout, Data: []byte("kept"), Lost: tc.lost}, nil) {
+				if !yield(public.Output{Data: []byte("kept"), Lost: tc.lost}, nil) {
 					return
 				}
 				if tc.report != nil {
@@ -364,11 +373,10 @@ func TestCommandMustDrainOutputBeforeWaiting(t *testing.T) {
 		close(ready)
 		<-resume
 		if p.waiting.Load() == 0 {
-			yield(public.Output{Stream: public.StreamTerminal, Data: []byte("tail"), Offset: 4}, nil)
+			yield(public.Output{Data: []byte("tail"), Offset: 0}, nil)
 		}
 	}
 	cmd := commandFor(p)
-	cmd.Terminal = public.TerminalSize{Rows: 24, Columns: 80}
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	ctx, cancel := context.WithCancel(t.Context())
@@ -387,30 +395,29 @@ func TestCommandMustDrainOutputBeforeWaiting(t *testing.T) {
 	}
 }
 
-func TestCommandSpawnRequestsPipeOnlyForNonInteractiveInput(t *testing.T) {
+func TestCommandSpawnPassesScriptSpec(t *testing.T) {
 	t.Parallel()
-	for _, size := range []public.TerminalSize{{}, {Rows: 30, Columns: 96}} {
-		p := &observedProcess{}
-		cmd := public.NewCommand(executorFunc(func(_ context.Context, spec public.CommandSpec) (public.Process, error) {
-			if spec.Stdin != (size == (public.TerminalSize{})) || spec.Terminal != size || spec.Timeout != 15*time.Second || !slices.Equal(spec.Args, []string{"run", "-v"}) {
-				t.Fatalf("unexpected spec: %+v", spec)
-			}
-			return p, nil
-		}), "run", "-v")
-		cmd.Terminal, cmd.Timeout = size, 15*time.Second
-		got, err := cmd.Spawn(t.Context())
-		if err != nil || got != p || cmd.Process != p || p.drained.Load() || p.waiting.Load() != 0 {
-			t.Fatalf("unexpected spawn: %v", err)
+	id := public.NewExecutionID()
+	p := &observedProcess{id: id}
+	cmd := public.NewCommand(executorFunc(func(_ context.Context, spec public.CommandSpec) (public.Process, error) {
+		if spec.DisplayName != "Check" || spec.Timeout != 15*time.Second || spec.Script != "run -v" {
+			t.Fatalf("unexpected spec: %+v", spec)
 		}
-		if err = cmd.Start(t.Context()); err == nil {
-			t.Fatal("reran a spawned command")
-		}
+		return p, nil
+	}), "run -v")
+	cmd.Timeout, cmd.DisplayName = 15*time.Second, "Check"
+	got, err := cmd.Spawn(t.Context())
+	if err != nil || got != p || got.ExecutionID() != id || cmd.Process != p || p.drained.Load() || p.waiting.Load() != 0 {
+		t.Fatalf("unexpected spawn: %v", err)
+	}
+	if err = cmd.Start(t.Context()); err == nil {
+		t.Fatal("reran a spawned command")
 	}
 }
 
 func TestCommandInvalidConfigurationNeverStarts(t *testing.T) {
 	t.Parallel()
-	for _, field := range []string{"stdin", "stdout", "stderr", "empty name", "incomplete size", "timeout"} {
+	for _, field := range []string{"stdin", "stdout", "empty script", "timeout"} {
 		cmd := public.NewCommand(executorFunc(func(context.Context, public.CommandSpec) (public.Process, error) {
 			t.Fatal("unexpected start")
 			return nil, public.ErrStartFailed
@@ -420,31 +427,14 @@ func TestCommandInvalidConfigurationNeverStarts(t *testing.T) {
 			cmd.Stdin = strings.NewReader("x")
 		case "stdout":
 			cmd.Stdout = io.Discard
-		case "stderr":
-			cmd.Stderr = io.Discard
-		case "empty name":
-			cmd.Args = nil
-		case "incomplete size":
-			cmd.Terminal.Rows = 24
+		case "empty script":
+			cmd.Script = "   "
 		case "timeout":
 			cmd.Timeout = -1
 		}
 		if _, err := cmd.Spawn(t.Context()); err == nil {
 			t.Fatalf("accepted %s", field)
 		}
-	}
-}
-
-func TestCommandRealDirectoryAndEnvironment(t *testing.T) {
-	t.Parallel()
-	cmd := child(t, "directory")
-	cmd.Dir = t.TempDir()
-	cmd.Env = map[string]string{"WORKSPACE_MARKER": "set"}
-	out, err := cmd.Output(t.Context())
-	got, resolveErr := filepath.EvalSymlinks(strings.TrimSuffix(string(out), " set"))
-	want, pathErr := filepath.EvalSymlinks(cmd.Dir)
-	if err != nil || resolveErr != nil || pathErr != nil || !bytes.HasSuffix(out, []byte(" set")) || got != want {
-		t.Fatalf("directory and env: %q %v %v %v", out, err, resolveErr, pathErr)
 	}
 }
 
@@ -530,12 +520,12 @@ func TestCommandDoesNotWaitForUnreadStdin(t *testing.T) {
 	}
 }
 
-func TestCommandDetectsPipeGapsWithoutCountingPTYBytes(t *testing.T) {
+func TestCommandDetectsSingleStreamGaps(t *testing.T) {
 	t.Parallel()
 	p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited"}}
 	p.stream = func(yield func(public.Output, error) bool) {
-		if yield(public.Output{Stream: public.StreamStdout, Data: []byte("prefix")}, nil) {
-			yield(public.Output{Stream: public.StreamStdout, Offset: 10, Data: []byte("tail")}, nil)
+		if yield(public.Output{Data: []byte("prefix")}, nil) {
+			yield(public.Output{Offset: 10, Data: []byte("tail")}, nil)
 		}
 	}
 	out, err := commandFor(p).Output(t.Context())
@@ -548,8 +538,8 @@ func TestRunReturnsWriterOwnershipOnlyAfterLastWrite(t *testing.T) {
 	t.Parallel()
 	p := &observedProcess{killStarted: make(chan struct{})}
 	p.stream = func(yield func(public.Output, error) bool) {
-		if yield(public.Output{Stream: public.StreamStdout, Data: []byte("before")}, nil) {
-			yield(public.Output{Stream: public.StreamStdout, Offset: 6, Data: []byte("after")}, nil)
+		if yield(public.Output{Data: []byte("before")}, nil) {
+			yield(public.Output{Offset: 6, Data: []byte("after")}, nil)
 		}
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -593,12 +583,12 @@ func TestCanceledCommandReportsUnconfirmedStopWithoutOutput(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			p := &observedProcess{killErr: tc.killErr, stream: func(yield func(public.Output, error) bool) {
-				yield(public.Output{Stream: public.StreamStdout, Data: []byte("prefix")}, nil)
+				yield(public.Output{Data: []byte("prefix")}, nil)
 				cancel()
 			}}
 			cmd := commandFor(p)
 			cmd.MaxCaptureBytes = 1
-			out, err := cmd.CombinedOutput(ctx)
+			out, err := cmd.Output(ctx)
 			if !errors.Is(err, context.Canceled) || errors.Is(err, public.ErrOutcomeUnknown) != (tc.killErr != nil) || p.killed.Load() != 1 {
 				t.Fatalf("cancellation: %v, kills %d", err, p.killed.Load())
 			}
@@ -636,7 +626,7 @@ func TestCommandPreservesReadFailureAlongsideIncompleteExit(t *testing.T) {
 	}
 }
 
-func TestCommandDirectSpawnDeliversInputAndEOF(t *testing.T) {
+func TestCommandDirectSpawnDeliversInput(t *testing.T) {
 	t.Parallel()
 	cmd := child(t, "copy")
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -647,22 +637,18 @@ func TestCommandDirectSpawnDeliversInputAndEOF(t *testing.T) {
 	}
 	local, ok := p.(*localProcess)
 	if !ok || local.in == nil {
-		t.Fatal("Spawn did not request a writable pipe")
+		t.Fatal("Spawn did not open writable input")
 	}
 	if err = p.SendInput(ctx, []byte("available")); err != nil {
 		t.Fatal(err)
 	}
-	if err = p.CloseStdin(ctx); err != nil {
-		t.Fatal(err)
-	}
+	_ = local.in.Close()
 	var out bytes.Buffer
 	for data, readErr := range p.Output(ctx) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		if data.Stream == public.StreamStdout {
-			out.Write(data.Data)
-		}
+		out.Write(data.Data)
 	}
 	state, err := p.Wait(ctx)
 	if err != nil || !state.Success() || out.String() != "available" {
@@ -671,7 +657,7 @@ func TestCommandDirectSpawnDeliversInputAndEOF(t *testing.T) {
 }
 
 func TestRejectedCommandIOConsumesAttempt(t *testing.T) {
-	for _, entry := range []string{"spawn", "output", "combined"} {
+	for _, entry := range []string{"spawn", "output"} {
 		t.Run(entry, func(t *testing.T) {
 			var calls int
 			cmd := public.NewCommand(executorFunc(func(context.Context, public.CommandSpec) (public.Process, error) {
@@ -685,8 +671,6 @@ func TestRejectedCommandIOConsumesAttempt(t *testing.T) {
 				_, err = cmd.Spawn(t.Context())
 			case "output":
 				_, err = cmd.Output(t.Context())
-			case "combined":
-				_, err = cmd.CombinedOutput(t.Context())
 			}
 			if err == nil {
 				t.Fatal("invalid I/O accepted")

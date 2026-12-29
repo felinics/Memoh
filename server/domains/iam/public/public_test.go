@@ -27,6 +27,7 @@ func TestOpenSetTenantRolesAndPermissions(t *testing.T) {
 	}
 
 	if iampub.PermSelfRead != "iam:self:read" ||
+		iampub.PermPATManage != "iam:pat:manage" ||
 		iampub.PermTenantRead != "iam:tenant:read" ||
 		iampub.PermTenantWrite != "iam:tenant:write" ||
 		iampub.PermTenantDelete != "iam:tenant:delete" ||

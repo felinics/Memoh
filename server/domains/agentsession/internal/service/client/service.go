@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
 const (
@@ -41,10 +42,15 @@ type WireExecutor interface {
 	Stream(ctx context.Context, target domain.ResolvedTarget, req llm.StreamRequest, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error)
 }
 
+type remoteCompactionWire interface {
+	CompactRemoteV2(ctx context.Context, target domain.ResolvedTarget, req llm.StreamRequest) (llm.RemoteCompactionResult, error)
+}
+
 // Dependencies supplies persistence, encryption, wire execution, resolver, metering, and observability handles.
 type Dependencies struct {
 	TenantTx                   db.TenantTransactor
 	Store                      *store.Store
+	Redis                      *redis.Client
 	Keyring                    *crypto.Keyring
 	Wire                       WireExecutor
 	TargetResolver             spi.TargetResolver
@@ -58,6 +64,8 @@ type Dependencies struct {
 type Service struct {
 	tenantTx      db.TenantTransactor
 	store         *store.Store
+	redis         *redis.Client
+	cache         *providerCache
 	keyring       *crypto.Keyring
 	hostResolver  spi.TargetResolver
 	wire          WireExecutor
@@ -90,6 +98,8 @@ func New(deps Dependencies) *Service {
 	return &Service{
 		tenantTx:      deps.TenantTx,
 		store:         deps.Store,
+		redis:         deps.Redis,
+		cache:         newProviderCache(deps.Redis),
 		keyring:       deps.Keyring,
 		hostResolver:  deps.TargetResolver,
 		wire:          deps.Wire,
@@ -141,7 +151,7 @@ func (s *Service) Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.Pro
 	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
 		return llm.ProbeResult{}, err
 	}
-	target, spec, err := s.resolveTargetAndModel(ctx, in.TenantID, in.ProviderID, in.Model)
+	target, spec, err := s.resolveProbeTargetAndModel(ctx, in.TenantID, in.ProviderID, in.Model)
 	if err != nil {
 		return llm.ProbeResult{}, err
 	}
@@ -183,7 +193,7 @@ func (s *Service) Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.Pro
 			Model:   model,
 			TTFT:    res.TTFT,
 			Elapsed: elapsed,
-			Message: sanitizeProbeFailure(runErr),
+			Message: sanitizeProbeFailure(wrapped),
 		}, nil
 	}
 	s.emitUsage(ctx, buildUsageEvent(in.TenantID, target, res.Model, spi.OperationProbe, res.Usage, res.TTFT, res.Elapsed, nil, nil))
@@ -196,9 +206,18 @@ func (s *Service) Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.Pro
 	}, nil
 }
 
+// SupportsRemoteCompaction reports whether the underlying wire executor supports Responses remote_v2 compaction.
+func (s *Service) SupportsRemoteCompaction() bool {
+	_, ok := s.wire.(remoteCompactionWire)
+	return ok
+}
+
 func (s *Service) bindModel(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID, model string) (*boundModel, error) {
 	target, resolvedModel, err := s.resolveTargetAndModel(ctx, tenantID, providerID, model)
 	if err != nil {
+		return nil, err
+	}
+	if err := domain.ValidateContextWindowEligible(resolvedModel); err != nil {
 		return nil, err
 	}
 	return &boundModel{
@@ -232,13 +251,54 @@ func (s *Service) resolveTargetAndModel(
 	return target, model, nil
 }
 
+func (s *Service) resolveProbeTargetAndModel(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	reqModel string,
+) (domain.ResolvedTarget, llm.ModelSpec, error) {
+	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
+		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
+	}
+	if s == nil || s.wire == nil {
+		return domain.ResolvedTarget{}, llm.ModelSpec{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM wire executor is not configured")
+	}
+	target, err := s.resolveActiveTarget(ctx, tenantID, providerID)
+	if err != nil {
+		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
+	}
+	modelName := reqModel
+	if modelName == "" && target.Endpoint.DefaultModel == "" && len(target.Models) > 0 {
+		modelName = firstProbeModelID(target.Endpoint.Protocol, target.Models)
+	}
+	model, err := target.BindModel(modelName)
+	if err != nil {
+		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
+	}
+	return target, model, nil
+}
+
+func firstProbeModelID(protocol llm.Protocol, models []llm.ModelSpec) string {
+	if len(models) == 0 {
+		return ""
+	}
+	if protocol == llm.ProtocolDeepSeekResponses {
+		for _, m := range models {
+			if _, err := m.ResolveDeepSeekEffort(""); err == nil {
+				return m.ID
+			}
+		}
+	}
+	return models[0].ID
+}
+
 func (s *Service) resolveActiveTarget(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (domain.ResolvedTarget, error) {
 	raw, handled, err := s.hostTarget(ctx, tenantID, providerID)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
 	if handled {
-		return s.prepareExecutionTarget(tenantID, providerID, raw, nil)
+		return s.prepareHostTarget(raw)
 	}
 	return s.resolveStoredTarget(ctx, tenantID, providerID)
 }
@@ -265,6 +325,14 @@ func (b clientBinding) Stream(ctx context.Context, req llm.StreamRequest, onEven
 		return llm.StreamResult{}, err
 	}
 	return b.boundModel.Stream(ctx, req, onEvent)
+}
+
+// CompactRemoteV2 authorizes and executes one OpenAI Responses remote_v2 compaction request.
+func (b clientBinding) CompactRemoteV2(ctx context.Context, req llm.StreamRequest) (llm.RemoteCompactionResult, error) {
+	if err := shared.AuthorizeProvider(ctx, b.tenantID, public.PermProvidersWrite); err != nil {
+		return llm.RemoteCompactionResult{}, err
+	}
+	return b.boundModel.CompactRemoteV2(ctx, req)
 }
 
 func (b *boundModel) Profile() llm.ModelProfile {
@@ -310,6 +378,29 @@ func (b *boundModel) Stream(
 	return res, nil
 }
 
+// CompactRemoteV2 executes one OpenAI Responses remote_v2 compaction call using the bound target.
+func (b *boundModel) CompactRemoteV2(ctx context.Context, req llm.StreamRequest) (llm.RemoteCompactionResult, error) {
+	compactor, ok := b.svc.wire.(remoteCompactionWire)
+	if !ok || b.profile.Protocol != llm.ProtocolResponses {
+		return llm.RemoteCompactionResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "provider does not support Responses remote_v2 compaction")
+	}
+	target, err := b.acquireTarget(req.TenantID, req.ProviderID, req.Model)
+	if err != nil {
+		return llm.RemoteCompactionResult{}, err
+	}
+	req.TenantID = b.tenantID
+	req.ProviderID = target.ProviderID
+	req.Model = b.profile.Model.ID
+	if err := EnforceStreamModelCapabilities(target.Endpoint.Protocol, b.profile.Model, &req); err != nil {
+		return llm.RemoteCompactionResult{}, err
+	}
+	res, runErr := compactor.CompactRemoteV2(ctx, target, req)
+	if runErr != nil {
+		return llm.RemoteCompactionResult{}, MapWireError(runErr)
+	}
+	return res, nil
+}
+
 func (b *boundModel) acquireTarget(tenantID uuid.UUID, providerID llm.ProviderID, model string) (domain.ResolvedTarget, error) {
 	if tenantID != uuid.Nil() && tenantID != b.tenantID {
 		return domain.ResolvedTarget{}, boundFieldMismatch("tenant_id")
@@ -328,7 +419,7 @@ func (b *boundModel) acquireTarget(tenantID uuid.UUID, providerID llm.ProviderID
 		return domain.ResolvedTarget{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "bound model may only be used for a single operation")
 	}
 	target := b.target
-	b.target.Credential = domain.ResolvedCredential{}
+	b.target.Credential = spi.ResolvedCredential{}
 	return target, nil
 }
 
@@ -453,6 +544,12 @@ func MapWireError(err error) error {
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		return ae
 	}
+	if errors.Is(err, context.Canceled) {
+		return apperr.Wrap(err, apperr.KindCanceled, llm.CodeUpstreamFailed, "LLM request canceled")
+	}
+	if domain.IsTimeout(err) {
+		return apperr.Wrap(err, apperr.KindTimeout, llm.CodeUpstreamFailed, "LLM request timed out").WithRetryable(true)
+	}
 	pe, isProtocol := errors.AsType[*llm.ProtocolError](err)
 	if isProtocol {
 		if pe.ContinuationUnsupported {
@@ -467,33 +564,22 @@ func MapWireError(err error) error {
 		if pe.StatusCode == http.StatusTooManyRequests {
 			return apperr.Wrap(pe, apperr.KindRateLimited, llm.CodeUpstreamFailed, "upstream LLM rate limit exceeded").WithRetryable(pe.Retryable)
 		}
-	}
-	if errors.Is(err, context.Canceled) {
-		return apperr.Wrap(err, apperr.KindCanceled, llm.CodeUpstreamFailed, "LLM request canceled")
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return apperr.Wrap(err, apperr.KindTimeout, llm.CodeUpstreamFailed, "LLM request timed out").WithRetryable(true)
-	}
-	if isProtocol {
 		return apperr.Wrap(pe, apperr.KindDependency, llm.CodeUpstreamFailed, "upstream LLM request failed").WithRetryable(pe.Retryable)
 	}
 	return apperr.Wrap(err, apperr.KindDependency, llm.CodeUpstreamFailed, "upstream LLM transport error").WithRetryable(true)
 }
 
 func sanitizeProbeFailure(err error) string {
-	if pe, ok := errors.AsType[*llm.ProtocolError](err); ok {
-		if pe.Code != "" {
-			return "upstream rejected probe (" + pe.Code + ")"
+	if ae, ok := errors.AsType[*apperr.Error](err); ok {
+		if ae.Kind == apperr.KindCanceled {
+			return "probe canceled"
 		}
-		if pe.StatusCode > 0 {
-			return "upstream rejected probe"
+		if ae.Kind == apperr.KindTimeout {
+			return "probe timed out"
 		}
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "probe timed out"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "probe canceled"
+	if _, ok := errors.AsType[*llm.ProtocolError](err); ok {
+		return llm.FormatUpstreamFailureSummary(err)
 	}
 	return "upstream connection failed"
 }

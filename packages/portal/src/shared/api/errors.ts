@@ -52,6 +52,8 @@ const SIGNUP_ADMISSION_CODES = new Set([
 const GENERIC_INPUT_CODES = new Set(['invalid_input', 'iam.invalid_input', 'notifications.invalid_input']);
 
 const RATE_LIMITED_CODES = new Set(['rate_limited', 'iam.rate_limited', 'notifications.rate_limited']);
+const UPSTREAM_FAILED_CODE = 'llmrequests.upstream_failed';
+export const TURN_QUEUE_FULL_CODE = 'agentcore.turn_queue_full';
 
 /**
  * Thrown by StepUpProvider.runWithStepUp when the user closes or cancels the Step-Up verification modal.
@@ -284,6 +286,11 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'notifications.inbox_item_not_found': (m) => m.error_code_notifications_inbox_item_not_found(),
   'notifications.mandatory_category': (m) => m.error_code_notifications_mandatory_category(),
   'notifications.precondition_failed': (m) => m.error_code_notifications_precondition_failed(),
+  'workspace.feature_disabled': (m) => m.workspace_feature_disabled(),
+  'workspace.disabled': (m) => m.workspace_disabled(),
+  'workspace.offline': (m) => m.workspace_offline(),
+  'workspace.access_revoked': (m) => m.error_kind_permission_denied(),
+  'workspace.protocol_unsupported': (m) => m.workspace_unsupported(),
   [CAPTCHA_CHALLENGE_REQUIRED_CODE]: (m) => m.error_code_captcha_challenge_required(),
   [CAPTCHA_CHALLENGE_INVALID_CODE]: (m) => m.error_code_captcha_challenge_invalid(),
   [CAPTCHA_PROVIDER_UNAVAILABLE_CODE]: (m) => m.error_code_captcha_provider_unavailable(),
@@ -295,6 +302,7 @@ const CHAT_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'agentcore.session_already_exists': (m) => m.error_code_agentcore_session_already_exists(),
   'agentcore.clock_conflict': (m) => m.error_code_agentcore_clock_conflict(),
   'agentcore.request_limit': (m) => m.chat_turn_requestLimit(),
+  [TURN_QUEUE_FULL_CODE]: (m) => m.error_code_agentcore_turn_queue_full(),
   'agentcore.tool_limit': (m) => m.chat_turn_toolLimit(),
   'agentcore.invalid_commit_index': (m) => m.error_code_agentcore_invalid_commit_index(),
   'agentcore.invalid_payload': (m) => m.error_code_agentcore_invalid_payload(),
@@ -304,7 +312,7 @@ const CHAT_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'llmrequests.provider_name_conflict': (m) => m.error_code_llmrequests_provider_name_conflict(),
   'llmrequests.missing_secret': (m) => m.error_code_llmrequests_missing_secret(),
   'llmrequests.encryption_unavailable': (m) => m.error_code_llmrequests_encryption_unavailable(),
-  'llmrequests.upstream_failed': (m) => m.error_code_llmrequests_upstream_failed(),
+  [UPSTREAM_FAILED_CODE]: (m) => m.error_code_llmrequests_upstream_failed(),
   'llmrequests.continuation_expired': (m) => m.error_code_llmrequests_continuation_expired(),
   'llmrequests.context_window_exceeded': (m) => m.error_code_llmrequests_context_window_exceeded(),
   'llmrequests.auth_unsupported': (m) => m.error_code_llmrequests_auth_unsupported(),
@@ -314,19 +322,19 @@ const CHAT_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'llmrequests.consumer_aborted': (m) => m.error_code_llmrequests_consumer_aborted(),
 };
 
-export const resolveChatErrorCode: PortalErrorCodeResolver = (code, _err, locale) =>
-  Object.hasOwn(CHAT_ERROR_CODE_GETTERS, code) ? CHAT_ERROR_CODE_GETTERS[code]?.(getMessages(locale)) : undefined;
+function ownEntry<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
 
-function nonEmpty(value: string | null | undefined): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+export const resolveChatErrorCode: PortalErrorCodeResolver = (code, _err, locale) =>
+  ownEntry(CHAT_ERROR_CODE_GETTERS, code)?.(getMessages(locale));
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim() || undefined : undefined;
 }
 
 function readParam(params: Readonly<Record<string, string>>, key: string): string | undefined {
-  return nonEmpty(params[key]);
+  return nonEmpty(ownEntry(params, key));
 }
 
 function camelToSnake(input: string): string {
@@ -380,25 +388,19 @@ export function resolveFieldLabel(
     return null;
   }
 
-  const snake = camelToSnake(trimmed);
   const leaf = extractLeafField(trimmed);
-  const snakeLeaf = camelToSnake(leaf);
+  const candidates = [trimmed, camelToSnake(trimmed), leaf, camelToSnake(leaf)];
 
   if (fieldLabels) {
-    for (const candidate of [trimmed, snake, leaf, snakeLeaf]) {
-      const explicit = nonEmpty(fieldLabels[candidate]);
-      if (explicit) {
-        return explicit;
-      }
+    for (const candidate of candidates) {
+      const explicit = readParam(fieldLabels, candidate);
+      if (explicit) return explicit;
     }
   }
 
-  const m = getMessages(locale);
-  for (const candidate of [trimmed, snake, leaf, snakeLeaf]) {
-    const getter = GENERIC_FIELD_LABEL_GETTERS[candidate];
-    if (getter) {
-      return getter(m);
-    }
+  for (const candidate of candidates) {
+    const getter = ownEntry(GENERIC_FIELD_LABEL_GETTERS, candidate);
+    if (getter) return getter(getMessages(locale));
   }
 
   return null;
@@ -586,89 +588,51 @@ function describeViolation(
   };
 }
 
+const kindMessages: Readonly<Record<ApiErrorKind, MessageGetter>> = {
+  internal: (m) => m.error_kind_internal(),
+  invalid_input: (m) => m.error_kind_invalid_input(),
+  unauthenticated: (m) => m.error_kind_unauthenticated(),
+  permission_denied: (m) => m.error_kind_permission_denied(),
+  not_found: (m) => m.error_kind_not_found(),
+  conflict: (m) => m.error_kind_conflict(),
+  failed_precondition: (m) => m.error_kind_failed_precondition(),
+  rate_limited: (m) => m.error_kind_rate_limited(),
+  resource_exhausted: (m) => m.error_kind_resource_exhausted(),
+  soft_locked: (m) => m.error_kind_soft_locked(),
+  dependency: (m) => m.error_kind_dependency(),
+  canceled: (m) => m.error_kind_canceled(),
+  timeout: (m) => m.error_kind_timeout(),
+  network: (m) => m.error_kind_network(),
+};
+
 function resolveKindMessage(kind: ApiErrorKind, m: PortalMessages, retryAfterSeconds: number | null): string {
-  switch (kind) {
-    case 'internal':
-      return m.error_kind_internal();
-    case 'invalid_input':
-      return m.error_kind_invalid_input();
-    case 'unauthenticated':
-      return m.error_kind_unauthenticated();
-    case 'permission_denied':
-      return m.error_kind_permission_denied();
-    case 'not_found':
-      return m.error_kind_not_found();
-    case 'conflict':
-      return m.error_kind_conflict();
-    case 'failed_precondition':
-      return m.error_kind_failed_precondition();
-    case 'rate_limited':
-      return retryAfterSeconds !== null && retryAfterSeconds > 0
-        ? m.error_kind_rate_limited_retry({ seconds: String(retryAfterSeconds) })
-        : m.error_kind_rate_limited();
-    case 'resource_exhausted':
-      return m.error_kind_resource_exhausted();
-    case 'soft_locked':
-      return m.error_kind_soft_locked();
-    case 'dependency':
-      return m.error_kind_dependency();
-    case 'canceled':
-      return m.error_kind_canceled();
-    case 'timeout':
-      return m.error_kind_timeout();
-    case 'network':
-      return m.error_kind_network();
-    default:
-      return m.error_kind_internal();
+  if (kind === 'rate_limited' && retryAfterSeconds !== null && retryAfterSeconds > 0) {
+    return m.error_kind_rate_limited_retry({ seconds: String(retryAfterSeconds) });
   }
+  return (ownEntry(kindMessages, kind) ?? kindMessages.internal)(m);
 }
 
-interface ResolvedCodeResult {
-  readonly message: string | undefined;
-  readonly specific: boolean;
-}
-
-function resolveCodeMessage(
+function resolveSpecificMessage(
   apiErr: MemohApiError,
   locale: Locale,
   m: PortalMessages,
   retryAfterSeconds: number | null,
   resolveErrorCode?: PortalErrorCodeResolver,
-  additionalGetter?: MessageGetter,
-): ResolvedCodeResult {
-  const custom = nonEmpty(resolveErrorCode?.(apiErr.code, apiErr, locale));
-  if (custom) {
-    return { message: custom, specific: true };
+): string | undefined {
+  const { code, kind } = apiErr;
+  const custom = nonEmpty(resolveErrorCode?.(code, apiErr, locale));
+  if (custom) return custom;
+  if (code.endsWith('.store_failed')) return m.error_kind_internal();
+  if (RATE_LIMITED_CODES.has(code)) return resolveKindMessage('rate_limited', m, retryAfterSeconds);
+  if (code === UPSTREAM_FAILED_CODE && (kind === 'rate_limited' || kind === 'timeout' || kind === 'canceled')) {
+    return resolveKindMessage(kind, m, retryAfterSeconds);
   }
-
-  if (apiErr.code.endsWith('.store_failed')) {
-    return { message: m.error_kind_internal(), specific: true };
-  }
-
-  if (RATE_LIMITED_CODES.has(apiErr.code)) {
-    const rateMsg =
-      retryAfterSeconds !== null && retryAfterSeconds > 0
-        ? m.error_kind_rate_limited_retry({ seconds: String(retryAfterSeconds) })
-        : m.error_kind_rate_limited();
-    return { message: rateMsg, specific: true };
-  }
-
-  if (GENERIC_INPUT_CODES.has(apiErr.code)) {
-    return { message: m.error_kind_invalid_input(), specific: false };
-  }
-
-  const getter = OSS_ERROR_CODE_GETTERS[apiErr.code] ?? additionalGetter;
-  if (getter) {
-    return { message: getter(m), specific: true };
-  }
-
-  return { message: undefined, specific: false };
+  return ownEntry(OSS_ERROR_CODE_GETTERS, code)?.(m);
 }
 
 function appendReferenceId(
   text: string,
-  requestId: string | null,
-  showReferenceId: boolean,
+  { requestId, showReferenceId }: DescribedPortalError,
   m: PortalMessages,
 ): string {
   if (!showReferenceId || !requestId) {
@@ -677,116 +641,39 @@ function appendReferenceId(
   return `${text}${m.error_referenceIdSuffix({ id: requestId })}`;
 }
 
+function localError(title: string, isUserCanceled = false) {
+  return {
+    message: title,
+    described: {
+      title,
+      violations: [],
+      requestId: null,
+      showReferenceId: false,
+      isInvalidPageToken: false,
+      isUserCanceled,
+      isRateLimited: false,
+      retryAfterSeconds: null,
+      apiError: null,
+    },
+  };
+}
+
 function describeInternal(
   error: unknown,
   options?: PortalErrorFormatOptions,
-): { readonly described: DescribedPortalError; readonly hasSpecificCode: boolean } {
+): { readonly described: DescribedPortalError; readonly message: string } {
   const locale = options?.locale ?? getActiveLocale();
   const m = getMessages(locale);
 
-  if (isUserCanceledError(error)) {
-    return {
-      hasSpecificCode: false,
-      described: {
-        title: m.error_kind_canceled(),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: true,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
-
-  if (isWebAuthnCeremonyError(error)) {
-    return {
-      hasSpecificCode: true,
-      described: {
-        title: WEBAUTHN_FAILURE_MESSAGE_GETTERS[error.reason](m),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: false,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
+  if (isUserCanceledError(error)) return localError(m.error_kind_canceled(), true);
+  if (isWebAuthnCeremonyError(error)) return localError(WEBAUTHN_FAILURE_MESSAGE_GETTERS[error.reason](m));
 
   const clientErrorName =
     typeof error === 'object' && error !== null ? (Reflect.get(error, 'name') as unknown) : undefined;
-  if (clientErrorName === 'CaptchaLoadError') {
-    return {
-      hasSpecificCode: true,
-      described: {
-        title: m.error_code_captcha_provider_unavailable(),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: false,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
-  if (clientErrorName === 'CaptchaExecutionError') {
-    return {
-      hasSpecificCode: true,
-      described: {
-        title: m.error_code_captcha_challenge_invalid(),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: false,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
-
-  if (error === null || error === undefined) {
-    return {
-      hasSpecificCode: false,
-      described: {
-        title: nonEmpty(options?.fallback) ?? m.common_unknownError(),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: false,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
-
-  const structured = isStructuredErrorInput(error);
-  if (!structured) {
-    return {
-      hasSpecificCode: false,
-      described: {
-        title: nonEmpty(options?.fallback) ?? m.error_kind_internal(),
-        violations: [],
-        requestId: null,
-        showReferenceId: false,
-        isInvalidPageToken: false,
-        isUserCanceled: false,
-        isRateLimited: false,
-        retryAfterSeconds: null,
-        apiError: null,
-      },
-    };
-  }
+  if (clientErrorName === 'CaptchaLoadError') return localError(m.error_code_captcha_provider_unavailable());
+  if (clientErrorName === 'CaptchaExecutionError') return localError(m.error_code_captcha_challenge_invalid());
+  if (error == null) return localError(nonEmpty(options?.fallback) ?? m.common_unknownError());
+  if (!isStructuredErrorInput(error)) return localError(nonEmpty(options?.fallback) ?? m.error_kind_internal());
 
   const apiErr = parseApiError(error);
   const retryAfterSeconds =
@@ -796,15 +683,11 @@ function describeInternal(
     describeViolation(violation, locale, m, options?.fieldLabels),
   );
 
-  const codeResult = resolveCodeMessage(
-    apiErr,
-    locale,
-    m,
-    retryAfterSeconds,
-    options?.resolveErrorCode,
-    CHAT_ERROR_CODE_GETTERS[apiErr.code],
-  );
-  const title = codeResult.message ?? resolveKindMessage(apiErr.kind, m, retryAfterSeconds);
+  const specific =
+    resolveSpecificMessage(apiErr, locale, m, retryAfterSeconds, options?.resolveErrorCode) ??
+    resolveChatErrorCode(apiErr.code, apiErr, locale);
+  const kind = GENERIC_INPUT_CODES.has(apiErr.code) ? 'invalid_input' : apiErr.kind;
+  const title = specific ?? resolveKindMessage(kind, m, retryAfterSeconds);
   const requestId = nonEmpty(apiErr.requestId) ?? null;
   const showReferenceId = Boolean(
     requestId &&
@@ -816,7 +699,7 @@ function describeInternal(
   );
 
   return {
-    hasSpecificCode: codeResult.specific,
+    message: specific ?? violations[0]?.formatted ?? title,
     described: {
       title,
       violations,
@@ -851,14 +734,8 @@ export function formatErrorMessage(
 ): string {
   const locale = options?.locale ?? getActiveLocale();
   const m = getMessages(locale);
-  const { described, hasSpecificCode } = describeInternal(error, { ...options, fallback });
-
-  const baseText =
-    !hasSpecificCode && described.violations.length > 0
-      ? (described.violations[0]?.formatted ?? described.title)
-      : described.title;
-
-  return appendReferenceId(baseText, described.requestId, described.showReferenceId, m);
+  const { described, message } = describeInternal(error, { ...options, fallback });
+  return appendReferenceId(message, described, m);
 }
 
 /**
@@ -872,7 +749,7 @@ export function applyFormApiError<K extends string = string>(
 ): ApplyFormApiErrorResult {
   const locale = options.locale ?? getActiveLocale();
   const m = getMessages(locale);
-  const { described, hasSpecificCode } = describeInternal(error, options);
+  const { described, message: defaultSummary } = describeInternal(error, options);
 
   if (described.isUserCanceled) {
     return {
@@ -926,19 +803,9 @@ export function applyFormApiError<K extends string = string>(
     describeViolation(violation, locale, m, options.fieldLabels),
   );
 
-  let summary: string | null = null;
-  if (partitioned.allMatched) {
-    summary = null;
-  } else if (unmatchedViolations.length > 0) {
-    const firstUnmatched = unmatchedViolations[0]?.formatted ?? described.title;
-    summary = appendReferenceId(firstUnmatched, described.requestId, described.showReferenceId, m);
-  } else {
-    const baseText =
-      !hasSpecificCode && described.violations.length > 0
-        ? (described.violations[0]?.formatted ?? described.title)
-        : described.title;
-    summary = appendReferenceId(baseText, described.requestId, described.showReferenceId, m);
-  }
+  const summary = partitioned.allMatched
+    ? null
+    : appendReferenceId(unmatchedViolations[0]?.formatted ?? defaultSummary, described, m);
 
   return {
     applied: partitioned.matched.length > 0,
@@ -978,11 +845,8 @@ export function formatErrorCodeMessage(
     metadata: {},
     cause: undefined,
   });
-  const resolved = resolveCodeMessage(synthetic, locale, m, null, options?.resolveErrorCode);
-  if (resolved.specific && resolved.message) {
-    return resolved.message;
-  }
-  return nonEmpty(fallback) ?? m.common_unknownError();
+  const resolved = resolveSpecificMessage(synthetic, locale, m, null, options?.resolveErrorCode);
+  return resolved || (nonEmpty(fallback) ?? m.common_unknownError());
 }
 
 /**

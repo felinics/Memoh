@@ -235,7 +235,7 @@ func (m *otelWorkerMiddleware) logJobExecuted(
 	switch outcome {
 	case outcomeDiscarded, outcomePanicked:
 		lvl = slog.LevelError
-	case outcomeRetried, outcomeSnoozed, outcomeCancelled:
+	case outcomeRetried, outcomeCancelled:
 		lvl = slog.LevelWarn
 	}
 	attrs := make([]slog.Attr, 0, 12)
@@ -259,7 +259,7 @@ func (m *otelWorkerMiddleware) logJobExecuted(
 	if scope.userID != "" {
 		attrs = append(attrs, slog.String("user_id", scope.userID))
 	}
-	if res.err != nil {
+	if res.err != nil && outcome != outcomeSnoozed {
 		attrs = append(attrs, slog.String("error", res.err.Error()))
 		if sqlState := extractSQLState(res.err); sqlState != "" {
 			attrs = append(attrs, slog.String("sql_state", sqlState))

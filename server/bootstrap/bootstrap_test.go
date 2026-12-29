@@ -38,10 +38,12 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
+	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -122,6 +124,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatalf("BuildOfflineRoutersAndWorkers(default): %v", err)
 	}
 	t.Cleanup(func() { _ = defaultAsm.Close() })
+	checkWorkspaceCustomerRPCPermissions(t, defaultAsm.PublicRegistrar)
 	if defaultAsm.InternalRouter != nil || defaultAsm.InternalRegistrar != nil {
 		t.Fatal("expected nil InternalRouter and InternalRegistrar when internal_rpc.enabled=false")
 	}
@@ -155,12 +158,7 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	if asm.Workspace == nil {
 		t.Fatal("Workspace module was not assembled")
 	}
-	if _, ok := asm.PublicRegistrar.RuleForProcedure(workspacev1connect.WorkspaceServiceCreateWorkspaceProcedure); !ok {
-		t.Fatal("WorkspaceService.CreateWorkspace was not mounted on the public registrar")
-	}
-	if _, ok := asm.PublicRegistrar.RuleForProcedure(workspacev1connect.ProcessServiceSpawnProcessProcedure); !ok {
-		t.Fatal("process RPC missing")
-	}
+	checkWorkspaceCustomerRPCPermissions(t, asm.PublicRegistrar)
 	if definition, ok := asm.FlagRegistry.LookupRelease("workspace.enabled"); !ok || definition.DefaultEnabled {
 		t.Fatalf("workspace.enabled registration = (%+v, %v), want registered and disabled", definition, ok)
 	}
@@ -216,11 +214,17 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	if workerAsm.EventSubscribers == nil {
 		t.Fatal("expected non-nil EventSubscribers on WorkerAssembly")
 	}
+	if got := workerAsm.EventSubscribers.SubscribersFor(workspacepub.EventProcessResultAvailableV1); len(got) != 1 || got[0].Name != "agentsession.execution.result" {
+		t.Fatalf("unexpected execution result subscribers: %v", got)
+	}
+	if _, ok := queues[sessionpub.WakeupQueueName]; ok || slices.Contains(workerAsm.Registry.Kinds(), sessionpub.WakeupJobKind) {
+		t.Fatal("the shared event worker must not run session wakeups")
+	}
 	if asm.Notifications == nil || asm.Notifications.InAppWriter() == nil || asm.Notifications.PreferenceReader() == nil {
 		t.Fatal("expected non-nil Notifications module, InAppWriter, and PreferenceReader on Assembly")
 	}
 
-	if slices.Contains(workerAsm.Registry.Kinds(), "workspace.terminal.spawn") {
+	if slices.Contains(workerAsm.Registry.Kinds(), "workspace.execution.spawn") {
 		t.Fatal("a separate worker assembly registered a spawn task")
 	}
 
@@ -279,6 +283,53 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		metaResp.GetDefaultLocale() != "en-US" ||
 		!slices.Equal(metaResp.GetSupportedLocales(), []string{"en-US", "zh-CN", "zh-HK", "ja-JP"}) {
 		t.Fatalf("unexpected OSS SiteMeta: %+v", metaResp)
+	}
+}
+
+func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.ServiceRegistrar) {
+	t.Helper()
+	for procedure, allowMachine := range map[string]bool{
+		workspacev1connect.WorkspaceServiceRenameWorkspaceProcedure:                   false,
+		workspacev1connect.WorkspaceServiceDisableWorkspaceProcedure:                  false,
+		workspacev1connect.WorkspaceServiceEnableWorkspaceProcedure:                   false,
+		workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure:                   false,
+		workspacev1connect.WorkspaceServiceGetWorkspaceProcedure:                      true,
+		workspacev1connect.WorkspaceServiceListWorkspacesProcedure:                    true,
+		workspacev1connect.WorkspaceServiceRegisterMachineProcedure:                   true,
+		workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure:  false,
+		workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure:    false,
+		workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure: false,
+		workspacev1connect.WorkspacePairingServiceInspectPairingProcedure:             false,
+		workspacev1connect.WorkspacePairingServiceApprovePairingProcedure:             false,
+		workspacev1connect.WorkspacePairingServiceDenyPairingProcedure:                false,
+		workspacev1connect.WorkspacePairingServiceCreateConnectTokenProcedure:         true,
+		workspacev1connect.WorkspacePairingServiceGetConnectStatusProcedure:           true,
+		workspacev1connect.ExecutionServiceListExecutionsProcedure:                    true,
+		workspacev1connect.ExecutionServiceGetExecutionProcedure:                      true,
+		workspacev1connect.ProcessControlServiceSpawnProcessProcedure:                 true,
+		workspacev1connect.ProcessControlServiceGetProcessProcedure:                   true,
+		workspacev1connect.ProcessControlServiceKillProcessProcedure:                  true,
+		workspacev1connect.ProcessControlServiceSendInputProcedure:                    true,
+		workspacev1connect.ProcessControlServiceReadOutputProcedure:                   true,
+	} {
+		rule, ok := registrar.RuleForProcedure(procedure)
+		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
+			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || rule.Permission != workspacepub.PermUse || rule.AllowMachine != allowMachine {
+			t.Errorf("%s: got public rule %+v (mounted=%t), want tenant permission %s, allow_machine=%t", procedure, rule, ok, workspacepub.PermUse, allowMachine)
+		}
+	}
+	for _, procedure := range []string{
+		workspacev1connect.WorkspacePairingServiceStartPairingProcedure,
+		workspacev1connect.WorkspacePairingServicePollPairingProcedure,
+		workspacev1connect.WorkspacePairingServiceCancelPairingProcedure,
+		workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure,
+	} {
+		rule, ok := registrar.RuleForProcedure(procedure)
+		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
+			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED || rule.Permission != "" ||
+			rule.AllowMachine || rule.SkipSessionRenewal {
+			t.Errorf("%s: got public rule %+v (mounted=%t), want customer-plane AUTH_REQUIREMENT_PUBLIC with no scope, permission, allow_machine, or skip_session_renewal", procedure, rule, ok)
+		}
 	}
 }
 
@@ -2023,7 +2074,7 @@ func TestBuildOverlayLiveIAMPortExposesListTenantsBySlugsGlobal(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(ossBootstrapCluster.RunMain(m))
+	os.Exit(dbtest.RunMain(m, ossBootstrapCluster, ossBootstrapEventsCluster))
 }
 
 func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTenantPostgres18(t *testing.T) {
@@ -2092,7 +2143,7 @@ func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTen
 	t.Cleanup(func() { _ = singleAsm.Close() })
 }
 
-func TestAssembleStandaloneAppliesWorkspaceOptInTenantsAndWorkerSkipsHalfInitializedRemovalHook(t *testing.T) {
+func TestAssembleStandaloneAppliesWorkspaceOptInTenants(t *testing.T) {
 	t.Parallel()
 
 	enabledTenant := uuid.NewV7()
@@ -2106,8 +2157,8 @@ func TestAssembleStandaloneAppliesWorkspaceOptInTenantsAndWorkerSkipsHalfInitial
 		t.Fatalf("AssembleStandalone(offline): %v", err)
 	}
 	t.Cleanup(func() { _ = offlineAsm.Close() })
-	if offlineAsm.Workspace == nil || offlineAsm.Workspace.MemberRemovalHook() != nil {
-		t.Fatal("expected offline standalone assembly without Events to expose nil MemberRemovalHook")
+	if offlineAsm.Workspace == nil || offlineAsm.WorkspaceOperations == nil {
+		t.Fatal("expected offline standalone assembly to expose local workspace operations")
 	}
 
 	asm, err := bootstrap.AssembleStandalone(cfg, bootstrap.InfraDeps{Enqueuer: &jobstest.FakeEnqueuer{}})
@@ -2122,11 +2173,10 @@ func TestAssembleStandaloneAppliesWorkspaceOptInTenantsAndWorkerSkipsHalfInitial
 	if asm.FlagStore.IsReleaseEnabled(t.Context(), "workspace.enabled", otherTenant, false) {
 		t.Fatal("expected workspace.enabled to remain disabled for unconfigured tenant")
 	}
-	if asm.Workspace == nil || asm.Workspace.MemberRemovalHook() == nil {
-		t.Fatal("expected live API assembly workspace module to expose MemberRemovalHook")
+	if asm.Workspace == nil || asm.WorkspaceOperations == nil {
+		t.Fatal("expected standalone assembly to expose local workspace operations")
 	}
 
-	// Worker assembly must build cleanly without attaching a half-initialized workspace member-removal hook.
 	workerAsm, err := bootstrap.AssembleWorkers(bootstrap.InfraDeps{Enqueuer: &jobstest.FakeEnqueuer{}})
 	if err != nil {
 		t.Fatalf("AssembleWorkers: %v", err)

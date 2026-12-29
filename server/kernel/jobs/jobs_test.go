@@ -346,7 +346,7 @@ func TestOTelWorkerMiddlewareLinksMetadataTraceAndRecordsMetricsAndErrors(t *tes
 	}
 	prodCtx = trace.ContextWithSpanContext(prodCtx, prodSpan.SpanContext().WithTraceState(tsState))
 	client := &Client{}
-	rOpts := client.buildRiverInsertOpts(prodCtx, sampleJobArgs{}, nil)
+	rOpts, _ := client.buildRiverInsertOpts(prodCtx, sampleJobArgs{}, nil)
 	prodSpan.End()
 	prov.ResetSpans()
 

@@ -12,7 +12,9 @@ it.each([
 ] as const)('%s persists an explicit effort even when it matches the catalog default', (protocol, effective) => {
   const model = { providerId: 'provider', model: 'model' };
   const choice = { ...model, reasoningEffort: 'high' };
-  const models = [{ id: model.model, effort: { supportedLevels: ['high'], defaultLevel: 'high' } }];
+  const models = [
+    { id: model.model, contextWindow: 256000n, effort: { supportedLevels: ['high'], defaultLevel: 'high' } },
+  ];
   const { items } = create(LlmProviderService.method.listProviders.output, {
     items: [
       {

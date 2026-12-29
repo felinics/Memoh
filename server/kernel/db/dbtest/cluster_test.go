@@ -364,3 +364,115 @@ func TestWithinGlobalReadEnforcesStatementTimeoutOnPostgres18(t *testing.T) {
 		t.Fatalf("post-timeout WithinGlobalRead = (%d, %v), want (1, nil)", ok, err)
 	}
 }
+
+func TestAgentEventsRoleSpecsAndCustomDSNEnvGuards(t *testing.T) {
+	specs := dbtest.AgentEventsRoleSpecs()
+	if len(specs) != 3 {
+		t.Fatalf("AgentEventsRoleSpecs() len = %d, want 3", len(specs))
+	}
+	byName := make(map[string]dbtest.RoleSpec, len(specs))
+	for _, spec := range specs {
+		if !spec.NoSuperuser || !spec.NoBypassRLS || !spec.NoCreateDB || !spec.NoCreateRole {
+			t.Fatalf("event role %s must enforce least-privilege flags: %+v", spec.Name, spec)
+		}
+		byName[spec.Name] = spec
+	}
+	for _, want := range []struct {
+		name              string
+		login, ddl, usage bool
+	}{
+		{name: dbtest.RoleMigrator, login: true, ddl: true},
+		{name: dbtest.RoleWorker, login: true, usage: true},
+		{name: dbtest.RoleSystemRO, usage: true},
+	} {
+		spec, ok := byName[want.name]
+		if !ok || spec.Login != want.login || spec.DatabaseCreate != want.ddl ||
+			spec.SchemaPublicAll != want.ddl || spec.SchemaPublicUsage != want.usage {
+			t.Fatalf("event role = %+v, want %+v", spec, want)
+		}
+		if want.name != dbtest.RoleWorker && len(spec.GrantMemberships) != 0 {
+			t.Fatalf("event role %s must not receive memberships: %+v", want.name, spec.GrantMemberships)
+		}
+	}
+	grants := byName[dbtest.RoleWorker].GrantMemberships
+	if len(grants) != 1 || grants[0].Role != dbtest.RoleSystemRO || !grants[0].InheritFalse {
+		t.Fatalf("event role_worker grants = %+v, want role_system_ro WITH INHERIT FALSE", grants)
+	}
+
+	fsA := fstest.MapFS{"001_events.sql": &fstest.MapFile{Data: []byte("SELECT 1;")}}
+	fpDefault := dbtest.MigrationFingerprint("events", "v1", fsA)
+	fpEvents := dbtest.MigrationFingerprintForRoles("events", "v1", specs, fsA)
+	if fpDefault == fpEvents {
+		t.Fatalf("expected distinct fingerprints for different role topologies, both got %q", fpEvents)
+	}
+
+	cases := []struct {
+		name         string
+		dsn          string
+		devEventsEnv string
+		wantErr      string
+	}{
+		{
+			name:    "rejects_empty_events_dsn",
+			dsn:     "",
+			wantErr: dbtest.AgentEventsPostgresDSNEnv,
+		},
+		{
+			name:    "rejects_default_dev_events_port_15433",
+			dsn:     "postgres://postgres:pw@127.0.0.1:15433/postgres?sslmode=disable",
+			wantErr: "15433",
+		},
+		{
+			name:         "rejects_worktree_dev_events_pg_port",
+			dsn:          "postgres://postgres:pw@127.0.0.1:16433/postgres?sslmode=disable",
+			devEventsEnv: "16433",
+			wantErr:      "DEV_EVENTS_PG_PORT",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(dbtest.AgentEventsPostgresDSNEnv, tc.dsn)
+			t.Setenv("DEV_EVENTS_PG_PORT", tc.devEventsEnv)
+			_, err := dbtest.OpenTemplateCluster(t.Context(), dbtest.ClusterSpec{
+				DSNEnv:    dbtest.AgentEventsPostgresDSNEnv,
+				RoleSpecs: dbtest.AgentEventsRoleSpecs(),
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("OpenTemplateCluster(events) err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestOpenAgentEventsClusterEnforcesThreeRoleTopology(t *testing.T) {
+	t.Parallel()
+	dbtest.RequireAgentEventsPostgres(t)
+
+	cluster := dbtest.OpenCluster(t, dbtest.ClusterSpec{
+		DSNEnv:    dbtest.AgentEventsPostgresDSNEnv,
+		RoleSpecs: dbtest.AgentEventsRoleSpecs(),
+	})
+	eventsDB := cluster.NewEmptyDatabase(t)
+	if eventsDB.App != "" || eventsDB.AdminRO != "" || eventsDB.AdminRW != "" {
+		t.Fatal("events TestDatabase must leave application and admin role DSNs empty")
+	}
+	worker := eventsDB.OpenRolePool(t, dbtest.RoleWorker, 0)
+	var canSet, inherits, login, superuser, bypassRLS bool
+	if err := worker.RawPool().QueryRow(t.Context(), `
+		SELECT pg_has_role(current_user, oid, 'SET'), pg_has_role(current_user, oid, 'USAGE'),
+		       rolcanlogin, rolsuper, rolbypassrls
+		FROM pg_catalog.pg_roles WHERE rolname = $1`, dbtest.RoleSystemRO).
+		Scan(&canSet, &inherits, &login, &superuser, &bypassRLS); err != nil {
+		t.Fatal(err)
+	}
+	if !canSet || inherits || login || superuser || bypassRLS {
+		t.Fatalf("events role_system_ro: worker SET=%t INHERIT=%t, LOGIN=%t SUPERUSER=%t BYPASSRLS=%t",
+			canSet, inherits, login, superuser, bypassRLS)
+	}
+	if err := worker.VerifySystemReadRole(t.Context()); err != nil {
+		t.Fatalf("events worker VerifySystemReadRole failed: %v", err)
+	}
+	migrator := eventsDB.OpenRolePool(t, dbtest.RoleMigrator, 1)
+	dbtest.AssertSQLState(t, migrator.VerifySystemReadRole(t.Context()), pgerrcode.InsufficientPrivilege)
+}

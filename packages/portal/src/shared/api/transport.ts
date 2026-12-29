@@ -4,6 +4,7 @@ import {
   createConnectTransport,
   createErrorTrackingInterceptor,
   parseApiError,
+  ProcessControlService,
 } from '@memoh/api-sdk';
 import {
   CAPTCHA_PROVIDER_HEADER,
@@ -24,17 +25,6 @@ export const ACCEPT_LANGUAGE_HEADER = 'Accept-Language';
 const SITE_META_PROCEDURE = '/memoh.site.v1.SiteService/GetSiteMeta';
 
 /**
- * Automatically attaches X-Memoh-Tenant-ID to customer-plane RPC requests when an active tenant is selected.
- */
-const tenantHeaderInterceptor: Interceptor = (next) => async (req) => {
-  const tenantId = getActiveTenantId();
-  if (tenantId && !req.header.has(TENANT_ID_HEADER)) {
-    req.header.set(TENANT_ID_HEADER, tenantId);
-  }
-  return next(req);
-};
-
-/**
  * Automatically attaches the active portal UI locale as Accept-Language so server-localized endpoints
  * (such as inbox render-at-read) stay aligned with the UI language instead of falling back to the
  * browser's default OS header.
@@ -45,6 +35,17 @@ export const localeHeaderInterceptor: Interceptor = (next) => async (req) => {
     req.header.set(ACCEPT_LANGUAGE_HEADER, locale);
   }
   return next(req);
+};
+
+export const portalHeadersInterceptor: Interceptor = (next) => {
+  const withLocale = localeHeaderInterceptor(next);
+  return async (req) => {
+    const tenantId = getActiveTenantId();
+    if (tenantId && !req.header.has(TENANT_ID_HEADER)) {
+      req.header.set(TENANT_ID_HEADER, tenantId);
+    }
+    return withLocale(req);
+  };
 };
 
 /**
@@ -97,6 +98,8 @@ export function createCaptchaInterceptor(runtime: CaptchaRuntime = portalCaptcha
         if (req.signal?.aborted || isAbortLikeError(error) || isCaptchaCanceledError(error)) {
           throw error;
         }
+        // A challenge may be answered before dispatch, but a process operation must never be replayed.
+        if (req.service.typeName === ProcessControlService.typeName) throw error;
 
         const apiErr = parseApiError(error);
 
@@ -148,8 +151,7 @@ export function createPortalTransport(options?: { readonly captchaRuntime?: Capt
   return createConnectTransport({
     baseUrl: typeof window !== 'undefined' ? window.location.origin : 'http://localhost',
     interceptors: [
-      tenantHeaderInterceptor,
-      localeHeaderInterceptor,
+      portalHeadersInterceptor,
       createErrorTrackingInterceptor(portalErrorTracker),
       createCaptchaInterceptor(options?.captchaRuntime ?? portalCaptchaRuntime),
       apiErrorInterceptor,

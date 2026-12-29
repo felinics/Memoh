@@ -76,6 +76,7 @@ type Registry struct {
 	errorDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, lastErr error) error
 	panicDiscarders  map[string]func(ctx context.Context, row *rivertype.JobRow, panicVal any) error
 	periodicEntries  []periodicScheduleEntry
+	isolatedJobs     []*river.PeriodicJob
 	periodicRecords  []periodicRecord
 	periodicIDSet    map[string]bool
 	periodicRunners  map[string]func(ctx context.Context) error
@@ -111,6 +112,7 @@ type periodicRecord struct {
 type periodicExecEntry struct {
 	timeout time.Duration
 	run     func(ctx context.Context, logicalRunAt *time.Time) error
+	resume  func(ctx context.Context, output []byte) error
 }
 
 type taskWorker[T JobArgs] struct {
@@ -900,6 +902,14 @@ func buildRiverConfigForWorker(pool *db.Pool, reg *Registry, cfg WorkerConfig) (
 	if err != nil {
 		return nil, "", err
 	}
+	reg.mu.RLock()
+	isolatedJobs := slices.Clone(reg.isolatedJobs)
+	mixed := len(reg.periodicEntries) > 0
+	reg.mu.RUnlock()
+	if len(isolatedJobs) > 0 && (riverSchema == defaultSchemaName || !cfg.PeriodicSchedulerDisabled ||
+		cfg.PeriodicSchema != "" || cfg.LeaderElectionDisabled || mixed) {
+		return nil, "", errors.New("jobs: isolated tickers require a non-public River leader without a platform periodic catalog")
+	}
 	if cfg.MeterProvider != nil {
 		reg.SetMeterProvider(cfg.MeterProvider)
 	}
@@ -922,6 +932,7 @@ func buildRiverConfigForWorker(pool *db.Pool, reg *Registry, cfg WorkerConfig) (
 
 	return &river.Config{
 		Schema:                      riverSchema,
+		PeriodicJobs:                isolatedJobs,
 		LeaderElectionDisabled:      cfg.LeaderElectionDisabled,
 		FetchOnlyKnownKinds:         cfg.FetchOnlyKnownKinds,
 		Queues:                      qCfg,

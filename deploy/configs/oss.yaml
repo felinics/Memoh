@@ -61,3 +61,11 @@ iam:
 # internal_rpc:
 #   enabled: true
 #   shared_secret: "dev-internal-rpc-shared-secret-change-me"
+# agent_events:
+#   enabled: true
+#   db:
+#     dsn: "postgres://role_worker:worker_dev@127.0.0.1:15433/memoh_agent_events?sslmode=disable"
+#     max_conns: 8
+#     min_conns: 1
+# agent_events_migrator:
+#   dsn: "postgres://role_migrator:migrator_dev@127.0.0.1:15433/memoh_agent_events?sslmode=disable"

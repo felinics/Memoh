@@ -1,8 +1,9 @@
-// Package process manages pipe and PTY executions on user machines.
+// Package process manages single-script PTY terminal executions over Redis and the daemon link.
 package process
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"maps"
@@ -12,11 +13,14 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
@@ -24,270 +28,477 @@ import (
 const (
 	maxDirectories    = 32
 	maxDirectoryBytes = 4096
+	toolIndexTTL      = 60 * time.Second
 )
 
-// LaunchInput carries terminal creation and spawn parameters.
+// LaunchInput carries execution registration and spawn parameters.
 type LaunchInput struct {
 	// Run binds live operations on an opened workspace.
 	Run *domain.Run
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
-	// TerminalID is generated inside the user machine adapter.
-	TerminalID domain.TerminalID
+	// ExecutionID identifies the attempt on the daemon link.
+	ExecutionID domain.ExecutionID
 	// WorkspaceID identifies the bound Workspace.
 	WorkspaceID public.WorkspaceID
-	// PTY is the initial interactive size, or zero for a pipe-based command.
-	PTY domain.PTYSize
+	// DisplayName is for execution projections only, not the daemon command.
+	DisplayName string
 	// Timeout bounds the lifetime after release. Zero disables the limit.
 	Timeout time.Duration
-	// Stdin opens a writable input pipe for a non-interactive command.
-	Stdin bool
-	// Argv is the executable and argument vector without shell interpretation.
-	Argv []string
+	// Script is the shell script executed inside a PTY at the fixed initial 24x80 size.
+	Script string
+	// Interpreter optionally selects a host interpreter (e.g. bash, zsh, sh, python, node).
+	Interpreter string
 	// Directories lists the working directory bindings, in order, for the target to resolve.
 	Directories []string
 	// Dir selects a directory relative to those bindings, or an absolute path.
 	Dir string
 	// Env adds to or overrides the inherited environment for this command only.
-	// MEMOHD_* names are reserved. An empty value sets an empty variable.
-	// Windows resolves the program using the daemon's original PATH.
+	// Daemon and login settings are reserved. An empty value sets an empty variable.
 	Env map[string]string
 }
 
-// GetTerminalInput identifies a terminal within a tenant.
-type GetTerminalInput struct {
+// GetExecutionRecordInput locates one attempt by tenant, workspace, and execution ID.
+type GetExecutionRecordInput struct {
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
-	// TerminalID identifies the terminal.
-	TerminalID domain.TerminalID
+	// WorkspaceID identifies the bound workspace.
+	WorkspaceID public.WorkspaceID
+	// ExecutionID identifies the attempt.
+	ExecutionID domain.ExecutionID
 }
 
-// RecordExitInput carries one exit event received from a daemon.
+// RecordExitInput supplies the daemon evidence for one execution report.
 type RecordExitInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// CredentialID identifies the credential the daemon authenticated with. It must be active,
-	// and the terminal must belong to the Workspace it is bound to.
+	TenantID     uuid.UUID
+	WorkspaceID  public.WorkspaceID
 	CredentialID domain.CredentialID
-	// TerminalID identifies the terminal.
-	TerminalID domain.TerminalID
-	// EventID identifies the daemon event that carries the result. It is stored with the result.
-	EventID string
-	// Result is the candidate final result; only the first stored result wins.
-	Result domain.TerminalResult
+	ExecutionID  domain.ExecutionID
+	BootSequence uint64
+	EventID      string
+	Result       domain.ExecutionResult
 }
 
-// Dependencies carries the terminal feature collaborators.
+// RouteLookupFunc returns the current active route for a workspace (local first, then shared routing).
+type RouteLookupFunc func(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID) (shared.Route, bool, error)
+
+// Dependencies supplies the process service's collaborators.
 type Dependencies struct {
 	*shared.Base
 	Daemon    Daemon
-	Forwarder Forwarder
-	Viewers   ViewerLink
 	Events    events.Publisher
-	// System reads the finished terminals of all tenants. Only DeleteExpired needs it.
-	System db.SystemReadRunner
-	// Keyring protects references and transient forwarding requests.
-	Keyring *crypto.Keyring
-	Timing  Timing
+	Terminals TerminalStore
+	ToolIndex ToolIndex
+	Routes    RouteLookupFunc
+	Timing    Timing
 }
 
-// Service launches processes and records their first confirmed outcome.
+// Service launches terminal processes and tracks their short-lived state in Redis.
 type Service struct {
 	*shared.Base
-	daemon      Daemon
-	forwarder   Forwarder
-	viewers     ViewerLink
-	viewerSlots chan viewerSlot
-	events      events.Publisher
-	system      db.SystemReadRunner
-	keyring     *crypto.Keyring
-	timing      Timing
+	daemon    Daemon
+	events    events.Publisher
+	terminals TerminalStore
+	toolIndex ToolIndex
+	routes    RouteLookupFunc
+	timing    Timing
 }
 
 // New returns a process service.
 func New(deps Dependencies) *Service {
-	return &Service{Base: deps.Base, viewerSlots: make(chan viewerSlot, 256), daemon: deps.Daemon, forwarder: deps.Forwarder, viewers: deps.Viewers, events: deps.Events, system: deps.System, keyring: deps.Keyring, timing: deps.Timing.withDefaults()}
+	return &Service{
+		Base:      deps.Base,
+		daemon:    deps.Daemon,
+		events:    deps.Events,
+		terminals: deps.Terminals,
+		toolIndex: deps.ToolIndex,
+		routes:    deps.Routes,
+		timing:    deps.Timing.withDefaults(),
+	}
 }
 
-// Launch registers a single provider-allocated attempt. A collision fails
-// before dispatch and never exposes the original reference.
-func (s *Service) Launch(ctx context.Context, in LaunchInput) (domain.Terminal, error) {
+// TerminalsEnabled reports whether Redis-backed terminal execution is available.
+func (s *Service) TerminalsEnabled() bool {
+	return s != nil && s.terminals != nil && s.terminals.Enabled()
+}
+
+// Launch registers one attempt in Redis and dispatches it once.
+// An ID collision fails before dispatch without returning the existing execution.
+func (s *Service) Launch(ctx context.Context, in LaunchInput) (domain.Execution, error) {
 	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Terminal{}, err
+		return domain.Execution{}, err
 	}
-	if err := validateLaunch(in); err != nil {
-		return domain.Terminal{}, err
+	if err := s.requireTerminals(); err != nil {
+		return domain.Execution{}, err
 	}
-	scope, err := shared.Visibility(ctx, in.TenantID, public.PermExecute)
+	if err := in.prepare(); err != nil {
+		return domain.Execution{}, err
+	}
+	scope, initiator, err := shared.ExecutionActor(ctx, in.TenantID)
 	if err != nil {
-		return domain.Terminal{}, err
+		return domain.Execution{}, err
 	}
 	boot, err := s.connectedBoot(ctx, in)
 	if err != nil {
-		return domain.Terminal{}, err
+		return domain.Execution{}, err
 	}
-	command := shared.SpawnCommand{TimeoutNanos: int64(in.Timeout), Stdin: in.Stdin, Argv: slices.Clone(in.Argv), Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env)}
-	command.Scope = scope
-	created, err := s.insertTerminal(ctx, in, boot, &command)
+	rec, err := s.launch(ctx, in, scope, initiator, boot, nil, nil)
+	return rec.Execution, err
+}
+
+// GetTerminalRecord reads one terminal record from Redis within tenant and workspace scope.
+func (s *Service) GetTerminalRecord(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (TerminalRecord, error) {
+	if err := s.Enabled(ctx, tenant); err != nil {
+		return TerminalRecord{}, err
+	}
+	if err := s.requireTerminals(); err != nil {
+		return TerminalRecord{}, err
+	}
+	if tenant == uuid.Nil() || ws.IsZero() || id.IsZero() {
+		return TerminalRecord{}, public.ErrProcessNotFound
+	}
+	rec, found, err := s.terminals.Get(ctx, tenant, ws, id)
 	if err != nil {
-		return domain.Terminal{}, err
+		return TerminalRecord{}, terminalStoreError(err)
 	}
-	sent, err := s.dispatch(ctx, created, boot, command)
+	if !found {
+		return TerminalRecord{}, public.ErrNotFound()
+	}
+	return rec, nil
+}
+
+// GetExecutionRecord returns the domain execution view for a tenant, workspace, and execution ID.
+func (s *Service) GetExecutionRecord(ctx context.Context, in GetExecutionRecordInput) (domain.Execution, error) {
+	rec, err := s.GetTerminalRecord(ctx, in.TenantID, in.WorkspaceID, in.ExecutionID)
+	if err != nil {
+		return domain.Execution{}, err
+	}
+	return rec.Execution, nil
+}
+
+// RecordExit records one single-shot daemon FinalEvent in Redis and publishes
+// its stable notification through PG PublishTx without holding locks across domains.
+func (s *Service) RecordExit(ctx context.Context, in RecordExitInput) (domain.Execution, error) {
+	if err := s.Enabled(ctx, in.TenantID); err != nil {
+		return domain.Execution{}, err
+	}
+	if err := s.requireTerminals(); err != nil {
+		return domain.Execution{}, err
+	}
+	if in.Result.Result == domain.ResultLost {
+		return domain.Execution{}, apperr.FieldError(public.CodeInvalidInput, "only watchdog can establish loss", "result", apperr.ViolationInvalidEnum, "lost is not a daemon result")
+	}
+	if err := domain.ValidateResult(in.Result); err != nil {
+		return domain.Execution{}, err
+	}
+	// Verify daemon credential authority in PostgreSQL before mutating Redis.
+	var workspace public.WorkspaceID
+	if err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
+		var err error
+		workspace, err = connection.LockDaemon(txCtx, tx, s.Base, in.TenantID, in.CredentialID)
+		return err
+	}); err != nil {
+		return domain.Execution{}, err
+	}
+	if !in.WorkspaceID.IsZero() && workspace != in.WorkspaceID {
+		return domain.Execution{}, public.ErrNotFound()
+	}
+	// Read proof hash before Finish clears it so we can remove the tool index hint promptly.
+	var proofHash [sha256.Size]byte
+	if prior, found, getErr := s.terminals.Get(ctx, in.TenantID, workspace, in.ExecutionID); getErr == nil && found {
+		proofHash = prior.ToolOrigin.ProofHash
+	}
+	in.WorkspaceID = workspace
+	rec, _, notif, err := s.terminals.Finish(ctx, in, false)
+	if err != nil {
+		return domain.Execution{}, terminalStoreError(err)
+	}
+	s.deleteToolIndex(ctx, proofHash)
+	if notif != nil {
+		_ = s.PublishAndAck(ctx, *notif)
+	}
+	return rec.Execution, nil
+}
+
+// ConfirmStarted promotes a dispatched record to running after a positive
+// spawn acknowledgement without overwriting an already terminal outcome.
+func (s *Service) ConfirmStarted(ctx context.Context, rec TerminalRecord, route shared.Route) TerminalRecord {
+	if !s.TerminalsEnabled() || rec.State != TerminalDispatched || rec.Result != nil || !route.Valid() {
+		return rec
+	}
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeNotSentTimeout)
+	defer cancel()
+	t := rec.Execution
+	renewed, _, err := s.terminals.Renew(renewCtx, t.TenantID, t.WorkspaceID, route.Credential, route.Start, route.Epoch, []domain.ExecutionID{t.ID})
+	if err != nil {
+		s.Logger.WarnContext(renewCtx, "workspace_terminal_start_confirm_failed",
+			slog.String("execution_id", t.ID.String()), slog.Any("error", err))
+		return rec
+	}
+	if cur, found, getErr := s.terminals.Get(renewCtx, t.TenantID, t.WorkspaceID, t.ID); getErr == nil && found && t.SameAttempt(cur.Execution) {
+		return cur
+	}
+	if len(renewed) == 1 && renewed[0] == t.ID {
+		rec.State = TerminalRunning
+		rec.StartConfirmed = true
+		rec.SpawnMayHaveBeenSent = true
+	}
+	return rec
+}
+
+// RenewExecutions extends liveness deadlines and refreshes or restores tool index
+// hints in a single batch from the digests returned by RenewWithTools.
+func (s *Service) RenewExecutions(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, cred domain.CredentialID, boot, epoch uint64, liveIDs []domain.ExecutionID) error {
+	if len(liveIDs) == 0 || !s.TerminalsEnabled() {
+		return nil
+	}
+	renewer, ok := s.terminals.(toolBatchRenewer)
+	if !ok {
+		_, _, err := s.terminals.Renew(ctx, tenant, ws, cred, boot, epoch, liveIDs)
+		return err
+	}
+	_, _, tools, err := renewer.RenewWithTools(ctx, tenant, ws, cred, boot, epoch, liveIDs)
+	if err != nil || s.toolIndex == nil || len(tools) == 0 {
+		return err
+	}
+	s.refreshToolIndexes(ctx, tenant, ws, tools)
+	return nil
+}
+
+func (s *Service) refreshToolIndexes(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, tools []RenewedTool) {
+	writes := make([]ToolIndexWrite, len(tools))
+	for i, tool := range tools {
+		writes[i] = ToolIndexWrite{
+			ProofHash: tool.ProofHash,
+			Entry:     ToolIndexEntry{TenantID: tenant, WorkspaceID: ws, ExecutionID: tool.ExecutionID},
+		}
+	}
+	if batch, ok := s.toolIndex.(toolBatchWriter); ok {
+		if putErr := batch.PutBatch(ctx, writes, toolIndexTTL); putErr != nil {
+			s.Logger.WarnContext(ctx, "workspace_tool_index_put_batch_failed",
+				slog.Int("count", len(writes)), slog.Any("error", putErr))
+		}
+		return
+	}
+	for _, w := range writes {
+		if putErr := s.toolIndex.Put(ctx, w.ProofHash, w.Entry, toolIndexTTL); putErr != nil {
+			s.Logger.WarnContext(ctx, "workspace_tool_index_put_failed",
+				slog.String("execution_id", w.Entry.ExecutionID.String()), slog.Any("error", putErr))
+		}
+	}
+}
+
+// launch registers and dispatches a prepared PTY script on its selected connection.
+// claimClient (agent starts only) runs once after registration/route checks and
+// immediately before registering and sending.
+func (s *Service) launch(
+	ctx context.Context,
+	in LaunchInput,
+	scope domain.Caller,
+	initiator authctx.TenantAuditActor,
+	boot Boot,
+	start *sessionpub.ExecutionRequest,
+	claimClient func(context.Context) error,
+) (TerminalRecord, error) {
+	command := shared.SpawnCommand{
+		Initiator: initiator.ActorID, InitiatorType: initiator.ActorType,
+		TimeoutNanos: int64(in.Timeout), Scope: scope,
+		Script: in.Script, Interpreter: in.Interpreter, Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env),
+	}
+	created, err := s.registerExecution(ctx, in, boot, &command, start, claimClient)
+	if err != nil {
+		return TerminalRecord{}, err
+	}
+	defer clear(command.ToolProof)
+	sent, err := s.dispatch(ctx, created, boot, command, start)
 	if errors.Is(err, ErrNotSent) {
 		cause := err
 		sent, err = s.finishNotSent(ctx, sent)
 		if errors.Is(err, ErrNotSent) {
-			if failure, ok := errors.AsType[*apperr.Error](cause); ok {
-				return domain.Terminal{}, failure
-			}
-			return sent, apperr.Wrap(err, apperr.KindPrecondition, public.CodeWorkspaceOffline, "no connection available for startup")
+			return notSentError(sent, cause, err)
 		}
 	}
-	sent.Stdin = command.Stdin
 	if errors.Is(err, public.ErrStartFailed) {
+		s.finishStartFailed(ctx, sent, "command failed to start")
 		return sent, apperr.Wrap(err, apperr.KindPrecondition, public.CodeStartFailed, "command failed to start")
 	}
 	if err != nil {
-		return sent, apperr.Wrap(err, apperr.KindPrecondition, public.CodeOutcomeUnknown, "the terminal exists but startup could not be confirmed")
+		return sent, apperr.Wrap(err, apperr.KindPrecondition, public.CodeOutcomeUnknown, "the execution was registered but startup could not be confirmed")
 	}
 	return sent, nil
 }
 
-// GetTerminal returns one tenant-owned terminal record.
-func (s *Service) GetTerminal(ctx context.Context, in GetTerminalInput) (domain.Terminal, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Terminal{}, err
+func notSentError(sent TerminalRecord, cause, finishErr error) (TerminalRecord, error) {
+	if errors.Is(cause, public.ErrWorkspaceRestarted) {
+		return sent, public.ErrWorkspaceRestarted
 	}
-	var terminal domain.Terminal
-	err := s.ReadTx(ctx, in.TenantID, func(readCtx context.Context, r db.Reader) error {
-		var getErr error
-		terminal, getErr = s.Store.GetTerminal(readCtx, r, in.TenantID, in.TerminalID)
-		return getErr
-	})
-	return terminal, err
+	if failure, ok := errors.AsType[*apperr.Error](cause); ok {
+		return TerminalRecord{}, failure
+	}
+	return sent, apperr.Wrap(finishErr, apperr.KindPrecondition, public.CodeWorkspaceOffline, "no connection available for startup")
 }
 
-// RecordExit latches the first result of a terminal in the Workspace the credential is bound to and publishes a process result notification in the same transaction.
-func (s *Service) RecordExit(ctx context.Context, in RecordExitInput) (domain.Terminal, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Terminal{}, err
-	}
-	if err := domain.ValidateResult(in.Result); err != nil {
-		return domain.Terminal{}, err
-	}
-	if in.Result.FinishedAt.IsZero() {
-		in.Result.FinishedAt = s.Now()
-	}
-	var terminal domain.Terminal
-	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		workspaceID, err := s.Store.LockCredential(txCtx, tx, in.TenantID, in.CredentialID)
-		if err != nil {
-			return err
-		}
-		final, changed, err := s.Store.FinalizeTerminal(txCtx, tx, in.TenantID, workspaceID, in.TerminalID, in.EventID, in.Result)
-		if err != nil {
-			return err
-		}
-		// A credential rotation must not accept results for an old execution,
-		// even if the daemon reports the same workspace and boot.
-		if changed && final.CredentialID != in.CredentialID {
-			return public.ErrNotFound()
-		}
-		terminal = final
-		if !changed {
-			return nil
-		}
-		return shared.PublishResult(txCtx, tx, s.events, final)
-	})
-	return terminal, err
-}
-
-func (s *Service) sendKill(ctx context.Context, terminal domain.Terminal) error {
+func (s *Service) sendKill(ctx context.Context, req KillRequest, access *shared.ForwardAccess) error {
 	if s.daemon == nil {
 		return ErrNotConnected
 	}
-	// The request is stored, so a caller that goes away does not stop it.
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timing.Reply)
 	defer cancel()
-	return s.daemon.Kill(sendCtx, KillRequest{
-		TenantID: terminal.TenantID, WorkspaceID: terminal.WorkspaceID, TerminalID: terminal.ID, BootSequence: terminal.BootSequence,
-	})
+	if access != nil {
+		req = req.WithClientAccess(sendCtx, *access)
+	}
+	return s.daemon.Kill(sendCtx, req)
 }
 
-// connectedBoot returns the daemon run a new terminal is bound to.
+// connectedBoot returns the daemon run for a new terminal execution.
 func (s *Service) connectedBoot(ctx context.Context, in LaunchInput) (Boot, error) {
 	if s.daemon == nil {
 		return Boot{}, apperr.New(apperr.KindInternal, public.CodeDaemonFailed, "daemon port is not configured")
 	}
 	boot, err := s.daemon.CurrentBoot(ctx, in.TenantID, in.WorkspaceID)
-	if errors.Is(err, ErrNotConnected) && s.forwarder != nil {
-		var target shared.Route
-		target, err = s.forwarder.Resolve(ctx, in.TenantID, in.WorkspaceID)
-		boot = Boot{Holder: target.Holder, Sequence: target.Start, CredentialID: target.Credential, Epoch: target.Epoch}
-	}
 	if errors.Is(err, ErrNotConnected) {
 		return Boot{}, apperr.Wrap(err, apperr.KindPrecondition, public.CodeWorkspaceOffline, "workspace is offline")
 	}
 	if err != nil {
 		return Boot{}, apperr.Wrap(err, apperr.KindPrecondition, public.CodeDaemonFailed, "failed to resolve the current daemon boot")
 	}
-	if boot.Epoch == 0 || boot.Sequence == 0 || boot.Sequence > domain.MaxBootSequence {
-		return Boot{}, apperr.New(apperr.KindDependency, public.CodeDaemonFailed, "daemon returned an invalid boot sequence")
-	}
-	if in.PTY.Enabled() && !boot.SupportsPTY {
-		return Boot{}, apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "the connected daemon does not support interactive terminals")
+	if err := checkBoot(boot); err != nil {
+		return Boot{}, err
 	}
 	return boot, nil
 }
 
-// insertTerminal records only the execution identity. Arguments never enter storage.
-func (s *Service) insertTerminal(ctx context.Context, in LaunchInput, boot Boot, command *shared.SpawnCommand) (domain.Terminal, error) {
-	if s.keyring == nil {
-		return domain.Terminal{}, public.ErrUnsupported
+func checkBoot(boot Boot) error {
+	if boot.Epoch == 0 || boot.Sequence == 0 || boot.Sequence > domain.MaxBootSequence {
+		return apperr.New(apperr.KindDependency, public.CodeDaemonFailed, "daemon returned an invalid boot sequence")
 	}
-	candidate := domain.Terminal{CredentialID: boot.CredentialID, ID: in.TerminalID, TenantID: in.TenantID, WorkspaceID: in.WorkspaceID, PTY: in.PTY, Stdin: in.Stdin, BootSequence: boot.Sequence, CreatedAt: s.Now().Truncate(time.Microsecond)}
-	ref, refErr := s.reference(candidate)
-	if refErr != nil {
-		return domain.Terminal{}, refErr
+	if !boot.Route().Valid() {
+		return public.ErrWorkspaceOffline
 	}
-	candidate.Ref = ref
-	var created domain.Terminal
+	if !boot.SupportsPTY {
+		return apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "the connected daemon does not support PTY terminals")
+	}
+	return nil
+}
 
-	err := s.AccessTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		bound, lockErr := s.Store.LockCredential(txCtx, tx, in.TenantID, boot.CredentialID)
-		if lockErr != nil {
-			return routeCredentialError(lockErr)
-		}
-		if bound != in.WorkspaceID {
-			return apperr.Wrap(ErrNotSent, apperr.KindPrecondition, public.CodeDaemonFailed, "connection does not belong to workspace")
-		}
-		record, err := s.Store.GetWorkspace(txCtx, tx, in.TenantID, in.WorkspaceID)
-		if err != nil {
-			return err
-		}
-		if err = record.RequireActive(); err != nil {
-			return err
-		}
-		if record.Provider != domain.UserMachine {
-			return public.ErrUnsupported
-		}
-		command.AccessRevision = record.AccessRevision
-		if err = s.CheckDispatch(txCtx, tx, record, *command); err != nil {
-			return err
-		}
-		if in.Run != nil {
-			if err = in.Run.BindRegistration(record.AccessRevision); err != nil {
-				return err
-			}
-			if err = in.Run.Bind(boot.Sequence, boot.CredentialID); err != nil {
-				return err
-			}
-		}
-		var insertErr error
-		created, insertErr = s.Store.InsertTerminal(txCtx, tx, candidate)
-		return insertErr
+// registerExecution validates authority in PostgreSQL (without touching Redis),
+// consumes any agent start dispatch once, then registers the attempt in Redis.
+func (s *Service) registerExecution(
+	ctx context.Context,
+	in LaunchInput,
+	boot Boot,
+	command *shared.SpawnCommand,
+	start *sessionpub.ExecutionRequest,
+	claimClient func(context.Context) error,
+) (TerminalRecord, error) {
+	candidate := domain.Execution{
+		ID: in.ExecutionID, TenantID: in.TenantID, WorkspaceID: in.WorkspaceID,
+		Initiator: command.Initiator, InitiatorType: command.InitiatorType, DisplayName: in.DisplayName,
+		CredentialID: boot.CredentialID, BootSequence: boot.Sequence,
+	}
+	err := s.WithLockedActiveWorkspace(ctx, in.TenantID, in.WorkspaceID, command.Scope, func(txCtx context.Context, tx db.Tx, record domain.Registration) error {
+		return s.authorizeLaunchTx(txCtx, tx, record, in, boot, command, &candidate, start)
 	})
-	return created, err
+	if err != nil {
+		return TerminalRecord{}, err
+	}
+	// Agent starts consume the session dispatch ticket once, strictly outside PG locks
+	// and before registering in Redis or sending to any holder.
+	if claimClient != nil {
+		if err = claimClient(ctx); err != nil {
+			clear(command.ToolProof)
+			return TerminalRecord{}, err
+		}
+	}
+	expiresAt := s.Now().Add(max(s.timing.Reply, 10*time.Second))
+	rec, err := s.terminals.Register(ctx, candidate, boot.Epoch, command.AccessRevision, expiresAt)
+	if err != nil {
+		clear(command.ToolProof)
+		return TerminalRecord{}, terminalStoreError(err)
+	}
+	s.storeToolIndex(ctx, candidate, command.ToolProof)
+	return rec, nil
+}
+
+func (s *Service) authorizeLaunchTx(
+	txCtx context.Context,
+	tx db.Tx,
+	record domain.Registration,
+	in LaunchInput,
+	boot Boot,
+	command *shared.SpawnCommand,
+	candidate *domain.Execution,
+	start *sessionpub.ExecutionRequest,
+) error {
+	if err := s.lockSource(txCtx, tx, record, boot.CredentialID); err != nil {
+		return routeCredentialError(err)
+	}
+	if err := s.lockRoute(txCtx, tx, record, boot.Sequence, boot.Epoch); err != nil {
+		return err
+	}
+	command.AccessRevision = record.AccessRevision
+	if err := s.CheckDispatch(txCtx, tx, record, *command); err != nil {
+		return err
+	}
+	if in.Run != nil {
+		if err := in.Run.BindRegistration(record.AccessRevision); err != nil {
+			return err
+		}
+		if err := in.Run.Bind(boot.Sequence, boot.CredentialID); err != nil {
+			return err
+		}
+	}
+	// Forwarded probes do not carry CLI capability; always mint the proof here
+	// and let the holder gate ToolCredential on its local negotiated capability.
+	candidate.ToolOrigin, command.ToolProof = s.newToolOrigin(txCtx, *candidate, command.Scope, record.AccessRevision, start)
+	if candidate.ToolOrigin.Kind != "" {
+		candidate.ToolOrigin.WorkingDir = command.Dir
+	}
+	candidate.CreatedAt = s.Now().Truncate(time.Microsecond)
+	return nil
+}
+
+func (s *Service) storeToolIndex(ctx context.Context, candidate domain.Execution, proof []byte) {
+	var zero [sha256.Size]byte
+	if s.toolIndex == nil || len(proof) != sha256.Size || candidate.ToolOrigin.ProofHash == zero {
+		return
+	}
+	entry := ToolIndexEntry{TenantID: candidate.TenantID, WorkspaceID: candidate.WorkspaceID, ExecutionID: candidate.ID}
+	if putErr := s.toolIndex.Put(ctx, candidate.ToolOrigin.ProofHash, entry, toolIndexTTL); putErr != nil {
+		s.Logger.WarnContext(ctx, "workspace_tool_index_put_failed",
+			slog.String("execution_id", candidate.ID.String()), slog.Any("error", putErr))
+	}
+}
+
+func (s *Service) deleteToolIndex(ctx context.Context, proofHash [sha256.Size]byte) {
+	var zero [sha256.Size]byte
+	if s.toolIndex == nil || proofHash == zero {
+		return
+	}
+	delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = s.toolIndex.Delete(delCtx, proofHash)
+}
+
+func terminalStoreError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrTerminalNotConfigured):
+		return public.ErrUnsupported
+	case errors.Is(err, ErrTerminalNotFound):
+		return public.ErrNotFound()
+	case errors.Is(err, ErrTerminalCollision):
+		return apperr.Wrap(err, apperr.KindConflict, public.CodeConflict, "execution ID already exists")
+	case errors.Is(err, ErrTerminalExpired), errors.Is(err, ErrTerminalBindingMismatch):
+		return public.ErrWorkspaceRestarted
+	case errors.Is(err, ErrTerminalAlreadyClaimed), errors.Is(err, ErrTerminalState):
+		return public.ErrOutcomeUnknown
+	case errors.Is(err, ErrTerminalUnavailable):
+		return apperr.Wrap(err, apperr.KindDependency, public.CodeDaemonFailed, "terminal store unavailable").WithRetryable(true)
+	default:
+		return err
+	}
 }
 
 // routeCredentialError reports a revoked credential of the daemon's connection to the customer as a
@@ -299,26 +510,24 @@ func routeCredentialError(err error) error {
 	return err
 }
 
+func (in *LaunchInput) prepare() error {
+	if err := validateLaunch(*in); err != nil {
+		return err
+	}
+	var err error
+	in.DisplayName, err = domain.ExecutionDisplayName(in.DisplayName)
+	return err
+}
+
 func validateLaunch(in LaunchInput) error {
 	if in.Timeout < 0 {
 		return apperr.FieldError(public.CodeInvalidInput, "negative execution timeout", "timeout_nanos", apperr.ViolationMinValue, "timeout must be nonnegative")
 	}
-	if in.Stdin && in.PTY.Enabled() {
-		return apperr.FieldError(public.CodeInvalidInput, "separate input pipe on a PTY", "stdin", apperr.ViolationInvalidFormat, "request an input pipe only for an ordinary command")
+	if in.TenantID == uuid.Nil() || in.ExecutionID.IsZero() || in.WorkspaceID.IsZero() {
+		return apperr.FieldError(public.CodeInvalidInput, "execution and workspace IDs are required", "execution_id", apperr.ViolationRequired, "valid tenant, execution, and workspace IDs are required")
 	}
-	if in.PTY.Enabled() && !in.PTY.Valid() {
-		return apperr.FieldError(public.CodeInvalidInput, "invalid terminal size", "pty_size", apperr.ViolationInvalidFormat, "rows and columns must be between 1 and 32767")
-	}
-	if in.TenantID == uuid.Nil() || in.TerminalID.IsZero() || in.WorkspaceID.IsZero() {
-		return apperr.FieldError(public.CodeInvalidInput, "terminal and Workspace IDs are required", "terminal_id", apperr.ViolationRequired, "valid tenant, terminal, and Workspace IDs are required")
-	}
-	if len(in.Argv) == 0 || strings.TrimSpace(in.Argv[0]) == "" {
-		return apperr.FieldError(public.CodeInvalidInput, "argv is required", "argv", apperr.ViolationRequired, "argv must contain an executable")
-	}
-	for _, arg := range in.Argv {
-		if !validText(arg) {
-			return apperr.FieldError(public.CodeInvalidInput, "invalid command argument", "argv", apperr.ViolationInvalidFormat, "use UTF-8 without NUL")
-		}
+	if strings.TrimSpace(in.Script) == "" || !validText(in.Script) {
+		return apperr.FieldError(public.CodeInvalidInput, "script is required", "script", apperr.ViolationRequired, "script must be valid UTF-8 without NUL")
 	}
 	if !validDirectory(in.Dir, in.Directories) {
 		return apperr.FieldError(public.CodeInvalidInput, "invalid working directory", "dir", apperr.ViolationInvalidFormat, "use UTF-8 without NUL")
@@ -329,49 +538,17 @@ func validateLaunch(in LaunchInput) error {
 	return nil
 }
 
-func (s *Service) killBound(ctx context.Context, in GetTerminalInput, binding binding) (domain.Terminal, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Terminal{}, err
-	}
-	var terminal domain.Terminal
-	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		var err error
-		terminal, err = s.Store.LockTerminal(txCtx, tx, in.TenantID, in.TerminalID)
-		if err == nil && !binding.matches(terminal) {
-			return public.ErrNotFound()
-		}
-		if err == nil && terminal.AccessRevokedAt != nil {
-			return public.ErrAccessRevoked
-		}
-		if err != nil || terminal.Result != nil {
-			return err
-		}
-		if terminal, err = s.Store.RequestKill(txCtx, tx, in.TenantID, in.TerminalID); err != nil || terminal.SpawnMayHaveBeenSent || terminal.UnresolvedReported {
-			return err
-		}
-		terminal, err = s.finalizeUnsent(txCtx, tx, terminal, domain.TerminalResult{Result: domain.ResultCanceled})
-		return err
-	})
-	if err != nil || terminal.Result != nil || !terminal.SpawnMayHaveBeenSent {
-		return terminal, err
-	}
-	if err := s.sendKill(ctx, terminal); err != nil {
-		s.Logger.WarnContext(ctx, "terminal_kill_not_confirmed", slog.String("terminal_id", terminal.ID.String()), slog.Any("error", err))
-	}
-	return terminal, nil
-}
-
 func validText(value string) bool {
 	return utf8.ValidString(value) && !strings.ContainsRune(value, 0)
 }
 
-// Reject case collisions before storage. The daemon may be on Windows,
+// Reject case collisions before launch. The daemon may be on Windows,
 // where the environment is case insensitive.
 func validEnvironment(env map[string]string) bool {
 	seen := make(map[string]bool, len(env))
 	for name, value := range env {
 		key := strings.ToUpper(name)
-		if name == "" || strings.Contains(name, "=") || !validText(name) || !validText(value) || seen[key] || strings.HasPrefix(key, "MEMOHD_") {
+		if name == "" || strings.Contains(name, "=") || !validText(name) || !validText(value) || seen[key] || toolipc.ReservedEnv(key) {
 			return false
 		}
 		seen[key] = true

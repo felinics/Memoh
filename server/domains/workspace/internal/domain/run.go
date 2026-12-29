@@ -17,7 +17,7 @@ type Run struct {
 }
 
 func (r *Run) Bind(sequence uint64, credential CredentialID) error {
-	if sequence == 0 || credential.IsZero() {
+	if credential.IsZero() || sequence == 0 {
 		return public.ErrWorkspaceOffline
 	}
 	r.mu.Lock()

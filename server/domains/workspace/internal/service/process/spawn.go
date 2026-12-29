@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 	"time"
-	"uuid"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -19,115 +19,146 @@ const finalizeNotSentTimeout = 5 * time.Second
 // ErrCommandUnreadable reports an invalid forwarded command.
 var ErrCommandUnreadable = errors.New("workspace: invalid forwarded command")
 
-// Timing bounds one daemon call and repeated writes under a stable ID.
+// Timing bounds one daemon call.
 type Timing struct {
-	Reply      time.Duration
-	WriteRetry time.Duration
+	Reply time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
-	return Timing{Reply: cmp.Or(t.Reply, 10*time.Second), WriteRetry: cmp.Or(t.WriteRetry, 200*time.Millisecond)}
+	return Timing{Reply: cmp.Or(t.Reply, 10*time.Second)}
 }
 
-// Only the creating request owns this in-memory command. The send marker
-// must commit before any transport can observe the command. No code clears it.
-func (s *Service) dispatch(ctx context.Context, t domain.Terminal, boot Boot, command shared.SpawnCommand) (domain.Terminal, error) {
+// Only the creating request owns this in-memory command. The single Redis claim
+// must commit before any transport can write the command to the daemon.
+func (s *Service) dispatch(ctx context.Context, rec TerminalRecord, boot Boot, command shared.SpawnCommand, start *sessionpub.ExecutionRequest) (TerminalRecord, error) {
 	if ctx.Err() != nil {
-		return t, ErrNotSent
+		return rec, ErrNotSent
 	}
-	if boot.Holder != uuid.Nil() {
-		return s.forward(ctx, t, boot, command)
+	err := s.daemon.DispatchSpawn(boot, func() error {
+		var err error
+		rec, err = s.spawnLocal(ctx, rec, boot, command, start)
+		return err
+	}, func(send ForwardSpawn) error {
+		var err error
+		rec, err = s.forward(ctx, rec, boot.Route(), command, start, send)
+		return err
+	})
+	return rec, err
+}
+
+func (s *Service) spawnLocal(ctx context.Context, rec TerminalRecord, boot Boot, command shared.SpawnCommand, start *sessionpub.ExecutionRequest) (TerminalRecord, error) {
+	if !MatchesSpawnActor(rec.Execution, command, start) {
+		return rec, ErrNotSent
 	}
-	t, send, err := s.claim(ctx, t, boot, command)
-	if err != nil || !send {
-		return t, err
+	claimed, err := s.claim(ctx, rec, boot.Route(), command)
+	if err != nil {
+		return rec, err
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, s.timing.Reply)
 	defer cancel()
 	if sendCtx.Err() != nil {
-		return t, ErrNotSent
+		return claimed, ErrNotSent
 	}
-	err = s.daemon.Spawn(sendCtx, SpawnRequest{Epoch: boot.Epoch, CredentialID: boot.CredentialID, TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, TerminalID: t.ID, BootSequence: boot.Sequence, SpawnCommand: command, PTY: t.PTY})
-	return t, err
+	err = s.daemon.Spawn(sendCtx, SpawnRequest{
+		Epoch: boot.Epoch, CredentialID: boot.CredentialID, BootSequence: boot.Sequence,
+		TenantID: claimed.TenantID, WorkspaceID: claimed.WorkspaceID, ExecutionID: claimed.ID,
+		SpawnCommand: command, ClientStart: start,
+	})
+	if err != nil && !errors.Is(err, public.ErrStartFailed) {
+		return claimed, err
+	}
+	// Caller cancellation cannot undo a reply, but lost authority suppresses it.
+	checkCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), s.timing.Reply)
+	defer stop()
+	t := claimed.Execution
+	access := shared.ForwardAccess{Tenant: t.TenantID, Principal: t.Initiator, Scope: command.Scope, Revision: command.AccessRevision}
+	target := shared.OperationTarget{Workspace: t.WorkspaceID, Route: boot.Route(), Execution: t.ID, ProcessBoot: t.BootSequence}
+	current, checkErr := s.checkLinkRecord(checkCtx, access, target)
+	if checkErr != nil || !t.SameAttempt(current.Execution) || checkCtx.Err() != nil {
+		return claimed, public.ErrOutcomeUnknown
+	}
+	if err == nil {
+		current = s.ConfirmStarted(checkCtx, current, boot.Route())
+	}
+	return current, err
 }
 
-// claim rechecks the route and cancellation under the same locks as revocation.
-func (s *Service) claim(ctx context.Context, t domain.Terminal, boot Boot, command shared.SpawnCommand) (domain.Terminal, bool, error) {
-	var send bool
-	err := s.AccessTx(ctx, t.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		target := shared.Route{Credential: boot.CredentialID, Start: boot.Sequence, Epoch: boot.Epoch}
-		current, err := s.lockDispatch(txCtx, tx, t.TenantID, t.WorkspaceID, target)
-		if err != nil {
+// claim rechecks PostgreSQL authority without touching Redis inside the transaction,
+// then consumes the single Redis spawn permission before sending to the daemon.
+func (s *Service) claim(ctx context.Context, rec TerminalRecord, target shared.Route, command shared.SpawnCommand) (TerminalRecord, error) {
+	t := rec.Execution
+	err := s.WithLockedActiveWorkspace(ctx, t.TenantID, t.WorkspaceID, command.Scope, func(txCtx context.Context, tx db.Tx, current domain.Registration) error {
+		if err := s.lockDispatch(txCtx, tx, current, target); err != nil {
 			return routeCredentialError(err)
 		}
-		if check := s.CheckDispatch(txCtx, tx, current, command); check != nil {
-			return errors.Join(ErrNotSent, check)
-		}
-		stored, err := s.Store.LockTerminal(txCtx, tx, t.TenantID, t.ID)
-		if err != nil {
-			return err
-		}
-		if !sameAttempt(t, stored, boot) {
-			return ErrBootChanged
-		}
-		t = stored
-		if t.AccessRevokedAt != nil {
-			return public.ErrAccessRevoked
-		}
-		if t.Result != nil {
-			return nil
-		}
-		if t.KillRequested || t.SpawnMayHaveBeenSent || t.UnresolvedReported {
-			return public.ErrOutcomeUnknown
-		}
-		t, err = s.Store.MarkSpawnSent(txCtx, tx, t.TenantID, t.ID, boot.Sequence)
-		send = err == nil
-		return err
-	})
-	return t, send, err
-}
-
-// Only the original caller has positive proof of a rejected send. A crash,
-// timeout, scan, or missing confirmation can never supply this proof.
-func (s *Service) finishNotSent(ctx context.Context, t domain.Terminal) (domain.Terminal, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeNotSentTimeout)
-	defer cancel()
-	var final domain.Terminal
-	err := s.WriteTx(ctx, t.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		current, err := s.Store.LockTerminal(txCtx, tx, t.TenantID, t.ID)
-		if err != nil {
-			return err
-		}
-		if current.WorkspaceID != t.WorkspaceID || !current.CreatedAt.Equal(t.CreatedAt) || current.BootSequence != t.BootSequence {
-			return public.ErrOutcomeUnknown
-		}
-		if current.SpawnMayHaveBeenSent != t.SpawnMayHaveBeenSent || current.Result != nil || current.UnresolvedReported || current.KillRequested {
-			return public.ErrOutcomeUnknown
-		}
-		result := domain.TerminalResult{Result: domain.ResultStartFailed, FailureReason: "startup stopped before sending", FinishedAt: s.Now()}
-		var changed bool
-		final, changed, err = s.Store.FinalizeTerminal(txCtx, tx, t.TenantID, t.WorkspaceID, t.ID, "", result)
-		if err != nil {
-			return err
-		}
-		if !changed {
-			return public.ErrOutcomeUnknown
-		}
-		return shared.PublishResult(txCtx, tx, s.events, final)
+		return s.CheckDispatch(txCtx, tx, current, command)
 	})
 	if err != nil {
-		return t, err
+		if errors.Is(err, ErrBootChanged) || errors.Is(err, public.ErrOutcomeUnknown) || errors.Is(err, public.ErrStartFailed) {
+			return rec, err
+		}
+		return rec, errors.Join(ErrNotSent, err)
+	}
+	claimed, err := s.terminals.Claim(ctx, t.TenantID, t.WorkspaceID, t.ID, target.Credential, target.Start, target.Epoch, command.AccessRevision)
+	if err == nil {
+		return claimed, nil
+	}
+	switch {
+	case errors.Is(err, ErrTerminalAlreadyClaimed), errors.Is(err, ErrTerminalState):
+		return rec, public.ErrOutcomeUnknown
+	case errors.Is(err, ErrTerminalBindingMismatch), errors.Is(err, ErrTerminalExpired):
+		return rec, ErrBootChanged
+	case errors.Is(err, ErrTerminalNotFound):
+		return rec, errors.Join(ErrNotSent, public.ErrNotFound())
+	default:
+		return rec, errors.Join(ErrNotSent, terminalStoreError(err))
+	}
+}
+
+// finishNotSent records a definite non-start for an attempt proven not to have reached the daemon.
+func (s *Service) finishNotSent(ctx context.Context, rec TerminalRecord) (TerminalRecord, error) {
+	t := rec.Execution
+	if !s.TerminalsEnabled() || t.Result != nil {
+		return rec, ErrNotSent
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeNotSentTimeout)
+	defer cancel()
+	result := domain.ExecutionResult{Result: domain.ResultStartFailed, FailureReason: "startup stopped before sending"}
+	final, _, notif, err := s.terminals.Finish(finishCtx, startupOutcome(t, result), !t.SpawnMayHaveBeenSent)
+	if errors.Is(err, ErrTerminalAlreadyClaimed) {
+		// The rejection covers our handoff only. A competing holder owns the outcome.
+		return rec, ErrNotSent
+	}
+	if err != nil {
+		return rec, terminalStoreError(err)
+	}
+	s.deleteToolIndex(finishCtx, t.ToolOrigin.ProofHash)
+	if notif != nil {
+		_ = s.PublishAndAck(finishCtx, *notif)
 	}
 	return final, ErrNotSent
 }
 
-func (s *Service) finalizeUnsent(ctx context.Context, tx db.Tx, terminal domain.Terminal, result domain.TerminalResult) (domain.Terminal, error) {
-	result.FinishedAt = s.Now()
-	final, err := s.Store.FinalizeUnsentSpawn(ctx, tx, terminal, result)
-	if err != nil {
-		return final, err
+func startupOutcome(t domain.Execution, result domain.ExecutionResult) RecordExitInput {
+	return RecordExitInput{
+		TenantID: t.TenantID, WorkspaceID: t.WorkspaceID, ExecutionID: t.ID,
+		CredentialID: t.CredentialID, BootSequence: t.BootSequence, Result: result,
 	}
-	return final, shared.PublishResult(ctx, tx, s.events, final)
+}
+
+func (s *Service) finishStartFailed(ctx context.Context, rec TerminalRecord, reason string) {
+	t := rec.Execution
+	if !s.TerminalsEnabled() || t.Result != nil {
+		return
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeNotSentTimeout)
+	defer cancel()
+	result := domain.ExecutionResult{Result: domain.ResultStartFailed, FailureReason: reason}
+	_, _, notif, err := s.terminals.Finish(finishCtx, startupOutcome(t, result), false)
+	s.deleteToolIndex(finishCtx, t.ToolOrigin.ProofHash)
+	if err == nil && notif != nil {
+		_ = s.PublishAndAck(finishCtx, *notif)
+	}
 }
 
 func hasCode(err error, code string) bool {
@@ -135,33 +166,30 @@ func hasCode(err error, code string) bool {
 	return ok && ae.Code == code
 }
 
-func sameAttempt(t, stored domain.Terminal, boot Boot) bool {
-	return stored.CredentialID == boot.CredentialID && stored.WorkspaceID == t.WorkspaceID && stored.CreatedAt.Equal(t.CreatedAt) && stored.BootSequence == boot.Sequence
+// A dispatch is checked against one access revision and one live route in PostgreSQL.
+func (s *Service) lockDispatch(ctx context.Context, tx db.Tx, record domain.Registration, target shared.Route) error {
+	if err := s.lockSource(ctx, tx, record, target.Credential); err != nil {
+		return err
+	}
+	return s.lockRoute(ctx, tx, record, target.Start, target.Epoch)
 }
 
-// A dispatch is committed against one access revision and one live route.
-// Both local and forwarded claims acquire the same locks before the terminal.
-func (s *Service) lockDispatch(ctx context.Context, tx db.Tx, tenant uuid.UUID, workspace public.WorkspaceID, target shared.Route) (domain.Registration, error) {
-	record, err := s.Store.LockRegistration(ctx, tx, tenant, workspace)
+// The registration is already locked. This validates an outbound route, not
+// the identity of a daemon submitting an event.
+func (s *Service) lockSource(ctx context.Context, tx db.Tx, record domain.Registration, credential domain.CredentialID) error {
+	if credential.IsZero() {
+		return public.ErrCredentialRevoked()
+	}
+	return s.Store.LockSource(ctx, tx, record.TenantID, record.ID, credential)
+}
+
+func (s *Service) lockRoute(ctx context.Context, tx db.Tx, record domain.Registration, start, epoch uint64) error {
+	valid, err := s.Store.LockSpawnTarget(ctx, tx, record.TenantID, record.ID, start, epoch)
 	if err != nil {
-		return domain.Registration{}, err
-	}
-	if record.Provider != domain.UserMachine || record.Lifecycle != domain.Registered {
-		return domain.Registration{}, ErrNotSent
-	}
-	bound, err := s.Store.LockCredential(ctx, tx, tenant, target.Credential)
-	if err != nil {
-		return domain.Registration{}, err
-	}
-	if bound != workspace {
-		return domain.Registration{}, ErrNotConnected
-	}
-	valid, err := s.Store.LockSpawnTarget(ctx, tx, tenant, workspace, target.Start, target.Epoch)
-	if err != nil {
-		return domain.Registration{}, err
+		return err
 	}
 	if !valid {
-		return domain.Registration{}, ErrNotSent
+		return ErrNotSent
 	}
-	return record, nil
+	return nil
 }

@@ -116,29 +116,26 @@ describe('PersonalTokensCard', () => {
     cleanup();
   });
 
-  it('requires both team scope and an action without adding permissions automatically', async () => {
-    mocks.getGrantableScopes.mockResolvedValue({ scopes: ['iam:tenant:read', 'workspace:write', 'workspace:team'] });
+  it('accepts workspace use on its own without selecting it by default', async () => {
+    mocks.getGrantableScopes.mockResolvedValue({ scopes: ['iam:tenant:read', 'workspace:use'] });
     const user = userEvent.setup();
     renderCard();
     await user.click(screen.getByRole('button', { name: 'Create token' }));
     const dialog = within(await screen.findByRole('dialog'));
-    const write = await dialog.findByRole('checkbox', { name: /workspace:write/ });
-    const team = dialog.getByRole('checkbox', { name: /workspace:team/ });
+    const workspace = await dialog.findByRole('checkbox', { name: /workspace:use/ });
+    const other = dialog.getByRole('checkbox', { name: /iam:tenant:read/ });
     const createButton = dialog.getByRole<HTMLButtonElement>('button', { name: 'Create' });
     await user.type(dialog.getByLabelText(/Name/), 'runner');
-    await user.click(write);
+    expect(workspace.getAttribute('aria-checked')).toBe('false');
+    expect(other.getAttribute('aria-checked')).toBe('true');
+    await user.click(other);
     expect(createButton.disabled).toBe(true);
-    expect(team.getAttribute('aria-checked')).toBe('false');
-    expect(dialog.getByText('Select team workspaces and at least one workspace action together.')).toBeTruthy();
-    await user.click(team);
+    await user.click(workspace);
+    expect(other.getAttribute('aria-checked')).toBe('false');
+    expect(workspace.getAttribute('aria-checked')).toBe('true');
     expect(createButton.disabled).toBe(false);
-    expect(dialog.queryByText('Select team workspaces and at least one workspace action together.')).toBeNull();
-    await user.click(write);
+    await user.click(workspace);
     expect(createButton.disabled).toBe(true);
-    expect(dialog.getByText('Select team workspaces and at least one workspace action together.')).toBeTruthy();
-    await user.click(team);
-    expect(createButton.disabled).toBe(false);
-    expect(dialog.queryByText('Select team workspaces and at least one workspace action together.')).toBeNull();
     expect(mocks.createPersonalAccessToken).not.toHaveBeenCalled();
   });
 

@@ -42,18 +42,17 @@ type Config struct {
 	SecretEncryptionKeyID string `json:"secret_encryption_key_id,omitzero" doc:"Active key identifier (kid) for LLM provider secret AEAD encryption (empty uses default v1)"`
 	// PreviousSecretEncryptionKeys maps prior key IDs to previous secrets for zero-downtime key rotation.
 	PreviousSecretEncryptionKeys map[string]config.Secret `json:"previous_secret_encryption_keys,omitzero" doc:"Optional prior LLM provider secret encryption keys keyed by kid for zero-downtime key rotation"`
-	// RequestTimeout bounds provider probes and caps the idle timeout for upstream error bodies.
-	RequestTimeout time.Duration `json:"request_timeout,omitzero" doc:"Timeout for provider probes and maximum idle time when reading upstream error bodies (0 uses default 60s)"`
-	// ResponseHeaderTimeout bounds time-to-first-header on streaming SSE LLM requests (0 uses default 60s).
-	ResponseHeaderTimeout time.Duration `json:"response_header_timeout,omitzero" doc:"Response header (TTFT) timeout for streaming LLM requests (0 uses default 60s)"`
+	// RequestTimeout bounds probes and catalog requests. Error bodies use the smaller of this and StreamIdleTimeout.
+	RequestTimeout time.Duration `json:"request_timeout,omitzero" doc:"Total timeout for probes and catalog requests; each inference error body has a total budget of the smaller of this and stream_idle_timeout (0 uses default 60s)"`
+	// ResponseHeaderTimeout covers upload through final response headers, not the first SSE event or stream duration.
+	ResponseHeaderTimeout time.Duration `json:"response_header_timeout,omitzero" doc:"Shared upload and response header timeout from first connection acquisition to final response headers, excluding the SSE stream (0 uses default 60s)"`
 	// StreamIdleTimeout bounds maximum silence between consecutive body chunks on streaming SSE LLM requests (0 uses default 120s).
 	StreamIdleTimeout time.Duration `json:"stream_idle_timeout,omitzero" doc:"Maximum idle timeout between consecutive streaming SSE body reads (0 uses default 120s)"`
 	// AllowInsecureCustomBaseURL permits HTTP and loopback/private custom provider base URLs for local dev proxies.
 	// Must remain false in strict_tls non-dev deployments.
 	AllowInsecureCustomBaseURL bool `json:"allow_insecure_custom_base_url,omitzero" doc:"Allow HTTP or loopback/private custom LLM base_url values for local development proxies (must be false in strict_tls non-dev environments)"`
-	// WakeupMaxAttempts optionally overrides the producer-side max attempt count for session wakeup jobs
-	// when a split API process has no agent_worker section (0 uses default 5).
-	WakeupMaxAttempts int `json:"wakeup_max_attempts,omitzero" doc:"Optional maximum total attempts for AgentCore session wakeup jobs enqueued by API processes (0 uses default 5)"`
+	// WakeupMaxAttempts sets the total attempt budget for new session wakeup jobs.
+	WakeupMaxAttempts int `json:"wakeup_max_attempts,omitzero" schema:"range=0..8" doc:"Total attempts per new wakeup job including the first (1..8; 0 leaves this unset). Defaults to 5 if neither setting is supplied. A positive value must match any explicit agent_worker.wakeup_max_attempts when the worker is enabled or standalone."`
 }
 
 // DefaultConfig returns fail-closed defaults for provider management and model requests.
@@ -114,13 +113,19 @@ func (c Config) ValidateWithOptions(opts ValidateOptions) error {
 	if r.AllowInsecureCustomBaseURL && !opts.IsDev && !opts.AllowPrivateHTTP {
 		errs = append(errs, errors.New("llm_requests: allow_insecure_custom_base_url must be false when strict TLS is enabled outside dev environments"))
 	}
-	if r.WakeupMaxAttempts < 0 {
-		errs = append(errs, errors.New("llm_requests: wakeup_max_attempts must not be negative"))
-	}
+	errs = append(errs, r.ValidateWakeupMaxAttempts())
 	if err := r.validateSecretKeys(opts.IsDev); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// ValidateWakeupMaxAttempts checks the optional producer budget before assembly.
+func (c Config) ValidateWakeupMaxAttempts() error {
+	if c.WakeupMaxAttempts < 0 || c.WakeupMaxAttempts > maxWakeupAttempts {
+		return errors.New("llm_requests.wakeup_max_attempts must be 0 (unset) or 1..8 including the initial attempt")
+	}
+	return nil
 }
 
 // BuildKeyring constructs an immutable AEAD Keyring from c, returning (nil, false, nil) when no encryption key is configured.

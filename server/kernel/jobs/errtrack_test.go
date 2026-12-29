@@ -1,8 +1,11 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +25,8 @@ func TestWorkerMiddlewareSnoozePanicErrorFilteringAndPreMiddlewareHandler(t *tes
 	reg := NewRegistry()
 	reg.DefineQueue("critical", 2)
 	cfg := DefaultWorkerConfig()
+	var logs bytes.Buffer
+	cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	cfg.MeterProvider = prov.MeterProvider
 	cfg.TracerProvider = prov.TracerProvider
 
@@ -41,11 +46,18 @@ func TestWorkerMiddlewareSnoozePanicErrorFilteringAndPreMiddlewareHandler(t *tes
 	_ = mw.Work(t.Context(), &rivertype.JobRow{ID: 1, Kind: "k.snooze", Queue: "critical", Attempt: 1, MaxAttempts: 5}, func(context.Context) error {
 		return river.JobSnooze(30 * time.Second)
 	})
+	if line := logs.String(); !strings.Contains(line, "outcome=snoozed") || !strings.Contains(line, "level=INFO") || strings.Contains(line, "error=") {
+		t.Fatalf("ordinary snooze logged as an error: %s", line)
+	}
+	logs.Reset()
 
 	// 2. Transient retry (non-KindInternal on Attempt 1 < MaxAttempts) -> ZERO Sentry events.
 	_ = mw.Work(t.Context(), &rivertype.JobRow{ID: 2, Kind: "k.dep", Queue: "critical", Attempt: 1, MaxAttempts: 5}, func(context.Context) error {
 		return apperr.Wrap(errors.New("503 upstream"), apperr.KindDependency, "dep.unavail", "upstream down")
 	})
+	if line := logs.String(); !strings.Contains(line, "level=WARN") || !strings.Contains(line, "error=") {
+		t.Fatalf("transient failure lost its warning: %s", line)
+	}
 
 	// 3. Shutdown context.Canceled -> ZERO Sentry events.
 	canceledCtx, cancel := context.WithCancel(t.Context())

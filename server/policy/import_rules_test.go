@@ -35,6 +35,18 @@ func TestDomainLayerAndModuleDBHandleRules(t *testing.T) {
 		wantCount int
 	}{
 		{
+			name:  "separates_managed_and_management_commands",
+			rules: ossRules,
+			files: map[string]string{
+				"cli/toolclient/run.go":   "package toolclient\nimport _ \"" + modulePath + "/cli/memohcli/runtime\"",
+				"cli/memohcli/app.go":     "package memohcli\nimport _ \"" + modulePath + "/cli/agentcli\"",
+				"daemon/launcher/main.go": "package main\nimport _ \"" + modulePath + "/cli/memohcli\"",
+				"daemon/launcher/cmd.go":  "package main\nimport _ \"" + modulePath + "/cli/toolclient\"",
+			},
+			wantRule:  ruleBannedImport,
+			wantCount: 4,
+		},
+		{
 			name:  "allows_jobs_importing_kernel_jobs_and_service",
 			rules: ossRules,
 			files: map[string]string{

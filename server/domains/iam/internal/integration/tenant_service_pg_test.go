@@ -18,6 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -560,7 +561,11 @@ func TestTenantMembershipPredicatesListsPaginationAndAutoSlugRetryPG(t *testing.
 
 	t.Run("is_tenant_member_and_lifecycle_predicates", func(t *testing.T) {
 		t.Parallel()
-		h := newIAMServiceHarness(t)
+		const extra authctx.Permission = "ext:resource:use"
+		contrib := iamspi.FromRolePermissionSet(app.RolePermissionSet{
+			TenantRoles: map[string][]authctx.Permission{string(public.RoleMember): {extra}},
+		})
+		h := newIAMServiceHarness(t, withPermContributors(contrib))
 		now := h.currentNow()
 
 		owner := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "m-owner@example.com", "m-owner@example.com" })
@@ -598,26 +603,47 @@ func TestTenantMembershipPredicatesListsPaginationAndAutoSlugRetryPG(t *testing.
 		h.seedMember(deletedT.ID, owner.ID, public.RoleOwner, now)
 
 		for _, tc := range []struct {
-			name     string
-			tenantID public.TenantID
-			userID   public.UserID
-			want     bool
+			name        string
+			tenantID    public.TenantID
+			userID      public.UserID
+			wantMember  bool
+			required    authctx.Permission
+			wantAllowed bool
 		}{
-			{"owner_active", activeT.ID, owner.ID, true},
-			{"coowner_active", activeT.ID, coOwner.ID, true},
-			{"admin_active", activeT.ID, admin.ID, true},
-			{"member_active", activeT.ID, member.ID, true},
-			{"suspended_member", activeT.ID, suspUser.ID, false},
-			{"outsider", activeT.ID, outsider.ID, false},
-			{"missing_tenant", missingT, owner.ID, false},
-			{"suspended_tenant", suspT.ID, member.ID, false},
-			{"pending_deletion_tenant", pendingT.ID, owner.ID, false},
-			{"deleted_tenant", deletedT.ID, owner.ID, false},
+			{"owner_active", activeT.ID, owner.ID, true, public.PermTenantDelete, true},
+			{"coowner_active", activeT.ID, coOwner.ID, true, public.PermTenantRead, true},
+			{"admin_active", activeT.ID, admin.ID, true, public.PermTenantWrite, true},
+			{"member_active", activeT.ID, member.ID, true, public.PermTenantRead, true},
+			{"member_extension", activeT.ID, member.ID, true, extra, true},
+			{"owner_without_extension", activeT.ID, owner.ID, true, extra, false},
+			{"member_without_write", activeT.ID, member.ID, true, public.PermTenantWrite, false},
+			{"empty_permission", activeT.ID, owner.ID, true, "", false},
+			{"suspended_member", activeT.ID, suspUser.ID, false, public.PermTenantRead, false},
+			{"outsider", activeT.ID, outsider.ID, false, public.PermTenantRead, false},
+			{"missing_tenant", missingT, owner.ID, false, public.PermTenantRead, false},
+			{"suspended_tenant", suspT.ID, member.ID, false, public.PermTenantRead, false},
+			{"pending_deletion_tenant", pendingT.ID, owner.ID, false, public.PermTenantRead, false},
+			{"deleted_tenant", deletedT.ID, owner.ID, false, public.PermTenantRead, false},
 		} {
 			got, err := h.tenantSvc.IsTenantMember(t.Context(), tc.tenantID, tc.userID)
-			if err != nil || got != tc.want {
-				t.Errorf("IsTenantMember(%s) = (%v, %v), want (%v, nil)", tc.name, got, err, tc.want)
+			if err != nil || got != tc.wantMember {
+				t.Errorf("IsTenantMember(%s) = (%v, %v), want (%v, nil)", tc.name, got, err, tc.wantMember)
 			}
+			actor := public.TenantActor{TenantID: tc.tenantID, ActorID: tc.userID}
+			okResult(t, h.appPool.WithinTenantRead(t.Context(), tc.tenantID.UUID(), func(ctx context.Context, r db.Reader) error {
+				allowed, readErr := h.tenantSvc.HasMemberPermissionTx(ctx, r, actor, tc.required)
+				if allowed != tc.wantAllowed {
+					t.Errorf("HasMemberPermissionTx(%s) = %v, want %v", tc.name, allowed, tc.wantAllowed)
+				}
+				return readErr
+			}))
+			okResult(t, h.appPool.WithinTenantTx(t.Context(), tc.tenantID.UUID(), nil, func(ctx context.Context, tx db.Tx) error {
+				allowed, lockErr := h.tenantSvc.LockMemberForPermissionTx(ctx, tx, actor, tc.required)
+				if allowed != tc.wantAllowed {
+					t.Errorf("LockMemberForPermissionTx(%s) = %v, want %v", tc.name, allowed, tc.wantAllowed)
+				}
+				return lockErr
+			}))
 		}
 
 		for _, tc := range []struct {

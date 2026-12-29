@@ -48,6 +48,13 @@ func checkRule4BannedImports(pf parsedGoFile) []Violation {
 			continue
 		}
 		switch {
+		case forbiddenCLIImport(pf.relPath, pkgPath):
+			out = append(out, Violation{
+				Rule:    ruleBannedImport,
+				File:    pf.relPath,
+				Line:    pf.fset.Position(imp.Pos()).Line,
+				Message: fmt.Sprintf("CLI entry or command package must not import %q", pkgPath),
+			})
 		case packageWithin(pkgPath, googleUUIDImportPath):
 			out = append(out, Violation{
 				Rule:    ruleBannedImport,

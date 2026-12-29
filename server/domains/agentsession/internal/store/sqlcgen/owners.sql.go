@@ -12,13 +12,151 @@ import (
 	"uuid"
 )
 
+const copyCommitsPrefixForFork = `-- name: CopyCommitsPrefixForFork :execrows
+INSERT INTO public.agent_session_commits (
+    id, tenant_id, agent_session_id, commit_index, part_index, commit_type, payload, source_event_id, created_at
+)
+SELECT
+    gen_random_uuid(), c.tenant_id, $1::uuid, c.commit_index, c.part_index, c.commit_type,
+    CASE c.commit_type
+        WHEN 'Snapshot.AskUser' THEN jsonb_set(c.payload, '{entries}', COALESCE((
+            SELECT jsonb_agg(entry ORDER BY pos)
+            FROM jsonb_array_elements(c.payload -> 'entries') WITH ORDINALITY AS e(entry, pos)
+            WHERE jsonb_typeof(entry -> 'answer') = 'object'
+        ), '[]'::jsonb))
+        WHEN 'Continuation' THEN CASE
+            WHEN c.payload ->> 'type' = 'Continuation.Invalid' THEN c.payload
+            ELSE jsonb_build_object('type', 'Continuation.Invalid', 'reason', 'fork')
+        END
+        ELSE c.payload
+    END,
+    NULL,
+    c.created_at
+FROM public.agent_session_commits AS c
+WHERE c.tenant_id = $2
+  AND c.agent_session_id = $3::uuid
+  AND c.commit_index >= 1
+  AND c.commit_index <= $4::bigint
+ORDER BY c.commit_index ASC, c.part_index ASC
+`
+
+type CopyCommitsPrefixForForkParams struct {
+	TargetSessionID   uuid.UUID
+	TenantID          uuid.UUID
+	SourceSessionID   uuid.UUID
+	TargetCommitIndex int64
+}
+
+func (q *Queries) CopyCommitsPrefixForFork(ctx context.Context, db DBTX, arg CopyCommitsPrefixForForkParams) (int64, error) {
+	result, err := db.Exec(ctx, copyCommitsPrefixForFork,
+		arg.TargetSessionID,
+		arg.TenantID,
+		arg.SourceSessionID,
+		arg.TargetCommitIndex,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const createForkedSession = `-- name: CreateForkedSession :exec
+INSERT INTO public.agent_sessions (
+    id,
+    tenant_id,
+    revert_clock,
+    turn_clock,
+    turn_open,
+    lease_token_hash,
+    actor_id,
+    conversation_id,
+    title,
+    ask_clock,
+    commit_seq,
+    created_at,
+    updated_at
+)
+VALUES (
+    $1,
+    $2,
+    0,
+    1,
+    false,
+    '',
+    $3::uuid,
+    $4::uuid,
+    $5::text,
+    $6,
+    $7,
+    $8::timestamptz,
+    $8::timestamptz
+)
+`
+
+type CreateForkedSessionParams struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	OwnerID        uuid.UUID
+	ConversationID uuid.UUID
+	Title          string
+	AskClock       int64
+	CommitSeq      int64
+	Now            time.Time
+}
+
+func (q *Queries) CreateForkedSession(ctx context.Context, db DBTX, arg CreateForkedSessionParams) error {
+	_, err := db.Exec(ctx, createForkedSession,
+		arg.ID,
+		arg.TenantID,
+		arg.OwnerID,
+		arg.ConversationID,
+		arg.Title,
+		arg.AskClock,
+		arg.CommitSeq,
+		arg.Now,
+	)
+	return err
+}
+
+const deleteIdleOwnedConversation = `-- name: DeleteIdleOwnedConversation :execrows
+DELETE FROM public.agent_sessions
+WHERE tenant_id = $1
+  AND id = $2
+  AND actor_id = $3::uuid
+  AND conversation_id = $4::uuid
+  AND NOT turn_open
+`
+
+type DeleteIdleOwnedConversationParams struct {
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	OwnerID        uuid.UUID
+	ConversationID uuid.UUID
+}
+
+func (q *Queries) DeleteIdleOwnedConversation(ctx context.Context, db DBTX, arg DeleteIdleOwnedConversationParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteIdleOwnedConversation,
+		arg.TenantID,
+		arg.ID,
+		arg.OwnerID,
+		arg.ConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getConversationPreviews = `-- name: GetConversationPreviews :many
 SELECT s.id, COALESCE((
-    SELECT left(jsonb_path_query_first(c.payload, '$.parts[*] ? (@.type == "text").text') #>> '{}', 160)
+    SELECT left(CASE WHEN c.payload ->> 'type' = 'IndexEvent.Steer.Schedule'
+        THEN c.payload ->> 'message'
+        ELSE jsonb_path_query_first(c.payload, '$.parts[*] ? (@.type == "text").text') #>> '{}'
+    END, 160)
     FROM public.agent_session_commits AS c
     WHERE c.tenant_id = s.tenant_id AND c.agent_session_id = s.id
-      AND c.commit_type = 'IndexEvent.Steer'
-      AND c.payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
+      AND c.commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule')
+      AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule')
     ORDER BY c.commit_index, c.part_index
     LIMIT 1
 ), '')::text AS preview
@@ -60,44 +198,145 @@ func (q *Queries) GetConversationPreviews(ctx context.Context, db DBTX, arg GetC
 	return items, nil
 }
 
+const getOwnedConversationForFork = `-- name: GetOwnedConversationForFork :one
+SELECT id, title, turn_open, turn_clock, revert_clock, ask_clock
+FROM public.agent_sessions
+WHERE tenant_id = $1
+  AND id = $2
+  AND actor_id = $3::uuid
+  AND conversation_id = $4::uuid
+FOR UPDATE
+`
+
+type GetOwnedConversationForForkParams struct {
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	OwnerID        uuid.UUID
+	ConversationID uuid.UUID
+}
+
+type GetOwnedConversationForForkRow struct {
+	ID          uuid.UUID
+	Title       string
+	TurnOpen    bool
+	TurnClock   int64
+	RevertClock int64
+	AskClock    int64
+}
+
+func (q *Queries) GetOwnedConversationForFork(ctx context.Context, db DBTX, arg GetOwnedConversationForForkParams) (GetOwnedConversationForForkRow, error) {
+	row := db.QueryRow(ctx, getOwnedConversationForFork,
+		arg.TenantID,
+		arg.ID,
+		arg.OwnerID,
+		arg.ConversationID,
+	)
+	var i GetOwnedConversationForForkRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.TurnOpen,
+		&i.TurnClock,
+		&i.RevertClock,
+		&i.AskClock,
+	)
+	return i, err
+}
+
+const getSessionActor = `-- name: GetSessionActor :one
+SELECT actor_id
+FROM public.agent_sessions
+WHERE tenant_id = $1
+  AND id = $2
+`
+
+type GetSessionActorParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSessionActor(ctx context.Context, db DBTX, arg GetSessionActorParams) (*uuid.UUID, error) {
+	row := db.QueryRow(ctx, getSessionActor, arg.TenantID, arg.ID)
+	var actor_id *uuid.UUID
+	err := row.Scan(&actor_id)
+	return actor_id, err
+}
+
+const getSessionOwner = `-- name: GetSessionOwner :one
+SELECT actor_id
+FROM public.agent_sessions
+WHERE tenant_id = $1
+  AND id = $2
+`
+
+type GetSessionOwnerParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSessionOwner(ctx context.Context, db DBTX, arg GetSessionOwnerParams) (*uuid.UUID, error) {
+	row := db.QueryRow(ctx, getSessionOwner, arg.TenantID, arg.ID)
+	var actor_id *uuid.UUID
+	err := row.Scan(&actor_id)
+	return actor_id, err
+}
+
 const listOwnedConversationsFirst = `-- name: ListOwnedConversationsFirst :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
   AND conversation_id IS NOT NULL
+  AND ($3::bool OR archived_at IS NULL)
 ORDER BY updated_at DESC, id DESC
-LIMIT $3::int
+LIMIT $4::int
 `
 
 type ListOwnedConversationsFirstParams struct {
-	TenantID uuid.UUID
-	OwnerID  uuid.UUID
-	RowLimit int32
+	TenantID        uuid.UUID
+	OwnerID         uuid.UUID
+	IncludeArchived bool
+	RowLimit        int32
 }
 
-func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg ListOwnedConversationsFirstParams) ([]AgentSession, error) {
-	rows, err := db.Query(ctx, listOwnedConversationsFirst, arg.TenantID, arg.OwnerID, arg.RowLimit)
+type ListOwnedConversationsFirstRow struct {
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+	Title              string
+	ArchivedAt         *time.Time
+}
+
+func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg ListOwnedConversationsFirstParams) ([]ListOwnedConversationsFirstRow, error) {
+	rows, err := db.Query(ctx, listOwnedConversationsFirst,
+		arg.TenantID,
+		arg.OwnerID,
+		arg.IncludeArchived,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsFirstRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsFirstRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
+			&i.Title,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -110,28 +349,44 @@ func (q *Queries) ListOwnedConversationsFirst(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsNewer = `-- name: ListOwnedConversationsNewer :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
   AND conversation_id IS NOT NULL
-  AND (updated_at, id) > ($3::timestamptz, $4::uuid)
+  AND ($3::bool OR archived_at IS NULL)
+  AND (updated_at, id) > ($4::timestamptz, $5::uuid)
 ORDER BY updated_at ASC, id ASC
-LIMIT $5::int
+LIMIT $6::int
 `
 
 type ListOwnedConversationsNewerParams struct {
-	TenantID   uuid.UUID
-	OwnerID    uuid.UUID
-	CursorTime time.Time
-	CursorID   uuid.UUID
-	RowLimit   int32
+	TenantID        uuid.UUID
+	OwnerID         uuid.UUID
+	IncludeArchived bool
+	CursorTime      time.Time
+	CursorID        uuid.UUID
+	RowLimit        int32
 }
 
-func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg ListOwnedConversationsNewerParams) ([]AgentSession, error) {
+type ListOwnedConversationsNewerRow struct {
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+	Title              string
+	ArchivedAt         *time.Time
+}
+
+func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg ListOwnedConversationsNewerParams) ([]ListOwnedConversationsNewerRow, error) {
 	rows, err := db.Query(ctx, listOwnedConversationsNewer,
 		arg.TenantID,
 		arg.OwnerID,
+		arg.IncludeArchived,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.RowLimit,
@@ -140,22 +395,20 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsNewerRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsNewerRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
+			&i.Title,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -168,28 +421,44 @@ func (q *Queries) ListOwnedConversationsNewer(ctx context.Context, db DBTX, arg 
 }
 
 const listOwnedConversationsOlder = `-- name: ListOwnedConversationsOlder :many
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, request_in_flight, request_source, lease_token_hash, actor_id, conversation_id
+SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
 FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
   AND conversation_id IS NOT NULL
-  AND (updated_at, id) < ($3::timestamptz, $4::uuid)
+  AND ($3::bool OR archived_at IS NULL)
+  AND (updated_at, id) < ($4::timestamptz, $5::uuid)
 ORDER BY updated_at DESC, id DESC
-LIMIT $5::int
+LIMIT $6::int
 `
 
 type ListOwnedConversationsOlderParams struct {
-	TenantID   uuid.UUID
-	OwnerID    uuid.UUID
-	CursorTime time.Time
-	CursorID   uuid.UUID
-	RowLimit   int32
+	TenantID        uuid.UUID
+	OwnerID         uuid.UUID
+	IncludeArchived bool
+	CursorTime      time.Time
+	CursorID        uuid.UUID
+	RowLimit        int32
 }
 
-func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg ListOwnedConversationsOlderParams) ([]AgentSession, error) {
+type ListOwnedConversationsOlderRow struct {
+	ID                 uuid.UUID
+	TurnClock          int64
+	TurnOpen           bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ActorID            *uuid.UUID
+	ConversationID     *uuid.UUID
+	NextAwaitTimeoutAt *time.Time
+	Title              string
+	ArchivedAt         *time.Time
+}
+
+func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg ListOwnedConversationsOlderParams) ([]ListOwnedConversationsOlderRow, error) {
 	rows, err := db.Query(ctx, listOwnedConversationsOlder,
 		arg.TenantID,
 		arg.OwnerID,
+		arg.IncludeArchived,
 		arg.CursorTime,
 		arg.CursorID,
 		arg.RowLimit,
@@ -198,22 +467,20 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentSession{}
+	items := []ListOwnedConversationsOlderRow{}
 	for rows.Next() {
-		var i AgentSession
+		var i ListOwnedConversationsOlderRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
-			&i.RevertClock,
 			&i.TurnClock,
 			&i.TurnOpen,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RequestInFlight,
-			&i.RequestSource,
-			&i.LeaseTokenHash,
 			&i.ActorID,
 			&i.ConversationID,
+			&i.NextAwaitTimeoutAt,
+			&i.Title,
+			&i.ArchivedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -223,6 +490,74 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	return items, nil
+}
+
+const renameOwnedConversation = `-- name: RenameOwnedConversation :execrows
+UPDATE public.agent_sessions
+SET title = $1::text,
+    updated_at = $2::timestamptz
+WHERE tenant_id = $3
+  AND id = $4
+  AND actor_id = $5::uuid
+  AND conversation_id = $6::uuid
+`
+
+type RenameOwnedConversationParams struct {
+	Title          string
+	Now            time.Time
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	OwnerID        uuid.UUID
+	ConversationID uuid.UUID
+}
+
+func (q *Queries) RenameOwnedConversation(ctx context.Context, db DBTX, arg RenameOwnedConversationParams) (int64, error) {
+	result, err := db.Exec(ctx, renameOwnedConversation,
+		arg.Title,
+		arg.Now,
+		arg.TenantID,
+		arg.ID,
+		arg.OwnerID,
+		arg.ConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setConversationArchived = `-- name: SetConversationArchived :execrows
+UPDATE public.agent_sessions
+SET archived_at = $1::timestamptz,
+    updated_at = $2::timestamptz
+WHERE tenant_id = $3
+  AND id = $4
+  AND actor_id = $5::uuid
+  AND conversation_id = $6::uuid
+`
+
+type SetConversationArchivedParams struct {
+	ArchivedAt     *time.Time
+	Now            time.Time
+	TenantID       uuid.UUID
+	ID             uuid.UUID
+	OwnerID        uuid.UUID
+	ConversationID uuid.UUID
+}
+
+func (q *Queries) SetConversationArchived(ctx context.Context, db DBTX, arg SetConversationArchivedParams) (int64, error) {
+	result, err := db.Exec(ctx, setConversationArchived,
+		arg.ArchivedAt,
+		arg.Now,
+		arg.TenantID,
+		arg.ID,
+		arg.OwnerID,
+		arg.ConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setConversationOwner = `-- name: SetConversationOwner :execrows

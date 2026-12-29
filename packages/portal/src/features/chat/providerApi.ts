@@ -57,14 +57,24 @@ function useRefreshingProviders(tenantId: string | null, userId: string | null) 
 
 async function listProviders(tenantId: string, userId: string, signal: AbortSignal) {
   const items: LlmProvider[] = [];
-  async function readPage(pageToken: string): Promise<LlmProvider[]> {
+  let pageToken = '';
+  do {
     const page = await readForTenant({ tenantId, userId }, signal, (options) =>
       providerClient.listProviders({ pageToken, pageSize: 100 }, options),
     );
     items.push(...page.items);
-    return page.nextPageToken ? readPage(page.nextPageToken) : items;
-  }
-  return readPage('');
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  // Pagination follows creation order; display the most recently updated providers first.
+  return items.sort((a, b) => {
+    const left = a.updatedAt;
+    const right = b.updatedAt;
+    if (left && right) {
+      if (left.seconds !== right.seconds) return left.seconds > right.seconds ? -1 : 1;
+      if (left.nanos !== right.nanos) return right.nanos - left.nanos;
+    } else if (left || right) return left ? -1 : 1;
+    return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+  });
 }
 
 export function useChatProviders() {
@@ -165,8 +175,24 @@ export function targetLabel(m: PortalMessages, target: HttpModel) {
   return { model, effort, tier, text };
 }
 
-function supportsChat(model: ModelSpec) {
-  return model.supportsTools !== false;
+export function eligibleWindow(model: ModelSpec) {
+  return model.contextWindow === undefined || model.contextWindow > 0n;
+}
+
+export function supportsChat(model: ModelSpec) {
+  return model.supportsTools !== false && eligibleWindow(model);
+}
+
+function catalogStatus(protocol: HttpConfig['case'], entries: ModelSpec[] | undefined, probe: boolean) {
+  return {
+    available: entries?.length !== 0,
+    needsRefresh:
+      !probe &&
+      !entries?.some(
+        (spec) =>
+          supportsChat(spec) && (protocol !== 'deepSeekResponses' || modelOptions(protocol, spec).levels.length),
+      ),
+  };
 }
 
 export function useHttpModel(
@@ -180,14 +206,18 @@ export function useHttpModel(
       (providers.data ?? []).flatMap((provider) => {
         const config = httpConfig(provider);
         if (!provider.enabled || !config || provider.capabilities?.transport !== ProviderTransport.HTTP) return [];
-        const available = !provider.hasModelCatalog || provider.models.some(supportsChat);
         const protocol = config.case;
-        const needsRefresh =
-          protocol === 'deepSeekResponses' &&
-          !provider.models.some((spec) => supportsChat(spec) && modelOptions(protocol, spec).levels.length);
-        return [{ value: provider.id, label: provider.displayName, protocol, available, needsRefresh }];
+        const entries = provider.hasModelCatalog ? provider.models : undefined;
+        return [
+          {
+            value: provider.id,
+            label: provider.displayName,
+            protocol,
+            ...catalogStatus(protocol, entries, purpose === 'probe'),
+          },
+        ];
       }),
-    [providers.data],
+    [providers.data, purpose],
   );
   const providerId = selection?.providerId ?? '';
   const provider = connections.find((option) => option.value === providerId);
@@ -195,27 +225,50 @@ export function useHttpModel(
   const http = query.data?.case === 'http' ? query.data.value : undefined;
   const models = useMemo(() => {
     if (!http?.catalog) return undefined;
-    const candidates = purpose === 'probe' ? http.catalog.models : http.catalog.models.filter(supportsChat);
+    const candidates = purpose !== 'probe' ? http.catalog.models.filter(supportsChat) : http.catalog.models;
     return new Map(candidates.map((spec) => [spec.id, spec]));
   }, [http, purpose]);
   // The selected connection's catalog takes precedence over the list snapshot.
-  const providerOptions = connections.filter((option) =>
-    option === provider && http ? models?.size !== 0 : option.available,
-  );
+  const providerOptions = connections.flatMap((option) => {
+    const current =
+      option === provider && http
+        ? { ...option, ...catalogStatus(option.protocol, http.catalog?.models, purpose === 'probe') }
+        : option;
+    return current.available ? [current] : [];
+  });
   const configured = http?.defaultModel ?? '';
-  const defaultModel = configured.trim() && (!models || models.has(configured)) ? configured : '';
-  const model = selection?.model ?? defaultModel;
+  const allowCustom = purpose === 'probe' && !!http && !models;
+  const defaultModel = configured.trim() && (allowCustom || models?.has(configured)) ? configured : '';
+  const protocol = provider?.protocol;
+  const firstProbeModel =
+    purpose === 'probe' && models?.size
+      ? (Array.from(models.values()).find(
+          (entry) => protocol !== 'deepSeekResponses' || !!modelOptions(protocol, entry).defaultLevel,
+        )?.id ??
+        models.keys().next().value ??
+        '')
+      : '';
+  const model = selection?.model ?? (defaultModel || firstProbeModel);
   const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
   const ready =
     providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   const spec = models?.get(model);
-  const allowed = !models || !!spec;
-  const protocol = provider?.protocol;
+  const allowed = allowCustom || !!spec;
+  const needsCatalog = ready && purpose !== 'probe' && !http.catalog;
+  const windowUnavailable =
+    ready &&
+    purpose !== 'probe' &&
+    !spec &&
+    !!http.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
+    (!!model || !models?.size);
   const deepSeek = protocol === 'deepSeekResponses';
   const options = protocol && modelOptions(protocol, spec);
   const { levels = [], defaultLevel, tiers = [] } = options ?? {};
   const reasoningDisabled = spec?.supportsReasoning === false;
-  const invalidBudget = protocol === 'messages' && reasoningDisabled && (thinkingBudgetTokens ?? 0n) > 0n;
+  const budget = thinkingBudgetTokens ?? 0n;
+  const limit = spec?.maxOutputTokens;
+  const invalidBudget =
+    protocol === 'messages' && budget > 0n && (reasoningDisabled || (limit !== undefined && budget >= limit));
   const reasoningEffort = selection?.reasoningEffort || undefined;
   const serviceTier = selection?.serviceTier || undefined;
   const listed = levels.some(({ value }) => value === reasoningEffort);
@@ -238,8 +291,10 @@ export function useHttpModel(
     ready && deepSeek && allowed && (!models || !!model) && (!levels.length || (purpose === 'probe' && !defaultLevel));
   const unavailable =
     (providersReady && !!selection && !provider) ||
+    needsCatalog ||
     (ready && (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
-  const valid = ready && !!model.trim() && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
+  const hasModel = purpose === 'bound' ? !!model : !!model.trim();
+  const valid = ready && hasModel && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
 
   return {
     providers,
@@ -258,7 +313,9 @@ export function useHttpModel(
     effortUnavailable,
     defaultModel,
     model,
-    custom: !!http && !models && (selection?.custom || !defaultModel || model !== defaultModel),
+    custom: allowCustom && (selection?.custom || !defaultModel || model !== defaultModel),
+    needsCatalog,
+    windowUnavailable,
     ready,
     valid,
     unavailable,
@@ -272,11 +329,11 @@ export type HttpModel = ReturnType<typeof useHttpModel>;
 // A different target resets omitted options on the server. On the same model,
 // omit unchanged options and explicitly clear settings withdrawn by the catalog.
 export function modelChange(bound: HttpModel, next: ModelSelection) {
-  const { providerId } = next;
-  const model = next.model?.trim();
-  if (!providerId || !model) return undefined;
+  const { providerId, model } = next;
+  // Catalog IDs are exact. Unlike Unicode White_Space, JS trim also removes U+FEFF.
+  if (!providerId || !model || !/\P{White_Space}/u.test(model)) return undefined;
   let { reasoningEffort, serviceTier } = next;
-  if (providerId === bound.providerId && model === bound.model.trim()) {
+  if (providerId === bound.providerId && model === bound.model) {
     if (reasoningEffort === bound.reasoningEffort) reasoningEffort = undefined;
     if (!bound.levels.length && (bound.invalidBudget || (bound.reasoningEffort && bound.reasoningEffort !== 'auto'))) {
       reasoningEffort = 'auto';
@@ -295,7 +352,7 @@ interface ProviderMutationHandlers<Input, Output> {
   onError: (error: unknown, input: Input) => void;
 }
 
-function useProviderRequest<Input, Output>(
+function useChatRequest<Input, Output>(
   tenantId: string,
   request: (input: Input, options: ProviderOptions) => Promise<Output>,
   handlers: ProviderMutationHandlers<Input, Output>,
@@ -336,9 +393,17 @@ export function useProviderMutation<Input, Output>(
   request: (input: Input, options: ProviderOptions) => Promise<Output>,
   handlers: ProviderMutationHandlers<Input, Output>,
 ) {
+  return useChatMutation(tenantId, [...providerKey(tenantId, useActiveTenantUserId()), 'write'], request, handlers);
+}
+
+export function useChatMutation<Input, Output>(
+  tenantId: string,
+  mutationKey: readonly unknown[],
+  request: (input: Input, options: ProviderOptions) => Promise<Output>,
+  handlers: ProviderMutationHandlers<Input, Output>,
+) {
   const client = useQueryClient();
-  const mutationKey = [...providerKey(tenantId, useActiveTenantUserId()), 'write'];
-  const mutationFn = useProviderRequest(tenantId, request, handlers);
+  const mutationFn = useChatRequest(tenantId, request, handlers);
   const mutation = useMutation({ mutationKey, gcTime: 0, mutationFn });
   const pending = useIsMutating({ mutationKey });
   return {
@@ -360,7 +425,7 @@ export function useCatalogRefresh(
   const client = useQueryClient();
   const mutationKey = refreshKey(tenantId, userId);
   const refreshing = useRefreshingProviders(tenantId, userId);
-  const mutationFn = useProviderRequest<RefreshInput, RefreshModelCatalogResponse>(
+  const mutationFn = useChatRequest<RefreshInput, RefreshModelCatalogResponse>(
     tenantId,
     ({ providerId, modelsDevSource }, options) =>
       providerClient.refreshModelCatalog(modelsDevSource ? { providerId, modelsDevSource } : { providerId }, options),
@@ -394,7 +459,13 @@ export const protocolFields = {
   geminiInteractions: 'gemini_interactions',
 } as const;
 
+export const editableProtocolFields = {
+  ...protocolFields,
+  acp: 'acp',
+} as const;
+
 type HttpConfig = Extract<LlmProvider['protocolConfig'], { case: keyof typeof protocolFields }>;
+type EditableConfig = Extract<LlmProvider['protocolConfig'], { case: keyof typeof editableProtocolFields }>;
 
 export const deepSeekBaseUrl = 'https://api.deepseek.com';
 
@@ -405,7 +476,17 @@ export function protocolLabels(m: PortalMessages) {
     chatCompletions: m.chat_provider_chatCompletions(),
     messages: 'Anthropic Messages',
     geminiInteractions: 'Gemini Interactions',
-  } satisfies Record<HttpConfig['case'], string>;
+    acp: m.chat_provider_acp(),
+  } satisfies Record<EditableConfig['case'], string>;
+}
+
+function isEditableConfig(config?: LlmProvider['protocolConfig']): config is EditableConfig {
+  return !!config?.case && Object.hasOwn(editableProtocolFields, config.case);
+}
+
+export function editableConfig(provider?: LlmProvider) {
+  const config = provider?.protocolConfig;
+  return isEditableConfig(config) ? config : undefined;
 }
 
 function isHttpConfig(config?: LlmProvider['protocolConfig']): config is HttpConfig {
@@ -423,21 +504,29 @@ export function providerDefaults(provider?: LlmProvider) {
     auth: provider?.authMode === AuthMode.NONE ? 'none' : 'key',
     enabled: provider?.enabled ?? true,
     clearSecret: false,
-    ...protocolDefaults(httpConfig(provider)),
+    ...protocolDefaults(editableConfig(provider)),
   };
 }
 
-function protocolDefaults(config?: HttpConfig) {
+function protocolDefaults(config?: EditableConfig) {
   const store = config?.case === 'geminiInteractions' ? config.value.store : undefined;
+  const acp = config?.case === 'acp' ? config.value : undefined;
   return {
     protocol: config?.case ?? 'responses',
-    baseUrl: config?.value.baseUrl || (config?.case === 'deepSeekResponses' ? deepSeekBaseUrl : ''),
-    defaultModel: config?.value.defaultModel ?? '',
+    baseUrl:
+      config && config.case !== 'acp'
+        ? config.value.baseUrl || (config?.case === 'deepSeekResponses' ? deepSeekBaseUrl : '')
+        : '',
+    defaultModel:
+      config && config.case !== 'acp' ? config.value.defaultModel : (acp?.defaultConfigOverrides['model'] ?? ''),
     store: store === undefined ? 'default' : String(store),
     systemForDeveloper: config?.case === 'chatCompletions' && config.value.systemForDeveloper,
     organization: config?.case === 'responses' || config?.case === 'chatCompletions' ? config.value.organization : '',
     apiVersion: config?.case === 'messages' ? config.value.apiVersion : '',
     betaHeaders: config?.case === 'messages' ? config.value.betaHeaders.join('\n') : '',
+    acpEnvironmentId: acp?.environmentId ?? '',
+    acpCommand: acp?.command ?? '',
+    acpArgs: acp ? acp.args.join('\n') : '',
   };
 }
 
@@ -492,6 +581,19 @@ function protocolSettings(fields: ReturnType<typeof protocolDefaults>) {
       const store = fields.store === 'default' ? undefined : fields.store === 'true';
       return { case: 'geminiInteractions', value: { ...common, store } } as const;
     }
+    case 'acp': {
+      const defaultConfigOverrides: Record<string, string> = {};
+      if (fields.defaultModel.trim()) defaultConfigOverrides['model'] = fields.defaultModel.trim();
+      return {
+        case: 'acp',
+        value: {
+          environmentId: fields.acpEnvironmentId.trim(),
+          command: fields.acpCommand.trim(),
+          args: lines(fields.acpArgs),
+          defaultConfigOverrides,
+        },
+      } as const;
+    }
     default:
       throw new Error('Unsupported provider protocol');
   }
@@ -504,7 +606,8 @@ export async function saveProvider(
   newKey: string | undefined,
 ): Promise<SavedProvider | undefined> {
   const displayName = fields.displayName.trim();
-  const authMode = fields.auth === 'none' ? AuthMode.NONE : AuthMode.API_KEY;
+  const isAcp = fields.protocol === 'acp';
+  const authMode = isAcp || fields.auth === 'none' ? AuthMode.NONE : AuthMode.API_KEY;
   const apiKey = authMode === AuthMode.API_KEY && !fields.clearSecret ? newKey : undefined;
   const { enabled } = fields;
   const protocolConfig = protocolSettings(fields);
@@ -513,10 +616,10 @@ export async function saveProvider(
       { displayName, protocolConfig, enabled, authMode, apiKey },
       options,
     );
-    return { provider: result.provider, discoverModels: result.provider?.enabled ?? enabled };
+    return { provider: result.provider, discoverModels: !isAcp && (result.provider?.enabled ?? enabled) };
   }
 
-  const config = httpConfig(provider);
+  const config = editableConfig(provider);
   if (!config || config.case !== protocolConfig.case) throw new Error('Provider protocol cannot change');
 
   // Compare only editable settings. A name-only edit must not replace a newer configuration.
@@ -533,8 +636,30 @@ export async function saveProvider(
     return undefined;
   }
   // Updates replace the whole oneof. Preserve internal settings without putting them in the form.
-  const updatedConfig = settingsChanged ? { ...config } : undefined;
-  if (updatedConfig) updatedConfig.value = { ...config.value, ...protocolConfig.value };
+  let updatedConfig: LlmProvider['protocolConfig'] | undefined;
+  if (settingsChanged) {
+    if (config.case === 'acp' && protocolConfig.case === 'acp') {
+      const nextOverrides = { ...config.value.defaultConfigOverrides };
+      if (protocolConfig.value.defaultConfigOverrides['model']) {
+        nextOverrides['model'] = protocolConfig.value.defaultConfigOverrides['model'];
+      } else {
+        delete nextOverrides['model'];
+      }
+      updatedConfig = {
+        case: 'acp',
+        value: {
+          ...config.value,
+          ...protocolConfig.value,
+          defaultConfigOverrides: nextOverrides,
+        },
+      };
+    } else if (config.case !== 'acp' && protocolConfig.case !== 'acp') {
+      updatedConfig = {
+        case: config.case,
+        value: { ...config.value, ...protocolConfig.value },
+      } as LlmProvider['protocolConfig'];
+    }
+  }
   const result = await providerClient.updateProvider(
     {
       providerId: provider.id,
@@ -547,5 +672,5 @@ export async function saveProvider(
     },
     options,
   );
-  return { providerId: provider.id, ...result };
+  return { providerId: provider.id, provider: result.provider, discoverModels: !isAcp && result.discoverModels };
 }

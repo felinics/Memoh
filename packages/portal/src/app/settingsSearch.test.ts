@@ -1,7 +1,12 @@
 import { create } from '@bufbuild/protobuf';
 import { SiteCapabilitiesSchema, TenancyMode } from '@memoh/api-sdk';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { FEATURE_IAM_EMAIL_CHANGE, FEATURE_IAM_MULTI_TENANT, FEATURE_IAM_PASSKEY } from '#shared/auth/capabilities';
+import {
+  FEATURE_IAM_EMAIL_CHANGE,
+  FEATURE_IAM_MULTI_TENANT,
+  FEATURE_IAM_PASSKEY,
+  FEATURE_WORKSPACE,
+} from '#shared/auth/capabilities';
 import { OSS_ACCOUNT_MODALS, OSS_DEEP_LINK_ANCHORS, OSS_TENANT_MODALS } from '#shared/deeplink/catalog';
 import { getMessages, preloadPortalLocale, setActiveLocale } from '#shared/i18n';
 import {
@@ -354,6 +359,40 @@ describe('settingsSearch engine and core OSS search index', () => {
     ).not.toContain('team.api-keys');
     expect(searchSettingsEntries(noTenantEntries, 'team details', noTenantOpts)[0]?.entry.id).toBe('team.general');
     expect(searchSettingsEntries(noTenantEntries, 'create team', noTenantOpts)[0]?.entry.id).toBe('team.create');
+    expect(
+      searchSettingsEntries(multiTenantEntries, 'workspaces', {
+        capabilities: FULL_CAPABILITIES,
+        currentRole: 'OWNER',
+      }),
+    ).toEqual([]);
+
+    const workspaceCaps = create(SiteCapabilitiesSchema, {
+      tenancyMode: TenancyMode.MULTI,
+      authMethods: ['password'],
+      features: [FEATURE_IAM_MULTI_TENANT, FEATURE_WORKSPACE],
+    });
+    const workspaceEntries = buildCoreSettingsSearchEntries(getMessages('en-US'), {
+      capabilities: workspaceCaps,
+      currentRole: 'MEMBER',
+      activeTenantId: 'tnt_1',
+    });
+    const workspaceOpts = { capabilities: workspaceCaps, currentRole: 'MEMBER' };
+    expect(searchSettingsEntries(workspaceEntries, 'workspaces', workspaceOpts)[0]?.entry.id).toBe(
+      'workspaces.overview',
+    );
+    expect(searchSettingsEntries(workspaceEntries, 'terminal', workspaceOpts)[0]?.entry.id).toBe('workspaces.overview');
+    expect(searchSettingsEntries(workspaceEntries, '\u5de5\u4f5c\u73af\u5883', workspaceOpts)[0]?.entry.id).toBe(
+      'workspaces.overview',
+    );
+    expect(
+      searchSettingsEntries(workspaceEntries, '\u30ef\u30fc\u30af\u30b9\u30da\u30fc\u30b9', workspaceOpts)[0]?.entry.id,
+    ).toBe('workspaces.overview');
+    const noTenantWorkspaceEntries = buildCoreSettingsSearchEntries(getMessages('en-US'), {
+      capabilities: workspaceCaps,
+      currentRole: undefined,
+      activeTenantId: null,
+    });
+    expect(searchSettingsEntries(noTenantWorkspaceEntries, 'workspaces', workspaceOpts)).toEqual([]);
 
     // Viewport-only and explicit accessDenied entries.
     const viewportEntries: readonly SettingsSearchEntry[] = [

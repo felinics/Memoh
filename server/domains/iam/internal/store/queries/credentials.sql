@@ -378,6 +378,31 @@ FROM public.iam_tenant_api_keys AS k
 JOIN public.iam_tenants AS t ON t.id = k.tenant_id
 WHERE k.tenant_id = $1 AND k.token_sha256 = $2;
 
+-- name: ResolveMemberCredential :one
+WITH credential AS (
+    SELECT k.created_by_user_id AS user_id, k.scopes, k.expires_at, k.grace_ends_at, k.revoked_at
+    FROM public.iam_tenant_api_keys AS k
+    WHERE sqlc.arg(kind)::text = 'tenant_api_key' AND k.id = sqlc.arg(credential_id)::uuid
+      AND k.tenant_id = sqlc.arg(tenant_id)::uuid AND k.environment = sqlc.arg(environment)::text
+    UNION ALL
+    SELECT p.user_id, p.scopes, p.expires_at, p.grace_ends_at, p.revoked_at
+    FROM public.iam_personal_access_tokens AS p
+    WHERE sqlc.arg(kind)::text = 'pat' AND p.id = sqlc.arg(credential_id)::uuid
+      AND (p.scoped_tenant_id IS NULL OR p.scoped_tenant_id = sqlc.arg(tenant_id)::uuid)
+      AND p.environment = sqlc.arg(environment)::text
+    UNION ALL
+    SELECT s.user_id, NULL::text[], s.expires_at, NULL::timestamptz, s.revoked_at
+    FROM public.iam_sessions AS s
+    WHERE sqlc.arg(kind)::text = 'session' AND s.id = sqlc.arg(credential_id)::uuid
+)
+SELECT m.role, c.scopes, c.expires_at, c.grace_ends_at, c.revoked_at
+FROM credential AS c
+JOIN public.iam_users AS u ON u.id = c.user_id
+JOIN public.iam_tenant_members AS m ON m.user_id = c.user_id AND m.tenant_id = sqlc.arg(tenant_id)::uuid
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
+WHERE c.user_id = sqlc.arg(member_id)::uuid AND u.status = 'ACTIVE'
+  AND t.status = 'ACTIVE' AND t.suspended_at IS NULL;
+
 -- name: GetPATForUpdate :one
 SELECT id, user_id, name, token_prefix, scopes, scoped_tenant_id, environment, expires_at, grace_ends_at,
        rotated_from_id, last_used_at, revoked_at, created_at

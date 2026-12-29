@@ -1,0 +1,494 @@
+// Package toolclient executes managed commands directly against ToolService
+// using a restricted credential fetched over the terminal's local IPC socket.
+package toolclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json/jsontext"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptrace"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	connectrpc "connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+)
+
+const (
+	exitUsage       = 64
+	exitData        = 65
+	exitUnavailable = 69
+	exitNoPerm      = 77
+
+	maxResponseBytes = 256 << 10
+	unavailableMsg   = "memoh tool is unavailable\n"
+	deniedMsg        = "Tool access denied.\n"
+	helpCommand      = "help"
+	listCommand      = "list"
+	askCommand       = "ask"
+	helpFlag         = "--help"
+	stdinFlag        = "--stdin"
+	fileFlag         = "--file"
+	mediaFlag        = "--media"
+	usageMsg         = "Usage: memoh tool <command>\n"
+)
+
+// The client recognizes syntax, not permissions. Only the server can project
+// the available commands for this terminal.
+var knownCommands = agentcli.Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
+
+type bearerTransport struct {
+	next       http.RoundTripper
+	credential string
+}
+
+type invocation struct {
+	args     []string
+	path     string
+	unknown  string
+	filePath string
+	wait     bool
+}
+
+func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+t.credential)
+	req.Header.Set(toolipc.AskCapabilityHeader, "1")
+	req.Header.Set(toolipc.AgentCapabilityHeader, "1")
+	return t.next.RoundTrip(req)
+}
+
+// RunRoot dispatches a complete managed command line, without the executable
+// name. Only the credential and trusted target come from the terminal socket.
+func RunRoot(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	wire := managedArgs(args)
+	if wire == nil || slices.Contains(wire, stdinFlag) && !readsStdin(wire) {
+		return writeErr(stderr, usageMsg, exitUsage)
+	}
+	return run(ctx, wire, stdin, stdout, stderr, os.Getenv)
+}
+
+// Only discovery strips the top-level name.
+func managedArgs(args []string) []string {
+	if helpOnly(args) {
+		return []string{helpFlag}
+	}
+	if len(args) < 2 || !toolipc.ValidArgs(args) {
+		return nil
+	}
+	switch args[0] {
+	case "tool":
+		return discoveryArgs(args[1:])
+	case askCommand:
+		if helpOnly(args[1:]) {
+			return []string{helpCommand, askCommand}
+		}
+		switch args[1] {
+		case "create", "get", listCommand:
+			return args
+		case "wait":
+			if len(args) == 3 {
+				return args
+			}
+		}
+		return nil
+	case helpCommand, listCommand, helpFlag:
+		return nil
+	}
+	path := args[:len(args)-1]
+	if helpOnly(args[len(path):]) && agentcli.Help(path, knownCommands) != "" {
+		return append([]string{helpCommand}, path...)
+	}
+	return args
+}
+
+// Parse once before IPC. Bind loss handling to the selected operation, never
+// to a flag-like string found in user data.
+func parseInvocation(ctx context.Context, args []string) (invocation, error) {
+	call := invocation{args: slices.Clone(args)}
+	switch args[0] {
+	case helpCommand, listCommand, helpFlag:
+		return call, nil
+	case askCommand:
+		call.path = askCommand
+		if len(args) > 1 {
+			switch args[1] {
+			case "create":
+				call.unknown = toolipc.AskOutcomeUnknown
+				call.filePath, call.wait = scanAskCreate(call.args[2:])
+			case "wait":
+				call.wait = true
+			}
+		}
+		return call, nil
+	}
+	req, err := agentcli.Parse(ctx, args)
+	if err != nil {
+		return invocation{}, err
+	}
+	call.path = req.Path
+	if agentcli.IsSubmit(req.Path) {
+		if req.File != "" {
+			resolveSubmitFileArg(call.args)
+		}
+	} else if req.File != "" {
+		call.filePath = req.File
+		rewriteFileArg(call.args)
+	}
+	if req.HasSideEffects() {
+		call.unknown = toolipc.CommandOutcomeUnknown
+	}
+	return call, nil
+}
+
+// resolveSubmitFileArg resolves relative workspace paths against the shell's current
+// directory so server-side workspace reads honor cd inside the terminal.
+func resolveSubmitFileArg(args []string) {
+	for i := range args {
+		if args[i] == "--" {
+			return
+		}
+		switch {
+		case (args[i] == fileFlag || args[i] == mediaFlag) && i+1 < len(args):
+			args[i+1] = absolutizeLocalPath(args[i+1])
+			return
+		case strings.HasPrefix(args[i], fileFlag+"="):
+			args[i] = fileFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], fileFlag+"="))
+			return
+		case strings.HasPrefix(args[i], mediaFlag+"="):
+			args[i] = mediaFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], mediaFlag+"="))
+			return
+		}
+	}
+}
+
+func absolutizeLocalPath(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, "~/") || filepath.IsAbs(raw) {
+		return raw
+	}
+	if abs, err := filepath.Abs(raw); err == nil && abs != "" {
+		return abs
+	}
+	return raw
+}
+
+func scanAskCreate(flags []string) (string, bool) {
+	var filePath string
+	var wait bool
+	for i := 0; i < len(flags); i++ {
+		name, value, hasEq := strings.Cut(flags[i], "=")
+		switch name {
+		case "--wait":
+			if !hasEq {
+				wait = true
+			}
+		case "--message-id", "--json":
+			if !hasEq && i+1 < len(flags) {
+				i++
+			}
+		case fileFlag:
+			if hasEq {
+				if filePath == "" {
+					filePath = value
+				}
+				flags[i] = fileFlag + "=-"
+			} else if i+1 < len(flags) {
+				if filePath == "" {
+					filePath = flags[i+1]
+				}
+				flags[i+1] = "-"
+				i++
+			}
+		}
+	}
+	return filePath, wait
+}
+
+func rewriteFileArg(args []string) {
+	for i := range args {
+		if args[i] == "--" {
+			return
+		}
+		if args[i] == fileFlag && i+1 < len(args) {
+			args[i+1] = "-"
+			return
+		}
+		if strings.HasPrefix(args[i], fileFlag+"=") {
+			args[i] = fileFlag + "=-"
+			return
+		}
+	}
+}
+
+func discoveryArgs(args []string) []string {
+	if helpOnly(args) {
+		return []string{helpFlag}
+	}
+	if slices.Equal(args, []string{listCommand}) || slices.Equal(args, []string{listCommand, "--json"}) {
+		return args
+	}
+	if args[0] != helpCommand {
+		return nil
+	}
+	if len(args) == 1 || len(args) == 2 && slices.Contains([]string{helpCommand, listCommand, askCommand, stdinFlag}, args[1]) ||
+		agentcli.Help(args[1:], knownCommands) != "" {
+		return args
+	}
+	return nil
+}
+
+func helpOnly(args []string) bool {
+	return len(args) == 1 && (args[0] == helpFlag || args[0] == "-h")
+}
+
+func readsStdin(args []string) bool {
+	return slices.Equal(args, []string{helpCommand, stdinFlag})
+}
+
+func run(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+	getenv func(string) string,
+) int {
+	if len(args) == 0 || !toolipc.ValidArgs(args) {
+		return writeErr(stderr, "Usage: memoh tool <command> [arguments]\n", exitUsage)
+	}
+	if ctx.Err() != nil {
+		return writeErr(stderr, unavailableMsg, exitUnavailable)
+	}
+	call, err := parseInvocation(ctx, args)
+	if err != nil {
+		return writeErr(stderr, usageMsg, exitUsage)
+	}
+	fileInput, code := readFileInputIfRequested(call.filePath, stderr)
+	if code != 0 {
+		return code
+	}
+	socket := getenv(toolipc.SocketEnv)
+	if !toolipc.ValidSocketPath(socket) || ctx.Err() != nil {
+		return writeErr(stderr, unavailableMsg, exitUnavailable)
+	}
+	fetchCtx, fetchCancel := context.WithTimeout(ctx, toolipc.Timeout)
+	grant, err := toolipc.Fetch(fetchCtx, socket)
+	fetchCancel()
+	if err != nil {
+		return mapFetchError(stderr, err)
+	}
+	input := fileInput
+	if call.filePath == "" {
+		input, code = readBoundedStdin(ctx, args, stdin, stderr)
+		if code != 0 {
+			return code
+		}
+	}
+	rpcTimeout := toolipc.Timeout
+	if call.wait {
+		rpcTimeout = toolipc.AskWaitTimeout
+	}
+	rpcCtx, rpcCancel := context.WithTimeout(ctx, rpcTimeout)
+	defer rpcCancel()
+	return call.invokeTool(rpcCtx, grant, rpcTimeout, input, stdout, stderr)
+}
+
+func readFileInputIfRequested(path string, stderr io.Writer) ([]byte, int) {
+	if path == "" {
+		return nil, 0
+	}
+	data, ok := readLocalFile(path)
+	if !ok {
+		return nil, writeErr(stderr, "memoh tool: invalid input\n", exitData)
+	}
+	return data, 0
+}
+
+func readBoundedStdin(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) ([]byte, int) {
+	stdinCtx, cancel := context.WithTimeout(ctx, toolipc.Timeout)
+	defer cancel()
+	return readStdinIfRequested(stdinCtx, args, stdin, stderr)
+}
+
+func isRegularBoundedFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= toolipc.MaxStream
+}
+
+func readLocalFile(path string) ([]byte, bool) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return nil, false
+	}
+	fi, err := os.Stat(path)
+	if err != nil || !isRegularBoundedFile(fi) {
+		return nil, false
+	}
+	f, err := openLocalRegular(path)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !isRegularBoundedFile(info) {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, toolipc.MaxStream+1))
+	if err != nil || len(data) == 0 || len(data) > toolipc.MaxStream {
+		return nil, false
+	}
+	return data, utf8.Valid(data) && !bytes.ContainsRune(data, 0) && strings.TrimSpace(string(data)) != ""
+}
+
+func mapFetchError(stderr io.Writer, err error) int {
+	if errors.Is(err, toolipc.ErrDenied) {
+		return writeErr(stderr, deniedMsg, exitNoPerm)
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func readStdinIfRequested(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer) ([]byte, int) {
+	if !readsStdin(args) {
+		return nil, 0
+	}
+	data, ok := toolipc.ReadInput(ctx, stdin)
+	if ctx.Err() != nil {
+		return nil, writeErr(stderr, unavailableMsg, exitUnavailable)
+	}
+	if !ok {
+		return nil, writeErr(stderr, "memoh tool: invalid input\n", exitData)
+	}
+	return data, 0
+}
+
+func (call invocation) invokeTool(ctx context.Context, grant toolipc.Grant, timeout time.Duration, input []byte, stdout, stderr io.Writer) int {
+	client := workspacev1connect.NewToolServiceClient(newConnectClient(grant, timeout))
+	// A dial or TLS failure cannot have run a command. Once a request starts
+	// going out, losing the response cannot establish whether it took effect.
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	resp, err := client.Run(ctx, &workspacev1.RunRequest{
+		ExecutionId: grant.ExecutionID,
+		Args:        call.args,
+		Stdin:       input,
+		WorkspaceId: grant.WorkspaceID,
+		TenantId:    grant.TenantID,
+	})
+	if err != nil || !validResponse(resp) {
+		return call.rpcError(stderr, err, sent.Load())
+	}
+	return call.writeResponse(resp, stdout, stderr)
+}
+
+func (call invocation) writeResponse(resp *workspacev1.RunResponse, stdout, stderr io.Writer) int {
+	code := int(resp.GetExitCode())
+	// A completed negative provider probe is a receipt, not a transport error.
+	if code != 0 && (code != 1 || call.path != agentcli.ProviderTest) {
+		return call.writeFailure(resp, stderr)
+	}
+	if call.path != "" && (len(resp.GetStderr()) != 0 || !validReceipt(resp.GetStdout())) {
+		return call.unconfirmed(stderr)
+	}
+	if !toolipc.WriteStream(stdout, resp.GetStdout()) {
+		return exitUnavailable
+	}
+	return code
+}
+
+func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Writer) int {
+	code := int(resp.GetExitCode())
+	switch code {
+	case exitNoPerm:
+		return writeErr(stderr, deniedMsg, exitNoPerm)
+	case exitUsage:
+		return writeErr(stderr, usageMsg, exitUsage)
+	case exitData:
+		if call.path == agentcli.ProviderTest && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == toolipc.ProviderModelRequired {
+			return writeErr(stderr, toolipc.ProviderModelRequired, exitData)
+		}
+		return writeErr(stderr, "memoh tool: invalid input\n", exitData)
+	case exitUnavailable:
+		// Accept only the exact server marker for this kind of operation.
+		if call.unknown != "" && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == call.unknown {
+			return writeErr(stderr, call.unknown, exitUnavailable)
+		}
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func (call invocation) rpcError(stderr io.Writer, err error, sent bool) int {
+	if e, ok := errors.AsType[*connectrpc.Error](err); ok {
+		switch e.Code() {
+		case connectrpc.CodeUnauthenticated, connectrpc.CodePermissionDenied:
+			return writeErr(stderr, deniedMsg, exitNoPerm)
+		case connectrpc.CodeInvalidArgument:
+			return writeErr(stderr, usageMsg, exitUsage)
+		default:
+		}
+	}
+	if sent {
+		return call.unconfirmed(stderr)
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func (call invocation) unconfirmed(stderr io.Writer) int {
+	if call.unknown != "" {
+		return writeErr(stderr, call.unknown, exitUnavailable)
+	}
+	return writeErr(stderr, unavailableMsg, exitUnavailable)
+}
+
+func validReceipt(data []byte) bool {
+	return len(data) >= 3 && data[len(data)-1] == '\n' &&
+		(data[0] == '{' || data[0] == '[') && jsontext.Value(data).IsValid()
+}
+
+func newConnectClient(grant toolipc.Grant, timeout time.Duration) *connectrpc.Client {
+	hc := &http.Client{
+		Timeout:   timeout,
+		Transport: bearerTransport{next: selectTransport(grant.BaseURL), credential: grant.Credential},
+		// Never follow redirects with the terminal credential.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return connectrpc.NewClient(connecthttp.NewTransport(hc, grant.BaseURL, connecthttp.WithReadMaxBytes(maxResponseBytes)))
+}
+
+func selectTransport(baseURL string) http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	tr := base.Clone()
+	if strings.HasPrefix(baseURL, "https://") {
+		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
+		return tr
+	}
+	// Loopback HTTP traffic must not go through a proxy with the credential.
+	tr.Proxy = nil
+	return tr
+}
+
+func validResponse(resp *workspacev1.RunResponse) bool {
+	if resp == nil {
+		return false
+	}
+	code := resp.GetExitCode()
+	return code >= 0 && code <= 255 && len(resp.GetStdout()) <= toolipc.MaxStream && len(resp.GetStderr()) <= toolipc.MaxStream
+}
+
+func writeErr(stderr io.Writer, msg string, code int) int {
+	_, _ = io.WriteString(stderr, msg)
+	return code
+}

@@ -1,10 +1,10 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
-import { AgentChatService, ConversationStateSchema } from '@memoh/api-sdk';
+import { AgentChatService, AgentStreamService, ConversationStateSchema } from '@memoh/api-sdk';
 import { expect, it } from 'vitest';
 import type { ConversationView } from './chatHistory';
 import { applyUpdate, preview, savedRows, subscription, transcript } from './chatTurn';
 
-const frame = AgentChatService.method.watchTurn.output;
+const frame = AgentStreamService.method.watchTurn.output;
 const conversation = AgentChatService.method.getConversation.output;
 const messageId = 'owner';
 
@@ -33,6 +33,8 @@ it('distinguishes an applied control from a positive turn close and rejects a ze
   applyUpdate(control, create(frame, { event: { case: 'controlApplied', value: {} } }));
   expect(control.controlApplied).toBe(true);
   expect(control.completedClock).toBeUndefined();
+  expect(control.outputs.size).toBe(0);
+  expect(transcript([], null, preview(control, 'streaming'))).toEqual([]);
 
   const turn = subscription(messageId, target);
   expect(() => applyUpdate(turn, create(frame, { event: { case: 'completedTurnClock', value: 0n } }))).toThrow(

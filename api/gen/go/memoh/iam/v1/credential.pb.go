@@ -1111,17 +1111,18 @@ const file_memoh_iam_v1_credential_proto_rawDesc = "" +
 	"\x0eCredentialKind\x12\x1f\n" +
 	"\x1bCREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eCREDENTIAL_KIND_TENANT_API_KEY\x10\x01\x12)\n" +
-	"%CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN\x10\x022\xef\t\n" +
+	"%CREDENTIAL_KIND_PERSONAL_ACCESS_TOKEN\x10\x022\xbb\n" +
+	"\n" +
 	"\x11CredentialService\x12\x85\x01\n" +
-	"\x12GetGrantableScopes\x12'.memoh.iam.v1.GetGrantableScopesRequest\x1a(.memoh.iam.v1.GetGrantableScopesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x88\x01\n" +
-	"\x12CreateTenantAPIKey\x12'.memoh.iam.v1.CreateTenantAPIKeyRequest\x1a(.memoh.iam.v1.CreateTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x84\x01\n" +
-	"\x11ListTenantAPIKeys\x12&.memoh.iam.v1.ListTenantAPIKeysRequest\x1a'.memoh.iam.v1.ListTenantAPIKeysResponse\"\x1e\x8a\xb5\x18\x17\b\x02\x10\x02\x18\x01\"\x0fiam:tenant:read\x90\x02\x01\x12\x88\x01\n" +
-	"\x12RotateTenantAPIKey\x12'.memoh.iam.v1.RotateTenantAPIKeyRequest\x1a(.memoh.iam.v1.RotateTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x88\x01\n" +
-	"\x12RevokeTenantAPIKey\x12'.memoh.iam.v1.RevokeTenantAPIKeyRequest\x1a(.memoh.iam.v1.RevokeTenantAPIKeyResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15iam:tenant_key:manage\x12\x86\x01\n" +
-	"\x19CreatePersonalAccessToken\x12..memoh.iam.v1.CreatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.CreatePersonalAccessTokenResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x86\x01\n" +
-	"\x18ListPersonalAccessTokens\x12-.memoh.iam.v1.ListPersonalAccessTokensRequest\x1a..memoh.iam.v1.ListPersonalAccessTokensResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12\x86\x01\n" +
-	"\x19RotatePersonalAccessToken\x12..memoh.iam.v1.RotatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.RotatePersonalAccessTokenResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x86\x01\n" +
-	"\x19RevokePersonalAccessToken\x12..memoh.iam.v1.RevokePersonalAccessTokenRequest\x1a/.memoh.iam.v1.RevokePersonalAccessTokenResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
+	"\x12GetGrantableScopes\x12'.memoh.iam.v1.GetGrantableScopesRequest\x1a(.memoh.iam.v1.GetGrantableScopesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x8a\x01\n" +
+	"\x12CreateTenantAPIKey\x12'.memoh.iam.v1.CreateTenantAPIKeyRequest\x1a(.memoh.iam.v1.CreateTenantAPIKeyResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15iam:tenant_key:manage\x12\x84\x01\n" +
+	"\x11ListTenantAPIKeys\x12&.memoh.iam.v1.ListTenantAPIKeysRequest\x1a'.memoh.iam.v1.ListTenantAPIKeysResponse\"\x1e\x8a\xb5\x18\x17\b\x02\x10\x02\x18\x01\"\x0fiam:tenant:read\x90\x02\x01\x12\x8a\x01\n" +
+	"\x12RotateTenantAPIKey\x12'.memoh.iam.v1.RotateTenantAPIKeyRequest\x1a(.memoh.iam.v1.RotateTenantAPIKeyResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15iam:tenant_key:manage\x12\x8a\x01\n" +
+	"\x12RevokeTenantAPIKey\x12'.memoh.iam.v1.RevokeTenantAPIKeyRequest\x1a(.memoh.iam.v1.RevokeTenantAPIKeyResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15iam:tenant_key:manage\x12\x98\x01\n" +
+	"\x19CreatePersonalAccessToken\x12..memoh.iam.v1.CreatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.CreatePersonalAccessTokenResponse\"\x1a\x8a\xb5\x18\x16\b\x02\x10\x01\x18\x01\"\x0eiam:pat:manage\x12\x97\x01\n" +
+	"\x18ListPersonalAccessTokens\x12-.memoh.iam.v1.ListPersonalAccessTokensRequest\x1a..memoh.iam.v1.ListPersonalAccessTokensResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12\x98\x01\n" +
+	"\x19RotatePersonalAccessToken\x12..memoh.iam.v1.RotatePersonalAccessTokenRequest\x1a/.memoh.iam.v1.RotatePersonalAccessTokenResponse\"\x1a\x8a\xb5\x18\x16\b\x02\x10\x01\x18\x01\"\x0eiam:pat:manage\x12\x97\x01\n" +
+	"\x19RevokePersonalAccessToken\x12..memoh.iam.v1.RevokePersonalAccessTokenRequest\x1a/.memoh.iam.v1.RevokePersonalAccessTokenResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x1a\x06\x8a\xb5\x18\x02\b\x01B<Z:github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1b\x06proto3"
 
 var (
 	file_memoh_iam_v1_credential_proto_rawDescOnce sync.Once

@@ -80,6 +80,7 @@ type ossAppOptions struct {
 	withMemoryMailer         bool
 	withWorker               bool
 	withAgentWorker          bool
+	withRedis                bool
 	plainHTTP                bool
 	noviceOSSDefaults        bool
 	configMutators           []func(*bootstrap.APIConfig)
@@ -160,6 +161,14 @@ func WithEventSubscribers(fn func(*events.SubscriberRegistry)) OSSAppOption {
 func WithPlainHTTP() OSSAppOption {
 	return func(o *ossAppOptions) {
 		o.plainHTTP = true
+	}
+}
+
+// WithRedis preserves the isolated test Redis configuration allocated for the stack,
+// allowing WithNoviceOSSDefaults tests to opt into Redis-backed capabilities such as terminals.
+func WithRedis() OSSAppOption {
+	return func(o *ossAppOptions) {
+		o.withRedis = true
 	}
 }
 
@@ -308,6 +317,7 @@ func configureOSSAppStack(t *testing.T, stack *Stack, cfg ossAppOptions) {
 	t.Helper()
 
 	if cfg.noviceOSSDefaults {
+		isolatedRedis := stack.API.Redis
 		novice := bootstrap.DefaultAllInOneConfig().ToAPIConfig()
 		novice.Env = "production"
 		novice.Security = bootstrap.SecurityConfig{
@@ -315,7 +325,11 @@ func configureOSSAppStack(t *testing.T, stack *Stack, cfg ossAppOptions) {
 			TransportMode: bootstrap.TransportModePrivateNetwork,
 		}
 		novice.DB = stack.DB.PoolConfig(dbtest.RoleAppTenant, testRolePoolMaxConns)
-		novice.Redis = redis.Config{}
+		if cfg.withRedis {
+			novice.Redis = isolatedRedis
+		} else {
+			novice.Redis = redis.Config{}
+		}
 		novice.Edge.TrustedOrigins = []string{defaultTestFrontendOrigin, defaultTestLoopbackOrigin}
 		novice.Edge.AllowLocalPlainHTTP = true
 		novice.IAM.PublicBaseURL = "http://localhost:18080"
@@ -650,7 +664,7 @@ func buildStackConfig(t *testing.T, testDB *dbtest.TestDatabase, redisCfg redis.
 	all.IAM.TOTPEncryptionKey = config.NewSecret("dev-only-totp-encryption-key-32bytes!")
 	all.IAM.OTPPepper = config.NewSecret(uuid.NewV4().String())
 	all.Security.PaginationCursor.EncryptionKey = config.NewSecret("dev-only-pagination-cursor-key-32b!")
-	all.Security.WorkspaceProcessRef.EncryptionKey = config.NewSecret("dev-only-workspace-process-ref-32b!")
+	all.Security.WorkspaceForwarding.EncryptionKey = config.NewSecret("dev-only-workspace-forwarding-32b!")
 	return Stack{
 		API:         all.ToAPIConfig(),
 		Migrator:    all.Migrator,

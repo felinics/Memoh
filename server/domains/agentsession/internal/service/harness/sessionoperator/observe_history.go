@@ -16,10 +16,15 @@ import (
 )
 
 func observedSettings(p domain.LlmSettingsSnapshotPayload) op.ObservedSettings {
-	return op.ObservedSettings{
+	out := op.ObservedSettings{
 		ProviderID: p.ProviderID, Protocol: p.Protocol, Model: p.Model,
 		ReasoningEffort: p.ReasoningEffort, ThinkingBudgetTokens: p.ThinkingBudgetTokens, ServiceTier: p.ServiceTier,
 	}
+	if p.Cwd != nil {
+		out.WorkspaceID = p.Cwd.EnvironmentID
+		out.WorkingDirectory = p.Cwd.Path
+	}
+	return out
 }
 
 func observedUsage(p domain.ProviderRequestLogPayload) *op.ObservedUsage {
@@ -35,7 +40,11 @@ func observedUsage(p domain.ProviderRequestLogPayload) *op.ObservedUsage {
 func observedTools(calls []domain.PendingToolCall) []op.ObservedTool {
 	tools := make([]op.ObservedTool, 0, len(calls))
 	for _, call := range calls {
-		tools = append(tools, op.ObservedTool{InstanceID: call.InstanceID, Name: call.Name})
+		tools = append(tools, op.ObservedTool{
+			InstanceID: call.InstanceID,
+			Name:       call.Name,
+			Title:      domain.ToolTitleFromArguments(call.Name, call.Arguments),
+		})
 	}
 	return tools
 }
@@ -51,7 +60,7 @@ func observeRecord(record domain.CommitRecord) *op.ObservedRecord {
 		}
 	case domain.UserMessagePayload:
 		if message, ok := content.(op.UserMessage); ok {
-			message.MessageID = observedMessageID(message.MessageID)
+			message.MessageID = turnview.CustomerMessageID(message.MessageID)
 			content = message
 		}
 	case domain.LlmSettingsSnapshotPayload:
@@ -61,7 +70,12 @@ func observeRecord(record domain.CommitRecord) *op.ObservedRecord {
 	case domain.PendingToolsSnapshotPayload:
 		out.Tools = observedTools(p.Calls)
 	case domain.CompletedToolPayload:
-		out.Tools = []op.ObservedTool{{InstanceID: p.Call.InstanceID, Name: p.Call.Name, IsError: p.Result.IsError}}
+		out.Tools = []op.ObservedTool{{
+			InstanceID: p.Call.InstanceID,
+			Name:       p.Call.Name,
+			Title:      domain.ToolTitleFromArguments(p.Call.Name, p.Call.Arguments),
+			IsError:    p.Result.IsError,
+		}}
 	case domain.ResumePayload:
 		out.ResumeReason = op.ResumeReason(p.Reason)
 	}
@@ -77,6 +91,10 @@ func (o *observer) History(ctx context.Context, q op.HistoryRange, fromEnd bool,
 	if err != nil {
 		return op.HistoryPage{}, err
 	}
+	return o.history(ctx, id, q, fromEnd, pageSize)
+}
+
+func (o *observer) history(ctx context.Context, id public.SessionID, q op.HistoryRange, fromEnd bool, pageSize int32) (op.HistoryPage, error) {
 	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
 	if err != nil {
 		return op.HistoryPage{}, err
@@ -108,13 +126,17 @@ func (o *observer) History(ctx context.Context, q op.HistoryRange, fromEnd bool,
 
 // Count counts stored matching parts, without loading or disclosing payloads.
 func (o *observer) Count(ctx context.Context, q op.HistoryRange) (op.HistoryHead, int64, error) {
-	var head op.HistoryHead
-	var count int64
 	id, err := authorizedSessionID(ctx, o.tenant, o.actor, q.ConversationID)
 	if err != nil {
-		return head, 0, err
+		return op.HistoryHead{}, 0, err
 	}
-	err = o.readRange(ctx, id, q, func(ctx context.Context, r db.Reader, session domain.Session, span store.CommitRange) error {
+	return o.count(ctx, id, q)
+}
+
+func (o *observer) count(ctx context.Context, id public.SessionID, q op.HistoryRange) (op.HistoryHead, int64, error) {
+	var head op.HistoryHead
+	var count int64
+	err := o.readRange(ctx, id, q, func(ctx context.Context, r db.Reader, session domain.Session, span store.CommitRange) error {
 		head = historyHead(session)
 		var readErr error
 		count, readErr = o.svc.store.CountCommitsInRange(ctx, r, store.CountCommitsParams{
@@ -127,13 +149,17 @@ func (o *observer) Count(ctx context.Context, q op.HistoryRange) (op.HistoryHead
 
 // Usage counts only the provider requests actually recorded in this range.
 func (o *observer) Usage(ctx context.Context, q op.HistoryRange) (op.HistoryHead, op.ConversationUsage, error) {
-	var head op.HistoryHead
-	var usage store.ConversationUsage
 	id, err := authorizedSessionID(ctx, o.tenant, o.actor, q.ConversationID)
 	if err != nil {
-		return head, op.ConversationUsage{}, err
+		return op.HistoryHead{}, op.ConversationUsage{}, err
 	}
-	err = o.readRange(ctx, id, q, func(ctx context.Context, r db.Reader, session domain.Session, span store.CommitRange) error {
+	return o.usage(ctx, id, q)
+}
+
+func (o *observer) usage(ctx context.Context, id public.SessionID, q op.HistoryRange) (op.HistoryHead, op.ConversationUsage, error) {
+	var head op.HistoryHead
+	var usage store.ConversationUsage
+	err := o.readRange(ctx, id, q, func(ctx context.Context, r db.Reader, session domain.Session, span store.CommitRange) error {
 		head = historyHead(session)
 		var readErr error
 		usage, readErr = o.svc.store.SumConversationUsage(ctx, r, o.tenant, session.ID, span.AfterCommitIndex, *span.UpToCommitIndex)
@@ -148,6 +174,10 @@ func (o *observer) Index(ctx context.Context, conversation string, expected *int
 	if err != nil {
 		return op.IndexPage{}, err
 	}
+	return o.index(ctx, id, expected, before, pageSize)
+}
+
+func (o *observer) index(ctx context.Context, id public.SessionID, expected *int64, before *public.CommitPos, pageSize int32) (op.IndexPage, error) {
 	if before != nil && expected == nil {
 		return op.IndexPage{}, turncontrol.Invalid("expected_revert_clock", apperr.ViolationRequired, "paging requires a history revision")
 	}

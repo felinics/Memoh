@@ -66,7 +66,7 @@ func lintDomainDir(root *os.Root, domainsDir, domain string, cfg Config) ([]Viol
 			return readErr
 		}
 		displayPath := filepath.ToSlash(filepath.Join(domainsDir, relPath))
-		isStoreQuery := strings.HasPrefix(relPath, domain+"/internal/store/queries/")
+		isStoreQuery := isDomainStoreQueryPath(domain, relPath)
 		violations = append(violations, lintDomainQueryFile(domain, string(rawBytes), displayPath, isStoreQuery, cfg)...)
 		return nil
 	})
@@ -74,6 +74,14 @@ func lintDomainDir(root *os.Root, domainsDir, domain string, cfg Config) ([]Viol
 		return nil, fmt.Errorf("walk domain %q: %w", domain, err)
 	}
 	return violations, nil
+}
+
+func isDomainStoreQueryPath(domain, relPath string) bool {
+	rest, ok := strings.CutPrefix(relPath, domain+"/internal/store/")
+	if !ok {
+		return false
+	}
+	return strings.HasPrefix(rest, "queries/") || strings.Contains(rest, "/queries/")
 }
 
 func lintDomainQueryFile(domain, sqlText, displayPath string, isStoreQuery bool, cfg Config) []Violation {

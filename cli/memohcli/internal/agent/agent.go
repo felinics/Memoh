@@ -1,0 +1,673 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"strings"
+	"uuid"
+
+	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
+)
+
+const (
+	maxFileInputBytes    = 256 << 10
+	flagAgent            = "agent"
+	flagResume           = "resume"
+	flagRevertClock      = "revert-clock"
+	flagMessageID        = "message-id"
+	flagExpectedTurnClk  = "expected-turn-clock"
+	fieldConversationID  = "conversation_id"
+	descConversationUUID = "Conversation UUID"
+	descRevertClock      = "Expected revert clock"
+	descMessageID        = "Idempotent message UUID"
+	descTurnClock        = "Expected turn clock (auto-fetched when omitted)"
+)
+
+// NewCommand builds the Kodex-aligned agent command group.
+func NewCommand(rt *runtime.Runtime) *clikit.Command {
+	observeClient := func(ctx context.Context, inv *clikit.Invocation) (agentsessionv1connect.AgentObservationServiceClient, error) {
+		rpc, err := rt.RPC(ctx, inv, true)
+		if err != nil {
+			return nil, err
+		}
+		return agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()), nil
+	}
+	readOnlyAuth := clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true})
+
+	cmd := &clikit.Command{
+		Name:  flagAgent,
+		Short: "Inspect and control agent conversations",
+	}
+	cmd.Add(
+		clikit.Unary("list", "List conversations", observeClient, agentsessionv1connect.AgentObservationServiceClient.ListConversations, readOnlyAuth),
+		statusCommand(rt),
+		readCommand(rt),
+		indexCommand(rt),
+		usageCommand(rt),
+		configCommand(rt),
+		renameCommand(rt),
+		textControlCommand(rt, "submit", "Submit a message to an existing conversation", "Message text", func(text string, req *agentsessionv1.SubmitControlRequest) {
+			req.Action = &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{Text: text}}
+		}),
+		textControlCommand(rt, "commit", "Record a progress note on a conversation", "Progress note text", func(text string, req *agentsessionv1.SubmitControlRequest) {
+			req.Action = &agentsessionv1.SubmitControlRequest_Progress{Progress: &agentsessionv1.ChatProgress{Text: text}}
+		}),
+		resumeCommand(rt),
+		stopCommand(rt),
+		compactCommand(rt),
+		revertCommand(rt),
+		forkCommand(rt),
+	)
+	return cmd
+}
+
+func statusCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "status",
+		Short: "Show conversation state, turn clock, and settings",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+				ConversationId: inv.String(flagAgent),
+			})
+			if err != nil {
+				return err
+			}
+			st := res.GetState()
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversationID, Value: inv.String(flagAgent)},
+					{Key: "turn_clock", Value: strconv.FormatInt(st.GetTurnClock(), 10)},
+					{Key: "revert_clock", Value: strconv.FormatInt(st.GetRevertClock(), 10)},
+					{Key: "head_commit_index", Value: strconv.FormatInt(st.GetHeadCommitIndex(), 10)},
+					{Key: "turn_open", Value: strconv.FormatBool(st.GetTurnOpen())},
+					{Key: "outcome", Value: st.GetOutcome().String()},
+				},
+			})
+		},
+	}
+}
+
+func readCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "read",
+		Short: "Read or count conversation history records",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagRevertClock, Type: clikit.FlagInt64, Description: descRevertClock},
+			{Name: "from", Type: clikit.FlagInt64, Description: "Inclusive lower commit index"},
+			{Name: "to", Type: clikit.FlagInt64, Description: "Inclusive upper commit index"},
+			{Name: "types", Type: clikit.FlagStringList, Description: "Filter by persisted commit types"},
+			{Name: "first", Type: clikit.FlagInt32, Description: "Read first N matching commit groups"},
+			{Name: "last", Type: clikit.FlagInt32, Description: "Read last N matching commit groups"},
+			{Name: "count", Type: clikit.FlagBool, Description: "Return only the matching record count"},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runRead(ctx, rt, inv)
+		},
+	}
+}
+
+func runRead(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	if inv.FlagSet("first") && inv.FlagSet("last") {
+		return clikit.Usagef("pass either --first or --last, not both")
+	}
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	rng := buildConversationRange(inv)
+	client := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn())
+	if inv.Bool("count") {
+		res, countErr := client.CountConversationHistory(ctx, &agentsessionv1.CountConversationHistoryRequest{Range: rng})
+		if countErr != nil {
+			return countErr
+		}
+		return inv.Print(clikit.Result{
+			Data: res,
+			View: clikit.Fields{
+				{Key: "count", Value: strconv.FormatInt(res.GetCount(), 10)},
+				{Key: "head_commit_index", Value: strconv.FormatInt(res.GetHeadCommitIndex(), 10)},
+				{Key: "revert_clock", Value: strconv.FormatInt(res.GetRevertClock(), 10)},
+			},
+		})
+	}
+	req := &agentsessionv1.GetConversationHistoryRequest{Range: rng}
+	if inv.FlagSet("first") {
+		req.PageSize = inv.Int32("first")
+	}
+	if inv.FlagSet("last") {
+		req.PageSize = inv.Int32("last")
+		req.FromEnd = true
+	}
+	res, histErr := client.GetConversationHistory(ctx, req)
+	if histErr != nil {
+		return histErr
+	}
+	return inv.Print(clikit.Result{Data: res})
+}
+
+func buildConversationRange(inv *clikit.Invocation) *agentsessionv1.ConversationRange {
+	rng := &agentsessionv1.ConversationRange{
+		ConversationId: inv.String(flagAgent),
+		CommitTypes:    inv.Strings("types"),
+	}
+	if inv.FlagSet(flagRevertClock) {
+		v := inv.Int64(flagRevertClock)
+		rng.ExpectedRevertClock = &v
+	}
+	if inv.FlagSet("from") && inv.Int64("from") > 0 {
+		rng.AfterCommitIndex = inv.Int64("from") - 1
+	}
+	if inv.FlagSet("to") {
+		v := inv.Int64("to")
+		rng.UpToCommitIndex = &v
+	}
+	return rng
+}
+
+func indexCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "index",
+		Short: "Read conversation anchor index",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagRevertClock, Type: clikit.FlagInt64, Description: descRevertClock},
+			{Name: "limit", Type: clikit.FlagInt32, Description: "Maximum number of anchors"},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			req := &agentsessionv1.GetConversationIndexRequest{
+				ConversationId: inv.String(flagAgent),
+				PageSize:       inv.Int32("limit"),
+			}
+			if inv.FlagSet(flagRevertClock) {
+				v := inv.Int64(flagRevertClock)
+				req.ExpectedRevertClock = &v
+			}
+			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationIndex(ctx, req)
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{Data: res})
+		},
+	}
+}
+
+func usageCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "usage",
+		Short: "Show aggregated token usage for a conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagRevertClock, Type: clikit.FlagInt64, Description: descRevertClock},
+			{Name: "from", Type: clikit.FlagInt64, Description: "Inclusive lower commit index"},
+			{Name: "to", Type: clikit.FlagInt64, Description: "Inclusive upper commit index"},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			req := &agentsessionv1.GetConversationUsageRequest{
+				ConversationId: inv.String(flagAgent),
+			}
+			if inv.FlagSet(flagRevertClock) {
+				v := inv.Int64(flagRevertClock)
+				req.ExpectedRevertClock = &v
+			}
+			if inv.FlagSet("from") && inv.Int64("from") > 0 {
+				req.AfterCommitIndex = inv.Int64("from") - 1
+			}
+			if inv.FlagSet("to") {
+				v := inv.Int64("to")
+				req.UpToCommitIndex = &v
+			}
+			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationUsage(ctx, req)
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: "request_count", Value: strconv.FormatInt(res.GetRequestCount(), 10)},
+					{Key: "input_tokens", Value: strconv.FormatInt(res.GetInputTokens(), 10)},
+					{Key: "output_tokens", Value: strconv.FormatInt(res.GetOutputTokens(), 10)},
+					{Key: "cached_tokens", Value: strconv.FormatInt(res.GetCachedTokens(), 10)},
+					{Key: "reasoning_tokens", Value: strconv.FormatInt(res.GetReasoningTokens(), 10)},
+					{Key: "total_tokens", Value: strconv.FormatInt(res.GetTotalTokens(), 10)},
+				},
+			})
+		},
+	}
+}
+
+func configCommand(rt *runtime.Runtime) *clikit.Command {
+	cmd := &clikit.Command{
+		Name:  "config",
+		Short: "Inspect or update conversation model configuration",
+	}
+	cmd.Add(configGetCommand(rt), configSetCommand(rt))
+	return cmd
+}
+
+func configGetCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "get",
+		Short: "Show current conversation model settings",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+				ConversationId: inv.String(flagAgent),
+			})
+			if err != nil {
+				return err
+			}
+			cfg := res.GetState().GetSettings()
+			return inv.Print(clikit.Result{
+				Data: cfg,
+				View: clikit.Fields{
+					{Key: "provider_id", Value: cfg.GetProviderId()},
+					{Key: "protocol", Value: cfg.GetProtocol()},
+					{Key: "model", Value: cfg.GetModel()},
+					{Key: "reasoning_effort", Value: cfg.GetReasoningEffort()},
+					{Key: "service_tier", Value: cfg.GetServiceTier()},
+				},
+			})
+		},
+	}
+}
+
+func configSetCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "set",
+		Short: "Update conversation model settings",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
+			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
+			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after applying settings (true|false)"},
+			{Name: "provider", Type: clikit.FlagString, Description: "LLM provider ID (llmp_...)"},
+			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
+			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
+			{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, Description: "Thinking budget tokens"},
+			{Name: "service-tier", Type: clikit.FlagString, Description: "Service tier"},
+			{Name: "workspace", Type: clikit.FlagString, Description: "Bind conversation to a workspace ID (wks_...)"},
+			{Name: "workdir", Type: clikit.FlagString, Description: "Working directory inside the bound workspace"},
+			{Name: "clear-workspace", Type: clikit.FlagBool, Description: "Unbind the conversation's workspace"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			cfg := buildChatConfig(inv)
+			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
+				req.Action = &agentsessionv1.SubmitControlRequest_Config{Config: cfg}
+			})
+		},
+	}
+}
+
+func buildChatConfig(inv *clikit.Invocation) *agentsessionv1.ChatConfig {
+	resume := inv.Bool(flagResume)
+	cfg := &agentsessionv1.ChatConfig{
+		ProviderId:     strings.TrimSpace(inv.String("provider")),
+		Model:          strings.TrimSpace(inv.String("model")),
+		Resume:         &resume,
+		ClearWorkspace: inv.Bool("clear-workspace"),
+	}
+	if inv.FlagSet("reasoning-effort") {
+		v := inv.String("reasoning-effort")
+		cfg.ReasoningEffort = &v
+	}
+	if inv.FlagSet("thinking-budget-tokens") {
+		v := inv.Int32("thinking-budget-tokens")
+		cfg.ThinkingBudgetTokens = &v
+	}
+	if inv.FlagSet("service-tier") {
+		v := inv.String("service-tier")
+		cfg.ServiceTier = &v
+	}
+	if inv.FlagSet("workspace") {
+		v := strings.TrimSpace(inv.String("workspace"))
+		cfg.WorkspaceId = &v
+	}
+	if inv.FlagSet("workdir") {
+		v := inv.String("workdir")
+		cfg.WorkingDirectory = &v
+	}
+	return cfg
+}
+
+func renameCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "rename",
+		Short: "Rename a conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: "name", Type: clikit.FlagString, Required: true, Description: "New conversation title"},
+		},
+		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).RenameConversation(ctx, &agentsessionv1.RenameConversationRequest{
+				ConversationId: inv.String(flagAgent),
+				Title:          inv.String("name"),
+			})
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversationID, Value: inv.String(flagAgent)},
+					{Key: "title", Value: inv.String("name")},
+				},
+			})
+		},
+	}
+}
+
+func revertCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "revert",
+		Short: "Rewind an idle conversation to a commit index",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: "until-exclusive", Type: clikit.FlagInt64, Required: true, Description: "Keep commits strictly before this index (1-based)"},
+			{Name: "expected-revert-clock", Type: clikit.FlagInt64, Description: "Expected revert clock (auto-fetched when omitted)"},
+			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after reverting (true|false)"},
+		},
+		Annotations: clikit.Annotations{Destructive: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			untilExcl := inv.Int64("until-exclusive")
+			if untilExcl < 1 {
+				return clikit.Usagef("--until-exclusive must be >= 1")
+			}
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			convID := inv.String(flagAgent)
+			revertClock := inv.Int64("expected-revert-clock")
+			if !inv.FlagSet("expected-revert-clock") {
+				stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+					ConversationId: convID,
+				})
+				if stErr != nil {
+					return stErr
+				}
+				revertClock = stRes.GetState().GetRevertClock()
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).RevertConversation(ctx, &agentsessionv1.RevertConversationRequest{
+				ConversationId:      convID,
+				ExpectedRevertClock: revertClock,
+				TargetCommitIndex:   untilExcl - 1,
+				Resume:              inv.Bool(flagResume),
+			})
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{Data: res})
+		},
+	}
+}
+
+func forkCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "fork",
+		Short: "Fork an idle conversation into a new independent conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: "Source conversation UUID"},
+			{Name: "target", Type: clikit.FlagString, Description: "Target conversation UUID (auto-generated UUIDv7 when omitted)"},
+			{Name: "expected-revert-clock", Type: clikit.FlagInt64, Description: "Expected revert clock (auto-fetched when omitted)"},
+			{Name: "commit-index", Type: clikit.FlagInt64, Description: "Optional inclusive commit index to fork through"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			convID := inv.String(flagAgent)
+			targetID := strings.TrimSpace(inv.String("target"))
+			if targetID == "" {
+				targetID = uuid.NewV7().String()
+			}
+			revertClock := inv.Int64("expected-revert-clock")
+			if !inv.FlagSet("expected-revert-clock") {
+				stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+					ConversationId: convID,
+				})
+				if stErr != nil {
+					return stErr
+				}
+				revertClock = stRes.GetState().GetRevertClock()
+			}
+			req := &agentsessionv1.ForkConversationRequest{
+				ConversationId:       convID,
+				TargetConversationId: targetID,
+				ExpectedRevertClock:  revertClock,
+			}
+			if inv.FlagSet("commit-index") {
+				v := inv.Int64("commit-index")
+				req.TargetCommitIndex = &v
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).ForkConversation(ctx, req)
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversationID, Value: res.GetConversationId()},
+				},
+			})
+		},
+	}
+}
+
+func textControlCommand(rt *runtime.Runtime, name, short, msgDesc string, setAction func(string, *agentsessionv1.SubmitControlRequest)) *clikit.Command {
+	return &clikit.Command{
+		Name:  name,
+		Short: short,
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
+			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
+			{Name: "message", Type: clikit.FlagString, Description: msgDesc},
+			{Name: "file", Type: clikit.FlagString, Description: "Read text from a local file"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			text, err := readMessageInput(inv)
+			if err != nil {
+				return err
+			}
+			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
+				setAction(text, req)
+			})
+		},
+	}
+}
+
+func resumeCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  flagResume,
+		Short: "Resume a paused conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
+			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
+				req.Action = &agentsessionv1.SubmitControlRequest_Resume{Resume: &agentsessionv1.ChatResume{}}
+			})
+		},
+	}
+}
+
+func stopCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "stop",
+		Short: "Stop an active turn in a conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: "Active message UUID to stop"},
+			{Name: "failure-message", Type: clikit.FlagString, Description: "Optional explicit failure notice"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			convID := inv.String(flagAgent)
+			req := &agentsessionv1.StopTurnRequest{
+				ConversationId: convID,
+				MessageId:      strings.TrimSpace(inv.String(flagMessageID)),
+			}
+			if inv.FlagSet("failure-message") {
+				v := inv.String("failure-message")
+				req.FailureMessage = &v
+			}
+			if req.GetMessageId() == "" {
+				stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+					ConversationId: convID,
+				})
+				if stErr != nil {
+					return stErr
+				}
+				st := stRes.GetState()
+				if st.GetActiveMessageId() != "" {
+					req.MessageId = st.GetActiveMessageId()
+				} else {
+					req.TargetTurn = &agentsessionv1.SessionTurnTarget{
+						RevertClock: st.GetRevertClock(),
+						TurnClock:   st.GetTurnClock(),
+					}
+				}
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Message("Stop requested for conversation " + convID),
+			})
+		},
+	}
+}
+
+func compactCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "compact",
+		Short: "Compact conversation history",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
+			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
+			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after compaction (true|false)"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			resume := inv.Bool(flagResume)
+			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
+				req.Action = &agentsessionv1.SubmitControlRequest_Compact{Compact: &agentsessionv1.ChatCompact{Resume: &resume}}
+			})
+		},
+	}
+}
+
+func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, setAction func(*agentsessionv1.SubmitControlRequest)) error {
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	convID := inv.String(flagAgent)
+	msgID := strings.TrimSpace(inv.String(flagMessageID))
+	if msgID == "" {
+		msgID = uuid.NewV7().String()
+	}
+	var clock int64
+	if inv.FlagSet(flagExpectedTurnClk) {
+		clock = inv.Int64(flagExpectedTurnClk)
+	} else {
+		stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+			ConversationId: convID,
+		})
+		if stErr != nil {
+			return stErr
+		}
+		clock = stRes.GetState().GetTurnClock()
+	}
+	req := &agentsessionv1.SubmitControlRequest{
+		ConversationId:    convID,
+		MessageId:         msgID,
+		ExpectedTurnClock: clock,
+	}
+	setAction(req)
+	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SubmitControl(ctx, req)
+	if err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: fieldConversationID, Value: res.GetConversationId()},
+			{Key: "message_id", Value: res.GetMessageId()},
+		},
+	})
+}
+
+func readMessageInput(inv *clikit.Invocation) (string, error) {
+	hasMsg := inv.FlagSet("message")
+	hasFile := inv.FlagSet("file")
+	if hasMsg == hasFile {
+		return "", clikit.Usagef("pass exactly one of --message or --file")
+	}
+	if hasMsg {
+		v := inv.String("message")
+		if strings.TrimSpace(v) == "" {
+			return "", clikit.Usagef("--message must not be empty")
+		}
+		return v, nil
+	}
+	data, err := os.ReadFile(inv.String("file"))
+	if err != nil {
+		return "", clikit.Usagef("read --file: %v", err)
+	}
+	if len(data) == 0 || len(data) > maxFileInputBytes || strings.TrimSpace(string(data)) == "" {
+		return "", clikit.Usagef("--file is empty or exceeds maximum length")
+	}
+	return string(data), nil
+}

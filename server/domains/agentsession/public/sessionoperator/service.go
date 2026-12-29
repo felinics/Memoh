@@ -22,10 +22,28 @@ type Service interface {
 	WatchTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message, after string, emit func(Event) error) (Settlement, error)
 	// StopTurn cancels the named turn, or fails it with a caller-supplied message.
 	StopTurn(ctx context.Context, tenant, actor uuid.UUID, conversation, message string, failure *string) error
+	// StopTurnTarget cancels or explicitly fails one parked or active turn identified by revision and turn clock.
+	StopTurnTarget(ctx context.Context, tenant, actor uuid.UUID, conversation string, target TurnTarget, failure *string) error
 	// GetConversation reads a history window, checked input receipts and current state.
 	GetConversation(ctx context.Context, tenant, actor uuid.UUID, req ConversationRequest) (Conversation, error)
 	// GetChatWork expands a bounded span referenced by a visible history item.
 	GetChatWork(ctx context.Context, tenant, actor uuid.UUID, req WorkRequest) (WorkPage, error)
+	// RevertConversation truncates an idle conversation back to a previous commit group.
+	RevertConversation(ctx context.Context, tenant, actor uuid.UUID, req RevertRequest) (Observation, error)
+	// ForkConversation clones an idle conversation prefix into a new conversation.
+	ForkConversation(ctx context.Context, tenant, actor uuid.UUID, req ForkRequest) (ForkResult, error)
+	// CancelPendingInput removes one unconsumed queued user message from the active turn queue.
+	CancelPendingInput(ctx context.Context, tenant, actor uuid.UUID, conversation, message string) (bool, error)
+	// RenameConversation sets or clears a custom title for an owned conversation.
+	RenameConversation(ctx context.Context, tenant, actor uuid.UUID, conversation, title string) error
+	// SetConversationArchived archives or unarchives an owned conversation.
+	SetConversationArchived(ctx context.Context, tenant, actor uuid.UUID, conversation string, archived bool) error
+	// DeleteConversation permanently deletes an idle owned conversation.
+	DeleteConversation(ctx context.Context, tenant, actor uuid.UUID, conversation string) error
+	// UploadAttachment validates and stores one image or file attachment for the active tenant.
+	UploadAttachment(ctx context.Context, in UploadAttachmentInput) (Attachment, error)
+	// GetAttachment downloads a tenant-owned attachment or workspace media image by storage_key.
+	GetAttachment(ctx context.Context, tenant, actor uuid.UUID, storageKey string) (AttachmentData, error)
 	// Observer binds subsequent directory and history reads to the current customer.
 	Observer(ctx context.Context, tenant, actor uuid.UUID) (Observer, error)
 }
@@ -35,6 +53,8 @@ type Service interface {
 type Observer interface {
 	// ListConversations pages through this customer's conversations using an opaque token.
 	ListConversations(ctx context.Context, pageSize int32, token string) (ConversationPage, error)
+	// ListConversationsFiltered pages through this customer's conversations, optionally including archived ones.
+	ListConversationsFiltered(ctx context.Context, pageSize int32, token string, includeArchived bool) (ConversationPage, error)
 	// Observe emits replacement snapshots, starting with the current state.
 	Observe(ctx context.Context, conversation string, emit func(Observation) error) error
 	// State reads one observation without subscribing to further changes.

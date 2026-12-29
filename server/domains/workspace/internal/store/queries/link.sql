@@ -4,7 +4,7 @@ VALUES ($1, $2)
 ON CONFLICT (tenant_id, workspace_id) DO NOTHING;
 
 -- name: LockWorkspaceRuntime :one
-SELECT tenant_id, workspace_id, current_instance_id, epoch_counter, connection_generation
+SELECT current_instance_id, connection_generation
 FROM public.ws_workspace_runtime
 WHERE tenant_id = $1 AND workspace_id = $2
 FOR UPDATE;
@@ -20,8 +20,8 @@ FROM public.ws_daemon_instances
 WHERE tenant_id = $1 AND workspace_id = $2;
 
 -- name: InsertDaemonInstance :exec
-INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence, created_at)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO public.ws_daemon_instances (tenant_id, workspace_id, instance_id, boot_sequence)
+VALUES ($1, $2, $3, $4);
 
 -- name: AdoptDaemonInstance :one
 UPDATE public.ws_workspace_runtime

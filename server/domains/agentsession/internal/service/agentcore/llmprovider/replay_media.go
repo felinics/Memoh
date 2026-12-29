@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -15,30 +15,21 @@ import (
 )
 
 const (
-	textPartKind  = "text"
-	responseImage = "input_image"
-	responseFile  = "input_file"
+	textPartKind   = "text"
+	responseImage  = "input_image"
+	responseFile   = "input_file"
+	mediaKindAudio = "audio"
+	mediaKindVideo = "video"
+	mediaKindFile  = "file"
 )
 
-// Track storage keys by source coordinate and projected window index so
-// identical resolved URLs and direct URLs never collapse into one lookup.
+// Track storage keys by projected window index so identical resolved URLs and
+// direct URLs never collapse into one lookup.
 type mediaKeys struct {
-	urls          map[string]string
-	bySource      map[public.CommitPos]map[int]map[int]string
 	byIndex       map[int]map[int]string
-	origin        string
+	sources       map[int]*domain.ReplaySourcePos
+	origins       map[int]string
 	portableTools map[int]bool
-}
-
-// Keys are indexed by content part within a single retained item.
-type retainedMedia struct {
-	Keys         map[int]string `json:"storage_keys,omitzero"`
-	Origin       string         `json:"origin,omitzero"`
-	PortableTool bool           `json:"portable_tool,omitzero"`
-	Item         jsontext.Value `json:"item"`
-	pos          public.CommitPos
-	item         int
-	target       *jsontext.Value
 }
 
 // Only these Responses fields carry media. Preserve all other fields verbatim.
@@ -53,21 +44,125 @@ type responseMediaPart struct {
 	Extra    jsontext.Value `json:",embed"`
 }
 
-func (m *mediaKeys) recordSource(pos public.CommitPos, item, part int, key string) {
-	if m.bySource == nil {
-		m.bySource = make(map[public.CommitPos]map[int]map[int]string)
+func messageParts(payload domain.CommitPayload) []domain.MessagePart {
+	switch p := payload.(type) {
+	case domain.UserMessagePayload:
+		return p.Parts
+	case domain.ImEventPayload:
+		return p.Parts
+	case domain.CompletedToolPayload:
+		return p.Result.Parts
+	case domain.AssistantCommentaryPayload:
+		return p.Parts
+	case domain.AssistantFinalPayload:
+		return p.Parts
+	default:
+		return nil
 	}
-	items := m.bySource[pos]
-	if items == nil {
-		items = make(map[int]map[int]string)
-		m.bySource[pos] = items
+}
+
+func messageMediaKeys(payload domain.CommitPayload) map[int]string {
+	parts := messageParts(payload)
+	if len(parts) == 0 {
+		return nil
 	}
-	parts := items[item]
-	if parts == nil {
-		parts = make(map[int]string)
-		items[item] = parts
+	partIdx := 0
+	if _, isIM := payload.(domain.ImEventPayload); isIM {
+		// IM events prepend a synthesized header text part at index 0.
+		partIdx = 1
 	}
-	parts[part] = key
+	var keys map[int]string
+	for i := range parts {
+		part := &parts[i]
+		if part.Text != "" {
+			partIdx++
+		}
+		if part.Type == domain.MessagePartTypeText {
+			continue
+		}
+		if part.StorageKey != "" {
+			if keys == nil {
+				keys = make(map[int]string)
+			}
+			keys[partIdx] = part.StorageKey
+		}
+		partIdx++
+	}
+	return keys
+}
+
+func (m *mediaKeys) bindItem(pos public.CommitPos, srcItem, dstItem int, item llm.InputItem, partKeys map[int]string, partMap map[int]int) error {
+	if len(partKeys) == 0 {
+		return nil
+	}
+	mappedKeys := partKeys
+	if partMap != nil {
+		mappedKeys = make(map[int]string, len(partKeys))
+		for oldIdx, key := range partKeys {
+			newIdx, ok := partMap[oldIdx]
+			if !ok {
+				return fmt.Errorf("dropped media reference at commit %d:%d item %d part %d", pos.CommitIndex, pos.PartIndex, srcItem, oldIdx)
+			}
+			mappedKeys[newIdx] = key
+		}
+	}
+	visited := 0
+	if _, err := mapMedia(item, func(partIdx int, url string) (string, error) {
+		if _, ok := mappedKeys[partIdx]; ok {
+			visited++
+		}
+		return url, nil
+	}); err != nil {
+		return err
+	}
+	if visited != len(mappedKeys) {
+		return fmt.Errorf("unmatched media reference at commit %d:%d item %d", pos.CommitIndex, pos.PartIndex, srcItem)
+	}
+	if m == nil {
+		return nil
+	}
+	if m.byIndex == nil {
+		m.byIndex = make(map[int]map[int]string)
+	}
+	dst := m.byIndex[dstItem]
+	if dst == nil {
+		dst = make(map[int]string, len(mappedKeys))
+		m.byIndex[dstItem] = dst
+	}
+	maps.Copy(dst, mappedKeys)
+	return nil
+}
+
+func (m *mediaKeys) captureHistory(index int, raw map[int]string) {
+	if m == nil || len(raw) == 0 {
+		return
+	}
+	if m.byIndex == nil {
+		m.byIndex = make(map[int]map[int]string)
+	}
+	keys := make(map[int]string, len(raw))
+	for part, key := range raw {
+		keys[part+1] = key
+	}
+	m.byIndex[index] = keys
+}
+
+func (m *mediaKeys) captureRetained(pos public.CommitPos, src, dst int, proj projectedItem, keys map[int]string) error {
+	if m != nil {
+		if proj.source != nil {
+			m.sources[dst] = proj.source
+		}
+		if proj.origin != "" {
+			m.origins[dst] = proj.origin
+		}
+	}
+	return m.bindItem(pos, src, dst, proj.item, keys, proj.partMap)
+}
+
+func (m *mediaKeys) clearNonNativeOrigin(i int, next llm.InputItem) {
+	if m != nil && !nativeItem(next) {
+		delete(m.origins, i)
+	}
 }
 
 func (m *mediaKeys) encodeRetained(items []llm.InputItem, start int) ([]jsontext.Value, error) {
@@ -76,59 +171,23 @@ func (m *mediaKeys) encodeRetained(items []llm.InputItem, start int) ([]jsontext
 		keys := m.byIndex[start+i]
 		if len(keys) != 0 {
 			var err error
-			item, err = stripItemMedia(item, keys, m.urls, start+i)
+			item, err = stripItemMedia(item, keys, start+i)
 			if err != nil {
 				return nil, err
 			}
-		}
-		raw, err := encodeItem(item)
-		if err != nil {
-			return nil, err
 		}
 		_, tool := m.portableTools[start+i]
-		ref := retainedMedia{Keys: keys, Item: raw, PortableTool: tool}
-		if nativeItem(item) {
-			ref.Origin = m.origin
+		ref := domain.RetainedItem{StorageKeys: keys, Item: item, PortableTool: tool, SourcePos: m.sources[start+i]}
+		if nativeItem(item) && !tool {
+			ref.Origin = m.origins[start+i]
 		}
-		if len(keys) != 0 || ref.Origin != "" || tool {
-			raw, err = json.Marshal(ref)
-			if err != nil {
-				return nil, err
-			}
+		raw, err := domain.EncodeRetainedItem(ref)
+		if err != nil {
+			return nil, err
 		}
 		out[i] = raw
 	}
 	return out, nil
-}
-
-func (ref retainedMedia) restore(urls map[string]string) error {
-	decoded, err := domain.DecodeRetainedItem(ref.Item)
-	if err != nil {
-		return err
-	}
-	item, err := mapMedia(decoded, func(index int, url string) (string, error) {
-		if key, ok := ref.Keys[index]; ok {
-			delete(ref.Keys, index)
-			return urls[key], nil
-		}
-		return url, nil
-	})
-	if err != nil {
-		return err
-	}
-	if len(ref.Keys) != 0 {
-		return errors.New("unmatched media reference in retained item")
-	}
-	ref.Item, err = encodeItem(item)
-	if err != nil {
-		return err
-	}
-	*ref.target = ref.Item
-	if ref.Origin != "" || ref.PortableTool {
-		ref.Keys = nil
-		*ref.target, err = json.Marshal(ref)
-	}
-	return err
 }
 
 func (p *responseMediaPart) mapURL(index int, resolve func(int, string) (string, error)) (bool, error) {
@@ -159,15 +218,11 @@ func (p *responseMediaPart) mapURL(index int, resolve func(int, string) (string,
 	return false, nil
 }
 
-func stripItemMedia(item llm.InputItem, refs map[int]string, urls map[string]string, itemIdx int) (llm.InputItem, error) {
+func stripItemMedia(item llm.InputItem, refs map[int]string, itemIdx int) (llm.InputItem, error) {
 	visited := 0
 	stable, err := mapMedia(item, func(partIdx int, url string) (string, error) {
-		key, ok := refs[partIdx]
-		if !ok {
+		if _, ok := refs[partIdx]; !ok {
 			return url, nil
-		}
-		if urls[key] != "" && url != urls[key] {
-			return "", fmt.Errorf("media reference mismatch at item %d part %d", itemIdx, partIdx)
 		}
 		visited++
 		return "", nil
@@ -196,27 +251,9 @@ func checkpointRetained(payload domain.CommitPayload) []jsontext.Value {
 	}
 }
 
-func storedMedia(record domain.CommitRecord) ([]retainedMedia, error) {
-	values := checkpointRetained(record.Payload)
-	var refs []retainedMedia
-	for i, value := range values {
-		var ref retainedMedia
-		if err := json.Unmarshal(value, &ref); err != nil {
-			return nil, err
-		}
-		if len(ref.Keys) != 0 {
-			ref.pos = record.Pos()
-			ref.item = i
-			ref.target = &values[i]
-			refs = append(refs, ref)
-		}
-	}
-	return refs, nil
-}
-
 func partURL(part llm.ContentPart) string {
 	if part.Data != "" {
-		if strings.HasPrefix(part.Data, "data:") {
+		if len(part.Data) >= 5 && strings.EqualFold(part.Data[:5], "data:") {
 			return part.Data
 		}
 		mime := cmp.Or(strings.TrimSpace(part.MIMEType), "application/octet-stream")

@@ -195,7 +195,18 @@ func (p *Pool) WithinTenantRead(
 	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
+	return p.withinScopedRead(ctx, tenantReadSpec(tenantID, nil), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
+		return fn(txCtx, raw.NewTenantReader(dbtx))
+	})
+}
+
+func (p *Pool) withinTenantReadOpts(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	opts *TxOptions,
+	fn func(ctx context.Context, r Reader) error,
+) error {
+	return p.withinScopedRead(ctx, tenantReadSpec(tenantID, opts), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
@@ -205,12 +216,12 @@ func (p *Pool) singleTenantRead(
 	tenantID uuid.UUID,
 	fn func(ctx context.Context, r Reader) error,
 ) error {
-	return p.withinScopedSingleRead(ctx, tenantReadSpec(tenantID), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
+	return p.withinScopedSingleRead(ctx, tenantReadSpec(tenantID, nil), func(txCtx context.Context, dbtx raw.BatchDBTX) error {
 		return fn(txCtx, raw.NewTenantReader(dbtx))
 	})
 }
 
-func tenantReadSpec(tenantID uuid.UUID) scopedTxSpec {
+func tenantReadSpec(tenantID uuid.UUID, opts *TxOptions) scopedTxSpec {
 	var preErr error
 	if tenantID == uuid.Nil() {
 		preErr = ErrInvalidTenantID
@@ -220,6 +231,7 @@ func tenantReadSpec(tenantID uuid.UUID) scopedTxSpec {
 		spanAttrs:  []attribute.KeyValue{attribute.String(attrTenantID, tenantID.String())},
 		preErr:     preErr,
 		accessMode: pgx.ReadOnly,
+		opts:       opts,
 		tenantID:   tenantID.String(),
 		setupLabel: "set tenant_id config",
 	}

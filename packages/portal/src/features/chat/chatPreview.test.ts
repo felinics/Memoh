@@ -1,10 +1,10 @@
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
-import { AgentChatService, ChatOutcome, ConversationStateSchema } from '@memoh/api-sdk';
+import { AgentChatService, AgentStreamService, ChatOutcome, ConversationStateSchema } from '@memoh/api-sdk';
 import { describe, expect, it } from 'vitest';
 import type { ConversationView } from './chatHistory';
 import { applyUpdate, preview, savedRows, subscription, transcript } from './chatTurn';
 
-const frame = AgentChatService.method.watchTurn.output;
+const frame = AgentStreamService.method.watchTurn.output;
 const conversation = AgentChatService.method.getConversation.output;
 const messageId = 'owner';
 
@@ -31,6 +31,20 @@ function stream(draft?: string) {
 }
 
 describe('chat preview boundaries', () => {
+  it('projects disjoint requests independently of later progress', () => {
+    const { send, read } = stream();
+    const parts = Array.from({ length: 5 }, (_, i) => {
+      const part = stream();
+      const delta = { requestBaseCommitIndex: BigInt(i * 2), event: { case: 'textDelta', value: 'x' } } as const;
+      send(i + 1, delta);
+      part.send(i + 1, delta);
+      return part;
+    });
+    for (let head = 0n; head <= BigInt(parts.length * 2); head++) {
+      expect(read(head)).toEqual(parts.flatMap((part) => part.read(head)));
+    }
+  });
+
   it('removes only recorded echoes when the original input has left the window', () => {
     const { send, read } = stream('same text');
     send(1, { event: { case: 'textDelta', value: 'old preview' } });
@@ -108,7 +122,8 @@ describe('chat preview boundaries', () => {
         { content: { case: 'tool', value: call } },
       ],
     });
-    expect(pending.map((row) => row.key)).toEqual(['6:0', 'tool:call', 'reply:owner:2:0']);
+    expect(pending.map((row) => row.key)).toEqual(['group:6:0', 'tool:call', 'reply:owner:2:0']);
+    expect(pending[0].pos).toMatchObject({ commitIndex: 6n, partIndex: 0 });
     expect(pending[1].content.value).toMatchObject({ instanceId: 'call', resultJson: '{}' });
     expect(read(10n).map((row) => row.content.value)).toEqual(['after tool']);
   });

@@ -3,14 +3,70 @@ package wire
 import (
 	"context"
 	"errors"
+	"net/http"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/tmaxmax/go-sse"
-
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 )
+
+type idleTransport struct{ body *blockingReadCloser }
+
+func (tr idleTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"text/event-stream"}},
+		Body:       tr.body,
+	}, nil
+}
+
+func idleStream(t *testing.T, timeout time.Duration, body *blockingReadCloser, cfg llm.ProtocolConfig, onEvent func(llm.StreamEvent) error) (llm.StreamResult, error) {
+	t.Helper()
+	exec := NewExecutor(Options{HTTPClient: &http.Client{Transport: idleTransport{body}}, StreamIdleTimeout: timeout})
+	target := domain.ResolvedTarget{
+		Endpoint:     domain.ResolvedEndpoint{Protocol: cfg.Protocol(), BaseURL: "https://provider.invalid", DefaultModel: "test-model"},
+		Capabilities: llm.CapabilitiesFor(cfg),
+		Credential:   spi.NoCredential(),
+	}
+	var req llm.StreamRequest
+	if cfg.Protocol() == llm.ProtocolDeepSeekResponses {
+		req.ReasoningEffort = llm.ReasoningEffortHigh
+	}
+	return exec.Stream(t.Context(), target, req, onEvent)
+}
+
+func TestSSEPartitionAndTerminalInvariance(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		read := func(chunks ...string) (llm.StreamResult, []llm.StreamEvent) {
+			body := newBlockingReadCloser()
+			for _, chunk := range chunks {
+				body.chunks <- []byte(chunk)
+			}
+			var events []llm.StreamEvent
+			res, err := idleStream(t, time.Second, body, llm.ChatCompletionsConfig{}, func(ev llm.StreamEvent) error {
+				events = append(events, ev)
+				return nil
+			})
+			if err != nil || res.FinishReason == "" {
+				t.Fatalf("incomplete stream: %+v, %v", res, err)
+			}
+			return res, events
+		}
+		const stream = `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\ndata: [DONE]\n\n"
+		want, events := read(stream)
+		for i := 1; i < len(stream); i++ {
+			got, split := read(stream[:i], stream[i:]+stream)
+			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(split, events) {
+				t.Fatalf("split at byte %d: (%+v, %+v), want (%+v, %+v)", i, got, split, want, events)
+			}
+		}
+	})
+}
 
 func TestSSEIdleTimeoutWithoutProgress(t *testing.T) {
 	t.Parallel()
@@ -25,20 +81,21 @@ func TestSSEIdleTimeoutWithoutProgress(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				body := newBlockingReadCloser()
-				exec := Executor{streamIdleTimeout: 2 * time.Second}
+				const timeout = 2 * time.Second
 				start := time.Now()
 				for _, delay := range []time.Duration{750 * time.Millisecond, 1500 * time.Millisecond} {
 					time.AfterFunc(delay, func() { body.chunks <- []byte(tc.chunk) })
 				}
-				err := exec.readSSEStream(t.Context(), llm.ProtocolMessages, body, start, nil, func(time.Duration) {
+				res, err := idleStream(t, timeout, body, llm.MessagesConfig{}, nil)
+				if res.TTFT != 0 {
 					t.Error("keepalive counted as first event")
-				}, func(sse.Event) error { return nil })
+				}
 				pe, ok := errors.AsType[*llm.ProtocolError](err)
 				if !ok || pe.Code != codeStreamIdleTimeout || !pe.Retryable || !pe.OutcomeUncertain || !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("expected uncertain retryable idle timeout, got %v", err)
 				}
-				if elapsed := time.Since(start); elapsed != exec.streamIdleTimeout {
-					t.Fatalf("timed out after %v, want %v", elapsed, exec.streamIdleTimeout)
+				if elapsed := time.Since(start); elapsed != timeout {
+					t.Fatalf("timed out after %v, want %v", elapsed, timeout)
 				}
 			})
 		})
@@ -49,29 +106,28 @@ func TestSSEIdleTimeoutResetsOnProgressAndExcludesConsumer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		body := newBlockingReadCloser()
-		exec := Executor{streamIdleTimeout: 2 * time.Second}
-		send := func(data string) {
-			time.AfterFunc(1500*time.Millisecond, func() { body.chunks <- []byte("data: " + data + "\n\n") })
-		}
-		send(`{"type":"message_start"}`)
-		var events, first int
-		err := exec.readSSEStream(t.Context(), llm.ProtocolMessages, body, time.Now(), nil, func(time.Duration) {
-			first++
-		}, func(ev sse.Event) error {
-			events++
-			if ev.Data == sseDoneToken {
-				return errStreamDone
+		for i, data := range []string{
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}}`,
+			`{"type":"content_block_stop","index":0}`,
+			`{"type":"message_stop"}`,
+		} {
+			delay := time.Duration(i+1) * 1500 * time.Millisecond
+			if i >= 2 {
+				delay += 3 * time.Second
 			}
-			time.Sleep(3 * time.Second)
-			if events == 1 {
-				send(`{"type":"message_delta"}`)
-			} else {
-				send(sseDoneToken)
+			time.AfterFunc(delay, func() { body.chunks <- []byte("data: " + data + "\n\n") })
+		}
+		var events int
+		res, err := idleStream(t, 2*time.Second, body, llm.MessagesConfig{}, func(ev llm.StreamEvent) error {
+			events++
+			if _, ok := ev.(llm.TextDeltaEvent); ok {
+				time.Sleep(3 * time.Second)
 			}
 			return nil
 		})
-		if err != nil || events != 3 || first != 1 {
-			t.Fatalf("got err=%v, events=%d, first callbacks=%d; want nil, 3, 1", err, events, first)
+		if err != nil || events != 3 || res.TTFT != 1500*time.Millisecond || res.Elapsed != 9*time.Second {
+			t.Fatalf("result=%+v err=%v events=%d", res, err, events)
 		}
 	})
 }
@@ -80,18 +136,19 @@ func TestSSEIdleTimeoutKeepsRemainingBudgetAcrossPing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		body := newBlockingReadCloser()
-		exec := Executor{streamIdleTimeout: 2 * time.Second}
 		start := time.Now()
-		time.AfterFunc(time.Second, func() { body.chunks <- []byte("data: {\"type\":\"message_start\"}\n\n") })
-		time.AfterFunc(2*time.Second, func() { body.chunks <- []byte("event: ping\ndata: {}\n\n") })
-		err := exec.readSSEStream(t.Context(), llm.ProtocolMessages, body, start, nil, nil, func(ev sse.Event) error {
-			if ev.Type == "ping" {
+		time.AfterFunc(time.Second, func() { body.chunks <- []byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n") })
+		time.AfterFunc(2*time.Second, func() {
+			body.chunks <- []byte("event: ping\ndata: {\"choices\":[{\"delta\":{\"content\":\"y\"}}]}\n\n")
+		})
+		res, err := idleStream(t, 2*time.Second, body, llm.ChatCompletionsConfig{}, func(ev llm.StreamEvent) error {
+			if ev == (llm.TextDeltaEvent{OutputIndex: 1, Text: "y"}) {
 				time.Sleep(3 * time.Second)
 			}
 			return nil
 		})
 		// One second to first progress, two seconds of reads, three seconds in the handler.
-		if elapsed := time.Since(start); elapsed != 6*time.Second || !errors.Is(err, context.DeadlineExceeded) {
+		if elapsed := time.Since(start); elapsed != 6*time.Second || res.TTFT != time.Second || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("got %v after %v, want idle timeout after 6s", err, elapsed)
 		}
 	})
@@ -110,7 +167,6 @@ func TestSSEIdleTimeoutRequiresInteractionStatusChange(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				body := newBlockingReadCloser()
-				exec := Executor{streamIdleTimeout: defaultStreamIdleTimeout}
 				start := time.Now()
 				body.chunks <- []byte(`data: {"event_type":"interaction.created","interaction":{"status":"` + tc.initial + `"}}` + "\n\n")
 				const update = `data: {"event_type":"interaction.status_update","status":"in_progress"}`
@@ -122,9 +178,9 @@ func TestSSEIdleTimeoutRequiresInteractionStatusChange(t *testing.T) {
 				} {
 					time.AfterFunc(time.Duration(i+1)*20*time.Second, func() { body.chunks <- []byte(frame + "\n\n") })
 				}
-				err := exec.readSSEStream(t.Context(), llm.ProtocolGeminiInteractions, body, start, nil, nil, func(sse.Event) error { return nil })
-				want := tc.progressAt + exec.streamIdleTimeout
-				if elapsed := time.Since(start); elapsed != want || !errors.Is(err, context.DeadlineExceeded) {
+				res, err := idleStream(t, defaultStreamIdleTimeout, body, llm.GeminiInteractionsConfig{}, nil)
+				want := tc.progressAt + defaultStreamIdleTimeout
+				if elapsed := time.Since(start); elapsed != want || res.TTFT != 0 || !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("got %v after %v, want idle timeout after %v", err, elapsed, want)
 				}
 			})
@@ -136,19 +192,14 @@ func TestSSEIdleTimeoutOnRepeatedInteractionCreation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		body := newBlockingReadCloser()
-		exec := Executor{streamIdleTimeout: defaultStreamIdleTimeout}
 		start := time.Now()
 		const frame = `data: {"event_type":"interaction.created","interaction":{"id":"int_42"}}` + "\n\n"
 		for i := 1; i <= 3; i++ {
 			time.AfterFunc(time.Duration(i)*30*time.Second, func() { body.chunks <- []byte(frame) })
 		}
-		var state geminiInteractionsState
-		var first time.Duration
-		err := exec.readSSEStream(t.Context(), llm.ProtocolGeminiInteractions, body, start, nil, func(d time.Duration) {
-			first = d
-		}, func(ev sse.Event) error { return state.handleEvent(ev, func(llm.StreamEvent) error { return nil }) })
-		if !errors.Is(err, context.DeadlineExceeded) || first != 30*time.Second || time.Since(start) != first+exec.streamIdleTimeout {
-			t.Fatalf("repeated creation: first=%v, elapsed=%v, err=%v", first, time.Since(start), err)
+		res, err := idleStream(t, defaultStreamIdleTimeout, body, llm.GeminiInteractionsConfig{}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || res.TTFT != 30*time.Second || time.Since(start) != res.TTFT+defaultStreamIdleTimeout {
+			t.Fatalf("repeated creation: first=%v, elapsed=%v, err=%v", res.TTFT, time.Since(start), err)
 		}
 	})
 }
@@ -156,32 +207,31 @@ func TestSSEIdleTimeoutOnRepeatedInteractionCreation(t *testing.T) {
 func TestSSEIdleTimeoutIgnoresEmptyProtocolEvents(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		protocol llm.Protocol
-		initial  string
-		empty    string
+		name    string
+		config  llm.ProtocolConfig
+		initial string
+		empty   string
 	}{
-		{"gemini ping", llm.ProtocolGeminiInteractions, `{"event_type":"interaction.created","interaction":{"id":"int_42"}}`, `{"event_type":"ping"}`},
-		{"gemini text", llm.ProtocolGeminiInteractions, `{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`, `{"event_type":"step.delta","index":0,"delta":{"type":"text","text":""}}`},
-		{"chat", llm.ProtocolChatCompletions, `{"choices":[{"delta":{"content":"a"}}]}`, `{"choices":[{"delta":{}}]}`},
-		{"responses status", llm.ProtocolResponses, `{"type":"response.in_progress"}`, `{"type":"response.in_progress"}`},
-		{"responses text", llm.ProtocolResponses, `{"type":"response.output_text.delta","delta":"a"}`, `{"type":"response.output_text.delta","delta":""}`},
-		{"deepseek reasoning", llm.ProtocolDeepSeekResponses, `{"type":"response.reasoning_text.delta","delta":"a"}`, `{"type":"response.reasoning_text.delta","delta":""}`},
-		{"messages text", llm.ProtocolMessages, `{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}`},
+		{"gemini ping", llm.GeminiInteractionsConfig{}, `{"event_type":"interaction.created","interaction":{"id":"int_42"}}`, `{"event_type":"ping"}`},
+		{"gemini text", llm.GeminiInteractionsConfig{}, `{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`, `{"event_type":"step.delta","index":0,"delta":{"type":"text","text":""}}`},
+		{"chat", llm.ChatCompletionsConfig{}, `{"choices":[{"delta":{"content":"a"}}]}`, `{"choices":[{"delta":{}}]}`},
+		{"responses status", llm.ResponsesConfig{}, `{"type":"response.in_progress"}`, `{"type":"response.in_progress"}`},
+		{"responses text", llm.ResponsesConfig{}, `{"type":"response.output_text.delta","delta":"a"}`, `{"type":"response.output_text.delta","delta":""}`},
+		{"deepseek reasoning", llm.DeepSeekResponsesConfig{}, `{"type":"response.reasoning_text.delta","delta":"a"}`, `{"type":"response.reasoning_text.delta","delta":""}`},
+		{"messages text", llm.MessagesConfig{}, `{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				body := newBlockingReadCloser()
-				exec := Executor{streamIdleTimeout: 2 * time.Second}
+				const timeout = 2 * time.Second
 				start := time.Now()
 				for i, data := range []string{tc.initial, tc.empty, tc.empty} {
 					time.AfterFunc(time.Duration(i+1)*750*time.Millisecond, func() { body.chunks <- []byte("data: " + data + "\n\n") })
 				}
-				var first time.Duration
-				err := exec.readSSEStream(t.Context(), tc.protocol, body, start, nil, func(d time.Duration) { first = d }, func(sse.Event) error { return nil })
-				if !errors.Is(err, context.DeadlineExceeded) || first != 750*time.Millisecond || time.Since(start) != first+exec.streamIdleTimeout {
-					t.Fatalf("first=%v elapsed=%v err=%v", first, time.Since(start), err)
+				res, err := idleStream(t, timeout, body, tc.config, nil)
+				if !errors.Is(err, context.DeadlineExceeded) || res.TTFT != 750*time.Millisecond || time.Since(start) != res.TTFT+timeout {
+					t.Fatalf("first=%v elapsed=%v err=%v", res.TTFT, time.Since(start), err)
 				}
 			})
 		})

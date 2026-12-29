@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -65,6 +66,8 @@ type JSONSchema struct {
 	Pattern string `json:"pattern,omitzero"`
 	// Minimum sets the inclusive numeric lower bound (pointer preserves explicit 0).
 	Minimum *int `json:"minimum,omitzero"`
+	// Maximum sets the inclusive numeric upper bound.
+	Maximum *int `json:"maximum,omitzero"`
 	// Examples lists illustrative valid values for editors and documentation.
 	Examples []string `json:"examples,omitempty"`
 	// Ref points to a shared sub-schema in $defs.
@@ -213,10 +216,17 @@ func (b *schemaBuilder) buildFieldSchema(ownerType reflect.Type, rf resolvedStru
 		return nil, fmt.Errorf("field %s.%s: %w", rf.owner.Name(), rf.field.Name, err)
 	}
 	propCopy := *propSchema
-	if doc := strings.TrimSpace(rf.field.Tag.Get(tagDoc)); doc != "" {
-		propCopy.Description = doc
-	}
-	if tag, ok := rf.field.Tag.Lookup(tagSchema); ok {
+	propCopy.Description = cmp.Or(strings.TrimSpace(rf.field.Tag.Get(tagDoc)), propCopy.Description)
+	tag, tagged := rf.field.Tag.Lookup(tagSchema)
+	if bounds, ok := strings.CutPrefix(tag, "range="); ok {
+		lower, upper, _ := strings.Cut(bounds, "..")
+		minimum, minErr := strconv.Atoi(lower)
+		maximum, maxErr := strconv.Atoi(upper)
+		if unwrapPointers(rf.field.Type).Kind() != reflect.Int || minErr != nil || maxErr != nil || minimum > maximum {
+			return nil, fmt.Errorf("field %s.%s: schema range requires an int and ordered integer bounds", rf.owner.Name(), rf.field.Name)
+		}
+		propCopy.Minimum, propCopy.Maximum = &minimum, &maximum
+	} else if tagged {
 		values, found := strings.CutPrefix(tag, schemaEnumPrefix)
 		if !found || unwrapPointers(rf.field.Type).Kind() != reflect.String {
 			return nil, fmt.Errorf("field %s.%s: schema tag must declare a string enum", rf.owner.Name(), rf.field.Name)

@@ -30,7 +30,7 @@ const (
 	maxActOnBehalfOfBytes     = 128
 )
 
-// AuthResult carries the verified AuthContext and an optional deferred session activity callback.
+// AuthResult carries the verified principal and its optional session callbacks.
 type AuthResult struct {
 	// Context is the verified principal and permission context resolved from the request.
 	Context authctx.AuthContext
@@ -38,7 +38,7 @@ type AuthResult struct {
 	Activity SessionActivityFunc
 }
 
-// Authenticator verifies an inbound HTTP request and returns its authenticated principal and optional deferred session activity callback.
+// Authenticator verifies an inbound HTTP request and returns its authenticated principal and session callbacks.
 type Authenticator interface {
 	// Authenticate inspects r's credentials and returns the resolved AuthResult.
 	Authenticate(r *http.Request) (AuthResult, error)

@@ -12,9 +12,15 @@ const (
 
 var (
 	agentSessionTableNames = map[string]bool{
-		"agent_sessions":        true,
-		"agent_session_commits": true,
-		"llm_providers":         true,
+		"agent_sessions":                      true,
+		"agent_session_commits":               true,
+		"agent_session_completion_intents":    true,
+		"agent_session_dynamic_event_intents": true,
+		"agent_session_execution_waits":       true,
+		"agent_session_schedules":             true,
+		"agent_session_schedule_receipts":     true,
+		"agent_session_schedule_deliveries":   true,
+		"llm_providers":                       true,
 	}
 
 	iamClusterSpecs = []clusterSpec{
@@ -75,13 +81,13 @@ var (
 		{
 			relPath: "domains/workspace/schema.gen.md",
 			title:   "Workspace Domain Schema (`public.ws_*`)",
-			intro:   "Auto-generated schema reference and entity-relationship diagram for Workspace registrations, credentials, grants, daemon instances, and process records (`public.ws_*`).",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for Workspace registrations, credentials, runtime state, daemon instances, and installation identity (`public.ws_*`).",
 			match:   func(name string) bool { return strings.HasPrefix(name, "ws_") },
 		},
 		{
 			relPath: "domains/agentsession/schema.gen.md",
-			title:   "AgentSession Domain Schema (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`)",
-			intro:   "Auto-generated schema reference and entity-relationship diagram for AgentSession (`public.agent_sessions`, `public.agent_session_commits`, `public.llm_providers`).",
+			title:   "AgentSession Domain Schema",
+			intro:   "Auto-generated schema reference and entity-relationship diagram for AgentSession storage, schedules, execution waits, completion intents, and model providers.",
 			match:   func(name string) bool { return agentSessionTableNames[name] },
 		},
 	}

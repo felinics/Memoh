@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// RunRequest invokes a terminal-scoped CLI tool using the caller's opaque
+// bearer credential (wt_<rawURLBase64>). Identifiers carry no authority.
+message RunRequest {
+  string execution_id = 1;
+  repeated string args = 2;
+  bytes stdin = 3;
+  string workspace_id = 4;
+  string tenant_id = 5;
+}
+
+// RunResponse returns tool output streams and the exit code.
+message RunResponse {
+  bytes stdout = 1;
+  bytes stderr = 2;
+  int32 exit_code = 3;
+}
+
+// ToolService serves restricted tool invocations directly from running
+// terminals on connector and combined hosts. Ordinary customer credentials
+// and workspace machine credentials must never hold workspace:tool.
+service ToolService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Run executes a single tool command without redirects or automatic retries.
+  rpc Run(RunRequest) returns (RunResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:tool"
+      skip_session_renewal: true
+    };
+  }
+}

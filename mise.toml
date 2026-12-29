@@ -61,6 +61,19 @@ run = "WEB=1 mise run up"
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
+[tasks."build:memoh"]
+description = "Build the unified Memoh CLI and daemon core (memoh) in bin/"
+run = "go build -o ./bin/ ./cli/memoh"
+
+[tasks."build:memoh-launcher"]
+description = "Build the signed Memoh launcher in bin/memoh-launcher"
+run = "go build -o ./bin/memoh-launcher ./daemon/launcher"
+
+[tasks.memoh]
+description = "Run the unified Memoh CLI"
+depends = ["build:memoh"]
+run = "./bin/memoh"
+
 [tasks."bench:smoke"]
 description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"
 run = "go run ./server/tools/bench -embedded=true -scenario=all -tenants=100 -rate=40 -warmup=2s -duration=5s -cooldown=2s -enforce-p1=true"
@@ -129,6 +142,7 @@ description = "Generate type-safe pgx/v5 store code via sqlc"
 sources = [
   "server/sqlc.yaml",
   "server/db/migrations/**/*.sql",
+  "server/db/agentevents/**/*.sql",
   "server/domains/**/queries/**/*.sql",
 ]
 outputs = ["server/domains/**/sqlcgen/**/*.go"]
@@ -153,7 +167,9 @@ run = "go run ./server/tools/configschema -out deploy/configs"
 description = "Verify SQL migration lock safety (Squawk + migrationlint), FORCE RLS, and query domain boundaries"
 run = [
   { task = "migration:squawk" },
+  ".mise/tasks/migration/squawk.sh server/db/agentevents/migrations .squawk.toml",
   "go run ./server/tools/migrationlint -migrations server/db/migrations -domains server/domains",
+  "go run ./server/tools/migrationlint -migrations server/db/agentevents/migrations -config server/db/agentevents/migrationlint.json -domains server/domains",
 ]
 
 [tasks."mod-tidy:check"]

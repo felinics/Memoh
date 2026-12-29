@@ -1,5 +1,11 @@
 import type { UnaryRequest } from '@connectrpc/connect';
-import { MemohApiError, TenancyMode, createErrorTrackingInterceptor, type ErrorTracker } from '@memoh/api-sdk';
+import {
+  MemohApiError,
+  ProcessControlService,
+  TenancyMode,
+  createErrorTrackingInterceptor,
+  type ErrorTracker,
+} from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -212,6 +218,52 @@ describe('Neutral global captcha interceptor, FIFO queue, and silent-first dialo
       }),
     );
     expect(executeSpy).not.toHaveBeenCalled();
+  });
+
+  const processWrites = ['SpawnProcess', 'SendInput', 'KillProcess'];
+
+  it.each(processWrites)('never replays %s on a late challenge', async (method) => {
+    const { runtime } = renderHost({
+      seedSiteMeta: false,
+      adapters: { [MOCK_PRIMARY]: { id: MOCK_PRIMARY, execute: vi.fn<CaptchaAdapter['execute']>() } },
+    });
+    const challenge = makeApiError(CAPTCHA_CHALLENGE_REQUIRED_CODE, {
+      kind: 'permission_denied',
+      status: 403,
+      metadata: { action: 'process' },
+    });
+    const next = vi.fn<() => Promise<never>>().mockRejectedValue(challenge);
+    const invoke = createCaptchaInterceptor(runtime)(next);
+    await expect(invoke(makeUnaryRequest(ProcessControlService.typeName, method))).rejects.toBe(challenge);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(mocks.getSiteMeta).not.toHaveBeenCalled();
+  });
+
+  it.each(processWrites)('proves %s before dispatch but never resends it with a backup provider', async (method) => {
+    const primary = vi.fn<CaptchaAdapter['execute']>().mockResolvedValue({ provider: MOCK_PRIMARY, token: 'proof' });
+    const backup = vi.fn<CaptchaAdapter['execute']>();
+    const { runtime } = renderHost({
+      captcha: {
+        providers: [
+          { provider: MOCK_PRIMARY, siteKey: 'pk-1' },
+          { provider: MOCK_BACKUP, siteKey: 'pk-2' },
+        ],
+        protectedProcedures: { [`/${ProcessControlService.typeName}/${method}`]: 'process' },
+      },
+      adapters: {
+        [MOCK_PRIMARY]: { id: MOCK_PRIMARY, execute: primary },
+        [MOCK_BACKUP]: { id: MOCK_BACKUP, execute: backup },
+      },
+    });
+    const unavailable = makeApiError(CAPTCHA_PROVIDER_UNAVAILABLE_CODE);
+    const next = vi.fn<() => Promise<never>>().mockRejectedValue(unavailable);
+    const request = makeUnaryRequest(ProcessControlService.typeName, method);
+    await expect(createCaptchaInterceptor(runtime)(next)(request)).rejects.toBe(unavailable);
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(request.header.get(CAPTCHA_TOKEN_HEADER)).toBe('proof');
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(backup).not.toHaveBeenCalled();
+    expect(mocks.getSiteMeta).not.toHaveBeenCalled();
   });
 
   it('recovers from a cold cache on captcha.challenge_required by refreshing GetSiteMeta and replaying once', async () => {

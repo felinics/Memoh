@@ -35,7 +35,7 @@ func NewPolicy(contributors []iamspi.PermissionContributor, credEnv string) *Pol
 	}
 	return &Policy{
 		TenantRoles:           tenantPolicy,
-		AccountPermissions:    appendUniquePermissions([]authctx.Permission{authctx.SelfRead}, extraAccount),
+		AccountPermissions:    appendUniquePermissions([]authctx.Permission{authctx.SelfRead, public.PermPATManage}, extraAccount),
 		SuspendedLifeline:     appendUniquePermissions([]authctx.Permission{public.PermTenantRead, authctx.SelfRead}, extraLifeline),
 		CredentialEnvironment: credEnv,
 	}

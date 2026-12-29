@@ -8,6 +8,8 @@ By default, `memoh-oss` runs in single-tenant mode and exposes only port `:18080
 
 The 2-container Compose stack in [`deploy/compose.yaml`](../deploy/compose.yaml) runs only `memoh-oss` and `postgres:18-alpine`. On first database initialization, [`deploy/postgres/init-roles.sh`](../deploy/postgres/init-roles.sh) creates the least-privilege `NOSUPERUSER NOBYPASSRLS` roles (`role_migrator`, `role_app_tenant`, `role_worker`, `role_admin_ro`, `role_admin_rw`, and `role_system_ro`) so `memoh-oss` never connects as the PostgreSQL superuser and `FORCE ROW LEVEL SECURITY` stays active out of the box. It boots from environment variables, needs no YAML config file, and mounts a persistent `memoh_data` volume at `/var/lib/memoh` so local avatar uploads work out of the box without S3.
 
+Before deployment, [check the workspace database](#check-the-workspace-database) and [review tenant access](#access-model-and-lifecycle).
+
 Follow these steps to start a 2-container instance:
 
 1. Generate random credentials for PostgreSQL (`POSTGRES_PASSWORD`) and the master secret (`MEMOH_SECRET_KEY`):
@@ -27,7 +29,7 @@ Follow these steps to start a 2-container instance:
 
 3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default tenant (named `Memoh` by default).
 
-4. Optionally, sign in from a terminal with the `memoh` CLI. See [CLI sign-in with memoh](authentication.md#cli-sign-in-with-memoh).
+4. Optionally, [sign in with memohctl](authentication.md#cli-sign-in-with-memohctl) from your own terminal.
 
 ### Required environment settings
 
@@ -47,6 +49,8 @@ The official `memoh-oss` image uses `gcr.io/distroless/static-debian13:nonroot` 
 When you run `memoh-oss -healthcheck`, the binary sends an HTTP `GET` request to `/readyz` with a 2-second timeout. It does not follow redirects, open database pools, or run full configuration validation. The command exits `0` only on HTTP `200 OK`, and exits `1` with an error on stderr for any other status or connection failure.
 
 The `/readyz` endpoint checks active pools (`db`, plus `redis`, `worker_db`, and `agent_worker_db` when configured) under a 2-second deadline. It returns `503 Service Unavailable` immediately when shutdown draining begins. Use `/healthz` or `/livez` for liveness probes.
+
+The server checks the optional events database at startup. A later outage does not fail `/readyz`, so users can still send messages and stop waits. Check the worker logs for event delivery and timeout failures.
 
 `memoh-oss -healthcheck` resolves the probe target URL in this order:
 
@@ -105,7 +109,7 @@ You can start with single-tenant private-network defaults and opt into multi-ten
 
 Review how tenancy and signup admission settings interact:
 
-- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memoh team` CLI present tenants as teams.
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memohctl team` present tenants as teams.
 - Authenticated requests in single-tenant mode may omit `X-Memoh-Tenant-ID`. The server resolves requests to `default_tenant_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `tenant_id` with `PermissionDenied`.
 - Multi-tenant mutation RPCs (`CreateTenant`, `ScheduleTenantDeletion`, `RestoreTenant`, and `LeaveTenant`) return `iam.single_tenant_mode` while single-tenant mode is active.
 - After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_tenant_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default tenant as `MEMBER`.
@@ -123,9 +127,11 @@ Review how tenancy and signup admission settings interact:
 
 ### Optional Redis fallback
 
-Redis is optional for single-node self-hosted deployments. Leave `redis.addrs` empty to run without Redis. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
+Redis is optional for single-node self-hosted deployments only when neither the agent worker nor workspace terminals are enabled. Leave `redis.addrs` empty in that mode. `memoh-oss` wires `MemoryRateLimiter` and an in-memory OAuth link store automatically, and logs `redis_mode=in_memory_fallback` at startup.
 
-Configure Redis 8 (`redis.addrs`) when you run multiple replicas or want shared rate-limit counters and negative credential caches. Select the deployment topology explicitly with `redis.mode`:
+Workspace terminals require Redis with no in-memory fallback or hot switch. Do not assume terminal features work without Redis.
+
+Configure Redis 8 (`redis.addrs`) when you run multiple replicas, enable the agent worker or workspace terminals, or want shared rate-limit counters and negative credential caches. Select the deployment topology explicitly with `redis.mode`:
 
 - `standalone` (default): connects to a single Redis/Valkey node or transparent proxy without issuing `CLUSTER SLOTS` (requires a single address).
 - `cluster`: enables native cluster slot discovery and `MOVED`/`ASK` redirects, supporting both single discovery/configuration endpoints (such as AWS ElastiCache Cluster/Serverless, GCP Memorystore Cluster, and Azure Managed Redis OSS Cluster) and multi-seed address lists (requires `redis.db: 0`).
@@ -201,12 +207,140 @@ iam:
       dir: "/var/lib/memoh/avatars"
 ```
 
-`memoh-oss` runs 24 shared platform River worker slots by default. Embedded AgentCore session wakeup execution (`agent_worker.enabled`) defaults to `false`, so enabling Redis alone for shared rate limiting or OAuth state keeps existing 24-slot pool sizing valid (`db.max_conns: 28` needs no change).
+`memoh-oss` runs 24 shared River worker slots by default. Enabling Redis alone does not start the embedded agent worker or require changing `db.max_conns: 28`.
 
-When you opt in to embedded AgentCore wakeup execution (`agent_worker.enabled: true`, which requires `redis.addrs`), the isolated `agentcore_jobs` worker adds `agent_worker.wakeup_workers` slots (default `16`). Startup validates pool headroom for each configured pool:
+To enable the embedded worker and watchdog, set `agent_worker.enabled: true` and configure `redis.addrs`. They use the first configured DSN in this order: `agent_worker_db.dsn`, `worker_db.dsn`, `db.dsn`.
 
-- Single-DSN deployments outside dev share `db` between HTTP requests and River workers (`db.max_conns >= ceil(total_workers * 0.6) + 8`): `23` by default (even with Redis enabled), or `32` when `agent_worker.enabled: true` shares `db` at default concurrency.
-- Deployments with a separate `worker_db` pool require `worker_db.max_conns >= ceil(platform_workers * 0.6)` (`15` for the default 24 platform slots). When `agent_worker.enabled: true`, either configure a dedicated `agent_worker_db` pool (`agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`, `10` for 16 slots) or size the shared `worker_db` for all 40 slots (`24`).
+Use `role_worker` for a dedicated worker pool. The watchdog checks each claimed session within its tenant in PostgreSQL.
+
+The watchdog finds interrupted turns only through the Redis recovery index. If you lose that index, the watchdog cannot rediscover those turns from PostgreSQL. Committed conversation history remains available.
+
+The isolated `agentcore_jobs` worker adds `agent_worker.wakeup_workers` slots (default `16`). Startup also checks pool capacity:
+
+- A shared `db` pool needs `db.max_conns >= ceil(total_workers * 0.6) + 8` outside development. At default concurrency, set at least `23` without the agent worker or `32` with it.
+- A separate `worker_db` needs `worker_db.max_conns >= ceil(platform_workers * 0.6)`. Set at least `15` for 24 platform slots or `24` if all 40 worker slots share this pool.
+- A dedicated `agent_worker_db` needs `agent_worker_db.max_conns >= ceil(wakeup_workers * 0.6)`. Set at least `10` for 16 wakeup slots.
+
+### Check worker settings before upgrading
+
+Review YAML, environment variables and file overrides on every replica. Invalid settings also block recovery commands and development seeding, even when the embedded worker is disabled.
+
+- Keep `worker.schema` and `worker.periodic_schema` out of `agentcore_jobs`, even with periodic scheduling disabled. Correcting these settings does not move existing jobs.
+- Set 1 to 8 total attempts per new wakeup job, including the first attempt. Existing jobs keep their original limits.
+- Omit `agent_worker.wakeup_max_attempts` to inherit a positive `llm_requests.wakeup_max_attempts`. A missing or zero `llm_requests.wakeup_max_attempts` leaves the limit unset. If neither key sets a limit, new jobs get 5 attempts.
+- When `agent_worker.enabled` is `true`, positive values on both keys must match. Remove an explicit worker value of `5` from older configs to inherit a different limit. When `agent_worker.enabled` is `false`, both keys may hold different valid positive values, while invalid values still fail validation.
+
+### Dedicated AgentSession events database (optional)
+
+Dynamic `await_event` waits use a separate PostgreSQL 18 cluster to keep frequent writes out of primary WAL archives. Each `public.pending_events` row stores one event and its listeners. Timer-only waits work without this database.
+
+For timer-only waits, a single-tenant installation can use the primary table owner without separate database roles. The owner must already see all sessions, commits, and completion intents. The worker verifies table ownership, visibility, and forced row security before each scan. If row security limits visibility, configure [separate roles](#production-hardening-with-separate-postgresql-18-roles) and a worker pool. Do not disable row security.
+
+Workers lock the event row when registering listeners, publishing results or removing references. The system reader can inspect listener metadata, but cannot read current or frozen payloads or completion sources.
+
+Dynamic event support is disabled by default (`agent_events.enabled: false`). Enabling it requires Redis, a second PostgreSQL 18 cluster, and enabled agent workers (`agent_worker.enabled: true`).
+
+Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire startup check, including all pages, even when checking that events are safe to disable. The trial default is 60 seconds. Before production, measure with representative data and allow for other startup work in your probe budget. A timeout or cancellation prevents startup. Check `agent_events_preflight` logs for the stage and elapsed time.
+
+**Do not mix enabled and disabled workers on the same AgentCore River instance.** All replicas participate in leader election. A leader with `agent_events.enabled: false` cannot schedule delivery or cleanup. Before first enabling or re-enabling events, stop all old workers, including embedded workers. Start all replacements with `agent_events.enabled: true`.
+
+1. Provision three `NOSUPERUSER NOBYPASSRLS` roles on the events cluster using [`deploy/postgres/init-agent-events-roles.sh`](../deploy/postgres/init-agent-events-roles.sh). Use `role_migrator` for migrations and `role_worker` for tenant transactions. The worker explicitly switches to the `NOLOGIN` role `role_system_ro` for cross-tenant metadata scans (`INHERIT FALSE`).
+
+   Keep `role_app_tenant` on the primary cluster. Re-running initialization does not revoke existing grants or reapply a recorded migration. For an existing events cluster, check for direct clients and inherited access before retiring obsolete grants. Do not drop a cluster-wide role used by another database.
+2. Migrate the primary database first. Set `agent_events_migrator.dsn` to the events cluster's `role_migrator` connection. Supply the runtime connections to check both targets before migration:
+
+   - Primary: `agent_worker_db.dsn`, falling back to `worker_db.dsn` and then `db.dsn`.
+   - Events: `agent_events.db.dsn`.
+
+   Run the migration once before starting workers:
+
+   ```sh
+   memoh-oss migrate-agent-events -config /etc/memoh/oss.yaml
+   ```
+
+   You can also supply the migrator DSN via `MEMOH_AGENT_EVENTS_MIGRATOR__DSN` or `MEMOH_AGENT_EVENTS_MIGRATOR__DSN_FILE`. Never point this command at the primary database; it fails fast if `public.agent_sessions` exists on the target.
+
+   With a primary connection, the command verifies that the two clusters differ. With an events runtime connection, it verifies that the runtime and migrator point to the same cluster and database. With only a migrator connection, it applies the event migrations without comparing connections.
+
+   Keep a separate events database for each deployment. The databases store no peer identifiers. Startup cannot distinguish an unrelated empty database with the same schema or prevent two deployments from sharing it.
+
+   **Unreleased preview databases:** If an earlier preview already applied these migration versions, rerunning the command will not replace the schema. Stop old workers and migrate fresh databases for disposable tests. To retain data, drain with the old version, back up both databases and plan a separate data migration. Do not reset migration history or mix worker versions.
+
+3. Enable the dedicated events pool in YAML (or via `MEMOH_AGENT_EVENTS__*` environment variables) using `role_worker`:
+
+   ```yaml
+   agent_worker:
+     enabled: true
+
+   agent_events:
+     enabled: true
+     accept_new_dynamic_waits: true # omit to inherit enabled; set false to drain before disabling
+     db:
+       dsn: "postgres://role_worker@events-db.internal:5432/memoh_events?sslmode=verify-full"
+       max_conns: 12
+
+   agent_events_migrator:
+     dsn: "postgres://role_migrator@events-db.internal:5432/memoh_events?sslmode=verify-full"
+   ```
+
+At startup, `memoh-oss` runs preflight checks before serving traffic. Startup fails if any of these checks fail:
+
+- `agent_events.enabled` is `true` while `agent_worker.enabled` is `false`.
+- `agent_events.db.dsn` targets the same cluster as the primary database.
+- `agent_events_migrator.dsn` targets a different cluster or database than `agent_events.db.dsn` in all-in-one mode.
+- Required tables, columns, migrations, or the validated listener metadata constraint are missing.
+- The runtime role lacks table access, cannot switch to `role_system_ro`, or inherits that role's privileges without switching.
+- The system reader has access to payloads or lacks unrestricted read policies for scheduling metadata. Check restrictive policies on inherited groups too.
+- `agent_events.accept_new_dynamic_waits` is `true` while `agent_events.enabled` is `false`.
+- `agent_events.enabled` is `false` while primary PostgreSQL still holds unsettled dynamic waits or unacknowledged completion intents.
+- An events sequence trails an acknowledged completion or exceeds the primary session sequence. A positive sequence without a primary session also blocks startup.
+- A parked dynamic wait lacks its registered listeners.
+
+After a one-sided restore, stop producers and recover both databases to compatible points before restarting. Do not delete intents or adjust sequence numbers to bypass preflight.
+
+### Recover missed event deliveries
+
+Publication attempts an immediate wakeup after commit. The elected AgentCore River leader starts delivery and cleanup jobs on a separate maintenance queue, outside the shared worker catalog. A new leader starts both timers immediately. Existing jobs keep their saved cursors.
+
+Include two additional worker slots while the events pool is enabled, even while draining. With the default concurrency, allow at least 34 connections on a single non-dev `db` pool, 26 on a shared `worker_db`, or 11 on a dedicated `agent_worker_db`.
+
+The delivery job checks outstanding listeners against the primary session snapshot. It retries missed notifications with the same control ID and removes settled listeners even if their event never occurred. Failed checks leave the listener intact. Check worker logs and restore database and Redis connectivity; do not edit listener JSON to force a retry.
+
+If the events database is unreachable, the worker cannot decide whether an event arrived before timeout. It retries the check with up to 5 seconds of backoff. Users can still send a message or stop the turn.
+
+The primary database stores each wait's deadline and schedules the first dynamic registration check within 5 seconds. Parking moves unclaimed checks to the original deadlines. A bounded scan uses the primary session index even after River deletes job history.
+
+The scan checks open turns without waiting for timers to expire. Once ordinary tools finish, another worker can resume the original Redis work and park the waits without changing their deadlines. For parked turns, the scan reschedules only overdue waits.
+
+Recovery can take longer than 5 seconds and cannot reconstruct lost Redis input. Timer-only waits do not prevent you from disabling the events database.
+
+Before upgrading a deployment with missing check times, drain existing dynamic waits. Reopening a session rebuilds its check time, but the index cannot discover a missing entry.
+
+The cleanup job skips locked rows and retains unacknowledged events. Both jobs resume unfinished batches from River after a worker change. A crash can replay a batch. A failed first read consumes a retry attempt. A `yielded` sweep has saved progress for another attempt; it does not indicate a completed pass.
+
+### Drain and disable dynamic waits
+
+**Warning:** Never disable `agent_events.enabled` before draining active dynamic waits and stopping old session producers. Startup fails closed with `agent_events.enabled: false` if any dynamic wait or pending completion intent remains in primary PostgreSQL.
+
+The drain and disable checks reject incomplete visibility into primary sessions or completion intents. Restore the required policies before retrying.
+
+Follow these four steps before disabling the dedicated events database:
+
+1. Roll out only `agent_events.accept_new_dynamic_waits: false`. Keep `agent_events.enabled: true` on every replica. New dynamic `await_event` calls return `dynamic_events_disabled`, while timer-only waits and existing dynamic waits still settle.
+2. Let workers finish outstanding waits and remove orphan listeners. Then gracefully stop all agent workers. Maintenance jobs yield their completed prefix to River before the worker stops. Shutdown drains turn dispatch, waits for in-flight turns, stops fallback scans and runs a final bounded completion relay pass before closing pools.
+3. Run the standalone zero-producer drain command to flush any crash-leftover completion intents and verify zero active dynamic state across both databases:
+
+   ```sh
+   memoh-oss drain-agent-events -config /etc/memoh/oss.yaml
+   ```
+
+   The command drains completion intents without starting River or turn workers. The `-timeout` deadline covers the entire operation. It exits `0` only when no dynamic waits, unacknowledged intents or unsettled listeners remain.
+
+   The check counts individual listeners, including those for events that have not occurred. Timer-only waits and completion watermarks do not block shutdown. For manual checks, use `SET LOCAL ROLE role_system_ro` in a read-only worker transaction to list candidate sessions. Read session commits as `role_worker` with `SET LOCAL app.tenant_id = '<tenant_uuid>'`.
+4. Start workers with `agent_events.enabled: false` (leaving `accept_new_dynamic_waits` omitted or `false`). Startup preflight re-verifies the primary drain state automatically.
+
+Re-enable `agent_events.enabled` with the original databases. The worker reconciles changes to completion state made while dynamic waits were disabled.
+To replace a server, restore the database from a compatible backup. An empty replacement loses event history.
 
 ## Emergency password recovery
 
@@ -259,88 +393,346 @@ When working across parallel Git worktrees, run `mise run worktree:env` to gener
 
 ## Connect a user machine
 
-Workspace access lets a user machine connect outbound to your `memoh-oss` instance over WebSocket using `memohd`.
+**Every active member of your tenant can use and manage every workspace.** Members can edit exposed files, run commands, read output and manage machine credentials. Commands run with the operating system privileges of the account running `memohd`.
+
+Connect only machines and accounts you can share with the entire tenant. The file root does not restrict commands.
+Processes running under the same operating system account are not isolated from each other. Use separate accounts or machines for workloads that require isolation.
+
+### Check the workspace database
+
+Initialize workspace storage in a fresh database. This release does not migrate existing development databases.
+Goose skips an applied migration version even if the [schema](../server/db/migrations/) has changed.
+
+If you find an older development database, stop deployment and keep it isolated.
+Keep old registrations, credentials and private volumes out of the shared deployment.
+Do not erase data, rebuild your installation or run `goose down`.
+
+Start `memohd` with an empty state directory for a new machine. Reuse the same directory on restart.
+The state directory binds the daemon to one server installation, tenant, and workspace.
+`memohd` keeps active and recent terminal output only in memory and does not persist executions, events, or output across restarts.
+If `memohd` detects an older state directory with pending executions or unsent events, it stops and preserves the directory. Never reset it automatically to retry a command.
+
+If you forward requests between nodes, configure matching `security.workspace_forwarding` keyrings on those nodes.
+The keyring protects forwarded requests and replies. If you omit it, the server derives it from `security.secret_key`.
+When rotating explicit keys, use a new `key_id`. Keep the old key in `previous_keys` until all nodes switch and pending requests finish.
+
+Use matching versions of the server, workers, `memohd`, portal, SDKs and other clients.
+Route the entire `ProcessControlService` and `ToolService/Run` to the same listener. Do not rewrite their paths.
+The server and daemon require [Link v8](../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for identity lookup and the WebSocket handshake.
+Incompatible peers disconnect before `Hello`. Upgrade both ends together.
 
 ### Enable workspace access
 
-Workspace access is off by default. On a single `memoh-oss` instance, register the owner first.
+Workspace access is off by default. Sign in to the tenant you intend to enable.
+Add the active tenant ID from sign-in to `workspace.enabled_tenant_ids` in the server YAML, configure `redis.addrs`, and restart the server.
+Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
 
-Set `workspace.enabled_tenant_ids` in the server YAML to a list containing the active tenant ID returned at sign-in, then restart the server. Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
+Do not assume an existing deployment with older workspace tables or daemon state directories can switch in place. Stop and isolate older deployments before running this release.
 
-To disconnect a machine, revoke its credential while the tenant is still enabled. Removing a tenant from `workspace.enabled_tenant_ids` does not revoke credentials or stop running commands.
+To disconnect a machine, revoke its credential while the tenant is still enabled.
+Removing the tenant from the list does not revoke credentials or stop running commands.
+
+Use machine credentials only for user machines connecting through `memohd`.
+
+### Configure your reverse proxy
+
+Route `memohd` and client connections to the public listener on `memoh-oss`. Use HTTPS except for a loopback test.
+Forward WebSocket upgrades over HTTP/1.1 with `Upgrade: websocket` and `Connection: upgrade`.
+Disable buffering and set the idle timeout above the heartbeat interval.
+
+| Connection | Proxy requirements |
+| --- | --- |
+| Machine identity | Forward `POST /memoh.workspace.link.v1.LinkService/GetIdentity` as HTTP. Preserve `Authorization` and do not redirect the request. |
+| Machine connection | Allow upgrades on `GET /memoh.workspace.link.v1.LinkService/Connect`. Preserve `Authorization` and do not redirect the request. |
+| Process requests | Forward unary `ProcessControlService` calls as HTTP. Disable retries for starts and input. |
+| Terminal tools | Forward `POST /memoh.workspace.v1.ToolService/Run` as HTTP. Preserve `Authorization`, forbid redirects, and disable retries. |
+| Pairing calls | Forward `WorkspacePairingService` calls to the business API over HTTPS. Disable retries for start, poll, cancel, and approve. |
+
+If you terminate TLS at the proxy, set `X-Forwarded-Proto` to the external scheme.
+Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `SendInput`, and `ToolService.Run`. A browser may still repeat an HTTP request if the connection fails before the response headers arrive.
+
+### Install the workspace client
+
+Get the launcher for your operating system and architecture from a trusted distributor. Verify its origin before running it.
+The launcher pins the release source and Ed25519 public key at build time. Use HTTPS, or HTTP on localhost or a loopback address for local development. A development build has no default trust key.
+
+Use a new private directory outside the project, owned by the account running the client. On Unix, set its mode to `0700`.
+Unpack the matching bundle there, or install only the launcher as `bin/memoh-client` for an online first start.
+Keep the signed manifest beside the core in `versions/<release>/`. Windows executables use the `.exe` suffix.
+The bundle provides `bin/memoh` and `bin/memoh-client` in the same directory. Do not symlink them. Use the physical directory path on macOS. Keep [memohctl](authentication.md#cli-sign-in-with-memohctl) separate.
+
+Run the following examples from the installation directory, outside a workspace shell.
+
+```sh
+./bin/memoh-client version
+```
+
+The launcher downloads the core on first use if none is installed. A complete bundle also works offline.
+The tool CLI and `memohd` share one executable, `memoh-client-core`. The printed number identifies that core, not the Link protocol.
+Subsequent starts verify the highest installed release locally. A failed local check stops startup instead of selecting an older release.
+`memoh-client update` replaces the core, not the launcher. Get launcher updates from your trusted distributor.
+Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command), not as a personal login client.
 
 ### Register and run memohd
 
-The daemon connects to the public listener over WebSocket. Use HTTPS except for a loopback test.
-
-1. Use the customer `WorkspaceService` to create a workspace or select an existing ID with `ListWorkspaces`.
-   The list returns only registrations you can access, including offline machines. `workspace:read` permits discovery, not command execution.
-2. With `workspace:manage`, call `IssueWorkspaceCredential` for the selected workspace ID. Store the one-time token in a secret manager.
-   Pass the token to the daemon through `MEMOHD_TOKEN`, never as a command argument. A machine credential cannot list workspaces.
-3. Build `memohd` from the matching source release. Set `MEMOHD_SERVER`, `MEMOHD_WORKSPACE`, and `MEMOHD_STATE_DIR` for the service account.
-   Use a private state directory outside the project. Keep it across restarts and never share it between machines.
+Open `/settings/workspaces` and click **Connect device** (or run `memohctl workspace connect`, or ask an Agent to run `workspace_connect`) to generate a 15-minute single-use one-line connect command.
+Both `http://` (local development and self-hosted LAN) and `https://` server origins are supported.
 
 ```sh
-go build -o ./memohd ./daemon/memohd
-./memohd --workdir "$PROJECT_DIR"
+./bin/memoh-client daemon connect --server "$server_origin" --token "$enrollment_token"
 ```
 
-Set `PROJECT_DIR` to an absolute directory on the machine. `--workdir` alone does not enable file access.
+1. Run the one-line command on the target machine (outside any managed workspace shell).
+   You can optionally pass `--name <display-name>`, `--workdir <directory>` (defaults to the current directory), or `--no-files` to opt out of file access.
+2. File access (`--file-root`) is enabled by default for the chosen working directory so `apply_patch` and project `AGENTS.md`/`skills` discovery work immediately.
+3. The daemon exchanges the single-use token via `RedeemConnectToken`, creates a private state subdirectory outside the working directory and installation, and hands off to canonical `daemon run` with the issued machine credential passed only through an anonymous pipe.
+4. `/settings/workspaces` automatically detects when the device connects and refreshes the workspace list.
 
-To allow project file operations, add `--file-root "$PROJECT_DIR"`. Keep the daemon profile and state directory outside this tree. **The file root is not a sandbox.** Commands run with the service account's operating system permissions.
+Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
+Leaving a workspace detail view disconnects and clears the screen without stopping the process.
+Reopen it later from execution history by `execution_id`.
 
-Check `GetWorkspace` for connectivity and capabilities. With `workspace:execute`, run a short command and inspect its result using the returned process reference. Set output limits and retention to match available disk space. Run `./memohd --help` to list all supported flags.
+To run `memohd` manually with an external credential provider instead:
 
-Process references use the `security.workspace_process_ref` keyring (derived automatically from `security.secret_key` when omitted). When rotating explicit keys, assign a new `key_id` and keep the old key in `previous_keys` while existing process references remain needed. Removing a key makes those references unreadable even if the server still stores the results, without stopping running processes.
+1. Register a machine with `WorkspaceService.RegisterMachine` or select an existing ID with `ListWorkspaces`.
+   The list includes offline and disabled registrations. Choose an active registration in the intended tenant.
+2. Sign in and call `MachineCredentialService.IssueWorkspaceCredential` for the selected machine. Store the one-time value in a secret manager.
+   A machine credential cannot list workspaces.
+3. Set `server_origin` to the trusted HTTPS origin and `workspace_id` to the registration ID.
+   Supply `--server` or set `MEMOHD_SERVER` on every start. Workspace commands can edit the daemon profile, so `memohd` ignores its server URL.
+   Without a trusted origin, startup stops before reading the credential.
+4. Set `project_dir` and `state_dir` to absolute paths. Use a private state directory outside the project and installation.
+   Keep it across restarts and never share it between machines.
+5. Replace `/path/to/credential_provider` below with the absolute path of a trusted executable outside the project.
+   It must take no arguments, write only one credential to standard output and close the pipe. A final LF or CRLF is optional.
+
+Never put the credential in arguments, environment variables, files, service definitions or logs.
+Keep access to the secret manager out of reach of workspace commands.
+Unset `MEMOHD_TOKEN` and remove tokens from all daemon profiles. Even an empty `MEMOHD_TOKEN` prevents startup.
+`memohd` rejects terminal input and regular file redirection. Only the daemon reads the pipe, not the downloader.
+The pipe does not isolate processes running as the same user. Use separate operating system accounts for different trust levels.
+
+```sh
+/path/to/credential_provider | ./bin/memoh-client daemon run \
+  --server "$server_origin" --workspace "$workspace_id" \
+  --state-dir "$state_dir" --workdir "$project_dir"
+```
+
+`--workdir` alone does not enable file access.
+To allow project file operations, add `--file-root "$project_dir"`. Keep the daemon profile and state outside this tree.
+**The file root is not a sandbox.** Commands run with the service account's operating system permissions.
+
+### Run as a Linux user service
+
+Registration enables and starts a systemd user service. Stop the foreground daemon first. Run the service as the same unprivileged user.
+Use absolute paths without spaces or symlinks. The service runs the provider without a shell and pipes its output to the daemon.
+
+```sh
+./bin/memoh-client daemon register --credential-provider /path/to/credential_provider \
+  --server "$server_origin" --workspace "$workspace_id" \
+  --state-dir "$state_dir" --workdir "$project_dir"
+./bin/memoh-client daemon status
+```
+
+Unregistering stops and removes only the local service. It does not revoke the credential or delete the workspace registration.
+Wait for work to finish before removing the service or changing its settings:
+
+```sh
+./bin/memoh-client daemon unregister
+```
+
+### Update the workspace client
+
+Signed releases check for updates on `memoh-client daemon run`, `memoh-client daemon connect` and installed `memoh` tool commands outside managed terminals. Set `MEMOH_NO_AUTO_UPDATE=1` to skip voluntary checks. If the publisher is unreachable or verification fails, a voluntary check uses the verified local release. Version queries on installed clients and `launcher status` work offline. Inside a managed terminal, `memoh` follows the daemon and cannot update or clean a cache.
+
+Use these commands outside managed shells. Both entry points manage one installation. Standalone source builds have no publisher; install a signed bundle to enable updates.
+
+```sh
+./bin/memoh-client update
+./bin/memoh --version
+./bin/memoh launcher status
+./bin/memoh launcher update
+./bin/memoh launcher clean
+```
+
+The launcher verifies the signed manifest, operating system, architecture, file size and SHA-256 digest before switching releases.
+It rejects downgrades. An update changes the core for subsequent starts, not a running process.
+
+Set `workspace.minimum_client_release` only after every supported platform has a signed release that meets the requirement. Zero disables the requirement.
+An upgrade request contains only a minimum release number, never a download URL or command.
+
+Linux and macOS replace the process. Windows starts a pinned successor and waits for its exit code.
+If the running release is too old, the daemon stops accepting work and waits for requests and processes, including interactive PTYs, to finish without force-killing them.
+Automatic restart requires the original, verified launcher. If the daemon cannot verify the file, it stops without passing the credential.
+On a required restart the launcher downloads only if no installed release qualifies. The voluntary opt-out does not override a server minimum.
+If the update fails, the previous installation stays intact. The machine stays offline until it meets the minimum.
+Fix the release source or installation, run the explicit update and start the daemon again. Do not reset its state.
+
+`launcher clean` skips active daemon releases and preserves the installed floor. A new terminal after restart uses the new core.
+
+To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish only the versioned binary tree and bundle, then `manifest.json`, in a separate directory per platform. Serve the files directly without redirects. Keep the private key off the web host.
+
+### Check the connection and run a command
+
+The list shows a snapshot. Check `GetWorkspace` for the current connection and `environment.files` before using file tools.
+File access requires `files_v3` on Link v8, with no fallback.
+
+Every terminal runs a single `script` inside a PTY at the fixed initial 24x80 size.
+Each active terminal keeps a 1 MiB circular output tail buffer in `memohd` memory.
+After output draining ends, `memohd` keeps finished output in memory for 10 minutes, up to 10,000,000 bytes and 1,024 entries total.
+Oldest finished entries are evicted first, and daemon restarts discard all terminal output.
+
+Call `ProcessControlService.SpawnProcess` once. Keep the returned `execution_id` with its `workspace_id`.
+Use these IDs for follow-up requests, never a system PID or command name. The server checks access on every operation.
+Use `ExecutionService.GetExecution` and `ListExecutions` for recent Redis projections and known results without historical logs.
+Use `ProcessControlService.GetProcess` for live inspection. A missing result does not prove the process is running.
+
+Only the original initiator can send input (`can_input` is true only while the terminal is active and writable by that initiator).
+Reading output or requesting a stop does not transfer input rights.
+Call `ProcessControlService.ReadOutput` with `byte_offset` and `max_bytes`.
+If the returned `byte_offset` is greater than requested, treat the difference as a gap.
+
+### Select a workspace for chat
+
+Select a workspace and directory in your first message, or leave them unset to chat without a workspace.
+You can select any active registration in your tenant, even if the machine is offline or its capabilities are unknown.
+You cannot select a disabled or deleted registration. Sharing a workspace does not share your chat.
+
+Chat checks the target's file and process capabilities separately. A machine can support patches without supporting agent commands.
+You can keep chatting without either capability. Check the tool result to confirm whether a file changed or a command ran.
+
+### Check tools inside a workspace command
+
+Use `memoh tool list` inside a process that `memohd` supervises on a user machine.
+Direct starts need no chat session and support only discovery and help. Agent starts can offer additional commands.
+The `memoh` binary runs only managed commands via `toolclient.RunRoot`; account, team, and `workspace connect` commands live in `memohctl`.
+
+On Linux and macOS, tools require `cli_v3` on Link v8.
+`memohd` puts a temporary `memoh` entry first on the process's `PATH`, even without a tool grant.
+It never falls back to an installed command, a personal login, a service operation, or an update.
+The terminal subprocess receives only the local IPC socket locator and `execution_id` in its environment; neither grants access.
+`memohd` verifies the calling OS process (`PeerPID`) and execution ownership over local IPC.
+It returns the trusted server base URL, public `workspace_id` and `tenant_id`, and a restricted bearer credential (`wt_<rawURLBase64>`).
+The server keeps only the SHA-256 digest of that credential in Redis.
+
+The CLI calls `POST /memoh.workspace.v1.ToolService/Run` directly over HTTPS (HTTP only for loopback development) with `Bearer wt_<rawURLBase64>`.
+Disable redirects and automatic retries. Business tool calls never proxy through `memohd`.
+If IPC is missing, the CLI reports `unavailable`. If authority checks fail, it reports `denied`.
+If tool support or a verified caller identity is missing, ordinary commands can still run without tools.
+
+**Never pass credentials or private data.** Other authorized viewers can read the output, including anything your shell or terminal echoes.
+Keep personal profiles outside the daemon account. Run the daemon under a dedicated operating system account.
+
+Run these commands in the same authorized shell:
+
+```sh
+memoh tool list
+memoh tool list --json
+memoh tool --help
+printf 'list\n' | memoh tool help --stdin
+```
+
+For a direct start, the first command prints `help` and `list` on separate lines. The second prints `["help","list"]`.
+Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
+
+`memoh tool list` shows groups, not every operation. Use `memoh tool help` to check the exact commands.
+With all features and permissions, `memoh tool list --json` returns `["acp","agent","ask","help","list","provider","schedule","session"]`.
+The server checks the client feature set and current permissions before running a command and again before returning its result.
+Agent commands require `agentsession:chat:use` and a verified execution in the original conversation, workspace, and history revision.
+
+| Command | Scope | Shared result |
+| --- | --- | --- |
+| `memoh agent` | Inspect or control the original conversation, including progress, configuration, and compaction. | Metadata and receipts, not message bodies. |
+| `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
+| `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent, inherited workspace, or permission to control the new conversation. |
+| `memoh provider` | Listing providers, inspecting one, or checking saved models requires `llmrequests:providers:read`. | Provider IDs, protocol, enabled state, or model capability summaries. No credentials, endpoints, or model IDs. |
+| `memoh provider test` | A live probe requires `llmrequests:providers:write`, independently of read access. | Provider ID and success flag. |
+| `memoh ask` | Create a question or check its status in the original conversation. | IDs and status, not questions or answers. |
+| `memoh schedule` | Create, list, update, or delete schedules for the original conversation. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
+
+If an operation accepts `--agent`, omit it or specify the original conversation UUID, except when creating a conversation.
+`admitted` confirms acceptance, not persistence or completion. `cancel_requested` does not confirm that the turn stopped.
+Use `memoh agent status --check-message-id` to check submitted text in the original conversation, not control results.
+
+`memoh provider models list` shows capabilities and default flags for HTTP models. For ACP, it reports model option availability and choice count.
+An array position is not a model ID. Omit `--model` or use a known ID.
+
+If `ask` appears in the list, run `memoh ask --help` for the form format. Use a fresh message ID for each new question.
+`memoh ask create` confirms that the form was saved, not that the user answered. An interrupted request may have succeeded. Do not submit the same question under a new ID.
+`memoh ask get` and `memoh ask list` report status without exposing questions or answers. The agent receives the answer as user input in the original chat. It does not need to poll.
+
+Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
+For direct starts, the server revalidates the original login session, personal access token or tenant API key.
+For agent starts, the server uses the original member and chat session. The worker can pause while the command runs.
+
+Never replay a call after a missing reply.
+Calls fail while disconnected. A stop request, process exit, liveness timeout, access revision change, credential rotation, or daemon boot change invalidates the tool credential immediately.
 
 ### Access model and lifecycle
 
-**Personal workspaces cannot be shared.** Every new registration defaults to personal ownership. Only the signed-in owner with active membership in that tenant can see, use, or manage it. Neither tenant owners nor administrators can access another member's personal workspace.
+All active members have `workspace:use` in their tenant. They can also inspect processes, read output and request stops.
+Sign in to rename, disable, enable or delete a registration, or to manage a machine credential.
 
-Leaving a team, being removed, or deleting an account revokes the member's personal machine credentials and removes the member's team grants. Rejoining does not restore them. The service requests termination for unfinished processes, though an offline machine may keep running. Team credentials and recorded results are unaffected.
+Use a personal access token or tenant API key only on methods that allow it.
+The credential needs `workspace:use` in its scope. The server also checks the current permissions of the token holder or key issuer.
+A daemon credential has only `workspace:connect` for its machine. It cannot act as a member.
 
-Select tenant ownership explicitly when creating a team machine. The tenant owner and administrators keep team-wide access by default. A signed-in user with both `workspace:team` and `workspace:manage` can grant individual members access to a single team machine with `SetWorkspaceAccess`. For example, grant a member `write_execute` on one machine and `read` on another. Other team machines stay hidden unless the member already has team-wide access. Individual grants never allow changing credentials or sharing access. Use `none` to deny access and `inherit` to restore the role default.
+Leaving the tenant cuts off that member's access, including delivery of pending responses.
+It does not revoke shared machine credentials or stop processes. To disconnect a machine, revoke its credential separately.
+Revocation blocks reconnection and takes effect in PostgreSQL independently of Redis. Verify running processes on the machine.
 
-Pass a user ID from the same tenant. Choose `read` for project files. Grant file modifications with `write`, process access with `execute`, or both with `write_execute`. All three levels include reading files. Execution includes process control and saved output. Commands can still modify files without file-service write access, and removing a grant does not stop a running process.
-
-**Only the tenant owner can restrict a team administrator.** An explicit grant replaces the administrator's default access on that machine, including management. Explicit grants never restrict the tenant owner.
-
-A tenant API key or personal access token needs `workspace:team` alongside the required action scope. The portal requires both when selecting workspace permissions. Neither inherits individual grants or manages machine credentials. Personal tokens respect the holder's current team limits. Tenant keys respect the limits of the user who issued or rotated the key, so removing or demoting the issuer can interrupt workspace automation.
-
-**Manage the registration separately from the connection.** Only a signed-in personal owner or a team manager can change a registration. A file or process grant is not enough. An offline machine is not a disabled registration.
+An offline machine is not a disabled registration.
 
 | Operation | Effect |
 | --- | --- |
 | Rename | Changes the display name without interrupting work. |
-| Disable | Keeps the registration visible to authorized users but blocks use, credential issuance, and new grants. Existing grants can still be revoked. Valid credentials and connections remain usable by the daemon, and running commands can still change files and report results. Revoke the credential separately to request termination. |
-| Enable | Restores use under the remaining grants. Open a new handle and reuse valid credentials; revoked credentials stay revoked. Previously confirmed results remain available until retention expires. |
-| Delete | Hides the registration, revokes access, and removes grants. The ID cannot be enabled again. Deletion does not erase files on the machine or purge historical records. |
+| Disable | Blocks opening, file and process operations, and credential issuance. Members can still check recent summaries and known results. The daemon can stay connected. Running commands can still change files and report results. |
+| Enable | Open a new handle. Valid machine credentials still work. Revoked credentials remain invalid. |
+| Delete | Hides the registration and revokes its active machine credential. You cannot reuse the ID. Deletion does not erase project files or destroy external environments or volumes. |
 
 ### Troubleshooting
 
 | Observation | Action |
 | --- | --- |
-| Registered but offline | Check the server URL, workspace ID, and WebSocket support. Offline commands are not queued. |
-| Startup reply missing | Check the original process reference or the command's side effects. Do not automatically start the command again. |
-| Output missing | Query the process result separately. A missing output file does not change the exit status. |
-| Result still pending | Check connectivity and delivery diagnostics. Stop the daemon before running `memohd quarantine list --state-dir "$MEMOHD_STATE_DIR"`. |
-| Access revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
+| Registered but offline | Check the server URL, workspace ID, matching server and daemon versions, Link v8 support, and WebSocket support. Offline commands are not queued. |
+| Chat offers file edits but no command start | Check the target OS and capabilities (`pty`, `cli_v3`). Agent starts require Linux or macOS and process support. |
+| Chat offers commands but no file edits | Check the file root, `environment.files` and `files_v3` support on both peers. |
+| `workspace.start_failed` RPC error | The program did not start. Check the script and working directory. |
+| `UNKNOWN`, `workspace.outcome_unknown` or no startup reply | Do not retry the start. Check the original execution if you have its ID. Otherwise, verify the command's effects on the machine. |
+| Partial or unknown `apply_patch` result | Inspect the files in the selected directory. A move can succeed before an edit fails. Do not send the patch again. Revoking access cannot undo a request already sent. |
+| Output missing or gap reported | Check `ExecutionService.GetExecution` separately. If `ReadOutputResponse.byte_offset` exceeds your requested offset, earlier bytes were evicted or truncated. |
+| Old state directory rejected on startup | Preserve the directory and inspect pending legacy executions or events manually. Do not clear the directory automatically. |
+| Redis data lost | Active terminal metadata and recent projections are unavailable. Do not reconstruct or replay missing executions. |
+| `LOST` after liveness timeout | Check the command's effects. The server marked the attempt `LOST` after 60 seconds without renewal. The program may still be running. A verified late result from the original run can correct a retained `LOST` record without sending another notification. |
+| Machine credential revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
+
+### Use terminals from a client
+
+Clients operate terminals with unary `ProcessControlService` calls (`SpawnProcess`, `GetProcess`, `KillProcess`, `SendInput`, `ReadOutput`).
+There is no WebSocket terminal stream or polling viewer API.
+
+1. Sign in with an active tenant member session or an allowed machine credential with `workspace:use`.
+2. Check connectivity and `pty` support for the selected workspace.
+3. Call `SpawnProcess` once with a single `script`. Treat `workspace.start_failed` as a launch failure and a missing reply as unknown. Never repeat the start.
+4. Check `can_input` before calling `SendInput`, and read output with `ReadOutput` using `byte_offset` and `max_bytes`.
+5. Stop checking once you read a confirmed outcome or decide to detach. Detaching does not stop the process.
 
 ## Production hardening with separate PostgreSQL 18 roles
 
-For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login pools and one scoped read-only role:
+For multi-tenant or high-assurance production deployments, split database access into dedicated PostgreSQL 18 roles as shown in [`deploy/dev/postgres/init-roles.sql`](../deploy/dev/postgres/init-roles.sql). Every runtime role is `NOSUPERUSER NOBYPASSRLS`, and tenant tables enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`. `memoh-oss` uses three login roles and one scoped read-only role:
 
 | Role | Config block | Purpose |
 | --- | --- | --- |
 | `role_migrator` | `migrator.dsn` | Schema DDL owner that runs Goose and River migrations on startup or in a dedicated init job. |
 | `role_app_tenant` | `db.dsn` | Public API connection pool constrained by transaction-local `app.tenant_id` and `app.actor_id` RLS policies. |
-| `role_worker` | `worker_db.dsn` | Background River workers (`domain_events`, `default`, `scheduler`, `maintenance`). |
+| `role_worker` | `worker_db.dsn` and optional `agent_worker_db.dsn` | Background River workers and tenant-scoped session recovery. |
 | `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
 
 Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
 
-Configure `worker_db.dsn` with `role_worker` to remove records of workspace processes that finished more than 30 days ago.
-With only `db.dsn`, the server skips this cross-tenant cleanup and keeps completed records.
+Configure `worker_db.dsn` with `role_worker` to remove execution records more than 30 days after result confirmation or recorded loss.
+A confirmed result that corrects a loss restarts retention. Disconnecting a machine or revoking access does not start retention.
+With only `db.dsn`, the server skips this cross-tenant cleanup.
 
 ### Multi-tenant production YAML reference
 
@@ -449,13 +841,19 @@ Inject secrets with `MEMOH_*_FILE` environment variables pointing to mounted sec
 - Startup fails if any `dev-*` placeholder secret remains configured, even in `private_network` mode. In `strict_tls` mode, startup also rejects `http://` URLs and non-TLS database or Redis links.
 - Both `diagnostics.pprof_enabled` (bound to loopback `diagnostics.pprof_addr`, default `127.0.0.1:6060`) and per-listener `grpc_reflection_enabled` stay disabled by default. Public gRPC reflection is rejected outside dev.
 - Built with Go 1.27, TLS 1.3 connections prioritize `X25519MLKEM768` hybrid post-quantum key exchange with compatible peers. They also negotiate `X25519`, `CurveP256`, and `CurveP384` with standard reverse proxies (Envoy, Nginx, Caddy).
-- On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately, releases open-ended session observations through container drain hooks, and starts platform River worker draining (`worker.drain_timeout`, default `15s`) — plus isolated AgentCore wakeup draining (`agent_worker.drain_timeout`, default `15s`) when `agent_worker.enabled` is `true` — in parallel with HTTP draining. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
+- On `SIGTERM` or `SIGINT`, `/readyz` returns `503` immediately. Drain hooks release open-ended session observations. The platform River worker drains (`worker.drain_timeout`, default `15s`) in parallel with HTTP. HTTP listeners wait `drain_delay` (default `3s`) for load balancers to stop routing, then shut down within `shutdown_timeout` (default `20s`). Background collectors stop next, and Redis and PostgreSQL pools close last.
+- If `agent_worker.enabled` is `true`, the watchdog and isolated AgentCore worker share `agent_worker.drain_timeout` (default `15s`). The watchdog stops first. The worker then stops intake and lets active turns finish, reserving `agent_worker.turn_handoff_timeout` for lease release and wakeup dispatch. The reserve defaults to the smaller of `5s` and the drain timeout. An explicit value must be positive and no larger than the drain timeout. It does not change normal recovery timeouts.
+- Check `agent_worker_drained` for the final result. `handed_off` confirms wakeup dispatch, not completion of the next turn. On `failed` or `timeout`, check the lease, pending input and wakeup queue. Lease expiration alone does not guarantee another wakeup.
 
 ## Backup, point-in-time recovery, and failed migrations
 
-PostgreSQL 18 holds all authoritative state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
+PostgreSQL 18 holds authoritative server state (`public.*` tables `iam_*`, `notif_*`, `agent_*`, `llm_*`, `ws_*`, `sys_*`, `river_*`, `goose_db_version`, plus `agentcore_jobs.river_*`). When avatar storage is enabled, back up either the local `memoh_data` volume (`iam.avatar_storage.local.dir`) or each configured S3 bucket as well. Redis stores only ephemeral rate limits, control intents, and ceremony state.
 
-**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Flush Redis instead so caches and pending ceremonies cannot diverge from restored database state.
+The database backup does not include the `memohd` state directory. Terminal output and short-lived terminal metadata are not backed up; active output stays in `memohd` memory and recent metadata lives in Redis.
+
+**Warning:** Never restore a Redis snapshot after rolling back PostgreSQL. Stale leases, terminal records, caches, and pending ceremonies may conflict with the restored database.
+
+Restoring without the Redis recovery index leaves turns that were open at the restore point without an owner. Those conversations may reject new messages and stop requests. Read the committed history and continue in a new conversation.
 
 ### Recommended backup baseline
 
@@ -468,7 +866,7 @@ For production instances, enable continuous WAL archiving alongside encrypted da
 1. Restore your snapshot and WAL archive into a new PostgreSQL 18 instance.
 2. In multi-role deployments, verify that every runtime role is `NOSUPERUSER NOBYPASSRLS` and that `role_system_ro` is granted to `role_worker` with `INHERIT FALSE`. Confirm tenant tables retain `ENABLE` and `FORCE ROW LEVEL SECURITY` and exclude `password_hash` from read-only roles on `public.iam_user_passwords`.
 3. Before starting `memoh-oss`, inspect `public.river_job` for rows where `state IN ('available', 'running', 'retryable')` so you do not replay stale background jobs.
-4. If Redis is enabled, run `FLUSHALL` before routing traffic to `memoh-oss`.
+4. If you use Redis, point the restored instance at an empty, isolated Redis namespace before routing traffic.
 
 ### Handling failed migrations
 
@@ -482,5 +880,5 @@ Standard transactional migrations roll back automatically without leaving a dirt
 
 ## Next steps
 
-- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and the `memoh` CLI in [Authentication and access control](authentication.md).
+- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and `memohctl` in [Authentication and access control](authentication.md).
 - Configure personal inbox preferences, plain-text templates, and locales in [Personal inbox, preferences, and localization](notifications-and-inbox.md).

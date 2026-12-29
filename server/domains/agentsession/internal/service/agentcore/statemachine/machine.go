@@ -21,11 +21,12 @@ type machine struct {
 
 // New gives control operations and the four LlmTurn operations the same
 // scoped store. Neither the owner nor its control receipt can be replaced.
-func New(turn domain.ProviderTurn, tx db.TenantTransactor, owned *store.Store, models llm.ModelResolver) (domain.AgentStateMachine, error) {
+func New(turn domain.ProviderTurn, tx db.TenantTransactor, owned *store.Store, models llm.ModelResolver, onPending agentcore.PendingToolsHandler) (domain.AgentStateMachine, error) {
 	scope, err := agentcore.NewTurn(turn, tx, owned, models)
 	if err != nil {
 		return nil, err
 	}
+	scope.OnPending = onPending
 	return &machine{Turn: scope}, nil
 }
 
@@ -41,21 +42,28 @@ func (m *machine) Resume(ctx context.Context, reason domain.ResumeReason) (int64
 	if reason != "" && !reason.IsValid() {
 		return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "invalid resume reason")
 	}
+	m.InvalidateCache()
 	s, err := m.ReadSnapshot(ctx, false)
 	if err != nil {
 		return 0, err
 	}
 	state := s.State
 	merged := domain.MergeResumeReason(state.ResumeReason, reason)
-	if state.Stage == domain.StateStageAwaitPending || (state.Stage == domain.StateStageResuming && merged == state.ResumeReason) {
+	if state.Stage == domain.StateStageResuming && merged == state.ResumeReason {
 		return s.Session.HeadCommitIndex, nil
 	}
 	if !state.CanResume(merged) {
 		return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume from this execution position")
 	}
-	calls := slices.DeleteFunc(slices.Clone(state.PendingCalls), domain.PendingToolCall.IsAwaitCall)
+	calls := slices.DeleteFunc(slices.Clone(state.PendingCalls), func(call domain.PendingToolCall) bool {
+		return call.DispatchID != "" || call.IsAwaitCall()
+	})
 	if len(calls) != len(state.PendingCalls) {
-		// Resume cannot share a group with an outstanding wait.
+		// A reserved start can already have run. Only recovery may discard
+		// unbound siblings, without appending a Resume over the reservation.
+		if reason != domain.ResumeReasonRecovery {
+			return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume with pending executions")
+		}
 		return s.Cancel(ctx, calls, nil)
 	}
 	return s.Cancel(ctx, calls, []store.CommitInput{{Payload: domain.ResumePayload{Reason: merged}}})
@@ -84,7 +92,7 @@ func stopCommits(request domain.StopRequest) []store.CommitInput {
 	// A retry may now see no pending tools. Both write paths use the same keys.
 	if id := failure.StopCommandID; id != "" {
 		for i, input := range tail {
-			tail[i].SourceEventID = "stop:" + string(input.Payload.CommitType()) + ":" + id
+			tail[i].SourceEventID = domain.StopSourceID(input.Payload.CommitType(), id)
 		}
 	}
 	return tail

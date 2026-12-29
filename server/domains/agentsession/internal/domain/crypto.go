@@ -3,12 +3,14 @@ package domain
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 	"uuid"
 
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
@@ -16,7 +18,6 @@ import (
 const (
 	providerKeyringPurpose = "llmrequests.provider.credential.v1"
 	secretEnvelopeVersion1 = 1
-	maxAPIKeyLen           = 4096
 	minHintRevealRunes     = 8
 	hintSuffixRunes        = 4
 	shortSecretHint        = "****"
@@ -32,30 +33,15 @@ type secretEnvelopeV1 struct {
 // ValidateAPIKey checks control characters and length bounds on a candidate API key,
 // returning the trimmed value (or "" when blank).
 func ValidateAPIKey(secret crypto.Bearer) (string, error) {
-	plain := secret.Reveal()
-	if strings.ContainsFunc(plain, unicode.IsControl) {
-		return "", apperr.FieldError(
-			llm.CodeProviderInvalidInput,
-			"invalid api_key",
-			"api_key",
-			apperr.ViolationInvalidFormat,
-			"api_key contains control characters or exceeds maximum length",
-		)
+	cred, err := spi.APIKeyCredential(secret)
+	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindPrecondition && ae.Code == llm.CodeMissingSecret {
+			return "", nil
+		}
+		return "", err
 	}
-	raw := strings.TrimSpace(plain)
-	if raw == "" {
-		return "", nil
-	}
-	if len(raw) > maxAPIKeyLen {
-		return "", apperr.FieldError(
-			llm.CodeProviderInvalidInput,
-			"invalid api_key",
-			"api_key",
-			apperr.ViolationInvalidFormat,
-			"api_key contains control characters or exceeds maximum length",
-		)
-	}
-	return raw, nil
+	key, _ := cred.APIKey()
+	return key.Reveal(), nil
 }
 
 // EncryptProviderSecret seals a versioned API-key credential payload using keyring under
@@ -103,16 +89,16 @@ func DecryptProviderSecret(
 	tenantID uuid.UUID,
 	providerID llm.ProviderID,
 	ciphertext []byte,
-) (crypto.Bearer, error) {
+) (spi.ResolvedCredential, error) {
 	if len(ciphertext) == 0 {
-		return crypto.Bearer{}, apperr.New(
+		return spi.ResolvedCredential{}, apperr.New(
 			apperr.KindPrecondition,
 			llm.CodeMissingSecret,
 			"LLM provider does not have an API key configured",
 		)
 	}
 	if keyring == nil {
-		return crypto.Bearer{}, apperr.New(
+		return spi.ResolvedCredential{}, apperr.New(
 			apperr.KindInternal,
 			llm.CodeEncryptionUnavailable,
 			"LLM provider secret encryption key is not configured",
@@ -120,30 +106,30 @@ func DecryptProviderSecret(
 	}
 	var env crypto.SealedEnvelope
 	if err := json.Unmarshal(ciphertext, &env); err != nil || env.IsZero() {
-		return crypto.Bearer{}, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "invalid encrypted LLM provider secret")
+		return spi.ResolvedCredential{}, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "invalid encrypted LLM provider secret")
 	}
 	plaintext, err := keyring.Decrypt(providerKeyringPurpose, env, providerSecretAAD(tenantID, providerID))
 	if err != nil {
-		return crypto.Bearer{}, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "failed to decrypt LLM provider secret")
+		return spi.ResolvedCredential{}, apperr.Wrap(err, apperr.KindInternal, llm.CodeProviderStoreFailed, "failed to decrypt LLM provider secret")
 	}
 	var cred secretEnvelopeV1
 	if unmarshalErr := json.Unmarshal(plaintext, &cred, json.RejectUnknownMembers(true)); unmarshalErr != nil {
-		return crypto.Bearer{}, apperr.Wrap(unmarshalErr, apperr.KindInternal, llm.CodeProviderStoreFailed, "invalid stored LLM provider credential payload")
+		return spi.ResolvedCredential{}, apperr.Wrap(unmarshalErr, apperr.KindInternal, llm.CodeProviderStoreFailed, "invalid stored LLM provider credential payload")
 	}
 	if cred.Version != secretEnvelopeVersion1 {
-		return crypto.Bearer{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unsupported stored LLM provider credential version")
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unsupported stored LLM provider credential version")
 	}
 	if cred.Kind == llm.AuthModeOAuth {
-		return crypto.Bearer{}, apperr.New(apperr.KindPrecondition, llm.CodeAuthUnsupported, "OAuth provider authentication is not yet supported")
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindPrecondition, llm.CodeAuthUnsupported, "OAuth provider authentication is not yet supported")
 	}
 	if cred.Kind != llm.AuthModeAPIKey {
-		return crypto.Bearer{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unsupported stored LLM provider credential kind")
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unsupported stored LLM provider credential kind")
 	}
-	key, err := ValidateAPIKey(crypto.NewBearer(cred.APIKey))
-	if err != nil || key == "" {
-		return crypto.Bearer{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "stored LLM provider API key is malformed")
+	resolved, err := spi.APIKeyCredential(crypto.NewBearer(cred.APIKey))
+	if err != nil {
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "stored LLM provider API key is malformed")
 	}
-	return crypto.NewBearer(key), nil
+	return resolved, nil
 }
 
 // FormatSecretHint produces a safe redacted display hint from a raw API key without exposing prefix tokens.

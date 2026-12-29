@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,17 +46,19 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		Metadata: jsontext.Value(`{"lang":"zh","nested":[1,true]}`),
 	}
 	cwd := &domain.WorkspaceCwd{EnvironmentID: "env_local", Path: "/workspace/app"}
+	items := []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}
 
 	payloads := []domain.CommitPayload{
 		domain.UserMessagePayload{Parts: []domain.MessagePart{samplePart}},
 		domain.AskUserAnsweredPayload{AskID: 7, Questions: jsontext.Value(`[{"id":"q1"}]`), Answer: jsontext.Value(`{"choice":"option_a"}`)},
 		domain.SchedulePayload{ScheduleID: "sched_1", Message: "run daily check", Metadata: jsontext.Value(`{"tz":"UTC"}`)},
+		domain.SchedulePayload{ScheduleID: "sched_2", Description: "Daily digest", Message: "summarize updates"},
 		domain.ImEventPayload{Source: "slack", EventID: "ev_1", Parts: []domain.MessagePart{samplePart}},
 		domain.SubagentCompletedPayload{SubagentID: subID, Outcome: domain.CompletionOutcomeSuccess, CompletionEventID: "agent:42:completed", Summary: "done"},
 		domain.SubagentAskPayload{SubagentID: subID, AskID: 2, ExpectedEpoch: 3, Questions: jsontext.Value(`[{"id":"q1"}]`)},
 		domain.TurnAbortedPayload{AbortReason: domain.AbortReasonCancelled, Message: "aborted by operator", RawStopReason: "stop_requested"},
 		domain.ProgressNotePayload{Message: "verifying schema"},
-		domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: true},
+		domain.ProgressNotePayload{Message: "History reverted.", SystemNotice: domain.NoticeSystem},
 		domain.SubagentCreatedPayload{SubagentID: subID, Role: "reviewer", ChildName: "audit-worker", Prompt: "review diff"},
 		domain.CompactionRejectedPayload{Reason: "unsupported by acp client"},
 		domain.FailureNoticePayload{Message: "cancelled by user", Cancelled: true},
@@ -63,7 +66,9 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.AssistantFinalPayload{Parts: []domain.MessagePart{samplePart}, ProviderItem: jsontext.Value(`{"finish":"stop"}`)},
 		domain.CompactionSummaryPayload{Summary: "ctx summary", RetainedItems: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"note"}}`)}},
 		domain.CompactionSwitchRepairPayload{Protocol: llm.ProtocolResponses, Items: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}},
-		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"hi"}}`)}},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items, UnansweredAt: new(0)},
+		domain.CompactionSwitchPrunePayload{Protocol: llm.ProtocolMessages, Items: items, UnansweredAt: new(1)},
 		domain.CompactionHandoffPayload{ThroughCommitIndex: 8, ThroughPartIndex: 1, Summary: "handoff", RetainedItems: []jsontext.Value{jsontext.Value(`{"message":{"role":"user","text":"keep"}}`)}},
 		domain.ContinuationGeminiPayload{ProviderID: geminiProvID, InteractionID: "int_123", Model: "gemini-2.5-flash"},
 		domain.ContinuationACPPayload{ProviderID: acpProvID, ExternalSessionID: "ext_1", Cwd: cwd, LastDispatchedCommitIndex: &lastDispatched},
@@ -75,7 +80,8 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 			Call:   domain.ToolCall{InstanceID: "inst_1", CallID: "call_1", Name: "run_cmd", Arguments: jsontext.Value(`{"cmd":"ls"}`), Raw: jsontext.Value(`{"sig":"abc"}`)},
 			Result: domain.ToolResult{Output: jsontext.Value(`{"stdout":"ok"}`), IsError: false},
 		},
-		domain.TerminalExitedPayload{TerminalID: "term_9", Status: "exited", ExitCode: &exitZero, Output: "done"},
+		domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1", ExecutionID: "exec_9", Status: "outcome_unknown"},
+		domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1", ExecutionID: "exec_9", Status: "finished", ExitCode: &exitZero, Output: "done"},
 		domain.DynamicEventObservedPayload{EventID: "ev_99", Payload: jsontext.Value(`{"ok":true}`)},
 		domain.AwaitTimedOutPayload{CallID: "aw_1", EventIDs: []string{"ev_1"}, Message: "timed out"},
 		domain.ReasoningPayload{ID: "rs_1", Protocol: llm.ProtocolGeminiInteractions, VisibleText: "thinking", Signature: "sig_abc", Raw: jsontext.Value(`{"thought_signature":"enc=="}`)},
@@ -88,13 +94,14 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 			{
 				InstanceID:       "inst_2",
 				CallID:           "call_2",
-				Name:             "spawn_terminal",
-				Kind:             domain.PendingCallKindSpawnTerminalAwait,
+				Name:             "spawn_script",
+				Kind:             domain.PendingCallKindAwaitExecution,
 				ItemID:           "fc_2",
-				TerminalID:       "term_2",
-				DispatchTicket:   "tkt_2",
+				WorkspaceID:      "ws_1",
+				ExecutionID:      "exec_2",
+				DispatchID:       "dispatch_2",
 				TimeoutAt:        &timeoutAt,
-				ImmediateOutcome: jsontext.Value(`{"status":"exited"}`),
+				ImmediateOutcome: jsontext.Value(`{"status":"outcome_unknown"}`),
 				AwaitMeta:        jsontext.Value(`{"timeout_s":30}`),
 			},
 		}},
@@ -124,7 +131,7 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		domain.GeminiModelStepsPayload{InteractionID: "int_1", Steps: []jsontext.Value{jsontext.Value(`{"type":"thought","signature":"sig1"}`)}},
 	}
 
-	seenCategories := make(map[domain.CommitType]bool, 18)
+	seenCategories := make(map[domain.CommitType]bool, 29)
 	for _, in := range payloads {
 		ct, raw, err := domain.MarshalCommitPayload(in)
 		if err != nil {
@@ -155,10 +162,20 @@ func TestCommitPayloadRoundTripAllTypes(t *testing.T) {
 		if !reflect.DeepEqual(out, in) {
 			t.Fatalf("round-trip mismatch for %T:\ngot:  %#v\nwant: %#v", in, out, in)
 		}
+		// Legacy coarse parent categories must remain decodable for historical rows.
+		if parent := ct.ParentCategory(); parent != ct {
+			legacyOut, legacyErr := domain.UnmarshalCommitPayload(parent, raw)
+			if legacyErr != nil {
+				t.Fatalf("legacy UnmarshalCommitPayload(%s) for %T error: %v", parent, in, legacyErr)
+			}
+			if !reflect.DeepEqual(legacyOut, in) {
+				t.Fatalf("legacy round-trip mismatch for %T:\ngot:  %#v\nwant: %#v", in, legacyOut, in)
+			}
+		}
 	}
 
-	if len(seenCategories) != 18 {
-		t.Fatalf("covered %d commit categories, want all 18", len(seenCategories))
+	if len(seenCategories) != 29 {
+		t.Fatalf("covered %d commit categories, want all 29", len(seenCategories))
 	}
 }
 
@@ -275,7 +292,10 @@ func TestCommitPayloadValidationRejectsNullAndInvalidShapes(t *testing.T) {
 		{name: "gemini continuation missing provider_id", payload: domain.ContinuationGeminiPayload{InteractionID: "int_1"}},
 		{name: "non-acp log missing model", payload: domain.ProviderRequestLogPayload{Protocol: llm.ProtocolMessages}},
 		{name: "log invalid protocol", payload: domain.ProviderRequestLogPayload{Protocol: llm.Protocol("unknown"), Model: "deepseek-chat"}},
-		{name: "dispatch_ticket without terminal_id", payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: "inst_1", CallID: "c1", Name: "t", DispatchTicket: "tkt"}}}},
+		{name: "dispatch without execution", payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: "inst_1", CallID: "c1", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution, WorkspaceID: "ws_1", DispatchID: "d1"}}}},
+		{name: "update without workspace", payload: domain.ExecutionUpdatedPayload{ExecutionID: "exec_1"}},
+		{name: "update without execution", payload: domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1"}},
+		{name: "unknown outcome with exit code", payload: domain.ExecutionUpdatedPayload{WorkspaceID: "ws_1", ExecutionID: "exec_1", Status: "outcome_unknown", ExitCode: new(int32)}},
 		{name: "non-await with await_meta", payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{{InstanceID: "inst_1", CallID: "c1", Name: "t", AwaitMeta: jsontext.Value(`{"x":1}`)}}}},
 		{name: "pending ask with answer", payload: domain.AskUserSnapshotPayload{Entries: []domain.AskUserEntry{{AskID: 1, Status: domain.AskUserStatusPending, Questions: jsontext.Value(`[]`), Answer: &domain.AskUserAnswer{Response: jsontext.Value(`{}`)}}}}},
 	}
@@ -306,11 +326,52 @@ func TestCommitPayloadMismatchAndForwardCompat(t *testing.T) {
 	if !ok || rp.PayloadType() != "IndexEvent.NoSteer.FutureMilestone" || string(rp.Raw) != string(futureRaw) {
 		t.Fatalf("unexpected RawPayload: %#v", decoded)
 	}
-	if _, _, err := domain.MarshalCommitPayload(rp); err == nil {
+	if _, _, marshalErr := domain.MarshalCommitPayload(rp); marshalErr == nil {
 		t.Fatal("expected RawPayload marshal/write to fail validation")
 	}
-	if _, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkEvent, futureRaw); err == nil {
+	if _, mismatchErr := domain.UnmarshalCommitPayload(domain.CommitTypeWorkEvent, futureRaw); mismatchErr == nil {
 		t.Fatal("expected error when unknown payload.type prefix disagrees with commit_type")
+	}
+
+	// Fine-grained commit_type must reject a sibling subtype payload.
+	_, schedRaw, err := domain.MarshalCommitPayload(domain.SchedulePayload{ScheduleID: "s1", Message: "ping"})
+	if err != nil {
+		t.Fatalf("marshal schedule error: %v", err)
+	}
+	if _, siblingErr := domain.UnmarshalCommitPayload(domain.CommitTypeIndexEventSteerUserMessage, schedRaw); siblingErr == nil {
+		t.Fatal("expected mismatch error when fine-grained commit_type disagrees with payload.type")
+	}
+	if _, legacyErr := domain.UnmarshalCommitPayload(domain.CommitTypeIndexEventSteer, schedRaw); legacyErr != nil {
+		t.Fatalf("expected legacy coarse parent commit_type to decode schedule payload: %v", legacyErr)
+	}
+}
+
+func TestNativeJSONRoundTripOrReject(t *testing.T) {
+	for _, text := range []string{"", `\u0000`, "\uFFFD", "\x00"} {
+		args, err := json.Marshal(map[string]string{text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := domain.PendingToolCall{InstanceID: "i", CallID: "c", Name: "f", Arguments: args}
+		for _, p := range []domain.CommitPayload{
+			domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}},
+			domain.CompletedToolPayload{Call: call.ToolCall()},
+		} {
+			kind, data, encErr := domain.MarshalCommitPayload(p)
+			if domain.SanitizeTextForPostgres(text) != text {
+				if !errors.Is(encErr, domain.ErrNativeNUL) || data != nil {
+					t.Fatalf("%T: lossy encoding was not rejected", p)
+				}
+				continue
+			}
+			got, decErr := domain.UnmarshalCommitPayload(kind, data)
+			if encErr != nil || decErr != nil || !reflect.DeepEqual(got, p) {
+				t.Fatalf("%T: native JSON did not round trip", p)
+			}
+		}
+	}
+	if _, err := domain.SanitizeJSONForPostgres([]byte(`{"\u0000":1,"\ufffd":2}`)); !errors.Is(err, jsontext.ErrDuplicateName) {
+		t.Fatal("non-injective key mapping must fail")
 	}
 }
 
@@ -333,8 +394,11 @@ func TestAgentStateTransitionsAndResumeMerge(t *testing.T) {
 		PendingCalls: []domain.PendingToolCall{{
 			InstanceID:       "inst_aw1",
 			CallID:           "aw1",
-			Name:             "await",
+			Name:             "await_event",
 			Kind:             domain.PendingCallKindAwaitEvent,
+			WorkspaceID:      "ws_1",
+			ExecutionID:      "exec_1",
+			DispatchID:       "d1",
 			ImmediateOutcome: jsontext.Value(`{"event":"ready"}`),
 		}},
 	}
@@ -448,6 +512,11 @@ func TestCommitPayloadPointerSafetyAndReadValidation(t *testing.T) {
 			commitType: domain.CommitTypeResume,
 			raw:        `{"type":"Resume","reason":"bogus"}`,
 		},
+		{
+			name:       "unrecognized tool settlement kind",
+			commitType: domain.CommitTypeWorkCompletedTool,
+			raw:        `{"type":"Work.CompletedTool","instance_id":"i1","call_id":"c1","name":"fn","result":{"output":"ok"},"settlement_kind":"bogus"}`,
+		},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -455,5 +524,86 @@ func TestCommitPayloadPointerSafetyAndReadValidation(t *testing.T) {
 				t.Fatalf("expected read validation error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestStructuredToolSettlementKindAndFailureCancelIDRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	for _, kind := range []domain.ToolSettlementKind{
+		"",
+		domain.SettlementExecuted,
+		domain.SettlementCancelled,
+		domain.SettlementInterrupted,
+	} {
+		in := domain.CompletedToolPayload{
+			Call: domain.ToolCall{
+				InstanceID: "inst-1",
+				CallID:     "call-1",
+				Name:       "lookup",
+			},
+			Result:         domain.ToolResult{Output: jsontext.Value(`"ok"`), IsError: kind == domain.SettlementExecuted},
+			SettlementKind: kind,
+		}
+		ct, raw, err := domain.MarshalCommitPayload(in)
+		if err != nil {
+			t.Fatalf("marshal settlement_kind=%q: %v", kind, err)
+		}
+		out, err := domain.UnmarshalCommitPayload(ct, raw)
+		if err != nil {
+			t.Fatalf("unmarshal settlement_kind=%q: %v", kind, err)
+		}
+		got, ok := out.(domain.CompletedToolPayload)
+		if !ok || got.SettlementKind != kind || got.Result.IsError != in.Result.IsError {
+			t.Fatalf("round-trip settlement_kind=%q got %#v", kind, out)
+		}
+	}
+
+	failIn := domain.CompletedFailurePayload{
+		Kind:          domain.FailureKindCancelled,
+		StopCommandID: "control:cmd-1",
+		CancelID:      "stop-uuid-1",
+		Message:       "stopped by user",
+	}
+	ct, raw, err := domain.MarshalCommitPayload(failIn)
+	if err != nil {
+		t.Fatalf("marshal CompletedFailurePayload: %v", err)
+	}
+	decoded, err := domain.UnmarshalCommitPayload(ct, raw)
+	if err != nil {
+		t.Fatalf("unmarshal CompletedFailurePayload: %v", err)
+	}
+	failOut, ok := decoded.(domain.CompletedFailurePayload)
+	if !ok || failOut.StopCommandID != failIn.StopCommandID || failOut.CancelID != failIn.CancelID {
+		t.Fatalf("round-trip failure got %#v, want %#v", decoded, failIn)
+	}
+}
+
+func TestReasoningPayloadLegacyAndPrivateStateJSON(t *testing.T) {
+	legacy, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkReasoning, []byte(`{"type":"Work.Reasoning","protocol":"responses","visible_text":"legacy"}`))
+	if err != nil {
+		t.Fatalf("unmarshal legacy reasoning: %v", err)
+	}
+	gotLegacy, ok := legacy.(domain.ReasoningPayload)
+	if !ok || gotLegacy.VisibleText != "legacy" {
+		t.Fatalf("legacy reasoning = %+v", legacy)
+	}
+	for _, tc := range []domain.ReasoningPayload{
+		{Protocol: llm.ProtocolResponses, EncryptedContent: "enc"},
+		{Protocol: llm.ProtocolGeminiInteractions, Signature: "sig"},
+		{Protocol: llm.ProtocolMessages, RedactedData: "red"},
+	} {
+		_, raw, marshalErr := domain.MarshalCommitPayload(tc)
+		if marshalErr != nil {
+			t.Fatalf("marshal private-state reasoning %+v: %v", tc, marshalErr)
+		}
+		decoded, unmarshalErr := domain.UnmarshalCommitPayload(domain.CommitTypeWorkReasoning, raw)
+		if unmarshalErr != nil {
+			t.Fatalf("unmarshal private-state reasoning %s: %v", raw, unmarshalErr)
+		}
+		got, isReasoning := decoded.(domain.ReasoningPayload)
+		if !isReasoning || got.VisibleText != "" {
+			t.Fatalf("unexpected decoded reasoning = %+v, raw = %s", decoded, raw)
+		}
 	}
 }

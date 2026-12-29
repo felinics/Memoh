@@ -1,0 +1,242 @@
+syntax = "proto3";
+
+package memoh.workspace.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
+
+// PairingStatus represents the lifecycle state of a one-time workspace pairing request.
+enum PairingStatus {
+  PAIRING_STATUS_UNSPECIFIED = 0;
+  PAIRING_STATUS_PENDING = 1;
+  PAIRING_STATUS_APPROVED = 2;
+  PAIRING_STATUS_DENIED = 3;
+  PAIRING_STATUS_CANCELLED = 4;
+  PAIRING_STATUS_EXPIRED = 5;
+}
+
+// WorkspacePairing summarizes a pairing request without exposing proofs, user codes, or tokens.
+message WorkspacePairing {
+  // Pairing request TypeID (wpr_<base32>).
+  string pairing_id = 1;
+  PairingStatus status = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // Populated only when status is PAIRING_STATUS_APPROVED.
+  string workspace_id = 4;
+}
+
+message StartPairingRequest {
+  // Target tenant TypeID (tnt_<base32>).
+  string tenant_id = 1;
+  // Raw SHA-256 digest of the device-generated 32-byte proof.
+  bytes proof_sha256 = 2;
+}
+
+message StartPairingResponse {
+  // Pairing request TypeID (wpr_<base32>).
+  string pairing_id = 1;
+  // Normalized 12-character uppercase [A-Z2-7] code for out-of-band confirmation.
+  // Display it to the machine owner only after the first PollPairing succeeds.
+  string user_code = 2;
+  // Server environment segment used when generating the machine credential token.
+  string environment = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+message PollPairingRequest {
+  string tenant_id = 1;
+  string pairing_id = 2;
+  // Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
+  bytes proof = 3;
+  // Raw SHA-256 digest of the locally generated mc_wk_<environment>_ credential token.
+  bytes token_sha256 = 4;
+  // Display prefix returned by token generation: mc_wk_<environment>_<six uppercase base32 characters>.
+  string token_prefix = 5;
+}
+
+message PollPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message CancelPairingRequest {
+  string tenant_id = 1;
+  string pairing_id = 2;
+  // Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
+  bytes proof = 3;
+}
+
+message CancelPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message InspectPairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+}
+
+message InspectPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message ApprovePairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+  string pairing_id = 2;
+  string name = 3;
+}
+
+message ApprovePairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+message DenyPairingRequest {
+  // User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
+  string user_code = 1;
+  string pairing_id = 2;
+}
+
+message DenyPairingResponse {
+  WorkspacePairing pairing = 1;
+}
+
+// ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
+enum ConnectTokenStatus {
+  CONNECT_TOKEN_STATUS_UNSPECIFIED = 0;
+  CONNECT_TOKEN_STATUS_PENDING = 1;
+  CONNECT_TOKEN_STATUS_REDEEMED = 2;
+  CONNECT_TOKEN_STATUS_EXPIRED = 3;
+}
+
+// CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+message CreateConnectTokenRequest {
+  // Optional display name for the connected workspace.
+  string name = 1;
+  // Optional initial working directory on the target machine.
+  string workdir = 2;
+  // Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
+  string server_origin = 3;
+}
+
+// CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+message CreateConnectTokenResponse {
+  // Enrollment TypeID (wen_<base32>).
+  string enrollment_id = 1;
+  // One-time enrollment token (returned only once).
+  string token = 2;
+  // Normalized server origin embedded in command.
+  string server_origin = 3;
+  // Ready-to-run single-line command for the target machine.
+  string command = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  // Optional display name bound at issuance.
+  string name = 6;
+}
+
+// GetConnectStatusRequest queries the status of a previously issued enrollment token.
+message GetConnectStatusRequest {
+  string enrollment_id = 1;
+}
+
+// GetConnectStatusResponse reports whether the enrollment token is pending, redeemed, or expired.
+message GetConnectStatusResponse {
+  string enrollment_id = 1;
+  ConnectTokenStatus status = 2;
+  google.protobuf.Timestamp expires_at = 3;
+  // Populated when status is CONNECT_TOKEN_STATUS_REDEEMED.
+  string workspace_id = 4;
+  string workspace_name = 5;
+}
+
+// RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
+message RedeemConnectTokenRequest {
+  // One-time enrollment token issued by CreateConnectToken.
+  string token = 1;
+  // Optional display name or hostname used when no name was preset at issuance.
+  string name = 2;
+}
+
+// RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
+message RedeemConnectTokenResponse {
+  string workspace_id = 1;
+  string workspace_name = 2;
+  string tenant_id = 3;
+  // Machine credential token (mc_wk_<env>_...) returned once to the daemon.
+  string credential_token = 4;
+}
+
+// WorkspacePairingService coordinates one-time, device-initiated workspace enrollment.
+// CreateConnectToken and GetConnectStatus issue and track short-lived one-line enrollment
+// commands; RedeemConnectToken exchanges the one-time token for a workspace credential.
+service WorkspacePairingService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Create a pending pairing request bound to a device proof digest.
+  rpc StartPairing(StartPairingRequest) returns (StartPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Register the device credential digest on first poll and query the pairing state.
+  rpc PollPairing(PollPairingRequest) returns (PollPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Cancel a pending pairing request using the matching device proof.
+  rpc CancelPairing(CancelPairingRequest) returns (CancelPairingResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Look up a pairing request by user code without placing the code in a GET query string.
+  rpc InspectPairing(InspectPairingRequest) returns (InspectPairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+
+  // Approve and consume a pending pairing request, registering the workspace and credential.
+  rpc ApprovePairing(ApprovePairingRequest) returns (ApprovePairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+
+  // Deny a pending pairing request without creating a workspace or credential.
+  rpc DenyPairing(DenyPairingRequest) returns (DenyPairingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+
+  // Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+  rpc CreateConnectToken(CreateConnectTokenRequest) returns (CreateConnectTokenResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+
+  // Check whether an issued enrollment token is pending, redeemed, or expired.
+  rpc GetConnectStatus(GetConnectStatusRequest) returns (GetConnectStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+
+  // Exchange a single-use enrollment token for a registered workspace and machine credential.
+  rpc RedeemConnectToken(RedeemConnectTokenRequest) returns (RedeemConnectTokenResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+}
