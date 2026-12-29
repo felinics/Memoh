@@ -20,7 +20,7 @@ service AgentStreamService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }
@@ -32,7 +32,7 @@ service AgentStreamService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: false
+      allow_machine: true
       permission: "agentsession:chat:use"
     };
   }

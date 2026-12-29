@@ -155,6 +155,17 @@ func (s *fakeCustomerServer) ListMyTenants(_ context.Context, req *iamv1.ListMyT
 	}, nil
 }
 
+func (s *fakeCustomerServer) GetCurrentTenant(_ context.Context, _ *iamv1.GetCurrentTenantRequest) (*iamv1.GetCurrentTenantResponse, error) {
+	_, tenant := s.headers()
+	if tenant == "" {
+		return nil, connect.NewError(connect.CodePermissionDenied, "active tenant context required")
+	}
+	return &iamv1.GetCurrentTenantResponse{
+		Tenant: &iamv1.Tenant{Id: tenant, Slug: "beta", DisplayName: "Beta"},
+		MyRole: "OWNER",
+	}, nil
+}
+
 func (s *fakeCustomerServer) CreateTenant(_ context.Context, req *iamv1.CreateTenantRequest) (*iamv1.CreateTenantResponse, error) {
 	s.createTeamCalls.Add(1)
 	s.mu.Lock()
@@ -1049,5 +1060,81 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	}
 	if !rmSchema.Annotations.Destructive || !rmSchema.Annotations.RequiresAuth || !rmSchema.Annotations.SupportsDryRun {
 		t.Fatalf("unexpected member-remove annotations: %+v", rmSchema.Annotations)
+	}
+}
+
+func TestAuthLoginStaticTokenPersistsTeam(t *testing.T) {
+	t.Parallel()
+
+	svc := &fakeCustomerServer{}
+	srv := newTestServer(t, svc)
+	xdgDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	app.Stdout = &stdout
+	app.Stderr = &stderr
+	app.Stdin = strings.NewReader("")
+	app.Getenv = func(key string) string {
+		if key == "XDG_CONFIG_HOME" {
+			return xdgDir
+		}
+		return ""
+	}
+
+	// 1. auth login --token <PAT> --team <tnt_...> persists tenant_id and subsequent team get sends X-Memoh-Tenant-ID.
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "tnt_2", "auth", "login", "--token", "mc_pat_static_1", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth login --token --team exit=%d stderr=%s", code, stderr.String())
+	}
+	var loginOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &loginOut); err != nil {
+		t.Fatalf("unmarshal bind token JSON: %v\n%s", err, stdout.String())
+	}
+	if loginOut["tenant_id"] != "tnt_2" {
+		t.Fatalf("expected tenant_id=tnt_2 in login output, got %v", loginOut)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"team", "get", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("team get after static token login exit=%d stderr=%s", code, stderr.String())
+	}
+	lastAuth, lastTenant := svc.headers()
+	if lastAuth != "Bearer mc_pat_static_1" || lastTenant != "tnt_2" {
+		t.Fatalf("team get headers = (%q, %q), want (Bearer mc_pat_static_1, tnt_2)", lastAuth, lastTenant)
+	}
+
+	// 2. auth set-token --team <slug> resolves slug to canonical tenant_id and persists it.
+	stdout.Reset()
+	stderr.Reset()
+	app.Stdin = strings.NewReader("mc_pat_static_2\n")
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "acme", "auth", "set-token", "--stdin", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth set-token --team acme exit=%d stderr=%s", code, stderr.String())
+	}
+	var setOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &setOut); err != nil {
+		t.Fatalf("unmarshal set-token JSON: %v\n%s", err, stdout.String())
+	}
+	if setOut["tenant_id"] != "tnt_1" {
+		t.Fatalf("expected resolved tenant_id=tnt_1, got %v", setOut)
+	}
+
+	// 3. Unknown --team fails closed without overwriting stored profile.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--team", "tnt_unknown", "auth", "login", "--token", "mc_pat_static_3"}); code != clikit.ExitUsage {
+		t.Fatalf("unknown --team exit=%d, want %d; stderr=%s", code, clikit.ExitUsage, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"auth", "status", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("auth status exit=%d stderr=%s", code, stderr.String())
+	}
+	var statusOut map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &statusOut); err != nil {
+		t.Fatalf("unmarshal auth status JSON: %v", err)
+	}
+	if statusOut["tenant_id"] != "tnt_1" {
+		t.Fatalf("failed login must not overwrite tenant_id: got %v", statusOut)
 	}
 }

@@ -128,8 +128,8 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"GetGrantableScopes": reqRule(authctx.SelfRead),
 		"CreateTenantAPIKey": reqRule(public.PermTenantKeyManage), "ListTenantAPIKeys": reqRule(public.PermTenantRead),
 		"RotateTenantAPIKey": reqRule(public.PermTenantKeyManage), "RevokeTenantAPIKey": reqRule(public.PermTenantKeyManage),
-		"CreatePersonalAccessToken": reqRule(""), "ListPersonalAccessTokens": reqRule(""),
-		"RotatePersonalAccessToken": reqRule(""), "RevokePersonalAccessToken": reqRule(""),
+		"CreatePersonalAccessToken": reqRule(public.PermPATManage), "ListPersonalAccessTokens": reqRule(authctx.SelfRead),
+		"RotatePersonalAccessToken": reqRule(public.PermPATManage), "RevokePersonalAccessToken": reqRule(authctx.SelfRead),
 	}
 	internalRules := map[string]expectedRule{
 		"ResolveAccess":           reqRule(""),

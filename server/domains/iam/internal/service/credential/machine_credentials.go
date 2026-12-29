@@ -238,6 +238,9 @@ func (s *Service) authorizedTenantKeyGrantable(ctx context.Context, r db.Reader,
 	if !slices.Contains(rolePerms, public.PermTenantKeyManage) {
 		return nil, domain.TenantForbidden()
 	}
+	if ac, ok := authctx.FromContext(ctx); ok && ac.CredentialKind == authctx.CredentialPAT {
+		return domain.IntersectPermissions(rolePerms, permissionStrings(ac.Permissions)), nil
+	}
 	return rolePerms, nil
 }
 
@@ -304,11 +307,18 @@ func (s *Service) CreatePersonalAccessToken(ctx context.Context, in public.Creat
 	if in.UserID.IsZero() {
 		return public.IssuedPersonalAccessToken{}, domain.FieldError("user_id", apperr.ViolationRequired, "user_id is required")
 	}
+	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermPATManage); err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
 	now := s.clock.Now()
 	if _, err := domain.ValidateCredentialMetadata(in.CreateCredentialInput, now); err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	grantable, err := s.patGrantable(ctx, in.UserID, in.ScopedTenantID)
+	if err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
+	grantable, err = s.restrictPATGrantableForCaller(ctx, in.UserID, in.ScopedTenantID, grantable)
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
@@ -463,6 +473,9 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 	if in.ID == uuid.Nil() {
 		return public.IssuedPersonalAccessToken{}, domain.FieldError("token_id", apperr.ViolationRequired, "token_id is required")
 	}
+	if err := s.policy.CheckMachinePermUpperBound(ctx, public.PermPATManage); err != nil {
+		return public.IssuedPersonalAccessToken{}, err
+	}
 	now := s.clock.Now()
 	graceEnd, err := domain.ComputeRotationGrace(in.Grace, s.settings.PATRotationGraceOrDefault(), s.settings.PATMaxRotationGraceOrDefault(), now)
 	if err != nil {
@@ -476,42 +489,61 @@ func (s *Service) RotatePersonalAccessToken(ctx context.Context, user public.Use
 	var oldDigest []byte
 	var token string
 	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		if _, activeErr := s.sessions.ActiveUserForWrite(txCtx, tx, user); activeErr != nil {
-			return activeErr
-		}
-		if sessErr := s.sessions.VerifyCallerSessionTx(txCtx, tx, user, sessionID, hasSession); sessErr != nil {
-			return sessErr
-		}
-		old, getErr := s.store.GetPATForUpdate(txCtx, tx, user, in.ID)
-		if getErr != nil {
-			return getErr
-		}
-		if envErr := domain.ValidateAllowedEnvironment(old.Environment, s.policy.ActiveCredentialEnvironment()); envErr != nil {
-			return envErr
-		}
-		raw, prefix, digest, mintErr := mintCredential(credKindPAT, old.Environment)
-		if mintErr != nil {
-			return mintErr
-		}
-		oldAgg := domain.RehydratePersonalAccessToken(old)
-		succ, rotErr := oldAgg.Rotate(uuid.NewV7(), prefix, graceEnd, now)
-		if rotErr != nil {
-			return rotErr
-		}
-		pat, oldDigest, rotErr = s.store.RotatePAT(txCtx, tx, user, in.ID, store.CredentialRotation{
-			NewID: succ.Record.ID, Prefix: prefix, TokenSHA256: digest[:], At: now, GraceEndsAt: graceEnd,
-		})
-		if rotErr != nil {
-			return rotErr
-		}
-		token = raw
-		return s.recordPAT(txCtx, tx, user, pat.ID, shared.AuditPATRotate, now)
+		var rotErr error
+		pat, token, oldDigest, rotErr = s.rotatePATInTx(txCtx, tx, user, in.ID, sessionID, hasSession, graceEnd, now)
+		return rotErr
 	})
 	if err != nil {
 		return public.IssuedPersonalAccessToken{}, err
 	}
 	s.lastUsed.forget(oldDigest)
 	return public.IssuedPersonalAccessToken{PAT: pat, Token: token}, nil
+}
+
+func (s *Service) rotatePATInTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.UserID,
+	targetID uuid.UUID,
+	sessionID uuid.UUID,
+	hasSession bool,
+	graceEnd time.Time,
+	now time.Time,
+) (public.PersonalAccessToken, string, []byte, error) {
+	if _, err := s.sessions.ActiveUserForWrite(ctx, tx, user); err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	if err := s.sessions.VerifyCallerSessionTx(ctx, tx, user, sessionID, hasSession); err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	old, err := s.store.GetPATForUpdate(ctx, tx, user, targetID)
+	if err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	if rotCheckErr := s.checkCallerPATCanRotateTx(ctx, tx, user, old); rotCheckErr != nil {
+		return public.PersonalAccessToken{}, "", nil, rotCheckErr
+	}
+	if envErr := domain.ValidateAllowedEnvironment(old.Environment, s.policy.ActiveCredentialEnvironment()); envErr != nil {
+		return public.PersonalAccessToken{}, "", nil, envErr
+	}
+	raw, prefix, digest, err := mintCredential(credKindPAT, old.Environment)
+	if err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	succ, err := domain.RehydratePersonalAccessToken(old).Rotate(uuid.NewV7(), prefix, graceEnd, now)
+	if err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	pat, oldDigest, err := s.store.RotatePAT(ctx, tx, user, targetID, store.CredentialRotation{
+		NewID: succ.Record.ID, Prefix: prefix, TokenSHA256: digest[:], At: now, GraceEndsAt: graceEnd,
+	})
+	if err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	if err := s.recordPAT(ctx, tx, user, pat.ID, shared.AuditPATRotate, now); err != nil {
+		return public.PersonalAccessToken{}, "", nil, err
+	}
+	return pat, raw, oldDigest, nil
 }
 
 // RevokePersonalAccessToken immediately disables a token owned by the authenticated user.
@@ -524,6 +556,9 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 	}
 	if id == uuid.Nil() {
 		return domain.FieldError("token_id", apperr.ViolationRequired, "token_id is required")
+	}
+	if err := checkCallerCanRevokePAT(ctx, id); err != nil {
+		return err
 	}
 	sessionID, hasSession, err := shared.ResolveCallerSession(ctx, user, uuid.Nil())
 	if err != nil {
@@ -549,6 +584,118 @@ func (s *Service) RevokePersonalAccessToken(ctx context.Context, user public.Use
 		s.lastUsed.forget(digest)
 	}
 	return err
+}
+
+func permissionStrings(perms []authctx.Permission) []string {
+	out := make([]string, 0, len(perms))
+	for _, p := range perms {
+		if p != "" {
+			out = append(out, string(p))
+		}
+	}
+	return out
+}
+
+func callerPATID(ctx context.Context) (uuid.UUID, bool) {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.CredentialKind != authctx.CredentialPAT {
+		return uuid.Nil(), false
+	}
+	id, err := public.ParsePersonalAccessTokenUUID(ac.CredentialID)
+	if err != nil {
+		return uuid.Nil(), true
+	}
+	return id, true
+}
+
+func (s *Service) callerPATForMutation(ctx context.Context, userID public.UserID) (public.PersonalAccessToken, bool, error) {
+	id, isPAT := callerPATID(ctx)
+	if !isPAT {
+		return public.PersonalAccessToken{}, false, nil
+	}
+	if id == uuid.Nil() {
+		return public.PersonalAccessToken{}, true, invalidCredential()
+	}
+	var pat public.PersonalAccessToken
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		var getErr error
+		pat, getErr = s.store.GetPATForUpdate(txCtx, tx, userID, id)
+		return getErr
+	})
+	if err != nil {
+		if shared.HasCode(err, public.CodeKeyNotFound) {
+			return public.PersonalAccessToken{}, true, invalidCredential()
+		}
+		return public.PersonalAccessToken{}, true, err
+	}
+	return pat, true, nil
+}
+
+func (s *Service) restrictPATGrantableForCaller(
+	ctx context.Context,
+	userID public.UserID,
+	scopedTenantID *public.TenantID,
+	grantable []authctx.Permission,
+) ([]authctx.Permission, error) {
+	callerPAT, hasCallerPAT, err := s.callerPATForMutation(ctx, userID)
+	if err != nil || !hasCallerPAT {
+		return grantable, err
+	}
+	if callerPAT.ScopedTenantID != nil && (scopedTenantID == nil || *scopedTenantID != *callerPAT.ScopedTenantID) {
+		return nil, domain.TenantForbidden()
+	}
+	return domain.IntersectPermissions(grantable, callerPAT.Scopes), nil
+}
+
+func (s *Service) checkCallerPATCanRotateTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, target public.PersonalAccessToken) error {
+	id, isPAT := callerPATID(ctx)
+	if !isPAT {
+		return nil
+	}
+	if id == uuid.Nil() {
+		return invalidCredential()
+	}
+	var caller public.PersonalAccessToken
+	if id == target.ID {
+		caller = target
+	} else {
+		var err error
+		caller, err = s.store.GetPATForUpdate(ctx, tx, userID, id)
+		if err != nil {
+			if shared.HasCode(err, public.CodeKeyNotFound) {
+				return invalidCredential()
+			}
+			return err
+		}
+	}
+	if caller.ScopedTenantID != nil {
+		if target.ScopedTenantID == nil || *target.ScopedTenantID != *caller.ScopedTenantID {
+			return domain.TenantForbidden()
+		}
+	}
+	callerPerms := make([]authctx.Permission, 0, len(caller.Scopes))
+	for _, sc := range caller.Scopes {
+		callerPerms = append(callerPerms, authctx.Permission(sc))
+	}
+	if _, err := domain.ValidateScopes(target.Scopes, callerPerms); err != nil {
+		return domain.TenantForbidden()
+	}
+	return nil
+}
+
+func checkCallerCanRevokePAT(ctx context.Context, targetID uuid.UUID) error {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.CredentialKind != authctx.CredentialPAT {
+		return nil
+	}
+	if slices.Contains(ac.Permissions, public.PermPATManage) {
+		return nil
+	}
+	if id, err := public.ParsePersonalAccessTokenUUID(ac.CredentialID); err == nil && id == targetID {
+		return nil
+	}
+	return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "insufficient permissions").
+		WithField("required_permission", string(public.PermPATManage))
 }
 
 func (s *Service) recordPAT(ctx context.Context, tx db.GlobalTx, user public.UserID, id uuid.UUID, action string, now time.Time) error {

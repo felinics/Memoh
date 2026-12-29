@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -45,13 +46,20 @@ func chatActor(ctx context.Context) (authctx.AuthContext, error) {
 	if err != nil {
 		return authctx.AuthContext{}, err
 	}
-	if ac.Plane != authctx.PlaneCustomer || !ac.IsCustomerActor() {
-		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "customer session required")
+	if !isChatPrincipal(ac) {
+		return authctx.AuthContext{}, apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "customer actor or tenant key required")
 	}
-	if err := authctx.AuthorizeTenant(ctx, false, public.PermChatUse); err != nil {
+	if err := authctx.AuthorizeTenant(ctx, true, public.PermChatUse); err != nil {
 		return authctx.AuthContext{}, err
 	}
 	return ac, nil
+}
+
+func isChatPrincipal(ac authctx.AuthContext) bool {
+	if ac.IsCustomerActor() {
+		return true
+	}
+	return ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialTenantAPIKey && ac.ActorID != uuid.Nil()
 }
 
 // StopTurn accepts a stop reason, not a completion acknowledgement.

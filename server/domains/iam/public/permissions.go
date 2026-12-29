@@ -19,6 +19,8 @@ const (
 
 	// PermSelfRead authorizes account-scoped self profile and tenant-membership reads.
 	PermSelfRead authctx.Permission = authctx.SelfRead
+	// PermPATManage authorizes creating, rotating, and revoking personal access tokens.
+	PermPATManage authctx.Permission = "iam:pat:manage"
 	// PermTenantRead authorizes reading tenant settings and metadata.
 	PermTenantRead authctx.Permission = "iam:tenant:read"
 	// PermTenantWrite authorizes updating tenant profile and settings.

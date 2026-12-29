@@ -155,7 +155,7 @@ func TestClientConnectorSurfaces(t *testing.T) {
 	for path, permission := range public {
 		rule, ok := connector.PublicRegistrar.RuleForProcedure(path)
 		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
-			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || rule.Permission != permission || rule.AllowMachine != (permission != sessionpub.PermChatUse) {
+			rule.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || rule.Permission != permission || !rule.AllowMachine {
 			t.Errorf("%s: wrong connector authorization: %+v", path, rule)
 		}
 		if local, found := combined.PublicRegistrar.RuleForProcedure(path); !found || local != rule {

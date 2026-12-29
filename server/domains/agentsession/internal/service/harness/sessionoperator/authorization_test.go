@@ -44,10 +44,10 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 		t.Fatal(err)
 	}
 	customer, _ := authctx.FromContext(ctx)
-	staff, staffPAT, machineKey, customerKey, machineUnknown, denied, suspended := customer, customer, customer, customer, customer, customer, customer
+	staff, staffPAT, machineTool, customerKey, machineUnknown, denied, suspended := customer, customer, customer, customer, customer, customer, customer
 	staff.Plane, staff.CredentialKind = authctx.PlaneStaff, authctx.CredentialStaffSession
 	staffPAT.Plane, staffPAT.CredentialKind = authctx.PlaneStaff, authctx.CredentialStaffPAT
-	machineKey.Plane, machineKey.CredentialKind = authctx.PlaneMachine, authctx.CredentialTenantAPIKey
+	machineTool.Plane, machineTool.CredentialKind = authctx.PlaneMachine, authctx.CredentialMachine
 	customerKey.CredentialKind = authctx.CredentialTenantAPIKey
 	machineUnknown.Plane, machineUnknown.CredentialKind = authctx.PlaneMachine, ""
 	denied.Permissions = []authctx.Permission{public.PermProvidersRead}
@@ -55,6 +55,10 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 	suspended.Permissions = []authctx.Permission{public.PermProvidersRead}
 	patDenied := authctx.AuthContext{
 		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT,
+		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermProvidersRead},
+	}
+	keyDenied := authctx.AuthContext{
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialTenantAPIKey,
 		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermProvidersRead},
 	}
 	for _, tc := range []struct {
@@ -65,21 +69,21 @@ func TestDirectCallsRequireCurrentCustomer(t *testing.T) {
 		{"anonymous", t.Context(), authctx.CodeUnauthenticated},
 		{"staff", authctx.WithContext(t.Context(), staff), authctx.CodeWrongPlane},
 		{"staff pat", authctx.WithContext(t.Context(), staffPAT), authctx.CodeWrongPlane},
-		{"pat with chat permission", patContext(t.Context(), tenant, actor), authctx.CodeCustomerOnly},
-		{"tenant api key on machine plane", authctx.WithContext(t.Context(), machineKey), authctx.CodeCustomerOnly},
+		{"resource-bound machine credential", authctx.WithContext(t.Context(), machineTool), authctx.CodeForbidden},
 		{"not a customer session", authctx.WithContext(t.Context(), customerKey), authctx.CodeForbidden},
-		{"machine without credential kind", authctx.WithContext(t.Context(), machineUnknown), authctx.CodeCustomerOnly},
+		{"machine without credential kind", authctx.WithContext(t.Context(), machineUnknown), authctx.CodeForbidden},
 		{"no chat permission", authctx.WithContext(t.Context(), denied), authctx.CodeForbidden},
-		{"pat without chat permission", authctx.WithContext(t.Context(), patDenied), authctx.CodeCustomerOnly},
+		{"pat without chat permission", authctx.WithContext(t.Context(), patDenied), authctx.CodeForbidden},
+		{"tenant api key without chat permission", authctx.WithContext(t.Context(), keyDenied), authctx.CodeForbidden},
 		{"suspended tenant without chat permission", authctx.WithContext(t.Context(), suspended), authctx.CodeTenantSuspended},
 		{"missing actor", customerContext(t.Context(), tenant, uuid.Nil()), authctx.CodeForbidden},
-		{"pat missing actor", patContext(t.Context(), tenant, uuid.Nil()), authctx.CodeCustomerOnly},
+		{"pat missing actor", patContext(t.Context(), tenant, uuid.Nil()), authctx.CodeForbidden},
 		{"missing tenant", customerContext(t.Context(), uuid.Nil(), actor), authctx.CodeTenantRequired},
-		{"pat missing tenant", patContext(t.Context(), uuid.Nil(), actor), authctx.CodeCustomerOnly},
+		{"pat missing tenant", patContext(t.Context(), uuid.Nil(), actor), authctx.CodeTenantRequired},
 		{"other tenant", customerContext(t.Context(), uuid.NewV7(), actor), authctx.CodeForbidden},
-		{"pat other tenant", patContext(t.Context(), uuid.NewV7(), actor), authctx.CodeCustomerOnly},
+		{"pat other tenant", patContext(t.Context(), uuid.NewV7(), actor), authctx.CodeForbidden},
 		{"other actor", customerContext(t.Context(), tenant, uuid.NewV7()), authctx.CodeForbidden},
-		{"pat other actor", patContext(t.Context(), tenant, uuid.NewV7()), authctx.CodeCustomerOnly},
+		{"pat other actor", patContext(t.Context(), tenant, uuid.NewV7()), authctx.CodeForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := apperr.KindPermissionDenied
@@ -162,60 +166,75 @@ func TestCustomerSessionReachesStorageAndCoordination(t *testing.T) {
 	var svc op.Service = New(pool, store.New(), nil, nil, nil).WithCursorSealer(sealer)
 	pos := &public.CommitPos{CommitIndex: 1}
 
-	ctx := customerContext(t.Context(), tenant, actor)
-	o, err := svc.Observer(ctx, tenant, actor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = o.ListConversations(ctx, 1, ""); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("ListConversations: %v", err)
-	}
-	if _, err = o.State(ctx, conversation); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("State: %v", err)
-	}
-	if _, err = o.Index(ctx, conversation, nil, nil, 1); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("Index: %v", err)
-	}
-	q := op.HistoryRange{ConversationID: conversation}
-	if _, err = o.History(ctx, q, false, 1); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("History: %v", err)
-	}
-	if _, _, err = o.Count(ctx, q); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("Count: %v", err)
-	}
-	if _, _, err = o.Usage(ctx, q); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("Usage: %v", err)
-	}
-	if _, err = svc.GetConversation(ctx, tenant, actor, op.ConversationRequest{ConversationID: conversation}); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("GetConversation: %v", err)
-	}
-	if _, err = svc.GetChatWork(ctx, tenant, actor, op.WorkRequest{ConversationID: conversation, First: pos, Last: pos}); !errors.Is(err, pool.InjectError) {
-		t.Fatalf("GetChatWork: %v", err)
-	}
-
-	for _, action := range []op.Command{
-		&op.InputCommand{Text: "hello"},
-		&op.ProgressCommand{Text: "progress"},
-		&op.ResumeCommand{},
-		&op.CompactCommand{Resume: true},
-		&op.CompactCommand{Resume: false},
-		&op.ConfigCommand{Model: "m", Resume: true},
-		&op.ConfigCommand{Model: "m", Resume: false},
-		&op.AnswerCommand{},
-		&op.CreateAskCommand{},
+	tenantKeyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialTenantAPIKey,
+		TenantID: tenant, ActorID: actor, Permissions: []authctx.Permission{public.PermChatUse},
+	})
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"session", customerContext(t.Context(), tenant, actor)},
+		{"pat", patContext(t.Context(), tenant, actor)},
+		{"tenant_api_key", tenantKeyCtx},
 	} {
-		_, err = svc.SubmitControl(ctx, op.Submission{
-			TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: message, ExpectedTurnClock: 1, Action: action,
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := tc.ctx
+			o, err := svc.Observer(ctx, tenant, actor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = o.ListConversations(ctx, 1, ""); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("ListConversations: %v", err)
+			}
+			if _, err = o.State(ctx, conversation); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("State: %v", err)
+			}
+			if _, err = o.Index(ctx, conversation, nil, nil, 1); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("Index: %v", err)
+			}
+			q := op.HistoryRange{ConversationID: conversation}
+			if _, err = o.History(ctx, q, false, 1); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("History: %v", err)
+			}
+			if _, _, err = o.Count(ctx, q); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("Count: %v", err)
+			}
+			if _, _, err = o.Usage(ctx, q); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("Usage: %v", err)
+			}
+			if _, err = svc.GetConversation(ctx, tenant, actor, op.ConversationRequest{ConversationID: conversation}); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("GetConversation: %v", err)
+			}
+			if _, err = svc.GetChatWork(ctx, tenant, actor, op.WorkRequest{ConversationID: conversation, First: pos, Last: pos}); !errors.Is(err, pool.InjectError) {
+				t.Fatalf("GetChatWork: %v", err)
+			}
+
+			for _, action := range []op.Command{
+				&op.InputCommand{Text: "hello"},
+				&op.ProgressCommand{Text: "progress"},
+				&op.ResumeCommand{},
+				&op.CompactCommand{Resume: true},
+				&op.CompactCommand{Resume: false},
+				&op.ConfigCommand{Model: "m", Resume: true},
+				&op.ConfigCommand{Model: "m", Resume: false},
+				&op.AnswerCommand{},
+				&op.CreateAskCommand{},
+			} {
+				_, err = svc.SubmitControl(ctx, op.Submission{
+					TenantID: tenant, ActorID: actor, ConversationID: conversation, MessageID: message, ExpectedTurnClock: 1, Action: action,
+				})
+				_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+			}
+			err = o.Observe(ctx, conversation, func(op.Observation) error { return nil })
+			_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+			_, err = svc.WatchTurn(ctx, tenant, actor, conversation, message, "", func(op.Event) error { return nil })
+			_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+			_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, nil), public.CodeStoreFailed)
+			_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, new("explicit failure")), public.CodeStoreFailed)
+			_ = apperrtest.RequireCode(t, svc.StopTurnTarget(ctx, tenant, actor, conversation, op.TurnTarget{TurnClock: 1}, nil), public.CodeStoreFailed)
 		})
-		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
 	}
-	err = o.Observe(ctx, conversation, func(op.Observation) error { return nil })
-	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
-	_, err = svc.WatchTurn(ctx, tenant, actor, conversation, message, "", func(op.Event) error { return nil })
-	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
-	_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, nil), public.CodeStoreFailed)
-	_ = apperrtest.RequireCode(t, svc.StopTurn(ctx, tenant, actor, conversation, message, new("explicit failure")), public.CodeStoreFailed)
-	_ = apperrtest.RequireCode(t, svc.StopTurnTarget(ctx, tenant, actor, conversation, op.TurnTarget{TurnClock: 1}, nil), public.CodeStoreFailed)
 }
 
 func TestDirectCallsRequireEmitterOrCommandBeforeIO(t *testing.T) {

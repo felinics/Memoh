@@ -685,3 +685,85 @@ func TestStrictTypeIDWireOutputsAndBareUUIDRejection(t *testing.T) {
 		t.Fatalf("RotatePersonalAccessToken rotated_from_id = %q, want pat_: %v", rotPATResp.GetToken().GetRotatedFromId(), parseErr)
 	}
 }
+
+func TestCredentialServiceMachineAuthorization(t *testing.T) {
+	t.Parallel()
+
+	userID := public.NewUserID()
+	tenantID := public.NewTenantID()
+	patID := public.NewPersonalAccessTokenID()
+	keyID := public.NewTenantAPIKeyID()
+	stub := &stubTransportService{}
+	h := transport.New(stub.services(nil), transport.Options{})
+
+	patManage := authctxtest.Machine(userID.UUID(), tenantID.UUID(), authctx.CredentialPAT,
+		authctx.SelfRead, public.PermPATManage, public.PermTenantRead, public.PermTenantKeyManage)
+	patManage.CredentialID = patID.String()
+	patReadOnly := authctxtest.Machine(userID.UUID(), tenantID.UUID(), authctx.CredentialPAT,
+		authctx.SelfRead, public.PermTenantRead)
+	patReadOnly.CredentialID = patID.String()
+	tenantKey := authctxtest.Machine(keyID.UUID(), tenantID.UUID(), authctx.CredentialTenantAPIKey,
+		public.PermTenantRead, public.PermTenantKeyManage)
+	tenantKey.CredentialID = keyID.String()
+
+	srv := rpckittest.NewEdgeServer(
+		t,
+		h.RegisterPublic,
+		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+		rpckittest.WithHeaderAuth("Authorization", map[string]authctx.AuthContext{
+			"Bearer pat-manage":    patManage,
+			"Bearer pat-read-only": patReadOnly,
+			"Bearer tenant-key":    tenantKey,
+		}),
+	)
+	credClient := iamv1connect.NewCredentialServiceClient(srv.ConnectClient())
+	authCtx := func(tok string) context.Context {
+		ctx, info := connect.NewClientContext(t.Context())
+		info.RequestHeader().Set("Authorization", "Bearer "+tok)
+		return ctx
+	}
+
+	// PAT with explicit iam:pat:manage + iam:tenant_key:manage can manage both PATs and tenant keys.
+	if _, err := credClient.ListPersonalAccessTokens(authCtx("pat-manage"), &iamv1.ListPersonalAccessTokensRequest{}); err != nil {
+		t.Fatalf("PAT ListPersonalAccessTokens failed: %v", err)
+	}
+	if _, err := credClient.CreatePersonalAccessToken(authCtx("pat-manage"), &iamv1.CreatePersonalAccessTokenRequest{Name: "cli", Scopes: []string{string(authctx.SelfRead)}}); err != nil {
+		t.Fatalf("PAT CreatePersonalAccessToken failed: %v", err)
+	}
+	if _, err := credClient.RotatePersonalAccessToken(authCtx("pat-manage"), &iamv1.RotatePersonalAccessTokenRequest{TokenId: patID.String()}); err != nil {
+		t.Fatalf("PAT RotatePersonalAccessToken failed: %v", err)
+	}
+	if _, err := credClient.RevokePersonalAccessToken(authCtx("pat-manage"), &iamv1.RevokePersonalAccessTokenRequest{TokenId: patID.String()}); err != nil {
+		t.Fatalf("PAT RevokePersonalAccessToken failed: %v", err)
+	}
+	if _, err := credClient.CreateTenantAPIKey(authCtx("pat-manage"), &iamv1.CreateTenantAPIKeyRequest{Name: "ci", Scopes: []string{string(public.PermTenantRead)}}); err != nil {
+		t.Fatalf("PAT CreateTenantAPIKey failed: %v", err)
+	}
+	if _, err := credClient.RotateTenantAPIKey(authCtx("pat-manage"), &iamv1.RotateTenantAPIKeyRequest{KeyId: keyID.String()}); err != nil {
+		t.Fatalf("PAT RotateTenantAPIKey failed: %v", err)
+	}
+	if _, err := credClient.RevokeTenantAPIKey(authCtx("pat-manage"), &iamv1.RevokeTenantAPIKeyRequest{KeyId: keyID.String()}); err != nil {
+		t.Fatalf("PAT RevokeTenantAPIKey failed: %v", err)
+	}
+
+	// Read-only PAT can list PATs and self-revoke, but cannot create/rotate PATs or mutate tenant keys.
+	if _, err := credClient.ListPersonalAccessTokens(authCtx("pat-read-only"), &iamv1.ListPersonalAccessTokensRequest{}); err != nil {
+		t.Fatalf("read-only PAT ListPersonalAccessTokens failed: %v", err)
+	}
+	_, err := credClient.CreatePersonalAccessToken(authCtx("pat-read-only"), &iamv1.CreatePersonalAccessTokenRequest{Name: "cli", Scopes: []string{string(authctx.SelfRead)}})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = credClient.RotatePersonalAccessToken(authCtx("pat-read-only"), &iamv1.RotatePersonalAccessTokenRequest{TokenId: patID.String()})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+	_, err = credClient.CreateTenantAPIKey(authCtx("pat-read-only"), &iamv1.CreateTenantAPIKeyRequest{Name: "ci", Scopes: []string{string(public.PermTenantRead)}})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	// Non-human Tenant API Key cannot mint/rotate/revoke tenant keys or access user PAT RPCs.
+	_, err = credClient.CreateTenantAPIKey(authCtx("tenant-key"), &iamv1.CreateTenantAPIKeyRequest{Name: "ci", Scopes: []string{string(public.PermTenantRead)}})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = credClient.RotateTenantAPIKey(authCtx("tenant-key"), &iamv1.RotateTenantAPIKeyRequest{KeyId: keyID.String()})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = credClient.RevokeTenantAPIKey(authCtx("tenant-key"), &iamv1.RevokeTenantAPIKeyRequest{KeyId: keyID.String()})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	_, err = credClient.ListPersonalAccessTokens(authCtx("tenant-key"), &iamv1.ListPersonalAccessTokensRequest{})
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+}

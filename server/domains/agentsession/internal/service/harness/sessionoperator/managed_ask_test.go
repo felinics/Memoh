@@ -261,7 +261,7 @@ func TestManagedAskNeedsTheOriginalDurableCreation(t *testing.T) {
 			TenantID: caller.TenantID, ActorID: caller.ActorID, ConversationID: conversation.String(),
 			MessageID: fresh.MessageID, Action: &op.CreateAskCommand{Form: fresh.Form},
 		})
-		_ = apperrtest.RequireError(t, directErr, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		_ = apperrtest.RequireError(t, directErr, apperr.KindPermissionDenied, authctx.CodeForbidden)
 		if direct != (op.Admission{}) || deliveries != 0 {
 			t.Fatal("the tool credential admitted a customer control")
 		}

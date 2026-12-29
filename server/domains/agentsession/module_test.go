@@ -288,7 +288,7 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentStreamServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") {
 			if p.Plane != commonv1.Plane_PLANE_CUSTOMER || p.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
-				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.Permission != public.PermChatUse || p.AllowMachine {
+				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.Permission != public.PermChatUse || !p.AllowMachine {
 				t.Errorf("unexpected conversation authorization: %+v", p)
 			}
 		}

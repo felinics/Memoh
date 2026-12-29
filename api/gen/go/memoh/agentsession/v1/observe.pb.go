@@ -1410,14 +1410,14 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x06 \x01(\x03R\fcachedTokens\x122\n" +
 	"\x15cache_creation_tokens\x18\a \x01(\x03R\x13cacheCreationTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\b \x01(\x03R\x0freasoningTokens\x12!\n" +
-	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens2\x8e\b\n" +
-	"\x17AgentObservationService\x12\x9a\x01\n" +
-	"\x11ListConversations\x12/.memoh.agentsession.v1.ListConversationsRequest\x1a0.memoh.agentsession.v1.ListConversationsResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
-	"\x14GetConversationState\x122.memoh.agentsession.v1.GetConversationStateRequest\x1a3.memoh.agentsession.v1.GetConversationStateResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
-	"\x14GetConversationIndex\x122.memoh.agentsession.v1.GetConversationIndexRequest\x1a3.memoh.agentsession.v1.GetConversationIndexResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa9\x01\n" +
-	"\x16GetConversationHistory\x124.memoh.agentsession.v1.GetConversationHistoryRequest\x1a5.memoh.agentsession.v1.GetConversationHistoryResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xaf\x01\n" +
-	"\x18CountConversationHistory\x126.memoh.agentsession.v1.CountConversationHistoryRequest\x1a7.memoh.agentsession.v1.CountConversationHistoryResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\xa3\x01\n" +
-	"\x14GetConversationUsage\x122.memoh.agentsession.v1.GetConversationUsageRequest\x1a3.memoh.agentsession.v1.GetConversationUsageResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens2\x9a\b\n" +
+	"\x17AgentObservationService\x12\x9c\x01\n" +
+	"\x11ListConversations\x12/.memoh.agentsession.v1.ListConversationsRequest\x1a0.memoh.agentsession.v1.ListConversationsResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
+	"\x14GetConversationState\x122.memoh.agentsession.v1.GetConversationStateRequest\x1a3.memoh.agentsession.v1.GetConversationStateResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
+	"\x14GetConversationIndex\x122.memoh.agentsession.v1.GetConversationIndexRequest\x1a3.memoh.agentsession.v1.GetConversationIndexResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xab\x01\n" +
+	"\x16GetConversationHistory\x124.memoh.agentsession.v1.GetConversationHistoryRequest\x1a5.memoh.agentsession.v1.GetConversationHistoryResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xb1\x01\n" +
+	"\x18CountConversationHistory\x126.memoh.agentsession.v1.CountConversationHistoryRequest\x1a7.memoh.agentsession.v1.CountConversationHistoryResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
+	"\x14GetConversationUsage\x122.memoh.agentsession.v1.GetConversationUsageRequest\x1a3.memoh.agentsession.v1.GetConversationUsageResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var (
 	file_memoh_agentsession_v1_observe_proto_rawDescOnce sync.Once

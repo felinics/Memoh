@@ -214,13 +214,19 @@ describe('OSS credential scope vocabulary and Go-TS parity', () => {
       if (value) grantableScopes.add(value);
     }
 
-    // Policy.NewPolicy seeds AccountPermissions with authctx.SelfRead.
+    // Policy.NewPolicy seeds AccountPermissions with authctx.SelfRead and public.PermPATManage.
     const iamPolicySource = stripGoComments(
       readFileSync(join(domainsRoot, 'iam/internal/service/shared/policy.go'), 'utf8'),
     );
     expect(iamPolicySource).toContain('authctx.SelfRead');
     if (selfRead) {
       grantableScopes.add(selfRead);
+    }
+    expect(iamPolicySource).toContain('public.PermPATManage');
+    const patManage = declaredPermByDomain.get('iam')?.get('PermPATManage');
+    expect(patManage).toBe('iam:pat:manage');
+    if (patManage) {
+      grantableScopes.add(patManage);
     }
 
     for (const [domain, permissions] of declaredPermByDomain) {

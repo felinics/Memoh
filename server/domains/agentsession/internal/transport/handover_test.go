@@ -435,34 +435,42 @@ func TestSubmitControlPreservesUserActions(t *testing.T) {
 		}
 		svc := &chatOperator{admission: op.Admission{ConversationID: want.ConversationID, MessageID: want.MessageID}}
 		h := NewChatHandler(svc)
-		_, err := h.SubmitControl(pat, req)
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		unscopedPAT := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermProvidersRead)
+		_, err := h.SubmitControl(unscopedPAT, req)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 		if svc.submitted.Action != nil {
-			t.Fatalf("PAT %T reached the operator", tc.want)
+			t.Fatalf("unscoped PAT %T reached the operator", tc.want)
 		}
-		got, err := h.SubmitControl(user, req)
-		if err != nil || got.GetConversationId() != want.ConversationID || got.GetMessageId() != want.MessageID || !reflect.DeepEqual(svc.submitted, want) {
-			t.Fatalf("%T: got %+v (%+v), receipt %v, error %v", tc.want, svc.submitted, svc.submitted.Action, got, err)
+		for _, caller := range []context.Context{user, pat} {
+			svc.submitted = op.Submission{}
+			got, err := h.SubmitControl(caller, req)
+			if err != nil || got.GetConversationId() != want.ConversationID || got.GetMessageId() != want.MessageID || !reflect.DeepEqual(svc.submitted, want) {
+				t.Fatalf("%T: got %+v (%+v), receipt %v, error %v", tc.want, svc.submitted, svc.submitted.Action, got, err)
+			}
 		}
 	}
 }
 
-func TestStopTurnRequiresInteractiveSession(t *testing.T) {
+func TestStopTurnEnforcesChatPermissionAcrossSessionAndPAT(t *testing.T) {
 	t.Parallel()
 	actor, tenant := uuid.NewV7(), uuid.NewV7()
 	admission := op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}
 	pat := authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermChatUse)
+	patNoScope := authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermProvidersRead)
+	machineTool := authctxtest.Machine(actor, tenant, authctx.CredentialMachine, public.PermChatUse)
 	user := authctxtest.Customer(actor, tenant, public.PermChatUse)
 	for _, tc := range []struct {
-		ac      authctx.AuthContext
-		failure *string
-		denied  bool
+		ac       authctx.AuthContext
+		failure  *string
+		wantCode string
 	}{
-		{pat, nil, true},
-		{pat, new(""), true},
-		{pat, new("failed"), true},
-		{user, nil, false},
-		{user, new("failed"), false},
+		{pat, nil, ""},
+		{pat, new(""), ""},
+		{pat, new("failed"), ""},
+		{patNoScope, nil, authctx.CodeForbidden},
+		{machineTool, nil, authctx.CodeCustomerOnly},
+		{user, nil, ""},
+		{user, new("failed"), ""},
 	} {
 		svc := &chatOperator{admission: admission}
 		srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(tc.ac))
@@ -470,8 +478,8 @@ func TestStopTurnRequiresInteractiveSession(t *testing.T) {
 		_, err := client.StopTurn(t.Context(), &agentsessionv1.StopTurnRequest{
 			ConversationId: admission.ConversationID, MessageId: admission.MessageID, FailureMessage: tc.failure,
 		})
-		if tc.denied {
-			rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+		if tc.wantCode != "" {
+			rpckittest.RequireCode(t, err, connect.CodePermissionDenied, tc.wantCode)
 			if svc.stoppedMsg != "" {
 				t.Fatal("unauthorized stop reached the operator")
 			}
@@ -481,11 +489,11 @@ func TestStopTurnRequiresInteractiveSession(t *testing.T) {
 	}
 }
 
-func TestChatRPCRejectsPATWithOrWithoutWorkspace(t *testing.T) {
+func TestChatRPCRejectsUnscopedPATAndAllowsScopedPAT(t *testing.T) {
 	t.Parallel()
-	pat := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	unscopedPAT := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, workspace.PermUse)
 	svc := &chatOperator{}
-	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(pat))
+	srv := rpckittest.NewEdgeServer(t, NewChatHandler(svc).RegisterBusiness, rpckittest.WithStaticAuth(unscopedPAT))
 	client := agentsessionv1connect.NewAgentChatServiceClient(srv.ConnectClient())
 	for _, input := range []*agentsessionv1.ChatInput{
 		{},
@@ -498,22 +506,34 @@ func TestChatRPCRejectsPATWithOrWithoutWorkspace(t *testing.T) {
 			ConversationId: uuid.NewV7().String(), MessageId: uuid.NewV7().String(),
 			Action: &agentsessionv1.SubmitControlRequest_Input{Input: input},
 		})
-		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	}
 	if svc.submitted.Action != nil {
-		t.Fatal("PAT input reached the operator")
+		t.Fatal("unscoped PAT input reached the operator")
+	}
+
+	scopedPAT := authctxtest.Machine(uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	allowedSvc := &chatOperator{admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}}
+	allowedSrv := rpckittest.NewEdgeServer(t, NewChatHandler(allowedSvc).RegisterBusiness, rpckittest.WithStaticAuth(scopedPAT))
+	allowedClient := agentsessionv1connect.NewAgentChatServiceClient(allowedSrv.ConnectClient())
+	_, err := allowedClient.SubmitControl(t.Context(), &agentsessionv1.SubmitControlRequest{
+		ConversationId: allowedSvc.admission.ConversationID, MessageId: allowedSvc.admission.MessageID,
+		Action: &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{Text: "start", ProviderId: llm.NewProviderID().String()}},
+	})
+	if err != nil {
+		t.Fatalf("scoped PAT SubmitControl failed: %v", err)
 	}
 }
 
-func TestConversationAndScheduleHandlersRejectPAT(t *testing.T) {
+func TestConversationAndScheduleHandlersRejectUnscopedPAT(t *testing.T) {
 	t.Parallel()
-	ctx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermChatUse)
+	ctx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), uuid.NewV7(), authctx.CredentialPAT, public.PermProvidersRead)
 	id := uuid.NewV7().String()
 	svc := &chatOperator{admission: op.Admission{ConversationID: id}}
 	h := NewChatHandler(svc)
 	requireDenied := func(err error) {
 		t.Helper()
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	}
 	_, err := h.GetConversation(ctx, &agentsessionv1.GetConversationRequest{ConversationId: id})
 	requireDenied(err)
@@ -556,7 +576,7 @@ func TestConversationAndScheduleHandlersRejectPAT(t *testing.T) {
 	}
 }
 
-func TestSubmitAskResponseRequiresInteractiveOwnerAndRevision(t *testing.T) {
+func TestSubmitAskResponseRequiresAuthorizedPrincipalAndRevision(t *testing.T) {
 	t.Parallel()
 	actor, tenant := uuid.NewV7(), uuid.NewV7()
 	svc := &chatOperator{}
@@ -570,11 +590,13 @@ func TestSubmitAskResponseRequiresInteractiveOwnerAndRevision(t *testing.T) {
 		Action: &agentsessionv1.SubmitControlRequest_SubmitAskResponse{SubmitAskResponse: response},
 	}
 	for _, kind := range []authctx.CredentialKind{authctx.CredentialPAT, authctx.CredentialTenantAPIKey} {
-		_, err := h.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, kind, public.PermChatUse), req)
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		_, err := h.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, kind, public.PermProvidersRead), req)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	}
+	_, err := h.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialMachine, public.PermChatUse), req)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
 	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse)
-	_, err := h.SubmitControl(ctx, req)
+	_, err = h.SubmitControl(ctx, req)
 	_ = apperrtest.RequireViolation(t, err, "expected_revert_clock", apperr.ViolationRequired)
 	if svc.submitted.Action != nil {
 		t.Fatal("unauthorized or unversioned response reached the operator")
@@ -613,14 +635,13 @@ func TestChatRequiresTenantUserAndEffectivePermission(t *testing.T) {
 		{"no tenant", authctxtest.Customer(actor, uuid.Nil(), public.PermChatUse), authctx.CodeTenantRequired},
 		{"no permission", authctxtest.Customer(actor, tenant, public.PermProvidersRead), authctx.CodeForbidden},
 		{"suspended", suspended, authctx.CodeTenantSuspended},
-		{"PAT", pat, authctx.CodeCustomerOnly},
 		{"PAT no actor", noActorPAT, authctx.CodeCustomerOnly},
 		{"PAT no tenant", authctxtest.Machine(actor, uuid.Nil(), authctx.CredentialPAT, public.PermChatUse), authctx.CodeTenantRequired},
-		{"PAT no permission", authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermProvidersRead), authctx.CodeCustomerOnly},
-		{"PAT suspended", suspendedPAT, authctx.CodeCustomerOnly},
+		{"PAT no permission", authctxtest.Machine(actor, tenant, authctx.CredentialPAT, public.PermProvidersRead), authctx.CodeForbidden},
+		{"PAT suspended", suspendedPAT, authctx.CodeTenantSuspended},
 		{"unknown machine", bare, authctx.CodeCustomerOnly},
 		{"machine", authctxtest.Machine(actor, tenant, authctx.CredentialMachine, public.PermChatUse), authctx.CodeCustomerOnly},
-		{"tenant key", authctxtest.Machine(actor, tenant, authctx.CredentialTenantAPIKey, public.PermChatUse), authctx.CodeCustomerOnly},
+		{"tenant key no permission", authctxtest.Machine(actor, tenant, authctx.CredentialTenantAPIKey, public.PermProvidersRead), authctx.CodeForbidden},
 		{"staff", authctxtest.Staff(actor, "", public.PermChatUse), authctx.CodeWrongPlane},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

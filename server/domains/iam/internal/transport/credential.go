@@ -62,7 +62,7 @@ func (h *CredentialHandler) GetGrantableScopes(ctx context.Context, req *iamv1.G
 
 // CreateTenantAPIKey issues a scoped key for the selected tenant.
 func (h *CredentialHandler) CreateTenantAPIKey(ctx context.Context, req *iamv1.CreateTenantAPIKeyRequest) (*iamv1.CreateTenantAPIKeyResponse, error) {
-	actor, sessionID, err := keyMutationSessionActor(ctx)
+	actor, sessionID, err := keyMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (h *CredentialHandler) ListTenantAPIKeys(ctx context.Context, req *iamv1.Li
 
 // RotateTenantAPIKey issues a successor credential for a key in the selected tenant.
 func (h *CredentialHandler) RotateTenantAPIKey(ctx context.Context, req *iamv1.RotateTenantAPIKeyRequest) (*iamv1.RotateTenantAPIKeyResponse, error) {
-	actor, sessionID, err := keyMutationSessionActor(ctx)
+	actor, sessionID, err := keyMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (h *CredentialHandler) RotateTenantAPIKey(ctx context.Context, req *iamv1.R
 
 // RevokeTenantAPIKey disables a key in the selected tenant.
 func (h *CredentialHandler) RevokeTenantAPIKey(ctx context.Context, req *iamv1.RevokeTenantAPIKeyRequest) (*iamv1.RevokeTenantAPIKeyResponse, error) {
-	actor, _, err := keyMutationSessionActor(ctx)
+	actor, _, err := keyMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func (h *CredentialHandler) RevokeTenantAPIKey(ctx context.Context, req *iamv1.R
 
 // CreatePersonalAccessToken issues an expiring token for the current user.
 func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *iamv1.CreatePersonalAccessTokenRequest) (*iamv1.CreatePersonalAccessTokenResponse, error) {
-	userID, sessionID, err := sessionActor(ctx)
+	userID, sessionID, err := patMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +180,16 @@ func (h *CredentialHandler) CreatePersonalAccessToken(ctx context.Context, req *
 
 // ListPersonalAccessTokens returns filtered, keyset-paginated token metadata for the current user.
 func (h *CredentialHandler) ListPersonalAccessTokens(ctx context.Context, req *iamv1.ListPersonalAccessTokensRequest) (*iamv1.ListPersonalAccessTokensResponse, error) {
+	ac, err := authctx.RequireCustomerActor(ctx)
+	if err != nil {
+		return nil, err
+	}
 	scopedTenant, err := optionalTenantPtr(req.GetScopedTenantId())
 	if err != nil {
 		return nil, err
 	}
 	out, err := h.svc.ListPersonalAccessTokens(ctx, public.ListPersonalAccessTokensInput{
-		UserID:         userActor(ctx),
+		UserID:         public.UserIDFromUUID(ac.ActorID),
 		Statuses:       req.GetStatuses(),
 		ScopedTenantID: scopedTenant,
 		Query:          req.GetQuery(),
@@ -204,7 +208,7 @@ func (h *CredentialHandler) ListPersonalAccessTokens(ctx context.Context, req *i
 
 // RotatePersonalAccessToken issues a successor for a token owned by the current user.
 func (h *CredentialHandler) RotatePersonalAccessToken(ctx context.Context, req *iamv1.RotatePersonalAccessTokenRequest) (*iamv1.RotatePersonalAccessTokenResponse, error) {
-	userID, sessionID, err := sessionActor(ctx)
+	userID, sessionID, err := patMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +226,7 @@ func (h *CredentialHandler) RotatePersonalAccessToken(ctx context.Context, req *
 
 // RevokePersonalAccessToken disables a token owned by the current user.
 func (h *CredentialHandler) RevokePersonalAccessToken(ctx context.Context, req *iamv1.RevokePersonalAccessTokenRequest) (*iamv1.RevokePersonalAccessTokenResponse, error) {
-	userID, _, err := sessionActor(ctx)
+	userID, _, err := patMutationActor(ctx)
 	if err != nil {
 		return nil, err
 	}

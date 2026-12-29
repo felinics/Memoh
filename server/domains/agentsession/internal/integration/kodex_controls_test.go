@@ -251,8 +251,8 @@ func TestPreTurnProgressFastPathPreservesTurnClockAndStoppedOutcome(t *testing.T
 		TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: firstMsg,
 		Action: &op.InputCommand{ProviderID: stack.providerID, Model: "local", Text: "hello"},
 	}
-	pat := authctxtest.WithMachine(run, actor, tenant, authctx.CredentialPAT, public.PermChatUse, public.PermProvidersRead)
-	if got, denied := chat.SubmitControl(pat, first); !hasErrCode(denied, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+	unscopedPAT := authctxtest.WithMachine(run, actor, tenant, authctx.CredentialPAT, public.PermProvidersRead)
+	if got, denied := chat.SubmitControl(unscopedPAT, first); !hasErrCode(denied, authctx.CodeForbidden) || got != (op.Admission{}) {
 		t.Fatalf("PAT opening admission: %+v, %v", got, denied)
 	}
 	if _, subErr := chat.SubmitControl(run, first); subErr != nil {
@@ -275,7 +275,7 @@ func TestPreTurnProgressFastPathPreservesTurnClockAndStoppedOutcome(t *testing.T
 			TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: noteID,
 			ExpectedTurnClock: 1, Action: &op.ProgressCommand{Text: noteText},
 		}
-		if got, denied := chat.SubmitControl(pat, note); !hasErrCode(denied, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+		if got, denied := chat.SubmitControl(unscopedPAT, note); !hasErrCode(denied, authctx.CodeForbidden) || got != (op.Admission{}) {
 			t.Fatalf("PAT progress admission: %+v, %v", got, denied)
 		}
 		if _, subErr := chat.SubmitControl(run, note); subErr != nil {

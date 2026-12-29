@@ -281,8 +281,8 @@ func TestOperatorMemberRPC(t *testing.T) {
 	client := srv.ConnectClient()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(client)
 	observer := agentsessionv1connect.NewAgentObservationServiceClient(client)
-	pat := authctxtest.Machine(ac.ActorID, ac.TenantID, authctx.CredentialPAT, public.PermChatUse, public.PermProvidersRead)
-	tokenServer := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(pat))
+	patNoChat := authctxtest.Machine(ac.ActorID, ac.TenantID, authctx.CredentialPAT, public.PermProvidersRead)
+	tokenServer := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(patNoChat))
 	patChat := agentsessionv1connect.NewAgentChatServiceClient(tokenServer.ConnectClient())
 	patObserver := agentsessionv1connect.NewAgentObservationServiceClient(tokenServer.ConnectClient())
 	streams := agentsessionv1connect.NewAgentStreamServiceClient(connector.ConnectClient())
@@ -293,7 +293,7 @@ func TestOperatorMemberRPC(t *testing.T) {
 		t.Helper()
 		req.ConversationId, req.MessageId = conversation, uuid.NewV7().String()
 		_, denied := patChat.SubmitControl(ctx, req)
-		rpckittest.RequireCode(t, denied, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+		rpckittest.RequireCode(t, denied, connect.CodePermissionDenied, authctx.CodeForbidden)
 		got, err := chat.SubmitControl(ctx, req)
 		if err != nil || got.GetConversationId() != conversation || got.GetMessageId() != req.GetMessageId() {
 			t.Fatalf("admit %T: %v, %v", req.GetAction(), got, err)
@@ -323,7 +323,7 @@ func TestOperatorMemberRPC(t *testing.T) {
 		t.Fatalf("unexpected opening: %v", state)
 	}
 	_, err = patChat.StopTurn(ctx, &pb.StopTurnRequest{ConversationId: conversation, MessageId: first})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	follow := submit(&pb.SubmitControlRequest{
 		ExpectedTurnClock: clock,
 		Action:            &pb.SubmitControlRequest_Input{Input: &pb.ChatInput{Text: "second"}},
@@ -398,19 +398,19 @@ func checkPATConversationDenied(
 	id := query.GetConversationId()
 	span := &pb.ConversationRange{ConversationId: id, ExpectedRevertClock: new(state.GetRevertClock()), UpToCommitIndex: new(state.GetHeadCommitIndex())}
 	_, err := chat.GetConversation(ctx, query)
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.ListConversations(ctx, &pb.ListConversationsRequest{})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.GetConversationState(ctx, &pb.GetConversationStateRequest{ConversationId: id})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.GetConversationIndex(ctx, &pb.GetConversationIndexRequest{ConversationId: id})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.GetConversationHistory(ctx, &pb.GetConversationHistoryRequest{Range: span})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.CountConversationHistory(ctx, &pb.CountConversationHistoryRequest{Range: span})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	_, err = observer.GetConversationUsage(ctx, &pb.GetConversationUsageRequest{ConversationId: id})
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 }
 
 func checkConversationReads(ctx context.Context, t *testing.T, api *agentsession.Module, owner authctx.AuthContext, query *pb.GetConversationRequest, want *pb.GetConversationResponse) {
@@ -473,7 +473,8 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
 	tenant, actor := uuid.NewV7(), uuid.NewV7()
 	browser := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse, workspace.PermUse)
-	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	unscopedPAT := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, workspace.PermUse)
+	scopedPAT := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
 	lease, opening := openWorkspaceSession(browser, t, pools.Worker, turns, tenant, actor, "start", false)
 	ackOpeningControl(browser, t, turns, lease, opening)
 	call := originRead(waitExecution)
@@ -481,17 +482,21 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 	svc := sessionoperator.New(pools.App, st, turns, nil, nil).WithCursorSealer(paginationtest.NewSealer())
 	requireDenied := func(err error) {
 		t.Helper()
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	}
-	_, err := svc.Observer(pat, tenant, actor)
+	_, err := svc.Observer(unscopedPAT, tenant, actor)
 	requireDenied(err)
 	// Reuse the same observer to verify that each read uses its caller's credentials.
 	observer, err := svc.Observer(browser, tenant, actor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = observer.ListConversations(pat, 1, "")
+	_, err = observer.ListConversations(unscopedPAT, 1, "")
 	requireDenied(err)
+	patList, err := observer.ListConversations(scopedPAT, 1, "")
+	if err != nil || len(patList.Items) != 1 {
+		t.Fatalf("scoped PAT ListConversations: %+v, %v", patList, err)
+	}
 	list, err := observer.ListConversations(browser, 1, "")
 	if err != nil || len(list.Items) != 1 {
 		t.Fatalf("workspace conversation directory: %+v, %v", list, err)
@@ -499,14 +504,14 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 	id := list.Items[0].ConversationID
 	query := op.ConversationRequest{ConversationID: id, CheckMessageIDs: []string{opening}}
 	wantTools := []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name}}
-	_, err = svc.GetConversation(pat, tenant, actor, query)
+	_, err = svc.GetConversation(unscopedPAT, tenant, actor, query)
 	requireDenied(err)
 	page, err := svc.GetConversation(browser, tenant, actor, query)
 	if err != nil || !slices.Equal(page.RecordedMessageIDs, query.CheckMessageIDs) || len(page.Items) == 0 ||
 		page.Items[0].Content != (op.UserMessage{MessageID: opening, Text: "start"}) {
 		t.Fatalf("visible input and receipt: %+v, %v", page, err)
 	}
-	_, err = observer.State(pat, id)
+	_, err = observer.State(unscopedPAT, id)
 	requireDenied(err)
 	state, err := observer.State(browser, id)
 	if err != nil || state.HistoryHead != page.State.HistoryHead {
@@ -522,13 +527,13 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 		t.Fatalf("interactive pending tool: %+v", page.Items)
 	}
 	span := op.HistoryRange{ConversationID: id, After: previousHead}
-	_, err = observer.History(pat, span, false, 1)
+	_, err = observer.History(unscopedPAT, span, false, 1)
 	requireDenied(err)
 	history, err := observer.History(browser, span, false, 1)
 	if err != nil || len(history.Items) != 1 || history.Items[0].Message != nil || !slices.Equal(history.Items[0].Tools, wantTools) {
 		t.Fatalf("interactive pending record: %+v, %v", history, err)
 	}
-	_, err = observer.Index(pat, id, nil, nil, 10)
+	_, err = observer.Index(unscopedPAT, id, nil, nil, 10)
 	requireDenied(err)
 	index, err := observer.Index(browser, id, nil, nil, 10)
 	if err != nil || index.OpenPendingCount != 1 || index.HistoryHead != history.HistoryHead {
@@ -546,7 +551,7 @@ func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse, workspace.PermUse)
-	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, workspace.PermUse)
 	if err = pools.App.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		commits := statemachine.UserMessageCommits(uuid.NewV7().String(), "start", &domain.LlmSettingsSnapshotPayload{
 			ProviderID: llm.NewProviderID(), Model: "local", Protocol: llm.ProtocolResponses,
@@ -574,7 +579,7 @@ func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
 		&op.ConfigCommand{Model: "next", Resume: false}, &op.ProgressCommand{Text: "note"},
 	} {
 		req.Action, req.MessageID = action, uuid.NewV7().String()
-		if got, submitErr := svc.SubmitControl(pat, req); !hasErrCode(submitErr, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+		if got, submitErr := svc.SubmitControl(pat, req); !hasErrCode(submitErr, authctx.CodeForbidden) || got != (op.Admission{}) {
 			t.Fatalf("bound PAT %T: %+v, %v", action, got, submitErr)
 		}
 	}
@@ -582,10 +587,10 @@ func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
 	if _, err = svc.SubmitControl(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if got, retryErr := svc.SubmitControl(pat, req); !hasErrCode(retryErr, authctx.CodeCustomerOnly) || got != (op.Admission{}) {
+	if got, retryErr := svc.SubmitControl(pat, req); !hasErrCode(retryErr, authctx.CodeForbidden) || got != (op.Admission{}) {
 		t.Fatalf("bound PAT retry: %+v, %v", got, retryErr)
 	}
-	if err = svc.StopTurn(pat, tenant, actor, req.ConversationID, req.MessageID, nil); !hasErrCode(err, authctx.CodeCustomerOnly) {
+	if err = svc.StopTurn(pat, tenant, actor, req.ConversationID, req.MessageID, nil); !hasErrCode(err, authctx.CodeForbidden) {
 		t.Fatalf("bound PAT cancellation: %v", err)
 	}
 	if wakes != 1 {

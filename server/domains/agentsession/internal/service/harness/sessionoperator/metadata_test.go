@@ -214,10 +214,15 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := op.ConversationRequest{ConversationID: conversation.String(), CheckMessageIDs: []string{control}}
-	denied, err := svc.GetConversation(patContext(t.Context(), tenant, actor), tenant, actor, req)
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+	otherActorPAT := patContext(t.Context(), tenant, uuid.NewV7())
+	denied, err := svc.GetConversation(otherActorPAT, tenant, actor, req)
+	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	if len(denied.Items) != 0 || len(denied.State.Tools) != 0 || denied.State.CanAppend {
 		t.Fatalf("PAT received conversation data: %+v", denied)
+	}
+	patPage, err := svc.GetConversation(patContext(t.Context(), tenant, actor), tenant, actor, req)
+	if err != nil || len(patPage.Items) != 4 {
+		t.Fatalf("authorized owner PAT GetConversation failed: %+v, %v", patPage, err)
 	}
 	page, err := svc.GetConversation(ctx, tenant, actor, req)
 	if err != nil || len(page.RecordedMessageIDs) != 0 || !page.State.TurnOpen || page.State.CanAppend ||

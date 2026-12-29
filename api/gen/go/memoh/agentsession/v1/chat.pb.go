@@ -3675,12 +3675,12 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x1cCHAT_OUTCOME_UPSTREAM_FAILED\x10\t\x12\x1e\n" +
 	"\x1aCHAT_OUTCOME_REQUEST_LIMIT\x10\n" +
 	"\x12\x1b\n" +
-	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xc8\x04\n" +
-	"\x10AgentChatService\x12\x8b\x01\n" +
-	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12|\n" +
-	"\bStopTurn\x12&.memoh.agentsession.v1.StopTurnRequest\x1a'.memoh.agentsession.v1.StopTurnResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x12\x94\x01\n" +
-	"\x0fGetConversation\x12-.memoh.agentsession.v1.GetConversationRequest\x1a..memoh.agentsession.v1.GetConversationResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\x88\x01\n" +
-	"\vGetChatWork\x12).memoh.agentsession.v1.GetChatWorkRequest\x1a*.memoh.agentsession.v1.GetChatWorkResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\x17CHAT_OUTCOME_TOOL_LIMIT\x10\v2\xd0\x04\n" +
+	"\x10AgentChatService\x12\x8d\x01\n" +
+	"\rSubmitControl\x12+.memoh.agentsession.v1.SubmitControlRequest\x1a,.memoh.agentsession.v1.SubmitControlResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12~\n" +
+	"\bStopTurn\x12&.memoh.agentsession.v1.StopTurnRequest\x1a'.memoh.agentsession.v1.StopTurnResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x12\x96\x01\n" +
+	"\x0fGetConversation\x12-.memoh.agentsession.v1.GetConversationRequest\x1a..memoh.agentsession.v1.GetConversationResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x8a\x01\n" +
+	"\vGetChatWork\x12).memoh.agentsession.v1.GetChatWorkRequest\x1a*.memoh.agentsession.v1.GetChatWorkResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var (
 	file_memoh_agentsession_v1_chat_proto_rawDescOnce sync.Once

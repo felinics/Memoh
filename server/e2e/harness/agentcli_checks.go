@@ -213,7 +213,7 @@ func (p portalConversation) checkAccess(t *testing.T, member Browser, page *agen
 
 	p.checkPortalObservation(t, page)
 	rpc := cliMachine(p.Owner)
-	p.checkChatPATDenied(t, rpc, query, msg)
+	p.checkChatPAT(t, rpc, query, msg)
 	p.checkTenantKey(t, rpc, query, provider)
 }
 
@@ -240,44 +240,41 @@ func (p portalConversation) checkPortalObservation(t *testing.T, page *agent.Get
 	}
 }
 
-func (p portalConversation) checkChatPATDenied(t *testing.T, rpc *connect.Client, query *agent.GetConversationRequest, msg string) {
+func (p portalConversation) checkChatPAT(t *testing.T, rpc *connect.Client, query *agent.GetConversationRequest, msg string) {
 	t.Helper()
 	chat := agentsessionv1connect.NewAgentChatServiceClient(rpc)
 	token := issueAgentCLIPAT(t, p.Owner, "chat-only", p.tenant, string(session.PermChatUse)).GetRawToken()
 	ctx := func() context.Context { return MachineContext(t.Context(), token, p.tenant) }
-	_, err := chat.GetConversation(ctx(), query)
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = chat.SubmitControl(ctx(), &agent.SubmitControlRequest{
-		ConversationId: p.id, MessageId: uuid.NewV7().String(), ExpectedTurnClock: 1,
-		Action: &agent.SubmitControlRequest_Progress{Progress: &agent.ChatProgress{Text: "unauthorized note"}},
-	})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = chat.StopTurn(ctx(), &agent.StopTurnRequest{ConversationId: p.id, MessageId: msg})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	conv, err := chat.GetConversation(ctx(), query)
+	if len(Must(t, conv, err).GetItems()) == 0 {
+		t.Fatal("chat-scoped PAT could not read owner conversation")
+	}
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(rpc)
 	_, err = providers.ListProviders(ctx(), &model.ListProvidersRequest{})
 	AssertCode(t, err, connect.CodePermissionDenied, "")
-	p.checkPATObservationDenied(t, rpc, token)
-	p.checkPATStreamsDenied(t, token, msg)
+	p.checkPATObservation(t, rpc, token)
+	p.checkPATStreams(t, token, msg)
 }
 
-func (p portalConversation) checkPATObservationDenied(t *testing.T, rpc *connect.Client, token string) {
+func (p portalConversation) checkPATObservation(t *testing.T, rpc *connect.Client, token string) {
 	t.Helper()
 	obs := agentsessionv1connect.NewAgentObservationServiceClient(rpc)
 	ctx := func() context.Context { return MachineContext(t.Context(), token, p.tenant) }
-	_, err := obs.ListConversations(ctx(), &agent.ListConversationsRequest{})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = obs.GetConversationState(ctx(), &agent.GetConversationStateRequest{ConversationId: p.id})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = obs.GetConversationUsage(ctx(), &agent.GetConversationUsageRequest{ConversationId: p.id})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = obs.GetConversationIndex(ctx(), &agent.GetConversationIndexRequest{ConversationId: p.id})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	list, err := obs.ListConversations(ctx(), &agent.ListConversationsRequest{})
+	if len(Must(t, list, err).GetItems()) == 0 {
+		t.Fatal("chat-scoped PAT ListConversations returned empty list")
+	}
+	state, err := obs.GetConversationState(ctx(), &agent.GetConversationStateRequest{ConversationId: p.id})
+	_ = Must(t, state, err)
+	usage, err := obs.GetConversationUsage(ctx(), &agent.GetConversationUsageRequest{ConversationId: p.id})
+	_ = Must(t, usage, err)
+	idx, err := obs.GetConversationIndex(ctx(), &agent.GetConversationIndexRequest{ConversationId: p.id})
+	_ = Must(t, idx, err)
 	span := &agent.ConversationRange{ConversationId: p.id}
-	_, err = obs.GetConversationHistory(ctx(), &agent.GetConversationHistoryRequest{Range: span})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = obs.CountConversationHistory(ctx(), &agent.CountConversationHistoryRequest{Range: span})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	hist, err := obs.GetConversationHistory(ctx(), &agent.GetConversationHistoryRequest{Range: span})
+	_ = Must(t, hist, err)
+	cnt, err := obs.CountConversationHistory(ctx(), &agent.CountConversationHistoryRequest{Range: span})
+	_ = Must(t, cnt, err)
 }
 
 func (p portalConversation) checkTenantKey(t *testing.T, rpc *connect.Client, query *agent.GetConversationRequest, provider string) {
@@ -287,11 +284,13 @@ func (p portalConversation) checkTenantKey(t *testing.T, rpc *connect.Client, qu
 	})
 	token := Must(t, key, err).GetRawKey()
 	ctx := func() context.Context { return MachineContext(t.Context(), token, p.tenant) }
-	// A tenant key with a chat scope has no user history.
+	// A tenant key with a chat scope is isolated to its own actor namespace and sees no human user history.
 	_, err = agentsessionv1connect.NewAgentChatServiceClient(rpc).GetConversation(ctx(), query)
-	AssertCode(t, err, connect.CodePermissionDenied, "")
-	_, err = agentsessionv1connect.NewAgentObservationServiceClient(rpc).ListConversations(ctx(), &agent.ListConversationsRequest{})
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	AssertCode(t, err, connect.CodeNotFound, session.CodeSessionNotFound)
+	list, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc).ListConversations(ctx(), &agent.ListConversationsRequest{})
+	if len(Must(t, list, err).GetItems()) != 0 {
+		t.Fatalf("tenant key saw human user conversations: %+v", list.GetItems())
+	}
 	providers := llmrequestsv1connect.NewLlmProviderServiceClient(rpc)
 	got, err := providers.GetProvider(ctx(), &model.GetProviderRequest{ProviderId: provider})
 	if Must(t, got, err).GetProvider().GetId() != provider {
@@ -301,24 +300,28 @@ func (p portalConversation) checkTenantKey(t *testing.T, rpc *connect.Client, qu
 	AssertCode(t, err, connect.CodePermissionDenied, "")
 }
 
-func (p portalConversation) checkPATStreamsDenied(t *testing.T, token, msgID string) {
+func (p portalConversation) checkPATStreams(t *testing.T, token, msgID string) {
 	t.Helper()
 	connector, tenantID, convID := p.Connector, p.tenant, p.id
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	streams := agentsessionv1connect.NewAgentStreamServiceClient(rpckit.NewClient(connector.Client(), connector.URL))
 	turn, err := streams.WatchTurn(MachineContext(ctx, token, tenantID), &agent.WatchTurnRequest{ConversationId: convID, MessageId: msgID})
-	if err == nil {
-		defer func() { _ = turn.Close() }()
-		_, err = turn.Receive()
+	if err != nil {
+		t.Fatalf("chat-scoped PAT WatchTurn failed: %v", err)
 	}
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	defer func() { _ = turn.Close() }()
+	if _, err = turn.Receive(); err != nil {
+		t.Fatalf("chat-scoped PAT WatchTurn receive failed: %v", err)
+	}
 	stream, err := streams.Observe(MachineContext(ctx, token, tenantID), &agent.ObserveRequest{ConversationId: convID})
-	if err == nil {
-		defer func() { _ = stream.Close() }()
-		_, err = stream.Receive()
+	if err != nil {
+		t.Fatalf("chat-scoped PAT Observe failed: %v", err)
 	}
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	defer func() { _ = stream.Close() }()
+	if _, err = stream.Receive(); err != nil {
+		t.Fatalf("chat-scoped PAT Observe receive failed: %v", err)
+	}
 }
 
 func (p portalConversation) checkProgress(t *testing.T, opening string, before *agent.ConversationState) {
@@ -368,8 +371,10 @@ func (p portalConversation) checkNote(t *testing.T, opening, note string, revisi
 		t.Fatal("portal could not expand its progress note")
 	}
 	token := issueAgentCLIPAT(t, p.Owner, "read-work", p.tenant, string(session.PermChatUse)).GetRawToken()
-	_, err = agentsessionv1connect.NewAgentChatServiceClient(cliMachine(p.Owner)).GetChatWork(MachineContext(t.Context(), token, p.tenant), req)
-	AssertCode(t, err, connect.CodePermissionDenied, "")
+	patWork, err := agentsessionv1connect.NewAgentChatServiceClient(cliMachine(p.Owner)).GetChatWork(MachineContext(t.Context(), token, p.tenant), req)
+	if len(Must(t, patWork, err).GetItems()) != 1 || patWork.GetItems()[0].GetProgress() != cliPortalNote {
+		t.Fatal("chat-scoped PAT could not expand owner progress note")
+	}
 }
 
 func (p portalConversation) checkControls(t *testing.T) {

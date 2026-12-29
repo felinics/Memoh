@@ -95,12 +95,12 @@ func TestAskAnswerThroughWorker(t *testing.T) {
 		ConversationId: conversation, ExpectedTurnClock: page.GetState().GetTurnClock(), MessageId: uuid.NewV7().String(),
 		Action: &pb.SubmitControlRequest_SubmitAskResponse{SubmitAskResponse: response},
 	}
-	// Matching the owner and permissions does not replace an interactive session.
-	token := authctxtest.Machine(ac.ActorID, ac.TenantID, authctx.CredentialPAT, public.PermChatUse, public.PermProvidersRead)
+	// A PAT lacking agentsession:chat:use cannot answer, read, or replay the conversation.
+	token := authctxtest.Machine(ac.ActorID, ac.TenantID, authctx.CredentialPAT, public.PermProvidersRead)
 	pat := rpckittest.NewEdgeServer(t, api.RegisterBusiness, rpckittest.WithStaticAuth(token))
 	patChat := agentsessionv1connect.NewAgentChatServiceClient(pat.ConnectClient())
 	_, err := patChat.SubmitControl(ctx, req)
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	head := page.GetState().GetHeadCommitIndex()
 	if cached := read(&head); !cached.GetUnchanged() || cached.GetState().GetTurnOpen() || len(cached.GetPendingAsks()) != 1 ||
 		!proto.Equal(cached.GetPendingAsks()[0], pending[0]) || gate.modelCalls.Load() != 1 {
@@ -129,7 +129,7 @@ func TestAskAnswerThroughWorker(t *testing.T) {
 	}
 	patObserver := agentsessionv1connect.NewAgentObservationServiceClient(pat.ConnectClient())
 	_, err = patObserver.GetConversationHistory(ctx, span)
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	observer := agentsessionv1connect.NewAgentObservationServiceClient(srv.ConnectClient())
 	history, err := observer.GetConversationHistory(ctx, span)
 	if err != nil || history.GetNext() != nil || strings.Contains(history.String(), note) || strings.Contains(after.String(), note) {
@@ -145,7 +145,7 @@ func TestAskAnswerThroughWorker(t *testing.T) {
 	}
 	verifyAnswerProjection(t, messages, want)
 	_, err = patChat.SubmitControl(ctx, req)
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	if _, err = chat.SubmitControl(ctx, req); err != nil {
 		t.Fatalf("retry original answer: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestAskAnswerThroughWorker(t *testing.T) {
 
 	query := &pb.GetConversationRequest{ConversationId: conversation, CheckMessageIds: ids}
 	_, err = patChat.GetConversation(ctx, query)
-	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
+	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	status, err := chat.GetConversation(ctx, query)
 	if err != nil {
 		t.Fatal(err)

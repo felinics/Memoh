@@ -25,10 +25,10 @@ var File_memoh_agentsession_v1_stream_proto protoreflect.FileDescriptor
 
 const file_memoh_agentsession_v1_stream_proto_rawDesc = "" +
 	"\n" +
-	"\"memoh/agentsession/v1/stream.proto\x12\x15memoh.agentsession.v1\x1a memoh/agentsession/v1/chat.proto\x1a#memoh/agentsession/v1/observe.proto\x1a\x1dmemoh/common/v1/options.proto2\xa3\x02\n" +
-	"\x12AgentStreamService\x12\x84\x01\n" +
-	"\tWatchTurn\x12'.memoh.agentsession.v1.WatchTurnRequest\x1a(.memoh.agentsession.v1.WatchTurnResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x010\x01\x12~\n" +
-	"\aObserve\x12%.memoh.agentsession.v1.ObserveRequest\x1a&.memoh.agentsession.v1.ObserveResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x010\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\"memoh/agentsession/v1/stream.proto\x12\x15memoh.agentsession.v1\x1a memoh/agentsession/v1/chat.proto\x1a#memoh/agentsession/v1/observe.proto\x1a\x1dmemoh/common/v1/options.proto2\xa8\x02\n" +
+	"\x12AgentStreamService\x12\x86\x01\n" +
+	"\tWatchTurn\x12'.memoh.agentsession.v1.WatchTurnRequest\x1a(.memoh.agentsession.v1.WatchTurnResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x010\x01\x12\x80\x01\n" +
+	"\aObserve\x12%.memoh.agentsession.v1.ObserveRequest\x1a&.memoh.agentsession.v1.ObserveResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x010\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var file_memoh_agentsession_v1_stream_proto_goTypes = []any{
 	(*WatchTurnRequest)(nil),  // 0: memoh.agentsession.v1.WatchTurnRequest

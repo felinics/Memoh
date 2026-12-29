@@ -16,6 +16,7 @@ export type OssScopeDomain = (typeof OSS_SCOPE_DOMAINS)[number];
  */
 export const OSS_GRANTABLE_SCOPES = [
   'iam:self:read',
+  'iam:pat:manage',
   'iam:tenant:read',
   'iam:tenant:write',
   'iam:tenant:delete',
@@ -79,6 +80,7 @@ const DOMAIN_MESSAGE_RECORD: Readonly<Record<OssScopeDomain, (m: PortalMessages)
 
 const SCOPE_MESSAGE_RECORD: Readonly<Record<OssGrantableScope, (m: PortalMessages) => string>> = {
   'iam:self:read': (m) => m.credential_scope_iam_self_read(),
+  'iam:pat:manage': (m) => m.credential_scope_iam_pat_manage(),
   'iam:tenant:read': (m) => m.credential_scope_iam_tenant_read(),
   'iam:tenant:write': (m) => m.credential_scope_iam_tenant_write(),
   'iam:tenant:delete': (m) => m.credential_scope_iam_tenant_delete(),

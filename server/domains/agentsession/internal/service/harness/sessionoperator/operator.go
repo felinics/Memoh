@@ -306,14 +306,21 @@ func (s *Operator) requireStorage() error {
 }
 
 func authorize(ctx context.Context, tenant, actor uuid.UUID) error {
-	if err := authctx.AuthorizeTenant(ctx, false, public.PermChatUse); err != nil {
+	if err := authctx.AuthorizeTenant(ctx, true, public.PermChatUse); err != nil {
 		return err
 	}
 	ac, _ := authctx.FromContext(ctx)
-	if !ac.IsCustomerActor() || ac.TenantID != tenant || ac.ActorID != actor {
-		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "conversation requires the current customer and tenant")
+	if !isChatPrincipal(ac) || ac.TenantID != tenant || ac.ActorID != actor {
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "conversation requires the current principal and tenant")
 	}
 	return nil
+}
+
+func isChatPrincipal(ac authctx.AuthContext) bool {
+	if ac.IsCustomerActor() {
+		return true
+	}
+	return ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialTenantAPIKey && ac.ActorID != uuid.Nil()
 }
 
 // Derive the only session the customer may access before any queue or history I/O.

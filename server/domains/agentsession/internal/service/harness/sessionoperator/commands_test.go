@@ -140,11 +140,11 @@ func TestRejectInvalidOrLateWorkspaceBinding(t *testing.T) {
 	}
 }
 
-func TestPATCannotOpenConversationBeforeAdmission(t *testing.T) {
+func TestPATWithoutChatPermissionCannotOpenConversation(t *testing.T) {
 	t.Parallel()
 	tenant, actor := uuid.NewV7(), uuid.NewV7()
 	id := workspace.NewWorkspaceID().String()
-	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermChatUse, workspace.PermUse)
+	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, workspace.PermUse)
 	svc := New(nil, nil, nil, nil, nil)
 	for _, input := range []*op.InputCommand{
 		{Text: "start", ProviderID: llm.NewProviderID()},
@@ -155,7 +155,7 @@ func TestPATCannotOpenConversationBeforeAdmission(t *testing.T) {
 		got, err := svc.SubmitControl(pat, op.Submission{
 			TenantID: tenant, ActorID: actor, ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String(), Action: input,
 		})
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 		if got != (op.Admission{}) {
 			t.Fatalf("PAT input returned a receipt: %+v", got)
 		}
@@ -167,7 +167,7 @@ func TestPendingOpeningRejectsPATCancellation(t *testing.T) {
 	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
 	tenant, actor := uuid.NewV7(), uuid.NewV7()
 	ctx := customerContext(t.Context(), tenant, actor)
-	pat := patContext(t.Context(), tenant, actor)
+	unscopedPAT := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermProvidersRead)
 	pool := dbtest.NewFakeTransactor()
 	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
 		t.Fatal("PAT cancellation dispatched work")
@@ -187,8 +187,8 @@ func TestPendingOpeningRejectsPATCancellation(t *testing.T) {
 		if _, err = turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: message, Payload: string(raw)}); err != nil {
 			t.Fatal(err)
 		}
-		err = svc.StopTurn(pat, tenant, actor, conversation.String(), message, nil)
-		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeCustomerOnly)
+		err = svc.StopTurn(unscopedPAT, tenant, actor, conversation.String(), message, nil)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 		view, err := turns.Inspect(ctx, key)
 		if err != nil || view.Cancel != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != message || view.Pending[0].Payload != string(raw) {
 			t.Fatalf("PAT disturbed pending opening: %+v, %v", view, err)
@@ -338,8 +338,8 @@ func TestAnswerRetryRequiresSameOwnerTurnAndResponse(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, "", first.control); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.SubmitControl(patContext(t.Context(), tenant, actor), req)
-	_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
+	_, err = svc.SubmitControl(authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, public.PermProvidersRead), req)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	answer.Response.Answers = map[string]op.QuestionAnswer{"a": {UserNote: new("original")}, "z": {Skipped: true}}
 	req.ExpectedTurnClock++
 	_, err = svc.SubmitControl(ctx, req)

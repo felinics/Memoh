@@ -686,10 +686,10 @@ const file_memoh_agentsession_v1_schedule_proto_rawDesc = "" +
 	"\n" +
 	"\b_enabled\"a\n" +
 	"\x16ChangeScheduleResponse\x12G\n" +
-	"\bschedule\x18\x01 \x01(\v2+.memoh.agentsession.v1.ConversationScheduleR\bschedule2\xc0\x02\n" +
-	"\x14AgentScheduleService\x12\x8e\x01\n" +
-	"\rListSchedules\x12+.memoh.agentsession.v1.ListSchedulesRequest\x1a,.memoh.agentsession.v1.ListSchedulesResponse\"\"\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x90\x02\x01\x12\x8e\x01\n" +
-	"\x0eChangeSchedule\x12,.memoh.agentsession.v1.ChangeScheduleRequest\x1a-.memoh.agentsession.v1.ChangeScheduleResponse\"\x1f\x8a\xb5\x18\x1b\b\x02\x10\x02\"\x15agentsession:chat:use\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
+	"\bschedule\x18\x01 \x01(\v2+.memoh.agentsession.v1.ConversationScheduleR\bschedule2\xc4\x02\n" +
+	"\x14AgentScheduleService\x12\x90\x01\n" +
+	"\rListSchedules\x12+.memoh.agentsession.v1.ListSchedulesRequest\x1a,.memoh.agentsession.v1.ListSchedulesResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x90\x01\n" +
+	"\x0eChangeSchedule\x12,.memoh.agentsession.v1.ChangeScheduleRequest\x1a-.memoh.agentsession.v1.ChangeScheduleResponse\"!\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x1a\x06\x8a\xb5\x18\x02\b\x01BNZLgithub.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1b\x06proto3"
 
 var (
 	file_memoh_agentsession_v1_schedule_proto_rawDescOnce sync.Once

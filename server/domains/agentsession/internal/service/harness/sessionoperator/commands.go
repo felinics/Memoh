@@ -17,6 +17,7 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -273,6 +274,9 @@ func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, 
 	}
 	if cmd.workspaceID.IsZero() {
 		return nil
+	}
+	if ac, ok := authctx.FromContext(ctx); !ok || !ac.IsCustomerActor() {
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
 	}
 	if s.checkBinding == nil {
 		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
