@@ -6,20 +6,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/release"
 )
 
 const (
 	launcherUsage = "Usage: memoh launcher status | update [--backend-url <url>] | clean"
-	toolUsage     = "Usage: memoh tool|ask|agent|session|provider|schedule <command>"
 	launcherName  = "memoh" + suffix
-	serviceRun    = "__service-run"
 	launchGate    = "__launch"
 	launcherCmd   = "launcher"
 	daemonCmd     = "daemon"
+	setupCmd      = "setup"
+	unpairCmd     = "unpair"
 	updateCmd     = "update"
 	statusCmd     = "status"
 	cleanCmd      = "clean"
@@ -53,7 +57,7 @@ func run() int {
 }
 
 func runArgs(ctx context.Context, root, launcher string, args []string, lookupEnv func(string) (string, bool)) int {
-	_, toolShell := lookupEnv("MEMOHD_TOOL_SOCKET")
+	toolShell := clientcmd.InTerminal(lookupEnv)
 	noProfile, _ := lookupEnv("MEMOH_NO_PROFILE")
 	managed := toolShell || noProfile == "1"
 	if !managed && len(args) == 2 && args[0] == launcherCmd && (args[1] == helpFlag || args[1] == "-h") {
@@ -64,16 +68,27 @@ func runArgs(ctx context.Context, root, launcher string, args []string, lookupEn
 	if !ok {
 		message := launcherUsage
 		if toolShell {
-			message = toolUsage
+			message = "Usage: memoh " + strings.Join(toolipc.ManagedRoots(), "|") + " <command>"
 		}
 		_, _ = fmt.Fprintln(os.Stderr, message)
 		return 2
 	}
-	if managed && (cmd.manage || cmd.minimum != 0 || (len(cmd.args) > 0 && cmd.args[0] == daemonCmd)) {
+	if managed && cmd.managesMachine() {
 		return failure("daemon and update commands are unavailable in a managed session")
+	}
+	if cmd.pairing() && !clientcmd.CleanEnvironment() {
+		return failure("unset credential variables before setup")
 	}
 	cmd.localOnly = cmd.localOnly || managed
 	return cmd.launch(ctx, root, launcher)
+}
+
+func (cmd invocation) pairing() bool {
+	return len(cmd.args) > 0 && (cmd.args[0] == setupCmd || cmd.args[0] == unpairCmd)
+}
+
+func (cmd invocation) managesMachine() bool {
+	return cmd.manage || cmd.minimum != 0 || cmd.pairing() || len(cmd.args) > 0 && cmd.args[0] == daemonCmd
 }
 
 func (cmd invocation) launch(ctx context.Context, root, launcher string) int {
@@ -86,7 +101,7 @@ func (cmd invocation) launch(ctx context.Context, root, launcher string) int {
 	}
 	defer func() { _ = core.Close() }()
 	// Leave stdin untouched. Only the selected core may consume a daemon pipe.
-	return start(core, append([]string{launcher}, cmd.args...))
+	return start(ctx, core, append([]string{launcher}, cmd.args...))
 }
 
 func (cmd invocation) openCore(ctx context.Context, root string) (*os.File, error) {
@@ -123,6 +138,8 @@ func parse(args []string, toolOnly bool) (invocation, bool) {
 		return invocation{args: args}, true
 	}
 	switch args[0] {
+	case setupCmd, unpairCmd:
+		return parsePairing(args)
 	case launchGate:
 		return invocation{}, false
 	case launcherCmd:
@@ -141,33 +158,38 @@ func parse(args []string, toolOnly bool) (invocation, bool) {
 	}
 }
 
+// Only the core reads the one-time code from stdin. Never pass a misplaced
+// credential to another process or include it in a diagnostic.
+func parsePairing(args []string) (invocation, bool) {
+	for _, arg := range args[1:] {
+		if strings.Contains(arg, "mc_enr_") || strings.Contains(arg, "mc_wk_") {
+			return invocation{}, false
+		}
+	}
+	return invocation{args: args, refresh: args[0] == setupCmd}, true
+}
+
 func parseDaemonAction(args []string) (invocation, bool) {
 	cmd := invocation{args: args}
 	if len(args) < 2 {
 		return cmd, true
 	}
 	switch args[1] {
-	case serviceRun:
-		cmd.localOnly = true
-		return cmd, true
-	case runCmd, "connect", "enroll":
+	case runCmd:
 		cmd.refresh = true
 		return cmd, true
-	case "register", "unregister", statusCmd, helpFlag, "-h":
+	case helpFlag, "-h":
 		return cmd, true
 	default:
-		return invocation{}, false
+		return cmd, clientcmd.ServiceAction(args[1])
 	}
 }
 
 func managedCommand(args []string) bool {
-	switch args[0] {
-	case "tool", "ask", "agent", "session", "provider", "schedule":
-		return true
-	case helpFlag, "-h":
+	if args[0] == helpFlag || args[0] == "-h" {
 		return len(args) == 1
 	}
-	return false
+	return slices.Contains(toolipc.ManagedRoots(), args[0])
 }
 
 func restart(args []string) (invocation, bool) {

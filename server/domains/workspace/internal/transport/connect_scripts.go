@@ -5,109 +5,39 @@ import "fmt"
 const unixConnectScriptTemplate = `#!/bin/sh
 set -eu
 
-DEFAULT_SERVER=%s
-SERVER="$DEFAULT_SERVER"
-TOKEN=""
+umask 077
+SERVER=%s
+CONNECTOR=""
 NAME=""
-WORKDIR=""
+WORKDIR=$(pwd -P)
 SCOPE=user
 NO_FILES=0
-
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --server)
-      [ "$#" -ge 2 ] || { echo "Missing value for --server" >&2; exit 2; }
-      SERVER="$2"
-      shift 2
-      ;;
-    --server=*)
-      SERVER="${1#--server=}"
-      shift
-      ;;
-    --token)
-      [ "$#" -ge 2 ] || { echo "Missing value for --token" >&2; exit 2; }
-      TOKEN="$2"
-      shift 2
-      ;;
-    --token=*)
-      TOKEN="${1#--token=}"
-      shift
-      ;;
-    --name)
-      [ "$#" -ge 2 ] || { echo "Missing value for --name" >&2; exit 2; }
-      NAME="$2"
-      shift 2
-      ;;
-    --name=*)
-      NAME="${1#--name=}"
-      shift
-      ;;
-    --workdir)
-      [ "$#" -ge 2 ] || { echo "Missing value for --workdir" >&2; exit 2; }
-      WORKDIR="$2"
-      shift 2
-      ;;
-    --workdir=*)
-      WORKDIR="${1#--workdir=}"
-      shift
-      ;;
-    --scope) SCOPE="${2:?Missing scope}"; shift 2 ;;
-    --scope=*) SCOPE="${1#--scope=}"; shift ;;
-    --no-files)
-      NO_FILES=1
-      shift
-      ;;
-    -h|--help)
-      echo "Usage: curl -fsSL ${SERVER}/connect.sh | sh -s -- --token <TOKEN> [--server <URL>] [--name <NAME>] [--workdir <DIR>] [--scope user|tenant] [--no-files]"
-      exit 0
-      ;;
-    *)
-      echo "Unknown option: $1" >&2
-      exit 2
-      ;;
+    --server) SERVER="$2"; shift 2 ;;
+    --connector) CONNECTOR="$2"; shift 2 ;;
+    --name) NAME="$2"; shift 2 ;;
+    --workdir) WORKDIR="$2"; shift 2 ;;
+    --scope) SCOPE="$2"; shift 2 ;;
+    --no-files) NO_FILES=1; shift ;;
+    *) echo 'Invalid setup option.' >&2; exit 2 ;;
   esac
 done
-
-case "$SCOPE" in user|tenant) ;; *) echo "Invalid scope" >&2; exit 2 ;; esac
-if [ -z "$TOKEN" ]; then
-  echo "Missing required --token <enrollment-token>." >&2
-  exit 2
+if [ "$(id -u)" = 0 ] || [ "${MEMOHD_EXECUTION_ID+x}${MEMOHD_TOOL_SOCKET+x}${MEMOHD_TOKEN+x}${MEMOH_SETUP_TOKEN+x}${MEMOHD_SETUP_TOKEN+x}" ] || [ "${MEMOH_NO_PROFILE:-}" = 1 ]; then
+  echo 'Run setup outside managed sessions as an ordinary user.' >&2; exit 1
 fi
-
-SERVER="${SERVER%%/}"
-case "$SERVER" in
-  http://*|https://*) ;;
-  *)
-    echo "Invalid --server origin: expected http:// or https://" >&2
-    exit 2
-    ;;
+case "$SCOPE" in user|tenant) ;; *) echo "Invalid scope" >&2; exit 2 ;; esac
+unset MEMOH_INSTALL_CODE
+IFS= read -r MEMOH_INSTALL_CODE || { echo 'Expected an enrollment token on stdin.' >&2; exit 2; }
+case "$MEMOH_INSTALL_CODE" in mc_enr_*) ;; *) echo 'Invalid enrollment token.' >&2; exit 2 ;; esac
+case "$SERVER" in https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*|http://\[::1\]|http://\[::1\]:*) ;; *) echo 'Use HTTPS outside local development.' >&2; exit 2 ;; esac
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64|Darwin/aarch64) TARGET=darwin-arm64 ;;
+  Darwin/x86_64|Darwin/amd64) TARGET=darwin-amd64 ;;
+  Linux/x86_64|Linux/amd64) TARGET=linux-amd64 ;;
+  Linux/aarch64|Linux/arm64) TARGET=linux-arm64 ;;
+  *) echo 'Unsupported operating system or architecture.' >&2; exit 1 ;;
 esac
-
-OS=$(uname -s)
-ARCH=$(uname -m)
-case "${OS}/${ARCH}" in
-  Darwin/arm64|Darwin/aarch64) TARGET="darwin-arm64" ;;
-  Darwin/x86_64|Darwin/amd64) TARGET="darwin-amd64" ;;
-  Linux/x86_64|Linux/amd64) TARGET="linux-amd64" ;;
-  Linux/aarch64|Linux/arm64) TARGET="linux-arm64" ;;
-  *)
-    echo "Unsupported platform: ${OS}/${ARCH}" >&2
-    exit 1
-    ;;
-esac
-
-TMP_DIR=$(mktemp -d)
-BIN_TMP=""
-cleanup() {
-  rm -rf "$TMP_DIR"
-  if [ -n "$BIN_TMP" ]; then rm -f "$BIN_TMP"; fi
-}
-trap cleanup EXIT INT TERM
-
-download() {
-  status=$(curl -fsSL --globoff --max-time "$3" -w '%%{http_code}' -o "$2" -- "$1") || return 1
-  [ "$status" = "200" ]
-}
 
 verify_sha256() {
   file="$1"
@@ -127,181 +57,115 @@ verify_sha256() {
   [ "$expected" = "$actual_norm" ]
 }
 
-echo "Downloading Memoh CLI (${TARGET}) from ${SERVER}..."
-download "${SERVER}/downloads/SHA256SUMS.txt" "${TMP_DIR}/SHA256SUMS.txt" 60 || {
-  echo "Failed to download ${SERVER}/downloads/SHA256SUMS.txt" >&2
-  exit 1
+download() {
+  curl -q -fsSL --max-redirs 0 --globoff --max-time 180 -o "$2" -- "$1" </dev/null
 }
 
-MATCH=$(awk -v target="$TARGET" '
-  { sub(/\r$/, ""); sub(/^\*/, "", $2) }
-  NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ {
-    if ($2 == "memoh-" target ".tar.gz") { p1 = tolower($1) " " $2 }
-    else if ($2 ~ "^memoh-[0-9]+-" target "\\.tar\\.gz$") { p2 = tolower($1) " " $2 }
-    else if ($2 == "memoh-" target) { p3 = tolower($1) " " $2 }
-  }
-  END {
-    if (p1 != "") print p1;
-    else if (p2 != "") print p2;
-    else if (p3 != "") print p3;
-  }
-' "${TMP_DIR}/SHA256SUMS.txt")
-
-if [ -z "$MATCH" ]; then
-  echo "No release asset for ${TARGET} found in SHA256SUMS.txt" >&2
-  exit 1
+PARENT="${HOME:?}/.local/share"
+ROOT="$PARENT/memoh"
+BIN="$ROOT/bin/memoh"
+mkdir -p "$PARENT"
+if [ ! -e "$ROOT" ] && [ ! -L "$ROOT" ]; then
+  echo 'Installing Memoh...'
+  tmp=$(mktemp -d "$PARENT/.memoh-install.XXXXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  download "$SERVER/downloads/SHA256SUMS.txt" "$tmp/sums"
+  match=$(awk -v target="$TARGET" '
+    { sub(/\r$/, ""); sub(/^\*/, "", $2) }
+    NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ {
+      if ($2 == "memoh-" target ".tar.gz") { direct = tolower($1) " " $2 }
+      else if ($2 ~ "^memoh-[0-9]+-" target "\\.tar\\.gz$") {
+        split($2, fields, "-"); if (fields[2]+0 > latest+0) { latest=fields[2]; versioned=tolower($1) " " $2 }
+      }
+    }
+    END { if (direct != "") print direct; else print versioned }
+  ' "$tmp/sums")
+  [ -n "$match" ] || { echo 'No client bundle for this platform.' >&2; exit 1; }
+  download "$SERVER/downloads/${match#* }" "$tmp/bundle"
+  verify_sha256 "$tmp/bundle" "${match%%%% *}" || { echo 'Bundle verification failed.' >&2; exit 1; }
+  mkdir "$tmp/client"
+  tar -xzf "$tmp/bundle" -C "$tmp/client"
+  [ -f "$tmp/client/bin/memoh" ] && [ -d "$tmp/client/versions" ] && [ -z "$(find "$tmp/client" -type l -print)" ] || { echo 'Invalid signed client layout.' >&2; exit 1; }
+  chmod 700 "$tmp/client/bin/memoh"
+  mkdir "$ROOT" || exit 1
+  mv "$tmp/client/versions" "$ROOT/versions"
+  mv "$tmp/client/bin" "$ROOT/bin"
 fi
-
-EXPECTED_HASH="${MATCH%%%% *}"
-ASSET="${MATCH#* }"
-ASSET_PATH="${TMP_DIR}/${ASSET}"
-
-download "${SERVER}/downloads/${ASSET}" "$ASSET_PATH" 180 || {
-  echo "Failed to download ${SERVER}/downloads/${ASSET}" >&2
-  exit 1
-}
-verify_sha256 "$ASSET_PATH" "$EXPECTED_HASH" || {
-  echo "SHA-256 verification failed for ${ASSET}" >&2
-  exit 1
-}
-
-mkdir -p "${HOME}/.local/bin"
-MEMOH_BIN="${HOME}/.local/bin/memoh"
-
-case "$ASSET" in
-  *.tar.gz)
-    mkdir -p "${TMP_DIR}/extract"
-    tar -xzf "$ASSET_PATH" -C "${TMP_DIR}/extract"
-    if [ -d "${TMP_DIR}/extract/versions" ] && [ -f "${TMP_DIR}/extract/bin/memoh" ]; then
-      INSTALL_ROOT="${HOME}/.local/share/memoh"
-      mkdir -p "$INSTALL_ROOT"
-      chmod 0700 "$INSTALL_ROOT"
-      cp -R "${TMP_DIR}/extract/bin" "${TMP_DIR}/extract/versions" "$INSTALL_ROOT/"
-      chmod 0700 "${INSTALL_ROOT}/bin" "${INSTALL_ROOT}/bin/memoh"
-      ln -sf "${INSTALL_ROOT}/bin/memoh" "$MEMOH_BIN"
-      MEMOH_BIN="${INSTALL_ROOT}/bin/memoh"
-    else
-      BIN_SRC=""
-      if [ -f "${TMP_DIR}/extract/memoh" ]; then
-        BIN_SRC="${TMP_DIR}/extract/memoh"
-      else
-        BIN_SRC=$(find "${TMP_DIR}/extract" -type f -name memoh | head -n 1 || true)
-      fi
-      if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
-        echo "Archive ${ASSET} did not contain memoh executable." >&2
-        exit 1
-      fi
-      BIN_TMP=$(mktemp "${HOME}/.local/bin/.memoh.XXXXXXXX")
-      cp "$BIN_SRC" "$BIN_TMP"
-      chmod 0755 "$BIN_TMP"
-      mv "$BIN_TMP" "$MEMOH_BIN"
-      BIN_TMP=""
-    fi
-    ;;
-  *)
-    BIN_TMP=$(mktemp "${HOME}/.local/bin/.memoh.XXXXXXXX")
-    cp "$ASSET_PATH" "$BIN_TMP"
-    chmod 0755 "$BIN_TMP"
-    mv "$BIN_TMP" "$MEMOH_BIN"
-    BIN_TMP=""
-    ;;
-esac
-
-set -- "$MEMOH_BIN" daemon connect --server "$SERVER" --token "$TOKEN"
+for item in "$ROOT" "$ROOT/bin" "$BIN"; do
+  [ ! -L "$item" ] && [ -n "$(find "$item" -prune -user "$(id -u)" ! -perm -002 ! -perm -020 -print)" ] || { echo 'Untrusted or incomplete Memoh installation.' >&2; exit 1; }
+done
+[ -f "$BIN" ] && [ -x "$BIN" ] || { echo 'Missing Memoh launcher.' >&2; exit 1; }
+set -- "$BIN" setup --server "$SERVER" --workdir "$WORKDIR"
 if [ "$SCOPE" = tenant ]; then set -- "$@" --scope tenant; fi
-if [ -n "$NAME" ]; then
-  set -- "$@" --name "$NAME"
-fi
-if [ -n "$WORKDIR" ]; then
-  set -- "$@" --workdir "$WORKDIR"
-fi
-if [ "$NO_FILES" -eq 1 ]; then
-  set -- "$@" --no-files
-fi
-
-exec "$@" </dev/null
+if [ -n "$NAME" ]; then set -- "$@" --name "$NAME"; fi
+if [ -n "$CONNECTOR" ]; then set -- "$@" --connector "$CONNECTOR"; fi
+if [ "$NO_FILES" -eq 1 ]; then set -- "$@" --no-files; fi
+printf '%%s\n' "$MEMOH_INSTALL_CODE" | "$@"
+echo "Memoh launcher: $BIN"
 `
 
 const windowsConnectScriptTemplate = `param(
-    [Parameter(Mandatory = $true)]
-    [string]$Token,
     [string]$Server = %s,
+    [string]$Connector = '',
     [string]$Name = '',
-    [string]$Workdir = '',
+    [string]$Workdir = (Get-Location).ProviderPath,
     [ValidateSet('user','tenant')][string]$Scope = 'user',
     [switch]$NoFiles
 )
-
 $ErrorActionPreference = 'Stop'
-$Server = $Server.TrimEnd('/')
-if ($Server -notmatch '^https?://') {
-    throw "Invalid -Server origin: expected http:// or https://"
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or (Test-Path Env:MEMOHD_EXECUTION_ID) -or (Test-Path Env:MEMOHD_TOOL_SOCKET) -or $env:MEMOH_NO_PROFILE -eq '1') { throw 'Use an ordinary user account outside managed sessions.' }
+$codes = @($input)
+if ($codes.Count -ne 1 -or $codes[0] -notmatch '^mc_enr_[A-Za-z0-9_-]+$') { throw 'Expected one enrollment token on stdin.' }
+$uri = [uri]$Server
+if ($uri.Scheme -ne 'https' -and !($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw 'Use HTTPS outside local development.' }
+$arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()) {
+    'Arm64' { 'arm64' }
+    'X64' { 'amd64' }
+    default { throw 'Unsupported Windows architecture.' }
 }
-
-$arch = if ($env:PROCESSOR_ARCHITECTURE -match 'ARM64') { 'arm64' } else { 'amd64' }
 $target = "windows-$arch"
-
-$tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("memoh-connect-" + [System.Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
-try {
-    Write-Host "Downloading Memoh CLI ($target) from $Server..."
-    $sumsPath = Join-Path $tmpDir 'SHA256SUMS.txt'
-    Invoke-WebRequest -UseBasicParsing -Uri "$Server/downloads/SHA256SUMS.txt" -OutFile $sumsPath
-
-    $p1 = $null; $p2 = $null; $p3 = $null
-    foreach ($line in Get-Content -Path $sumsPath) {
-        if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$') {
-            $hash = $Matches[1].ToLowerInvariant()
-            $file = $Matches[2]
-            if ($file -eq "memoh-$target.tar.gz") { $p1 = @{ Hash = $hash; File = $file } }
-            elseif ($file -match "^memoh-[0-9]+-$target\.tar\.gz$") { $p2 = @{ Hash = $hash; File = $file } }
-            elseif ($file -eq "memoh-$target.exe") { $p3 = @{ Hash = $hash; File = $file } }
+$installRoot = Join-Path $env:LOCALAPPDATA 'memoh'
+$memohBin = Join-Path $installRoot 'bin\memoh.exe'
+if (!(Test-Path -LiteralPath $installRoot)) {
+    $tmpDir = Join-Path $env:LOCALAPPDATA ('.memoh-install-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmpDir | Out-Null
+    try {
+        $sumsPath = Join-Path $tmpDir 'sums.txt'
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri "$Server/downloads/SHA256SUMS.txt" -OutFile $sumsPath
+        $chosen = $null
+        foreach ($line in Get-Content -LiteralPath $sumsPath) {
+            if ($line -match "^([0-9a-fA-F]{64})\s+\*?(memoh-(?:(\d+)-)?$target\.tar\.gz)$") {
+                if (!$Matches[3] -or !$chosen -or [uint64]$Matches[3] -gt $chosen.Version) {
+                    $chosen = @{ Hash = $Matches[1]; File = $Matches[2]; Version = [uint64]$Matches[3] }
+                }
+                if (!$Matches[3]) { break }
+            }
         }
+        if (!$chosen) { throw 'No signed client bundle for this platform.' }
+        $asset = Join-Path $tmpDir 'bundle.tar.gz'
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri "$Server/downloads/$($chosen.File)" -OutFile $asset
+        if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $chosen.Hash) { throw 'Bundle verification failed.' }
+        $stage = Join-Path $tmpDir 'client'
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        & "$env:SystemRoot\System32\tar.exe" -xzf $asset -C $stage
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath "$stage\bin\memoh.exe" -PathType Leaf) -or !(Test-Path -LiteralPath "$stage\versions" -PathType Container)) { throw 'Invalid signed client layout.' }
+        [IO.Directory]::Move($stage, $installRoot)
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    $chosen = if ($p1) { $p1 } elseif ($p2) { $p2 } else { $p3 }
-    if (-not $chosen) {
-        throw "No release asset for $target found in SHA256SUMS.txt"
-    }
-
-    $assetPath = Join-Path $tmpDir $chosen.File
-    Invoke-WebRequest -UseBasicParsing -Uri "$Server/downloads/$($chosen.File)" -OutFile $assetPath
-    $actual = (Get-FileHash -Path $assetPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne $chosen.Hash) {
-        throw "SHA-256 verification failed for $($chosen.File)"
-    }
-
-    $installRoot = Join-Path $env:LOCALAPPDATA 'memoh'
-    $binDir = Join-Path $installRoot 'bin'
-    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-    $memohBin = Join-Path $binDir 'memoh.exe'
-
-    if ($chosen.File.EndsWith('.tar.gz')) {
-        $extractDir = Join-Path $tmpDir 'extract'
-        New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-        & tar -xzf $assetPath -C $extractDir
-        if ($LASTEXITCODE -ne 0) { throw "Failed to extract $($chosen.File)" }
-        if ((Test-Path (Join-Path $extractDir 'versions')) -and (Test-Path (Join-Path $extractDir 'bin\memoh.exe'))) {
-            Copy-Item -Path (Join-Path $extractDir 'bin\*') -Destination $binDir -Recurse -Force
-            Copy-Item -Path (Join-Path $extractDir 'versions') -Destination $installRoot -Recurse -Force
-        } else {
-            $exe = Get-ChildItem -Path $extractDir -Filter 'memoh.exe' -Recurse | Select-Object -First 1
-            if (-not $exe) { throw "Archive $($chosen.File) did not contain memoh.exe" }
-            Copy-Item -Path $exe.FullName -Destination $memohBin -Force
-        }
-    } else {
-        Copy-Item -Path $assetPath -Destination $memohBin -Force
-    }
-
-    $argsList = @('daemon', 'connect', '--server', $Server, '--token', $Token)
-    if ($Scope -eq 'tenant') { $argsList += @('--scope', 'tenant') }
-    if ($Name) { $argsList += @('--name', $Name) }
-    if ($Workdir) { $argsList += @('--workdir', $Workdir) }
-    if ($NoFiles) { $argsList += '--no-files' }
-    & $memohBin @argsList
-    exit $LASTEXITCODE
-} finally {
-    Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }
+foreach ($path in @($installRoot, "$installRoot\bin", $memohBin)) {
+    if ((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Untrusted installation path.' }
+}
+$argsList = @('setup','--server',$Server,'--workdir',$Workdir)
+if ($Scope -eq 'tenant') { $argsList += @('--scope','tenant') }
+if ($Name) { $argsList += @('--name',$Name) }
+if ($Connector) { $argsList += @('--connector',$Connector) }
+if ($NoFiles) { $argsList += '--no-files' }
+$codes[0] | & $memohBin @argsList
+if ($LASTEXITCODE -ne 0) { throw 'Memoh setup failed. Check the diagnostic above before retrying.' }
+Write-Host "Memoh launcher: $memohBin"
 `
 
 func renderUnixConnectScript(defaultServer string) string {

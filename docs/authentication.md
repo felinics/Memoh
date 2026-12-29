@@ -1,6 +1,6 @@
 # Authentication and access control
 
-Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers `memohctl`, and a host composition can inject Email OTP through `server/domains/iam/spi.OutboundMailer`.
+Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers `memoh`, and a host composition can inject Email OTP through `server/domains/iam/spi.OutboundMailer`.
 
 For passwordless or SSO-only deployments, set `iam.local_password.enabled: false` and enable generic customer OIDC (`iam.oauth.oidc`), social OAuth, or a host-injected `OutboundMailer`. Startup validation requires at least one primary sign-in method (`local_password`, `email_otp`, or a customer OAuth or OIDC provider). Passkey-only configurations fail startup because a new deployment cannot register its first user with passkeys alone.
 
@@ -174,7 +174,7 @@ Invitation delivery depends on whether a host outbound mailer is configured:
 | `INVITATION_DELIVERY_MODE_MANUAL_LINK` | No `OutboundMailer` wired (standalone `memoh-oss`) | `TenantService/CreateTenantInvitation` and `TenantService/ResendTenantInvitation` store only the SHA-256 hash of the token in PostgreSQL, skip email enqueueing, and return a one-time relative `manual_invite_path` (`/teams/invites/...`). Copy it and share it out of band. | `"iam.invite_link"` |
 | `INVITATION_DELIVERY_MODE_EMAIL` | Host-injected `OutboundMailer` configured | Enqueues transactional email atomically inside the database transaction and returns an empty `manual_invite_path`. | `"iam.invite_email"` |
 
-Invitees can redeem the token during `AuthService/RegisterWithPassword`, customer OAuth or OIDC signup, or Email OTP signup. Signed-in users redeem it with `TenantService/AcceptTenantInvitation` or `memohctl team invite accept`.
+Invitees can redeem the token during `AuthService/RegisterWithPassword`, customer OAuth or OIDC signup, or Email OTP signup. Signed-in users redeem it with `TenantService/AcceptTenantInvitation` or `memoh team invite accept`.
 
 ## Email OTP with a host OutboundMailer
 
@@ -315,7 +315,7 @@ For local development, `mise run dev` starts a local Dex mock OIDC server at `ht
 
 ## Machine credentials
 
-Memoh supports static machine tokens for scripts, CI jobs, and `memohctl`.
+Memoh supports static machine tokens for scripts, CI jobs, and `memoh`.
 
 ### Personal access tokens and tenant API keys
 
@@ -339,21 +339,21 @@ In `single_tenant` mode, `X-Memoh-Tenant-ID` is optional. Omitting it resolves t
 
 ### RFC 8628 device authorization flow
 
-Custom clients without a local browser callback can use the same flow as `memohctl auth login`:
+Custom clients without a local browser callback can use the same flow as `memoh auth login`:
 
 1. Call `memoh.iam.v1.AuthService/StartDeviceAuthorization` and display the returned `user_code` and verification URL (`{frontend_base_url}/device`).
 2. Poll `memoh.iam.v1.AuthService/PollDeviceToken` at the returned `interval` (default `5s`).
 3. Keep polling on `iam.device_authorization_pending`. Add `5s` to the interval on `429 iam.device_slow_down`. Stop immediately on `iam.device_access_denied` or `iam.device_expired_token`.
 4. After the user approves the request on the device page, `PollDeviceToken` returns the plaintext `mc_pat_live_*` token once. Store it in the OS keychain or a `0600` file.
 
-## CLI sign-in with memohctl
+## CLI sign-in with memoh
 
-Use `memohctl` in your own terminal to manage accounts and teams on the public `:18080` API.
-When upgrading, change the executable name in your scripts to `memohctl`. Keep your existing profiles and `MEMOH_*` settings.
+Use `memoh` in your own terminal to manage accounts and teams on the public `:18080` API.
+Use the signed launcher for [persistent machine pairing](self-hosting.md#save-a-machine-pairing). Keep your existing profiles and `MEMOH_*` settings.
 The CLI still writes `$XDG_CONFIG_HOME/memoh/config.json` atomically with mode `0600`.
 If you omit `XDG_CONFIG_HOME`, it uses `~/.config/memoh/config.json`. The default profile name is `default`.
 
-The separate `memoh` command requires a [managed workspace terminal](#use-agent-commands). It has no sign-in command.
+In a [managed workspace terminal](#use-agent-commands), the same executable runs restricted commands only. It does not read this profile or allow sign-in.
 
 ### Global flags and environment variables
 
@@ -373,41 +373,41 @@ Sign in with one of five modes:
 
 | Command | Method | Use when |
 | --- | --- | --- |
-| `memohctl auth login` | RFC 8628 device flow. Opens `{frontend_base_url}/device?code=...` in your browser. Approve the request there to mint and save a personal access token. | You have a browser on this machine or another device. |
-| `memohctl auth login --no-browser` | Prints the verification URL and user code without opening a browser. | You work over SSH or on a headless host. |
-| `memohctl auth login --prompt` | Prompts for a local password and saves a personal access token. Pass `--email your_email` to skip the email prompt. | You sign in with a local password without a browser. |
-| `memohctl auth login --prompt --otp` | Prompts for an email code and saves a personal access token. Requires a host `OutboundMailer`. Pass `--email your_email` to skip the email prompt. | You sign in with Email OTP without a browser. |
-| `memohctl auth set-token --stdin` | Verifies and saves an existing `mc_pat_*` token in the active profile. | You run the CLI in CI or another automated job. |
+| `memoh auth login` | RFC 8628 device flow. Opens `{frontend_base_url}/device?code=...` in your browser. Approve the request there to mint and save a personal access token. | You have a browser on this machine or another device. |
+| `memoh auth login --no-browser` | Prints the verification URL and user code without opening a browser. | You work over SSH or on a headless host. |
+| `memoh auth login --prompt` | Prompts for a local password and saves a personal access token. Pass `--email your_email` to skip the email prompt. | You sign in with a local password without a browser. |
+| `memoh auth login --prompt --otp` | Prompts for an email code and saves a personal access token. Requires a host `OutboundMailer`. Pass `--email your_email` to skip the email prompt. | You sign in with Email OTP without a browser. |
+| `memoh auth set-token --stdin` | Verifies and saves an existing `mc_pat_*` token in the active profile. | You run the CLI in CI or another automated job. |
 
-Use `--name token_label`, `--scopes scope_list`, or `--scoped-tenant-id tnt_your_tenant_id` to label or scope tokens during `memohctl auth login`.
-The same scope flag applies to `memohctl token create`. To bind an existing token, you can also use `memohctl auth login --token your_pat_token`.
+Use `--name token_label`, `--scopes scope_list`, or `--scoped-tenant-id tnt_your_tenant_id` to label or scope tokens during `memoh auth login`.
+The same scope flag applies to `memoh token create`. To bind an existing token, you can also use `memoh auth login --token your_pat_token`.
 
 To check or end your login:
 
-- `memohctl auth whoami` identifies the signed-in user.
-- `memohctl auth status` shows the current login status.
-- `memohctl auth logout` signs you out.
+- `memoh auth whoami` identifies the signed-in user.
+- `memoh auth status` shows the current login status.
+- `memoh auth logout` signs you out.
 
 ### Everyday commands and output
 
-`memohctl` covers account, team, credential, and inbox tasks:
+`memoh` covers account, team, credential, and inbox tasks:
 
 | Command group | Subcommands |
 | --- | --- |
-| `memohctl team` | `list`, `get` (alias `current`), `switch`, `create`, `members`, and `invite create`, `invite list`, `invite resend`, `invite revoke`, `invite accept` |
-| `memohctl token` | `list`, `create`, `rotate`, `revoke` for personal access tokens (`mc_pat_*`) |
-| `memohctl team-key` | `list`, `create`, `rotate`, `revoke` for team API keys (`mc_tk_*`) |
-| `memohctl inbox` | `list`, `unread`, `read`, `read-all`, `delete`, `prefs` |
-| `memohctl site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
-| `memohctl version` | Prints the CLI build version |
+| `memoh team` | `list`, `get` (alias `current`), `switch`, `create`, `members`, and `invite create`, `invite list`, `invite resend`, `invite revoke`, `invite accept` |
+| `memoh token` | `list`, `create`, `rotate`, `revoke` for personal access tokens (`mc_pat_*`) |
+| `memoh team-key` | `list`, `create`, `rotate`, `revoke` for team API keys (`mc_tk_*`) |
+| `memoh inbox` | `list`, `unread`, `read`, `read-all`, `delete`, `prefs` |
+| `memoh site` | `meta` prints `SiteService/GetSiteMeta` capabilities |
+| `memoh version` | Prints the CLI build version |
 
-Table output adapts to your terminal and honors `NO_COLOR`. Command names, `--team`, `MEMOH_TEAM`, help, and the `memohctl team switch` view use "team" like the web portal.
+Table output adapts to your terminal and honors `NO_COLOR`. Command names, `--team`, `MEMOH_TEAM`, help, and the `memoh team switch` view use "team" like the web portal.
 Generic table headers, RPC flags, profiles, and JSON output keep API names such as `TENANT.ID`, `--scoped-tenant-id`, and `tenant_id`.
 List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
 
 ### Exit codes
 
-`memohctl` exits with BSD sysexits-style codes so scripts can branch on the outcome:
+`memoh` exits with BSD sysexits-style codes so scripts can branch on the outcome:
 
 | Exit code | Meaning |
 | --- | --- |

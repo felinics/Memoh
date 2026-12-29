@@ -11,8 +11,9 @@ import (
 const WorkspaceConnectToolName = "workspace_connect"
 
 type WorkspaceConnectArgs struct {
-	Name    string `json:"name,omitzero"`
-	Workdir string `json:"workdir,omitzero"`
+	Name       string `json:"name,omitzero"`
+	Workdir    string `json:"workdir,omitzero"`
+	PowerShell bool   `json:"powershell,omitzero"`
 }
 
 // ParseWorkspaceConnectArgs applies the same rules to local and persisted calls.

@@ -4,72 +4,81 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strconv"
+	"regexp"
 	"strings"
 	"syscall"
-	"time"
 )
 
 const (
-	register    = "register"
-	unregister  = "unregister"
-	status      = "status"
-	serviceRun  = "__service-run"
 	reload      = "daemon-reload"
 	activeState = "ActiveState"
 	maxUnitSize = 64 << 10
 )
 
+const (
+	unitName  = "memohd.service"
+	unitStart = `[Unit]
+Description=Memoh Workspace client
+
+[Service]
+Type=exec
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+ExecStart=`
+	unitEnd = `
+
+[Install]
+WantedBy=default.target
+`
+)
+
 var (
-	errInvalid  = errors.New("expected register --credential-provider /path --server https://host --workspace ID [--workdir /path] [--file-root /path] [--state-dir /path], unregister or status")
-	errUnit     = errors.New("refusing to manage an unrecognized or modified user unit")
-	errManager  = errors.New("systemd user manager operation failed")
-	errProvider = errors.New("a trusted credential provider executable is required")
+	errUnit      = errors.New("refusing to manage an unrecognized or modified user unit")
+	errUnitWrite = errors.New("cannot write to the systemd user unit directory; check its permissions and available space")
+	errManager   = errors.New("systemd user manager operation failed")
+	pathWord     = regexp.MustCompile(`^/[a-zA-Z0-9_./+-]*$`)
 )
 
 type manager struct {
-	launcher, unit, systemctl, home string
-	env                             []string
-	replace                         func(string, *os.File, []string, []string) error
+	launcher, unit, systemctl string
+	env                       []string
 }
 
-func (m manager) run(ctx context.Context, action string, args []string, stdout io.Writer) error {
-	_, tool := os.LookupEnv("MEMOHD_TOOL_SOCKET")
-	_, token := os.LookupEnv("MEMOHD_TOKEN")
-	if tool || token || !validLauncher(m.launcher) {
-		return errors.New("service management requires the installed launcher outside a tool session and no credential environment variable")
+func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) error {
+	if !validLauncher(m.launcher) {
+		return errInvalid
 	}
-	switch action {
-	case register, serviceRun:
-		r, ok := parse(args)
-		if !ok {
+	if cmd.action == absent {
+		return m.requireAbsent(ctx)
+	}
+	switch cmd.action {
+	case register, preflight, start, restart:
+		if !cmd.systemdSafe(m.launcher) || !cmd.safePaths(m.launcher) || !cmd.outside(m.unit) {
 			return errInvalid
 		}
-		if !r.safePaths(m.launcher, m.home) {
-			return errProvider
+		switch cmd.action {
+		case preflight:
+			return m.preflight(ctx)
+		case register:
+			return m.install(ctx, cmd.registration)
+		default:
+			return m.change(ctx, cmd.action, cmd.text(m.launcher))
 		}
-		provider := pinExecutable(r.provider, false)
-		if provider == nil {
-			return errProvider
-		}
-		defer provider.Close()
-		if action == register {
-			return m.install(ctx, r)
-		}
-		return m.start(ctx, r, provider)
-	case unregister, status:
-		if len(args) == 0 {
-			return m.inspect(ctx, action, stdout)
-		}
+	case stop:
+		return m.change(ctx, stop, "")
+	case status, unregister:
+		return m.inspect(ctx, cmd.action, stdout)
+	default:
+		return errInvalid
 	}
-	return errInvalid
 }
 
 // Do not use systemctl status: it includes journal entries and process arguments.
@@ -124,14 +133,59 @@ func (m manager) absent(ctx context.Context) error {
 	return nil
 }
 
+func (m manager) requireAbsent(ctx context.Context) error {
+	current, _, err := m.read()
+	if err != nil {
+		return err
+	}
+	if current != "" {
+		return errExisting
+	}
+	return m.absent(ctx)
+}
+
+// Exercise the same exclusive publication as registration without creating a
+// service. A trusted directory may still be read-only or disallow hard links.
+func (m manager) preflight(ctx context.Context) error {
+	if err := m.requireAbsent(ctx); err != nil {
+		return err
+	}
+	probe := filepath.Join(filepath.Dir(m.unit), ".memoh-probe-"+rand.Text())
+	if err := publishUnit(probe, "# directory check\n"); err != nil {
+		return err
+	}
+	if os.Remove(probe) != nil {
+		return errUnitWrite
+	}
+	return nil
+}
+
+func (m manager) change(ctx context.Context, action, want string) error {
+	current, info, err := m.read()
+	if err != nil || info == nil || (want != "" && current != want) {
+		return errUnit
+	}
+	if _, err = m.loaded(ctx); err != nil {
+		return err
+	}
+	if !m.unchanged(current, info) {
+		return errUnit
+	}
+	_, err = m.control(ctx, action, unitName)
+	return err
+}
+
 func (m manager) install(ctx context.Context, r registration) error {
 	want := r.text(m.launcher)
-	current, err := m.read()
+	current, original, err := m.read()
 	if err != nil {
 		return err
 	}
 	if current == "" {
-		if err = m.create(ctx, want); err != nil {
+		if err = m.absent(ctx); err != nil {
+			return err
+		}
+		if err = publishUnit(m.unit, want); err != nil {
 			return err
 		}
 	} else if current != want {
@@ -144,6 +198,9 @@ func (m manager) install(ctx context.Context, r registration) error {
 	if err != nil {
 		return err
 	}
+	if !m.unchanged(want, original) || !validLauncher(m.launcher) || !r.safePaths(m.launcher) || !r.outside(m.unit) {
+		return errUnit
+	}
 	if state[activeState] == "active" && state["UnitFileState"] == "enabled" {
 		return nil
 	}
@@ -152,7 +209,7 @@ func (m manager) install(ctx context.Context, r registration) error {
 }
 
 func (m manager) inspect(ctx context.Context, action string, stdout io.Writer) error {
-	current, err := m.read()
+	current, original, err := m.read()
 	if err != nil {
 		return err
 	}
@@ -173,133 +230,92 @@ func (m manager) inspect(ctx context.Context, action string, stdout io.Writer) e
 		}
 		return nil
 	}
-	if _, err = m.control(ctx, "disable", "--now", unitName); err != nil {
-		return err
-	}
-	if check, readErr := m.read(); readErr != nil || check != current || os.Remove(m.unit) != nil {
-		return errUnit
-	}
-	_, err = m.control(ctx, reload)
-	return err
+	return m.remove(ctx, current, original)
 }
 
-func (m manager) read() (string, error) {
-	info, err := os.Lstat(m.unit)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+func (m manager) remove(ctx context.Context, current string, original os.FileInfo) error {
+	if !m.unchanged(current, original) {
+		return errUnit
 	}
+	if _, err := m.control(ctx, "disable", "--now", unitName); err != nil {
+		return err
+	}
+	// systemd remembers failed services even after their files disappear.
+	// Reset only our stopped unit, while its original definition is verifiable.
+	state, err := m.loaded(ctx)
+	if err != nil {
+		return err
+	}
+	if state[activeState] == "failed" {
+		if state["MainPID"] != "0" || !m.unchanged(current, original) {
+			return errUnit
+		}
+		if _, err = m.control(ctx, "reset-failed", unitName); err != nil {
+			return err
+		}
+	} else if state[activeState] != "inactive" {
+		return errUnit
+	}
+	if !m.unchanged(current, original) || os.Remove(m.unit) != nil {
+		return errUnit
+	}
+	if _, err = m.control(ctx, reload); err != nil {
+		return err
+	}
+	return m.requireAbsent(ctx)
+}
+
+func (m manager) unchanged(want string, original os.FileInfo) bool {
+	text, info, err := m.read()
+	return err == nil && info != nil && text == want && (original == nil || os.SameFile(original, info))
+}
+
+func (m manager) read() (string, os.FileInfo, error) {
+	f, err := os.OpenFile(m.unit, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, errUnit
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || !trustedDir(filepath.Dir(m.unit)) {
-		return "", errUnit
+		return "", nil, errUnit
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(st.Uid) != os.Geteuid() || st.Nlink != 1 || info.Size() > maxUnitSize {
-		return "", errUnit
+		return "", nil, errUnit
 	}
-	data, err := os.ReadFile(m.unit)
+	data, err := io.ReadAll(io.LimitReader(f, maxUnitSize+1))
 	text := string(data)
-	args := strings.TrimSuffix(strings.TrimPrefix(text, unitStart+m.launcher+" daemon __service-run "), unitEnd)
-	r, valid := parse(strings.Fields(args))
-	if err != nil || !valid || text != r.text(m.launcher) {
-		return "", errUnit
+	args := strings.TrimSuffix(strings.TrimPrefix(text, unitStart+m.launcher+" daemon run "), unitEnd)
+	r, valid := parseRegistration(strings.Fields(args))
+	if err != nil || !valid || !r.systemdSafe(m.launcher) || text != r.text(m.launcher) {
+		return "", nil, errUnit
 	}
-	return text, nil
+	return text, info, nil
 }
 
-func (m manager) create(ctx context.Context, text string) error {
-	if err := m.absent(ctx); err != nil {
-		return err
-	}
-	dir := filepath.Dir(m.unit)
+// Publish only a complete file and never replace an existing entry.
+func publishUnit(target, text string) error {
+	dir := filepath.Dir(target)
 	if len(text) > maxUnitSize || !makeUnitDir(dir) {
-		return errUnit
+		return errUnitWrite
 	}
-	// Publish only a complete unit and never replace an existing entry.
 	f, err := os.CreateTemp(dir, ".memoh-*")
 	if err != nil {
-		return errUnit
+		return errUnitWrite
 	}
-	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.WriteString(text)
-	if f.Close() != nil || err != nil || os.Link(f.Name(), m.unit) != nil {
-		return errUnit
+	if f.Close() != nil || err != nil || os.Link(f.Name(), target) != nil {
+		_ = os.Remove(f.Name())
+		return errUnitWrite
+	}
+	if os.Remove(f.Name()) != nil {
+		return errUnitWrite
 	}
 	return nil
-}
-
-func (m manager) checkMain(ctx context.Context, r registration) error {
-	text, err := m.read()
-	if err != nil || text != r.text(m.launcher) {
-		return errUnit
-	}
-	state, err := m.loaded(ctx)
-	if err != nil || state["MainPID"] != strconv.Itoa(os.Getpid()) {
-		return errUnit
-	}
-	if !validLauncher(m.launcher) || !r.safePaths(m.launcher, m.home) {
-		return errProvider
-	}
-	return nil
-}
-
-func (m manager) start(ctx context.Context, r registration, provider *Executable) error {
-	launcher := PinLauncher(m.launcher)
-	if launcher == nil {
-		return errUnit
-	}
-	defer launcher.Close()
-	if err := m.checkMain(ctx, r); err != nil {
-		return err
-	}
-	input, err := m.provide(ctx, provider)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = input.Close() }()
-	if err = m.checkMain(ctx, r); err != nil {
-		return err
-	}
-	if _, err = provider.ExecutionPath(); err != nil {
-		return errProvider
-	}
-	path, err := launcher.ExecutionPath()
-	if err != nil || ctx.Err() != nil {
-		return errUnit
-	}
-	argv := append([]string{m.launcher, "daemon", "run"}, r.args...)
-	if err := m.replace(path, input, argv, m.env); err != nil {
-		return errors.New("cannot start the installed launcher")
-	}
-	return nil
-}
-
-func (m manager) provide(ctx context.Context, provider *Executable) (*os.File, error) {
-	path, err := provider.ExecutionPath()
-	if err != nil {
-		return nil, errProvider
-	}
-	// One credential fits in an empty pipe. Wait for success before handing
-	// the unread pipe to the launcher, bounding a stalled or oversized writer.
-	input, output, err := os.Pipe()
-	if err != nil {
-		return nil, errProvider
-	}
-	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(deadline, path) //nolint:gosec // G204: only the verified open provider, without a shell or arguments.
-	cmd.Args[0] = provider.file.Name()
-	if runtime.GOOS == "linux" {
-		// The child must have the pinned file at its own fd 3, including
-		// when the kernel passes the descriptor path to a script interpreter.
-		cmd.ExtraFiles = []*os.File{provider.file}
-		cmd.Path = "/proc/self/fd/3"
-	}
-	cmd.Env, cmd.Stdout = m.env, output
-	err = cmd.Run()
-	if output.Close() != nil || err != nil || deadline.Err() != nil {
-		_ = input.Close()
-		return nil, errProvider
-	}
-	return input, nil
 }
 
 // Check the existing parent before creating any missing directories.
@@ -313,4 +329,18 @@ func makeUnitDir(dir string) bool {
 		parent = filepath.Dir(parent)
 	}
 	return trustedDir(parent) && os.MkdirAll(dir, 0o700) == nil && trustedDir(dir)
+}
+
+// ExecStart interprets quoting, variables and specifiers without a shell.
+func (r registration) systemdSafe(launcher string) bool {
+	for _, path := range []string{launcher, r.workdir, r.fileRoot, r.stateDir} {
+		if path != "" && !pathWord.MatchString(path) {
+			return false
+		}
+	}
+	return true
+}
+
+func (r registration) text(launcher string) string {
+	return unitStart + launcher + " daemon run " + strings.Join(r.flags(), " ") + unitEnd
 }

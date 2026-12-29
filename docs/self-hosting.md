@@ -29,7 +29,7 @@ Follow these steps to start a 2-container instance:
 
 3. Open your frontend URL (or API port `:18080`). On the first visit, `SiteService/GetSiteMeta` reports `needs_initial_setup: true`. Complete the setup flow to create the first `OWNER` account and default tenant (named `Memoh` by default).
 
-4. Optionally, [sign in with memohctl](authentication.md#cli-sign-in-with-memohctl) from your own terminal.
+4. Optionally, [sign in with memoh](authentication.md#cli-sign-in-with-memoh) from your own terminal.
 
 ### Required environment settings
 
@@ -109,7 +109,7 @@ You can start with single-tenant private-network defaults and opt into multi-ten
 
 Review how tenancy and signup admission settings interact:
 
-- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memohctl team` present tenants as teams.
+- Single-tenant mode (`iam.tenancy.mode: single_tenant`) is the default. `memoh-oss` creates one shared default tenant, recorded in `public.iam_instance_state`, with display name `Memoh` (`iam.tenancy.single_tenant.default_tenant_name`) and slug `default` (`default_tenant_slug`). The customer UI and `memoh team` present tenants as teams.
 - Authenticated requests in single-tenant mode may omit `X-Memoh-Tenant-ID`. The server resolves requests to `default_tenant_id` under full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and membership checks, and rejects any foreign `tenant_id` with `PermissionDenied`.
 - Multi-tenant mutation RPCs (`CreateTenant`, `ScheduleTenantDeletion`, `RestoreTenant`, and `LeaveTenant`) return `iam.single_tenant_mode` while single-tenant mode is active.
 - After first-run owner setup, signups are invite-only by default (`iam.admission.open_signup: false`, `iam.admission.allow_tenant_invite_signup: true`). Owners issue copyable `MANUAL_LINK` invitations when no outbound mailer is wired. Set `open_signup: true` to add new signups to the default tenant as `MEMBER`.
@@ -393,7 +393,7 @@ When working across parallel Git worktrees, run `mise run worktree:env` to gener
 
 ## Connect a user machine
 
-**Every active member of your tenant can use and manage every workspace.** Members can edit exposed files, run commands, read output and manage machine credentials. Commands run with the operating system privileges of the account running `memohd`.
+**Workspaces are private by default.** Only the owning user can use a private workspace. Team members can use a shared workspace, but managing it and its credentials requires `workspace:manage`. Commands run with the operating system privileges of the account running `memohd`.
 
 Connect only machines and accounts you can share with the entire tenant. The file root does not restrict commands.
 Processes running under the same operating system account are not isolated from each other. Use separate accounts or machines for workloads that require isolation.
@@ -444,7 +444,7 @@ Disable buffering and set the idle timeout above the heartbeat interval.
 | Process requests | Forward unary `ProcessControlService` calls as HTTP. Disable retries for starts and input. |
 | Terminal tools | Forward `POST /memoh.workspace.v1.ToolService/Run` as HTTP. Preserve `Authorization`, forbid redirects, and disable retries. |
 | MCP | Forward all management and tool calls as HTTP, including those for HTTP servers. Stdio servers need the daemon link. Disable retries for tool calls. |
-| Pairing calls | Forward `WorkspacePairingService` calls to the business API over HTTPS. Disable retries for start, poll, cancel, and approve. |
+| Device enrollment | Forward `WorkspacePairingService` calls to the business API over HTTPS. Never retry token issuance or redemption automatically. |
 
 If you terminate TLS at the proxy, set `X-Forwarded-Proto` to the external scheme.
 Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `SendInput`, and `ToolService.Run`. A browser may still repeat an HTTP request if the connection fails before the response headers arrive.
@@ -454,99 +454,75 @@ Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `Send
 Get the launcher for your operating system and architecture from a trusted distributor. Verify its origin before running it.
 The launcher pins the release source and Ed25519 public key at build time. Use HTTPS, or HTTP on localhost or a loopback address for local development. A development build has no default trust key.
 
-Use a new private directory outside the project, owned by the account running the client. On Unix, set its mode to `0700`.
-Unpack the matching bundle there, or install only the launcher as `bin/memoh-client` for an online first start.
-Keep the signed manifest beside the core in `versions/<release>/`. Windows executables use the `.exe` suffix.
-The bundle provides `bin/memoh` and `bin/memoh-client` in the same directory. Do not symlink them. Use the physical directory path on macOS. Keep [memohctl](authentication.md#cli-sign-in-with-memohctl) separate.
+Install outside the project under your own account. Use a private directory with mode `0700` on Unix or a private local folder under your Windows profile. Use the same account for setup and startup. Do not use `sudo` or an elevated terminal.
 
-Run the following examples from the installation directory, outside a workspace shell.
-
-```sh
-./bin/memoh-client version
-```
-
-The launcher downloads the core on first use if none is installed. A complete bundle also works offline.
-The tool CLI and `memohd` share one executable, `memoh-client-core`. The printed number identifies that core, not the Link protocol.
-Subsequent starts verify the highest installed release locally. A failed local check stops startup instead of selecting an older release.
-`memoh-client update` replaces the core, not the launcher. Get launcher updates from your trusted distributor.
-Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command), not as a personal login client.
+Unpack the signed bundle, or install just the launcher as `bin/memoh` for an online first start. The launcher selects a verified `versions/<release>/memoh-core` and its signed manifest. Windows uses `.exe`. Use physical paths, not symlinks. A complete bundle works offline. `memoh version` reports the core release number, not the Link protocol version.
 
 ### Register and run memohd
 
-Open `/settings/workspaces` and click **Connect device** (or run `memohctl workspace connect`, or ask an Agent to run `workspace_connect`) to generate a 15-minute single-use one-line connect command.
-Both `http://` (local development and self-hosted LAN) and `https://` server origins are supported.
+**Run one installation command in the project you want to share.** Choose **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). Run only the command for your target platform, outside a managed shell. Check the issuing team first. The command contains a single-use secret and may remain in shell history. Do not forward it or record it in logs.
 
-```sh
-./bin/memoh-client daemon connect --server "$server_origin" --token "$enrollment_token"
-```
+The script checks the bundle checksum, installs the launcher and signed core or reuses the existing installation, and passes the code to `memoh setup` over a pipe. The launcher verifies the core. `setup` checks the operating system account, project, credential store and login service before redemption, saves the credential, then registers and starts the service. You can close the terminal once the service runs. **Registered** means the server issued a credential. Check the workspace separately for online status.
 
-1. Run the one-line command on the target machine (outside any managed workspace shell).
-   You can optionally pass `--name <display-name>`, `--workdir <directory>` (defaults to the current directory), or `--no-files` to opt out of file access.
-2. File access (`--file-root`) is enabled by default for the chosen working directory so `apply_patch` and project `AGENTS.md`/`skills` discovery work immediately.
-3. The daemon exchanges the single-use token via `RedeemConnectToken`, creates a private state subdirectory outside the working directory and installation, and hands off to canonical `daemon run` with the issued machine credential passed only through an anonymous pipe.
-4. `/settings/workspaces` automatically detects when the device connects and refreshes the workspace list.
+The current directory is the project unless you specify `--workdir`. Do not run the installer from your home directory, the client installation or a private state directory. Select a project outside those private files. `--no-files` disables file tools but does not sandbox shell commands. On Linux use a project path without spaces or systemd expansion characters.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
 Reopen it later from execution history by `execution_id`.
 
-To run `memohd` manually with an external credential provider instead:
+### Save a machine pairing
 
-1. Register a machine with `WorkspaceService.RegisterMachine` or select an existing ID with `ListWorkspaces`.
-   The list includes offline and disabled registrations. Choose an active registration in the intended tenant.
-2. Sign in and call `MachineCredentialService.IssueWorkspaceCredential` for the selected machine. Store the one-time value in a secret manager.
-   A machine credential cannot list workspaces.
-3. Set `server_origin` to the trusted HTTPS origin and `workspace_id` to the registration ID.
-   Supply `--server` or set `MEMOHD_SERVER` on every start. Workspace commands can edit the daemon profile, so `memohd` ignores its server URL.
-   Without a trusted origin, startup stops before reading the credential.
-4. Set `project_dir` and `state_dir` to absolute paths. Use a private state directory outside the project and installation.
-   Keep it across restarts and never share it between machines.
-5. Replace `/path/to/credential_provider` below with the absolute path of a trusted executable outside the project.
-   It must take no arguments, write only one credential to standard output and close the pipe. A final LF or CRLF is optional.
+Use the signed launcher, not a standalone source build. Check the active team before issuing a token. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands. An agent issues a private enrollment for its verified session owner.
 
-Never put the credential in arguments, environment variables, files, service definitions or logs.
-Keep access to the secret manager out of reach of workspace commands.
-Unset `MEMOHD_TOKEN` and remove tokens from all daemon profiles. Even an empty `MEMOHD_TOKEN` prevents startup.
-`memohd` rejects terminal input and regular file redirection. Only the daemon reads the pipe, not the downloader.
-The pipe does not isolate processes running as the same user. Use separate operating system accounts for different trust levels.
+| Platform | Prerequisites and storage | Service startup |
+| --- | --- | --- |
+| macOS | Unlock your default Keychain. The credential stays local and the client does not prompt to unlock it. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
+| Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the launcher at your logon, without elevation or a saved Windows password. |
+| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | `memohd.service` starts with your systemd user manager. Registration does not enable lingering. |
 
-```sh
-/path/to/credential_provider | ./bin/memoh-client daemon run \
-  --server "$server_origin" --workspace "$workspace_id" \
-  --state-dir "$state_dir" --workdir "$project_dir"
-```
+On macOS and Windows, setup creates, reads and removes a temporary item before redeeming the code. If the store is unavailable, setup stops without switching to a file.
 
-`--workdir` alone does not enable file access.
-To allow project file operations, add `--file-root "$project_dir"`. Keep the daemon profile and state outside this tree.
-**The file root is not a sandbox.** Commands run with the service account's operating system permissions.
+**Linux file permissions do not encrypt the credential.** Processes running under your account can read it. Keep this directory out of repositories and shared backups. Revoke the credential on the server if anyone obtains a copy.
 
-### Run as a Linux user service
+If you set `XDG_STATE_HOME`, the client uses `$XDG_STATE_HOME/memoh/credentials`. Use the same absolute state location for setup, the user service and unpairing. The daemon's `--state-dir` does not move the credential files. The client rejects overlapping file roots, links and unsafe permissions.
 
-Registration enables and starts a systemd user service. Stop the foreground daemon first. Run the service as the same unprivileged user.
-Use absolute paths without spaces or symlinks. The service runs the provider without a shell and pipes its output to the daemon.
+### Manage the background service
+
+Examples use the installed `memoh` launcher on your path. The default locations are `~/.local/share/memoh/bin/memoh` and `%LOCALAPPDATA%\memoh\bin\memoh.exe`. The source build `memoh-core` is not an installer.
+
+If the CLI is already installed and signed in, you can issue and consume a code on the same host without putting it in shell history. Set `api_origin` to your HTTPS API origin. Omit `--name` to use the hostname unless the issuer already chose a name. For split deployments add `--connector` with the HTTPS connector origin to `setup`.
 
 ```sh
-./bin/memoh-client daemon register --credential-provider /path/to/credential_provider \
-  --server "$server_origin" --workspace "$workspace_id" \
-  --state-dir "$state_dir" --workdir "$project_dir"
-./bin/memoh-client daemon status
+memoh workspace connect --server "$api_origin" --for-setup |
+  memoh setup --server "$api_origin" --name 'Build laptop' --workdir "$PWD"
 ```
 
-Unregistering stops and removes only the local service. It does not revoke the credential or delete the workspace registration.
-Wait for work to finish before removing the service or changing its settings:
+Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering.
+
+**If setup failed, do not issue another command until you know which step failed.**
+
+- Before redemption, fix the local problem and use the unexpired code.
+- After an uncertain exchange, check the workspace list and revoke any issued credential. Only then clear an unresolved attempt with `memoh unpair --server "$connector_origin" --pending`.
+- If the credential could not be saved, revoke it on the server before unpairing locally.
+- If registration or startup failed after saving the credential, run `memoh daemon register` to repair the service without a new token. Unlock the default Keychain first on macOS. Running setup again never silently changes the destination.
+
+The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and file access setting. To change the workspace or team, explicitly remove the existing local binding before using a new command:
 
 ```sh
-./bin/memoh-client daemon unregister
+memoh daemon unregister
+memoh unpair --server "$connector_origin" --workspace "$workspace_id"
 ```
+
+Neither command revokes the credential on the server or deletes workspace data. Revoke the machine credential on the server to disconnect permanently.
 
 ### Update the workspace client
 
-Signed releases check for updates on `memoh-client daemon run`, `memoh-client daemon connect` and installed `memoh` tool commands outside managed terminals. Set `MEMOH_NO_AUTO_UPDATE=1` to skip voluntary checks. If the publisher is unreachable or verification fails, a voluntary check uses the verified local release. Version queries on installed clients and `launcher status` work offline. Inside a managed terminal, `memoh` follows the daemon and cannot update or clean a cache.
+The installed launcher checks for updates on `memoh setup` and `memoh daemon run`. Set `MEMOH_NO_AUTO_UPDATE=1` to skip voluntary checks. If the publisher is unreachable or verification fails, a voluntary check uses the verified local release. Version queries on installed clients and `launcher status` work offline. Inside a managed terminal, `memoh` follows the daemon and cannot update or clean a cache.
 
-Use these commands outside managed shells. Both entry points manage one installation. Standalone source builds have no publisher; install a signed bundle to enable updates.
+Use these commands outside managed shells. Standalone source builds have no publisher; install a signed bundle to enable updates.
 
 ```sh
-./bin/memoh-client update
+./bin/memoh update
 ./bin/memoh --version
 ./bin/memoh launcher status
 ./bin/memoh launcher update
@@ -559,7 +535,7 @@ It rejects downgrades. An update changes the core for subsequent starts, not a r
 Set `workspace.minimum_client_release` only after every supported platform has a signed release that meets the requirement. Zero disables the requirement.
 An upgrade request contains only a minimum release number, never a download URL or command.
 
-Linux and macOS replace the process. Windows starts a pinned successor and waits for its exit code.
+All startup entries point to the launcher, not a versioned core. Linux and macOS replace the process. On Windows the original launcher starts and waits for the new core. No re-registration is necessary.
 If the running release is too old, the daemon stops accepting work and waits for requests and processes, including interactive PTYs, to finish without force-killing them.
 Automatic restart requires the original, verified launcher. If the daemon cannot verify the file, it stops without passing the credential.
 On a required restart the launcher downloads only if no installed release qualifies. The voluntary opt-out does not override a server minimum.
@@ -567,6 +543,8 @@ If the update fails, the previous installation stays intact. The machine stays o
 Fix the release source or installation, run the explicit update and start the daemon again. Do not reset its state.
 
 `launcher clean` skips active daemon releases and preserves the installed floor. A new terminal after restart uses the new core.
+
+For local development, `mise run up` builds and signs a bundle for the host platform. Run `mise run workspace:dev` to rebuild it without restarting the server. Each checkout uses a separate development key under `~/.memoh-dev`. Never deploy this key or these bundles to production.
 
 To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish only the versioned binary tree and bundle, then `manifest.json`, in a separate directory per platform. Serve the files directly without redirects. Keep the private key off the web host.
 
@@ -603,7 +581,7 @@ You can keep chatting without either capability. Check the tool result to confir
 
 Use `memoh tool list` inside a process that `memohd` supervises on a user machine.
 Direct starts need no chat session and support only discovery and help. Agent starts can offer additional commands.
-The `memoh` binary runs only managed commands via `toolclient.RunRoot`; account, team, and `workspace connect` commands live in `memohctl`.
+Run account, team and device management commands outside managed terminals.
 
 On Linux and macOS, tools require `cli_v3` on Link v8.
 `memohd` puts a temporary `memoh` entry first on the process's `PATH`, even without a tool grant.
@@ -645,6 +623,8 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 | `memoh session sql` | Persisted conversations owned by the original user in this team, including archived ones. | `--schema` describes the public views. Pass one read-only `--query` or a local UTF-8 `--file`. Results may include titles and message previews. |
 | `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent, inherited workspace, or permission to control the new conversation. |
 | `memoh provider` | Listing providers, inspecting one, or checking saved models requires `llmrequests:providers:read`. | Provider IDs, protocol, enabled state, or model capability summaries. No credentials, endpoints, or model IDs. |
+| `memoh acp` | Inspect environments or manage ACP clients with the required provider permissions. | Environment and client summaries, usage, or operation receipts. |
+| `memoh event await` | Wait for authorized events in the original session or for a timeout. | An event or wait result. A timeout does not confirm a process exit. |
 | `memoh provider test` | A live probe requires `llmrequests:providers:write`, independently of read access. | Provider ID and success flag. |
 | `memoh ask` | Create a question or check its status in the original conversation. | IDs and status, not questions or answers. |
 | `memoh schedule` | Create, list, update, or delete schedules for the original conversation. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
@@ -693,7 +673,7 @@ Calls fail while disconnected. A stop request, process exit, liveness timeout, a
 
 ### Access model and lifecycle
 
-All active members have `workspace:use` in their tenant. They can also inspect processes, read output and request stops.
+Active members with `workspace:use` can inspect processes, read output and request stops only in workspaces visible to them.
 Sign in to rename, disable, enable or delete a registration, or to manage a machine credential.
 
 Use a personal access token or tenant API key only on methods that allow it.
@@ -903,5 +883,5 @@ Standard transactional migrations roll back automatically without leaving a dirt
 
 ## Next steps
 
-- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and `memohctl` in [Authentication and access control](authentication.md).
+- Configure local passwords, signup admission, generic customer OIDC, passkeys, TOTP MFA, tenant invitations, and `memoh` in [Authentication and access control](authentication.md).
 - Configure personal inbox preferences, plain-text templates, and locales in [Personal inbox, preferences, and localization](notifications-and-inbox.md).

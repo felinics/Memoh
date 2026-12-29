@@ -96,6 +96,12 @@ func (g Grant) Valid() bool {
 		validID(g.TenantID)
 }
 
+// ManagedRoots lists root names that may reach the restricted CLI. It does
+// not authorize operations. The signed launcher must not link the parser.
+func ManagedRoots() []string {
+	return []string{"tool", "ask", "session", "agent", "provider", "acp", "event", "schedule", "mcp"}
+}
+
 // ReservedEnv reports whether a script would override daemon settings or
 // personal login controls. An explicit server or tenant is not a credential.
 func ReservedEnv(name string) bool {

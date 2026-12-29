@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +48,7 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 			EnrollmentId: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
 			Token:        "mc_enr_live_fake_token_123456",
 			ServerOrigin: "http://127.0.0.1:18080",
-			Command:      "memoh daemon connect --server http://127.0.0.1:18080 --token mc_enr_live_fake_token_123456 --name 'my-laptop' --workdir '/work/repo'",
+			Command:      "printf '%s' mc_enr_live_fake_token_123456 | install-client --server http://127.0.0.1:18080 --name 'my-laptop' --workdir '/work/repo'",
 			ExpiresAt:    timestamppb.New(expires),
 			Name:         "my-laptop",
 		},
@@ -115,6 +118,48 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 	}
 	if parsed.EnrollmentID != svc.response.GetEnrollmentId() || parsed.Command != svc.response.GetCommand() || parsed.ExpiresAt != "2026-12-29T10:00:00Z" {
 		t.Fatalf("unexpected json payload: %+v", parsed)
+	}
+}
+
+func TestWorkspaceSetupCodeRequiresPipeBeforeIssuance(t *testing.T) {
+	t.Parallel()
+	const code = "mc_enr_test_only"
+	svc := &fakeConnectService{response: &workspacev1.CreateConnectTokenResponse{Token: code, Command: "not a code"}}
+	rpc := connectrpc.NewServer()
+	workspacev1connect.RegisterWorkspacePairingServiceHandler(rpc, svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	app := memohcli.NewApp()
+	var diag, out bytes.Buffer
+	app.Getenv = func(string) string { return "" }
+	app.Stderr = &diag
+	app.Stdout = &out
+	args := []string{"workspace", "connect", "--for-setup", "--server", srv.URL, "--team", iampub.NewTenantID().String(), "--token", "mc_pat_test_token"}
+	if app.Run(t.Context(), args) != clikit.ExitUsage || svc.lastReq != nil || out.Len() != 0 {
+		t.Fatal("issued a setup code outside a pipe")
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close(); _ = writer.Close() }()
+	app.Stdout = writer
+	for _, incompatible := range []string{"--workdir=/app", "--json"} {
+		if app.Run(t.Context(), slices.Concat(args, []string{incompatible})) != clikit.ExitUsage || svc.lastReq != nil {
+			t.Fatal("issued a setup code with conflicting flags")
+		}
+	}
+	if app.Run(t.Context(), args) != clikit.ExitOK || svc.lastReq == nil {
+		t.Fatal("failed to issue setup code")
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil || string(data) != code+"\n" || strings.Contains(diag.String(), code) {
+		t.Fatal("expected one code in the pipe only")
 	}
 }
 

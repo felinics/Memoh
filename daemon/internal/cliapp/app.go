@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -70,7 +71,7 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	if pinned != nil {
 		defer pinned.Close()
 	}
-	cfg, err := loadConfig(args, stdin, stderr, lookupEnv)
+	cfg, fromPipe, err := startupConfig(launcher, args, stdin, stderr, lookupEnv)
 	if errors.Is(err, flag.ErrHelp) {
 		return clikit.ExitOK
 	}
@@ -82,7 +83,7 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	}
 	// readCredential closed descriptor 0. Reserve it before signal.Notify
 	// or another runtime pipe can claim it. Never overwrite an unrelated fd.
-	if pinned != nil && runtime.GOOS != "windows" {
+	if pinned != nil && fromPipe && runtime.GOOS != "windows" {
 		reserved, openErr := os.Open(os.DevNull)
 		if openErr != nil {
 			return refuseLauncher(stderr)
@@ -113,6 +114,14 @@ func serveWithRestart(launcher string, pinned *service.Executable, args []string
 }
 
 func daemonFailure(stderr io.Writer, err error) int {
+	if errors.Is(err, upstream.ErrRevoked) {
+		_, _ = fmt.Fprintln(stderr, "memoh: machine credential revoked; authorize this machine again")
+		return clikit.ExitNoPerm
+	}
+	if errors.Is(err, upstream.ErrUnauthorized) {
+		_, _ = fmt.Fprintln(stderr, "memoh: machine credential rejected; check the registration and authorize this machine again")
+		return clikit.ExitNoPerm
+	}
 	_, _ = fmt.Fprintf(stderr, "memohd: %v\n", err)
 	if hint := hintOf(err); hint != "" {
 		_, _ = fmt.Fprintf(stderr, "hint: %s\n", hint)
@@ -194,6 +203,9 @@ func newTransport(server string) http.RoundTripper {
 	}
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(server)), "https://") {
 		tr.Proxy = nil
+		if service.LocalOrigin(server) {
+			tr.DialContext = (&net.Dialer{Timeout: requestTimeout, Control: loopbackOnly}).DialContext
+		}
 	}
 	return tr
 }

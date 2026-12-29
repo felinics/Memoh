@@ -50,19 +50,15 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	mustSucceed(t, err)
 
 	const wsCoreVersion = 20261225204635
-	const wsPairingVersion = 20261228153800
 	const wsEnrollmentVersion = 20261229090000
 	const wsScriptsVersion = 20261229120000
 	var sources []string
-	var corePath, pairingPath, enrollmentPath, scriptsPath string
+	var corePath, enrollmentPath, scriptsPath string
 	for _, src := range provider.ListSources() {
 		if strings.Contains(src.Path, "_workspace_") {
 			sources = append(sources, src.Path)
 			if src.Version == wsCoreVersion {
 				corePath = src.Path
-			}
-			if src.Version == wsPairingVersion {
-				pairingPath = src.Path
 			}
 			if src.Version == wsEnrollmentVersion {
 				enrollmentPath = src.Path
@@ -72,17 +68,16 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 7 || !strings.HasSuffix(sources[4], "_workspace_owner_scope.sql") || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
-		!strings.HasSuffix(pairingPath, "_workspace_pairings.sql") ||
+	if len(sources) != 6 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
 		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") ||
 		!strings.HasSuffix(scriptsPath, "_workspace_scripts.sql") {
-		t.Fatalf("expected workspace core, pairing, enrollment, and scripts migrations, got %v", sources)
+		t.Fatalf("expected workspace core, enrollment, scripts and ownership migrations, got %v", sources)
 	}
 
 	tenantTables := []string{
 		"ws_daemon_instances", "ws_workspace_credentials",
 		"ws_workspace_enrollments",
-		"ws_workspace_pairings", "ws_workspace_runtime", "ws_workspace_scripts", "ws_workspaces",
+		"ws_workspace_runtime", "ws_workspace_scripts", "ws_workspaces",
 	}
 	catalog := testDB.OpenMigrator(t)
 	assertWorkspaceAbsent(t, catalog)
@@ -94,28 +89,23 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{wsCoreVersion, corePath, true},
 		{wsCoreVersion, corePath, false},
 		{wsCoreVersion, corePath, true},
-		{wsPairingVersion, pairingPath, true},
-		{wsPairingVersion, pairingPath, false},
-		{wsPairingVersion, pairingPath, true},
 		{wsEnrollmentVersion, enrollmentPath, true},
 		{wsEnrollmentVersion, enrollmentPath, false},
-		{wsPairingVersion, pairingPath, false},
 		{wsCoreVersion, corePath, false},
 		{wsCoreVersion, corePath, true},
-		{wsPairingVersion, pairingPath, true},
 		{wsEnrollmentVersion, enrollmentPath, true},
 		{wsScriptsVersion, scriptsPath, true},
 		{wsScriptsVersion, scriptsPath, false},
 		{wsScriptsVersion, scriptsPath, true},
-		{20261229180000, sources[4], true},
-		{20261229180001, sources[5], true},
-		{20261229180002, sources[6], true},
-		{20261229180002, sources[6], false},
-		{20261229180001, sources[5], false},
-		{20261229180000, sources[4], false},
-		{20261229180000, sources[4], true},
-		{20261229180001, sources[5], true},
-		{20261229180002, sources[6], true},
+		{20261229180000, sources[3], true},
+		{20261229180001, sources[4], true},
+		{20261229180002, sources[5], true},
+		{20261229180002, sources[5], false},
+		{20261229180001, sources[4], false},
+		{20261229180000, sources[3], false},
+		{20261229180000, sources[3], true},
+		{20261229180001, sources[4], true},
+		{20261229180002, sources[5], true},
 	} {
 		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
@@ -125,12 +115,6 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		switch {
 		case step.version == wsCoreVersion && !step.up:
 			assertWorkspaceAbsent(t, catalog)
-		case step.version == wsPairingVersion && !step.up:
-			var pairingAbsent bool
-			mustSucceed(t, catalog.QueryRow(ctx, `SELECT to_regclass('public.ws_workspace_pairings') IS NULL`).Scan(&pairingAbsent))
-			if !pairingAbsent {
-				t.Fatal("ws_workspace_pairings still exists after pairing Down")
-			}
 		case step.version == wsEnrollmentVersion && !step.up:
 			var enrollAbsent bool
 			mustSucceed(t, catalog.QueryRow(ctx, `SELECT to_regclass('public.ws_workspace_enrollments') IS NULL`).Scan(&enrollAbsent))
@@ -150,6 +134,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 
 	// Seed only after the last Up, using the runtime roles.
 	pools := testDB.OpenRolePools(t)
+	mustSucceed(t, pools.App.RegisterExtraResetGUCs(gucEnrollmentDigest))
 	var isTenantRole bool
 	mustSucceed(t, raw.UnwrapGlobalReader(pools.App).QueryRow(ctx,
 		`SELECT NOT rolsuper AND NOT rolbypassrls AND rolname = 'role_app_tenant' FROM pg_roles WHERE rolname = current_user`,
@@ -172,12 +157,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	credB := domain.NewCredentialID()
 	digestA := sha256.Sum256([]byte("ws-token-tenant-a"))
 	digestB := sha256.Sum256([]byte("ws-token-tenant-b"))
-	pairingA := uuid.NewV7()
-	pairingB := uuid.NewV7()
-	proofA := sha256.Sum256([]byte("ws-pairing-proof-a"))
-	codeA := sha256.Sum256([]byte("ws-pairing-code-a"))
-	proofB := sha256.Sum256([]byte("ws-pairing-proof-b"))
-	codeB := sha256.Sum256([]byte("ws-pairing-code-b"))
+	enrollA, enrollB := uuid.NewV7(), uuid.NewV7()
+	codeA := sha256.Sum256([]byte("ws-enrollment-a"))
+	codeB := sha256.Sum256([]byte("ws-enrollment-b"))
 
 	var installID uuid.UUID
 	var assignA DaemonAssignment
@@ -301,10 +283,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		if activeSrcErr != nil || !src.Matches(credA, assignA.StartSequence, assignA.Epoch) {
 			t.Fatalf("ActiveSource = (%+v, %v), want match for (%v, %d, %d)", src, activeSrcErr, credA, assignA.StartSequence, assignA.Epoch)
 		}
-		if _, pairErr := s.CreatePairing(txCtx, tx, Pairing{
-			ID: pairingA, TenantID: tenantA, ProofSHA256: proofA[:], CodeSHA256: codeA[:], Environment: "live",
-		}); pairErr != nil {
-			return pairErr
+		if _, enrollErr := s.CreateEnrollment(txCtx, tx, Enrollment{
+			ID: enrollA, TenantID: tenantA, TokenPrefix: "mc_enr_live_ABCDEF", Environment: "live", CreatedByActorID: memberA,
+		}, codeA[:]); enrollErr != nil {
+			return enrollErr
 		}
 		if _, scriptErr := s.InsertWorkspaceScript(txCtx, tx, domain.WorkspaceScript{
 			TenantID: tenantA, WorkspaceID: wsA, Name: "pgsql", BaseExecutor: "python",
@@ -317,6 +299,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	}))
 
 	// Verify CHECK and FOREIGN KEY constraints under role_app_tenant.
+	const insertEnrollment = `INSERT INTO public.ws_workspace_enrollments
+		(id, tenant_id, token_sha256, token_prefix, environment, created_by_actor_id, expires_at, redeemed_at, workspace_id)
+		VALUES ($1, $2, $3, $4, 'live', $5, now() + interval '15 minutes', $6, $7)`
+	freshDigest := sha256.Sum256([]byte("new enrollment"))
 	for _, tc := range []struct {
 		name  string
 		query string
@@ -369,34 +355,44 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			code:  pgerrcode.ForeignKeyViolation,
 		},
 		{
-			name:  "zero pairing id",
-			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, expires_at) VALUES ('00000000-0000-0000-0000-000000000000'::uuid, $1, sha256('p0'::bytea), sha256('c0'::bytea), 'live', now() + interval '10 minutes')`,
-			args:  []any{tenantA},
-			code:  pgerrcode.CheckViolation,
+			name: "zero enrollment id", query: insertEnrollment,
+			args: []any{uuid.Nil(), tenantA, freshDigest[:], "prefix", memberA, nil, nil},
+			code: pgerrcode.CheckViolation,
 		},
 		{
-			name:  "invalid pairing proof digest length",
-			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, expires_at) VALUES (uuidv7(), $1, '\x0102'::bytea, sha256('c1'::bytea), 'live', now() + interval '10 minutes')`,
-			args:  []any{tenantA},
-			code:  pgerrcode.CheckViolation,
+			name: "invalid enrollment digest length", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, []byte{1}, "prefix", memberA, nil, nil},
+			code: pgerrcode.CheckViolation,
 		},
 		{
-			name:  "invalid pairing token prefix format",
-			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, token_prefix, expires_at) VALUES (uuidv7(), $1, sha256('p2'::bytea), sha256('c2'::bytea), 'live', sha256('t2'::bytea), 'mc_wk_live_bad018', now() + interval '10 minutes')`,
-			args:  []any{tenantA},
-			code:  pgerrcode.CheckViolation,
+			name: "blank enrollment token prefix", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, freshDigest[:], " ", memberA, nil, nil},
+			code: pgerrcode.CheckViolation,
 		},
 		{
-			name:  "unpaired pairing token columns",
-			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, expires_at) VALUES (uuidv7(), $1, sha256('p3'::bytea), sha256('c3'::bytea), 'live', sha256('t3'::bytea), now() + interval '10 minutes')`,
-			args:  []any{tenantA},
-			code:  pgerrcode.CheckViolation,
+			name: "missing issuer", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, freshDigest[:], "prefix", uuid.Nil(), nil, nil},
+			code: pgerrcode.CheckViolation,
 		},
 		{
-			name:  "approved pairing missing workspace foreign key",
-			query: `INSERT INTO public.ws_workspace_pairings (id, tenant_id, proof_sha256, code_sha256, environment, token_sha256, token_prefix, expires_at, resolved_at, status, workspace_id) VALUES (uuidv7(), $1, sha256('p4'::bytea), sha256('c4'::bytea), 'live', sha256('t4'::bytea), 'mc_wk_live_ABCDEF', now() + interval '10 minutes', now(), 'approved', $2)`,
-			args:  []any{tenantA, uuid.NewV7()},
-			code:  pgerrcode.ForeignKeyViolation,
+			name: "duplicate enrollment token", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, codeA[:], "prefix", memberA, nil, nil},
+			code: pgerrcode.UniqueViolation,
+		},
+		{
+			name: "redemption missing registration", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, freshDigest[:], "prefix", memberA, now, nil},
+			code: pgerrcode.CheckViolation,
+		},
+		{
+			name: "registration without redemption", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, freshDigest[:], "prefix", memberA, nil, wsA.UUID()},
+			code: pgerrcode.CheckViolation,
+		},
+		{
+			name: "redemption with unknown registration", query: insertEnrollment,
+			args: []any{uuid.NewV7(), tenantA, freshDigest[:], "prefix", memberA, now, uuid.NewV7()},
+			code: pgerrcode.ForeignKeyViolation,
 		},
 	} {
 		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
@@ -454,10 +450,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		if credErr != nil {
 			return credErr
 		}
-		_, pairErr := s.CreatePairing(txCtx, tx, Pairing{
-			ID: pairingB, TenantID: tenantB, ProofSHA256: proofB[:], CodeSHA256: codeB[:], Environment: "live",
-		})
-		return pairErr
+		_, enrollErr := s.CreateEnrollment(txCtx, tx, Enrollment{
+			ID: enrollB, TenantID: tenantB, TokenPrefix: "mc_enr_live_ABCDEF", Environment: "live", CreatedByActorID: memberB,
+		}, codeB[:])
+		return enrollErr
 	}))
 
 	// Without a tenant or credential digest the application sees only the installation.
@@ -486,6 +482,22 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		missingDigest := sha256.Sum256([]byte("ws-token-unknown"))
 		_, missErr := s.FindCredential(txCtx, tx, missingDigest[:])
 		_ = apperrtest.RequireCode(t, missErr, public.CodeNotFound)
+		return nil
+	}))
+
+	// Lookup by digest must not expose the other tenant or leak state between calls.
+	mustSucceed(t, pools.App.WithinGlobalRead(ctx, nil, func(readCtx context.Context, r db.GlobalReader) error {
+		found, err := s.FindEnrollmentByDigest(readCtx, r, codeA[:])
+		if err != nil || found.ID != enrollA || found.TenantID != tenantA {
+			t.Fatalf("unexpected enrollment: %+v, %v", found, err)
+		}
+		var count int
+		mustSucceed(t, raw.UnwrapActiveGlobalTx(r).QueryRow(readCtx, `SELECT count(*) FROM public.ws_workspace_enrollments`).Scan(&count))
+		if count != 0 {
+			t.Fatal("enrollment lookup left its global scope active")
+		}
+		_, err = s.FindEnrollmentByDigest(readCtx, r, freshDigest[:])
+		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 		return nil
 	}))
 
@@ -602,40 +614,23 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			},
 		},
 		{
-			name: "cross-tenant pairing denied by RLS",
+			name: "cross-tenant enrollment denied by RLS",
 			fn: func(txCtx context.Context, tx db.Tx) error {
-				fp := sha256.Sum256([]byte("foreign-proof"))
-				fc := sha256.Sum256([]byte("foreign-code"))
-				_, insErr := s.CreatePairing(txCtx, tx, Pairing{
-					ID: uuid.NewV7(), TenantID: tenantB, ProofSHA256: fp[:], CodeSHA256: fc[:], Environment: "live",
-				})
-				return insErr
-			},
-		},
-		{
-			name: "role_app_tenant cannot mutate pairing proof_sha256",
-			fn: func(txCtx context.Context, tx db.Tx) error {
-				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET proof_sha256 = sha256('tamper'::bytea) WHERE id = $1`, pairingA)
-				return execErr
-			},
-		},
-		{
-			name: "role_app_tenant cannot mutate pairing code_sha256",
-			fn: func(txCtx context.Context, tx db.Tx) error {
-				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET code_sha256 = sha256('tamper'::bytea) WHERE id = $1`, pairingA)
-				return execErr
-			},
-		},
-		{
-			name: "role_app_tenant cannot mutate pairing expires_at",
-			fn: func(txCtx context.Context, tx db.Tx) error {
-				_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_pairings SET expires_at = now() + interval '1 day' WHERE id = $1`, pairingA)
-				return execErr
+				_, err := raw.UnwrapTx(tx).Exec(txCtx, insertEnrollment, uuid.NewV7(), tenantB, freshDigest[:], "prefix", memberB, nil, nil)
+				return err
 			},
 		},
 	} {
 		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, tc.fn)
 		requirePGInsufficientPrivilege(t, writeErr, tc.name)
+	}
+
+	for _, col := range []string{"id", "tenant_id", "token_sha256", "token_prefix", "environment", "created_by_actor_id", "owner_scope", "expires_at"} {
+		writeErr := pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+			_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_enrollments SET `+col+` = `+col+` WHERE id = $1`, enrollA)
+			return execErr
+		})
+		requirePGInsufficientPrivilege(t, writeErr, "role_app_tenant updating enrollment "+col)
 	}
 
 	// Revoking a credential is idempotent and immediately removes it from active routes.
@@ -694,7 +689,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			{`SELECT count(*) FROM public.ws_workspace_runtime`, 2},
 			{`SELECT count(*) FROM public.ws_daemon_instances`, 3},
 			{`SELECT count(id) FROM public.ws_workspace_credentials`, 2},
-			{`SELECT count(id) FROM public.ws_workspace_pairings`, 2},
+			{`SELECT count(id) FROM public.ws_workspace_enrollments`, 2},
 			{`SELECT count(*) FROM public.ws_workspace_scripts`, 1},
 			{`SELECT count(*) FROM public.ws_installation`, 1},
 		} {
@@ -706,10 +701,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}
 		var readID uuid.UUID
 		mustSucceed(t, raw.UnwrapGlobalReader(reader).QueryRow(qCtx,
-			`SELECT id FROM public.ws_workspace_pairings WHERE environment IS NOT NULL AND token_prefix IS NULL AND status = 'pending' AND expires_at IS NOT NULL AND resolved_at IS NULL AND workspace_id IS NULL LIMIT 1`,
+			`SELECT id FROM public.ws_workspace_enrollments WHERE environment IS NOT NULL AND token_prefix IS NOT NULL AND expires_at IS NOT NULL AND redeemed_at IS NULL AND workspace_id IS NULL LIMIT 1`,
 		).Scan(&readID))
 		if readID == uuid.Nil() {
-			t.Fatalf("%s returned zero pairing ID", label)
+			t.Fatalf("%s returned zero enrollment ID", label)
 		}
 	}
 
@@ -720,14 +715,6 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&adminSecret),
 		"role_admin_ro reading token_sha256",
 	)
-	for _, col := range []string{"proof_sha256", "code_sha256", "token_sha256"} {
-		var secret []byte
-		requirePGInsufficientPrivilege(
-			t,
-			raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT `+col+` FROM public.ws_workspace_pairings LIMIT 1`).Scan(&secret),
-			"role_admin_ro reading ws_workspace_pairings."+col,
-		)
-	}
 	var enrollAdminSecret []byte
 	requirePGInsufficientPrivilege(
 		t,
@@ -757,13 +744,6 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret)
 	})
 	requirePGInsufficientPrivilege(t, systemSecretErr, "role_system_ro reading token_sha256")
-	for _, col := range []string{"proof_sha256", "code_sha256", "token_sha256"} {
-		pairingSecretErr := pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
-			var secret []byte
-			return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT `+col+` FROM public.ws_workspace_pairings LIMIT 1`).Scan(&secret)
-		})
-		requirePGInsufficientPrivilege(t, pairingSecretErr, "role_system_ro reading ws_workspace_pairings."+col)
-	}
 	enrollSysSecretErr := pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
 		var secret []byte
 		return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT token_sha256 FROM public.ws_workspace_enrollments LIMIT 1`).Scan(&secret)
@@ -824,8 +804,6 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 	wantIndexes := []string{
 		"idx_ws_workspace_enrollments_pending",
 		"idx_ws_workspace_enrollments_redeemed",
-		"idx_ws_workspace_pairings_pending",
-		"idx_ws_workspace_pairings_resolved",
 		"idx_ws_workspaces_tenant_page", "idx_ws_workspaces_user_page",
 		"pk_ws_daemon_instances",
 		"pk_ws_workspace_runtime",
@@ -834,14 +812,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"uq_ws_workspace_credentials_active",
 		"uq_ws_workspace_credentials_token",
 		"uq_ws_workspace_enrollments_token",
-		"uq_ws_workspace_pairings_code",
-		"uq_ws_workspace_pairings_proof",
-		"uq_ws_workspace_pairings_token",
 		"uq_ws_workspaces_tenant_id",
 		"ws_installation_pkey",
 		"ws_workspace_credentials_pkey",
 		"ws_workspace_enrollments_pkey",
-		"ws_workspace_pairings_pkey",
 		"ws_workspaces_pkey",
 	}
 	if !allValid || !slices.Equal(indexes, wantIndexes) {
@@ -897,17 +871,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"chk_ws_workspace_enrollments_id", "chk_ws_workspace_enrollments_owner_scope",
 		"chk_ws_workspace_enrollments_redemption",
 		"chk_ws_workspace_enrollments_workspace_id",
-		"chk_ws_workspace_pairings_id", "chk_ws_workspace_pairings_owner_scope",
-		"chk_ws_workspace_pairings_resolution",
-		"chk_ws_workspace_pairings_status",
-		"chk_ws_workspace_pairings_token_pair",
-		"chk_ws_workspace_pairings_token_prefix",
-		"chk_ws_workspace_pairings_workspace_id",
 		"chk_ws_workspaces_lifecycle", "chk_ws_workspaces_owner_pair", "chk_ws_workspaces_owner_scope",
 		"fk_ws_daemon_instances_workspace",
 		"fk_ws_workspace_credentials_workspace",
 		"fk_ws_workspace_enrollments_workspace",
-		"fk_ws_workspace_pairings_workspace",
 		"fk_ws_workspace_runtime_workspace",
 		"fk_ws_workspace_scripts_workspace",
 		"ws_daemon_instances_boot_sequence_check",
@@ -920,10 +887,6 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_enrollments_environment_check",
 		"ws_workspace_enrollments_token_prefix_check",
 		"ws_workspace_enrollments_token_sha256_check",
-		"ws_workspace_pairings_code_sha256_check",
-		"ws_workspace_pairings_environment_check",
-		"ws_workspace_pairings_proof_sha256_check",
-		"ws_workspace_pairings_token_sha256_check",
 		"ws_workspace_runtime_connection_generation_check",
 		"ws_workspace_runtime_epoch_counter_check",
 		"ws_workspace_scripts_base_executor_check",
@@ -956,9 +919,6 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_enrollments_read",
 		"ws_workspace_enrollments_system_read",
 		"ws_workspace_enrollments_update",
-		"ws_workspace_pairings_admin_read",
-		"ws_workspace_pairings_system_read",
-		"ws_workspace_pairings_tenant_isolation",
 		"ws_workspace_runtime_admin_read",
 		"ws_workspace_runtime_system_read",
 		"ws_workspace_runtime_tenant_isolation",

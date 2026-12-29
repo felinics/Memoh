@@ -19,7 +19,7 @@ import (
 
 const (
 	workspaceConnectToolName      = domain.WorkspaceConnectToolName
-	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional field: workdir."
+	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional fields: workdir and powershell."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
 	workspaceConnectUnavailable   = "Direct connect command issuance is unavailable on this worker. Open /settings/workspaces and click Connect device to copy a one-line connect command."
 )
@@ -37,12 +37,13 @@ type workspaceConnectOutput struct {
 func workspaceConnectTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        workspaceConnectToolName,
-		Description: "Generate a single-use one-line command to enroll and connect a device to this session's team workspace. Required argument: name (short single-line workspace display name / tool intent). Optional argument: workdir (initial project directory on the target machine). Running the returned command on the target machine automatically registers the device, enables file access for the working directory, and connects the daemon without manual pairing codes.",
+		Description: "Generate a single-use one-line command to enroll a private workspace for the verified session owner. Required argument: name (short single-line workspace display name / tool intent). Optional: workdir (project directory on the target machine), powershell (true for Windows; defaults to a POSIX shell). The command installs the client, saves a machine credential and starts a background login service. Project files are accessible by default. Never run it inside a managed session or repeat it after an uncertain result.",
 		Parameters: jsontext.Value(`{
 			"type":"object",
 			"properties":{
 				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line display name / intent for connecting the device."},
-				"workdir":{"type":"string","description":"Optional working directory on the target machine."}
+				"workdir":{"type":"string","description":"Optional working directory on the target machine."},
+ "powershell":{"type":"boolean","description":"Return the Windows PowerShell command."}
 			},
 			"required":["name"],
 			"additionalProperties":false
@@ -85,6 +86,7 @@ func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.Pendi
 		ActorID:     actorID,
 		Name:        args.Name,
 		Workdir:     args.Workdir,
+		PowerShell:  args.PowerShell,
 	})
 	if err != nil {
 		return workspaceConnectOutput{Error: formatWorkspaceConnectError(err)}.toolResult()
@@ -99,7 +101,7 @@ func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.Pendi
 		ServerOrigin: issued.ServerOrigin,
 		ExpiresAt:    expiresAt,
 		TenantID:     teamID,
-		NextStep:     "Run this single-line command on the target machine to enroll and start the daemon immediately with file access enabled. The token is single-use and expires at expires_at.",
+		NextStep:     "Run once in the target project outside a managed session. Setup saves the credential and starts a background service. Check Workspaces for online status. Do not share the command.",
 	}.toolResult()
 }
 

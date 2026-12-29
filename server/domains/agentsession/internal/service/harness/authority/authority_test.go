@@ -295,7 +295,7 @@ func TestConnectIntentNeedsExactPendingToolButNoWorkspace(t *testing.T) {
 	start, owner, snapshot := startRequest(t)
 	req := public.WorkspaceConnectRequest{
 		TenantID: start.TenantID, SessionID: start.SessionID, InstanceID: start.InstanceID, WorkerFence: start.WorkerFence,
-		ActorID: uuid.NewV7(), Name: "untrusted", Workdir: "untrusted",
+		ActorID: uuid.NewV7(), Name: "untrusted", Workdir: "untrusted", PowerShell: true,
 	}
 	snapshot.HasSettings = false
 	snapshot.Settings = domain.CommitRecord{}
@@ -305,7 +305,7 @@ func TestConnectIntentNeedsExactPendingToolButNoWorkspace(t *testing.T) {
 	}
 	snapshot.State.PendingCalls = []domain.PendingToolCall{call}
 	got, err := connectIntent(req, owner, snapshot)
-	if err != nil || got.ActorID != owner.ActorID || got.Name != "device" || got.Workdir != "/project" {
+	if err != nil || got.ActorID != owner.ActorID || got.Name != "device" || got.Workdir != "/project" || got.PowerShell {
 		t.Fatalf("expected persisted enrollment intent: %v", err)
 	}
 	for _, change := range []func(*domain.PendingToolCall){

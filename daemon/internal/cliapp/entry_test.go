@@ -25,21 +25,21 @@ func TestClientCoreCommands(t *testing.T) {
 		t.Fatalf("client version: exit=%d stdout=%q stderr=%q", code, out.String(), diag.String())
 	}
 	diag.Reset()
-	if code := Run([]string{"daemon", "run", "--help"}, io.Discard, &diag); code != 0 || !strings.Contains(diag.String(), credentialHint) {
+	if code := Run([]string{"daemon", "run", "--help"}, io.Discard, &diag); code != 0 || !strings.Contains(diag.String(), startupHint) {
 		t.Fatal("daemon run --help must describe startup options")
 	}
 	out.Reset()
 	diag.Reset()
-	if code := Run([]string{"--help"}, &out, &diag); code != 0 || !strings.Contains(out.String(), "  agent ") || !strings.Contains(out.String(), "  daemon ") {
+	if code := Run([]string{"--help"}, &out, &diag); code != 0 || !strings.Contains(out.String(), "  agent ") || !strings.Contains(out.String(), "  daemon ") || !strings.Contains(out.String(), "  setup ") || !strings.Contains(out.String(), "  unpair ") {
 		t.Fatalf("root --help should render unified CLI help: code=%d stdout=%q stderr=%q", code, out.String(), diag.String())
 	}
-	for _, action := range []string{"register", "unregister", "status", "__service-run"} {
+	for _, action := range []string{"register", "unregister", "status"} {
 		if code := Run([]string{"daemon", action}, io.Discard, io.Discard); code != clikit.ExitConfig {
 			t.Fatalf("standalone core did not refuse service action %s", action)
 		}
 	}
 	if code := Run([]string{"daemon", "connect"}, io.Discard, io.Discard); code != clikit.ExitUsage {
-		t.Fatalf("daemon connect without required flags returned %d, want ExitUsage", code)
+		t.Fatalf("removed daemon action returned %d, want ExitUsage", code)
 	}
 	diag.Reset()
 	if code := Run([]string{"daemon", "run", "unknown"}, io.Discard, &diag); code != clikit.ExitUsage || !strings.Contains(diag.String(), "unexpected positional argument") {
@@ -82,10 +82,11 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 			{"--", "session", "list"},
 			{"tool", "ask", "create"},
 			{"daemon", "connect"},
+			{"setup", "--help"},
+			{"unpair", "--help"},
 			{"daemon", "register"},
 			{"daemon", "unregister"},
 			{"daemon", "status"},
-			{"daemon", "__service-run"},
 			{"daemon", "run", "--help"},
 			{"version"},
 			{"update"},
@@ -109,12 +110,34 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 			{"session", "list"},
 			{"provider", "models", "list", "--provider", "llmp_01h2xcejqtf2nbrexx3vqjhp41"},
 			{"schedule", "list"},
+			{"mcp", "list"},
 			{"--help"},
 			{"-h"},
 		} {
 			if code := Run(args, io.Discard, io.Discard); code != clikit.ExitUnavailable {
 				t.Fatalf("managed entry %q must use the command socket, got %d", args, code)
 			}
+		}
+	}
+}
+
+func TestIncompleteTerminalEnvironmentCannotManageMachine(t *testing.T) {
+	t.Setenv(toolipc.ExecutionIDEnv, "exec_only")
+	for _, args := range [][]string{{"setup", "--help"}, {"unpair", "--help"}, {"daemon", "status"}, {"launcher", "clean"}} {
+		var out, diag strings.Builder
+		if code := Run(args, &out, &diag); code != clikit.ExitUsage || out.Len() != 0 || !strings.Contains(diag.String(), "Usage: memoh tool") {
+			t.Fatalf("terminal entry did not isolate %q", args)
+		}
+	}
+}
+
+func TestManagedGroupsWithoutSocketNeverUsePersonalCLI(t *testing.T) {
+	t.Setenv(noProfileEnv, "1")
+	t.Setenv("MEMOH_TOKEN", "personal-test-only")
+	for _, args := range [][]string{{"mcp", "list"}, {"acp", "client", "list"}, {"event", "await", "--timeout", "10"}, {"session", "list"}, {"provider", "list"}} {
+		var out, diag strings.Builder
+		if code := Run(args, &out, &diag); code != clikit.ExitUnavailable || out.Len() != 0 || !strings.Contains(diag.String(), "unavailable") {
+			t.Fatalf("expected tool-only dispatch for %q, exit %d: %q", args, code, diag.String())
 		}
 	}
 }

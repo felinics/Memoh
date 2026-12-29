@@ -278,9 +278,13 @@ func (m *Module) IssueAgentConnectCommand(ctx context.Context, req sessionpub.Wo
 	if err != nil {
 		return sessionpub.WorkspaceConnectCommand{}, err
 	}
+	command := issued.Command
+	if req.PowerShell {
+		command = issued.PowerShellCommand
+	}
 	return sessionpub.WorkspaceConnectCommand{
 		EnrollmentID: domain.EnrollmentIDFromUUID(issued.ID).String(),
-		Command:      issued.Command,
+		Command:      command,
 		ServerOrigin: issued.ServerOrigin,
 		ExpiresAt:    issued.ExpiresAt,
 		Name:         issued.Name,
@@ -439,13 +443,13 @@ func (r toolFileReader) ReadToolFile(ctx context.Context, tenant uuid.UUID, ws p
 }
 
 func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner, env string) {
-	pairings := pairing.New(base, deps.Tenants, env, redis.NewRateLimiter(deps.Redis))
-	pairings.SetConnectOptions(globalRead, deps.PublicBaseURL)
-	m.pairingSvc = pairings
-	// Connection hosts issue commands for verified turns only. Public pairing
-	// and redemption remain exclusively on business hosts.
+	m.pairingSvc = pairing.New(pairing.Dependencies{
+		Base: base, Tenants: deps.Tenants, Environment: env, Limiter: redis.NewRateLimiter(deps.Redis),
+		GlobalRead: globalRead, PublicBaseURL: deps.PublicBaseURL,
+	})
+	// Connection hosts may issue tokens for verified turns but never serve the public API.
 	if m.business {
-		m.pairing = transport.NewPairingHandler(pairings)
+		m.pairing = transport.NewPairingHandler(m.pairingSvc)
 	}
 }
 

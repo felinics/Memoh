@@ -11,7 +11,13 @@ import (
 
 // A sticky directory protects an existing child owned by root or this user.
 // Check every child as well, including the private installation root.
-func trustedParents(path string) bool {
+func trustedParents(path string) bool { return TrustedDirectory(path) }
+
+// TrustedDirectory checks ownership, permissions and ACLs of the entire path.
+func TrustedDirectory(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
 	if os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() {
 		return false
 	}

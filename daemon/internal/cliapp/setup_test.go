@@ -1,0 +1,133 @@
+package cliapp
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
+)
+
+func TestSetupRefusesUnsafeDestinationsBeforeReadingStdin(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("invalid setup made a network request")
+	}))
+	defer server.Close()
+	t.Setenv(serverEnv, server.URL)
+	args := []string{"--server", server.URL, "--name", "test computer"}
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+	}{
+		{"server must be explicit", args[2:], clikit.ExitUsage},
+		{"cannot redirect registration", append(args, "--workspace", testWorkspace), clikit.ExitUsage},
+		{"empty name", append(args[:3:3], ""), clikit.ExitUsage},
+		{"blank name", append(args[:3:3], "  "), clikit.ExitUsage},
+		{"duplicate name", append(args, "--name=work"), clikit.ExitUsage},
+		{"control character", append(args[:3:3], "host\x01test"), clikit.ExitUsage},
+		{"name too long", append(args[:3:3], strings.Repeat("a", 121)), clikit.ExitUsage},
+		{"server repeated", append(args, args[:2]...), clikit.ExitUsage},
+		{"remote HTTP", []string{"--server=http://example.invalid", "--name", "test computer"}, clikit.ExitUsage},
+		{"URL credentials", []string{"--server=https://user:private@example.invalid", "--name", "test computer"}, clikit.ExitUsage},
+		{"connector port overflow", append(args, "--connector=https://example.invalid:65536"), clikit.ExitUsage},
+		{"connector port zero", append(args, "--connector=https://example.invalid:0"), clikit.ExitUsage},
+		{"connector redirect", append(args, "--connector=https://example.invalid/path"), clikit.ExitUsage},
+		{"connector downgrade", []string{"--server=https://example.invalid", "--name", "test computer", "--connector", server.URL}, clikit.ExitUsage},
+		{"token flag", append(args, "--token=mc_enr_private"), clikit.ExitUsage},
+		{"secret in name", append(args[:3:3], "mc_wk_private"), clikit.ExitUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) { expectSetupRejected(t, tc.args, tc.code) })
+	}
+	for _, name := range []string{tokenEnv, "MEMOHD_SETUP_TOKEN", "MEMOH_SETUP_TOKEN", toolipc.SocketEnv, toolipc.ExecutionIDEnv} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "")
+			expectSetupRejected(t, args, clikit.ExitConfig)
+		})
+	}
+}
+
+func expectSetupRejected(t *testing.T, args []string, want int) {
+	t.Helper()
+	stdin := credentialPipe(t, "unread")
+	var diag bytes.Buffer
+	code := runPairing("setup", args, stdin, &diag, &diag)
+	raw, err := io.ReadAll(stdin)
+	if code != want || err != nil || string(raw) != "unread" || strings.Contains(diag.String(), "private") {
+		t.Fatalf("setup did not reject unsafe configuration before consuming stdin, exit %d", code)
+	}
+}
+
+func TestSetupConsumesOnlyOneChecksummedTokenFromAPipe(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("invalid token reached the exchange")
+	}))
+	defer server.Close()
+	args := []string{"--server=" + server.URL, "--name=test computer"}
+	mint := func(prefix string, size int) string {
+		t.Helper()
+		token, _, _, genErr := crypto.GenerateStructuredToken(prefix, size)
+		if genErr != nil {
+			t.Fatal(genErr)
+		}
+		return token
+	}
+	token := mint("mc_enr_test", 0)
+	badCRC := token[:len(token)-1] + "0"
+	if badCRC == token {
+		badCRC = token[:len(token)-1] + "1"
+	}
+	for name, input := range map[string]string{
+		"empty": "", "no environment": mint("mc_enr", 0), "invalid environment": mint("mc_enr_TEST", 0),
+		"wrong token type":   mint("mc_pat_test", 0),
+		"machine credential": machineCredential(t), "invalid checksum": badCRC, "oversized": mint("mc_enr_test", 242),
+		"two lines": token + "\n" + token, "extra newline": token + "\n\n", "bare CR": token + "\r", "space": " " + token,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := credentialPipe(t, input)
+			var diag bytes.Buffer
+			code := runPairing("setup", args, in, &diag, &diag)
+			if _, statErr := in.Stat(); !errors.Is(statErr, os.ErrClosed) || code != clikit.ExitDataErr || strings.Contains(diag.String(), "mc_enr_") || strings.Contains(diag.String(), "mc_wk_") {
+				t.Fatal("expected a closed pipe and a safe diagnostic without an exchange")
+			}
+		})
+	}
+	file, err := os.CreateTemp(t.TempDir(), "regular-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	var diag bytes.Buffer
+	if code := runPairing("setup", args, file, &diag, &diag); code != clikit.ExitDataErr || !strings.Contains(diag.String(), "pipe") {
+		t.Fatal("expected a pipe requirement, not file redirection")
+	}
+}
+
+func TestSetupDefaultsAndExplicitProject(t *testing.T) {
+	base := []string{"--server", "https://api.example"}
+	p, err := parsePairing(setupCommand, base)
+	host, e := os.Hostname()
+	if err != nil || e != nil || p.name != strings.TrimSpace(host) || p.connector != p.server || p.noFiles || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER {
+		t.Fatal("unexpected setup defaults", err, e)
+	}
+	root := connectTestRoot(t)
+	t.Chdir(root)
+	if dir, dirErr := projectDir(p.workdir); dirErr != nil || dir != root {
+		t.Fatal("did not preserve original project", dir, dirErr)
+	}
+	p, err = parsePairing(setupCommand, append(base, "--name", "Build host", "--scope", "tenant", "--workdir", root, "--no-files", "--connector", "https://link.example"))
+	if err != nil || p.workdir != root || p.name != "Build host" || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT || !p.noFiles || p.connector != "https://link.example" {
+		t.Fatal("lost explicit setup options", err)
+	}
+	for _, flag := range []string{"--workspace=untrusted", "--token=mc_enr_private", "--foreground", "--workdir=", "--scope=other"} {
+		expectSetupRejected(t, []string{"--server", "https://api.example", flag}, clikit.ExitUsage)
+	}
+}

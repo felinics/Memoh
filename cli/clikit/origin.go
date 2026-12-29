@@ -5,8 +5,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
 const (
@@ -17,10 +15,6 @@ const (
 	maxDNSNameLen         = 253
 	maxDNSLabelLen        = 63
 )
-
-type workspaceTeamPrefix struct{}
-
-func (workspaceTeamPrefix) Prefix() string { return "tnt" }
 
 // ParseWorkspaceOrigin validates and normalizes a server origin
 // ("https://host[:port]" or "http://host[:port]") with an optional single trailing slash.
@@ -54,19 +48,6 @@ func ParseWorkspaceOrigin(raw string) (string, error) {
 		origin += ":" + port
 	}
 	return origin, nil
-}
-
-// ParseWorkspaceTeam strictly validates a canonical team tenant ID ("tnt_<base32>").
-// Returned errors never echo raw input.
-func ParseWorkspaceTeam(raw string) (string, error) {
-	id, err := typeid.ParseStrict[workspaceTeamPrefix](raw)
-	if err != nil || id.String() != raw {
-		return "", UsageWithHint(
-			"invalid --team value",
-			"pass a canonical team tenant ID (tnt_...)",
-		)
-	}
-	return id.String(), nil
 }
 
 func parseSafeOriginURL(raw string) (*url.URL, error) {

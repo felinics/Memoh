@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
 )
 
@@ -96,10 +97,7 @@ func Open(base, state, workdir, profile string) (*Files, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = excludeState(state, path, initial); err != nil {
-		return nil, err
-	}
-	if err = excludeProfile(profile, initial); err != nil {
+	if err = excludePrivate(path, initial, state, profile); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(path)
@@ -181,6 +179,46 @@ func physicalDirectory(name string) (string, fs.FileInfo, error) {
 	return path, initial, nil
 }
 
+// CheckCredentialBoundary rejects unsafe roots before spending an enrollment
+// token or registering a service. Open checks again against the actual root.
+func CheckCredentialBoundary(root string) error {
+	if root == "" {
+		return nil
+	}
+	dir, err := vault.FileDirectory()
+	if err != nil || dir == "" {
+		return err
+	}
+	path, info, err := physicalDirectory(root)
+	if err != nil {
+		return err
+	}
+	return excludeCredentials(dir, path, info)
+}
+
+func excludePrivate(base string, project fs.FileInfo, state, profile string) error {
+	if err := excludeState(state, base, project); err != nil {
+		return err
+	}
+	if err := excludeProfile(profile, project); err != nil {
+		return err
+	}
+	dir, err := vault.FileDirectory()
+	if err != nil || dir == "" {
+		return err
+	}
+	return excludeCredentials(dir, base, project)
+}
+
+func excludeCredentials(dir, base string, project fs.FileInfo) error {
+	err := excludeState(dir, base, project)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Setup checks the project before creating the credential directory.
+		return excludeParent(dir, project)
+	}
+	return err
+}
+
 func excludeState(state, base string, project fs.FileInfo) error {
 	if state == "" {
 		return nil
@@ -195,12 +233,8 @@ func excludeState(state, base string, project fs.FileInfo) error {
 	return outside(private, project)
 }
 
-// Protect the configured name (including a future profile) and the actual
-// file when the profile is a symlink. Neither has to live in the state dir.
-func excludeProfile(name string, project fs.FileInfo) error {
-	if name == "" {
-		return nil
-	}
+// Also protect a future path whose parent directories do not yet exist.
+func excludeParent(name string, project fs.FileInfo) error {
 	for dir := filepath.Dir(name); ; dir = filepath.Dir(dir) {
 		resolved, _, err := physicalDirectory(dir)
 		if errors.Is(err, fs.ErrNotExist) && filepath.Dir(dir) != dir {
@@ -209,10 +243,18 @@ func excludeProfile(name string, project fs.FileInfo) error {
 		if err != nil {
 			return err
 		}
-		if err = outside(resolved, project); err != nil {
-			return err
-		}
-		break
+		return outside(resolved, project)
+	}
+}
+
+// Protect the configured name (including a future profile) and the actual
+// file when the profile is a symlink. Neither has to live in the state dir.
+func excludeProfile(name string, project fs.FileInfo) error {
+	if name == "" {
+		return nil
+	}
+	if err := excludeParent(name, project); err != nil {
+		return err
 	}
 	info, err := os.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {

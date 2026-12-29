@@ -43,7 +43,7 @@ func TestConnectScriptsAndLocalDownloads(t *testing.T) {
 		t.Fatalf("cache-control = %q", cc)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "http://localhost:3000") || !strings.Contains(body, "daemon connect --server") || strings.Contains(body, "--proto '=https'") {
+	if !strings.Contains(body, "http://localhost:3000") || !strings.Contains(body, "setup --server") || strings.Contains(body, "--token") || strings.Contains(body, "--proto '=https'") {
 		t.Fatalf("unexpected /connect.sh body:\n%s", body)
 	}
 
@@ -51,7 +51,7 @@ func TestConnectScriptsAndLocalDownloads(t *testing.T) {
 	reqPS := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://memoh.example.com/connect.ps1", nil)
 	recPS := httptest.NewRecorder()
 	router.ServeHTTP(recPS, reqPS)
-	if recPS.Code != http.StatusOK || !strings.Contains(recPS.Body.String(), "Get-FileHash") {
+	if recPS.Code != http.StatusOK || !strings.Contains(recPS.Body.String(), "Get-FileHash") || !strings.Contains(recPS.Body.String(), "@('setup','--server'") || strings.Contains(recPS.Body.String(), "--token") {
 		t.Fatalf("/connect.ps1 status = %d", recPS.Code)
 	}
 

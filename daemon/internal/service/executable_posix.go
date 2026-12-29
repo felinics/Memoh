@@ -15,16 +15,12 @@ func PinLauncher(path string) *Executable {
 	if filepath.Base(path) != "memoh" {
 		return nil
 	}
-	return pinExecutable(path, true)
-}
-
-func pinExecutable(path string, launcher bool) *Executable {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: explicit executable, no symlink or PATH resolution.
 	if err != nil {
 		return nil
 	}
 	info, err := f.Stat()
-	if err != nil || !trustedExecutable(path, info) || (launcher && !release.TrustedLauncher(path)) {
+	if err != nil || !info.Mode().IsRegular() || !release.TrustedLauncher(path) {
 		_ = f.Close()
 		return nil
 	}

@@ -70,7 +70,7 @@ func (f *Files) openUserContextRoot(rootName string) (*os.Root, string, error) {
 		}
 		return nil, "", fs.ErrPermission
 	}
-	if excludeState(f.state, physical, info) != nil || excludeProfile(f.profile, info) != nil {
+	if excludePrivate(physical, info, f.state, f.profile) != nil {
 		return nil, "", fs.ErrPermission
 	}
 	userRoot, err := os.OpenRoot(physical)

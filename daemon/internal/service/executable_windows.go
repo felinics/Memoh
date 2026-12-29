@@ -1,8 +1,6 @@
 package service
 
 import (
-	"os"
-
 	"github.com/felinics/memoh/v2/daemon/internal/release"
 )
 
@@ -25,12 +23,4 @@ func PinLauncher(path string) *Executable {
 func (e *Executable) Valid() bool {
 	info, err := e.file.Stat()
 	return err == nil && digest(e.file, info) == e.digest && release.TrustedLauncher(e.file.Name())
-}
-
-// StartLauncher uses CreateProcess only while the checked file is pinned.
-func (e *Executable) StartLauncher(argv, env []string, stdin *os.File) (*os.Process, error) {
-	if !e.Valid() {
-		return nil, os.ErrInvalid
-	}
-	return release.StartPinned(e.file, argv, env, stdin)
 }

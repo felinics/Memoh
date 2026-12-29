@@ -20,20 +20,22 @@ import (
 func TestLauncherCommandBoundary(t *testing.T) {
 	for _, args := range [][]string{
 		{"version"},
+		{"setup", "--server", "https://api.example.com", "--name", "Work laptop"},
+		{"unpair", "--server", "https://api.example.com", "--workspace", "wks_demo"},
 		{"daemon", "run"},
-		{"daemon", "connect"},
-		{"daemon", "enroll"},
+		{"daemon", "start"},
+		{"daemon", "stop"},
+		{"daemon", "restart"},
 		{"daemon", "register"},
 		{"daemon", "unregister"},
 		{"daemon", "status"},
-		{"daemon", "__service-run", "--workdir", "a b"},
 		{"config", "login"},
 		{"profile", "list"},
 		{"environment", "list"},
 		{"script", "spawn"},
 	} {
 		cmd, ok := parse(args, false)
-		if !ok || !slices.Equal(cmd.args, args) || cmd.localOnly != (len(args) > 1 && args[1] == "__service-run") {
+		if !ok || !slices.Equal(cmd.args, args) || cmd.localOnly {
 			t.Errorf("unexpected launch for %q: %+v", args, cmd)
 		}
 		if _, ok := parse(args, true); ok {
@@ -62,6 +64,9 @@ func TestLauncherCommandBoundary(t *testing.T) {
 		{"agent", "status", "--agent", "example"},
 		{"provider", "models", "list"},
 		{"schedule", "list"},
+		{"mcp", "list"},
+		{"acp", "client", "list"},
+		{"event", "await", "--timeout", "10"},
 		{"--help"},
 		{"-h"},
 	} {
@@ -79,7 +84,12 @@ func TestLauncherCommandBoundary(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"__launch"},
+		{"setup", "--name=mc_enr_private"},
+		{"unpair", "--workspace", "mc_wk_private"},
+		{"daemon", "connect"},
+		{"daemon", "enroll"},
 		{"daemon", "update"},
+		{"daemon", "__internal"},
 		{"update", "--source"},
 		{"launcher"},
 		{"launcher", "unknown"},
@@ -129,7 +139,7 @@ func TestMinimumReleaseOnlyRestartsDaemon(t *testing.T) {
 			t.Errorf("accepted minimum %q", n)
 		}
 	}
-	for _, tail := range [][]string{nil, {"tool", "run"}, {"agent", "read"}, {"ask", "list"}, {"--version"}, {"daemon", "connect"}, {"daemon", "register"}, {"daemon", "__service-run"}, {"update"}} {
+	for _, tail := range [][]string{nil, {"tool", "run"}, {"agent", "read"}, {"ask", "list"}, {"--version"}, {"daemon", "connect"}, {"daemon", "register"}, {"update"}} {
 		if _, ok := parse(append([]string{"--minimum-release", "1"}, tail...), false); ok {
 			t.Errorf("minimum redirected to %q", tail)
 		}
@@ -223,7 +233,7 @@ func TestLauncherHandoff(t *testing.T) {
 			if openErr != nil {
 				t.Fatal(openErr)
 			}
-			code := start(f, []string{os.Args[4], runTest, "--", "core", `a "quoted" argument`})
+			code := start(t.Context(), f, []string{os.Args[4], runTest, "--", "core", `a "quoted" argument`})
 			_ = f.Close()
 			os.Exit(code)
 		case "core":

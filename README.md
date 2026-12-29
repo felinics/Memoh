@@ -2,7 +2,7 @@
 
 [Chinese (Simplified)](README_CN.md)
 
-Memoh is a self-hosted open-source platform for identity, tenant access control, and personal in-app notifications. It targets individuals and small self-hosted teams. The single `memoh-oss` binary needs only **PostgreSQL 18** (Redis is optional) and serves browsers, the `memohctl` management CLI, and machine credentials on one public listener (`:18080`). It runs in single-tenant mode by default, and you can opt into multi-tenant deployments and an internal workload RPC listener (`:19090`).
+Memoh is a self-hosted open-source platform for identity, tenant access control, and personal in-app notifications. It targets individuals and small self-hosted teams. The single `memoh-oss` binary needs only **PostgreSQL 18** (Redis is optional) and serves browsers, the `memoh` management CLI, and machine credentials on one public listener (`:18080`). It runs in single-tenant mode by default, and you can opt into multi-tenant deployments and an internal workload RPC listener (`:19090`).
 
 ## Highlights
 
@@ -10,7 +10,7 @@ Memoh is a self-hosted open-source platform for identity, tenant access control,
 - **Static signup admission**: Two config switches (`iam.admission.open_signup`, `iam.admission.allow_tenant_invite_signup`) make the instance invite-only by default after the first owner signs up.
 - **Single-tenant and multi-tenant without RLS shortcuts**: Defaults to one shared default tenant (`public.iam_instance_state`, named `Memoh` by default) with full PostgreSQL 18 `FORCE ROW LEVEL SECURITY` and least-privilege roles (zero `BYPASSRLS`). Switch to multi-tenant mode with zero data migration.
 - **Zero-Redis, zero-file boot**: Boots from `MEMOH_*` environment variables (only `MEMOH_DB__DSN` and `MEMOH_SECURITY__SECRET_KEY` are required), derives sub-keys via HKDF, and falls back to in-memory rate limiting when `redis.addrs` is empty.
-- **`memohctl` and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), tenant API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `cli/clikit` toolkit.
+- **`memoh` and machine credentials**: Browser-based RFC 8628 device login, scoped personal access tokens (`mc_pat_*`), tenant API keys (`mc_tk_*`), rotation grace windows, `--output table|json`, and sysexits-style exit codes. The CLI is built on the stdlib-only `cli/clikit` toolkit.
 - **Personal inbox and 4NF preferences**: Actor-scoped `FORCE RLS` personal inbox (`public.notif_inbox_items`), per-channel preference inheritance (`public.notif_preferences`), plain-text `text/template` and `server/kernel/i18n` localization, runtime overrides, and open `spi.Extension` hooks.
 - **Type-safe contracts**: ConnectRPC v2 and Protobuf contracts (`memoh.*`) with deterministic local code generation for Go and TypeScript (`@memoh/api-sdk`).
 
@@ -26,21 +26,20 @@ docker compose -f deploy/compose.yaml up -d
 
 Open the frontend and complete first-run setup to create the owner account. See the [Self-hosting guide](docs/self-hosting.md) for `strict_tls`, custom domains, optional Redis, multi-tenant opt-in, and `memoh-oss reset-password`.
 
-## Sign in with memohctl
+## Sign in with memoh
 
-Use `memohctl` for account and team management. It keeps your existing profiles in `$XDG_CONFIG_HOME/memoh/config.json`.
-Install it and sign in through your browser:
+Use `memoh` for account and team management. It keeps your existing profiles in `$XDG_CONFIG_HOME/memoh/config.json`.
+Put the signed bundle’s `bin` directory on your path and sign in through your browser:
 
 ```sh
-go install github.com/felinics/memoh/v2/cli/memohctl@latest
-memohctl --server http://127.0.0.1:18080 auth login
-memohctl auth whoami
-memohctl team list --output json
+memoh --server http://127.0.0.1:18080 auth login
+memoh auth whoami
+memoh team list --output json
 ```
 
-`memohctl auth login` opens the `/device` approval page and saves credentials with mode `0600`. Set `--server` or `MEMOH_SERVER` for remote instances. See [CLI sign-in with memohctl](docs/authentication.md#cli-sign-in-with-memohctl) for headless login, terminal prompts, and CI tokens.
+`memoh auth login` opens the `/device` approval page and saves credentials with mode `0600`. Set `--server` or `MEMOH_SERVER` for remote instances. See [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh) for headless login, terminal prompts, and CI tokens.
 
-`memoh` runs only inside a [managed workspace terminal](docs/self-hosting.md#check-tools-inside-a-workspace-command). Run `memoh tool list` there to see what the current execution can do. It never uses your `memohctl` profile.
+To [connect this machine](docs/self-hosting.md#save-a-machine-pairing), run the installation command from **Settings → Workspaces** in your project. It saves the credential and starts your background service. Inside a [managed workspace terminal](docs/self-hosting.md#check-tools-inside-a-workspace-command), `memoh tool list` shows the commands available to the execution. It never uses your personal login.
 
 ## Quick start for local development
 
@@ -72,7 +71,7 @@ mise run dev:down       # stop local Docker Compose containers
 ## Documentation
 
 - **[Self-hosting guide](docs/self-hosting.md)**: 2-container Docker Compose deployment, zero-file environment boot, `private_network` vs `strict_tls`, listeners, optional Redis, single-tenant and multi-tenant modes, emergency password reset, and PostgreSQL 18 hardening.
-- **[Authentication and access control](docs/authentication.md)**: `SiteService/GetSiteMeta` capabilities, local passwords and first-run setup, signup admission, `MANUAL_LINK` invitations, generic customer OIDC, passkeys, TOTP MFA, host-injected Email OTP, machine credentials, and `memohctl`.
+- **[Authentication and access control](docs/authentication.md)**: `SiteService/GetSiteMeta` capabilities, local passwords and first-run setup, signup admission, `MANUAL_LINK` invitations, generic customer OIDC, passkeys, TOTP MFA, host-injected Email OTP, machine credentials, and `memoh`.
 - **[Personal inbox, preferences, and localization](docs/notifications-and-inbox.md)**: Actor-scoped inbox, per-channel preference inheritance, plain-text templates, runtime overrides, and adding new locales.
 
 ## Community, agents, and security

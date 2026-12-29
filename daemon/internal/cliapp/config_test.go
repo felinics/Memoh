@@ -91,7 +91,7 @@ func privateStateDir(t *testing.T) string {
 
 func TestLauncherSetsServerAndCanOverrideWorkspaceAndState(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, 0o600, "")
+	writeProfile(t, home, "")
 	env := configEnv{"XDG_CONFIG_HOME": home, serverEnv: "https://env.example.com"}
 	first, second := machineCredential(t), machineCredential(t)
 
@@ -112,7 +112,7 @@ func TestLauncherSetsServerAndCanOverrideWorkspaceAndState(t *testing.T) {
 
 func TestModifiedProfileCannotDirectTheFirstCredentialRequest(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, 0o600, "")
+	writeProfile(t, home, "")
 	file := clikit.Store{Path: filepath.Join(home, appName, "config.json")}
 	if err := file.Update(func(c *clikit.Config) error {
 		c.Profile("").Server = "https://changed.example.com"
@@ -185,7 +185,7 @@ func TestUnselectedProfileCredentialBlocksStartupBeforeReadingThePipe(t *testing
 
 func TestProfileCredentialIsRefusedForEveryServer(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, 0o600, privateDetail)
+	writeProfile(t, home, privateDetail)
 	for name, tc := range map[string]struct {
 		flag, server, input string
 	}{
@@ -335,16 +335,13 @@ func TestServerNormalizesHTTPAndHTTPSOrigins(t *testing.T) {
 	}
 }
 
-func writeProfile(t *testing.T, home string, mode os.FileMode, token string) {
+func writeProfile(t *testing.T, home, token string) {
 	t.Helper()
 	file := clikit.Store{Path: filepath.Join(home, appName, "config.json")}
 	err := file.Save(&clikit.Config{Profiles: map[string]*clikit.Profile{clikit.DefaultProfile: {
 		Server: "https://profile.example.com", Token: token,
 		Extra: map[string]string{workspaceKey: "wrk_profile", stateDirKey: "/profile"},
 	}}})
-	if err == nil {
-		err = os.Chmod(file.Path, mode)
-	}
 	if err != nil {
 		t.Fatalf("write the configuration file: %v", err)
 	}

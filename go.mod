@@ -10,8 +10,11 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.24
+	github.com/danieljoos/wincred v1.2.3
+	github.com/ebitengine/purego v0.11.1
 	github.com/exaring/otelpgx v0.14.0
 	github.com/getsentry/sentry-go v0.50.1
+	github.com/go-ole/go-ole v1.3.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/jackc/pgerrcode v0.0.0-20250907135507-afb5586c32a6

@@ -16,7 +16,7 @@ import (
 func TestFileRootExcludesProfilesStoredApartFromState(t *testing.T) {
 	t.Parallel()
 	home, state, project := t.TempDir(), t.TempDir(), t.TempDir()
-	writeProfile(t, home, 0o600, "")
+	writeProfile(t, home, "")
 	env := configEnv{"XDG_CONFIG_HOME": home, serverEnv: "https://example.com"}
 	check := func(root string, want error) {
 		t.Helper()
@@ -48,7 +48,10 @@ func TestFileRootExcludesProfilesStoredApartFromState(t *testing.T) {
 
 func TestReadableCredentialFileIsRefused(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, 0o644, privateDetail)
+	writeProfile(t, home, privateDetail)
+	if err := os.Chmod(filepath.Join(home, appName, "config.json"), 0o644); err != nil { //nolint:gosec // G302: verify rejection of an exposed dummy profile in a private test directory.
+		t.Fatal(err)
+	}
 	env := configEnv{"XDG_CONFIG_HOME": home}
 	_, err := env.load(t, machineCredential(t))
 	if clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "stored credentials") || strings.Contains(err.Error(), privateDetail) {

@@ -47,3 +47,24 @@ func replaceDaemonWithEnv(path string, argv []string, stdin *os.File, env []stri
 	defer func() { _ = unix.Close(0) }()
 	return syscall.Exec(path, argv, env) //nolint:gosec // G204: the kernel path refers to the original open launcher, not argv[0].
 }
+
+// A verified upgrade passes the already validated credential exactly once.
+// Its size limit fits in an empty pipe, so no writer must survive exec.
+func restartPipe(token string) (*os.File, error) {
+	if len(token) == 0 || len(token) > maxCredentialBytes {
+		return nil, os.ErrInvalid
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	_, err = w.WriteString(token)
+	if closeErr := w.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return r, nil
+}

@@ -15,356 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/pairing.proto.
  */
 export const file_memoh_workspace_v1_pairing: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIt0BChBXb3Jrc3BhY2VQYWlyaW5nEhIKCnBhaXJpbmdfaWQYASABKAkSMQoGc3RhdHVzGAIgASgOMiEubWVtb2gud29ya3NwYWNlLnYxLlBhaXJpbmdTdGF0dXMSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAQgASgJEjwKC293bmVyX3Njb3BlGAUgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUifAoTU3RhcnRQYWlyaW5nUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkSFAoMcHJvb2Zfc2hhMjU2GAIgASgMEjwKC293bmVyX3Njb3BlGAMgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggEKFFN0YXJ0UGFpcmluZ1Jlc3BvbnNlEhIKCnBhaXJpbmdfaWQYASABKAkSEQoJdXNlcl9jb2RlGAIgASgJEhMKC2Vudmlyb25tZW50GAMgASgJEi4KCmV4cGlyZXNfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wInYKElBvbGxQYWlyaW5nUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkSEgoKcGFpcmluZ19pZBgCIAEoCRINCgVwcm9vZhgDIAEoDBIUCgx0b2tlbl9zaGEyNTYYBCABKAwSFAoMdG9rZW5fcHJlZml4GAUgASgJIkwKE1BvbGxQYWlyaW5nUmVzcG9uc2USNQoHcGFpcmluZxgBIAEoCzIkLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VQYWlyaW5nIkwKFENhbmNlbFBhaXJpbmdSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRISCgpwYWlyaW5nX2lkGAIgASgJEg0KBXByb29mGAMgASgMIk4KFUNhbmNlbFBhaXJpbmdSZXNwb25zZRI1CgdwYWlyaW5nGAEgASgLMiQubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVBhaXJpbmciKgoVSW5zcGVjdFBhaXJpbmdSZXF1ZXN0EhEKCXVzZXJfY29kZRgBIAEoCSJPChZJbnNwZWN0UGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyKKAQoVQXBwcm92ZVBhaXJpbmdSZXF1ZXN0EhEKCXVzZXJfY29kZRgBIAEoCRISCgpwYWlyaW5nX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSPAoLb3duZXJfc2NvcGUYBCABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSJPChZBcHByb3ZlUGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyI7ChJEZW55UGFpcmluZ1JlcXVlc3QSEQoJdXNlcl9jb2RlGAEgASgJEhIKCnBhaXJpbmdfaWQYAiABKAkiTAoTRGVueVBhaXJpbmdSZXNwb25zZRI1CgdwYWlyaW5nGAEgASgLMiQubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVBhaXJpbmcijwEKGUNyZWF0ZUNvbm5lY3RUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIPCgd3b3JrZGlyGAIgASgJEhUKDXNlcnZlcl9vcmlnaW4YAyABKAkSPAoLb3duZXJfc2NvcGUYBCABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSLmAQoaQ3JlYXRlQ29ubmVjdFRva2VuUmVzcG9uc2USFQoNZW5yb2xsbWVudF9pZBgBIAEoCRINCgV0b2tlbhgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEg8KB2NvbW1hbmQYBCABKAkSLgoKZXhwaXJlc19hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDAoEbmFtZRgGIAEoCRI8Cgtvd25lcl9zY29wZRgHIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlIjAKF0dldENvbm5lY3RTdGF0dXNSZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkihQIKGEdldENvbm5lY3RTdGF0dXNSZXNwb25zZRIVCg1lbnJvbGxtZW50X2lkGAEgASgJEjYKBnN0YXR1cxgCIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Db25uZWN0VG9rZW5TdGF0dXMSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAQgASgJEhYKDndvcmtzcGFjZV9uYW1lGAUgASgJEjwKC293bmVyX3Njb3BlGAYgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUidgoZUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBINCgV0b2tlbhgBIAEoCRIMCgRuYW1lGAIgASgJEjwKC293bmVyX3Njb3BlGAMgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUitQEKGlJlZGVlbUNvbm5lY3RUb2tlblJlc3BvbnNlEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg53b3Jrc3BhY2VfbmFtZRgCIAEoCRIRCgl0ZW5hbnRfaWQYAyABKAkSGAoQY3JlZGVudGlhbF90b2tlbhgEIAEoCRI8Cgtvd25lcl9zY29wZRgFIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlKr0BCg1QYWlyaW5nU3RhdHVzEh4KGlBBSVJJTkdfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGgoWUEFJUklOR19TVEFUVVNfUEVORElORxABEhsKF1BBSVJJTkdfU1RBVFVTX0FQUFJPVkVEEAISGQoVUEFJUklOR19TVEFUVVNfREVOSUVEEAMSHAoYUEFJUklOR19TVEFUVVNfQ0FOQ0VMTEVEEAQSGgoWUEFJUklOR19TVEFUVVNfRVhQSVJFRBAFKqEBChJDb25uZWN0VG9rZW5TdGF0dXMSJAogQ09OTkVDVF9UT0tFTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIgChxDT05ORUNUX1RPS0VOX1NUQVRVU19QRU5ESU5HEAESIQodQ09OTkVDVF9UT0tFTl9TVEFUVVNfUkVERUVNRUQQAhIgChxDT05ORUNUX1RPS0VOX1NUQVRVU19FWFBJUkVEEAMy/QgKF1dvcmtzcGFjZVBhaXJpbmdTZXJ2aWNlEmkKDFN0YXJ0UGFpcmluZxInLm1lbW9oLndvcmtzcGFjZS52MS5TdGFydFBhaXJpbmdSZXF1ZXN0GigubWVtb2gud29ya3NwYWNlLnYxLlN0YXJ0UGFpcmluZ1Jlc3BvbnNlIgaKtRgCCAESZgoLUG9sbFBhaXJpbmcSJi5tZW1vaC53b3Jrc3BhY2UudjEuUG9sbFBhaXJpbmdSZXF1ZXN0GicubWVtb2gud29ya3NwYWNlLnYxLlBvbGxQYWlyaW5nUmVzcG9uc2UiBoq1GAIIARJsCg1DYW5jZWxQYWlyaW5nEigubWVtb2gud29ya3NwYWNlLnYxLkNhbmNlbFBhaXJpbmdSZXF1ZXN0GikubWVtb2gud29ya3NwYWNlLnYxLkNhbmNlbFBhaXJpbmdSZXNwb25zZSIGirUYAggBEoABCg5JbnNwZWN0UGFpcmluZxIpLm1lbW9oLndvcmtzcGFjZS52MS5JbnNwZWN0UGFpcmluZ1JlcXVlc3QaKi5tZW1vaC53b3Jrc3BhY2UudjEuSW5zcGVjdFBhaXJpbmdSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USgAEKDkFwcHJvdmVQYWlyaW5nEikubWVtb2gud29ya3NwYWNlLnYxLkFwcHJvdmVQYWlyaW5nUmVxdWVzdBoqLm1lbW9oLndvcmtzcGFjZS52MS5BcHByb3ZlUGFpcmluZ1Jlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRJ3CgtEZW55UGFpcmluZxImLm1lbW9oLndvcmtzcGFjZS52MS5EZW55UGFpcmluZ1JlcXVlc3QaJy5tZW1vaC53b3Jrc3BhY2UudjEuRGVueVBhaXJpbmdSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USjgEKEkNyZWF0ZUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5DcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEosBChBHZXRDb25uZWN0U3RhdHVzEisubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ7ChJSZWRlZW1Db25uZWN0VG9rZW4SLS5tZW1vaC53b3Jrc3BhY2UudjEuUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBouLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZSIGirUYAggBGgaKtRgCCAFCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
-
-/**
- * WorkspacePairing summarizes a pairing request without exposing proofs, user codes, or tokens.
- *
- * @generated from message memoh.workspace.v1.WorkspacePairing
- */
-export type WorkspacePairing = Message<"memoh.workspace.v1.WorkspacePairing"> & {
-  /**
-   * Pairing request TypeID (wpr_<base32>).
-   *
-   * @generated from field: string pairing_id = 1;
-   */
-  pairingId: string;
-
-  /**
-   * @generated from field: memoh.workspace.v1.PairingStatus status = 2;
-   */
-  status: PairingStatus;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp expires_at = 3;
-   */
-  expiresAt?: Timestamp | undefined;
-
-  /**
-   * Populated only when status is PAIRING_STATUS_APPROVED.
-   *
-   * @generated from field: string workspace_id = 4;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 5;
-   */
-  ownerScope: WorkspaceOwnerScope;
-};
-
-/**
- * Describes the message memoh.workspace.v1.WorkspacePairing.
- * Use `create(WorkspacePairingSchema)` to create a new message.
- */
-export const WorkspacePairingSchema: GenMessage<WorkspacePairing> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 0);
-
-/**
- * @generated from message memoh.workspace.v1.StartPairingRequest
- */
-export type StartPairingRequest = Message<"memoh.workspace.v1.StartPairingRequest"> & {
-  /**
-   * Target tenant TypeID (tnt_<base32>).
-   *
-   * @generated from field: string tenant_id = 1;
-   */
-  tenantId: string;
-
-  /**
-   * Raw SHA-256 digest of the device-generated 32-byte proof.
-   *
-   * @generated from field: bytes proof_sha256 = 2;
-   */
-  proofSha256: Uint8Array;
-
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 3;
-   */
-  ownerScope: WorkspaceOwnerScope;
-};
-
-/**
- * Describes the message memoh.workspace.v1.StartPairingRequest.
- * Use `create(StartPairingRequestSchema)` to create a new message.
- */
-export const StartPairingRequestSchema: GenMessage<StartPairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 1);
-
-/**
- * @generated from message memoh.workspace.v1.StartPairingResponse
- */
-export type StartPairingResponse = Message<"memoh.workspace.v1.StartPairingResponse"> & {
-  /**
-   * Pairing request TypeID (wpr_<base32>).
-   *
-   * @generated from field: string pairing_id = 1;
-   */
-  pairingId: string;
-
-  /**
-   * Normalized 12-character uppercase [A-Z2-7] code for out-of-band confirmation.
-   * Display it to the machine owner only after the first PollPairing succeeds.
-   *
-   * @generated from field: string user_code = 2;
-   */
-  userCode: string;
-
-  /**
-   * Server environment segment used when generating the machine credential token.
-   *
-   * @generated from field: string environment = 3;
-   */
-  environment: string;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp expires_at = 4;
-   */
-  expiresAt?: Timestamp | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.StartPairingResponse.
- * Use `create(StartPairingResponseSchema)` to create a new message.
- */
-export const StartPairingResponseSchema: GenMessage<StartPairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 2);
-
-/**
- * @generated from message memoh.workspace.v1.PollPairingRequest
- */
-export type PollPairingRequest = Message<"memoh.workspace.v1.PollPairingRequest"> & {
-  /**
-   * @generated from field: string tenant_id = 1;
-   */
-  tenantId: string;
-
-  /**
-   * @generated from field: string pairing_id = 2;
-   */
-  pairingId: string;
-
-  /**
-   * Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
-   *
-   * @generated from field: bytes proof = 3;
-   */
-  proof: Uint8Array;
-
-  /**
-   * Raw SHA-256 digest of the locally generated mc_wk_<environment>_ credential token.
-   *
-   * @generated from field: bytes token_sha256 = 4;
-   */
-  tokenSha256: Uint8Array;
-
-  /**
-   * Display prefix returned by token generation: mc_wk_<environment>_<six uppercase base32 characters>.
-   *
-   * @generated from field: string token_prefix = 5;
-   */
-  tokenPrefix: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.PollPairingRequest.
- * Use `create(PollPairingRequestSchema)` to create a new message.
- */
-export const PollPairingRequestSchema: GenMessage<PollPairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 3);
-
-/**
- * @generated from message memoh.workspace.v1.PollPairingResponse
- */
-export type PollPairingResponse = Message<"memoh.workspace.v1.PollPairingResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspacePairing pairing = 1;
-   */
-  pairing?: WorkspacePairing | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.PollPairingResponse.
- * Use `create(PollPairingResponseSchema)` to create a new message.
- */
-export const PollPairingResponseSchema: GenMessage<PollPairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 4);
-
-/**
- * @generated from message memoh.workspace.v1.CancelPairingRequest
- */
-export type CancelPairingRequest = Message<"memoh.workspace.v1.CancelPairingRequest"> & {
-  /**
-   * @generated from field: string tenant_id = 1;
-   */
-  tenantId: string;
-
-  /**
-   * @generated from field: string pairing_id = 2;
-   */
-  pairingId: string;
-
-  /**
-   * Raw 32-byte device-generated proof matching StartPairingRequest.proof_sha256.
-   *
-   * @generated from field: bytes proof = 3;
-   */
-  proof: Uint8Array;
-};
-
-/**
- * Describes the message memoh.workspace.v1.CancelPairingRequest.
- * Use `create(CancelPairingRequestSchema)` to create a new message.
- */
-export const CancelPairingRequestSchema: GenMessage<CancelPairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 5);
-
-/**
- * @generated from message memoh.workspace.v1.CancelPairingResponse
- */
-export type CancelPairingResponse = Message<"memoh.workspace.v1.CancelPairingResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspacePairing pairing = 1;
-   */
-  pairing?: WorkspacePairing | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.CancelPairingResponse.
- * Use `create(CancelPairingResponseSchema)` to create a new message.
- */
-export const CancelPairingResponseSchema: GenMessage<CancelPairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 6);
-
-/**
- * @generated from message memoh.workspace.v1.InspectPairingRequest
- */
-export type InspectPairingRequest = Message<"memoh.workspace.v1.InspectPairingRequest"> & {
-  /**
-   * User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
-   *
-   * @generated from field: string user_code = 1;
-   */
-  userCode: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.InspectPairingRequest.
- * Use `create(InspectPairingRequestSchema)` to create a new message.
- */
-export const InspectPairingRequestSchema: GenMessage<InspectPairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 7);
-
-/**
- * @generated from message memoh.workspace.v1.InspectPairingResponse
- */
-export type InspectPairingResponse = Message<"memoh.workspace.v1.InspectPairingResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspacePairing pairing = 1;
-   */
-  pairing?: WorkspacePairing | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.InspectPairingResponse.
- * Use `create(InspectPairingResponseSchema)` to create a new message.
- */
-export const InspectPairingResponseSchema: GenMessage<InspectPairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 8);
-
-/**
- * @generated from message memoh.workspace.v1.ApprovePairingRequest
- */
-export type ApprovePairingRequest = Message<"memoh.workspace.v1.ApprovePairingRequest"> & {
-  /**
-   * User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
-   *
-   * @generated from field: string user_code = 1;
-   */
-  userCode: string;
-
-  /**
-   * @generated from field: string pairing_id = 2;
-   */
-  pairingId: string;
-
-  /**
-   * @generated from field: string name = 3;
-   */
-  name: string;
-
-  /**
-   * Target ownership scope. Defaults to WORKSPACE_OWNER_SCOPE_USER when unspecified.
-   *
-   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 4;
-   */
-  ownerScope: WorkspaceOwnerScope;
-};
-
-/**
- * Describes the message memoh.workspace.v1.ApprovePairingRequest.
- * Use `create(ApprovePairingRequestSchema)` to create a new message.
- */
-export const ApprovePairingRequestSchema: GenMessage<ApprovePairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 9);
-
-/**
- * @generated from message memoh.workspace.v1.ApprovePairingResponse
- */
-export type ApprovePairingResponse = Message<"memoh.workspace.v1.ApprovePairingResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspacePairing pairing = 1;
-   */
-  pairing?: WorkspacePairing | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.ApprovePairingResponse.
- * Use `create(ApprovePairingResponseSchema)` to create a new message.
- */
-export const ApprovePairingResponseSchema: GenMessage<ApprovePairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 10);
-
-/**
- * @generated from message memoh.workspace.v1.DenyPairingRequest
- */
-export type DenyPairingRequest = Message<"memoh.workspace.v1.DenyPairingRequest"> & {
-  /**
-   * User-entered pairing code. Servers normalize case, spaces, and hyphens before hashing.
-   *
-   * @generated from field: string user_code = 1;
-   */
-  userCode: string;
-
-  /**
-   * @generated from field: string pairing_id = 2;
-   */
-  pairingId: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.DenyPairingRequest.
- * Use `create(DenyPairingRequestSchema)` to create a new message.
- */
-export const DenyPairingRequestSchema: GenMessage<DenyPairingRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 11);
-
-/**
- * @generated from message memoh.workspace.v1.DenyPairingResponse
- */
-export type DenyPairingResponse = Message<"memoh.workspace.v1.DenyPairingResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspacePairing pairing = 1;
-   */
-  pairing?: WorkspacePairing | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.DenyPairingResponse.
- * Use `create(DenyPairingResponseSchema)` to create a new message.
- */
-export const DenyPairingResponseSchema: GenMessage<DenyPairingResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 12);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSJ2ChlSZWRlZW1Db25uZWN0VG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEgwKBG5hbWUYAiABKAkSPAoLb3duZXJfc2NvcGUYAyABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSK1AQoaUmVkZWVtQ29ubmVjdFRva2VuUmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIYChBjcmVkZW50aWFsX3Rva2VuGAQgASgJEjwKC293bmVyX3Njb3BlGAUgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUqoQEKEkNvbm5lY3RUb2tlblN0YXR1cxIkCiBDT05ORUNUX1RPS0VOX1NUQVRVU19VTlNQRUNJRklFRBAAEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX1BFTkRJTkcQARIhCh1DT05ORUNUX1RPS0VOX1NUQVRVU19SRURFRU1FRBACEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX0VYUElSRUQQAzK9AwoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USjgEKEkNyZWF0ZUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5DcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEosBChBHZXRDb25uZWN0U3RhdHVzEisubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ7ChJSZWRlZW1Db25uZWN0VG9rZW4SLS5tZW1vaC53b3Jrc3BhY2UudjEuUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBouLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZSIGirUYAggBGgaKtRgCCAFCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
  * CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
@@ -387,7 +38,7 @@ export type CreateConnectTokenRequest = Message<"memoh.workspace.v1.CreateConnec
   workdir: string;
 
   /**
-   * Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
+   * Optional server origin override (HTTPS or loopback HTTP). Defaults to the backend's configured public base URL.
    *
    * @generated from field: string server_origin = 3;
    */
@@ -406,7 +57,7 @@ export type CreateConnectTokenRequest = Message<"memoh.workspace.v1.CreateConnec
  * Use `create(CreateConnectTokenRequestSchema)` to create a new message.
  */
 export const CreateConnectTokenRequestSchema: GenMessage<CreateConnectTokenRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 13);
+  messageDesc(file_memoh_workspace_v1_pairing, 0);
 
 /**
  * CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
@@ -458,6 +109,13 @@ export type CreateConnectTokenResponse = Message<"memoh.workspace.v1.CreateConne
    * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 7;
    */
   ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * Windows alternative for the same single-use token. Run only one command.
+   *
+   * @generated from field: string powershell_command = 8;
+   */
+  powershellCommand: string;
 };
 
 /**
@@ -465,7 +123,7 @@ export type CreateConnectTokenResponse = Message<"memoh.workspace.v1.CreateConne
  * Use `create(CreateConnectTokenResponseSchema)` to create a new message.
  */
 export const CreateConnectTokenResponseSchema: GenMessage<CreateConnectTokenResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 14);
+  messageDesc(file_memoh_workspace_v1_pairing, 1);
 
 /**
  * GetConnectStatusRequest queries the status of a previously issued enrollment token.
@@ -484,7 +142,7 @@ export type GetConnectStatusRequest = Message<"memoh.workspace.v1.GetConnectStat
  * Use `create(GetConnectStatusRequestSchema)` to create a new message.
  */
 export const GetConnectStatusRequestSchema: GenMessage<GetConnectStatusRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 15);
+  messageDesc(file_memoh_workspace_v1_pairing, 2);
 
 /**
  * GetConnectStatusResponse reports whether the enrollment token is pending, redeemed, or expired.
@@ -530,7 +188,7 @@ export type GetConnectStatusResponse = Message<"memoh.workspace.v1.GetConnectSta
  * Use `create(GetConnectStatusResponseSchema)` to create a new message.
  */
 export const GetConnectStatusResponseSchema: GenMessage<GetConnectStatusResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 16);
+  messageDesc(file_memoh_workspace_v1_pairing, 3);
 
 /**
  * RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
@@ -565,7 +223,7 @@ export type RedeemConnectTokenRequest = Message<"memoh.workspace.v1.RedeemConnec
  * Use `create(RedeemConnectTokenRequestSchema)` to create a new message.
  */
 export const RedeemConnectTokenRequestSchema: GenMessage<RedeemConnectTokenRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 17);
+  messageDesc(file_memoh_workspace_v1_pairing, 4);
 
 /**
  * RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
@@ -606,50 +264,7 @@ export type RedeemConnectTokenResponse = Message<"memoh.workspace.v1.RedeemConne
  * Use `create(RedeemConnectTokenResponseSchema)` to create a new message.
  */
 export const RedeemConnectTokenResponseSchema: GenMessage<RedeemConnectTokenResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_pairing, 18);
-
-/**
- * PairingStatus represents the lifecycle state of a one-time workspace pairing request.
- *
- * @generated from enum memoh.workspace.v1.PairingStatus
- */
-export enum PairingStatus {
-  /**
-   * @generated from enum value: PAIRING_STATUS_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * @generated from enum value: PAIRING_STATUS_PENDING = 1;
-   */
-  PENDING = 1,
-
-  /**
-   * @generated from enum value: PAIRING_STATUS_APPROVED = 2;
-   */
-  APPROVED = 2,
-
-  /**
-   * @generated from enum value: PAIRING_STATUS_DENIED = 3;
-   */
-  DENIED = 3,
-
-  /**
-   * @generated from enum value: PAIRING_STATUS_CANCELLED = 4;
-   */
-  CANCELLED = 4,
-
-  /**
-   * @generated from enum value: PAIRING_STATUS_EXPIRED = 5;
-   */
-  EXPIRED = 5,
-}
-
-/**
- * Describes the enum memoh.workspace.v1.PairingStatus.
- */
-export const PairingStatusSchema: GenEnum<PairingStatus> = /*@__PURE__*/
-  enumDesc(file_memoh_workspace_v1_pairing, 0);
+  messageDesc(file_memoh_workspace_v1_pairing, 5);
 
 /**
  * ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
@@ -682,76 +297,16 @@ export enum ConnectTokenStatus {
  * Describes the enum memoh.workspace.v1.ConnectTokenStatus.
  */
 export const ConnectTokenStatusSchema: GenEnum<ConnectTokenStatus> = /*@__PURE__*/
-  enumDesc(file_memoh_workspace_v1_pairing, 1);
+  enumDesc(file_memoh_workspace_v1_pairing, 0);
 
 /**
- * WorkspacePairingService coordinates one-time, device-initiated workspace enrollment.
+ * WorkspacePairingService coordinates workspace enrollment with a single-use token.
  * CreateConnectToken and GetConnectStatus issue and track short-lived one-line enrollment
  * commands; RedeemConnectToken exchanges the one-time token for a workspace credential.
  *
  * @generated from service memoh.workspace.v1.WorkspacePairingService
  */
 export const WorkspacePairingService: GenService<{
-  /**
-   * Create a pending pairing request bound to a device proof digest.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.StartPairing
-   */
-  startPairing: {
-    methodKind: "unary";
-    input: typeof StartPairingRequestSchema;
-    output: typeof StartPairingResponseSchema;
-  },
-  /**
-   * Register the device credential digest on first poll and query the pairing state.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.PollPairing
-   */
-  pollPairing: {
-    methodKind: "unary";
-    input: typeof PollPairingRequestSchema;
-    output: typeof PollPairingResponseSchema;
-  },
-  /**
-   * Cancel a pending pairing request using the matching device proof.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CancelPairing
-   */
-  cancelPairing: {
-    methodKind: "unary";
-    input: typeof CancelPairingRequestSchema;
-    output: typeof CancelPairingResponseSchema;
-  },
-  /**
-   * Look up a pairing request by user code without placing the code in a GET query string.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.InspectPairing
-   */
-  inspectPairing: {
-    methodKind: "unary";
-    input: typeof InspectPairingRequestSchema;
-    output: typeof InspectPairingResponseSchema;
-  },
-  /**
-   * Approve and consume a pending pairing request, registering the workspace and credential.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.ApprovePairing
-   */
-  approvePairing: {
-    methodKind: "unary";
-    input: typeof ApprovePairingRequestSchema;
-    output: typeof ApprovePairingResponseSchema;
-  },
-  /**
-   * Deny a pending pairing request without creating a workspace or credential.
-   *
-   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.DenyPairing
-   */
-  denyPairing: {
-    methodKind: "unary";
-    input: typeof DenyPairingRequestSchema;
-    output: typeof DenyPairingResponseSchema;
-  },
   /**
    * Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
    *

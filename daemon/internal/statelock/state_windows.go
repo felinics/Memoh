@@ -31,7 +31,7 @@ func PrivateToUser(path string, info os.FileInfo) bool {
 	if err != nil || acl == nil {
 		return false
 	}
-	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+	for i := range uint32(acl.AceCount) {
 		var entry *windows.ACCESS_ALLOWED_ACE
 		if windows.GetAce(acl, i, &entry) != nil || !privateEntry(entry, owner) {
 			return false
@@ -41,12 +41,21 @@ func PrivateToUser(path string, info os.FileInfo) bool {
 }
 
 func privateEntry(entry *windows.ACCESS_ALLOWED_ACE, owner *windows.SID) bool {
+	if entry == nil {
+		return false
+	}
 	switch entry.Header.AceType {
 	case windows.ACCESS_DENIED_ACE_TYPE:
 		return true
 	case windows.ACCESS_ALLOWED_ACE_TYPE:
-		// The variable-length SID starts at the last field of an access-allowed ACE.
-		sid := (*windows.SID)(unsafe.Pointer(&entry.SidStart))
+		const sidStart = unsafe.Offsetof(entry.SidStart)
+		if uintptr(entry.Header.AceSize) < sidStart+8 {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&entry.SidStart)) //nolint:gosec // G103: GetAce supplies the inline SID after the fixed access-allowed fields.
+		if !sid.IsValid() || int(sidStart)+sid.Len() != int(entry.Header.AceSize) {
+			return false
+		}
 		return sid.Equals(owner) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 	default:
 		return false

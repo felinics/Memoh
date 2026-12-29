@@ -14,7 +14,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/felinics/memoh/v2/daemon/internal/cliapp"
+	"github.com/felinics/memoh/v2/cli/toolclient"
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
 	"github.com/felinics/memoh/v2/daemon/internal/execution"
 	"github.com/felinics/memoh/v2/daemon/internal/proc/proctest"
@@ -61,7 +61,7 @@ func (f dialFunc) Dial(ctx context.Context, instanceID string) (upstream.Conn, e
 
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "memoh" {
-		os.Exit(cliapp.RunTool(os.Args[1:]))
+		os.Exit(toolclient.RunRoot(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	proctest.Main(m)
 }

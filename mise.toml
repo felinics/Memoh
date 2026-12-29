@@ -53,6 +53,10 @@ run = "docker compose -f deploy/dev/compose.yaml --profile app up -d --build"
 description = "Stop local dev, observability, and containerized app services"
 run = "docker compose -f deploy/dev/compose.yaml --profile obs --profile app down"
 
+[tasks."workspace:dev"]
+description = "Build and sign local Workspace client downloads (DEV_WORKSPACE_TARGETS defaults to the host platform)"
+run = "node .mise/lib/workspace-client.mjs"
+
 [tasks."up:all"]
 description = "Start local infra, seed fixtures, Air backend, and customer Web Portal (:3000)"
 run = "WEB=1 mise run up"
@@ -61,18 +65,19 @@ run = "WEB=1 mise run up"
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
-[tasks."build:memoh"]
-description = "Build the unified Memoh CLI and daemon core (memoh) in bin/"
-run = "go build -o ./bin/ ./cli/memoh"
+[tasks."build:memoh-core"]
+description = "Build the development core (not an installed launcher)"
+run = "go build -o ./bin/memoh-core ./cli/memoh"
 
-[tasks."build:memoh-launcher"]
-description = "Build the signed Memoh launcher in bin/memoh-launcher"
-run = "go build -o ./bin/memoh-launcher ./daemon/launcher"
+[tasks."build:memoh"]
+description = "Build the memoh launcher and the development core separately"
+depends = ["build:memoh-core"]
+run = "go build -o ./bin/memoh ./daemon/launcher"
 
 [tasks.memoh]
-description = "Run the unified Memoh CLI"
-depends = ["build:memoh"]
-run = "./bin/memoh"
+description = "Run the customer CLI from the development core"
+depends = ["build:memoh-core"]
+run = "./bin/memoh-core"
 
 [tasks."bench:smoke"]
 description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"

@@ -2,7 +2,6 @@ package transport_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,16 +29,11 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
-const testPairingTokenPrefix = "mc_wk_test_ABCDEF"
-
 func newPairingEdgeClient(t *testing.T, auth httpkit.Authenticator) workspacev1connect.WorkspacePairingServiceClient {
 	t.Helper()
-	svc := pairing.New(
-		shared.New(shared.Deps{}),
-		nil,
-		"test",
-		redistest.NewFakeRateLimiter(true),
-	)
+	svc := pairing.New(pairing.Dependencies{
+		Base: shared.New(shared.Deps{}), Environment: "test", Limiter: redistest.NewFakeRateLimiter(true),
+	})
 	handler := transport.NewPairingHandler(svc)
 	srv := rpckittest.NewEdgeServer(t, handler.RegisterBusiness, rpckittest.WithAuthenticator(auth))
 	return workspacev1connect.NewWorkspacePairingServiceClient(srv.ConnectClient())
@@ -87,36 +81,33 @@ func requireNoStore(t *testing.T, info *connect.CallInfo) {
 	}
 }
 
-func TestPairingIDFormatAndValidation(t *testing.T) {
+func TestEnrollmentIDFormatAndValidation(t *testing.T) {
 	t.Parallel()
-	id := domain.NewPairingID()
-	if !strings.HasPrefix(id.String(), "wpr_") {
-		t.Fatalf("pairing ID = %q, want wpr_ prefix", id.String())
+	id := domain.NewEnrollmentID()
+	if !strings.HasPrefix(id.String(), "wen_") {
+		t.Fatalf("enrollment ID = %q, want wen_ prefix", id.String())
 	}
-	parsed, err := domain.ParsePairingID(id.String())
-	if err != nil || parsed != id || domain.PairingIDFromUUID(id.UUID()) != id {
-		t.Fatalf("ParsePairingID roundtrip = (%v, %v), want %v", parsed, err, id)
+	parsed, err := domain.ParseEnrollmentID(id.String())
+	if err != nil || parsed != id || domain.EnrollmentIDFromUUID(id.UUID()) != id {
+		t.Fatalf("ParseEnrollmentID roundtrip = (%v, %v), want %v", parsed, err, id)
 	}
 	for _, bad := range []string{
 		"",
-		domain.PairingID{}.String(),
+		domain.EnrollmentID{}.String(),
 		domain.NewCredentialID().String(),
 		public.NewWorkspaceID().String(),
 		iampub.NewTenantID().String(),
 		id.UUID().String(),
 	} {
-		if _, err := domain.ParsePairingID(bad); err == nil {
-			t.Errorf("ParsePairingID(%q) succeeded, want error", bad)
+		if _, err := domain.ParseEnrollmentID(bad); err == nil {
+			t.Errorf("ParseEnrollmentID(%q) succeeded, want error", bad)
 		}
 	}
 }
 
-func TestPublicPairingEndpointsRejectIdentifiedAndInvalidBearerWithNoStore(t *testing.T) {
+func TestRedemptionRejectsIdentifiedAndInvalidBearerWithNoStore(t *testing.T) {
 	t.Parallel()
 	tenantID := iampub.NewTenantID()
-	pairingID := domain.NewPairingID()
-	proof := make([]byte, 32)
-	digest := sha256.Sum256(proof)
 	principals := pairingTestPrincipals(tenantID.UUID(), uuid.NewV7())
 	client := newPairingEdgeClient(t, pairingEdgeAuth(principals))
 
@@ -136,96 +127,18 @@ func TestPublicPairingEndpointsRejectIdentifiedAndInvalidBearerWithNoStore(t *te
 		{"invalid bearer", "Bearer not-a-valid-token", connect.CodeUnauthenticated, authctx.CodeInvalidToken},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			callCtx := func() (context.Context, *connect.CallInfo) {
-				ctx, info := connect.NewClientContext(t.Context())
-				info.RequestHeader().Set(httpkit.HeaderAuthorization, tc.auth)
-				return ctx, info
-			}
-
-			ctx, info := callCtx()
-			_, err := client.StartPairing(ctx, &workspacev1.StartPairingRequest{TenantId: tenantID.String(), ProofSha256: digest[:]})
-			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
-			requireNoStore(t, info)
-
-			ctx, info = callCtx()
-			_, err = client.PollPairing(ctx, &workspacev1.PollPairingRequest{
-				TenantId: tenantID.String(), PairingId: pairingID.String(),
-				Proof: proof, TokenSha256: digest[:], TokenPrefix: testPairingTokenPrefix,
-			})
-			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
-			requireNoStore(t, info)
-
-			ctx, info = callCtx()
-			_, err = client.CancelPairing(ctx, &workspacev1.CancelPairingRequest{
-				TenantId: tenantID.String(), PairingId: pairingID.String(), Proof: proof,
-			})
+			ctx, info := connect.NewClientContext(t.Context())
+			info.RequestHeader().Set(httpkit.HeaderAuthorization, tc.auth)
+			_, err := client.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{Token: "invalid"})
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
 			requireNoStore(t, info)
 		})
 	}
 }
 
-func TestPublicPairingValidatesTypedIDsWithoutEchoingInputAndSetsNoStore(t *testing.T) {
+func TestEnrollmentIssuanceAndStatusRequireWorkspaceUse(t *testing.T) {
 	t.Parallel()
 	tenantID := iampub.NewTenantID()
-	pairingID := domain.NewPairingID()
-	proof := make([]byte, 32)
-	digest := sha256.Sum256(proof)
-	client := newPairingEdgeClient(t, pairingEdgeAuth(nil))
-	badSentinel := "secret-bad-id-value"
-
-	ctx, info := connect.NewClientContext(t.Context())
-	_, err := client.StartPairing(ctx, &workspacev1.StartPairingRequest{TenantId: badSentinel, ProofSha256: digest[:]})
-	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
-	if strings.Contains(err.Error(), badSentinel) {
-		t.Fatalf("error echoed raw tenant_id: %v", err)
-	}
-	requireNoStore(t, info)
-
-	ctx, info = connect.NewClientContext(t.Context())
-	_, err = client.PollPairing(ctx, &workspacev1.PollPairingRequest{
-		TenantId: tenantID.String(), PairingId: badSentinel,
-		Proof: proof, TokenSha256: digest[:], TokenPrefix: testPairingTokenPrefix,
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
-	if strings.Contains(err.Error(), badSentinel) {
-		t.Fatalf("error echoed raw pairing_id: %v", err)
-	}
-	requireNoStore(t, info)
-
-	ctx, info = connect.NewClientContext(t.Context())
-	_, err = client.CancelPairing(ctx, &workspacev1.CancelPairingRequest{
-		TenantId: tenantID.String(), PairingId: domain.NewCredentialID().String(), Proof: proof,
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
-	requireNoStore(t, info)
-
-	// Valid anonymous requests pass transport checks and reach pairing.Service.
-	ctx, info = connect.NewClientContext(t.Context())
-	_, err = client.StartPairing(ctx, &workspacev1.StartPairingRequest{TenantId: tenantID.String(), ProofSha256: digest[:]})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
-
-	ctx, info = connect.NewClientContext(t.Context())
-	_, err = client.PollPairing(ctx, &workspacev1.PollPairingRequest{
-		TenantId: tenantID.String(), PairingId: pairingID.String(),
-		Proof: proof, TokenSha256: digest[:], TokenPrefix: testPairingTokenPrefix,
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
-
-	ctx, info = connect.NewClientContext(t.Context())
-	_, err = client.CancelPairing(ctx, &workspacev1.CancelPairingRequest{
-		TenantId: tenantID.String(), PairingId: pairingID.String(), Proof: proof,
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
-}
-
-func TestOwnerPairingEndpointsRequireTenantLoginSessionWithWorkspaceUse(t *testing.T) {
-	t.Parallel()
-	tenantID := iampub.NewTenantID()
-	pairingID := domain.NewPairingID()
 	principals := pairingTestPrincipals(tenantID.UUID(), uuid.NewV7())
 	client := newPairingEdgeClient(t, pairingEdgeAuth(principals))
 
@@ -237,10 +150,8 @@ func TestOwnerPairingEndpointsRequireTenantLoginSessionWithWorkspaceUse(t *testi
 	}{
 		{"anonymous", "", connect.CodeUnauthenticated, authctx.CodeUnauthenticated},
 		{"unscoped session", "Bearer unscoped", connect.CodePermissionDenied, authctx.CodeForbidden},
-		{"personal token", "Bearer pat", connect.CodePermissionDenied, authctx.CodeCustomerOnly},
-		{"tenant key", "Bearer tenant-key", connect.CodePermissionDenied, authctx.CodeCustomerOnly},
-		{"daemon", "Bearer daemon", connect.CodePermissionDenied, authctx.CodeCustomerOnly},
-		{"tool", "Bearer tool", connect.CodePermissionDenied, authctx.CodeCustomerOnly},
+		{"daemon", "Bearer daemon", connect.CodePermissionDenied, authctx.CodeForbidden},
+		{"tool", "Bearer tool", connect.CodePermissionDenied, authctx.CodeForbidden},
 		{"staff", "Bearer staff", connect.CodePermissionDenied, authctx.CodeWrongPlane},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,91 +163,56 @@ func TestOwnerPairingEndpointsRequireTenantLoginSessionWithWorkspaceUse(t *testi
 				return ctx
 			}
 
-			_, err := client.InspectPairing(callCtx(), &workspacev1.InspectPairingRequest{UserCode: "ABCD2345EFGH"})
+			_, err := client.CreateConnectToken(callCtx(), &workspacev1.CreateConnectTokenRequest{})
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
-
-			_, err = client.ApprovePairing(callCtx(), &workspacev1.ApprovePairingRequest{
-				UserCode: "ABCD2345EFGH", PairingId: pairingID.String(), Name: "devbox",
-			})
-			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
-
-			_, err = client.DenyPairing(callCtx(), &workspacev1.DenyPairingRequest{
-				UserCode: "ABCD2345EFGH", PairingId: pairingID.String(),
-			})
+			_, err = client.GetConnectStatus(callCtx(), &workspacev1.GetConnectStatusRequest{})
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
 		})
 	}
-
-	sessionCtx := func() (context.Context, *connect.CallInfo) {
-		ctx, info := connect.NewClientContext(t.Context())
-		info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer session")
-		return ctx, info
-	}
-
-	badSentinel := "secret-bad-pairing-id"
-	ctx, info := sessionCtx()
-	_, err := client.ApprovePairing(ctx, &workspacev1.ApprovePairingRequest{
-		UserCode: "ABCD2345EFGH", PairingId: badSentinel, Name: "devbox",
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
-	if strings.Contains(err.Error(), badSentinel) {
-		t.Fatalf("error echoed raw pairing_id: %v", err)
-	}
-	requireNoStore(t, info)
-
-	ctx, info = sessionCtx()
-	_, err = client.DenyPairing(ctx, &workspacev1.DenyPairingRequest{
-		UserCode: "ABCD2345EFGH", PairingId: public.NewWorkspaceID().String(),
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
-	requireNoStore(t, info)
-
-	ctx, info = sessionCtx()
-	_, err = client.InspectPairing(ctx, &workspacev1.InspectPairingRequest{UserCode: "ABCD2345EFGH"})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
-
-	ctx, info = sessionCtx()
-	_, err = client.ApprovePairing(ctx, &workspacev1.ApprovePairingRequest{
-		UserCode: "ABCD2345EFGH", PairingId: pairingID.String(), Name: "devbox",
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
-
-	ctx, info = sessionCtx()
-	_, err = client.DenyPairing(ctx, &workspacev1.DenyPairingRequest{
-		UserCode: "ABCD2345EFGH", PairingId: pairingID.String(),
-	})
-	rpckittest.RequireCode(t, err, connect.CodeInternal, public.CodeStoreFailed)
-	requireNoStore(t, info)
 }
 
-func TestPairingHandlerDirectDefenseInDepth(t *testing.T) {
+func TestEnrollmentRejectsInvalidInputsWithoutCachingOrEchoingThem(t *testing.T) {
 	t.Parallel()
-	tenantID := iampub.NewTenantID()
-	pairingID := domain.NewPairingID()
-	svc := pairing.New(shared.New(shared.Deps{}), nil, "test", redistest.NewFakeRateLimiter(true))
-	h := transport.NewPairingHandler(svc)
+	client := newPairingEdgeClient(t, pairingEdgeAuth(pairingTestPrincipals(uuid.NewV7(), uuid.NewV7())))
+	const sentinel = "private-input"
+	ctx, info := connect.NewClientContext(t.Context())
+	_, err := client.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{Token: sentinel})
+	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeInvalidToken)
+	requireNoStore(t, info)
+	if strings.Contains(err.Error(), sentinel) {
+		t.Fatal("redeem error exposed token")
+	}
+	for _, auth := range []string{"Bearer session", "Bearer pat", "Bearer tenant-key"} {
+		statusCtx, statusInfo := connect.NewClientContext(t.Context())
+		statusInfo.RequestHeader().Set(httpkit.HeaderAuthorization, auth)
+		_, err = client.GetConnectStatus(statusCtx, &workspacev1.GetConnectStatusRequest{EnrollmentId: sentinel})
+		rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+		requireNoStore(t, statusInfo)
+		if strings.Contains(err.Error(), sentinel) {
+			t.Fatal("status error exposed ID")
+		}
+		issueCtx, issueInfo := connect.NewClientContext(t.Context())
+		issueInfo.RequestHeader().Set(httpkit.HeaderAuthorization, auth)
+		_, err = client.CreateConnectToken(issueCtx, &workspacev1.CreateConnectTokenRequest{ServerOrigin: sentinel})
+		if auth == "Bearer tenant-key" {
+			rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+		} else {
+			rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+		}
+		requireNoStore(t, issueInfo)
+		if strings.Contains(err.Error(), sentinel) {
+			t.Fatal("issue error exposed origin")
+		}
+	}
+}
 
-	machineCtx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), tenantID.UUID(), authctx.CredentialPAT, public.PermUse)
-	_, err := h.InspectPairing(machineCtx, &workspacev1.InspectPairingRequest{UserCode: "ABCD2345EFGH"})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
-	_, err = h.ApprovePairing(machineCtx, &workspacev1.ApprovePairingRequest{UserCode: "ABCD2345EFGH", PairingId: pairingID.String(), Name: "devbox"})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
-	_, err = h.DenyPairing(machineCtx, &workspacev1.DenyPairingRequest{UserCode: "ABCD2345EFGH", PairingId: pairingID.String()})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
-
-	sessionCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenantID.UUID(), public.PermUse)
-	_, err = h.StartPairing(sessionCtx, &workspacev1.StartPairingRequest{TenantId: tenantID.String()})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = h.PollPairing(sessionCtx, &workspacev1.PollPairingRequest{TenantId: tenantID.String(), PairingId: pairingID.String()})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = h.CancelPairing(sessionCtx, &workspacev1.CancelPairingRequest{TenantId: tenantID.String(), PairingId: pairingID.String()})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-
-	staffCtx := authctxtest.WithStaff(t.Context(), uuid.NewV7(), "SUPPORT", authctx.StaffReadOnly)
-	_, err = h.StartPairing(staffCtx, &workspacev1.StartPairingRequest{TenantId: tenantID.String()})
-	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+func TestRedemptionRejectsCredentialsWithoutMiddleware(t *testing.T) {
+	t.Parallel()
+	h := transport.NewPairingHandler(nil)
+	for _, principal := range pairingTestPrincipals(uuid.NewV7(), uuid.NewV7()) {
+		_, err := h.RedeemConnectToken(authctx.WithContext(t.Context(), principal), &workspacev1.RedeemConnectTokenRequest{})
+		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	}
 
 	// Even without EdgeMiddleware header scrubbing, a raw Authorization header on a public RPC fails closed with no-store.
 	reg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
@@ -347,7 +223,7 @@ func TestPairingHandlerDirectDefenseInDepth(t *testing.T) {
 	rawClient := workspacev1connect.NewWorkspacePairingServiceClient(rpckit.NewClient(rawSrv.Client(), rawSrv.URL))
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer unstripped")
-	_, err = rawClient.StartPairing(ctx, &workspacev1.StartPairingRequest{TenantId: tenantID.String()})
+	_, err := rawClient.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{})
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeInvalidToken)
 	requireNoStore(t, info)
 }

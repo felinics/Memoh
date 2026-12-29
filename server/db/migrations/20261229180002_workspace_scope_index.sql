@@ -15,9 +15,6 @@ ALTER TABLE public.ws_workspaces
 ALTER TABLE public.ws_workspace_enrollments
     VALIDATE CONSTRAINT chk_ws_workspace_enrollments_owner_scope;
 
-ALTER TABLE public.ws_workspace_pairings
-    VALIDATE CONSTRAINT chk_ws_workspace_pairings_owner_scope;
-
 COMMIT;
 
 -- Replace the tenant-wide page index with scope-partitioned covering indexes built concurrently.

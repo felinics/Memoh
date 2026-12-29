@@ -297,7 +297,7 @@ function WorkspaceContent({ accessError, canManageTenant, onScreenChange, ...ide
         canManageTenant={isTenantAdmin}
         disabled={Boolean(accessError) || blocking}
         onOpenChange={setConnectOpen}
-        onApproved={() => {
+        onRegistered={() => {
           void queryClient.invalidateQueries({ queryKey, exact: true });
         }}
         onAccessLost={() => {

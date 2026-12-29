@@ -2,7 +2,6 @@ package cliapp
 
 import (
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,13 +10,10 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
-	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 )
 
 const (
-	requirePinnedLauncher = true
-
 	// Win32 flags for GetFinalPathNameByHandle.
 	winFileNameNormalized = 0x0
 	winVolumeNameDOS      = 0x0
@@ -134,18 +130,18 @@ func isWindowsUNCPath(path string) bool {
 func ensurePrivateBaseDir(dir string) error {
 	if info, err := os.Lstat(dir); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !statelock.PrivateToUser(dir, info) {
-			return clikit.Configf("pairing config directory is not private to the current user")
+			return clikit.Configf("registration directory is not private to the current user")
 		}
 		return nil
 	} else if !os.IsNotExist(err) {
-		return clikit.Configf("cannot inspect the pairing config directory")
+		return clikit.Configf("cannot inspect the registration directory")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return clikit.Configf("cannot create the pairing config directory")
+		return clikit.Configf("cannot create the registration directory")
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || !statelock.PrivateToUser(dir, info) {
-		return clikit.Configf("pairing config directory is not private to the current user")
+		return clikit.Configf("registration directory is not private to the current user")
 	}
 	return nil
 }
@@ -153,20 +149,4 @@ func ensurePrivateBaseDir(dir string) error {
 func verifyExclusivePrivateDir(dir string) bool {
 	info, err := os.Lstat(dir)
 	return err == nil && info.IsDir() && statelock.PrivateToUser(dir, info)
-}
-
-func handoffPairedDaemon(launcher string, pinned *service.Executable, canonicalArgs []string, cfg config, stderr io.Writer) int {
-	if launcher == "" {
-		return serveWithRestart("", nil, canonicalArgs, cfg, stderr)
-	}
-	if pinned == nil || installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, cfg.fileRoot) {
-		return refuseLauncher(stderr)
-	}
-	stdin, err := restartPipe(cfg.token)
-	if err != nil {
-		return refuseLauncher(stderr)
-	}
-	defer func() { _ = stdin.Close() }()
-	argv := append([]string{launcher, daemonCmd, daemonRunCmd}, canonicalArgs...)
-	return handoff(pinned, argv, stdin, cleanDaemonEnv(os.Environ()), stderr)
 }

@@ -7,7 +7,17 @@ import (
 	"testing"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 )
+
+func TestLauncherRootsMatchManagedCatalog(t *testing.T) {
+	t.Parallel()
+	access := Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
+	want := append([]string{"tool", "ask"}, Domains(access)...)
+	if got := toolipc.ManagedRoots(); !slices.Equal(got, want) {
+		t.Fatalf("launcher roots %v, managed CLI roots %v", got, want)
+	}
+}
 
 func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 	t.Parallel()

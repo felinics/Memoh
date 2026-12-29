@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -67,7 +68,11 @@ func buildLocalClient(t *testing.T, overlay string) localClient {
 	// No release URL: an unsatisfied minimum cannot fetch or run a fallback.
 	buildClient(t, client.launcher, ".", "-X "+releasePkg+".Build=41 -X "+releasePkg+".ManifestURL= -X "+releasePkg+".PublicKey="+base64.StdEncoding.EncodeToString(pub), overlay)
 	buildClient(t, client.core, "../../cli/memoh", "-X "+releasePkg+".Build=42", overlay)
-	writeManifest(t, client.core, 42, key, readFixture(t, client.core))
+	binary := readFixture(t, client.core)
+	if !bytes.Contains(binary, []byte("TEST_VAULT_DIR")) {
+		t.Fatal("refusing to sign a core built without the test vault")
+	}
+	writeManifest(t, client.core, 42, key, binary)
 	return client
 }
 
@@ -102,12 +107,17 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	if out, err := client.command(t, "--help").Output(); err != nil || !strings.Contains(string(out), "Unified Memoh CLI and Workspace Daemon") {
 		t.Fatalf("root --help failed: %v %q", err, out)
 	}
-	checkExit(t, client.command(t, "daemon", "--help"), 0, "Usage: memoh daemon run | connect | enroll | register | unregister | status\n", "")
+	checkExit(t, client.command(t, "daemon", "--help"), 0, "Usage: memoh daemon status | start | stop | restart | register | unregister | run\n", "")
 	t.Run("tool shell", func(t *testing.T) {
 		for _, args := range [][]string{{"daemon", "run", "--help"}, {"daemon", "register"}, {"launcher", "clean"}, {"--minimum-release", "43", "daemon", "run"}} {
 			cmd := client.command(t, args...)
 			cmd.Env = append(cmd.Env, "MEMOH_NO_PROFILE=1")
 			checkExit(t, cmd, 1, "", "managed session")
+		}
+		for _, args := range [][]string{{"version"}, {"launcher", "update"}, {"setup", "--help"}, {"unpair", "--help"}, {"daemon", "register"}} {
+			cmd := client.command(t, args...)
+			cmd.Env = append(cmd.Env, "MEMOHD_EXECUTION_ID=exec_only")
+			checkExit(t, cmd, 2, "", "Usage:")
 		}
 		for _, socket := range []string{"", "test-socket"} {
 			cmd := client.command(t, "--version")
@@ -119,6 +129,9 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 			{"agent", "status", "--agent", "00000000-0000-4000-8000-000000000001"},
 			{"provider", "list"},
 			{"schedule", "list"},
+			{"mcp", "list"},
+			{"acp", "client", "list"},
+			{"event", "await", "--timeout", "10"},
 		} {
 			cmd := client.command(t, args...)
 			cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=", "MEMOH_TOKEN=test-only", "MEMOH_SERVER=https://example.invalid")
@@ -144,6 +157,7 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 		cmd.Args[0] = filepath.Join(client.home, filepath.Base(client.launcher))
 		checkExit(t, cmd, 1, "", "installation")
 	})
+	t.Run("setup", client.checkSetup)
 	t.Run("daemon pipe and minimum", client.checkStartup)
 	client.checkVersion(t, 42)
 	// Keep the executable runnable so an OS loader failure cannot mask a missing check.
@@ -175,12 +189,41 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	}
 }
 
+// Keep the release-switch entry probe when building instrumented cores.
+func vaultOverlay(t *testing.T, overlay string) string {
+	t.Helper()
+	files := map[string]map[string]string{"Replace": {}}
+	if overlay != "" {
+		if err := json.Unmarshal(readFixture(t, overlay), &files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serviceDir := filepath.Join("..", "internal", "service")
+	files["Replace"][filepath.Join(serviceDir, "manager.go")] = filepath.Join(serviceDir, "testdata", "manager.go")
+	dir := filepath.Join("..", "internal", "vault")
+	files["Replace"][filepath.Join(dir, "native_"+runtime.GOOS+".go")] = filepath.Join(dir, "testdata", "native.go")
+	// The fixture provides its own preflight and never opens a system store.
+	files["Replace"][filepath.Join(dir, "desktop.go")] = ""
+	data, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "vault.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func buildClient(t *testing.T, output, target, flags, overlay string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-mod=readonly", "-ldflags", flags, "-o", output) //nolint:gosec // G204: fixed local packages and test-owned output paths.
+	if target == "../../cli/memoh" {
+		overlay = vaultOverlay(t, overlay)
+	}
 	if overlay != "" {
 		cmd.Args = append(cmd.Args, "-overlay", overlay)
 	}
@@ -262,7 +305,7 @@ func checkExit(t *testing.T, cmd *exec.Cmd, code int, stdout, diagnostic string)
 			t.Fatal(err)
 		}
 	}
-	if bytes.Contains(out.Bytes(), []byte("mc_wk_")) || bytes.Contains(stderr.Bytes(), []byte("mc_wk_")) {
+	if bytes.Contains(out.Bytes(), []byte("mc_enr_")) || bytes.Contains(stderr.Bytes(), []byte("mc_enr_")) || bytes.Contains(out.Bytes(), []byte("mc_wk_")) || bytes.Contains(stderr.Bytes(), []byte("mc_wk_")) {
 		t.Fatal("machine credential leaked to process output")
 	}
 	if got := cmd.ProcessState.ExitCode(); got != code || out.String() != stdout || !strings.Contains(stderr.String(), diagnostic) {

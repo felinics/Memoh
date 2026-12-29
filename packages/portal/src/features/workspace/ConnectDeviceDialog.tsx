@@ -22,7 +22,7 @@ type ConnectDeviceDialogProps = {
   canManageTenant?: boolean;
   disabled: boolean;
   onOpenChange: (open: boolean) => void;
-  onApproved: () => void;
+  onRegistered: () => void;
   onAccessLost: () => void;
 };
 
@@ -34,7 +34,7 @@ function connectStatusMeta(
     case ConnectTokenStatus.PENDING:
       return { label: m.workspace_connect_status_waiting(), tone: 'warning' };
     case ConnectTokenStatus.REDEEMED:
-      return { label: m.workspace_connect_status_connected(), tone: 'ok' };
+      return { label: m.workspace_connect_status_registered(), tone: 'ok' };
     case ConnectTokenStatus.EXPIRED:
       return { label: m.workspace_connect_status_expired(), tone: 'neutral' };
     default:
@@ -52,7 +52,7 @@ function ConnectDeviceDialogOpen({
   canManageTenant = false,
   disabled,
   onOpenChange,
-  onApproved,
+  onRegistered,
   onAccessLost,
 }: Omit<ConnectDeviceDialogProps, 'open'>) {
   const m = useMessages();
@@ -65,6 +65,7 @@ function ConnectDeviceDialogOpen({
   const [workdir, setWorkdir] = useState('');
   const [ownerScope, setOwnerScope] = useState<'user' | 'tenant'>('user');
   const [issued, setIssued] = useState<CreateConnectTokenResponse | null>(null);
+  const [windows, setWindows] = useState(false);
   const [status, setStatus] = useState<GetConnectStatusResponse | null>(null);
   const [generating, setGenerating] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -158,8 +159,8 @@ function ConnectDeviceDialogOpen({
         if (next.status === ConnectTokenStatus.REDEEMED) {
           if (notifiedRef.current !== activeEnrollmentId) {
             notifiedRef.current = activeEnrollmentId;
-            toast.success(m.workspace_connect_connected_toast());
-            onApproved();
+            toast.success(m.workspace_connect_registered_toast());
+            onRegistered();
           }
           return;
         }
@@ -185,10 +186,11 @@ function ConnectDeviceDialogOpen({
       if (timer !== undefined) clearTimeout(timer);
       activeController?.abort();
     };
-  }, [activeEnrollmentId, identity, m, onAccessLost, onApproved, shouldPoll]);
+  }, [activeEnrollmentId, identity, m, onAccessLost, onRegistered, shouldPoll]);
 
+  const command = windows && issued?.powershellCommand ? issued.powershellCommand : issued?.command;
   const statusMeta = issued ? connectStatusMeta(currentStatus, m) : null;
-  const isConnected = currentStatus === ConnectTokenStatus.REDEEMED;
+  const isRegistered = currentStatus === ConnectTokenStatus.REDEEMED;
 
   return (
     <Dialog
@@ -295,14 +297,34 @@ function ConnectDeviceDialogOpen({
               {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
             </div>
 
+            {issued.powershellCommand && (
+              <div className="flex items-center gap-3 text-[13px]">
+                <button
+                  type="button"
+                  aria-pressed={!windows}
+                  className="aria-pressed:font-semibold aria-pressed:underline"
+                  onClick={() => setWindows(false)}
+                >
+                  macOS / Linux
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={windows}
+                  className="aria-pressed:font-semibold aria-pressed:underline"
+                  onClick={() => setWindows(true)}
+                >
+                  Windows PowerShell
+                </button>
+              </div>
+            )}
             <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2">
               <code
                 aria-label={m.workspace_connect_command_label()}
                 className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-ink select-all"
               >
-                {issued.command}
+                {command ?? ''}
               </code>
-              <CopyButton value={issued.command} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
+              <CopyButton value={command ?? ''} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
             </div>
 
             <p className="text-[12px] leading-relaxed text-ink-3">
@@ -311,12 +333,12 @@ function ConnectDeviceDialogOpen({
               })}
             </p>
 
-            {isConnected && status?.workspaceId && (
+            {isRegistered && status?.workspaceId && (
               <div className="rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2.5 text-[12.5px]">
                 <p className="font-medium text-ink">
                   {status.workspaceName
-                    ? m.workspace_connect_connected_named({ name: status.workspaceName })
-                    : m.workspace_connect_connected_toast()}
+                    ? m.workspace_connect_registered_named({ name: status.workspaceName })
+                    : m.workspace_connect_registered_toast()}
                 </p>
                 <p className="mt-0.5 font-mono text-[12px] break-all text-ink-2 select-all">{status.workspaceId}</p>
               </div>

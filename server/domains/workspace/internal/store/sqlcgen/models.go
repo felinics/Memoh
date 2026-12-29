@@ -21,21 +21,6 @@ type WsWorkspace struct {
 	OwnerUserID    *uuid.UUID
 }
 
-type WsWorkspacePairing struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	ProofSha256 []byte
-	CodeSha256  []byte
-	Environment string
-	TokenSha256 []byte
-	TokenPrefix *string
-	ExpiresAt   time.Time
-	ResolvedAt  *time.Time
-	Status      string
-	WorkspaceID *uuid.UUID
-	OwnerScope  string
-}
-
 type WsWorkspaceScript struct {
 	TenantID     uuid.UUID
 	WorkspaceID  uuid.UUID

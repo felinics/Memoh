@@ -47,6 +47,8 @@ type WorkspaceConnectRequest struct {
 	Name string
 	// Workdir is the optional initial working directory embedded in the connect command.
 	Workdir string
+	// PowerShell selects the Windows command for this enrollment.
+	PowerShell bool
 }
 
 // WorkspaceConnectCommand carries a ready-to-run single-line device connect command.

@@ -1383,7 +1383,7 @@ describe('Workspace management and pairing', () => {
   const managedIdentity = { tenantId: validTenantId, userId: 'user-a' };
   const enrollmentId = 'wen_01h455vb4pex5vsknk084sn02q';
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
-  const oneLineCommand = 'memoh daemon connect --server http://localhost:3000 --token mc_enr_live_one_line_token';
+  const oneLineCommand = 'printf %s mc_enr_live_one_line_token | install-client --server http://localhost:3000';
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
     ...machine,
@@ -1618,7 +1618,7 @@ describe('Workspace management and pairing', () => {
   it('regenerates the one-line connect command with optional name and workdir on HTTPS', async () => {
     stubHttpsOrigin();
     const customCmd =
-      "memoh daemon connect --server https://memoh.example.com --token mc_enr_live_second --name 'Lab Mac' --workdir '/work/app'";
+      "printf %s mc_enr_live_second | install-client --server https://memoh.example.com --name 'Lab Mac' --workdir '/work/app'";
     vi.mocked(pairingClient.createConnectToken)
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
@@ -1626,7 +1626,7 @@ describe('Workspace management and pairing', () => {
           token: 'mc_enr_live_first',
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
-          command: 'memoh daemon connect --server https://memoh.example.com --token mc_enr_live_first',
+          command: 'printf %s mc_enr_live_first | install-client --server https://memoh.example.com',
           expiresAt: { seconds: 1_700_000_600n },
         }),
       )
@@ -1637,6 +1637,7 @@ describe('Workspace management and pairing', () => {
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command: customCmd,
+          powershellCommand: 'windows-setup-example',
           expiresAt: { seconds: 1_700_001_200n },
           name: 'Lab Mac',
         }),
@@ -1668,6 +1669,9 @@ describe('Workspace management and pairing', () => {
       );
     });
     expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(customCmd);
+    click('Windows PowerShell');
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe('windows-setup-example');
+    expect(pairingClient.createConnectToken).toHaveBeenCalledTimes(2);
   });
 
   it('detects when the target device redeems the token and refreshes the workspace list', async () => {
@@ -1698,8 +1702,9 @@ describe('Workspace management and pairing', () => {
       });
 
       expect(pairingClient.getConnectStatus).toHaveBeenCalledWith({ enrollmentId }, expectedCall);
-      expect(screen.getByText(m.workspace_connect_status_connected())).toBeTruthy();
-      expect(screen.getByText(m.workspace_connect_connected_named({ name: 'Lab Mac' }))).toBeTruthy();
+      expect(screen.getByText(m.workspace_connect_status_registered())).toBeTruthy();
+      expect(screen.queryByText('Device connected.')).toBeNull();
+      expect(screen.getByText(m.workspace_connect_registered_named({ name: 'Lab Mac' }))).toBeTruthy();
       expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBeGreaterThan(listCallsBefore);
     } finally {
       vi.useRealTimers();

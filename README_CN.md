@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Memoh 是一个可自托管的开源平台，提供身份认证、租户访问控制与个人站内信通知能力，面向个人与小型自托管团队。单一 `memoh-oss` 二进制仅需 **PostgreSQL 18** 即可启动（Redis 可选），在同一个公网监听端口（`:18080`）上同时服务浏览器、管理命令行 `memohctl` 与机器凭证。默认以单租户模式运行，可按需开启多租户模式与内网工作负载 RPC 监听（`:19090`）。
+Memoh 是一个可自托管的开源平台，提供身份认证、租户访问控制与个人站内信通知能力，面向个人与小型自托管团队。单一 `memoh-oss` 二进制仅需 **PostgreSQL 18** 即可启动（Redis 可选），在同一个公网监听端口（`:18080`）上同时服务浏览器、管理命令行 `memoh` 与机器凭证。默认以单租户模式运行，可按需开启多租户模式与内网工作负载 RPC 监听（`:19090`）。
 
 ## 核心能力
 
@@ -10,7 +10,7 @@ Memoh 是一个可自托管的开源平台，提供身份认证、租户访问�
 - **静态注册准入**：两个配置开关（`iam.admission.open_signup`、`iam.admission.allow_tenant_invite_signup`）在首位 Owner 注册后默认将实例收紧为仅限邀请注册。
 - **不降级 RLS 的单租户与多租户**：默认运行于单一共享默认租户（`public.iam_instance_state`，默认显示名为 `Memoh`），全程坚守 PostgreSQL 18 `FORCE ROW LEVEL SECURITY` 与最小权限角色（零 `BYPASSRLS`），可零数据迁移切换至多租户模式。
 - **零 Redis 与零配置文件启动**：可仅凭 `MEMOH_*` 环境变量启动（只需 `MEMOH_DB__DSN` 与 `MEMOH_SECURITY__SECRET_KEY`），经 HKDF 派生子密钥；`redis.addrs` 为空时降级为进程内存限流。
-- **`memohctl` 与机器凭证**：基于浏览器的 RFC 8628 设备登录、作用域受限的个人访问令牌（`mc_pat_*`）、租户 API Key（`mc_tk_*`）、轮换宽限期、`--output table|json` 输出与 sysexits 风格退出码。CLI 构建于仅依赖标准库的 `cli/clikit` 工具包之上。
+- **`memoh` 与机器凭证**：基于浏览器的 RFC 8628 设备登录、作用域受限的个人访问令牌（`mc_pat_*`）、租户 API Key（`mc_tk_*`）、轮换宽限期、`--output table|json` 输出与 sysexits 风格退出码。CLI 构建于仅依赖标准库的 `cli/clikit` 工具包之上。
 - **个人站内信与 4NF 渠道偏好**：基于 `FORCE RLS` 隔离的个人收件箱（`public.notif_inbox_items`）、单渠道偏好继承（`public.notif_preferences`）、纯文本 `text/template` + `server/kernel/i18n` 多语言、运行时覆写与开放的 `spi.Extension` 扩展点。
 - **强类型接口契约**：基于 ConnectRPC v2 与 Protobuf（`memoh.*`），离线确定性生成 Go 与 TypeScript SDK（`@memoh/api-sdk`）。
 
@@ -26,21 +26,20 @@ docker compose -f deploy/compose.yaml up -d
 
 打开前端并完成首次初始化以创建 Owner 账号。`strict_tls`、自定义域名、可选 Redis、多租户切换与 `memoh-oss reset-password` 应急重置请见 [Self-hosting guide](docs/self-hosting.md)。
 
-## 用 memohctl 登录
+## 用 memoh 登录
 
-用 `memohctl` 管理账号和团队。已有登录配置仍在 `$XDG_CONFIG_HOME/memoh/config.json`。
-安装后通过浏览器登录：
+用 `memoh` 管理账号和团队。已有登录配置仍在 `$XDG_CONFIG_HOME/memoh/config.json`。
+把签名安装包的 `bin` 目录加入命令搜索路径，再通过浏览器登录：
 
 ```sh
-go install github.com/felinics/memoh/v2/cli/memohctl@latest
-memohctl --server http://127.0.0.1:18080 auth login
-memohctl auth whoami
-memohctl team list --output json
+memoh --server http://127.0.0.1:18080 auth login
+memoh auth whoami
+memoh team list --output json
 ```
 
-`memohctl auth login` 会打开前端的 `/device` 授权确认页，并以 `0600` 权限保存凭据。用 `--server` 或 `MEMOH_SERVER` 指定远端实例。无浏览器登录、终端交互与 CI 令牌用法见 [CLI sign-in with memohctl](docs/authentication.md#cli-sign-in-with-memohctl)。
+`memoh auth login` 会打开前端的 `/device` 授权确认页，并以 `0600` 权限保存凭据。用 `--server` 或 `MEMOH_SERVER` 指定远端实例。无浏览器登录、终端交互与 CI 令牌用法见 [CLI sign-in with memoh](docs/authentication.md#cli-sign-in-with-memoh)。
 
-`memoh` 仅供[受管工作环境终端](docs/self-hosting.md#check-tools-inside-a-workspace-command)使用。在终端内运行 `memoh tool list` 查看本次执行可用的命令。它不读取 `memohctl` 的登录配置。
+要[接入机器](docs/self-hosting.md#save-a-machine-pairing)，请在项目目录执行「设置 → 工作环境」生成的安装命令。安装后自动保存凭据并启动后台服务。在[受管工作环境终端](docs/self-hosting.md#check-tools-inside-a-workspace-command)内，`memoh tool list` 只列出当前执行可用的命令，不借用个人登录。
 
 ## 本地开发快速启动
 
@@ -72,7 +71,7 @@ mise run dev:down       # 停止本地依赖容器
 ## 文档导航（英文主文档）
 
 - **[Self-hosting guide](docs/self-hosting.md)**：双容器 Docker Compose 快速部署、纯环境变量零文件启动、`private_network` 与 `strict_tls`、监听端口、可选 Redis、单租户与多租户模式、应急密码重置与 PostgreSQL 18 加固。
-- **[Authentication and access control](docs/authentication.md)**：`SiteService/GetSiteMeta` 能力发现、本地密码与首次初始化、注册准入、`MANUAL_LINK` 邀请、客户通用 OIDC、Passkey、TOTP MFA、宿主注入邮箱 OTP、机器凭证与 `memohctl`。
+- **[Authentication and access control](docs/authentication.md)**：`SiteService/GetSiteMeta` 能力发现、本地密码与首次初始化、注册准入、`MANUAL_LINK` 邀请、客户通用 OIDC、Passkey、TOTP MFA、宿主注入邮箱 OTP、机器凭证与 `memoh`。
 - **[Personal inbox, preferences, and localization](docs/notifications-and-inbox.md)**：个人收件箱、单渠道偏好继承、纯文本模板、运行时覆写与新增语言。
 
 ## 社区、Agent 与安全

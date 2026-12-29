@@ -10,7 +10,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const (
+	restartHandle = "MEMOHD_RESTART_HANDLE"
+	RestartExit   = 85
 )
 
 // ExecutionPath cannot guarantee a stable executable name for an arbitrary
@@ -27,8 +33,7 @@ func trustedParents(path string) bool {
 	if err != nil {
 		return false
 	}
-	kind, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetDriveTypeW").Call(uintptr(unsafe.Pointer(name)))
-	if kind != 3 { // DRIVE_FIXED; no remote or removable installations.
+	if windows.GetDriveType(name) != windows.DRIVE_FIXED {
 		return false
 	}
 	for {
@@ -59,7 +64,13 @@ func secureObject(path string, info os.FileInfo, ancestor bool) bool {
 	}
 	defer func() { _ = f.Close() }()
 	actual, err := f.Stat()
-	return err == nil && os.SameFile(info, actual) && trustedACL(f, ancestor)
+	if err != nil || !os.SameFile(info, actual) {
+		return false
+	}
+	if !info.IsDir() {
+		return info.Mode().IsRegular() && safeFile(f, actual, false)
+	}
+	return trustedACL(f, ancestor)
 }
 
 func openHandle(path string, access, share uint32) (*os.File, error) {
@@ -114,11 +125,7 @@ func StartCore(core *os.File, argv []string, stdin, restart *os.File) (*os.Proce
 	return startPinned(core, argv, attr)
 }
 
-const (
-	restartHandle = "MEMOHD_RESTART_HANDLE"
-	RestartExit   = 85
-)
-
+// RequestRestart sends the minimum version and credential over a private pipe.
 // The original launcher reads exactly eight bytes and passes the rest of
 // this anonymous pipe (the credential) straight to the successor as stdin.
 func RequestRestart(minimum uint64, token string) error {
@@ -134,7 +141,7 @@ func RequestRestart(minimum uint64, token string) error {
 	if info, statErr := f.Stat(); statErr != nil || info.Mode()&os.ModeNamedPipe == 0 {
 		return os.ErrInvalid
 	}
-	if err := binary.Write(f, binary.LittleEndian, minimum); err != nil {
+	if err = binary.Write(f, binary.LittleEndian, minimum); err != nil {
 		return err
 	}
 	_, err = io.WriteString(f, token)
@@ -148,12 +155,6 @@ func OpenLauncher(path string) (*os.File, error) {
 		return nil, errUnsafe
 	}
 	return openHandle(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ)
-}
-
-// StartPinned keeps the checked ancestors stable through process creation.
-// Only the supplied standard handles cross into the successor.
-func StartPinned(core *os.File, argv, env []string, stdin *os.File) (*os.Process, error) {
-	return startPinned(core, argv, &os.ProcAttr{Env: env, Files: []*os.File{stdin, os.Stdout, os.Stderr}})
 }
 
 func startPinned(core *os.File, argv []string, attr *os.ProcAttr) (*os.Process, error) {

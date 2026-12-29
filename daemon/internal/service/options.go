@@ -1,0 +1,165 @@
+package service
+
+import (
+	"errors"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
+	"github.com/felinics/memoh/v2/server/kernel/typeid"
+)
+
+const (
+	preflight     = "preflight"
+	absent        = "absent"
+	start         = "start"
+	stop          = "stop"
+	restart       = "restart"
+	register      = "register"
+	unregister    = "unregister"
+	status        = "status"
+	serverFlag    = "--server"
+	workspaceFlag = "--workspace"
+	workdirFlag   = "--workdir"
+	stateFlag     = "--state-dir"
+	fileRootFlag  = "--file-root"
+)
+
+var (
+	errExisting    = errors.New("another daemon service is registered; inspect it with memoh daemon status")
+	errInvalid     = errors.New("invalid daemon service configuration")
+	credentialWord = regexp.MustCompile(`(?i)\b(?:mc_wk|mc_enr|wt)_`)
+)
+
+// Command is a validated user service operation. It contains no credentials.
+type Command struct {
+	action string
+	registration
+}
+
+type registration struct {
+	server, workspace, workdir, stateDir, fileRoot string
+}
+
+// Parse validates the CLI request once, before looking up a saved credential.
+func Parse(action string, args []string) (Command, error) {
+	if !clientcmd.CleanEnvironment() {
+		return Command{}, clikit.Configf("service management requires a clean user environment")
+	}
+	switch action {
+	case register:
+		if r, ok := parseRegistration(args); ok {
+			return Command{action: action, registration: r}, nil
+		}
+	case unregister, status, stop:
+		if len(args) == 0 {
+			return Command{action: action}, nil
+		}
+	}
+	return Command{}, errInvalid
+}
+
+// Prepare checks settings known before redemption. No registration is created
+// until the server assigns a workspace and the client saves its credential.
+func Prepare(server, workdir, stateDir string, files bool) (Command, error) {
+	r := registration{server: server, workdir: workdir, stateDir: stateDir}
+	if files {
+		r.fileRoot = workdir
+	}
+	if !clientcmd.CleanEnvironment() || !normalizeSettings(&r) || !validPath(stateDir) {
+		return Command{}, errInvalid
+	}
+	return Command{action: preflight, registration: r}, nil
+}
+
+// Bind creates the exact startup action from a saved registration.
+func (cmd Command) Bind(id, action string) (Command, error) {
+	if cmd.action != preflight || (action != register && action != start && action != restart) {
+		return Command{}, errInvalid
+	}
+	cmd.action, cmd.workspace = action, id
+	cmd.stateDir = filepath.Join(cmd.stateDir, id)
+	if _, ok := cmd.validated(); !ok {
+		return Command{}, errInvalid
+	}
+	return cmd, nil
+}
+
+// CheckAbsent requires positive evidence that no installed service is present.
+func CheckAbsent() Command { return Command{action: absent} }
+
+// Pairing returns the normalized origin, workspace ID and file root, in that order.
+func (cmd Command) Pairing() (string, string, string) {
+	return cmd.server, cmd.workspace, cmd.fileRoot
+}
+
+// Only these settings can appear in the startup command. No profile, environment
+// expansion, positional arguments or outside helpers.
+func parseRegistration(args []string) (registration, bool) {
+	var r registration
+	fields := map[string]*string{
+		serverFlag: &r.server, workspaceFlag: &r.workspace, workdirFlag: &r.workdir,
+		stateFlag: &r.stateDir, fileRootFlag: &r.fileRoot,
+	}
+	for len(args) != 0 {
+		key, value, inline := strings.Cut(args[0], "=")
+		args = args[1:]
+		if !inline {
+			if len(args) == 0 {
+				return registration{}, false
+			}
+			value, args = args[0], args[1:]
+		}
+		dst := fields[key]
+		if dst == nil || *dst != "" || value == "" || credentialWord.MatchString(value) {
+			return registration{}, false
+		}
+		*dst = value
+	}
+	return r.validated()
+}
+
+func (r registration) validated() (registration, bool) {
+	if !normalizeSettings(&r) {
+		return registration{}, false
+	}
+	prefix, _, err := typeid.ParseAny(r.workspace)
+	return r, err == nil && prefix == "wks"
+}
+
+// LocalOrigin only allows cleartext for development on this host. The HTTP
+// transport independently verifies the address actually dialed.
+func LocalOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	addr, _ := netip.ParseAddr(u.Hostname())
+	return u.Hostname() == "localhost" || addr.IsLoopback()
+}
+
+func normalizeSettings(r *registration) bool {
+	origin, err := clikit.ParseWorkspaceOrigin(r.server)
+	if err != nil || (!strings.HasPrefix(origin, "https://") && !LocalOrigin(origin)) {
+		return false
+	}
+	r.server = origin
+	return validPath(r.workdir) &&
+		(r.fileRoot == "" || validPath(r.fileRoot)) && (r.stateDir == "" || validPath(r.stateDir))
+}
+
+// Use the same order for every manager, including ownership checks on readback.
+func (r registration) flags() []string {
+	args := []string{serverFlag, r.server, workspaceFlag, r.workspace, workdirFlag, r.workdir}
+	if r.fileRoot != "" {
+		args = append(args, fileRootFlag, r.fileRoot)
+	}
+	if r.stateDir != "" {
+		args = append(args, stateFlag, r.stateDir)
+	}
+	return args
+}

@@ -37,6 +37,8 @@ const (
 )
 
 var (
+	platformRE         = regexp.MustCompile(`^(?:darwin|linux|windows)-(?:amd64|arm64)$`)
+	releaseNumberRE    = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 	validAssetNameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	allowedMemohFileRE = regexp.MustCompile(`^memoh(?:-[0-9]+)?-(?:darwin|linux|windows)-(?:amd64|arm64)(?:\.tar\.gz|\.exe)?$`)
 )
@@ -49,7 +51,7 @@ type ConnectAssetsConfig struct {
 	HTTPClient     *http.Client
 }
 
-// ConnectAssetsHandler serves /connect.sh, /connect.ps1, and /downloads/{asset}.
+// ConnectAssetsHandler serves the installation scripts, bundles, and signed client updates.
 type ConnectAssetsHandler struct {
 	assetsDir      string
 	releaseBaseURL string
@@ -111,6 +113,42 @@ func (h *ConnectAssetsHandler) RegisterBusiness(router *httpkit.Router) {
 		Path:           downloadsPath,
 		SkipCookieAuth: true,
 	}, authctx.Public, h.serveDownload)
+
+	router.RegisterRawHTTP(httpkit.RawRouteSpec{
+		OperationID:    "workspaceDownloadClientManifest",
+		Method:         http.MethodGet,
+		Path:           "/downloads/{platform}/manifest.json",
+		SkipCookieAuth: true,
+	}, authctx.Public, h.serveManifest)
+
+	router.RegisterRawHTTP(httpkit.RawRouteSpec{
+		OperationID:    "workspaceDownloadClientCore",
+		Method:         http.MethodGet,
+		Path:           "/downloads/{platform}/versions/{release}/{core}",
+		SkipCookieAuth: true,
+	}, authctx.Public, h.serveCore)
+}
+
+// The launcher resolves the versioned executable relative to its pinned manifest.
+// Only serve these exact local files, never a directory or an upstream proxy.
+func (h *ConnectAssetsHandler) serveManifest(w http.ResponseWriter, r *http.Request) {
+	platform := r.PathValue("platform")
+	w.Header().Set(httpkit.HeaderCacheControl, httpkit.CacheControlNoStore)
+	if h.assetsDir == "" || !platformRE.MatchString(platform) || !serveLocalAsset(w, r, h.assetsDir, filepath.Join(platform, "manifest.json")) {
+		http.NotFound(w, r)
+	}
+}
+
+func (h *ConnectAssetsHandler) serveCore(w http.ResponseWriter, r *http.Request) {
+	platform, release := r.PathValue("platform"), r.PathValue("release")
+	name := "memoh-core"
+	if strings.HasPrefix(platform, "windows-") {
+		name += ".exe"
+	}
+	if h.assetsDir == "" || !platformRE.MatchString(platform) || !releaseNumberRE.MatchString(release) ||
+		r.PathValue("core") != name || !serveLocalAsset(w, r, h.assetsDir, filepath.Join(platform, "versions", release, name)) {
+		http.NotFound(w, r)
+	}
 }
 
 func (h *ConnectAssetsHandler) serveUnixScript(w http.ResponseWriter, r *http.Request) {
@@ -405,6 +443,8 @@ func writeAssetJSONError(w http.ResponseWriter, status int, code, message string
 
 func assetContentType(name string) string {
 	switch {
+	case strings.HasSuffix(name, ".json"):
+		return "application/json"
 	case strings.HasSuffix(name, ".tar.gz"):
 		return "application/gzip"
 	case strings.HasSuffix(name, ".txt"):

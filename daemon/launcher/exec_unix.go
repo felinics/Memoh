@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"syscall"
 
@@ -11,9 +12,9 @@ import (
 
 const suffix = ""
 
-func start(core *os.File, argv []string) int {
+func start(ctx context.Context, core *os.File, argv []string) int {
 	image, err := release.ExecutionPath(core)
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return failure("cannot bind the verified client to this filesystem")
 	}
 	if err := syscall.Exec(image, argv, os.Environ()); err != nil { //nolint:gosec // G204: only the signed core verified by release is executable here.

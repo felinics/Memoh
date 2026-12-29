@@ -69,5 +69,5 @@ func (h handler) IssueConnectCommand(ctx context.Context, req *operationsv1.Issu
 
 func validCommand(cmd sessionpub.WorkspaceConnectCommand) bool {
 	return cmd.EnrollmentID != "" && cmd.ServerOrigin != "" && !cmd.ExpiresAt.IsZero() &&
-		strings.Contains(cmd.Command, cmd.ServerOrigin+"/connect.sh") && !strings.ContainsAny(cmd.Command, "\r\n\x00")
+		(strings.Contains(cmd.Command, cmd.ServerOrigin+"/connect.sh") || strings.Contains(cmd.Command, cmd.ServerOrigin+"/connect.ps1")) && !strings.ContainsAny(cmd.Command, "\r\n\x00")
 }

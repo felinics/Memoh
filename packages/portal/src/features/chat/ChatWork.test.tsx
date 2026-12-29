@@ -714,14 +714,14 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
     argumentsJson: '{}',
     resultJson: JSON.stringify({
       tenant_id: 'tnt_abc',
-      command: 'memoh daemon connect --server <https-origin> --team tnt_abc',
-      next_step: 'Approve in /settings/workspaces.',
+      command: 'printf %s mc_enr_test_example | install-client --server https://example.com',
+      next_step: 'Run this command once on the target machine.',
     }),
   });
   const { unmount: unmountConnect } = render(<ToolRow tool={connectTool} />);
   fireEvent.click(screen.getByRole('button', { name: /Workspace connect instructions/ }));
-  expect(screen.getByText(/memoh daemon connect/)).toBeTruthy();
-  expect(screen.getByText('Approve in /settings/workspaces.')).toBeTruthy();
+  expect(screen.getByText(/mc_enr_test_example .*install-client/)).toBeTruthy();
+  expect(screen.getByText('Run this command once on the target machine.')).toBeTruthy();
   unmountConnect();
 
   const customTool = create(ChatToolSchema, {

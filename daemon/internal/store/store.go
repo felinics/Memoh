@@ -130,7 +130,7 @@ func (s *Store) Bind(id Identity) error {
 	if err != nil {
 		return fmt.Errorf("store: encode identity: %w", err)
 	}
-	if err := writeAtomicPrivate(s.root, IdentityFile, raw); err != nil {
+	if err := WriteAtomicPrivate(s.root, IdentityFile, raw); err != nil {
 		return fmt.Errorf("store: write identity: %w", err)
 	}
 	s.identity = id
@@ -212,8 +212,9 @@ func validField(v string) bool {
 	return v != "" && len(v) <= 256 && !strings.ContainsRune(v, 0)
 }
 
-func writeAtomicPrivate(root *os.Root, name string, data []byte) error {
-	tmp := ".identity.tmp." + rand.Text()
+// WriteAtomicPrivate publishes a complete record in a locked private directory.
+func WriteAtomicPrivate(root *os.Root, name string, data []byte) error {
+	tmp := ".memoh.tmp." + rand.Text()
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

@@ -75,10 +75,7 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			t.Fatalf("duplicate procedure %s", method.Procedure)
 		}
 		seen[method.Procedure] = true
-		if method.Procedure == workspacev1connect.WorkspacePairingServiceStartPairingProcedure ||
-			method.Procedure == workspacev1connect.WorkspacePairingServicePollPairingProcedure ||
-			method.Procedure == workspacev1connect.WorkspacePairingServiceCancelPairingProcedure ||
-			method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure {
+		if method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure {
 			if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
 				method.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
 				method.Permission != "" || method.AllowMachine || method.SkipSessionRenewal {
@@ -99,10 +96,7 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			workspacev1connect.WorkspaceServiceBrowseDirectoryProcedure,
 			workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure,
 			workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure,
-			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure,
-			workspacev1connect.WorkspacePairingServiceInspectPairingProcedure,
-			workspacev1connect.WorkspacePairingServiceApprovePairingProcedure,
-			workspacev1connect.WorkspacePairingServiceDenyPairingProcedure:
+			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure:
 			machine = false
 		}
 		if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED || method.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT ||

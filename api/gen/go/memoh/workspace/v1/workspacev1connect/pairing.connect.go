@@ -24,24 +24,6 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
-	// WorkspacePairingServiceStartPairingProcedure is the procedure name of the
-	// WorkspacePairingService's StartPairing RPC.
-	WorkspacePairingServiceStartPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/StartPairing"
-	// WorkspacePairingServicePollPairingProcedure is the procedure name of the
-	// WorkspacePairingService's PollPairing RPC.
-	WorkspacePairingServicePollPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/PollPairing"
-	// WorkspacePairingServiceCancelPairingProcedure is the procedure name of the
-	// WorkspacePairingService's CancelPairing RPC.
-	WorkspacePairingServiceCancelPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/CancelPairing"
-	// WorkspacePairingServiceInspectPairingProcedure is the procedure name of the
-	// WorkspacePairingService's InspectPairing RPC.
-	WorkspacePairingServiceInspectPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/InspectPairing"
-	// WorkspacePairingServiceApprovePairingProcedure is the procedure name of the
-	// WorkspacePairingService's ApprovePairing RPC.
-	WorkspacePairingServiceApprovePairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/ApprovePairing"
-	// WorkspacePairingServiceDenyPairingProcedure is the procedure name of the
-	// WorkspacePairingService's DenyPairing RPC.
-	WorkspacePairingServiceDenyPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/DenyPairing"
 	// WorkspacePairingServiceCreateConnectTokenProcedure is the procedure name of the
 	// WorkspacePairingService's CreateConnectToken RPC.
 	WorkspacePairingServiceCreateConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/CreateConnectToken"
@@ -54,48 +36,6 @@ const (
 )
 
 var (
-	workspacePairingServiceStartPairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("StartPairing"),
-			Procedure:  WorkspacePairingServiceStartPairingProcedure,
-		}
-	})
-	workspacePairingServicePollPairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("PollPairing"),
-			Procedure:  WorkspacePairingServicePollPairingProcedure,
-		}
-	})
-	workspacePairingServiceCancelPairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("CancelPairing"),
-			Procedure:  WorkspacePairingServiceCancelPairingProcedure,
-		}
-	})
-	workspacePairingServiceInspectPairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("InspectPairing"),
-			Procedure:  WorkspacePairingServiceInspectPairingProcedure,
-		}
-	})
-	workspacePairingServiceApprovePairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("ApprovePairing"),
-			Procedure:  WorkspacePairingServiceApprovePairingProcedure,
-		}
-	})
-	workspacePairingServiceDenyPairingSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("DenyPairing"),
-			Procedure:  WorkspacePairingServiceDenyPairingProcedure,
-		}
-	})
 	workspacePairingServiceCreateConnectTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -123,18 +63,6 @@ var (
 // WorkspacePairingServiceClient is a client for the memoh.workspace.v1.WorkspacePairingService
 // service.
 type WorkspacePairingServiceClient interface {
-	// Create a pending pairing request bound to a device proof digest.
-	StartPairing(context.Context, *v1.StartPairingRequest) (*v1.StartPairingResponse, error)
-	// Register the device credential digest on first poll and query the pairing state.
-	PollPairing(context.Context, *v1.PollPairingRequest) (*v1.PollPairingResponse, error)
-	// Cancel a pending pairing request using the matching device proof.
-	CancelPairing(context.Context, *v1.CancelPairingRequest) (*v1.CancelPairingResponse, error)
-	// Look up a pairing request by user code without placing the code in a GET query string.
-	InspectPairing(context.Context, *v1.InspectPairingRequest) (*v1.InspectPairingResponse, error)
-	// Approve and consume a pending pairing request, registering the workspace and credential.
-	ApprovePairing(context.Context, *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error)
-	// Deny a pending pairing request without creating a workspace or credential.
-	DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error)
 	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
@@ -153,18 +81,6 @@ func NewWorkspacePairingServiceClient(client *connect.Client) WorkspacePairingSe
 // WorkspacePairingServiceHandler is an implementation of the
 // memoh.workspace.v1.WorkspacePairingService service.
 type WorkspacePairingServiceHandler interface {
-	// Create a pending pairing request bound to a device proof digest.
-	StartPairing(context.Context, *v1.StartPairingRequest) (*v1.StartPairingResponse, error)
-	// Register the device credential digest on first poll and query the pairing state.
-	PollPairing(context.Context, *v1.PollPairingRequest) (*v1.PollPairingResponse, error)
-	// Cancel a pending pairing request using the matching device proof.
-	CancelPairing(context.Context, *v1.CancelPairingRequest) (*v1.CancelPairingResponse, error)
-	// Look up a pairing request by user code without placing the code in a GET query string.
-	InspectPairing(context.Context, *v1.InspectPairingRequest) (*v1.InspectPairingResponse, error)
-	// Approve and consume a pending pairing request, registering the workspace and credential.
-	ApprovePairing(context.Context, *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error)
-	// Deny a pending pairing request without creating a workspace or credential.
-	DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error)
 	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
@@ -178,12 +94,6 @@ type WorkspacePairingServiceHandler interface {
 func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc WorkspacePairingServiceHandler) {
 	adapter := workspacePairingServiceHandler{svc: svc}
 	server.Register(
-		connect.Method{Spec: workspacePairingServiceStartPairingSpec(), Handler: adapter.startPairing},
-		connect.Method{Spec: workspacePairingServicePollPairingSpec(), Handler: adapter.pollPairing},
-		connect.Method{Spec: workspacePairingServiceCancelPairingSpec(), Handler: adapter.cancelPairing},
-		connect.Method{Spec: workspacePairingServiceInspectPairingSpec(), Handler: adapter.inspectPairing},
-		connect.Method{Spec: workspacePairingServiceApprovePairingSpec(), Handler: adapter.approvePairing},
-		connect.Method{Spec: workspacePairingServiceDenyPairingSpec(), Handler: adapter.denyPairing},
 		connect.Method{Spec: workspacePairingServiceCreateConnectTokenSpec(), Handler: adapter.createConnectToken},
 		connect.Method{Spec: workspacePairingServiceGetConnectStatusSpec(), Handler: adapter.getConnectStatus},
 		connect.Method{Spec: workspacePairingServiceRedeemConnectTokenSpec(), Handler: adapter.redeemConnectToken},
@@ -192,30 +102,6 @@ func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc Workspac
 
 // UnimplementedWorkspacePairingServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkspacePairingServiceHandler struct{}
-
-func (UnimplementedWorkspacePairingServiceHandler) StartPairing(context.Context, *v1.StartPairingRequest) (*v1.StartPairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.StartPairing is not implemented")
-}
-
-func (UnimplementedWorkspacePairingServiceHandler) PollPairing(context.Context, *v1.PollPairingRequest) (*v1.PollPairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.PollPairing is not implemented")
-}
-
-func (UnimplementedWorkspacePairingServiceHandler) CancelPairing(context.Context, *v1.CancelPairingRequest) (*v1.CancelPairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CancelPairing is not implemented")
-}
-
-func (UnimplementedWorkspacePairingServiceHandler) InspectPairing(context.Context, *v1.InspectPairingRequest) (*v1.InspectPairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.InspectPairing is not implemented")
-}
-
-func (UnimplementedWorkspacePairingServiceHandler) ApprovePairing(context.Context, *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.ApprovePairing is not implemented")
-}
-
-func (UnimplementedWorkspacePairingServiceHandler) DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.DenyPairing is not implemented")
-}
 
 func (UnimplementedWorkspacePairingServiceHandler) CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CreateConnectToken is not implemented")
@@ -231,54 +117,6 @@ func (UnimplementedWorkspacePairingServiceHandler) RedeemConnectToken(context.Co
 
 type workspacePairingServiceClient struct {
 	client *connect.Client
-}
-
-func (c *workspacePairingServiceClient) StartPairing(ctx context.Context, req *v1.StartPairingRequest) (*v1.StartPairingResponse, error) {
-	var res v1.StartPairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceStartPairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *workspacePairingServiceClient) PollPairing(ctx context.Context, req *v1.PollPairingRequest) (*v1.PollPairingResponse, error) {
-	var res v1.PollPairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServicePollPairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *workspacePairingServiceClient) CancelPairing(ctx context.Context, req *v1.CancelPairingRequest) (*v1.CancelPairingResponse, error) {
-	var res v1.CancelPairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceCancelPairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *workspacePairingServiceClient) InspectPairing(ctx context.Context, req *v1.InspectPairingRequest) (*v1.InspectPairingResponse, error) {
-	var res v1.InspectPairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceInspectPairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *workspacePairingServiceClient) ApprovePairing(ctx context.Context, req *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error) {
-	var res v1.ApprovePairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceApprovePairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *workspacePairingServiceClient) DenyPairing(ctx context.Context, req *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error) {
-	var res v1.DenyPairingResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceDenyPairingSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
 }
 
 func (c *workspacePairingServiceClient) CreateConnectToken(ctx context.Context, req *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
@@ -307,78 +145,6 @@ func (c *workspacePairingServiceClient) RedeemConnectToken(ctx context.Context, 
 
 type workspacePairingServiceHandler struct {
 	svc WorkspacePairingServiceHandler
-}
-
-func (h workspacePairingServiceHandler) startPairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.StartPairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.StartPairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h workspacePairingServiceHandler) pollPairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.PollPairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.PollPairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h workspacePairingServiceHandler) cancelPairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.CancelPairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.CancelPairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h workspacePairingServiceHandler) inspectPairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.InspectPairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.InspectPairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h workspacePairingServiceHandler) approvePairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.ApprovePairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.ApprovePairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h workspacePairingServiceHandler) denyPairing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.DenyPairingRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.DenyPairing(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
 }
 
 func (h workspacePairingServiceHandler) createConnectToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

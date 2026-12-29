@@ -81,11 +81,14 @@ func TestWorkspaceConnectToolSchema(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
 		t.Fatalf("unmarshal workspace_connect schema: %v", err)
 	}
-	if schema.Type != "object" || len(schema.Properties) != 2 || len(schema.Required) != 1 || schema.Required[0] != "name" || schema.Additional == nil || *schema.Additional {
+	if schema.Type != "object" || len(schema.Properties) != 3 || len(schema.Required) != 1 || schema.Required[0] != "name" || schema.Additional == nil || *schema.Additional {
 		t.Fatalf("unexpected workspace_connect schema: %+v", schema)
 	}
 	if _, ok := schema.Properties["name"]; !ok {
 		t.Fatal("schema missing required name property")
+	}
+	if _, ok := schema.Properties["powershell"]; !ok {
+		t.Fatal("missing PowerShell option")
 	}
 	if _, ok := schema.Properties["workdir"]; !ok {
 		t.Fatal("schema missing optional workdir property")
@@ -128,6 +131,7 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 		`{"user_code":"SECRET-CODE"}`,
 		`{"approve":true}`,
 		`{"name":"Connect","approve":true}`,
+		`{"name":"Connect","powershell":"yes"}`,
 	} {
 		call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(raw)}
 		res := ordinaryToolResult(tenant, call)
@@ -165,7 +169,7 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	tenant := uuid.NewV7()
 	actor := uuid.NewV7()
 	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd := "curl -fsSL 'http://localhost:18080/connect.sh' | sh -s -- --server 'http://localhost:18080' --token mc_enr_test_token --name 'dev-box' --workdir '/repo'"
+	wantCmd := "'mc_enr_test_token' | & ([scriptblock]::Create((Invoke-WebRequest 'https://example.org/connect.ps1').Content))"
 	expires := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 
 	var gotReq public.WorkspaceConnectRequest
@@ -182,7 +186,7 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 
 	wcCall := domain.PendingToolCall{
 		InstanceID: "i-wc", CallID: "c-wc", Name: workspaceConnectToolName,
-		Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{"name":"dev-box","workdir":"/repo"}`),
+		Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{"name":"dev-box","workdir":"/repo","powershell":true}`),
 	}
 
 	// Single settlement with explicit session actor override in test via issuer + direct turn helper.
@@ -209,7 +213,7 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	if singleOut.Command != wantCmd || singleOut.TenantID != wantTeam || singleOut.ServerOrigin != "http://localhost:18080" || singleOut.ExpiresAt != "2026-12-29T12:00:00Z" {
 		t.Fatalf("single output = %+v", singleOut)
 	}
-	if gotReq.TenantID != tenant || gotReq.ActorID != actor || gotReq.Name != "dev-box" || gotReq.Workdir != "/repo" {
+	if gotReq.TenantID != tenant || gotReq.ActorID != actor || gotReq.Name != "dev-box" || gotReq.Workdir != "/repo" || !gotReq.PowerShell {
 		t.Fatalf("issuer request = %+v", gotReq)
 	}
 	if gotReq.SessionID != singleTurn.session.ID || gotReq.InstanceID != wcCall.InstanceID || gotReq.WorkerFence != singleTurn.lease.WorkerFence() {

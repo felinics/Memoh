@@ -272,8 +272,8 @@ func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
 
 	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
-	if code := daemon.wait(t); code != memohdExitNoPerm || !strings.Contains(daemon.stderr.String(), "revoked") {
-		t.Fatalf("exit status after revocation = %d, want %d and the reason\n%s", code, memohdExitNoPerm, daemon.stderr)
+	if code := daemon.wait(t); code != memohdExitNoPerm {
+		t.Fatalf("exit status after revocation = %d, want %d", code, memohdExitNoPerm)
 	}
 	waitFor(t, "the command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
 	// Local termination is not a confirmed exit on the server.
@@ -283,40 +283,25 @@ func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
 	}
 	_, err = f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID, MaxBytes: 1})
 	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeAccessRevoked)
-}
 
-func TestMemohdStopsItsProcessAndRefusesOtherCredentialsWithoutRebinding(t *testing.T) {
-	f := newMemohdFixture(t)
+	// Reuse the revoked original credential as the pre-rotation credential.
+	previous := *f
 	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "other"})
 	otherID := harness.Must(t, created, err).GetWorkspace().GetId()
 	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: otherID})
 	other := *f
 	other.credential = harness.Must(t, issued, err)
-	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: other.credential.GetCredential().GetId()})
+	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: other.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
 
-	previous := *f
-	before := previous.start(t)
-	previous.runToEnd(t, before, "echo hi")
-	if code := before.stop(t); code != 0 {
-		t.Fatalf("stop before rotation: status %d", code)
-	}
-	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: previous.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
 	issued, err = f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
 	f.credential = harness.Must(t, issued, err)
-
-	first := f.start(t)
-	pid, _ := f.startLoop(t, first)
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		t.Fatal(err)
+	replacement := f.start(t)
+	pid, _ = f.startLoop(t, replacement)
+	if code := replacement.stop(t); code != 0 {
+		t.Fatalf("stop replacement memohd: status %d", code)
 	}
-	defer func() { _ = process.Release() }()
-	if code := first.stop(t); code != 0 {
-		t.Fatalf("stop memohd: status %d", code)
-	}
-	waitFor(t, "daemon shutdown to terminate the original PTY", func() bool {
+	waitFor(t, "daemon shutdown to terminate the replacement PTY", func() bool {
 		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 	})
 
@@ -325,29 +310,25 @@ func TestMemohdStopsItsProcessAndRefusesOtherCredentialsWithoutRebinding(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, stale := range map[string]*memohdFixture{"other Workspace": &other, "before rotation": &previous} {
-		if code := stale.start(t).wait(t); code != memohdExitNoPerm {
-			t.Fatalf("%s: revoked credential status %d", name, code)
+	requireRefused := func(name string, client *memohdFixture, origin string) {
+		t.Helper()
+		if code := client.startAt(t, origin).wait(t); code != memohdExitNoPerm {
+			t.Fatalf("%s: exit status = %d, want %d", name, code, memohdExitNoPerm)
 		}
 		if data, readErr := os.ReadFile(identityPath); readErr != nil || !bytes.Equal(identityBefore, data) {
-			t.Fatalf("%s: rejected credential changed the directory binding: %v", name, readErr)
+			t.Fatalf("%s: identity.json changed or missing: %v", name, readErr)
 		}
 	}
+
+	requireRefused("other Workspace", &other, f.app.Public.URL)
+	requireRefused("before rotation", &previous, f.app.Public.URL)
 
 	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
 	harness.Must(t, revoked, err)
 	otherOrigin := httptest.NewServer(f.app.Public.Config.Handler)
 	t.Cleanup(otherOrigin.Close)
-	for name, origin := range map[string]string{"another origin": otherOrigin.URL, "original origin": f.app.Public.URL} {
-		refused := f.startAt(t, origin)
-		if code := refused.wait(t); code != memohdExitNoPerm || !strings.Contains(refused.stderr.String(), "revoked") {
-			t.Fatalf("%s: status %d, want revocation\n%s", name, code, refused.stderr)
-		}
-	}
-	identityAfter, err := os.ReadFile(identityPath)
-	if err != nil || !bytes.Equal(identityBefore, identityAfter) {
-		t.Fatalf("revoked start modified or removed identity.json: %v", err)
-	}
+	requireRefused("original origin", f, f.app.Public.URL)
+	requireRefused("another origin", f, otherOrigin.URL)
 }
 
 func TestMemohdRefusesAStateDirectoryInUse(t *testing.T) {

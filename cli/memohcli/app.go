@@ -96,6 +96,16 @@ func NewApp(opts ...Option) *clikit.App {
 		auth.NewCommand(rt),
 		launcherHelpCommand(),
 		daemonHelpCommand(),
+		&clikit.Command{
+			Name:  "setup",
+			Short: "Register this machine and start its background service",
+			Long:  "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--workdir <dir>] [--no-files] [--connector <connector-origin>]",
+		},
+		&clikit.Command{
+			Name:  "unpair",
+			Short: "Remove a saved machine credential locally (installed client)",
+			Long:  "Usage: memoh unpair --server <connector-origin> --workspace <id>",
+		},
 		// Account, profile, team, credentials, inbox, site, version
 		clikit.NewProfileCommand(clikit.ProfileCommandOptions{
 			Store:       rt.Store,
@@ -130,10 +140,10 @@ func launcherHelpCommand() *clikit.Command {
 func daemonHelpCommand() *clikit.Command {
 	return &clikit.Command{
 		Name:  "daemon",
-		Short: "Connect and run the local workspace daemon (run | connect | enroll | register | unregister | status)",
-		Long:  "Usage: memoh daemon run | connect | enroll | register | unregister | status\n\nHandled directly by memoh-core.",
+		Short: "Manage the local background service (status | start | stop | restart | register | unregister | run)",
+		Long:  "Usage: memoh daemon status | start | stop | restart | register | unregister | run\n\nHandled directly by memoh-core.",
 		Run: func(_ context.Context, _ *clikit.Invocation) error {
-			return clikit.Usagef("specify a daemon subcommand: run | connect | enroll | register | unregister | status")
+			return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
 		},
 	}
 }

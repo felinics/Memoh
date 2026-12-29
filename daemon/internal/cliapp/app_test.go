@@ -91,8 +91,8 @@ func (tlsInspectLinkServer) Connect(_ context.Context, stream linkv1connect.Link
 	return connectrpc.NewError(connectrpc.CodeAborted, "tls probe complete")
 }
 
-func (tlsInspectLinkServer) StartPairing(_ context.Context, _ *workspacev1.StartPairingRequest) (*workspacev1.StartPairingResponse, error) {
-	return &workspacev1.StartPairingResponse{PairingId: "pair_pqc"}, nil
+func (tlsInspectLinkServer) RedeemConnectToken(_ context.Context, _ *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+	return &workspacev1.RedeemConnectTokenResponse{WorkspaceId: testWorkspace}, nil
 }
 
 func TestDaemonHTTPSClientNegotiatesPQCTLS13AndRejectsTLS12(t *testing.T) {
@@ -144,11 +144,11 @@ func TestDaemonHTTPSClientNegotiatesPQCTLS13AndRejectsTLS12(t *testing.T) {
 	_, _ = dialer.Dial(t.Context(), "inst_1")
 
 	pairClient := newPairingClient(pqcSrv.URL, newTransport)
-	if _, err := pairClient.StartPairing(t.Context(), &workspacev1.StartPairingRequest{}); err != nil {
-		t.Fatalf("StartPairing over PQC TLS 1.3 failed: %v", err)
+	if _, err := pairClient.RedeemConnectToken(t.Context(), &workspacev1.RedeemConnectTokenRequest{}); err != nil {
+		t.Fatalf("RedeemConnectToken over PQC TLS 1.3 failed: %v", err)
 	}
 	if pqcHits.Load() < 3 {
-		t.Fatalf("expected at least 3 PQC TLS 1.3 requests (Identify, WebSocket Connect, StartPairing), got %d", pqcHits.Load())
+		t.Fatalf("expected at least 3 PQC TLS 1.3 requests (Identify, WebSocket Connect, RedeemConnectToken), got %d", pqcHits.Load())
 	}
 
 	dialer12 := upstreamconnect.NewDialer(newClient(config{server: tls12Srv.URL, token: "secret"}), "wrk_pqc")
@@ -159,7 +159,7 @@ func TestDaemonHTTPSClientNegotiatesPQCTLS13AndRejectsTLS12(t *testing.T) {
 		t.Fatal("expected daemon WebSocket Dial to reject TLS 1.2 peer")
 	}
 	pair12 := newPairingClient(tls12Srv.URL, newTransport)
-	if _, err := pair12.StartPairing(t.Context(), &workspacev1.StartPairingRequest{}); err == nil {
+	if _, err := pair12.RedeemConnectToken(t.Context(), &workspacev1.RedeemConnectTokenRequest{}); err == nil {
 		t.Fatal("expected daemon pairing client to reject TLS 1.2 peer")
 	}
 }

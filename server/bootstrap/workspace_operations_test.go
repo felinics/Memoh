@@ -192,7 +192,7 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	}
 	command := sessionpub.WorkspaceConnectCommand{
 		EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd", ServerOrigin: "https://api.example.com",
-		Command: "curl -fsSL 'https://api.example.com/connect.sh' | sh -s -- --token test", ExpiresAt: time.Now().UTC().Add(time.Minute),
+		Command: "'test' | & ([scriptblock]::Create((Invoke-WebRequest 'https://api.example.com/connect.ps1').Content))", ExpiresAt: time.Now().UTC().Add(time.Minute),
 	}
 	var issued atomic.Int32
 	issuer := func(ctx context.Context, got sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {

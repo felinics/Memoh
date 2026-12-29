@@ -3,6 +3,8 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -13,11 +15,13 @@ import (
 )
 
 const (
-	scopeUser    = "user"
-	unknownLabel = "unknown"
-	flagName     = "name"
-	flagWorkdir  = "workdir"
-	flagScope    = "scope"
+	scopeUser      = "user"
+	unknownLabel   = "unknown"
+	flagName       = "name"
+	flagWorkdir    = "workdir"
+	flagScope      = "scope"
+	flagPowerShell = "powershell"
+	flagForSetup   = "for-setup"
 )
 
 type connectResult struct {
@@ -78,11 +82,12 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
 		Short: "Issue a one-line command to connect a new device (private by default)",
-		Long: "Issues a short-lived single-use enrollment token for the active team and prints\n" +
-			"a ready-to-run single-line memoh daemon connect command.\n\n" +
-			"Run the printed command on the target machine to register the workspace,\n" +
-			"enable file access for the working directory, and start the daemon immediately.",
+		Long: "Run the generated command in the target project to install Memoh, register this machine, and start a login service.\n" +
+			"By default only you can use it; shell commands run as the current OS account.\n" +
+			"Keep the single-use command private. With an installed client, pipe --for-setup to memoh setup instead.",
 		Flags: []clikit.FlagSpec{
+			{Name: flagPowerShell, Type: clikit.FlagBool, Description: "Generate a Windows PowerShell command"},
+			{Name: flagForSetup, Type: clikit.FlagBool, Description: "Write only the single-use code to a pipe for memoh setup"},
 			{Name: flagName, Type: clikit.FlagString, Description: "Optional display name for the connected device"},
 			{Name: flagWorkdir, Type: clikit.FlagString, Description: "Optional initial working directory on the target machine"},
 			scopeFlag(),
@@ -93,6 +98,7 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 			runtime.AppName + " environment connect --name my-laptop --workdir /path/to/repo --scope user",
 			runtime.AppName + " environment connect --name build-box --scope tenant",
 			runtime.AppName + " environment connect --json",
+			"memoh workspace connect --for-setup --server https://example.com | memoh setup --server https://example.com",
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -101,10 +107,25 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	}
 }
 
+// A setup code is a bearer secret. Check the destination before asking the
+// server to issue one; never let a formatter, a terminal or a file receive it.
+func isPipe(w io.Writer) bool {
+	out, ok := w.(*os.File)
+	if !ok || out == nil {
+		return false
+	}
+	stat, err := out.Stat()
+	return err == nil && stat.Mode()&os.ModeNamedPipe != 0
+}
+
 func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
 	scope, err := parseOwnerScopeFlag(inv.String(flagScope))
 	if err != nil {
 		return err
+	}
+	forSetup := inv.Bool(flagForSetup)
+	if forSetup && (inv.Bool(flagPowerShell) || inv.JSON() || inv.FlagSet(flagWorkdir) || !isPipe(inv.Stdout)) {
+		return clikit.Usagef("pipe --for-setup to memoh setup without --json, --powershell or --workdir; pass --workdir to setup")
 	}
 	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
@@ -128,6 +149,25 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 	if err != nil {
 		return err
 	}
+	return printConnect(inv, resp, forSetup)
+}
+
+func printConnect(inv *clikit.Invocation, resp *workspacev1.CreateConnectTokenResponse, forSetup bool) error {
+	if forSetup {
+		token := resp.GetToken()
+		if !strings.HasPrefix(token, "mc_enr_") || strings.ContainsAny(token, " \r\n\t") || len(token) > 256 {
+			return clikit.Configf("invalid enrollment response")
+		}
+		_, err := fmt.Fprintln(inv.Stdout, token)
+		return err
+	}
+	command := resp.GetCommand()
+	if inv.Bool(flagPowerShell) {
+		command = resp.GetPowershellCommand()
+	}
+	if command == "" {
+		return clikit.Configf("server did not return an install command for this platform")
+	}
 	expiresAt := ""
 	if ts := resp.GetExpiresAt(); ts != nil && ts.IsValid() {
 		expiresAt = ts.AsTime().UTC().Format(time.RFC3339)
@@ -136,12 +176,12 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 		Data: connectResult{
 			EnrollmentID: resp.GetEnrollmentId(),
 			Server:       resp.GetServerOrigin(),
-			Command:      resp.GetCommand(),
+			Command:      command,
 			ExpiresAt:    expiresAt,
 			Name:         resp.GetName(),
 			OwnerScope:   formatOwnerScope(resp.GetOwnerScope()),
 		},
-		View: clikit.Message(resp.GetCommand()),
+		View: clikit.Message(command),
 	})
 }
 

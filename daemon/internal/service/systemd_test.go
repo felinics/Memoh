@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -21,23 +22,24 @@ shift 3
 printf '%s\n' "$*" >> calls
 case "$1" in
   show)
-    test "$3" = memoh.service
-    if test -f swap-provider; then mv swap-provider provider; fi
+    test "$3" = memohd.service
     if test -e missing-state; then
       cat missing-state
     elif test -e foreign; then
       printf 'LoadState=loaded\nFragmentPath=/other/service\n'
-    elif test -f systemd/user/memoh.service; then
-      printf 'LoadState=loaded\nFragmentPath=%s/systemd/user/memoh.service\nNeedDaemonReload=no\n' "$HOME"
+    elif test -f systemd/user/memohd.service; then
+      printf 'LoadState=loaded\nFragmentPath=%s/systemd/user/memohd.service\nNeedDaemonReload=no\n' "$HOME"
       if test -f enabled; then printf 'ActiveState=active\nUnitFileState=enabled\n'; else printf 'ActiveState=inactive\nUnitFileState=disabled\n'; fi
-      if test -f wrong-pid; then printf 'MainPID=0\n'; else printf 'MainPID=%s\n' "$PPID"; fi
+      printf 'MainPID=%s\n' "$PPID"
       if test -f override; then printf 'DropInPaths=/other/override.conf\n'; fi
     else
       printf 'LoadState=not-found\nActiveState=inactive\nMainPID=0\n'
     fi ;;
+  stop) test "$2" = memohd.service; rm -f enabled ;;
+  start|restart) test "$2" = memohd.service; : > enabled ;;
   daemon-reload) ;;
-  enable) test "$*" = 'enable --now memoh.service'; : > enabled ;;
-  disable) test "$*" = 'disable --now memoh.service'; test ! -e fail; rm enabled ;;
+  enable) test "$*" = 'enable --now memohd.service'; : > enabled ;;
+  disable) test "$*" = 'disable --now memohd.service'; test ! -e fail; rm enabled ;;
   *) exit 1 ;;
 esac
 `
@@ -60,7 +62,6 @@ func fixture(t *testing.T) (manager, []string, string) {
 		t.Fatal(err)
 	}
 	m := manager{
-		home:      root,
 		launcher:  filepath.Join(root, "bin/memoh"),
 		unit:      filepath.Join(root, "systemd/user", unitName),
 		systemctl: filepath.Join(root, "systemctl"),
@@ -70,14 +71,9 @@ func fixture(t *testing.T) (manager, []string, string) {
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	provider := filepath.Join(root, "provider")
 	writeFixture(t, m.launcher, "#!/bin/sh\nexit 1\n")
 	writeFixture(t, m.systemctl, fakeManager)
-	writeFixture(t, provider, `#!/bin/sh
-test "$#" = 0 && test -p /dev/stdout || exit 1
-printf 'fixture\n'
-`)
-	return m, []string{providerFlag, provider, serverFlag, "https://example.invalid", workspaceFlag, "wks_demo", "--workdir", project}, root
+	return m, []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", "--workdir", project}, root
 }
 
 func TestUserServiceLifecycle(t *testing.T) {
@@ -93,18 +89,18 @@ func TestUserServiceLifecycle(t *testing.T) {
 		}
 	}
 	unit, err := os.ReadFile(m.unit)
-	if err != nil || !strings.Contains(string(unit), "ExecStart="+m.launcher+" daemon __service-run "+strings.Join(args, " ")) {
+	if err != nil || !strings.Contains(string(unit), "ExecStart="+m.launcher+" daemon run "+strings.Join(args, " ")) {
 		t.Fatalf("unexpected unit: %s (%v)", unit, err)
 	}
 	if err = m.run(ctx, status, nil, &out); err != nil || !strings.Contains(out.String(), ": active (enabled)") {
 		t.Fatalf("unexpected status: %s (%v)", &out, err)
 	}
 	changed := slices.Clone(args)
-	changed[3] = "https://different.invalid"
-	if m.run(ctx, register, changed, &out) == nil || m.run(ctx, serviceRun, changed, &out) == nil {
+	changed[1] = "https://different.invalid"
+	if m.run(ctx, register, changed, &out) == nil {
 		t.Fatal("replaced an existing service's destination")
 	}
-	if err = os.Remove(args[1]); err != nil {
+	if err = os.Remove(args[5]); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -121,67 +117,13 @@ func TestUserServiceLifecycle(t *testing.T) {
 	}
 }
 
-func TestOnlyRegisteredMainProcessCanPassProviderPipe(t *testing.T) {
-	m, args, root := fixture(t)
-	ctx := t.Context()
-	calls := 0
-	m.replace = func(path string, input *os.File, argv, env []string) error {
-		calls++
-		original, err := os.Stat(m.launcher)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// The pathname changes after the last validation, at the exec boundary.
-		if err = os.Rename(m.launcher, m.launcher+".old"); err != nil {
-			t.Fatal(err)
-		}
-		writeFixture(t, m.launcher, "#!/bin/sh\nexit 34\n")
-		actual, err := os.Stat(path)
-		if err != nil || path == m.launcher || !os.SameFile(original, actual) {
-			t.Fatal("expected the launcher's open file, not its replaceable name")
-		}
-		if err = os.Rename(m.launcher+".old", m.launcher); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(argv, append([]string{m.launcher, "daemon", "run"}, args[2:]...)) || !slices.Equal(env, m.env) {
-			t.Fatal("unexpected launcher arguments or environment")
-		}
-		info, err := input.Stat()
-		if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-			t.Fatal("expected a pipe")
-		}
-		data, err := io.ReadAll(input)
-		if err != nil || string(data) != "fixture\n" {
-			t.Fatal("provider output not passed intact")
-		}
-		return nil
-	}
-	if m.run(ctx, serviceRun, args, io.Discard) == nil {
-		t.Fatal("started without a unit")
-	}
-	if err := m.run(ctx, register, args, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.run(ctx, serviceRun, args, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, args[1], "#!/bin/sh\nprintf 'fixture\\n'\nexit 1\n")
-	if err := m.run(ctx, serviceRun, args, io.Discard); !errors.Is(err, errProvider) {
-		t.Fatal("accepted a failed credential provider")
-	}
-	writeFixture(t, filepath.Join(root, "wrong-pid"), "")
-	if err := m.run(ctx, serviceRun, args, io.Discard); !errors.Is(err, errUnit) || calls != 1 {
-		t.Fatal("accepted an unrelated caller")
-	}
-}
-
 func TestUserServiceRefusesUnsafeInputBeforeWriting(t *testing.T) {
 	m, args, root := fixture(t)
 	ctx := t.Context()
 	for _, bad := range [][]string{
-		args[2:], append([]string{providerFlag, "provider"}, args[2:]...),
-		append([]string{providerFlag, args[1] + " --flag"}, args[2:]...),
-		append([]string{providerFlag, root + "/missing"}, args[2:]...),
+		args[2:], args[:4], append(slices.Clone(args), "--file-root", "relative"),
+		append(slices.Clone(args), "--state-dir", root+"/state --flag"),
+		append(slices.Clone(args), "--state-dir", root+"/mc_enr_dummy"),
 		append(slices.Clone(args), "--token", "mc_wk_dummy"),
 		append(slices.Clone(args), "--state-dir=/tmp/mc_wk_dummy"),
 		append(slices.Clone(args), "--launcher", m.launcher),
@@ -189,8 +131,8 @@ func TestUserServiceRefusesUnsafeInputBeforeWriting(t *testing.T) {
 		append(slices.Clone(args), "--file-root=/tmp/x\nExecStart=/other"),
 		append(slices.Clone(args), "--file-root=/tmp/%h"),
 		append(slices.Clone(args), "--file-root=/tmp/${HOME}"),
-		{providerFlag, args[1], "--server=https://user@example.invalid", "--workspace=wks_one"},
-		{providerFlag, args[1], "--server=https://example.invalid/?key=value", "--workspace=wks_one"},
+		{"--server=https://user@example.invalid", "--workspace=wks_one", "--workdir", args[5]},
+		{"--server=https://example.invalid/?key=value", "--workspace=wks_one", "--workdir", args[5]},
 	} {
 		if err := m.run(ctx, register, bad, io.Discard); err == nil || strings.Contains(err.Error(), "mc_wk_dummy") {
 			t.Fatal("accepted or disclosed an unsafe option")
@@ -205,7 +147,7 @@ func TestUserServiceRefusesUnsafeInputBeforeWriting(t *testing.T) {
 	alias.launcher = filepath.Join(root, "bin/other-launcher")
 	writeFixture(t, alias.launcher, "#!/bin/sh\nexit 1\n")
 	if alias.run(ctx, register, args, io.Discard) == nil {
-		t.Fatal("registered an untrusted launcher name")
+		t.Fatal("registered the renamed launcher")
 	}
 	t.Setenv("MEMOHD_TOOL_SOCKET", "")
 	if m.run(ctx, register, args, io.Discard) == nil {
@@ -213,31 +155,6 @@ func TestUserServiceRefusesUnsafeInputBeforeWriting(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "calls")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("called the manager with rejected inputs")
-	}
-}
-
-func TestRegistrationRejectsUnreadableProvider(t *testing.T) {
-	cases := []string{"empty"}
-	if os.Geteuid() != 0 {
-		cases = append(cases, "execute only")
-	}
-	for _, name := range cases {
-		t.Run(name, func(t *testing.T) {
-			m, args, root := fixture(t)
-			if name == "empty" {
-				writeFixture(t, args[1], "")
-			} else if err := os.Chmod(args[1], 0o111); err != nil { //nolint:gosec // G302: reproduce an execute-only provider inside the private fixture.
-				t.Fatal(err)
-			}
-			if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errProvider) {
-				t.Fatalf("expected provider rejection, got %v", err)
-			}
-			for _, path := range []string{m.unit, filepath.Join(root, "calls")} {
-				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("expected no registration side effects at %s, got %v", path, err)
-				}
-			}
-		})
 	}
 }
 
@@ -304,86 +221,128 @@ func TestUnregisterChecksMissingUnitWithManager(t *testing.T) {
 	}
 }
 
-func TestServiceRejectsProjectProvider(t *testing.T) {
-	for _, name := range []string{"workdir", "file-root", "directory alias", "hard link", "default home"} {
+func TestServiceRejectsProjectControlledFiles(t *testing.T) {
+	for _, name := range []string{"workdir", "file-root", "directory alias", "hard link", "unit directory"} {
 		t.Run(name, func(t *testing.T) {
 			m, args, root := fixture(t)
-			project := args[7]
-			provider := filepath.Join(project, "provider")
-			writeFixture(t, provider, "#!/bin/sh\n: > \"$HOME/ran\"\nexit 1\n")
-			args[1] = provider
 			switch name {
+			case "workdir":
+				args[5] = root
 			case "file-root":
-				args[6] = "--file-root"
+				args = append(args, "--file-root", root)
 			case "directory alias":
-				args[7] = filepath.Join(root, "alias")
-				if err := os.Symlink(project, args[7]); err != nil {
+				args[5] = filepath.Join(root, "alias")
+				if err := os.Symlink(root, args[5]); err != nil {
 					t.Fatal(err)
 				}
 			case "hard link":
-				args[1] = filepath.Join(root, "alias")
-				if err := os.Link(provider, args[1]); err != nil {
+				if err := os.Link(m.launcher, filepath.Join(args[5], "alias")); err != nil {
 					t.Fatal(err)
 				}
-			case "default home":
-				m.home, args = project, args[:6]
+			case "unit directory":
+				m.unit = filepath.Join(args[5], unitName)
 			}
-			if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errProvider) {
-				t.Fatal("registered a project-controlled provider")
+			if err := m.run(t.Context(), register, args, io.Discard); err == nil {
+				t.Fatal("registered an unsafe service")
 			}
-			// Simulate a unit that predates the project boundary check.
-			r, ok := parse(args)
-			if !ok || m.create(t.Context(), r.text(m.launcher)) != nil {
-				t.Fatal("could not stage the unit")
-			}
-			if err := m.run(t.Context(), serviceRun, args, io.Discard); !errors.Is(err, errProvider) {
-				t.Fatal("started a project-controlled provider")
-			}
-			if _, err := os.Stat(filepath.Join(root, "ran")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatal("executed the rejected provider")
+			if _, err := os.Stat(filepath.Join(root, "calls")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unsafe service reached systemd")
 			}
 		})
 	}
 }
 
-func TestServiceRechecksFilesAfterWaiting(t *testing.T) {
-	for _, change := range []struct{ name, command string }{
-		{"launcher replacement", "mv other bin/memoh"},
-		{"launcher edit", "printf '#!/bin/sh\nexit 2\n' > bin/memoh"},
-		{"provider replacement", "mv other provider"},
-		{"project alias", "mv project saved && ln -s . project"},
-		{"unit replacement", ": > systemd/user/memoh.service"},
-		{"main process lost", ": > wrong-pid"},
-		{"before provider starts", ": > ran"},
-	} {
-		t.Run(change.name, func(t *testing.T) {
-			m, args, root := fixture(t)
-			m.replace = func(string, *os.File, []string, []string) error {
-				t.Fatal("passed the credential pipe after an unsafe change")
-				return nil
-			}
-			writeFixture(t, args[1], "#!/bin/sh\nset -eu\ncd \"$HOME\"\nprintf 'fixture-only\\n'\n"+change.command+"\n: > changed\n")
-			if err := m.run(t.Context(), register, args, io.Discard); err != nil {
+func TestRegistrationRechecksUnitAfterReload(t *testing.T) {
+	m, args, _ := fixture(t)
+	writeFixture(t, m.systemctl, strings.Replace(fakeManager, "daemon-reload) ;;", "daemon-reload) echo altered > systemd/user/memohd.service ;;", 1))
+	if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errUnit) {
+		t.Fatal("enabled a unit changed while reloading")
+	}
+}
+
+func TestUserServiceRemovalPreservesConcurrentReplacement(t *testing.T) {
+	m, args, _ := fixture(t)
+	if err := m.run(t.Context(), register, args, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, m.systemctl, strings.Replace(fakeManager, "rm enabled", `rm enabled; f=systemd/user/memohd.service; mv "$f" previous; cp -p previous "$f"`, 1))
+	if err := m.run(t.Context(), unregister, nil, io.Discard); !errors.Is(err, errUnit) {
+		t.Fatal("did not reject replaced unit", err)
+	}
+	if _, err := os.Lstat(m.unit); err != nil {
+		t.Fatal("deleted replacement service", err)
+	}
+}
+
+func TestRegistrationRejectsImplicitStateInsideProject(t *testing.T) {
+	m, args, _ := fixture(t)
+	t.Setenv("HOME", args[5])
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(args[5], "config"))
+	if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errInvalid) {
+		t.Fatal("unsafe default state", err)
+	}
+}
+
+func (m manager) run(ctx context.Context, action string, args []string, stdout io.Writer) error {
+	cmd, err := Parse(action, args)
+	if err != nil {
+		return err
+	}
+	return m.execute(ctx, cmd, stdout)
+}
+
+func TestRegistrationUsesOneNormalizedTarget(t *testing.T) {
+	m, args, _ := fixture(t)
+	input := slices.Clone(args)
+	input[1] = "HTTPS://EXAMPLE.INVALID:443/"
+	cmd, err := Parse(register, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, id, root := cmd.Pairing()
+	if origin != args[1] || id != args[3] || root != "" {
+		t.Fatal("credential target differs from the canonical registration")
+	}
+	if err = m.execute(t.Context(), cmd, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.run(t.Context(), register, args, io.Discard); err != nil {
+		t.Fatal("equivalent URL changed the installed command", err)
+	}
+	for _, bad := range []string{"http://localhost.attacker.example:8080", "http://192.168.1.25:8080", "https://0.0.0.0", "https://[::]", "https://example.invalid:0443", "https://127.1", "https://example.invalid/a", "https://user@example.invalid"} {
+		input[1] = bad
+		if _, e := Parse(register, input); e == nil {
+			t.Errorf("accepted %q for autostart", bad)
+		}
+	}
+}
+
+func TestSetupChecksSystemdBeforeRegistration(t *testing.T) {
+	m, args, root := fixture(t)
+	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(cmd Command) error { return m.execute(t.Context(), cmd, io.Discard) }
+	if err = run(plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(m.unit); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("preflight created a service")
+	}
+	for _, action := range []string{register, stop, start, restart} {
+		cmd := Command{action: stop}
+		if action != stop {
+			cmd, err = plan.Bind(args[3], action)
+			if err != nil {
 				t.Fatal(err)
 			}
-			before := change.name == "before provider starts"
-			if before {
-				writeFixture(t, filepath.Join(root, "swap-provider"), "#!/bin/sh\n: > \"$HOME/ran\"\n")
-			} else {
-				// Identical launcher contents must not hide an inode change.
-				writeFixture(t, filepath.Join(root, "other"), "#!/bin/sh\nexit 1\n")
-			}
-			err := m.run(t.Context(), serviceRun, args, io.Discard)
-			if err == nil || strings.Contains(err.Error(), "fixture-only") {
-				t.Fatal("expected a safe, non-disclosing refusal")
-			}
-			if before {
-				if _, err := os.Stat(filepath.Join(root, "ran")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatal("ran a provider replaced while checking the unit")
-				}
-			} else if _, err := os.Stat(filepath.Join(root, "changed")); err != nil {
-				t.Fatal("fixture did not change the installation during the wait")
-			}
-		})
+		}
+		if err = run(cmd); err != nil {
+			t.Fatal(action, err)
+		}
+		if err = run(plan); !errors.Is(err, errExisting) {
+			t.Fatal("existing service accepted for enrollment", err)
+		}
 	}
 }

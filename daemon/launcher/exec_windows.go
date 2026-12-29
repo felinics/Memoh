@@ -12,7 +12,7 @@ import (
 
 const suffix = ".exe"
 
-func start(core *os.File, argv []string) int {
+func start(ctx context.Context, core *os.File, argv []string) int {
 	if len(argv) < 3 || argv[1] != daemonCmd || argv[2] != runCmd {
 		return runCore(core, argv, os.Stdin, nil)
 	}
@@ -37,7 +37,7 @@ func start(core *os.File, argv []string) int {
 			_ = input.Close()
 			return failure("invalid restart requirement")
 		}
-		core, err = (invocation{minimum: minimum}).openCore(context.Background(), root)
+		core, err = (invocation{minimum: minimum}).openCore(ctx, root)
 		if err != nil {
 			_ = input.Close()
 			return failure("no verified client meets the requirement; run memoh launcher update manually")

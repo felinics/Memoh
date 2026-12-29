@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"net/url"
@@ -31,32 +32,34 @@ const (
 	// ConnectStatusExpired indicates an expired connect token.
 	ConnectStatusExpired = store.EnrollmentStatusExpired
 
+	credentialTokenPrefix = "mc_wk_"
 	enrollmentTokenPrefix = "mc_enr_"
 	maxConnectNameRunes   = 120
 	maxConnectWorkdirLen  = 4096
 	maxConnectOriginLen   = 2048
 
-	issueConnectIPLimit       int64 = 30
-	issueConnectTenantLimit   int64 = 60
-	issueConnectWindow              = 10 * time.Minute
-	redeemConnectIPLimit      int64 = 30
-	redeemConnectTenantLimit  int64 = 60
-	redeemConnectWindow             = 10 * time.Minute
-	bucketIssueConnectIP            = "ws_connect_issue_ip"
-	bucketIssueConnectTenant        = "ws_connect_issue_tenant"
-	bucketRedeemConnectIP           = "ws_connect_redeem_ip"
-	bucketRedeemConnectTenant       = "ws_connect_redeem_tenant"
+	issueConnectIPLimit      int64 = 30
+	issueConnectTenantLimit  int64 = 60
+	connectRateWindow              = 10 * time.Minute
+	redeemConnectIPLimit     int64 = 30
+	redeemConnectTenantLimit int64 = 60
+
+	bucketIssueConnectIP      = "ws_connect_issue_ip"
+	bucketIssueConnectTenant  = "ws_connect_issue_tenant"
+	bucketRedeemConnectIP     = "ws_connect_redeem_ip"
+	bucketRedeemConnectTenant = "ws_connect_redeem_tenant"
 )
 
 // IssuedConnectToken carries a newly issued one-time enrollment token and ready-to-run command.
 type IssuedConnectToken struct {
-	ID           uuid.UUID
-	Token        string
-	ServerOrigin string
-	Command      string
-	ExpiresAt    time.Time
-	Name         string
-	OwnerScope   domain.OwnerScope
+	ID                uuid.UUID
+	Token             string
+	ServerOrigin      string
+	Command           string
+	ExpiresAt         time.Time
+	Name              string
+	OwnerScope        domain.OwnerScope
+	PowerShellCommand string
 }
 
 // ConnectStatus summarizes the lifecycle state of an enrollment token.
@@ -130,7 +133,7 @@ func (s *Service) issueConnectToken(
 		return IssuedConnectToken{}, err
 	}
 	if rateLimit {
-		if limitErr := s.limitPair(ctx, bucketIssueConnectIP, bucketIssueConnectTenant, tenant, issueConnectIPLimit, issueConnectTenantLimit, issueConnectWindow); limitErr != nil {
+		if limitErr := s.limitIssuance(ctx, tenant); limitErr != nil {
 			return IssuedConnectToken{}, limitErr
 		}
 	}
@@ -160,18 +163,17 @@ func (s *Service) issueConnectToken(
 }
 
 func issuedCommand(created store.Enrollment, origin, token, name, workdir string) IssuedConnectToken {
-	command := FormatOneLineConnectCommand(origin, token, name, workdir)
-	if created.OwnerScope == domain.OwnerScopeTenant {
-		command += " --scope tenant"
-	}
+	command := FormatOneLineConnectCommand(origin, token, name, workdir, created.OwnerScope)
+	windows := powerShellCommand(origin, token, name, workdir, created.OwnerScope)
 	return IssuedConnectToken{
-		ID:           created.ID,
-		Token:        token,
-		ServerOrigin: origin,
-		Command:      command,
-		ExpiresAt:    created.ExpiresAt,
-		Name:         created.DisplayName,
-		OwnerScope:   created.OwnerScope,
+		ID:                created.ID,
+		Token:             token,
+		ServerOrigin:      origin,
+		Command:           command,
+		PowerShellCommand: windows,
+		ExpiresAt:         created.ExpiresAt,
+		Name:              created.DisplayName,
+		OwnerScope:        created.OwnerScope,
 	}
 }
 
@@ -245,7 +247,7 @@ func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) 
 		return store.Enrollment{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
 	}
 	ip := iampub.RateIPKey(authctx.ClientMetaFromContext(ctx).ClientIP)
-	if err := s.allowRate(ctx, bucketRedeemConnectIP, ip, redeemConnectIPLimit, redeemConnectWindow); err != nil {
+	if err := s.allowRate(ctx, bucketRedeemConnectIP, ip, redeemConnectIPLimit); err != nil {
 		return store.Enrollment{}, err
 	}
 	token := strings.TrimSpace(rawToken)
@@ -269,10 +271,10 @@ func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) 
 		}
 		return store.Enrollment{}, apperr.Wrap(err, apperr.KindDependency, public.CodeStoreFailed, "workspace connect lookup unavailable").WithRetryable(true)
 	}
-	if rateErr := s.allowRate(ctx, bucketRedeemConnectTenant, found.TenantID.String(), redeemConnectTenantLimit, redeemConnectWindow); rateErr != nil {
+	if rateErr := s.allowRate(ctx, bucketRedeemConnectTenant, found.TenantID.String(), redeemConnectTenantLimit); rateErr != nil {
 		return store.Enrollment{}, rateErr
 	}
-	if tenantErr := s.checkPublicTenant(ctx, found.TenantID); tenantErr != nil {
+	if !s.activeTenant(ctx, found.TenantID) {
 		return store.Enrollment{}, invalidConnectToken()
 	}
 	if found.Status != store.EnrollmentStatusPending || found.Environment != s.environment {
@@ -342,26 +344,39 @@ func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) stri
 	return "workspace-" + locked.ID.String()[:8]
 }
 
-// FormatOneLineConnectCommand builds a POSIX-safe single-line command for connecting a device.
-// The command fetches /connect.sh from serverOrigin, downloads and verifies the memoh binary
-// if needed, and immediately executes `memoh daemon connect`.
-func FormatOneLineConnectCommand(serverOrigin, token, name, workdir string) string {
-	var b strings.Builder
-	b.WriteString("curl -fsSL ")
-	b.WriteString(posixSingleQuote(serverOrigin + "/connect.sh"))
-	b.WriteString(" | sh -s -- --server ")
-	b.WriteString(posixSingleQuote(serverOrigin))
-	b.WriteString(" --token ")
-	b.WriteString(token)
+// FormatOneLineConnectCommand keeps the token out of installer and client argv.
+// Download the entire script before executing it. Its stdin is the token pipe.
+func FormatOneLineConnectCommand(origin, token, name, workdir string, scope domain.OwnerScope) string {
+	cmd := `printf '%s\n' ` + posixSingleQuote(token) + ` | (installer=$(curl -q -fsSL --max-redirs 0 --globoff ` + posixSingleQuote(origin+"/connect.sh") + ` </dev/null) && sh -c "$installer" memoh-setup --server ` + posixSingleQuote(origin)
 	if name != "" {
-		b.WriteString(" --name ")
-		b.WriteString(posixSingleQuote(name))
+		cmd += " --name " + posixSingleQuote(name)
 	}
 	if workdir != "" {
-		b.WriteString(" --workdir ")
-		b.WriteString(posixSingleQuote(workdir))
+		cmd += " --workdir " + posixSingleQuote(workdir)
 	}
-	return b.String()
+	if scope == domain.OwnerScopeTenant {
+		cmd += " --scope tenant"
+	}
+	return cmd + ")"
+}
+
+// PowerShell also treats typographic apostrophes as delimiters. Supply free
+// text as UTF-8 bytes instead of interpolating it into the script.
+func powerShellCommand(origin, token, name, workdir string, scope domain.OwnerScope) string {
+	arg := func(text string) string {
+		return "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(text)) + "')))"
+	}
+	cmd := "'" + token + "' | & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -ErrorAction Stop -Uri '" + origin + "/connect.ps1').Content)) -Server '" + origin + "'"
+	if name != "" {
+		cmd += " -Name " + arg(name)
+	}
+	if workdir != "" {
+		cmd += " -Workdir " + arg(workdir)
+	}
+	if scope == domain.OwnerScopeTenant {
+		cmd += " -Scope tenant"
+	}
+	return cmd
 }
 
 func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {
@@ -374,7 +389,7 @@ func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {
 	}
 	normalized, ok := normalizeConnectOrigin(candidate)
 	if !ok {
-		return "", fieldInvalid("server_origin", apperr.ViolationInvalidFormat, "server_origin must be an http:// or https:// origin")
+		return "", fieldInvalid("server_origin", apperr.ViolationInvalidFormat, "server_origin must use HTTPS or local loopback HTTP")
 	}
 	return normalized, nil
 }
@@ -398,6 +413,10 @@ func normalizeConnectOrigin(raw string) (string, bool) {
 	}
 	defaultPort := "443"
 	if scheme == "http" {
+		ip, _ := netip.ParseAddr(u.Hostname())
+		if host != "localhost" && !ip.IsLoopback() {
+			return "", false
+		}
 		defaultPort = "80"
 	}
 	out := scheme + "://" + host

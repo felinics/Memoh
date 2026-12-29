@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -34,7 +35,9 @@ func TestWindowsRejectsWorkspaceToolBeforeStart(t *testing.T) {
 	}()
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		if runErr := <-done; !errors.Is(runErr, context.Canceled) {
+			t.Errorf("unexpected daemon shutdown: %v", runErr)
+		}
 	})
 
 	conn := srv.WaitConn(t, 0, 10*time.Second)

@@ -5,22 +5,25 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/cli/toolclient"
+	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
 	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 )
 
 const (
-	daemonCmd    = "daemon"
-	daemonRunCmd = "run"
-	launcherCmd  = "launcher"
-	daemonUsage  = "Usage: memoh daemon run | connect | enroll | register | unregister | status"
-	launcherHint = "Use the installed memoh launcher to manage cached executables (memoh launcher --help)."
+	registerCommand = "register"
+	daemonCmd       = "daemon"
+	daemonRunCmd    = "run"
+	launcherCmd     = "launcher"
+	daemonUsage     = "Usage: memoh daemon status | start | stop | restart | register | unregister | run"
+	launcherHint    = "Use the installed memoh launcher to manage cached executables (memoh launcher --help)."
 )
 
 // Run dispatches the unified memoh-core binary across managed PTY tools,
@@ -31,7 +34,7 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 		command = args[0]
 	}
 	// Inside a managed PTY with a tool socket, strictly isolate to toolclient.
-	if _, restricted := os.LookupEnv(toolipc.SocketEnv); restricted {
+	if clientcmd.InTerminal(os.LookupEnv) {
 		return toolclient.RunRoot(context.Background(), args, os.Stdin, stdout, stderr)
 	}
 	// Held processes must reach the release gate before normal startup.
@@ -39,7 +42,7 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 		return proc.RunLaunch(args[1:])
 	}
 	noProfile := os.Getenv(noProfileEnv) == "1"
-	if noProfile && (command == "tool" || command == "ask") {
+	if noProfile && slices.Contains(toolipc.ManagedRoots(), command) {
 		return toolclient.RunRoot(context.Background(), args, os.Stdin, stdout, stderr)
 	}
 	if code, handled := runCoreBuiltin(command, args, noProfile, stdout, stderr); handled {
@@ -56,6 +59,11 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 
 func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stderr io.Writer) (int, bool) {
 	switch command {
+	case setupCommand, unpairCommand:
+		if noProfile || installedLauncher() == "" {
+			return refuseLauncher(stderr), true
+		}
+		return runPairing(command, args[1:], os.Stdin, stdout, stderr), true
 	case daemonCmd:
 		if noProfile {
 			_, _ = fmt.Fprintln(stderr, "memoh: daemon commands cannot run inside a managed terminal session")
@@ -96,23 +104,43 @@ func daemonCommand(args []string, stdout, stderr io.Writer) int {
 			return clikit.ExitOK
 		case daemonRunCmd:
 			return runDaemon(args[1:], os.Stdin, stderr, os.LookupEnv)
-		case "connect", "enroll":
-			return runConnect(args[1:], os.Stdin, stdout, stderr, os.LookupEnv)
-		case "register", "unregister", "status", "__service-run":
-			launcher := installedLauncher()
-			if launcher == "" {
-				return refuseLauncher(stderr)
-			}
-			ctx, stop := daemonContext()
-			defer stop()
-			return service.Run(ctx, launcher, args[0], args[1:], stdout, stderr)
+		}
+		if clientcmd.ServiceAction(args[0]) {
+			return manageStartup(args, stdout, stderr)
 		}
 	}
 	_, _ = fmt.Fprintln(stderr, daemonUsage)
 	return clikit.ExitUsage
 }
 
-// RunTool handles the temporary memoh entry independently of personal clients.
-func RunTool(args []string) int {
-	return toolclient.RunRoot(context.Background(), args, os.Stdin, os.Stdout, os.Stderr)
+func manageStartup(args []string, stdout, stderr io.Writer) int {
+	launcher := installedLauncher()
+	if launcher == "" {
+		return refuseLauncher(stderr)
+	}
+	if !clientcmd.PersonalAccount() {
+		_, _ = fmt.Fprintln(stderr, "memoh: manage startup from your unelevated user account")
+		return clikit.ExitConfig
+	}
+	ctx, stop := daemonContext()
+	defer stop()
+	local, err := localInstallation(launcher)
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	defer local.close()
+	if args[0] == registerCommand || args[0] == "start" || args[0] == "restart" {
+		return local.resumeInstallation(ctx, args, stdout, stderr)
+	}
+	cmd, err := service.Parse(args[0], args[1:])
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	if args[0] == "status" {
+		local.describe(stdout)
+	}
+	if err = local.manage(cmd, ctx, launcher, stdout); err != nil {
+		return daemonFailure(stderr, err)
+	}
+	return clikit.ExitOK
 }

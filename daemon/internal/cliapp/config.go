@@ -1,6 +1,7 @@
 package cliapp
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,11 +11,14 @@ import (
 	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
+	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
+	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 const (
-	appName = "memohd"
+	appName      = "memohd"
+	noProfileEnv = "MEMOH_NO_PROFILE"
 
 	serverEnv    = "MEMOHD_SERVER"
 	workspaceEnv = "MEMOHD_WORKSPACE"
@@ -26,7 +30,7 @@ const (
 	tokenEnv = "MEMOHD_TOKEN"
 
 	maxCredentialBytes = 256
-	credentialHint     = "pipe one machine credential to standard input and close the pipe"
+	startupHint        = "use memoh setup to register the background service"
 
 	// workspaceKey and stateDirKey are the keys in the extra settings of a
 	// profile.
@@ -43,15 +47,43 @@ type config struct {
 	stateDir                       string
 }
 
+// A pipe is an explicit one-shot handoff, including after a verified upgrade.
+// No failure while reading it may fall back to a different saved credential.
+func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, bool, error) {
+	info, err := stdin.Stat()
+	if launcher == "" || (err == nil && info.Mode()&os.ModeNamedPipe != 0) {
+		cfg, loadErr := loadConfig(args, stdin, stderr, lookupEnv)
+		return cfg, true, loadErr
+	}
+	if !clientcmd.PersonalAccount() {
+		return config{}, false, clikit.Configf("run the paired machine from your unelevated user account")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	defer cancel()
+	cfg, err := savedConfig(ctx, args, stderr)
+	return cfg, false, err
+}
+
 // Only non-secret settings come from flags, the environment or a profile.
 func loadConfig(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, error) {
+	cfg, err := daemonSettings(args, stderr, lookupEnv)
+	if err != nil {
+		return config{}, err
+	}
+	if cfg.token, err = readCredential(stdin); err != nil {
+		return config{}, err
+	}
+	return cfg, nil
+}
+
+func daemonSettings(args []string, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, error) {
 	opts, profileName, err := daemonFlags(args, stderr)
 	if err != nil {
 		return config{}, err
 	}
 
 	if _, present := lookupEnv(tokenEnv); present {
-		return config{}, clikit.ConfigWithHint(tokenEnv+" must not be set", credentialHint)
+		return config{}, clikit.ConfigWithHint(tokenEnv+" must not be set", startupHint)
 	}
 	getenv := func(name string) string {
 		value, _ := lookupEnv(name)
@@ -87,32 +119,84 @@ func loadConfig(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(
 		}
 		cfg.stateDir = filepath.Join(configDir, appName)
 	}
-	if cfg.token, err = readCredential(stdin); err != nil {
+	return cfg, nil
+}
+
+// A saved credential is never selected by profile contents. Explicit service
+// arguments also avoid depending on the startup environment of a user service.
+func savedConfig(ctx context.Context, args []string, stderr io.Writer) (config, error) {
+	cfg, profile, err := daemonFlags(args, stderr)
+	if err != nil {
+		return config{}, err
+	}
+	if !clientcmd.CleanEnvironment() || profile != "" {
+		return config{}, clikit.Configf("saved credentials require explicit flags outside a tool session")
+	}
+	if cfg.server, err = pairingOrigin(cfg.server); err != nil {
+		return config{}, err
+	}
+	if cfg.stateDir == "" {
+		base, e := os.UserConfigDir()
+		if e != nil {
+			return config{}, clikit.Configf("cannot locate the daemon state directory")
+		}
+		cfg.stateDir = filepath.Join(base, appName)
+	}
+	cfg.token, err = loadSavedCredential(ctx, cfg.server, cfg.workspaceID, cfg.fileRoot)
+	if err != nil {
 		return config{}, err
 	}
 	return cfg, nil
 }
 
+func loadSavedCredential(ctx context.Context, origin, workspaceID, fileRoot string) (string, error) {
+	target, err := vault.NewTarget(origin, workspaceID)
+	if err != nil {
+		return "", clikit.Configf("set --workspace to the paired workspace ID")
+	}
+	if err = filesystem.CheckCredentialBoundary(fileRoot); err != nil {
+		return "", clikit.Configf("choose an accessible file root separate from the credential directory")
+	}
+	token, err := target.Load(ctx)
+	if err != nil {
+		if errors.Is(err, vault.ErrNotFound) {
+			return "", clikit.ConfigWithHint("machine is not paired with this workspace and connector", startupHint)
+		}
+		return "", clikit.ConfigWithHint("cannot load the saved machine credential", startupHint)
+	}
+	return token, nil
+}
+
+func readCredential(stdin *os.File) (string, error) {
+	token, err := readTokenPipe(stdin, startupHint)
+	if err != nil {
+		return "", err
+	}
+	if !vault.Valid(token) {
+		return "", clikit.ConfigWithHint("invalid machine credential", startupHint)
+	}
+	return token, nil
+}
+
 // Require EOF before serving commands. Never prompt on a terminal or accept
 // a redirected file that a command running as the same user could reopen.
-func readCredential(stdin *os.File) (string, error) {
+func readTokenPipe(stdin *os.File, hint string) (string, error) {
 	info, err := stdin.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return "", clikit.ConfigWithHint("standard input must be a pipe", credentialHint)
+		return "", clikit.ConfigWithHint("standard input must be a pipe", hint)
 	}
 	// Allow one optional LF or CRLF and read one more byte to detect overflow.
 	raw, err := io.ReadAll(io.LimitReader(stdin, maxCredentialBytes+3))
 	closeErr := stdin.Close()
 	if err != nil || closeErr != nil {
-		return "", clikit.ConfigWithHint("cannot read the machine credential", credentialHint)
+		return "", clikit.ConfigWithHint("cannot read the credential", hint)
 	}
 	token := string(raw)
 	if line, ok := strings.CutSuffix(token, "\n"); ok {
 		token = strings.TrimSuffix(line, "\r")
 	}
-	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
-	if !ok || !strings.HasPrefix(prefix, "mc_wk_") || len(token) > maxCredentialBytes {
-		return "", clikit.ConfigWithHint("invalid machine credential", credentialHint)
+	if len(token) > maxCredentialBytes {
+		return "", clikit.ConfigWithHint("credential is too long", hint)
 	}
 	return token, nil
 }
@@ -131,11 +215,11 @@ func daemonFlags(args []string, stderr io.Writer) (config, string, error) {
 		_, _ = fmt.Fprintf(stderr, "Usage of %s:\n", appName)
 		fs.SetOutput(stderr)
 		fs.PrintDefaults()
-		_, _ = fmt.Fprintf(stderr, "At startup, %s.\n", credentialHint)
+		_, _ = fmt.Fprintf(stderr, "At startup, %s.\n", startupHint)
 		return config{}, "", err
 	} else if err != nil {
 		// The flag parser can quote the rejected value in its error.
-		if strings.Contains(err.Error(), "mc_wk_") {
+		if strings.Contains(err.Error(), "mc_wk_") || strings.Contains(err.Error(), "mc_enr_") {
 			return config{}, "", clikit.Usagef("invalid daemon option; see memoh daemon run --help")
 		}
 		return config{}, "", clikit.Usagef("%v", err)
@@ -156,7 +240,7 @@ func loadProfile(name string, file *clikit.Store) (*clikit.Profile, error) {
 	// A command can read every profile in this file, even with mode 0600.
 	for _, p := range stored.Profiles {
 		if p != nil && p.Token != "" {
-			return nil, clikit.ConfigWithHint("remove stored credentials from all daemon profiles", credentialHint)
+			return nil, clikit.ConfigWithHint("remove stored credentials from all daemon profiles", startupHint)
 		}
 	}
 	profile, ok := stored.LookupProfile(name)

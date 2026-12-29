@@ -44,6 +44,7 @@ func connectIntent(req public.WorkspaceConnectRequest, owner store.TurnOwner, sn
 			return public.WorkspaceConnectRequest{}, denied()
 		}
 		req.ActorID, req.Name, req.Workdir = owner.ActorID, args.Name, args.Workdir
+		req.PowerShell = args.PowerShell
 		return req, nil
 	}
 	return public.WorkspaceConnectRequest{}, denied()
