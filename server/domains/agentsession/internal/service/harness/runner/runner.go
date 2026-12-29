@@ -22,6 +22,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -56,6 +57,9 @@ type Option func(*Runner)
 
 type leaseReleaseContext struct{ context.Context }
 
+// MCPSummaryLoader loads lightweight enabled MCP server summaries for ContextPrefix injection.
+type MCPSummaryLoader func(ctx context.Context, tenantID, userID uuid.UUID) ([]mcppub.ServerSummary, error)
+
 // Runner owns executions independently of River job contexts and RPC streams.
 type Runner struct {
 	pool                   db.TenantTransactor
@@ -66,6 +70,7 @@ type Runner struct {
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
 	mediaStore             *media.Store
 	acpBridge              public.ACPBridge
+	mcpSummaryLoader       MCPSummaryLoader
 	turns                  *store.TurnStore
 	enqueue                domain.WakeupHandler
 	events                 *eventbus.AgentEventBus
@@ -113,6 +118,7 @@ type turn struct {
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
 	mediaStore             *media.Store
 	acpBridge              public.ACPBridge
+	mcpSummaryLoader       MCPSummaryLoader
 	sessionActorOverride   uuid.UUID
 	turns                  *store.TurnStore
 	wakePending            func(context.Context, store.TurnKey)
@@ -218,6 +224,13 @@ func WithACPBridge(bridge public.ACPBridge) Option {
 		if bridge != nil {
 			r.acpBridge = bridge
 		}
+	}
+}
+
+// WithMCPSummaryLoader attaches a lightweight loader for enabled MCP server summaries in ContextPrefix.
+func WithMCPSummaryLoader(loader MCPSummaryLoader) Option {
+	return func(r *Runner) {
+		r.mcpSummaryLoader = loader
 	}
 }
 
@@ -515,6 +528,7 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		workspaceConnectIssuer: r.workspaceConnectIssuer,
 		mediaStore:             r.mediaStore,
 		acpBridge:              r.acpBridge,
+		mcpSummaryLoader:       r.mcpSummaryLoader,
 		events:                 r.events,
 		timeouts:               r.timeouts,
 		scheduleExecutionWaits: r.scheduleExecutionWaits,

@@ -217,8 +217,8 @@ func TestModuleCustomerRPCSurfaces(t *testing.T) {
 		agentsessionv1connect.AgentScheduleServiceName,
 		llmrequestsv1connect.LlmProviderServiceName,
 	}
-	streams := []string{agentsessionv1connect.AgentStreamServiceName}
-	combined := slices.Concat(business, streams)
+	connector := []string{agentsessionv1connect.AgentStreamServiceName, agentsessionv1connect.McpServiceName}
+	combined := slices.Concat(business, connector)
 	slices.Sort(combined)
 	for _, tc := range []struct {
 		name string
@@ -227,7 +227,7 @@ func TestModuleCustomerRPCSurfaces(t *testing.T) {
 	}{
 		{"single process", agentsession.Dependencies{}, combined},
 		{"business API", agentsession.Dependencies{Role: app.RoleBusinessAPI}, business},
-		{"client connector", agentsession.Dependencies{Role: app.RoleClientConnector}, streams},
+		{"client connector", agentsession.Dependencies{Role: app.RoleClientConnector}, connector},
 		{"conflicting roles", agentsession.Dependencies{Role: app.RoleBusinessAPI | app.RoleClientConnector}, nil},
 		{"connector as worker", agentsession.Dependencies{Role: app.RoleClientConnector, Worker: true}, nil},
 		{"business API as worker", agentsession.Dependencies{Role: app.RoleBusinessAPI, Worker: true}, nil},
@@ -271,6 +271,15 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 		agentsessionv1connect.AgentObservationServiceQuerySessionSQLProcedure,
 		agentsessionv1connect.AgentScheduleServiceListSchedulesProcedure,
 		agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure,
+		agentsessionv1connect.McpServiceListMcpServersProcedure,
+		agentsessionv1connect.McpServiceGetMcpServerProcedure,
+		agentsessionv1connect.McpServiceCreateMcpServerProcedure,
+		agentsessionv1connect.McpServiceUpdateMcpServerProcedure,
+		agentsessionv1connect.McpServiceDeleteMcpServerProcedure,
+		agentsessionv1connect.McpServiceSetMcpServerEnabledProcedure,
+		agentsessionv1connect.McpServiceReconnectMcpServerProcedure,
+		agentsessionv1connect.McpServiceTransferMcpServerScopeProcedure,
+		agentsessionv1connect.McpServiceCallMcpToolProcedure,
 		llmrequestsv1connect.LlmProviderServiceCreateProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceGetProviderProcedure,
 		llmrequestsv1connect.LlmProviderServiceListProvidersProcedure,
@@ -287,7 +296,8 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 		if strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentChatServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentScheduleServiceName+"/") ||
 			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentStreamServiceName+"/") ||
-			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") {
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.AgentObservationServiceName+"/") ||
+			strings.HasPrefix(p.Procedure, "/"+agentsessionv1connect.McpServiceName+"/") {
 			if p.Plane != commonv1.Plane_PLANE_CUSTOMER || p.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
 				p.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT || p.Permission != public.PermChatUse || !p.AllowMachine {
 				t.Errorf("unexpected conversation authorization: %+v", p)

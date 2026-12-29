@@ -54,13 +54,18 @@ type Request struct {
 	ReplaceACPConfigOverrides                                bool
 	Timeout                                                  *int64
 	Events                                                   []string
+	MCPServer, MCPTool, MCPScope, MCPTargetScope             string
+	MCPURL, MCPBearer                                        string
+	MCPHeaders, MCPEnvVars                                   []string
+	MCPDisabled                                              bool
 }
 
 // HasSideEffects reports whether losing the receipt leaves an operation in
 // doubt. Every write command and live provider probe can take effect remotely.
 func (r *Request) HasSideEffects() bool {
 	switch r.Path {
-	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete, acpClientTransfer:
+	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete, acpClientTransfer,
+		MCPAdd, MCPRemove, MCPEnable, MCPDisable, MCPReconnect, MCPTransferScope, MCPToolCall:
 		return true
 	default:
 		return isWritePath(r.Path)
@@ -109,6 +114,8 @@ func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
 		node.Flags, node.Run = c.flags, run
 		if c.takesID() {
 			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
+		} else if c.takesServer() {
+			node.Args = []clikit.ArgSpec{{Name: "server", Required: true}}
 		}
 	}
 	return app
@@ -154,10 +161,12 @@ func bind(inv *clikit.Invocation) Request {
 		Timeout:                   optional(inv, timeoutFlag, inv.Int64),
 		Events:                    inv.Strings(eventFlag),
 	}
-	if acpID := strings.TrimSpace(inv.String(acpClientFlag)); acpID != "" {
-		if req.Provider == "" {
-			req.Provider = acpID
-		}
+	if IsMCPPath(req.Path) {
+		req.bindMCP(inv)
+		return req
+	}
+	if req.Provider == "" {
+		req.Provider = strings.TrimSpace(inv.String(acpClientFlag))
 	}
 	if len(inv.Args) != 0 {
 		req.ScheduleID = inv.Args[0]
@@ -171,10 +180,7 @@ func bind(inv *clikit.Invocation) Request {
 	if inv.FlagSet(mediaFlag) && req.File == "" {
 		req.File = inv.String(mediaFlag)
 	}
-	if req.Path == ProviderTest {
-		req.Model = strings.TrimSpace(req.Model)
-	}
-	if req.Path == acpClientAdd {
+	if req.Path == ProviderTest || req.Path == acpClientAdd {
 		req.Model = strings.TrimSpace(req.Model)
 	}
 	return req
@@ -186,7 +192,7 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 			return errInvalid
 		}
 	}
-	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() || !r.validEventAwait(inv) {
+	if !r.validIDs() || !r.validSettings() || !r.validRange() || !r.validPage(inv) || !r.validSchedule() || !r.validEventAwait(inv) || !r.validMCP(inv) {
 		return errInvalid
 	}
 	if err := r.validateACPFlags(inv); err != nil {
@@ -243,6 +249,49 @@ func (r *Request) parseACPConfigFlag(raw []string) error {
 	}
 	r.ACPConfigOverrides = overrides
 	return nil
+}
+
+func (r *Request) bindMCP(inv *clikit.Invocation) {
+	r.MCPServer = strings.TrimSpace(inv.String(serverFlag))
+	if len(inv.Args) != 0 {
+		r.MCPServer = strings.TrimSpace(inv.Args[0])
+	}
+	r.MCPTool = strings.TrimSpace(inv.String(toolFlag))
+	r.MCPScope, r.MCPTargetScope = r.Scope, r.TargetScope
+	r.MCPURL = strings.TrimSpace(inv.String(urlFlag))
+	r.MCPBearer = inv.String(bearerFlag)
+	r.MCPHeaders, r.MCPEnvVars = inv.Strings(headerFlag), inv.Strings(envVarFlag)
+	r.MCPDisabled = inv.Bool(disabledFlag)
+	r.Message = inv.String(jsonFlag)
+}
+
+func (r *Request) validMCP(inv *clikit.Invocation) bool {
+	if !IsMCPPath(r.Path) {
+		return true
+	}
+	switch r.Path {
+	case MCPStatus, MCPRemove, MCPEnable, MCPDisable, MCPReconnect, MCPToolHelp:
+		return r.MCPServer != ""
+	case MCPTransferScope:
+		return r.MCPServer != "" && r.MCPTargetScope != "" && validScopeValue(r.MCPTargetScope)
+	case MCPAdd:
+		return r.validMCPAdd()
+	case MCPToolCall:
+		return r.MCPServer != "" && r.MCPTool != "" && (!inv.FlagSet(jsonFlag) || !inv.FlagSet(fileFlag))
+	default:
+		return true
+	}
+}
+
+func (r *Request) validMCPAdd() bool {
+	if r.MCPServer == "" {
+		return false
+	}
+	if r.MCPURL != "" {
+		return r.Env == "" && r.Command == "" && len(r.Args) == 0 && r.Cwd == "" && len(r.MCPEnvVars) == 0
+	}
+	prefix, _, err := typeid.ParseAny(r.Env)
+	return err == nil && prefix == "wks" && r.Command != "" && r.MCPBearer == "" && len(r.MCPHeaders) == 0
 }
 
 func (r *Request) validEventAwait(inv *clikit.Invocation) bool {

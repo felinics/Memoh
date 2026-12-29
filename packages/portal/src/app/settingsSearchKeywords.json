@@ -97,6 +97,19 @@
     "チームから退出"
   ],
   "providers.overview": ["provider", "models", "LLM", "模型", "服务商", "模型提供商", "モデル", "プロバイダー"],
+  "mcp.overview": [
+    "mcp",
+    "tools",
+    "tool",
+    "server",
+    "stdio",
+    "streamable http",
+    "工具",
+    "工具服务",
+    "MCP 服务器",
+    "ツール",
+    "MCP サーバー"
+  ],
   "schedules.overview": ["schedule", "reminder", "cron", "日程", "定时任务", "提醒", "スケジュール", "リマインダー"],
   "workspaces.overview": [
     "workspaces",

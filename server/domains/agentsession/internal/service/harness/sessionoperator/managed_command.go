@@ -51,8 +51,11 @@ var _ op.ManagedCommands = (*Operator)(nil)
 // ToolService checks the member's live permissions before use and delivery.
 func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
 	timeout := managedAskTimeout
-	if req.Path == managedEventAwait {
+	switch req.Path {
+	case managedEventAwait:
 		timeout = managedAskWaitTimeout
+	case managedMCPAdd, managedMCPEnable, managedMCPReconnect, managedMCPToolCall:
+		timeout = toolipc.MCPTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -71,12 +74,20 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	if err != nil {
 		return nil, err
 	}
+	return s.dispatchManaged(ctx, caller, view, req)
+}
+
+func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	switch req.Path {
 	case managedEventAwait:
 		return s.managedEventAwait(ctx, caller, view, req)
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
 		managedACPClientList, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
 		return s.managedProvider(ctx, caller, req)
+	case managedMCPList, managedMCPStatus, managedMCPAdd, managedMCPRemove,
+		managedMCPEnable, managedMCPDisable, managedMCPReconnect, managedMCPTransferScope,
+		managedMCPToolHelp, managedMCPToolCall:
+		return s.managedMCP(ctx, caller, req)
 	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.managedSchedule(ctx, caller, view, req)
 	case managedList, managedSQL, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:

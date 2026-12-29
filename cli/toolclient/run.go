@@ -57,11 +57,12 @@ type bearerTransport struct {
 }
 
 type invocation struct {
-	args     []string
-	path     string
-	unknown  string
-	filePath string
-	wait     bool
+	args       []string
+	path       string
+	unknown    string
+	filePath   string
+	wait       bool
+	mcpNetwork bool
 }
 
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -144,13 +145,17 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 	if agentcli.IsEventAwait(req.Path) {
 		call.wait = true
 	}
-	if agentcli.IsSubmit(req.Path) {
-		if req.File != "" {
-			resolveSubmitFileArg(call.args)
+	if agentcli.IsMCPNetworkPath(req.Path) {
+		call.mcpNetwork = true
+	}
+	if req.File != "" {
+		if agentcli.IsSubmit(req.Path) {
+			// The server reads submit attachments relative to the terminal's working directory.
+			rewriteFileArg(call.args, absolutizeLocalPath(req.File))
+		} else {
+			call.filePath = req.File
+			rewriteFileArg(call.args, "-")
 		}
-	} else if req.File != "" {
-		call.filePath = req.File
-		rewriteFileArg(call.args)
 	}
 	if req.HasSideEffects() {
 		call.unknown = toolipc.CommandOutcomeUnknown
@@ -158,23 +163,24 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 	return call, nil
 }
 
-// resolveSubmitFileArg resolves relative workspace paths against the shell's current
-// directory so server-side workspace reads honor cd inside the terminal.
-func resolveSubmitFileArg(args []string) {
-	for i := range args {
+// On validated managed commands accepting --file or --media, every flag takes
+// a value. Skip separate values even when they look like another flag.
+func rewriteFileArg(args []string, replacement string) {
+	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
 			return
 		}
-		switch {
-		case (args[i] == fileFlag || args[i] == mediaFlag) && i+1 < len(args):
-			args[i+1] = absolutizeLocalPath(args[i+1])
+		name, _, inline := strings.Cut(args[i], "=")
+		if name == fileFlag || name == mediaFlag {
+			if inline {
+				args[i] = name + "=" + replacement
+			} else {
+				args[i+1] = replacement
+			}
 			return
-		case strings.HasPrefix(args[i], fileFlag+"="):
-			args[i] = fileFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], fileFlag+"="))
-			return
-		case strings.HasPrefix(args[i], mediaFlag+"="):
-			args[i] = mediaFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], mediaFlag+"="))
-			return
+		}
+		if !inline && strings.HasPrefix(name, "-") {
+			i++
 		}
 	}
 }
@@ -221,28 +227,15 @@ func scanAskCreate(flags []string) (string, bool) {
 	return filePath, wait
 }
 
-func rewriteFileArg(args []string) {
-	for i := range args {
-		if args[i] == "--" {
-			return
-		}
-		if args[i] == fileFlag && i+1 < len(args) {
-			args[i+1] = "-"
-			return
-		}
-		if strings.HasPrefix(args[i], fileFlag+"=") {
-			args[i] = fileFlag + "=-"
-			return
-		}
-	}
-}
-
 func discoveryArgs(args []string) []string {
 	if helpOnly(args) {
 		return []string{helpFlag}
 	}
 	if slices.Equal(args, []string{listCommand}) || slices.Equal(args, []string{listCommand, "--json"}) {
 		return args
+	}
+	if dynamic, ok := agentcli.TranslateDynamicToolArgs(args); ok {
+		return dynamic
 	}
 	if args[0] != helpCommand {
 		return nil
@@ -303,6 +296,8 @@ func run(
 	rpcTimeout := toolipc.Timeout
 	if call.wait {
 		rpcTimeout = toolipc.AskWaitTimeout
+	} else if call.mcpNetwork {
+		rpcTimeout = toolipc.MCPTimeout
 	}
 	rpcCtx, rpcCancel := context.WithTimeout(ctx, rpcTimeout)
 	defer rpcCancel()

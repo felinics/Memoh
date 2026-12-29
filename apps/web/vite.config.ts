@@ -103,6 +103,7 @@ export default defineConfig(({ mode }) => {
     '^/memoh\\.workspace\\.v1\\.ToolService/Run(?:\\?|$)': { target: connectorTarget, changeOrigin: true },
     '^/memoh\\.workspace\\.link\\.v1\\.LinkService/': { target: connectorTarget, changeOrigin: true, ws: true },
     '^/memoh\\.agentsession\\.v1\\.AgentStreamService/': { target: connectorTarget, changeOrigin: true },
+    '^/memoh\\.agentsession\\.v1\\.McpService/': { target: connectorTarget, changeOrigin: true },
     '^/memoh\\.': { target: publicTarget, changeOrigin: true },
     '/auth/': { target: publicTarget, changeOrigin: true },
     '/.well-known/': { target: publicTarget, changeOrigin: true },

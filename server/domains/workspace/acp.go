@@ -11,7 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	linktransport "github.com/felinics/memoh/v2/server/domains/workspace/internal/transport/link"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 )
 
@@ -74,17 +74,39 @@ func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (se
 	if req.TenantID == uuid.Nil() || req.ActorID == uuid.Nil() || req.WorkspaceID.IsZero() {
 		return nil, shared.Forbidden()
 	}
-	base := m.processes.Base
-	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: req.ActorID}
-	var reg domain.Registration
-	if err := base.AccessTx(ctx, req.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		var accessErr error
-		reg, accessErr = base.ClientWorkspaceAccess(txCtx, tx, req.WorkspaceID, &access)
-		return accessErr
-	}); err != nil {
+	caller, err := stdioCaller(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	reg, err := m.processes.ActiveRegistration(ctx, req.TenantID, req.WorkspaceID, caller)
+	if err != nil {
 		return nil, err
 	}
 	return m.link.OpenACPWithTool(ctx, req, m.mintACPToolOptions(ctx, req, reg.AccessRevision))
+}
+
+// A worker has no login. ToolService verifies the execution and supplies its
+// original member; a direct customer must also hold the workspace grant.
+func stdioCaller(ctx context.Context, req sessionpub.ACPOpenRequest) (domain.Caller, error) {
+	ac, authenticated := authctx.FromContext(ctx)
+	if !authenticated {
+		return domain.Caller{MemberID: req.ActorID, Session: true}, nil
+	}
+	if ac.TenantID != req.TenantID || ac.TenantSuspended {
+		return domain.Caller{}, shared.Forbidden()
+	}
+	if ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialMachine &&
+		ac.ActorID != uuid.Nil() && ac.CredentialID == "tool:"+public.ExecutionIDFromUUID(ac.ActorID).String() &&
+		len(ac.Permissions) == 1 && ac.Permissions[0] == public.PermTool && req.SessionID.IsZero() {
+		return domain.Caller{MemberID: req.ActorID}, nil
+	}
+	if !ac.IsCustomerActor() || ac.ActorID != req.ActorID {
+		return domain.Caller{}, shared.Forbidden()
+	}
+	if err := authctx.AuthorizeTenant(ctx, true, public.PermUse); err != nil {
+		return domain.Caller{}, err
+	}
+	return domain.Caller{MemberID: ac.ActorID, Session: ac.Plane == authctx.PlaneCustomer}, nil
 }
 
 func (m *Module) mintACPToolOptions(ctx context.Context, req sessionpub.ACPOpenRequest, accessRevision int64) linktransport.ACPToolOptions {

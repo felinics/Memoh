@@ -39,6 +39,8 @@ const (
 	CredentialSize = 32
 	// Timeout bounds one local IPC exchange and tool RPC call.
 	Timeout = 5 * time.Second
+	// MCPTimeout bounds an MCP discovery, reconnect, or on-demand tool call RPC.
+	MCPTimeout = 75 * time.Second
 	// AskWaitTimeout bounds a blocking ask wait RPC call.
 	AskWaitTimeout = 30 * time.Minute
 	// MaxArgs limits the argument count passed after tool.

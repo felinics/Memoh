@@ -80,8 +80,8 @@ rc=0
 memoh schedule list 2>denied-schedule || rc=$?
 test "$rc" -eq 77
 exec memoh tool list 2>denied`
-	const merged = "acp\nagent\nask\nevent\nhelp\nlist\nprovider\nschedule\nsession\nusage=64\noverride=64\ninvalid=65\n" +
-		`["acp","agent","ask","event","help","list","provider","schedule","session"]` + "\n"
+	const merged = "acp\nagent\nask\nevent\nhelp\nlist\nmcp\nprovider\nschedule\nsession\nusage=64\noverride=64\ninvalid=65\n" +
+		`["acp","agent","ask","event","help","list","mcp","provider","schedule","session"]` + "\n"
 	model := &workspaceOperationModel{
 		t: t, toolCLI: true, answer: "The original command lost tool access.",
 		startArgs: fmt.Sprintf(`{"script":%q,"name":"check","yield_time_ms":0}`, script),

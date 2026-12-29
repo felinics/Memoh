@@ -417,7 +417,7 @@ The keyring protects forwarded requests and replies. If you omit it, the server 
 When rotating explicit keys, use a new `key_id`. Keep the old key in `previous_keys` until all nodes switch and pending requests finish.
 
 Use matching versions of the server, workers, `memohd`, portal, SDKs and other clients.
-Route the entire `ProcessControlService` and `ToolService/Run` to the same listener. Do not rewrite their paths.
+Route `ProcessControlService`, `ToolService/Run` and all of `memoh.agentsession.v1.McpService` to the listener that handles the daemon link. Do not rewrite their paths.
 The server and daemon require [Link v8](../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for identity lookup and the WebSocket handshake.
 Incompatible peers disconnect before `Hello`. Upgrade both ends together.
 
@@ -443,6 +443,7 @@ Disable buffering and set the idle timeout above the heartbeat interval.
 | Machine connection | Allow upgrades on `GET /memoh.workspace.link.v1.LinkService/Connect`. Preserve `Authorization` and do not redirect the request. |
 | Process requests | Forward unary `ProcessControlService` calls as HTTP. Disable retries for starts and input. |
 | Terminal tools | Forward `POST /memoh.workspace.v1.ToolService/Run` as HTTP. Preserve `Authorization`, forbid redirects, and disable retries. |
+| MCP | Forward all management and tool calls as HTTP, including those for HTTP servers. Stdio servers need the daemon link. Disable retries for tool calls. |
 | Pairing calls | Forward `WorkspacePairingService` calls to the business API over HTTPS. Disable retries for start, poll, cancel, and approve. |
 
 If you terminate TLS at the proxy, set `X-Forwarded-Proto` to the external scheme.
@@ -633,7 +634,7 @@ For a direct start, the first command prints `help` and `list` on separate lines
 Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
 
 `memoh tool list` shows groups, not every operation. Use `memoh tool help` to check the exact commands.
-With all features and permissions, `memoh tool list --json` returns `["acp","agent","ask","event","help","list","provider","schedule","session"]`.
+With all features and permissions, `memoh tool list --json` returns `["acp","agent","ask","event","help","list","mcp","provider","schedule","session"]` (plus any enabled mountable MCP server names).
 The server checks the client feature set and current permissions before running a command and again before returning its result.
 Agent commands require `agentsession:chat:use` and a verified execution in the original conversation, workspace, and history revision.
 
@@ -647,12 +648,36 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 | `memoh provider test` | A live probe requires `llmrequests:providers:write`, independently of read access. | Provider ID and success flag. |
 | `memoh ask` | Create a question or check its status in the original conversation. | IDs and status, not questions or answers. |
 | `memoh schedule` | Create, list, update, or delete schedules for the original conversation. | IDs and timing or deletion status, not descriptions or messages. Saving a schedule does not enable automatic delivery. |
+| `memoh mcp` | Manage your personal servers. Managing team servers and transferring scope require `llmrequests:providers:write`. | Server status and tool summaries, not connection settings. |
+| `memoh tool SERVER TOOL` | Call a discovered tool on an enabled server. | The tool result is visible to terminal viewers. |
 
 If an operation accepts `--agent`, omit it or specify the original conversation UUID, except when creating a conversation.
 `admitted` confirms acceptance, not persistence or completion. `cancel_requested` does not confirm that the turn stopped.
 Use `memoh agent status --check-message-id` to check submitted text in the original conversation, not control results.
 
 `memoh provider models list` shows capabilities and default flags for HTTP models. For ACP, it reports model option availability and choice count.
+
+### Configure and use MCP servers
+
+Open **Settings → MCP servers** or use the signed-in CLI. Use a public HTTPS endpoint for Streamable HTTP. Private model proxy settings do not relax this restriction. For stdio, the connected machine runs the configured executable on each discovery and call. Use a trusted workspace and command.
+
+```sh
+memoh mcp add docs --url https://example.org/mcp
+memoh mcp add local-docs --env "$WORKSPACE_ID" --command docs-mcp --cwd .
+memoh mcp list
+memoh mcp status docs
+memoh mcp reconnect docs
+memoh tool list
+memoh tool docs --help
+memoh tool docs search --help
+memoh tool docs search --args '{"query":"release"}'
+```
+
+In a managed agent terminal, use `--json '{"query":"release"}'` instead of `--args`. Both modes accept `--file PATH`. Inspect the tool schema before calling it. A tool may change remote data; if the outcome is unknown, check the remote state before retrying.
+
+Use the settings form to supply bearer tokens, header values or subprocess environment variables. Keep secrets out of URLs, command arguments and terminal history. The server encrypts credentials with the configured provider keyring. OAuth fields reserve client metadata; they do not run an authorization flow.
+
+Servers default to personal scope for signed-in users. `memoh mcp transfer-scope docs --target-scope tenant` lets team members use the server with its saved credentials. Use `--scope user` or `--scope tenant` when names overlap. Disable a server with `memoh mcp disable docs`, restore it with `memoh mcp enable docs`, or delete its configuration and catalog with `memoh mcp remove docs`.
 An array position is not a model ID. Omit `--model` or use a known ID.
 
 If `ask` appears in the list, run `memoh ask --help` for the form format. Use a fresh message ID for each new question.

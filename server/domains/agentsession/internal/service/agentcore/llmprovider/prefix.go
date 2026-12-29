@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 )
 
 // Preserve Markdown line breaks in documents, but keep labels on a single line.
@@ -28,6 +29,9 @@ var (
 func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	canRun := s.offers(string(domain.PendingCallKindStartExecution))
 	w := view.Workspace
+	if !canRun || !w.CLI || !w.CanAgent {
+		view.MCPServers = nil
+	}
 	var b strings.Builder
 	if canRun && w.CLI {
 		b.WriteString("<tool_cli_instructions>\n")
@@ -41,7 +45,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
-		s.writeEnvironmentContext(&b, "", "", nil, nil, nil, false, view.SessionName, false)
+		s.writeEnvironmentContext(&b, "", "", nil, nil, nil, view.MCPServers, false, view.SessionName, false)
 		return b.String()
 	}
 	label := fieldText.Replace(w.Name)
@@ -58,7 +62,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 			writeInstructions(&b, label, p.Instructions)
 		}
 	}
-	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, view.MCPServers, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
 	return b.String()
 }
 
@@ -67,6 +71,7 @@ func (s *step) writeEnvironmentContext(
 	label, cwd string,
 	interpreters, customScripts []string,
 	catalog *public.WorkspaceCatalog,
+	mcpServers []mcppub.ServerSummary,
 	canRun bool,
 	sessionName string,
 	incomplete bool,
@@ -92,6 +97,9 @@ func (s *step) writeEnvironmentContext(
 	if canRun && catalog != nil && len(catalog.Workspaces) > 0 {
 		writeWorkspaceCatalog(b, catalog.Workspaces)
 	}
+	if len(mcpServers) > 0 {
+		writeMCPServerSummaries(b, mcpServers)
+	}
 	now := s.currentTime()
 	fmt.Fprintf(b, "  <current_date>%s</current_date>\n", now.Format(time.DateOnly))
 	fmt.Fprintf(b, "  <timezone>%s</timezone>\n", fieldText.Replace(timezoneName(now)))
@@ -102,6 +110,28 @@ func (s *step) writeEnvironmentContext(
 		b.WriteString("  <notice>Project context is incomplete. Missing entries do not imply that files are absent.</notice>\n")
 	}
 	b.WriteString("</environment_context>")
+}
+
+func writeMCPServerSummaries(b *strings.Builder, servers []mcppub.ServerSummary) {
+	b.WriteString("  <mcp_servers>\n")
+	for _, srv := range servers[:min(len(servers), 16)] {
+		fmt.Fprintf(
+			b,
+			"    <server name=\"%s\" scope=\"%s\" transport=\"%s\" status=\"%s\" tools=\"%d\"",
+			attrText.Replace(srv.Name),
+			attrText.Replace(string(srv.OwnerScope)),
+			attrText.Replace(string(srv.Transport)),
+			attrText.Replace(string(srv.Status)),
+			srv.ToolCount,
+		)
+		if desc := strings.TrimSpace(srv.Description); desc != "" {
+			text := []rune(strings.Join(strings.Fields(desc), " "))
+			fmt.Fprintf(b, ">%s</server>\n", fieldText.Replace(string(text[:min(len(text), 80)])))
+		} else {
+			b.WriteString("/>\n")
+		}
+	}
+	b.WriteString("  </mcp_servers>\n")
 }
 
 func writeWorkspaceCatalog(b *strings.Builder, workspaces []public.WorkspaceCatalogEntry) {

@@ -47,6 +47,9 @@ type Command struct {
 	Before func(ctx context.Context, inv *Invocation) error
 	// Run executes a leaf command.
 	Run func(ctx context.Context, inv *Invocation) error
+	// HelpArgs handles help for positional arguments without executing Before or Run.
+	// With no arguments, help always shows the static command description.
+	HelpArgs func(ctx context.Context, inv *Invocation) error
 	// Subcommands are the child commands of a group node.
 	Subcommands []*Command
 	// Hidden omits the command from help listings and default schema indexes.
@@ -382,6 +385,9 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 	if err != nil {
 		return nil, err
 	}
+	if cmd.HelpArgs != nil && len(positional) > 0 && (res.helpRequested || pf.boolVal(flagHelp)) {
+		return a.argumentHelp(ctx, res, cmd, positional, pf)
+	}
 	handled, err := a.handleSpecialModes(res, cmd, cmdFlags, globalFlags, pf, prescan)
 	if handled || err != nil {
 		return nil, err
@@ -400,6 +406,17 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 		return nil, err
 	}
 	return inv, a.runChain(ctx, res.chain, inv)
+}
+
+func (a *App) argumentHelp(ctx context.Context, res resolvedCommand, cmd *Command, positional []string, pf *parsedFlags) (*Invocation, error) {
+	if err := validatePositionalArgs(cmd, positional, a.Strict); err != nil {
+		return nil, err
+	}
+	inv, err := a.buildInvocation(res.path, cmd, positional, pf)
+	if err != nil {
+		return nil, err
+	}
+	return inv, cmd.HelpArgs(ctx, inv)
 }
 
 func (a *App) handleSpecialModes(

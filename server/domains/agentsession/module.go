@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/schedule"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	mcpsvc "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/mcp"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -31,6 +32,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -126,6 +128,7 @@ type Module struct {
 	tenantTx                 db.TenantTransactor
 	clientSvc                *client.Service
 	providerSvc              llm.Service
+	mcpSvc                   *mcpsvc.Service
 	operator                 sessionoperator.Service
 	managedAsks              sessionoperator.ManagedAsks
 	schedules                *schedule.Service
@@ -160,10 +163,11 @@ type (
 	managedAskPort struct {
 		sessionoperator.ManagedAsks
 		sessionoperator.ManagedCommands
+		sessionoperator.ManagedMCPDirectory
 	}
 )
 
-func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*client.Service, llm.Service) {
+func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*client.Service, llm.Service, *mcpsvc.Service) {
 	keyring := deps.Keyring
 	if keyring == nil {
 		kr, _, err := resolved.BuildKeyring()
@@ -194,13 +198,7 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		ProbeTimeout:               resolved.RequestTimeout,
 		Logger:                     deps.Logger,
 	})
-	acpEnvDir := deps.ACPEnvDirectory
-	if acpEnvDir == nil {
-		if dir, ok := deps.ACPBridge.(public.ACPEnvironmentDirectory); ok {
-			acpEnvDir = dir
-		}
-	}
-	return clientSvc, provider.New(provider.Options{
+	providerSvc := provider.New(provider.Options{
 		DefaultPageSize:            resolved.DefaultPageSize,
 		MaxPageSize:                resolved.MaxPageSize,
 		AllowInsecureCustomBaseURL: resolved.AllowInsecureCustomBaseURL,
@@ -211,7 +209,7 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		CursorSealer:    deps.CursorSealer,
 		Prober:          clientSvc,
 		ACPBridge:       deps.ACPBridge,
-		ACPEnvDirectory: acpEnvDir,
+		ACPEnvDirectory: acpDirectory(deps),
 		FetchModels:     client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
 		FillWindows: func(ctx context.Context, source string, catalog []llm.ModelSpec) (int32, error) {
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
@@ -220,6 +218,30 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		OnProviderChanged: clientSvc.InvalidateProvider,
 		Logger:            deps.Logger,
 		Now:               deps.Now,
+	})
+	return clientSvc, providerSvc, newMCPService(deps, st, keyring)
+}
+
+func acpDirectory(deps Dependencies) public.ACPEnvironmentDirectory {
+	if deps.ACPEnvDirectory != nil {
+		return deps.ACPEnvDirectory
+	}
+	dir, _ := deps.ACPBridge.(public.ACPEnvironmentDirectory)
+	return dir
+}
+
+func newMCPService(deps Dependencies, st *store.Store, keyring *crypto.Keyring) *mcpsvc.Service {
+	// Unlike administrator-configured models, personal servers are untrusted
+	// even when a deployment allows private model proxies.
+	return mcpsvc.New(mcpsvc.Options{}, mcpsvc.Dependencies{
+		TenantTx:       deps.TenantTx,
+		Store:          st,
+		Keyring:        keyring,
+		ACPBridge:      deps.ACPBridge,
+		MeterProvider:  deps.MeterProvider,
+		TracerProvider: deps.TracerProvider,
+		Logger:         deps.Logger,
+		Now:            deps.Now,
 	})
 }
 
@@ -275,8 +297,9 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
 		WithManagedProviders(m.providerSvc).
+		WithManagedMCP(m.mcpSvc).
 		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now)
-	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed}
+	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed, ManagedMCPDirectory: managed}
 	drainCustomer, drainManaged := m.drainObservers, managed.BindObservationDrain()
 	m.drainObservers = func() {
 		drainCustomer()
@@ -294,7 +317,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		deps.TenantTx = deps.Pool
 	}
 	st := store.New()
-	clientSvc, providerSvc := newProviderServices(cfg.Resolve(), deps, st)
+	clientSvc, providerSvc, mcpService := newProviderServices(cfg.Resolve(), deps, st)
 	wakeupConfig := normalizeWakeupConfig(deps.WakeupConfig)
 	if deps.WakeupConfig.WakeupMaxAttempts <= 0 && cfg.WakeupMaxAttempts > 0 {
 		wakeupConfig.WakeupMaxAttempts = cfg.WakeupMaxAttempts
@@ -304,6 +327,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		tenantTx:       deps.TenantTx,
 		clientSvc:      clientSvc,
 		providerSvc:    providerSvc,
+		mcpSvc:         mcpService,
 		role:           deps.Role,
 		wakeupConfig:   wakeupConfig,
 		logger:         deps.Logger,
@@ -352,6 +376,14 @@ func (m *Module) Providers() llm.Service {
 		return nil
 	}
 	return m.providerSvc
+}
+
+// MCP exposes tenant- and user-scoped MCP server management and tool execution.
+func (m *Module) MCP() mcppub.Service {
+	if m == nil || m.mcpSvc == nil {
+		return nil
+	}
+	return m.mcpSvc
 }
 
 // Operator exposes session admission and observation on the API server.
@@ -449,12 +481,18 @@ func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.
 	}
 }
 
-// RegisterStreams mounts only turn output and conversation subscriptions.
+// RegisterStreams mounts session streams and the entire MCP service on the
+// connector surface. Stdio servers need the workspace link held by this host.
 func (m *Module) RegisterStreams(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
-	if m == nil || m.role == app.RoleBusinessAPI || m.operator == nil {
+	if m == nil || m.role == app.RoleBusinessAPI {
 		return
 	}
-	transport.NewChatHandler(m.operator).RegisterStreams(reg, router)
+	if m.operator != nil {
+		transport.NewChatHandler(m.operator).RegisterStreams(reg, router)
+	}
+	if m.mcpSvc != nil {
+		transport.NewMCPHandler(m.mcpSvc).RegisterPublic(reg, router)
+	}
 }
 
 // RolePermissions contributes tenant-scoped provider and chat permissions to IAM.
@@ -504,6 +542,7 @@ func (m *Module) initWorker(
 		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
 		runner.WithMediaStore(media.NewStore(deps.MediaStorage)),
 		runner.WithACPBridge(deps.ACPBridge),
+		runner.WithMCPSummaryLoader(m.mcpSvc.ListPromptSummaries),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
 		runner.WithExecutionWaitScheduler(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID, call domain.PendingToolCall) error {

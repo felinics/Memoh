@@ -146,6 +146,19 @@ func TestClientConnectorSurfaces(t *testing.T) {
 		agentsessionv1connect.AgentStreamServiceWatchTurnProcedure: sessionpub.PermChatUse,
 		agentsessionv1connect.AgentStreamServiceObserveProcedure:   sessionpub.PermChatUse,
 	}
+	for _, path := range []string{
+		agentsessionv1connect.McpServiceListMcpServersProcedure,
+		agentsessionv1connect.McpServiceGetMcpServerProcedure,
+		agentsessionv1connect.McpServiceCreateMcpServerProcedure,
+		agentsessionv1connect.McpServiceUpdateMcpServerProcedure,
+		agentsessionv1connect.McpServiceDeleteMcpServerProcedure,
+		agentsessionv1connect.McpServiceSetMcpServerEnabledProcedure,
+		agentsessionv1connect.McpServiceReconnectMcpServerProcedure,
+		agentsessionv1connect.McpServiceTransferMcpServerScopeProcedure,
+		agentsessionv1connect.McpServiceCallMcpToolProcedure,
+	} {
+		public[path] = sessionpub.PermChatUse
+	}
 	for _, path := range UnaryProcessProcedures() {
 		public[path] = workspacepub.PermUse
 	}

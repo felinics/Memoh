@@ -49,7 +49,7 @@ func (sh *agentCLIShell) checkValidation() {
 
 func (sh *agentCLIShell) checkQueries(parked *agent.ConversationState) {
 	t := sh.t
-	names := []string{"acp", "agent", "ask", "event", "help", "list", "provider", "schedule", "session"}
+	names := []string{"acp", "agent", "ask", "event", "help", "list", "mcp", "provider", "schedule", "session"}
 	if sh.output("names") != strings.Join(names, "\n")+"\n" ||
 		!slices.Equal(RequireCompactJSON[[]string](t, sh.output("json")), names) {
 		t.Fatal("the two entry points disagree on available domains")
@@ -131,6 +131,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop", "event await",
 		"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage", "schedule create", "schedule list", "schedule update", "schedule delete",
+		"mcp list", "mcp status", "mcp add", "mcp remove", "mcp enable", "mcp disable", "mcp reconnect", "mcp transfer-scope",
 	}
 	if write {
 		want = append(want, "provider test", "acp client add", "acp client probe", "acp client delete", "acp client transfer-scope")
@@ -143,7 +144,8 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		}
 		cmd, _, _ := strings.Cut(path, " --")
 		cmd, _, _ = strings.Cut(cmd, " [")
-		found = append(found, strings.TrimSuffix(cmd, " ID"))
+		cmd = strings.TrimSuffix(cmd, " ID")
+		found = append(found, strings.TrimSuffix(cmd, " SERVER"))
 	}
 	slices.Sort(want)
 	slices.Sort(found)

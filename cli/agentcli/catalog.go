@@ -20,6 +20,26 @@ const (
 	AgentSubmit = "agent submit"
 	// EventAwait is the managed event-driven wait command path.
 	EventAwait = "event await"
+	// MCPList lists configured personal and team MCP servers.
+	MCPList = "mcp list"
+	// MCPStatus inspects one MCP server and its discovered tools.
+	MCPStatus = "mcp status"
+	// MCPAdd registers a Streamable HTTP or Workspace Stdio MCP server.
+	MCPAdd = "mcp add"
+	// MCPRemove permanently deletes an MCP server.
+	MCPRemove = "mcp remove"
+	// MCPEnable enables an MCP server.
+	MCPEnable = "mcp enable"
+	// MCPDisable disables an MCP server.
+	MCPDisable = "mcp disable"
+	// MCPReconnect reconnects to an MCP server and refreshes its discovered tools.
+	MCPReconnect = "mcp reconnect"
+	// MCPTransferScope moves an MCP server between user and tenant scopes.
+	MCPTransferScope = "mcp transfer-scope"
+	// MCPToolHelp inspects cached tools or one tool's JSON schema on an MCP server.
+	MCPToolHelp = "mcp tool help"
+	// MCPToolCall invokes one tool on an enabled MCP server on demand.
+	MCPToolCall = "mcp tool call"
 
 	secondsValue = "SECONDS"
 
@@ -59,6 +79,8 @@ const (
 	probeFlag       = "probe"
 	scopeFlag       = "scope"
 	targetScopeFlag = "target-scope"
+	scopeValue      = "user|tenant"
+	keyValue        = "KEY=VALUE"
 	cachedFlag      = "cached"
 	maxAgeFlag      = "max-age"
 	descriptionFlag = "description"
@@ -72,6 +94,14 @@ const (
 	cronFlag        = "cron"
 	timeoutFlag     = "timeout"
 	eventFlag       = "event"
+	urlFlag         = "url"
+	bearerFlag      = "bearer"
+	headerFlag      = "header"
+	envVarFlag      = "env-var"
+	disabledFlag    = "disabled"
+	jsonFlag        = "json"
+	serverFlag      = "server"
+	toolFlag        = "tool"
 	uuidValue       = "UUID"
 )
 
@@ -92,6 +122,15 @@ func (c command) takesID() bool {
 	return c.path == scheduleUpdate || c.path == scheduleDelete
 }
 
+func (c command) takesServer() bool {
+	switch c.path {
+	case MCPStatus, MCPAdd, MCPRemove, MCPEnable, MCPDisable, MCPReconnect, MCPTransferScope:
+		return true
+	default:
+		return false
+	}
+}
+
 func (c command) requiresTextInput() bool {
 	return requiresTextInput(c.path)
 }
@@ -110,6 +149,26 @@ func IsEventAwait(path string) bool {
 	return path == EventAwait
 }
 
+// IsMCPPath reports whether path belongs to the managed MCP management or dynamic tool invocation namespace.
+func IsMCPPath(path string) bool {
+	return strings.HasPrefix(path, "mcp ")
+}
+
+// IsMCPDynamicPath reports whether path is an internal dynamic MCP tool dispatch path (hidden from static usage).
+func IsMCPDynamicPath(path string) bool {
+	return path == MCPToolHelp || path == MCPToolCall
+}
+
+// IsMCPNetworkPath reports whether path performs live network or stdio MCP I/O requiring an extended timeout.
+func IsMCPNetworkPath(path string) bool {
+	switch path {
+	case MCPAdd, MCPEnable, MCPReconnect, MCPToolCall:
+		return true
+	default:
+		return false
+	}
+}
+
 func catalog() []command {
 	session := func(a Access) bool { return a.Session }
 	read := func(a Access) bool { return a.ProvidersRead }
@@ -119,7 +178,7 @@ func catalog() []command {
 	id := clikit.FlagSpec{Name: "message-id", ValueName: uuidValue}
 	clock := clikit.FlagSpec{Name: "expected-turn-clock", Type: clikit.FlagInt64, ValueName: "N"}
 	provider, acpClient := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}, clikit.FlagSpec{Name: acpClientFlag, ValueName: "ID"}
-	acpConfig, replaceACP := clikit.FlagSpec{Name: acpConfigFlag, Type: clikit.FlagStringList, ValueName: "KEY=VALUE"}, clikit.FlagSpec{Name: replaceACPFlag, Type: clikit.FlagBool}
+	acpConfig, replaceACP := clikit.FlagSpec{Name: acpConfigFlag, Type: clikit.FlagStringList, ValueName: keyValue}, clikit.FlagSpec{Name: replaceACPFlag, Type: clikit.FlagBool}
 	model, effort, tier := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}, clikit.FlagSpec{Name: "reasoning-effort", ValueName: "LEVEL"}, clikit.FlagSpec{Name: tierFlag, ValueName: "TIER"}
 	budget, resume := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}, clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
 	message := clikit.FlagSpec{Name: messageFlag, Short: "m", ValueName: "TEXT"}
@@ -166,7 +225,36 @@ func catalog() []command {
 		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
 		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
 	}
-	return slices.Concat(base[:16], providerCatalog(read, write, provider, model, enabled, limit, page), base[16:])
+	return slices.Concat(base[:16], providerCatalog(read, write, provider, model, enabled, limit, page), base[16:], mcpCatalog(session, enabled, description, file))
+}
+
+func mcpCatalog(session func(Access) bool, enabled, description, file clikit.FlagSpec) []command {
+	scope := clikit.FlagSpec{Name: scopeFlag, ValueName: scopeValue}
+	targetScope := clikit.FlagSpec{Name: targetScopeFlag, ValueName: scopeValue, Required: true}
+	urlSpec := clikit.FlagSpec{Name: urlFlag, ValueName: "URL"}
+	bearer := clikit.FlagSpec{Name: bearerFlag, ValueName: "BEARER_TOKEN"}
+	header := clikit.FlagSpec{Name: headerFlag, Type: clikit.FlagStringList, ValueName: keyValue}
+	envVar := clikit.FlagSpec{Name: envVarFlag, Type: clikit.FlagStringList, ValueName: keyValue}
+	disabled := clikit.FlagSpec{Name: disabledFlag, Type: clikit.FlagBool}
+	env := clikit.FlagSpec{Name: envFlag, ValueName: "WORKSPACE_ID"}
+	cmdFlag := clikit.FlagSpec{Name: commandFlag, ValueName: "CMD"}
+	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
+	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: "DIR"}
+	jsonSpec := clikit.FlagSpec{Name: jsonFlag, ValueName: "JSON"}
+	serverSpec := clikit.FlagSpec{Name: serverFlag, ValueName: "SERVER", Required: true}
+	toolSpec := clikit.FlagSpec{Name: toolFlag, ValueName: "TOOL"}
+	return []command{
+		{MCPList, session, []clikit.FlagSpec{scope, enabled}},
+		{MCPStatus, session, []clikit.FlagSpec{scope}},
+		{MCPAdd, session, []clikit.FlagSpec{urlSpec, bearer, header, env, cmdFlag, arg, cwd, envVar, description, disabled, scope}},
+		{MCPRemove, session, []clikit.FlagSpec{scope}},
+		{MCPEnable, session, []clikit.FlagSpec{scope}},
+		{MCPDisable, session, []clikit.FlagSpec{scope}},
+		{MCPReconnect, session, []clikit.FlagSpec{scope}},
+		{MCPTransferScope, session, []clikit.FlagSpec{scope, targetScope}},
+		{MCPToolHelp, session, []clikit.FlagSpec{serverSpec, toolSpec, scope}},
+		{MCPToolCall, session, []clikit.FlagSpec{serverSpec, required(toolSpec), jsonSpec, file, scope}},
+	}
 }
 
 func providerCatalog(
@@ -179,8 +267,8 @@ func providerCatalog(
 	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
 	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: "DIR"}
 	probe := clikit.FlagSpec{Name: probeFlag, Type: clikit.FlagBool}
-	scope := clikit.FlagSpec{Name: scopeFlag, ValueName: "user|tenant"}
-	targetScope := clikit.FlagSpec{Name: targetScopeFlag, ValueName: "user|tenant"}
+	scope := clikit.FlagSpec{Name: scopeFlag, ValueName: scopeValue}
+	targetScope := clikit.FlagSpec{Name: targetScopeFlag, ValueName: scopeValue}
 	cached := clikit.FlagSpec{Name: cachedFlag, Type: clikit.FlagBool}
 	maxAge := clikit.FlagSpec{Name: maxAgeFlag, Type: clikit.FlagInt64, ValueName: secondsValue}
 	return []command{
@@ -217,6 +305,9 @@ func Allowed(path string, access Access) bool {
 func Domains(access Access) []string {
 	var names []string
 	for _, c := range commands {
+		if IsMCPDynamicPath(c.path) {
+			continue
+		}
 		name, _, _ := strings.Cut(c.path, " ")
 		if c.allowed(access) && !slices.Contains(names, name) {
 			names = append(names, name)
@@ -232,11 +323,16 @@ func Usage(access Access) string { return Help(nil, access) }
 func Help(args []string, access Access) string {
 	var out strings.Builder
 	for _, c := range commands {
+		if IsMCPDynamicPath(c.path) {
+			continue
+		}
 		path := strings.Fields(c.path)
 		if c.allowed(access) && len(args) <= len(path) && slices.Equal(args, path[:len(args)]) {
 			out.WriteString("memoh " + c.path)
 			if c.takesID() {
 				out.WriteString(" ID")
+			} else if c.takesServer() {
+				out.WriteString(" SERVER")
 			}
 			c.writeFlags(&out)
 			out.WriteByte('\n')

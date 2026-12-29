@@ -605,7 +605,7 @@ func writeACPEnvironmentContext(b *strings.Builder, s *step, current *agentcore.
 	w := view.Workspace
 	if view.Cwd.EnvironmentID == "" {
 		if current.Settings.Cwd != nil {
-			s.writeEnvironmentContext(b, current.Settings.Cwd.EnvironmentID, current.Settings.Cwd.Path, nil, nil, w.Catalog, false, view.SessionName, false)
+			s.writeEnvironmentContext(b, current.Settings.Cwd.EnvironmentID, current.Settings.Cwd.Path, nil, nil, w.Catalog, view.MCPServers, false, view.SessionName, false)
 		}
 		return
 	}
@@ -623,7 +623,7 @@ func writeACPEnvironmentContext(b *strings.Builder, s *step, current *agentcore.
 			writeInstructions(b, label, p.Instructions)
 		}
 	}
-	s.writeEnvironmentContext(b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, false, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	s.writeEnvironmentContext(b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, view.MCPServers, false, view.SessionName, w.Project == nil || w.Project.Incomplete)
 }
 
 func (r *Provider) buildACPPromptParts(

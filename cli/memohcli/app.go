@@ -5,8 +5,6 @@ package memohcli
 import (
 	"context"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
@@ -16,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/auth"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/credential"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/inbox"
+	"github.com/felinics/memoh/v2/cli/memohcli/internal/mcp"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/provider"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/schedule"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/script"
@@ -89,9 +88,10 @@ func NewApp(opts ...Option) *clikit.App {
 		schedule.NewCommand(rt),
 		provider.NewCommand(rt),
 		acp.NewCommand(rt),
+		mcp.NewCommand(rt),
 		workspace.NewCommand(rt),
 		script.NewCommand(rt),
-		toolCommand(app),
+		mcp.NewToolCommand(app, rt),
 		// Kodex-aligned local config, launcher, and daemon groups
 		auth.NewCommand(rt),
 		launcherHelpCommand(),
@@ -112,44 +112,6 @@ func NewApp(opts ...Option) *clikit.App {
 		ext(app.Root, rt)
 	}
 	return app
-}
-
-func toolCommand(app *clikit.App) *clikit.Command {
-	cmd := &clikit.Command{
-		Name:  "tool",
-		Short: "List and inspect available CLI command groups",
-	}
-	cmd.Add(
-		&clikit.Command{
-			Name:        "list",
-			Short:       "List available top-level command groups",
-			Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
-			Run: func(_ context.Context, inv *clikit.Invocation) error {
-				names := make([]string, 0, len(app.Root.Subcommands))
-				for _, sub := range app.Root.Subcommands {
-					if !sub.Hidden {
-						names = append(names, sub.Name)
-					}
-				}
-				slices.Sort(names)
-				return inv.Print(clikit.Result{
-					Data: names,
-					View: clikit.Message(strings.Join(names, "\n")),
-				})
-			},
-		},
-		&clikit.Command{
-			Name:        "help",
-			Short:       "Show usage for a command group",
-			Args:        []clikit.ArgSpec{{Name: "command", Description: "Command path"}},
-			Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
-			Run: func(ctx context.Context, inv *clikit.Invocation) error {
-				helpArgs := append([]string{"help"}, inv.Args...)
-				return app.Execute(ctx, helpArgs)
-			},
-		},
-	)
-	return cmd
 }
 
 func launcherHelpCommand() *clikit.Command {

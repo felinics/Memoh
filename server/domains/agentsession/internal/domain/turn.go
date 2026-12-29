@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 )
 
 var (
@@ -41,6 +42,7 @@ type AgentContextPrefix struct {
 	Cwd         WorkspaceCwd
 	Workspace   public.WorkspaceCapabilities
 	SessionName string
+	MCPServers  []mcppub.ServerSummary
 }
 
 // ProviderTurn supplies the turn owner's identity and transient context. The

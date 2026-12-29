@@ -99,10 +99,36 @@ type ManagedRequest struct {
 	Timeout *int64
 	// Events lists optional canonical dynamic event IDs for event await.
 	Events []string
+	// MCPServer identifies the target MCP server name or ID for managed MCP commands.
+	MCPServer string
+	// MCPTool identifies the target MCP tool name for managed dynamic tool inspection or invocation.
+	MCPTool string
+	// MCPScope optionally selects personal ("user") or shared team ("tenant") ownership scope.
+	MCPScope string
+	// MCPTargetScope specifies the destination ownership scope for `mcp transfer-scope`.
+	MCPTargetScope string
+	// MCPURL specifies the Streamable HTTP endpoint URL for `mcp add`.
+	MCPURL string
+	// MCPBearer specifies an optional static bearer token for Streamable HTTP `mcp add`.
+	MCPBearer string
+	// MCPHeaders carries optional KEY=VALUE custom HTTP headers for Streamable HTTP `mcp add`.
+	MCPHeaders []string
+	// MCPEnvVars carries optional KEY=VALUE environment variables for stdio `mcp add`.
+	MCPEnvVars []string
+	// MCPDisabled registers an MCP server initially disabled when true.
+	MCPDisabled bool
+	// CanWriteTenant is populated exclusively by ToolService from live member provider-write grants.
+	CanWriteTenant bool
 }
 
 // ManagedCommands is the in-process command capability for verified agent executions.
 type ManagedCommands interface {
 	// ManagedCommand returns only terminal-safe JSON without a trailing newline.
 	ManagedCommand(context.Context, ManagedAskCaller, ManagedRequest) ([]byte, error)
+}
+
+// ManagedMCPDirectory optionally enumerates mountable enabled MCP server names for `memoh tool list`.
+type ManagedMCPDirectory interface {
+	// ListManagedMCPNames returns sorted mountable enabled MCP server names visible to the verified caller.
+	ListManagedMCPNames(context.Context, ManagedAskCaller) ([]string, error)
 }

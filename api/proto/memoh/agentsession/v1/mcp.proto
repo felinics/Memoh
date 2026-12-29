@@ -1,0 +1,359 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+// McpOwnerScope identifies whether an MCP server belongs to an individual member or the shared team.
+enum McpOwnerScope {
+  MCP_OWNER_SCOPE_UNSPECIFIED = 0;
+  MCP_OWNER_SCOPE_USER = 1;
+  MCP_OWNER_SCOPE_TENANT = 2;
+}
+
+// McpTransport identifies how Memoh communicates with an MCP server.
+enum McpTransport {
+  MCP_TRANSPORT_UNSPECIFIED = 0;
+  MCP_TRANSPORT_STREAMABLE_HTTP = 1;
+  MCP_TRANSPORT_STDIO = 2;
+}
+
+// McpServerStatus reports the last observed health state of a configured MCP server.
+enum McpServerStatus {
+  MCP_SERVER_STATUS_UNSPECIFIED = 0;
+  MCP_SERVER_STATUS_IDLE = 1;
+  MCP_SERVER_STATUS_HEALTHY = 2;
+  MCP_SERVER_STATUS_FAILED = 3;
+  MCP_SERVER_STATUS_DISABLED = 4;
+}
+
+// McpOAuthConfig stores non-secret OAuth client metadata for a Streamable HTTP MCP server.
+message McpOAuthConfig {
+  bool enabled = 1;
+  string client_id = 2;
+  bool has_client_secret = 3;
+  string redirect_uri = 4;
+  string authorization_endpoint = 5;
+  string token_endpoint = 6;
+  string resource = 7;
+  repeated string scopes = 8;
+}
+
+// McpOAuthInput carries editable OAuth client configuration including write-only client_secret.
+message McpOAuthInput {
+  bool enabled = 1;
+  string client_id = 2;
+  optional string client_secret = 3;
+  bool clear_client_secret = 4;
+  string redirect_uri = 5;
+  string authorization_endpoint = 6;
+  string token_endpoint = 7;
+  string resource = 8;
+  repeated string scopes = 9;
+}
+
+// McpStreamableHttpConfig describes a Streamable HTTP MCP endpoint without exposing secret values.
+message McpStreamableHttpConfig {
+  string url = 1;
+  // Sorted header names whose secret values are stored encrypted at rest.
+  repeated string header_names = 2;
+  // True when a static bearer token is stored encrypted at rest.
+  bool has_bearer_token = 3;
+  McpOAuthConfig oauth = 4;
+}
+
+// McpStreamableHttpInput carries write-only configuration for a Streamable HTTP MCP server.
+message McpStreamableHttpInput {
+  string url = 1;
+  // Static bearer token sent as Authorization: Bearer <token>. Stored encrypted at rest.
+  optional string bearer_token = 2;
+  // Clears any stored static bearer token when true.
+  bool clear_bearer_token = 3;
+  // Custom HTTP header values to add or replace. Stored encrypted at rest.
+  map<string, string> headers = 4;
+  // On update, retains existing encrypted header values for the listed names.
+  repeated string keep_header_names = 5;
+  McpOAuthInput oauth = 6;
+}
+
+// McpStdioConfig describes a workspace-bound stdio MCP server without exposing secret env values.
+message McpStdioConfig {
+  string workspace_id = 1;
+  string command = 2;
+  repeated string args = 3;
+  string working_directory = 4;
+  // Sorted environment variable names whose values are stored encrypted at rest.
+  repeated string env_names = 5;
+}
+
+// McpStdioInput carries write-only configuration for a workspace-bound stdio MCP server.
+message McpStdioInput {
+  string workspace_id = 1;
+  string command = 2;
+  repeated string args = 3;
+  string working_directory = 4;
+  // Environment variables injected into the stdio MCP subprocess. Stored encrypted at rest.
+  map<string, string> env = 5;
+  // On update, retains existing encrypted environment values for the listed names.
+  repeated string keep_env_names = 6;
+}
+
+// McpTool describes one tool discovered from an MCP server via tools/list.
+message McpTool {
+  string name = 1;
+  string description = 2;
+  string input_schema_json = 3;
+  string output_schema_json = 4;
+}
+
+// McpServer is a safe projection of one configured MCP server without secret material.
+message McpServer {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  McpOwnerScope owner_scope = 4;
+  string owner_user_id = 5;
+  // True when the caller may inspect and invoke this server but lacks write authority over its scope.
+  bool read_only = 6;
+  McpTransport transport = 7;
+  oneof transport_config {
+    McpStreamableHttpConfig streamable_http = 8;
+    McpStdioConfig stdio = 9;
+  }
+  bool enabled = 10;
+  McpServerStatus status = 11;
+  string last_error = 12;
+  string server_instructions = 13;
+  int32 tool_count = 14;
+  google.protobuf.Timestamp tools_synced_at = 15;
+  google.protobuf.Timestamp created_at = 16;
+  google.protobuf.Timestamp updated_at = 17;
+}
+
+// McpServerSelector targets one MCP server either by stable ID or by name and optional scope.
+message McpServerSelector {
+  string server_id = 1;
+  string name = 2;
+  McpOwnerScope owner_scope = 3;
+}
+
+// ListMcpServersRequest lists all MCP servers visible to the caller in the active tenant.
+message ListMcpServersRequest {
+  McpOwnerScope owner_scope = 1;
+  optional bool enabled = 2;
+}
+
+// ListMcpServersResponse returns visible MCP servers ordered by name.
+message ListMcpServersResponse {
+  repeated McpServer items = 1;
+}
+
+// GetMcpServerRequest fetches one visible MCP server and its cached discovered tools.
+message GetMcpServerRequest {
+  McpServerSelector target = 1;
+}
+
+// GetMcpServerResponse returns the server state and cached tool catalog.
+message GetMcpServerResponse {
+  McpServer server = 1;
+  repeated McpTool tools = 2;
+}
+
+// CreateMcpServerRequest registers a new personal or team-scoped MCP server.
+message CreateMcpServerRequest {
+  string name = 1;
+  string description = 2;
+  McpOwnerScope owner_scope = 3;
+  optional bool enabled = 4;
+  oneof transport_config {
+    McpStreamableHttpInput streamable_http = 5;
+    McpStdioInput stdio = 6;
+  }
+}
+
+// CreateMcpServerResponse returns the created MCP server and any initially discovered tools.
+message CreateMcpServerResponse {
+  McpServer server = 1;
+  repeated McpTool tools = 2;
+}
+
+// UpdateMcpServerRequest modifies metadata, transport settings, or encrypted credentials of an MCP server.
+message UpdateMcpServerRequest {
+  McpServerSelector target = 1;
+  optional string name = 2;
+  optional string description = 3;
+  optional bool enabled = 4;
+  oneof transport_config {
+    McpStreamableHttpInput streamable_http = 5;
+    McpStdioInput stdio = 6;
+  }
+}
+
+// UpdateMcpServerResponse returns the updated MCP server projection.
+message UpdateMcpServerResponse {
+  McpServer server = 1;
+}
+
+// DeleteMcpServerRequest permanently removes an MCP server configuration.
+message DeleteMcpServerRequest {
+  McpServerSelector target = 1;
+}
+
+// DeleteMcpServerResponse confirms deletion of the MCP server.
+message DeleteMcpServerResponse {
+  string server_id = 1;
+  string name = 2;
+}
+
+// SetMcpServerEnabledRequest enables or disables an MCP server.
+message SetMcpServerEnabledRequest {
+  McpServerSelector target = 1;
+  bool enabled = 2;
+}
+
+// SetMcpServerEnabledResponse returns the updated MCP server projection.
+message SetMcpServerEnabledResponse {
+  McpServer server = 1;
+}
+
+// ReconnectMcpServerRequest reconnects to an enabled MCP server and refreshes its cached tool catalog.
+message ReconnectMcpServerRequest {
+  McpServerSelector target = 1;
+}
+
+// ReconnectMcpServerResponse returns the updated server health and discovered tools.
+message ReconnectMcpServerResponse {
+  McpServer server = 1;
+  repeated McpTool tools = 2;
+}
+
+// TransferMcpServerScopeRequest moves an MCP server between personal (user) and shared team (tenant) ownership.
+message TransferMcpServerScopeRequest {
+  McpServerSelector target = 1;
+  McpOwnerScope target_scope = 2;
+}
+
+// TransferMcpServerScopeResponse returns the MCP server under its new owner scope.
+message TransferMcpServerScopeResponse {
+  McpServer server = 1;
+}
+
+// CallMcpToolRequest invokes one tool on an enabled MCP server.
+message CallMcpToolRequest {
+  McpServerSelector target = 1;
+  string tool_name = 2;
+  // JSON object string of arguments passed to MCP tools/call (defaults to "{}").
+  string arguments_json = 3;
+}
+
+// CallMcpToolResponse carries the structured JSON result returned by MCP tools/call.
+message CallMcpToolResponse {
+  string server_id = 1;
+  string server_name = 2;
+  string tool_name = 3;
+  bool is_error = 4;
+  // Raw JSON array for the MCP CallToolResult.content field.
+  string content_json = 5;
+  // Optional JSON value for MCP CallToolResult.structuredContent when returned.
+  string structured_content_json = 6;
+}
+
+// McpService manages personal and team MCP server providers, tool discovery, and on-demand tool invocation.
+service McpService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // ListMcpServers returns all team-shared and caller-owned personal MCP servers in the active tenant.
+  rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // GetMcpServer returns one visible MCP server along with its cached discovered tools.
+  rpc GetMcpServer(GetMcpServerRequest) returns (GetMcpServerResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // CreateMcpServer registers a new personal or team-scoped MCP server.
+  rpc CreateMcpServer(CreateMcpServerRequest) returns (CreateMcpServerResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // UpdateMcpServer edits an existing MCP server configuration.
+  rpc UpdateMcpServer(UpdateMcpServerRequest) returns (UpdateMcpServerResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // DeleteMcpServer removes an MCP server configuration.
+  rpc DeleteMcpServer(DeleteMcpServerRequest) returns (DeleteMcpServerResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // SetMcpServerEnabled toggles whether an MCP server is enabled.
+  rpc SetMcpServerEnabled(SetMcpServerEnabledRequest) returns (SetMcpServerEnabledResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // ReconnectMcpServer performs a live handshake and refreshes the cached MCP tool catalog.
+  rpc ReconnectMcpServer(ReconnectMcpServerRequest) returns (ReconnectMcpServerResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // TransferMcpServerScope transfers ownership of an MCP server between user and tenant scopes.
+  rpc TransferMcpServerScope(TransferMcpServerScopeRequest) returns (TransferMcpServerScopeResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // CallMcpTool invokes one MCP tool on demand and returns its structured result.
+  rpc CallMcpTool(CallMcpToolRequest) returns (CallMcpToolResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+}

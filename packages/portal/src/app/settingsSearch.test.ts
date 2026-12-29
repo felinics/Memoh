@@ -41,6 +41,20 @@ describe('settingsSearch engine and core OSS search index', () => {
     setActiveLocale('en-US');
   });
 
+  it.each(['en-US', 'zh-CN', 'ja-JP'] as const)('finds MCP settings by transport in %s', (locale) => {
+    const messages = getMessages(locale);
+    const entries = buildCoreSettingsSearchEntries(messages, {
+      capabilities: FULL_CAPABILITIES,
+      currentRole: 'MEMBER',
+      activeTenantId: 'tnt_1',
+    });
+    expect(searchSettingsEntries(entries, 'stdio')[0]?.entry).toMatchObject({
+      label: messages.mcp_title(),
+      destination: { kind: 'settings', section: 'mcp' },
+      accessDenied: false,
+    });
+  });
+
   it('assigns unique IDs and maps every settings focus anchor and modal to valid OSS deep-link catalog entries', () => {
     const entries = buildCoreSettingsSearchEntries(getMessages('en-US'), {
       capabilities: FULL_CAPABILITIES,

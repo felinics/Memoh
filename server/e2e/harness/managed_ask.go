@@ -401,7 +401,7 @@ func (model *managedAskModel) verifyManagedAskLines(raw, schedID, desc, msg stri
 		t.Fatal("secret ask answer escaped into managed CLI terminal output")
 	}
 	lines := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
-	if len(lines) != 13 || lines[0] != `["acp","agent","ask","event","help","list","provider","schedule","session"]` {
+	if len(lines) != 13 || lines[0] != `["acp","agent","ask","event","help","list","mcp","provider","schedule","session"]` {
 		t.Fatalf("unexpected managed ask/schedule line count (%d) or catalog: %q", len(lines), raw)
 	}
 	if !strings.Contains(lines[4], `"status":"answered"`) || !strings.Contains(lines[4], model.question) {

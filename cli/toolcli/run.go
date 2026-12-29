@@ -26,11 +26,12 @@ const (
 )
 
 const (
-	list      = "list"
-	help      = "help"
-	ask       = "ask"
-	flagJSON  = "--json"
-	listUsage = "Usage: memoh tool list [--json]\n"
+	list         = "list"
+	help         = "help"
+	ask          = "ask"
+	flagJSON     = "--json"
+	listUsage    = "Usage: memoh tool list [--json]\n"
+	mcpToolUsage = "       memoh tool <server> [--help | <tool> [--help | --json JSON | --file PATH] [--scope user|tenant]]\n"
 )
 
 // Caller identifies the original operator and execution verified by the server
@@ -48,8 +49,9 @@ type Result struct {
 }
 
 type directory struct {
-	canAsk bool
-	access agentcli.Access
+	canAsk     bool
+	access     agentcli.Access
+	mcpServers []string
 }
 
 func (c Caller) complete() bool {
@@ -102,6 +104,17 @@ func IsEventAwait(args []string) bool {
 	return len(args) >= 2 && args[0] == "event" && args[1] == "await"
 }
 
+// IsMCPNetwork reports whether args invoke a live MCP network/stdio operation needing an extended timeout.
+func IsMCPNetwork(args []string) bool {
+	if len(args) < 2 || args[0] != "mcp" {
+		return false
+	}
+	if args[1] == "add" || args[1] == "enable" || args[1] == "reconnect" {
+		return true
+	}
+	return len(args) >= 3 && args[1] == "tool" && args[2] == "call"
+}
+
 // RunWithAsk exposes the session commands only with a server-bound capability.
 func RunWithAsk(ctx context.Context, caller Caller, args []string, stdin []byte, invoke AskFunc) Result {
 	return RunManaged(ctx, caller, args, stdin, invoke, agentcli.Access{}, nil)
@@ -110,6 +123,20 @@ func RunWithAsk(ctx context.Context, caller Caller, args []string, stdin []byte,
 // RunManaged accepts only capabilities verified by ToolService for this call.
 // The session operator checks the execution again before applying the command.
 func RunManaged(ctx context.Context, caller Caller, args []string, stdin []byte, askFn AskFunc, access agentcli.Access, invoke func(context.Context, op.ManagedRequest) ([]byte, error)) Result {
+	return RunManagedWithMCP(ctx, caller, args, stdin, askFn, access, nil, invoke)
+}
+
+// RunManagedWithMCP extends RunManaged with dynamic mountable MCP server names discovered for `tool list`.
+func RunManagedWithMCP(
+	ctx context.Context,
+	caller Caller,
+	args []string,
+	stdin []byte,
+	askFn AskFunc,
+	access agentcli.Access,
+	mcpServers []string,
+	invoke func(context.Context, op.ManagedRequest) ([]byte, error),
+) Result {
 	if ctx.Err() != nil {
 		return Unavailable()
 	}
@@ -119,11 +146,13 @@ func RunManaged(ctx context.Context, caller Caller, args []string, stdin []byte,
 	agent := caller.Origin == "agent" && caller.PrincipalID == caller.MemberID
 	if !agent {
 		invoke = nil
+		mcpServers = nil
 	}
 	if invoke == nil {
 		access = agentcli.Access{}
+		mcpServers = nil
 	}
-	d := directory{canAsk: agent && askFn != nil, access: access}
+	d := directory{canAsk: agent && askFn != nil, access: access, mcpServers: mcpServers}
 	if IsAsk(args) {
 		if !d.canAsk {
 			return Denied()
@@ -190,6 +219,11 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		Scope: req.Scope, TargetScope: req.TargetScope, Cached: req.Cached, MaxAgeSeconds: req.MaxAgeSeconds,
 		ACPConfigOverrides: req.ACPConfigOverrides, ReplaceACPConfigOverrides: req.ReplaceACPConfigOverrides,
 		Timeout: req.Timeout, Events: req.Events,
+		MCPServer: req.MCPServer, MCPTool: req.MCPTool,
+		MCPScope: req.MCPScope, MCPTargetScope: req.MCPTargetScope,
+		MCPURL: req.MCPURL, MCPBearer: req.MCPBearer,
+		MCPHeaders: req.MCPHeaders, MCPEnvVars: req.MCPEnvVars,
+		MCPDisabled: req.MCPDisabled,
 	}
 }
 
@@ -309,7 +343,15 @@ func (d directory) names() []string {
 	if d.canAsk {
 		names = []string{ask, list, help}
 	}
-	return slices.Concat(names, agentcli.Domains(d.access))
+	names = slices.Concat(names, agentcli.Domains(d.access))
+	if d.access.Session {
+		for _, srv := range d.mcpServers {
+			if agentcli.IsMountableMCPServerName(srv) && !slices.Contains(names, srv) {
+				names = append(names, srv)
+			}
+		}
+	}
+	return names
 }
 
 func (d directory) helpUsage() string {
@@ -348,6 +390,9 @@ func ManagedUsage(canAsk bool, access ...agentcli.Access) string {
 		d.access = access[0]
 	}
 	usage := listUsage + "       " + d.helpUsage() + "       memoh tool --help\n"
+	if d.access.Session {
+		usage += mcpToolUsage
+	}
 	if canAsk {
 		usage += askUsage
 	}

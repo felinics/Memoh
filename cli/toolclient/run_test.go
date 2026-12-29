@@ -275,6 +275,41 @@ func TestManagedOutcomeNeedsAnExactMarkerOrLostReply(t *testing.T) {
 	}
 }
 
+func TestManagedFileRewriteSkipsFlagValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args, want []string
+	}{
+		{
+			[]string{"mcp", "tool", "call", "--server", "github", "--tool", "--file", "--file", "input.json"},
+			[]string{"mcp", "tool", "call", "--server", "github", "--tool", "--file", "--file", "-"},
+		},
+		{
+			[]string{"mcp", "tool", "call", "--server=github", "--tool", "--file=input.json", "--file=input.json"},
+			[]string{"mcp", "tool", "call", "--server=github", "--tool", "--file=input.json", "--file=-"},
+		},
+		{
+			[]string{"schedule", "create", "--description", "--file", "--delay-seconds=90", "--file=input.json"},
+			[]string{"schedule", "create", "--description", "--file", "--delay-seconds=90", "--file=-"},
+		},
+	} {
+		call, err := parseInvocation(t.Context(), tc.args)
+		if err != nil || call.filePath != "input.json" || !slices.Equal(call.args, tc.want) {
+			t.Fatalf("parseInvocation(%v): args=%v path=%q err=%v", tc.args, call.args, call.filePath, err)
+		}
+	}
+}
+
+func TestSubmitFileRewriteSkipsMessage(t *testing.T) {
+	t.Parallel()
+	args := []string{"agent", "submit", "-m", "--file=note.txt", "--media", "shot.png"}
+	call, err := parseInvocation(t.Context(), args)
+	want := []string{"agent", "submit", "-m", "--file=note.txt", "--media", absolutizeLocalPath("shot.png")}
+	if err != nil || call.filePath != "" || !slices.Equal(call.args, want) {
+		t.Fatalf("submit args=%v path=%q err=%v", call.args, call.filePath, err)
+	}
+}
+
 func TestProbeOutcomeDependsOnDispatch(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())

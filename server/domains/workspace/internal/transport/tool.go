@@ -90,6 +90,8 @@ func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*worksp
 	timeout := toolipc.Timeout
 	if toolcli.IsAskWait(req.GetArgs()) || toolcli.IsEventAwait(req.GetArgs()) {
 		timeout = toolipc.AskWaitTimeout
+	} else if toolcli.IsMCPNetwork(req.GetArgs()) {
+		timeout = toolipc.MCPTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -220,11 +222,17 @@ func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspace
 		}
 	}
 	var invoke func(context.Context, op.ManagedRequest) ([]byte, error)
+	var mcpServers []string
 	if access.commands != nil {
 		access.toolFiles = h.toolFiles
 		invoke = access.invoke
+		if dir, ok := h.asks.(op.ManagedMCPDirectory); ok && len(req.GetArgs()) > 0 && req.GetArgs()[0] == "list" {
+			if names, err := dir.ListManagedMCPNames(ctx, access.bound); err == nil {
+				mcpServers = names
+			}
+		}
 	}
-	result := toolcli.RunManaged(ctx, access.caller, req.GetArgs(), req.GetStdin(), ask, access.grants, invoke)
+	result := toolcli.RunManagedWithMCP(ctx, access.caller, req.GetArgs(), req.GetStdin(), ask, access.grants, mcpServers, invoke)
 	if result.ExitCode == toolcli.Denied().ExitCode {
 		if access.bindingErr != nil {
 			return toolRefusal(access.bindingErr)
@@ -272,6 +280,9 @@ func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, 
 		}
 		ac.Permissions = []authctx.Permission{permission}
 		ctx = authctx.WithContext(ctx, ac)
+	}
+	if agentcli.IsMCPPath(req.Path) {
+		req.CanWriteTenant = a.grants.ProvidersWrite
 	}
 	return a.commands.ManagedCommand(ctx, a.bound, req)
 }

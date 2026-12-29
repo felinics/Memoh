@@ -72,6 +72,9 @@ export const LazyTenantSection = lazyPanel(() =>
 export const LazyProvidersSection = lazyPanel(() =>
   import('#features/chat/ProviderManager').then((mod) => ({ default: mod.ProviderManager })),
 );
+export const LazyMcpSection = lazyPanel(() =>
+  import('#features/chat/McpServerManager').then((mod) => ({ default: mod.McpServerManager })),
+);
 export const LazySchedulesSection = lazyPanel(() =>
   import('#features/chat/ScheduleManager').then((mod) => ({ default: mod.ScheduleManager })),
 );
@@ -126,7 +129,7 @@ export function useChatAccess(access: ReturnType<typeof usePortalAccess>) {
   return status === 'PENDING_DELETION' ? 'deleting' : 'unknown';
 }
 
-function useChatFallback(page: 'chat' | 'providers' | 'schedules') {
+function useChatFallback(page: 'chat' | 'providers' | 'mcp' | 'schedules') {
   const access = useChatAccess(usePortalAccess());
   const { navigateHref } = useOptionalPortalLocation();
   const m = useMessages();
@@ -156,6 +159,10 @@ function useChatFallback(page: 'chat' | 'providers' | 'schedules') {
 
 export function ProvidersSection() {
   return useChatFallback('providers') ?? <LazyProvidersSection />;
+}
+
+export function McpSection() {
+  return useChatFallback('mcp') ?? <LazyMcpSection />;
 }
 
 export function SchedulesSection() {

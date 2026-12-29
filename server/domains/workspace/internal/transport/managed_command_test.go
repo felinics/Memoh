@@ -160,7 +160,7 @@ func TestCommandDirectoryTracksProviderGrants(t *testing.T) {
 	ctx, info := connect.NewClientContext(authctx.WithContext(t.Context(), m.auth))
 	info.RequestHeader().Set(toolipc.AgentCapabilityHeader, "1")
 	resp, err := m.client.Run(ctx, m.request("list"))
-	requireToolResult(t, resp, err, toolcli.Result{Stdout: []byte("agent\nevent\nhelp\nlist\nschedule\nsession\n")})
+	requireToolResult(t, resp, err, toolcli.Result{Stdout: []byte("agent\nevent\nhelp\nlist\nmcp\nschedule\nsession\n")})
 	for _, tc := range []struct{ read, write bool }{{true, false}, {false, true}, {false, false}} {
 		m.read, m.write = tc.read, tc.write
 		resp, err := m.call(t.Context(), []string{"1"}, "help")

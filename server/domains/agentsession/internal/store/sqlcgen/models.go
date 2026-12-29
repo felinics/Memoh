@@ -10,6 +10,27 @@ import (
 	"uuid"
 )
 
+type AgentMcpServer struct {
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	Name               string
+	Description        string
+	Transport          string
+	ConfigJson         []byte
+	SecretCiphertext   []byte
+	HeaderNames        []string
+	Enabled            bool
+	Status             string
+	LastError          string
+	ServerInstructions string
+	ToolsJson          []byte
+	ToolsSyncedAt      *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
 type AgentSession struct {
 	ID                     uuid.UUID
 	TenantID               uuid.UUID

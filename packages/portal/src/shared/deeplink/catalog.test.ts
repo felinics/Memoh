@@ -29,6 +29,7 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
       'account',
       'team',
       'providers',
+      'mcp',
       'schedules',
       'workspaces',
       'notifications',
@@ -171,6 +172,8 @@ describe('OSS deep-link catalog, parsers, and builders', () => {
 
   it('builds canonical typed portal URLs without emitting hash-based settings fragments', () => {
     expect(ossPortalHref.settings()).toBe('/settings/account');
+    expect(ossPortalHref.settings('mcp', { team_id: 'tnt_1' })).toBe('/settings/mcp?team_id=tnt_1');
+    expect(parseSettingsPathname(PORTAL_ROUTE_PATHS.settingsMcp)).toEqual({ isSettingsRoute: true, section: 'mcp' });
     expect(
       ossPortalHref.settings('account', {
         modal: 'mfa-setup',

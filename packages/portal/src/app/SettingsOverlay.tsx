@@ -26,6 +26,7 @@ import {
   ShieldAlert,
   SquareTerminal,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -38,11 +39,13 @@ import {
   LazyAboutSection,
   LazyAccountSection,
   LazyAppearanceSection,
+  LazyMcpSection,
   LazyNotificationsPanel,
   LazyProvidersSection,
   LazySchedulesSection,
   LazyTenantSection,
   LazyWorkspacePage,
+  McpSection,
   ProvidersSection,
   SchedulesSection,
   WorkspacesSection,
@@ -53,6 +56,7 @@ import { SettingsSearchCombobox } from './SettingsSearchList';
 export const CORE_SETTINGS_SECTION_IDS = [
   'team',
   'providers',
+  'mcp',
   'schedules',
   'workspaces',
   'notifications',
@@ -197,6 +201,14 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           icon: Plug,
           render: () => <ProvidersSection />,
           preload: () => void LazyProvidersSection.preload(),
+        },
+        {
+          kind: 'section',
+          id: 'mcp',
+          label: m.mcp_title(),
+          icon: Wrench,
+          render: () => <McpSection />,
+          preload: () => void LazyMcpSection.preload(),
         },
         {
           kind: 'section',

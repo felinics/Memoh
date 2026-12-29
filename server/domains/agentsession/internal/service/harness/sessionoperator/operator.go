@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -36,6 +37,7 @@ type Operator struct {
 	logger         *slog.Logger
 	cursorSealer   *pagination.Sealer
 	providers      managedProviderService
+	mcp            mcppub.Service
 	events         *eventbus.AgentEventBus
 	authorizeAwait func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error
 	now            func() time.Time

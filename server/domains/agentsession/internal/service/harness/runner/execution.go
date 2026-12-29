@@ -1427,7 +1427,12 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkerFence: lease.WorkerFence()}
 		spec.WorkspaceTools = workspaceTools
 		spec.LoadPrefix = func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
-			return t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
+			view, err := t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
+			if err != nil {
+				return view, err
+			}
+			t.loadMCPIndex(ctx, &view)
+			return view, ctx.Err()
 		}
 	}
 	if t.mediaStore != nil {
@@ -1451,6 +1456,15 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		}
 	}
 	return statemachine.New(spec, tx, owned, t.models, t.enqueueRegistrationRetriesTx)
+}
+
+func (t *turn) loadMCPIndex(ctx context.Context, view *domain.AgentContextPrefix) {
+	if t.mcpSummaryLoader == nil || !view.Workspace.CLI || !view.Workspace.CanAgent {
+		return
+	}
+	if actorID, err := t.resolveSessionActorID(ctx, t.lease.TenantID); err == nil {
+		view.MCPServers, _ = t.mcpSummaryLoader(ctx, t.lease.TenantID, actorID)
+	}
 }
 
 func (t *turn) verifyRunningLease(ctx context.Context) error {
