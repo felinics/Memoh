@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -186,6 +187,53 @@ func (c StoreConfig) NormalizedPublicBaseURL() string {
 		return ""
 	}
 	return u.String()
+}
+
+// S3TargetsOverlap reports whether an S3StoreConfig and a Config target the same
+// canonical bucket and endpoint (including the Config's PublicEndpoint).
+func S3TargetsOverlap(a S3StoreConfig, b Config) bool {
+	bucketA := strings.ToLower(strings.TrimSpace(a.Bucket))
+	bucketB := strings.ToLower(strings.TrimSpace(b.Bucket))
+	if bucketA == "" || bucketA != bucketB {
+		return false
+	}
+	endpointA := normalizeStorageEndpoint(a.Endpoint)
+	if endpointA == "" {
+		return false
+	}
+	return slices.Contains(canonicalStorageEndpoints(b), endpointA)
+}
+
+func canonicalStorageEndpoints(cfg Config) []string {
+	var out []string
+	for _, raw := range []string{cfg.Endpoint, cfg.PublicEndpoint} {
+		if norm := normalizeStorageEndpoint(raw); norm != "" {
+			out = append(out, norm)
+		}
+	}
+	return out
+}
+
+func normalizeStorageEndpoint(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(strings.ToLower(trimmed), "/")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == schemeHTTPS && port == "443") || (scheme == schemeHTTP && port == "80") {
+		port = ""
+	}
+	hostPort := host
+	if port != "" {
+		hostPort = net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + hostPort + strings.TrimRight(u.EscapedPath(), "/")
 }
 
 // Validate enforces discriminated driver rules, cross-driver exclusivity, upload bounds,

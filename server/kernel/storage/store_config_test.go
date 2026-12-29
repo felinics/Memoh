@@ -439,3 +439,54 @@ func TestStoreConfigPublicBaseURLMatrixAndHelpers(t *testing.T) {
 		t.Fatal("empty AllowedContentTypes must permit valid MIME types")
 	}
 }
+
+func TestS3TargetsOverlap(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		a    storage.S3StoreConfig
+		b    storage.Config
+		want bool
+	}{
+		{
+			name: "default_https_port_and_trailing_slash_match",
+			a:    storage.S3StoreConfig{Endpoint: "HTTPS://S3.Example.com:443/", Bucket: "Shared-Bucket"},
+			b:    storage.Config{Endpoint: "https://s3.example.com", Bucket: "shared-bucket"},
+			want: true,
+		},
+		{
+			name: "default_http_port_matches_public_endpoint",
+			a:    storage.S3StoreConfig{Endpoint: "http://minio.internal:80/s3/", Bucket: "assets"},
+			b:    storage.Config{Endpoint: "https://other.internal", PublicEndpoint: "http://minio.internal/s3", Bucket: "assets"},
+			want: true,
+		},
+		{
+			name: "non_default_ports_differ",
+			a:    storage.S3StoreConfig{Endpoint: "https://s3.example.com:9000", Bucket: "assets"},
+			b:    storage.Config{Endpoint: "https://s3.example.com:9001", Bucket: "assets"},
+			want: false,
+		},
+		{
+			name: "different_buckets_do_not_overlap",
+			a:    storage.S3StoreConfig{Endpoint: "https://s3.example.com", Bucket: "avatars"},
+			b:    storage.Config{Endpoint: "https://s3.example.com", Bucket: "reports"},
+			want: false,
+		},
+		{
+			name: "empty_bucket_or_endpoint_returns_false",
+			a:    storage.S3StoreConfig{Endpoint: "", Bucket: "avatars"},
+			b:    storage.Config{Endpoint: "https://s3.example.com", Bucket: "avatars"},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := storage.S3TargetsOverlap(tc.a, tc.b); got != tc.want {
+				t.Fatalf("S3TargetsOverlap(%+v, %+v) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}
