@@ -141,11 +141,8 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) 
 	defer func() {
 		result = afterClose(result, lock.Release())
 	}()
-	st, err := store.Open(cfg.stateDir)
+	st, err := store.Open(cfg.stateDir, cfg.profilePath)
 	if err != nil {
-		if errors.Is(err, store.ErrLegacyState) {
-			return clikit.ConfigWithHint(err.Error(), "back up and move "+cfg.stateDir+" aside, then start memohd with a fresh state directory")
-		}
 		return err
 	}
 	defer func() {
@@ -211,6 +208,9 @@ func newTransport(server string) http.RoundTripper {
 }
 
 func hintOf(err error) string {
+	if errors.Is(err, store.ErrNotEmpty) {
+		return "back up the existing data and choose an empty directory with --state-dir"
+	}
 	if e, ok := errors.AsType[*clikit.ConfigError](err); ok {
 		return e.Hint
 	}
@@ -225,7 +225,7 @@ func exitCode(err error) int {
 		return clikit.ExitDataErr
 	case errors.Is(err, upstream.ErrIncompatible):
 		return clikit.ExitUnavailable
-	case errors.Is(err, statelock.ErrHeld), errors.Is(err, store.ErrIdentityMismatch), errors.Is(err, store.ErrLegacyState):
+	case errors.Is(err, statelock.ErrHeld), errors.Is(err, store.ErrIdentityMismatch), errors.Is(err, store.ErrNotEmpty):
 		return clikit.ExitConfig
 	default:
 		return clikit.ExitCode(err)

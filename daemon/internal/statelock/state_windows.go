@@ -7,8 +7,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func statePath(dir string, _ os.FileInfo) string { return dir }
-
 // PrivateToUser refuses links and directories shared with other users. Files in a Windows
 // user profile normally grant access to the owner, SYSTEM and administrators.
 func PrivateToUser(path string, info os.FileInfo) bool {

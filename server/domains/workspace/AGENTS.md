@@ -104,7 +104,7 @@ Resolve context reads from the session binding, never a worker-supplied path. Ke
 - Keep a 1 MiB circular byte tail buffer per active terminal addressed by absolute byte offset.
 - Start a 10-minute retention timer when PTY drain finishes, capped at 10,000,000 bytes and 1024 finished entries total. Evict oldest finished entries first without blocking PTY reads.
 - Send `FinalEvent` at most once after exit and tail drain finish. Do not keep an event queue, retry rejected events, or persist executions, output, quarantined events, or replay records across daemon restarts.
-- Keep process supervision, identity, exclusive state directory, and authenticated installation binding. Fail closed with operator guidance if an older state directory contains pending executions or unsent events; never clear or migrate it automatically.
+- Keep process supervision, identity, the exclusive state directory lock and authenticated installation binding. Refuse to adopt an unbound directory containing data other than the daemon lock and profile. Tell the operator to preserve it and use a fresh directory. Never clear or migrate it automatically.
 - `ReadOutput` uses `byte_offset` and `max_bytes`. Return the actual slice start in `byte_offset`; a value greater than requested signals an explicit gap.
 - On an online minimum release raise (`release.Required`), `memohd` stops accepting new work and drains in-flight requests and running processes without force-killing before restarting.
 

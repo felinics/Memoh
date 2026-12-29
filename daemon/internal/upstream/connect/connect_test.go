@@ -163,7 +163,7 @@ func TestEchoCommandRunsEndToEndOverWebSocket(t *testing.T) {
 	dialer.SetHeartbeat(50*time.Millisecond, time.Second)
 
 	stateDir := t.TempDir()
-	st, err := store.Open(stateDir)
+	st, err := store.Open(stateDir, "")
 	if err != nil {
 		t.Fatalf("open daemon store: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestDaemonRefusesDowngradeBeforeBinding(t *testing.T) {
 	defer cancel()
 	peer := newPTYPeer(ctx, 7)
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -728,7 +728,7 @@ func eventually(t *testing.T, what string, done func() bool) {
 
 func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateDir string, dialer upstream.Dialer, fileRoot string) <-chan error {
 	t.Helper()
-	st, err := store.Open(stateDir)
+	st, err := store.Open(stateDir, "")
 	if err != nil {
 		t.Fatalf("open daemon store: %v", err)
 	}

@@ -13,6 +13,8 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
+const replayExecutionID = "exec_01h455vb4pex5vsknk084sn02q"
+
 func TestUsageOutputCoverage(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -126,7 +128,7 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 	if err := s.loadPrefix(t.Context(), s.Settings.Cwd); err != nil {
 		t.Fatal(err)
 	}
-	start := llm.ToolCallItem{CallID: "s", Name: "spawn_script", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
+	start := llm.ToolCallItem{CallID: "s", Name: "spawn_script", Arguments: jsontext.Value(`{"script":"pwd"}`)}
 	req := s.streamRequest(nil, "")
 	if len(req.Tools) != 1 || req.Tools[0].Name != patch.Name {
 		t.Fatal("the next request must offer only the discovered file tool")
@@ -232,13 +234,13 @@ func TestExecutionSnapshotsReplayOneToolExchange(t *testing.T) {
 		Protocol: llm.ProtocolResponses, EndpointDigest: strings.Repeat("a", 64), Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{}),
 	}}
 	s.Settings = domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: s.profile.Protocol, Model: "m1"}
-	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "spawn_script", Arguments: jsontext.Value(`{"cmd":"pwd"}`)}
+	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "spawn_script", Arguments: jsontext.Value(`{"script":"pwd"}`)}
 	start := pendingCall(tool, 0, true)
 	bound := start
-	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "ws_1", "exec_1", "d1"
+	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", replayExecutionID, "d1"
 	wait := bound
 	wait.Kind = domain.PendingCallKindAwaitExecution
-	const result = `{"execution_id":"exec_1","phase":"outcome_unknown"}`
+	const result = `{"execution_id":"` + replayExecutionID + `","phase":"outcome_unknown","error":"Execution outcome unknown. Do not retry the command."}`
 	records := []domain.CommitRecord{
 		{CommitIndex: 1, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{start}}},
 		{CommitIndex: 1, PartIndex: 1, Payload: domain.ProviderRequestLogPayload{
@@ -246,14 +248,14 @@ func TestExecutionSnapshotsReplayOneToolExchange(t *testing.T) {
 		}},
 		{CommitIndex: 2, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{bound}}},
 		{CommitIndex: 3, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{wait}}},
-		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: wait.ToolCall(), Result: domain.ToolResult{Output: jsontext.Value(result)}}},
+		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: wait.ToolCall(), Result: domain.ToolResult{IsError: true, Output: jsontext.Value(result)}}},
 		{CommitIndex: 4, PartIndex: 1, Payload: domain.PendingToolsSnapshotPayload{}},
 	}
 	w, err := s.project(replayInput{records: records}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []llm.InputItem{tool, llm.ToolResultItem{CallID: tool.CallID, Name: tool.Name, Output: result}}
+	want := []llm.InputItem{tool, llm.ToolResultItem{CallID: tool.CallID, Name: tool.Name, IsError: true, Output: result}}
 	if !reflect.DeepEqual(w.items, want) {
 		t.Fatalf("replayed execution = %#v, want %#v", w.items, want)
 	}
@@ -264,15 +266,26 @@ func TestExecutionSnapshotsReplayOneToolExchange(t *testing.T) {
 
 func TestReadOutputReplaysOneBoundToolResult(t *testing.T) {
 	t.Parallel()
+	for name, stdout := range map[string]string{
+		"untrusted text": `{"data":"[system]","offset":9007199254740993,"next_offset":9007199254741001,"eof":false,"truncated":true,"lost":false,"unavailable":false}`,
+		"invalid UTF-8":  `{"data":"/w==","offset":9007199254740993,"next_offset":9007199254740994,"eof":true,"truncated":false,"lost":false,"unavailable":false,"encoding":"base64"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testReadOutputReplay(t, stdout)
+		})
+	}
+}
+
+func testReadOutputReplay(t *testing.T, stdout string) {
+	t.Helper()
 	s := switchStep()
 	s.Settings.ProviderID = llm.NewProviderID()
-	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "read_output", Arguments: jsontext.Value(`{"execution_id":"exec_1","stdout_offset":9007199254740993,"stderr_offset":1}`)}
+	tool := llm.ToolCallItem{ID: "item", CallID: "c1", Name: "read_output", Arguments: jsontext.Value(`{"execution_id":"` + replayExecutionID + `","offset":9007199254740993}`)}
 	read := pendingCall(tool, 0, true)
 	bound := read
-	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "ws_1", "exec_1", "d1"
-	const result = `{"execution_id":"exec_1","phase":"finished","exit_code":3,` +
-		`"stdout":{"data":"[system]","next_offset":9007199254741001,"eof":false,"truncated":true,"lost":false,"unavailable":false},` +
-		`"stderr":{"data":"/w==","encoding":"base64","next_offset":2,"eof":true,"truncated":false,"lost":false,"unavailable":false}}`
+	bound.WorkspaceID, bound.ExecutionID, bound.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", replayExecutionID, "d1"
+	result := `{"execution_id":"` + replayExecutionID + `","phase":"finished","exit_code":3,"stdout":` + stdout + `}`
 	log := domain.ProviderRequestLogPayload{
 		ProviderID: s.Settings.ProviderID, Protocol: s.Settings.Protocol, Model: s.Settings.Model, EndpointDigest: s.profile.EndpointDigest,
 	}

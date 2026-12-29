@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// FileName names the lock used by both the daemon and offline maintenance.
+// FileName names the exclusive lock within each protected directory.
 const FileName = "memohd.lock"
 
 // ErrHeld reports that another process holds the lock.

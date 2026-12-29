@@ -232,9 +232,15 @@ func (p *Process) terminate() error {
 // Lookup returns the identity of the live process with pid. The start time is
 // the creation time from GetProcessTimes, in nanoseconds since the Unix epoch.
 func Lookup(pid int) (Identity, error) {
-	h, err := openProcess(pid, windows.SYNCHRONIZE)
+	if pid <= 0 || pid > math.MaxUint32 {
+		return Identity{}, ErrNotFound
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return Identity{}, ErrNotFound
+	}
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, fmt.Errorf("proc: open process %d: %w", pid, err)
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 	start, err := liveStartTime(h)
@@ -242,92 +248,6 @@ func Lookup(pid int) (Identity, error) {
 		return Identity{}, err
 	}
 	return Identity{PID: pid, StartTime: start}, nil
-}
-
-func openProcess(pid int, access uint32) (windows.Handle, error) {
-	if pid <= 0 || pid > math.MaxUint32 {
-		return 0, ErrNotFound
-	}
-	h, err := windows.OpenProcess(access|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, fmt.Errorf("proc: open process %d: %w", pid, err)
-	}
-	return h, nil
-}
-
-// Terminate terminates the process named by id when a live process still has
-// both its PID and its creation time. A process that exits before termination
-// is not reported as killed.
-// The Job Object of the previous daemon run is gone, so processes that the
-// command started are not reached; the job's kill-on-close limit normally
-// ended them when that daemon exited.
-func Terminate(id Identity) (bool, error) {
-	// A different process may allow queries but deny both wait and termination.
-	probe, err := openProcess(id.PID, 0)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = windows.CloseHandle(probe) }()
-	if start, queryErr := processStartTime(probe); queryErr != nil || start != id.StartTime {
-		return false, queryErr
-	}
-
-	h, err := openProcess(id.PID, windows.SYNCHRONIZE|windows.PROCESS_TERMINATE)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		// The process may have exited while we were acquiring terminate rights.
-		live, lookupErr := Lookup(id.PID)
-		if errors.Is(lookupErr, ErrNotFound) || lookupErr == nil && live != id {
-			return false, nil
-		}
-	}
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	return terminateIfMatching(h, id)
-}
-
-// Recheck creation time on the very handle used to terminate and wait.
-func terminateIfMatching(h windows.Handle, id Identity) (bool, error) {
-	start, err := liveStartTime(h)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if err != nil || start != id.StartTime {
-		return false, err
-	}
-	return terminateAndWait(h, id.PID)
-}
-
-func terminateAndWait(h windows.Handle, pid int) (bool, error) {
-	if err := windows.TerminateProcess(h, 1); err != nil {
-		// TerminateProcess also returns access denied for an already exited process.
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			state, waitErr := windows.WaitForSingleObject(h, 0)
-			if waitErr == nil && state == windows.WAIT_OBJECT_0 {
-				return false, nil
-			}
-			err = errors.Join(err, waitErr)
-		}
-		return true, fmt.Errorf("proc: terminate process %d: %w", pid, err)
-	}
-	state, err := windows.WaitForSingleObject(h, windows.INFINITE)
-	if err != nil {
-		return true, fmt.Errorf("proc: wait for process %d: %w", pid, err)
-	}
-	if state != windows.WAIT_OBJECT_0 {
-		return true, fmt.Errorf("proc: unexpected wait state %d for process %d", state, pid)
-	}
-	return true, nil
 }
 
 // RunLaunch is not used on Windows, where the held process is the user

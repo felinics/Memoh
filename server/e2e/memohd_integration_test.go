@@ -36,7 +36,7 @@ const (
 	memohdTimeout = 30 * time.Second
 	// memohdExitNoPerm is the exit status for a refused credential.
 	memohdExitNoPerm = 77
-	// memohdExitConfig is the exit status for a state directory in use or legacy state.
+	// memohdExitConfig is the exit status for an unavailable state directory.
 	memohdExitConfig = 78
 )
 
@@ -142,49 +142,27 @@ func TestMemohdReadOutputReportsGapAfterRingWrap(t *testing.T) {
 	}
 }
 
-func TestMemohdRestartsWithTheSameStateAndRefusesLegacyLedger(t *testing.T) {
+func TestMemohdRefusesToAdoptAnUnrelatedDirectory(t *testing.T) {
 	f := newMemohdFixture(t)
-	// Legacy SQLite ledger and non-empty output directories must fail closed without altering files.
-	for name, setup := range map[string]func(string) string{
-		"memohd.db": func(dir string) string {
-			p := filepath.Join(dir, "memohd.db")
-			if err := os.WriteFile(p, []byte("legacy-ledger-sentinel"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return p
-		},
-		"output": func(dir string) string {
-			outDir := filepath.Join(dir, "output")
-			if err := os.MkdirAll(outDir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			p := filepath.Join(outDir, "chunk")
-			if err := os.WriteFile(p, []byte("legacy-output-sentinel"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return p
-		},
-	} {
-		t.Run("refuses_"+name, func(t *testing.T) {
-			legacyDir := t.TempDir()
-			sentinel := setup(legacyDir)
-			before, err := os.ReadFile(sentinel)
-			if err != nil {
-				t.Fatal(err)
-			}
-			legacy := *f
-			legacy.stateDir = legacyDir
-			proc := legacy.start(t)
-			if code := proc.wait(t); code != memohdExitConfig || !strings.Contains(proc.stderr.String(), "back up") {
-				t.Fatalf("legacy state dir exit = %d, want %d with backup hint\n%s", code, memohdExitConfig, proc.stderr)
-			}
-			after, err := os.ReadFile(sentinel)
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatalf("legacy sentinel modified or deleted: %v", err)
-			}
-		})
+	project := filepath.Join(f.stateDir, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	file := filepath.Join(project, "notes")
+	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proc := f.start(t)
+	if code := proc.wait(t); code != memohdExitConfig || !strings.Contains(proc.stderr.String(), "--state-dir") {
+		t.Fatalf("unexpected exit %d or missing configuration hint: %s", code, proc.stderr)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+		t.Fatalf("existing project data changed: %v", err)
+	}
+}
 
+func TestMemohdRestartsWithTheSameState(t *testing.T) {
+	f := newMemohdFixture(t)
 	first := f.start(t)
 	f.runToEnd(t, first, "echo hi")
 	pid, activeID := f.startLoop(t, first)

@@ -53,8 +53,7 @@ func New(base *shared.Base, publisher events.Publisher) *Service {
 	return &Service{Base: base, events: publisher}
 }
 
-// LockDaemon orders incoming daemon evidence with credential revocation before
-// locking runtime or execution records.
+// LockDaemon locks the daemon credential against revocation before any runtime lock.
 func LockDaemon(ctx context.Context, tx db.Tx, base *shared.Base, tenant uuid.UUID, credential domain.CredentialID) (public.WorkspaceID, error) {
 	if tenant == uuid.Nil() || credential.IsZero() {
 		return public.WorkspaceID{}, shared.Forbidden()

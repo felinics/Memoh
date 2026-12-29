@@ -16,7 +16,7 @@ import (
 func TestWindowsRejectsWorkspaceToolBeforeStart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

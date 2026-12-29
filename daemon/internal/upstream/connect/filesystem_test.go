@@ -54,7 +54,7 @@ func (c fileConn) Reply(ctx context.Context, r upstream.Reply) error {
 func serveProject(t *testing.T, srv *testLinkServer, dir string) *fileWire {
 	t.Helper()
 	state := t.TempDir()
-	st, err := store.Open(state)
+	st, err := store.Open(state, "")
 	if err != nil {
 		t.Fatal(err)
 	}

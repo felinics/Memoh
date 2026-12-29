@@ -150,15 +150,11 @@ func TestExitStatusReportsExitCodeAndSignal(t *testing.T) {
 	}
 }
 
-// A command that exits can leave background processes in its session that
-// still write its output. Terminate ends them even though no live process
-// has the recorded identity any more.
-func TestTerminateEndsProcessesLeftInSessionOfExitedCommand(t *testing.T) {
+func TestKillGroupStopsBackgroundProcessAfterLeaderExits(t *testing.T) {
 	t.Parallel()
 
 	bgFile := filepath.Join(t.TempDir(), "bg")
 	p := startHeld(t, proctest.Shell(`sleep 60 & echo $! > "$1.tmp" && mv "$1.tmp" "$1"`, bgFile))
-	id := p.Identity()
 	if err := p.Release(); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
@@ -169,15 +165,11 @@ func TestTerminateEndsProcessesLeftInSessionOfExitedCommand(t *testing.T) {
 		t.Fatalf("background process %d exited with the command", bgPID)
 	}
 
-	matched, err := proc.Terminate(id)
-	if err != nil {
-		t.Fatalf("Terminate: %v", err)
-	}
-	if matched {
-		t.Fatal("Terminate reported a live process with the identity of an exited command")
+	if err := p.KillGroup(); err != nil {
+		t.Fatalf("KillGroup: %v", err)
 	}
 	if !proctest.Eventually(settleTimeout, func() bool { return !proctest.Running(t, bgPID) }) {
-		t.Fatalf("background process %d still running after Terminate", bgPID)
+		t.Fatalf("background process %d still running after KillGroup", bgPID)
 	}
 }
 

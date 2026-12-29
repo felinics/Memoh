@@ -34,7 +34,7 @@ func (s *Service) CheckMachineUpgrade(ctx context.Context, in AllocateInput) err
 
 // lockMachine locks the registration before the credential so handshakes follow
 // the same lock order as deletion and revocation. Disabled workspaces stay
-// connectable so daemons can report outcomes and receive pending kill requests.
+// connectable so daemons can report outcomes for existing terminals.
 func (s *Service) lockMachine(ctx context.Context, tx db.Tx, in AllocateInput) (store.AllocateDaemonInput, error) {
 	instance, err := in.machineInstance()
 	if err != nil {

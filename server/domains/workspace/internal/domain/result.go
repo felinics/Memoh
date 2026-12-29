@@ -50,16 +50,6 @@ func validateResultOffsets(r ExecutionResult) error {
 	return nil
 }
 
-// CanConfirmLoss checks that a final event matches the original dispatch
-// and boot, not the replacement that prompted reconciliation.
-func (t Execution) CanConfirmLoss(in RecordExitInput) bool {
-	return t.Result != nil && t.Result.Result == ResultLost && t.FinalEventID == "" &&
-		t.SpawnMayHaveBeenSent && t.AccessRevokedAt == nil &&
-		t.TenantID == in.TenantID && t.ID == in.ExecutionID && t.CredentialID == in.CredentialID &&
-		in.BootSequence != 0 && t.BootSequence == in.BootSequence &&
-		in.EventID != "" && in.Result.Result != ResultLost
-}
-
 // StoresEvent matches the saved event ID and outcome for this execution.
 // The server's recording time is not part of the daemon event.
 func StoresEvent(execution Execution, eventID string, result ExecutionResult) bool {

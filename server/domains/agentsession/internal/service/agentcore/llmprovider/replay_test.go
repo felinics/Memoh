@@ -1807,16 +1807,17 @@ func TestExecutionReservationsReplayOneExchange(t *testing.T) {
 	t.Parallel()
 	s := step{profile: llm.ModelProfile{Protocol: llm.ProtocolResponses, Capabilities: llm.CapabilitiesFor(llm.ResponsesConfig{})}}
 	s.Settings.Protocol = s.profile.Protocol
-	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution, Arguments: jsontext.Value(`{"cmd":"pwd"}`), OutputIndex: new(0)}
+	call := domain.PendingToolCall{InstanceID: domain.NewToolInstanceID(), CallID: "a", Name: "spawn_script", Kind: domain.PendingCallKindStartExecution, Arguments: jsontext.Value(`{"script":"pwd"}`), OutputIndex: new(0)}
 	reserved := call
-	reserved.WorkspaceID, reserved.ExecutionID, reserved.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", "exec_01h455vb4pex5vsknk084sn02q", domain.NewToolInstanceID()
+	reserved.WorkspaceID, reserved.ExecutionID, reserved.DispatchID = "wks_01h455vb4pex5vsknk084sn02q", replayExecutionID, domain.NewToolInstanceID()
 	waiting := reserved
 	waiting.Kind = domain.PendingCallKindAwaitExecution
+	const result = `{"execution_id":"` + replayExecutionID + `","phase":"running"}`
 	records := []domain.CommitRecord{
 		{CommitIndex: 1, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}},
 		{CommitIndex: 2, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{reserved}}},
 		{CommitIndex: 3, Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{waiting}}},
-		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: waiting.ToolCall(), Result: domain.ToolResult{Output: jsontext.Value(`{"phase":"running"}`)}}},
+		{CommitIndex: 4, Payload: domain.CompletedToolPayload{Call: waiting.ToolCall(), Result: domain.ToolResult{Output: jsontext.Value(result)}}},
 		{CommitIndex: 4, PartIndex: 1, Payload: domain.PendingToolsSnapshotPayload{}},
 	}
 	w, err := s.project(replayInput{records: records}, true, nil)

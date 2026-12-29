@@ -1,6 +1,4 @@
-// Package store keeps the daemon's minimal directory identity binding in an
-// atomic private file and refuses legacy SQLite execution ledger directories
-// without modifying or deleting existing data.
+// Package store binds a daemon state directory to one installation, tenant and workspace.
 package store
 
 import (
@@ -10,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,29 +19,17 @@ import (
 const (
 	// IdentityFile names the private atomic binding file inside the state directory.
 	IdentityFile = "identity.json"
-	// LegacyDBFile names the retired SQLite execution ledger file.
-	LegacyDBFile = "memohd.db"
-	// LegacyOutputDir names the retired on-disk output directory.
-	LegacyOutputDir = "output"
 
 	identityVersion  = 1
 	maxIdentityBytes = 4 << 10
 )
 
-var legacyLedgerFiles = [...]string{
-	LegacyDBFile,
-	LegacyDBFile + "-wal",
-	LegacyDBFile + "-shm",
-	LegacyDBFile + "-journal",
-}
-
 var (
 	// ErrIdentityMismatch reports that the state directory is bound to another
 	// server installation, tenant, or Workspace.
 	ErrIdentityMismatch = errors.New("store: state directory belongs to another Workspace or server")
-	// ErrLegacyState reports that a retired execution ledger or output
-	// directory is present and must be backed up and moved aside manually.
-	ErrLegacyState = errors.New("store: legacy execution ledger detected; back up and move the old state directory before starting")
+	// ErrNotEmpty prevents adopting an unrelated directory on first use.
+	ErrNotEmpty = errors.New("store: unbound state directory contains other data")
 )
 
 // Identity names what a state directory belongs to. Replacing the machine
@@ -64,16 +49,17 @@ type identityRecord struct {
 
 // Store pins an opened state directory and holds its verified identity binding.
 type Store struct {
-	root *os.Root
+	root        *os.Root
+	profilePath string
 
 	mu       sync.Mutex
 	identity Identity
 	bound    bool
 }
 
-// Open validates dir for legacy state and loads any existing identity binding.
+// Open loads the existing binding or checks that the directory is new.
 // The caller must hold the state directory lock.
-func Open(dir string) (*Store, error) {
+func Open(dir, profilePath string) (*Store, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve state directory: %w", err)
@@ -82,14 +68,15 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open state directory: %w", err)
 	}
-	if checkErr := checkNoLegacyState(root); checkErr != nil {
-		return nil, errors.Join(checkErr, root.Close())
+	s := &Store{root: root, profilePath: profilePath}
+	s.identity, s.bound, err = readIdentity(root, abs)
+	if err == nil && !s.bound {
+		err = s.checkFreshDirectory()
 	}
-	id, bound, err := readIdentity(root, abs)
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
-	return &Store{root: root, identity: id, bound: bound}, nil
+	return s, nil
 }
 
 // Close releases the pinned state directory handle.
@@ -121,6 +108,10 @@ func (s *Store) Bind(id Identity) error {
 		}
 		return nil
 	}
+	// The directory may have changed while the server verified the credential.
+	if err := s.checkFreshDirectory(); err != nil {
+		return err
+	}
 	raw, err := json.Marshal(identityRecord{
 		Version:        identityVersion,
 		InstallationID: id.InstallationID,
@@ -138,39 +129,25 @@ func (s *Store) Bind(id Identity) error {
 	return nil
 }
 
-func checkNoLegacyState(root *os.Root) error {
-	for _, name := range legacyLedgerFiles {
-		_, err := root.Lstat(name)
-		if err == nil {
-			return fmt.Errorf("%w: found %s", ErrLegacyState, name)
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("store: inspect %s: %w", name, err)
-		}
-	}
-	info, err := root.Lstat(LegacyOutputDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+// The default state directory can also contain the daemon's configuration.
+// Check only a fresh directory; a restart verifies the stored identity instead.
+func (s *Store) checkFreshDirectory() error {
+	dir, err := s.root.Open(".")
 	if err != nil {
-		return fmt.Errorf("store: inspect %s: %w", LegacyOutputDir, err)
+		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("%w: found %s", ErrLegacyState, LegacyOutputDir)
+	defer func() { _ = dir.Close() }()
+	// At most two entries are expected. Do not walk an arbitrary project tree.
+	entries, err := dir.ReadDir(3)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
 	}
-	dir, err := root.Open(LegacyOutputDir)
-	if err != nil {
-		return fmt.Errorf("store: open %s: %w", LegacyOutputDir, err)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || (entry.Name() != statelock.FileName && filepath.Join(s.root.Name(), entry.Name()) != s.profilePath) {
+			return ErrNotEmpty
+		}
 	}
-	entries, readErr := dir.ReadDir(1)
-	closeErr := dir.Close()
-	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) && !errors.Is(readErr, io.EOF) {
-		return errors.Join(fmt.Errorf("store: read %s: %w", LegacyOutputDir, readErr), closeErr)
-	}
-	if len(entries) > 0 {
-		return errors.Join(fmt.Errorf("%w: found non-empty %s directory", ErrLegacyState, LegacyOutputDir), closeErr)
-	}
-	return closeErr
+	return nil
 }
 
 func readIdentity(root *os.Root, dir string) (Identity, bool, error) {

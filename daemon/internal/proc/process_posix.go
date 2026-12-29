@@ -201,34 +201,6 @@ func (p *Process) stopSession() error {
 	return err
 }
 
-// Terminate terminates the process named by id and its session when a live
-// process still has both the PID and the start time of id. It reports whether
-// a process matched. A process that matches but is not a session leader is
-// terminated alone.
-//
-// When no live process has the PID, the command has exited, but processes it
-// left in its session may still run and write its output; Terminate ends
-// them, as described for terminateSession.
-func Terminate(id Identity) (bool, error) {
-	if id.PID <= 1 {
-		return false, fmt.Errorf("proc: refusing to terminate PID %d", id.PID)
-	}
-	live, err := Lookup(id.PID)
-	if errors.Is(err, ErrNotFound) {
-		return false, terminateSession(id)
-	}
-	if err != nil {
-		return false, err
-	}
-	if live != id {
-		return false, nil
-	}
-	if err := syscall.Kill(id.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return true, fmt.Errorf("proc: kill %d: %w", id.PID, err)
-	}
-	return true, terminateSession(id)
-}
-
 // RunLaunch implements LaunchCommand: it waits for the release byte on the
 // release pipe and then replaces this process with the user command in args.
 // It returns only when the command does not start, after reporting why on

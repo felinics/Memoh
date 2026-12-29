@@ -88,43 +88,31 @@ const (
 	ReplyStatus_REPLY_STATUS_NOT_APPLIED ReplyStatus = 7
 	// The write may have been applied, or may still be.
 	ReplyStatus_REPLY_STATUS_UNKNOWN_OUTCOME ReplyStatus = 8
-	// The next record was evicted. Do not skip it or treat output as a snapshot.
-	ReplyStatus_REPLY_STATUS_SNAPSHOT_REQUIRED ReplyStatus = 9
-	// The requested cursor is ahead of the latest PTY viewer record.
-	ReplyStatus_REPLY_STATUS_INVALID_CURSOR ReplyStatus = 10
-	// A viewer was registered without control, or a PTY write was refused.
-	ReplyStatus_REPLY_STATUS_VIEW_ONLY ReplyStatus = 11
 )
 
 // Enum value maps for ReplyStatus.
 var (
 	ReplyStatus_name = map[int32]string{
-		0:  "REPLY_STATUS_UNSPECIFIED",
-		1:  "REPLY_STATUS_OK",
-		2:  "REPLY_STATUS_STALE_BOOT",
-		3:  "REPLY_STATUS_FINAL",
-		4:  "REPLY_STATUS_START_FAILED",
-		5:  "REPLY_STATUS_NOT_FOUND",
-		6:  "REPLY_STATUS_ERROR",
-		7:  "REPLY_STATUS_NOT_APPLIED",
-		8:  "REPLY_STATUS_UNKNOWN_OUTCOME",
-		9:  "REPLY_STATUS_SNAPSHOT_REQUIRED",
-		10: "REPLY_STATUS_INVALID_CURSOR",
-		11: "REPLY_STATUS_VIEW_ONLY",
+		0: "REPLY_STATUS_UNSPECIFIED",
+		1: "REPLY_STATUS_OK",
+		2: "REPLY_STATUS_STALE_BOOT",
+		3: "REPLY_STATUS_FINAL",
+		4: "REPLY_STATUS_START_FAILED",
+		5: "REPLY_STATUS_NOT_FOUND",
+		6: "REPLY_STATUS_ERROR",
+		7: "REPLY_STATUS_NOT_APPLIED",
+		8: "REPLY_STATUS_UNKNOWN_OUTCOME",
 	}
 	ReplyStatus_value = map[string]int32{
-		"REPLY_STATUS_UNSPECIFIED":       0,
-		"REPLY_STATUS_OK":                1,
-		"REPLY_STATUS_STALE_BOOT":        2,
-		"REPLY_STATUS_FINAL":             3,
-		"REPLY_STATUS_START_FAILED":      4,
-		"REPLY_STATUS_NOT_FOUND":         5,
-		"REPLY_STATUS_ERROR":             6,
-		"REPLY_STATUS_NOT_APPLIED":       7,
-		"REPLY_STATUS_UNKNOWN_OUTCOME":   8,
-		"REPLY_STATUS_SNAPSHOT_REQUIRED": 9,
-		"REPLY_STATUS_INVALID_CURSOR":    10,
-		"REPLY_STATUS_VIEW_ONLY":         11,
+		"REPLY_STATUS_UNSPECIFIED":     0,
+		"REPLY_STATUS_OK":              1,
+		"REPLY_STATUS_STALE_BOOT":      2,
+		"REPLY_STATUS_FINAL":           3,
+		"REPLY_STATUS_START_FAILED":    4,
+		"REPLY_STATUS_NOT_FOUND":       5,
+		"REPLY_STATUS_ERROR":           6,
+		"REPLY_STATUS_NOT_APPLIED":     7,
+		"REPLY_STATUS_UNKNOWN_OUTCOME": 8,
 	}
 )
 
@@ -1178,8 +1166,7 @@ type Command struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	ExecutionId string                 `protobuf:"bytes,3,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
-	// The execution's original run, except for retained output reads on the
-	// current run. A kill for an earlier run cannot prove cancellation.
+	// All operations, including output reads, target the execution's original run.
 	StartSequence uint64 `protobuf:"varint,4,opt,name=start_sequence,json=startSequence,proto3" json:"start_sequence,omitempty"`
 	// Types that are valid to be assigned to Operation:
 	//
@@ -2731,7 +2718,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\finterpreters\x18\x02 \x03(\tR\finterpreters*\xbd\x01\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x1d\n" +
-	"\x19PROTOCOL_VERSION_TERMINAL\x10\b\"\x04\b\x01\x10\a* PROTOCOL_VERSION_WAIT_FOR_VIEWER*\"PROTOCOL_VERSION_SINGLE_CONTROLLER*\x1dPROTOCOL_VERSION_EXECUTION_ID*\xe9\x02\n" +
+	"\x19PROTOCOL_VERSION_TERMINAL\x10\b\"\x04\b\x01\x10\a* PROTOCOL_VERSION_WAIT_FOR_VIEWER*\"PROTOCOL_VERSION_SINGLE_CONTROLLER*\x1dPROTOCOL_VERSION_EXECUTION_ID*\xe3\x02\n" +
 	"\vReplyStatus\x12\x1c\n" +
 	"\x18REPLY_STATUS_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREPLY_STATUS_OK\x10\x01\x12\x1b\n" +
@@ -2741,11 +2728,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x16REPLY_STATUS_NOT_FOUND\x10\x05\x12\x16\n" +
 	"\x12REPLY_STATUS_ERROR\x10\x06\x12\x1c\n" +
 	"\x18REPLY_STATUS_NOT_APPLIED\x10\a\x12 \n" +
-	"\x1cREPLY_STATUS_UNKNOWN_OUTCOME\x10\b\x12\"\n" +
-	"\x1eREPLY_STATUS_SNAPSHOT_REQUIRED\x10\t\x12\x1f\n" +
-	"\x1bREPLY_STATUS_INVALID_CURSOR\x10\n" +
-	"\x12\x1a\n" +
-	"\x16REPLY_STATUS_VIEW_ONLY\x10\v*\xbc\x01\n" +
+	"\x1cREPLY_STATUS_UNKNOWN_OUTCOME\x10\b\"\x04\b\t\x10\v*\x1eREPLY_STATUS_SNAPSHOT_REQUIRED*\x1bREPLY_STATUS_INVALID_CURSOR*\x16REPLY_STATUS_VIEW_ONLY*\xbc\x01\n" +
 	"\n" +
 	"ResultKind\x12\x1b\n" +
 	"\x17RESULT_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +

@@ -8,13 +8,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 )
 
 func TestOpenBindAndReloadIdentity(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	st, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -49,7 +50,7 @@ func TestOpenBindAndReloadIdentity(t *testing.T) {
 		t.Fatalf("identity file perm = %v, want 0600", info.Mode().Perm())
 	}
 
-	reopened, err := store.Open(dir)
+	reopened, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -63,63 +64,50 @@ func TestOpenBindAndReloadIdentity(t *testing.T) {
 	}
 }
 
-func TestOpenRefusesLegacyStateWithoutModifyingIt(t *testing.T) {
+func TestFirstBindingRequiresAFreshDirectory(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{
-		store.LegacyDBFile,
-		store.LegacyDBFile + "-wal",
-		store.LegacyDBFile + "-shm",
-		store.LegacyDBFile + "-journal",
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			legacy := filepath.Join(dir, name)
-			const sentinel = "legacy-bytes"
-			if err := os.WriteFile(legacy, []byte(sentinel), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if st, err := store.Open(dir); !errors.Is(err, store.ErrLegacyState) || st != nil {
-				t.Fatalf("Open with %s = (%v, %v), want ErrLegacyState", name, st, err)
-			}
-			data, err := os.ReadFile(legacy)
-			if err != nil || string(data) != sentinel {
-				t.Fatalf("legacy file %s changed: %q %v", name, data, err)
-			}
-			if _, err := os.Lstat(filepath.Join(dir, store.IdentityFile)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("created identity file inside legacy directory: %v", err)
-			}
-		})
+	dir := t.TempDir()
+	lock, err := statelock.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	t.Run("non-empty output dir", func(t *testing.T) {
-		dir := t.TempDir()
-		outFile := filepath.Join(dir, store.LegacyOutputDir, "exec_old", "stdout")
-		if err := os.MkdirAll(filepath.Dir(outFile), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(outFile, []byte("old-output"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if st, err := store.Open(dir); !errors.Is(err, store.ErrLegacyState) || st != nil {
-			t.Fatalf("Open with legacy output = (%v, %v), want ErrLegacyState", st, err)
-		}
-		data, err := os.ReadFile(outFile)
-		if err != nil || string(data) != "old-output" {
-			t.Fatalf("legacy output modified: %q %v", data, err)
-		}
-	})
-
-	t.Run("empty output dir allowed", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.Mkdir(filepath.Join(dir, store.LegacyOutputDir), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		st, err := store.Open(dir)
-		if err != nil {
-			t.Fatalf("Open with empty output dir: %v", err)
-		}
-		_ = st.Close()
-	})
+	defer func() { _ = lock.Release() }()
+	profile := filepath.Join(dir, "config.json")
+	if err = os.WriteFile(profile, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A similarly named file in a different config directory grants no exception.
+	if st, openErr := store.Open(dir, filepath.Join(t.TempDir(), "config.json")); !errors.Is(openErr, store.ErrNotEmpty) || st != nil {
+		t.Fatalf("unrelated profile accepted: %v", openErr)
+	}
+	st, err := store.Open(dir, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	id := store.Identity{InstallationID: "i", TenantID: "t", WorkspaceID: "w"}
+	extra := filepath.Join(dir, "notes")
+	if err = os.WriteFile(extra, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Bind(id); !errors.Is(err, store.ErrNotEmpty) {
+		t.Fatalf("directory changed during enrollment: %v", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(dir, store.IdentityFile)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unexpected identity after refusal: %v", statErr)
+	}
+	if data, readErr := os.ReadFile(extra); readErr != nil || string(data) != "keep" {
+		t.Fatalf("existing data changed: %v", readErr)
+	}
+	if err = os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.Bind(id); err != nil {
+		t.Fatal(err)
+	}
+	if data, readErr := os.ReadFile(profile); readErr != nil || string(data) != "{}" {
+		t.Fatalf("profile changed: %v", readErr)
+	}
 }
 
 func TestOpenRejectsCorruptOrUnsafeIdentityFile(t *testing.T) {
@@ -135,7 +123,7 @@ func TestOpenRejectsCorruptOrUnsafeIdentityFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, store.IdentityFile), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if st, err := store.Open(dir); err == nil || st != nil {
+		if st, err := store.Open(dir, ""); err == nil || st != nil {
 			t.Fatalf("accepted corrupt identity %q", body)
 		}
 	}
@@ -149,7 +137,7 @@ func TestOpenRejectsCorruptOrUnsafeIdentityFile(t *testing.T) {
 		if err := os.Chmod(idPath, 0o644); err != nil { //nolint:gosec // G302: test creates an insecure file to verify rejection.
 			t.Fatal(err)
 		}
-		if st, err := store.Open(dir); err == nil || st != nil {
+		if st, err := store.Open(dir, ""); err == nil || st != nil {
 			t.Fatal("accepted world-readable identity file")
 		}
 	}
@@ -157,7 +145,7 @@ func TestOpenRejectsCorruptOrUnsafeIdentityFile(t *testing.T) {
 
 func TestConcurrentBindRaceSafe(t *testing.T) {
 	t.Parallel()
-	st, err := store.Open(t.TempDir())
+	st, err := store.Open(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

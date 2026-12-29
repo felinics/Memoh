@@ -34,7 +34,7 @@ const (
 	ResultKill Result = "kill"
 	// ResultTimeout reports termination at the requested execution limit.
 	ResultTimeout Result = "timeout"
-	// ResultDied indicates a process found stopped after a daemon restart.
+	// ResultDied means the terminal ended abnormally before launch confirmation.
 	ResultDied Result = "died"
 	// ResultLost means that the outcome is unavailable. The command may
 	// still be running or may already have had effects. Do not resubmit it
@@ -50,7 +50,7 @@ type Result string
 // WriteOutcome tells whether a write reached the process input.
 type WriteOutcome string
 
-// ExecutionResult records a confirmed outcome or a loss determined by reconciliation.
+// ExecutionResult records a confirmed outcome or a loss of execution evidence.
 type ExecutionResult struct {
 	// Result is the outcome kind. A loss does not establish a start or exit.
 	Result Result
@@ -62,7 +62,7 @@ type ExecutionResult struct {
 	FailureReason string
 	// StdoutOffset is the final merged terminal output offset when available.
 	StdoutOffset *int64
-	// OutputMayBeIncomplete reports possible output loss after a daemon crash.
+	// OutputMayBeIncomplete indicates that the daemon may have missed terminal output.
 	OutputMayBeIncomplete bool
 	// FinishedAt records confirmation of termination or non-start, never loss.
 	FinishedAt time.Time
@@ -130,22 +130,6 @@ type OutputChunk struct {
 	EOF bool
 }
 
-// RecordExitInput carries one exit event received from a daemon.
-type RecordExitInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// CredentialID identifies the active user machine credential.
-	CredentialID CredentialID
-	// ExecutionID identifies the attempt reported by the daemon.
-	ExecutionID ExecutionID
-	// BootSequence is the server-assigned run of the reporting connection.
-	BootSequence uint64
-	// EventID identifies the daemon event that carries the result.
-	EventID string
-	// Result is the candidate outcome; the first confirmed result wins.
-	Result ExecutionResult
-}
-
 // Matches checks only the tool credential proof digest. The caller must recheck access.
 func (o ToolOrigin) Matches(proof []byte) bool {
 	var zero [sha256.Size]byte
@@ -176,12 +160,4 @@ func (e Execution) sameToolSource(other Execution) bool {
 		clear(e.ToolOrigin.ProofHash[:])
 	}
 	return e.ToolOrigin == other.ToolOrigin
-}
-
-// RecordedAt is the start of retention and the time of the result notification.
-func (r ExecutionResult) RecordedAt() time.Time {
-	if r.Result == ResultLost {
-		return r.LostAt
-	}
-	return r.FinishedAt
 }

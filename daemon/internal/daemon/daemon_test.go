@@ -68,7 +68,7 @@ func TestMain(m *testing.M) {
 
 func startDaemon(t *testing.T, srv *upstreamtest.Server, dir string, opts daemonOptions) *runningDaemon {
 	t.Helper()
-	st, err := store.Open(dir)
+	st, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -114,7 +114,7 @@ func (r *runningDaemon) stop() {
 
 func runOnce(t *testing.T, srv *upstreamtest.Server, dir, wsID string) error {
 	t.Helper()
-	st, err := store.Open(dir)
+	st, err := store.Open(dir, "")
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

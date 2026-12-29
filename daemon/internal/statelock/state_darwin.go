@@ -1,28 +1,11 @@
 package statelock
 
 import (
-	"fmt"
-	"os"
 	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
-
-// The volume ID and directory ID name the open directory across renames.
-// Refuse volumes that cannot resolve this name or ignore file ownership.
-func statePath(_ string, info os.FileInfo) string {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return ""
-	}
-	path := fmt.Sprintf("/.vol/%d/%d", stat.Dev, stat.Ino)
-	var fs unix.Statfs_t
-	if unix.Statfs(path, &fs) != nil || fs.Flags&(unix.MNT_LOCAL|unix.MNT_IGNORE_OWNERSHIP) != unix.MNT_LOCAL {
-		return ""
-	}
-	return path
-}
 
 // getattrlist returns a length and an attrreference_t. An empty security
 // attribute is the only accepted result. No ACL entries need to be parsed.

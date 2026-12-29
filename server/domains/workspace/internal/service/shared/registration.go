@@ -11,7 +11,7 @@ import (
 )
 
 // VisibleRegistrationTx checks the member before reading the requested registration.
-// Disabled workspaces still have a visible registration and execution history.
+// Callers with access can still see disabled workspaces and their recent execution summaries.
 func (b *Base) VisibleRegistrationTx(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.WorkspaceID, caller domain.Caller) (domain.Registration, error) {
 	if err := b.CheckMember(ctx, r, tenant, caller); err != nil {
 		return domain.Registration{}, err

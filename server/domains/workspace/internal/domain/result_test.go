@@ -2,7 +2,6 @@ package domain_test
 
 import (
 	"testing"
-	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -29,26 +28,6 @@ func TestValidateResultRejectsWhatCannotBeStored(t *testing.T) {
 	}
 	if err := domain.ValidateResult(domain.ExecutionResult{Result: domain.ResultExit, ExitCode: new(int32), StdoutOffset: new(int64)}); err != nil {
 		t.Fatalf("a complete exit was rejected: %v", err)
-	}
-}
-
-func TestLateResultMustMatchTheLostExecution(t *testing.T) {
-	t.Parallel()
-	lost := domain.Execution{
-		ID: domain.NewExecutionID(), TenantID: uuid.NewV7(), WorkspaceID: public.NewWorkspaceID(),
-		CredentialID: domain.NewCredentialID(), BootSequence: 1, SpawnMayHaveBeenSent: true,
-		Result: &domain.ExecutionResult{Result: domain.ResultLost},
-	}
-	report := domain.RecordExitInput{
-		TenantID: lost.TenantID, CredentialID: lost.CredentialID, BootSequence: lost.BootSequence,
-		ExecutionID: domain.NewExecutionID(), EventID: "exit", Result: domain.ExecutionResult{Result: domain.ResultExit},
-	}
-	if lost.CanConfirmLoss(report) {
-		t.Fatal("another execution on the same boot corrected the loss")
-	}
-	report.ExecutionID = lost.ID
-	if !lost.CanConfirmLoss(report) {
-		t.Fatal("the original execution could not correct the loss")
 	}
 }
 

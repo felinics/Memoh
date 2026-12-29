@@ -50,15 +50,6 @@ func New(deps Deps) *Base {
 	return &Base{Events: deps.Events, Members: deps.Members, Tx: deps.TenantTx, Store: deps.Store, Logger: logger, Now: now}
 }
 
-// PublishResult gives each outcome change its own event ID. Loss and
-// confirmation share lookup coordinates, not an inbox deduplication key.
-func PublishResult(ctx context.Context, tx db.Tx, publisher events.Publisher, record domain.Execution) error {
-	if record.Result == nil {
-		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "cannot notify a missing process result")
-	}
-	return PublishResultEvent(ctx, tx, publisher, uuid.NewV7(), record.TenantID, record.WorkspaceID, record.ID, record.Result.RecordedAt())
-}
-
 // PublishResultEvent publishes a process result wakeup with a caller-supplied
 // stable event ID so retries deduplicate cleanly through the event inbox.
 func PublishResultEvent(

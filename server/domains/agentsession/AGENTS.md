@@ -6,7 +6,7 @@
 
 - `RegisterBusiness` mounts unary provider, chat and observation RPCs on the business API. Admission does not grant turn ownership.
 - `RegisterStreams` mounts `AgentStreamService.WatchTurn` and `AgentStreamService.Observe` on `client-connector`. Keep the same tenant, customer and session checks. Do not alias these streams on unary services. Release observers through `Module.OnDrain` on shutdown.
-- In a split deployment, `client-connector` hosts the session streams, all of `ProcessControlService` including `ConnectTerminal`, and both kinds of `memohd` Link. It returns evidence, never advances a turn or settles a tool. Direct PTY access requires neither a conversation nor an agent worker.
+- In a split deployment, `client-connector` hosts session streams, unary `ProcessControlService` calls, restricted `ToolService.Run` and the outbound connection from `memohd`. It returns evidence, never advances a turn or settles a tool. Direct PTY access requires neither a conversation nor an agent worker.
 - Use the same `app.Role` as Workspace. Reject undefined roles. The two dedicated roles are mutually exclusive. A combined host mounts each public service once and calls `WorkspaceOperations` in process without an internal listener.
 
 ## Boundaries

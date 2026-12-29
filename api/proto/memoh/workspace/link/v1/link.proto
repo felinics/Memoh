@@ -167,8 +167,7 @@ message Hello {
 message Command {
   string id = 1;
   string execution_id = 3;
-  // The execution's original run, except for retained output reads on the
-  // current run. A kill for an earlier run cannot prove cancellation.
+  // All operations, including output reads, target the execution's original run.
   uint64 start_sequence = 4;
   reserved 2, 5 to 20, 25 to 28;
   reserved "kind", "argv", "env", "dir", "channel", "offset", "limit";
@@ -236,12 +235,8 @@ enum ReplyStatus {
   REPLY_STATUS_NOT_APPLIED = 7;
   // The write may have been applied, or may still be.
   REPLY_STATUS_UNKNOWN_OUTCOME = 8;
-  // The next record was evicted. Do not skip it or treat output as a snapshot.
-  REPLY_STATUS_SNAPSHOT_REQUIRED = 9;
-  // The requested cursor is ahead of the latest PTY viewer record.
-  REPLY_STATUS_INVALID_CURSOR = 10;
-  // A viewer was registered without control, or a PTY write was refused.
-  REPLY_STATUS_VIEW_ONLY = 11;
+  reserved 9 to 11;
+  reserved "REPLY_STATUS_SNAPSHOT_REQUIRED", "REPLY_STATUS_INVALID_CURSOR", "REPLY_STATUS_VIEW_ONLY";
 }
 
 // OutputRange carries one slice of merged terminal output. An offset greater

@@ -410,7 +410,7 @@ Do not erase data, rebuild your installation or run `goose down`.
 Start `memohd` with an empty state directory for a new machine. Reuse the same directory on restart.
 The state directory binds the daemon to one server installation, tenant, and workspace.
 `memohd` keeps active and recent terminal output only in memory and does not persist executions, events, or output across restarts.
-If `memohd` detects an older state directory with pending executions or unsent events, it stops and preserves the directory. Never reset it automatically to retry a command.
+Before first binding, only the daemon lock and configuration file may be present. If other data exists, `memohd` refuses to adopt the directory and leaves the data intact.
 
 If you forward requests between nodes, configure matching `security.workspace_forwarding` keyrings on those nodes.
 The keyring protects forwarded requests and replies. If you omit it, the server derives it from `security.secret_key`.
@@ -704,7 +704,7 @@ An offline machine is not a disabled registration.
 | `UNKNOWN`, `workspace.outcome_unknown` or no startup reply | Do not retry the start. Check the original execution if you have its ID. Otherwise, verify the command's effects on the machine. |
 | Partial or unknown `apply_patch` result | Inspect the files in the selected directory. A move can succeed before an edit fails. Do not send the patch again. Revoking access cannot undo a request already sent. |
 | Output missing or gap reported | Check `ExecutionService.GetExecution` separately. If `ReadOutputResponse.byte_offset` exceeds your requested offset, earlier bytes were evicted or truncated. |
-| Old state directory rejected on startup | Preserve the directory and inspect pending legacy executions or events manually. Do not clear the directory automatically. |
+| Unbound state directory contains other data | Preserve the directory, check for unfinished work and choose an empty directory with `--state-dir`. Never clear the original directory or replay a command to recover it. |
 | Redis data lost | Active terminal metadata and recent projections are unavailable. Do not reconstruct or replay missing executions. |
 | `LOST` after liveness timeout | Check the command's effects. The server marked the attempt `LOST` after 60 seconds without renewal. The program may still be running. A verified late result from the original run can correct a retained `LOST` record without sending another notification. |
 | Machine credential revoked | Verify the machine locally. Revocation does not prove the process stopped. Issue a new credential before reconnecting. |
@@ -732,10 +732,6 @@ For multi-tenant or high-assurance production deployments, split database access
 | `role_system_ro` | Granted `INHERIT FALSE` to `role_worker` (`NOLOGIN`) | Scoped `SET LOCAL ROLE role_system_ro` inside `READ ONLY` transactions for cross-tenant background scans and event consumers. Excludes `password_hash`. |
 
 Assign a unique random password to each login role and enforce `sslmode=verify-full` (or your managed PostgreSQL CA policy).
-
-Configure `worker_db.dsn` with `role_worker` to remove execution records more than 30 days after result confirmation or recorded loss.
-A confirmed result that corrects a loss restarts retention. Disconnecting a machine or revoking access does not start retention.
-With only `db.dsn`, the server skips this cross-tenant cleanup.
 
 ### Multi-tenant production YAML reference
 
