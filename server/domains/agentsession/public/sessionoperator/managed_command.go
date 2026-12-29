@@ -7,6 +7,10 @@ import "context"
 type ManagedRequest struct {
 	// Path is the space-separated command path without the executable name.
 	Path string
+	// Schema requests session SQL discovery.
+	Schema bool
+	// Query holds inline SQL or the verified local file contents.
+	Query string
 	// Target is the optional conversation UUID, required for a new session.
 	Target string
 	// MessageID identifies the original write or the message to stop.

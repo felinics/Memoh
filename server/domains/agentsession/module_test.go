@@ -268,6 +268,7 @@ func TestModuleOfflineRegistrationRBACAndFailClosed(t *testing.T) {
 		agentsessionv1connect.AgentObservationServiceGetConversationHistoryProcedure,
 		agentsessionv1connect.AgentObservationServiceCountConversationHistoryProcedure,
 		agentsessionv1connect.AgentObservationServiceGetConversationUsageProcedure,
+		agentsessionv1connect.AgentObservationServiceQuerySessionSQLProcedure,
 		agentsessionv1connect.AgentScheduleServiceListSchedulesProcedure,
 		agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure,
 		llmrequestsv1connect.LlmProviderServiceCreateProviderProcedure,

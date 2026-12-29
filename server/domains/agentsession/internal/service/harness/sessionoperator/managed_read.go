@@ -24,6 +24,7 @@ import (
 
 const (
 	managedList      = "session list"
+	managedSQL       = "session sql"
 	managedRead      = "agent read"
 	managedStatus    = "agent status"
 	managedConfigGet = "agent config get"
@@ -129,6 +130,8 @@ type managedWork struct {
 
 func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	switch req.Path {
+	case managedSQL:
+		return store.SessionSQL(ctx, o.svc.pool, o.tenant, o.actor, req.Schema, req.Query)
 	case managedList:
 		return o.managedDirectory(ctx, req)
 	case managedStatus, managedConfigGet:

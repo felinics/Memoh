@@ -30,6 +30,19 @@ func (h *ChatHandler) observer(ctx context.Context) (sessionoperator.Observer, e
 	return h.svc.Observer(ctx, ac.TenantID, ac.ActorID)
 }
 
+// QuerySessionSQL never accepts a principal or a storage session ID.
+func (h *ChatHandler) QuerySessionSQL(ctx context.Context, req *v1.QuerySessionSQLRequest) (*v1.QuerySessionSQLResponse, error) {
+	o, err := h.observer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	data, err := o.SessionSQL(ctx, req.GetSchema(), req.GetQuery())
+	if err != nil {
+		return nil, err
+	}
+	return &v1.QuerySessionSQLResponse{ResultJson: data}, nil
+}
+
 // ListConversations returns only the current customer's directory entries.
 func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConversationsRequest) (*v1.ListConversationsResponse, error) {
 	o, err := h.observer(ctx)

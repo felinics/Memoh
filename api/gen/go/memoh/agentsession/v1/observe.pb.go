@@ -1328,6 +1328,107 @@ func (x *GetConversationUsageResponse) GetTotalTokens() int64 {
 	return 0
 }
 
+// Discover the model or run one SELECT. Identity always comes from authentication.
+type QuerySessionSQLRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Schema        bool                   `protobuf:"varint,1,opt,name=schema,proto3" json:"schema,omitempty"`
+	Query         string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QuerySessionSQLRequest) Reset() {
+	*x = QuerySessionSQLRequest{}
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuerySessionSQLRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuerySessionSQLRequest) ProtoMessage() {}
+
+func (x *QuerySessionSQLRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuerySessionSQLRequest.ProtoReflect.Descriptor instead.
+func (*QuerySessionSQLRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *QuerySessionSQLRequest) GetSchema() bool {
+	if x != nil {
+		return x.Schema
+	}
+	return false
+}
+
+func (x *QuerySessionSQLRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+type QuerySessionSQLResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// UTF-8 JSON shared with managed terminals. Query results contain columns,
+	// positional rows, elapsed_ms, truncated and truncated_cells. Failures
+	// carry a sanitized error.code and error.message instead of partial data.
+	// Discovery returns relations, functions, payload_paths, limits and examples.
+	ResultJson    []byte `protobuf:"bytes,1,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *QuerySessionSQLResponse) Reset() {
+	*x = QuerySessionSQLResponse{}
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *QuerySessionSQLResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*QuerySessionSQLResponse) ProtoMessage() {}
+
+func (x *QuerySessionSQLResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use QuerySessionSQLResponse.ProtoReflect.Descriptor instead.
+func (*QuerySessionSQLResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *QuerySessionSQLResponse) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
 var File_memoh_agentsession_v1_observe_proto protoreflect.FileDescriptor
 
 const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
@@ -1438,8 +1539,15 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x06 \x01(\x03R\fcachedTokens\x122\n" +
 	"\x15cache_creation_tokens\x18\a \x01(\x03R\x13cacheCreationTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\b \x01(\x03R\x0freasoningTokens\x12!\n" +
-	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens2\x9a\b\n" +
-	"\x17AgentObservationService\x12\x9c\x01\n" +
+	"\ftotal_tokens\x18\t \x01(\x03R\vtotalTokens\"F\n" +
+	"\x16QuerySessionSQLRequest\x12\x16\n" +
+	"\x06schema\x18\x01 \x01(\bR\x06schema\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\":\n" +
+	"\x17QuerySessionSQLResponse\x12\x1f\n" +
+	"\vresult_json\x18\x01 \x01(\fR\n" +
+	"resultJson2\xb3\t\n" +
+	"\x17AgentObservationService\x12\x96\x01\n" +
+	"\x0fQuerySessionSQL\x12-.memoh.agentsession.v1.QuerySessionSQLRequest\x1a..memoh.agentsession.v1.QuerySessionSQLResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x9c\x01\n" +
 	"\x11ListConversations\x12/.memoh.agentsession.v1.ListConversationsRequest\x1a0.memoh.agentsession.v1.ListConversationsResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
 	"\x14GetConversationState\x122.memoh.agentsession.v1.GetConversationStateRequest\x1a3.memoh.agentsession.v1.GetConversationStateResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
 	"\x14GetConversationIndex\x122.memoh.agentsession.v1.GetConversationIndexRequest\x1a3.memoh.agentsession.v1.GetConversationIndexResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xab\x01\n" +
@@ -1459,7 +1567,7 @@ func file_memoh_agentsession_v1_observe_proto_rawDescGZIP() []byte {
 	return file_memoh_agentsession_v1_observe_proto_rawDescData
 }
 
-var file_memoh_agentsession_v1_observe_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_memoh_agentsession_v1_observe_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_memoh_agentsession_v1_observe_proto_goTypes = []any{
 	(*ListConversationsRequest)(nil),         // 0: memoh.agentsession.v1.ListConversationsRequest
 	(*ConversationSummary)(nil),              // 1: memoh.agentsession.v1.ConversationSummary
@@ -1480,52 +1588,56 @@ var file_memoh_agentsession_v1_observe_proto_goTypes = []any{
 	(*CountConversationHistoryResponse)(nil), // 16: memoh.agentsession.v1.CountConversationHistoryResponse
 	(*GetConversationUsageRequest)(nil),      // 17: memoh.agentsession.v1.GetConversationUsageRequest
 	(*GetConversationUsageResponse)(nil),     // 18: memoh.agentsession.v1.GetConversationUsageResponse
-	(*timestamppb.Timestamp)(nil),            // 19: google.protobuf.Timestamp
-	(*ConversationState)(nil),                // 20: memoh.agentsession.v1.ConversationState
-	(*ChatPosition)(nil),                     // 21: memoh.agentsession.v1.ChatPosition
-	(*ChatItem)(nil),                         // 22: memoh.agentsession.v1.ChatItem
-	(*ObservedSettings)(nil),                 // 23: memoh.agentsession.v1.ObservedSettings
-	(*ObservedUsage)(nil),                    // 24: memoh.agentsession.v1.ObservedUsage
-	(*ObservedTool)(nil),                     // 25: memoh.agentsession.v1.ObservedTool
+	(*QuerySessionSQLRequest)(nil),           // 19: memoh.agentsession.v1.QuerySessionSQLRequest
+	(*QuerySessionSQLResponse)(nil),          // 20: memoh.agentsession.v1.QuerySessionSQLResponse
+	(*timestamppb.Timestamp)(nil),            // 21: google.protobuf.Timestamp
+	(*ConversationState)(nil),                // 22: memoh.agentsession.v1.ConversationState
+	(*ChatPosition)(nil),                     // 23: memoh.agentsession.v1.ChatPosition
+	(*ChatItem)(nil),                         // 24: memoh.agentsession.v1.ChatItem
+	(*ObservedSettings)(nil),                 // 25: memoh.agentsession.v1.ObservedSettings
+	(*ObservedUsage)(nil),                    // 26: memoh.agentsession.v1.ObservedUsage
+	(*ObservedTool)(nil),                     // 27: memoh.agentsession.v1.ObservedTool
 }
 var file_memoh_agentsession_v1_observe_proto_depIdxs = []int32{
-	19, // 0: memoh.agentsession.v1.ConversationSummary.created_at:type_name -> google.protobuf.Timestamp
-	19, // 1: memoh.agentsession.v1.ConversationSummary.updated_at:type_name -> google.protobuf.Timestamp
-	19, // 2: memoh.agentsession.v1.ConversationSummary.archived_at:type_name -> google.protobuf.Timestamp
+	21, // 0: memoh.agentsession.v1.ConversationSummary.created_at:type_name -> google.protobuf.Timestamp
+	21, // 1: memoh.agentsession.v1.ConversationSummary.updated_at:type_name -> google.protobuf.Timestamp
+	21, // 2: memoh.agentsession.v1.ConversationSummary.archived_at:type_name -> google.protobuf.Timestamp
 	1,  // 3: memoh.agentsession.v1.ListConversationsResponse.items:type_name -> memoh.agentsession.v1.ConversationSummary
-	20, // 4: memoh.agentsession.v1.ObserveResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	20, // 5: memoh.agentsession.v1.GetConversationStateResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	21, // 6: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	19, // 7: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
-	22, // 8: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
-	23, // 9: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	24, // 10: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	25, // 11: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
-	21, // 12: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
-	21, // 13: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
+	22, // 4: memoh.agentsession.v1.ObserveResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	22, // 5: memoh.agentsession.v1.GetConversationStateResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	23, // 6: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	21, // 7: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
+	24, // 8: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
+	25, // 9: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	26, // 10: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	27, // 11: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
+	23, // 12: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
+	23, // 13: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
 	7,  // 14: memoh.agentsession.v1.ConversationIndexItem.anchor:type_name -> memoh.agentsession.v1.ConversationRecord
 	8,  // 15: memoh.agentsession.v1.ConversationIndexItem.work:type_name -> memoh.agentsession.v1.ConversationWorkSpan
-	21, // 16: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	23, // 16: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
 	9,  // 17: memoh.agentsession.v1.GetConversationIndexResponse.items:type_name -> memoh.agentsession.v1.ConversationIndexItem
-	21, // 18: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	23, // 18: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
 	12, // 19: memoh.agentsession.v1.GetConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
 	7,  // 20: memoh.agentsession.v1.GetConversationHistoryResponse.items:type_name -> memoh.agentsession.v1.ConversationRecord
 	12, // 21: memoh.agentsession.v1.GetConversationHistoryResponse.next:type_name -> memoh.agentsession.v1.ConversationRange
 	12, // 22: memoh.agentsession.v1.CountConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
-	0,  // 23: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
-	5,  // 24: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
-	10, // 25: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
-	13, // 26: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
-	15, // 27: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
-	17, // 28: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
-	2,  // 29: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
-	6,  // 30: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
-	11, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
-	14, // 32: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
-	16, // 33: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
-	18, // 34: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
-	29, // [29:35] is the sub-list for method output_type
-	23, // [23:29] is the sub-list for method input_type
+	19, // 23: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:input_type -> memoh.agentsession.v1.QuerySessionSQLRequest
+	0,  // 24: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
+	5,  // 25: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
+	10, // 26: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
+	13, // 27: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
+	15, // 28: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
+	17, // 29: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
+	20, // 30: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:output_type -> memoh.agentsession.v1.QuerySessionSQLResponse
+	2,  // 31: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
+	6,  // 32: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
+	11, // 33: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
+	14, // 34: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
+	16, // 35: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
+	18, // 36: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
+	30, // [30:37] is the sub-list for method output_type
+	23, // [23:30] is the sub-list for method input_type
 	23, // [23:23] is the sub-list for extension type_name
 	23, // [23:23] is the sub-list for extension extendee
 	0,  // [0:23] is the sub-list for field type_name
@@ -1550,7 +1662,7 @@ func file_memoh_agentsession_v1_observe_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_agentsession_v1_observe_proto_rawDesc), len(file_memoh_agentsession_v1_observe_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

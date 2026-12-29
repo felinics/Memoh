@@ -167,8 +167,32 @@ message GetConversationUsageResponse {
   int64 total_tokens = 9;
 }
 
+// Discover the model or run one SELECT. Identity always comes from authentication.
+message QuerySessionSQLRequest {
+  bool schema = 1;
+  string query = 2;
+}
+
+message QuerySessionSQLResponse {
+  // UTF-8 JSON shared with managed terminals. Query results contain columns,
+  // positional rows, elapsed_ms, truncated and truncated_cells. Failures
+  // carry a sanitized error.code and error.message instead of partial data.
+  // Discovery returns relations, functions, payload_paths, limits and examples.
+  bytes result_json = 1;
+}
+
 service AgentObservationService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc QuerySessionSQL(QuerySessionSQLRequest) returns (QuerySessionSQLResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
 
   rpc ListConversations(ListConversationsRequest) returns (ListConversationsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;

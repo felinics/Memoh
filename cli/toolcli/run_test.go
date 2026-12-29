@@ -21,6 +21,26 @@ func testCaller(origin, agentSessionID string) toolcli.Caller {
 	}
 }
 
+func TestManagedSQLFileAndDiagnostic(t *testing.T) {
+	t.Parallel()
+	caller := agentCaller()
+	invoke := func(_ context.Context, req op.ManagedRequest) ([]byte, error) {
+		if req.Path != agentcli.SessionSQL || req.Query != "DELETE FROM sessions" || req.Schema {
+			t.Fatal("invalid file forwarding")
+		}
+		return []byte(`{"error":{"code":"DENIED"}}`), nil
+	}
+	args := []string{"session", "sql", "--file", "-"}
+	stdin := []byte("DELETE FROM sessions")
+	if r := toolcli.RunManaged(t.Context(), caller, args, stdin, nil, agentcli.Access{}, invoke); r.ExitCode != 77 {
+		t.Fatal("session permission required")
+	}
+	r := toolcli.RunManaged(t.Context(), caller, args, stdin, nil, agentcli.Access{Session: true}, invoke)
+	if r.ExitCode != 1 || !strings.Contains(string(r.Stdout), "DENIED") {
+		t.Fatalf("lost SQL diagnostic: %+v", r)
+	}
+}
+
 func TestToolListAndHelp(t *testing.T) {
 	t.Parallel()
 	callers := []toolcli.Caller{

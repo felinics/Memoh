@@ -28,6 +28,8 @@ var errInvalid = errors.New("invalid command arguments")
 // Request contains only the requested operation. The execution supplies all
 // authority, including the bound conversation when Target is omitted.
 type Request struct {
+	Schema                                                   bool
+	Query                                                    string
 	Path                                                     string
 	Target, MessageID, Provider, Model, Message, Description string
 	File, Detail                                             string
@@ -121,6 +123,7 @@ func optional[T any](inv *clikit.Invocation, name string, get func(string) T) *T
 
 func bind(inv *clikit.Invocation) Request {
 	req := Request{
+		Schema: inv.Bool("schema"), Query: inv.String("query"),
 		Path: strings.Join(inv.Path, " "), Target: inv.String(agentFlag), MessageID: inv.String("message-id"),
 		Provider: strings.TrimSpace(inv.String(providerFlag)), Model: inv.String(modelFlag),
 		Message: inv.String(messageFlag), Description: inv.String(descriptionFlag),
@@ -311,6 +314,10 @@ func (r *Request) validateInput(inv *clikit.Invocation) error {
 		return err
 	}
 	switch {
+	case r.Path == SessionSQL:
+		if !r.validSQL(inv) {
+			return errInvalid
+		}
 	case IsSubmit(r.Path):
 		if !inv.FlagSet(messageFlag) && !inv.FlagSet(fileFlag) && !inv.FlagSet(mediaFlag) {
 			return errInvalid
@@ -325,6 +332,13 @@ func (r *Request) validateInput(inv *clikit.Invocation) error {
 		}
 	}
 	return nil
+}
+
+func (r *Request) validSQL(inv *clikit.Invocation) bool {
+	if inv.FlagSet("schema") {
+		return r.Schema && r.Query == "" && r.File == ""
+	}
+	return (r.Query == "") != (r.File == "")
 }
 
 func (r *Request) validateSubmitFlags(inv *clikit.Invocation) error {

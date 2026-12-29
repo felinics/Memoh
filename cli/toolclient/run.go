@@ -396,8 +396,8 @@ func (call invocation) invokeTool(ctx context.Context, grant toolipc.Grant, time
 
 func (call invocation) writeResponse(resp *workspacev1.RunResponse, stdout, stderr io.Writer) int {
 	code := int(resp.GetExitCode())
-	// A completed negative provider probe is a receipt, not a transport error.
-	if code != 0 && (code != 1 || call.path != agentcli.ProviderTest) {
+	// Negative probes and query diagnostics are receipts, not transport errors.
+	if code != 0 && (code != 1 || call.path != agentcli.ProviderTest && call.path != agentcli.SessionSQL) {
 		return call.writeFailure(resp, stderr)
 	}
 	if call.path != "" && (len(resp.GetStderr()) != 0 || !validReceipt(resp.GetStdout())) {

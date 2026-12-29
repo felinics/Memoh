@@ -27,6 +27,9 @@ func TestManagedRequest(t *testing.T) {
 		want  Request
 	}{
 		{[]string{"--page-token=cursor", "--limit=8"}, Request{Path: "session list", PageToken: "cursor", Limit: 8}},
+		{[]string{"--schema"}, Request{Path: SessionSQL, Schema: true}},
+		{[]string{"--query", "SELECT 1"}, Request{Path: SessionSQL, Query: "SELECT 1"}},
+		{[]string{"--file", "q.sql"}, Request{Path: SessionSQL, File: "q.sql"}},
 		{slices.Concat(id, first), Request{Path: "session spawn", MessageID: message, Target: target, Provider: provider, Message: "  first\nturn  "}},
 		{
 			slices.Concat(id, first, []string{"--expected-turn-clock=0", "--model=m", "--reasoning-effort=low", "--service-tier=priority"}),

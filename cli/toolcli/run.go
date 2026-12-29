@@ -153,7 +153,11 @@ func runCommand(ctx context.Context, args []string, stdin []byte, access agentcl
 		if !validFilePayload(stdin) {
 			return unexpectedInput()
 		}
-		req.Message = string(stdin)
+		if req.Path == agentcli.SessionSQL {
+			req.Query = string(stdin)
+		} else {
+			req.Message = string(stdin)
+		}
 	case len(stdin) != 0:
 		return unexpectedInput()
 	}
@@ -171,6 +175,7 @@ func runCommand(ctx context.Context, args []string, stdin []byte, access agentcl
 
 func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 	return op.ManagedRequest{
+		Schema: req.Schema, Query: req.Query,
 		Path: req.Path, Target: req.Target, MessageID: req.MessageID, Provider: req.Provider,
 		Model: req.Model, Message: req.Message, File: req.File, Detail: req.Detail, Description: req.Description,
 		ScheduleID: req.ScheduleID, At: req.At, Cron: req.Cron, PageToken: req.PageToken,
@@ -203,6 +208,17 @@ func commandReceipt(req *agentcli.Request, data []byte) Result {
 		return unconfirmed(req)
 	}
 	code := 0
+	if req.Path == agentcli.SessionSQL {
+		var result struct {
+			Error jsontext.Value `json:"error"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil {
+			return unconfirmed(req)
+		}
+		if result.Error != nil {
+			code = 1
+		}
+	}
 	if req.Path == agentcli.ProviderTest {
 		var probe struct {
 			ProviderID string `json:"provider_id"`

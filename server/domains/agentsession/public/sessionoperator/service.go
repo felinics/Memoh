@@ -51,6 +51,8 @@ type Service interface {
 // Observer binds a customer's directory and conversation reads to the original
 // tenant and actor. Each call needs its own matching authenticated context.
 type Observer interface {
+	// SessionSQL returns the public query model or a bounded JSON query receipt.
+	SessionSQL(ctx context.Context, schema bool, query string) ([]byte, error)
 	// ListConversations pages through this customer's conversations using an opaque token.
 	ListConversations(ctx context.Context, pageSize int32, token string) (ConversationPage, error)
 	// ListConversationsFiltered pages through this customer's conversations, optionally including archived ones.

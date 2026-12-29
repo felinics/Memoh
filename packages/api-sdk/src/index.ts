@@ -680,6 +680,8 @@ export {
   ListConversationsResponseSchema,
   ObserveRequestSchema,
   ObserveResponseSchema,
+  QuerySessionSQLRequestSchema,
+  QuerySessionSQLResponseSchema,
   type ConversationIndexItem,
   type ConversationRange,
   type ConversationRecord,
@@ -699,6 +701,8 @@ export {
   type ListConversationsResponse,
   type ObserveRequest,
   type ObserveResponse,
+  type QuerySessionSQLRequest,
+  type QuerySessionSQLResponse,
 } from "./gen/memoh/agentsession/v1/observe_pb.js";
 
 export { AgentStreamService } from "./gen/memoh/agentsession/v1/stream_pb.js";

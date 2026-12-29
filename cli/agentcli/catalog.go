@@ -14,6 +14,8 @@ const (
 	ProviderTest = "provider test"
 	// SessionSubmit submits text or a workspace media/file reference to a session.
 	SessionSubmit = "session submit"
+	// SessionSQL discovers or queries the member's persisted session data.
+	SessionSQL = "session sql"
 	// AgentSubmit is the agent-namespace alias for SessionSubmit.
 	AgentSubmit = "agent submit"
 	// EventAwait is the managed event-driven wait command path.
@@ -137,6 +139,7 @@ func catalog() []command {
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	base := []command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
+		{SessionSQL, session, []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
@@ -163,7 +166,7 @@ func catalog() []command {
 		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
 		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
 	}
-	return slices.Concat(base[:15], providerCatalog(read, write, provider, model, enabled, limit, page), base[15:])
+	return slices.Concat(base[:16], providerCatalog(read, write, provider, model, enabled, limit, page), base[16:])
 }
 
 func providerCatalog(
@@ -243,6 +246,10 @@ func Help(args []string, access Access) string {
 }
 
 func (c command) writeFlags(out *strings.Builder) {
+	if c.path == SessionSQL {
+		out.WriteString(" [--schema | --query SQL | --file PATH]")
+		return
+	}
 	var triggers []string
 	for _, flag := range c.flags {
 		if flag.Hidden {

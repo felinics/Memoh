@@ -79,7 +79,7 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 		return s.managedProvider(ctx, caller, req)
 	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.managedSchedule(ctx, caller, view, req)
-	case managedList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
+	case managedList, managedSQL, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
 	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:

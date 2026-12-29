@@ -31,12 +31,13 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 
 	cmd := &clikit.Command{
 		Name:  "session",
-		Short: "Manage agent sessions (list, spawn, rename, archive, unarchive, delete)",
+		Short: "Manage and query agent sessions",
 	}
 	cmd.Add(
 		clikit.Unary("list", "List your conversations in the active team", observeClient, agentsessionv1connect.AgentObservationServiceClient.ListConversations,
 			clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true}),
 		),
+		sqlCommand(rt),
 		spawnCommand(rt),
 		renameCommand(rt),
 		archiveCommand(rt, "archive", "Archive a conversation", true),
