@@ -225,3 +225,38 @@ func TestInheritedPermissionsReturnAfterAnEarlierTurnChangedThem(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClaudeTurnCommandsKeepsNonBuiltinUserInvocableSkills(t *testing.T) {
+	raw := `[
+		{"name":"demo-a","description":"Model and user skill","builtin":false},
+		{"name":"demo-b","description":"User-only skill","builtin":false,"aliases":["db"]},
+		{"name":"legacy-skill","description":"Skill on older CLI"},
+		{"name":"legacy-hidden","description":"Unknown command on older CLI"},
+		{"name":"clear","description":"Clear history","builtin":true},
+		{"name":"code-review","description":"Review changes","builtin":true},
+		{"name":"loop","description":"Schedule loop","builtin":false}
+	]`
+	var commands []initializeCommand
+	if err := json.Unmarshal([]byte(raw), &commands); err != nil {
+		t.Fatal(err)
+	}
+	got := claudeTurnCommands(commands, []string{"demo-a", "legacy-skill"})
+	want := []struct {
+		name  string
+		skill bool
+	}{
+		{"demo-a", true},
+		{"demo-b", true},
+		{"db", true},
+		{"legacy-skill", true},
+		{"code-review", false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d commands (%+v), want %d (%+v)", len(got), got, len(want), want)
+	}
+	for i, w := range want {
+		if got[i].Name != w.name || got[i].skill != w.skill {
+			t.Fatalf("got[%d] = {Name:%q skill:%v}, want %+v", i, got[i].Name, got[i].skill, w)
+		}
+	}
+}

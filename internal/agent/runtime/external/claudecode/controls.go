@@ -60,7 +60,8 @@ func claudeTurnCommands(commands []initializeCommand, skills []string) []initial
 			continue
 		}
 		known := slices.Contains([]string{"code-review", "security-review", "simplify", "verify", "init", "recap", "reload-skills", "goal"}, command.Name)
-		if !known && !slices.Contains(skills, command.Name) {
+		userSkill := command.Builtin != nil && !*command.Builtin
+		if !known && !userSkill && !slices.Contains(skills, command.Name) {
 			continue
 		}
 		// The skill list also names built-in commands, and only newer CLIs

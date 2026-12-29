@@ -125,6 +125,7 @@ type initializeCommand struct {
 	Description  string   `json:"description"`
 	ArgumentHint string   `json:"argumentHint"`
 	Aliases      []string `json:"aliases,omitempty"`
+	Builtin      *bool    `json:"builtin,omitempty"`
 	skill        bool     // set by claudeTurnCommands
 }
 
