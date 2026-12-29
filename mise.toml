@@ -25,9 +25,14 @@ dir = "{{cwd}}"
 [settings]
 experimental = true
 
+[tasks.submodule-init]
+description = "Init/update git submodules (packages/ui lives in felinics/ui)"
+run = "node scripts/ensure-submodules.mjs"
+
 [tasks.pnpm-install]
 description = "Install dependencies"
 env = { CI = "true" }
+depends = ["submodule-init"]
 run = "pnpm install"
 
 [tasks.go-install]

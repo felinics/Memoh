@@ -1,5 +1,0 @@
-export * from './avatar'
-export * from './primitives'
-export * from './shells'
-export * from './targets'
-export * from './tokens/accent'

@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
+          submodules: recursive
       - name: Package repository source
         shell: bash
         run: |
@@ -58,6 +59,7 @@ jobs:
           ROOT="Memoh-${VERSION}"
           STAGE="${RUNNER_TEMP}/${ROOT}"
 
+          test -f packages/ui/package.json
           mkdir -p "$STAGE"
           rsync -a \
             --exclude='.git' \
@@ -99,6 +101,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Sync workspace versions
         shell: bash
         run: |

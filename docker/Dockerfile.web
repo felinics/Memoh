@@ -5,11 +5,12 @@ WORKDIR /build
 RUN npm install -g pnpm@10
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY patches ./patches
-COPY scripts/check-patched-deps.mjs ./scripts/
+COPY scripts/ensure-submodules.mjs scripts/check-patched-deps.mjs ./scripts/
 COPY scripts/generate-ui-targets.mjs ./scripts/
 COPY packages ./packages
 COPY apps ./apps
 
+RUN node scripts/ensure-submodules.mjs --check
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 
 ARG VITE_EDITION=oss
