@@ -109,7 +109,7 @@ func (t *turn) resolveAwaits(ctx context.Context, calls []domain.PendingToolCall
 	for i, call := range calls {
 		meta, err := t.waitMeta(ctx, call, ctrl == nil)
 		if err != nil {
-			if ctrl != nil {
+			if ctrl != nil || !isAwaitToolError(err) {
 				return nil, err
 			}
 			decisions := singleWait(call, domain.AwaitValidationErrorResult(err))
@@ -177,6 +177,13 @@ func (t *turn) waitMeta(ctx context.Context, call domain.PendingToolCall, regist
 
 func singleWait(call domain.PendingToolCall, result domain.ToolResult) []waitDecision {
 	return []waitDecision{{call: call, resultAt: func(time.Time) domain.ToolResult { return result }}}
+}
+
+func isAwaitToolError(err error) bool {
+	if _, ok := errors.AsType[*domain.AwaitValidationError](err); ok {
+		return true
+	}
+	return errors.Is(err, domain.ErrInvalidAwaitArgs) || errors.Is(err, domain.ErrUnauthorizedAwaitEvent)
 }
 
 func resolveWaitResults(waits []pendingWait, targetIndex int, inspectedAt time.Time) []waitDecision {

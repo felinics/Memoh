@@ -8,9 +8,11 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 )
 
@@ -115,6 +117,40 @@ func TestRejectedAwaitListenerOwnership(t *testing.T) {
 			t.Fatalf("%s: %s, %v", tc.code, result.Output, err)
 		}
 		tr.finishAwaits(t.Context(), got)
+	}
+}
+
+func TestAwaitAuthorizerInfraErrorPropagates(t *testing.T) {
+	t.Parallel()
+	call := domain.PendingToolCall{
+		Kind:       domain.PendingCallKindAwaitEvent,
+		InstanceID: "wait",
+		TimeoutAt:  new(time.Now()),
+		AwaitMeta:  []byte(`{"event_ids":["terminal:job:exited"]}`),
+	}
+	wantErr := errors.New("database unavailable")
+	tr := turn{
+		session: domain.Session{TenantID: uuid.NewV7(), ID: public.NewSessionID()},
+		authorizeAwait: func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error {
+			return wantErr
+		},
+	}
+	got, err := tr.resolveAwaits(t.Context(), []domain.PendingToolCall{call}, nil, -1)
+	if !errors.Is(err, wantErr) || len(got) != 0 {
+		t.Fatalf("infrastructure error must propagate without settling tool call: decisions=%+v err=%v", got, err)
+	}
+
+	tr.authorizeAwait = func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error {
+		return domain.ErrUnauthorizedAwaitEvent
+	}
+	got, err = tr.resolveAwaits(t.Context(), []domain.PendingToolCall{call}, nil, -1)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("authorization refusal must settle as tool error: decisions=%+v err=%v", got, err)
+	}
+	var out map[string]string
+	result := got[0].resultAt(*call.TimeoutAt)
+	if err := json.Unmarshal(result.Output, &out); err != nil || !result.IsError || out["code"] != domain.AwaitErrCodeEventNotAuthorized {
+		t.Fatalf("unexpected authorization refusal payload: %s, err=%v", result.Output, err)
 	}
 }
 

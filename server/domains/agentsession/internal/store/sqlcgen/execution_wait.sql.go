@@ -40,43 +40,6 @@ func (q *Queries) FindExecutionOwner(ctx context.Context, db DBTX, arg FindExecu
 	return i, err
 }
 
-const findExecutionOwnerWithActor = `-- name: FindExecutionOwnerWithActor :one
-SELECT c.agent_session_id, c.commit_index, c.payload, s.actor_id
-FROM public.agent_session_commits AS c
-JOIN public.agent_sessions AS s
-  ON s.tenant_id = c.tenant_id AND s.id = c.agent_session_id
-WHERE c.tenant_id = $1
-  AND c.source_event_id = $2::text
-  AND starts_with(c.source_event_id, 'execution:')
-  AND c.commit_type = 'Snapshot.PendingTools'
-LIMIT 1
-`
-
-type FindExecutionOwnerWithActorParams struct {
-	TenantID      uuid.UUID
-	SourceEventID string
-}
-
-type FindExecutionOwnerWithActorRow struct {
-	AgentSessionID uuid.UUID
-	CommitIndex    int64
-	Payload        []byte
-	ActorID        *uuid.UUID
-}
-
-// Locate the originating session and owning actor for an execution ID regardless of workspace.
-func (q *Queries) FindExecutionOwnerWithActor(ctx context.Context, db DBTX, arg FindExecutionOwnerWithActorParams) (FindExecutionOwnerWithActorRow, error) {
-	row := db.QueryRow(ctx, findExecutionOwnerWithActor, arg.TenantID, arg.SourceEventID)
-	var i FindExecutionOwnerWithActorRow
-	err := row.Scan(
-		&i.AgentSessionID,
-		&i.CommitIndex,
-		&i.Payload,
-		&i.ActorID,
-	)
-	return i, err
-}
-
 const findExecutionWaits = `-- name: FindExecutionWaits :many
 WITH candidates AS MATERIALIZED (
     SELECT DISTINCT ON (w.agent_session_id) w.agent_session_id, w.commit_index, w.part_index
