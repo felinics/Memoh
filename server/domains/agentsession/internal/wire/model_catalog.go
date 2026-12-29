@@ -7,9 +7,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -19,10 +22,16 @@ import (
 // Bound the whole discovery operation, not the number of models a user may
 // choose from. A limit violation must never look like a complete catalog.
 const (
-	maxCatalogPages       = 128
-	maxCatalogBytes       = 32 << 20
-	maxCatalogCursorBytes = 8 << 10
+	maxCatalogPages               = 128
+	maxCatalogBytes               = 32 << 20
+	maxCatalogCursorBytes         = 8 << 10
+	modelsDevCatalogURL           = "https://models.dev/api.json"
+	defaultMetadataCatalogTimeout = 15 * time.Second
+	maxEffectiveContextPercent    = 100
+	catalogLimitOutputKey         = "output"
 )
+
+var defaultMetadataPartitions = []string{"openai", "google", "anthropic", "deepseek"}
 
 type modelCatalog struct {
 	target    domain.ResolvedTarget
@@ -65,17 +74,20 @@ type catalogCapability struct {
 	Supported *bool `json:"supported"`
 }
 
-type contextWindowEntry struct {
-	Limit struct {
-		Context *int64 `json:"context"`
-	} `json:"limit"`
+type modelMetadataEntry struct {
+	valid           bool
+	contextWindow   *int64
+	maxOutputTokens *int64
+	efforts         []llm.ReasoningEffort
 }
 
-type contextWindowCatalog struct {
-	source   string
-	selected struct {
-		Models map[string]contextWindowEntry `json:"models"`
-	}
+type metadataCatalog struct {
+	protocol    llm.Protocol
+	partitions  []string
+	wanted      map[string]struct{}
+	preferInput bool
+	parseEffort bool
+	models      map[string]map[string]modelMetadataEntry
 }
 
 // The normalized effort and service tier fields are not a shared wire format.
@@ -352,74 +364,246 @@ func firstCatalogLimit(values []*int64, lower, upper *int64) *int64 {
 	return nil
 }
 
-// FillContextWindows supplements a saved catalog in place. The configured
-// provider key and model IDs are exact local lookups, never request parameters.
+// FillContextWindows supplements a saved catalog's missing context windows in place.
+// The configured provider key and model IDs are exact local lookups, never request parameters.
 func (e *Executor) FillContextWindows(ctx context.Context, source string, models []llm.ModelSpec) (int32, error) {
-	missing := func(m llm.ModelSpec) bool { return m.ContextWindow == nil && m.ID != "" }
-	if source == "" || !slices.ContainsFunc(models, missing) {
+	if source == "" {
 		return 0, nil
 	}
-	entries, err := e.fetchContextWindows(ctx, source)
-	if err != nil {
+	return e.fillExternalMetadata(ctx, "", source, models, false)
+}
+
+// FillModelMetadata supplements missing context windows, max output limits, and reasoning
+// effort menus in place from models.dev without overwriting upstream values.
+// An empty source searches the protocol's primary partition before openai, google, anthropic,
+// and deepseek; an explicit source restricts lookup to that exact partition.
+// It returns the number of context windows filled.
+func (e *Executor) FillModelMetadata(ctx context.Context, protocol llm.Protocol, source string, models []llm.ModelSpec) (int32, error) {
+	if protocol == llm.ProtocolACP {
+		return 0, nil
+	}
+	if !protocol.Valid() {
+		return 0, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "provider has no HTTP model catalog")
+	}
+	return e.fillExternalMetadata(ctx, protocol, strings.TrimSpace(source), models, true)
+}
+
+func (e *Executor) fillExternalMetadata(
+	ctx context.Context,
+	protocol llm.Protocol,
+	source string,
+	models []llm.ModelSpec,
+	fillAll bool,
+) (int32, error) {
+	wanted := collectWantedModels(protocol, models, fillAll)
+	if len(wanted) == 0 {
+		return 0, nil
+	}
+	catalog := metadataCatalog{
+		protocol:    protocol,
+		partitions:  resolveMetadataPartitions(protocol, source),
+		wanted:      wanted,
+		preferInput: fillAll && (protocol == llm.ProtocolResponses || protocol == llm.ProtocolChatCompletions),
+		parseEffort: fillAll && protocol != llm.ProtocolMessages,
+		models:      make(map[string]map[string]modelMetadataEntry),
+	}
+	if err := e.fetchExternalCatalog(ctx, &catalog); err != nil {
 		return 0, err
 	}
 	var filled int32
 	for i := range models {
-		m := &models[i]
-		if !missing(*m) {
+		entry := lookupMetadataEntry(&catalog, models[i].ID)
+		if !entry.valid {
 			continue
 		}
-		window := entries[m.ID].Limit.Context
-		if firstCatalogLimit([]*int64{window}, m.MaxOutputTokens, nil) != nil {
-			m.ContextWindow = window
-			filled++
-		}
+		filled += applyModelMetadata(protocol, &models[i], entry, fillAll)
 	}
 	return filled, nil
+}
+
+func collectWantedModels(protocol llm.Protocol, models []llm.ModelSpec, fillAll bool) map[string]struct{} {
+	wanted := make(map[string]struct{})
+	for _, m := range models {
+		if m.ID == "" {
+			continue
+		}
+		if m.ContextWindow == nil || (fillAll && (m.MaxOutputTokens == nil || canFillModelEffort(protocol, m))) {
+			wanted[m.ID] = struct{}{}
+		}
+	}
+	return wanted
+}
+
+func canFillModelEffort(protocol llm.Protocol, m llm.ModelSpec) bool {
+	return protocol != "" &&
+		protocol != llm.ProtocolMessages &&
+		protocol != llm.ProtocolACP &&
+		m.Effort == nil &&
+		(m.SupportsReasoning == nil || *m.SupportsReasoning)
+}
+
+func resolveMetadataPartitions(protocol llm.Protocol, source string) []string {
+	if source != "" {
+		return []string{source}
+	}
+	primary := primaryMetadataPartition(protocol)
+	if primary == "" {
+		return nil
+	}
+	out := make([]string, 0, len(defaultMetadataPartitions))
+	out = append(out, primary)
+	for _, partition := range defaultMetadataPartitions {
+		if partition != primary {
+			out = append(out, partition)
+		}
+	}
+	return out
+}
+
+func primaryMetadataPartition(protocol llm.Protocol) string {
+	switch protocol {
+	case llm.ProtocolResponses, llm.ProtocolChatCompletions:
+		return "openai"
+	case llm.ProtocolGeminiInteractions:
+		return "google"
+	case llm.ProtocolMessages:
+		return "anthropic"
+	case llm.ProtocolDeepSeekResponses:
+		return "deepseek"
+	default:
+		return ""
+	}
+}
+
+func lookupMetadataEntry(catalog *metadataCatalog, id string) modelMetadataEntry {
+	for _, partition := range catalog.partitions {
+		if entry, ok := catalog.models[partition][id]; ok {
+			return entry
+		}
+	}
+	return modelMetadataEntry{}
+}
+
+func applyModelMetadata(protocol llm.Protocol, m *llm.ModelSpec, entry modelMetadataEntry, fillAll bool) int32 {
+	var filled int32
+	if m.ContextWindow == nil && firstCatalogLimit([]*int64{entry.contextWindow}, m.MaxOutputTokens, nil) != nil {
+		m.ContextWindow = new(*entry.contextWindow)
+		filled = 1
+	}
+	if !fillAll {
+		return filled
+	}
+	if m.MaxOutputTokens == nil && firstCatalogLimit([]*int64{entry.maxOutputTokens}, nil, m.ContextWindow) != nil {
+		m.MaxOutputTokens = new(*entry.maxOutputTokens)
+	}
+	if !canFillModelEffort(protocol, *m) || len(entry.efforts) == 0 {
+		return filled
+	}
+	effort := &llm.ModelEffort{SupportedLevels: slices.Clone(entry.efforts)}
+	domain.NormalizeModelEffort(protocol, effort)
+	if len(effort.SupportedLevels) == 0 {
+		return filled
+	}
+	effort.DefaultLevel = defaultReferenceEffort(protocol, effort.SupportedLevels)
+	m.Effort = effort
+	if m.SupportsReasoning == nil {
+		m.SupportsReasoning = new(true)
+	}
+	return filled
+}
+
+func defaultReferenceEffort(protocol llm.Protocol, levels []llm.ReasoningEffort) llm.ReasoningEffort {
+	switch protocol {
+	case llm.ProtocolResponses, llm.ProtocolChatCompletions:
+		if slices.Contains(levels, llm.ReasoningEffortMedium) {
+			return llm.ReasoningEffortMedium
+		}
+		return levels[0]
+	case llm.ProtocolDeepSeekResponses:
+		if slices.Contains(levels, llm.ReasoningEffortHigh) {
+			return llm.ReasoningEffortHigh
+		}
+		return levels[0]
+	case llm.ProtocolGeminiInteractions:
+		return ""
+	default:
+		return ""
+	}
 }
 
 func (e *windowCatalogError) Error() string { return e.message }
 func (e *windowCatalogError) Unwrap() error { return e.cause }
 
-func (e *Executor) fetchContextWindows(parent context.Context, source string) (map[string]contextWindowEntry, error) {
-	ctx, cancel := context.WithTimeout(parent, e.requestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://models.dev/api.json", nil)
+func (e *Executor) metadataCatalogTimeouts() (time.Duration, time.Duration) {
+	timeout := defaultMetadataCatalogTimeout
+	if e.requestTimeout > 0 && e.requestTimeout < timeout {
+		timeout = e.requestTimeout
+	}
+	idleTimeout := timeout
+	if e.streamIdleTimeout > 0 && e.streamIdleTimeout < idleTimeout {
+		idleTimeout = e.streamIdleTimeout
+	}
+	return timeout, idleTimeout
+}
+
+func (e *Executor) newExternalCatalogRequest(parent context.Context) (context.Context, context.CancelFunc, *http.Request, *http.Client, time.Duration, error) {
+	timeout, idleTimeout := e.metadataCatalogTimeouts()
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsDevCatalogURL, nil)
 	if err != nil {
-		return nil, errors.New("invalid context window catalog request")
+		cancel()
+		return nil, nil, nil, nil, 0, errors.New("invalid context window catalog request")
 	}
 	req.Header.Set("Accept", "application/json")
-	// Keep the fixed external transport, but never use cookies or follow a
-	// redirect even when the executor has an injected client.
+	// Keep the fixed external transport, but never use cookies, follow a
+	// redirect, or inherit a long inference timeout even with an injected client.
 	client := *e.httpClient(false)
 	client.Jar = nil
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if client.Timeout <= 0 || client.Timeout > timeout {
+		client.Timeout = timeout
+	}
+	return ctx, cancel, req, &client, idleTimeout, nil
+}
+
+func (e *Executor) fetchExternalCatalog(parent context.Context, dst any) error {
+	ctx, cancel, req, client, idleTimeout, err := e.newExternalCatalogRequest(parent)
+	if err != nil {
+		return err
+	}
+	defer cancel()
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, &windowCatalogError{"context window catalog request failed", errors.Join(err, ctx.Err(), parent.Err())}
+		return &windowCatalogError{"context window catalog request failed", errors.Join(err, ctx.Err(), parent.Err())}
 	}
-	body := newIdleTimeoutReader(resp.Body, e.streamIdleTimeout)
+	body := newIdleTimeoutReader(resp.Body, idleTimeout)
 	resp.Body = body
 	defer func() { _ = resp.Body.Close() }()
 	if !completeCatalogResponse(resp) {
-		return nil, &windowCatalogError{"context window catalog request rejected", errors.Join(ctx.Err(), parent.Err())}
+		return &windowCatalogError{"context window catalog request rejected", errors.Join(ctx.Err(), parent.Err())}
 	}
-	catalog := contextWindowCatalog{source: source}
-	remaining, readErr, err := decodeCatalog(parent, ctx, body, maxCatalogBytes, &catalog)
-	switch {
-	case errors.Is(readErr, context.Canceled), domain.IsTimeout(readErr):
-		return nil, &windowCatalogError{"context window catalog read interrupted", readErr}
-	case remaining < 0:
-		return nil, &windowCatalogError{"context window catalog response size limit exceeded", readErr}
-	case readErr != nil || err != nil:
-		return nil, &windowCatalogError{"invalid context window catalog response", readErr}
+	if resp.ContentLength > maxCatalogBytes {
+		return &windowCatalogError{"context window catalog response size limit exceeded", errors.Join(ctx.Err(), parent.Err())}
 	}
-	return catalog.selected.Models, nil
+	return decodeExternalCatalog(parent, ctx, body, dst)
 }
 
-// UnmarshalJSONFrom checks the whole object for malformed or duplicate entries
-// but builds the model map only for the requested source.
-func (catalog *contextWindowCatalog) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+func decodeExternalCatalog(parent, ctx context.Context, body *idleTimeoutReader, dst any) error {
+	remaining, readErr, err := decodeCatalog(parent, ctx, body, maxCatalogBytes, dst)
+	switch {
+	case errors.Is(readErr, context.Canceled), domain.IsTimeout(readErr):
+		return &windowCatalogError{"context window catalog read interrupted", readErr}
+	case remaining < 0:
+		return &windowCatalogError{"context window catalog response size limit exceeded", readErr}
+	case readErr != nil || err != nil:
+		return &windowCatalogError{"invalid context window catalog response", readErr}
+	}
+	return nil
+}
+
+// UnmarshalJSONFrom validates the whole JSON object for syntax and duplicate keys
+// while materializing only wanted models from selected partitions.
+func (catalog *metadataCatalog) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if start, err := dec.ReadToken(); err != nil || start.Kind() != '{' {
 		return errors.New("expected context window catalog object")
 	}
@@ -428,8 +612,8 @@ func (catalog *contextWindowCatalog) UnmarshalJSONFrom(dec *jsontext.Decoder) er
 		if err != nil {
 			return err
 		}
-		if name.String() == catalog.source {
-			err = json.UnmarshalDecode(dec, &catalog.selected)
+		if slices.Contains(catalog.partitions, name.String()) {
+			err = catalog.readPartition(dec, name.String())
 		} else {
 			err = dec.SkipValue()
 		}
@@ -439,6 +623,261 @@ func (catalog *contextWindowCatalog) UnmarshalJSONFrom(dec *jsontext.Decoder) er
 	}
 	_, err := dec.ReadToken()
 	return err
+}
+
+func (catalog *metadataCatalog) readPartition(dec *jsontext.Decoder, partition string) error {
+	var seenModels bool
+	ok, err := decodeMetadataObject(dec, func(key string) error {
+		if key != "models" {
+			return dec.SkipValue()
+		}
+		seenModels = true
+		return catalog.readModels(dec, partition)
+	})
+	if err != nil {
+		return err
+	}
+	if !ok || !seenModels {
+		return errors.New("invalid context window catalog partition")
+	}
+	return nil
+}
+
+func (catalog *metadataCatalog) readModels(dec *jsontext.Decoder, partition string) error {
+	entries := make(map[string]modelMetadataEntry)
+	ok, err := decodeMetadataObject(dec, func(modelID string) error {
+		if _, need := catalog.wanted[modelID]; !need {
+			return dec.SkipValue()
+		}
+		entry, rowErr := readMetadataRow(dec, catalog.protocol, catalog.preferInput, catalog.parseEffort)
+		if rowErr != nil {
+			return rowErr
+		}
+		entries[modelID] = entry
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("invalid context window catalog models object")
+	}
+	catalog.models[partition] = entries
+	return nil
+}
+
+func readMetadataRow(dec *jsontext.Decoder, protocol llm.Protocol, preferInput, parseEffort bool) (modelMetadataEntry, error) {
+	valid := true
+	var input, contextVal, output *int64
+	var efforts []llm.ReasoningEffort
+	var hasEffortOption bool
+	ok, err := decodeMetadataObject(dec, func(key string) error {
+		switch key {
+		case "limit":
+			return readMetadataLimits(dec, preferInput, &input, &contextVal, &output, &valid)
+		case "reasoning_options":
+			if !parseEffort {
+				return dec.SkipValue()
+			}
+			return readMetadataReasoningOptions(dec, protocol, &efforts, &hasEffortOption, &valid)
+		default:
+			return dec.SkipValue()
+		}
+	})
+	if err != nil {
+		return modelMetadataEntry{}, err
+	}
+	if !ok || !valid {
+		return modelMetadataEntry{}, nil
+	}
+	window := contextVal
+	if preferInput && input != nil {
+		window = input
+	}
+	return modelMetadataEntry{
+		valid:           true,
+		contextWindow:   window,
+		maxOutputTokens: output,
+		efforts:         efforts,
+	}, nil
+}
+
+func readMetadataLimits(dec *jsontext.Decoder, preferInput bool, input, contextVal, output **int64, valid *bool) error {
+	ok, err := decodeMetadataObject(dec, func(key string) error {
+		switch key {
+		case wireKeyCustomInput:
+			if !preferInput {
+				return dec.SkipValue()
+			}
+			return readPositiveLimitField(dec, true, input, valid)
+		case "context":
+			return readPositiveLimitField(dec, true, contextVal, valid)
+		case catalogLimitOutputKey:
+			return readPositiveLimitField(dec, false, output, valid)
+		default:
+			return dec.SkipValue()
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		*valid = false
+	}
+	return nil
+}
+
+func readPositiveLimitField(dec *jsontext.Decoder, isWindow bool, dst **int64, valid *bool) error {
+	val, ok, err := decodePositiveInt64(dec, isWindow)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		*valid = false
+		return nil
+	}
+	*dst = new(val)
+	return nil
+}
+
+func readMetadataReasoningOptions(
+	dec *jsontext.Decoder,
+	protocol llm.Protocol,
+	efforts *[]llm.ReasoningEffort,
+	hasEffortOption *bool,
+	valid *bool,
+) error {
+	if dec.PeekKind() != '[' {
+		*valid = false
+		return dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != ']' {
+		if err := readMetadataReasoningOption(dec, protocol, efforts, hasEffortOption, valid); err != nil {
+			return err
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+func readMetadataReasoningOption(
+	dec *jsontext.Decoder,
+	protocol llm.Protocol,
+	efforts *[]llm.ReasoningEffort,
+	hasEffortOption *bool,
+	valid *bool,
+) error {
+	var optType string
+	var typeSeen bool
+	validValues := true
+	var levels []llm.ReasoningEffort
+	ok, err := decodeMetadataObject(dec, func(key string) error {
+		switch key {
+		case "type":
+			if dec.PeekKind() != '"' {
+				*valid = false
+				return dec.SkipValue()
+			}
+			tok, tokErr := dec.ReadToken()
+			if tokErr != nil {
+				return tokErr
+			}
+			optType, typeSeen = tok.String(), true
+			return nil
+		case "values":
+			// The type field may follow values; ignore values shape for other option types.
+			if typeSeen && optType != "effort" {
+				return dec.SkipValue()
+			}
+			return readMetadataEffortValues(dec, protocol, &levels, &validValues)
+		default:
+			return dec.SkipValue()
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		*valid = false
+		return nil
+	}
+	if optType == "effort" {
+		if *hasEffortOption || !validValues {
+			*valid = false
+		}
+		*hasEffortOption = true
+		*efforts = levels
+	}
+	return nil
+}
+
+func readMetadataEffortValues(dec *jsontext.Decoder, protocol llm.Protocol, levels *[]llm.ReasoningEffort, validValues *bool) error {
+	if dec.PeekKind() != '[' {
+		*validValues = false
+		return dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	for dec.PeekKind() != ']' {
+		if dec.PeekKind() != '"' {
+			*validValues = false
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			continue
+		}
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		raw := llm.ReasoningEffort(tok.String())
+		if protocol == llm.ProtocolResponses {
+			raw = openAIReasoningLevel(raw)
+		}
+		*levels = append(*levels, raw)
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+func decodeMetadataObject(dec *jsontext.Decoder, visit func(key string) error) (bool, error) {
+	if dec.PeekKind() != '{' {
+		return false, dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	for dec.PeekKind() != '}' {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return false, err
+		}
+		if err := visit(tok.String()); err != nil {
+			return false, err
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func decodePositiveInt64(dec *jsontext.Decoder, isWindow bool) (int64, bool, error) {
+	if dec.PeekKind() != '0' {
+		return 0, false, dec.SkipValue()
+	}
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return 0, false, err
+	}
+	if val, parseErr := strconv.ParseInt(tok.String(), 10, 64); parseErr == nil && val > 0 && (!isWindow || val <= math.MaxInt64/maxEffectiveContextPercent) {
+		return val, true, nil
+	}
+	return 0, false, nil
 }
 
 func (catalog *modelCatalog) containsKey(value string) bool {
@@ -540,10 +979,9 @@ func readOpenAIModel(dec *jsontext.Decoder, protocol llm.Protocol) (catalogDataM
 	if err := json.UnmarshalDecode(dec, &m); err != nil {
 		return catalogDataModel{}, err
 	}
-	if protocol == llm.ProtocolDeepSeekResponses && len(m.RawEffort) != 0 {
-		// JSON null, like an omitted effort, leaves the pointer nil.
-		if err := json.Unmarshal(m.RawEffort, &m.Effort); err != nil {
-			return catalogDataModel{}, errors.New("invalid model effort")
+	if protocol == llm.ProtocolDeepSeekResponses {
+		if err := decodeEmbeddedEffort(m.RawEffort, protocol, &m.Effort); err != nil {
+			return catalogDataModel{}, err
 		}
 	}
 	return m, nil
@@ -574,6 +1012,8 @@ func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, error) {
 		if m.Levels == nil && m.DefaultLevel != "" {
 			m.Effort.SupportedLevels = []llm.ReasoningEffort{m.Effort.DefaultLevel}
 		}
+	} else if err := decodeEmbeddedEffort(m.RawEffort, llm.ProtocolResponses, &m.Effort); err != nil {
+		return catalogDataModel{}, err
 	}
 	for _, tier := range m.Tiers {
 		if tier.ID.IsExplicit() && !slices.Contains(m.ServiceTiers, tier.ID) {
@@ -581,6 +1021,38 @@ func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, error) {
 		}
 	}
 	return m.catalogDataModel, nil
+}
+
+func decodeEmbeddedEffort(raw jsontext.Value, protocol llm.Protocol, dst **llm.ModelEffort) error {
+	if len(raw) == 0 || raw.Kind() == 'n' {
+		return nil
+	}
+	var probe struct {
+		SupportedLevels jsontext.Value      `json:"supported_levels"`
+		DefaultLevel    llm.ReasoningEffort `json:"default_level"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return errors.New("invalid model effort")
+	}
+	effort := &llm.ModelEffort{DefaultLevel: probe.DefaultLevel}
+	if len(probe.SupportedLevels) > 0 {
+		if probe.SupportedLevels.Kind() == 'n' {
+			return errors.New("invalid model effort")
+		}
+		if err := json.Unmarshal(probe.SupportedLevels, &effort.SupportedLevels); err != nil {
+			return errors.New("invalid model effort")
+		}
+	} else if effort.DefaultLevel != "" {
+		effort.SupportedLevels = []llm.ReasoningEffort{effort.DefaultLevel}
+	}
+	if protocol == llm.ProtocolResponses {
+		effort.DefaultLevel = openAIReasoningLevel(effort.DefaultLevel)
+		for i, level := range effort.SupportedLevels {
+			effort.SupportedLevels[i] = openAIReasoningLevel(level)
+		}
+	}
+	*dst = effort
+	return nil
 }
 
 // Persistent is a distinct level, not a request to use the model default.

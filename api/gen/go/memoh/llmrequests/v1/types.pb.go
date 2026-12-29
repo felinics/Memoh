@@ -1658,12 +1658,146 @@ func (x *ModelEffort) GetDefaultLevel() string {
 	return ""
 }
 
+// ModelOverrideRule changes only supplied fields, never catalog membership.
+type ModelOverrideRule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Case-sensitive full model ID. Only '*' is special, matching even across '/'.
+	Pattern         string       `protobuf:"bytes,1,opt,name=pattern,proto3" json:"pattern,omitempty"`
+	ContextWindow   *int64       `protobuf:"varint,2,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
+	MaxOutputTokens *int64       `protobuf:"varint,3,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
+	Effort          *ModelEffort `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
+	// Nonempty lists replace the explicit OpenAI Responses service tiers.
+	ServiceTiers  []string `protobuf:"bytes,5,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelOverrideRule) Reset() {
+	*x = ModelOverrideRule{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelOverrideRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelOverrideRule) ProtoMessage() {}
+
+func (x *ModelOverrideRule) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelOverrideRule.ProtoReflect.Descriptor instead.
+func (*ModelOverrideRule) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ModelOverrideRule) GetPattern() string {
+	if x != nil {
+		return x.Pattern
+	}
+	return ""
+}
+
+func (x *ModelOverrideRule) GetContextWindow() int64 {
+	if x != nil && x.ContextWindow != nil {
+		return *x.ContextWindow
+	}
+	return 0
+}
+
+func (x *ModelOverrideRule) GetMaxOutputTokens() int64 {
+	if x != nil && x.MaxOutputTokens != nil {
+		return *x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ModelOverrideRule) GetEffort() *ModelEffort {
+	if x != nil {
+		return x.Effort
+	}
+	return nil
+}
+
+func (x *ModelOverrideRule) GetServiceTiers() []string {
+	if x != nil {
+		return x.ServiceTiers
+	}
+	return nil
+}
+
+// ModelSettings augments one HTTP provider independently of discovery.
+type ModelSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exact IDs, appended in order when absent from the upstream catalog.
+	ExtraModelIds []string `protobuf:"bytes,1,rep,name=extra_model_ids,json=extraModelIds,proto3" json:"extra_model_ids,omitempty"`
+	// Later matches take precedence per field.
+	ModelOverrides []*ModelOverrideRule `protobuf:"bytes,2,rep,name=model_overrides,json=modelOverrides,proto3" json:"model_overrides,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ModelSettings) Reset() {
+	*x = ModelSettings{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelSettings) ProtoMessage() {}
+
+func (x *ModelSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelSettings.ProtoReflect.Descriptor instead.
+func (*ModelSettings) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ModelSettings) GetExtraModelIds() []string {
+	if x != nil {
+		return x.ExtraModelIds
+	}
+	return nil
+}
+
+func (x *ModelSettings) GetModelOverrides() []*ModelOverrideRule {
+	if x != nil {
+		return x.ModelOverrides
+	}
+	return nil
+}
+
 // ModelSpec describes one addressable model and optional declared capability metadata.
 type ModelSpec struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	DisplayName string                 `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	// Execution requires at least 256000 tokens. Catalogs and probes allow smaller or unknown windows.
+	// Positive token limit, absent when unknown.
 	ContextWindow     *int64       `protobuf:"varint,3,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
 	MaxOutputTokens   *int64       `protobuf:"varint,4,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
 	SupportsTools     *bool        `protobuf:"varint,5,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
@@ -1678,7 +1812,7 @@ type ModelSpec struct {
 
 func (x *ModelSpec) Reset() {
 	*x = ModelSpec{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1690,7 +1824,7 @@ func (x *ModelSpec) String() string {
 func (*ModelSpec) ProtoMessage() {}
 
 func (x *ModelSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1703,7 +1837,7 @@ func (x *ModelSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelSpec.ProtoReflect.Descriptor instead.
 func (*ModelSpec) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{16}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ModelSpec) GetId() string {
@@ -1779,7 +1913,7 @@ type ModelCatalog struct {
 
 func (x *ModelCatalog) Reset() {
 	*x = ModelCatalog{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1791,7 +1925,7 @@ func (x *ModelCatalog) String() string {
 func (*ModelCatalog) ProtoMessage() {}
 
 func (x *ModelCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1804,7 +1938,7 @@ func (x *ModelCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCatalog.ProtoReflect.Descriptor instead.
 func (*ModelCatalog) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{17}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ModelCatalog) GetModels() []*ModelSpec {
@@ -1828,7 +1962,7 @@ type ProviderCapabilities struct {
 
 func (x *ProviderCapabilities) Reset() {
 	*x = ProviderCapabilities{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1840,7 +1974,7 @@ func (x *ProviderCapabilities) String() string {
 func (*ProviderCapabilities) ProtoMessage() {}
 
 func (x *ProviderCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1853,7 +1987,7 @@ func (x *ProviderCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderCapabilities.ProtoReflect.Descriptor instead.
 func (*ProviderCapabilities) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{18}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ProviderCapabilities) GetTransport() ProviderTransport {
@@ -1920,14 +2054,16 @@ type LlmProvider struct {
 	// Owning member UUID when owner_scope is OWNER_SCOPE_USER. Empty for tenant-scoped providers.
 	OwnerUserId string `protobuf:"bytes,26,opt,name=owner_user_id,json=ownerUserId,proto3" json:"owner_user_id,omitempty"`
 	// True when the caller can read and select this provider but cannot modify it.
-	ReadOnly      bool `protobuf:"varint,27,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	ReadOnly bool `protobuf:"varint,27,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	// Saved settings. The models above already include their effects.
+	ModelSettings *ModelSettings `protobuf:"bytes,28,opt,name=model_settings,json=modelSettings,proto3" json:"model_settings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LlmProvider) Reset() {
 	*x = LlmProvider{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1939,7 +2075,7 @@ func (x *LlmProvider) String() string {
 func (*LlmProvider) ProtoMessage() {}
 
 func (x *LlmProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1952,7 +2088,7 @@ func (x *LlmProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LlmProvider.ProtoReflect.Descriptor instead.
 func (*LlmProvider) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{19}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LlmProvider) GetId() string {
@@ -2114,6 +2250,13 @@ func (x *LlmProvider) GetReadOnly() bool {
 	return false
 }
 
+func (x *LlmProvider) GetModelSettings() *ModelSettings {
+	if x != nil {
+		return x.ModelSettings
+	}
+	return nil
+}
+
 type isLlmProvider_ProtocolConfig interface {
 	isLlmProvider_ProtocolConfig()
 }
@@ -2272,7 +2415,18 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\fquota_groups\x18\x10 \x03(\v2#.memoh.llmrequests.v1.AcpQuotaGroupR\vquotaGroups\"]\n" +
 	"\vModelEffort\x12)\n" +
 	"\x10supported_levels\x18\x01 \x03(\tR\x0fsupportedLevels\x12#\n" +
-	"\rdefault_level\x18\x02 \x01(\tR\fdefaultLevel\"\xf0\x03\n" +
+	"\rdefault_level\x18\x02 \x01(\tR\fdefaultLevel\"\x93\x02\n" +
+	"\x11ModelOverrideRule\x12\x18\n" +
+	"\apattern\x18\x01 \x01(\tR\apattern\x12*\n" +
+	"\x0econtext_window\x18\x02 \x01(\x03H\x00R\rcontextWindow\x88\x01\x01\x12/\n" +
+	"\x11max_output_tokens\x18\x03 \x01(\x03H\x01R\x0fmaxOutputTokens\x88\x01\x01\x129\n" +
+	"\x06effort\x18\x04 \x01(\v2!.memoh.llmrequests.v1.ModelEffortR\x06effort\x12#\n" +
+	"\rservice_tiers\x18\x05 \x03(\tR\fserviceTiersB\x11\n" +
+	"\x0f_context_windowB\x14\n" +
+	"\x12_max_output_tokens\"\x89\x01\n" +
+	"\rModelSettings\x12&\n" +
+	"\x0fextra_model_ids\x18\x01 \x03(\tR\rextraModelIds\x12P\n" +
+	"\x0fmodel_overrides\x18\x02 \x03(\v2'.memoh.llmrequests.v1.ModelOverrideRuleR\x0emodelOverrides\"\xf0\x03\n" +
 	"\tModelSpec\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12*\n" +
@@ -2295,7 +2449,7 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\x15supports_continuation\x18\x02 \x01(\bR\x14supportsContinuation\x12%\n" +
 	"\x0esupports_store\x18\x04 \x01(\bR\rsupportsStore\x12@\n" +
 	"\x1csupports_encrypted_reasoning\x18\x05 \x01(\bR\x1asupportsEncryptedReasoning\x126\n" +
-	"\x17supports_developer_role\x18\x06 \x01(\bR\x15supportsDeveloperRoleJ\x04\b\x03\x10\x04R\x17supports_native_compact\"\xa3\n" +
+	"\x17supports_developer_role\x18\x06 \x01(\bR\x15supportsDeveloperRoleJ\x04\b\x03\x10\x04R\x17supports_native_compact\"\xef\n" +
 	"\n" +
 	"\vLlmProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
@@ -2323,7 +2477,8 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\vowner_scope\x18\x19 \x01(\x0e2 .memoh.llmrequests.v1.OwnerScopeR\n" +
 	"ownerScope\x12\"\n" +
 	"\rowner_user_id\x18\x1a \x01(\tR\vownerUserId\x12\x1b\n" +
-	"\tread_only\x18\x1b \x01(\bR\breadOnlyB\x11\n" +
+	"\tread_only\x18\x1b \x01(\bR\breadOnly\x12J\n" +
+	"\x0emodel_settings\x18\x1c \x01(\v2#.memoh.llmrequests.v1.ModelSettingsR\rmodelSettingsB\x11\n" +
 	"\x0fprotocol_configJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\x11\x10\x12J\x04\b\x16\x10\x17R\x06vendorR\x06openaiR\tanthropicR\x06geminiR\bdeepseekR\n" +
 	"generationR\x17gemini_generate_content*\xf0\x01\n" +
 	"\bProtocol\x12\x18\n" +
@@ -2378,7 +2533,7 @@ func file_memoh_llmrequests_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_llmrequests_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_memoh_llmrequests_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_memoh_llmrequests_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_memoh_llmrequests_v1_types_proto_goTypes = []any{
 	(Protocol)(0),                            // 0: memoh.llmrequests.v1.Protocol
 	(AuthMode)(0),                            // 1: memoh.llmrequests.v1.AuthMode
@@ -2403,12 +2558,14 @@ var file_memoh_llmrequests_v1_types_proto_goTypes = []any{
 	(*AcpQuotaGroup)(nil),                    // 20: memoh.llmrequests.v1.AcpQuotaGroup
 	(*AcpClientUsage)(nil),                   // 21: memoh.llmrequests.v1.AcpClientUsage
 	(*ModelEffort)(nil),                      // 22: memoh.llmrequests.v1.ModelEffort
-	(*ModelSpec)(nil),                        // 23: memoh.llmrequests.v1.ModelSpec
-	(*ModelCatalog)(nil),                     // 24: memoh.llmrequests.v1.ModelCatalog
-	(*ProviderCapabilities)(nil),             // 25: memoh.llmrequests.v1.ProviderCapabilities
-	(*LlmProvider)(nil),                      // 26: memoh.llmrequests.v1.LlmProvider
-	nil,                                      // 27: memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
-	(*timestamppb.Timestamp)(nil),            // 28: google.protobuf.Timestamp
+	(*ModelOverrideRule)(nil),                // 23: memoh.llmrequests.v1.ModelOverrideRule
+	(*ModelSettings)(nil),                    // 24: memoh.llmrequests.v1.ModelSettings
+	(*ModelSpec)(nil),                        // 25: memoh.llmrequests.v1.ModelSpec
+	(*ModelCatalog)(nil),                     // 26: memoh.llmrequests.v1.ModelCatalog
+	(*ProviderCapabilities)(nil),             // 27: memoh.llmrequests.v1.ProviderCapabilities
+	(*LlmProvider)(nil),                      // 28: memoh.llmrequests.v1.LlmProvider
+	nil,                                      // 29: memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
+	(*timestamppb.Timestamp)(nil),            // 30: google.protobuf.Timestamp
 }
 var file_memoh_llmrequests_v1_types_proto_depIdxs = []int32{
 	6,  // 0: memoh.llmrequests.v1.CompactionStrategy.mode:type_name -> memoh.llmrequests.v1.CompactionStrategyMode
@@ -2419,37 +2576,40 @@ var file_memoh_llmrequests_v1_types_proto_depIdxs = []int32{
 	7,  // 5: memoh.llmrequests.v1.GeminiInteractionsProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
 	13, // 6: memoh.llmrequests.v1.AcpConfigOption.choices:type_name -> memoh.llmrequests.v1.AcpConfigChoice
 	4,  // 7: memoh.llmrequests.v1.AcpProbeStatus.status:type_name -> memoh.llmrequests.v1.AcpProbeHealth
-	28, // 8: memoh.llmrequests.v1.AcpProbeStatus.probed_at:type_name -> google.protobuf.Timestamp
-	27, // 9: memoh.llmrequests.v1.AcpProviderConfig.default_config_overrides:type_name -> memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
+	30, // 8: memoh.llmrequests.v1.AcpProbeStatus.probed_at:type_name -> google.protobuf.Timestamp
+	29, // 9: memoh.llmrequests.v1.AcpProviderConfig.default_config_overrides:type_name -> memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
 	14, // 10: memoh.llmrequests.v1.AcpProviderConfig.cached_config_options:type_name -> memoh.llmrequests.v1.AcpConfigOption
 	15, // 11: memoh.llmrequests.v1.AcpProviderConfig.probed_capabilities:type_name -> memoh.llmrequests.v1.AcpProbedCapabilities
 	16, // 12: memoh.llmrequests.v1.AcpProviderConfig.last_probe:type_name -> memoh.llmrequests.v1.AcpProbeStatus
-	28, // 13: memoh.llmrequests.v1.AcpQuotaBucket.resets_at:type_name -> google.protobuf.Timestamp
+	30, // 13: memoh.llmrequests.v1.AcpQuotaBucket.resets_at:type_name -> google.protobuf.Timestamp
 	19, // 14: memoh.llmrequests.v1.AcpQuotaGroup.buckets:type_name -> memoh.llmrequests.v1.AcpQuotaBucket
 	5,  // 15: memoh.llmrequests.v1.AcpClientUsage.status:type_name -> memoh.llmrequests.v1.AcpUsageStatus
-	28, // 16: memoh.llmrequests.v1.AcpClientUsage.fetched_at:type_name -> google.protobuf.Timestamp
-	28, // 17: memoh.llmrequests.v1.AcpClientUsage.last_used_at:type_name -> google.protobuf.Timestamp
+	30, // 16: memoh.llmrequests.v1.AcpClientUsage.fetched_at:type_name -> google.protobuf.Timestamp
+	30, // 17: memoh.llmrequests.v1.AcpClientUsage.last_used_at:type_name -> google.protobuf.Timestamp
 	20, // 18: memoh.llmrequests.v1.AcpClientUsage.quota_groups:type_name -> memoh.llmrequests.v1.AcpQuotaGroup
-	22, // 19: memoh.llmrequests.v1.ModelSpec.effort:type_name -> memoh.llmrequests.v1.ModelEffort
-	23, // 20: memoh.llmrequests.v1.ModelCatalog.models:type_name -> memoh.llmrequests.v1.ModelSpec
-	2,  // 21: memoh.llmrequests.v1.ProviderCapabilities.transport:type_name -> memoh.llmrequests.v1.ProviderTransport
-	8,  // 22: memoh.llmrequests.v1.LlmProvider.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
-	9,  // 23: memoh.llmrequests.v1.LlmProvider.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	10, // 24: memoh.llmrequests.v1.LlmProvider.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	11, // 25: memoh.llmrequests.v1.LlmProvider.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
-	12, // 26: memoh.llmrequests.v1.LlmProvider.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	17, // 27: memoh.llmrequests.v1.LlmProvider.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
-	28, // 28: memoh.llmrequests.v1.LlmProvider.created_at:type_name -> google.protobuf.Timestamp
-	28, // 29: memoh.llmrequests.v1.LlmProvider.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 30: memoh.llmrequests.v1.LlmProvider.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
-	23, // 31: memoh.llmrequests.v1.LlmProvider.models:type_name -> memoh.llmrequests.v1.ModelSpec
-	25, // 32: memoh.llmrequests.v1.LlmProvider.capabilities:type_name -> memoh.llmrequests.v1.ProviderCapabilities
-	3,  // 33: memoh.llmrequests.v1.LlmProvider.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
-	34, // [34:34] is the sub-list for method output_type
-	34, // [34:34] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	22, // 19: memoh.llmrequests.v1.ModelOverrideRule.effort:type_name -> memoh.llmrequests.v1.ModelEffort
+	23, // 20: memoh.llmrequests.v1.ModelSettings.model_overrides:type_name -> memoh.llmrequests.v1.ModelOverrideRule
+	22, // 21: memoh.llmrequests.v1.ModelSpec.effort:type_name -> memoh.llmrequests.v1.ModelEffort
+	25, // 22: memoh.llmrequests.v1.ModelCatalog.models:type_name -> memoh.llmrequests.v1.ModelSpec
+	2,  // 23: memoh.llmrequests.v1.ProviderCapabilities.transport:type_name -> memoh.llmrequests.v1.ProviderTransport
+	8,  // 24: memoh.llmrequests.v1.LlmProvider.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
+	9,  // 25: memoh.llmrequests.v1.LlmProvider.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	10, // 26: memoh.llmrequests.v1.LlmProvider.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	11, // 27: memoh.llmrequests.v1.LlmProvider.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
+	12, // 28: memoh.llmrequests.v1.LlmProvider.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	17, // 29: memoh.llmrequests.v1.LlmProvider.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
+	30, // 30: memoh.llmrequests.v1.LlmProvider.created_at:type_name -> google.protobuf.Timestamp
+	30, // 31: memoh.llmrequests.v1.LlmProvider.updated_at:type_name -> google.protobuf.Timestamp
+	1,  // 32: memoh.llmrequests.v1.LlmProvider.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
+	25, // 33: memoh.llmrequests.v1.LlmProvider.models:type_name -> memoh.llmrequests.v1.ModelSpec
+	27, // 34: memoh.llmrequests.v1.LlmProvider.capabilities:type_name -> memoh.llmrequests.v1.ProviderCapabilities
+	3,  // 35: memoh.llmrequests.v1.LlmProvider.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
+	24, // 36: memoh.llmrequests.v1.LlmProvider.model_settings:type_name -> memoh.llmrequests.v1.ModelSettings
+	37, // [37:37] is the sub-list for method output_type
+	37, // [37:37] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_memoh_llmrequests_v1_types_proto_init() }
@@ -2461,7 +2621,8 @@ func file_memoh_llmrequests_v1_types_proto_init() {
 	file_memoh_llmrequests_v1_types_proto_msgTypes[10].OneofWrappers = []any{}
 	file_memoh_llmrequests_v1_types_proto_msgTypes[12].OneofWrappers = []any{}
 	file_memoh_llmrequests_v1_types_proto_msgTypes[16].OneofWrappers = []any{}
-	file_memoh_llmrequests_v1_types_proto_msgTypes[19].OneofWrappers = []any{
+	file_memoh_llmrequests_v1_types_proto_msgTypes[18].OneofWrappers = []any{}
+	file_memoh_llmrequests_v1_types_proto_msgTypes[21].OneofWrappers = []any{
 		(*LlmProvider_Responses)(nil),
 		(*LlmProvider_DeepSeekResponses)(nil),
 		(*LlmProvider_ChatCompletions)(nil),
@@ -2475,7 +2636,7 @@ func file_memoh_llmrequests_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_llmrequests_v1_types_proto_rawDesc), len(file_memoh_llmrequests_v1_types_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

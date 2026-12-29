@@ -21,12 +21,14 @@ import { useCurrentTenantQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
 import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
+import { EffectiveCatalogList } from './ModelSettingsEditor';
 import { ProviderEditor } from './ProviderEditor';
 import {
   acpUsageKey,
   editableConfig,
   httpConfig,
   modelCatalogKey,
+  modelOptions,
   protocolLabels,
   providerClient,
   providerKey,
@@ -110,6 +112,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   }
 
   const fillProvider = panel?.kind === 'fill' && providers.data?.find(({ id }) => id === panel.providerId);
+  const catalogProvider =
+    panel?.kind === 'catalog'
+      ? (providers.data?.find(({ id }) => id === panel.provider.id) ?? panel.provider)
+      : undefined;
   const probe = useHttpModel(
     providers,
     writable && panel?.kind === 'probe' ? (panel.selection ?? { providerId: panel.provider.id }) : undefined,
@@ -311,6 +317,19 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     {acpCfg && (acpCfg.environmentName || acpCfg.environmentId) && (
                       <span className="break-all">{acpCfg.environmentName || acpCfg.environmentId}</span>
                     )}
+                    {config && provider.hasModelCatalog && provider.models.length > 0 && (
+                      <span>{m.chat_provider_modelCount({ count: provider.models.length })}</span>
+                    )}
+                    {config && (provider.modelSettings?.extraModelIds.length ?? 0) > 0 && (
+                      <Badge tone="neutral">
+                        {m.chat_provider_extraCount({ count: provider.modelSettings!.extraModelIds.length })}
+                      </Badge>
+                    )}
+                    {config && (provider.modelSettings?.modelOverrides.length ?? 0) > 0 && (
+                      <Badge tone="neutral">
+                        {m.chat_provider_ruleCount({ count: provider.modelSettings!.modelOverrides.length })}
+                      </Badge>
+                    )}
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
@@ -323,19 +342,31 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                       !provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) && (
                         <span>{m.chat_model_window()}</span>
                       )}
+                    {config?.case === 'deepSeekResponses' &&
+                      provider.hasModelCatalog &&
+                      provider.models.length > 0 &&
+                      provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) &&
+                      !provider.models.some(
+                        (spec) =>
+                          (!model || spec.id === model) &&
+                          supportsChat(spec) &&
+                          modelOptions(config.case, spec).levels.length > 0,
+                      ) && <span>{m.chat_model_effortRefresh()}</span>}
                     {(!editable || provider.readOnly || (tenant.isSuccess && !manager)) && (
                       <span>{m.chat_provider_readOnly()}</span>
                     )}
                   </div>
                 </div>
-                {isAcp && (
+                {(isAcp || config) && (
                   <div className="flex flex-wrap gap-1">
                     <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'catalog', provider })}>
                       {m.chat_provider_catalog()}
                     </Button>
-                    <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'usage', provider })}>
-                      {m.chat_provider_acpUsage()}
-                    </Button>
+                    {isAcp && (
+                      <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'usage', provider })}>
+                        {m.chat_provider_acpUsage()}
+                      </Button>
+                    )}
                   </div>
                 )}
                 {writable && editable && !provider.readOnly && (
@@ -460,7 +491,20 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           onConfirm={() => run('delete', panel.provider)}
         />
       )}
-      {panel?.kind === 'catalog' && <AcpCatalog provider={panel.provider} close={closePanel} />}
+      {catalogProvider &&
+        (httpConfig(catalogProvider) ? (
+          <HttpCatalog
+            provider={catalogProvider}
+            writable={writable && !!editableConfig(catalogProvider) && !catalogProvider.readOnly}
+            busy={execute.isPending || refreshing.includes(catalogProvider.id)}
+            refreshing={refreshing.includes(catalogProvider.id)}
+            onRefresh={() => refresh({ providerId: catalogProvider.id })}
+            onEdit={() => setPanel({ kind: 'edit', provider: catalogProvider })}
+            close={closePanel}
+          />
+        ) : (
+          <AcpCatalog provider={catalogProvider} close={closePanel} />
+        ))}
       {panel?.kind === 'usage' && (
         <AcpUsageDialog tenantId={tenantId} userId={userId} provider={panel.provider} close={closePanel} />
       )}
@@ -582,6 +626,80 @@ function FillContextWindows({
           </Button>
         </DialogFooter>
       </form>
+    </Dialog>
+  );
+}
+
+function HttpCatalog({
+  provider,
+  writable,
+  busy,
+  refreshing,
+  onRefresh,
+  onEdit,
+  close,
+}: {
+  provider: LlmProvider;
+  writable: boolean;
+  busy: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onEdit: () => void;
+  close: () => void;
+}) {
+  const m = useMessages();
+  const config = httpConfig(provider);
+  const { query } = useModelCatalog(provider.id, 'http');
+  const http = query.data?.case === 'http' ? query.data.value : undefined;
+  const models = http?.catalog?.models ?? [];
+  return (
+    <Dialog
+      open
+      size="xl"
+      mobilePresentation="sheet"
+      title={m.chat_provider_effectiveCatalog({ count: http?.catalog ? models.length : provider.models.length })}
+      description={provider.displayName}
+      closeLabel={m.common_close()}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogBody>
+        <CatalogStatus query={query} />
+        {http && config && (
+          <div className="grid gap-3 text-[13px]">
+            {http.defaultModel && (
+              <FieldStack label={m.chat_provider_model()}>
+                <span className="break-all font-mono">{http.defaultModel}</span>
+              </FieldStack>
+            )}
+            {http.catalog ? (
+              <EffectiveCatalogList
+                protocol={config.case}
+                models={models}
+                modelSettings={http.modelSettings ?? provider.modelSettings}
+              />
+            ) : (
+              <p className="text-ink-2 [overflow-wrap:anywhere]">{m.chat_model_noCatalog()}</p>
+            )}
+          </div>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        {writable && (
+          <>
+            <Button variant="ghost" disabled={busy || !provider.enabled} loading={refreshing} onClick={onRefresh}>
+              {m.chat_provider_refresh()}
+            </Button>
+            <Button variant="secondary" disabled={busy} onClick={onEdit}>
+              {m.common_edit()}
+            </Button>
+          </>
+        )}
+        <Button variant="primary" onClick={close}>
+          {m.common_close()}
+        </Button>
+      </DialogFooter>
     </Dialog>
   );
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -610,22 +611,18 @@ func (s *Operator) probeFallbackModel(ctx context.Context, tenant uuid.UUID, id 
 		if err != nil {
 			return err
 		}
-		fallback = fallbackModelFromProvider(prov.ConfigJSON, prov.ModelsJSON)
+		catalog, err := domain.DecodeProviderCatalog(prov.Protocol, prov.ConfigJSON, prov.ModelsJSON)
+		if err != nil {
+			return err
+		}
+		ep, err := domain.ResolveEndpoint(catalog.Config)
+		if err != nil {
+			return err
+		}
+		if models := catalog.WithExtras(); ep.DefaultModel == "" && len(models) > 0 {
+			fallback = models[0].ID
+		}
 		return nil
 	})
 	return fallback
-}
-
-func fallbackModelFromProvider(configJSON, modelsJSON []byte) string {
-	var cfg struct {
-		DefaultModel string `json:"default_model"`
-	}
-	if len(configJSON) != 0 && json.Unmarshal(configJSON, &cfg) == nil && cfg.DefaultModel != "" {
-		return ""
-	}
-	var models []llm.ModelSpec
-	if len(modelsJSON) != 0 && json.Unmarshal(modelsJSON, &models) == nil && len(models) != 0 {
-		return models[0].ID
-	}
-	return ""
 }

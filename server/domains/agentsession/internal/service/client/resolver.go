@@ -148,12 +148,12 @@ func decodeStoredRecord(rec store.ProviderRecord) (llm.ProtocolConfig, []llm.Mod
 	if !rec.Enabled {
 		return nil, nil, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
 	}
-	cfg, err := domain.UnmarshalProtocolConfig(rec.Protocol, rec.ConfigJSON)
+	catalog, err := domain.DecodeProviderCatalog(rec.Protocol, rec.ConfigJSON, rec.ModelsJSON)
 	if err != nil {
 		return nil, nil, err
 	}
-	models, err := domain.UnmarshalModels(rec.ModelsJSON)
-	return cfg, models, err
+	models, err := catalog.Effective()
+	return catalog.Config, models, err
 }
 
 func (s *Service) resolveStoredRecord(rec store.ProviderRecord) (domain.ResolvedTarget, error) {

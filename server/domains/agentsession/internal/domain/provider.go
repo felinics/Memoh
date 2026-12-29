@@ -384,7 +384,9 @@ func ListModels(p llm.Provider) (llm.ModelCatalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ep.ListModels(p.Models), nil
+	catalog := ep.ListModels(p.Models)
+	catalog.ModelSettings = p.ModelSettings
+	return catalog, nil
 }
 
 // ListModels derives the HTTP selection view from the same facts used at dispatch.

@@ -256,7 +256,7 @@ function ProviderModels({ target, providerId, onChange }: PickerProps & { provid
     const checked = active && target.model === model;
     if (deepSeek && !levels.length) {
       return (
-        <MenuItem key={model} disabled checked={checked}>
+        <MenuItem key={model} disabled checked={checked} title={m.chat_model_effortRefresh()}>
           {label}
         </MenuItem>
       );

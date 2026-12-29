@@ -30,6 +30,14 @@ import { portalTransport } from '#shared/api/transport';
 import type { PortalMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId, useTenantStore } from '#shared/session/tenantStore';
 import { chatOptions, currentTenant, readForTenant } from './chatHistory';
+import {
+  buildModelSettingsInput,
+  modelSettingsDefaults,
+  normalizeModelSettings,
+  sameModelSettings,
+  uniqueStrings,
+  type ModelOverrideRuleDraft,
+} from './modelSettings';
 
 export type { LlmProvider };
 export const providerClient = createClient(LlmProviderService, portalTransport);
@@ -180,6 +188,9 @@ export interface ModelSelection {
 
 type ModelSpec = LlmProvider['models'][number];
 
+export const EFFORT_LEVEL_ORDER = ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const SERVICE_TIER_ORDER = ['priority', 'flex', 'ultrafast'] as const;
+
 const effortLabels = new Map<string, (m: PortalMessages) => string>([
   ['auto', (m) => m.chat_control_auto()],
   ['none', (m) => m.chat_control_none()],
@@ -198,14 +209,18 @@ const tierLabels = new Map<string, (m: PortalMessages) => string>([
   ['ultrafast', (m) => m.chat_tier_ultrafast()],
 ]);
 
+export function effortLabel(m: PortalMessages, level: string) {
+  return effortLabels.get(level)?.(m);
+}
+
 export function modelOptions(protocol: HttpConfig['case'], spec?: ModelSpec) {
   const effort = protocol !== 'messages' && spec?.supportsReasoning !== false ? spec?.effort : undefined;
-  const levels = (effort?.supportedLevels ?? []).flatMap((value) => {
+  const levels = uniqueStrings(effort?.supportedLevels ?? []).flatMap((value) => {
     const label = effortLabels.get(value);
     return label ? [{ value, label }] : [];
   });
   const defaultLevel = levels.find(({ value }) => value === effort?.defaultLevel)?.value;
-  const tiers = protocol === 'responses' ? ['default', ...(spec?.serviceTiers ?? [])] : [];
+  const tiers = protocol === 'responses' ? uniqueStrings(['default', ...(spec?.serviceTiers ?? [])]) : [];
   return { levels, defaultLevel, tiers: tiers.filter((tier) => tierLabels.has(tier)) };
 }
 
@@ -671,13 +686,18 @@ export function httpConfig(provider?: LlmProvider) {
 }
 
 export function providerDefaults(provider?: LlmProvider) {
+  const config = editableConfig(provider);
+  const settings =
+    config && config.case !== 'acp' ? modelSettingsDefaults(provider?.modelSettings) : modelSettingsDefaults();
   return {
     displayName: provider?.displayName ?? '',
     auth: provider?.authMode === AuthMode.NONE ? 'none' : 'key',
     enabled: provider?.enabled ?? true,
     ownerScope: (provider?.ownerScope === OwnerScope.USER ? 'user' : 'tenant') as 'tenant' | 'user',
     clearSecret: false,
-    ...protocolDefaults(editableConfig(provider)),
+    extraModelIds: settings.extraModelIds as string[],
+    modelOverrides: settings.modelOverrides as ModelOverrideRuleDraft[],
+    ...protocolDefaults(config),
   };
 }
 
@@ -784,10 +804,21 @@ export async function saveProvider(
   const apiKey = authMode === AuthMode.API_KEY && !fields.clearSecret ? newKey : undefined;
   const { enabled } = fields;
   const protocolConfig = protocolSettings(fields);
+  const nextModelSettings = isAcp ? undefined : buildModelSettingsInput(fields.extraModelIds, fields.modelOverrides);
   if (!provider) {
     const ownerScope = fields.ownerScope === 'user' ? OwnerScope.USER : OwnerScope.TENANT;
+    const hasModelSettings =
+      nextModelSettings && (nextModelSettings.extraModelIds.length > 0 || nextModelSettings.modelOverrides.length > 0);
     const result = await providerClient.createProvider(
-      { displayName, ownerScope, protocolConfig, enabled, authMode, apiKey },
+      {
+        displayName,
+        ownerScope,
+        protocolConfig,
+        enabled,
+        authMode,
+        apiKey,
+        modelSettings: hasModelSettings ? nextModelSettings : undefined,
+      },
       options,
     );
     return { provider: result.provider, discoverModels: !isAcp && (result.provider?.enabled ?? enabled) };
@@ -799,8 +830,13 @@ export async function saveProvider(
   // Compare only editable settings. A name-only edit must not replace a newer configuration.
   const initial = protocolSettings(protocolDefaults(config));
   const settingsChanged = JSON.stringify(protocolConfig) !== JSON.stringify(initial);
+  const modelSettingsChanged =
+    !isAcp &&
+    nextModelSettings !== undefined &&
+    !sameModelSettings(normalizeModelSettings(provider.modelSettings), nextModelSettings);
   if (
     !settingsChanged &&
+    !modelSettingsChanged &&
     displayName === provider.displayName &&
     enabled === provider.enabled &&
     authMode === provider.authMode &&
@@ -843,6 +879,7 @@ export async function saveProvider(
       apiKey,
       clearSecret: fields.clearSecret,
       protocolConfig: updatedConfig,
+      modelSettings: modelSettingsChanged ? nextModelSettings : undefined,
     },
     options,
   );

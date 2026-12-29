@@ -70,19 +70,27 @@ func (h *Handler) CreateProvider(
 	if err != nil {
 		return nil, err
 	}
+	var modelSettings *llm.ModelSettings
+	if req.GetModelSettings() != nil {
+		modelSettings, err = fromProtoModelSettings(req.GetModelSettings())
+		if err != nil {
+			return nil, err
+		}
+	}
 	ownerScope, err := fromProtoOwnerScope(req.GetOwnerScope(), true)
 	if err != nil {
 		return nil, err
 	}
 	created, err := h.svc.CreateProvider(ctx, llm.CreateProviderInput{
-		TenantID:    ac.TenantID,
-		OwnerScope:  ownerScope,
-		DisplayName: req.GetDisplayName(),
-		Config:      cfg,
-		Models:      models,
-		AuthMode:    authMode,
-		Secret:      crypto.NewBearer(req.GetApiKey()),
-		Enabled:     req.Enabled,
+		TenantID:      ac.TenantID,
+		OwnerScope:    ownerScope,
+		DisplayName:   req.GetDisplayName(),
+		Config:        cfg,
+		Models:        models,
+		ModelSettings: modelSettings,
+		AuthMode:      authMode,
+		Secret:        crypto.NewBearer(req.GetApiKey()),
+		Enabled:       req.Enabled,
 	})
 	if err != nil {
 		return nil, err
@@ -124,7 +132,10 @@ func (h *Handler) GetModelCatalog(
 	out := &llmrequestsv1.GetModelCatalogResponse{}
 	switch c := catalog.(type) {
 	case llm.HTTPModelCatalog:
-		http := &llmrequestsv1.GetModelCatalogResponse_Http{DefaultModel: c.DefaultModel}
+		http := &llmrequestsv1.GetModelCatalogResponse_Http{
+			DefaultModel:  c.DefaultModel,
+			ModelSettings: toProtoModelSettings(c.ModelSettings),
+		}
 		if c.Models != nil {
 			http.Catalog = &llmrequestsv1.ModelCatalog{Models: toProtoModelSpecs(c.Models)}
 		}
@@ -402,28 +413,33 @@ func buildUpdateProviderInput(
 	}
 	var models *[]llm.ModelSpec
 	if req.GetModelCatalog() != nil {
-		parsed, modErr := fromProtoModelSpecs(req.GetModelCatalog().GetModels())
+		parsed, modErr := fromProtoModelCatalog(req.GetModelCatalog())
 		if modErr != nil {
 			return llm.UpdateProviderInput{}, modErr
 		}
-		if parsed == nil {
-			parsed = []llm.ModelSpec{}
-		}
 		models = &parsed
+	}
+	var modelSettings *llm.ModelSettings
+	if req.GetModelSettings() != nil {
+		modelSettings, err = fromProtoModelSettings(req.GetModelSettings())
+		if err != nil {
+			return llm.UpdateProviderInput{}, err
+		}
 	}
 	secretUpdate, err := fromProtoSecretUpdate(req.ApiKey, req.GetClearSecret())
 	if err != nil {
 		return llm.UpdateProviderInput{}, err
 	}
 	return llm.UpdateProviderInput{
-		TenantID:     tenantID,
-		ProviderID:   providerID,
-		DisplayName:  req.DisplayName,
-		Config:       cfg,
-		Models:       models,
-		AuthMode:     authMode,
-		SecretUpdate: secretUpdate,
-		Enabled:      req.Enabled,
+		TenantID:      tenantID,
+		ProviderID:    providerID,
+		DisplayName:   req.DisplayName,
+		Config:        cfg,
+		Models:        models,
+		ModelSettings: modelSettings,
+		AuthMode:      authMode,
+		SecretUpdate:  secretUpdate,
+		Enabled:       req.Enabled,
 	}, nil
 }
 
@@ -493,6 +509,18 @@ func fromProtoExplicitAuthMode(m llmrequestsv1.AuthMode, description string) (ll
 	}
 }
 
+// fromProtoModelCatalog converts a non-nil proto ModelCatalog into a non-nil slice so empty replaces the catalog.
+func fromProtoModelCatalog(catalog *llmrequestsv1.ModelCatalog) ([]llm.ModelSpec, error) {
+	parsed, err := fromProtoModelSpecs(catalog.GetModels())
+	if err != nil {
+		return nil, err
+	}
+	if parsed == nil {
+		return []llm.ModelSpec{}, nil
+	}
+	return parsed, nil
+}
+
 func fromProtoModelSpecs(raw []*llmrequestsv1.ModelSpec) ([]llm.ModelSpec, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -536,6 +564,36 @@ func fromProtoModelEffort(in *llmrequestsv1.ModelEffort) *llm.ModelEffort {
 		SupportedLevels: modelOptions[llm.ReasoningEffort](in.GetSupportedLevels()),
 		DefaultLevel:    llm.ReasoningEffort(in.GetDefaultLevel()),
 	}
+}
+
+// fromProtoModelSettings converts a non-nil proto ModelSettings message without normalizing or filtering values.
+func fromProtoModelSettings(in *llmrequestsv1.ModelSettings) (*llm.ModelSettings, error) {
+	var overrides []llm.ModelOverrideRule
+	if raw := in.GetModelOverrides(); len(raw) > 0 {
+		overrides = make([]llm.ModelOverrideRule, 0, len(raw))
+		for _, entry := range raw {
+			if entry == nil {
+				return nil, apperr.FieldError(
+					llm.CodeProviderInvalidInput,
+					"model override rule must not be nil",
+					"model_settings.model_overrides",
+					apperr.ViolationRequired,
+					"model override rule must not be nil",
+				)
+			}
+			overrides = append(overrides, llm.ModelOverrideRule{
+				Pattern:         entry.GetPattern(),
+				ContextWindow:   entry.ContextWindow,
+				MaxOutputTokens: entry.MaxOutputTokens,
+				Effort:          fromProtoModelEffort(entry.GetEffort()),
+				ServiceTiers:    modelOptions[llm.ServiceTier](entry.GetServiceTiers()),
+			})
+		}
+	}
+	return &llm.ModelSettings{
+		ExtraModelIDs:  slices.Clone(in.GetExtraModelIds()),
+		ModelOverrides: overrides,
+	}, nil
 }
 
 func fromProtoSecretUpdate(apiKey *string, clearSecret bool) (llm.SecretUpdate, error) {
@@ -764,6 +822,7 @@ func toProtoProvider(p llm.Provider) *llmrequestsv1.LlmProvider {
 		UpdatedAt:       timestamppb.New(p.UpdatedAt),
 		AuthMode:        toProtoAuthMode(p.AuthMode),
 		Models:          toProtoModelSpecs(p.Models),
+		ModelSettings:   toProtoModelSettings(p.ModelSettings),
 		HasModelCatalog: caps.Transport == llm.TransportHTTP && p.Models != nil,
 		Capabilities:    toProtoCapabilities(caps),
 		OwnerScope:      toProtoOwnerScope(p.OwnerScope),
@@ -1048,6 +1107,29 @@ func toProtoModelEffort(in *llm.ModelEffort) *llmrequestsv1.ModelEffort {
 	return &llmrequestsv1.ModelEffort{
 		SupportedLevels: modelOptions[string](in.SupportedLevels),
 		DefaultLevel:    string(in.DefaultLevel),
+	}
+}
+
+func toProtoModelSettings(in *llm.ModelSettings) *llmrequestsv1.ModelSettings {
+	if in == nil {
+		return nil
+	}
+	var overrides []*llmrequestsv1.ModelOverrideRule
+	if len(in.ModelOverrides) > 0 {
+		overrides = make([]*llmrequestsv1.ModelOverrideRule, 0, len(in.ModelOverrides))
+		for _, rule := range in.ModelOverrides {
+			overrides = append(overrides, &llmrequestsv1.ModelOverrideRule{
+				Pattern:         rule.Pattern,
+				ContextWindow:   rule.ContextWindow,
+				MaxOutputTokens: rule.MaxOutputTokens,
+				Effort:          toProtoModelEffort(rule.Effort),
+				ServiceTiers:    modelOptions[string](rule.ServiceTiers),
+			})
+		}
+	}
+	return &llmrequestsv1.ModelSettings{
+		ExtraModelIds:  slices.Clone(in.ExtraModelIDs),
+		ModelOverrides: overrides,
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -64,6 +65,10 @@ type providerQueryCounts struct {
 }
 
 type unownedTarget struct{}
+
+type proxyCatalogTransport struct {
+	offline bool
+}
 
 type bindingWire struct {
 	request llm.StreamRequest
@@ -845,6 +850,82 @@ func verifyProviderDBConstraints(t *testing.T, testDB *dbtest.TestDatabase, appP
 	}
 
 	verifyStoredProviderOperations(t, appPool, superConn, tenantID)
+	verifyProxyCatalog(t, appPool, tenantID)
+}
+
+func (tr *proxyCatalogTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var body string
+	switch req.URL.String() {
+	case "https://proxy.example/v1/models":
+		if tr.offline {
+			return nil, errors.New("discovery unavailable")
+		}
+		body = `{"data":[{"id":"gemini-4-neon"}]}`
+	case "https://models.dev/api.json":
+		if tr.offline {
+			return nil, context.DeadlineExceeded
+		}
+		body = `{"google":{"models":{"gemini-4-neon":{"limit":{"input":1000000,"output":65536},"reasoning_options":[{"type":"effort","values":["low","medium","high"]}]}}}}`
+	default:
+		return nil, errors.New("unexpected catalog request")
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func verifyProxyCatalog(t *testing.T, pool *db.Pool, tenant uuid.UUID) {
+	t.Helper()
+	ctx := modelAdmin(t.Context(), tenant)
+	transport := &proxyCatalogTransport{}
+	providers := agentsession.New(agentsession.DefaultConfig(), agentsession.Dependencies{
+		Pool: pool, HTTPClient: &http.Client{Transport: transport},
+	}).Providers()
+	p, err := providers.CreateProvider(ctx, llm.CreateProviderInput{
+		TenantID: tenant, DisplayName: "tokenflux-gemini", AuthMode: llm.AuthModeNone,
+		Config: llm.ResponsesConfig{BaseURL: "https://proxy.example/v1"},
+		ModelSettings: &llm.ModelSettings{
+			ExtraModelIDs: []string{"custom"},
+			ModelOverrides: []llm.ModelOverrideRule{
+				{Pattern: "*", MaxOutputTokens: new(int64(8192))},
+				{Pattern: "custom", ContextWindow: new(int64(500000)), Effort: &llm.ModelEffort{
+					SupportedLevels: []llm.ReasoningEffort{"high"}, DefaultLevel: "high",
+				}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refresh := llm.RefreshModelCatalogInput{TenantID: tenant, ProviderID: p.ID}
+	result, err := providers.RefreshModelCatalog(ctx, refresh)
+	if err != nil || result.FilledContextWindows != 1 || len(result.Provider.Models) != 2 {
+		t.Fatalf("refresh: %+v %v", result, err)
+	}
+	transport.offline = true
+	if _, err = providers.RefreshModelCatalog(ctx, refresh); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := providers.ListModels(ctx, tenant, p.ID)
+	httpCatalog, ok := catalog.(llm.HTTPModelCatalog)
+	if err != nil || !ok || httpCatalog.ModelSettings == nil || len(httpCatalog.Models) != 2 {
+		t.Fatalf("offline catalog: %+v %v", catalog, err)
+	}
+	svc := clientservice.New(clientservice.Dependencies{TenantTx: pool, Store: store.New(), Wire: &bindingWire{}})
+	for i, id := range []string{"gemini-4-neon", "custom"} {
+		row := httpCatalog.Models[i]
+		bound, bindErr := svc.BindModel(ctx, tenant, p.ID, id)
+		if bindErr != nil || row.ID != id || row.Effort == nil || row.ContextWindow == nil ||
+			*row.ContextWindow != []int64{1000000, 500000}[i] || row.Effort.DefaultLevel != []llm.ReasoningEffort{"medium", "high"}[i] ||
+			row.MaxOutputTokens == nil || *row.MaxOutputTokens != 8192 || !reflect.DeepEqual(row, bound.Profile().Model) {
+			t.Fatalf("selection and execution for %q: %+v %v", id, row, bindErr)
+		}
+	}
+	updated, _, err := providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenant, ProviderID: p.ID, ModelSettings: &llm.ModelSettings{}})
+	if err != nil || len(updated.Models) != 1 || *updated.Models[0].MaxOutputTokens != 65536 {
+		t.Fatalf("reset: %+v %v", updated.Models, err)
+	}
+	if err = providers.DeleteProvider(ctx, tenant, p.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (c *providerQueryCounts) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {

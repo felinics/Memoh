@@ -223,11 +223,30 @@ message ModelEffort {
   string default_level = 2;
 }
 
+// ModelOverrideRule changes only supplied fields, never catalog membership.
+message ModelOverrideRule {
+  // Case-sensitive full model ID. Only '*' is special, matching even across '/'.
+  string pattern = 1;
+  optional int64 context_window = 2;
+  optional int64 max_output_tokens = 3;
+  ModelEffort effort = 4;
+  // Nonempty lists replace the explicit OpenAI Responses service tiers.
+  repeated string service_tiers = 5;
+}
+
+// ModelSettings augments one HTTP provider independently of discovery.
+message ModelSettings {
+  // Exact IDs, appended in order when absent from the upstream catalog.
+  repeated string extra_model_ids = 1;
+  // Later matches take precedence per field.
+  repeated ModelOverrideRule model_overrides = 2;
+}
+
 // ModelSpec describes one addressable model and optional declared capability metadata.
 message ModelSpec {
   string id = 1;
   string display_name = 2;
-  // Execution requires at least 256000 tokens. Catalogs and probes allow smaller or unknown windows.
+  // Positive token limit, absent when unknown.
   optional int64 context_window = 3;
   optional int64 max_output_tokens = 4;
   optional bool supports_tools = 5;
@@ -286,4 +305,6 @@ message LlmProvider {
   string owner_user_id = 26;
   // True when the caller can read and select this provider but cannot modify it.
   bool read_only = 27;
+  // Saved settings. The models above already include their effects.
+  ModelSettings model_settings = 28;
 }

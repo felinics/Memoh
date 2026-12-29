@@ -259,20 +259,21 @@ func (o *observer) lookupModelContextWindow(ctx context.Context, state op.Observ
 		if err != nil {
 			return err
 		}
-		window = modelContextWindowFromJSON(prov.ModelsJSON, state.Settings.Model)
+		catalog, err := domain.DecodeProviderCatalog(prov.Protocol, prov.ConfigJSON, prov.ModelsJSON)
+		if err != nil {
+			return err
+		}
+		models, err := catalog.Effective()
+		if err != nil {
+			return err
+		}
+		window = modelContextWindow(models, state.Settings.Model)
 		return nil
 	})
 	return window
 }
 
-func modelContextWindowFromJSON(raw []byte, modelID string) *int64 {
-	if len(raw) == 0 {
-		return nil
-	}
-	var models []llm.ModelSpec
-	if json.Unmarshal(raw, &models) != nil {
-		return nil
-	}
+func modelContextWindow(models []llm.ModelSpec, modelID string) *int64 {
 	for _, m := range models {
 		if m.ID == modelID && m.ContextWindow != nil && *m.ContextWindow > 0 {
 			return new(*m.ContextWindow)

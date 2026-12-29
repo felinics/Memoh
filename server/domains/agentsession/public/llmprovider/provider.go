@@ -364,6 +364,28 @@ type ModelEffort struct {
 	DefaultLevel ReasoningEffort `json:"default_level,omitzero"`
 }
 
+// ModelSettings augments a provider's HTTP catalog independently of discovery.
+type ModelSettings struct {
+	// ExtraModelIDs adds exact IDs not already listed upstream.
+	ExtraModelIDs []string `json:"extra_model_ids,omitzero"`
+	// ModelOverrides applies matching rules in order, last value per field wins.
+	ModelOverrides []ModelOverrideRule `json:"model_overrides,omitzero"`
+}
+
+// ModelOverrideRule changes metadata but does not admit new models.
+type ModelOverrideRule struct {
+	// Pattern matches a full case-sensitive ID with '*' as the only wildcard.
+	Pattern string `json:"pattern"`
+	// ContextWindow replaces the context limit in tokens.
+	ContextWindow *int64 `json:"context_window,omitzero"`
+	// MaxOutputTokens replaces the response token limit.
+	MaxOutputTokens *int64 `json:"max_output_tokens,omitzero"`
+	// Effort replaces the supplied reasoning levels or default.
+	Effort *ModelEffort `json:"effort,omitzero"`
+	// ServiceTiers replaces explicit Responses routing options when nonempty.
+	ServiceTiers []ServiceTier `json:"service_tiers,omitzero"`
+}
+
 // ModelSpec describes one addressable model in a provider's catalog along with optional declared metadata.
 type ModelSpec struct {
 	// ID uniquely identifies the model within its owning provider.
@@ -393,6 +415,8 @@ type ModelCatalog interface {
 
 // HTTPModelCatalog keeps the configured default separate from known candidates.
 type HTTPModelCatalog struct {
+	// ModelSettings contains the rules already applied to Models.
+	ModelSettings *ModelSettings
 	// DefaultModel is the configured model ID used when a request omits the model.
 	DefaultModel string
 	// Models is nil when custom IDs are allowed. A non-nil list is authoritative.
@@ -417,6 +441,8 @@ type SecretUpdate struct {
 // Provider is the safe read projection of a tenant-scoped LLM provider configuration.
 // It omits both plaintext and encrypted API keys.
 type Provider struct {
+	// ModelSettings contains the rules already applied to Models.
+	ModelSettings *ModelSettings
 	// ID uniquely identifies the provider within its tenant.
 	ID ProviderID
 	// TenantID identifies the owning tenant.
@@ -449,6 +475,8 @@ type Provider struct {
 
 // CreateProviderInput supplies validated parameters to create a tenant-scoped LLM provider.
 type CreateProviderInput struct {
+	// ModelSettings optionally supplements HTTP catalog discovery.
+	ModelSettings *ModelSettings
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
 	// OwnerScope optionally selects ownership ("tenant" or "user"). Defaults to "tenant".
@@ -471,6 +499,8 @@ type CreateProviderInput struct {
 
 // UpdateProviderInput supplies partial mutations to an existing tenant-scoped LLM provider.
 type UpdateProviderInput struct {
+	// ModelSettings replaces both lists when present. An empty value clears them.
+	ModelSettings *ModelSettings
 	// TenantID identifies the owning tenant.
 	TenantID uuid.UUID
 	// ProviderID identifies the provider to update.

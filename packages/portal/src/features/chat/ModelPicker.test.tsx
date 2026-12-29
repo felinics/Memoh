@@ -1,12 +1,20 @@
 import { ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it } from 'vitest';
 import { getMessages } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 import { ModelStatus, TargetPicker } from './ModelPicker';
-import { modelCatalogKey, providerKey, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
+import {
+  modelCatalogKey,
+  modelChange,
+  modelOptions,
+  providerKey,
+  useChatProviders,
+  useHttpModel,
+  type ModelSelection,
+} from './providerApi';
 
 const m = getMessages();
 
@@ -173,4 +181,89 @@ it.each(['missing', 'empty', 'invalidWindow'])('binding identity survives loss o
   await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false));
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('button', { name: /replacement/ }).textContent).toBe('replacement');
+});
+
+it('deduplicates repeated effort levels and service tiers and clears withdrawn options without deadlock', async () => {
+  const deduped = modelOptions('responses', {
+    $typeName: 'memoh.llmrequests.v1.ModelSpec',
+    id: 'gpt-5',
+    displayName: 'GPT-5',
+    contextWindow: 256000n,
+    effort: {
+      $typeName: 'memoh.llmrequests.v1.ModelEffort',
+      supportedLevels: ['low', 'high', 'high'],
+      defaultLevel: 'high',
+    },
+    serviceTiers: ['default', 'priority', 'priority'],
+  });
+  expect(deduped.levels.map((item) => item.value)).toEqual(['low', 'high']);
+  expect(deduped.defaultLevel).toBe('high');
+  expect(deduped.tiers).toEqual(['default', 'priority']);
+
+  setActiveTenantId('team', { userId: 'user' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const models = [
+    {
+      id: 'gpt-5',
+      contextWindow: 256000n,
+      effort: { supportedLevels: ['low', 'medium'], defaultLevel: 'medium' },
+      serviceTiers: ['flex'],
+    },
+  ];
+  client.setQueryData(providerKey('team', 'user'), [
+    {
+      id: 'prov',
+      displayName: 'Proxy',
+      enabled: true,
+      capabilities: { transport: ProviderTransport.HTTP },
+      protocolConfig: { case: 'responses', value: {} },
+      hasModelCatalog: true,
+      models,
+    },
+  ]);
+  client.setQueryData(modelCatalogKey('team', 'user', 'prov'), {
+    case: 'http',
+    value: { defaultModel: 'gpt-5', catalog: { models } },
+  });
+
+  const changes: unknown[] = [];
+  function Picker() {
+    const [selection, setSelection] = useState<ModelSelection>({
+      providerId: 'prov',
+      model: 'gpt-5',
+      reasoningEffort: 'high',
+      serviceTier: 'priority',
+    });
+    const target = useHttpModel(useChatProviders(), selection, 'bound');
+    return (
+      <>
+        <ModelStatus target={target} bound />
+        <TargetPicker
+          target={target}
+          onChange={(next) => {
+            const delta = modelChange(target, next);
+            changes.push(delta);
+            setSelection(next);
+          }}
+        />
+      </>
+    );
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <Picker />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('alert')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /gpt-5/ }));
+  const providerMenu = within(await screen.findByRole('menu'));
+  fireEvent.keyDown(providerMenu.getByText('Proxy'), { key: 'ArrowRight' });
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: /gpt-5/ }), { key: 'ArrowRight' });
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: new RegExp(m.chat_control_low()) }), {
+    key: 'ArrowRight',
+  });
+  fireEvent.click(await screen.findByRole('menuitem', { name: m.chat_model_default() }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(changes).toEqual([{ providerId: 'prov', model: 'gpt-5', reasoningEffort: 'low', serviceTier: 'default' }]);
 });

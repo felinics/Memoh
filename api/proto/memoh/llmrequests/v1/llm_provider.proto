@@ -28,6 +28,7 @@ message CreateProviderRequest {
   repeated ModelSpec models = 10;
   // Defaults to OWNER_SCOPE_TENANT when unspecified.
   OwnerScope owner_scope = 17;
+  ModelSettings model_settings = 18;
 }
 
 // CreateProviderResponse returns the persisted LLM provider without exposing secret material.
@@ -74,6 +75,8 @@ message GetModelCatalogResponse {
     string default_model = 1;
     // Absent permits custom IDs. A present catalog is authoritative, even if empty.
     ModelCatalog catalog = 2;
+    // The returned catalog already includes these settings.
+    ModelSettings model_settings = 3;
   }
 
   message Acp {
@@ -111,6 +114,8 @@ message UpdateProviderRequest {
   optional AuthMode auth_mode = 11;
   // Omit to keep the catalog. An empty message replaces it with an empty catalog.
   ModelCatalog model_catalog = 12;
+  // Omit to preserve both lists. An empty message clears both.
+  ModelSettings model_settings = 20;
 }
 
 // UpdateProviderResponse returns the updated LLM provider without exposing secret material.
@@ -148,7 +153,8 @@ message ProbeProviderResponse {
 message RefreshModelCatalogRequest {
   string provider_id = 1;
   // Optional models.dev catalog source key explicitly specified by the administrator.
-  // Empty keeps the default refresh without requesting any third-party catalog.
+  // Empty discovers upstream models and fills missing metadata automatically.
+  // A specific source supplements the saved catalog without contacting the provider.
   string models_dev_source = 2;
 }
 

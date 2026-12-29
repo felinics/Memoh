@@ -118,7 +118,7 @@ func TestPartialUpdateValidatesInheritedModelsWithoutRewritingValidJSON(t *testi
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
-	rejected, _, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	rejected, _, _, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID:    cur.TenantID,
 		ProviderID:  cur.ID,
 		DisplayName: new("Renamed"),
@@ -131,7 +131,7 @@ func TestPartialUpdateValidatesInheritedModelsWithoutRewritingValidJSON(t *testi
 	cur.DisplayName = "Valid"
 	cur.ConfigJSON = []byte(`{"default_model":"gpt-5"}`)
 	cur.ModelsJSON = bytes.Clone(rawModels)
-	updated, _, models, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	updated, _, models, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID:    cur.TenantID,
 		ProviderID:  cur.ID,
 		DisplayName: new("Renamed Valid"),
@@ -164,7 +164,7 @@ func TestUpdateProviderImmutableACPEnvironmentAndCacheReset(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	rejected, _, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	rejected, _, _, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID:   cur.TenantID,
 		ProviderID: cur.ID,
 		Config:     llm.ACPConfig{EnvironmentID: "env-other", Command: "agy"},
@@ -173,7 +173,7 @@ func TestUpdateProviderImmutableACPEnvironmentAndCacheReset(t *testing.T) {
 		t.Fatalf("immutable ACP environment_id: want %s and no record to save, got %v, id=%v", llm.CodeProviderInvalidInput, err, rejected.ID)
 	}
 
-	updated, cfg, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	updated, cfg, _, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID:   cur.TenantID,
 		ProviderID: cur.ID,
 		Config: llm.ACPConfig{
@@ -273,7 +273,7 @@ func TestACPUpdatePreservesAndClearsProbeMetadata(t *testing.T) {
 		UpdatedAt:  now,
 	}
 	// Same launch key keeps probed capabilities and last probe metadata.
-	_, cfgSame, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	_, cfgSame, _, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID: cur.TenantID, ProviderID: cur.ID,
 		Config: llm.ACPConfig{
 			EnvironmentID:          "wks_1",
@@ -290,7 +290,7 @@ func TestACPUpdatePreservesAndClearsProbeMetadata(t *testing.T) {
 		t.Fatalf("expected probed metadata preserved on same launch key: %+v", sameACP)
 	}
 	// Changing args clears cached options, capabilities, and probe status.
-	_, cfgChanged, _, err := svc.applyUpdate(cur, llm.UpdateProviderInput{
+	_, cfgChanged, _, err := svc.applyUpdate(cur, nil, llm.UpdateProviderInput{
 		TenantID: cur.TenantID, ProviderID: cur.ID,
 		Config: llm.ACPConfig{
 			EnvironmentID: "wks_1",

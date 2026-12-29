@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"uuid"
 
@@ -19,6 +20,15 @@ type providerUpdateStub struct {
 	llm.Service
 	input    llm.UpdateProviderInput
 	discover bool
+}
+
+type modelSettingsStub struct {
+	llm.Service
+	createIn llm.CreateProviderInput
+	updateIn llm.UpdateProviderInput
+	provider llm.Provider
+	page     llm.ProviderPage
+	catalog  llm.ModelCatalog
 }
 
 func (s *providerUpdateStub) UpdateProvider(_ context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
@@ -252,5 +262,282 @@ func assertProtoEqual(t *testing.T, label string, got, want proto.Message) {
 	t.Helper()
 	if !proto.Equal(got, want) {
 		t.Fatalf("%s: got %+v, want %+v", label, got, want)
+	}
+}
+
+func (s *modelSettingsStub) CreateProvider(_ context.Context, in llm.CreateProviderInput) (llm.Provider, error) {
+	s.createIn = in
+	out := s.provider
+	if out.ID.IsZero() {
+		out.ID = llm.NewProviderID()
+	}
+	if out.Config == nil {
+		out.Config = in.Config
+	}
+	return out, nil
+}
+
+func (s *modelSettingsStub) UpdateProvider(_ context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
+	s.updateIn = in
+	return s.provider, false, nil
+}
+
+func (s *modelSettingsStub) GetProvider(context.Context, uuid.UUID, llm.ProviderID) (llm.Provider, error) {
+	return s.provider, nil
+}
+
+func (s *modelSettingsStub) ListProviders(context.Context, llm.ListProvidersParams) (llm.ProviderPage, error) {
+	return s.page, nil
+}
+
+func (s *modelSettingsStub) ListModels(context.Context, uuid.UUID, llm.ProviderID) (llm.ModelCatalog, error) {
+	return s.catalog, nil
+}
+
+func TestModelSettingsCreateAndUpdatePreserveRawValues(t *testing.T) {
+	t.Parallel()
+	tenant, pid := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersWrite)
+
+	rawProto := &llmrequestsv1.ModelSettings{
+		ExtraModelIds: []string{"Vendor/Alpha", " Vendor/Alpha ", "Vendor/Alpha", ""},
+		ModelOverrides: []*llmrequestsv1.ModelOverrideRule{
+			{
+				Pattern:         "Vendor/*",
+				ContextWindow:   new(int64(-1)),
+				MaxOutputTokens: new(int64(0)),
+				Effort: &llmrequestsv1.ModelEffort{
+					SupportedLevels: []string{"bad", "low", "low"},
+					DefaultLevel:    "unknown",
+				},
+				ServiceTiers: []string{"priority", "bogus", ""},
+			},
+			{
+				Pattern: "Vendor/*",
+				Effort:  &llmrequestsv1.ModelEffort{},
+			},
+		},
+	}
+	wantDomain := &llm.ModelSettings{
+		ExtraModelIDs: []string{"Vendor/Alpha", " Vendor/Alpha ", "Vendor/Alpha", ""},
+		ModelOverrides: []llm.ModelOverrideRule{
+			{
+				Pattern:         "Vendor/*",
+				ContextWindow:   new(int64(-1)),
+				MaxOutputTokens: new(int64(0)),
+				Effort: &llm.ModelEffort{
+					SupportedLevels: []llm.ReasoningEffort{"bad", "low", "low"},
+					DefaultLevel:    "unknown",
+				},
+				ServiceTiers: []llm.ServiceTier{"priority", "bogus", ""},
+			},
+			{
+				Pattern: "Vendor/*",
+				Effort:  &llm.ModelEffort{},
+			},
+		},
+	}
+	resolvedModels := []llm.ModelSpec{{ID: "Vendor/Alpha", ContextWindow: new(int64(256000))}}
+
+	// CreateProvider forwards raw non-Responses service_tiers and invalid rules untouched,
+	// and echoes the domain-resolved models separately from model_settings.
+	svc := &modelSettingsStub{
+		provider: llm.Provider{
+			ID:            pid,
+			TenantID:      tenant,
+			Config:        llm.MessagesConfig{DefaultModel: "claude-sonnet-4-5"},
+			Models:        resolvedModels,
+			ModelSettings: wantDomain,
+			AuthMode:      llm.AuthModeAPIKey,
+			Enabled:       true,
+		},
+	}
+	createResp, err := NewHandler(svc).CreateProvider(ctx, &llmrequestsv1.CreateProviderRequest{
+		DisplayName: "Proxy",
+		ProtocolConfig: &llmrequestsv1.CreateProviderRequest_Messages{
+			Messages: &llmrequestsv1.MessagesProviderConfig{DefaultModel: "claude-sonnet-4-5"},
+		},
+		ModelSettings: rawProto,
+	})
+	if err != nil {
+		t.Fatalf("CreateProvider unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(svc.createIn.ModelSettings, wantDomain) {
+		t.Fatalf("CreateProvider ModelSettings = %#v, want %#v", svc.createIn.ModelSettings, wantDomain)
+	}
+	assertProtoEqual(t, "create response model_settings", createResp.GetProvider().GetModelSettings(), rawProto)
+	assertProtoEqual(t, "create response resolved model", createResp.GetProvider().GetModels()[0], &llmrequestsv1.ModelSpec{
+		Id: "Vendor/Alpha", ContextWindow: new(int64(256000)),
+	})
+
+	// CreateProvider also forwards non-nil model_settings on ACP so the domain validates it.
+	acpSvc := &modelSettingsStub{}
+	if _, err = NewHandler(acpSvc).CreateProvider(ctx, &llmrequestsv1.CreateProviderRequest{
+		DisplayName: "ACP",
+		ProtocolConfig: &llmrequestsv1.CreateProviderRequest_Acp{
+			Acp: &llmrequestsv1.AcpProviderConfig{EnvironmentId: "wks_1", Command: "agent"},
+		},
+		ModelSettings: &llmrequestsv1.ModelSettings{ExtraModelIds: []string{"m1"}},
+	}); err != nil {
+		t.Fatalf("CreateProvider ACP unexpected error: %v", err)
+	}
+	if acpSvc.createIn.ModelSettings == nil || !reflect.DeepEqual(acpSvc.createIn.ModelSettings.ExtraModelIDs, []string{"m1"}) {
+		t.Fatalf("CreateProvider ACP ModelSettings = %#v, want [m1]", acpSvc.createIn.ModelSettings)
+	}
+
+	// UpdateProvider distinguishes omitted (nil) from explicit empty (&ModelSettings{}) and raw rules.
+	omitIn, err := buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{ProviderId: pid.String()})
+	if err != nil || omitIn.ModelSettings != nil {
+		t.Fatalf("omitted model_settings = (%#v, %v), want (nil, nil)", omitIn.ModelSettings, err)
+	}
+	emptyIn, err := buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId:    pid.String(),
+		ModelSettings: &llmrequestsv1.ModelSettings{},
+	})
+	if err != nil || emptyIn.ModelSettings == nil || len(emptyIn.ModelSettings.ExtraModelIDs) != 0 || len(emptyIn.ModelSettings.ModelOverrides) != 0 {
+		t.Fatalf("empty model_settings = (%#v, %v), want non-nil empty struct", emptyIn.ModelSettings, err)
+	}
+	updateSvc := &modelSettingsStub{
+		provider: llm.Provider{
+			ID:            pid,
+			TenantID:      tenant,
+			Config:        llm.ResponsesConfig{},
+			ModelSettings: &llm.ModelSettings{},
+		},
+	}
+	updateResp, err := NewHandler(updateSvc).UpdateProvider(ctx, &llmrequestsv1.UpdateProviderRequest{
+		ProviderId:    pid.String(),
+		ModelSettings: rawProto,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProvider unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(updateSvc.updateIn.ModelSettings, wantDomain) {
+		t.Fatalf("UpdateProvider ModelSettings = %#v, want %#v", updateSvc.updateIn.ModelSettings, wantDomain)
+	}
+	if updateResp.GetProvider().GetModelSettings() == nil {
+		t.Fatal("UpdateProvider response dropped non-nil empty model_settings")
+	}
+
+	// Reject nil items inside model_overrides on both Create and Update instead of silently dropping them.
+	for _, tc := range []struct {
+		name string
+		in   *llmrequestsv1.ModelSettings
+	}{
+		{"only nil", &llmrequestsv1.ModelSettings{ModelOverrides: []*llmrequestsv1.ModelOverrideRule{nil}}},
+		{"nil after valid rule", &llmrequestsv1.ModelSettings{ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{Pattern: "a/*"}, nil}}},
+	} {
+		_, err = fromProtoModelSettings(tc.in)
+		requireInvalidInput(t, "fromProtoModelSettings "+tc.name, err)
+		_, err = buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{ProviderId: pid.String(), ModelSettings: tc.in})
+		requireInvalidInput(t, "update "+tc.name, err)
+		_, err = NewHandler(&modelSettingsStub{}).CreateProvider(ctx, &llmrequestsv1.CreateProviderRequest{
+			ProtocolConfig: &llmrequestsv1.CreateProviderRequest_Responses{Responses: &llmrequestsv1.ResponsesProviderConfig{}},
+			ModelSettings:  tc.in,
+		})
+		requireInvalidInput(t, "create "+tc.name, err)
+	}
+}
+
+func TestModelSettingsReadAndCatalogProjection(t *testing.T) {
+	t.Parallel()
+	tenant, pid := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersRead)
+
+	settings := &llm.ModelSettings{
+		ExtraModelIDs: []string{"custom/model"},
+		ModelOverrides: []llm.ModelOverrideRule{{
+			Pattern:         "custom/*",
+			ContextWindow:   new(int64(128000)),
+			MaxOutputTokens: new(int64(8192)),
+			Effort:          &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{"low", "high"}, DefaultLevel: "high"},
+			ServiceTiers:    []llm.ServiceTier{"priority"},
+		}},
+	}
+	wantProto := &llmrequestsv1.ModelSettings{
+		ExtraModelIds: []string{"custom/model"},
+		ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{
+			Pattern:         "custom/*",
+			ContextWindow:   new(int64(128000)),
+			MaxOutputTokens: new(int64(8192)),
+			Effort:          &llmrequestsv1.ModelEffort{SupportedLevels: []string{"low", "high"}, DefaultLevel: "high"},
+			ServiceTiers:    []string{"priority"},
+		}},
+	}
+	p := llm.Provider{
+		ID:            pid,
+		TenantID:      tenant,
+		Config:        llm.ResponsesConfig{DefaultModel: "custom/model"},
+		Models:        []llm.ModelSpec{{ID: "custom/model", ContextWindow: new(int64(128000))}},
+		ModelSettings: settings,
+		Enabled:       true,
+	}
+	pEmpty := llm.Provider{
+		ID:            llm.NewProviderID(),
+		TenantID:      tenant,
+		Config:        llm.ResponsesConfig{},
+		ModelSettings: &llm.ModelSettings{},
+	}
+	pNil := llm.Provider{
+		ID:       llm.NewProviderID(),
+		TenantID: tenant,
+		Config:   llm.ResponsesConfig{},
+	}
+	svc := &modelSettingsStub{
+		provider: p,
+		page:     llm.ProviderPage{Items: []llm.Provider{p, pEmpty, pNil}},
+		catalog: llm.HTTPModelCatalog{
+			DefaultModel:  "custom/model",
+			Models:        p.Models,
+			ModelSettings: settings,
+		},
+	}
+	h := NewHandler(svc)
+
+	getResp, err := h.GetProvider(ctx, &llmrequestsv1.GetProviderRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetProvider error: %v", err)
+	}
+	assertProtoEqual(t, "GetProvider model_settings", getResp.GetProvider().GetModelSettings(), wantProto)
+
+	listResp, err := h.ListProviders(ctx, &llmrequestsv1.ListProvidersRequest{})
+	if err != nil || len(listResp.GetItems()) != 3 {
+		t.Fatalf("ListProviders = (%d items, %v)", len(listResp.GetItems()), err)
+	}
+	assertProtoEqual(t, "ListProviders[0] model_settings", listResp.GetItems()[0].GetModelSettings(), wantProto)
+	if listResp.GetItems()[1].GetModelSettings() == nil {
+		t.Fatal("ListProviders[1] dropped non-nil empty model_settings")
+	}
+	if listResp.GetItems()[2].GetModelSettings() != nil {
+		t.Fatalf("ListProviders[2] synthesized model_settings: %+v", listResp.GetItems()[2].GetModelSettings())
+	}
+
+	// HTTP catalog returns model_settings alongside resolved models, even when models is nil.
+	catResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog HTTP error: %v", err)
+	}
+	assertProtoEqual(t, "GetModelCatalog HTTP model_settings", catResp.GetHttp().GetModelSettings(), wantProto)
+	assertProtoEqual(t, "GetModelCatalog HTTP model", catResp.GetHttp().GetCatalog().GetModels()[0], &llmrequestsv1.ModelSpec{
+		Id: "custom/model", ContextWindow: new(int64(128000)),
+	})
+
+	svc.catalog = llm.HTTPModelCatalog{ModelSettings: &llm.ModelSettings{}}
+	emptyCatResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog empty HTTP error: %v", err)
+	}
+	if emptyCatResp.GetHttp().GetCatalog() != nil || emptyCatResp.GetHttp().GetModelSettings() == nil {
+		t.Fatalf("GetModelCatalog empty HTTP = %+v, want nil catalog and non-nil empty model_settings", emptyCatResp.GetHttp())
+	}
+
+	// ACP catalog stays free of model_settings.
+	svc.catalog = llm.ACPModelCatalog{DefaultModel: "acp-model"}
+	acpCatResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog ACP error: %v", err)
+	}
+	if acpCatResp.GetAcp() == nil || acpCatResp.GetHttp() != nil {
+		t.Fatalf("GetModelCatalog ACP = %+v", acpCatResp)
 	}
 }

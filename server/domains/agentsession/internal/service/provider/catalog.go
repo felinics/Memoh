@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -13,20 +15,35 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+type catalogRefresh struct {
+	version time.Time
+	extras  []llm.ModelSpec
+}
+
 // RefreshModelCatalog performs discovery or fills gaps in a saved catalog.
 // Both paths fetch outside the transaction and reject a stale snapshot.
 func (s *Service) RefreshModelCatalog(ctx context.Context, in llm.RefreshModelCatalogInput) (llm.RefreshModelCatalogResult, error) {
 	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
-	if source := strings.TrimSpace(in.ModelsDevSource); source != "" {
-		return s.fillCatalogWindows(ctx, in, source)
-	}
-	if s.fetchModels == nil {
+	source := strings.TrimSpace(in.ModelsDevSource)
+	if source == "" && s.fetchModels == nil {
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "model discovery is not configured")
 	}
 	var snapshot store.ProviderRecord
 	err := db.WithinTenantActorRead(ctx, s.tenantTx, in.TenantID, callerActorID(ctx), func(txCtx context.Context, reader db.Reader) error {
+		if source != "" {
+			// An explicit source supplements saved rows without resolving credentials.
+			view, err := s.store.GetProvider(txCtx, reader, in.TenantID, in.ProviderID)
+			if err != nil {
+				return err
+			}
+			snapshot = store.ProviderRecord{
+				Protocol: view.Protocol, Enabled: view.Enabled, UpdatedAt: view.UpdatedAt,
+				ConfigJSON: view.ConfigJSON, ModelsJSON: view.ModelsJSON,
+			}
+			return nil
+		}
 		var loadErr error
 		snapshot, loadErr = s.store.GetProviderForResolution(txCtx, reader, in.TenantID, in.ProviderID)
 		return loadErr
@@ -37,56 +54,72 @@ func (s *Service) RefreshModelCatalog(ctx context.Context, in llm.RefreshModelCa
 	if snapshot.Protocol == llm.ProtocolACP {
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "ACP model options are supplied by the device")
 	}
-	models, err := s.fetchModels(ctx, snapshot)
+	if err = requireEnabled(snapshot.Enabled); err != nil {
+		return llm.RefreshModelCatalogResult{}, err
+	}
+	catalog, err := domain.DecodeProviderCatalog(snapshot.Protocol, snapshot.ConfigJSON, snapshot.ModelsJSON)
 	if err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
-	if models == nil {
-		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindDependency, llm.CodeUpstreamFailed, "missing upstream model catalog")
-	}
-	updated, _, err := s.updateProvider(ctx, llm.UpdateProviderInput{
-		TenantID: in.TenantID, ProviderID: in.ProviderID, Models: &models,
-	}, &snapshot.UpdatedAt)
-	return llm.RefreshModelCatalogResult{Provider: updated}, err
-}
-
-// Supplement the exact catalog the administrator can already see. This operation
-// neither resolves the provider credential nor requires the provider to be online.
-func (s *Service) fillCatalogWindows(ctx context.Context, in llm.RefreshModelCatalogInput, source string) (llm.RefreshModelCatalogResult, error) {
-	p, err := s.getProvider(ctx, in.TenantID, in.ProviderID)
-	if err != nil {
-		return llm.RefreshModelCatalogResult{}, err
-	}
-	if enabledErr := requireEnabled(p.Enabled); enabledErr != nil {
-		return llm.RefreshModelCatalogResult{}, enabledErr
-	}
-	if s.fillWindows == nil || p.Config.Protocol() == llm.ProtocolACP || p.Models == nil {
+	if source == "" {
+		if err = s.discover(ctx, snapshot, &catalog); err != nil {
+			return llm.RefreshModelCatalogResult{}, err
+		}
+	} else if s.fillMetadata == nil || catalog.WithExtras() == nil {
 		return llm.RefreshModelCatalogResult{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "a stored HTTP model catalog is required")
 	}
-	filled, err := s.fillWindows(ctx, source, p.Models)
+	filled, err := s.supplement(ctx, &catalog, source)
 	if err != nil {
 		return llm.RefreshModelCatalogResult{}, err
 	}
-	if filled == 0 {
-		err = db.WithinTenantActorTx(ctx, s.tenantTx, in.TenantID, callerActorID(ctx), nil, func(txCtx context.Context, tx db.Tx) error {
-			enabled, updatedAt, lockErr := s.store.LockProviderVersion(txCtx, tx, in.TenantID, in.ProviderID)
-			if lockErr != nil {
-				return lockErr
-			}
-			if versionErr := checkProviderVersion(updatedAt, &p.UpdatedAt); versionErr != nil {
-				return versionErr
-			}
-			return requireEnabled(enabled)
-		})
-	} else {
-		p, _, err = s.updateProvider(ctx, llm.UpdateProviderInput{
-			TenantID: in.TenantID, ProviderID: in.ProviderID, Models: &p.Models,
-		}, &p.UpdatedAt)
+	updated, _, err := s.updateProvider(ctx, llm.UpdateProviderInput{
+		TenantID: in.TenantID, ProviderID: in.ProviderID, Models: &catalog.Base,
+	}, &catalogRefresh{version: snapshot.UpdatedAt, extras: catalog.ExtraMetadata})
+	return llm.RefreshModelCatalogResult{Provider: updated, FilledContextWindows: filled}, err
+}
+
+func (s *Service) discover(ctx context.Context, snapshot store.ProviderRecord, catalog *domain.ProviderCatalog) error {
+	models, err := s.fetchModels(ctx, snapshot)
+	if err == nil && models == nil {
+		err = apperr.New(apperr.KindDependency, llm.CodeUpstreamFailed, "missing upstream model catalog")
+	}
+	if err == nil {
+		catalog.Base = models
+		return nil
+	}
+	// A gateway may not implement /models at all. Keep any prior rows, but
+	// never treat access, configuration or cancellation errors as discovery.
+	ae, ok := errors.AsType[*apperr.Error](err)
+	if ctx.Err() != nil || !ok || ae.Code != llm.CodeUpstreamFailed ||
+		catalog.Settings == nil || len(catalog.Settings.ExtraModelIDs) == 0 {
+		return err
+	}
+	s.logger.WarnContext(ctx, "llmrequests_discovery_using_configured_models")
+	return nil
+}
+
+func (s *Service) supplement(ctx context.Context, catalog *domain.ProviderCatalog, source string) (int32, error) {
+	if s.fillMetadata == nil {
+		return 0, nil
+	}
+	rows := catalog.WithExtras()
+	filled, err := s.fillMetadata(ctx, catalog.Config.Protocol(), source, rows)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
 	if err != nil {
-		return llm.RefreshModelCatalogResult{}, err
+		if source != "" {
+			return 0, err
+		}
+		s.logger.WarnContext(ctx, "llmrequests_reference_catalog_unavailable")
+		return 0, nil
 	}
-	return llm.RefreshModelCatalogResult{Provider: p, FilledContextWindows: filled}, nil
+	baseCount := len(catalog.Base)
+	if catalog.Base != nil {
+		catalog.Base = rows[:baseCount]
+	}
+	catalog.ExtraMetadata = rows[baseCount:]
+	return filled, nil
 }
 
 func requireEnabled(enabled bool) error {
