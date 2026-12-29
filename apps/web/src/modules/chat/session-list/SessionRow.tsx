@@ -174,7 +174,7 @@ export function SessionRow({
               onClick={() => {
                 if (!isOverlay && !isDragging) onToggleChecked?.(item)
               }}
-              className="flex shrink-0 cursor-pointer items-center pl-2.5"
+              className="flex shrink-0 cursor-pointer items-center self-stretch pl-2.5"
             >
               <Checkbox
                 checked={isChecked}
