@@ -132,7 +132,7 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 	switch req.Path {
 	case managedSQL:
 		return store.SessionSQL(ctx, o.svc.pool, o.tenant, o.actor, req.Schema, req.Query)
-	case managedList:
+	case managedList, managedAgentList:
 		return o.managedDirectory(ctx, req)
 	case managedStatus, managedConfigGet:
 		return o.managedStatus(ctx, view, req)
@@ -146,19 +146,75 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 }
 
 func (o *observer) managedDirectory(ctx context.Context, req op.ManagedRequest) ([]byte, error) {
-	page, err := o.listConversations(ctx, req.Limit, req.PageToken, false, false)
+	var (
+		parentSessionID *public.SessionID
+		parentKey       string
+	)
+	if req.Parent != "" {
+		view, err := o.svc.readOwnedManagedSession(ctx, op.ManagedAskCaller{TenantID: o.tenant, ActorID: o.actor}, req.Parent, nil)
+		if err != nil {
+			return nil, err
+		}
+		parentSessionID = &view.session.ID
+		parentKey = view.conversation.String()
+	}
+	page, err := o.listConversations(ctx, req.Limit, req.PageToken, false, req.IncludeArchived, parentSessionID, parentKey)
 	if err != nil {
 		return nil, err
 	}
+	if req.Path == managedList && req.Parent == "" && !req.IncludeArchived {
+		type summary struct {
+			ConversationID string `json:"conversation_id"`
+			TurnClock      int64  `json:"turn_clock"`
+			TurnOpen       bool   `json:"turn_open"`
+			Waiting        bool   `json:"waiting"`
+		}
+		items := make([]summary, len(page.Items))
+		for i, row := range page.Items {
+			items[i] = summary{row.ConversationID, row.TurnClock, row.TurnOpen, row.Waiting}
+		}
+		return json.Marshal(struct {
+			Items         []summary `json:"items"`
+			NextPageToken string    `json:"next_page_token,omitzero"`
+			PrevPageToken string    `json:"prev_page_token,omitzero"`
+		}{items, page.NextPageToken, page.PrevPageToken})
+	}
+	return marshalManagedAgents(page)
+}
+
+func marshalManagedAgents(page op.ConversationPage) ([]byte, error) {
 	type summary struct {
-		ConversationID string `json:"conversation_id"`
-		TurnClock      int64  `json:"turn_clock"`
-		TurnOpen       bool   `json:"turn_open"`
-		Waiting        bool   `json:"waiting"`
+		AgentID              string `json:"agent_id"`
+		ConversationID       string `json:"conversation_id"`
+		Title                string `json:"title,omitzero"`
+		SessionType          string `json:"session_type"`
+		ParentConversationID string `json:"parent_conversation_id,omitzero"`
+		RootConversationID   string `json:"root_conversation_id,omitzero"`
+		TurnClock            int64  `json:"turn_clock"`
+		TurnOpen             bool   `json:"turn_open"`
+		Waiting              bool   `json:"waiting"`
+		ChildCount           int32  `json:"child_count,omitzero"`
+		ActiveChildCount     int32  `json:"active_child_count,omitzero"`
+		LatestOutcome        string `json:"latest_outcome,omitzero"`
+		HasPendingAsk        bool   `json:"has_pending_ask,omitzero"`
 	}
 	items := make([]summary, len(page.Items))
 	for i, row := range page.Items {
-		items[i] = summary{row.ConversationID, row.TurnClock, row.TurnOpen, row.Waiting}
+		items[i] = summary{
+			AgentID:              row.ConversationID,
+			ConversationID:       row.ConversationID,
+			Title:                row.Title,
+			SessionType:          row.SessionType,
+			ParentConversationID: row.ParentConversationID,
+			RootConversationID:   row.RootConversationID,
+			TurnClock:            row.TurnClock,
+			TurnOpen:             row.TurnOpen,
+			Waiting:              row.Waiting,
+			ChildCount:           row.ChildCount,
+			ActiveChildCount:     row.ActiveChildCount,
+			LatestOutcome:        managedOutcomeName(row.LatestOutcome),
+			HasPendingAsk:        row.HasPendingAsk,
+		}
 	}
 	return json.Marshal(struct {
 		Items         []summary `json:"items"`
@@ -232,34 +288,42 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 	}
 	return json.Marshal(struct {
 		managedHead
-		Now                time.Time             `json:"now"`
-		ConversationID     string                `json:"conversation_id,omitzero"`
-		CompletionEventID  string                `json:"completion_event_id,omitzero"`
-		TurnClock          int64                 `json:"turn_clock"`
-		TurnOpen           bool                  `json:"turn_open"`
-		Stage              op.Stage              `json:"stage"`
-		Phase              string                `json:"phase,omitzero"`
-		ActiveMessageID    string                `json:"active_message_id,omitzero"`
-		PendingCount       int                   `json:"pending_count"`
-		PendingToolCount   int                   `json:"pending_tool_count"`
-		RecordedMessageIDs []string              `json:"recorded_message_ids"`
-		Config             *managedSettings      `json:"config,omitzero"`
-		ContextWindow      *managedContextWindow `json:"context_window,omitzero"`
+		Now                  time.Time             `json:"now"`
+		ConversationID       string                `json:"conversation_id,omitzero"`
+		Title                string                `json:"title,omitzero"`
+		SessionType          string                `json:"session_type,omitzero"`
+		ParentConversationID string                `json:"parent_conversation_id,omitzero"`
+		RootConversationID   string                `json:"root_conversation_id,omitzero"`
+		CompletionEventID    string                `json:"completion_event_id,omitzero"`
+		TurnClock            int64                 `json:"turn_clock"`
+		TurnOpen             bool                  `json:"turn_open"`
+		Stage                op.Stage              `json:"stage"`
+		Phase                string                `json:"phase,omitzero"`
+		ActiveMessageID      string                `json:"active_message_id,omitzero"`
+		PendingCount         int                   `json:"pending_count"`
+		PendingToolCount     int                   `json:"pending_tool_count"`
+		RecordedMessageIDs   []string              `json:"recorded_message_ids"`
+		Config               *managedSettings      `json:"config,omitzero"`
+		ContextWindow        *managedContextWindow `json:"context_window,omitzero"`
 	}{
-		managedHead:        managedHead(state.HistoryHead),
-		Now:                time.Now().UTC(),
-		ConversationID:     state.ConversationID,
-		CompletionEventID:  completionEventID,
-		TurnClock:          state.TurnClock,
-		TurnOpen:           state.TurnOpen,
-		Stage:              state.Stage,
-		Phase:              state.Phase,
-		ActiveMessageID:    turnview.CustomerMessageID(state.ActiveMessageID),
-		PendingCount:       len(state.Pending),
-		PendingToolCount:   len(state.Tools),
-		RecordedMessageIDs: recorded,
-		Config:             managedSettingsView(state.Settings),
-		ContextWindow:      managedContextWindowView(state.LatestUsage, fallbackWindow),
+		managedHead:          managedHead(state.HistoryHead),
+		Now:                  time.Now().UTC(),
+		ConversationID:       state.ConversationID,
+		Title:                state.Title,
+		SessionType:          state.SessionType,
+		ParentConversationID: state.ParentConversationID,
+		RootConversationID:   state.RootConversationID,
+		CompletionEventID:    completionEventID,
+		TurnClock:            state.TurnClock,
+		TurnOpen:             state.TurnOpen,
+		Stage:                state.Stage,
+		Phase:                state.Phase,
+		ActiveMessageID:      turnview.CustomerMessageID(state.ActiveMessageID),
+		PendingCount:         len(state.Pending),
+		PendingToolCount:     len(state.Tools),
+		RecordedMessageIDs:   recorded,
+		Config:               managedSettingsView(state.Settings),
+		ContextWindow:        managedContextWindowView(state.LatestUsage, fallbackWindow),
 	})
 }
 

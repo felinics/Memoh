@@ -51,6 +51,10 @@ export function chatConversationsKey({ tenantId, userId }: Principal, includeArc
   return includeArchived ? ([...base, 'archived'] as const) : base;
 }
 
+export function chatSubagentsKey({ tenantId, userId }: Principal, parentConversationId: string) {
+  return [...portalQueryKeys.currentTenant(tenantId), 'chatSubagents', userId, parentConversationId] as const;
+}
+
 // Only a synchronous start identifies a background fetch. Pages and retries
 // share its signal; a paused start or an unrelated fetch stays interactive.
 export function useReadActivity() {
@@ -132,6 +136,7 @@ export type ConversationView = WindowData &
     | 'errorCode'
     | 'latestUsage'
   > &
+  Partial<Pick<ConversationState, 'sessionType' | 'parentConversationId' | 'rootConversationId' | 'title'>> &
   Pick<ObservedSettings, 'providerId' | 'model'> &
   Partial<
     Pick<
@@ -167,6 +172,10 @@ function project(
     phase: state.phase,
     canAppend: state.canAppend,
     latestUsage: state.latestUsage,
+    sessionType: state.sessionType,
+    parentConversationId: state.parentConversationId,
+    rootConversationId: state.rootConversationId,
+    title: state.title,
     providerId: settings?.providerId ?? '',
     model: settings?.model ?? '',
     reasoningEffort: settings?.reasoningEffort,

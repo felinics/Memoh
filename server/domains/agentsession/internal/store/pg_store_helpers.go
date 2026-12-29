@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"math"
 	"slices"
@@ -1764,7 +1765,7 @@ func decodeTurnSnapshotRows(rows []sqlcgen.GetTurnSnapshotRow) (TurnSnapshotResu
 }
 
 func sessionFromTurnSnapshotRow(row sqlcgen.GetTurnSnapshotRow) domain.Session {
-	return sessionFromModel(sqlcgen.AgentSession{
+	sess := sessionFromModel(sqlcgen.AgentSession{
 		ID:          row.ID,
 		TenantID:    row.TenantID,
 		RevertClock: row.RevertClock,
@@ -1774,6 +1775,27 @@ func sessionFromTurnSnapshotRow(row sqlcgen.GetTurnSnapshotRow) domain.Session {
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
 	}, row.HeadCommitIndex, row.MainTrackCommitIndex)
+	var meta struct {
+		SessionType          string     `json:"session_type"`
+		Title                string     `json:"title"`
+		ConversationID       *uuid.UUID `json:"conversation_id"`
+		ParentSessionID      *uuid.UUID `json:"parent_session_id"`
+		RootSessionID        *uuid.UUID `json:"root_session_id"`
+		ParentConversationID *uuid.UUID `json:"parent_conversation_id"`
+		RootConversationID   *uuid.UUID `json:"root_conversation_id"`
+	}
+	if len(row.Payload) > 0 && json.Unmarshal(row.Payload, &meta) == nil {
+		if meta.SessionType != "" {
+			sess.SessionType = domain.SessionType(meta.SessionType)
+		}
+		sess.Title = meta.Title
+		sess.ConversationID = conversationUUID(meta.ConversationID)
+		sess.ParentSessionID = sessionIDPtrFromUUIDPtr(meta.ParentSessionID)
+		sess.RootSessionID = sessionIDPtrFromUUIDPtr(meta.RootSessionID)
+		sess.ParentConversationID = cloneUUIDPtr(meta.ParentConversationID)
+		sess.RootConversationID = cloneUUIDPtr(meta.RootConversationID)
+	}
+	return sess
 }
 
 func applyTurnSnapshotRow(
@@ -1972,11 +1994,22 @@ func trimLeadingSentinel[R any](rows []R, limit int32) ([]R, bool) {
 	return rows, false
 }
 
+func conversationUUID(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil()
+	}
+	return *id
+}
+
 func sessionFromModel(m sqlcgen.AgentSession, headCommitIndex, mainTrackCommitIndex int64) domain.Session {
 	var nextAwait *time.Time
 	if m.NextAwaitTimeoutAt != nil && !m.NextAwaitTimeoutAt.IsZero() {
 		utc := m.NextAwaitTimeoutAt.UTC()
 		nextAwait = &utc
+	}
+	sessionType := domain.SessionType(m.SessionType)
+	if sessionType == "" {
+		sessionType = domain.SessionTypeRoot
 	}
 	return domain.Session{
 		ID:                     public.SessionIDFromUUID(m.ID),
@@ -1991,6 +2024,11 @@ func sessionFromModel(m sqlcgen.AgentSession, headCommitIndex, mainTrackCommitIn
 		CommitSeq:              m.CommitSeq,
 		CompletionSeq:          m.CompletionSeq,
 		CompletionResetPending: m.CompletionResetPending,
+		SessionType:            sessionType,
+		ParentSessionID:        sessionIDPtrFromUUIDPtr(m.ParentSessionID),
+		RootSessionID:          sessionIDPtrFromUUIDPtr(m.RootSessionID),
+		Title:                  m.Title,
+		ConversationID:         conversationUUID(m.ConversationID),
 		CreatedAt:              m.CreatedAt.UTC(),
 		UpdatedAt:              m.UpdatedAt.UTC(),
 	}
@@ -2008,9 +2046,30 @@ func sessionFromGetRow(row sqlcgen.GetSessionRow) domain.Session {
 		CommitSeq:              row.CommitSeq,
 		CompletionSeq:          row.CompletionSeq,
 		CompletionResetPending: row.CompletionResetPending,
+		SessionType:            row.SessionType,
+		ParentSessionID:        row.ParentSessionID,
+		RootSessionID:          row.RootSessionID,
+		Title:                  row.Title,
+		ConversationID:         row.ConversationID,
 		CreatedAt:              row.CreatedAt,
 		UpdatedAt:              row.UpdatedAt,
 	}, row.HeadCommitIndex, row.MainTrackCommitIndex)
+}
+
+func cloneUUIDPtr(v *uuid.UUID) *uuid.UUID {
+	if v == nil || *v == uuid.Nil() {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func sessionIDPtrFromUUIDPtr(v *uuid.UUID) *public.SessionID {
+	if v == nil || *v == uuid.Nil() {
+		return nil
+	}
+	sid := public.SessionIDFromUUID(*v)
+	return &sid
 }
 
 func validateTurnOpenMode(mode TurnOpenMode) error {

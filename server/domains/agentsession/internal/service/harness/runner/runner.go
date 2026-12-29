@@ -134,6 +134,8 @@ type turn struct {
 	// Opening and settlement share the lease but allow a pending user stop.
 	store                  *store.Store
 	session                domain.Session
+	hierarchyLoaded        bool
+	hierarchy              *store.SessionHierarchy
 	baseline               openBaseline
 	messageID              string
 	scope                  store.ControlDeduplicationScope

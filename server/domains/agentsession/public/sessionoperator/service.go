@@ -44,6 +44,8 @@ type Service interface {
 	UploadAttachment(ctx context.Context, in UploadAttachmentInput) (Attachment, error)
 	// GetAttachment downloads a tenant-owned attachment or workspace media image by storage_key.
 	GetAttachment(ctx context.Context, tenant, actor uuid.UUID, storageKey string) (AttachmentData, error)
+	// SpawnSubagent creates a direct child subagent under an owned parent conversation and admits its initial task.
+	SpawnSubagent(ctx context.Context, tenant, actor uuid.UUID, req SpawnSubagentRequest) (SpawnSubagentResponse, error)
 	// Observer binds subsequent directory and history reads to the current customer.
 	Observer(ctx context.Context, tenant, actor uuid.UUID) (Observer, error)
 }
@@ -57,6 +59,9 @@ type Observer interface {
 	ListConversations(ctx context.Context, pageSize int32, token string) (ConversationPage, error)
 	// ListConversationsFiltered pages through this customer's conversations, optionally including archived ones.
 	ListConversationsFiltered(ctx context.Context, pageSize int32, token string, includeArchived bool) (ConversationPage, error)
+	// ListConversationsByParent pages through either top-level root conversations (empty parentConversationID)
+	// or direct child subagents of parentConversationID.
+	ListConversationsByParent(ctx context.Context, pageSize int32, token string, includeArchived bool, parentConversationID string) (ConversationPage, error)
 	// Observe emits replacement snapshots, starting with the current state.
 	Observe(ctx context.Context, conversation string, emit func(Observation) error) error
 	// State reads one observation without subscribing to further changes.

@@ -293,6 +293,11 @@ message ConversationState {
   string failure_notice = 17;
   // The active turn can accept more input. Rechecked at admission.
   bool can_append = 18;
+  // Session hierarchy metadata.
+  string session_type = 19;
+  string parent_conversation_id = 20;
+  string root_conversation_id = 21;
+  string title = 22;
 }
 
 // No arguments, dispatch tickets, event identifiers or result payloads.
@@ -396,6 +401,8 @@ message ChatSubagentEvent {
   string role = 4;
   int64 ask_id = 5;
   string summary = 6;
+  // Owning conversation UUID of the child subagent for direct navigation.
+  string child_conversation_id = 7;
 }
 
 // ChatCompactionRejected represents a non-steering manual compaction rejection notice.
@@ -548,6 +555,31 @@ message DeleteConversationRequest {
 
 message DeleteConversationResponse {}
 
+// SpawnSubagentRequest delegates a task to a new child subagent under parent_conversation_id.
+message SpawnSubagentRequest {
+  string parent_conversation_id = 1;
+  string conversation_id = 2;
+  string message_id = 3;
+  string name = 4;
+  string role = 5;
+  string text = 6;
+  optional string provider_id = 7;
+  optional string model = 8;
+  optional string reasoning_effort = 9;
+  optional string service_tier = 10;
+  optional string workspace_id = 11;
+  optional string working_directory = 12;
+}
+
+message SpawnSubagentResponse {
+  string conversation_id = 1;
+  string session_id = 2;
+  string parent_conversation_id = 3;
+  string root_conversation_id = 4;
+  string message_id = 5;
+  string completion_event_id = 6;
+}
+
 // AgentChatService serves the signed-in customer's conversations in the active tenant.
 service AgentChatService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
@@ -669,6 +701,16 @@ service AgentChatService {
   // GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
   rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // SpawnSubagent creates a direct child subagent under an owned parent conversation and starts its initial turn.
+  rpc SpawnSubagent(SpawnSubagentRequest) returns (SpawnSubagentResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT

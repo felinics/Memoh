@@ -566,14 +566,21 @@ func applyACPConfigOverrides(
 
 func (r *Provider) buildACPSystemPrompt(ctx context.Context, current *agentcore.Snapshot) string {
 	var view domain.AgentContextPrefix
-	if r.Spec.LoadPrefix != nil && current.Settings.Cwd != nil && current.Settings.Cwd.Validate() == nil {
-		if loaded, err := r.Spec.LoadPrefix(ctx, new(*current.Settings.Cwd)); err == nil {
-			view = loaded
+	if r.Spec.LoadPrefix != nil {
+		var cwdArg *domain.WorkspaceCwd
+		if current.Settings.Cwd != nil && current.Settings.Cwd.Validate() == nil {
+			cwdArg = new(*current.Settings.Cwd)
+		}
+		if cwdArg != nil || current.Session.SessionType == domain.SessionTypeSubagent || current.Session.Title != "" {
+			if loaded, err := r.Spec.LoadPrefix(ctx, cwdArg); err == nil {
+				view = loaded
+			}
 		}
 	}
 	var b strings.Builder
 	writeACPCLIInstructions(&b, view.Workspace)
 	b.WriteString(r.Spec.SystemPrompt)
+	writeSubagentIdentity(&b, view.Subagent)
 	s := &step{Snapshot: *current}
 	writeACPEnvironmentContext(&b, s, current, view)
 	return b.String()
@@ -596,6 +603,7 @@ func writeACPCLIInstructions(b *strings.Builder, w public.WorkspaceCapabilities)
 	if canAsk {
 		b.WriteString("- " + toolcli.AskHint + "\n")
 	}
+	b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`, and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`.\n")
 	b.WriteString("- When waiting for background terminals, user answers, subagent completion, or a timed delay, use `memoh event await --timeout <SECONDS> [--event <EVENT_ID>...] [--message <TEXT>]` instead of `sleep`.\n")
 	b.WriteString("  Pass known canonical event IDs with repeatable `--event` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `--event` for a pure timed wait.\n")
 	b.WriteString("</built_in_session_runtime_instructions>\n\n")

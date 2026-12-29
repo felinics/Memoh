@@ -44,6 +44,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	}
 	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
+	writeSubagentIdentity(&b, view.Subagent)
 	if view.Cwd.EnvironmentID == "" {
 		s.writeEnvironmentContext(&b, "", "", nil, nil, nil, view.MCPServers, false, view.SessionName, false)
 		return b.String()
@@ -211,6 +212,7 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 			b.WriteString("- " + toolcli.AskHint + "\n")
 		}
 		if canAgent {
+			b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`, and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`.\n")
 			b.WriteString("- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n")
 		}
 	}
@@ -228,6 +230,29 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 	b.WriteString("- End your turn only when work is complete and only the user's next input remains. Give the result or blocker directly in the conversation's language.\n")
 	b.WriteString("- Before ending your turn, ask yourself what you would do next if the user simply replied \"keep going.\" If that next step would meaningfully improve, complete, or verify the requested result within scope, do it now and reassess.\n")
 	b.WriteString("</built_in_session_runtime_instructions>\n\n")
+}
+
+func writeSubagentIdentity(b *strings.Builder, sub domain.SubagentContext) {
+	if !sub.IsSubagent {
+		return
+	}
+	b.WriteString("\n\n<subagent_context>\n")
+	fmt.Fprintf(b, "You are a delegated child subagent")
+	if name := strings.TrimSpace(sub.ChildName); name != "" {
+		fmt.Fprintf(b, " (%s)", fieldText.Replace(name))
+	}
+	if sub.ConversationID != "" {
+		fmt.Fprintf(b, " [conversation_id=%s]", fieldText.Replace(sub.ConversationID))
+	}
+	if sub.ParentConversationID != "" {
+		fmt.Fprintf(b, ", delegated by parent conversation %s", fieldText.Replace(sub.ParentConversationID))
+	}
+	b.WriteString(".\n")
+	b.WriteString("- Work on the delegated task and return your final result normally; your completion automatically notifies your parent.\n")
+	b.WriteString("- If you need clarification or a decision from your parent, use `memoh ask create` (questions route to your direct parent, not the end user).\n")
+	b.WriteString("- If you are blocked and cannot complete the task, run `memoh agent throw --message \"<reason>\"` to fail explicitly and notify your parent.\n")
+	b.WriteString("- Never use `memoh agent submit` or `memoh session submit` to message your parent or any ancestor session.\n")
+	b.WriteString("</subagent_context>")
 }
 
 func writeSkills(b *strings.Builder, label string, skills []public.Skill) {

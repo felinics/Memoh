@@ -36,6 +36,15 @@ type LlmTurn interface {
 	ClearPending(ctx context.Context) (int64, error)
 }
 
+// SubagentContext describes parent-child identity injected into a subagent's system prompt.
+type SubagentContext struct {
+	IsSubagent           bool
+	ConversationID       string
+	ParentConversationID string
+	RootConversationID   string
+	ChildName            string
+}
+
 // AgentContextPrefix is a request view, not a history payload. The workspace
 // catalog consists of the single binding selected by this session.
 type AgentContextPrefix struct {
@@ -43,6 +52,7 @@ type AgentContextPrefix struct {
 	Workspace   public.WorkspaceCapabilities
 	SessionName string
 	MCPServers  []mcppub.ServerSummary
+	Subagent    SubagentContext
 }
 
 // ProviderTurn supplies the turn owner's identity and transient context. The

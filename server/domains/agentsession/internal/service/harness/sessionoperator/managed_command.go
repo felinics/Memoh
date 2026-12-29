@@ -32,6 +32,9 @@ const (
 	managedSpawn          = "session spawn"
 	managedSessionSubmit  = "session submit"
 	managedSessionCommit  = "session commit"
+	managedAgentSpawn     = "agent spawn"
+	managedAgentList      = "agent list"
+	managedAgentThrow     = "agent throw"
 	managedSubmit         = "agent submit"
 	managedCommit         = "agent commit"
 	managedResume         = "agent resume"
@@ -63,22 +66,26 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 		return nil, managedAskDenied()
 	}
 	originRevision := req.RevertClock
-	if req.Target != "" && req.Path != managedSpawn {
+	if req.Target != "" && req.Path != managedSpawn && req.Path != managedAgentSpawn {
 		originRevision = nil
 	}
-	view, err := s.readManagedAsk(ctx, caller, nil, originRevision)
+	origin, err := s.readManagedAsk(ctx, caller, nil, originRevision)
 	if err != nil {
 		return nil, err
 	}
-	view, err = s.resolveManagedView(ctx, caller, view, req)
+	view, err := s.resolveManagedView(ctx, caller, origin, req)
 	if err != nil {
 		return nil, err
 	}
-	return s.dispatchManaged(ctx, caller, view, req)
+	return s.dispatchManaged(ctx, caller, origin, view, req)
 }
 
-func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCaller, origin, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	switch req.Path {
+	case managedAgentSpawn:
+		return s.managedAgentSpawn(ctx, caller, origin, req)
+	case managedAgentThrow:
+		return s.managedAgentThrow(ctx, caller, origin, req)
 	case managedEventAwait:
 		return s.managedEventAwait(ctx, caller, view, req)
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
@@ -90,10 +97,15 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 		return s.managedMCP(ctx, caller, req)
 	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.managedSchedule(ctx, caller, view, req)
-	case managedList, managedSQL, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
+	case managedList, managedSQL, managedAgentList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
 	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
+		if req.Path != managedSpawn {
+			if err := s.checkNotAncestorControl(ctx, caller, origin, view); err != nil {
+				return nil, err
+			}
+		}
 		return s.managedWrite(ctx, caller, view, req)
 	default:
 		return nil, managedAskDenied()
@@ -101,8 +113,9 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 }
 
 func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskCaller, origin managedAskView, req op.ManagedRequest) (managedAskView, error) {
-	if req.Path == managedSpawn || req.Target == "" || req.Target == origin.conversation.String() {
-		if req.Path != managedSpawn && req.RevertClock != nil && *req.RevertClock != origin.session.RevertClock {
+	if req.Path == managedSpawn || req.Path == managedAgentSpawn || req.Path == managedAgentThrow ||
+		req.Target == "" || req.Target == origin.conversation.String() || req.Target == origin.session.ID.String() {
+		if req.Path != managedSpawn && req.Path != managedAgentSpawn && req.RevertClock != nil && *req.RevertClock != origin.session.RevertClock {
 			return managedAskView{}, turncontrol.Conflict()
 		}
 		return origin, nil
@@ -120,9 +133,13 @@ func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskC
 // readOwnedManagedSession resolves another conversation owned by the same tenant
 // and actor (never across tenants or members) for read-only managed queries.
 func (s *Operator) readOwnedManagedSession(ctx context.Context, caller op.ManagedAskCaller, target string, revision *int64) (managedAskView, error) {
-	conv, id, err := parseOwnedTarget(caller, target)
+	var conv uuid.UUID
+	id, err := public.ParseSessionID(target)
 	if err != nil {
-		return managedAskView{}, managedAskDenied()
+		conv, id, err = parseOwnedTarget(caller, target)
+		if err != nil {
+			return managedAskView{}, managedAskDenied()
+		}
 	}
 	var view managedAskView
 	err = db.WithinTenantReadOpts(ctx, s.pool, caller.TenantID, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, func(ctx context.Context, r db.Reader) error {
@@ -166,7 +183,8 @@ func (s *Operator) loadOwnedSession(
 	if err != nil {
 		return managedAskView{}, err
 	}
-	if session.TenantID != caller.TenantID || actor != caller.ActorID || conversation != conv {
+	derived, deriveErr := turncontrol.SessionID(caller.TenantID, caller.ActorID, conversation.String())
+	if deriveErr != nil || derived != id || session.TenantID != caller.TenantID || actor != caller.ActorID || (conv != uuid.Nil() && conversation != conv) {
 		return managedAskView{}, managedAskDenied()
 	}
 	if revision != nil && *revision != session.RevertClock {

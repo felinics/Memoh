@@ -69,6 +69,15 @@ type previewCoalescer struct {
 
 func (e streamEmitError) Unwrap() error { return e.error }
 
+func requiresToolSettlement(in turncontrol.Input) bool {
+	sys := in.System
+	if sys == nil {
+		return in.IsInput()
+	}
+	return in.IsInput() || sys.ExecutionUpdated != nil || sys.ScheduleDelivery != nil ||
+		(sys.SubagentNotification != nil && sys.SubagentNotification.Kind != string(domain.SubagentNotificationKindCreated))
+}
+
 // A damaged entry always wins. Otherwise keep FIFO, except that a resume
 // immediately after deferred user messages may interrupt ordinary tools.
 func nextEligibleControl(state domain.AgentState, controls []store.TurnControl) (int, bool, error) {
@@ -79,7 +88,7 @@ func nextEligibleControl(state domain.AgentState, controls []store.TurnControl) 
 		if err != nil {
 			return i, true, err
 		}
-		if deferMessages && (in.IsInput() || (in.System != nil && (in.System.ExecutionUpdated != nil || in.System.ScheduleDelivery != nil))) {
+		if deferMessages && requiresToolSettlement(in) {
 			continue
 		}
 		resume := in.System != nil && in.System.RecoveryResume != nil || in.Command != nil && in.Command.Kind == turncontrol.CommandResume

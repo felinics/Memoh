@@ -29,6 +29,7 @@ type submission struct {
 	command              *turncontrol.Command
 	managedRevertClock   *int64
 	managedImplicitClock bool
+	managedParentAnswer  bool
 }
 
 // SubmitControl acknowledges the queued intent, not the worker's result.
@@ -398,13 +399,16 @@ func (s *Operator) checkAsk(ctx context.Context, r db.Reader, current domain.Ses
 		cmd.control.ExpectedTurnClock = current.TurnClock
 		return s.store.CheckAskSource(ctx, r, current, cmd.control.MessageID, cmd.command.CreateAsk)
 	}
-	if done, err := s.store.CheckAskSource(ctx, r, current, cmd.control.MessageID, cmd.answer); err != nil || done {
-		return done, err
-	}
-	// The admission query has the clocks but not the head needed by AskSnapshot.
+	// The admission query has clocks, but neither the parent nor the snapshot head.
 	head, err := s.store.GetSession(ctx, r, current.TenantID, current.ID)
 	if err != nil {
 		return false, err
+	}
+	if !cmd.managedParentAnswer && head.ParentSessionID != nil {
+		return false, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "only the direct parent agent may answer a subagent ask")
+	}
+	if done, checkErr := s.store.CheckAskSource(ctx, r, head, cmd.control.MessageID, cmd.answer); checkErr != nil || done {
+		return done, checkErr
 	}
 	_, err = s.store.AnswerCommits(ctx, r, head, cmd.control.MessageID, cmd.answer)
 	return false, err

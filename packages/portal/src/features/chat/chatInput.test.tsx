@@ -918,6 +918,21 @@ it('allows input and answers after the local resume becomes the acknowledged own
   await act(async () => stream.open());
 });
 
+it.each([{ sessionType: 'subagent' }, { parentConversationId: 'parent' }])(
+  'rejects a direct ask reply for a child identified by %o',
+  async (state) => {
+    vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state, pendingAsks: [{ askId: 1n }] }));
+    const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
+    const result = composer();
+    await waitFor(() => expect(result.current.turn.pendingAsks).toHaveLength(1));
+    expect(result.current.turn.canAnswerAsk).toBe(false);
+    await expect(
+      result.current.turn.submitAskResponse({ askId: 1n, expectedRevertClock: 0n, answers: {} }),
+    ).rejects.toThrow('Cannot submit form in the current session state');
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
 it('submits a follow-up to a system turn at its clock without opening a watch', async () => {
   const system = { ...continuing, canAppend: true };
   const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: system }));

@@ -10,6 +10,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -119,6 +120,24 @@ func (s *Service) CheckWorkspaceBinding(ctx context.Context, id public.Workspace
 		return err
 	}
 	return workspace.RequireActive()
+}
+
+// CheckMemberWorkspaceBinding validates an active workspace registration for an explicit tenant member
+// (used by server-verified managed subagent spawns executing under a machine tool credential).
+func (s *Service) CheckMemberWorkspaceBinding(ctx context.Context, tenantID, memberID uuid.UUID, id public.WorkspaceID) error {
+	if tenantID == uuid.Nil() || memberID == uuid.Nil() || id.IsZero() {
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+	}
+	var reg domain.Registration
+	err := s.AccessTx(ctx, tenantID, func(readCtx context.Context, r db.Tx) error {
+		var getErr error
+		reg, getErr = s.VisibleRegistrationTx(readCtx, r, tenantID, id, domain.Caller{MemberID: memberID})
+		return getErr
+	})
+	if err != nil {
+		return err
+	}
+	return reg.RequireActive()
 }
 
 // ListWorkspaces pages over registrations, not the changing set of online machines.

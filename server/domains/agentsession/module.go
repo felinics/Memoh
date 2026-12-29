@@ -95,6 +95,9 @@ type Dependencies struct {
 	ACPEnvDirectory public.ACPEnvironmentDirectory
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
+	// CheckMemberWorkspaceBinding checks active workspace access for an explicit tenant member
+	// when spawning child subagents from a managed tool execution.
+	CheckMemberWorkspaceBinding func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
 	Role app.Role
 	// TenantTx optionally overrides Pool for tenant-scoped FORCE RLS transactions in unit tests.
@@ -145,11 +148,13 @@ type Module struct {
 	timeoutHandler           domain.AwaitTimeoutHandler
 	completionRelayHandler   domain.CompletionRelayHandler
 	dynamicEventRelayHandler domain.DynamicEventRelayHandler
+	subagentRelayHandler     domain.SubagentNotificationRelayHandler
 	eventBus                 *eventbus.AgentEventBus
 	deliveryWorker           *eventbus.DeliveryWorker
 	scheduleWorker           *schedule.Worker
 	completionRelay          *eventbus.CompletionRelay
 	dynamicEventRelay        *eventbus.DynamicEventRelay
+	subagentRelay            *eventbus.SubagentNotificationRelay
 	timeoutScanner           *runner.AwaitTimeoutScanner
 	wakeupConfig             WakeupConfig
 	logger                   *slog.Logger
@@ -272,6 +277,7 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 	op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
 		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
+		WithMemberWorkspaceBindingCheck(deps.CheckMemberWorkspaceBinding).
 		WithMediaStore(mediaStore)
 	m.drainObservers = op.BindObservationDrain()
 	m.operator = customerPort{op}
@@ -296,6 +302,8 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 	}
 	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
+		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
+		WithMemberWorkspaceBindingCheck(deps.CheckMemberWorkspaceBinding).
 		WithManagedProviders(m.providerSvc).
 		WithManagedMCP(m.mcpSvc).
 		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now)
@@ -350,8 +358,17 @@ func New(cfg Config, deps Dependencies) *Module {
 		timeoutEnq = agentjobs.NewAwaitTimeoutEnqueuer(deps.WakeupEnqueuer)
 		completionRelayEnq = agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
 		dynamicRelayEnq = agentjobs.NewDynamicEventRelayEnqueuer(deps.WakeupEnqueuer)
+		subagentRelayEnq := agentjobs.NewSubagentNotificationRelayEnqueuer(deps.WakeupEnqueuer)
 		systemDelivery = turncontrol.NewSystemDeliverer(turns, wakeups.Dispatch)
 		m.systemDelivery = systemDelivery
+		st = st.WithSubagentNotificationTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, parentSessionID public.SessionID, sourceEventID string) error {
+			_, err := subagentRelayEnq.EnqueueTx(ctx, tx, domain.SubagentNotificationRelayRequest{
+				TenantID:        tenantID,
+				ParentSessionID: parentSessionID,
+				SourceEventID:   sourceEventID,
+			})
+			return err
+		})
 	}
 	if deps.Worker {
 		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, dynamicRelayEnq, systemDelivery, wakeupConfig)
@@ -614,6 +631,7 @@ func (m *Module) initBackgroundWorkers(
 		return nil
 	}
 	m.initDynamicEventRelay(deps, timerReader, workerStore, systemDelivery)
+	m.initSubagentNotificationRelay(deps, timerReader, workerStore, systemDelivery)
 	if timerReader != nil && timeoutEnq != nil {
 		m.timeoutScanner = runner.NewAwaitTimeoutScanner(
 			timerReader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
@@ -654,6 +672,36 @@ func (m *Module) initDynamicEventRelay(
 		default:
 			return err
 		}
+	}
+}
+
+func (m *Module) initSubagentNotificationRelay(
+	deps Dependencies,
+	timerReader db.SystemReadRunner,
+	workerStore *store.Store,
+	systemDelivery turncontrol.SystemDelivery,
+) {
+	if deps.TenantTx != nil && systemDelivery != nil {
+		m.subagentRelay = eventbus.NewSubagentNotificationRelay(
+			timerReader,
+			deps.TenantTx,
+			workerStore,
+			systemDelivery,
+			eventbus.SubagentRelayConfig{
+				Logger: deps.Logger,
+				Now:    deps.Now,
+			},
+		)
+	}
+	m.subagentRelayHandler = func(ctx context.Context, req domain.SubagentNotificationRelayRequest) error {
+		if m.subagentRelay == nil {
+			return eventbus.ErrSubagentRelayNotConfigured
+		}
+		err := m.subagentRelay.RelayNotification(ctx, req.TenantID, req.ParentSessionID, req.SourceEventID)
+		if errors.Is(err, store.ErrTurnConflict) {
+			return kerneljobs.Snooze(dynamicRelayConflictSnooze)
+		}
+		return err
 	}
 }
 

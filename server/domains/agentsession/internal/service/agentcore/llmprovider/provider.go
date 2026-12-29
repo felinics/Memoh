@@ -75,11 +75,17 @@ func (r *Provider) prepareFromSnapshot(ctx context.Context, current *agentcore.S
 func (s *step) loadPrefix(ctx context.Context, bound *domain.WorkspaceCwd) error {
 	spec := &s.Owner.Spec
 	var view domain.AgentContextPrefix
-	if spec.LoadPrefix != nil && bound != nil && bound.Validate() == nil && agentcore.SameCwd(bound, s.Settings.Cwd) {
-		var err error
-		view, err = spec.LoadPrefix(ctx, new(*bound))
-		if err != nil {
-			return err
+	if spec.LoadPrefix != nil {
+		var cwdArg *domain.WorkspaceCwd
+		if bound != nil && bound.Validate() == nil && agentcore.SameCwd(bound, s.Settings.Cwd) {
+			cwdArg = new(*bound)
+		}
+		if cwdArg != nil || s.Session.SessionType == domain.SessionTypeSubagent || s.Session.Title != "" {
+			var err error
+			view, err = spec.LoadPrefix(ctx, cwdArg)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	s.basePrompt = spec.SystemPrompt

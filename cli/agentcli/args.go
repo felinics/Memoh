@@ -58,6 +58,9 @@ type Request struct {
 	MCPURL, MCPBearer                                        string
 	MCPHeaders, MCPEnvVars                                   []string
 	MCPDisabled                                              bool
+	Parent, Name, Role, ACPClient                            string
+	WorkspaceID, WorkingDirectory                            string
+	Root, IncludeArchived                                    bool
 }
 
 // HasSideEffects reports whether losing the receipt leaves an operation in
@@ -160,14 +163,19 @@ func bind(inv *clikit.Invocation) Request {
 		ReplaceACPConfigOverrides: inv.Bool(replaceACPFlag),
 		Timeout:                   optional(inv, timeoutFlag, inv.Int64),
 		Events:                    inv.Strings(eventFlag),
+		Parent:                    strings.TrimSpace(inv.String(parentFlag)),
+		Root:                      inv.Bool(rootFlag),
+		Name:                      strings.TrimSpace(inv.String(nameFlag)),
+		Role:                      strings.TrimSpace(inv.String(roleFlag)),
+		WorkspaceID:               strings.TrimSpace(inv.String(workspaceFlag)),
+		WorkingDirectory:          strings.TrimSpace(inv.String(workdirFlag)),
+		IncludeArchived:           inv.Bool(archivedFlag),
 	}
 	if IsMCPPath(req.Path) {
 		req.bindMCP(inv)
 		return req
 	}
-	if req.Provider == "" {
-		req.Provider = strings.TrimSpace(inv.String(acpClientFlag))
-	}
+	req.bindACPClient(inv)
 	if len(inv.Args) != 0 {
 		req.ScheduleID = inv.Args[0]
 	}
@@ -186,6 +194,15 @@ func bind(inv *clikit.Invocation) Request {
 	return req
 }
 
+func (r *Request) bindACPClient(inv *clikit.Invocation) {
+	acpID := strings.TrimSpace(inv.String(acpClientFlag))
+	if r.Path == agentSpawn {
+		r.ACPClient = acpID
+	} else if r.Provider == "" {
+		r.Provider = acpID
+	}
+}
+
 func (r *Request) validate(inv *clikit.Invocation) error {
 	for _, f := range inv.Command.Flags {
 		if f.EffectiveType() == clikit.FlagString && f.Name != tierFlag && inv.FlagSet(f.Name) && strings.TrimSpace(inv.String(f.Name)) == "" {
@@ -198,7 +215,30 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 	if err := r.validateACPFlags(inv); err != nil {
 		return err
 	}
+	if !r.validSubagentFlags() {
+		return errInvalid
+	}
 	return r.validateInput(inv)
+}
+
+func (r *Request) validSubagentFlags() bool {
+	if r.Path != agentSpawn {
+		return true
+	}
+	if !r.Root && r.Name == "" {
+		return false
+	}
+	if r.ACPClient != "" {
+		if prefix, _, err := typeid.ParseAny(r.ACPClient); err != nil || prefix != "llmp" {
+			return false
+		}
+	}
+	if r.WorkspaceID != "" {
+		if prefix, _, err := typeid.ParseAny(r.WorkspaceID); err != nil || prefix != workspacePrefix {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Request) validateACPFlags(inv *clikit.Invocation) error {
@@ -291,7 +331,7 @@ func (r *Request) validMCPAdd() bool {
 		return r.Env == "" && r.Command == "" && len(r.Args) == 0 && r.Cwd == "" && len(r.MCPEnvVars) == 0
 	}
 	prefix, _, err := typeid.ParseAny(r.Env)
-	return err == nil && prefix == "wks" && r.Command != "" && r.MCPBearer == "" && len(r.MCPHeaders) == 0
+	return err == nil && prefix == workspacePrefix && r.Command != "" && r.MCPBearer == "" && len(r.MCPHeaders) == 0
 }
 
 func (r *Request) validEventAwait(inv *clikit.Invocation) bool {
@@ -403,12 +443,12 @@ func (r *Request) validateSubmitFlags(inv *clikit.Invocation) error {
 }
 
 func isWritePath(path string) bool {
-	return autoMessageID(path) || path == stop
+	return autoMessageID(path) || path == stop || path == agentThrow
 }
 
 func autoMessageID(path string) bool {
 	switch path {
-	case spawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact",
+	case spawn, agentSpawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact",
 		scheduleCreate, scheduleUpdate, scheduleDelete:
 		return true
 	default:
@@ -421,8 +461,12 @@ func validUUID(raw string) bool {
 	return err == nil && id != uuid.Nil() && raw == id.String()
 }
 
+func validAgentRef(raw string) bool {
+	return validUUID(raw) || isAgentSessionID(raw)
+}
+
 func (r *Request) validIDs() bool {
-	if r.Target != "" && !validUUID(r.Target) || r.MessageID != "" && !validUUID(r.MessageID) {
+	if !r.validTargetID() || (r.Parent != "" && !validAgentRef(r.Parent)) || (r.MessageID != "" && !validUUID(r.MessageID)) {
 		return false
 	}
 	if (r.Path == scheduleDelete || r.Path == scheduleUpdate) && !validUUID(r.ScheduleID) {
@@ -439,6 +483,16 @@ func (r *Request) validIDs() bool {
 		r.CheckMessageID = r.CheckMessageIDs[0]
 	}
 	return true
+}
+
+func (r *Request) validTargetID() bool {
+	if r.Target == "" {
+		return true
+	}
+	if r.Path == spawn || r.Path == agentSpawn {
+		return validUUID(r.Target)
+	}
+	return validAgentRef(r.Target)
 }
 
 func (r *Request) validSettings() bool {
@@ -466,7 +520,7 @@ func (r *Request) validSettings() bool {
 
 func (r *Request) validProviderOps() bool {
 	if r.Path == acpClientAdd {
-		if prefix, _, err := typeid.ParseAny(r.Env); err != nil || prefix != "wks" {
+		if prefix, _, err := typeid.ParseAny(r.Env); err != nil || prefix != workspacePrefix {
 			return false
 		}
 	}

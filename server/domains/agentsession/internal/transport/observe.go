@@ -49,7 +49,7 @@ func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConvers
 	if err != nil {
 		return nil, err
 	}
-	page, err := o.ListConversationsFiltered(ctx, req.GetPageSize(), req.GetPageToken(), req.GetIncludeArchived())
+	page, err := o.ListConversationsByParent(ctx, req.GetPageSize(), req.GetPageToken(), req.GetIncludeArchived(), req.GetParentConversationId())
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,14 @@ func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConvers
 			ConversationId: row.ConversationID, Preview: row.Preview,
 			CreatedAt: timestamppb.New(row.CreatedAt), UpdatedAt: timestamppb.New(row.UpdatedAt),
 			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
-			Title: row.Title,
+			Title:                row.Title,
+			SessionType:          row.SessionType,
+			ParentConversationId: row.ParentConversationID,
+			RootConversationId:   row.RootConversationID,
+			ChildCount:           row.ChildCount,
+			ActiveChildCount:     row.ActiveChildCount,
+			LatestOutcome:        toChatOutcome(row.LatestOutcome),
+			HasPendingAsk:        row.HasPendingAsk,
 		}
 		if row.ArchivedAt != nil {
 			summary.ArchivedAt = timestamppb.New(*row.ArchivedAt)
@@ -201,6 +208,10 @@ func toConversationState(view sessionoperator.Observation) *v1.ConversationState
 		ErrorCode: view.ErrorCode, FailureNotice: view.FailureNotice,
 		Outcome: toChatOutcome(view.Outcome), PendingTools: toObservedTools(view.Tools),
 		ResumeReason: string(view.ResumeReason), LatestUsage: toObservedUsage(view.LatestUsage),
+		SessionType:          view.SessionType,
+		ParentConversationId: view.ParentConversationID,
+		RootConversationId:   view.RootConversationID,
+		Title:                view.Title,
 	}
 	if !view.Settings.IsZero() {
 		out.Settings = toObservedSettings(view.Settings)

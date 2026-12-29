@@ -400,6 +400,61 @@ func (h *ChatHandler) DeleteConversation(
 	return &agentsessionv1.DeleteConversationResponse{}, nil
 }
 
+// SpawnSubagent delegates a task to a new direct child subagent under an owned parent conversation.
+func (h *ChatHandler) SpawnSubagent(
+	ctx context.Context,
+	req *agentsessionv1.SpawnSubagentRequest,
+) (*agentsessionv1.SpawnSubagentResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	var provID llm.ProviderID
+	if rawProv := req.GetProviderId(); rawProv != "" {
+		parsed, parseErr := llm.ParseProviderID(rawProv)
+		if parseErr != nil {
+			return nil, apperr.FieldError(public.CodeInvalidInput, "invalid subagent spawn request", fieldProviderID, apperr.ViolationInvalidFormat, "invalid provider identifier")
+		}
+		provID = parsed
+	}
+	var effort *llm.ReasoningEffort
+	if req.ReasoningEffort != nil {
+		v := llm.ReasoningEffort(req.GetReasoningEffort())
+		effort = &v
+	}
+	var tier *llm.ServiceTier
+	if req.ServiceTier != nil {
+		v := llm.ServiceTier(req.GetServiceTier())
+		tier = &v
+	}
+	resp, err := h.svc.SpawnSubagent(ctx, ac.TenantID, ac.ActorID, sessionoperator.SpawnSubagentRequest{
+		ParentConversationID: req.GetParentConversationId(),
+		ConversationID:       req.GetConversationId(),
+		MessageID:            req.GetMessageId(),
+		Name:                 req.GetName(),
+		Role:                 req.GetRole(),
+		Text:                 req.GetText(),
+		ProviderID:           provID,
+		Model:                req.GetModel(),
+		ReasoningEffort:      effort,
+		ServiceTier:          tier,
+		WorkspaceID:          req.WorkspaceId,
+		WorkingDirectory:     req.WorkingDirectory,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.SpawnSubagentResponse{
+		ConversationId:       resp.ConversationID,
+		SessionId:            resp.SessionID,
+		ParentConversationId: resp.ParentConversationID,
+		RootConversationId:   resp.RootConversationID,
+		MessageId:            resp.MessageID,
+		CompletionEventId:    resp.CompletionEventID,
+	}, nil
+}
+
 // UploadAttachment validates and stores one attachment in the active tenant scope.
 func (h *ChatHandler) UploadAttachment(
 	ctx context.Context,
@@ -691,12 +746,13 @@ func toChatSubagentEvent(ev sessionoperator.SubagentEvent) *agentsessionv1.ChatS
 		kind = agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_UNSPECIFIED
 	}
 	return &agentsessionv1.ChatSubagentEvent{
-		Kind:       kind,
-		SubagentId: ev.SubagentID,
-		ChildName:  ev.ChildName,
-		Role:       ev.Role,
-		AskId:      ev.AskID,
-		Summary:    ev.Summary,
+		Kind:                kind,
+		SubagentId:          ev.SubagentID,
+		ChildName:           ev.ChildName,
+		Role:                ev.Role,
+		AskId:               ev.AskID,
+		Summary:             ev.Summary,
+		ChildConversationId: ev.ChildConversationID,
 	}
 }
 

@@ -20,6 +20,7 @@ type SystemDelivery interface {
 	DeliverAwaitTimeout(ctx context.Context, key store.TurnKey, ctrl AwaitTimeoutControl) error
 	DeliverScheduleDelivery(ctx context.Context, key store.TurnKey, ctrl ScheduleDeliveryControl) error
 	DeliverExecutionUpdated(ctx context.Context, key store.TurnKey, ctrl ExecutionUpdatedControl) error
+	DeliverSubagentNotification(ctx context.Context, key store.TurnKey, ctrl SubagentNotificationControl) error
 	DeliverSystemControl(ctx context.Context, key store.TurnKey, ctrl SystemControl) error
 }
 
@@ -77,6 +78,15 @@ func (d *SystemDeliverer) DeliverScheduleDelivery(ctx context.Context, key store
 // DeliverExecutionUpdated admits a background execution completion control and dispatches a wakeup.
 func (d *SystemDeliverer) DeliverExecutionUpdated(ctx context.Context, key store.TurnKey, ctrl ExecutionUpdatedControl) error {
 	sc, err := NewExecutionUpdatedControl(ctrl)
+	if err != nil {
+		return err
+	}
+	return d.DeliverSystemControl(ctx, key, sc)
+}
+
+// DeliverSubagentNotification admits a durable child-to-parent notification control and dispatches a wakeup.
+func (d *SystemDeliverer) DeliverSubagentNotification(ctx context.Context, key store.TurnKey, ctrl SubagentNotificationControl) error {
+	sc, err := NewSubagentNotificationControl(ctrl.SourceEventID, ctrl.Kind)
 	if err != nil {
 		return err
 	}

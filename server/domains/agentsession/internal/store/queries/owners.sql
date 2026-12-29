@@ -14,35 +14,98 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
 
 -- name: ListOwnedConversationsFirst :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
-FROM public.agent_sessions
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND actor_id = sqlc.arg(owner_id)::uuid
-  AND conversation_id IS NOT NULL
-  AND (sqlc.arg(include_archived)::bool OR archived_at IS NULL)
-ORDER BY updated_at DESC, id DESC
+SELECT
+    s.id,
+    s.turn_clock,
+    s.turn_open,
+    s.created_at,
+    s.updated_at,
+    s.actor_id,
+    s.conversation_id,
+    s.next_await_timeout_at,
+    s.title,
+    s.archived_at,
+    s.session_type,
+    p.conversation_id AS parent_conversation_id,
+    r.conversation_id AS root_conversation_id
+FROM public.agent_sessions AS s
+LEFT JOIN public.agent_sessions AS p
+  ON p.tenant_id = s.tenant_id AND p.id = s.parent_session_id
+LEFT JOIN public.agent_sessions AS r
+  ON r.tenant_id = s.tenant_id AND r.id = s.root_session_id
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.conversation_id IS NOT NULL
+  AND (sqlc.arg(include_archived)::bool OR s.archived_at IS NULL)
+  AND (
+      (sqlc.narg(parent_session_id)::uuid IS NULL AND s.parent_session_id IS NULL)
+      OR (sqlc.narg(parent_session_id)::uuid IS NOT NULL AND s.parent_session_id = sqlc.narg(parent_session_id)::uuid)
+  )
+ORDER BY s.updated_at DESC, s.id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
 -- name: ListOwnedConversationsOlder :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
-FROM public.agent_sessions
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND actor_id = sqlc.arg(owner_id)::uuid
-  AND conversation_id IS NOT NULL
-  AND (sqlc.arg(include_archived)::bool OR archived_at IS NULL)
-  AND (updated_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY updated_at DESC, id DESC
+SELECT
+    s.id,
+    s.turn_clock,
+    s.turn_open,
+    s.created_at,
+    s.updated_at,
+    s.actor_id,
+    s.conversation_id,
+    s.next_await_timeout_at,
+    s.title,
+    s.archived_at,
+    s.session_type,
+    p.conversation_id AS parent_conversation_id,
+    r.conversation_id AS root_conversation_id
+FROM public.agent_sessions AS s
+LEFT JOIN public.agent_sessions AS p
+  ON p.tenant_id = s.tenant_id AND p.id = s.parent_session_id
+LEFT JOIN public.agent_sessions AS r
+  ON r.tenant_id = s.tenant_id AND r.id = s.root_session_id
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.conversation_id IS NOT NULL
+  AND (sqlc.arg(include_archived)::bool OR s.archived_at IS NULL)
+  AND (
+      (sqlc.narg(parent_session_id)::uuid IS NULL AND s.parent_session_id IS NULL)
+      OR (sqlc.narg(parent_session_id)::uuid IS NOT NULL AND s.parent_session_id = sqlc.narg(parent_session_id)::uuid)
+  )
+  AND (s.updated_at, s.id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY s.updated_at DESC, s.id DESC
 LIMIT sqlc.arg(row_limit)::int;
 
 -- name: ListOwnedConversationsNewer :many
-SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
-FROM public.agent_sessions
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND actor_id = sqlc.arg(owner_id)::uuid
-  AND conversation_id IS NOT NULL
-  AND (sqlc.arg(include_archived)::bool OR archived_at IS NULL)
-  AND (updated_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
-ORDER BY updated_at ASC, id ASC
+SELECT
+    s.id,
+    s.turn_clock,
+    s.turn_open,
+    s.created_at,
+    s.updated_at,
+    s.actor_id,
+    s.conversation_id,
+    s.next_await_timeout_at,
+    s.title,
+    s.archived_at,
+    s.session_type,
+    p.conversation_id AS parent_conversation_id,
+    r.conversation_id AS root_conversation_id
+FROM public.agent_sessions AS s
+LEFT JOIN public.agent_sessions AS p
+  ON p.tenant_id = s.tenant_id AND p.id = s.parent_session_id
+LEFT JOIN public.agent_sessions AS r
+  ON r.tenant_id = s.tenant_id AND r.id = s.root_session_id
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.conversation_id IS NOT NULL
+  AND (sqlc.arg(include_archived)::bool OR s.archived_at IS NULL)
+  AND (
+      (sqlc.narg(parent_session_id)::uuid IS NULL AND s.parent_session_id IS NULL)
+      OR (sqlc.narg(parent_session_id)::uuid IS NOT NULL AND s.parent_session_id = sqlc.narg(parent_session_id)::uuid)
+  )
+  AND (s.updated_at, s.id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
+ORDER BY s.updated_at ASC, s.id ASC
 LIMIT sqlc.arg(row_limit)::int;
 
 -- name: GetConversationPreviews :many
@@ -98,12 +161,19 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND conversation_id = sqlc.arg(conversation_id)::uuid;
 
 -- name: DeleteIdleOwnedConversation :execrows
-DELETE FROM public.agent_sessions
-WHERE tenant_id = sqlc.arg(tenant_id)
-  AND id = sqlc.arg(id)
-  AND actor_id = sqlc.arg(owner_id)::uuid
-  AND conversation_id = sqlc.arg(conversation_id)::uuid
-  AND NOT turn_open;
+DELETE FROM public.agent_sessions AS s
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.id = sqlc.arg(id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.conversation_id = sqlc.arg(conversation_id)::uuid
+  AND NOT s.turn_open
+  AND NOT EXISTS (
+      SELECT 1
+      FROM public.agent_sessions AS ch
+      WHERE ch.tenant_id = s.tenant_id
+        AND ch.parent_session_id = s.id
+        AND ch.turn_open
+  );
 
 -- name: GetOwnedConversationForFork :one
 SELECT id, title, turn_open, turn_clock, revert_clock, ask_clock
@@ -177,4 +247,184 @@ SELECT actor_id
 FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id);
+
+-- name: GetSessionHierarchy :one
+SELECT
+    s.id,
+    s.actor_id,
+    s.conversation_id,
+    s.session_type,
+    s.title,
+    s.parent_session_id,
+    s.root_session_id,
+    p.conversation_id AS parent_conversation_id,
+    r.conversation_id AS root_conversation_id
+FROM public.agent_sessions AS s
+LEFT JOIN public.agent_sessions AS p
+  ON p.tenant_id = s.tenant_id AND p.id = s.parent_session_id
+LEFT JOIN public.agent_sessions AS r
+  ON r.tenant_id = s.tenant_id AND r.id = s.root_session_id
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.id = sqlc.arg(id);
+
+-- migrationlint:allow-unbounded-list bounded by caller-supplied session_ids page slice
+-- name: GetSessionChildCounts :many
+SELECT
+    parent_session_id::uuid AS parent_session_id,
+    count(*)::int AS child_count,
+    count(*) FILTER (WHERE turn_open)::int AS active_child_count
+FROM public.agent_sessions
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND actor_id = sqlc.arg(owner_id)::uuid
+  AND parent_session_id = ANY(sqlc.arg(parent_session_ids)::uuid[])
+GROUP BY parent_session_id;
+
+-- migrationlint:allow-unbounded-list bounded by caller-supplied session_ids page slice
+-- name: GetConversationStatusSummaries :many
+SELECT
+    s.id,
+    COALESCE((
+        SELECT CASE
+            WHEN c.commit_type = 'Completed.Success' THEN 'success'
+            WHEN c.commit_type = 'Completed.Failure' THEN COALESCE(c.payload ->> 'kind', 'failed') || ':' || COALESCE(c.payload ->> 'abort_reason', '')
+            ELSE ''
+        END
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = s.tenant_id
+          AND c.agent_session_id = s.id
+          AND c.commit_type IN ('Completed.Success', 'Completed.Failure')
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ), '')::text AS latest_outcome,
+    COALESCE((
+        SELECT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(c.payload -> 'entries') AS e
+            WHERE e ->> 'status' = 'pending'
+        )
+        FROM public.agent_session_commits AS c
+        WHERE c.tenant_id = s.tenant_id
+          AND c.agent_session_id = s.id
+          AND c.commit_type = 'Snapshot.AskUser'
+        ORDER BY c.commit_index DESC, c.part_index DESC
+        LIMIT 1
+    ), false)::boolean AS has_pending_ask
+FROM public.agent_sessions AS s
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.conversation_id IS NOT NULL
+  AND s.id = ANY(sqlc.arg(session_ids)::uuid[]);
+
+-- name: IsSessionAncestor :one
+WITH RECURSIVE ancestors AS (
+    SELECT s0.parent_session_id
+    FROM public.agent_sessions AS s0
+    WHERE s0.tenant_id = sqlc.arg(tenant_id)::uuid
+      AND s0.id = sqlc.arg(descendant_id)::uuid
+      AND s0.parent_session_id IS NOT NULL
+    UNION
+    SELECT s.parent_session_id
+    FROM public.agent_sessions AS s
+    JOIN ancestors AS a
+      ON s.tenant_id = sqlc.arg(tenant_id)::uuid
+     AND s.id = a.parent_session_id
+    WHERE s.parent_session_id IS NOT NULL
+)
+SELECT EXISTS (
+    SELECT 1
+    FROM ancestors
+    WHERE parent_session_id = sqlc.arg(candidate_ancestor_id)::uuid
+) AS is_ancestor;
+
+-- name: CreateSubagentSessionWithSettings :one
+WITH created AS (
+    INSERT INTO public.agent_sessions (
+        id,
+        tenant_id,
+        revert_clock,
+        turn_clock,
+        turn_open,
+        lease_token_hash,
+        actor_id,
+        conversation_id,
+        title,
+        session_type,
+        parent_session_id,
+        root_session_id,
+        commit_seq,
+        created_at,
+        updated_at
+    )
+    SELECT
+        sqlc.arg(id)::uuid,
+        sqlc.arg(tenant_id)::uuid,
+        0,
+        1,
+        false,
+        '',
+        sqlc.arg(actor_id)::uuid,
+        sqlc.arg(conversation_id)::uuid,
+        sqlc.arg(title)::text,
+        'subagent',
+        sqlc.arg(parent_session_id)::uuid,
+        sqlc.arg(root_session_id)::uuid,
+        1,
+        sqlc.arg(now)::timestamptz,
+        sqlc.arg(now)::timestamptz
+    FROM public.agent_sessions AS parent
+    JOIN public.agent_sessions AS root
+      ON root.tenant_id = parent.tenant_id
+     AND root.actor_id = parent.actor_id
+     AND root.id = COALESCE(parent.root_session_id, parent.id)
+     AND root.session_type = 'root'
+    WHERE parent.tenant_id = sqlc.arg(tenant_id)::uuid
+      AND parent.actor_id = sqlc.arg(actor_id)::uuid
+      AND parent.id = sqlc.arg(parent_session_id)::uuid
+      AND root.id = sqlc.arg(root_session_id)::uuid
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
+),
+inserted_settings AS (
+    INSERT INTO public.agent_session_commits (
+        id,
+        tenant_id,
+        agent_session_id,
+        commit_index,
+        part_index,
+        commit_type,
+        payload,
+        source_event_id,
+        created_at
+    )
+    SELECT
+        sqlc.arg(commit_id)::uuid,
+        c.tenant_id,
+        c.id,
+        1::bigint,
+        0::int,
+        'Snapshot.LlmSettings',
+        sqlc.arg(settings_payload)::text::jsonb,
+        NULLIF(sqlc.arg(source_event_id)::text, ''),
+        sqlc.arg(now)::timestamptz
+    FROM created AS c
+)
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
+FROM created;
+
+-- name: ListDirectChildSessions :many
+SELECT s.id, s.revert_clock, s.conversation_id, s.title, ask.payload AS ask_snapshot
+FROM public.agent_sessions AS s
+JOIN LATERAL (
+    SELECT c.payload
+    FROM public.agent_session_commits AS c
+    WHERE c.tenant_id = s.tenant_id AND c.agent_session_id = s.id
+      AND c.commit_type = 'Snapshot.AskUser'
+    ORDER BY c.commit_index DESC, c.part_index DESC
+    LIMIT 1
+) AS ask ON ask.payload -> 'entries' @> '[{"status":"pending"}]'::jsonb
+WHERE s.tenant_id = sqlc.arg(tenant_id)
+  AND s.actor_id = sqlc.arg(owner_id)::uuid
+  AND s.parent_session_id = sqlc.arg(parent_session_id)::uuid
+  AND s.conversation_id IS NOT NULL
+ORDER BY s.updated_at DESC, s.id DESC
+LIMIT sqlc.arg(row_limit)::int;
 

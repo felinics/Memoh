@@ -121,13 +121,14 @@ func (sh *agentCLIShell) checkUsageAndConfig(parked *agent.ConversationState) {
 func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	t := sh.t
 	help := sh.output(name)
-	for _, forbidden := range []string{"memohctl", "memoh auth", "memoh config", "memoh team", "--token", "--server", "agent spawn"} {
+	for _, forbidden := range []string{"memohctl", "memoh auth", "memoh config", "memoh team", "--token", "--server"} {
 		if strings.Contains(help, forbidden) {
 			t.Fatalf("managed help exposed %s", forbidden)
 		}
 	}
 	want := []string{
 		"session sql",
+		"agent list", "agent spawn", "agent throw",
 		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop", "event await",
 		"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage", "schedule create", "schedule list", "schedule update", "schedule delete",
@@ -144,6 +145,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		}
 		cmd, _, _ := strings.Cut(path, " --")
 		cmd, _, _ = strings.Cut(cmd, " [")
+		cmd, _, _ = strings.Cut(cmd, " (")
 		cmd = strings.TrimSuffix(cmd, " ID")
 		found = append(found, strings.TrimSuffix(cmd, " SERVER"))
 	}

@@ -62,14 +62,15 @@ type CompletionRelayTrigger func(ctx context.Context, tx db.WriteTx, tenantID uu
 
 // Store shares stateless queries across session and provider operations.
 type Store struct {
-	q                        *sqlcgen.Queries
-	defaultPageSize          int32
-	maxPageSize              int32
-	leaseTokenHash           string
-	controlSource            string
-	completionIntentsEnabled bool
-	completionRelayTrigger   CompletionRelayTrigger
-	dynamicEventRelayTrigger DynamicEventRelayTrigger
+	q                           *sqlcgen.Queries
+	defaultPageSize             int32
+	maxPageSize                 int32
+	leaseTokenHash              string
+	controlSource               string
+	completionIntentsEnabled    bool
+	completionRelayTrigger      CompletionRelayTrigger
+	dynamicEventRelayTrigger    DynamicEventRelayTrigger
+	subagentNotificationTrigger SubagentNotificationRelayTrigger
 }
 
 // New constructs a Store with default kernel pagination bounds.
@@ -136,6 +137,14 @@ func (s *Store) WithCompletionRelayTrigger(fn CompletionRelayTrigger) *Store {
 func (s *Store) WithDynamicEventRelayTrigger(fn DynamicEventRelayTrigger) *Store {
 	clone := *s
 	clone.dynamicEventRelayTrigger = fn
+	return &clone
+}
+
+// WithSubagentNotificationTrigger returns a copy that invokes fn inside the same primary PostgreSQL
+// transaction whenever a durable subagent parent notification is recorded.
+func (s *Store) WithSubagentNotificationTrigger(fn SubagentNotificationRelayTrigger) *Store {
+	clone := *s
+	clone.subagentNotificationTrigger = fn
 	return &clone
 }
 
@@ -625,6 +634,9 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 		if err := s.recordAskAnsweredIntentsTx(ctx, tx, params.TenantID, params.SessionID, params.Fence.RevertClock, params.Commits, params.Now); err != nil {
 			return AppendCommitGroupResult{}, err
 		}
+		if err := s.recordSubagentCompletedTx(ctx, tx, params.TenantID, params.SessionID, nil, res.Records, params.Now); err != nil {
+			return AppendCommitGroupResult{}, err
+		}
 	}
 	return res, nil
 }
@@ -668,10 +680,7 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if err := s.clearClaimedSettlementsLocked(ctx, conn, locked, params.Settlements); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	if err := s.finalizeBatchIntentsTx(ctx, tx, params.TenantID, params.SessionID, locked.Session.RevertClock, res, params.TrailingCommits, params.Now); err != nil {
-		return AppendCommitGroupResult{}, err
-	}
-	return res, nil
+	return res, s.finalizeSettledBatchTx(ctx, tx, params, locked.Session, res)
 }
 
 // CompleteToolCall atomically settles one exact-matched PendingToolCall record via SettlePendingTools.
@@ -1084,6 +1093,16 @@ func (s *Store) ListTopLevelIndex(ctx context.Context, r db.Reader, params ListT
 	return withRevertClockFence(ctx, s, conn, params.TenantID, params.SessionID, params.ExpectedRevertClock, func() (TopLevelIndexPage, error) {
 		return s.fetchTopLevelPage(ctx, conn, params, limit)
 	})
+}
+
+func (s *Store) finalizeSettledBatchTx(ctx context.Context, tx db.Tx, params SettlePendingToolsParams, session domain.Session, res AppendCommitGroupResult) error {
+	if err := s.finalizeBatchIntentsTx(ctx, tx, params.TenantID, params.SessionID, session.RevertClock, res, params.TrailingCommits, params.Now); err != nil {
+		return err
+	}
+	if res.AlreadyCommitted {
+		return nil
+	}
+	return s.recordSubagentCompletedTx(ctx, tx, params.TenantID, params.SessionID, &session, res.Records, params.Now)
 }
 
 func (s *Store) appendCommitGroupWithLock(ctx context.Context, conn raw.DBTX, params AppendCommitGroupParams) (AppendCommitGroupResult, error) {

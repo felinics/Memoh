@@ -1239,10 +1239,13 @@ export function useChatTurn(
     saved.stage !== 'tool_pending' &&
     saved.stage !== 'await_pending';
 
+  const isSubagent = saved?.sessionType === 'subagent' || !!saved?.parentConversationId?.trim();
+  const canAnswerAsk = !isSubagent && !busy && !!saved?.turnClock;
+
   async function submitAskResponse(input: AskAnswerSubmission): Promise<void> {
     const binding = boundSignal();
     if (!onlineManager.isOnline()) throw new Error('Offline');
-    if (busy || submitting.current || !binding || !matchesHistory('submit') || !saved?.turnClock) {
+    if (!canAnswerAsk || submitting.current || !binding || !matchesHistory('submit')) {
       throw new Error('Cannot submit form in the current session state');
     }
     const append = !!saved.turnOpen;
@@ -1361,7 +1364,8 @@ export function useChatTurn(
     dismissHistoryActionError: () => setHistoryActionError(null),
     submitAskResponse,
     pendingAsks: saved?.pendingAsks ?? emptyPendingAsks,
-    canAnswerAsk: !busy && !!saved?.turnClock,
+    isSubagent,
+    canAnswerAsk,
     appending:
       submission.isPending &&
       submission.variables.action.case === 'input' &&

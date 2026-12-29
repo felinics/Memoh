@@ -73,10 +73,11 @@ func anchorEventContent(record domain.CommitRecord) op.ItemContent {
 		}
 	case domain.SubagentCreatedPayload:
 		return op.SubagentEvent{
-			Kind:       op.SubagentEventCreated,
-			SubagentID: p.SubagentID.String(),
-			ChildName:  p.ChildName,
-			Role:       p.Role,
+			Kind:                op.SubagentEventCreated,
+			SubagentID:          p.SubagentID.String(),
+			ChildConversationID: p.ChildConversationID,
+			ChildName:           p.ChildName,
+			Role:                p.Role,
 		}
 	case domain.SubagentCompletedPayload:
 		kind := op.SubagentEventCompleted
@@ -84,15 +85,19 @@ func anchorEventContent(record domain.CommitRecord) op.ItemContent {
 			kind = op.SubagentEventFailed
 		}
 		return op.SubagentEvent{
-			Kind:       kind,
-			SubagentID: p.SubagentID.String(),
-			Summary:    p.Summary,
+			Kind:                kind,
+			SubagentID:          p.SubagentID.String(),
+			ChildConversationID: p.ChildConversationID,
+			ChildName:           p.ChildName,
+			Summary:             p.Summary,
 		}
 	case domain.SubagentAskPayload:
 		return op.SubagentEvent{
-			Kind:       op.SubagentEventAsk,
-			SubagentID: p.SubagentID.String(),
-			AskID:      p.AskID,
+			Kind:                op.SubagentEventAsk,
+			SubagentID:          p.SubagentID.String(),
+			ChildConversationID: p.ChildConversationID,
+			ChildName:           p.ChildName,
+			AskID:               p.AskID,
 		}
 	case domain.CompactionRejectedPayload:
 		return op.CompactionRejected{Reason: p.Reason}

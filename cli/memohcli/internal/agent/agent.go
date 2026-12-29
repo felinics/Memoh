@@ -18,6 +18,9 @@ import (
 const (
 	maxFileInputBytes    = 256 << 10
 	flagAgent            = "agent"
+	flagMessage          = "message"
+	flagFile             = "file"
+	flagModel            = "model"
 	flagResume           = "resume"
 	flagRevertClock      = "revert-clock"
 	flagMessageID        = "message-id"
@@ -31,21 +34,13 @@ const (
 
 // NewCommand builds the Kodex-aligned agent command group.
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
-	observeClient := func(ctx context.Context, inv *clikit.Invocation) (agentsessionv1connect.AgentObservationServiceClient, error) {
-		rpc, err := rt.RPC(ctx, inv, true)
-		if err != nil {
-			return nil, err
-		}
-		return agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()), nil
-	}
-	readOnlyAuth := clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true})
-
 	cmd := &clikit.Command{
 		Name:  flagAgent,
 		Short: "Inspect and control agent conversations",
 	}
 	cmd.Add(
-		clikit.Unary("list", "List conversations", observeClient, agentsessionv1connect.AgentObservationServiceClient.ListConversations, readOnlyAuth),
+		listCommand(rt),
+		spawnCommand(rt),
 		statusCommand(rt),
 		readCommand(rt),
 		indexCommand(rt),
@@ -60,11 +55,207 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		}),
 		resumeCommand(rt),
 		stopCommand(rt),
+		throwCommand(rt),
 		compactCommand(rt),
 		revertCommand(rt),
 		forkCommand(rt),
 	)
 	return cmd
+}
+
+func listCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "list",
+		Short: "List conversations or direct child subagents",
+		Flags: []clikit.FlagSpec{
+			{Name: "parent", Type: clikit.FlagString, Description: "Parent conversation UUID (lists direct child subagents when set)"},
+			{Name: "include-archived", Type: clikit.FlagBool, Description: "Include archived conversations"},
+			{Name: "page-size", Type: clikit.FlagInt32, Description: "Maximum items per page"},
+			{Name: "page-token", Type: clikit.FlagString, Description: "Opaque pagination token"},
+		},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			req := &agentsessionv1.ListConversationsRequest{
+				PageSize:        inv.Int32("page-size"),
+				PageToken:       inv.String("page-token"),
+				IncludeArchived: inv.Bool("include-archived"),
+			}
+			if parent := strings.TrimSpace(inv.String("parent")); parent != "" {
+				req.ParentConversationId = &parent
+			}
+			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).ListConversations(ctx, req)
+			if err != nil {
+				return err
+			}
+			rows := make([][]string, 0, len(res.GetItems()))
+			for _, item := range res.GetItems() {
+				status := "idle"
+				if item.GetTurnOpen() {
+					status = "running"
+				} else if item.GetWaiting() {
+					status = "waiting"
+				}
+				rows = append(rows, []string{
+					item.GetConversationId(),
+					item.GetSessionType(),
+					item.GetTitle(),
+					status,
+					strconv.FormatInt(int64(item.GetChildCount()), 10),
+				})
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Table{
+					Columns: []string{"CONVERSATION_ID", "TYPE", "TITLE", "STATUS", "CHILDREN"},
+					Rows:    rows,
+				},
+			})
+		},
+	}
+}
+
+func spawnCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "spawn",
+		Short: "Spawn a direct child subagent under a parent conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: "parent", Short: "p", Type: clikit.FlagString, Required: true, Description: "Parent conversation UUID"},
+			{Name: "name", Type: clikit.FlagString, Required: true, Description: "Subagent display name"},
+			{Name: "role", Type: clikit.FlagString, Description: "Optional subagent role label"},
+			{Name: flagMessage, Short: "m", Type: clikit.FlagString, Description: "Delegated task prompt"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read delegated task prompt from file"},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: "Optional caller-assigned child conversation UUID"},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
+			{Name: "provider", Type: clikit.FlagString, Description: "Override LLM or ACP provider ID"},
+			{Name: flagModel, Type: clikit.FlagString, Description: "Override model ID"},
+			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Override reasoning effort"},
+			{Name: "service-tier", Type: clikit.FlagString, Description: "Override service tier"},
+			{Name: "workspace", Type: clikit.FlagString, Description: "Override workspace ID"},
+			{Name: "workdir", Type: clikit.FlagString, Description: "Override working directory"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runSpawnSubagent(ctx, rt, inv)
+		},
+	}
+}
+
+func runSpawnSubagent(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	text, err := readMessageInput(inv)
+	if err != nil {
+		return err
+	}
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	req := buildSpawnSubagentRequest(inv, text)
+	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SpawnSubagent(ctx, req)
+	if err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: fieldConversationID, Value: res.GetConversationId()},
+			{Key: "session_id", Value: res.GetSessionId()},
+			{Key: "parent_conversation_id", Value: res.GetParentConversationId()},
+			{Key: "root_conversation_id", Value: res.GetRootConversationId()},
+			{Key: "message_id", Value: res.GetMessageId()},
+			{Key: "completion_event_id", Value: res.GetCompletionEventId()},
+		},
+	})
+}
+
+func buildSpawnSubagentRequest(inv *clikit.Invocation, text string) *agentsessionv1.SpawnSubagentRequest {
+	req := &agentsessionv1.SpawnSubagentRequest{
+		ParentConversationId: strings.TrimSpace(inv.String("parent")),
+		ConversationId:       strings.TrimSpace(inv.String(flagAgent)),
+		MessageId:            strings.TrimSpace(inv.String(flagMessageID)),
+		Name:                 strings.TrimSpace(inv.String("name")),
+		Role:                 strings.TrimSpace(inv.String("role")),
+		Text:                 text,
+	}
+	if v := strings.TrimSpace(inv.String("provider")); v != "" {
+		req.ProviderId = &v
+	}
+	if v := strings.TrimSpace(inv.String(flagModel)); v != "" {
+		req.Model = &v
+	}
+	if inv.FlagSet("reasoning-effort") {
+		v := strings.TrimSpace(inv.String("reasoning-effort"))
+		req.ReasoningEffort = &v
+	}
+	if inv.FlagSet("service-tier") {
+		v := strings.TrimSpace(inv.String("service-tier"))
+		req.ServiceTier = &v
+	}
+	if v := strings.TrimSpace(inv.String("workspace")); v != "" {
+		req.WorkspaceId = &v
+	}
+	if v := strings.TrimSpace(inv.String("workdir")); v != "" {
+		req.WorkingDirectory = &v
+	}
+	return req
+}
+
+func throwCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "throw",
+		Short: "Fail an active turn explicitly with a failure reason",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
+			{Name: flagMessage, Short: "m", Type: clikit.FlagString, Description: "Failure reason text"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read failure reason text from file"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			reason, err := readMessageInput(inv)
+			if err != nil {
+				return err
+			}
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			convID := inv.String(flagAgent)
+			stRes, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+				ConversationId: convID,
+			})
+			if err != nil {
+				return err
+			}
+			st := stRes.GetState()
+			req := &agentsessionv1.StopTurnRequest{
+				ConversationId: convID,
+				FailureMessage: &reason,
+			}
+			if st.GetActiveMessageId() != "" {
+				req.MessageId = st.GetActiveMessageId()
+			} else {
+				req.TargetTurn = &agentsessionv1.SessionTurnTarget{
+					RevertClock: st.GetRevertClock(),
+					TurnClock:   st.GetTurnClock(),
+				}
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversationID, Value: convID},
+					{Key: "status", Value: "failure_requested"},
+					{Key: "failure_message", Value: reason},
+				},
+			})
+		},
+	}
 }
 
 func statusCommand(rt *runtime.Runtime) *clikit.Command {
@@ -91,6 +282,10 @@ func statusCommand(rt *runtime.Runtime) *clikit.Command {
 				Data: res,
 				View: clikit.Fields{
 					{Key: fieldConversationID, Value: inv.String(flagAgent)},
+					{Key: "session_type", Value: st.GetSessionType()},
+					{Key: "parent_conversation_id", Value: st.GetParentConversationId()},
+					{Key: "root_conversation_id", Value: st.GetRootConversationId()},
+					{Key: "title", Value: st.GetTitle()},
 					{Key: "turn_clock", Value: strconv.FormatInt(st.GetTurnClock(), 10)},
 					{Key: "revert_clock", Value: strconv.FormatInt(st.GetRevertClock(), 10)},
 					{Key: "head_commit_index", Value: strconv.FormatInt(st.GetHeadCommitIndex(), 10)},
@@ -561,8 +756,8 @@ func textControlCommand(rt *runtime.Runtime, name, short, msgDesc string, setAct
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
 			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
-			{Name: "message", Type: clikit.FlagString, Description: msgDesc},
-			{Name: "file", Type: clikit.FlagString, Description: "Read text from a local file"},
+			{Name: flagMessage, Type: clikit.FlagString, Description: msgDesc},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read text from a local file"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -710,19 +905,19 @@ func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocat
 }
 
 func readMessageInput(inv *clikit.Invocation) (string, error) {
-	hasMsg := inv.FlagSet("message")
-	hasFile := inv.FlagSet("file")
+	hasMsg := inv.FlagSet(flagMessage)
+	hasFile := inv.FlagSet(flagFile)
 	if hasMsg == hasFile {
 		return "", clikit.Usagef("pass exactly one of --message or --file")
 	}
 	if hasMsg {
-		v := inv.String("message")
+		v := inv.String(flagMessage)
 		if strings.TrimSpace(v) == "" {
 			return "", clikit.Usagef("--message must not be empty")
 		}
 		return v, nil
 	}
-	data, err := os.ReadFile(inv.String("file"))
+	data, err := os.ReadFile(inv.String(flagFile))
 	if err != nil {
 		return "", clikit.Usagef("read --file: %v", err)
 	}

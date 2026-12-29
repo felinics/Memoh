@@ -79,7 +79,7 @@ SET turn_clock = s.turn_clock + 1,
     updated_at = $5
 WHERE s.tenant_id = $6
   AND s.id = $7
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 `
 
 type AdvanceTurnParams struct {
@@ -123,6 +123,9 @@ func (q *Queries) AdvanceTurn(ctx context.Context, db DBTX, arg AdvanceTurnParam
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -274,7 +277,7 @@ SET revert_clock = revert_clock + 1,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 `
 
 type BumpRevertClockParams struct {
@@ -306,6 +309,9 @@ func (q *Queries) BumpRevertClock(ctx context.Context, db DBTX, arg BumpRevertCl
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -354,7 +360,7 @@ SET pending_dispatch_source = CASE WHEN s.lease_token_hash = $1 THEN s.pending_d
     lease_token_hash = $1
 WHERE s.tenant_id = $2
   AND s.id = $3
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 `
 
 type ClaimSessionLeaseParams struct {
@@ -386,6 +392,9 @@ func (q *Queries) ClaimSessionLease(ctx context.Context, db DBTX, arg ClaimSessi
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -506,7 +515,7 @@ VALUES (
     $8,
     $8
 )
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 `
 
 type CreateSessionParams struct {
@@ -552,6 +561,9 @@ func (q *Queries) CreateSession(ctx context.Context, db DBTX, arg CreateSessionP
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -584,7 +596,7 @@ WITH created AS (
         $8,
         $8
     )
-    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+    RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 ),
 batch AS (
     SELECT
@@ -619,7 +631,7 @@ inserted_commits AS (
     FROM created AS c
     CROSS JOIN batch AS b
 )
-SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+SELECT id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 FROM created
 `
 
@@ -659,6 +671,9 @@ type CreateSessionWithInitialCommitsRow struct {
 	AskClock               int64
 	Title                  string
 	ArchivedAt             *time.Time
+	SessionType            string
+	ParentSessionID        *uuid.UUID
+	RootSessionID          *uuid.UUID
 }
 
 func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, arg CreateSessionWithInitialCommitsParams) (CreateSessionWithInitialCommitsRow, error) {
@@ -698,6 +713,9 @@ func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, 
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -1227,6 +1245,11 @@ SELECT
     s.system_origin_turn_clock,
     s.completion_seq,
     s.completion_reset_pending,
+    s.session_type,
+    s.parent_session_id,
+    s.root_session_id,
+    s.title,
+    s.conversation_id,
     COALESCE((
         SELECT c.commit_index
         FROM public.agent_session_commits AS c
@@ -1268,6 +1291,11 @@ type GetSessionRow struct {
 	SystemOriginTurnClock  *int64
 	CompletionSeq          int64
 	CompletionResetPending bool
+	SessionType            string
+	ParentSessionID        *uuid.UUID
+	RootSessionID          *uuid.UUID
+	Title                  string
+	ConversationID         *uuid.UUID
 	HeadCommitIndex        int64
 	MainTrackCommitIndex   int64
 }
@@ -1288,6 +1316,11 @@ func (q *Queries) GetSession(ctx context.Context, db DBTX, arg GetSessionParams)
 		&i.SystemOriginTurnClock,
 		&i.CompletionSeq,
 		&i.CompletionResetPending,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
+		&i.Title,
+		&i.ConversationID,
 		&i.HeadCommitIndex,
 		&i.MainTrackCommitIndex,
 	)
@@ -1677,8 +1710,19 @@ WITH session_row AS MATERIALIZED (
         s.turn_open,
         s.commit_seq,
         s.created_at,
-        s.updated_at
+        s.updated_at,
+        s.session_type,
+        s.parent_session_id,
+        s.root_session_id,
+        s.title,
+        s.conversation_id,
+        p.conversation_id AS parent_conversation_id,
+        r.conversation_id AS root_conversation_id
     FROM public.agent_sessions AS s
+    LEFT JOIN public.agent_sessions AS p
+      ON p.tenant_id = s.tenant_id AND p.id = s.parent_session_id
+    LEFT JOIN public.agent_sessions AS r
+      ON r.tenant_id = s.tenant_id AND r.id = s.root_session_id
     WHERE s.tenant_id = $1
       AND s.id = $2
 ),
@@ -1748,6 +1792,13 @@ session_meta AS MATERIALIZED (
         sr.commit_seq,
         sr.created_at,
         sr.updated_at,
+        sr.session_type,
+        sr.parent_session_id,
+        sr.root_session_id,
+        sr.title,
+        sr.conversation_id,
+        sr.parent_conversation_id,
+        sr.root_conversation_id,
         hf.head_commit_index,
         CASE
             WHEN hf.head_commit_index = 0 THEN 0::bigint
@@ -1930,7 +1981,15 @@ SELECT
     0::bigint AS commit_index,
     0::int AS part_index,
     ''::text AS commit_type,
-    '{}'::jsonb AS payload,
+    jsonb_build_object(
+        'session_type', sm.session_type,
+        'title', sm.title,
+        'conversation_id', sm.conversation_id,
+        'parent_session_id', sm.parent_session_id,
+        'root_session_id', sm.root_session_id,
+        'parent_conversation_id', sm.parent_conversation_id,
+        'root_conversation_id', sm.root_conversation_id
+    ) AS payload,
     NULL::text AS source_event_id,
     sm.created_at,
     sm.revert_clock,
@@ -4316,7 +4375,10 @@ SELECT
     s.completion_reset_pending,
     s.ask_clock,
     s.title,
-    s.archived_at
+    s.archived_at,
+    s.session_type,
+    s.parent_session_id,
+    s.root_session_id
 FROM public.agent_sessions AS s
 WHERE s.tenant_id = $1
   AND s.id = $2
@@ -4351,6 +4413,9 @@ func (q *Queries) LockSessionForWrite(ctx context.Context, db DBTX, arg LockSess
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }
@@ -4504,7 +4569,7 @@ SET turn_open = false,
     updated_at = $2
 WHERE s.tenant_id = $3
   AND s.id = $4
-RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at
+RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 `
 
 type StopTurnParams struct {
@@ -4542,6 +4607,9 @@ func (q *Queries) StopTurn(ctx context.Context, db DBTX, arg StopTurnParams) (Ag
 		&i.AskClock,
 		&i.Title,
 		&i.ArchivedAt,
+		&i.SessionType,
+		&i.ParentSessionID,
+		&i.RootSessionID,
 	)
 	return i, err
 }

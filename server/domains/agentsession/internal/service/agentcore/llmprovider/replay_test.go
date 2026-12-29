@@ -1764,7 +1764,7 @@ func TestProjectSnapshotLifetimeAndProjection(t *testing.T) {
 			want = strings.Replace(
 				want,
 				"- End your turn only when work is complete",
-				"- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n- End your turn only when work is complete",
+				"- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`, and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`.\n- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n- End your turn only when work is complete",
 				1,
 			)
 		}

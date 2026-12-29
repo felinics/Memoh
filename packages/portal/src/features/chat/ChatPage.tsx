@@ -1,7 +1,7 @@
 import { isApiErrorCode } from '@memoh/api-sdk';
 import { Button, IconButton, Textarea, cn, composerSurfaceClass } from '@memoh/ui';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Minimize2, Paperclip, Play, Plus, Settings2, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Bot, Minimize2, Paperclip, Play, Plus, Settings2, Square, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -33,6 +33,7 @@ import {
 import type { ChatSessions } from './ChatSessions';
 import { ChatStatusMetrics } from './ChatStatusMetrics';
 import { ChatTranscript } from './ChatTranscript';
+import { SubagentStrip, useSubagentChildren } from './SubagentWidgets';
 import { useChatWorkspace } from './ChatWorkspace';
 import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
 import { chatClient, initializationFailed } from './chatHistory';
@@ -261,7 +262,20 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   }
 
   const directoryEntry = chats.directory.byId.get(session.conversationId);
-  const headerTitle = directoryEntry?.title?.trim() || directoryEntry?.preview?.trim() || m.chat_nav_label();
+  const { isSubagent } = turn;
+  const showPendingAsk = !targetInvalid && !!saved && turn.pendingAsks.length > 0;
+  const parentConversationId = saved?.parentConversationId?.trim() ?? '';
+  const headerTitle =
+    saved?.title?.trim() || directoryEntry?.title?.trim() || directoryEntry?.preview?.trim() || m.chat_nav_label();
+  const hasSubagentEvents =
+    turn.stableItems.some((item) => item.content.case === 'subagentEvent') ||
+    turn.tailItems.some((item) => item.content.case === 'subagentEvent');
+  const subagentsQuery = useSubagentChildren(
+    session,
+    session.conversationId,
+    !hiddenTarget && !!saved && ((directoryEntry?.childCount ?? 0) > 0 || hasSubagentEvents),
+  );
+  const subagents = subagentsQuery.data ?? [];
   const showIdleControls =
     !targetInvalid &&
     !activeReturn &&
@@ -471,14 +485,36 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   return (
     <section className="flex h-full min-h-0 flex-col bg-page text-ink">
       <header className="flex shrink-0 items-center justify-between gap-2 px-4 py-3 sm:px-6">
-        <h1 className="truncate text-[16px] font-medium tracking-[-0.02em]" dir="auto">
-          {headerTitle}
-        </h1>
+        <div className="flex min-w-0 items-center gap-2">
+          {isSubagent && parentConversationId && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => select(parentConversationId)}
+              data-testid="subagent-back-to-parent"
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              {m.chat_subagent_backToParent()}
+            </Button>
+          )}
+          {isSubagent && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+              <Bot size={11} aria-hidden="true" />
+              {m.chat_subagent_badge()}
+            </span>
+          )}
+          <h1 className="truncate text-[16px] font-medium tracking-[-0.02em]" dir="auto">
+            {headerTitle}
+          </h1>
+        </div>
         <Button size="sm" variant="secondary" onClick={() => select()}>
           <Plus size={15} aria-hidden="true" />
           {m.chat_turn_new()}
         </Button>
       </header>
+      {!hiddenTarget && !activeReturn && subagents.length > 0 && (
+        <SubagentStrip items={subagents} onSelect={(id) => select(id)} />
+      )}
       <ChatTranscript
         session={session}
         revertClock={activeReturn ? activeReturn.revertClock : hiddenTarget ? 0n : (saved?.revertClock ?? 0n)}
@@ -506,6 +542,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
           const newId = await turn.forkConversation(targetIndex);
           if (newId) select(newId);
         }}
+        onSelectConversation={(id) => select(id)}
       >
         {hiddenTarget ? (
           history.isError ? (
@@ -640,7 +677,21 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
           <ModelStatus target={target} bound={!!fixed} />
         )}
         {!targetInvalid && fixed && needsProvider && manageProviders}
-        {!targetInvalid && !activeReturn && !replacing && !!saved && turn.pendingAsks.length > 0 && (
+        {showPendingAsk && isSubagent && (
+          <div
+            data-testid="subagent-pending-ask-notice"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-ink"
+          >
+            <span>{m.chat_subagent_pendingAskNotice()}</span>
+            {parentConversationId && (
+              <Button size="xs" variant="secondary" onClick={() => select(parentConversationId)}>
+                <ArrowLeft size={13} aria-hidden="true" />
+                {m.chat_subagent_backToParent()}
+              </Button>
+            )}
+          </div>
+        )}
+        {showPendingAsk && !isSubagent && (
           <ChatAskForm
             pendingAsks={turn.pendingAsks}
             revertClock={saved.revertClock}

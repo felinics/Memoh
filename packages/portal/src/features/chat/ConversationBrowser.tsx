@@ -13,7 +13,20 @@ import {
   cn,
 } from '@memoh/ui';
 import { focusManager, useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, Clock, Copy, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  GitBranch,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { observationClient } from '#shared/api/clients';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
@@ -33,6 +46,7 @@ import {
   type ChatSession,
   type DirectoryItem,
 } from './chatHistory';
+import { SubagentStatusBadge, useSubagentChildren } from './SubagentWidgets';
 
 // Loading older pages or finishing a slow refresh says nothing about when the head was read.
 function firstPageStart(data?: InfiniteData<{ startedAt: number }>) {
@@ -102,7 +116,7 @@ export function useConversationDirectory(
     if (remaining > 0) {
       delay = Math.max(directoryRefreshInterval, Math.min(delay, remaining));
     } else if (!visible) return undefined;
-    else if (!data.pages.some((page) => page.items.some((item) => item.turnOpen))) {
+    else if (!data.pages.some((page) => page.items.some((item) => item.turnOpen || (item.activeChildCount ?? 0) > 0))) {
       if (!data.pages.some((page) => page.items.some((item) => item.waiting))) return undefined;
       delay *= 4;
     }
@@ -145,6 +159,7 @@ export function ConversationBrowser({ conversationID, directory, onSelect, onDel
   const [deleting, setDeleting] = useState<{ id: string; label: string } | null>(null);
   const [mutating, setMutating] = useState(false);
   const [mutationError, setMutationError] = useState<unknown>(null);
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
   const remote = useMemo(() => {
     const today = new Date(dataUpdatedAt).toDateString();
     const clock = new Intl.DateTimeFormat(locale, { timeStyle: 'short' });
@@ -159,7 +174,16 @@ export function ConversationBrowser({ conversationID, directory, onSelect, onDel
   const local = [];
   for (const [conversationId, { preview }] of provisional) {
     if (byId.has(conversationId) || !preview.trim()) continue;
-    const item = { conversationId, preview, title: '', turnOpen: false, waiting: false, archivedAt: undefined };
+    const item = {
+      conversationId,
+      preview,
+      title: '',
+      turnOpen: false,
+      waiting: false,
+      archivedAt: undefined,
+      childCount: 0,
+      activeChildCount: 0,
+    };
     local.push({ item, updated: undefined, time: undefined, persisted: false });
   }
   const rows = [...local, ...remote];
@@ -271,105 +295,148 @@ export function ConversationBrowser({ conversationID, directory, onSelect, onDel
           const selected = item.conversationId === conversationID;
           const displayLabel = conversationDisplayTitle(item);
           const isArchived = !!item.archivedAt;
-          const canDelete = !item.turnOpen && !item.waiting;
+          const childCount = item.childCount ?? 0;
+          const activeChildCount = item.activeChildCount ?? 0;
+          const expanded = !!expandedParents[item.conversationId];
+          const canDelete = !item.turnOpen && !item.waiting && activeChildCount === 0;
           return (
-            <li key={item.conversationId} className="group relative flex items-center">
-              <button
-                type="button"
-                aria-current={selected ? 'true' : undefined}
-                className={cn(
-                  'flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-item px-2.5 text-left text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset max-md:h-11',
-                  persisted && 'pr-8',
-                  selected
-                    ? 'bg-rail-selected font-medium text-ink'
-                    : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
-                )}
-                onClick={() => {
-                  if (currentTenant(principal)) onSelect(item.conversationId);
-                }}
-              >
-                {item.turnOpen ? (
-                  <span className="size-1.5 shrink-0 rounded-full bg-accent" title={m.chat_history_active()}>
-                    <span className="sr-only">{m.chat_history_active()}</span>
-                  </span>
-                ) : item.waiting ? (
-                  <span className="inline-flex shrink-0 items-center text-ink-3" title={m.chat_history_waiting()}>
-                    <Clock size={12} aria-hidden="true" />
-                    <span className="sr-only">{m.chat_history_waiting()}</span>
-                  </span>
-                ) : null}
-                <span dir="auto" className="min-w-0 flex-1 truncate">
-                  {displayLabel}
-                </span>
-                {isArchived && (
-                  <span className="shrink-0 rounded bg-hover px-1 py-0.5 text-[10px] font-normal text-ink-3">
-                    {m.chat_session_archived()}
-                  </span>
-                )}
-                {updated && (
-                  <time
-                    className="shrink-0 text-xs font-normal text-ink-3 tabular-nums"
-                    dateTime={updated.toISOString()}
-                    title={updated.toLocaleString(locale)}
+            <li key={item.conversationId} className="space-y-0.5">
+              <div className="group relative flex items-center">
+                {childCount > 0 && (
+                  <button
+                    type="button"
+                    aria-label={m.chat_subagent_expandChildren()}
+                    aria-expanded={expanded}
+                    onClick={() =>
+                      setExpandedParents((prev) => ({ ...prev, [item.conversationId]: !prev[item.conversationId] }))
+                    }
+                    className="mr-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-ink-3 hover:bg-rail-hover hover:text-ink"
                   >
-                    {time}
-                  </time>
+                    {expanded ? (
+                      <ChevronDown size={13} aria-hidden="true" />
+                    ) : (
+                      <ChevronRight size={13} aria-hidden="true" />
+                    )}
+                  </button>
                 )}
-              </button>
-              {persisted && (
-                <div className="absolute right-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
-                  <Menu>
-                    <MenuTrigger
-                      render={
-                        <IconButton quiet size="xs" label={m.chat_session_menu()} className="hover:bg-rail-hover">
-                          <MoreHorizontal size={14} aria-hidden="true" />
-                        </IconButton>
-                      }
-                    />
-                    <MenuContent align="end" className="w-44">
-                      <MenuItem
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(item.conversationId);
-                        }}
-                      >
-                        <Copy size={13} aria-hidden="true" />
-                        {m.chat_session_copyId()}
-                      </MenuItem>
-                      <MenuItem
-                        onClick={() => {
-                          setMutationError(null);
-                          setRenaming({ id: item.conversationId, title: item.title ?? '' });
-                        }}
-                      >
-                        <Pencil size={13} aria-hidden="true" />
-                        {m.chat_session_rename()}
-                      </MenuItem>
-                      <MenuItem
-                        disabled={mutating}
-                        onClick={() => void toggleArchive(item.conversationId, !isArchived)}
-                      >
-                        {isArchived ? (
-                          <ArchiveRestore size={13} aria-hidden="true" />
-                        ) : (
-                          <Archive size={13} aria-hidden="true" />
-                        )}
-                        {isArchived ? m.chat_session_unarchive() : m.chat_session_archive()}
-                      </MenuItem>
-                      <MenuItem
-                        disabled={!canDelete || mutating}
-                        className="text-danger"
-                        onClick={() => {
-                          if (!canDelete) return;
-                          setMutationError(null);
-                          setDeleting({ id: item.conversationId, label: displayLabel });
-                        }}
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                        {m.chat_session_delete()}
-                      </MenuItem>
-                    </MenuContent>
-                  </Menu>
-                </div>
+                <button
+                  type="button"
+                  aria-current={selected ? 'true' : undefined}
+                  className={cn(
+                    'flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-item px-2.5 text-left text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset max-md:h-11',
+                    childCount > 0 && 'pl-1.5',
+                    persisted && 'pr-8',
+                    selected
+                      ? 'bg-rail-selected font-medium text-ink'
+                      : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
+                  )}
+                  onClick={() => {
+                    if (currentTenant(principal)) onSelect(item.conversationId);
+                  }}
+                >
+                  {item.turnOpen ? (
+                    <span className="size-1.5 shrink-0 rounded-full bg-accent" title={m.chat_history_active()}>
+                      <span className="sr-only">{m.chat_history_active()}</span>
+                    </span>
+                  ) : item.waiting ? (
+                    <span className="inline-flex shrink-0 items-center text-ink-3" title={m.chat_history_waiting()}>
+                      <Clock size={12} aria-hidden="true" />
+                      <span className="sr-only">{m.chat_history_waiting()}</span>
+                    </span>
+                  ) : null}
+                  <span dir="auto" className="min-w-0 flex-1 truncate">
+                    {displayLabel}
+                  </span>
+                  {childCount > 0 && (
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                        activeChildCount > 0 ? 'bg-accent/15 text-accent' : 'bg-hover text-ink-3',
+                      )}
+                      title={m.chat_subagent_listLabel({ count: childCount.toString() })}
+                    >
+                      <GitBranch size={9} aria-hidden="true" />
+                      {childCount}
+                    </span>
+                  )}
+                  {isArchived && (
+                    <span className="shrink-0 rounded bg-hover px-1 py-0.5 text-[10px] font-normal text-ink-3">
+                      {m.chat_session_archived()}
+                    </span>
+                  )}
+                  {updated && (
+                    <time
+                      className="shrink-0 text-xs font-normal text-ink-3 tabular-nums"
+                      dateTime={updated.toISOString()}
+                      title={updated.toLocaleString(locale)}
+                    >
+                      {time}
+                    </time>
+                  )}
+                </button>
+                {persisted && (
+                  <div className="absolute right-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100">
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <IconButton quiet size="xs" label={m.chat_session_menu()} className="hover:bg-rail-hover">
+                            <MoreHorizontal size={14} aria-hidden="true" />
+                          </IconButton>
+                        }
+                      />
+                      <MenuContent align="end" className="w-44">
+                        <MenuItem
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(item.conversationId);
+                          }}
+                        >
+                          <Copy size={13} aria-hidden="true" />
+                          {m.chat_session_copyId()}
+                        </MenuItem>
+                        <MenuItem
+                          onClick={() => {
+                            setMutationError(null);
+                            setRenaming({ id: item.conversationId, title: item.title ?? '' });
+                          }}
+                        >
+                          <Pencil size={13} aria-hidden="true" />
+                          {m.chat_session_rename()}
+                        </MenuItem>
+                        <MenuItem
+                          disabled={mutating}
+                          onClick={() => void toggleArchive(item.conversationId, !isArchived)}
+                        >
+                          {isArchived ? (
+                            <ArchiveRestore size={13} aria-hidden="true" />
+                          ) : (
+                            <Archive size={13} aria-hidden="true" />
+                          )}
+                          {isArchived ? m.chat_session_unarchive() : m.chat_session_archive()}
+                        </MenuItem>
+                        <MenuItem
+                          disabled={!canDelete || mutating}
+                          className="text-danger"
+                          onClick={() => {
+                            if (!canDelete) return;
+                            setMutationError(null);
+                            setDeleting({ id: item.conversationId, label: displayLabel });
+                          }}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          {m.chat_session_delete()}
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  </div>
+                )}
+              </div>
+              {childCount > 0 && expanded && (
+                <SidebarSubagentList
+                  principal={principal}
+                  parentConversationId={item.conversationId}
+                  selectedConversationId={conversationID}
+                  onSelect={onSelect}
+                />
               )}
             </li>
           );
@@ -454,5 +521,56 @@ export function ConversationBrowser({ conversationID, directory, onSelect, onDel
         </Button>
       ) : null}
     </section>
+  );
+}
+
+function SidebarSubagentList({
+  principal,
+  parentConversationId,
+  selectedConversationId,
+  onSelect,
+}: {
+  principal: { tenantId: string; userId: string };
+  parentConversationId: string;
+  selectedConversationId: string;
+  onSelect: (conversationId: string) => void;
+}) {
+  const m = useMessages();
+  const query = useSubagentChildren(principal, parentConversationId, true);
+  if (query.isPending) {
+    return <p className="py-1 pl-7 text-[12px] text-ink-3">{m.common_loading()}</p>;
+  }
+  const children = query.data ?? [];
+  if (!children.length) return null;
+  return (
+    <ul className="space-y-0.5 border-l border-border/60 pl-2.5 ml-3" data-testid="sidebar-subagent-list">
+      {children.map((child) => {
+        const selected = child.conversationId === selectedConversationId;
+        const label = conversationDisplayTitle(child);
+        return (
+          <li key={child.conversationId}>
+            <button
+              type="button"
+              aria-current={selected ? 'true' : undefined}
+              onClick={() => {
+                if (currentTenant(principal)) onSelect(child.conversationId);
+              }}
+              className={cn(
+                'flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+                selected
+                  ? 'bg-rail-selected font-medium text-ink'
+                  : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
+              )}
+            >
+              <Bot size={12} className="shrink-0 text-ink-3" aria-hidden="true" />
+              <span dir="auto" className="min-w-0 flex-1 truncate">
+                {label}
+              </span>
+              <SubagentStatusBadge item={child} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

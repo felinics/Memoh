@@ -21,18 +21,23 @@ const (
 	askCreate = "create"
 	askWait   = "wait"
 	askGet    = "get"
+	askAnswer = "answer"
 	flagFile  = "--file"
 	flagWait  = "--wait"
 	flagMsgID = "--message-id"
+	flagAgent = "--agent"
+	flagRev   = "--expected-revert-clock"
 	askUsage  = "Usage: memoh ask create [--message-id <UUID>] (--json <AskForm> | --file <PATH>) [--wait]\n" +
 		"       memoh ask wait <id>\n" +
-		"       memoh ask get <id>\n" +
-		"       memoh ask list [--after <id>]\n"
+		"       memoh ask get (<id> | <child>:<id>)\n" +
+		"       memoh ask list [--agent <child>] [--after <id>]\n" +
+		"       memoh ask answer <child>:<id> (--json <AskResponse> | --file <PATH>) [--expected-revert-clock <N>]\n"
 	askHelp = askUsage +
 		"AskForm fields: {\"questions\":[{\"id\":\"q1\",\"header\":\"Topic\",\"question\":\"Continue?\"," +
 		"\"options\":[{\"label\":\"Yes\",\"description\":\"Proceed\"}],\"isMultiSelect\":false,\"isSecret\":false}]}\n" +
 		"Snake-case aliases `is_multi_select` and `is_secret` are also accepted.\n" +
 		`Example AskForm: {"questions":[{"id":"q1","question":"Continue?"}]}` + "\n" +
+		`Example AskResponse: {"answers":{"q1":{"answers":["Yes"],"user_note":"Proceed"}}}` + "\n" +
 		"Omit --message-id to auto-generate a UUIDv7, or reuse the original UUID and form to reconcile an uncertain outcome.\n" +
 		"Pass --wait on create, run `memoh ask wait <id>`, or pass the returned `resolved_event_id` to `await_event` to wait until the user answers. Secret answers are redacted.\n"
 )
@@ -42,12 +47,25 @@ type AskFunc func(context.Context, op.ManagedAskRequest) (op.ManagedAskResult, e
 
 type askItem struct {
 	AskID           string          `json:"ask_id"`
+	ConversationID  string          `json:"conversation_id,omitzero"`
+	SessionID       string          `json:"session_id,omitzero"`
+	ChildName       string          `json:"child_name,omitzero"`
+	RevertClock     *int64          `json:"revert_clock,omitzero"`
 	Status          string          `json:"status"`
 	ResolvedEventID string          `json:"resolved_event_id,omitzero"`
 	Form            *op.AskForm     `json:"form,omitzero"`
 	Response        *op.AskResponse `json:"response,omitzero"`
 	CreatedAt       time.Time       `json:"created_at,omitzero"`
 	AnsweredAt      time.Time       `json:"answered_at,omitzero"`
+}
+
+type askAnswerFlags struct {
+	rawJSON     string
+	hasJSON     bool
+	hasFile     bool
+	messageID   string
+	hasMsgID    bool
+	revertClock *int64
 }
 
 type askCreateFlags struct {
@@ -117,19 +135,33 @@ func parseAsk(args []string, stdin []byte) (op.ManagedAskRequest, int) {
 		return req, exitUsage
 	}
 	req.Action = args[0]
-	if req.Action != askCreate && len(stdin) != 0 {
+	if req.Action != askCreate && req.Action != askAnswer && len(stdin) != 0 {
 		return req, exitData
 	}
 	switch req.Action {
 	case askCreate:
 		return parseCreate(args[1:], stdin)
-	case askGet, askWait:
+	case askAnswer:
+		return parseAskAnswer(args[1:], stdin)
+	case askGet:
+		return parseAskGet(args[1:])
+	case askWait:
 		return parseAskByID(req.Action, args[1:])
 	case list:
 		return parseAskList(args[1:])
 	default:
 		return req, exitUsage
 	}
+}
+
+func parseAskGet(args []string) (op.ManagedAskRequest, int) {
+	if len(args) != 1 {
+		return op.ManagedAskRequest{}, exitUsage
+	}
+	if target, id, ok := parseChildAskRef(args[0]); ok {
+		return op.ManagedAskRequest{Action: askGet, Target: target, AskID: id}, 0
+	}
+	return parseAskByID(askGet, args)
 }
 
 func parseAskByID(action string, args []string) (op.ManagedAskRequest, int) {
@@ -144,17 +176,182 @@ func parseAskByID(action string, args []string) (op.ManagedAskRequest, int) {
 }
 
 func parseAskList(args []string) (op.ManagedAskRequest, int) {
-	if len(args) == 0 {
-		return op.ManagedAskRequest{Action: list}, 0
+	req := op.ManagedAskRequest{Action: list}
+	var hasAfter, hasAgent bool
+	for i := 0; i < len(args); i++ {
+		name, value, hasEq := strings.Cut(args[i], "=")
+		v, next, ok := flagValue(args, i, value, hasEq)
+		if !ok || strings.TrimSpace(v) == "" {
+			return op.ManagedAskRequest{}, exitUsage
+		}
+		switch name {
+		case "--after":
+			if hasAfter {
+				return op.ManagedAskRequest{}, exitUsage
+			}
+			after := positiveID(v)
+			if after == 0 && v != "0" {
+				return op.ManagedAskRequest{}, exitUsage
+			}
+			req.After, hasAfter = after, true
+		case flagAgent, "-a":
+			if hasAgent || !validChildTarget(v) {
+				return op.ManagedAskRequest{}, exitUsage
+			}
+			req.Target, hasAgent = v, true
+		default:
+			return op.ManagedAskRequest{}, exitUsage
+		}
+		i = next
 	}
-	if len(args) != 2 || args[0] != "--after" {
+	return req, 0
+}
+
+func parseChildAskRef(raw string) (string, int64, bool) {
+	target, rawID, ok := strings.Cut(raw, ":")
+	if !ok || !validChildTarget(target) {
+		return "", 0, false
+	}
+	id := positiveID(rawID)
+	if id == 0 {
+		return "", 0, false
+	}
+	return target, id, true
+}
+
+func validChildTarget(raw string) bool {
+	if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil() && id.String() == raw {
+		return true
+	}
+	return strings.HasPrefix(raw, "asess_") && len(raw) > len("asess_") && len(raw) <= 64
+}
+
+func parseAskAnswerFlags(flags []string) (askAnswerFlags, bool) {
+	var parsed askAnswerFlags
+	for i := 0; i < len(flags); i++ {
+		name, value, hasEq := strings.Cut(flags[i], "=")
+		v, next, flagOK := flagValue(flags, i, value, hasEq)
+		if !flagOK || strings.TrimSpace(v) == "" || !applyAskAnswerFlag(name, v, &parsed) {
+			return askAnswerFlags{}, false
+		}
+		i = next
+	}
+	return parsed, parsed.hasJSON != parsed.hasFile
+}
+
+func applyAskAnswerFlag(name, v string, parsed *askAnswerFlags) bool {
+	switch name {
+	case flagJSON:
+		if parsed.hasJSON {
+			return false
+		}
+		parsed.rawJSON, parsed.hasJSON = v, true
+	case flagFile:
+		if parsed.hasFile {
+			return false
+		}
+		parsed.hasFile = true
+	case flagMsgID:
+		if parsed.hasMsgID {
+			return false
+		}
+		parsed.messageID, parsed.hasMsgID = v, true
+	case flagRev:
+		if parsed.revertClock != nil {
+			return false
+		}
+		rev, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || rev < 0 || strconv.FormatInt(rev, 10) != v {
+			return false
+		}
+		parsed.revertClock = &rev
+	default:
+		return false
+	}
+	return true
+}
+
+func parseAskAnswer(args []string, stdin []byte) (op.ManagedAskRequest, int) {
+	if len(args) < 2 {
 		return op.ManagedAskRequest{}, exitUsage
 	}
-	after := positiveID(args[1])
-	if after == 0 && args[1] != "0" {
+	target, askID, ok := parseChildAskRef(args[0])
+	if !ok {
 		return op.ManagedAskRequest{}, exitUsage
 	}
-	return op.ManagedAskRequest{Action: list, After: after}, 0
+	parsed, ok := parseAskAnswerFlags(args[1:])
+	if !ok {
+		return op.ManagedAskRequest{}, exitUsage
+	}
+	if !parsed.hasFile && len(stdin) != 0 {
+		return op.ManagedAskRequest{}, exitData
+	}
+	raw := []byte(parsed.rawJSON)
+	if parsed.hasFile {
+		if !validFilePayload(stdin) {
+			return op.ManagedAskRequest{}, exitData
+		}
+		raw = stdin
+	}
+	messageID := parsed.messageID
+	if messageID == "" {
+		messageID = uuid.NewV7().String()
+	} else if id, err := uuid.Parse(messageID); err != nil || id == uuid.Nil() || id.String() != messageID {
+		return op.ManagedAskRequest{}, exitUsage
+	}
+	resp, ok := decodeAskResponse(raw)
+	if !ok {
+		return op.ManagedAskRequest{}, exitUsage
+	}
+	return op.ManagedAskRequest{
+		Action:              askAnswer,
+		Target:              target,
+		AskID:               askID,
+		MessageID:           messageID,
+		ExpectedRevertClock: parsed.revertClock,
+		Response:            &resp,
+	}, 0
+}
+
+func decodeAskResponse(raw []byte) (op.AskResponse, bool) {
+	type rawAnswer struct {
+		Answers   []string `json:"answers,omitzero"`
+		UserNote  *string  `json:"user_note,omitzero"`
+		UserNoteC *string  `json:"userNote,omitzero"`
+		Skipped   bool     `json:"skipped,omitzero"`
+	}
+	convert := func(m map[string]rawAnswer) (op.AskResponse, bool) {
+		if len(m) == 0 {
+			return op.AskResponse{}, false
+		}
+		out := op.AskResponse{Answers: make(map[string]op.QuestionAnswer, len(m))}
+		for k, v := range m {
+			if strings.TrimSpace(k) == "" || (v.UserNote != nil && v.UserNoteC != nil) {
+				return op.AskResponse{}, false
+			}
+			note := v.UserNote
+			if note == nil {
+				note = v.UserNoteC
+			}
+			out.Answers[k] = op.QuestionAnswer{
+				Answers:  v.Answers,
+				UserNote: note,
+				Skipped:  v.Skipped,
+			}
+		}
+		return out, true
+	}
+	var envelope struct {
+		Answers map[string]rawAnswer `json:"answers"`
+	}
+	if err := json.Unmarshal(raw, &envelope, json.RejectUnknownMembers(true)); err == nil && len(envelope.Answers) > 0 {
+		return convert(envelope.Answers)
+	}
+	var direct map[string]rawAnswer
+	if err := json.Unmarshal(raw, &direct, json.RejectUnknownMembers(true)); err == nil && len(direct) > 0 {
+		return convert(direct)
+	}
+	return op.AskResponse{}, false
 }
 
 func parseCreate(flags []string, stdin []byte) (op.ManagedAskRequest, int) {
@@ -305,6 +502,10 @@ func askOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bo
 		last = item.AskID
 		items = append(items, askItem{
 			AskID:           strconv.FormatInt(last, 10),
+			ConversationID:  item.ConversationID,
+			SessionID:       item.SessionID,
+			ChildName:       item.ChildName,
+			RevertClock:     item.RevertClock,
 			Status:          item.Status,
 			ResolvedEventID: item.ResolvedEventID,
 			Form:            item.Form,
@@ -312,6 +513,27 @@ func askOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bo
 			CreatedAt:       item.CreatedAt,
 			AnsweredAt:      item.AnsweredAt,
 		})
+	}
+	if req.Action == askAnswer {
+		if len(items) != 1 || result.ConversationID == "" {
+			return nil, false
+		}
+		b, err := json.Marshal(struct {
+			Status          string `json:"status"`
+			ConversationID  string `json:"conversation_id"`
+			AskID           string `json:"ask_id"`
+			MessageID       string `json:"message_id,omitzero"`
+			ResolvedEventID string `json:"resolved_event_id,omitzero"`
+			RevertClock     int64  `json:"revert_clock"`
+		}{
+			Status:          "admitted",
+			ConversationID:  result.ConversationID,
+			AskID:           items[0].AskID,
+			MessageID:       result.AnsweredMessageID,
+			ResolvedEventID: items[0].ResolvedEventID,
+			RevertClock:     result.RevertClock,
+		})
+		return b, err == nil && len(b) < toolipc.MaxStream
 	}
 	if req.Action != list {
 		return askSingleOutput(req, result, items, last)
@@ -344,16 +566,33 @@ func askPage(result op.ManagedAskResult, items []askItem, last int64) ([]byte, b
 		}
 		next = strconv.FormatInt(last, 10)
 	}
+	var childAsks []askItem
+	for _, ca := range result.ChildAsks {
+		childAsks = append(childAsks, askItem{
+			AskID:           strconv.FormatInt(ca.AskID, 10),
+			ConversationID:  ca.ConversationID,
+			SessionID:       ca.SessionID,
+			ChildName:       ca.ChildName,
+			RevertClock:     ca.RevertClock,
+			Status:          ca.Status,
+			ResolvedEventID: ca.ResolvedEventID,
+			Form:            ca.Form,
+			Response:        ca.Response,
+			CreatedAt:       ca.CreatedAt,
+			AnsweredAt:      ca.AnsweredAt,
+		})
+	}
 	b, err := json.Marshal(struct {
 		Items       []askItem `json:"items"`
+		ChildAsks   []askItem `json:"child_asks,omitzero"`
 		RevertClock int64     `json:"revert_clock"`
 		NextAfter   string    `json:"next_after,omitempty"`
-	}{items, result.RevertClock, next})
+	}{items, childAsks, result.RevertClock, next})
 	return b, err == nil && len(b) < toolipc.MaxStream
 }
 
 func unconfirmedAsk(action string) Result {
-	if action == askCreate {
+	if action == askCreate || action == askAnswer {
 		return Result{Stderr: []byte(toolipc.AskOutcomeUnknown), ExitCode: exitUnavailable}
 	}
 	return Unavailable()

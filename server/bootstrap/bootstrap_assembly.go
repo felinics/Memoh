@@ -322,6 +322,7 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	}
 	if cfgs.role != app.RoleClientConnector && !deps.DisableAgentWakeup && deps.Pool != nil && deps.Redis.Enabled() {
 		sessionDeps.CheckWorkspaceBinding = workspaceMod.CheckWorkspaceBinding
+		sessionDeps.CheckMemberWorkspaceBinding = workspaceMod.CheckMemberWorkspaceBinding
 	}
 	mod, err := assembleAgentSession(cfgs.llmRequests, sessionDeps, nil, deps.DisableAgentWakeup)
 	if err != nil {

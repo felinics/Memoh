@@ -27,6 +27,13 @@ const (
 	NoticeSystem
 )
 
+const (
+	// SessionTypeRoot identifies a top-level conversation session.
+	SessionTypeRoot SessionType = "root"
+	// SessionTypeSubagent identifies a delegated child subagent session.
+	SessionTypeSubagent SessionType = "subagent"
+)
+
 // CommitType constants store the index categories persisted in
 // public.agent_session_commits.commit_type, including fine-grained event subtypes
 // and legacy coarse parent categories preserved for historical rows.
@@ -397,6 +404,9 @@ type SessionFence struct {
 	TurnClock int64
 }
 
+// SessionType classifies whether a session is a top-level root conversation or a delegated child subagent.
+type SessionType string
+
 // Session represents a persisted agent session header and its execution clocks.
 type Session struct {
 	// ID is the typed UUIDv7 session identifier.
@@ -424,6 +434,20 @@ type Session struct {
 	CompletionResetPending bool
 	// CommitSeq is the monotonic per-session commit-mutation sequence stored on agent_sessions.
 	CommitSeq int64
+	// SessionType distinguishes root conversations from delegated child subagents.
+	SessionType SessionType
+	// ParentSessionID identifies the direct parent session for subagents, or nil for root sessions.
+	ParentSessionID *public.SessionID
+	// RootSessionID identifies the top-level root session for subagents (or self/nil for roots).
+	RootSessionID *public.SessionID
+	// Title holds the display title or subagent name stored on agent_sessions.
+	Title string
+	// ConversationID holds the customer-facing conversation UUID when assigned.
+	ConversationID uuid.UUID
+	// ParentConversationID holds the direct parent's conversation UUID when loaded via snapshot.
+	ParentConversationID *uuid.UUID
+	// RootConversationID holds the root session's conversation UUID when loaded via snapshot.
+	RootConversationID *uuid.UUID
 	// CreatedAt is the UTC creation timestamp of the session.
 	CreatedAt time.Time
 	// UpdatedAt is the UTC timestamp of the latest session or commit mutation.
@@ -601,6 +625,10 @@ type ImEventPayload struct {
 type SubagentCompletedPayload struct {
 	// SubagentID identifies the completed child session.
 	SubagentID public.SessionID `json:"subagent_id"`
+	// ChildConversationID optionally records the child's customer-facing conversation UUID.
+	ChildConversationID string `json:"child_conversation_id,omitzero"`
+	// ChildName optionally records the child agent's display name.
+	ChildName string `json:"child_name,omitzero"`
 	// Outcome reports whether the child session succeeded or failed.
 	Outcome CompletionOutcome `json:"outcome"`
 	// CompletionEventID optionally records the durable child completion event identifier.
@@ -615,6 +643,10 @@ type SubagentCompletedPayload struct {
 type SubagentAskPayload struct {
 	// SubagentID identifies the child session asking a question.
 	SubagentID public.SessionID `json:"subagent_id"`
+	// ChildConversationID optionally records the child's customer-facing conversation UUID.
+	ChildConversationID string `json:"child_conversation_id,omitzero"`
+	// ChildName optionally records the child agent's display name.
+	ChildName string `json:"child_name,omitzero"`
 	// AskID identifies the child question within the child session.
 	AskID int64 `json:"ask_id"`
 	// ExpectedEpoch records the child session's revert_clock fencing answers against stale branches.
@@ -648,6 +680,8 @@ type ProgressNotePayload struct {
 type SubagentCreatedPayload struct {
 	// SubagentID identifies the newly spawned child session.
 	SubagentID public.SessionID `json:"subagent_id"`
+	// ChildConversationID optionally records the child's customer-facing conversation UUID.
+	ChildConversationID string `json:"child_conversation_id,omitzero"`
 	// Role optionally records the child agent's role label.
 	Role string `json:"role,omitzero"`
 	// ChildName optionally records the child agent's display name.

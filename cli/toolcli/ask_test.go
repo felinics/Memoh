@@ -74,8 +74,9 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 	for _, line := range []string{
 		"memoh ask create [--message-id <UUID>] (--json <AskForm> | --file <PATH>) [--wait]",
 		"memoh ask wait <id>",
-		"memoh ask get <id>",
-		"memoh ask list [--after <id>]",
+		"memoh ask get (<id> | <child>:<id>)",
+		"memoh ask list [--agent <child>] [--after <id>]",
+		"memoh ask answer <child>:<id> (--json <AskResponse> | --file <PATH>) [--expected-revert-clock <N>]",
 	} {
 		if !strings.Contains(help, line) || !strings.Contains(overview, line) || strings.Contains(help+overview, "memoh tool ask") {
 			t.Fatal("ask must be a top-level command in managed help")

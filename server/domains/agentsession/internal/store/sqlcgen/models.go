@@ -51,6 +51,9 @@ type AgentSession struct {
 	AskClock               int64
 	Title                  string
 	ArchivedAt             *time.Time
+	SessionType            string
+	ParentSessionID        *uuid.UUID
+	RootSessionID          *uuid.UUID
 }
 
 type AgentSessionCommit struct {
@@ -98,4 +101,14 @@ type AgentSessionScheduleDelivery struct {
 	DueAt             time.Time
 	Description       string
 	Message           string
+}
+
+type AgentSessionSubagentNotification struct {
+	TenantID        uuid.UUID
+	ParentSessionID uuid.UUID
+	ChildSessionID  uuid.UUID
+	SourceEventID   string
+	Kind            string
+	Payload         []byte
+	CreatedAt       time.Time
 }

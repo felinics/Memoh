@@ -101,6 +101,10 @@ func managedArgs(args []string) []string {
 		switch args[1] {
 		case "create", "get", listCommand:
 			return args
+		case "answer":
+			if len(args) >= 4 {
+				return args
+			}
 		case "wait":
 			if len(args) == 3 {
 				return args
@@ -131,6 +135,11 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 			case "create":
 				call.unknown = toolipc.AskOutcomeUnknown
 				call.filePath, call.wait = scanAskCreate(call.args[2:])
+			case "answer":
+				call.unknown = toolipc.AskOutcomeUnknown
+				if len(call.args) > 3 {
+					call.filePath, _ = scanAskCreate(call.args[3:])
+				}
 			case "wait":
 				call.wait = true
 			}
@@ -142,12 +151,8 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		return invocation{}, err
 	}
 	call.path = req.Path
-	if agentcli.IsEventAwait(req.Path) {
-		call.wait = true
-	}
-	if agentcli.IsMCPNetworkPath(req.Path) {
-		call.mcpNetwork = true
-	}
+	call.wait = agentcli.IsEventAwait(req.Path)
+	call.mcpNetwork = agentcli.IsMCPNetworkPath(req.Path)
 	if req.File != "" {
 		if agentcli.IsSubmit(req.Path) {
 			// The server reads submit attachments relative to the terminal's working directory.

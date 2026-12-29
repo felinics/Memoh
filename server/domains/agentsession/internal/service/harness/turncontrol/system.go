@@ -23,11 +23,14 @@ const (
 	SystemKindScheduleDelivery SystemControlKind = "schedule_delivery"
 	// SystemKindExecutionUpdated signals that a background script execution reached a terminal state.
 	SystemKindExecutionUpdated SystemControlKind = "execution_updated"
+	// SystemKindSubagentNotification signals that a child subagent lifecycle/ask notification is ready in PG.
+	SystemKindSubagentNotification SystemControlKind = "subagent_notification"
 
 	systemEventIDPrefix     = "sys:event:"
 	systemTimeoutIDPrefix   = "sys:timeout:"
 	systemScheduleIDPrefix  = "sys:schedule:"
 	systemExecutionIDPrefix = "sys:exec:"
+	systemSubagentIDPrefix  = "sys:subagent:"
 	systemIDDigestBytes     = 16
 )
 
@@ -37,12 +40,19 @@ type SystemControlKind string
 // SystemControl is the minimal orthogonal union for internal system wakeups.
 // Exactly one kind-matching payload field must be populated.
 type SystemControl struct {
-	Kind             SystemControlKind        `json:"kind"`
-	EventReady       *EventReadyControl       `json:"event_ready,omitzero"`
-	AwaitTimeout     *AwaitTimeoutControl     `json:"await_timeout,omitzero"`
-	RecoveryResume   *RecoveryResumeControl   `json:"recovery_resume,omitzero"`
-	ScheduleDelivery *ScheduleDeliveryControl `json:"schedule_delivery,omitzero"`
-	ExecutionUpdated *ExecutionUpdatedControl `json:"execution_updated,omitzero"`
+	Kind                 SystemControlKind            `json:"kind"`
+	EventReady           *EventReadyControl           `json:"event_ready,omitzero"`
+	AwaitTimeout         *AwaitTimeoutControl         `json:"await_timeout,omitzero"`
+	RecoveryResume       *RecoveryResumeControl       `json:"recovery_resume,omitzero"`
+	ScheduleDelivery     *ScheduleDeliveryControl     `json:"schedule_delivery,omitzero"`
+	ExecutionUpdated     *ExecutionUpdatedControl     `json:"execution_updated,omitzero"`
+	SubagentNotification *SubagentNotificationControl `json:"subagent_notification,omitzero"`
+}
+
+// SubagentNotificationControl references a committed child-to-parent notification row in PostgreSQL.
+type SubagentNotificationControl struct {
+	SourceEventID string `json:"source_event_id"`
+	Kind          string `json:"kind"`
 }
 
 // EventReadyControl notifies the runner that a dynamic awaited event occurred for wait instanceID.
@@ -134,6 +144,21 @@ func NewScheduleDeliveryControl(scheduleID uuid.UUID, fireSeq int64) (SystemCont
 	return ctrl, nil
 }
 
+// NewSubagentNotificationControl validates and constructs a SubagentNotification SystemControl.
+func NewSubagentNotificationControl(sourceEventID, kind string) (SystemControl, error) {
+	sc := SystemControl{
+		Kind: SystemKindSubagentNotification,
+		SubagentNotification: &SubagentNotificationControl{
+			SourceEventID: sourceEventID,
+			Kind:          kind,
+		},
+	}
+	if err := sc.Validate(); err != nil {
+		return SystemControl{}, err
+	}
+	return sc, nil
+}
+
 // NewExecutionUpdatedControl validates and constructs an ExecutionUpdated SystemControl.
 func NewExecutionUpdatedControl(ctrl ExecutionUpdatedControl) (SystemControl, error) {
 	sc := SystemControl{
@@ -205,9 +230,24 @@ func (c SystemControl) Validate() error {
 			return Invalid("system", apperr.ViolationConflict, "execution_updated control requires only execution_updated payload")
 		}
 		return c.ExecutionUpdated.validate()
+	case SystemKindSubagentNotification:
+		if c.SubagentNotification == nil {
+			return Invalid("system", apperr.ViolationConflict, "subagent_notification control requires only subagent_notification payload")
+		}
+		return c.SubagentNotification.validate()
 	default:
 		return Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
+}
+
+func (c SubagentNotificationControl) validate() error {
+	if err := validateControlToken("source_event_id", c.SourceEventID); err != nil {
+		return err
+	}
+	if !domain.SubagentNotificationKind(c.Kind).IsValid() {
+		return Invalid("kind", apperr.ViolationInvalidEnum, "unknown subagent notification kind")
+	}
+	return nil
 }
 
 func (c ExecutionUpdatedControl) validate() error {
@@ -267,6 +307,8 @@ func (c SystemControl) WakeupReason() (domain.WakeupReason, error) {
 		return domain.WakeupReasonSteer, nil
 	case SystemKindExecutionUpdated:
 		return domain.WakeupReasonToolCompleted, nil
+	case SystemKindSubagentNotification:
+		return domain.WakeupReasonSteer, nil
 	default:
 		return "", Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
@@ -298,41 +340,51 @@ func (c SystemControl) payloadCount() int {
 	if c.ExecutionUpdated != nil {
 		n++
 	}
+	if c.SubagentNotification != nil {
+		n++
+	}
 	return n
 }
 
 func (c SystemControl) controlID(raw []byte) string {
 	switch c.Kind {
 	case SystemKindEventReady:
-		h := sha256.New()
-		_, _ = h.Write([]byte(c.EventReady.InstanceID))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(c.EventReady.EventID))
-		if c.EventReady.CompletionSourceID != "" {
-			_, _ = h.Write([]byte{0})
-			_, _ = h.Write([]byte(c.EventReady.CompletionSourceID))
-		}
-		return systemEventIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
+		return eventReadyControlID(*c.EventReady)
 	case SystemKindAwaitTimeout:
 		sum := sha256.Sum256([]byte(c.AwaitTimeout.InstanceID))
 		return systemTimeoutIDPrefix + hex.EncodeToString(sum[:systemIDDigestBytes])
 	case SystemKindScheduleDelivery:
-		h := sha256.New()
-		_, _ = h.Write(c.ScheduleDelivery.ScheduleID[:])
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(strconv.FormatInt(c.ScheduleDelivery.FireSeq, 10)))
-		return systemScheduleIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
+		return pairControlID(systemScheduleIDPrefix, c.ScheduleDelivery.ScheduleID[:], []byte(strconv.FormatInt(c.ScheduleDelivery.FireSeq, 10)))
 	case SystemKindExecutionUpdated:
-		h := sha256.New()
-		_, _ = h.Write([]byte(c.ExecutionUpdated.ExecutionID))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write([]byte(c.ExecutionUpdated.EventID))
-		return systemExecutionIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
+		return pairControlID(systemExecutionIDPrefix, []byte(c.ExecutionUpdated.ExecutionID), []byte(c.ExecutionUpdated.EventID))
+	case SystemKindSubagentNotification:
+		sum := sha256.Sum256([]byte(c.SubagentNotification.SourceEventID))
+		return systemSubagentIDPrefix + hex.EncodeToString(sum[:systemIDDigestBytes])
 	default:
 		// Recovery coalesces only identical durable frontiers.
 		digest := sha256.Sum256(raw)
 		return hex.EncodeToString(digest[:systemIDDigestBytes])
 	}
+}
+
+func eventReadyControlID(ctrl EventReadyControl) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(ctrl.InstanceID))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(ctrl.EventID))
+	if ctrl.CompletionSourceID != "" {
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(ctrl.CompletionSourceID))
+	}
+	return systemEventIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
+}
+
+func pairControlID(prefix string, a, b []byte) string {
+	h := sha256.New()
+	_, _ = h.Write(a)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(b)
+	return prefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
 }
 
 func validateControlToken(field, value string) error {

@@ -59,6 +59,9 @@ const (
 	// AgentChatServiceGetAttachmentProcedure is the procedure name of the AgentChatService's
 	// GetAttachment RPC.
 	AgentChatServiceGetAttachmentProcedure = "/memoh.agentsession.v1.AgentChatService/GetAttachment"
+	// AgentChatServiceSpawnSubagentProcedure is the procedure name of the AgentChatService's
+	// SpawnSubagent RPC.
+	AgentChatServiceSpawnSubagentProcedure = "/memoh.agentsession.v1.AgentChatService/SpawnSubagent"
 )
 
 var (
@@ -149,6 +152,13 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	agentChatServiceSpawnSubagentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("SpawnSubagent"),
+			Procedure:  AgentChatServiceSpawnSubagentProcedure,
+		}
+	})
 )
 
 // AgentChatServiceClient is a client for the memoh.agentsession.v1.AgentChatService service.
@@ -179,6 +189,8 @@ type AgentChatServiceClient interface {
 	UploadAttachment(context.Context, *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error)
 	// GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
 	GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error)
+	// SpawnSubagent creates a direct child subagent under an owned parent conversation and starts its initial turn.
+	SpawnSubagent(context.Context, *v1.SpawnSubagentRequest) (*v1.SpawnSubagentResponse, error)
 }
 
 // NewAgentChatServiceClient constructs a client for the memoh.agentsession.v1.AgentChatService
@@ -216,6 +228,8 @@ type AgentChatServiceHandler interface {
 	UploadAttachment(context.Context, *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error)
 	// GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
 	GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error)
+	// SpawnSubagent creates a direct child subagent under an owned parent conversation and starts its initial turn.
+	SpawnSubagent(context.Context, *v1.SpawnSubagentRequest) (*v1.SpawnSubagentResponse, error)
 }
 
 // RegisterAgentChatServiceHandler registers svc as the memoh.agentsession.v1.AgentChatService
@@ -235,6 +249,7 @@ func RegisterAgentChatServiceHandler(server *connect.Server, svc AgentChatServic
 		connect.Method{Spec: agentChatServiceDeleteConversationSpec(), Handler: adapter.deleteConversation},
 		connect.Method{Spec: agentChatServiceUploadAttachmentSpec(), Handler: adapter.uploadAttachment},
 		connect.Method{Spec: agentChatServiceGetAttachmentSpec(), Handler: adapter.getAttachment},
+		connect.Method{Spec: agentChatServiceSpawnSubagentSpec(), Handler: adapter.spawnSubagent},
 	)
 }
 
@@ -287,6 +302,10 @@ func (UnimplementedAgentChatServiceHandler) UploadAttachment(context.Context, *v
 
 func (UnimplementedAgentChatServiceHandler) GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.GetAttachment is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) SpawnSubagent(context.Context, *v1.SpawnSubagentRequest) (*v1.SpawnSubagentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.SpawnSubagent is not implemented")
 }
 
 type agentChatServiceClient struct {
@@ -384,6 +403,14 @@ func (c *agentChatServiceClient) UploadAttachment(ctx context.Context, req *v1.U
 func (c *agentChatServiceClient) GetAttachment(ctx context.Context, req *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error) {
 	var res v1.GetAttachmentResponse
 	if err := c.client.CallUnary(ctx, agentChatServiceGetAttachmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) SpawnSubagent(ctx context.Context, req *v1.SpawnSubagentRequest) (*v1.SpawnSubagentResponse, error) {
+	var res v1.SpawnSubagentResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceSpawnSubagentSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -529,6 +556,18 @@ func (h agentChatServiceHandler) getAttachment(ctx context.Context, _ connect.Sp
 		return err
 	}
 	res, err := h.svc.GetAttachment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) spawnSubagent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SpawnSubagentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SpawnSubagent(ctx, &req)
 	if err != nil {
 		return err
 	}

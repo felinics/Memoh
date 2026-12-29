@@ -259,6 +259,11 @@ func (m *Module) CheckWorkspaceBinding(ctx context.Context, id public.WorkspaceI
 	return m.registry.CheckWorkspaceBinding(ctx, id)
 }
 
+// CheckMemberWorkspaceBinding validates an active workspace selection for an explicit tenant member.
+func (m *Module) CheckMemberWorkspaceBinding(ctx context.Context, tenantID, memberID uuid.UUID, id public.WorkspaceID) error {
+	return m.registry.CheckMemberWorkspaceBinding(ctx, tenantID, memberID, id)
+}
+
 // CanIssueConnect reports whether this host can mint one-line device connect commands.
 func (m *Module) CanIssueConnect() bool {
 	return m != nil && m.pairingSvc != nil

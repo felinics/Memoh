@@ -119,6 +119,22 @@ type ManagedRequest struct {
 	MCPDisabled bool
 	// CanWriteTenant is populated exclusively by ToolService from live member provider-write grants.
 	CanWriteTenant bool
+	// Parent filters `agent list --parent <id>` to direct child subagents of Parent.
+	Parent string
+	// Root selects independent root session creation on `agent spawn --root`.
+	Root bool
+	// Name sets the child subagent display name (or optional title on root spawn).
+	Name string
+	// Role optionally records a short role label on `agent spawn`.
+	Role string
+	// ACPClient optionally selects an ACP provider ID on `agent spawn --acp-client`.
+	ACPClient string
+	// WorkspaceID optionally overrides the workspace binding on `agent spawn --workspace`.
+	WorkspaceID string
+	// WorkingDirectory optionally overrides the working directory on `agent spawn --workdir`.
+	WorkingDirectory string
+	// IncludeArchived optionally includes archived sessions in `agent list`.
+	IncludeArchived bool
 }
 
 // ManagedCommands is the in-process command capability for verified agent executions.

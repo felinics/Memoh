@@ -14,6 +14,9 @@ message ListConversationsRequest {
   int32 page_size = 1;
   string page_token = 2;
   bool include_archived = 3;
+  // Optional parent conversation UUID. When set, lists direct child subagents
+  // of that parent instead of top-level root conversations.
+  optional string parent_conversation_id = 4;
 }
 
 message ConversationSummary {
@@ -28,6 +31,14 @@ message ConversationSummary {
   bool waiting = 7;
   string title = 8;
   google.protobuf.Timestamp archived_at = 9;
+  // Session hierarchy and child aggregation metadata.
+  string session_type = 10;
+  string parent_conversation_id = 11;
+  string root_conversation_id = 12;
+  int32 child_count = 13;
+  int32 active_child_count = 14;
+  ChatOutcome latest_outcome = 15;
+  bool has_pending_ask = 16;
 }
 
 message ListConversationsResponse {

@@ -224,6 +224,9 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		MCPURL: req.MCPURL, MCPBearer: req.MCPBearer,
 		MCPHeaders: req.MCPHeaders, MCPEnvVars: req.MCPEnvVars,
 		MCPDisabled: req.MCPDisabled,
+		Parent:      req.Parent, Root: req.Root, Name: req.Name, Role: req.Role,
+		ACPClient: req.ACPClient, WorkspaceID: req.WorkspaceID, WorkingDirectory: req.WorkingDirectory,
+		IncludeArchived: req.IncludeArchived,
 	}
 }
 

@@ -1,9 +1,11 @@
 import { create } from '@bufbuild/protobuf';
 import {
   AgentChatService,
+  AgentObservationService,
   AgentStreamService,
   ChatItemSchema,
   ChatPositionSchema,
+  ChatSubagentEventKind,
   ChatWorkGroupSchema,
   ConversationSummarySchema,
   ConversationStateSchema,
@@ -12,14 +14,16 @@ import {
   GetChatWorkResponseSchema,
   MemohApiError,
   ObservedSettingsSchema,
+  PendingAskSchema,
   ProviderTransport,
   type ApiErrorKind,
   type ChatItem,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, useContext, useEffect, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { observationClient } from '#shared/api/clients';
 import { PortalErrorProvider } from '#shared/api/errorContext';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
@@ -398,6 +402,51 @@ async function flushGc() {
 }
 
 describe('single-slot return lifecycle with real ChatSessions and ChatPage', () => {
+  it('opens an unlisted child from an ask card and returns to the parent without offering a direct reply', async () => {
+    const parentConversationId = baseSession.conversationId;
+    const childConversationId = 'conv-child';
+    const parent = savedPage(parentConversationId, '', {
+      items: [
+        create(ChatItemSchema, {
+          pos: { commitIndex: 1n },
+          content: {
+            case: 'subagentEvent',
+            value: { kind: ChatSubagentEventKind.ASK, subagentId: 'agent-1', childConversationId, askId: 7n },
+          },
+        }),
+      ],
+    });
+    const child = savedPage(childConversationId, 'Child task', {
+      state: { sessionType: 'subagent', parentConversationId, title: 'Auditor' },
+    });
+    child.pendingAsks.push(create(PendingAskSchema, { askId: 7n, questions: [{ id: 'q', question: 'Proceed?' }] }));
+    vi.spyOn(chatClient, 'getConversation').mockImplementation(async ({ conversationId }) =>
+      conversationId === parentConversationId ? parent : child,
+    );
+    const list = vi.spyOn(observationClient, 'listConversations').mockResolvedValue(
+      create(AgentObservationService.method.listConversations.output, {
+        items: [{ conversationId: childConversationId, parentConversationId, title: 'Auditor', hasPendingAsk: true }],
+      }),
+    );
+
+    mountReal();
+    const strip = within(await screen.findByTestId('subagent-strip'));
+    expect(strip.getByText(m.chat_subagent_statusAsking())).toBeTruthy();
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ parentConversationId }), expect.anything());
+    const card = within(screen.getByTestId('history-subagent-card'));
+    expect(card.getByText(m.chat_event_subagentAskRef({ id: '7' }))).toBeTruthy();
+    fireEvent.click(card.getByRole('button', { name: m.chat_subagent_open() }));
+
+    await screen.findByText(m.chat_subagent_pendingAskNotice());
+    expect(latestChats?.session.conversationId).toBe(childConversationId);
+    expect(screen.getByRole('heading', { name: 'Auditor' })).toBeTruthy();
+    expect(screen.queryByText('Proceed?')).toBeNull();
+    expect(screen.queryByRole('button', { name: m.chat_ask_submit() })).toBeNull();
+    fireEvent.click(screen.getByTestId('subagent-back-to-parent'));
+    await screen.findByTestId('history-subagent-card');
+    expect(latestChats?.session.conversationId).toBe(parentConversationId);
+  });
+
   it('reads A before a loaded or still loading B leaves and never writes to storage', async () => {
     const bLoad = deferred<ReturnType<typeof savedPage>>();
     const aReturn = deferred<ReturnType<typeof savedPage>>();

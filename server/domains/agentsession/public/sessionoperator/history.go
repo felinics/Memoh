@@ -139,6 +139,8 @@ type SubagentEvent struct {
 	Kind SubagentEventKind
 	// SubagentID identifies the child session.
 	SubagentID string
+	// ChildConversationID identifies the child's customer-facing conversation UUID when known.
+	ChildConversationID string
 	// ChildName optionally names the child session.
 	ChildName string
 	// Role optionally records the child role label.

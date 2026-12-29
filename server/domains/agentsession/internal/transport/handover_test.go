@@ -97,11 +97,19 @@ func (s *chatOperator) Observer(context.Context, uuid.UUID, uuid.UUID) (op.Obser
 	return &chatObserver{view: s.page.State, directory: s.directory}, nil
 }
 
+func (s *chatOperator) SpawnSubagent(context.Context, uuid.UUID, uuid.UUID, op.SpawnSubagentRequest) (op.SpawnSubagentResponse, error) {
+	return op.SpawnSubagentResponse{}, nil
+}
+
 func (o *chatObserver) ListConversations(context.Context, int32, string) (op.ConversationPage, error) {
 	return o.directory, nil
 }
 
 func (o *chatObserver) ListConversationsFiltered(context.Context, int32, string, bool) (op.ConversationPage, error) {
+	return o.directory, nil
+}
+
+func (o *chatObserver) ListConversationsByParent(context.Context, int32, string, bool, string) (op.ConversationPage, error) {
 	return o.directory, nil
 }
 

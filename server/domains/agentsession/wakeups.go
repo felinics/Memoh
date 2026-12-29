@@ -136,17 +136,9 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 	if m.meterProvider != nil {
 		reg.SetMeterProvider(m.meterProvider)
 	}
-	var (
-		wake                     domain.WakeupHandler
-		timeoutHandler           domain.AwaitTimeoutHandler
-		completionRelayHandler   domain.CompletionRelayHandler
-		dynamicEventRelayHandler domain.DynamicEventRelayHandler
-	)
+	var wake domain.WakeupHandler
 	if m.runner != nil {
 		wake = m.runner.Wake
-		timeoutHandler = m.timeoutHandler
-		completionRelayHandler = m.completionRelayHandler
-		dynamicEventRelayHandler = m.dynamicEventRelayHandler
 	}
 	agentjobs.RegisterWakeupWorkers(reg, agentjobs.WakeupWorkerOptions{
 		Workers: m.wakeupConfig.WakeupWorkers,
@@ -155,6 +147,29 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		Logger:  m.logger,
 	})
 	registerExecutionWaitWorker(m, reg, wake)
+	m.registerRelayAndTimerWorkers(reg)
+	if m.deliveryWorker != nil {
+		m.deliveryWorker.RegisterPeriodic(reg)
+	}
+	if m.scheduleWorker != nil {
+		m.scheduleWorker.Register(reg)
+	}
+	return reg
+}
+
+func (m *Module) registerRelayAndTimerWorkers(reg *kerneljobs.Registry) {
+	var (
+		timeoutHandler           domain.AwaitTimeoutHandler
+		completionRelayHandler   domain.CompletionRelayHandler
+		dynamicEventRelayHandler domain.DynamicEventRelayHandler
+		subagentRelayHandler     domain.SubagentNotificationRelayHandler
+	)
+	if m.runner != nil {
+		timeoutHandler = m.timeoutHandler
+		completionRelayHandler = m.completionRelayHandler
+		dynamicEventRelayHandler = m.dynamicEventRelayHandler
+		subagentRelayHandler = m.subagentRelayHandler
+	}
 	agentjobs.RegisterAwaitTimeoutWorkers(reg, agentjobs.AwaitTimeoutWorkerOptions{
 		Workers: m.wakeupConfig.WakeupWorkers,
 		Timeout: m.wakeupConfig.WakeupTimeout,
@@ -172,13 +187,12 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		Handler: dynamicEventRelayHandler,
 		Logger:  m.logger,
 	})
-	if m.deliveryWorker != nil {
-		m.deliveryWorker.RegisterPeriodic(reg)
-	}
-	if m.scheduleWorker != nil {
-		m.scheduleWorker.Register(reg)
-	}
-	return reg
+	agentjobs.RegisterSubagentNotificationRelayWorkers(reg, agentjobs.SubagentNotificationRelayWorkerOptions{
+		Workers: m.wakeupConfig.WakeupWorkers,
+		Timeout: m.wakeupConfig.WakeupTimeout,
+		Handler: subagentRelayHandler,
+		Logger:  m.logger,
+	})
 }
 
 // StartWakeupWorker starts the isolated AgentCore River wakeup client and turn runner
@@ -485,6 +499,11 @@ func (m *Module) startBackgroundLoops(ctx context.Context) error {
 			return fmt.Errorf("start dynamic event relay: %w", err)
 		}
 	}
+	if m.subagentRelay != nil {
+		if err := m.subagentRelay.Start(ctx); err != nil {
+			return fmt.Errorf("start subagent notification relay: %w", err)
+		}
+	}
 	if m.timeoutScanner != nil {
 		if err := m.timeoutScanner.Start(ctx); err != nil {
 			return fmt.Errorf("start await timeout fallback scanner: %w", err)
@@ -519,6 +538,9 @@ func (m *Module) stopBackgroundLoops(ctx context.Context) error {
 	}
 	if m.dynamicEventRelay != nil {
 		stopOne(m.dynamicEventRelay.Stop)
+	}
+	if m.subagentRelay != nil {
+		stopOne(m.subagentRelay.Stop)
 	}
 	wg.Wait()
 	return errors.Join(errs...)

@@ -135,6 +135,9 @@ func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ct
 	if ctrl.ExecutionUpdated != nil {
 		return t.consumeExecutionUpdated(ctx, c, *ctrl.ExecutionUpdated, state)
 	}
+	if ctrl.SubagentNotification != nil {
+		return t.consumeSubagentNotification(ctx, c, *ctrl.SubagentNotification)
+	}
 	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
 	if err != nil {
 		if !retryableWaitControl(err) || t.turns == nil {

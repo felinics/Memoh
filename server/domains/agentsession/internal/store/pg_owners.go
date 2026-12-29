@@ -25,15 +25,69 @@ const (
 
 // OwnedConversation is a directory entry, not a grant to read the session.
 type OwnedConversation struct {
+	ID                   public.SessionID
+	ConversationID       uuid.UUID
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	TurnClock            int64
+	TurnOpen             bool
+	Waiting              bool
+	Title                string
+	ArchivedAt           *time.Time
+	SessionType          domain.SessionType
+	ParentConversationID *uuid.UUID
+	RootConversationID   *uuid.UUID
+}
+
+// SessionHierarchy captures parent/root linkage and customer-facing conversation UUIDs.
+type SessionHierarchy struct {
+	ID                   public.SessionID
+	ActorID              *uuid.UUID
+	ConversationID       *uuid.UUID
+	SessionType          domain.SessionType
+	Title                string
+	ParentSessionID      *public.SessionID
+	RootSessionID        *public.SessionID
+	ParentConversationID *uuid.UUID
+	RootConversationID   *uuid.UUID
+}
+
+// SessionChildCounts summarizes direct child counts for one parent session.
+type SessionChildCounts struct {
+	ChildCount       int32
+	ActiveChildCount int32
+}
+
+// ConversationStatusSummary summarizes latest terminal outcome and pending ask status.
+type ConversationStatusSummary struct {
+	LatestOutcome string
+	HasPendingAsk bool
+}
+
+// CreateSubagentSessionParams specifies inputs for atomically creating a direct child subagent
+// session with its initial Snapshot.LlmSettings and SubagentCreated parent notification.
+type CreateSubagentSessionParams struct {
+	TenantID          uuid.UUID
+	ActorID           uuid.UUID
+	ParentSessionID   public.SessionID
+	RootSessionID     public.SessionID
+	ChildSessionID    public.SessionID
+	ChildConversation uuid.UUID
+	ChildName         string
+	Role              string
+	Prompt            string
+	Settings          domain.LlmSettingsSnapshotPayload
+	SourceEventID     string
+	Now               time.Time
+}
+
+// DirectChildSession summarizes one direct child session owned by a parent.
+type DirectChildSession struct {
 	ID             public.SessionID
 	ConversationID uuid.UUID
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	TurnClock      int64
-	TurnOpen       bool
-	Waiting        bool
+	RevertClock    int64
+	Asks           []domain.AskUserEntry
 	Title          string
-	ArchivedAt     *time.Time
 }
 
 // ForkConversationParams specifies a tenant-scoped history fork into a new conversation.
@@ -100,12 +154,32 @@ func (s *Store) ListOwnedConversations(ctx context.Context, r db.Reader, tenant,
 
 // ListOwnedConversationsFiltered reads one bounded keyset window, optionally including archived conversations.
 func (s *Store) ListOwnedConversationsFiltered(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, cursor *SessionCursor, backward bool, limit int32, includeArchived bool) ([]OwnedConversation, error) {
+	return s.ListOwnedConversationsByParent(ctx, r, tenant, actor, nil, cursor, backward, limit, includeArchived)
+}
+
+// ListOwnedConversationsByParent reads one bounded keyset window of either top-level root conversations
+// (when parentSessionID is nil) or direct child subagents of parentSessionID.
+func (s *Store) ListOwnedConversationsByParent(
+	ctx context.Context,
+	r db.Reader,
+	tenant, actor uuid.UUID,
+	parentSessionID *public.SessionID,
+	cursor *SessionCursor,
+	backward bool,
+	limit int32,
+	includeArchived bool,
+) ([]OwnedConversation, error) {
 	if actor == uuid.Nil() || tenant == uuid.Nil() || limit < 1 || limit > s.maxPageSize+1 {
 		return nil, invalidField("conversation", apperr.ViolationInvalidFormat, "invalid conversation list scope or size")
 	}
+	var parentUUID *uuid.UUID
+	if parentSessionID != nil && !parentSessionID.IsZero() {
+		u := parentSessionID.UUID()
+		parentUUID = &u
+	}
 	if cursor == nil {
 		rows, err := s.q.ListOwnedConversationsFirst(ctx, raw.UnwrapReader(r), sqlcgen.ListOwnedConversationsFirstParams{
-			TenantID: tenant, OwnerID: actor, IncludeArchived: includeArchived, RowLimit: limit,
+			TenantID: tenant, OwnerID: actor, IncludeArchived: includeArchived, ParentSessionID: parentUUID, RowLimit: limit,
 		})
 		return ownedConversations(ctx, actor, rows, err)
 	}
@@ -114,7 +188,7 @@ func (s *Store) ListOwnedConversationsFiltered(ctx context.Context, r db.Reader,
 	}
 	conn := raw.UnwrapReader(r)
 	seek := sqlcgen.ListOwnedConversationsOlderParams{
-		TenantID: tenant, OwnerID: actor, IncludeArchived: includeArchived, CursorTime: cursor.UpdatedAt, CursorID: cursor.ID.UUID(), RowLimit: limit,
+		TenantID: tenant, OwnerID: actor, IncludeArchived: includeArchived, ParentSessionID: parentUUID, CursorTime: cursor.UpdatedAt, CursorID: cursor.ID.UUID(), RowLimit: limit,
 	}
 	if backward {
 		rows, err := s.q.ListOwnedConversationsNewer(ctx, conn, sqlcgen.ListOwnedConversationsNewerParams(seek))
@@ -136,14 +210,248 @@ func ownedConversations[T sqlcgen.ListOwnedConversationsFirstRow | sqlcgen.ListO
 		if row.ActorID == nil || *row.ActorID != actor || row.ConversationID == nil {
 			return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid conversation owner")
 		}
+		st := domain.SessionType(row.SessionType)
+		if st == "" {
+			st = domain.SessionTypeRoot
+		}
 		items = append(items, OwnedConversation{
 			ID: public.SessionIDFromUUID(row.ID), ConversationID: *row.ConversationID,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, TurnClock: row.TurnClock,
 			TurnOpen: row.TurnOpen, Waiting: !row.TurnOpen && row.NextAwaitTimeoutAt != nil,
 			Title: row.Title, ArchivedAt: row.ArchivedAt,
+			SessionType:          st,
+			ParentConversationID: cloneUUIDPtr(row.ParentConversationID),
+			RootConversationID:   cloneUUIDPtr(row.RootConversationID),
 		})
 	}
 	return items, nil
+}
+
+// GetSessionHierarchy loads parent/root linkage for one tenant-scoped session.
+func (s *Store) GetSessionHierarchy(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (SessionHierarchy, error) {
+	if err := validateTenantAndSession(tenant, id); err != nil {
+		return SessionHierarchy{}, err
+	}
+	row, err := s.q.GetSessionHierarchy(ctx, raw.UnwrapReader(r), sqlcgen.GetSessionHierarchyParams{
+		TenantID: tenant,
+		ID:       id.UUID(),
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return SessionHierarchy{}, apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "agent session not found")
+		}
+		return SessionHierarchy{}, wrapStoreErr(ctx, err, "failed to load session hierarchy")
+	}
+	st := domain.SessionType(row.SessionType)
+	if st == "" {
+		st = domain.SessionTypeRoot
+	}
+	return SessionHierarchy{
+		ID:                   public.SessionIDFromUUID(row.ID),
+		ActorID:              cloneUUIDPtr(row.ActorID),
+		ConversationID:       cloneUUIDPtr(row.ConversationID),
+		SessionType:          st,
+		Title:                row.Title,
+		ParentSessionID:      sessionIDPtrFromUUIDPtr(row.ParentSessionID),
+		RootSessionID:        sessionIDPtrFromUUIDPtr(row.RootSessionID),
+		ParentConversationID: cloneUUIDPtr(row.ParentConversationID),
+		RootConversationID:   cloneUUIDPtr(row.RootConversationID),
+	}, nil
+}
+
+// GetSessionChildCounts loads direct child counts for a page of parent session IDs.
+func (s *Store) GetSessionChildCounts(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, parentIDs []uuid.UUID) (map[uuid.UUID]SessionChildCounts, error) {
+	if len(parentIDs) == 0 {
+		return map[uuid.UUID]SessionChildCounts{}, nil
+	}
+	rows, err := s.q.GetSessionChildCounts(ctx, raw.UnwrapReader(r), sqlcgen.GetSessionChildCountsParams{
+		TenantID:         tenant,
+		OwnerID:          actor,
+		ParentSessionIds: parentIDs,
+	})
+	if err != nil {
+		return nil, wrapStoreErr(ctx, err, "failed to load child counts")
+	}
+	out := make(map[uuid.UUID]SessionChildCounts, len(rows))
+	for _, row := range rows {
+		out[row.ParentSessionID] = SessionChildCounts{
+			ChildCount:       row.ChildCount,
+			ActiveChildCount: row.ActiveChildCount,
+		}
+	}
+	return out, nil
+}
+
+// GetConversationStatusSummaries loads latest terminal outcome and pending ask presence for a page of sessions.
+func (s *Store) GetConversationStatusSummaries(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]ConversationStatusSummary, error) {
+	if len(ids) == 0 {
+		return map[uuid.UUID]ConversationStatusSummary{}, nil
+	}
+	rows, err := s.q.GetConversationStatusSummaries(ctx, raw.UnwrapReader(r), sqlcgen.GetConversationStatusSummariesParams{
+		TenantID:   tenant,
+		OwnerID:    actor,
+		SessionIds: ids,
+	})
+	if err != nil {
+		return nil, wrapStoreErr(ctx, err, "failed to load conversation status summaries")
+	}
+	out := make(map[uuid.UUID]ConversationStatusSummary, len(rows))
+	for _, row := range rows {
+		out[row.ID] = ConversationStatusSummary{
+			LatestOutcome: row.LatestOutcome,
+			HasPendingAsk: row.HasPendingAsk,
+		}
+	}
+	return out, nil
+}
+
+// IsSessionAncestor reports whether candidateAncestor is a direct parent or higher ancestor of descendant.
+func (s *Store) IsSessionAncestor(ctx context.Context, r db.Reader, tenant uuid.UUID, descendant, candidateAncestor public.SessionID) (bool, error) {
+	if err := validateTenantAndSession(tenant, descendant); err != nil {
+		return false, err
+	}
+	if candidateAncestor.IsZero() {
+		return false, nil
+	}
+	if descendant == candidateAncestor {
+		return false, nil
+	}
+	isAnc, err := s.q.IsSessionAncestor(ctx, raw.UnwrapReader(r), sqlcgen.IsSessionAncestorParams{
+		TenantID:            tenant,
+		DescendantID:        descendant.UUID(),
+		CandidateAncestorID: candidateAncestor.UUID(),
+	})
+	if err != nil {
+		return false, wrapStoreErr(ctx, err, "failed to check session ancestry")
+	}
+	return isAnc, nil
+}
+
+// ListDirectChildSessions returns owned direct children with pending questions and their latest snapshots.
+func (s *Store) ListDirectChildSessions(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, parentSessionID public.SessionID, limit int32) ([]DirectChildSession, error) {
+	if err := validateTenantAndSession(tenant, parentSessionID); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	rows, err := s.q.ListDirectChildSessions(ctx, raw.UnwrapReader(r), sqlcgen.ListDirectChildSessionsParams{
+		TenantID:        tenant,
+		OwnerID:         actor,
+		ParentSessionID: parentSessionID.UUID(),
+		RowLimit:        limit,
+	})
+	if err != nil {
+		return nil, wrapStoreErr(ctx, err, "failed to list direct child sessions")
+	}
+	out := make([]DirectChildSession, 0, len(rows))
+	for _, row := range rows {
+		if row.ConversationID == nil {
+			continue
+		}
+		payload, decodeErr := domain.UnmarshalCommitPayload(domain.CommitTypeSnapshotAskUser, row.AskSnapshot)
+		if decodeErr != nil {
+			return nil, apperr.Wrap(decodeErr, apperr.KindInternal, public.CodeInvalidPayload, "invalid child ask snapshot")
+		}
+		snapshot, ok := payload.(domain.AskUserSnapshotPayload)
+		if !ok {
+			return nil, apperr.New(apperr.KindInternal, public.CodeInvalidPayload, "unexpected child ask snapshot")
+		}
+		out = append(out, DirectChildSession{
+			ID:             public.SessionIDFromUUID(row.ID),
+			ConversationID: *row.ConversationID,
+			RevertClock:    row.RevertClock,
+			Asks:           snapshot.Entries,
+			Title:          row.Title,
+		})
+	}
+	return out, nil
+}
+
+// CreateSubagentSession atomically creates a child subagent row linked to parent/root with its
+// initial Snapshot.LlmSettings commit (commit_index=1) and enqueues a durable SubagentCreated
+// parent notification in the same transaction.
+func (s *Store) CreateSubagentSession(ctx context.Context, tx db.Tx, params CreateSubagentSessionParams) (domain.Session, error) {
+	title, rootID, err := validateCreateSubagentParams(params)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	_, rawSettings, err := domain.MarshalCommitPayload(params.Settings)
+	if err != nil {
+		return domain.Session{}, invalidField("settings", apperr.ViolationInvalidFormat, "invalid initial subagent settings")
+	}
+	now := resolveTimestamp(params.Now)
+	conn := raw.UnwrapTx(tx)
+	if err = s.ConfirmSessionAbsent(ctx, tx, params.TenantID, params.ChildSessionID); err != nil {
+		return domain.Session{}, err
+	}
+	row, err := s.q.CreateSubagentSessionWithSettings(ctx, conn, sqlcgen.CreateSubagentSessionWithSettingsParams{
+		ID:              params.ChildSessionID.UUID(),
+		TenantID:        params.TenantID,
+		ActorID:         params.ActorID,
+		ConversationID:  params.ChildConversation,
+		Title:           title,
+		ParentSessionID: params.ParentSessionID.UUID(),
+		RootSessionID:   rootID.UUID(),
+		Now:             now,
+		CommitID:        uuid.NewV7(),
+		SettingsPayload: string(rawSettings),
+		SourceEventID:   params.SourceEventID,
+	})
+	if err != nil {
+		return domain.Session{}, wrapStoreErr(ctx, err, "failed to create subagent session")
+	}
+	createdPayload := domain.SubagentCreatedPayload{
+		SubagentID:          params.ChildSessionID,
+		ChildConversationID: params.ChildConversation.String(),
+		Role:                strings.TrimSpace(params.Role),
+		ChildName:           title,
+		Prompt:              truncateSubagentSummary(strings.TrimSpace(params.Prompt)),
+	}
+	_, rawCreated, err := domain.MarshalCommitPayload(createdPayload)
+	if err != nil {
+		return domain.Session{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "marshal subagent created notification")
+	}
+	_, err = s.InsertSubagentNotification(ctx, tx, domain.SubagentNotification{
+		TenantID:        params.TenantID,
+		ParentSessionID: params.ParentSessionID,
+		ChildSessionID:  params.ChildSessionID,
+		SourceEventID:   "subagent_created:" + params.ChildSessionID.String(),
+		Kind:            domain.SubagentNotificationKindCreated,
+		Payload:         rawCreated,
+		CreatedAt:       now,
+	})
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return sessionFromModel(sqlcgen.AgentSession(row), 1, 0), nil
+}
+
+func validateCreateSubagentParams(params CreateSubagentSessionParams) (string, public.SessionID, error) {
+	if err := validateTenantAndSession(params.TenantID, params.ChildSessionID); err != nil {
+		return "", public.SessionID{}, err
+	}
+	if err := validateTenantAndSession(params.TenantID, params.ParentSessionID); err != nil {
+		return "", public.SessionID{}, err
+	}
+	if params.ActorID == uuid.Nil() || params.ChildConversation == uuid.Nil() {
+		return "", public.SessionID{}, invalidField("conversation_id", apperr.ViolationRequired, "conversation and actor are required")
+	}
+	if params.ParentSessionID == params.ChildSessionID {
+		return "", public.SessionID{}, invalidField("conversation_id", apperr.ViolationConflict, "subagent must differ from parent")
+	}
+	title := strings.TrimSpace(params.ChildName)
+	if !utf8.ValidString(title) || strings.ContainsRune(title, 0) || title == "" {
+		return "", public.SessionID{}, invalidField("name", apperr.ViolationRequired, "subagent name is required")
+	}
+	if utf8.RuneCountInString(title) > maxConversationTitleRunes {
+		return "", public.SessionID{}, invalidField("name", apperr.ViolationMaxLength, "subagent name must not exceed 200 characters")
+	}
+	rootID := params.RootSessionID
+	if rootID.IsZero() {
+		rootID = params.ParentSessionID
+	}
+	return title, rootID, nil
 }
 
 // ConversationPreviews loads preview text for verified session IDs in one batch.

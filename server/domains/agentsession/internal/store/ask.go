@@ -157,13 +157,23 @@ func (s *Store) CreateAskLocked(ctx context.Context, tx db.Tx, current domain.Se
 		Status: domain.AskUserStatusPending, Source: domain.AskUserSourceBuiltin,
 		DeliveryMode: domain.AskUserDeliverySteerTurn,
 	})
-	_, err = s.AppendCommitGroup(ctx, tx, AppendCommitGroupParams{
+	now := time.Now().UTC()
+	res, err := s.AppendCommitGroup(ctx, tx, AppendCommitGroupParams{
 		TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
 		AllowClosedTurn:        !current.TurnOpen && s.leaseTokenHash != "",
 		ExpectedMainTrackIndex: &current.MainTrackCommitIndex,
 		Commits:                []CommitInput{{Payload: snap, SourceEventID: domain.ControlSourceID(id)}},
+		Now:                    now,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if !res.AlreadyCommitted {
+		if err := s.recordSubagentAskTx(ctx, tx, current, askID, rawForm, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AnswerCommits builds the input for either opening a turn or joining one.

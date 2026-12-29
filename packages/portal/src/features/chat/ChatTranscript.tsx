@@ -21,7 +21,18 @@ import {
   useCopyFeedback,
 } from '@memoh/ui';
 import { Markdown } from '@memoh/ui/markdown';
-import { AlertCircle, AlertTriangle, Check, Copy, GitFork, MoreHorizontal, PencilLine, RotateCcw } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  Bot,
+  Check,
+  Copy,
+  GitFork,
+  MoreHorizontal,
+  PencilLine,
+  RotateCcw,
+} from 'lucide-react';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
@@ -133,9 +144,16 @@ const ExternalEventRow = memo(function ExternalEventRow({ event }: { event: Chat
   );
 });
 
-const SubagentEventRow = memo(function SubagentEventRow({ event }: { event: ChatSubagentEvent }) {
+const SubagentEventRow = memo(function SubagentEventRow({
+  event,
+  onSelectConversation,
+}: {
+  event: ChatSubagentEvent;
+  onSelectConversation?: (conversationId: string) => void;
+}) {
   const m = useMessages();
   const id = event.subagentId.trim();
+  const childConversationId = event.childConversationId?.trim() ?? '';
   const name = event.childName.trim();
   const target = name && id ? `${name} (#${id})` : name || (id ? `#${id}` : '');
   const isFailed = event.kind === ChatSubagentEventKind.FAILED;
@@ -158,14 +176,35 @@ const SubagentEventRow = memo(function SubagentEventRow({ event }: { event: Chat
       return null;
   }
   return (
-    <div className="min-w-0 space-y-1 px-2 py-0.5" data-testid="history-subagent-card">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <p className={cn('text-[14px]', isDim ? 'text-ink-3' : 'text-ink')}>{heading}</p>
-        {event.kind === ChatSubagentEventKind.CREATED && event.role.trim() && (
-          <span className="text-[12px] text-ink-3">{event.role.trim()}</span>
-        )}
-        {event.kind === ChatSubagentEventKind.ASK && event.askId > 0n && (
-          <span className="text-[12px] text-ink-3">{m.chat_event_subagentAskRef({ id: event.askId.toString() })}</span>
+    <div
+      className={cn(
+        'mx-2 my-1 min-w-0 space-y-1 rounded-[10px] border px-3 py-2',
+        isFailed ? 'border-danger/30 bg-danger/5' : 'border-border/70 bg-surface/50',
+      )}
+      data-testid="history-subagent-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Bot size={14} className={cn('shrink-0', isFailed ? 'text-danger' : 'text-accent')} aria-hidden="true" />
+          <p className={cn('text-[14px] font-medium', isDim ? 'text-ink-2' : 'text-ink')}>{heading}</p>
+          {event.kind === ChatSubagentEventKind.CREATED && event.role.trim() && (
+            <span className="rounded bg-hover px-1.5 py-0.5 text-[11px] text-ink-3">{event.role.trim()}</span>
+          )}
+          {event.kind === ChatSubagentEventKind.ASK && event.askId > 0n && (
+            <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+              {m.chat_event_subagentAskRef({ id: event.askId.toString() })}
+            </span>
+          )}
+        </div>
+        {childConversationId && onSelectConversation && (
+          <button
+            type="button"
+            onClick={() => onSelectConversation(childConversationId)}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-accent transition-colors hover:bg-accent/10"
+          >
+            {m.chat_subagent_open()}
+            <ArrowUpRight size={12} aria-hidden="true" />
+          </button>
         )}
       </div>
       {event.summary.trim() && (
@@ -187,7 +226,12 @@ const MessageRow = memo(function MessageRow({
   content,
   suppressHeading = false,
   actions,
-}: Pick<ChatRow, 'content'> & { suppressHeading?: boolean; actions?: ReactNode }) {
+  onSelectConversation,
+}: Pick<ChatRow, 'content'> & {
+  suppressHeading?: boolean;
+  actions?: ReactNode;
+  onSelectConversation?: (conversationId: string) => void;
+}) {
   const m = useMessages();
   switch (content.case) {
     case 'user':
@@ -230,7 +274,7 @@ const MessageRow = memo(function MessageRow({
     case 'externalEvent':
       return <ExternalEventRow event={content.value} />;
     case 'subagentEvent':
-      return <SubagentEventRow event={content.value} />;
+      return <SubagentEventRow event={content.value} onSelectConversation={onSelectConversation} />;
     case 'compactionRejected':
       return (
         <div
@@ -388,6 +432,7 @@ interface TranscriptProps {
   onRevert?: (commitIndex: bigint, resume: boolean) => Promise<boolean>;
   onRevertAndEdit?: (commitIndex: bigint, text: string) => Promise<void>;
   onFork?: (commitIndex: bigint) => Promise<void>;
+  onSelectConversation?: (conversationId: string) => void;
 }
 
 export function ChatTranscript(props: TranscriptProps) {
@@ -420,6 +465,7 @@ function TranscriptWindow({
   onRevert,
   onRevertAndEdit,
   onFork,
+  onSelectConversation,
 }: TranscriptProps) {
   const m = useMessages();
   const [following, setFollowing] = useState(true);
@@ -645,7 +691,14 @@ function TranscriptWindow({
           </MenuContent>
         </Menu>
       ) : undefined;
-      return <MessageRow content={row.content} suppressHeading={suppressHeading} actions={actions} />;
+      return (
+        <MessageRow
+          content={row.content}
+          suppressHeading={suppressHeading}
+          actions={actions}
+          onSelectConversation={onSelectConversation}
+        />
+      );
     }
     const control =
       !readOnly &&

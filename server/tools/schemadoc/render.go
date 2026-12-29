@@ -12,16 +12,17 @@ const (
 
 var (
 	agentSessionTableNames = map[string]bool{
-		"agent_sessions":                      true,
-		"agent_session_commits":               true,
-		"agent_session_completion_intents":    true,
-		"agent_session_dynamic_event_intents": true,
-		"agent_session_execution_waits":       true,
-		"agent_session_schedules":             true,
-		"agent_session_schedule_receipts":     true,
-		"agent_session_schedule_deliveries":   true,
-		"llm_providers":                       true,
-		"agent_mcp_servers":                   true,
+		"agent_sessions":                       true,
+		"agent_session_commits":                true,
+		"agent_session_completion_intents":     true,
+		"agent_session_dynamic_event_intents":  true,
+		"agent_session_subagent_notifications": true,
+		"agent_session_execution_waits":        true,
+		"agent_session_schedules":              true,
+		"agent_session_schedule_receipts":      true,
+		"agent_session_schedule_deliveries":    true,
+		"llm_providers":                        true,
+		"agent_mcp_servers":                    true,
 	}
 
 	iamClusterSpecs = []clusterSpec{

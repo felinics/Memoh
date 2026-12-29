@@ -30,22 +30,23 @@ var _ op.Service = (*Operator)(nil)
 
 // Operator admits customer input and observes turns. Only Runner opens a turn.
 type Operator struct {
-	pool           db.TenantTransactor
-	store          *store.Store
-	turns          *store.TurnStore
-	enqueue        domain.WakeupHandler
-	logger         *slog.Logger
-	cursorSealer   *pagination.Sealer
-	providers      managedProviderService
-	mcp            mcppub.Service
-	events         *eventbus.AgentEventBus
-	authorizeAwait func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error
-	now            func() time.Time
-	checkBinding   func(context.Context, workspace.WorkspaceID) error
-	mediaStore     *media.Store
-	observers      context.Context
-	streams        streamHub
-	observe        observeHub
+	pool               db.TenantTransactor
+	store              *store.Store
+	turns              *store.TurnStore
+	enqueue            domain.WakeupHandler
+	logger             *slog.Logger
+	cursorSealer       *pagination.Sealer
+	providers          managedProviderService
+	mcp                mcppub.Service
+	events             *eventbus.AgentEventBus
+	authorizeAwait     func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error
+	now                func() time.Time
+	checkBinding       func(context.Context, workspace.WorkspaceID) error
+	checkMemberBinding func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error
+	mediaStore         *media.Store
+	observers          context.Context
+	streams            streamHub
+	observe            observeHub
 }
 
 // New connects the operator to the isolated wakeup queue.
@@ -59,6 +60,12 @@ func New(pool db.TenantTransactor, st *store.Store, turns *store.TurnStore, enqu
 // WithWorkspaceBindingCheck connects first-input admission to the workspace registry.
 func (s *Operator) WithWorkspaceBindingCheck(check func(context.Context, workspace.WorkspaceID) error) *Operator {
 	s.checkBinding = check
+	return s
+}
+
+// WithMemberWorkspaceBindingCheck connects managed subagent workspace selection to the workspace registry.
+func (s *Operator) WithMemberWorkspaceBindingCheck(check func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error) *Operator {
+	s.checkMemberBinding = check
 	return s
 }
 

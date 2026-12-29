@@ -190,6 +190,52 @@ type ForkResult struct {
 	State Observation
 }
 
+// SpawnSubagentRequest delegates a task to a new direct child subagent under ParentConversationID.
+type SpawnSubagentRequest struct {
+	// ParentConversationID identifies the direct parent conversation owned by the caller.
+	ParentConversationID string
+	// ConversationID optionally sets the caller-assigned UUID for the child subagent.
+	ConversationID string
+	// MessageID optionally pins the idempotent UUID for the child's opening message.
+	MessageID string
+	// Name is the required single-line display name of the child subagent.
+	Name string
+	// Role optionally records a short role label for the child subagent.
+	Role string
+	// Text is the delegated task prompt sent as the child subagent's opening turn.
+	Text string
+	// ProviderID optionally overrides the parent's LLM or ACP provider selection.
+	ProviderID llm.ProviderID
+	// RequireACP enforces that ProviderID resolves to an ACP client provider when true.
+	RequireACP bool
+	// Model optionally overrides the inherited model identifier.
+	Model string
+	// ReasoningEffort optionally overrides the inherited reasoning effort.
+	ReasoningEffort *llm.ReasoningEffort
+	// ServiceTier optionally overrides the inherited service tier.
+	ServiceTier *llm.ServiceTier
+	// WorkspaceID optionally overrides the inherited workspace binding.
+	WorkspaceID *string
+	// WorkingDirectory optionally overrides the inherited working directory.
+	WorkingDirectory *string
+}
+
+// SpawnSubagentResponse identifies the newly created child subagent and its completion event address.
+type SpawnSubagentResponse struct {
+	// ConversationID is the child subagent's customer-facing conversation UUID.
+	ConversationID string
+	// SessionID is the child subagent's canonical external session identifier (asess_...).
+	SessionID string
+	// ParentConversationID is the direct parent's conversation UUID.
+	ParentConversationID string
+	// RootConversationID is the top-level root conversation UUID for this hierarchy.
+	RootConversationID string
+	// MessageID is the admitted opening message UUID for the child subagent.
+	MessageID string
+	// CompletionEventID is the canonical EventBus completion event address (session:<id>:complete).
+	CompletionEventID string
+}
+
 func (*InputCommand) command()    {}
 func (*ConfigCommand) command()   {}
 func (*CompactCommand) command()  {}

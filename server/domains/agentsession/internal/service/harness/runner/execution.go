@@ -385,6 +385,9 @@ func (t *turn) startSystemControl(ctx context.Context, head store.TurnControl, c
 	if ctrl.ExecutionUpdated != nil {
 		return t.startExecutionUpdated(ctx, head, *ctrl.ExecutionUpdated)
 	}
+	if ctrl.SubagentNotification != nil {
+		return t.startSubagentNotification(ctx, head, *ctrl.SubagentNotification)
+	}
 	baseline, sess, state, err := t.loadSystemControlBaseline(ctx)
 	if err != nil {
 		return false, err
@@ -1265,6 +1268,10 @@ func (t *turn) checkQueuedMessage(ctx context.Context, r db.Reader, first turnco
 	if current.TurnClock == 0 {
 		return nil
 	}
+	// A new child already has a settings commit but no previous turn to complete.
+	if isInitialChildInput(current) {
+		return turncontrol.CheckTargetLocked(ctx, t.store, r, current)
+	}
 	// A closed turn can retain an old wait even without a live queue owner.
 	// The pending snapshot takes precedence and is settled before inference.
 	if !turncontrol.Completed(state) && ((current.TurnOpen && !turncontrol.HasExecutionWait(state)) || !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.IsAwaitCall)) {
@@ -1274,6 +1281,11 @@ func (t *turn) checkQueuedMessage(ctx context.Context, r db.Reader, first turnco
 		return nil
 	}
 	return turncontrol.CheckTargetLocked(ctx, t.store, r, current)
+}
+
+func isInitialChildInput(session domain.Session) bool {
+	return session.SessionType == domain.SessionTypeSubagent && session.ParentSessionID != nil &&
+		!session.TurnOpen && session.TurnClock == 1 && session.HeadCommitIndex == 1 && session.RevertClock == 0
 }
 
 // streamProgressLowerBound returns the tightest AfterCommitIndex needed to compute
@@ -1423,18 +1435,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		EnableTurnCache:       control == "",
 		ACPBridge:             t.acpBridge,
 	}
-	if lease := t.lease; t.workspaceOperations != nil && lease.TenantID == spec.TenantID && lease.SessionID == spec.SessionID {
-		req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkerFence: lease.WorkerFence()}
-		spec.WorkspaceTools = workspaceTools
-		spec.LoadPrefix = func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
-			view, err := t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
-			if err != nil {
-				return view, err
-			}
-			t.loadMCPIndex(ctx, &view)
-			return view, ctx.Err()
-		}
-	}
+	t.configurePrefix(&spec)
 	if t.mediaStore != nil {
 		spec.ResolveMedia = t.mediaStore.ResolveBatch
 	}
@@ -1464,6 +1465,30 @@ func (t *turn) loadMCPIndex(ctx context.Context, view *domain.AgentContextPrefix
 	}
 	if actorID, err := t.resolveSessionActorID(ctx, t.lease.TenantID); err == nil {
 		view.MCPServers, _ = t.mcpSummaryLoader(ctx, t.lease.TenantID, actorID)
+	}
+}
+
+func (t *turn) configurePrefix(spec *domain.ProviderTurn) {
+	lease := t.lease
+	workspace := t.workspaceOperations != nil && lease.TenantID == spec.TenantID && lease.SessionID == spec.SessionID
+	if workspace {
+		spec.WorkspaceTools = workspaceTools
+	} else if t.session.SessionType != domain.SessionTypeSubagent && t.session.Title == "" {
+		return
+	}
+	spec.LoadPrefix = func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
+		var view domain.AgentContextPrefix
+		if workspace && cwd != nil && cwd.Validate() == nil {
+			req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkerFence: lease.WorkerFence()}
+			var err error
+			view, err = t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
+			if err != nil {
+				return view, err
+			}
+		}
+		t.populateSubagentPrefix(ctx, &view)
+		t.loadMCPIndex(ctx, &view)
+		return view, ctx.Err()
 	}
 }
 

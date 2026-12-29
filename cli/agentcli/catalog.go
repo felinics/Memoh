@@ -41,8 +41,14 @@ const (
 	// MCPToolCall invokes one tool on an enabled MCP server on demand.
 	MCPToolCall = "mcp tool call"
 
-	secondsValue = "SECONDS"
+	secondsValue    = "SECONDS"
+	workspacePrefix = "wks"
+	workspaceValue  = "WORKSPACE_ID"
+	dirValue        = "DIR"
 
+	agentList         = "agent list"
+	agentSpawn        = "agent spawn"
+	agentThrow        = "agent throw"
 	spawn             = "session spawn"
 	submit            = AgentSubmit
 	sessionCommit     = "session commit"
@@ -62,6 +68,12 @@ const (
 
 	agentFlag       = "agent"
 	sessionFlag     = "session"
+	parentFlag      = "parent"
+	rootFlag        = "root"
+	roleFlag        = "role"
+	workspaceFlag   = "workspace"
+	workdirFlag     = "workdir"
+	archivedFlag    = "include-archived"
 	messageFlag     = "message"
 	fileFlag        = "file"
 	mediaFlag       = "media"
@@ -136,7 +148,7 @@ func (c command) requiresTextInput() bool {
 }
 
 func requiresTextInput(path string) bool {
-	return path == spawn || path == commit || path == sessionCommit || path == scheduleCreate
+	return path == spawn || path == agentSpawn || path == agentThrow || path == commit || path == sessionCommit || path == scheduleCreate
 }
 
 // IsSubmit reports whether path is session submit or agent submit.
@@ -196,12 +208,13 @@ func catalog() []command {
 		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
 	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Required: true}
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
-	base := []command{
+	return slices.Concat([]command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
 		{SessionSQL, session, []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
+	}, subagentCatalog(session, agent, id, provider, model, effort, tier, message, file, limit, page), []command{
 		{"agent read", session, []clikit.FlagSpec{
 			agent, revision, from, to,
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
@@ -218,14 +231,38 @@ func catalog() []command {
 		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
 		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
 		{stop, session, []clikit.FlagSpec{agent, id}},
+		{agentThrow, session, []clikit.FlagSpec{message, file}},
 		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
+	}, providerCatalog(read, write, provider, model, enabled, limit, page), []command{
 		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
 		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), message, file, delay, at, cron}},
 		{"schedule list", session, []clikit.FlagSpec{agent, {Name: afterFlag, ValueName: "TOKEN"}}},
 		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
 		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
+	}, mcpCatalog(session, enabled, description, file))
+}
+
+func subagentCatalog(
+	session func(Access) bool,
+	agent, id, provider, model, effort, tier, message, file, limit, page clikit.FlagSpec,
+) []command {
+	return []command{
+		{agentList, session, []clikit.FlagSpec{
+			{Name: parentFlag, ValueName: "ID"},
+			{Name: archivedFlag, Type: clikit.FlagBool},
+			limit, page,
+		}},
+		{agentSpawn, session, []clikit.FlagSpec{
+			{Name: rootFlag, Type: clikit.FlagBool},
+			{Name: nameFlag, ValueName: "NAME"},
+			{Name: roleFlag, ValueName: "ROLE"},
+			message, file, agent, id, provider,
+			{Name: acpClientFlag, ValueName: "ID"},
+			model, effort, tier,
+			{Name: workspaceFlag, ValueName: workspaceValue},
+			{Name: workdirFlag, ValueName: dirValue},
+		}},
 	}
-	return slices.Concat(base[:16], providerCatalog(read, write, provider, model, enabled, limit, page), base[16:], mcpCatalog(session, enabled, description, file))
 }
 
 func mcpCatalog(session func(Access) bool, enabled, description, file clikit.FlagSpec) []command {
@@ -236,10 +273,10 @@ func mcpCatalog(session func(Access) bool, enabled, description, file clikit.Fla
 	header := clikit.FlagSpec{Name: headerFlag, Type: clikit.FlagStringList, ValueName: keyValue}
 	envVar := clikit.FlagSpec{Name: envVarFlag, Type: clikit.FlagStringList, ValueName: keyValue}
 	disabled := clikit.FlagSpec{Name: disabledFlag, Type: clikit.FlagBool}
-	env := clikit.FlagSpec{Name: envFlag, ValueName: "WORKSPACE_ID"}
+	env := clikit.FlagSpec{Name: envFlag, ValueName: workspaceValue}
 	cmdFlag := clikit.FlagSpec{Name: commandFlag, ValueName: "CMD"}
 	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
-	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: "DIR"}
+	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: dirValue}
 	jsonSpec := clikit.FlagSpec{Name: jsonFlag, ValueName: "JSON"}
 	serverSpec := clikit.FlagSpec{Name: serverFlag, ValueName: "SERVER", Required: true}
 	toolSpec := clikit.FlagSpec{Name: toolFlag, ValueName: "TOOL"}
@@ -262,10 +299,10 @@ func providerCatalog(
 	provider, model, enabled, limit, page clikit.FlagSpec,
 ) []command {
 	name := clikit.FlagSpec{Name: nameFlag, ValueName: "NAME"}
-	env := clikit.FlagSpec{Name: envFlag, ValueName: "WORKSPACE_ID"}
+	env := clikit.FlagSpec{Name: envFlag, ValueName: workspaceValue}
 	cmdFlag := clikit.FlagSpec{Name: commandFlag, ValueName: "CMD"}
 	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
-	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: "DIR"}
+	cwd := clikit.FlagSpec{Name: cwdFlag, ValueName: dirValue}
 	probe := clikit.FlagSpec{Name: probeFlag, Type: clikit.FlagBool}
 	scope := clikit.FlagSpec{Name: scopeFlag, ValueName: scopeValue}
 	targetScope := clikit.FlagSpec{Name: targetScopeFlag, ValueName: scopeValue}

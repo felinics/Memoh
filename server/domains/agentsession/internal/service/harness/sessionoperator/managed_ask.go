@@ -30,6 +30,9 @@ const (
 	managedAskPageSize    = 32
 	managedCreate         = "create"
 	managedWait           = "wait"
+	managedAnswer         = "answer"
+	managedAskList        = "list"
+	managedAskGet         = "get"
 )
 
 var _ op.ManagedAsks = (*Operator)(nil)
@@ -56,6 +59,19 @@ func (s *Operator) ManagedAsk(ctx context.Context, caller op.ManagedAskCaller, r
 	if req.Action == managedWait {
 		return s.waitManagedAsk(ctx, caller, req.AskID, nil)
 	}
+	if req.Action == managedAnswer {
+		ansCtx, cancel := context.WithTimeout(ctx, managedAskTimeout)
+		defer cancel()
+		parent, err := s.readManagedAsk(ansCtx, caller, nil, nil)
+		if err != nil {
+			return op.ManagedAskResult{}, err
+		}
+		return s.answerChildAsk(ansCtx, caller, parent, req)
+	}
+	return s.readOrCreateAsk(ctx, caller, req)
+}
+
+func (s *Operator) readOrCreateAsk(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
 	createCtx := ctx
 	if req.Wait {
 		var cancel context.CancelFunc
@@ -108,7 +124,7 @@ func (s *Operator) finishManagedAskResult(
 func (s *Operator) waitManagedAsk(ctx context.Context, caller op.ManagedAskCaller, askID int64, pinnedRevision *int64) (op.ManagedAskResult, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, managedAskWaitTimeout)
 	defer cancel()
-	getReq := op.ManagedAskRequest{Action: "get", AskID: askID}
+	getReq := op.ManagedAskRequest{Action: managedAskGet, AskID: askID}
 	initial, err := s.readManagedAsk(waitCtx, caller, &getReq, pinnedRevision)
 	if err != nil {
 		return op.ManagedAskResult{}, err
@@ -158,16 +174,23 @@ func managedAskDeadlines(ctx context.Context) (time.Time, time.Time) {
 
 func validManagedRequest(req op.ManagedAskRequest) bool {
 	if req.Action == managedCreate {
-		return req.MessageID != "" && turnview.CustomerMessageID(req.MessageID) == req.MessageID &&
-			req.AskID == 0 && req.After == 0 && domain.ValidateAsk(req.Form) == nil
+		return validAskCreate(req)
 	}
-	if req.MessageID != "" || len(req.Form.Questions) != 0 || req.Wait {
+	if req.Action == managedAnswer {
+		return validAskAnswer(req)
+	}
+	if req.MessageID != "" || len(req.Form.Questions) != 0 || req.Wait || req.Response != nil || req.ExpectedRevertClock != nil {
 		return false
 	}
 	switch req.Action {
-	case "get", managedWait:
+	case managedWait:
+		if req.Target != "" {
+			return false
+		}
+		fallthrough
+	case managedAskGet:
 		return req.AskID > 0 && req.After == 0
-	case "list":
+	case managedAskList:
 		return req.AskID == 0 && req.After >= 0
 	default:
 		return false
@@ -251,7 +274,7 @@ func (s *Operator) readManagedAsk(ctx context.Context, caller op.ManagedAskCalle
 		if req == nil {
 			return nil
 		}
-		view.result, readErr = s.managedAskResult(ctx, r, session, *req)
+		view.result, readErr = s.managedAskResult(ctx, r, caller, session, *req)
 		return readErr
 	})
 	if turncontrol.MissingSession(err) || errors.Is(err, store.ErrTurnConflict) {
@@ -293,7 +316,28 @@ func (s *Operator) checkManagedOwner(ctx context.Context, r db.Reader, caller op
 	return conversation, nil
 }
 
-func (s *Operator) managedAskResult(ctx context.Context, r db.Reader, session domain.Session, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+func (s *Operator) managedAskResult(ctx context.Context, r db.Reader, caller op.ManagedAskCaller, session domain.Session, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+	if req.Target != "" && (req.Action == managedAskList || req.Action == managedAskGet) {
+		child, childConv, err := s.resolveDirectChildSession(ctx, r, caller, session, req.Target)
+		if err != nil {
+			return op.ManagedAskResult{}, err
+		}
+		snap, err := s.store.AskSnapshot(ctx, r, child)
+		if err != nil {
+			return op.ManagedAskResult{}, err
+		}
+		res, err := managedAskPage(child.ID, snap.Entries, child.RevertClock, req.AskID, req.After)
+		if err != nil {
+			return op.ManagedAskResult{}, err
+		}
+		for i := range res.Items {
+			res.Items[i].ConversationID = childConv.String()
+			res.Items[i].SessionID = child.ID.String()
+			res.Items[i].ChildName = child.Title
+			res.Items[i].RevertClock = new(child.RevertClock)
+		}
+		return res, nil
+	}
 	if req.Action == managedCreate {
 		action := &op.CreateAskCommand{ExpectedRevertClock: session.RevertClock, Form: req.Form}
 		id, err := s.store.CreatedAskID(ctx, r, session, req.MessageID, action)
@@ -306,7 +350,36 @@ func (s *Operator) managedAskResult(ctx context.Context, r db.Reader, session do
 	if err != nil {
 		return op.ManagedAskResult{}, err
 	}
-	return managedAskPage(session.ID, snap.Entries, session.RevertClock, req.AskID, req.After)
+	res, err := managedAskPage(session.ID, snap.Entries, session.RevertClock, req.AskID, req.After)
+	if err != nil || req.Action != managedAskList {
+		return res, err
+	}
+	return s.appendChildAsks(ctx, r, caller, session, res)
+}
+
+func (s *Operator) appendChildAsks(ctx context.Context, r db.Reader, caller op.ManagedAskCaller, session domain.Session, res op.ManagedAskResult) (op.ManagedAskResult, error) {
+	// When listing asks without --agent, also surface any pending asks from direct child subagents.
+	children, err := s.store.ListDirectChildSessions(ctx, r, caller.TenantID, caller.ActorID, session.ID, 64)
+	if err != nil || len(children) == 0 {
+		return res, err
+	}
+	for _, child := range children {
+		for i := range child.Asks {
+			entry := &child.Asks[i]
+			if entry.Status != domain.AskUserStatusPending ||
+				entry.Source != domain.AskUserSourceBuiltin ||
+				entry.DeliveryMode != domain.AskUserDeliverySteerTurn {
+				continue
+			}
+			item := projectManagedAskItem(child.ID, entry)
+			item.ConversationID = child.ConversationID.String()
+			item.SessionID = child.ID.String()
+			item.ChildName = child.Title
+			item.RevertClock = new(child.RevertClock)
+			res.ChildAsks = append(res.ChildAsks, item)
+		}
+	}
+	return res, nil
 }
 
 func managedAskPage(sessionID public.SessionID, entries []domain.AskUserEntry, revision, id, after int64) (op.ManagedAskResult, error) {
@@ -367,4 +440,17 @@ func projectManagedAskItem(sessionID public.SessionID, entry *domain.AskUserEntr
 		}
 	}
 	return item
+}
+
+func validAskCreate(req op.ManagedAskRequest) bool {
+	return req.ExpectedRevertClock == nil && req.MessageID != "" && turnview.CustomerMessageID(req.MessageID) == req.MessageID &&
+		req.AskID == 0 && req.After == 0 && req.Target == "" && req.Response == nil && domain.ValidateAsk(req.Form) == nil
+}
+
+func validAskAnswer(req op.ManagedAskRequest) bool {
+	if req.MessageID != "" && turnview.CustomerMessageID(req.MessageID) != req.MessageID {
+		return false
+	}
+	return req.Target != "" && req.AskID > 0 && req.After == 0 && !req.Wait &&
+		len(req.Form.Questions) == 0 && req.Response != nil && len(req.Response.Answers) > 0
 }

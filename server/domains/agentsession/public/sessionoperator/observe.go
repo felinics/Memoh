@@ -26,6 +26,20 @@ type ConversationSummary struct {
 	Title string
 	// ArchivedAt records when the conversation was archived, or nil when active.
 	ArchivedAt *time.Time
+	// SessionType classifies this conversation as "root" or "subagent".
+	SessionType string
+	// ParentConversationID identifies the direct parent conversation for subagents.
+	ParentConversationID string
+	// RootConversationID identifies the top-level root conversation for subagents.
+	RootConversationID string
+	// ChildCount reports the total number of direct child subagents.
+	ChildCount int32
+	// ActiveChildCount reports the number of currently running direct child subagents.
+	ActiveChildCount int32
+	// LatestOutcome reports the most recent settled turn outcome when available.
+	LatestOutcome Outcome
+	// HasPendingAsk reports whether this conversation has an unanswered ask form.
+	HasPendingAsk bool
 }
 
 // HistoryHead identifies one immutable prefix within a history revision.
@@ -73,6 +87,14 @@ type Observation struct {
 	ResumeReason ResumeReason
 	// LatestUsage reports the most recent recorded request across turns, or nil if none exists.
 	LatestUsage *ObservedUsage
+	// SessionType classifies this conversation as "root" or "subagent".
+	SessionType string
+	// ParentConversationID identifies the direct parent conversation for subagents.
+	ParentConversationID string
+	// RootConversationID identifies the top-level root conversation for subagents.
+	RootConversationID string
+	// Title is the custom display title or subagent name.
+	Title string
 }
 
 // ObservedTool deliberately excludes model arguments, results and event payloads.
