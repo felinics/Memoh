@@ -98,3 +98,25 @@ func TestWrapStoreErrPreservesContextCancellation(t *testing.T) {
 		t.Fatalf("wrapStoreErr(ordinary) = %v, want CodeStoreFailed wrapping ordinary", wrapped)
 	}
 }
+
+func TestCompletionRestartSources(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		payload domain.CommitPayload
+		restart bool
+	}{
+		{domain.ExecutionUpdatedPayload{}, true},
+		{domain.SchedulePayload{}, true},
+		{domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}, true},
+		{domain.ResumePayload{Reason: domain.ResumeReasonRecovery}, false},
+		{domain.DynamicEventObservedPayload{}, false},
+		{domain.AwaitTimedOutPayload{}, false},
+	} {
+		batch := []domain.CommitRecord{{CommitType: tc.payload.CommitType(), Payload: tc.payload}}
+		checkPrior := batchMayTransitionCompletion([]domain.CommitPayload{tc.payload})
+		_, restart, _ := classifyBatchCompletionTransition(batch)
+		if checkPrior != tc.restart || restart != tc.restart {
+			t.Errorf("%+v: check prior=%t restart=%t, want both %t", tc.payload, checkPrior, restart, tc.restart)
+		}
+	}
+}

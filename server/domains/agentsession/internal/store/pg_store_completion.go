@@ -381,6 +381,19 @@ func (s *Store) writeCompletionLocked(
 	return intents, nil
 }
 
+// restartsCompletionCycle reports whether payload makes a completed session run
+// again, so its next completion needs a preceding reset.
+func restartsCompletionCycle(payload domain.CommitPayload) bool {
+	switch p := payload.(type) {
+	case domain.ResumePayload:
+		return p.Reason != domain.ResumeReasonRecovery
+	case domain.ExecutionUpdatedPayload:
+		return true
+	default:
+		return payload.CommitType().IsIndexEventSteer()
+	}
+}
+
 func classifyBatchCompletionTransition(records []domain.CommitRecord) (*domain.CommitRecord, bool, bool) {
 	var (
 		termRec       *domain.CommitRecord
@@ -389,15 +402,11 @@ func classifyBatchCompletionTransition(records []domain.CommitRecord) (*domain.C
 	)
 	for i := range records {
 		rec := &records[i]
-		switch p := rec.Payload.(type) {
+		switch rec.Payload.(type) {
 		case domain.CompletedSuccessPayload, domain.CompletedFailurePayload:
 			termRec = rec
-		case domain.ResumePayload:
-			if p.Reason != domain.ResumeReasonRecovery {
-				restartsCycle = true
-			}
 		default:
-			if rec.CommitType.IsIndexEventSteer() {
+			if restartsCompletionCycle(rec.Payload) {
 				restartsCycle = true
 			} else if rec.CommitType == domain.CommitTypeCompactionPoint {
 				hasCompaction = true
@@ -485,15 +494,11 @@ func (s *Store) loadLockedProjection(
 
 func batchMayTransitionCompletion(payloads []domain.CommitPayload) bool {
 	for _, p := range payloads {
-		switch v := p.(type) {
+		switch p.(type) {
 		case domain.CompletedSuccessPayload, domain.CompletedFailurePayload:
 			return true
-		case domain.ResumePayload:
-			if v.Reason != domain.ResumeReasonRecovery {
-				return true
-			}
 		default:
-			if p.CommitType().IsIndexEventSteer() {
+			if restartsCompletionCycle(p) {
 				return true
 			}
 		}

@@ -331,20 +331,8 @@ func (t *turn) commitExecutionUpdatedLocked(
 		t.session = current
 		return nil, err
 	}
-	commit := store.CommitInput{
-		SourceEventID: domain.ExecutionExitSourceID(origin.ExecutionID),
-		Payload:       payload,
-	}
-	if !isParkableAwaitState(latest.AtSafePoint()) {
-		t.session, err = t.store.BeginTurnAndAppendLocked(
-			ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash,
-			mode, latest.PendingCalls, []store.CommitInput{commit}, time.Time{},
-		)
-		if err == nil {
-			err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID)
-		}
-		return nil, err
-	}
+	// Opening a turn does not record completion transitions, so append the
+	// notice separately to reset a completed session in the same transaction.
 	t.session, err = t.store.BeginTurnAndAppendLocked(
 		ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash,
 		mode, latest.PendingCalls, nil, time.Time{},
@@ -352,14 +340,13 @@ func (t *turn) commitExecutionUpdatedLocked(
 	if err != nil {
 		return nil, err
 	}
-	waits, idx, err := t.settleParkedAwaitsForExecutionTx(ctx, tx, t.session, latest.PendingCalls, commit)
+	waits, idx, committed, err := t.writeExecutionUpdatedLocked(ctx, tx, t.session, latest, payload)
 	if err != nil {
 		return nil, err
 	}
-	if err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID); err != nil {
-		return nil, err
+	if committed {
+		t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = idx, idx
 	}
-	t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = idx, idx
 	return waits, nil
 }
 
@@ -403,43 +390,53 @@ func (t *turn) appendExecutionUpdatedLocked(
 	if err != nil {
 		return nil, 0, false, err
 	}
-	stillOrigin, found, err := t.store.FindSessionExecutionOrigin(ctx, tx, current, origin.WorkspaceID, origin.ExecutionID)
-	if err != nil {
+	stillNeeded, err := t.executionNoticeStillNeededLocked(ctx, tx, current, latest.PendingCalls, origin)
+	if err != nil || !stillNeeded {
 		return nil, 0, false, err
 	}
-	if !found || !stillOrigin.NotifyOnExit || stillOrigin.InstanceID != origin.InstanceID || stillOrigin.DispatchID != origin.DispatchID ||
-		hasPendingExecution(latest.PendingCalls, origin.WorkspaceID, origin.ExecutionID) {
-		return nil, current.HeadCommitIndex, false, nil
-	}
-	absorbed, err := t.store.IsExecutionNotifiedOrTerminal(ctx, tx, current, stillOrigin.CommitIndex, stillOrigin.InstanceID, stillOrigin.ExecutionID)
-	if err != nil || absorbed {
-		return nil, current.HeadCommitIndex, false, err
-	}
+	return t.writeExecutionUpdatedLocked(ctx, tx, current, latest, payload)
+}
+
+// writeExecutionUpdatedLocked appends the notice to an open turn, interrupting
+// parked waits in the same commit group.
+func (t *turn) writeExecutionUpdatedLocked(
+	ctx context.Context,
+	tx db.Tx,
+	current domain.Session,
+	state domain.AgentState,
+	payload domain.ExecutionUpdatedPayload,
+) ([]domain.PendingToolCall, int64, bool, error) {
 	commit := store.CommitInput{
-		SourceEventID: domain.ExecutionExitSourceID(origin.ExecutionID),
+		SourceEventID: domain.ExecutionExitSourceID(payload.ExecutionID),
 		Payload:       payload,
 	}
-	if isParkableAwaitState(latest.AtSafePoint()) {
-		waits, idx, settleErr := t.settleParkedAwaitsForExecutionTx(ctx, tx, current, latest.PendingCalls, commit)
-		if settleErr == nil {
-			settleErr = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID)
-		}
-		return waits, idx, settleErr == nil, settleErr
+	var (
+		waits []domain.PendingToolCall
+		res   store.AppendCommitGroupResult
+		err   error
+	)
+	if isParkableAwaitState(state.AtSafePoint()) {
+		waits = state.PendingCalls
+		res, err = t.settleParkedAwaitsForExecutionTx(ctx, tx, current, waits, commit)
+	} else {
+		res, err = t.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
+			TenantID:               current.TenantID,
+			SessionID:              current.ID,
+			Fence:                  current.Fence(),
+			ExpectedMainTrackIndex: &current.MainTrackCommitIndex,
+			Commits:                []store.CommitInput{commit},
+		})
 	}
-	res, err := t.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
-		TenantID:               current.TenantID,
-		SessionID:              current.ID,
-		Fence:                  current.Fence(),
-		ExpectedMainTrackIndex: &current.MainTrackCommitIndex,
-		Commits:                []store.CommitInput{commit},
-	})
 	if err != nil {
 		return nil, 0, false, err
 	}
-	if err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID); err != nil {
+	if err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, payload.ExecutionID); err != nil {
 		return nil, 0, false, err
 	}
-	return nil, res.CommitIndex, !res.AlreadyCommitted, nil
+	if res.AlreadyCommitted {
+		return nil, current.HeadCommitIndex, false, nil
+	}
+	return waits, res.CommitIndex, true, nil
 }
 
 func (t *turn) settleParkedAwaitsForExecutionTx(
@@ -448,10 +445,10 @@ func (t *turn) settleParkedAwaitsForExecutionTx(
 	current domain.Session,
 	calls []domain.PendingToolCall,
 	trailing store.CommitInput,
-) ([]domain.PendingToolCall, int64, error) {
+) (store.AppendCommitGroupResult, error) {
 	settledAt, err := awaitClock(ctx, t.store, tx, t.now)
 	if err != nil {
-		return nil, 0, err
+		return store.AppendCommitGroupResult{}, err
 	}
 	settlements := make([]store.PendingToolSettlement, len(calls))
 	for i, call := range calls {
@@ -462,7 +459,7 @@ func (t *turn) settleParkedAwaitsForExecutionTx(
 			SettlementKind: domain.SettlementInterrupted,
 		}
 	}
-	res, err := t.store.SettlePendingTools(ctx, tx, store.SettlePendingToolsParams{
+	return t.store.SettlePendingTools(ctx, tx, store.SettlePendingToolsParams{
 		TenantID:               current.TenantID,
 		SessionID:              current.ID,
 		Fence:                  current.Fence(),
@@ -471,13 +468,6 @@ func (t *turn) settleParkedAwaitsForExecutionTx(
 		TrailingCommits:        []store.CommitInput{trailing},
 		Now:                    settledAt,
 	})
-	if err != nil {
-		return nil, 0, err
-	}
-	if res.AlreadyCommitted {
-		return nil, res.CommitIndex, nil
-	}
-	return calls, res.CommitIndex, nil
 }
 
 func (t *turn) emitExecutionInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {

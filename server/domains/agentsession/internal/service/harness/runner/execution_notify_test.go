@@ -573,3 +573,166 @@ func TestBackgroundExecutionNotifyAfterSteerInterruptPreservesExecutionID(t *tes
 		t.Fatal("owner session did not transition to UserMessage after steer-interrupted script exited")
 	}
 }
+
+// Consecutive completions need exactly one reset between them. A notice writes
+// it when it reopens a completed session, not when it joins a cycle that a
+// parked turn already started.
+func TestBackgroundExecutionNotifyResetsCompletionOnce(t *testing.T) {
+	const complete, reset = domain.CompletionOpComplete, domain.CompletionOpReset
+	final := []domain.CommitPayload{
+		domain.AssistantFinalPayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Done."}}},
+		domain.CompletedSuccessPayload{},
+	}
+	for _, tc := range []struct {
+		name           string
+		parked         bool
+		before, notice []domain.CompletionOperation
+	}{
+		{name: "completed", before: []domain.CompletionOperation{complete}, notice: []domain.CompletionOperation{reset}},
+		{name: "parked after completion", parked: true, before: []domain.CompletionOperation{complete, reset}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkspaceSession(t)
+			s.st = s.st.WithCompletionIntentsEnabled(true)
+			ctx := t.Context()
+
+			var sent public.ExecutionRequest
+			connector := executionConnector{
+				start: func(_ context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
+					sent = req
+					return public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseRunning}, nil
+				},
+				read: func(_ context.Context, req public.ExecutionRequest) (public.OutputResult, error) {
+					return public.OutputResult{Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseRunning}}, nil
+				},
+				inspect: func(_ context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
+					return public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32(0))}, nil
+				},
+			}
+			commit := func(worker *turn, payloads ...domain.CommitPayload) {
+				t.Helper()
+				inputs := make([]store.CommitInput, len(payloads))
+				for i, payload := range payloads {
+					inputs[i].Payload = payload
+				}
+				if err := worker.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+					_, err := worker.store.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{
+						TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(), Commits: inputs,
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := func(worker *turn) {
+				t.Helper()
+				if err := worker.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+					_, err := worker.store.StopTurnLocked(c, tx, current, time.Time{})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.turns.Finish(ctx, worker.lease, store.TurnControl{Scope: worker.scope, MessageID: worker.messageID}, store.TurnResult{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deliverer := turncontrol.NewSystemDeliverer(s.turns, func(context.Context, domain.WakeupRequest) error { return nil })
+			notify := func() (*turn, bool) {
+				t.Helper()
+				if err := deliverer.DeliverExecutionUpdated(ctx, s.key, turncontrol.ExecutionUpdatedControl{
+					InstanceID: sent.InstanceID, DispatchID: sent.DispatchID, WorkspaceID: sent.WorkspaceID.String(),
+					ExecutionID: sent.ExecutionID.String(), EventID: uuid.NewV7().String(), Name: "Build project",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				lease, ok, err := s.turns.Acquire(ctx, s.key)
+				if err != nil || !ok {
+					t.Fatalf("acquire: ok=%t err=%v", ok, err)
+				}
+				worker := &turn{pool: s.pool, turns: s.turns, lease: lease, store: s.st.WithLease(lease.Token), workspaceOperations: connector}
+				if err = worker.refresh(ctx); err != nil {
+					t.Fatal(err)
+				}
+				ready, err := worker.startExecution(ctx, worker.controls())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return worker, ready
+			}
+			snapshot := func() store.TurnSnapshotResult {
+				t.Helper()
+				var snap store.TurnSnapshotResult
+				if err := s.pool.WithinTenantRead(ctx, s.key.TenantID, func(c context.Context, r db.Reader) error {
+					var err error
+					snap, err = s.st.GetTurnSnapshot(c, r, store.TurnSnapshotParams{TenantID: s.key.TenantID, SessionID: s.key.SessionID})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return snap
+			}
+			// Acknowledge each batch so that the next check sees only new operations.
+			requireOps := func(step string, want ...domain.CompletionOperation) {
+				t.Helper()
+				var got []domain.CompletionOperation
+				if err := s.pool.WithinTenantTx(ctx, s.key.TenantID, nil, func(c context.Context, tx db.Tx) error {
+					got = nil
+					for {
+						intent, found, err := s.st.GetEarliestCompletionIntent(c, tx, s.key.TenantID, s.key.SessionID)
+						if err != nil || !found {
+							return err
+						}
+						got = append(got, intent.Operation)
+						if _, err = s.st.AckCompletionIntent(c, tx, s.key.TenantID, s.key.SessionID, intent.Seq); err != nil {
+							return err
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("%s: completion operations = %v, want %v", step, got, want)
+				}
+			}
+
+			first, machine := s.open(t, connector)
+			start := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"make build","name":"Build project","yield_time_ms":0}`)
+			commit(first, domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{start}})
+			if err := first.prepareExecution(ctx, machine, start); err != nil || sent.ExecutionID.IsZero() {
+				t.Fatalf("prepareExecution: err=%v sent=%+v", err, sent)
+			}
+			commit(first, final...)
+			if tc.parked {
+				wait := pendingExecution(domain.PendingCallKindAwaitEvent, `{"message":"wait for timer","timeout":60}`)
+				wait.TimeoutAt = new(time.Now().UTC().Add(time.Minute))
+				commit(first, domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "wait a minute"}}})
+				commit(first, domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{wait}})
+			}
+			finish(first)
+			requireOps("before the notice", tc.before...)
+
+			second, ready := notify()
+			opened := snapshot()
+			if !ready || opened.State.Stage != domain.StateStageUserMessage || len(opened.State.PendingCalls) != 0 {
+				t.Fatalf("notice did not open a runnable turn: ready=%t state=%+v", ready, opened.State)
+			}
+			if second.session.HeadCommitIndex != opened.Session.HeadCommitIndex || second.session.MainTrackCommitIndex != opened.Session.MainTrackCommitIndex {
+				t.Fatalf("worker heads = (%d, %d), want committed (%d, %d)", second.session.HeadCommitIndex, second.session.MainTrackCommitIndex,
+					opened.Session.HeadCommitIndex, opened.Session.MainTrackCommitIndex)
+			}
+			requireOps("after the notice", tc.notice...)
+			commit(second, final...)
+			finish(second)
+			requireOps("after the reopened turn", complete)
+
+			closed := snapshot().Session
+			if _, ready = notify(); ready {
+				t.Fatal("duplicate notice opened another turn")
+			}
+			if after := snapshot().Session; after.TurnClock != closed.TurnClock || after.HeadCommitIndex != closed.HeadCommitIndex {
+				t.Fatalf("duplicate notice advanced the session: %+v, want %+v", after, closed)
+			}
+			requireOps("after a duplicate notice")
+		})
+	}
+}
