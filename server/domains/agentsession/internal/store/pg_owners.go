@@ -76,6 +76,23 @@ func (s *Store) SetConversationOwner(ctx context.Context, tx db.Tx, tenant, acto
 	return nil
 }
 
+// GetSessionOwner loads the authenticated actor_id owning session id, or uuid.Nil() when unassigned.
+func (s *Store) GetSessionOwner(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID) (uuid.UUID, error) {
+	if err := validateTenantAndSession(tenant, id); err != nil {
+		return uuid.Nil(), err
+	}
+	owner, err := s.q.GetSessionOwner(ctx, raw.UnwrapReader(r), sqlcgen.GetSessionOwnerParams{
+		TenantID: tenant, ID: id.UUID(),
+	})
+	if err != nil {
+		return uuid.Nil(), wrapStoreErr(ctx, err, "failed to load conversation owner")
+	}
+	if owner == nil {
+		return uuid.Nil(), nil
+	}
+	return *owner, nil
+}
+
 // ListOwnedConversations reads one bounded keyset window in traversal order.
 func (s *Store) ListOwnedConversations(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, cursor *SessionCursor, backward bool, limit int32) ([]OwnedConversation, error) {
 	return s.ListOwnedConversationsFiltered(ctx, r, tenant, actor, cursor, backward, limit, false)

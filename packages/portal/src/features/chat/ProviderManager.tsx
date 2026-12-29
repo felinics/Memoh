@@ -22,6 +22,7 @@ import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenant
 import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
 import { ProviderEditor } from './ProviderEditor';
 import {
+  editableConfig,
   httpConfig,
   modelCatalogKey,
   protocolLabels,
@@ -39,7 +40,7 @@ import {
   type SavedProvider,
 } from './providerApi';
 
-type Action = 'toggle' | 'probe' | 'delete';
+type Action = 'toggle' | 'probe' | 'probeAcp' | 'delete';
 type Panel =
   | { kind: 'edit'; provider?: LlmProvider }
   | { kind: 'probe'; provider: LlmProvider; selection?: ModelSelection }
@@ -50,6 +51,10 @@ interface ProbeResult {
   ok: boolean;
   model: string;
   elapsedMs: bigint;
+}
+interface AcpProbeResult {
+  acpProbed: true;
+  provider?: LlmProvider;
 }
 
 function canFillWindows(provider: LlmProvider) {
@@ -161,7 +166,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     }
   }
 
-  const execute = useProviderMutation<ActionInput, ProbeResult | SavedProvider | undefined>(
+  const execute = useProviderMutation<ActionInput, ProbeResult | AcpProbeResult | SavedProvider | undefined>(
     tenantId,
     async ({ action, providerId, enabled, model }, options) => {
       if (action === 'probe') {
@@ -171,6 +176,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           elapsedMs,
         } = await providerClient.probeProvider({ providerId, model }, options);
         return { ok, model: testedModel, elapsedMs };
+      }
+      if (action === 'probeAcp') {
+        const result = await providerClient.probeAcpProvider({ providerId }, options);
+        return { acpProbed: true, provider: result.provider };
       }
       if (action === 'delete') {
         await providerClient.deleteProvider({ providerId }, options);
@@ -187,6 +196,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           queryClient.setQueryData<LlmProvider[]>(listKey, (list) => list?.filter((item) => item.id !== providerId));
           queryClient.removeQueries({ queryKey: modelCatalogKey(tenantId, userId, providerId) });
           void queryClient.invalidateQueries(listFilter);
+        } else if ('acpProbed' in result) {
+          if (result.provider) updateList(result.provider);
+          reloadCatalog(providerId);
+          toast.success(m.chat_provider_acpProbed());
         } else if ('ok' in result) {
           if (result.ok) {
             toast.success(m.chat_provider_connected({ model: result.model, ms: String(result.elapsedMs) }));
@@ -205,7 +218,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   );
 
   function run(action: Action, provider: LlmProvider, model = '') {
-    if (!writable || execute.isPending || refreshing.includes(provider.id) || !httpConfig(provider)) return;
+    if (!writable || execute.isPending || refreshing.includes(provider.id) || !editableConfig(provider)) return;
     void execute.submit({ action, providerId: provider.id, enabled: provider.enabled, model });
   }
 
@@ -229,7 +242,10 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           {!providers.data.length && <li className="p-6 text-center text-sm text-ink-2">{m.chat_provider_empty()}</li>}
           {providers.data.map((provider) => {
             const config = httpConfig(provider);
-            const model = config?.value.defaultModel;
+            const editable = editableConfig(provider);
+            const acpCfg = provider.protocolConfig.case === 'acp' ? provider.protocolConfig.value : undefined;
+            const isAcp = !!acpCfg;
+            const model = config ? config.value.defaultModel : acpCfg?.defaultConfigOverrides['model'];
             const discovering = refreshing.includes(provider.id);
             const busy = execute.isPending || discovering;
             return (
@@ -242,14 +258,9 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                     </Badge>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-[12.5px] text-ink-2">
-                    <span>
-                      {config
-                        ? labels[config.case]
-                        : provider.protocolConfig.case === 'acp'
-                          ? 'ACP'
-                          : m.chat_provider_unknown()}
-                    </span>
+                    <span>{config ? labels[config.case] : isAcp ? labels.acp : m.chat_provider_unknown()}</span>
                     {model && <span className="break-all font-mono">{model}</span>}
+                    {acpCfg && <span className="break-all font-mono">{acpCfg.command}</span>}
                     {config && provider.hasModelCatalog && !provider.models.length && (
                       <span>{m.chat_model_empty()}</span>
                     )}
@@ -262,46 +273,65 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                       !provider.models.some((spec) => (!model || spec.id === model) && supportsChat(spec)) && (
                         <span>{m.chat_model_window()}</span>
                       )}
-                    {(!config || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
+                    {(!editable || (tenant.isSuccess && !manager)) && <span>{m.chat_provider_readOnly()}</span>}
                   </div>
                 </div>
-                {provider.protocolConfig.case === 'acp' && (
+                {isAcp && (
                   <Button size="xs" variant="ghost" onClick={() => setPanel({ kind: 'catalog', provider })}>
                     {m.chat_provider_catalog()}
                   </Button>
                 )}
-                {writable && config && (
+                {writable && editable && (
                   <div className="flex flex-wrap gap-1">
                     <Button size="xs" disabled={busy} onClick={() => setPanel({ kind: 'edit', provider })}>
                       {m.common_edit()}
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={busy || !provider.enabled}
-                      loading={discovering}
-                      onClick={() => refresh({ providerId: provider.id })}
-                    >
-                      {m.chat_provider_refresh()}
-                    </Button>
-                    {canFillWindows(provider) && (
+                    {isAcp && (
                       <Button
                         size="xs"
                         variant="ghost"
-                        disabled={busy}
-                        onClick={() => setPanel({ kind: 'fill', providerId: provider.id })}
+                        disabled={busy || !provider.enabled}
+                        loading={
+                          execute.isPending &&
+                          execute.variables?.action === 'probeAcp' &&
+                          execute.variables?.providerId === provider.id
+                        }
+                        onClick={() => run('probeAcp', provider)}
                       >
-                        {m.chat_provider_fillWindows()}
+                        {m.chat_provider_acpProbe()}
                       </Button>
                     )}
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={busy || !provider.enabled}
-                      onClick={() => setPanel({ kind: 'probe', provider })}
-                    >
-                      {m.chat_provider_probe()}
-                    </Button>
+                    {config && (
+                      <>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy || !provider.enabled}
+                          loading={discovering}
+                          onClick={() => refresh({ providerId: provider.id })}
+                        >
+                          {m.chat_provider_refresh()}
+                        </Button>
+                        {canFillWindows(provider) && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => setPanel({ kind: 'fill', providerId: provider.id })}
+                          >
+                            {m.chat_provider_fillWindows()}
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={busy || !provider.enabled}
+                          onClick={() => setPanel({ kind: 'probe', provider })}
+                        >
+                          {m.chat_provider_probe()}
+                        </Button>
+                      </>
+                    )}
                     <Button
                       size="xs"
                       variant="ghost"

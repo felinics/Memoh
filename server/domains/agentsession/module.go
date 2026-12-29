@@ -87,6 +87,8 @@ type Dependencies struct {
 	WorkspaceConnectIssuer public.WorkspaceConnectIssuer
 	// MediaStorage optionally provides tenant-isolated object storage for chat attachments and workspace media.
 	MediaStorage storage.Store
+	// ACPBridge connects provider probing and worker turns to external ACP subprocesses on workspaces.
+	ACPBridge public.ACPBridge
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
@@ -199,6 +201,7 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		Keyring:      keyring,
 		CursorSealer: deps.CursorSealer,
 		Prober:       clientSvc,
+		ACPBridge:    deps.ACPBridge,
 		FetchModels:  client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
 		FillWindows: func(ctx context.Context, source string, catalog []llm.ModelSpec) (int32, error) {
 			filled, err := wireExec.FillContextWindows(ctx, source, catalog)
@@ -478,6 +481,7 @@ func (m *Module) initWorker(
 		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
 		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
 		runner.WithMediaStore(media.NewStore(deps.MediaStorage)),
+		runner.WithACPBridge(deps.ACPBridge),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
 	}

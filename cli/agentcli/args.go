@@ -33,12 +33,20 @@ type Request struct {
 	Protocol, Before                                         string
 	RevertClock                                              *int64
 	CheckMessageIDs                                          []string
+	Label, Env, Command, Cwd                                 string
+	Args                                                     []string
+	Probe                                                    bool
 }
 
 // HasSideEffects reports whether losing the receipt leaves an operation in
 // doubt. Every write command and live provider probe can take effect remotely.
 func (r *Request) HasSideEffects() bool {
-	return isWritePath(r.Path) || r.Path == ProviderTest
+	switch r.Path {
+	case ProviderTest, acpClientAdd, acpClientProbe, acpClientDelete:
+		return true
+	default:
+		return isWritePath(r.Path)
+	}
 }
 
 // Parse accepts a single managed command without the executable name.
@@ -113,6 +121,12 @@ func bind(inv *clikit.Invocation) Request {
 		ThinkingBudget:  optional(inv, "thinking-budget-tokens", inv.Int32),
 		Protocol:        strings.TrimSpace(inv.String("protocol")), Before: strings.TrimSpace(inv.String("before")),
 		CheckMessageIDs: inv.Strings(checkFlag),
+		Label:           strings.TrimSpace(inv.String(nameFlag)),
+		Env:             strings.TrimSpace(inv.String(envFlag)),
+		Command:         strings.TrimSpace(inv.String(commandFlag)),
+		Args:            inv.Strings(argFlag),
+		Cwd:             strings.TrimSpace(inv.String(cwdFlag)),
+		Probe:           inv.Bool(probeFlag),
 	}
 	if len(inv.Args) != 0 {
 		req.ScheduleID = inv.Args[0]
@@ -127,6 +141,9 @@ func bind(inv *clikit.Invocation) Request {
 		req.File = inv.String(mediaFlag)
 	}
 	if req.Path == ProviderTest {
+		req.Model = strings.TrimSpace(req.Model)
+	}
+	if req.Path == acpClientAdd {
 		req.Model = strings.TrimSpace(req.Model)
 	}
 	return req
@@ -222,6 +239,9 @@ func (r *Request) validSettings() bool {
 			return false
 		}
 	}
+	if !r.validProviderOps() {
+		return false
+	}
 	if r.Clock != nil && (*r.Clock < 0 || r.Path == spawn && *r.Clock != 0 || IsSubmit(r.Path) && *r.Clock == 0) {
 		return false
 	}
@@ -234,6 +254,15 @@ func (r *Request) validSettings() bool {
 	default:
 		return false
 	}
+}
+
+func (r *Request) validProviderOps() bool {
+	if r.Path == acpClientAdd {
+		if prefix, _, err := typeid.ParseAny(r.Env); err != nil || prefix != "wks" {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Request) validRange() bool {

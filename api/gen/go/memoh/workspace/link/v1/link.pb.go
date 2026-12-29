@@ -481,6 +481,7 @@ type ConnectRequest struct {
 	//	*ConnectRequest_Event
 	//	*ConnectRequest_Heartbeat
 	//	*ConnectRequest_FileReply
+	//	*ConnectRequest_AcpEvent
 	Body          isConnectRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -577,6 +578,15 @@ func (x *ConnectRequest) GetFileReply() *FileSystemReply {
 	return nil
 }
 
+func (x *ConnectRequest) GetAcpEvent() *AcpEvent {
+	if x != nil {
+		if x, ok := x.Body.(*ConnectRequest_AcpEvent); ok {
+			return x.AcpEvent
+		}
+	}
+	return nil
+}
+
 type isConnectRequest_Body interface {
 	isConnectRequest_Body()
 }
@@ -605,6 +615,10 @@ type ConnectRequest_FileReply struct {
 	FileReply *FileSystemReply `protobuf:"bytes,8,opt,name=file_reply,json=fileReply,proto3,oneof"`
 }
 
+type ConnectRequest_AcpEvent struct {
+	AcpEvent *AcpEvent `protobuf:"bytes,10,opt,name=acp_event,json=acpEvent,proto3,oneof"`
+}
+
 func (*ConnectRequest_Handshake) isConnectRequest_Body() {}
 
 func (*ConnectRequest_Hello) isConnectRequest_Body() {}
@@ -617,6 +631,8 @@ func (*ConnectRequest_Heartbeat) isConnectRequest_Body() {}
 
 func (*ConnectRequest_FileReply) isConnectRequest_Body() {}
 
+func (*ConnectRequest_AcpEvent) isConnectRequest_Body() {}
+
 type ConnectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Body:
@@ -627,6 +643,7 @@ type ConnectResponse struct {
 	//	*ConnectResponse_Heartbeat
 	//	*ConnectResponse_FileRequest
 	//	*ConnectResponse_UpgradeRequired
+	//	*ConnectResponse_AcpRequest
 	Body          isConnectResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -723,6 +740,15 @@ func (x *ConnectResponse) GetUpgradeRequired() *UpgradeRequired {
 	return nil
 }
 
+func (x *ConnectResponse) GetAcpRequest() *AcpRequest {
+	if x != nil {
+		if x, ok := x.Body.(*ConnectResponse_AcpRequest); ok {
+			return x.AcpRequest
+		}
+	}
+	return nil
+}
+
 type isConnectResponse_Body interface {
 	isConnectResponse_Body()
 }
@@ -751,6 +777,10 @@ type ConnectResponse_UpgradeRequired struct {
 	UpgradeRequired *UpgradeRequired `protobuf:"bytes,12,opt,name=upgrade_required,json=upgradeRequired,proto3,oneof"`
 }
 
+type ConnectResponse_AcpRequest struct {
+	AcpRequest *AcpRequest `protobuf:"bytes,13,opt,name=acp_request,json=acpRequest,proto3,oneof"`
+}
+
 func (*ConnectResponse_Welcome) isConnectResponse_Body() {}
 
 func (*ConnectResponse_Command) isConnectResponse_Body() {}
@@ -762,6 +792,8 @@ func (*ConnectResponse_Heartbeat) isConnectResponse_Body() {}
 func (*ConnectResponse_FileRequest) isConnectResponse_Body() {}
 
 func (*ConnectResponse_UpgradeRequired) isConnectResponse_Body() {}
+
+func (*ConnectResponse_AcpRequest) isConnectResponse_Body() {}
 
 // Replaces Welcome or a heartbeat reply on an outdated user machine Link.
 // The client chooses its own trusted source and only upgrades to a newer build.
@@ -1833,6 +1865,546 @@ func (x *Close) GetReason() CloseReason {
 	return CloseReason_CLOSE_REASON_UNSPECIFIED
 }
 
+// AcpOpen starts an external ACP agent subprocess with piped stdio (never via a shell).
+type AcpOpen struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Command       string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	Args          []string               `protobuf:"bytes,2,rep,name=args,proto3" json:"args,omitempty"`
+	Dir           string                 `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	Directories   []string               `protobuf:"bytes,4,rep,name=directories,proto3" json:"directories,omitempty"`
+	Env           []string               `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpOpen) Reset() {
+	*x = AcpOpen{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpOpen) ProtoMessage() {}
+
+func (x *AcpOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpOpen.ProtoReflect.Descriptor instead.
+func (*AcpOpen) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *AcpOpen) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *AcpOpen) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+func (x *AcpOpen) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *AcpOpen) GetDirectories() []string {
+	if x != nil {
+		return x.Directories
+	}
+	return nil
+}
+
+func (x *AcpOpen) GetEnv() []string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+// AcpSend writes one newline-delimited JSON-RPC frame to the ACP child stdin.
+type AcpSend struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Line          string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpSend) Reset() {
+	*x = AcpSend{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpSend) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpSend) ProtoMessage() {}
+
+func (x *AcpSend) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpSend.ProtoReflect.Descriptor instead.
+func (*AcpSend) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *AcpSend) GetLine() string {
+	if x != nil {
+		return x.Line
+	}
+	return ""
+}
+
+// AcpClose terminates the ACP child process and closes its stdio bridge.
+type AcpClose struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpClose) Reset() {
+	*x = AcpClose{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpClose) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpClose) ProtoMessage() {}
+
+func (x *AcpClose) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpClose.ProtoReflect.Descriptor instead.
+func (*AcpClose) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{22}
+}
+
+// AcpRequest drives an ACP stdio bridge hosted by the connected daemon.
+type AcpRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	BridgeId  string                 `protobuf:"bytes,2,opt,name=bridge_id,json=bridgeId,proto3" json:"bridge_id,omitempty"`
+	// Types that are valid to be assigned to Action:
+	//
+	//	*AcpRequest_Open
+	//	*AcpRequest_Send
+	//	*AcpRequest_Close
+	Action        isAcpRequest_Action `protobuf_oneof:"action"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpRequest) Reset() {
+	*x = AcpRequest{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpRequest) ProtoMessage() {}
+
+func (x *AcpRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpRequest.ProtoReflect.Descriptor instead.
+func (*AcpRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *AcpRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *AcpRequest) GetBridgeId() string {
+	if x != nil {
+		return x.BridgeId
+	}
+	return ""
+}
+
+func (x *AcpRequest) GetAction() isAcpRequest_Action {
+	if x != nil {
+		return x.Action
+	}
+	return nil
+}
+
+func (x *AcpRequest) GetOpen() *AcpOpen {
+	if x != nil {
+		if x, ok := x.Action.(*AcpRequest_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *AcpRequest) GetSend() *AcpSend {
+	if x != nil {
+		if x, ok := x.Action.(*AcpRequest_Send); ok {
+			return x.Send
+		}
+	}
+	return nil
+}
+
+func (x *AcpRequest) GetClose() *AcpClose {
+	if x != nil {
+		if x, ok := x.Action.(*AcpRequest_Close); ok {
+			return x.Close
+		}
+	}
+	return nil
+}
+
+type isAcpRequest_Action interface {
+	isAcpRequest_Action()
+}
+
+type AcpRequest_Open struct {
+	Open *AcpOpen `protobuf:"bytes,3,opt,name=open,proto3,oneof"`
+}
+
+type AcpRequest_Send struct {
+	Send *AcpSend `protobuf:"bytes,4,opt,name=send,proto3,oneof"`
+}
+
+type AcpRequest_Close struct {
+	Close *AcpClose `protobuf:"bytes,5,opt,name=close,proto3,oneof"`
+}
+
+func (*AcpRequest_Open) isAcpRequest_Action() {}
+
+func (*AcpRequest_Send) isAcpRequest_Action() {}
+
+func (*AcpRequest_Close) isAcpRequest_Action() {}
+
+// AcpAck confirms an AcpOpen, AcpSend, or AcpClose request.
+type AcpAck struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Error         string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpAck) Reset() {
+	*x = AcpAck{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpAck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpAck) ProtoMessage() {}
+
+func (x *AcpAck) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpAck.ProtoReflect.Descriptor instead.
+func (*AcpAck) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *AcpAck) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *AcpAck) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// AcpLine carries one JSON-RPC line emitted on the ACP child stdout.
+type AcpLine struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Line          string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpLine) Reset() {
+	*x = AcpLine{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpLine) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpLine) ProtoMessage() {}
+
+func (x *AcpLine) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpLine.ProtoReflect.Descriptor instead.
+func (*AcpLine) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *AcpLine) GetLine() string {
+	if x != nil {
+		return x.Line
+	}
+	return ""
+}
+
+// AcpExited reports that the ACP child process terminated.
+type AcpExited struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ExitCode      *int32                 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpExited) Reset() {
+	*x = AcpExited{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpExited) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpExited) ProtoMessage() {}
+
+func (x *AcpExited) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpExited.ProtoReflect.Descriptor instead.
+func (*AcpExited) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *AcpExited) GetExitCode() int32 {
+	if x != nil && x.ExitCode != nil {
+		return *x.ExitCode
+	}
+	return 0
+}
+
+func (x *AcpExited) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// AcpEvent carries command acknowledgements and asynchronous stdio frames from an ACP bridge.
+type AcpEvent struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	BridgeId  string                 `protobuf:"bytes,2,opt,name=bridge_id,json=bridgeId,proto3" json:"bridge_id,omitempty"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*AcpEvent_Ack
+	//	*AcpEvent_Line
+	//	*AcpEvent_Exited
+	Body          isAcpEvent_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcpEvent) Reset() {
+	*x = AcpEvent{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcpEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcpEvent) ProtoMessage() {}
+
+func (x *AcpEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcpEvent.ProtoReflect.Descriptor instead.
+func (*AcpEvent) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *AcpEvent) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *AcpEvent) GetBridgeId() string {
+	if x != nil {
+		return x.BridgeId
+	}
+	return ""
+}
+
+func (x *AcpEvent) GetBody() isAcpEvent_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *AcpEvent) GetAck() *AcpAck {
+	if x != nil {
+		if x, ok := x.Body.(*AcpEvent_Ack); ok {
+			return x.Ack
+		}
+	}
+	return nil
+}
+
+func (x *AcpEvent) GetLine() *AcpLine {
+	if x != nil {
+		if x, ok := x.Body.(*AcpEvent_Line); ok {
+			return x.Line
+		}
+	}
+	return nil
+}
+
+func (x *AcpEvent) GetExited() *AcpExited {
+	if x != nil {
+		if x, ok := x.Body.(*AcpEvent_Exited); ok {
+			return x.Exited
+		}
+	}
+	return nil
+}
+
+type isAcpEvent_Body interface {
+	isAcpEvent_Body()
+}
+
+type AcpEvent_Ack struct {
+	Ack *AcpAck `protobuf:"bytes,3,opt,name=ack,proto3,oneof"`
+}
+
+type AcpEvent_Line struct {
+	Line *AcpLine `protobuf:"bytes,4,opt,name=line,proto3,oneof"`
+}
+
+type AcpEvent_Exited struct {
+	Exited *AcpExited `protobuf:"bytes,5,opt,name=exited,proto3,oneof"`
+}
+
+func (*AcpEvent_Ack) isAcpEvent_Body() {}
+
+func (*AcpEvent_Line) isAcpEvent_Body() {}
+
+func (*AcpEvent_Exited) isAcpEvent_Body() {}
+
 var File_memoh_workspace_link_v1_link_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
@@ -1851,7 +2423,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\bIdentity\x12'\n" +
 	"\x0finstallation_id\x18\x01 \x01(\tR\x0einstallationId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
-	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\xd2\x03\n" +
+	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\x94\x04\n" +
 	"\x0eConnectRequest\x12B\n" +
 	"\thandshake\x18\x01 \x01(\v2\".memoh.workspace.link.v1.HandshakeH\x00R\thandshake\x126\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1e.memoh.workspace.link.v1.HelloH\x00R\x05hello\x12=\n" +
@@ -1859,10 +2431,12 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x05event\x18\x04 \x01(\v2#.memoh.workspace.link.v1.FinalEventH\x00R\x05event\x12B\n" +
 	"\theartbeat\x18\x06 \x01(\v2\".memoh.workspace.link.v1.HeartbeatH\x00R\theartbeat\x12I\n" +
 	"\n" +
-	"file_reply\x18\b \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\tfileReplyB\x06\n" +
+	"file_reply\x18\b \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\tfileReply\x12@\n" +
+	"\tacp_event\x18\n" +
+	" \x01(\v2!.memoh.workspace.link.v1.AcpEventH\x00R\bacpEventB\x06\n" +
 	"\x04bodyJ\x04\b\x05\x10\x06J\x04\b\a\x10\bJ\x04\b\t\x10\n" +
 	"R\x06outputR\n" +
-	"unresolvedR\vcli_request\"\xac\x04\n" +
+	"unresolvedR\vcli_request\"\xf4\x04\n" +
 	"\x0fConnectResponse\x12<\n" +
 	"\awelcome\x18\x01 \x01(\v2 .memoh.workspace.link.v1.WelcomeH\x00R\awelcome\x12<\n" +
 	"\acommand\x18\x02 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x126\n" +
@@ -1870,7 +2444,9 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\theartbeat\x18\t \x01(\v2\".memoh.workspace.link.v1.HeartbeatH\x00R\theartbeat\x12O\n" +
 	"\ffile_request\x18\n" +
 	" \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\vfileRequest\x12U\n" +
-	"\x10upgrade_required\x18\f \x01(\v2(.memoh.workspace.link.v1.UpgradeRequiredH\x00R\x0fupgradeRequiredB\x06\n" +
+	"\x10upgrade_required\x18\f \x01(\v2(.memoh.workspace.link.v1.UpgradeRequiredH\x00R\x0fupgradeRequired\x12F\n" +
+	"\vacp_request\x18\r \x01(\v2#.memoh.workspace.link.v1.AcpRequestH\x00R\n" +
+	"acpRequestB\x06\n" +
 	"\x04bodyJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\v\x10\fR\tevent_ackR\n" +
 	"output_ackR\fevent_rejectR\vevent_retryR\routput_rejectR\fcli_response\":\n" +
 	"\x0fUpgradeRequired\x12'\n" +
@@ -1955,7 +2531,44 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"_exit_codeB\x10\n" +
 	"\x0e_stdout_offsetJ\x04\b\b\x10\tR\rstderr_offset\"E\n" +
 	"\x05Close\x12<\n" +
-	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason*\xbd\x01\n" +
+	"\x06reason\x18\x01 \x01(\x0e2$.memoh.workspace.link.v1.CloseReasonR\x06reason\"}\n" +
+	"\aAcpOpen\x12\x18\n" +
+	"\acommand\x18\x01 \x01(\tR\acommand\x12\x12\n" +
+	"\x04args\x18\x02 \x03(\tR\x04args\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\x12 \n" +
+	"\vdirectories\x18\x04 \x03(\tR\vdirectories\x12\x10\n" +
+	"\x03env\x18\x05 \x03(\tR\x03env\"\x1d\n" +
+	"\aAcpSend\x12\x12\n" +
+	"\x04line\x18\x01 \x01(\tR\x04line\"\n" +
+	"\n" +
+	"\bAcpClose\"\xfd\x01\n" +
+	"\n" +
+	"AcpRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
+	"\tbridge_id\x18\x02 \x01(\tR\bbridgeId\x126\n" +
+	"\x04open\x18\x03 \x01(\v2 .memoh.workspace.link.v1.AcpOpenH\x00R\x04open\x126\n" +
+	"\x04send\x18\x04 \x01(\v2 .memoh.workspace.link.v1.AcpSendH\x00R\x04send\x129\n" +
+	"\x05close\x18\x05 \x01(\v2!.memoh.workspace.link.v1.AcpCloseH\x00R\x05closeB\b\n" +
+	"\x06action\".\n" +
+	"\x06AcpAck\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\x1d\n" +
+	"\aAcpLine\x12\x12\n" +
+	"\x04line\x18\x01 \x01(\tR\x04line\"U\n" +
+	"\tAcpExited\x12 \n" +
+	"\texit_code\x18\x01 \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessageB\f\n" +
+	"\n" +
+	"_exit_code\"\xf9\x01\n" +
+	"\bAcpEvent\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
+	"\tbridge_id\x18\x02 \x01(\tR\bbridgeId\x123\n" +
+	"\x03ack\x18\x03 \x01(\v2\x1f.memoh.workspace.link.v1.AcpAckH\x00R\x03ack\x126\n" +
+	"\x04line\x18\x04 \x01(\v2 .memoh.workspace.link.v1.AcpLineH\x00R\x04line\x12<\n" +
+	"\x06exited\x18\x05 \x01(\v2\".memoh.workspace.link.v1.AcpExitedH\x00R\x06exitedB\x06\n" +
+	"\x04body*\xbd\x01\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19PROTOCOL_VERSION_TERMINAL\x10\b\"\x04\b\x01\x10\a* PROTOCOL_VERSION_WAIT_FOR_VIEWER*\"PROTOCOL_VERSION_SINGLE_CONTROLLER*\x1dPROTOCOL_VERSION_EXECUTION_ID*\xe9\x02\n" +
@@ -2004,7 +2617,7 @@ func file_memoh_workspace_link_v1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_workspace_link_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_memoh_workspace_link_v1_link_proto_goTypes = []any{
 	(ProtocolVersion)(0),        // 0: memoh.workspace.link.v1.ProtocolVersion
 	(ReplyStatus)(0),            // 1: memoh.workspace.link.v1.ReplyStatus
@@ -2030,8 +2643,16 @@ var file_memoh_workspace_link_v1_link_proto_goTypes = []any{
 	(*CommandReply)(nil),        // 21: memoh.workspace.link.v1.CommandReply
 	(*FinalEvent)(nil),          // 22: memoh.workspace.link.v1.FinalEvent
 	(*Close)(nil),               // 23: memoh.workspace.link.v1.Close
-	(*FileSystemReply)(nil),     // 24: memoh.workspace.link.v1.FileSystemReply
-	(*FileSystemRequest)(nil),   // 25: memoh.workspace.link.v1.FileSystemRequest
+	(*AcpOpen)(nil),             // 24: memoh.workspace.link.v1.AcpOpen
+	(*AcpSend)(nil),             // 25: memoh.workspace.link.v1.AcpSend
+	(*AcpClose)(nil),            // 26: memoh.workspace.link.v1.AcpClose
+	(*AcpRequest)(nil),          // 27: memoh.workspace.link.v1.AcpRequest
+	(*AcpAck)(nil),              // 28: memoh.workspace.link.v1.AcpAck
+	(*AcpLine)(nil),             // 29: memoh.workspace.link.v1.AcpLine
+	(*AcpExited)(nil),           // 30: memoh.workspace.link.v1.AcpExited
+	(*AcpEvent)(nil),            // 31: memoh.workspace.link.v1.AcpEvent
+	(*FileSystemReply)(nil),     // 32: memoh.workspace.link.v1.FileSystemReply
+	(*FileSystemRequest)(nil),   // 33: memoh.workspace.link.v1.FileSystemRequest
 }
 var file_memoh_workspace_link_v1_link_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.link.v1.GetIdentityRequest.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
@@ -2042,34 +2663,42 @@ var file_memoh_workspace_link_v1_link_proto_depIdxs = []int32{
 	21, // 5: memoh.workspace.link.v1.ConnectRequest.reply:type_name -> memoh.workspace.link.v1.CommandReply
 	22, // 6: memoh.workspace.link.v1.ConnectRequest.event:type_name -> memoh.workspace.link.v1.FinalEvent
 	10, // 7: memoh.workspace.link.v1.ConnectRequest.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	24, // 8: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
-	12, // 9: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
-	14, // 10: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
-	23, // 11: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
-	10, // 12: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	25, // 13: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
-	9,  // 14: memoh.workspace.link.v1.ConnectResponse.upgrade_required:type_name -> memoh.workspace.link.v1.UpgradeRequired
-	0,  // 15: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	0,  // 16: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	6,  // 17: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
-	16, // 18: memoh.workspace.link.v1.Command.spawn:type_name -> memoh.workspace.link.v1.SpawnCommand
-	17, // 19: memoh.workspace.link.v1.Command.kill:type_name -> memoh.workspace.link.v1.KillCommand
-	18, // 20: memoh.workspace.link.v1.Command.read_output:type_name -> memoh.workspace.link.v1.ReadOutputCommand
-	19, // 21: memoh.workspace.link.v1.Command.write_stdin:type_name -> memoh.workspace.link.v1.WriteStdinCommand
-	15, // 22: memoh.workspace.link.v1.SpawnCommand.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
-	1,  // 23: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
-	20, // 24: memoh.workspace.link.v1.CommandReply.range:type_name -> memoh.workspace.link.v1.OutputRange
-	2,  // 25: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
-	3,  // 26: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
-	4,  // 27: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
-	7,  // 28: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
-	5,  // 29: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
-	8,  // 30: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
-	29, // [29:31] is the sub-list for method output_type
-	27, // [27:29] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	32, // 8: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
+	31, // 9: memoh.workspace.link.v1.ConnectRequest.acp_event:type_name -> memoh.workspace.link.v1.AcpEvent
+	12, // 10: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
+	14, // 11: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
+	23, // 12: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
+	10, // 13: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
+	33, // 14: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
+	9,  // 15: memoh.workspace.link.v1.ConnectResponse.upgrade_required:type_name -> memoh.workspace.link.v1.UpgradeRequired
+	27, // 16: memoh.workspace.link.v1.ConnectResponse.acp_request:type_name -> memoh.workspace.link.v1.AcpRequest
+	0,  // 17: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	0,  // 18: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	6,  // 19: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
+	16, // 20: memoh.workspace.link.v1.Command.spawn:type_name -> memoh.workspace.link.v1.SpawnCommand
+	17, // 21: memoh.workspace.link.v1.Command.kill:type_name -> memoh.workspace.link.v1.KillCommand
+	18, // 22: memoh.workspace.link.v1.Command.read_output:type_name -> memoh.workspace.link.v1.ReadOutputCommand
+	19, // 23: memoh.workspace.link.v1.Command.write_stdin:type_name -> memoh.workspace.link.v1.WriteStdinCommand
+	15, // 24: memoh.workspace.link.v1.SpawnCommand.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
+	1,  // 25: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
+	20, // 26: memoh.workspace.link.v1.CommandReply.range:type_name -> memoh.workspace.link.v1.OutputRange
+	2,  // 27: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
+	3,  // 28: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
+	24, // 29: memoh.workspace.link.v1.AcpRequest.open:type_name -> memoh.workspace.link.v1.AcpOpen
+	25, // 30: memoh.workspace.link.v1.AcpRequest.send:type_name -> memoh.workspace.link.v1.AcpSend
+	26, // 31: memoh.workspace.link.v1.AcpRequest.close:type_name -> memoh.workspace.link.v1.AcpClose
+	28, // 32: memoh.workspace.link.v1.AcpEvent.ack:type_name -> memoh.workspace.link.v1.AcpAck
+	29, // 33: memoh.workspace.link.v1.AcpEvent.line:type_name -> memoh.workspace.link.v1.AcpLine
+	30, // 34: memoh.workspace.link.v1.AcpEvent.exited:type_name -> memoh.workspace.link.v1.AcpExited
+	4,  // 35: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
+	7,  // 36: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
+	5,  // 37: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
+	8,  // 38: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
+	37, // [37:39] is the sub-list for method output_type
+	35, // [35:37] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_link_v1_link_proto_init() }
@@ -2085,6 +2714,7 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*ConnectRequest_Event)(nil),
 		(*ConnectRequest_Heartbeat)(nil),
 		(*ConnectRequest_FileReply)(nil),
+		(*ConnectRequest_AcpEvent)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[4].OneofWrappers = []any{
 		(*ConnectResponse_Welcome)(nil),
@@ -2093,6 +2723,7 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*ConnectResponse_Heartbeat)(nil),
 		(*ConnectResponse_FileRequest)(nil),
 		(*ConnectResponse_UpgradeRequired)(nil),
+		(*ConnectResponse_AcpRequest)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[10].OneofWrappers = []any{
 		(*Command_Spawn)(nil),
@@ -2105,13 +2736,24 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*CommandReply_Range)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[18].OneofWrappers = []any{}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[23].OneofWrappers = []any{
+		(*AcpRequest_Open)(nil),
+		(*AcpRequest_Send)(nil),
+		(*AcpRequest_Close)(nil),
+	}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[26].OneofWrappers = []any{}
+	file_memoh_workspace_link_v1_link_proto_msgTypes[27].OneofWrappers = []any{
+		(*AcpEvent_Ack)(nil),
+		(*AcpEvent_Line)(nil),
+		(*AcpEvent_Exited)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_link_v1_link_proto_rawDesc), len(file_memoh_workspace_link_v1_link_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   20,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

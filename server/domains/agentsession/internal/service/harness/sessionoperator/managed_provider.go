@@ -15,10 +15,14 @@ import (
 )
 
 const (
-	managedProviderList   = "provider list"
-	managedProviderGet    = "provider get"
-	managedProviderModels = "provider models list"
-	managedProbe          = "provider test"
+	managedProviderList    = "provider list"
+	managedProviderGet     = "provider get"
+	managedProviderModels  = "provider models list"
+	managedProbe           = "provider test"
+	managedACPClientList   = "acp client list"
+	managedACPClientAdd    = "acp client add"
+	managedACPClientProbe  = "acp client probe"
+	managedACPClientDelete = "acp client delete"
 
 	// Even with all three optional flags, this fits in a 64 KiB terminal reply.
 	managedModelLimit = 512
@@ -29,6 +33,16 @@ type managedProviderService interface {
 	GetProvider(context.Context, uuid.UUID, llm.ProviderID) (llm.Provider, error)
 	ListModels(context.Context, uuid.UUID, llm.ProviderID) (llm.ModelCatalog, error)
 	ProbeProvider(context.Context, llm.ProbeProviderInput) (llm.ProbeResult, error)
+}
+
+type managedACPProber interface {
+	ProbeACPProvider(context.Context, llm.ProbeACPProviderInput) (llm.Provider, error)
+}
+
+type managedACPManager interface {
+	CreateProvider(context.Context, llm.CreateProviderInput) (llm.Provider, error)
+	DeleteProvider(context.Context, uuid.UUID, llm.ProviderID) error
+	ProbeACPProvider(context.Context, llm.ProbeACPProviderInput) (llm.Provider, error)
 }
 
 type managedProviderSummary struct {
@@ -66,6 +80,17 @@ type managedACPModelOption struct {
 	Choices      []managedACPChoice `json:"choices,omitzero"`
 }
 
+type managedACPClientSummary struct {
+	ID            llm.ProviderID `json:"id"`
+	DisplayName   string         `json:"display_name,omitzero"`
+	EnvironmentID string         `json:"environment_id,omitzero"`
+	Command       string         `json:"command,omitzero"`
+	Args          []string       `json:"args,omitzero"`
+	DefaultModel  string         `json:"default_model,omitzero"`
+	Enabled       bool           `json:"enabled"`
+	OptionCount   int            `json:"option_count"`
+}
+
 // WithManagedProviders connects verified agent executions to saved catalogs and live probes.
 func (s *Operator) WithManagedProviders(svc managedProviderService) *Operator {
 	s.providers = svc
@@ -86,18 +111,21 @@ func (s *Operator) managedProvider(ctx context.Context, caller op.ManagedAskCall
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := s.runManagedProvider(ctx, caller.TenantID, req)
+	data, err := s.runManagedProvider(ctx, caller, req)
 	if cancelErr := ctx.Err(); cancelErr != nil {
 		err = cancelErr
 	}
 	if err != nil {
-		return nil, managedProviderFailure(err, req.Path == managedProbe)
+		isProbe := req.Path == managedProbe || req.Path == managedACPClientProbe
+		return nil, managedProviderFailure(err, isProbe)
 	}
 	return data, nil
 }
 
-func (s *Operator) runManagedProvider(ctx context.Context, tenant uuid.UUID, req op.ManagedRequest) ([]byte, error) {
-	if req.Path == managedProviderList {
+func (s *Operator) runManagedProvider(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
+	tenant := caller.TenantID
+	switch req.Path {
+	case managedProviderList:
 		page, err := s.providers.ListProviders(ctx, llm.ListProvidersParams{
 			TenantID: tenant, Protocol: llm.Protocol(req.Protocol), Enabled: req.Enabled,
 			PageSize: min(req.Limit, pagination.MaxPageSize), PageToken: req.PageToken,
@@ -106,7 +134,23 @@ func (s *Operator) runManagedProvider(ctx context.Context, tenant uuid.UUID, req
 			return nil, err
 		}
 		return managedProviderPage(page)
+	case managedACPClientList:
+		page, err := s.providers.ListProviders(ctx, llm.ListProvidersParams{
+			TenantID: tenant, Protocol: llm.ProtocolACP, Enabled: req.Enabled,
+			PageSize: min(req.Limit, pagination.MaxPageSize), PageToken: req.PageToken,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return managedACPClientPage(page)
+	case managedACPClientAdd:
+		return s.runManagedACPAdd(ctx, caller, req)
 	}
+	return s.runManagedProviderByID(ctx, caller, req)
+}
+
+func (s *Operator) runManagedProviderByID(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
+	tenant := caller.TenantID
 	id, err := llm.ParseProviderID(req.Provider)
 	if err != nil {
 		return nil, invalidManagedProvider()
@@ -124,22 +168,120 @@ func (s *Operator) runManagedProvider(ctx context.Context, tenant uuid.UUID, req
 			return nil, listErr
 		}
 		return managedModelCatalog(id, catalog)
+	case managedACPClientProbe:
+		return s.runManagedACPProbe(ctx, caller, id, req.Cwd)
+	case managedACPClientDelete:
+		return s.runManagedACPDelete(ctx, tenant, id)
 	case managedProbe:
-		model := req.Model
-		if model == "" {
-			model = s.probeFallbackModel(ctx, tenant, id)
-		}
-		result, probeErr := s.providers.ProbeProvider(ctx, llm.ProbeProviderInput{TenantID: tenant, ProviderID: id, Model: model})
-		if probeErr != nil {
-			return nil, probeErr
-		}
-		return json.Marshal(struct {
-			ProviderID llm.ProviderID `json:"provider_id"`
-			OK         bool           `json:"ok"`
-		}{id, result.OK})
+		return s.runManagedProbe(ctx, caller, id, req.Model)
 	default:
 		return nil, invalidManagedProvider()
 	}
+}
+
+func (s *Operator) runManagedACPAdd(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) ([]byte, error) {
+	mgr, ok := s.providers.(managedACPManager)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP management unavailable")
+	}
+	var overrides map[string]string
+	if req.Model != "" {
+		overrides = map[string]string{"model": req.Model}
+	}
+	created, err := mgr.CreateProvider(ctx, llm.CreateProviderInput{
+		TenantID:    caller.TenantID,
+		DisplayName: req.Label,
+		Config: llm.ACPConfig{
+			EnvironmentID:          req.Env,
+			Command:                req.Command,
+			Args:                   req.Args,
+			DefaultConfigOverrides: overrides,
+		},
+		AuthMode: llm.AuthModeNone,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if req.Probe {
+		probed, probeErr := mgr.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
+			TenantID:   caller.TenantID,
+			ActorID:    caller.ActorID,
+			ProviderID: created.ID,
+		})
+		if probeErr == nil {
+			created = probed
+		}
+	}
+	return json.Marshal(managedACPClientView(created))
+}
+
+func (s *Operator) runManagedACPProbe(ctx context.Context, caller op.ManagedAskCaller, id llm.ProviderID, cwd string) ([]byte, error) {
+	mgr, ok := s.providers.(managedACPProber)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP probe unavailable")
+	}
+	probed, err := mgr.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
+		TenantID:         caller.TenantID,
+		ActorID:          caller.ActorID,
+		ProviderID:       id,
+		WorkingDirectory: cwd,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(managedACPClientView(probed))
+}
+
+func (s *Operator) runManagedACPDelete(ctx context.Context, tenant uuid.UUID, id llm.ProviderID) ([]byte, error) {
+	mgr, ok := s.providers.(managedACPManager)
+	if !ok {
+		return nil, apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "ACP delete unavailable")
+	}
+	p, err := s.providers.GetProvider(ctx, tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Protocol() != llm.ProtocolACP {
+		return nil, invalidManagedProvider()
+	}
+	if delErr := mgr.DeleteProvider(ctx, tenant, id); delErr != nil {
+		return nil, delErr
+	}
+	return json.Marshal(struct {
+		ProviderID llm.ProviderID `json:"provider_id"`
+		Deleted    bool           `json:"deleted"`
+	}{id, true})
+}
+
+func (s *Operator) runManagedProbe(ctx context.Context, caller op.ManagedAskCaller, id llm.ProviderID, model string) ([]byte, error) {
+	tenant := caller.TenantID
+	if acpProber, ok := s.providers.(managedACPProber); ok {
+		if p, getErr := s.providers.GetProvider(ctx, tenant, id); getErr == nil && p.Protocol() == llm.ProtocolACP {
+			probed, probeErr := acpProber.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
+				TenantID:   tenant,
+				ActorID:    caller.ActorID,
+				ProviderID: id,
+			})
+			if probeErr != nil {
+				return nil, probeErr
+			}
+			return json.Marshal(struct {
+				ProviderID llm.ProviderID `json:"provider_id"`
+				OK         bool           `json:"ok"`
+			}{probed.ID, true})
+		}
+	}
+	if model == "" {
+		model = s.probeFallbackModel(ctx, tenant, id)
+	}
+	result, probeErr := s.providers.ProbeProvider(ctx, llm.ProbeProviderInput{TenantID: tenant, ProviderID: id, Model: model})
+	if probeErr != nil {
+		return nil, probeErr
+	}
+	return json.Marshal(struct {
+		ProviderID llm.ProviderID `json:"provider_id"`
+		OK         bool           `json:"ok"`
+	}{id, result.OK})
 }
 
 func managedProviderPage(page llm.ProviderPage) ([]byte, error) {
@@ -165,6 +307,37 @@ func managedProviderView(p llm.Provider) managedProviderSummary {
 		DefaultModel: providerDefaultModel(p.Config),
 		Enabled:      p.Enabled,
 	}
+}
+
+func managedACPClientPage(page llm.ProviderPage) ([]byte, error) {
+	if len(page.Items) > int(pagination.MaxPageSize) {
+		return nil, invalidManagedProvider()
+	}
+	items := make([]managedACPClientSummary, len(page.Items))
+	for i, p := range page.Items {
+		items[i] = managedACPClientView(p)
+	}
+	return json.Marshal(struct {
+		Items         []managedACPClientSummary `json:"items"`
+		NextPageToken string                    `json:"next_page_token,omitzero"`
+		PrevPageToken string                    `json:"prev_page_token,omitzero"`
+	}{items, page.NextPageToken, page.PrevPageToken})
+}
+
+func managedACPClientView(p llm.Provider) managedACPClientSummary {
+	out := managedACPClientSummary{
+		ID:           p.ID,
+		DisplayName:  p.DisplayName,
+		DefaultModel: providerDefaultModel(p.Config),
+		Enabled:      p.Enabled,
+	}
+	if cfg, ok := p.Config.(llm.ACPConfig); ok {
+		out.EnvironmentID = cfg.EnvironmentID
+		out.Command = cfg.Command
+		out.Args = cfg.Args
+		out.OptionCount = len(cfg.CachedConfigOptions)
+	}
+	return out
 }
 
 func providerDefaultModel(cfg llm.ProtocolConfig) string {

@@ -400,6 +400,18 @@ type ProbeResult struct {
 	Message string
 }
 
+// ProbeACPProviderInput probes a saved ACP provider on its bound workspace to discover options.
+type ProbeACPProviderInput struct {
+	// TenantID identifies the owning tenant.
+	TenantID uuid.UUID
+	// ActorID identifies the caller whose workspace membership is verified.
+	ActorID uuid.UUID
+	// ProviderID identifies the saved ACP provider to probe.
+	ProviderID ProviderID
+	// WorkingDirectory optionally overrides the relative working directory (defaults to ".").
+	WorkingDirectory string
+}
+
 // Service exposes tenant-scoped LLM provider management operations.
 type Service interface {
 	// CreateProvider creates and persists a new tenant-scoped LLM provider.
@@ -419,6 +431,8 @@ type Service interface {
 	DeleteProvider(ctx context.Context, tenantID uuid.UUID, providerID ProviderID) error
 	// ProbeProvider executes a minimal live request to validate provider credentials and latency.
 	ProbeProvider(ctx context.Context, in ProbeProviderInput) (ProbeResult, error)
+	// ProbeACPProvider probes a saved ACP provider through its workspace daemon and caches config options.
+	ProbeACPProvider(ctx context.Context, in ProbeACPProviderInput) (Provider, error)
 }
 
 // KeepSecret returns a SecretUpdate that preserves the existing stored API key.

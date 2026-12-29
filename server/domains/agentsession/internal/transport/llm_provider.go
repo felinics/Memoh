@@ -158,6 +158,34 @@ func (h *Handler) RefreshModelCatalog(
 	}, nil
 }
 
+// ProbeAcpProvider connects to the bound workspace daemon, discovers ACP options, and persists them.
+func (h *Handler) ProbeAcpProvider(
+	ctx context.Context,
+	req *llmrequestsv1.ProbeAcpProviderRequest,
+) (*llmrequestsv1.ProbeAcpProviderResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	providerID, err := parseProviderID(req.GetProviderId())
+	if err != nil {
+		return nil, err
+	}
+	prov, err := h.svc.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
+		TenantID:         ac.TenantID,
+		ActorID:          ac.ActorID,
+		ProviderID:       providerID,
+		WorkingDirectory: req.GetWorkingDirectory(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	return &llmrequestsv1.ProbeAcpProviderResponse{
+		Provider: toProtoProvider(prov),
+	}, nil
+}
+
 // ListProviders returns a keyset-paginated page of tenant-scoped LLM providers.
 func (h *Handler) ListProviders(
 	ctx context.Context,

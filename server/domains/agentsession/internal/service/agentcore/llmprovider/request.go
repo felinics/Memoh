@@ -46,6 +46,9 @@ type output struct {
 }
 
 func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) (int64, error) {
+	if handled, idx, err := r.tryRequestACP(ctx, onDelta); handled {
+		return idx, err
+	}
 	call := inference{out: output{onDelta: onDelta}}
 	var index int64
 	for {

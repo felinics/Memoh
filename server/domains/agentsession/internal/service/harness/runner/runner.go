@@ -61,6 +61,7 @@ type Runner struct {
 	workspaceOperations    public.WorkspaceOperations
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
 	mediaStore             *media.Store
+	acpBridge              public.ACPBridge
 	turns                  *store.TurnStore
 	enqueue                domain.WakeupHandler
 	events                 *eventbus.AgentEventBus
@@ -106,6 +107,7 @@ type turn struct {
 	workspaceOperations    public.WorkspaceOperations
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
 	mediaStore             *media.Store
+	acpBridge              public.ACPBridge
 	sessionActorOverride   uuid.UUID
 	turns                  *store.TurnStore
 	wakePending            func(context.Context, store.TurnKey)
@@ -194,6 +196,15 @@ func WithWorkspaceConnectIssuer(issuer public.WorkspaceConnectIssuer) Option {
 // WithMediaStore attaches optional tenant-isolated object storage for chat attachments and workspace media.
 func WithMediaStore(store *media.Store) Option {
 	return func(r *Runner) { r.mediaStore = store }
+}
+
+// WithACPBridge connects external ACP agent execution over connected workspace daemons.
+func WithACPBridge(bridge public.ACPBridge) Option {
+	return func(r *Runner) {
+		if bridge != nil {
+			r.acpBridge = bridge
+		}
+	}
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -489,6 +500,7 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		workspaceOperations:    r.workspaceOperations,
 		workspaceConnectIssuer: r.workspaceConnectIssuer,
 		mediaStore:             r.mediaStore,
+		acpBridge:              r.acpBridge,
 		events:                 r.events,
 		timeouts:               r.timeouts,
 		authorizeAwait:         r.authorizeAwait,

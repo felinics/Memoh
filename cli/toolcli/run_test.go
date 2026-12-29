@@ -84,8 +84,8 @@ func TestManagedDiscoveryMatchesInvocationCapabilities(t *testing.T) {
 		access agentcli.Access
 		want   string
 	}{
-		{caller, all, `["agent","ask","help","list","provider","schedule","session"]`},
-		{caller, agentcli.Access{ProvidersRead: true}, `["ask","help","list","provider"]`},
+		{caller, all, `["acp","agent","ask","help","list","provider","schedule","session"]`},
+		{caller, agentcli.Access{ProvidersRead: true}, `["acp","ask","help","list","provider"]`},
 		{caller, agentcli.Access{}, `["ask","help","list"]`},
 		{testCaller("pat", ""), all, `["help","list"]`},
 		{testCaller("agent", caller.AgentSessionID), all, `["help","list"]`},

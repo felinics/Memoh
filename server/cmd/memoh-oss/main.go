@@ -489,6 +489,7 @@ func assembleOSSAgentComponents(
 	agentAsm, err := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
 		WorkspaceOperations:    asm.WorkspaceOperations,
 		WorkspaceConnectIssuer: connectIssuer,
+		ACPBridge:              asm.Workspace,
 		Pool:                   pool,
 		ScanTimersAsOwner:      deps.ownerTimers,
 		AgentEventsPool:        deps.agentEventsPool,

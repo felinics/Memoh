@@ -23,6 +23,15 @@ const SupportsCLI = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 // ToolCredentialSize is the length of a terminal's in-memory tool credential.
 const ToolCredentialSize = 32
 
+const (
+	// ACPOpen starts a new external ACP subprocess.
+	ACPOpen ACPAction = iota + 1
+	// ACPSend writes one JSON-RPC line to an active ACP subprocess stdin.
+	ACPSend
+	// ACPClose stops and removes an active ACP subprocess.
+	ACPClose
+)
+
 // MaxLiveExecutions caps concurrent live terminals and live_execution_ids per
 // Hello or Heartbeat without truncation.
 const MaxLiveExecutions = 512
@@ -153,10 +162,48 @@ type Hello struct {
 // CommandKind identifies a command.
 type CommandKind int
 
+// ACPAction identifies one server-to-daemon ACP bridge control operation.
+type ACPAction int
+
+// ACPCommand is one ACP bridge request from the server to the daemon.
+type ACPCommand struct {
+	BridgeID    string
+	Action      ACPAction
+	Command     string
+	Args        []string
+	Dir         string
+	Directories []string
+	Env         []string
+	Line        string
+}
+
+// ACPAck is the daemon's immediate response to an ACPCommand.
+type ACPAck struct {
+	BridgeID string
+	OK       bool
+	Error    string
+}
+
+// ACPEvent is an asynchronous stdout line or exit notification from an ACP subprocess.
+type ACPEvent struct {
+	BridgeID string
+	Line     string
+	Exited   bool
+	ExitCode *int32
+	Message  string
+}
+
+// ACPSender is an optional Conn extension for emitting asynchronous ACP bridge events.
+type ACPSender interface {
+	SendACPEvent(ctx context.Context, ev ACPEvent) error
+}
+
 // Command is a request from the server to the daemon.
 type Command struct {
 	// File uses the same link without an execution ID.
 	File *filesystem.Request
+	// ACP drives an ACP stdio subprocess bridge without a PTY execution ID.
+	ACP *ACPCommand
 	// ID correlates the command with its reply.
 	ID          string
 	Kind        CommandKind
@@ -218,6 +265,7 @@ type ReplyStatus int
 type Reply struct {
 	File        *filesystem.Result
 	FileError   error
+	ACPAck      *ACPAck
 	CommandID   string
 	Status      ReplyStatus
 	OutputRange *OutputRange

@@ -83,6 +83,7 @@ type AgentWorkerDeps struct {
 	WorkspaceOperations    sessionpub.WorkspaceOperations
 	WorkspaceConnectIssuer sessionpub.WorkspaceConnectIssuer
 	AgentMediaStorage      storage.Store
+	ACPBridge              sessionpub.ACPBridge
 	Pool                   *db.Pool
 	AgentEventsPool        *db.Pool
 	ScanTimersAsOwner      bool
@@ -312,6 +313,7 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		WorkspaceOperations:    deps.WorkspaceOperations,
 		WorkspaceConnectIssuer: deps.WorkspaceConnectIssuer,
 		MediaStorage:           deps.AgentMediaStorage,
+		ACPBridge:              deps.ACPBridge,
 		Pool:                   deps.Pool,
 		AgentEventsPool:        agentEventsPool,
 		ScanTimersAsOwner:      deps.ScanTimersAsOwner,

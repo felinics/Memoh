@@ -91,6 +91,7 @@ message ConnectRequest {
     FinalEvent event = 4;
     Heartbeat heartbeat = 6;
     FileSystemReply file_reply = 8;
+    AcpEvent acp_event = 10;
   }
 }
 
@@ -104,6 +105,7 @@ message ConnectResponse {
     Heartbeat heartbeat = 9;
     FileSystemRequest file_request = 10;
     UpgradeRequired upgrade_required = 12;
+    AcpRequest acp_request = 13;
   }
 }
 
@@ -294,4 +296,60 @@ enum CloseReason {
 
 message Close {
   CloseReason reason = 1;
+}
+
+// AcpOpen starts an external ACP agent subprocess with piped stdio (never via a shell).
+message AcpOpen {
+  string command = 1;
+  repeated string args = 2;
+  string dir = 3;
+  repeated string directories = 4;
+  repeated string env = 5;
+}
+
+// AcpSend writes one newline-delimited JSON-RPC frame to the ACP child stdin.
+message AcpSend {
+  string line = 1;
+}
+
+// AcpClose terminates the ACP child process and closes its stdio bridge.
+message AcpClose {}
+
+// AcpRequest drives an ACP stdio bridge hosted by the connected daemon.
+message AcpRequest {
+  string request_id = 1;
+  string bridge_id = 2;
+  oneof action {
+    AcpOpen open = 3;
+    AcpSend send = 4;
+    AcpClose close = 5;
+  }
+}
+
+// AcpAck confirms an AcpOpen, AcpSend, or AcpClose request.
+message AcpAck {
+  bool ok = 1;
+  string error = 2;
+}
+
+// AcpLine carries one JSON-RPC line emitted on the ACP child stdout.
+message AcpLine {
+  string line = 1;
+}
+
+// AcpExited reports that the ACP child process terminated.
+message AcpExited {
+  optional int32 exit_code = 1;
+  string message = 2;
+}
+
+// AcpEvent carries command acknowledgements and asynchronous stdio frames from an ACP bridge.
+message AcpEvent {
+  string request_id = 1;
+  string bridge_id = 2;
+  oneof body {
+    AcpAck ack = 3;
+    AcpLine line = 4;
+    AcpExited exited = 5;
+  }
 }

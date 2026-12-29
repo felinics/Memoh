@@ -53,7 +53,7 @@ func newPTYPeer(ctx context.Context, version linkv1.ProtocolVersion) *ptyPeer {
 		done:         ctx.Done(),
 		version:      version,
 		identity:     identity(),
-		offered:      []string{"pty", "cli_v3"},
+		offered:      []string{"pty", "acp_v1", "cli_v3"},
 		capabilities: []string{"pty"},
 		welcome:      &linkv1.Welcome{StartSequence: ptyBoot, Epoch: 1, Identity: identity(), ProtocolVersion: version, Capabilities: []string{"pty"}},
 	}

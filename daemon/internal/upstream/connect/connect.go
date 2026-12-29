@@ -47,6 +47,7 @@ const (
 	capabilityPTY   = "pty"
 	capabilityFiles = "files_v3"
 	capabilityCLI   = "cli_v3"
+	capabilityACP   = "acp_v1"
 )
 
 var (
@@ -142,7 +143,7 @@ func (d *Dialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 }
 
 func (d *Dialer) capabilities() []string {
-	offered := []string{capabilityPTY}
+	offered := []string{capabilityPTY, capabilityACP}
 	if d.SupportsFiles {
 		offered = append(offered, capabilityFiles)
 	}
@@ -288,6 +289,22 @@ func (c *Conn) Reply(_ context.Context, reply upstream.Reply) error {
 			return errors.New("upstream connect: mixed command and file reply")
 		}
 		return c.send(fileReply(reply))
+	}
+	if reply.ACPAck != nil {
+		return c.send(&linkv1.ConnectRequest{
+			Body: &linkv1.ConnectRequest_AcpEvent{
+				AcpEvent: &linkv1.AcpEvent{
+					RequestId: reply.CommandID,
+					BridgeId:  reply.ACPAck.BridgeID,
+					Body: &linkv1.AcpEvent_Ack{
+						Ack: &linkv1.AcpAck{
+							Ok:    reply.ACPAck.OK,
+							Error: plainText(reply.ACPAck.Error),
+						},
+					},
+				},
+			},
+		})
 	}
 	c.pendingMu.Lock()
 	kind, pending := c.replyKinds[reply.CommandID]
@@ -463,6 +480,11 @@ func (c *Conn) dispatch(msg *linkv1.ConnectResponse) bool {
 			return false
 		}
 		return c.enqueue(fileCommand(body.FileRequest))
+	case *linkv1.ConnectResponse_AcpRequest:
+		if body == nil || body.AcpRequest == nil || !slices.Contains(c.capabilities, capabilityACP) {
+			return false
+		}
+		return c.enqueue(acpCommand(body.AcpRequest))
 	case *linkv1.ConnectResponse_Command:
 		return body != nil && c.enqueue(c.commandFromProto(body.Command))
 	case *linkv1.ConnectResponse_Heartbeat:

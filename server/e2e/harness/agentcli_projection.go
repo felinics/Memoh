@@ -49,7 +49,7 @@ func (sh *agentCLIShell) checkValidation() {
 
 func (sh *agentCLIShell) checkQueries(parked *agent.ConversationState) {
 	t := sh.t
-	names := []string{"agent", "ask", "help", "list", "provider", "schedule", "session"}
+	names := []string{"acp", "agent", "ask", "help", "list", "provider", "schedule", "session"}
 	if sh.output("names") != strings.Join(names, "\n")+"\n" ||
 		!slices.Equal(RequireCompactJSON[[]string](t, sh.output("json")), names) {
 		t.Fatal("the two entry points disagree on available domains")
@@ -122,10 +122,10 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	want := []string{
 		"session list", "session spawn", "session submit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop",
-		"provider list", "provider get", "provider models list", "schedule create", "schedule list", "schedule update", "schedule delete",
+		"provider list", "provider get", "provider models list", "acp client list", "schedule create", "schedule list", "schedule update", "schedule delete",
 	}
 	if write {
-		want = append(want, "provider test")
+		want = append(want, "provider test", "acp client add", "acp client probe", "acp client delete")
 	}
 	var found []string
 	for line := range strings.SplitSeq(help, "\n") {

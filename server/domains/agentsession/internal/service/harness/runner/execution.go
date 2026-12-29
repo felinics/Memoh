@@ -1407,6 +1407,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		RetryDelay:            t.retryDelay,
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",
+		ACPBridge:             t.acpBridge,
 	}
 	if lease := t.lease; t.workspaceOperations != nil && lease.TenantID == spec.TenantID && lease.SessionID == spec.SessionID {
 		req := public.BindingRequest{TenantID: lease.TenantID, SessionID: lease.SessionID, WorkerFence: lease.WorkerFence()}

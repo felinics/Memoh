@@ -229,7 +229,7 @@ func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspace
 		if access.bindingErr != nil {
 			return toolRefusal(access.bindingErr)
 		}
-		if args := req.GetArgs(); len(args) != 0 && args[0] == "provider" && access.providerErr != nil {
+		if args := req.GetArgs(); len(args) != 0 && (args[0] == "provider" || args[0] == "acp") && access.providerErr != nil {
 			return toolRefusal(access.providerErr)
 		}
 	}
@@ -259,14 +259,15 @@ func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, 
 	}
 	// Keep the authenticated execution as principal. Only the provider call
 	// receives a single member grant, never a login or the tool's full scope.
-	if strings.HasPrefix(req.Path, "provider ") {
+	if strings.HasPrefix(req.Path, "provider ") || strings.HasPrefix(req.Path, "acp ") {
 		ac, ok := authctx.FromContext(ctx)
 		if !validToolAuthContext(ac, ok) || ac.ActorID != a.caller.ExecutionID ||
 			ac.TenantID != a.caller.TenantID || ac.CredentialID != ToolCredentialIDPrefix+a.bound.ExecutionID {
 			return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "invalid tool credential")
 		}
 		permission := sessionpub.PermProvidersRead
-		if req.Path == "provider test" {
+		switch req.Path {
+		case "provider test", "acp client add", "acp client probe", "acp client delete":
 			permission = sessionpub.PermProvidersWrite
 		}
 		ac.Permissions = []authctx.Permission{permission}

@@ -48,6 +48,9 @@ const (
 	// LlmProviderServiceRefreshModelCatalogProcedure is the procedure name of the LlmProviderService's
 	// RefreshModelCatalog RPC.
 	LlmProviderServiceRefreshModelCatalogProcedure = "/memoh.llmrequests.v1.LlmProviderService/RefreshModelCatalog"
+	// LlmProviderServiceProbeAcpProviderProcedure is the procedure name of the LlmProviderService's
+	// ProbeAcpProvider RPC.
+	LlmProviderServiceProbeAcpProviderProcedure = "/memoh.llmrequests.v1.LlmProviderService/ProbeAcpProvider"
 )
 
 var (
@@ -110,6 +113,13 @@ var (
 			Procedure:  LlmProviderServiceRefreshModelCatalogProcedure,
 		}
 	})
+	llmProviderServiceProbeAcpProviderSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_llmrequests_v1_llm_provider_proto.Services().ByName("LlmProviderService").Methods().ByName("ProbeAcpProvider"),
+			Procedure:  LlmProviderServiceProbeAcpProviderProcedure,
+		}
+	})
 )
 
 // LlmProviderServiceClient is a client for the memoh.llmrequests.v1.LlmProviderService service.
@@ -132,6 +142,8 @@ type LlmProviderServiceClient interface {
 	ProbeProvider(context.Context, *v1.ProbeProviderRequest) (*v1.ProbeProviderResponse, error)
 	// RefreshModelCatalog fetches and saves the model catalog using the provider's stored configuration.
 	RefreshModelCatalog(context.Context, *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error)
+	// ProbeAcpProvider connects to the bound workspace daemon, runs an ACP initialize/session probe, and caches discovered config options.
+	ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error)
 }
 
 // NewLlmProviderServiceClient constructs a client for the memoh.llmrequests.v1.LlmProviderService
@@ -161,6 +173,8 @@ type LlmProviderServiceHandler interface {
 	ProbeProvider(context.Context, *v1.ProbeProviderRequest) (*v1.ProbeProviderResponse, error)
 	// RefreshModelCatalog fetches and saves the model catalog using the provider's stored configuration.
 	RefreshModelCatalog(context.Context, *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error)
+	// ProbeAcpProvider connects to the bound workspace daemon, runs an ACP initialize/session probe, and caches discovered config options.
+	ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error)
 }
 
 // RegisterLlmProviderServiceHandler registers svc as the memoh.llmrequests.v1.LlmProviderService
@@ -176,6 +190,7 @@ func RegisterLlmProviderServiceHandler(server *connect.Server, svc LlmProviderSe
 		connect.Method{Spec: llmProviderServiceDeleteProviderSpec(), Handler: adapter.deleteProvider},
 		connect.Method{Spec: llmProviderServiceProbeProviderSpec(), Handler: adapter.probeProvider},
 		connect.Method{Spec: llmProviderServiceRefreshModelCatalogSpec(), Handler: adapter.refreshModelCatalog},
+		connect.Method{Spec: llmProviderServiceProbeAcpProviderSpec(), Handler: adapter.probeAcpProvider},
 	)
 }
 
@@ -212,6 +227,10 @@ func (UnimplementedLlmProviderServiceHandler) ProbeProvider(context.Context, *v1
 
 func (UnimplementedLlmProviderServiceHandler) RefreshModelCatalog(context.Context, *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.RefreshModelCatalog is not implemented")
+}
+
+func (UnimplementedLlmProviderServiceHandler) ProbeAcpProvider(context.Context, *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.llmrequests.v1.LlmProviderService.ProbeAcpProvider is not implemented")
 }
 
 type llmProviderServiceClient struct {
@@ -277,6 +296,14 @@ func (c *llmProviderServiceClient) ProbeProvider(ctx context.Context, req *v1.Pr
 func (c *llmProviderServiceClient) RefreshModelCatalog(ctx context.Context, req *v1.RefreshModelCatalogRequest) (*v1.RefreshModelCatalogResponse, error) {
 	var res v1.RefreshModelCatalogResponse
 	if err := c.client.CallUnary(ctx, llmProviderServiceRefreshModelCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *llmProviderServiceClient) ProbeAcpProvider(ctx context.Context, req *v1.ProbeAcpProviderRequest) (*v1.ProbeAcpProviderResponse, error) {
+	var res v1.ProbeAcpProviderResponse
+	if err := c.client.CallUnary(ctx, llmProviderServiceProbeAcpProviderSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -374,6 +401,18 @@ func (h llmProviderServiceHandler) refreshModelCatalog(ctx context.Context, _ co
 		return err
 	}
 	res, err := h.svc.RefreshModelCatalog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h llmProviderServiceHandler) probeAcpProvider(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ProbeAcpProviderRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ProbeAcpProvider(ctx, &req)
 	if err != nil {
 		return err
 	}

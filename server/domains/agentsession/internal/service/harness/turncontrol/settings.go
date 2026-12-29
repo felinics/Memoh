@@ -2,6 +2,7 @@ package turncontrol
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"unicode/utf8"
 	"uuid"
@@ -70,6 +71,22 @@ func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.
 	}
 	if !p.Enabled {
 		return settings, llm.ModelSpec{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "provider is disabled")
+	}
+	if acpCfg, ok := p.Config.(llm.ACPConfig); ok {
+		model, valErr := domain.ValidateModelName(requested, "model")
+		if valErr != nil {
+			return settings, llm.ModelSpec{}, valErr
+		}
+		if model == "" {
+			model = acpCfg.DefaultConfigOverrides["model"]
+		}
+		return domain.LlmSettingsSnapshotPayload{
+			ProviderID:         p.ID,
+			Protocol:           llm.ProtocolACP,
+			Model:              model,
+			Cwd:                &domain.WorkspaceCwd{EnvironmentID: acpCfg.EnvironmentID, Path: "."},
+			ACPConfigOverrides: maps.Clone(acpCfg.DefaultConfigOverrides),
+		}, llm.ModelSpec{ID: model}, nil
 	}
 	endpoint, err := domain.ResolveEndpoint(p.Config)
 	if err != nil {
@@ -207,6 +224,9 @@ func ValidateModelSettings(settings domain.LlmSettingsSnapshotPayload, spec llm.
 	}
 	if err := llm.ValidateReasoning(settings.Protocol, req.ReasoningEffort, req.ThinkingBudgetTokens); err != nil {
 		return err
+	}
+	if settings.Protocol == llm.ProtocolACP {
+		return nil
 	}
 	return client.EnforceStreamModelCapabilities(settings.Protocol, spec, &req)
 }

@@ -7,6 +7,12 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND ((actor_id IS NULL AND conversation_id IS NULL)
        OR (actor_id = sqlc.arg(owner_id)::uuid AND conversation_id = sqlc.arg(conversation_id)::uuid));
 
+-- name: GetSessionOwner :one
+SELECT actor_id
+FROM public.agent_sessions
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id);
+
 -- name: ListOwnedConversationsFirst :many
 SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
 FROM public.agent_sessions

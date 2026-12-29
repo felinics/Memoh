@@ -38,6 +38,7 @@ const (
 	capabilityPTY   = "pty"
 	capabilityFiles = "files_v3"
 	capabilityCLI   = "cli_v3"
+	capabilityACP   = "acp_v1"
 )
 
 var (
@@ -105,6 +106,9 @@ type serverConn struct {
 	filePending map[string]chan *linkv1.FileSystemReply
 	pendingMu   sync.Mutex
 	pending     map[string]chan *linkv1.CommandReply
+	acpMu       sync.Mutex
+	acpPending  map[string]chan *linkv1.AcpAck
+	acpBridges  map[string]*acpStreamBridge
 }
 
 // NewService returns a daemon link transport service backed by registry.
@@ -215,9 +219,9 @@ func (s *Service) negotiateProtocol(low uint32, high linkv1.ProtocolVersion, off
 	}
 	var allowed []string
 	if s.TerminalsEnabled {
-		allowed = []string{capabilityPTY, capabilityFiles, capabilityCLI}
+		allowed = []string{capabilityPTY, capabilityFiles, capabilityCLI, capabilityACP}
 	} else {
-		allowed = []string{capabilityFiles}
+		allowed = []string{capabilityFiles, capabilityACP}
 	}
 	var selected []string
 	for _, capability := range allowed {
@@ -269,7 +273,10 @@ func (c *serverConn) Close(reason connections.CloseReason) {
 	if reason != connections.CloseUnspecified {
 		c.reason.CompareAndSwap(0, int32(closeReasonToProto(reason)))
 	}
-	c.once.Do(func() { close(c.done) })
+	c.once.Do(func() {
+		close(c.done)
+		c.closeAllACPBridges()
+	})
 }
 
 func (c *serverConn) Closed() bool {
@@ -289,6 +296,7 @@ func (c *serverConn) setCapabilities(selected []string) {
 	c.caps.SupportsPTY = slices.Contains(selected, capabilityPTY)
 	c.caps.SupportsFiles = slices.Contains(selected, capabilityFiles)
 	c.caps.SupportsCLI = slices.Contains(selected, capabilityCLI)
+	c.caps.SupportsACP = slices.Contains(selected, capabilityACP)
 }
 
 func sanitizeInterpreters(raw []string) []string {
@@ -429,6 +437,9 @@ func (c *serverConn) receive(ctx context.Context, msg *linkv1.ConnectRequest) er
 	switch body := msg.GetBody().(type) {
 	case *linkv1.ConnectRequest_FileReply:
 		deliver(c, c.filePending, body.FileReply.GetId(), body.FileReply)
+		return nil
+	case *linkv1.ConnectRequest_AcpEvent:
+		c.handleACPEvent(body.AcpEvent)
 		return nil
 	case *linkv1.ConnectRequest_Reply:
 		if body == nil || body.Reply.GetCommandId() == "" {

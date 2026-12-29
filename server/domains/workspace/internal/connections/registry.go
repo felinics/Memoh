@@ -41,6 +41,7 @@ type Capabilities struct {
 	SupportsPTY   bool
 	SupportsFiles bool
 	SupportsCLI   bool
+	SupportsACP   bool
 	OS            string
 	Arch          string
 	Interpreters  []string

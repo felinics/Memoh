@@ -120,7 +120,7 @@ func TestFileRequestsRequireNegotiation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			peer := newPTYPeer(ctx, peerVersion)
-			peer.offered = []string{"pty", "files_v3", "cli_v3"}
+			peer.offered = []string{"pty", "acp_v1", "files_v3", "cli_v3"}
 			peer.capabilities, peer.welcome.Capabilities = selected, selected
 			dialer := peer.start(t)
 			dialer.SupportsFiles = true

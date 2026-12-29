@@ -311,6 +311,9 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 		MediaStorage:   deps.AgentMediaStorage,
 		Extension:      ext,
 	}
+	if workspaceMod != nil {
+		sessionDeps.ACPBridge = workspaceMod
+	}
 	if deps.AgentWakeup != nil {
 		sessionDeps.WakeupConfig = *deps.AgentWakeup
 	}

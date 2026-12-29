@@ -73,6 +73,8 @@ type ProviderTurn struct {
 	// AcceptNewDynamicWaits optionally reports whether newly issued dynamic await_event calls
 	// should be admitted into PendingCallKindAwaitEvent at commit time. Nil defaults to true.
 	AcceptNewDynamicWaits func() bool
+	// ACPBridge optionally opens tenant-authorized external ACP subprocesses over a workspace daemon.
+	ACPBridge public.ACPBridge
 	// BeforeModelDispatch checks ownership, cancellation and pending controls
 	// before each inference attempt, including retries and replay.
 	BeforeModelDispatch func(context.Context) error

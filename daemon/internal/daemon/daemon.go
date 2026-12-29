@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/felinics/memoh/v2/daemon/internal/acp"
 	"github.com/felinics/memoh/v2/daemon/internal/execution"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
@@ -63,6 +64,7 @@ type Daemon struct {
 	cfg        Config
 	log        *slog.Logger
 	mgr        *execution.Manager
+	acpMgr     *acp.Manager
 	instanceID string
 	identity   upstream.Identity
 
@@ -89,6 +91,7 @@ func New(cfg Config) *Daemon {
 	d := &Daemon{
 		cfg:        cfg,
 		log:        log,
+		acpMgr:     acp.NewManager(cfg.WorkDir),
 		instanceID: "inst_" + rand.Text(),
 	}
 	d.mgr = execution.NewManager(d.start)
@@ -112,12 +115,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		},
 	})
 	defer d.mgr.Close(ctx)
+	defer d.acpMgr.CloseAll()
 	if err := d.confirmIdentity(ctx); err != nil {
 		return err
 	}
 	if err := d.openProject(); err != nil {
 		return err
 	}
+	d.acpMgr.SetWorkDir(d.cfg.WorkDir)
 	if d.files != nil {
 		defer func() { _ = d.files.Close() }()
 	}
@@ -272,6 +277,7 @@ func (d *Daemon) handle(ctx context.Context, conn upstream.Conn, retry *backoff)
 	}()
 	d.setConn(conn)
 	defer d.setConn(nil)
+	defer d.acpMgr.CloseAll()
 	return d.serveCommands(ctx, conn.Context(), conn, retry, &running)
 }
 
@@ -304,7 +310,54 @@ func (d *Daemon) serveCommands(ctx, linkCtx context.Context, conn upstream.Conn,
 			}
 			continue
 		}
+		if cmd.ACP != nil {
+			running.Go(func() {
+				d.handleACPCommand(connCtx, conn, cmd)
+			})
+			continue
+		}
 		queues.run(cmd.ExecutionID, running, func() { d.replyQueued(ctx, connCtx, conn, cmd) })
+	}
+}
+
+func (d *Daemon) handleACPCommand(ctx context.Context, conn upstream.Conn, cmd upstream.Command) {
+	req := cmd.ACP
+	ack := &upstream.ACPAck{BridgeID: req.BridgeID, OK: true}
+	var err error
+	switch req.Action {
+	case upstream.ACPOpen:
+		sender, _ := conn.(upstream.ACPSender)
+		err = d.acpMgr.Open(ctx, req.BridgeID, acp.OpenSpec{
+			Command:     req.Command,
+			Args:        req.Args,
+			Dir:         req.Dir,
+			Directories: req.Directories,
+			Env:         req.Env,
+		}, acp.Observer{
+			OnLine: func(bridgeID, line string) {
+				if sender != nil {
+					_ = sender.SendACPEvent(ctx, upstream.ACPEvent{BridgeID: bridgeID, Line: line})
+				}
+			},
+			OnExit: func(bridgeID string, exitCode *int32, message string) {
+				if sender != nil {
+					_ = sender.SendACPEvent(ctx, upstream.ACPEvent{BridgeID: bridgeID, Exited: true, ExitCode: exitCode, Message: message})
+				}
+			},
+		})
+	case upstream.ACPSend:
+		err = d.acpMgr.Send(req.BridgeID, req.Line)
+	case upstream.ACPClose:
+		err = d.acpMgr.Close(req.BridgeID)
+	default:
+		err = fmt.Errorf("acp: unknown action %d", req.Action)
+	}
+	if err != nil {
+		ack.OK = false
+		ack.Error = err.Error()
+	}
+	if replyErr := conn.Reply(ctx, upstream.Reply{CommandID: cmd.ID, ACPAck: ack}); replyErr != nil {
+		d.log.WarnContext(ctx, "acp reply not sent", slog.String("command_id", cmd.ID), slog.Any("error", replyErr))
 	}
 }
 

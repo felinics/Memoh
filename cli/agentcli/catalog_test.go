@@ -20,8 +20,11 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent compact",
 		"schedule create", "schedule list", "schedule update", "schedule delete",
 	}
-	read := []string{"provider list", "provider get", "provider models list"}
-	write := []string{"provider test"}
+	read := []string{"provider list", "provider get", "provider models list", "acp client list"}
+	write := []string{
+		"provider test",
+		"acp client add", "acp client probe", "acp client delete",
+	}
 	all := slices.Concat(sessions, read, write)
 	for _, tc := range []struct {
 		access  Access
@@ -29,11 +32,11 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		paths   []string
 	}{
 		{Access{}, nil, nil},
-		{Access{ProvidersRead: true}, []string{"provider"}, read},
-		{Access{ProvidersWrite: true}, []string{"provider"}, write},
+		{Access{ProvidersRead: true}, []string{"provider", "acp"}, read},
+		{Access{ProvidersWrite: true}, []string{"provider", "acp"}, write},
 		{Access{Session: true}, []string{"session", "agent", "schedule"}, sessions},
-		{Access{Session: true, ProvidersRead: true}, []string{"session", "agent", "provider", "schedule"}, slices.Concat(sessions, read)},
-		{Access{Session: true, ProvidersRead: true, ProvidersWrite: true}, []string{"session", "agent", "provider", "schedule"}, all},
+		{Access{Session: true, ProvidersRead: true}, []string{"session", "agent", "provider", "acp", "schedule"}, slices.Concat(sessions, read)},
+		{Access{Session: true, ProvidersRead: true, ProvidersWrite: true}, []string{"session", "agent", "provider", "acp", "schedule"}, all},
 	} {
 		if got := Domains(tc.access); !slices.Equal(got, tc.domains) {
 			t.Fatalf("access %+v: domains %q, want %q", tc.access, got, tc.domains)

@@ -65,7 +65,8 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 		return nil, err
 	}
 	switch req.Path {
-	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe:
+	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
+		managedACPClientList, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
 		return s.managedProvider(ctx, caller, req)
 	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.managedSchedule(ctx, caller, view, req)
@@ -162,9 +163,9 @@ func managedToolCredential(ctx context.Context, caller op.ManagedAskCaller, path
 	}
 	permission := workspace.PermTool
 	switch path {
-	case managedProviderList, managedProviderGet, managedProviderModels:
+	case managedProviderList, managedProviderGet, managedProviderModels, managedACPClientList:
 		permission = public.PermProvidersRead
-	case managedProbe:
+	case managedProbe, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
 		permission = public.PermProvidersWrite
 	}
 	return ac.Permissions[0] == permission && ac.CredentialID == "tool:"+caller.ExecutionID &&

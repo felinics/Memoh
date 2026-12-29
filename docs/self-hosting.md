@@ -636,7 +636,7 @@ For a direct start, the first command prints `help` and `list` on separate lines
 Only `--stdin` reads standard input. The last command reads a command name, not a script, and prints help for `memoh tool list`.
 
 `memoh tool list` shows groups, not every operation. Use `memoh tool help` to check the exact commands.
-With all features and permissions, `memoh tool list --json` returns `["agent","ask","help","list","provider","schedule","session"]`.
+With all features and permissions, `memoh tool list --json` returns `["acp","agent","ask","help","list","provider","schedule","session"]`.
 The server checks the client feature set and current permissions before running a command and again before returning its result.
 Agent commands require `agentsession:chat:use` and a verified execution in the original conversation, workspace, and history revision.
 

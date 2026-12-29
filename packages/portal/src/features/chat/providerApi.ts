@@ -459,7 +459,13 @@ export const protocolFields = {
   geminiInteractions: 'gemini_interactions',
 } as const;
 
+export const editableProtocolFields = {
+  ...protocolFields,
+  acp: 'acp',
+} as const;
+
 type HttpConfig = Extract<LlmProvider['protocolConfig'], { case: keyof typeof protocolFields }>;
+type EditableConfig = Extract<LlmProvider['protocolConfig'], { case: keyof typeof editableProtocolFields }>;
 
 export const deepSeekBaseUrl = 'https://api.deepseek.com';
 
@@ -470,7 +476,17 @@ export function protocolLabels(m: PortalMessages) {
     chatCompletions: m.chat_provider_chatCompletions(),
     messages: 'Anthropic Messages',
     geminiInteractions: 'Gemini Interactions',
-  } satisfies Record<HttpConfig['case'], string>;
+    acp: m.chat_provider_acp(),
+  } satisfies Record<EditableConfig['case'], string>;
+}
+
+function isEditableConfig(config?: LlmProvider['protocolConfig']): config is EditableConfig {
+  return !!config?.case && Object.hasOwn(editableProtocolFields, config.case);
+}
+
+export function editableConfig(provider?: LlmProvider) {
+  const config = provider?.protocolConfig;
+  return isEditableConfig(config) ? config : undefined;
 }
 
 function isHttpConfig(config?: LlmProvider['protocolConfig']): config is HttpConfig {
@@ -488,21 +504,29 @@ export function providerDefaults(provider?: LlmProvider) {
     auth: provider?.authMode === AuthMode.NONE ? 'none' : 'key',
     enabled: provider?.enabled ?? true,
     clearSecret: false,
-    ...protocolDefaults(httpConfig(provider)),
+    ...protocolDefaults(editableConfig(provider)),
   };
 }
 
-function protocolDefaults(config?: HttpConfig) {
+function protocolDefaults(config?: EditableConfig) {
   const store = config?.case === 'geminiInteractions' ? config.value.store : undefined;
+  const acp = config?.case === 'acp' ? config.value : undefined;
   return {
     protocol: config?.case ?? 'responses',
-    baseUrl: config?.value.baseUrl || (config?.case === 'deepSeekResponses' ? deepSeekBaseUrl : ''),
-    defaultModel: config?.value.defaultModel ?? '',
+    baseUrl:
+      config && config.case !== 'acp'
+        ? config.value.baseUrl || (config?.case === 'deepSeekResponses' ? deepSeekBaseUrl : '')
+        : '',
+    defaultModel:
+      config && config.case !== 'acp' ? config.value.defaultModel : (acp?.defaultConfigOverrides['model'] ?? ''),
     store: store === undefined ? 'default' : String(store),
     systemForDeveloper: config?.case === 'chatCompletions' && config.value.systemForDeveloper,
     organization: config?.case === 'responses' || config?.case === 'chatCompletions' ? config.value.organization : '',
     apiVersion: config?.case === 'messages' ? config.value.apiVersion : '',
     betaHeaders: config?.case === 'messages' ? config.value.betaHeaders.join('\n') : '',
+    acpEnvironmentId: acp?.environmentId ?? '',
+    acpCommand: acp?.command ?? '',
+    acpArgs: acp ? acp.args.join('\n') : '',
   };
 }
 
@@ -557,6 +581,19 @@ function protocolSettings(fields: ReturnType<typeof protocolDefaults>) {
       const store = fields.store === 'default' ? undefined : fields.store === 'true';
       return { case: 'geminiInteractions', value: { ...common, store } } as const;
     }
+    case 'acp': {
+      const defaultConfigOverrides: Record<string, string> = {};
+      if (fields.defaultModel.trim()) defaultConfigOverrides['model'] = fields.defaultModel.trim();
+      return {
+        case: 'acp',
+        value: {
+          environmentId: fields.acpEnvironmentId.trim(),
+          command: fields.acpCommand.trim(),
+          args: lines(fields.acpArgs),
+          defaultConfigOverrides,
+        },
+      } as const;
+    }
     default:
       throw new Error('Unsupported provider protocol');
   }
@@ -569,7 +606,8 @@ export async function saveProvider(
   newKey: string | undefined,
 ): Promise<SavedProvider | undefined> {
   const displayName = fields.displayName.trim();
-  const authMode = fields.auth === 'none' ? AuthMode.NONE : AuthMode.API_KEY;
+  const isAcp = fields.protocol === 'acp';
+  const authMode = isAcp || fields.auth === 'none' ? AuthMode.NONE : AuthMode.API_KEY;
   const apiKey = authMode === AuthMode.API_KEY && !fields.clearSecret ? newKey : undefined;
   const { enabled } = fields;
   const protocolConfig = protocolSettings(fields);
@@ -578,10 +616,10 @@ export async function saveProvider(
       { displayName, protocolConfig, enabled, authMode, apiKey },
       options,
     );
-    return { provider: result.provider, discoverModels: result.provider?.enabled ?? enabled };
+    return { provider: result.provider, discoverModels: !isAcp && (result.provider?.enabled ?? enabled) };
   }
 
-  const config = httpConfig(provider);
+  const config = editableConfig(provider);
   if (!config || config.case !== protocolConfig.case) throw new Error('Provider protocol cannot change');
 
   // Compare only editable settings. A name-only edit must not replace a newer configuration.
@@ -598,8 +636,30 @@ export async function saveProvider(
     return undefined;
   }
   // Updates replace the whole oneof. Preserve internal settings without putting them in the form.
-  const updatedConfig = settingsChanged ? { ...config } : undefined;
-  if (updatedConfig) updatedConfig.value = { ...config.value, ...protocolConfig.value };
+  let updatedConfig: LlmProvider['protocolConfig'] | undefined;
+  if (settingsChanged) {
+    if (config.case === 'acp' && protocolConfig.case === 'acp') {
+      const nextOverrides = { ...config.value.defaultConfigOverrides };
+      if (protocolConfig.value.defaultConfigOverrides['model']) {
+        nextOverrides['model'] = protocolConfig.value.defaultConfigOverrides['model'];
+      } else {
+        delete nextOverrides['model'];
+      }
+      updatedConfig = {
+        case: 'acp',
+        value: {
+          ...config.value,
+          ...protocolConfig.value,
+          defaultConfigOverrides: nextOverrides,
+        },
+      };
+    } else if (config.case !== 'acp' && protocolConfig.case !== 'acp') {
+      updatedConfig = {
+        case: config.case,
+        value: { ...config.value, ...protocolConfig.value },
+      } as LlmProvider['protocolConfig'];
+    }
+  }
   const result = await providerClient.updateProvider(
     {
       providerId: provider.id,
@@ -612,5 +672,5 @@ export async function saveProvider(
     },
     options,
   );
-  return { providerId: provider.id, ...result };
+  return { providerId: provider.id, provider: result.provider, discoverModels: !isAcp && result.discoverModels };
 }

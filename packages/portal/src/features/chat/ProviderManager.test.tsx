@@ -189,3 +189,42 @@ it.each(ineligible)('a rename preserves the saved binding outside the eligible s
   expect(update.mock.calls[0][0].displayName).toBe('Renamed');
   expect(update.mock.calls[0][0].protocolConfig).toBeUndefined();
 });
+
+it('renders ACP provider controls and invokes probeAcpProvider', async () => {
+  setActiveTenantId('team', { userId: 'user' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(portalQueryKeys.me, { user: { id: 'user' } });
+  client.setQueryData(portalQueryKeys.currentTenant('team'), { myRole: 'OWNER' });
+  const acpProvider = create(methods.createProvider.output, {
+    provider: {
+      id: 'acp-prov',
+      displayName: 'Local Claude ACP',
+      enabled: true,
+      authMode: AuthMode.NONE,
+      capabilities: { transport: ProviderTransport.DEVICE_ACP, supportsContinuation: true },
+      protocolConfig: {
+        case: 'acp',
+        value: {
+          environmentId: 'wks_1',
+          command: 'claude',
+          args: ['--acp'],
+          defaultConfigOverrides: { model: 'claude-sonnet-4-5' },
+        },
+      },
+      updatedAt: { seconds: 2n },
+    },
+  }).provider!;
+  client.setQueryData(providerKey('team', 'user'), [acpProvider]);
+  vi.spyOn(providerClient, 'listProviders').mockResolvedValue(
+    create(methods.listProviders.output, { items: [acpProvider] }),
+  );
+  const probeAcp = vi
+    .spyOn(providerClient, 'probeAcpProvider')
+    .mockResolvedValue(create(methods.probeAcpProvider.output, { provider: acpProvider }));
+
+  renderWithPortalProviders(<ProviderManager />, client);
+  expect(screen.getByText('Local Claude ACP')).toBeTruthy();
+  expect(screen.getByText('claude')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: m.chat_provider_acpProbe() }));
+  await waitFor(() => expect(probeAcp).toHaveBeenCalledWith({ providerId: 'acp-prov' }, expect.anything()));
+});

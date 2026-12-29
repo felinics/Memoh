@@ -18,8 +18,8 @@ import { useMessages } from '#shared/i18n';
 import { CatalogStatus, modelOption } from './ModelPicker';
 import {
   deepSeekBaseUrl,
+  editableProtocolFields,
   eligibleWindow,
-  protocolFields,
   protocolLabels,
   providerDefaults,
   saveProvider,
@@ -50,7 +50,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
   const advanced = useRef<HTMLDetailsElement>(null);
   const labels = protocolLabels(m);
   const protocols = Object.keys(labels).filter((key): key is ProviderFields['protocol'] =>
-    Object.hasOwn(protocolFields, key),
+    Object.hasOwn(editableProtocolFields, key),
   );
   const {
     clearErrors,
@@ -69,10 +69,11 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     control,
     name: ['protocol', 'auth', 'enabled', 'clearSecret'],
   });
-  const needsCustomUrl = protocol === 'chatCompletions' || auth === 'none';
-  const needsKey = auth === 'key' && enabled && !provider?.hasSecret;
-  const canClear = provider?.hasSecret && (auth === 'none' || !enabled);
-  const { query } = useModelCatalog(provider?.id, 'http');
+  const isAcp = protocol === 'acp';
+  const needsCustomUrl = !isAcp && (protocol === 'chatCompletions' || auth === 'none');
+  const needsKey = !isAcp && auth === 'key' && enabled && !provider?.hasSecret;
+  const canClear = !isAcp && provider?.hasSecret && (auth === 'none' || !enabled);
+  const { query } = useModelCatalog(!isAcp ? provider?.id : undefined, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
   const choices = http?.catalog?.models.filter(supportsChat).map(modelOption) ?? [];
   const modelsReady = query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
@@ -84,9 +85,20 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     {
       onSuccess: (result) => (result ? onSaved(result) : onClose()),
       onError(error, values) {
-        const prefix = protocolFields[values.protocol];
+        const prefix = editableProtocolFields[values.protocol];
         const { summary } = applyFormError<ErrorField>(error, {
-          fields: ['displayName', 'baseUrl', 'defaultModel', 'auth', 'root.key', 'root.clearSecret', ...advancedFields],
+          fields: [
+            'displayName',
+            'baseUrl',
+            'defaultModel',
+            'auth',
+            'acpEnvironmentId',
+            'acpCommand',
+            'acpArgs',
+            'root.key',
+            'root.clearSecret',
+            ...advancedFields,
+          ],
           aliases: {
             display_name: 'displayName',
             base_url: 'baseUrl',
@@ -103,6 +115,9 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
             'gemini_interactions.store': 'store',
             'messages.api_version': 'apiVersion',
             'messages.beta_headers': 'betaHeaders',
+            'acp.environment_id': 'acpEnvironmentId',
+            'acp.command': 'acpCommand',
+            'acp.args': 'acpArgs',
           },
           setError(name, fieldError, options) {
             if (advanced.current && advancedFields.includes(name)) advanced.current.open = true;
@@ -131,6 +146,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
       displayName: getValues('displayName'),
       enabled,
       protocol: next,
+      auth: next === 'acp' ? 'none' : 'key',
       baseUrl: next === 'deepSeekResponses' ? deepSeekBaseUrl : '',
     });
   }
@@ -144,6 +160,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
 
   async function submit(values: ProviderFields) {
     if (
+      values.protocol !== 'acp' &&
       values.defaultModel &&
       values.defaultModel !== providerDefaults(provider).defaultModel &&
       (!modelsReady || !choices.some(({ value }) => value === values.defaultModel))
@@ -151,7 +168,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
       setError('defaultModel', { message: m.chat_provider_notListed() });
       return;
     }
-    if (values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
+    if (values.protocol !== 'acp' && values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
       setError('root.clearSecret', { message: m.chat_provider_confirmClear() });
       return;
     }
@@ -244,53 +261,106 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                 )}
               />
             </FieldStack>
-            <FieldStack
-              className="sm:col-span-2"
-              label={m.chat_provider_url()}
-              htmlFor={`${id}-url`}
-              error={errors.baseUrl?.message}
-              required={needsCustomUrl}
-            >
-              <Input
-                id={`${id}-url`}
-                type="url"
-                placeholder={needsCustomUrl ? undefined : m.chat_provider_defaultUrl()}
-                invalid={!!errors.baseUrl}
-                {...register('baseUrl', {
-                  validate: (url) => {
-                    if (!needsCustomUrl || url.trim()) return true;
-                    if (protocol === 'chatCompletions') return m.chat_provider_compatibleUrl();
-                    return m.chat_provider_customUrl();
-                  },
-                })}
-              />
-            </FieldStack>
-            <FieldStack label={m.chat_provider_auth()} htmlFor={`${id}-auth`} error={errors.auth?.message}>
-              <Controller
-                control={control}
-                name="auth"
-                render={({ field }) => (
-                  <Select
-                    id={`${id}-auth`}
-                    ref={field.ref}
-                    variant="field"
-                    value={field.value}
-                    disabled={isSubmitting}
-                    options={[
-                      { value: 'key', label: m.chat_provider_key() },
-                      { value: 'none', label: m.chat_provider_none() },
-                    ]}
-                    onValueChange={(value) => {
-                      updateDefaultUrl(value);
-                      clearErrors('auth');
-                      field.onChange(value);
-                      editSecret(false);
-                    }}
+            {isAcp ? (
+              <>
+                <FieldStack
+                  label={m.chat_provider_acpEnvironment()}
+                  htmlFor={`${id}-acp-env`}
+                  error={errors.acpEnvironmentId?.message}
+                  required
+                >
+                  <Input
+                    id={`${id}-acp-env`}
+                    disabled={!!provider || isSubmitting}
+                    invalid={!!errors.acpEnvironmentId}
+                    {...register('acpEnvironmentId', {
+                      validate: (val) => !!val.trim() || m.error_violation_required(),
+                    })}
                   />
-                )}
-              />
-            </FieldStack>
-            {auth === 'key' && !clearSecret && (
+                </FieldStack>
+                <FieldStack
+                  label={m.chat_provider_acpCommand()}
+                  htmlFor={`${id}-acp-cmd`}
+                  error={errors.acpCommand?.message}
+                  required
+                >
+                  <Input
+                    id={`${id}-acp-cmd`}
+                    placeholder="claude"
+                    invalid={!!errors.acpCommand}
+                    {...register('acpCommand', {
+                      validate: (val) => !!val.trim() || m.error_violation_required(),
+                    })}
+                  />
+                </FieldStack>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_acpArgs()}
+                  htmlFor={`${id}-acp-args`}
+                  error={errors.acpArgs?.message}
+                >
+                  <Textarea id={`${id}-acp-args`} rows={2} invalid={!!errors.acpArgs} {...register('acpArgs')} />
+                </FieldStack>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_acpModel()}
+                  htmlFor={`${id}-acp-model`}
+                  error={errors.defaultModel?.message}
+                >
+                  <Input id={`${id}-acp-model`} invalid={!!errors.defaultModel} {...register('defaultModel')} />
+                </FieldStack>
+              </>
+            ) : (
+              <>
+                <FieldStack
+                  className="sm:col-span-2"
+                  label={m.chat_provider_url()}
+                  htmlFor={`${id}-url`}
+                  error={errors.baseUrl?.message}
+                  required={needsCustomUrl}
+                >
+                  <Input
+                    id={`${id}-url`}
+                    type="url"
+                    placeholder={needsCustomUrl ? undefined : m.chat_provider_defaultUrl()}
+                    invalid={!!errors.baseUrl}
+                    {...register('baseUrl', {
+                      validate: (url) => {
+                        if (!needsCustomUrl || url.trim()) return true;
+                        if (protocol === 'chatCompletions') return m.chat_provider_compatibleUrl();
+                        return m.chat_provider_customUrl();
+                      },
+                    })}
+                  />
+                </FieldStack>
+                <FieldStack label={m.chat_provider_auth()} htmlFor={`${id}-auth`} error={errors.auth?.message}>
+                  <Controller
+                    control={control}
+                    name="auth"
+                    render={({ field }) => (
+                      <Select
+                        id={`${id}-auth`}
+                        ref={field.ref}
+                        variant="field"
+                        value={field.value}
+                        disabled={isSubmitting}
+                        options={[
+                          { value: 'key', label: m.chat_provider_key() },
+                          { value: 'none', label: m.chat_provider_none() },
+                        ]}
+                        onValueChange={(value) => {
+                          updateDefaultUrl(value);
+                          clearErrors('auth');
+                          field.onChange(value);
+                          editSecret(false);
+                        }}
+                      />
+                    )}
+                  />
+                </FieldStack>
+              </>
+            )}
+            {auth === 'key' && !clearSecret && !isAcp && (
               <FieldStack
                 label={m.chat_provider_key()}
                 htmlFor={`${id}-key`}
@@ -318,24 +388,25 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                 </label>
               </FieldStack>
             )}
-            {provider ? (
-              <div className="grid min-w-0 gap-3 sm:col-span-2">
-                <CatalogStatus query={query} />
-                {modelsReady && !choices.length && (
-                  <p className="text-[13px] text-ink-2">
-                    {!http.catalog
-                      ? m.chat_model_noCatalog()
-                      : http.catalog.models.some((spec) => !eligibleWindow(spec))
-                        ? m.chat_model_window()
-                        : m.chat_model_empty()}
-                  </p>
-                )}
-                {defaultModelField()}
-              </div>
-            ) : (
-              <p className="text-[13px] text-ink-2 sm:col-span-2">{m.chat_provider_discoverHint()}</p>
-            )}
-            {protocol !== 'deepSeekResponses' && (
+            {!isAcp &&
+              (provider ? (
+                <div className="grid min-w-0 gap-3 sm:col-span-2">
+                  <CatalogStatus query={query} />
+                  {modelsReady && !choices.length && (
+                    <p className="text-[13px] text-ink-2">
+                      {!http.catalog
+                        ? m.chat_model_noCatalog()
+                        : http.catalog.models.some((spec) => !eligibleWindow(spec))
+                          ? m.chat_model_window()
+                          : m.chat_model_empty()}
+                    </p>
+                  )}
+                  {defaultModelField()}
+                </div>
+              ) : (
+                <p className="text-[13px] text-ink-2 sm:col-span-2">{m.chat_provider_discoverHint()}</p>
+              ))}
+            {protocol !== 'deepSeekResponses' && !isAcp && (
               <details key={protocol} ref={advanced} className="min-w-0 sm:col-span-2">
                 <summary className="cursor-pointer text-[13px] font-medium text-ink">
                   {m.chat_provider_advanced()}

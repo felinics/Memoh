@@ -67,6 +67,18 @@ type ManagedRequest struct {
 	RevertClock *int64
 	// CheckMessageIDs lists all requested receipt checks.
 	CheckMessageIDs []string
+	// Label sets a human-readable display name for ACP client creation.
+	Label string
+	// Env binds an ACP client to a workspace ID.
+	Env string
+	// Command sets the external ACP executable command.
+	Command string
+	// Args sets the external ACP executable arguments.
+	Args []string
+	// Cwd sets the optional working directory for an ACP probe.
+	Cwd string
+	// Probe requests an immediate ACP capability probe after adding an ACP client.
+	Probe bool
 }
 
 // ManagedCommands is the in-process command capability for verified agent executions.

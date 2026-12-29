@@ -305,17 +305,37 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	if input.ServiceTier != nil {
 		settings.ServiceTier = *input.ServiceTier
 	}
-	if !cmd.workspaceID.IsZero() {
-		dir := "."
-		if input.WorkingDirectory != nil {
-			dir = *input.WorkingDirectory
-		}
-		settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: cmd.workspaceID.String(), Path: dir}
+	if bindErr := bindSubmissionWorkspace(cmd, &settings, input.WorkingDirectory); bindErr != nil {
+		return bindErr
 	}
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
 		return err
 	}
 	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Attachments: input.Attachments, Actor: actor, Conversation: conversation, Settings: &settings})
+}
+
+func bindSubmissionWorkspace(cmd *submission, settings *domain.LlmSettingsSnapshotPayload, workingDir *string) error {
+	if !cmd.workspaceID.IsZero() {
+		dir := "."
+		if workingDir != nil {
+			dir = *workingDir
+		}
+		if settings.Protocol == llm.ProtocolACP && settings.Cwd != nil && settings.Cwd.EnvironmentID != cmd.workspaceID.String() {
+			return turncontrol.Invalid("workspace_id", apperr.ViolationConflict, "workspace does not match the ACP provider's environment")
+		}
+		settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: cmd.workspaceID.String(), Path: dir}
+		return nil
+	}
+	if settings.Protocol != llm.ProtocolACP || settings.Cwd == nil {
+		return nil
+	}
+	if wsID, parseErr := workspace.ParseWorkspaceID(settings.Cwd.EnvironmentID); parseErr == nil {
+		cmd.workspaceID = wsID
+	}
+	if workingDir != nil && strings.TrimSpace(*workingDir) != "" {
+		settings.Cwd.Path = strings.TrimSpace(*workingDir)
+	}
+	return nil
 }
 
 func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, owner string, cmd *submission) (store.ExistingSessionAdmission, bool, error) {

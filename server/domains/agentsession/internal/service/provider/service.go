@@ -46,6 +46,7 @@ type Dependencies struct {
 	Keyring           *crypto.Keyring
 	CursorSealer      *pagination.Sealer
 	Prober            Prober
+	ACPBridge         public.ACPBridge
 	FetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
 	FillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
 	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
@@ -61,6 +62,7 @@ type Service struct {
 	keyring           *crypto.Keyring
 	cursorSealer      *pagination.Sealer
 	prober            Prober
+	acpBridge         public.ACPBridge
 	fetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
 	fillWindows       func(context.Context, string, []llm.ModelSpec) (int32, error)
 	onProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
@@ -90,6 +92,7 @@ func New(opts Options, deps Dependencies) *Service {
 		keyring:           deps.Keyring,
 		cursorSealer:      deps.CursorSealer,
 		prober:            deps.Prober,
+		acpBridge:         deps.ACPBridge,
 		fetchModels:       deps.FetchModels,
 		fillWindows:       deps.FillWindows,
 		onProviderChanged: deps.OnProviderChanged,
