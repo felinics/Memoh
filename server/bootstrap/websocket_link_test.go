@@ -141,6 +141,14 @@ func TestWebSocketBidiStreamWithValidBearerRepliesInOrderUnderCredentialIdentity
 	}
 }
 
+func corruptCredentialCRC(token string) string {
+	last := "0"
+	if token[len(token)-1] == '0' {
+		last = "1"
+	}
+	return token[:len(token)-1] + last
+}
+
 func TestWebSocketHandshakeWithInvalidBearerIsRefusedBeforeUpgrade(t *testing.T) {
 	t.Parallel()
 

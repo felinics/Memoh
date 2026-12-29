@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
@@ -25,6 +26,10 @@ type toolAuthenticator struct {
 
 func (a toolAuthenticator) Matches(token string) bool {
 	return strings.HasPrefix(token, toolipc.CredentialPrefix)
+}
+
+func (a toolAuthenticator) AllowedRoute() (string, string) {
+	return http.MethodPost, transport.ToolRunProcedure
 }
 
 func (a toolAuthenticator) Authenticate(ctx context.Context, token string) (authctx.AuthContext, error) {

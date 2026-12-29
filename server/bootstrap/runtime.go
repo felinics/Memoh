@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/db/migrations"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -36,11 +37,10 @@ type HTTPServers struct {
 // (only when enabled in cfg), and optional fail-closed diagnostics pprof server with all ServerConfig, EdgeConfig,
 // reflection, trusted proxy CIDRs, OTel, and SharedSecret fields wired strictly from explicit configuration.
 func NewHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger) HTTPServers {
-	resolver, pubAuthOpts := resolveServerAuthenticators(asm)
-	return newHTTPServers(cfg, asm, logger, NewPublicAuthenticator(cfg, resolver, pubAuthOpts...))
+	return newHTTPServers(cfg, asm, logger, buildPublicAuthenticator(cfg, asm))
 }
 
-func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth *PublicAuthenticator) HTTPServers {
+func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth httpkit.Authenticator) HTTPServers {
 	if asm == nil {
 		asm = &Assembly{}
 	}
@@ -70,7 +70,7 @@ func newHTTPServers(cfg APIConfig, asm *Assembly, logger *slog.Logger, pubAuth *
 		pprofManaged, pprofHTTP = optionalPprofServer(cfg.Diagnostics)
 	}
 	return HTTPServers{
-		Public:      httpkit.NewHTTPServer(cfg.PublicHTTP, WithExplicitBearer(publicHandler), false),
+		Public:      httpkit.NewHTTPServer(cfg.PublicHTTP, httpkit.WithExplicitBearer(publicHandler), false),
 		InternalRPC: internalSrv,
 		Pprof:       pprofHTTP,
 		asm:         asm,
@@ -177,20 +177,25 @@ func mountEnabledReflections(cfg APIConfig, asm *Assembly) {
 	}
 }
 
-func resolveServerAuthenticators(asm *Assembly) (iampub.CredentialResolver, []PublicAuthOption) {
-	if asm == nil || asm.IAM == nil {
-		return nil, nil
+func buildPublicAuthenticator(cfg APIConfig, asm *Assembly) httpkit.Authenticator {
+	authCfg := iam.PublicAuthConfig{
+		SessionCookieName: cfg.IAM.SessionCookieName,
+		TenantHeader:      cfg.Edge.TenantHeader,
+		SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
 	}
-	opts := []PublicAuthOption{WithDefaultTenantResolver(asm.IAM.DefaultTenantID)}
+	if asm == nil || asm.IAM == nil {
+		return iam.NewPublicAuthenticator(authCfg, nil)
+	}
+	authCfg.DefaultTenantID = asm.IAM.DefaultTenantID
 	if asm.Workspace != nil {
 		if auth := asm.Workspace.CredentialAuthenticator(); auth != nil {
-			opts = append(opts, WithMachineAuthenticator(auth))
+			authCfg.MachineAuths = append(authCfg.MachineAuths, auth)
 		}
 		if auth := asm.Workspace.ToolCredentialAuthenticator(); auth != nil {
-			opts = append(opts, WithToolAuthenticator(auth))
+			authCfg.ScopedAuths = append(authCfg.ScopedAuths, auth)
 		}
 	}
-	return asm.IAM.CredentialResolver(), opts
+	return iam.NewPublicAuthenticator(authCfg, asm.IAM.CredentialResolver())
 }
 
 func resolveServerLocaleMatcher(cfg APIConfig, asm *Assembly) *i18n.Matcher {

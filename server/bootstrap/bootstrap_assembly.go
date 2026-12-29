@@ -174,7 +174,7 @@ func newAssemblyRegistrars(
 	}
 	publicReg := rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER)
 	publicReg.SetOTelInterceptor(pubOTel)
-	publicReg.UseBeforeAuth(RequireValidExplicitBearer())
+	publicReg.UseBeforeAuth(rpckit.RequireValidExplicitBearer())
 	applyRegistrarMaxBodyBytes(publicReg, cfg.PublicHTTP.MaxBodyBytes)
 
 	var internalReg *rpckit.ServiceRegistrar
@@ -462,7 +462,7 @@ func buildCoreDomainModules(
 	var workspaceMod *workspace.Module
 	var sessionMod *agentsession.Module
 	if !cfgs.includeWorkers {
-		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, publisher, cursorSealer)
+		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, liveIAM, publisher, cursorSealer)
 	}
 	if err == nil && workspaceMod != nil {
 		sessionMod, err = buildAgentSession(cfgs, deps, cursorSealer, ext.AgentSession, workspaceMod)
@@ -516,7 +516,7 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 
 // Retention needs a worker pool for both the system read and the tenant delete.
 // Only the API can settle unclaimed registrations and publish their results.
-func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.TenantReader, publisher events.Publisher, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
+func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.TenantReader, credentials iampub.MemberCredentialChecker, publisher events.Publisher, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
 	keyring, err := cfgs.security.WorkspaceForwarding.BuildKeyring()
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: build workspace forwarding keyring: %w", err)
@@ -528,7 +528,7 @@ func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.Tena
 	return workspace.New(cfgs.workspace, workspace.Dependencies{
 		Role:       cfgs.role,
 		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
-		Pool: deps.Pool, Tenants: tenants,
+		Pool: deps.Pool, Tenants: tenants, Credentials: credentials,
 		CredentialEnvironment: cfgs.iam.CredentialEnvironment, PublicBaseURL: publicBaseURL, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Logger: deps.Logger, Now: deps.Now,
 	})

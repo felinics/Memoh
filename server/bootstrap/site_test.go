@@ -124,6 +124,14 @@ func (waitlistAdmissionProviderStub) EraseCustomerAdmissionTx(context.Context, d
 	return nil
 }
 
+func newTestPublicAuth(cfg bootstrap.APIConfig) httpkit.Authenticator {
+	return iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+		SessionCookieName: cfg.IAM.SessionCookieName,
+		TenantHeader:      cfg.Edge.TenantHeader,
+		SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+	}, nil)
+}
+
 func TestSiteMetaErrorTrackingVisibilityAndFallbacks(t *testing.T) {
 	t.Parallel()
 
@@ -154,7 +162,7 @@ func TestSiteMetaErrorTrackingVisibilityAndFallbacks(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		pubCfg.Edge,
-		bootstrap.NewPublicAuthenticator(pubCfg, nil),
+		newTestPublicAuth(pubCfg),
 		nil,
 	))
 	pubSrv.Start()
@@ -286,7 +294,7 @@ func TestSiteMetaAggregatesModuleSiteFeaturesAndDynamicWaitlistHook(t *testing.T
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, nil),
+		newTestPublicAuth(cfg),
 		nil,
 	))
 	pubSrv.Start()
@@ -350,7 +358,7 @@ func TestSiteMetaReflectsCustomSPIIdentityProvidersFromIAMRegistry(t *testing.T)
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, nil),
+		newTestPublicAuth(cfg),
 		nil,
 	))
 	pubSrv.Start()
@@ -413,7 +421,7 @@ func TestSiteMetaAdvertisesOIDCAndCustomSPIProviderDisplayNames(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, nil),
+		newTestPublicAuth(cfg),
 		nil,
 	))
 	pubSrv.Start()
@@ -484,7 +492,7 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 	disabledSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		disabledAsm.PublicRouter,
 		disabledCfg.Edge,
-		bootstrap.NewPublicAuthenticator(disabledCfg, nil),
+		newTestPublicAuth(disabledCfg),
 		nil,
 	))
 	disabledSrv.Start()
@@ -534,7 +542,7 @@ func TestSiteMetaAndPublicCaptchaExtensionHooks(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, nil),
+		newTestPublicAuth(cfg),
 		nil,
 	))
 	pubSrv.Start()
@@ -666,7 +674,7 @@ func TestSiteMetaPrimaryAuthMethodDisplayOrderWebAuthnRPIDAndOneTapFeature(t *te
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, nil),
+		newTestPublicAuth(cfg),
 		nil,
 	))
 	pubSrv.Start()

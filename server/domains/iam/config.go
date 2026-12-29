@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/metrics"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/webauthn"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -243,6 +244,48 @@ func (s SignupConfig) LegalDocuments() []public.LegalDocument {
 // Enabled reports whether a WebAuthn relying party is configured.
 func (w WebAuthnConfig) Enabled() bool {
 	return w.RPID != "" || w.RPDisplayName != "" || len(w.RPOrigins) > 0
+}
+
+// CustomerAuthMethods derives the deterministic list of enabled standalone customer sign-in methods
+// declared statically in c (local password, passkey, and ordered oauth_<provider> entries).
+func (c Config) CustomerAuthMethods() []string {
+	var oauthProviders []string
+	if c.OAuth.Apple.Enabled {
+		oauthProviders = append(oauthProviders, "apple")
+	}
+	if c.OAuth.GitHub.Enabled {
+		oauthProviders = append(oauthProviders, "github")
+	}
+	if c.OAuth.Google.Enabled {
+		oauthProviders = append(oauthProviders, "google")
+	}
+	if c.OAuth.OIDC.Enabled {
+		oauthProviders = append(oauthProviders, "oidc")
+	}
+	ordered := OrderOAuthProviders(oauthProviders, c.OAuth.DisplayOrder)
+	methods := make([]string, 0, 2+len(ordered))
+	if c.LocalPassword.Enabled {
+		methods = append(methods, metrics.AuthnMethodPassword)
+	}
+	if c.WebAuthn.Enabled() {
+		methods = append(methods, metrics.AuthnMethodPasskey)
+	}
+	for _, name := range ordered {
+		methods = append(methods, metrics.AuthnMethodOAuthPrefix+name)
+	}
+	return methods
+}
+
+// CustomerOAuthProviderDisplayNames returns optional custom display labels declared statically in c.
+func (c Config) CustomerOAuthProviderDisplayNames() map[string]string {
+	if !c.OAuth.OIDC.Enabled {
+		return nil
+	}
+	label := strings.TrimSpace(c.OAuth.OIDC.DisplayName)
+	if label == "" {
+		return nil
+	}
+	return map[string]string{"oidc": label}
 }
 
 func (w WebAuthnConfig) enabled() bool {

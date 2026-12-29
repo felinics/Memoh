@@ -9,7 +9,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
-	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -73,11 +72,11 @@ func (r *liveIAMPort) HasMemberPermissionTx(ctx context.Context, reader db.Reade
 	return r.mod.MembershipGuard().HasMemberPermissionTx(ctx, reader, actor, required)
 }
 
-func (r *liveIAMPort) CheckToolCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind, credentialID string) error {
+func (r *liveIAMPort) CheckMemberCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind authctx.CredentialKind, credentialID string, required authctx.Permission) error {
 	if r == nil || r.mod == nil {
 		return errors.New("bootstrap: IAM port called before bootstrap completed")
 	}
-	return r.mod.CheckMemberCredential(ctx, tenant, member, principal, authctx.CredentialKind(kind), credentialID, workspacepub.PermUse)
+	return r.mod.CheckMemberCredential(ctx, tenant, member, principal, kind, credentialID, required)
 }
 
 func (r *liveIAMPort) LockMemberForPermissionTx(ctx context.Context, tx db.Tx, actor iampub.TenantActor, required authctx.Permission) (bool, error) {

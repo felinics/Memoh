@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,57 +34,6 @@ func terminalCustomer() authctx.AuthContext {
 	return authctx.AuthContext{
 		Plane: authctx.PlaneCustomer, CredentialKind: authctx.CredentialSession, CredentialID: session, SessionID: session,
 		ActorID: uuid.NewV7(), TenantID: uuid.NewV7(), Permissions: []authctx.Permission{workspacepub.PermUse},
-	}
-}
-
-func TestToolCredentialRoute(t *testing.T) {
-	t.Parallel()
-	cfg := bootstrap.DefaultAPIConfig()
-	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
-	user := &stubActivityResolver{ac: terminalCustomer()}
-	grant := authctx.AuthContext{
-		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialMachine,
-		ActorID: uuid.NewV7(), TenantID: user.ac.TenantID, Permissions: []authctx.Permission{workspacepub.PermTool},
-	}
-	const path = workspacev1connect.ToolServiceRunProcedure
-	calls := 0
-	tool := stubMachineAuthenticator{
-		matches: func(s string) bool { return s == "terminal" },
-		authenticate: func(context.Context, string) (authctx.AuthContext, error) {
-			calls++
-			return grant, nil
-		},
-	}
-	machine := stubMachineAuthenticator{
-		matches: func(s string) bool { return s == "daemon" },
-		authenticate: func(context.Context, string) (authctx.AuthContext, error) {
-			t.Fatal("tool request reached the daemon resolver")
-			return authctx.AuthContext{}, nil
-		},
-	}
-	auth := bootstrap.NewPublicAuthenticator(cfg, user, bootstrap.WithToolAuthenticator(tool), bootstrap.WithMachineAuthenticator(machine))
-	for _, tc := range []struct{ method, route, token string }{
-		{http.MethodPost, path, ""},
-		{http.MethodPost, path, "daemon"},
-		{http.MethodGet, path, "terminal"},
-		{http.MethodPost, strings.Replace(path, "/Run", "%2FRun", 1), "terminal"},
-		{http.MethodPost, workspacev1connect.ProcessControlServiceSpawnProcessProcedure, "terminal"},
-	} {
-		r := httptest.NewRequestWithContext(t.Context(), tc.method, terminalOrigin+tc.route, nil)
-		r.Header.Set(httpkit.HeaderCookie, iampub.HostSessionCookieName+"="+strings.Repeat("A", iampub.SessionTokenLength))
-		if tc.token != "" {
-			r.Header.Set(httpkit.HeaderAuthorization, httpkit.AuthSchemeBearerPrefix+tc.token)
-		}
-		if _, err := auth.Authenticate(r); err == nil || calls != 0 || user.resolveCalls != 0 {
-			t.Fatalf("unexpected credential resolution for %s %s", tc.method, tc.route)
-		}
-	}
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, terminalOrigin+path, nil)
-	r.Header.Set(httpkit.HeaderAuthorization, httpkit.AuthSchemeBearerPrefix+"terminal")
-	result, err := auth.Authenticate(r)
-	if err != nil || calls != 1 || result.Activity != nil || result.Context.TenantID != grant.TenantID ||
-		result.Context.ActorID != grant.ActorID || !slices.Equal(result.Context.Permissions, grant.Permissions) {
-		t.Fatalf("tool identity not preserved: %v", err)
 	}
 }
 

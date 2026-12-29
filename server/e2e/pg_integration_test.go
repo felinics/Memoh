@@ -178,7 +178,11 @@ func TestPostgres18ForceRLSOSSCoreAndOTelIntegration(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		asm.PublicRouter,
 		cfg.Edge,
-		bootstrap.NewPublicAuthenticator(cfg, asm.IAM.CredentialResolver()),
+		iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+			SessionCookieName: cfg.IAM.SessionCookieName,
+			TenantHeader:      cfg.Edge.TenantHeader,
+			SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+		}, asm.IAM.CredentialResolver()),
 		nil,
 	))
 	pubSrv.Start()

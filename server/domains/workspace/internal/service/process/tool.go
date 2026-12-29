@@ -45,10 +45,6 @@ type toolBatchWriter interface {
 	PutBatch(ctx context.Context, items []ToolIndexWrite, ttl time.Duration) error
 }
 
-type toolCredentialChecker interface {
-	CheckToolCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind, credentialID string) error
-}
-
 // newToolOrigin creates the immutable origin metadata and 32-byte random tool credential.
 // Only the SHA-256 digest is persisted in Redis.
 func (s *Service) newToolOrigin(ctx context.Context, t domain.Execution, scope domain.Caller, revision int64, start *sessionpub.ExecutionRequest) (domain.ToolOrigin, []byte) {
@@ -60,7 +56,7 @@ func (s *Service) newToolOrigin(ctx context.Context, t domain.Execution, scope d
 		}
 		o.Kind, o.AgentSessionID = agentOrigin, start.SessionID.String()
 	} else {
-		if _, ok := s.Members.(toolCredentialChecker); !ok || !login || ac.TenantID != t.TenantID {
+		if s.credentials == nil || !login || ac.TenantID != t.TenantID {
 			return domain.ToolOrigin{}, nil
 		}
 		if !matchesToolCredential(ac, t, scope) {
@@ -354,11 +350,10 @@ func toolAccess(t domain.Execution) (shared.ForwardAccess, bool) {
 func (s *Service) toolCaller(ctx context.Context, t domain.Execution) (toolcli.Caller, error) {
 	o := t.ToolOrigin
 	if o.Kind != agentOrigin {
-		checker, ok := s.Members.(toolCredentialChecker)
-		if !ok {
+		if s.credentials == nil {
 			return toolcli.Caller{}, shared.Forbidden()
 		}
-		if err := checker.CheckToolCredential(ctx, t.TenantID, o.MemberID, t.Initiator, o.Kind, o.CredentialID); err != nil {
+		if err := s.credentials.CheckMemberCredential(ctx, t.TenantID, o.MemberID, t.Initiator, authctx.CredentialKind(o.Kind), o.CredentialID, public.PermUse); err != nil {
 			return toolcli.Caller{}, err
 		}
 	}

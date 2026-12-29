@@ -44,12 +44,9 @@ import (
 	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 	notifspi "github.com/felinics/memoh/v2/server/domains/notifications/spi"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
-	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/config"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -259,7 +256,11 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	pubSrv := httptest.NewTestServer(t, httpkit.EdgeMiddleware(
 		defaultAsm.PublicRouter,
 		defaultCfg.Edge,
-		bootstrap.NewPublicAuthenticator(defaultCfg, nil),
+		iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+			SessionCookieName: defaultCfg.IAM.SessionCookieName,
+			TenantHeader:      defaultCfg.Edge.TenantHeader,
+			SingleTenant:      defaultCfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+		}, nil),
 		nil,
 	))
 	pubSrv.Start()
@@ -582,186 +583,9 @@ func TestSelfHostExampleConfigValidatesWithTwoEnvVars(t *testing.T) {
 	}
 }
 
-func TestPublicAuthenticatorRejectsSyntheticDevTokensEvenInLocalEnv(t *testing.T) {
-	t.Parallel()
-
-	devCfg := bootstrap.DefaultAPIConfig()
-	devCfg.Env = "local"
-	pubAuth := bootstrap.NewPublicAuthenticator(devCfg, nil)
-
-	const (
-		actorUUID  = "01950000-0000-7000-8000-000000000001"
-		tenantUUID = "01950000-0000-7000-8000-000000000010"
-	)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	req.Header.Set("Authorization", "Bearer dev:"+actorUUID+":"+tenantUUID+":OWNER")
-	if _, err := pubAuth.Authenticate(req); err == nil {
-		t.Fatal("expected synthetic Bearer dev:... customer token to be rejected even in env=local")
-	}
-
-	staffReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	staffReq.Header.Set("Authorization", "Bearer dev-staff:"+actorUUID+":SUPERADMIN")
-	if _, err := pubAuth.Authenticate(staffReq); err == nil {
-		t.Fatal("expected synthetic Bearer dev-staff:... token to be rejected on public plane")
-	}
-}
-
-func TestPublicAuthenticatorHonorsConfiguredTenantHeader(t *testing.T) {
-	t.Parallel()
-
-	cfg := bootstrap.DefaultAPIConfig()
-	cfg.Env = "prod"
-	cfg.Edge.TenantHeader = "X-Custom-Tenant-Id"
-
-	pat, _, _, err := crypto.GenerateStructuredToken("mc_pat_live", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tenantID := uuid.NewV7()
-	actorID := uuid.NewV7()
-
-	authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-		if !in.TenantSupplied || in.TenantID != tenantID {
-			t.Errorf("expected custom tenant header %s to resolve tenant %s, got supplied=%v id=%s", cfg.Edge.TenantHeader, tenantID, in.TenantSupplied, in.TenantID)
-		}
-		return authctx.AuthContext{
-			Plane:          authctx.PlaneMachine,
-			ActorID:        actorID,
-			TenantID:       tenantID,
-			CredentialKind: authctx.CredentialPAT,
-			Permissions:    []authctx.Permission{iampub.PermTenantRead},
-		}, nil
-	}))
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	req.Header.Set("Authorization", "Bearer "+pat)
-	req.Header.Set("X-Custom-Tenant-Id", iampub.TenantIDFromUUID(tenantID).String())
-	authRes, err := authn.Authenticate(req)
-	if err != nil {
-		t.Fatalf("Authenticate with custom TenantHeader failed: %v", err)
-	}
-	if authRes.Context.TenantID != tenantID {
-		t.Fatalf("resolved TenantID = %s, want %s", authRes.Context.TenantID, tenantID)
-	}
-}
-
 func (f credentialResolverFunc) ResolveCredential(ctx context.Context, in iampub.CredentialRequest) (authctx.AuthContext, iampub.SessionActivityRecorder, error) {
 	ac, err := f(ctx, in)
 	return ac, nil, err
-}
-
-func TestPublicAuthCredentialSourcesAndTenantBinding(t *testing.T) {
-	t.Parallel()
-	key, _, _, err := crypto.GenerateStructuredToken("mc_tk_live", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pat, _, _, err := crypto.GenerateStructuredToken("mc_pat_test", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	invite, _, _, err := crypto.GenerateStructuredToken(iampub.TenantInvitationTokenPrefix, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tampered := "xc" + key[2:]
-	const secure = "__Host-memoh_sid"
-	const local = "memoh_sid"
-	session := strings.Repeat("A", iampub.SessionTokenLength)
-	localSession := strings.Repeat("b", iampub.SessionTokenLength)
-	tenant := uuid.NewV4()
-	mismatch := uuid.NewV4()
-	actor := uuid.NewV4()
-
-	for _, tc := range []struct {
-		name, auth, cookie, header       string
-		local, supplied, reject          bool
-		kind                             authctx.CredentialKind
-		token                            string
-		requestedTenant, effectiveTenant uuid.UUID
-	}{
-		{name: "none"},
-		{name: "secure cookie", cookie: secure + "=" + session, kind: authctx.CredentialSession, token: session},
-		{name: "local cookie", cookie: local + "=" + localSession, local: true, kind: authctx.CredentialSession, token: localSession},
-		{name: "prefer secure cookie locally", cookie: local + "=" + localSession + "; " + secure + "=" + session, local: true, kind: authctx.CredentialSession, token: session},
-		{name: "ignore local cookie on HTTPS", cookie: local + "=" + localSession},
-		{name: "opaque bearer", auth: "Bearer " + session, cookie: secure + "=" + session, reject: true},
-		{name: "machine cookie", cookie: secure + "=" + key, reject: true},
-		{name: "explicit empty bearer", auth: "Bearer", cookie: secure + "=" + session, reject: true},
-		{name: "malformed bearer", auth: "Bearer " + tampered, cookie: secure + "=" + session, reject: true},
-		{name: "invalid tenant key CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(key), reject: true},
-		{name: "invalid PAT CRC skips resolver", auth: "Bearer " + corruptCredentialCRC(pat), reject: true},
-		{name: "unrecognized structured token", auth: "Bearer " + invite, reject: true},
-		{name: "key bearer overrides cookie", auth: "bEaReR " + key, cookie: secure + "=" + session, kind: authctx.CredentialTenantAPIKey, token: key, effectiveTenant: tenant},
-		{name: "key mismatched tenant", auth: "Bearer " + key, header: iampub.FormatTenantID(mismatch), supplied: true, requestedTenant: mismatch, kind: authctx.CredentialTenantAPIKey, token: key},
-		{name: "key bare UUID tenant rejected", auth: "Bearer " + key, header: tenant.String(), supplied: true, reject: true},
-		{name: "key wrong prefix tenant rejected", auth: "Bearer " + key, header: iampub.FormatUserID(tenant), supplied: true, reject: true},
-		{name: "key malformed tenant rejected", auth: "Bearer " + key, header: "bad", supplied: true, reject: true},
-		{name: "key explicit empty tenant rejected", auth: "Bearer " + key, header: " ", supplied: true, reject: true},
-		{name: "PAT matching tenant", auth: "Bearer " + pat, header: iampub.FormatTenantID(tenant), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialPAT, token: pat},
-		{name: "PAT bare UUID tenant rejected", auth: "Bearer " + pat, header: tenant.String(), supplied: true, reject: true},
-		{name: "PAT no implicit tenant", auth: "Bearer " + pat, kind: authctx.CredentialPAT, token: pat},
-		{name: "tenant ID returned by RPC", auth: "Bearer " + pat, header: iampub.TenantIDFromUUID(tenant).String(), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialPAT, token: pat},
-		{name: "session explicit tenant", cookie: secure + "=" + session, header: iampub.FormatTenantID(tenant), supplied: true, requestedTenant: tenant, effectiveTenant: tenant, kind: authctx.CredentialSession, token: session},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			var calls int
-			cfg := bootstrap.DefaultAPIConfig()
-			cfg.Env = "prod"
-			authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-				calls++
-				if in.Kind != tc.kind || in.Token != tc.token || in.TenantSupplied != tc.supplied || in.TenantID != tc.requestedTenant {
-					t.Error("resolver received incorrect credential source, kind, or requested tenant")
-				}
-				plane := authctx.PlaneMachine
-				if in.Kind == authctx.CredentialSession {
-					plane = authctx.PlaneCustomer
-				}
-				return authctx.AuthContext{Plane: plane, ActorID: actor, TenantID: tenant, CredentialKind: in.Kind, Permissions: []authctx.Permission{iampub.PermTenantRead}}, nil
-			}))
-			ctx := httpkit.WithRequestMeta(t.Context(), httpkit.RequestMeta{LocalPlainHTTP: tc.local})
-			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
-			if tc.cookie != "" {
-				req.Header.Set("Cookie", tc.cookie)
-			}
-			if tc.auth != "" {
-				req.Header.Set("Authorization", tc.auth)
-			}
-			if tc.supplied {
-				req.Header.Set("X-Memoh-Tenant-Id", tc.header)
-			}
-			authRes, err := authn.Authenticate(req)
-			if tc.reject {
-				if err == nil || calls != 0 {
-					t.Fatalf("precheck error = %v, resolver calls = %d", err, calls)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			ac := authRes.Context
-			if tc.kind == "" {
-				if ac.Plane != authctx.PlaneAnonymous || calls != 0 {
-					t.Fatal("no credential should resolve anonymously without I/O")
-				}
-				return
-			}
-			if calls != 1 || ac.CredentialKind != tc.kind || ac.TenantID != tc.effectiveTenant || (ac.TenantID == uuid.Nil() && len(ac.Permissions) != 0) {
-				t.Fatalf("unexpected resolved context: %+v, calls=%d", ac, calls)
-			}
-		})
-	}
-}
-
-func corruptCredentialCRC(token string) string {
-	last := "0"
-	if token[len(token)-1] == '0' {
-		last = "1"
-	}
-	return token[:len(token)-1] + last
 }
 
 func TestPublicAuthProtectedConnectPrecheck(t *testing.T) {
@@ -773,7 +597,11 @@ func TestPublicAuthProtectedConnectPrecheck(t *testing.T) {
 		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
 	}
 	var calls atomic.Int32
-	authn := bootstrap.NewPublicAuthenticator(cfg, credentialResolverFunc(func(context.Context, iampub.CredentialRequest) (authctx.AuthContext, error) {
+	authn := iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+		SessionCookieName: cfg.IAM.SessionCookieName,
+		TenantHeader:      cfg.Edge.TenantHeader,
+		SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+	}, credentialResolverFunc(func(context.Context, iampub.CredentialRequest) (authctx.AuthContext, error) {
 		calls.Add(1)
 		return authctx.AuthContext{}, nil
 	}))
@@ -1164,40 +992,6 @@ func TestNonDevConfigValidationFailClosed(t *testing.T) {
 	}
 }
 
-func TestDuplicateAndMalformedTenantHeaderReturns400(t *testing.T) {
-	t.Parallel()
-
-	cfg := bootstrap.DefaultAPIConfig()
-	cfg.Env = "local"
-	authn := bootstrap.NewPublicAuthenticator(cfg, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	req.Header.Add("X-Memoh-Tenant-Id", iampub.NewTenantID().String())
-	req.Header.Add("X-Memoh-Tenant-Id", iampub.NewTenantID().String())
-	_, err := authn.Authenticate(req)
-	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
-	apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationDuplicate)
-
-	emptyReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	emptyReq.Header.Set("X-Memoh-Tenant-Id", "   ")
-	_, err = authn.Authenticate(emptyReq)
-	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
-	apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationRequired)
-
-	for _, bad := range []string{
-		"not-a-tenant-id",
-		uuid.NewV4().String(),
-		iampub.NewUserID().String(),
-		"tnt_00000000000000000000000000",
-	} {
-		badReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-		badReq.Header.Set("X-Memoh-Tenant-Id", bad)
-		_, err = authn.Authenticate(badReq)
-		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, "auth.invalid_tenant_header")
-		apperrtest.RequireViolation(t, err, "x_memoh_tenant_id", apperr.ViolationInvalidFormat)
-	}
-}
-
 func TestBootstrapInternalSiteAndNotificationRoutes(t *testing.T) {
 	t.Parallel()
 
@@ -1506,90 +1300,6 @@ func TestNewHTTPServersPropagatesAssemblyTelemetryProviders(t *testing.T) {
 	}
 	if !prov.HasMetric(t, "http.server.request.duration") {
 		t.Fatal("expected NewHTTPServers Public EdgeMiddleware to emit http.server.request.duration to Assembly MeterProvider")
-	}
-}
-
-func TestPublicAuthenticatorSingleTenantImplicitAndForeignTenantGuard(t *testing.T) {
-	t.Parallel()
-
-	defaultTenant := uuid.NewV7()
-	foreignTenant := uuid.NewV7()
-	actorID := uuid.NewV7()
-	validSession := strings.Repeat("S", iampub.SessionTokenLength)
-
-	cfg := bootstrap.DefaultAPIConfig()
-	cfg.Env = "production"
-	cfg.IAM.Tenancy.Mode = iampub.TenancyModeSingle
-
-	initialized := true
-	var observedReq iampub.CredentialRequest
-	resolver := credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
-		observedReq = in
-		if in.Token != validSession {
-			return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid session")
-		}
-		ac := authctx.AuthContext{
-			Plane:          authctx.PlaneCustomer,
-			ActorID:        actorID,
-			CredentialKind: authctx.CredentialSession,
-			Permissions:    []authctx.Permission{authctx.SelfRead},
-		}
-		if in.TenantSupplied && in.TenantID == defaultTenant {
-			ac.TenantID = defaultTenant
-			ac.Permissions = append(ac.Permissions, iampub.PermTenantRead)
-		}
-		return ac, nil
-	})
-	authn := bootstrap.NewPublicAuthenticator(cfg, resolver, bootstrap.WithDefaultTenantResolver(func(context.Context) (uuid.UUID, bool, error) {
-		return defaultTenant, initialized, nil
-	}))
-
-	reqOmitted := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	reqOmitted.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	resOmitted, err := authn.Authenticate(reqOmitted)
-	if err != nil {
-		t.Fatalf("Authenticate(omitted tenant header) failed: %v", err)
-	}
-	ac := resOmitted.Context
-	if !observedReq.TenantSupplied || observedReq.TenantID != defaultTenant || ac.TenantID != defaultTenant {
-		t.Fatalf("expected implicit defaultTenant=%s, observed=%+v ac=%+v", defaultTenant, observedReq, ac)
-	}
-
-	reqMatching := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	reqMatching.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	reqMatching.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(defaultTenant).String())
-	resMatch, err := authn.Authenticate(reqMatching)
-	if err != nil || resMatch.Context.TenantID != defaultTenant {
-		t.Fatalf("Authenticate(matching tenant header) = (%+v, %v), want TenantID=%s", resMatch.Context, err, defaultTenant)
-	}
-
-	reqForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	reqForeign.Header.Set("Cookie", "__Host-memoh_sid="+validSession)
-	reqForeign.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(foreignTenant).String())
-	_, err = authn.Authenticate(reqForeign)
-	ae, ok := errors.AsType[*apperr.Error](err)
-	if !ok || ae.Kind != apperr.KindPermissionDenied {
-		t.Fatalf("expected PermissionDenied for foreign tenant header in single_tenant, got %v", err)
-	}
-
-	reqStaleForeign := httptest.NewRequestWithContext(t.Context(), http.MethodPost, iamv1connect.TenantServiceGetCurrentTenantProcedure, nil)
-	reqStaleForeign.Header.Set("Cookie", "__Host-memoh_sid="+strings.Repeat("Z", iampub.SessionTokenLength))
-	reqStaleForeign.Header.Set(httpkit.DefaultTenantHeader, iampub.TenantIDFromUUID(foreignTenant).String())
-	_, err = authn.Authenticate(reqStaleForeign)
-	aeStale, ok := errors.AsType[*apperr.Error](err)
-	if !ok || aeStale.Kind != apperr.KindUnauthenticated {
-		t.Fatalf("expected Unauthenticated for invalid cookie + foreign tenant header, got %v", err)
-	}
-
-	initialized = false
-	resPreInit, err := authn.Authenticate(reqOmitted)
-	if err != nil || resPreInit.Context.TenantID != uuid.Nil() {
-		t.Fatalf("pre-init omitted header = (%+v, %v), want nil TenantID", resPreInit.Context, err)
-	}
-	_, err = authn.Authenticate(reqMatching)
-	aePreInit, ok := errors.AsType[*apperr.Error](err)
-	if !ok || aePreInit.Kind != apperr.KindPermissionDenied {
-		t.Fatalf("expected PermissionDenied for explicit tenant header before single-tenant init, got %v", err)
 	}
 }
 

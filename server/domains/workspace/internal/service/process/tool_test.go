@@ -108,8 +108,11 @@ func TestManagedAskRequiresCurrentChatPermissionOfOriginalMember(t *testing.T) {
 	}
 }
 
-func (m toolMembers) CheckToolCredential(_ context.Context, tenant, member, principal uuid.UUID, kind, credentialID string) error {
-	return m.check(tenant, member, principal, kind, credentialID)
+func (m toolMembers) CheckMemberCredential(_ context.Context, tenant, member, principal uuid.UUID, kind authctx.CredentialKind, credentialID string, required authctx.Permission) error {
+	if required != public.PermUse {
+		return shared.Forbidden()
+	}
+	return m.check(tenant, member, principal, string(kind), credentialID)
 }
 
 func TestToolKeepsOriginalCredentialThroughDelivery(t *testing.T) {
@@ -152,7 +155,7 @@ func TestToolKeepsOriginalCredentialThroughDelivery(t *testing.T) {
 				}
 				return nil
 			}}
-			s := New(Dependencies{Base: shared.New(shared.Deps{Members: members})})
+			s := New(Dependencies{Base: shared.New(shared.Deps{Members: members}), Credentials: members})
 			origin, proof := s.newToolOrigin(ctx, attempt, scope, 3, nil)
 			_, other := s.newToolOrigin(ctx, attempt, scope, 3, nil)
 			if len(proof) != 32 || !origin.Matches(proof) || origin.ProofHash != sha256.Sum256(proof) || len(other) != 32 || origin.Matches(other) {

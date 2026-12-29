@@ -53,7 +53,7 @@ func TestWorkspaceDoesNotScanTenantsAtStartup(t *testing.T) {
 			if reader != tc.deps.SystemReader {
 				t.Fatal("unexpected system reader selection")
 			}
-			mod, err := resolveWorkspaceModule(coreConfigs{}, tc.deps, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
+			mod, err := resolveWorkspaceModule(coreConfigs{}, tc.deps, &liveIAMPort{}, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestEveryHostChecksWorkspaceBindings(t *testing.T) {
 	t.Parallel()
 	for _, role := range []app.Role{app.RoleCombined, app.RoleBusinessAPI, app.RoleClientConnector} {
 		cfgs := coreConfigs{role: role}
-		mod, err := resolveWorkspaceModule(cfgs, InfraDeps{}, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
+		mod, err := resolveWorkspaceModule(cfgs, InfraDeps{}, &liveIAMPort{}, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

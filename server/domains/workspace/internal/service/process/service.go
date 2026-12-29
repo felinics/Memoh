@@ -16,6 +16,7 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -86,35 +87,38 @@ type RouteLookupFunc func(ctx context.Context, tenant uuid.UUID, ws public.Works
 // Dependencies supplies the process service's collaborators.
 type Dependencies struct {
 	*shared.Base
-	Daemon    Daemon
-	Events    events.Publisher
-	Terminals TerminalStore
-	ToolIndex ToolIndex
-	Routes    RouteLookupFunc
-	Timing    Timing
+	Credentials iampub.MemberCredentialChecker
+	Daemon      Daemon
+	Events      events.Publisher
+	Terminals   TerminalStore
+	ToolIndex   ToolIndex
+	Routes      RouteLookupFunc
+	Timing      Timing
 }
 
 // Service launches terminal processes and tracks their short-lived state in Redis.
 type Service struct {
 	*shared.Base
-	daemon    Daemon
-	events    events.Publisher
-	terminals TerminalStore
-	toolIndex ToolIndex
-	routes    RouteLookupFunc
-	timing    Timing
+	credentials iampub.MemberCredentialChecker
+	daemon      Daemon
+	events      events.Publisher
+	terminals   TerminalStore
+	toolIndex   ToolIndex
+	routes      RouteLookupFunc
+	timing      Timing
 }
 
 // New returns a process service.
 func New(deps Dependencies) *Service {
 	return &Service{
-		Base:      deps.Base,
-		daemon:    deps.Daemon,
-		events:    deps.Events,
-		terminals: deps.Terminals,
-		toolIndex: deps.ToolIndex,
-		routes:    deps.Routes,
-		timing:    deps.Timing.withDefaults(),
+		Base:        deps.Base,
+		credentials: deps.Credentials,
+		daemon:      deps.Daemon,
+		events:      deps.Events,
+		terminals:   deps.Terminals,
+		toolIndex:   deps.ToolIndex,
+		routes:      deps.Routes,
+		timing:      deps.Timing.withDefaults(),
 	}
 }
 

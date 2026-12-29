@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 
@@ -49,6 +50,9 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 			}
 			if m.ToolCredentialAuthenticator() != nil {
 				t.Fatal("tool authentication must stay disabled without Redis")
+			}
+			if method, path := (toolAuthenticator{}).AllowedRoute(); method != http.MethodPost || path != workspacev1connect.ToolServiceRunProcedure {
+				t.Fatalf("toolAuthenticator.AllowedRoute() = (%q, %q), want (%q, %q)", method, path, http.MethodPost, workspacev1connect.ToolServiceRunProcedure)
 			}
 			authority := struct{ sessionpub.ClientAuthority }{}
 			if m.WorkspaceOperations(nil) != nil || (m.WorkspaceOperations(authority) != nil) != (tc.streams != nil) || m.WorkspaceOperations(authority) != nil {

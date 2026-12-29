@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"log/slog"
 
+	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
@@ -12,12 +13,17 @@ func BuildOfflineRoutersAndWorkers(cfg APIConfig) (*Assembly, error) {
 }
 
 // NewHTTPServersWithCredentialResolver builds the same listeners as NewHTTPServers, except that the public
-// PublicAuthenticator resolves well-formed credentials through resolver instead of the database-backed IAM module.
+// authenticator resolves well-formed credentials through resolver instead of the database-backed IAM module.
 func NewHTTPServersWithCredentialResolver(
 	cfg APIConfig,
 	asm *Assembly,
 	logger *slog.Logger,
 	resolver iampub.CredentialResolver,
 ) HTTPServers {
-	return newHTTPServers(cfg, asm, logger, NewPublicAuthenticator(cfg, resolver))
+	auth := iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+		SessionCookieName: cfg.IAM.SessionCookieName,
+		TenantHeader:      cfg.Edge.TenantHeader,
+		SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+	}, resolver)
+	return newHTTPServers(cfg, asm, logger, auth)
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 	"time"
+	"uuid"
+
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
 // AvatarRoutePrefix is the public unauthenticated HTTP path prefix serving immutable sanitized avatars.
@@ -45,6 +48,12 @@ type TenantMembershipReader interface {
 	// Unlike TenantReader.IsTenantMember, administrative suspension does not exclude an ACTIVE tenant;
 	// PENDING_DELETION and DELETED tenants always return an empty set.
 	FilterActiveTenantMembers(ctx context.Context, tenantID TenantID, userIDs []UserID) (map[UserID]struct{}, error)
+}
+
+// MemberCredentialChecker rechecks a previously authenticated member principal and permission without recording activity.
+type MemberCredentialChecker interface {
+	// CheckMemberCredential verifies that credentialID still authorizes member and principal in tenant with required permission.
+	CheckMemberCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind authctx.CredentialKind, credentialID string, required authctx.Permission) error
 }
 
 // DirectoryReader exposes read-only customer profile lookups by user ID for peer platform domains.

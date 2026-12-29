@@ -398,7 +398,7 @@ func (s *linkServer) remoteClient(routes routing.Table, forwarder linktransport.
 
 func (s *linkServer) caller(client *daemon.Client) *process.Service {
 	return process.New(process.Dependencies{
-		Base: s.executions.Base, Daemon: client, Events: s.Events,
+		Base: s.executions.Base, Credentials: s.tenants, Daemon: client, Events: s.Events,
 		Terminals: s.TermAdapter, ToolIndex: s.ToolIndex, Routes: client.LookupRoute,
 	})
 }
@@ -422,7 +422,7 @@ func (s *linkServer) serve(t *testing.T, table linktransport.RouteTable) {
 	}
 	credentials := credential.New(deps)
 	s.executions = process.New(process.Dependencies{
-		Base: base, Daemon: s.Daemon, Events: s.Events,
+		Base: base, Credentials: s.tenants, Daemon: s.Daemon, Events: s.Events,
 		Terminals: s.TermAdapter, ToolIndex: s.ToolIndex, Routes: s.intercepted.LookupRoute,
 	})
 	resources := registry.New(registry.Dependencies{

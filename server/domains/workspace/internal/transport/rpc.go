@@ -24,7 +24,11 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-const maxToolRequestBytes = 256 << 10
+const (
+	// ToolRunProcedure is the canonical ConnectRPC procedure path for restricted terminal tool execution.
+	ToolRunProcedure    = workspacev1connect.ToolServiceRunProcedure
+	maxToolRequestBytes = 256 << 10
+)
 
 var (
 	_ workspacev1connect.WorkspaceServiceHandler         = (*Handler)(nil)

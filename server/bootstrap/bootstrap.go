@@ -48,6 +48,7 @@ const (
 type IAMPort interface {
 	iampub.TenantReader
 	iampub.TenantMembershipReader
+	iampub.MemberCredentialChecker
 	iampub.DirectoryReader
 	iampub.EmailDirectoryReader
 	// TenantLifecycleTxReader returns a same-transaction read-only SPI reader inspecting live tenant lifecycle state post lifecycle lock.
@@ -323,34 +324,9 @@ func AssembleWorkersWithExtension(deps InfraDeps, ext Extension) (*WorkerAssembl
 // BuildSiteConfig derives the standalone OSS site.Config from cfg (never exposing private backend SentryDSN).
 func BuildSiteConfig(cfg APIConfig) site.Config {
 	matcher := BuildLocaleMatcher(cfg.I18N)
-	var methods []string
-	var oauthProviders []string
-	var displayNames map[string]string
 	var webAuthnRPID string
-	if cfg.IAM.LocalPassword.Enabled {
-		methods = append(methods, "password")
-	}
 	if cfg.IAM.WebAuthn.Enabled() {
-		methods = append(methods, "passkey")
 		webAuthnRPID = strings.TrimSpace(cfg.IAM.WebAuthn.RPID)
-	}
-	if cfg.IAM.OAuth.Apple.Enabled {
-		oauthProviders = append(oauthProviders, "apple")
-	}
-	if cfg.IAM.OAuth.GitHub.Enabled {
-		oauthProviders = append(oauthProviders, "github")
-	}
-	if cfg.IAM.OAuth.Google.Enabled {
-		oauthProviders = append(oauthProviders, "google")
-	}
-	if cfg.IAM.OAuth.OIDC.Enabled {
-		oauthProviders = append(oauthProviders, "oidc")
-		if label := strings.TrimSpace(cfg.IAM.OAuth.OIDC.DisplayName); label != "" {
-			displayNames = map[string]string{"oidc": label}
-		}
-	}
-	for _, name := range iam.OrderOAuthProviders(oauthProviders, cfg.IAM.OAuth.DisplayOrder) {
-		methods = append(methods, "oauth_"+name)
 	}
 	return site.Config{
 		Edition:                   site.DefaultEdition,
@@ -360,11 +336,11 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 		OpenSignup:                cfg.IAM.Admission.OpenSignup,
 		WaitlistEnabled:           false,
 		AllowTenantInviteSignup:   cfg.IAM.Admission.AllowTenantInviteSignup,
-		AuthMethods:               methods,
+		AuthMethods:               cfg.IAM.CustomerAuthMethods(),
 		TenancyMode:               toSiteTenancyMode(cfg.IAM.Tenancy.Mode),
 		RequireSignupConfirmation: cfg.IAM.Signup.RequireSignupConfirmation,
 		RequiredLegalDocuments:    toSiteLegalDocuments(cfg.IAM.Signup.LegalDocuments()),
-		OAuthProviderDisplayNames: displayNames,
+		OAuthProviderDisplayNames: cfg.IAM.CustomerOAuthProviderDisplayNames(),
 		PrimaryAuthMethod:         strings.TrimSpace(cfg.IAM.PrimaryAuthMethod),
 		WebAuthnRPID:              webAuthnRPID,
 		ErrorTracking:             resolveSiteErrorTracking(cfg),

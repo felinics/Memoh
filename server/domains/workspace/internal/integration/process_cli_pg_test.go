@@ -35,10 +35,10 @@ type toolCredential struct {
 	gate                      *pausedClientCheck
 }
 
-func (f *fakeTenants) CheckToolCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind, id string) error {
+func (f *fakeTenants) CheckMemberCredential(ctx context.Context, tenant, member, principal uuid.UUID, kind authctx.CredentialKind, id string, required authctx.Permission) error {
 	value, _ := f.toolCredentials.Load(id)
 	record, ok := value.(toolCredential)
-	if !ok || record.tenant != tenant || record.member != member || record.principal != principal || string(record.kind) != kind {
+	if !ok || record.tenant != tenant || record.member != member || record.principal != principal || record.kind != kind {
 		return invalidToolCredential()
 	}
 	active := func() bool {
@@ -51,7 +51,7 @@ func (f *fakeTenants) CheckToolCredential(ctx context.Context, tenant, member, p
 	if !active() {
 		return invalidToolCredential()
 	}
-	allowed, err := f.HasMemberPermissionTx(ctx, nil, tenantActor(tenant, member), public.PermUse)
+	allowed, err := f.HasMemberPermissionTx(ctx, nil, tenantActor(tenant, member), required)
 	if err != nil {
 		return err
 	}

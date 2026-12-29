@@ -67,6 +67,13 @@ type CredentialAuthenticator interface {
 	Authenticate(ctx context.Context, token string) (authctx.AuthContext, error)
 }
 
+// ScopedCredentialAuthenticator restricts a CredentialAuthenticator to a single HTTP method and path.
+type ScopedCredentialAuthenticator interface {
+	CredentialAuthenticator
+	// AllowedRoute returns the sole HTTP method and canonical URL path permitted for this credential.
+	AllowedRoute() (method, path string)
+}
+
 // Dependencies supplies the shared registration store, Redis terminal store, and daemon connections.
 type Dependencies struct {
 	// By default the same process serves unary operations and connections.
@@ -79,6 +86,8 @@ type Dependencies struct {
 	TenantTx   db.TenantTransactor
 	// Tenants reports membership guards and authoritative tenant lifecycle state.
 	Tenants wsspi.TenantReader
+	// Credentials rechecks previously authenticated customer credentials during managed tool execution.
+	Credentials iampub.MemberCredentialChecker
 	// CredentialEnvironment is stamped into issued Workspace credentials; credentials of other environments are rejected.
 	CredentialEnvironment string
 	// PublicBaseURL is the default server origin embedded in one-line connect commands when no override is supplied.
@@ -103,7 +112,7 @@ type Module struct {
 	registry         *registry.Service
 	execution        public.API
 	credentials      CredentialAuthenticator
-	toolAuth         CredentialAuthenticator
+	toolAuth         ScopedCredentialAuthenticator
 	handler          *transport.Handler
 	pairing          *transport.PairingHandler
 	pairingSvc       *pairing.Service
@@ -296,7 +305,7 @@ func (m *Module) CredentialAuthenticator() CredentialAuthenticator { return m.cr
 
 // ToolCredentialAuthenticator resolves restricted terminal tool tokens only on
 // connector and combined hosts when Redis terminal storage is enabled.
-func (m *Module) ToolCredentialAuthenticator() CredentialAuthenticator {
+func (m *Module) ToolCredentialAuthenticator() ScopedCredentialAuthenticator {
 	if m == nil || m.link == nil || !m.terminalsEnabled {
 		return nil
 	}
@@ -462,12 +471,13 @@ func (m *Module) newProcessService(
 		toolIndex = wiring.NewRedisToolIndex(deps.Redis)
 	}
 	return process.New(process.Dependencies{
-		Base:      base,
-		Daemon:    client,
-		Events:    deps.Events,
-		Terminals: termAdapter,
-		ToolIndex: toolIndex,
-		Routes:    client.LookupRoute,
+		Base:        base,
+		Credentials: deps.Credentials,
+		Daemon:      client,
+		Events:      deps.Events,
+		Terminals:   termAdapter,
+		ToolIndex:   toolIndex,
+		Routes:      client.LookupRoute,
 	})
 }
 

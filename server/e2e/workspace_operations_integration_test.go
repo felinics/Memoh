@@ -35,6 +35,8 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	agentsession "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/domains/iam"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -587,7 +589,11 @@ func workspaceBrowserActor(t *testing.T, connector *harness.OSSApp, browser harn
 	for _, cookie := range browser.Cookies.Cookies(req.URL) {
 		req.AddCookie(cookie)
 	}
-	auth := bootstrap.NewPublicAuthenticator(connector.Stack.API, connector.Assembly.IAM.CredentialResolver())
+	auth := iam.NewPublicAuthenticator(iam.PublicAuthConfig{
+		SessionCookieName: connector.Stack.API.IAM.SessionCookieName,
+		TenantHeader:      connector.Stack.API.Edge.TenantHeader,
+		SingleTenant:      connector.Stack.API.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
+	}, connector.Assembly.IAM.CredentialResolver())
 	principal, err := auth.Authenticate(req)
 	if err != nil {
 		t.Fatal(err)
