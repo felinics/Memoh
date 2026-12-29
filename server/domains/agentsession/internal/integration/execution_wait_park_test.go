@@ -31,6 +31,7 @@ func TestExecutionWaitParkPreservesControlAndLeaseFences(t *testing.T) {
 	client := redistest.Connect(t).NewClient(t)
 	turns := store.NewTurnStore(client)
 	key := store.TurnKey{TenantID: uuid.NewV7(), SessionID: public.NewSessionID()}
+	owner := store.TurnControl{MessageID: "owner", Scope: store.ScopeClient}
 	if _, err := turns.AdmitControl(ctx, key, "", store.TurnControl{MessageID: "owner", Payload: `{}`}); err != nil {
 		t.Fatal(err)
 	}
@@ -44,24 +45,17 @@ func TestExecutionWaitParkPreservesControlAndLeaseFences(t *testing.T) {
 		Kind: domain.PendingCallKindAwaitEvent, InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(),
 		WorkspaceID: workspace.NewWorkspaceID().String(), ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm", TimeoutAt: &deadline,
 	}}
-	failed := errors.New("timer insert failed")
-	turns.SetWaitScheduler(func(context.Context, store.TurnKey, []domain.PendingToolCall) error { return failed })
-	if parked, parkErr := turns.Park(ctx, lease, calls); parked || !errors.Is(parkErr, domain.ErrExecutionWaitTooLong) {
+	if parked, parkErr := turns.Park(ctx, lease, owner, calls); parked || !errors.Is(parkErr, domain.ErrExecutionWaitTooLong) {
 		t.Fatalf("accepted excessive wait: %t, %v", parked, parkErr)
 	}
 	deadline = time.Now().UTC().Add(domain.MaxExecutionWait)
-	if parked, parkErr := turns.Park(ctx, lease, calls); parked || !errors.Is(parkErr, failed) {
-		t.Fatalf("park without a durable deadline: %t, %v", parked, parkErr)
-	}
 	if err = turns.Verify(ctx, lease); err != nil {
-		t.Fatalf("timer failure lost owner: %v", err)
+		t.Fatalf("validation failure lost owner: %v", err)
 	}
-	// Admit the control between scheduling and the final lease check.
-	turns.SetWaitScheduler(func(ctx context.Context, got store.TurnKey, _ []domain.PendingToolCall) error {
-		_, admitErr := turns.AdmitControl(ctx, got, "owner", store.TurnControl{MessageID: "steer", Payload: `{}`, ExpectedTurnClock: 1})
-		return admitErr
-	})
-	if parked, parkErr := turns.Park(ctx, lease, calls); parkErr != nil || parked {
+	if _, err = turns.AdmitControl(ctx, key, "owner", store.TurnControl{MessageID: "steer", Payload: `{}`, ExpectedTurnClock: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if parked, parkErr := turns.Park(ctx, lease, owner, calls); parkErr != nil || parked {
 		t.Fatalf("park with queued input: %t, %v", parked, parkErr)
 	}
 	if released, releaseErr := turns.ReleaseStaleWake(ctx, lease, true); releaseErr != nil || released {
@@ -77,8 +71,7 @@ func TestExecutionWaitParkPreservesControlAndLeaseFences(t *testing.T) {
 	if err = turns.Join(ctx, lease, steerView.Pending[0]); err != nil {
 		t.Fatal(err)
 	}
-	turns.SetWaitScheduler(func(context.Context, store.TurnKey, []domain.PendingToolCall) error { return nil })
-	if parked, parkErr := turns.Park(ctx, lease, calls); parkErr != nil || !parked {
+	if parked, parkErr := turns.Park(ctx, lease, owner, calls); parkErr != nil || !parked {
 		t.Fatalf("park: %t, %v", parked, parkErr)
 	}
 	if isInRecoveryIndex(ctx, t, client, turns, key) {
@@ -122,16 +115,16 @@ func TestExecutionWaitParkPreservesControlAndLeaseFences(t *testing.T) {
 	if err != nil || !ok || next.Token == lease.Token {
 		t.Fatalf("reacquire: %t, %v", ok, err)
 	}
-	if parked, parkErr := turns.Park(ctx, lease, calls); !errors.Is(parkErr, store.ErrTurnLeaseLost) || parked {
+	if parked, parkErr := turns.Park(ctx, lease, owner, calls); !errors.Is(parkErr, store.ErrTurnLeaseLost) || parked {
 		t.Fatalf("stale owner parked successor: %t, %v", parked, parkErr)
 	}
 	if released, releaseErr := turns.ReleaseStaleWake(ctx, lease, true); !errors.Is(releaseErr, store.ErrTurnLeaseLost) || released {
 		t.Fatalf("stale owner released successor: %t, %v", released, releaseErr)
 	}
-	restarted.SetWaitScheduler(func(ctx context.Context, got store.TurnKey, _ []domain.PendingToolCall) error {
-		return restarted.Cancel(ctx, got, "owner", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled})
-	})
-	if parked, parkErr := restarted.Park(ctx, next, calls); parkErr != nil || parked {
+	if err = restarted.Cancel(ctx, key, "owner", domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	if parked, parkErr := restarted.Park(ctx, next, owner, calls); parkErr != nil || parked {
 		t.Fatalf("park after stop: %t, %v", parked, parkErr)
 	}
 	if released, releaseErr := restarted.ReleaseStaleWake(ctx, next, true); releaseErr != nil || released {

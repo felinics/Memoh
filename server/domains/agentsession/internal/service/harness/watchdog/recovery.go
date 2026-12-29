@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
@@ -102,7 +103,7 @@ func (w *Watchdog) apply(ctx context.Context, claim store.RecoveryClaim, decisio
 // The runner registers listeners and schedules every deadline before closing.
 func needsWaitHandoff(session domain.Session, state domain.AgentState) bool {
 	return session.TurnOpen && state.Stage == domain.StateStageAwaitPending &&
-		len(state.PendingCalls) != 0 && !turncontrol.HasExecutionWait(state)
+		len(state.PendingCalls) != 0 && !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.HasExecutionDeadline)
 }
 
 func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.RecoveryDecision, error) {
@@ -141,8 +142,17 @@ func decideSettlement(claim store.RecoveryClaim, snap RecoverySnapshot) store.Re
 	if clientOwner || len(claim.Pending) > 0 {
 		return wake
 	}
-	if snap.Exists && session.TurnOpen && !turncontrol.HasExecutionWait(snap.State) {
-		return store.RecoveryDecision{Action: store.RecoveryActionBackoff}
+	if snap.Exists && session.TurnOpen {
+		if !turncontrol.HasExecutionWait(snap.State) {
+			return store.RecoveryDecision{Action: store.RecoveryActionBackoff}
+		}
+		// A parked wait leaves the index, so an owner here may have been lost before
+		// its first inspection. A vacant open wait relies on a notice or deadline,
+		// so drop the index without advancing settlement clocks.
+		if claim.Current != "" {
+			return wake
+		}
+		return store.RecoveryDecision{Action: store.RecoveryActionRemove}
 	}
 	return settle
 }

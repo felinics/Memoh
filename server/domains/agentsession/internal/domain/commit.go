@@ -1113,6 +1113,11 @@ func (c PendingToolCall) IsExecutionAwait() bool {
 	return (c.Kind == PendingCallKindAwaitExecution || c.Kind == PendingCallKindAwaitEvent) && c.hasExecutionBinding()
 }
 
+// HasExecutionDeadline reports whether c is a bound execution wait with a non-zero absolute deadline.
+func (c PendingToolCall) HasExecutionDeadline() bool {
+	return c.IsExecutionAwait() && c.TimeoutAt != nil && !c.TimeoutAt.IsZero()
+}
+
 // IsEventAwait reports whether c is a durable event-bus or timer await_event call.
 func (c PendingToolCall) IsEventAwait() bool {
 	return c.Kind == PendingCallKindAwaitEvent && !c.hasExecutionBinding() && !HasExecutionIDArg(c.Arguments) &&

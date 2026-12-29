@@ -121,6 +121,7 @@ type Dependencies struct {
 // It deliberately does not implement app.WorkerRegistrar: wakeups require a separate River schema.
 type Module struct {
 	pool                     *db.Pool
+	tenantTx                 db.TenantTransactor
 	clientSvc                *client.Service
 	providerSvc              llm.Service
 	operator                 sessionoperator.Service
@@ -228,7 +229,6 @@ func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.Wake
 	if turns == nil || deps.Role == app.RoleClientConnector {
 		return turns, nil
 	}
-	configureExecutionWaits(m, turns, deps)
 	wakeups := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns)
 	if deps.Worker {
 		wakeups.WithoutBatching()
@@ -292,6 +292,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	}
 	m := &Module{
 		pool:           deps.Pool,
+		tenantTx:       deps.TenantTx,
 		clientSvc:      clientSvc,
 		providerSvc:    providerSvc,
 		role:           deps.Role,
@@ -473,6 +474,7 @@ func (m *Module) initWorker(
 	if turns == nil || wakeups == nil || deps.TenantTx == nil {
 		return
 	}
+	m.executionTurns = turns
 	enqueue := wakeups.Dispatch
 	workerStore := configureWorkerStore(st, deps.AgentEventsPool != nil, completionRelayEnq, dynamicRelayEnq)
 	eventsStore := store.NewEventStore()
@@ -495,6 +497,9 @@ func (m *Module) initWorker(
 		runner.WithACPBridge(deps.ACPBridge),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
+		runner.WithExecutionWaitScheduler(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID, call domain.PendingToolCall) error {
+			return agentjobs.ScheduleExecutionWaitTx(ctx, tx, deps.WakeupEnqueuer, tenantID, sessionID, call)
+		}),
 	}
 	if deps.TenantTx != nil {
 		opts = append(opts, runner.WithAwaitAuthorizer(defaultAwaitAuthorizer(deps.TenantTx, workerStore)))

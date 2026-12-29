@@ -141,17 +141,6 @@ func (s executionSubscriber) enqueueOwnerNotify(
 	return err
 }
 
-func configureExecutionWaits(m *Module, turns *store.TurnStore, deps Dependencies) {
-	if !deps.Worker {
-		return
-	}
-	m.executionTurns = turns
-	queue := deps.WakeupEnqueuer
-	turns.SetWaitScheduler(func(ctx context.Context, key store.TurnKey, calls []domain.PendingToolCall) error {
-		return agentjobs.ScheduleExecutionWaits(ctx, queue, key.TenantID, key.SessionID, calls)
-	})
-}
-
 func registerExecutionWaitWorker(m *Module, reg *kerneljobs.Registry, wake domain.WakeupHandler) {
 	if wake == nil {
 		return
@@ -243,15 +232,14 @@ func matchesOwnerNotify(origin store.ExecutionOwner, args agentjobs.ExecutionOwn
 }
 
 func (m *Module) wakeExecution(ctx context.Context, req domain.WakeupRequest, args agentjobs.ExecutionWaitJobArgs, wake domain.WakeupHandler) error {
-	if m.pool == nil || m.executionTurns == nil {
+	tx := m.tenantTx
+	if tx == nil {
+		tx = m.pool
+	}
+	if tx == nil || m.executionTurns == nil {
 		return errors.New("agentsession: execution wait worker is not configured")
 	}
-	var snapshot store.TurnSnapshotResult
-	err := db.SingleTenantRead(ctx, m.pool, req.TenantID, func(ctx context.Context, r db.Reader) error {
-		var err error
-		snapshot, err = store.New().GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: req.TenantID, SessionID: req.SessionID})
-		return err
-	})
+	snapshot, err := loadExecutionWaitSnapshot(ctx, tx, req.TenantID, req.SessionID)
 	if turncontrol.MissingSession(err) {
 		return nil
 	}
@@ -273,26 +261,58 @@ func (m *Module) wakeExecution(ctx context.Context, req domain.WakeupRequest, ar
 	}
 	expected := snapshot.State.PendingCalls[index]
 	if view.MessageID == "" {
-		restored, err := m.recoverExecutionWait(ctx, snapshot.Session, expected)
-		if err != nil || !restored {
-			return err
+		snooze, recErr := m.wakeEmptyExecutionSlot(ctx, req, snapshot.Session, expected, view, wake)
+		if recErr != nil || snooze {
+			return recErr
 		}
 	}
 	req.ExpectedWait = &expected
 	return args.AfterWake(wake(ctx, req))
 }
 
+func loadExecutionWaitSnapshot(ctx context.Context, tx db.TenantTransactor, tenantID uuid.UUID, sessionID public.SessionID) (store.TurnSnapshotResult, error) {
+	var snapshot store.TurnSnapshotResult
+	err := db.SingleTenantRead(ctx, tx, tenantID, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		snapshot, readErr = store.New().GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: tenantID, SessionID: sessionID})
+		return readErr
+	})
+	return snapshot, err
+}
+
+func (m *Module) wakeEmptyExecutionSlot(
+	ctx context.Context,
+	req domain.WakeupRequest,
+	session domain.Session,
+	expected domain.PendingToolCall,
+	view store.TurnSnapshot,
+	wake domain.WakeupHandler,
+) (bool, error) {
+	if view.Active() {
+		req.ExpectedWait = &expected
+		req.Reason = domain.WakeupReasonHandoff
+		if err := wake(ctx, req); err != nil {
+			return true, err
+		}
+		return true, kerneljobs.Snooze(time.Second)
+	}
+	restored, err := m.recoverExecutionWait(ctx, session, expected)
+	if err != nil || !restored {
+		return true, err
+	}
+	return false, nil
+}
+
 // Redis I/O stays outside the row lock. Reserve only a vacant slot, bound
 // the transaction below the lease lifetime and publish only after commit.
 func (m *Module) recoverExecutionWait(ctx context.Context, session domain.Session, expected domain.PendingToolCall) (bool, error) {
+	txRunner := m.tenantTx
+	if txRunner == nil {
+		txRunner = m.pool
+	}
 	st := store.New()
 	key := store.TurnKey{TenantID: session.TenantID, SessionID: session.ID}
-	var baseline store.SessionBaseline
-	err := db.SingleTenantRead(ctx, m.pool, key.TenantID, func(ctx context.Context, r db.Reader) error {
-		var err error
-		baseline, err = st.GetSessionBaseline(ctx, r, key.TenantID, key.SessionID)
-		return err
-	})
+	baseline, err := readRecoveryBaseline(ctx, txRunner, st, key)
 	if err != nil || !baseline.TurnOpen {
 		return false, err
 	}
@@ -308,27 +328,84 @@ func (m *Module) recoverExecutionWait(ctx context.Context, session domain.Sessio
 	if !reserved {
 		return false, kerneljobs.Snooze(time.Second)
 	}
-	var messageID string
-	err = m.pool.WithinTenantTx(repair, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+	result, txErr := runExecutionWaitRecoveryTx(repair, txRunner, st, key, baseline, session.CommitSeq, lease.Token, expected)
+	if txErr != nil {
+		// Preserve recovery indexing conservatively on any transaction or commit error
+		// so a stale concurrent repairer cannot remove an index entry kept by another repairer.
+		result = store.ExecutionWaitRecovery{KeepRecovery: true}
+	}
+	restored, releaseErr := m.executionTurns.ReleaseExecutionWait(ctx, lease, result)
+	return classifyExecutionWaitRecovery(txErr, releaseErr, restored)
+}
+
+func readRecoveryBaseline(ctx context.Context, txRunner db.TenantTransactor, st *store.Store, key store.TurnKey) (store.SessionBaseline, error) {
+	var baseline store.SessionBaseline
+	err := db.SingleTenantRead(ctx, txRunner, key.TenantID, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		baseline, readErr = st.GetSessionBaseline(ctx, r, key.TenantID, key.SessionID)
+		return readErr
+	})
+	return baseline, err
+}
+
+func runExecutionWaitRecoveryTx(
+	ctx context.Context,
+	txRunner db.TenantTransactor,
+	st *store.Store,
+	key store.TurnKey,
+	baseline store.SessionBaseline,
+	expectedCommitSeq int64,
+	leaseToken string,
+	expected domain.PendingToolCall,
+) (store.ExecutionWaitRecovery, error) {
+	var result store.ExecutionWaitRecovery
+	err := txRunner.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		result = store.ExecutionWaitRecovery{}
 		locked, lockErr := st.LockSessionStateMatchingBaseline(ctx, tx, key.TenantID, key.SessionID, baseline)
 		if lockErr != nil {
 			return lockErr
 		}
-		if locked.Session.CommitSeq != session.CommitSeq {
+		if locked.Session.CommitSeq != expectedCommitSeq {
 			return store.ErrTurnLeaseLost
 		}
-		var recoverErr error
-		messageID, recoverErr = agentcore.RecoverExecutionWaitTx(ctx, tx, st, locked, expected)
+		var (
+			recoverErr error
+			stillOpen  bool
+		)
+		result, stillOpen, recoverErr = agentcore.RecoverExecutionWaitTx(ctx, tx, st, locked, expected)
+		if recoverErr != nil {
+			return recoverErr
+		}
+		if stillOpen {
+			_, recoverErr = st.WithLease(leaseToken).ClaimSessionLeaseLocked(ctx, tx, locked.Session)
+		}
 		return recoverErr
 	})
-	if err != nil {
-		messageID = ""
+	return result, err
+}
+
+func isExactTurnErr(err, target error) bool {
+	if _, multi := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err); multi || errors.Unwrap(err) != nil {
+		return false
 	}
-	if releaseErr := m.executionTurns.ReleaseExecutionWait(ctx, lease, messageID); releaseErr != nil {
-		return false, errors.Join(err, releaseErr)
+	return errors.Is(err, target)
+}
+
+func classifyExecutionWaitRecovery(txErr, releaseErr error, restored bool) (bool, error) {
+	if txErr == nil {
+		if releaseErr == nil {
+			return restored, nil
+		}
+		if isExactTurnErr(releaseErr, store.ErrTurnConflict) || isExactTurnErr(releaseErr, store.ErrTurnLeaseLost) {
+			return false, kerneljobs.Snooze(time.Second)
+		}
+		return false, releaseErr
 	}
-	if errors.Is(err, store.ErrTurnLeaseLost) {
+	if isExactTurnErr(txErr, store.ErrTurnLeaseLost) && (releaseErr == nil || isExactTurnErr(releaseErr, store.ErrTurnLeaseLost)) {
 		return false, kerneljobs.Snooze(time.Second)
 	}
-	return messageID != "", err
+	return false, errors.Join(txErr, releaseErr)
 }

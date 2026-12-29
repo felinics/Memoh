@@ -12,13 +12,39 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/jobs/jobstest"
 )
 
 const testExecutionID = "exec_01jzj5f4esed2rrhxjb06pnpfm"
+
+type recordingTxEnqueuer struct {
+	*jobstest.FakeEnqueuer
+	txCalls   int
+	manyCalls int
+	lastTx    db.WriteTx
+}
+
+func (r *recordingTxEnqueuer) InsertTx(ctx context.Context, tx db.WriteTx, args kerneljobs.JobArgs, opts *kerneljobs.InsertOpts) (kerneljobs.InsertResult, error) {
+	r.txCalls++
+	r.lastTx = tx
+	return r.FakeEnqueuer.InsertTx(ctx, tx, args, opts)
+}
+
+func (r *recordingTxEnqueuer) InsertMany(ctx context.Context, items []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
+	r.manyCalls++
+	return r.FakeEnqueuer.InsertMany(ctx, items)
+}
+
+func (r *recordingTxEnqueuer) InsertManyTx(ctx context.Context, tx db.WriteTx, items []kerneljobs.BatchItem) (kerneljobs.BatchResult, error) {
+	r.manyCalls++
+	return r.FakeEnqueuer.InsertManyTx(ctx, tx, items)
+}
 
 func TestExecutionWaitSignalsKeepInstancesAndDeadlinesSeparate(t *testing.T) {
 	ctx := t.Context()
@@ -44,20 +70,67 @@ func TestExecutionWaitSignalsKeepInstancesAndDeadlinesSeparate(t *testing.T) {
 	if err := reg.Validate(time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	queue := jobstest.NewFakeEnqueuer(reg)
+	queue := &recordingTxEnqueuer{FakeEnqueuer: jobstest.NewFakeEnqueuer(reg)}
+	tx := dbtest.FakeTx()
+	if ae := apperrtest.RequireCode(t, ScheduleExecutionWaitTx(ctx, tx, nil, tenant, session, call), public.CodeWakeupEnqueueFailed); ae.Kind != apperr.KindPrecondition {
+		t.Fatalf("nil queue error kind: %v", ae.Kind)
+	}
+	if ae := apperrtest.RequireCode(t, ScheduleExecutionWaitTx(ctx, nil, queue, tenant, session, call), public.CodeWakeupEnqueueFailed); ae.Kind != apperr.KindPrecondition {
+		t.Fatalf("nil tx error kind: %v", ae.Kind)
+	}
+	eventOnly := domain.PendingToolCall{
+		Kind: domain.PendingCallKindAwaitEvent, InstanceID: "event",
+		Arguments: []byte(`{"events":["terminal:job:exited"],"message":"waiting","timeout":60}`),
+		TimeoutAt: &deadline,
+	}
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, eventOnly); err == nil || len(queue.Enqueued()) != 0 {
+		t.Fatalf("event await was scheduled: %v, %v", queue.Enqueued(), err)
+	}
+	nilDeadline := call
+	nilDeadline.TimeoutAt = nil
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, nilDeadline); err == nil || len(queue.Enqueued()) != 0 {
+		t.Fatalf("nil deadline was scheduled: %v, %v", queue.Enqueued(), err)
+	}
+	zero := time.Time{}
+	zeroDeadline := call
+	zeroDeadline.TimeoutAt = &zero
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, zeroDeadline); err == nil || len(queue.Enqueued()) != 0 {
+		t.Fatalf("zero deadline was scheduled: %v, %v", queue.Enqueued(), err)
+	}
 	tooLate := sibling
 	tooLate.TimeoutAt = new(time.Now().UTC().Add(domain.MaxExecutionWait + time.Minute))
-	if err := ScheduleExecutionWaits(ctx, queue, tenant, session, []domain.PendingToolCall{call, tooLate}); !errors.Is(err, domain.ErrExecutionWaitTooLong) || len(queue.Enqueued()) != 0 {
-		t.Fatalf("partially scheduled an excessive wait: %v, %v", queue.Enqueued(), err)
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, tooLate); !errors.Is(err, domain.ErrExecutionWaitTooLong) || len(queue.Enqueued()) != 0 {
+		t.Fatalf("scheduled an excessive wait: %v, %v", queue.Enqueued(), err)
 	}
 	for range 2 {
-		if err := ScheduleExecutionWaits(ctx, queue, tenant, session, []domain.PendingToolCall{call, sibling}); err != nil {
-			t.Fatal(err)
+		for _, item := range []domain.PendingToolCall{call, sibling} {
+			if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, item); err != nil {
+				t.Fatal(err)
+			}
+			if queue.lastTx != tx || queue.manyCalls != 0 {
+				t.Fatalf("expected InsertTx on caller tx without batch calls: txCalls=%d manyCalls=%d", queue.txCalls, queue.manyCalls)
+			}
 		}
+	}
+	if queue.txCalls != 4 {
+		t.Fatalf("expected 4 InsertTx calls across retries, got %d", queue.txCalls)
 	}
 	items := queue.Enqueued()
 	if len(items) != 2 || !items[0].Opts.ScheduledAt.Equal(deadline) || !items[1].Opts.ScheduledAt.Equal(deadline) {
 		t.Fatalf("expected one durable deadline per instance: %+v", items)
+	}
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, tooLate); !errors.Is(err, domain.ErrExecutionWaitTooLong) || len(queue.Enqueued()) != 2 {
+		t.Fatalf("invalid sibling affected existing jobs: %v, %v", queue.Enqueued(), err)
+	}
+	expired := call
+	expired.InstanceID = "expired"
+	expiredAt := time.Now().UTC().Add(-time.Second)
+	expired.TimeoutAt = &expiredAt
+	if err := ScheduleExecutionWaitTx(ctx, tx, queue, tenant, session, expired); err != nil {
+		t.Fatalf("expired wait rejected: %v", err)
+	}
+	if got := queue.Enqueued(); len(got) != 3 || !got[2].Opts.ScheduledAt.Equal(expiredAt) {
+		t.Fatalf("expected expired wait queued at its original deadline: %+v", got)
 	}
 	args, ok := items[0].Args.(ExecutionWaitJobArgs)
 	if !ok {

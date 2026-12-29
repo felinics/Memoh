@@ -192,6 +192,52 @@ func TestControlHandoverAfterClose(t *testing.T) {
 	}
 }
 
+func TestOnlyQueuedRecoveryReleasesExecutionWait(t *testing.T) {
+	t.Parallel()
+	deadline := time.Now().UTC().Add(time.Hour)
+	deadlineState := domain.AgentState{Stage: domain.StateStageAwaitPending, PendingCalls: []domain.PendingToolCall{{
+		InstanceID: "wait", DispatchID: "dispatch", Kind: domain.PendingCallKindAwaitExecution, TimeoutAt: &deadline,
+		WorkspaceID: "wks_01h455vb4pex5vsknk084sn02q", ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
+	}}}
+	noDeadlineState := domain.AgentState{Stage: domain.StateStageAwaitPending, PendingCalls: []domain.PendingToolCall{{
+		InstanceID: "wait", DispatchID: "dispatch", Kind: domain.PendingCallKindAwaitExecution,
+		WorkspaceID: "wks_01h455vb4pex5vsknk084sn02q", ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
+	}}}
+	recovery, err := turncontrol.NewRecoveryResumeControl(1, 4, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleRecovery, err := turncontrol.NewRecoveryResumeControl(1, 3, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongHeadRecovery, err := turncontrol.NewRecoveryResumeControl(1, 4, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		state   domain.AgentState
+		first   turncontrol.Input
+		view    store.TurnSnapshot
+		release bool
+	}{
+		{"acknowledged system owner", deadlineState, turncontrol.Input{}, store.TurnSnapshot{MessageID: "sys:owner", Scope: store.ScopeSystem}, false},
+		{"queued recovery", deadlineState, turncontrol.Input{System: &recovery}, store.TurnSnapshot{}, true},
+		{"queued recovery with a stop", deadlineState, turncontrol.Input{System: &recovery}, store.TurnSnapshot{Cancel: &store.TurnCancel{StopID: "stop"}}, false},
+		{"zero-deadline matching recovery proceeds", noDeadlineState, turncontrol.Input{System: &recovery}, store.TurnSnapshot{}, false},
+		{"zero-deadline stale turn clock releases", noDeadlineState, turncontrol.Input{System: &staleRecovery}, store.TurnSnapshot{}, true},
+		{"zero-deadline wrong head releases", noDeadlineState, turncontrol.Input{System: &wrongHeadRecovery}, store.TurnSnapshot{}, true},
+	} {
+		w := turn{scope: store.ScopeSystem}
+		w.recordBaseline(domain.Session{TurnClock: 4, RevertClock: 1, MainTrackCommitIndex: 12, TurnOpen: true})
+		done, reconcileErr := w.reconcileClose(t.Context(), dbtest.FakeTx(), tc.first, tc.view, tc.state, turncontrol.ProjectPhase(tc.state))
+		if reconcileErr != nil || done != tc.release || w.releaseOnly != tc.release || !w.session.TurnOpen {
+			t.Fatalf("%s: done=%t releaseOnly=%t open=%t err=%v", tc.name, done, w.releaseOnly, w.session.TurnOpen, reconcileErr)
+		}
+	}
+}
+
 func TestRecoveryHandoffDistinguishesOpenAndParkedWaits(t *testing.T) {
 	t.Parallel()
 	deadline := time.Now().UTC().Add(time.Hour)

@@ -43,7 +43,7 @@ return 1
 	// behind a wakeup which might already have seen the lease.
 	parkExecution = rueidis.NewLuaScript(requireLease + `
 local curScope = redis.call("HGET", state, "current_scope")
-if redis.call("HGET", state, "current") ~= ARGV[2] or (curScope ~= "client" and curScope ~= "system") then return -1 end
+if redis.call("HGET", state, "current") ~= ARGV[2] or (curScope ~= "client" and curScope ~= "system") or curScope ~= ARGV[5] then return -1 end
 ` + noPendingControls + `
 if redis.call("HEXISTS", state, "closing") == 1 then return -1 end
 local expires = tonumber(ARGV[3]) + ` + safetyTTLSeconds + `
@@ -272,11 +272,6 @@ func (s *Store) FindExecutionWaits(ctx context.Context, tx db.Tx, tenant uuid.UU
 	return waits, uuid.Nil(), nil
 }
 
-// SetWaitScheduler installs the isolated worker's durable deadline writer.
-func (s *TurnStore) SetWaitScheduler(schedule func(context.Context, TurnKey, []domain.PendingToolCall) error) {
-	s.scheduleWaits = schedule
-}
-
 // ReleaseStaleWake leaves the original receipt and timers untouched. A
 // concurrent control keeps the lease with this worker for ordinary processing.
 // Set removeRecovery only when the durable head remains a parked execution wait.
@@ -292,12 +287,11 @@ func (s *TurnStore) ReleaseStaleWake(ctx context.Context, l TurnLease, removeRec
 	return status(s.run(ctx, l.TurnKey, releaseStaleWake, "", l.Token, member, flag))
 }
 
-// Park releases the lease and recovery entry without closing the turn. The
-// committed pending snapshot is authoritative; a failed or repeated park may
-// leave redundant timers, which must be checked against that snapshot on delivery.
-func (s *TurnStore) Park(ctx context.Context, l TurnLease, calls []domain.PendingToolCall) (bool, error) {
-	if s == nil || s.scheduleWaits == nil || len(calls) == 0 {
-		return false, errors.New("agentsession: execution wait is not configured")
+// Park releases the lease and recovery entry without closing the turn.
+// Deadlines are already persisted in the same transaction as each wait.
+func (s *TurnStore) Park(ctx context.Context, l TurnLease, owner TurnControl, calls []domain.PendingToolCall) (bool, error) {
+	if owner.MessageID == "" || (owner.Scope != ScopeClient && owner.Scope != ScopeSystem) || len(calls) == 0 {
+		return false, ErrTurnConflict
 	}
 	member, err := EncodeRecoveryMember(l.TurnKey)
 	if err != nil {
@@ -307,38 +301,32 @@ func (s *TurnStore) Park(ctx context.Context, l TurnLease, calls []domain.Pendin
 	if err != nil || last.IsZero() {
 		return false, err
 	}
-	view, err := s.Inspect(ctx, l.TurnKey)
-	if err != nil {
-		return false, err
-	}
-	if !canParkView(view) {
-		return false, ErrTurnLeaseLost
-	}
-	if len(view.Pending) > 0 || view.Cancel != nil {
-		return false, nil
-	}
-	if err := s.scheduleWaits(ctx, l.TurnKey, calls); err != nil {
-		return false, err
-	}
-	if view.Scope == ScopeSystem {
-		return status(s.runSuffixes(ctx, l.TurnKey, parkExecution, []string{":system-receipt:" + view.MessageID}, l.Token, view.MessageID, strconv.FormatInt(last.Unix(), 10), member))
-	}
-	return status(s.run(ctx, l.TurnKey, parkExecution, view.MessageID, l.Token, view.MessageID, strconv.FormatInt(last.Unix(), 10), member))
+	return status(s.runSuffixes(
+		ctx, l.TurnKey, parkExecution, owner.suffixes(),
+		l.Token, owner.MessageID, strconv.FormatInt(last.Unix(), 10), member, string(owner.Scope),
+	))
 }
 
-func canParkView(view TurnSnapshot) bool {
-	return view.Running && view.MessageID != "" && (view.Scope == ScopeClient || view.Scope == ScopeSystem)
+// CanParkExecutionWaits reports whether calls contain at least one execution wait
+// and every execution wait has a valid deadline strictly after now.
+func CanParkExecutionWaits(calls []domain.PendingToolCall, now time.Time) bool {
+	last, err := lastWaitDeadline(calls, now)
+	return err == nil && !last.IsZero()
 }
 
 // A single elapsed deadline makes the batch runnable instead of parkable.
 func lastWaitDeadline(calls []domain.PendingToolCall, now time.Time) (time.Time, error) {
 	var last time.Time
-	var elapsed bool
+	var elapsed, hasExecution bool
 	limit := now.Add(domain.MaxExecutionWait)
 	for _, call := range calls {
-		if !call.IsAwaitCall() || call.InstanceID == "" || call.TimeoutAt == nil || call.TimeoutAt.IsZero() {
+		if call.IsEventAwait() {
+			continue
+		}
+		if !call.HasExecutionDeadline() || call.InstanceID == "" {
 			return time.Time{}, ErrTurnConflict
 		}
+		hasExecution = true
 		if call.TimeoutAt.After(limit) {
 			return time.Time{}, domain.ErrExecutionWaitTooLong
 		}
@@ -348,6 +336,9 @@ func lastWaitDeadline(calls []domain.PendingToolCall, now time.Time) (time.Time,
 		if call.TimeoutAt.After(last) {
 			last = *call.TimeoutAt
 		}
+	}
+	if !hasExecution {
+		return time.Time{}, ErrTurnConflict
 	}
 	if elapsed {
 		return time.Time{}, nil

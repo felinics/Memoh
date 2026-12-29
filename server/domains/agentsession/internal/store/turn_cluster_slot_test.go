@@ -177,8 +177,11 @@ func TestAllLuaScriptsPassRueidisClusterSlotCheck(t *testing.T) {
 		{name: "verifyRecoveryClaim", script: verifyRecoveryClaim},
 		{name: "releaseStaleWake", script: releaseStaleWake},
 		{name: "parkExecution", script: parkExecution, suffixes: []string{":receipt:m1", ":stream:m1"}},
+		{name: "parkExecutionSystem", script: parkExecution, suffixes: []string{":system-receipt:sys:m1"}},
 		{name: "reserveExecutionWait", script: reserveExecutionWait},
 		{name: "releaseExecutionWait", script: releaseExecutionWait, suffixes: []string{":receipt:m1", ":stream:m1"}},
+		{name: "releaseExecutionWaitSystem", script: releaseExecutionWait},
+		{name: "releaseExecutionWaitReleaseOnly", script: releaseExecutionWait},
 		{name: "applyRecoveryClaim", script: applyRecoveryClaim, suffixes: recoveryApplySuffixes(
 			RecoveryClaim{Current: "m1", Pending: []TurnControl{{MessageID: "m2"}}},
 			&TurnControl{Scope: ScopeSystem, MessageID: "m1"},

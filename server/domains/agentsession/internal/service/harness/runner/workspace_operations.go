@@ -17,6 +17,7 @@ import (
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -418,28 +419,48 @@ func (t *turn) replaceDispatch(ctx context.Context, machine domain.AgentStateMac
 	if inv, ok := machine.(cacheInvalidator); ok {
 		inv.InvalidateCache()
 	}
+	var updated domain.PendingToolCall
 	err := t.locked(ctx, func(ctx context.Context, tx db.Tx, current domain.Session) error {
+		candidate := next
 		if expected.DispatchID == "" {
-			wsID, err := t.bindDispatchWorkspace(ctx, tx, current, next)
+			wsID, err := t.bindDispatchWorkspace(ctx, tx, current, candidate)
 			if err != nil {
 				return err
 			}
-			next.WorkspaceID = wsID
+			candidate.WorkspaceID = wsID
 		}
-		if next.RequiresExecutionOrigin() {
-			if err := t.checkOrigin(ctx, tx, current, next); err != nil {
+		if candidate.RequiresExecutionOrigin() {
+			if err := t.checkOrigin(ctx, tx, current, candidate); err != nil {
 				return err
 			}
 		}
-		if next.IsAwaitCall() && !expected.IsAwaitCall() {
-			next.AwaitMeta = store.ExecutionWaitAnchor(t.messageID)
+		entering := !expected.IsExecutionAwait() && candidate.IsExecutionAwait()
+		if entering {
+			candidate.AwaitMeta = nil
+			if t.scope != store.ScopeSystem {
+				candidate.AwaitMeta = store.ExecutionWaitAnchor(t.messageID)
+			}
 		}
-		_, err := t.store.ReplacePendingTool(ctx, tx, store.ReplacePendingToolParams{
-			TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(), ExpectedCall: expected, NewCall: next,
-		})
-		return err
+		if _, err := t.store.ReplacePendingTool(ctx, tx, store.ReplacePendingToolParams{
+			TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(), ExpectedCall: expected, NewCall: candidate,
+		}); err != nil {
+			return err
+		}
+		if entering && candidate.HasExecutionDeadline() {
+			if t.scheduleExecutionWaits == nil {
+				return apperr.New(apperr.KindPrecondition, public.CodeWakeupEnqueueFailed, "execution wait scheduler is not configured")
+			}
+			if err := t.scheduleExecutionWaits(ctx, tx, current.TenantID, current.ID, candidate); err != nil {
+				return err
+			}
+		}
+		updated = candidate
+		return nil
 	})
-	return next, err
+	if err != nil {
+		return domain.PendingToolCall{}, err
+	}
+	return updated, nil
 }
 
 func (t *turn) bindDispatchWorkspace(ctx context.Context, tx db.Tx, current domain.Session, next domain.PendingToolCall) (string, error) {
@@ -555,7 +576,7 @@ func (t *turn) inspectWaits(ctx context.Context, machine domain.AgentStateMachin
 	if !state.CanPark(len(controls.Pending) == 0 && controls.Cancel == nil) {
 		return nil
 	}
-	parked, err := t.turns.Park(ctx, t.lease, state.PendingCalls)
+	parked, err := t.turns.Park(ctx, t.lease, store.TurnControl{MessageID: t.messageID, Scope: t.scope}, state.PendingCalls)
 	if err != nil {
 		return handoff{err}
 	}

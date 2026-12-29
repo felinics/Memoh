@@ -855,7 +855,7 @@ func (t *turn) lockOpenState(ctx context.Context, tx db.Tx, view store.TurnSnaps
 	// The previous owner may have settled this invocation and parked a
 	// sibling since the signal was read. Check before advancing the clock.
 	if checkWait && !slices.ContainsFunc(state.PendingCalls, t.expectedWait.Equal) {
-		t.staleWaitParked = turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome()
+		t.staleWaitParked = state.Stage == domain.StateStageAwaitPending && !state.HasImmediateOutcome() && store.CanParkExecutionWaits(state.PendingCalls, time.Now())
 		return domain.AgentState{}, store.LockedSession{}, errStaleExecutionWake
 	}
 	return state, locked, nil
@@ -1097,12 +1097,12 @@ func (t *turn) reconcileClose(ctx context.Context, tx db.Tx, first turncontrol.I
 	if view.Cancel != nil && (view.Cancel.CommandID != "" || t.session.TurnOpen && view.MessageID != "") {
 		return t.reconcileCancelledClose(ctx, tx, first, view, state)
 	}
-	// A queued recovery does not own the wait. Retire it and leave the slot empty
-	// so a notice or deadline can restore the input that started the execution.
+	// A queued recovery does not own the wait. Retire it unless no execution
+	// wait has an independent deadline and the recovery matches this frontier.
 	// An acknowledged owner, including a system one, takes over its own wait.
-	if first.System != nil && turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome() && view.Cancel == nil {
-		t.releaseOnly = true
-		return true, nil
+	if handled, releaseOnly := t.shouldReleaseQueuedExecutionRecovery(first, view, state); handled {
+		t.releaseOnly = releaseOnly
+		return releaseOnly, nil
 	}
 	if t.canReconcileParked(first, view, state, phase) {
 		if err := t.closeIfTurnOpen(ctx, tx); err != nil {
@@ -1119,6 +1119,17 @@ func (t *turn) reconcileClose(ctx context.Context, tx db.Tx, first turncontrol.I
 		return true, nil
 	}
 	return t.reconcileReceipt(ctx, tx, first, view, state)
+}
+
+func (t *turn) shouldReleaseQueuedExecutionRecovery(first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) (bool, bool) {
+	if first.System == nil || !turncontrol.HasExecutionWait(state) || state.HasImmediateOutcome() || view.Cancel != nil {
+		return false, false
+	}
+	if t.session.TurnOpen && !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.HasExecutionDeadline) &&
+		first.System.RecoveryResume != nil && t.baseline.matches(*first.System.RecoveryResume) {
+		return true, false
+	}
+	return true, true
 }
 
 func (t *turn) reconcileCancelledClose(ctx context.Context, tx db.Tx, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) (bool, error) {

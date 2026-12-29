@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -114,7 +115,7 @@ func (ExecutionWaitJobArgs) InsertPolicy() kerneljobs.InsertOpts {
 // Matches excludes settled, rebound and superseded waits.
 func (a ExecutionWaitJobArgs) Matches(c domain.PendingToolCall) bool {
 	return c.InstanceID == a.InstanceID && c.MatchesExecution(a.WorkspaceID, a.ExecutionID) &&
-		c.TimeoutAt != nil && (a.Deadline.IsZero() || c.TimeoutAt.Equal(a.Deadline))
+		c.HasExecutionDeadline() && (a.Deadline.IsZero() || c.TimeoutAt.Equal(a.Deadline))
 }
 
 // AfterWake acknowledges notices on handoff. A deadline may be the last
@@ -148,23 +149,23 @@ func executionIDValid(id string) bool {
 	return err == nil
 }
 
-// ScheduleExecutionWaits inserts timers before the owner gives up its lease.
-func ScheduleExecutionWaits(ctx context.Context, queue kerneljobs.Enqueuer, tenant uuid.UUID, session public.SessionID, calls []domain.PendingToolCall) error {
-	batch := make([]kerneljobs.BatchItem, 0, len(calls))
-	for _, call := range calls {
-		if !call.IsAwaitCall() || call.TimeoutAt == nil {
-			return errors.New("agentsession: cannot schedule an unbound wait")
-		}
-		args := ExecutionWaitJobArgs{
-			TenantID: tenant.String(), SessionID: session.String(), InstanceID: call.InstanceID,
-			WorkspaceID: call.WorkspaceID, ExecutionID: call.ExecutionID, Deadline: call.TimeoutAt.UTC(),
-		}
-		if _, err := args.request(); err != nil {
-			return err
-		}
-		batch = append(batch, kerneljobs.BatchItem{Args: args, Opts: &kerneljobs.InsertOpts{ScheduledAt: args.Deadline}})
+// ScheduleExecutionWaitTx inserts one durable deadline check in the same
+// transaction that persists the bound execution wait.
+func ScheduleExecutionWaitTx(ctx context.Context, tx db.WriteTx, queue kerneljobs.Enqueuer, tenant uuid.UUID, session public.SessionID, call domain.PendingToolCall) error {
+	if queue == nil || tx == nil {
+		return apperr.New(apperr.KindPrecondition, public.CodeWakeupEnqueueFailed, "execution wait wakeup queue is not configured")
 	}
-	_, err := queue.InsertMany(ctx, batch)
+	if !call.HasExecutionDeadline() {
+		return errors.New("agentsession: cannot schedule an unbound wait")
+	}
+	args := ExecutionWaitJobArgs{
+		TenantID: tenant.String(), SessionID: session.String(), InstanceID: call.InstanceID,
+		WorkspaceID: call.WorkspaceID, ExecutionID: call.ExecutionID, Deadline: call.TimeoutAt.UTC(),
+	}
+	if _, err := args.request(); err != nil {
+		return err
+	}
+	_, err := queue.InsertTx(ctx, tx, args, &kerneljobs.InsertOpts{ScheduledAt: args.Deadline})
 	return err
 }
 

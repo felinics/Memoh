@@ -106,6 +106,49 @@ func TestDecideRecoveryFiveBranchesAndFences(t *testing.T) {
 			}
 		})
 	}
+	executionWait := RecoverySnapshot{
+		Exists:  true,
+		Session: domain.Session{TurnOpen: true, RevertClock: 1, TurnClock: 6, MainTrackCommitIndex: 9},
+		State: domain.AgentState{
+			Stage: domain.StateStageAwaitPending,
+			PendingCalls: []domain.PendingToolCall{{
+				InstanceID: "wait", DispatchID: "dispatch", Kind: domain.PendingCallKindAwaitExecution, TimeoutAt: new(time.Now().Add(time.Minute)),
+				WorkspaceID: "wks_01h455vb4pex5vsknk084sn02q", ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
+			}},
+		},
+	}
+	for owner, want := range map[string]store.RecoveryAction{"sys:owner": store.RecoveryActionWake, "": store.RecoveryActionRemove} {
+		claim := store.RecoveryClaim{Current: owner, CurrentScope: store.ScopeSystem}
+		got, err := decideRecovery(claim, executionWait)
+		if err != nil || got.Action != want || got.EnqueueControl != nil {
+			t.Fatalf("execution wait owner=%q: %+v, %v; want %s", owner, got, err, want)
+		}
+		if want == store.RecoveryActionRemove && (got.SettledRevertClock != 0 || got.SettledTurnClock != 0) {
+			t.Fatalf("vacant open execution wait must not advance settlement clocks: %+v", got)
+		}
+	}
+	zeroDeadlineWait := RecoverySnapshot{
+		Exists:  true,
+		Session: domain.Session{TurnOpen: true, RevertClock: 1, TurnClock: 6, MainTrackCommitIndex: 9},
+		State: domain.AgentState{
+			Stage: domain.StateStageAwaitPending,
+			PendingCalls: []domain.PendingToolCall{{
+				InstanceID: "wait", DispatchID: "dispatch", Kind: domain.PendingCallKindAwaitExecution,
+				WorkspaceID: "wks_01h455vb4pex5vsknk084sn02q", ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
+			}},
+		},
+	}
+	if got, err := decideRecovery(store.RecoveryClaim{}, zeroDeadlineWait); err != nil || got.Action != store.RecoveryActionWake || got.EnqueueControl == nil {
+		t.Fatalf("vacant zero-deadline wait must enqueue recovery resume: %+v, %v", got, err)
+	}
+	for _, claim := range []store.RecoveryClaim{
+		{Current: "sys:owner", CurrentScope: store.ScopeSystem},
+		{Pending: []store.TurnControl{steer}},
+	} {
+		if got, err := decideRecovery(claim, zeroDeadlineWait); err != nil || got.Action != store.RecoveryActionWake || got.EnqueueControl != nil {
+			t.Fatalf("zero-deadline wait with existing work must only wake: %+v, %v", got, err)
+		}
+	}
 	for _, stage := range []domain.StateStage{domain.StateStageCompletedSuccess, domain.StateStageCompletedFailure, domain.StateStageAwaitPending} {
 		for _, open := range []bool{false, true} {
 			snap := RecoverySnapshot{Exists: true, State: domain.AgentState{Stage: stage}, Session: domain.Session{TurnOpen: open}}

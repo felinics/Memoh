@@ -17,6 +17,7 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	kernelredis "github.com/felinics/memoh/v2/server/kernel/redis"
@@ -33,13 +34,14 @@ type executionConnector struct {
 }
 
 type workspaceSession struct {
-	key      store.TurnKey
-	actor    uuid.UUID
-	pool     *db.Pool
-	rc       *kernelredis.Client
-	turns    *store.TurnStore
-	st       *store.Store
-	resolver *authority.Resolver
+	key                    store.TurnKey
+	actor                  uuid.UUID
+	pool                   *db.Pool
+	rc                     *kernelredis.Client
+	turns                  *store.TurnStore
+	st                     *store.Store
+	resolver               *authority.Resolver
+	scheduleExecutionWaits ExecutionWaitScheduler
 }
 
 func (c executionConnector) StartExecution(ctx context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
@@ -100,7 +102,15 @@ func (s *workspaceSession) open(t *testing.T, connector public.WorkspaceOperatio
 	if err != nil || !ok {
 		t.Fatalf("acquire: %t, %v", ok, err)
 	}
-	worker := &turn{pool: s.pool, turns: s.turns, lease: lease, store: s.st.WithLease(lease.Token), workspaceOperations: connector}
+	worker := &turn{
+		pool: s.pool, turns: s.turns, lease: lease, store: s.st.WithLease(lease.Token), workspaceOperations: connector,
+		scheduleExecutionWaits: func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID, call domain.PendingToolCall) error {
+			if s.scheduleExecutionWaits != nil {
+				return s.scheduleExecutionWaits(ctx, tx, tenantID, sessionID, call)
+			}
+			return nil
+		},
+	}
 	if err = worker.refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -127,13 +137,13 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 	var currentFence string
 	var scheduled domain.PendingToolCall
 	var inspections, reads int
-	s.turns.SetWaitScheduler(func(_ context.Context, k store.TurnKey, calls []domain.PendingToolCall) error {
-		if k != key || len(calls) != 1 || !calls[0].MatchesExecution(testWorkspace, sent.ExecutionID.String()) || calls[0].TimeoutAt == nil || calls[0].DispatchID != sent.DispatchID || calls[0].InstanceID != call.InstanceID {
-			t.Fatalf("incorrect scheduled wait: %+v", calls)
+	s.scheduleExecutionWaits = func(_ context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID, got domain.PendingToolCall) error {
+		if tx == nil || tenantID != tenant || sessionID != session || !got.MatchesExecution(testWorkspace, sent.ExecutionID.String()) || got.TimeoutAt == nil || got.DispatchID != sent.DispatchID || got.InstanceID != call.InstanceID {
+			t.Fatalf("incorrect scheduled wait: %+v", got)
 		}
-		scheduled = calls[0]
+		scheduled = got
 		return nil
-	})
+	}
 	connector := executionConnector{}
 	connector.start = func(c context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
 		intent, verify, err := s.resolver.ResolveStart(c, req)
@@ -196,7 +206,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		t.Fatal("missing interrupted start")
 	}
 
-	second, _ := open()
+	second, secondMachine := open()
 	// Both stores now agree on the new worker, but the original start is
 	// still pending. A delayed request must not borrow the new lease.
 	intent, verify, resolveErr := s.resolver.ResolveStart(ctx, sent)
@@ -204,8 +214,20 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		intent.ActorID != uuid.Nil() || intent.Script != "" || len(intent.Env) != 0 || intent.Directory != "" || intent.DisplayName != "" || verify != nil {
 		t.Fatalf("expected denial of the previous worker's start, got %v", resolveErr)
 	}
-	if err = second.runOpenTurn(ctx, ctx); err != nil || !second.parked || scheduled.TimeoutAt == nil || inspections != 1 || reads != 0 {
-		t.Fatalf("park: %t, inspections=%d, err=%v", second.parked, inspections, err)
+	// Step 1 transitions the recovered StartExecution to AwaitExecution; step 2 inspects and parks.
+	secondState, err := second.nextState(ctx, secondMachine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = second.driveStep(ctx, secondMachine, second.controls(), secondState); err != nil || second.parked || second.closedInStep {
+		t.Fatalf("driveStep await transition: parked=%t closed=%t err=%v", second.parked, second.closedInStep, err)
+	}
+	secondState, err = second.nextState(ctx, secondMachine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = second.driveStep(ctx, secondMachine, second.controls(), secondState); err != nil || !second.parked || second.closedInStep || scheduled.TimeoutAt == nil || inspections != 1 || reads != 0 {
+		t.Fatalf("driveStep park: parked=%t closed=%t inspections=%d reads=%d err=%v", second.parked, second.closedInStep, inspections, reads, err)
 	}
 	third, resumed := open()
 	if _, err = resumed.Resume(ctx, domain.ResumeReasonUserRequest); err == nil {
@@ -381,5 +403,46 @@ func TestWriteStdinOneShotAndRecoveryNeverReplays(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExecutionWaitMissingScheduler(t *testing.T) {
+	s := newWorkspaceSession(t)
+	ctx := t.Context()
+	call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","name":"Print directory","yield_time_ms":30000}`)
+	first, machine := s.open(t, executionConnector{})
+	first.scheduleExecutionWaits = nil
+	if err := first.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+		_, err := first.store.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{
+			TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
+			Commits: []store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{call}}}},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reserved := call
+	reserved.DispatchID = uuid.NewV7().String()
+	reserved.ExecutionID = workspace.NewExecutionID().String()
+	deadline := first.session.CreatedAt.Add(domain.MaxExecutionWait)
+	reserved.TimeoutAt = &deadline
+	registered, err := first.replaceDispatch(ctx, machine, call, reserved)
+	if err != nil {
+		t.Fatalf("reserve dispatch: %v", err)
+	}
+	waiting := registered
+	waiting.Kind = domain.PendingCallKindAwaitExecution
+	updated, err := first.replaceDispatch(ctx, machine, registered, waiting)
+	if ae := apperrtest.RequireCode(t, err, public.CodeWakeupEnqueueFailed); ae.Kind != apperr.KindPrecondition || updated.InstanceID != "" {
+		t.Fatalf("missing scheduler replaceDispatch = (%+v, %v), want zero value and precondition %s", updated, err, public.CodeWakeupEnqueueFailed)
+	}
+	if _, awaitErr := first.awaitStartedCall(ctx, machine, registered); awaitErr == nil {
+		t.Fatal("awaitStartedCall succeeded without scheduler")
+	} else if _, ok := errors.AsType[handoff](awaitErr); !ok {
+		t.Fatalf("awaitStartedCall err = %v, want handoff", awaitErr)
+	}
+	state, err := machine.State(ctx)
+	if err != nil || len(state.PendingCalls) != 1 || state.PendingCalls[0].Kind != domain.PendingCallKindStartExecution || !state.PendingCalls[0].Equal(registered) {
+		t.Fatalf("wait transition leaked without scheduler: %+v, %v", state, err)
 	}
 }

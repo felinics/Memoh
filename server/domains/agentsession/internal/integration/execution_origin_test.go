@@ -122,7 +122,6 @@ func TestExecutionOrigin(t *testing.T) {
 	_, pools, st := openTestEnv(t)
 	cache := redistest.Connect(t).NewClient(t)
 	turns := store.NewTurnStore(cache)
-	turns.SetWaitScheduler(func(context.Context, store.TurnKey, []domain.PendingToolCall) error { return nil })
 	tenant, actor := uuid.NewV7(), uuid.NewV7()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -158,7 +157,13 @@ func TestExecutionOrigin(t *testing.T) {
 			}
 			return llm.StreamResult{Model: "local", FinishReason: llm.FinishReasonStop}, nil
 		}}
-		r := runner.New(pools.Worker, st, models, turns, func(context.Context, domain.WakeupRequest) error { return nil }, nil, 2, runner.WithWorkspaceOperations(capabilityConnector{connector}))
+		r := runner.New(
+			pools.Worker, st, models, turns, func(context.Context, domain.WakeupRequest) error { return nil }, nil, 2,
+			runner.WithWorkspaceOperations(capabilityConnector{connector}),
+			runner.WithExecutionWaitScheduler(func(context.Context, db.WriteTx, uuid.UUID, public.SessionID, domain.PendingToolCall) error {
+				return nil
+			}),
+		)
 		if err := r.Start(ctx); err != nil {
 			t.Fatal(err)
 		}

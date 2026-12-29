@@ -47,6 +47,10 @@ type AwaitTimeoutScheduler interface {
 // original events[n] positions.
 type AwaitAuthorizer func(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, events []eventbuspub.DynamicEventID) error
 
+// ExecutionWaitScheduler inserts one durable deadline check inside the write
+// transaction that binds an execution wait.
+type ExecutionWaitScheduler func(context.Context, db.WriteTx, uuid.UUID, public.SessionID, domain.PendingToolCall) error
+
 // Option configures optional Runner capabilities such as await_event scheduling and workspace tools.
 type Option func(*Runner)
 
@@ -66,6 +70,7 @@ type Runner struct {
 	enqueue                domain.WakeupHandler
 	events                 *eventbus.AgentEventBus
 	timeouts               AwaitTimeoutScheduler
+	scheduleExecutionWaits ExecutionWaitScheduler
 	authorizeAwait         AwaitAuthorizer
 	now                    func() time.Time
 	eventsOpTimeout        time.Duration
@@ -113,6 +118,7 @@ type turn struct {
 	wakePending            func(context.Context, store.TurnKey)
 	events                 *eventbus.AgentEventBus
 	timeouts               AwaitTimeoutScheduler
+	scheduleExecutionWaits ExecutionWaitScheduler
 	authorizeAwait         AwaitAuthorizer
 	now                    func() time.Time
 	eventsOpTimeout        time.Duration
@@ -157,6 +163,13 @@ func WithAwaitSupport(events *eventbus.AgentEventBus, timeouts AwaitTimeoutSched
 		if now != nil {
 			r.now = now
 		}
+	}
+}
+
+// WithExecutionWaitScheduler registers the transactional deadline scheduler for bound execution waits.
+func WithExecutionWaitScheduler(schedule ExecutionWaitScheduler) Option {
+	return func(r *Runner) {
+		r.scheduleExecutionWaits = schedule
 	}
 }
 
@@ -504,6 +517,7 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		acpBridge:              r.acpBridge,
 		events:                 r.events,
 		timeouts:               r.timeouts,
+		scheduleExecutionWaits: r.scheduleExecutionWaits,
 		authorizeAwait:         r.authorizeAwait,
 		now:                    r.now,
 		eventsOpTimeout:        r.eventsOpTimeout,

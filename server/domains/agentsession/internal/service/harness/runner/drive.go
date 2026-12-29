@@ -198,7 +198,7 @@ func (t *turn) driveStep(
 	if stepErr := t.step(ctx, machine, state); stepErr != nil {
 		return t.classifyStepError(ctx, stepErr)
 	}
-	if !t.closedInStep {
+	if !t.closedInStep && !t.parked {
 		return t.notifyProgress(ctx)
 	}
 	return nil

@@ -57,8 +57,7 @@ func TestSystemExecutionWaitFollowUp(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	turns.SetWaitScheduler(func(context.Context, store.TurnKey, []domain.PendingToolCall) error { return nil })
-	if ok, parkErr := turns.Park(ctx, first.lease, calls); parkErr != nil || !ok {
+	if ok, parkErr := turns.Park(ctx, first.lease, store.TurnControl{MessageID: first.messageID, Scope: first.scope}, calls); parkErr != nil || !ok {
 		t.Fatalf("park: %t, %v", ok, parkErr)
 	}
 	answer := &op.AnswerCommand{
@@ -118,6 +117,7 @@ func checkExecutionAsk(t *testing.T, beforeRelease, withProgress bool) {
 	id := uuid.NewV7().String()
 	var sent public.ExecutionRequest
 	var inspections int
+	var admit func()
 	connector := executionConnector{
 		start: func(c context.Context, req public.ExecutionRequest) (public.ExecutionResult, error) {
 			intent, verify, err := s.resolver.ResolveStart(c, req)
@@ -134,6 +134,14 @@ func checkExecutionAsk(t *testing.T, beforeRelease, withProgress bool) {
 			actor, verify, err := s.resolver.ResolveInspect(c, req)
 			if err != nil || verify == nil || verify(c) != nil || actor != s.actor || req != want {
 				t.Fatalf("inspection lost the original dispatch: %v", err)
+			}
+			if inspections == 1 && beforeRelease {
+				// Admit after the first Inspect begins so the creation wake loses
+				// the lease race before Park releases the active turn.
+				admit()
+				if _, acquired, acqErr := s.turns.Acquire(c, s.key); acqErr != nil || acquired {
+					t.Fatalf("creation wake acquired the active lease: %v", acqErr)
+				}
 			}
 			if inspections == 2 {
 				receipt, err := s.turns.Read(c, s.key, id, "")
@@ -165,7 +173,7 @@ func checkExecutionAsk(t *testing.T, beforeRelease, withProgress bool) {
 	if encodeErr != nil {
 		t.Fatal(encodeErr)
 	}
-	admit := func() {
+	admit = func() {
 		t.Helper()
 		ok, err := s.turns.AdmitControl(ctx, s.key, first.messageID, store.TurnControl{
 			MessageID: id, ExpectedTurnClock: first.session.TurnClock, SessionScoped: true, Payload: string(payload),
@@ -175,26 +183,18 @@ func checkExecutionAsk(t *testing.T, beforeRelease, withProgress bool) {
 		}
 	}
 	var wait domain.PendingToolCall
-	s.turns.SetWaitScheduler(func(c context.Context, key store.TurnKey, calls []domain.PendingToolCall) error {
-		if key != s.key || len(calls) != 1 || calls[0].InstanceID != call.InstanceID || calls[0].TimeoutAt == nil ||
-			!domain.JSONValuesEqualLossless(calls[0].AwaitMeta, store.ExecutionWaitAnchor(first.messageID)) {
-			t.Fatalf("wrong execution wait: %+v", calls)
+	s.scheduleExecutionWaits = func(_ context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID, got domain.PendingToolCall) error {
+		if tx == nil || tenantID != s.key.TenantID || sessionID != s.key.SessionID || got.InstanceID != call.InstanceID || got.TimeoutAt == nil ||
+			!domain.JSONValuesEqualLossless(got.AwaitMeta, store.ExecutionWaitAnchor(first.messageID)) {
+			t.Fatalf("wrong execution wait: %+v", got)
 		}
 		if wait.TimeoutAt == nil {
-			wait = calls[0]
-			if beforeRelease {
-				// Admit after Park's queue read but before its atomic release.
-				// A concurrent wake loses the lease race and will not try again.
-				admit()
-				if _, acquired, err := s.turns.Acquire(c, key); err != nil || acquired {
-					t.Fatalf("creation wake acquired the active lease: %v", err)
-				}
-			}
-		} else if !calls[0].Equal(wait) {
+			wait = got
+		} else if !got.Equal(wait) {
 			t.Fatal("creation changed the execution wait or its absolute deadline")
 		}
 		return nil
-	})
+	}
 	park := func(worker *turn) {
 		t.Helper()
 		before := worker.requestIndex
