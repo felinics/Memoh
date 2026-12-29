@@ -28,7 +28,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
-	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 // requestTimeout bounds one exchange with the server; for the link, it
@@ -183,20 +182,19 @@ func newClient(cfg config) *connectrpc.Client {
 	return connectrpc.NewClient(connecthttp.NewTransport(client, cfg.server, connecthttp.WithWebSocket()))
 }
 
-// newTransport returns a cloned transport with TLS 1.3 enforced for HTTPS
-// servers. A server reached without TLS is on this machine, and its traffic
-// must not go to a proxy: the proxy would receive the credential in cleartext.
+// newTransport returns a cloned transport with TLS 1.3 and Go's standard hybrid
+// post-quantum key exchange policy enforced for HTTPS servers. A server reached
+// without TLS is on this machine, and its traffic must not go to a proxy: the
+// proxy would receive the credential in cleartext.
 func newTransport(server string) http.RoundTripper {
-	base, ok := http.DefaultTransport.(*http.Transport)
+	rt := clikit.NewTransport(server)
+	tr, ok := rt.(*http.Transport)
 	if !ok {
-		return http.DefaultTransport
+		return rt
 	}
-	tr := base.Clone()
-	if strings.HasPrefix(server, "https://") {
-		tr.TLSClientConfig = kcrypto.OutboundTLSConfig(kcrypto.TLSOptions{})
-		return tr
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(server)), "https://") {
+		tr.Proxy = nil
 	}
-	tr.Proxy = nil
 	return tr
 }
 

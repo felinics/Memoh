@@ -5,6 +5,8 @@ package toolclient
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -22,6 +25,7 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 type fakeToolService struct {
@@ -518,12 +522,73 @@ func TestRunHTTPSUsesNoProxyForLoopbackAndRejectsNonLoopbackHTTP(t *testing.T) {
 	if !ok || tr.Proxy != nil {
 		t.Fatalf("expected loopback HTTP transport without proxy, got %#v", tr)
 	}
-	httpsTr, ok := selectTransport("https://api.memoh.example").(*http.Transport)
-	if !ok || httpsTr.TLSClientConfig == nil || httpsTr.TLSClientConfig.MinVersion != 0x0304 {
-		t.Fatalf("expected TLS 1.3 for HTTPS transport, got %#v", httpsTr.TLSClientConfig)
+	for _, baseURL := range []string{"https://api.memoh.example", "HTTPS://API.MEMOH.EXAMPLE"} {
+		httpsTr, ok := selectTransport(baseURL).(*http.Transport)
+		if !ok || httpsTr.TLSClientConfig == nil || httpsTr.TLSClientConfig.MinVersion != tls.VersionTLS13 || httpsTr.TLSClientConfig.CurvePreferences != nil || httpsTr.TLSClientConfig.InsecureSkipVerify {
+			t.Fatalf("expected PQC TLS 1.3 for HTTPS transport %q, got %#v", baseURL, httpsTr.TLSClientConfig)
+		}
 	}
 	if _, err := toolipc.Fetch(t.Context(), ""); !errors.Is(err, toolipc.ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable for empty socket, got %v", err)
+	}
+}
+
+func TestToolClientHTTPSNegotiatesPQCTLS13AndRejectsTLS12(t *testing.T) {
+	svc := &fakeToolService{
+		handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+			return &workspacev1.RunResponse{Stdout: []byte("ok\n")}, nil
+		},
+	}
+	cs := connectrpc.NewServer()
+	workspacev1connect.RegisterToolServiceHandler(cs, svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, cs)
+
+	var pqcHits atomic.Int32
+	pqcSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || !kcrypto.IsPQCCurve(r.TLS.CurveID) {
+			t.Errorf("toolclient request did not negotiate TLS 1.3 with PQC KEM: %+v", r.TLS)
+			http.Error(w, "pqc tls 1.3 required", http.StatusBadRequest)
+			return
+		}
+		pqcHits.Add(1)
+		mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(pqcSrv.Close)
+
+	tls12Srv := httptest.NewUnstartedServer(mux)
+	tls12Srv.TLS = &tls.Config{ //nolint:gosec // G402: synthetic TLS 1.2 server fixture verifying TLS 1.3 rejection.
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	}
+	tls12Srv.StartTLS()
+	t.Cleanup(tls12Srv.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(pqcSrv.Certificate())
+	roots.AddCert(tls12Srv.Certificate())
+
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatalf("http.DefaultTransport is %T, want *http.Transport", http.DefaultTransport)
+	}
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	stub := base.Clone()
+	stub.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	http.DefaultTransport = stub
+
+	client := workspacev1connect.NewToolServiceClient(newConnectClient(testGrant(pqcSrv.URL, 0x41), 10*time.Second))
+	if _, err := client.Run(t.Context(), &workspacev1.RunRequest{Args: []string{"list"}}); err != nil {
+		t.Fatalf("toolclient over PQC TLS 1.3 failed: %v", err)
+	}
+	if pqcHits.Load() != 1 {
+		t.Fatalf("expected 1 PQC TLS 1.3 request, got %d", pqcHits.Load())
+	}
+
+	client12 := workspacev1connect.NewToolServiceClient(newConnectClient(testGrant(tls12Srv.URL, 0x42), 10*time.Second))
+	if _, err := client12.Run(t.Context(), &workspacev1.RunRequest{Args: []string{"list"}}); err == nil {
+		t.Fatal("expected toolclient to reject TLS 1.2 peer")
 	}
 }
 

@@ -571,7 +571,7 @@ func newCookieConnectClient(rt *runtime.Runtime, server string) (*connect.Client
 	}
 	transport := rt.Transport()
 	if transport == nil {
-		transport = http.DefaultTransport
+		transport = clikit.NewTransport(server)
 	}
 	hc := &http.Client{Timeout: cookieHTTPTimeout, Jar: jar, Transport: transport}
 	return connect.NewClient(connecthttp.NewTransport(hc, strings.TrimRight(server, "/"))), nil

@@ -5,7 +5,6 @@ package toolclient
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
@@ -25,6 +24,7 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/agentcli"
+	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 )
 
@@ -469,17 +469,15 @@ func newConnectClient(grant toolipc.Grant, timeout time.Duration) *connectrpc.Cl
 }
 
 func selectTransport(baseURL string) http.RoundTripper {
-	base, ok := http.DefaultTransport.(*http.Transport)
+	rt := clikit.NewTransport(baseURL)
+	tr, ok := rt.(*http.Transport)
 	if !ok {
-		return http.DefaultTransport
+		return rt
 	}
-	tr := base.Clone()
-	if strings.HasPrefix(baseURL, "https://") {
-		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13}
-		return tr
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(baseURL)), "https://") {
+		// Loopback HTTP traffic must not go through a proxy with the credential.
+		tr.Proxy = nil
 	}
-	// Loopback HTTP traffic must not go through a proxy with the credential.
-	tr.Proxy = nil
 	return tr
 }
 

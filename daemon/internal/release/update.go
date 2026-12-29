@@ -3,7 +3,6 @@ package release
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/releasesource"
+	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 var errBusy = errors.New("client installation in progress")
@@ -23,7 +23,7 @@ var client = &http.Client{
 	Transport: &http.Transport{
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 64 << 10,
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS13},
+		TLSClientConfig:        kcrypto.OutboundTLSConfig(kcrypto.TLSOptions{}),
 	},
 	Timeout:       5 * time.Minute,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

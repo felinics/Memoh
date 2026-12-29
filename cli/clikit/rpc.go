@@ -139,7 +139,7 @@ func NewRPC(cfg ClientConfig) (*RPC, error) {
 	}
 	inner := client.Transport
 	if inner == nil {
-		inner = http.DefaultTransport
+		inner = NewTransport(origin)
 	}
 	rec := &metaRecorder{}
 	headers := maps.Clone(cfg.Headers)

@@ -3,6 +3,8 @@ package release
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	kcrypto "github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 const manifestPath = "/channel/manifest.json"
@@ -294,5 +299,65 @@ func TestUpdateCannotReturnAnOlderSelection(t *testing.T) {
 	})
 	if got, updateErr := Update(t.Context(), root); updateErr == nil || got != (Installed{}) {
 		t.Fatalf("did not detect selection change: %+v, %v", got, updateErr)
+	}
+}
+
+func TestReleaseClientEnforcesPQCTLS13AndRejectsTLS12(t *testing.T) {
+	baseTr, ok := client.Transport.(*http.Transport)
+	if !ok || baseTr.TLSClientConfig == nil {
+		t.Fatalf("release client Transport = %T, want *http.Transport with TLSClientConfig", client.Transport)
+	}
+	if baseTr.TLSClientConfig.MinVersion != tls.VersionTLS13 || baseTr.TLSClientConfig.CurvePreferences != nil || baseTr.TLSClientConfig.InsecureSkipVerify {
+		t.Fatalf("release TLSClientConfig = %+v, want TLS 1.3 with Go default PQC curves", baseTr.TLSClientConfig)
+	}
+
+	pqcSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || !kcrypto.IsPQCCurve(r.TLS.CurveID) {
+			t.Errorf("release fetch did not negotiate TLS 1.3 with PQC KEM: %+v", r.TLS)
+			http.Error(w, "pqc tls 1.3 required", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(pqcSrv.Close)
+
+	tls12Srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "downgraded")
+	}))
+	tls12Srv.TLS = &tls.Config{ //nolint:gosec // G402: synthetic TLS 1.2 server fixture verifying TLS 1.3 rejection.
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	}
+	tls12Srv.StartTLS()
+	t.Cleanup(tls12Srv.Close)
+
+	roots := x509.NewCertPool()
+	roots.AddCert(pqcSrv.Certificate())
+	roots.AddCert(tls12Srv.Certificate())
+
+	oldTransport := client.Transport
+	t.Cleanup(func() { client.Transport = oldTransport })
+	cloned := baseTr.Clone()
+	cloned.TLSClientConfig = baseTr.TLSClientConfig.Clone()
+	cloned.TLSClientConfig.RootCAs = roots
+	client.Transport = cloned
+
+	u, err := url.Parse(pqcSrv.URL + manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := fetch(t.Context(), u)
+	if err != nil {
+		t.Fatalf("fetch over PQC TLS 1.3 failed: %v", err)
+	}
+	_ = body.Close()
+
+	u12, err := url.Parse(tls12Srv.URL + manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body12, err12 := fetch(t.Context(), u12); err12 == nil {
+		_ = body12.Close()
+		t.Fatal("expected release client to reject TLS 1.2 peer")
 	}
 }

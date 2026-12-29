@@ -66,9 +66,9 @@ func (p *releasePublisher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 {
-		p.t.Errorf("publisher request did not use TLS 1.3: %+v", r.TLS)
-		http.Error(w, "tls required", http.StatusBadRequest)
+	if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || !crypto.IsPQCCurve(r.TLS.CurveID) {
+		p.t.Errorf("publisher request did not negotiate TLS 1.3 with PQC KEM: %+v", r.TLS)
+		http.Error(w, "pqc tls 1.3 required", http.StatusBadRequest)
 		return
 	}
 	for name, values := range r.Header {
@@ -591,7 +591,6 @@ func launcherCAOverlay(t *testing.T, certDER []byte) string {
 	source := fmt.Sprintf(`package release
 
 import (
-	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net/http"
@@ -626,10 +625,12 @@ func init() {
 		panic("unexpected release transport")
 	}
 	cloned := tr.Clone()
-	cloned.TLSClientConfig = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		RootCAs:    pool,
+	if tr.TLSClientConfig == nil {
+		panic("release transport missing TLSClientConfig")
 	}
+	tlsCfg := tr.TLSClientConfig.Clone()
+	tlsCfg.RootCAs = pool
+	cloned.TLSClientConfig = tlsCfg
 	client.Transport = cloned
 }
 `, string(certPEM))
