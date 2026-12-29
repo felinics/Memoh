@@ -386,6 +386,24 @@ const queued = { ...owner, phase: 'queued', pending: [{ messageId: 'owner', text
 const nextOwner = { ...owner, activeMessageId: 'next', phase: 'queued' };
 const failed = { ...idle, phase: 'failed', errorCode: 'operation_failed' };
 
+it('rechecks late pre-Ack and pre-append frames without a customer stream ID', async () => {
+  const system = { ...acknowledged, activeMessageId: '' };
+  const current = { ...system, pending: [{ messageId: 'follow-up', text: 'more' }] };
+  const beforeAck = deferred<State>();
+  const beforeAppend = deferred<State>();
+  observe(beforeAck.promise, beforeAppend.promise);
+  const check = confirm(current);
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(snapshot(2n, current));
+  const { result } = mount();
+  await waitFor(() => expect(result.current.history.data).toMatchObject(current));
+  await act(async () => beforeAck.resolve({ ...system, headCommitIndex: 2n, canAppend: false }));
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+  await act(async () => beforeAppend.resolve({ ...system, headCommitIndex: 2n }));
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+  expect(client.getQueryData(result.current.queryKey)).toMatchObject(current);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
 it.each(['before', 'after'])('keeps the stop queue when an old frame arrives %s the page', async (when) => {
   const page = deferred<GetConversationResponse>();
   const read = vi.spyOn(chatClient, 'getConversation').mockReturnValue(page.promise);

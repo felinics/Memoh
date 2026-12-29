@@ -10,7 +10,6 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -179,20 +178,14 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 	if cmd.input == nil || cmd.control.ExpectedTurnClock != 0 {
 		return s.admitExisting(ctx, key, state, cmd)
 	}
-	if err := s.checkPredecessor(ctx, key, state, cmd); err != nil {
-		return false, err
-	}
 	err := s.admitCreating(ctx, key, actor, conversation, &cmd)
 	return s.finishAdmission(ctx, key, state.Current, cmd, err)
 }
 
 func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) (bool, error) {
-	adm, committed, err := s.readExistingAdmission(ctx, key, state.Current, &cmd)
+	adm, committed, err := s.readExistingAdmission(ctx, key, &cmd)
 	if err == nil && committed {
 		return false, nil
-	}
-	if err == nil {
-		err = s.checkPredecessor(ctx, key, state, cmd)
 	}
 	if err == nil {
 		err = s.prepareExistingFromAdmission(ctx, key.TenantID, adm, state.Current, &cmd)
@@ -246,21 +239,6 @@ func (s *Operator) finishAdmission(ctx context.Context, key store.TurnKey, owner
 		return !prior.Consumed, nil
 	}
 	return false, readErr
-}
-
-// An internal owner can have the same ID as a historical user message.
-func (s *Operator) checkPredecessor(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) error {
-	if cmd.command != nil || state.Current == "" {
-		return nil
-	}
-	live, err := s.turns.Inspect(ctx, key)
-	if err != nil {
-		return err
-	}
-	if live.Scope == store.ScopeSystem || live.MessageID != state.Current {
-		return turncontrol.Conflict()
-	}
-	return nil
 }
 
 func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd *submission) error {
@@ -338,14 +316,10 @@ func bindSubmissionWorkspace(cmd *submission, settings *domain.LlmSettingsSnapsh
 	return nil
 }
 
-func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, owner string, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
+func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
 	var overrideProvider llm.ProviderID
 	if cmd.command != nil && cmd.command.Kind == turncontrol.CommandConfig {
 		overrideProvider = cmd.command.ProviderID
-	}
-	openingID := ""
-	if cmd.command == nil && owner != "" {
-		openingID = turnview.CustomerMessageID(owner)
 	}
 	var adm store.ExistingSessionAdmission
 	read := func(rCtx context.Context, r db.Reader) error {
@@ -354,7 +328,6 @@ func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey,
 			TenantID:           key.TenantID,
 			SessionID:          key.SessionID,
 			SourceEventIDs:     domain.AdmissionSourceIDs(cmd.control.MessageID),
-			OpeningMessageID:   openingID,
 			OverrideProviderID: overrideProvider,
 		})
 		return readErr
@@ -418,9 +391,6 @@ func (s *Operator) prepareExistingFromAdmission(
 			return cmd.encodeInput(turncontrol.Input{Command: cmd.command, Predecessor: owner})
 		}
 		return s.prepareExistingCommand(ctx, tenantID, adm, *cmd.command)
-	}
-	if adm.Session.TurnOpen && !adm.OpeningIsUserMessage {
-		return turncontrol.Conflict()
 	}
 	view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
 	if err != nil {

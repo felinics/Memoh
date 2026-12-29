@@ -640,7 +640,7 @@ export function useChatTurn(
   const unconfirmed = pendingControl?.result?.status === 'unconfirmed';
   const controlId = unconfirmed ? undefined : pendingControl?.messageId;
   const readBack = history.isSuccess && history.fetchStatus === 'idle' && history.isFetchedAfterMount;
-  const appendId = saved?.turnOpen && saved.canAppend ? saved.activeMessageId : '';
+  const canAppend = !!saved?.turnOpen && saved.canAppend;
   const failedStart = !session.listed && initializationFailed(saved) && !live && readBack && drafts.has(conversationId);
   const waitingTurn = isWaitingTurn(saved);
   // System work can have a phase and a clock without a customer message ID.
@@ -1007,19 +1007,27 @@ export function useChatTurn(
     clickableStop.current = '';
     stop.mutate(stopTarget);
   }
+  // A resume watch outlives admission. Once the server acknowledges this exact
+  // owner, keep watching its output without locking the composer until Finish.
+  const controlOwnsTurn = canAppend && !!watchId && controlId === watchId;
   const busy =
     revoked ||
     stopping ||
     submission.isPending ||
-    !!pendingControl ||
-    (!!saved?.turnOpen && !appendId) ||
-    (!!live && live.messageId !== appendId) ||
+    (!!pendingControl && !controlOwnsTurn) ||
+    ((!!saved?.turnOpen || !!live) && !canAppend) ||
+    (!!live && live.messageId !== watchId) ||
     (!!saved && !readBack) ||
     history.isError ||
     history.isPaused ||
     (saved?.turnClock === 0n && !failedStart) ||
     (!!live && (!saved?.turnClock || live.phase === 'syncing' || live.phase === 'retained')) ||
     (session.resume && !saved && !missing);
+
+  function canJoinTurn() {
+    const stream = active.current;
+    return canAppend && (!stream || (stream.messageId === watchId && (!stream.configuring || controlOwnsTurn)));
+  }
 
   async function submit(action: ChatAction, target: ChatTarget): Promise<void> {
     const binding = boundSignal();
@@ -1038,10 +1046,7 @@ export function useChatTurn(
     if (append) {
       if (allowLiveConfig) {
         if (active.current?.configuring) return;
-      } else {
-        if (configuring || !saved.turnClock || !appendId || active.current?.configuring) return;
-        if ((active.current?.messageId ?? watchId) !== appendId) return;
-      }
+      } else if (configuring || !saved.turnClock || !canJoinTurn()) return;
     } else if (active.current) return;
 
     const controller = new AbortController();
@@ -1239,7 +1244,7 @@ export function useChatTurn(
     }
     const append = !!saved.turnOpen;
     if (append) {
-      if (!appendId || active.current?.configuring || (active.current?.messageId ?? watchId) !== appendId) {
+      if (!canJoinTurn()) {
         throw new Error('Cannot submit form while another operation is active');
       }
     } else if (active.current) {
@@ -1282,6 +1287,7 @@ export function useChatTurn(
           ),
         );
         admitted = admission.conversationId === conversationId && admission.messageId === messageId;
+        if (!admitted) throw new Error('Unexpected form admission');
       } catch (error) {
         const { metadata } = parseApiError(error);
         if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
@@ -1352,7 +1358,7 @@ export function useChatTurn(
     dismissHistoryActionError: () => setHistoryActionError(null),
     submitAskResponse,
     pendingAsks: saved?.pendingAsks ?? emptyPendingAsks,
-    canAnswerAsk: !busy && !!saved?.turnClock && (!saved.turnOpen || !!appendId),
+    canAnswerAsk: !busy && !!saved?.turnClock,
     appending:
       submission.isPending &&
       submission.variables.action.case === 'input' &&

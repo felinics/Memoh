@@ -213,10 +213,11 @@ export interface ChatAskFormProps {
   pendingAsks: readonly PendingAsk[];
   revertClock: bigint;
   canSubmitSession: boolean;
+  idle?: boolean;
   onSubmit: (submission: AskAnswerSubmission) => Promise<void>;
 }
 
-export function ChatAskForm({ pendingAsks, revertClock, canSubmitSession, onSubmit }: ChatAskFormProps) {
+export function ChatAskForm({ pendingAsks, revertClock, canSubmitSession, idle, onSubmit }: ChatAskFormProps) {
   const active = pendingAsks[0];
   if (!active || active.questions.length === 0) return null;
   return (
@@ -226,6 +227,7 @@ export function ChatAskForm({ pendingAsks, revertClock, canSubmitSession, onSubm
       totalPending={pendingAsks.length}
       revertClock={revertClock}
       canSubmitSession={canSubmitSession}
+      idle={!!idle}
       onSubmit={onSubmit}
     />
   );
@@ -236,12 +238,14 @@ function PendingAskCard({
   totalPending,
   revertClock,
   canSubmitSession,
+  idle,
   onSubmit,
 }: {
   form: PendingAsk;
   totalPending: number;
   revertClock: bigint;
   canSubmitSession: boolean;
+  idle: boolean;
   onSubmit: (submission: AskAnswerSubmission) => Promise<void>;
 }) {
   const m = useMessages();
@@ -251,6 +255,16 @@ function PendingAskCard({
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const freeFormRefs = useRef<(HTMLInputElement | null)[]>([]);
   const submitButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Admission is not an answer. If the queue drained and this form is still
+  // pending in the same revision, keep the user's choices available for retry.
+  if (idle && draftState.submission.status === 'accepted') {
+    setDraftState({
+      ...draftState,
+      revision: draftState.revision + 1,
+      submission: { status: 'failed', message: m.chat_control_failed() },
+    });
+  }
 
   const editable = canEditAsk(draftState.submission);
   const allValid = canSubmitAskForm(form, draftState);

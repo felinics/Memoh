@@ -1097,7 +1097,10 @@ func (t *turn) reconcileClose(ctx context.Context, tx db.Tx, first turncontrol.I
 	if view.Cancel != nil && (view.Cancel.CommandID != "" || t.session.TurnOpen && view.MessageID != "") {
 		return t.reconcileCancelledClose(ctx, tx, first, view, state)
 	}
-	if t.scope == store.ScopeSystem && turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome() && view.Cancel == nil {
+	// A queued recovery does not own the wait. Retire it and leave the slot empty
+	// so a notice or deadline can restore the input that started the execution.
+	// An acknowledged owner, including a system one, takes over its own wait.
+	if first.System != nil && turncontrol.HasExecutionWait(state) && !state.HasImmediateOutcome() && view.Cancel == nil {
 		t.releaseOnly = true
 		return true, nil
 	}

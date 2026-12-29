@@ -38,19 +38,17 @@ type ExistingSessionAdmissionParams struct {
 	TenantID           uuid.UUID
 	SessionID          public.SessionID
 	SourceEventIDs     []string
-	OpeningMessageID   string
 	OverrideProviderID llm.ProviderID
 }
 
 // ExistingSessionAdmission holds the single-query admission read for an existing session control.
 type ExistingSessionAdmission struct {
-	Session              domain.Session
-	HasRecordedSourceID  bool
-	OpeningIsUserMessage bool
-	HasSettings          bool
-	Settings             domain.LlmSettingsSnapshotPayload
-	HasProvider          bool
-	Provider             ProviderView
+	Session             domain.Session
+	HasRecordedSourceID bool
+	HasSettings         bool
+	Settings            domain.LlmSettingsSnapshotPayload
+	HasProvider         bool
+	Provider            ProviderView
 }
 
 // CreateSessionParams specifies inputs for creating a new persisted agent session.
@@ -76,7 +74,6 @@ type TurnSnapshotParams struct {
 	SessionID         public.SessionID
 	IncludeSettings   bool
 	IncludeCompaction bool
-	OpeningMessageID  string
 }
 
 // TurnSnapshotResult holds the consistent session header, projected state, and optional anchors read in one query.
@@ -90,7 +87,6 @@ type TurnSnapshotResult struct {
 	Continuation domain.CommitRecord
 	Usage        domain.CommitRecord
 	HasUsage     bool
-	OpeningInput *domain.CommitRecord
 }
 
 // SessionCursor identifies an exact keyset position in the (UpdatedAt DESC, ID DESC) session ordering.

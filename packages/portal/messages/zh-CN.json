@@ -1155,7 +1155,7 @@
   "chat_ask_selectMultiple": "可多选",
   "chat_ask_submit": "提交",
   "chat_ask_submitting": "提交中…",
-  "chat_ask_submitted": "已提交",
+  "chat_ask_submitted": "已受理，等待确认…",
   "chat_ask_answerFor": "回答：{question}",
   "chat_ask_unavailable": "当前状态下暂时无法提交此问卷。",
   "chat_control_resume": "继续",

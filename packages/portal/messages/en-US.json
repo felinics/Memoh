@@ -1155,7 +1155,7 @@
   "chat_ask_selectMultiple": "Select one or more options",
   "chat_ask_submit": "Submit",
   "chat_ask_submitting": "Submitting…",
-  "chat_ask_submitted": "Submitted",
+  "chat_ask_submitted": "Accepted, awaiting confirmation…",
   "chat_ask_answerFor": "Answer for {question}",
   "chat_ask_unavailable": "This form can no longer be submitted in the current state.",
   "chat_control_resume": "Resume",

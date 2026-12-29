@@ -1764,6 +1764,115 @@ func TestAwaitRunnerTakeoverDeniedCleansRegisteredListener(t *testing.T) {
 	}
 }
 
+func TestAwaitRunnerSystemFollowUp(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		event, stop, file bool
+	}{
+		{name: "timeout"},
+		{name: "event", event: true},
+		{name: "file without text", file: true},
+		{name: "stop after admission", stop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, conv := t.Context(), uuid.NewV7().String()
+			models := newScriptedModelResolver()
+			h := newTestAwaitHarness(t, models, nil)
+			args := `{"message":"wait","timeout":30}`
+			if tc.event {
+				args = h.askArgs(conv, 1, "wait", 120)
+			} else {
+				h.timeouts.clock.Store(new(time.Now().Add(-time.Hour)))
+			}
+			const text = "also check the logs"
+			var seen atomic.Bool
+			blocked, entered, release := pausedOutput(t, stepFinalText("system reply"))
+			checkInput := func(ctx context.Context, req llm.StreamRequest, emit func(llm.StreamEvent) error) (llm.StreamResult, error) {
+				seen.Store(slices.ContainsFunc(req.Input, func(item llm.InputItem) bool {
+					msg, ok := item.(llm.MessageItem)
+					if !ok || msg.Role != llm.RoleUser {
+						return false
+					}
+					if tc.file {
+						return slices.ContainsFunc(msg.Parts, func(part llm.ContentPart) bool {
+							return part.Type == llm.ContentPartTypeFile && part.Filename == "logs.txt" && part.Data == "bG9ncw=="
+						})
+					}
+					return msg.Text == text
+				}))
+				return stepFinalText("checked")(ctx, req, emit)
+			}
+			models.steps = []scriptedModelStep{stepAwaitCall("wait", args), blocked, checkInput}
+			parked, state := h.park(conv, "start", tc.name)
+			if tc.event {
+				if result, err := h.bus.Occur(ctx, eventbus.OccurRequest{
+					TenantID: h.tenantID, EventID: mustAskEventID(t, parked.ID, 1).String(), Payload: []byte(`{}`),
+				}); err != nil || result.NotifiedListeners != 1 {
+					t.Fatalf("wake by event: %+v, %v", result, err)
+				}
+			} else {
+				call := state.PendingCalls[0]
+				h.timeouts.clock.Store(call.TimeoutAt)
+				h.deliverTimeout(ctx, parked.ID, call.InstanceID, false)
+			}
+			awaitBarrier(t, entered)
+			page, err := h.operator.GetConversation(h.customerCtx, h.tenantID, h.actorID, op.ConversationRequest{ConversationID: conv})
+			open := page.State
+			if err != nil || !open.TurnOpen || !open.CanAppend || open.ActiveMessageID != "" || open.TurnClock <= parked.TurnClock {
+				t.Fatalf("active system turn = %+v, %v", open, err)
+			}
+			if _, err = h.operator.SubmitControl(h.customerCtx, op.Submission{
+				TenantID: h.tenantID, ActorID: h.actorID, ConversationID: conv, MessageID: uuid.NewV7().String(),
+				ExpectedTurnClock: parked.TurnClock, Action: &op.InputCommand{Text: "stale"},
+			}); !hasErrCode(err, public.CodeClockConflict) {
+				t.Fatalf("follow-up with the parked clock: %v", err)
+			}
+
+			id := uuid.NewV7().String()
+			input := &op.InputCommand{Text: text}
+			if tc.file {
+				input = &op.InputCommand{Attachments: []op.Attachment{{
+					Kind: "file", Name: "logs.txt", MIMEType: "text/plain", URL: "data:text/plain;base64,bG9ncw==",
+				}}}
+			}
+			if _, err = h.operator.SubmitControl(h.customerCtx, op.Submission{
+				TenantID: h.tenantID, ActorID: h.actorID, ConversationID: conv, MessageID: id,
+				ExpectedTurnClock: open.TurnClock, Action: input,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			wantClock := open.TurnClock
+			if tc.stop {
+				target := op.TurnTarget{RevertClock: open.RevertClock, TurnClock: open.TurnClock}
+				if err = h.operator.StopTurnTarget(h.customerCtx, h.tenantID, h.actorID, conv, target, nil); err != nil {
+					t.Fatal(err)
+				}
+				wantClock++
+			}
+			release()
+			closed, _ := h.waitClosed(conv, "follow-up answered", domain.StateStageCompletedSuccess)
+			h.waitRedisIdle(conv, "follow-up settled")
+			if !seen.Load() {
+				t.Fatal("missing follow-up in the next model request")
+			}
+			if closed.TurnClock != wantClock {
+				t.Fatalf("final turn clock = %d, want %d", closed.TurnClock, wantClock)
+			}
+			if tc.stop {
+				if failures := h.recordsOfType(conv, domain.CommitTypeCompletedFailure); len(failures) != 1 {
+					t.Fatalf("stopped system turn failures = %d, want 1", len(failures))
+				}
+				return
+			}
+			key := store.TurnKey{TenantID: h.tenantID, SessionID: parked.ID}
+			receipt, err := h.turns.Read(ctx, key, id, "")
+			if err != nil || receipt.StreamID != id || len(receipt.Frames) != 0 || receipt.Result == nil || receipt.Result.Clock != 0 || receipt.Result.Code != "" {
+				t.Fatalf("expected an applied receipt without a stream: %+v, %v", receipt, err)
+			}
+		})
+	}
+}
+
 func TestAwaitRunnerStructuredErrors(t *testing.T) {
 	conv := uuid.NewV7().String()
 	models := newScriptedModelResolver()

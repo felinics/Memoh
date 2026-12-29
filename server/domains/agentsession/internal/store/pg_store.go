@@ -385,8 +385,8 @@ func (s *Store) GetSessionCreationAdmission(
 	return out, nil
 }
 
-// GetExistingSessionAdmission loads session header, source receipt existence, optional opening user
-// message check, effective settings, and target provider view in a single MVCC statement.
+// GetExistingSessionAdmission loads session header, source receipt existence,
+// effective settings, and target provider view in a single MVCC statement.
 func (s *Store) GetExistingSessionAdmission(
 	ctx context.Context,
 	r db.Reader,
@@ -401,7 +401,6 @@ func (s *Store) GetExistingSessionAdmission(
 	}
 	row, err := s.q.GetExistingSessionAdmission(ctx, raw.UnwrapReader(r), sqlcgen.GetExistingSessionAdmissionParams{
 		SourceEventIds:     sourceIDs,
-		OpeningMessageID:   strings.TrimSpace(params.OpeningMessageID),
 		TenantID:           params.TenantID,
 		SessionID:          params.SessionID.UUID(),
 		OverrideProviderID: params.OverrideProviderID.UUID(),
@@ -416,7 +415,7 @@ func (s *Store) GetExistingSessionAdmission(
 }
 
 // GetTurnSnapshot loads session header, head/main-track indices, projected AgentState, and optional
-// settings/compaction/continuation/usage/opening-input anchors in a single PostgreSQL MVCC statement.
+// settings/compaction/continuation/usage anchors in a single PostgreSQL MVCC statement.
 func (s *Store) GetTurnSnapshot(ctx context.Context, r db.Reader, params TurnSnapshotParams) (TurnSnapshotResult, error) {
 	if err := validateTenantAndSession(params.TenantID, params.SessionID); err != nil {
 		return TurnSnapshotResult{}, err
@@ -428,7 +427,6 @@ func (s *Store) GetTurnSnapshot(ctx context.Context, r db.Reader, params TurnSna
 		StateCommitTypes:        stateHistoryCommitTypeStrings,
 		IncludeSettings:         params.IncludeSettings,
 		IncludeCompaction:       params.IncludeCompaction,
-		OpeningMessageID:        strings.TrimSpace(params.OpeningMessageID),
 	})
 	if err != nil {
 		return TurnSnapshotResult{}, wrapStoreErr(ctx, err, "failed to load turn snapshot")

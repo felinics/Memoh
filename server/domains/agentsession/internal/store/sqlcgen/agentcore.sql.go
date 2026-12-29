@@ -923,8 +923,8 @@ WITH session_row AS MATERIALIZED (
         s.created_at,
         s.updated_at
     FROM public.agent_sessions AS s
-    WHERE s.tenant_id = $4
-      AND s.id = $5
+    WHERE s.tenant_id = $3
+      AND s.id = $4
 ),
 latest_settings AS (
     SELECT c.payload
@@ -954,22 +954,6 @@ SELECT
           AND c.agent_session_id = sr.id
           AND c.source_event_id = ANY($1::text[])
     ) AS has_recorded_source_id,
-    (CASE
-        WHEN $2::text = '' THEN false
-        ELSE EXISTS (
-            SELECT 1
-            FROM public.agent_session_commits AS c
-            WHERE c.tenant_id = sr.tenant_id
-              AND c.agent_session_id = sr.id
-              AND c.source_event_id = $2::text
-              AND c.commit_type IN (
-                  'IndexEvent.Steer',
-                  'IndexEvent.Steer.UserMessage',
-                  'IndexEvent.Steer.AskUserAnswered'
-              )
-              AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.AskUserAnswered')
-        )
-    END)::boolean AS opening_is_user_message,
     (SELECT ls.payload FROM latest_settings AS ls) AS settings_payload,
     p.id AS provider_id,
     p.tenant_id AS provider_tenant_id,
@@ -984,47 +968,44 @@ SELECT
     p.updated_at AS provider_updated_at
 FROM session_row AS sr
 LEFT JOIN public.llm_providers AS p
-  ON $3::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
+  ON $2::uuid <> '00000000-0000-0000-0000-000000000000'::uuid
  AND p.tenant_id = sr.tenant_id
- AND p.id = $3::uuid
+ AND p.id = $2::uuid
 `
 
 type GetExistingSessionAdmissionParams struct {
 	SourceEventIds     []string
-	OpeningMessageID   string
 	OverrideProviderID uuid.UUID
 	TenantID           uuid.UUID
 	SessionID          uuid.UUID
 }
 
 type GetExistingSessionAdmissionRow struct {
-	ID                   uuid.UUID
-	TenantID             uuid.UUID
-	RevertClock          int64
-	TurnClock            int64
-	TurnOpen             bool
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	HasRecordedSourceID  bool
-	OpeningIsUserMessage bool
-	SettingsPayload      []byte
-	ProviderID           *uuid.UUID
-	ProviderTenantID     *uuid.UUID
-	DisplayName          *string
-	Protocol             *string
-	ConfigJson           []byte
-	ModelsJson           []byte
-	AuthMode             *string
-	SecretHint           *string
-	Enabled              *bool
-	ProviderCreatedAt    *time.Time
-	ProviderUpdatedAt    *time.Time
+	ID                  uuid.UUID
+	TenantID            uuid.UUID
+	RevertClock         int64
+	TurnClock           int64
+	TurnOpen            bool
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	HasRecordedSourceID bool
+	SettingsPayload     []byte
+	ProviderID          *uuid.UUID
+	ProviderTenantID    *uuid.UUID
+	DisplayName         *string
+	Protocol            *string
+	ConfigJson          []byte
+	ModelsJson          []byte
+	AuthMode            *string
+	SecretHint          *string
+	Enabled             *bool
+	ProviderCreatedAt   *time.Time
+	ProviderUpdatedAt   *time.Time
 }
 
 func (q *Queries) GetExistingSessionAdmission(ctx context.Context, db DBTX, arg GetExistingSessionAdmissionParams) (GetExistingSessionAdmissionRow, error) {
 	row := db.QueryRow(ctx, getExistingSessionAdmission,
 		arg.SourceEventIds,
-		arg.OpeningMessageID,
 		arg.OverrideProviderID,
 		arg.TenantID,
 		arg.SessionID,
@@ -1039,7 +1020,6 @@ func (q *Queries) GetExistingSessionAdmission(ctx context.Context, db DBTX, arg 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.HasRecordedSourceID,
-		&i.OpeningIsUserMessage,
 		&i.SettingsPayload,
 		&i.ProviderID,
 		&i.ProviderTenantID,
@@ -1929,30 +1909,6 @@ latest_usage AS (
         LIMIT 1
     ) AS c
     WHERE $5::boolean AND sm.head_commit_index > 0
-),
-opening_input AS (
-    SELECT
-        c.id,
-        c.tenant_id,
-        c.agent_session_id,
-        c.commit_index,
-        c.part_index,
-        c.commit_type,
-        c.payload,
-        c.source_event_id,
-        c.created_at
-    FROM session_meta AS sm
-    CROSS JOIN LATERAL (
-        SELECT c.id, c.tenant_id, c.agent_session_id, c.commit_index, c.part_index, c.commit_type, c.payload, c.source_event_id, c.created_at
-        FROM public.agent_session_commits AS c
-        WHERE $7::text <> ''
-          AND sm.head_commit_index > 0
-          AND c.tenant_id = sm.tenant_id
-          AND c.agent_session_id = sm.id
-          AND c.source_event_id = $7::text
-        LIMIT 1
-    ) AS c
-    WHERE $7::text <> '' AND sm.head_commit_index > 0
 )
 SELECT
     -1::int AS row_kind,
@@ -2125,26 +2081,6 @@ SELECT
     0::bigint AS main_track_commit_index,
     0::bigint AS commit_seq
 FROM latest_usage AS lu
-UNION ALL
-SELECT
-    6::int AS row_kind,
-    oi.id,
-    oi.tenant_id,
-    oi.agent_session_id,
-    oi.commit_index,
-    oi.part_index,
-    oi.commit_type,
-    oi.payload,
-    oi.source_event_id,
-    oi.created_at,
-    0::bigint AS revert_clock,
-    0::bigint AS turn_clock,
-    false AS turn_open,
-    oi.created_at AS updated_at,
-    0::bigint AS head_commit_index,
-    0::bigint AS main_track_commit_index,
-    0::bigint AS commit_seq
-FROM opening_input AS oi
 ORDER BY row_kind ASC, part_index ASC
 `
 
@@ -2155,7 +2091,6 @@ type GetTurnSnapshotParams struct {
 	StateCommitTypes        []string
 	IncludeSettings         bool
 	IncludeCompaction       bool
-	OpeningMessageID        string
 }
 
 type GetTurnSnapshotRow struct {
@@ -2187,7 +2122,6 @@ func (q *Queries) GetTurnSnapshot(ctx context.Context, db DBTX, arg GetTurnSnaps
 		arg.StateCommitTypes,
 		arg.IncludeSettings,
 		arg.IncludeCompaction,
-		arg.OpeningMessageID,
 	)
 	if err != nil {
 		return nil, err

@@ -811,8 +811,7 @@ func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRo
 			CreatedAt:   row.CreatedAt,
 			UpdatedAt:   row.UpdatedAt,
 		}, 0, 0),
-		HasRecordedSourceID:  row.HasRecordedSourceID,
-		OpeningIsUserMessage: row.OpeningIsUserMessage,
+		HasRecordedSourceID: row.HasRecordedSourceID,
 	}
 	if len(row.SettingsPayload) > 0 {
 		payload, err := domain.UnmarshalCommitPayload(domain.CommitTypeSnapshotLlmSettings, row.SettingsPayload)
@@ -1808,9 +1807,6 @@ func applyTurnSnapshotRow(
 	case 5:
 		out.Usage = rec
 		out.HasUsage = true
-	case 6:
-		recCopy := rec
-		out.OpeningInput = &recCopy
 	}
 	return nil
 }

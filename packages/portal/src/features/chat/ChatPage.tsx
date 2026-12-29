@@ -633,6 +633,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
             pendingAsks={turn.pendingAsks}
             revertClock={saved.revertClock}
             canSubmitSession={turn.canAnswerAsk}
+            idle={!saved.turnOpen && !live && !turn.busy}
             onSubmit={turn.submitAskResponse}
           />
         )}

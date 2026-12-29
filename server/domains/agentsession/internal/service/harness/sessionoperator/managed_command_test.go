@@ -159,7 +159,7 @@ func TestManagedControlFencesAreNotCustomerOrSpawnSettings(t *testing.T) {
 		}
 		if req.Path == "agent commit" {
 			original := cmd.control.Intent
-			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 3, TurnOpen: true}, OpeningIsUserMessage: true}
+			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 3, TurnOpen: true}}
 			if err = new(Operator).prepareExistingFromAdmission(t.Context(), caller.TenantID, adm, owner, &cmd); err != nil || cmd.control.Intent != original {
 				t.Fatalf("binding a predecessor changed receipt identity: %v", err)
 			}

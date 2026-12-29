@@ -1074,8 +1074,8 @@ func TestRunnerStreamSequenceAcrossFollowUpAndTakeover(t *testing.T) {
 		t.Fatalf("empty-stream pre-first-frame RequestCommitted indices = %v, want [2]", efCommitted)
 	}
 
-	// Part 3d: Formal sessionoperator boundary — appending customer input to an active turn owned
-	// by a no-op CommandResume is rejected by Operator.canAppend with CodeClockConflict.
+	// Part 3d: Formal sessionoperator boundary — customer input may join an active turn owned
+	// by a no-op CommandResume, keeping that owner as the queued predecessor.
 	tenantOp, actorOp, convOp := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	sidOp, err := turncontrol.SessionID(tenantOp, actorOp, convOp.String())
 	if err != nil {
@@ -1105,13 +1105,22 @@ func TestRunnerStreamSequenceAcrossFollowUpAndTakeover(t *testing.T) {
 	}
 	chatOp := sessionoperator.New(pools.Worker, st, turns, func(context.Context, domain.WakeupRequest) error { return nil }, nil)
 	acOp := authctxtest.Customer(actorOp, tenantOp, public.PermChatUse, public.PermProvidersRead)
-	_, appendErr := chatOp.SubmitControl(authctx.WithContext(ctx, acOp), op.Submission{
-		TenantID: tenantOp, ActorID: actorOp, ConversationID: convOp.String(), MessageID: uuid.NewV7().String(),
+	followID := uuid.NewV7().String()
+	got, appendErr := chatOp.SubmitControl(authctx.WithContext(ctx, acOp), op.Submission{
+		TenantID: tenantOp, ActorID: actorOp, ConversationID: convOp.String(), MessageID: followID,
 		ExpectedTurnClock: 1,
-		Action:            &op.InputCommand{Text: "follow-up rejected on command owner"},
+		Action:            &op.InputCommand{Text: "follow-up accepted on command owner"},
 	})
-	if !hasErrCode(appendErr, public.CodeClockConflict) {
-		t.Fatalf("Operator SubmitControl append onto no-op CommandResume owner = %v, want %s", appendErr, public.CodeClockConflict)
+	if appendErr != nil || got.ConversationID != convOp.String() || got.MessageID != followID {
+		t.Fatalf("Operator SubmitControl append onto no-op CommandResume owner = %+v, %v", got, appendErr)
+	}
+	view, inspectErr := turns.Inspect(ctx, kOp)
+	if inspectErr != nil || len(view.Pending) != 1 || view.Pending[0].MessageID != followID {
+		t.Fatalf("queued follow-up = %+v, %v", view, inspectErr)
+	}
+	in, system, decodeErr := turncontrol.DecodeTurnControl(view.Pending[0])
+	if decodeErr != nil || system || !in.IsFollowUp() || in.Predecessor != opNoopResID {
+		t.Fatalf("follow-up predecessor = %+v, %v", in, decodeErr)
 	}
 }
 

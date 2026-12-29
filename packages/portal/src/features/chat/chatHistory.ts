@@ -219,7 +219,8 @@ function needsStateCheck(a: Activity, b: Activity, source: 'update' | 'check' = 
     if (a.pending.length !== b.pending.length || a.pending.some((item, i) => item.messageId !== b.pending[i].messageId))
       return true;
   }
-  if (!a.activeMessageId) return (a.phase === 'failed') !== (b.phase === 'failed');
+  // System turns have no stream ID, but Ack and queue changes still race the page read.
+  if (!a.activeMessageId && (a.phase === 'failed') !== (b.phase === 'failed')) return true;
   const stopping = a.phase === 'cancelling';
   if (stopping !== (b.phase === 'cancelling')) return false;
   if (!stopping && a.canAppend !== b.canAppend) return true;
@@ -256,7 +257,8 @@ export function isWaitingTurn(head: Conversation | undefined) {
 
 export function activeMessage(head: Conversation | undefined) {
   if (!head || initializationFailed(head)) return '';
-  return head.activeMessageId || head.pending[0]?.messageId || '';
+  // A queued follow-up to a system turn has no stream of its own.
+  return head.activeMessageId;
 }
 
 // Check both ends of the request: a late 401 must not log out a new principal.

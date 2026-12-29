@@ -38,18 +38,19 @@ func TestConversationAppendRequiresAcknowledgedOpenTurn(t *testing.T) {
 		name string
 		open bool
 		live store.TurnSnapshot
+		want bool
 	}{
-		{"queued", false, store.TurnSnapshot{Pending: []store.TurnControl{queued}}},
-		{"committed before ack", true, store.TurnSnapshot{Running: true, Pending: []store.TurnControl{queued}}},
-		{"closed before finish", false, store.TurnSnapshot{MessageID: id, Running: true}},
-		{"stopping", true, store.TurnSnapshot{MessageID: id, Cancel: &store.TurnCancel{Reason: domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}}}},
-		{"system owner with same ID", true, store.TurnSnapshot{MessageID: id, Scope: store.ScopeSystem}},
-		{"internal control", true, store.TurnSnapshot{MessageID: "control:" + id}},
+		{"queued", false, store.TurnSnapshot{Pending: []store.TurnControl{queued}}, false},
+		{"committed before ack", true, store.TurnSnapshot{Running: true, Pending: []store.TurnControl{queued}}, false},
+		{"closed before finish", false, store.TurnSnapshot{MessageID: id, Running: true}, false},
+		{"stopping", true, store.TurnSnapshot{MessageID: id, Cancel: &store.TurnCancel{Reason: domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}}}, false},
+		{"acknowledged owner", true, store.TurnSnapshot{MessageID: id}, true},
+		{"system owner with same ID", true, store.TurnSnapshot{MessageID: id, Scope: store.ScopeSystem}, true},
+		{"internal control", true, store.TurnSnapshot{MessageID: "control:" + id}, true},
 	} {
-		session := domain.Session{TurnOpen: tc.open, TurnClock: 1}
-		snap := store.TurnSnapshotResult{Session: session, OpeningInput: &domain.CommitRecord{Payload: domain.UserMessagePayload{}}}
-		if canAppend(snap, tc.live) {
-			t.Errorf("%s: unexpected append permission", tc.name)
+		snap := store.TurnSnapshotResult{Session: domain.Session{TurnOpen: tc.open, TurnClock: 1}}
+		if got := canAppend(snap, tc.live); got != tc.want {
+			t.Errorf("%s: canAppend = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 }
@@ -70,13 +71,10 @@ func TestConversationProjectionAfterInputOrAnswer(t *testing.T) {
 	}
 	for _, binding := range []*domain.WorkspaceCwd{nil, cwd} {
 		snap.Settings.Payload = domain.LlmSettingsSnapshotPayload{Cwd: binding}
-		for _, opening := range []domain.CommitPayload{domain.UserMessagePayload{}, domain.AskUserAnsweredPayload{}} {
-			snap.OpeningInput = &domain.CommitRecord{Payload: opening}
-			state, err := persistedStateFromSnapshot(snap, live)
-			if err != nil || !state.TurnOpen || !state.CanAppend ||
-				!slices.Equal(state.Tools, []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name}}) {
-				t.Fatalf("opening %T, bound=%t: %+v, %v", opening, binding != nil, state, err)
-			}
+		state, err := persistedStateFromSnapshot(snap, live)
+		if err != nil || !state.TurnOpen || !state.CanAppend ||
+			!slices.Equal(state.Tools, []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name}}) {
+			t.Fatalf("bound=%t: %+v, %v", binding != nil, state, err)
 		}
 	}
 }
@@ -198,15 +196,15 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 			}
 		}
 		o := observer{svc: &svc, tenant: tenant, actor: actor}
-		for owner, want := range map[string]bool{opening: true, control: false} {
+		for _, owner := range []string{opening, control} {
 			live := store.TurnSnapshot{MessageID: owner, Running: true, Phase: "streaming"}
-			snap, err := svc.store.GetTurnSnapshot(ctx, tx, o.turnSnapshotParams(id, live))
+			snap, err := svc.store.GetTurnSnapshot(ctx, tx, o.turnSnapshotParams(id))
 			if err != nil {
 				return err
 			}
 			got, err := persistedStateFromSnapshot(snap, live)
-			if err != nil || got.CanAppend != want {
-				t.Errorf("append C with owner %s after A completed and B joined: got %t, %v; want %t", owner, got.CanAppend, err, want)
+			if err != nil || !got.CanAppend {
+				t.Errorf("append C with owner %s after A completed and B joined: got %t, %v", owner, got.CanAppend, err)
 			}
 		}
 		return nil

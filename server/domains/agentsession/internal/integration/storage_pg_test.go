@@ -1699,15 +1699,14 @@ func TestAgentCoreFencedWritePlansAndPaths(t *testing.T) {
 	tracer.query = pgx.TraceQueryStartData{}
 	if err = db.SingleTenantRead(ctx, tracedWorker, tenantID, func(rCtx context.Context, r db.Reader) error {
 		adm, admErr := st.GetExistingSessionAdmission(rCtx, r, store.ExistingSessionAdmissionParams{
-			TenantID:         tenantID,
-			SessionID:        targetSession,
-			SourceEventIDs:   []string{"fresh-msg"},
-			OpeningMessageID: "open-msg",
+			TenantID:       tenantID,
+			SessionID:      targetSession,
+			SourceEventIDs: []string{"fresh-msg"},
 		})
 		if admErr != nil {
 			return admErr
 		}
-		if !adm.OpeningIsUserMessage || adm.HasRecordedSourceID || !adm.HasSettings {
+		if adm.HasRecordedSourceID || !adm.HasSettings {
 			t.Fatalf("unexpected GetExistingSessionAdmission = %+v", adm)
 		}
 		return nil

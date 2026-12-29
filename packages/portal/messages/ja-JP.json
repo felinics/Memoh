@@ -1155,7 +1155,7 @@
   "chat_ask_selectMultiple": "複数選択可",
   "chat_ask_submit": "送信",
   "chat_ask_submitting": "送信中…",
-  "chat_ask_submitted": "送信済み",
+  "chat_ask_submitted": "受付済み、確認待ち…",
   "chat_ask_answerFor": "{question} への回答",
   "chat_ask_unavailable": "現在の状態ではこのフォームを送信できません。",
   "chat_control_resume": "再開",

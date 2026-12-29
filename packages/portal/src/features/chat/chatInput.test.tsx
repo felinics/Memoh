@@ -6,6 +6,7 @@ import {
   ConversationStateSchema,
   MemohApiError,
   ObservedSettingsSchema,
+  QuestionAnswerSchema,
   type ApiErrorKind,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -877,6 +878,108 @@ it.each(['missing', 'failed'])('keeps manual recovery across a model choice afte
 
 const parked = { revertClock: 1n, turnClock: 5n, turnOpen: false, stage: 'await_pending' };
 const continuing = { revertClock: 2n, turnClock: 7n, turnOpen: true, stage: 'tool_completed', phase: 'running' };
+
+it('allows input and answers after the local resume becomes the acknowledged owner', async () => {
+  const idle = page({ state: { stage: 'completed_success' } });
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(idle);
+  const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
+  const stream = gate();
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn').mockImplementation(async function* () {
+    await stream.pending;
+    yield create(frame, { event: { case: 'completedTurnClock', value: open.turnClock } });
+  });
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.canResume).toBe(true));
+  await act(() => result.current.turn.submitControl({ case: 'resume', value: {} }));
+  const owner = send.mock.calls[0][0].messageId;
+  expect(result.current.turn.busy).toBe(true);
+  read.mockResolvedValue(page({ state: { ...open, activeMessageId: owner } }));
+  await act(async () => {
+    await result.current.turn.reload();
+  });
+  await waitFor(() => expect(result.current.turn.canAnswerAsk).toBe(true));
+  act(() => result.current.turn.setDraft('follow up'));
+  await act(() => result.current.turn.send(target));
+  await waitFor(() => expect(result.current.turn.busy).toBe(false));
+  await act(() =>
+    result.current.turn.submitAskResponse({
+      askId: 1n,
+      expectedRevertClock: 0n,
+      answers: { mode: create(QuestionAnswerSchema, { skipped: true }) },
+    }),
+  );
+  expect(send.mock.calls.map(([req]) => [req.action?.case, req.expectedTurnClock])).toEqual([
+    ['resume', 4n],
+    ['input', 5n],
+    ['submitAskResponse', 5n],
+  ]);
+  expect(watch).toHaveBeenCalledTimes(1);
+  expect(watch.mock.calls[0][0].messageId).toBe(owner);
+  await act(async () => stream.open());
+});
+
+it('submits a follow-up to a system turn at its clock without opening a watch', async () => {
+  const system = { ...continuing, canAppend: true };
+  const read = vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: system }));
+  const send = vi.spyOn(chatClient, 'submitControl').mockImplementation((request) => {
+    const { messageId } = request;
+    read.mockResolvedValue(page({ state: { ...system, pending: [{ messageId, text: 'append' }] } }));
+    return admit(request);
+  });
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
+  const stop = vi.spyOn(chatClient, 'stopTurn').mockResolvedValue(create(AgentChatService.method.stopTurn.output));
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
+  expect(result.current.turn).toMatchObject({ systemTurn: true, busy: false, canAnswerAsk: true });
+  act(() => result.current.turn.setDraft('append'));
+  await act(() => result.current.turn.send(target));
+  await waitFor(() => expect(result.current.turn.history.data?.pending).toHaveLength(1));
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    expectedTurnClock: 7n,
+    action: { case: 'input', value: { text: 'append' } },
+  });
+  expect(result.current.turn.history.data).toMatchObject({ activeMessageId: '', pending: [{ text: 'append' }] });
+  act(() => result.current.turn.stop?.());
+  await waitFor(() =>
+    expect(stop).toHaveBeenCalledWith(
+      { conversationId: session.conversationId, targetTurn: { revertClock: 2n, turnClock: 7n } },
+      expect.anything(),
+    ),
+  );
+  expect(watch).not.toHaveBeenCalled();
+});
+
+it('answers a form during a system turn without starting a message stream', async () => {
+  vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: { ...continuing, canAppend: true } }));
+  const send = vi.spyOn(chatClient, 'submitControl').mockImplementation(admit);
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.canAnswerAsk).toBe(true));
+  const answer = {
+    askId: 3n,
+    expectedRevertClock: 2n,
+    answers: { mode: create(QuestionAnswerSchema, { answers: ['Fast'] }) },
+  };
+  await act(() => result.current.turn.submitAskResponse(answer));
+  expect(send.mock.calls[0]?.[0]).toMatchObject({
+    expectedTurnClock: 7n,
+    action: { case: 'submitAskResponse', value: answer },
+  });
+  expect(watch).not.toHaveBeenCalled();
+});
+
+it('keeps the composer busy when an open system turn cannot append', async () => {
+  vi.spyOn(chatClient, 'getConversation').mockResolvedValue(page({ state: continuing }));
+  const send = vi.spyOn(chatClient, 'submitControl');
+  const watch = vi.spyOn(chatStreamClient, 'watchTurn');
+  const result = composer();
+  await waitFor(() => expect(result.current.turn.history.isSuccess).toBe(true));
+  expect(result.current.turn).toMatchObject({ systemTurn: true, busy: true, canAnswerAsk: false });
+  act(() => result.current.turn.setDraft('blocked'));
+  await act(() => result.current.turn.send(target));
+  expect(send).not.toHaveBeenCalled();
+  expect(watch).not.toHaveBeenCalled();
+});
 
 it('wait projection: a completed watch releases the message but retains the parked tool', async () => {
   const tool = { instanceId: 'wait-1', name: 'await_event', argumentsJson: '{"timeout":60}' };

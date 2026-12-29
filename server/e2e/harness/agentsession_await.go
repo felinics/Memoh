@@ -151,7 +151,7 @@ func (s *AwaitStack) CheckPublisher(browser Browser, actor, tenant string) {
 	}
 
 	active := s.snapshot(stream, func(st *agentsessionv1.ConversationState) bool {
-		return st.GetTurnOpen() && st.GetTurnClock() > clock
+		return st.GetTurnOpen() && st.GetTurnClock() > clock && st.GetCanAppend()
 	})
 	s.checkSystemTurn(active)
 	close(s.release)
@@ -319,8 +319,8 @@ func (s *AwaitStack) checkSystemTurn(active *agentsessionv1.ConversationState) {
 	resp, err := s.observe.GetConversationState(s.rpc(), &agentsessionv1.GetConversationStateRequest{ConversationId: s.conversation.String()})
 	assertAwaitObservation(s.t, "GetConversationState", Must(s.t, resp, err))
 	for _, state := range []*agentsessionv1.ConversationState{active, resp.GetState()} {
-		if !state.GetTurnOpen() || state.GetActiveMessageId() != "" || state.GetCanAppend() {
-			s.t.Fatalf("system turn exposed as a customer turn: %v", state)
+		if !state.GetTurnOpen() || state.GetActiveMessageId() != "" || !state.GetCanAppend() {
+			s.t.Fatalf("expected an appendable system turn without a message stream: %v", state)
 		}
 	}
 	_, err = s.chat.StopTurn(s.rpc(), &agentsessionv1.StopTurnRequest{

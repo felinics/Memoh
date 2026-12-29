@@ -15,7 +15,91 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
+
+func TestSystemExecutionWaitFollowUp(t *testing.T) {
+	ctx := t.Context()
+	pool, st, key, timer, parked := seedClosedAwait(t, nil)
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	timeout, err := turncontrol.NewAwaitTimeoutControl(timer.InstanceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admitHandoffControl(ctx, t, turns, key, timeout)
+	first := acquireHandoffTurn(t, pool, st, turns, key)
+	first.now = func() time.Time { return *timer.TimeoutAt }
+	if ready, startErr := first.startExecution(ctx, first.controls()); startErr != nil || !ready || first.scope != store.ScopeSystem {
+		t.Fatalf("system wake: ready=%t err=%v", ready, startErr)
+	}
+	form := &op.CreateAskCommand{
+		ExpectedRevertClock: first.session.RevertClock,
+		Form:                op.AskForm{Questions: []op.AskQuestion{{ID: "region", Question: "Which region?"}}},
+	}
+	if err = first.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+		return first.store.CreateAskLocked(c, tx, current, uuid.NewV7().String(), form)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	start := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"date","name":"Check time","yield_time_ms":30000}`)
+	wait, err := reserveExecutionChecked(start, time.Now().UTC().Truncate(time.Microsecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait.WorkspaceID, wait.Kind = testWorkspace, domain.PendingCallKindAwaitExecution
+	calls := []domain.PendingToolCall{wait}
+	if err = first.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+		_, appendErr := first.store.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{
+			TenantID: key.TenantID, SessionID: key.SessionID, Fence: current.Fence(),
+			Commits: []store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: calls}}},
+		})
+		return appendErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	turns.SetWaitScheduler(func(context.Context, store.TurnKey, []domain.PendingToolCall) error { return nil })
+	if ok, parkErr := turns.Park(ctx, first.lease, calls); parkErr != nil || !ok {
+		t.Fatalf("park: %t, %v", ok, parkErr)
+	}
+	answer := &op.AnswerCommand{
+		AskID: 1, ExpectedRevertClock: first.session.RevertClock, ExpectedTurnClock: first.session.TurnClock,
+		Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"region": {UserNote: new("North")}}},
+	}
+	entry := askLimitControl(t, first.session, turncontrol.Input{Predecessor: first.messageID, Answer: answer})
+	if ok, admitErr := turns.AdmitControl(ctx, key, first.messageID, entry); admitErr != nil || !ok {
+		t.Fatalf("admit answer: %t, %v", ok, admitErr)
+	}
+	next := acquireHandoffTurn(t, pool, st, turns, key)
+	if ready, startErr := next.startExecution(ctx, next.controls()); startErr != nil || !ready {
+		t.Fatalf("take over wait: ready=%t err=%v", ready, startErr)
+	}
+	view := next.controls()
+	if view.Scope != store.ScopeSystem || view.MessageID != first.messageID || len(view.Pending) != 1 ||
+		next.session.SystemOriginTurnClock == nil || *next.session.SystemOriginTurnClock != parked.TurnClock ||
+		next.knownState == nil || !turncontrol.HasExecutionWait(*next.knownState) {
+		t.Fatal("lost the system owner, pending answer or original execution wait")
+	}
+	if err = next.consume(ctx, nil, view.Pending[0], *next.knownState); err != nil {
+		t.Fatal(err)
+	}
+	if err = next.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
+		done, checkErr := next.store.CheckAskSource(c, tx, current, entry.MessageID, answer)
+		if checkErr != nil || !done || current.TurnClock != next.session.TurnClock {
+			t.Fatalf("answer not committed under the takeover fence: %v", checkErr)
+		}
+		state, readErr := turncontrol.StateAtHeadLocked(c, next.store, tx, current)
+		if readErr != nil || len(state.PendingCalls) != 0 || !state.CanRequestLLM() {
+			t.Fatalf("answer did not settle the wait: %+v, %v", state, readErr)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := turns.Read(ctx, key, entry.MessageID, "")
+	if err != nil || page.StreamID != entry.MessageID || page.Result == nil || *page.Result != (store.TurnResult{}) || len(page.Frames) != 0 {
+		t.Fatalf("expected only the answer receipt: %+v, %v", page, err)
+	}
+}
 
 func TestExecutionAskAcrossPark(t *testing.T) {
 	t.Run("before_release", func(t *testing.T) { checkExecutionAsk(t, true, false) })

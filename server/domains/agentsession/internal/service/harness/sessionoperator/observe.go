@@ -290,19 +290,18 @@ func (o *observer) readConversation(ctx context.Context, id public.SessionID, re
 	if err := o.svc.requireStorage(); err != nil {
 		return op.Conversation{}, err
 	}
-	snapParams := o.turnSnapshotParams(id, live)
+	snapParams := o.turnSnapshotParams(id)
 	if !withHistory && len(req.CheckMessageIDs) == 0 {
 		return o.readConversationStateOnly(ctx, snapParams, req.ExpectedRevertClock, live)
 	}
 	return o.readConversationPage(ctx, snapParams, req, live, withHistory)
 }
 
-func (o *observer) turnSnapshotParams(id public.SessionID, live store.TurnSnapshot) store.TurnSnapshotParams {
+func (o *observer) turnSnapshotParams(id public.SessionID) store.TurnSnapshotParams {
 	return store.TurnSnapshotParams{
-		TenantID:         o.tenant,
-		SessionID:        id,
-		IncludeSettings:  true,
-		OpeningMessageID: appendOwner(live),
+		TenantID:        o.tenant,
+		SessionID:       id,
+		IncludeSettings: true,
 	}
 }
 
@@ -397,25 +396,10 @@ func activeTarget(live store.TurnSnapshot) string {
 	return live.MessageID
 }
 
-// Only Ack sets MessageID. Joined inputs keep the opening message as owner,
-// even after a completed response. A control can own a turn but is not input.
-func appendOwner(live store.TurnSnapshot) string {
-	if live.Cancel != nil || live.Scope == store.ScopeSystem {
-		return ""
-	}
-	return turnview.CustomerMessageID(live.MessageID)
-}
-
+// Ack binds a turn to its owner. A system owner can accept input even
+// though it has no customer message to watch.
 func canAppend(snap store.TurnSnapshotResult, live store.TurnSnapshot) bool {
-	if !snap.Session.TurnOpen || snap.OpeningInput == nil || appendOwner(live) == "" {
-		return false
-	}
-	switch snap.OpeningInput.Payload.(type) {
-	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
-		return true
-	default:
-		return false
-	}
+	return snap.Session.TurnOpen && live.MessageID != "" && live.Cancel == nil
 }
 
 func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSnapshot) (op.Observation, error) {

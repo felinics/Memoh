@@ -155,6 +155,27 @@ describe('ChatAskForm', () => {
     expect(screen.getByRole('button', { name: m.chat_ask_submitted() }).hasAttribute('disabled')).toBe(true);
   });
 
+  it('keeps the answer locked only while its admitted delivery can still run', async () => {
+    const ask = create(PendingAskSchema, { askId: 1n, questions: [{ id: 'q', question: 'Your name' }] });
+    const onSubmit = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const card = (idle: boolean) => (
+      <PortalErrorProvider>
+        <ChatAskForm pendingAsks={[ask]} revertClock={1n} canSubmitSession idle={idle} onSubmit={onSubmit} />
+      </PortalErrorProvider>
+    );
+    const { rerender } = render(card(false));
+    const input = screen.getByLabelText(m.chat_ask_answerFor({ question: 'Your name' })) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Alice' } });
+    fireEvent.click(screen.getByRole('button', { name: m.chat_ask_submit() }));
+    await screen.findByRole('button', { name: m.chat_ask_submitted() });
+    expect(input.disabled).toBe(true);
+    rerender(card(true));
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe('Alice');
+    expect(screen.getByRole('alert').textContent).toBe(m.chat_control_failed());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('retains draft on failure, clears error on edit, and supports retry', async () => {
     const onSubmit = vi
       .fn<(submission: AskAnswerSubmission) => Promise<void>>()
