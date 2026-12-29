@@ -36,3 +36,26 @@ LEFT JOIN public.agent_session_commits AS p
  AND p.commit_index = head.commit_index AND p.part_index = head.part_index
 ORDER BY c.agent_session_id
 LIMIT sqlc.arg(row_limit)::int;
+
+-- name: FindExecutionOwner :one
+-- Locate the originating session that reserved this server-allocated execution ID.
+SELECT c.agent_session_id, c.commit_index, c.payload
+FROM public.agent_session_commits AS c
+WHERE c.tenant_id = sqlc.arg(tenant_id)
+  AND c.source_event_id = sqlc.arg(source_event_id)::text
+  AND starts_with(c.source_event_id, 'execution:')
+  AND c.commit_type = 'Snapshot.PendingTools'
+LIMIT 1;
+
+-- name: ListCompletedToolsAfter :many
+-- Read completed tools after a reserved execution start to determine whether the
+-- session has already absorbed a terminal execution phase.
+SELECT commit_index, part_index, payload
+FROM public.agent_session_commits
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND agent_session_id = sqlc.arg(agent_session_id)
+  AND commit_type = 'Work.CompletedTool'
+  AND commit_index > sqlc.arg(after_commit_index)::bigint
+  AND commit_index <= sqlc.arg(up_to_commit_index)::bigint
+ORDER BY commit_index ASC, part_index ASC
+LIMIT sqlc.arg(row_limit)::int;

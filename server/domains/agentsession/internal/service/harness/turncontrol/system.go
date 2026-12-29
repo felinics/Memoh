@@ -21,11 +21,14 @@ const (
 	SystemKindAwaitTimeout SystemControlKind = "await_timeout"
 	// SystemKindScheduleDelivery signals that a fired schedule occurrence is ready in PG.
 	SystemKindScheduleDelivery SystemControlKind = "schedule_delivery"
+	// SystemKindExecutionUpdated signals that a background script execution reached a terminal state.
+	SystemKindExecutionUpdated SystemControlKind = "execution_updated"
 
-	systemEventIDPrefix    = "sys:event:"
-	systemTimeoutIDPrefix  = "sys:timeout:"
-	systemScheduleIDPrefix = "sys:schedule:"
-	systemIDDigestBytes    = 16
+	systemEventIDPrefix     = "sys:event:"
+	systemTimeoutIDPrefix   = "sys:timeout:"
+	systemScheduleIDPrefix  = "sys:schedule:"
+	systemExecutionIDPrefix = "sys:exec:"
+	systemIDDigestBytes     = 16
 )
 
 // SystemControlKind classifies internal system controls queued in Redis.
@@ -39,6 +42,7 @@ type SystemControl struct {
 	AwaitTimeout     *AwaitTimeoutControl     `json:"await_timeout,omitzero"`
 	RecoveryResume   *RecoveryResumeControl   `json:"recovery_resume,omitzero"`
 	ScheduleDelivery *ScheduleDeliveryControl `json:"schedule_delivery,omitzero"`
+	ExecutionUpdated *ExecutionUpdatedControl `json:"execution_updated,omitzero"`
 }
 
 // EventReadyControl notifies the runner that a dynamic awaited event occurred for wait instanceID.
@@ -62,6 +66,17 @@ type AwaitTimeoutControl struct {
 type ScheduleDeliveryControl struct {
 	ScheduleID uuid.UUID `json:"schedule_id"`
 	FireSeq    int64     `json:"fire_seq"`
+}
+
+// ExecutionUpdatedControl notifies the owner session that a background execution
+// has a newly available terminal result to verify and commit.
+type ExecutionUpdatedControl struct {
+	InstanceID  string `json:"instance_id"`
+	DispatchID  string `json:"dispatch_id"`
+	WorkspaceID string `json:"workspace_id"`
+	ExecutionID string `json:"execution_id"`
+	EventID     string `json:"event_id"`
+	Name        string `json:"name,omitzero"`
 }
 
 // NewEventReadyControl validates and constructs a dynamic EventReady SystemControl.
@@ -119,6 +134,18 @@ func NewScheduleDeliveryControl(scheduleID uuid.UUID, fireSeq int64) (SystemCont
 	return ctrl, nil
 }
 
+// NewExecutionUpdatedControl validates and constructs an ExecutionUpdated SystemControl.
+func NewExecutionUpdatedControl(ctrl ExecutionUpdatedControl) (SystemControl, error) {
+	sc := SystemControl{
+		Kind:             SystemKindExecutionUpdated,
+		ExecutionUpdated: &ctrl,
+	}
+	if err := sc.Validate(); err != nil {
+		return SystemControl{}, err
+	}
+	return sc, nil
+}
+
 // EncodeSystemControl validates ctrl and encodes it into a deduplicated Redis TurnControl.
 func EncodeSystemControl(ctrl SystemControl) (store.TurnControl, domain.WakeupReason, error) {
 	reason, err := ctrl.WakeupReason()
@@ -173,9 +200,32 @@ func (c SystemControl) Validate() error {
 			return Invalid("system", apperr.ViolationConflict, "schedule_delivery control requires only schedule_delivery payload")
 		}
 		return c.ScheduleDelivery.validate()
+	case SystemKindExecutionUpdated:
+		if c.ExecutionUpdated == nil {
+			return Invalid("system", apperr.ViolationConflict, "execution_updated control requires only execution_updated payload")
+		}
+		return c.ExecutionUpdated.validate()
 	default:
 		return Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
+}
+
+func (c ExecutionUpdatedControl) validate() error {
+	for _, item := range []struct{ field, value string }{
+		{"instance_id", c.InstanceID},
+		{"dispatch_id", c.DispatchID},
+		{"workspace_id", c.WorkspaceID},
+		{"execution_id", c.ExecutionID},
+		{"event_id", c.EventID},
+	} {
+		if err := validateControlToken(item.field, item.value); err != nil {
+			return err
+		}
+	}
+	if c.Name != "" && !domain.IsValidToolTitle(c.Name) {
+		return Invalid("name", apperr.ViolationInvalidFormat, "name must be valid single-line text")
+	}
+	return nil
 }
 
 func (c EventReadyControl) validate() error {
@@ -215,6 +265,8 @@ func (c SystemControl) WakeupReason() (domain.WakeupReason, error) {
 		return domain.WakeupReasonRecovery, nil
 	case SystemKindScheduleDelivery:
 		return domain.WakeupReasonSteer, nil
+	case SystemKindExecutionUpdated:
+		return domain.WakeupReasonToolCompleted, nil
 	default:
 		return "", Invalid("system.kind", apperr.ViolationInvalidEnum, "unknown system control kind")
 	}
@@ -243,6 +295,9 @@ func (c SystemControl) payloadCount() int {
 	if c.ScheduleDelivery != nil {
 		n++
 	}
+	if c.ExecutionUpdated != nil {
+		n++
+	}
 	return n
 }
 
@@ -267,6 +322,12 @@ func (c SystemControl) controlID(raw []byte) string {
 		_, _ = h.Write([]byte{0})
 		_, _ = h.Write([]byte(strconv.FormatInt(c.ScheduleDelivery.FireSeq, 10)))
 		return systemScheduleIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
+	case SystemKindExecutionUpdated:
+		h := sha256.New()
+		_, _ = h.Write([]byte(c.ExecutionUpdated.ExecutionID))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(c.ExecutionUpdated.EventID))
+		return systemExecutionIDPrefix + hex.EncodeToString(h.Sum(nil)[:systemIDDigestBytes])
 	default:
 		// Recovery coalesces only identical durable frontiers.
 		digest := sha256.Sum256(raw)

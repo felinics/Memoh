@@ -22,10 +22,11 @@ type resultCheck func(workspace.ExecutionID, public.ExecutionResult, error) (exe
 func TestStopExecutionReservation(t *testing.T) {
 	t.Parallel()
 	id := newExecutionID()
-	args := fmt.Sprintf(`{"execution_id":%q}`, id)
+	args := fmt.Sprintf(`{"execution_id":%q,"name":"Stop script"}`, id)
 	for _, raw := range []string{
-		`{}`, `null`, `{"execution_id":null}`, `{"execution_id":1}`, `{"execution_id":""}`,
-		`{"execution_id":"` + testWorkspace + `"}`, `{"execution_id":"exec_00000000000000000000000000"}`,
+		`{}`, `null`, fmt.Sprintf(`{"execution_id":%q}`, id), fmt.Sprintf(`{"execution_id":%q,"name":""}`, id),
+		`{"execution_id":null,"name":"Stop"}`, `{"execution_id":1,"name":"Stop"}`, `{"execution_id":"","name":"Stop"}`,
+		`{"execution_id":"` + testWorkspace + `","name":"Stop"}`, `{"execution_id":"exec_00000000000000000000000000","name":"Stop"}`,
 	} {
 		if _, ok := reserveExecution(pendingExecution(domain.PendingCallKindStopExecution, raw), time.Now()); ok {
 			t.Errorf("accepted invalid stop: %s", raw)
@@ -36,7 +37,7 @@ func TestStopExecutionReservation(t *testing.T) {
 		`"yield_time_ms":1`, `"timeout":0`, `"offset":0`, `"stdout_offset":0`, `"stderr_offset":0`, `"signal":9`,
 		`"dispatch_id":"other"`, `"execution_id":"` + id + `"`,
 	} {
-		raw := fmt.Sprintf(`{"execution_id":%q,%s}`, id, extra)
+		raw := fmt.Sprintf(`{"execution_id":%q,"name":"Stop",%s}`, id, extra)
 		if _, ok := reserveExecution(pendingExecution(domain.PendingCallKindStopExecution, raw), time.Now()); ok {
 			t.Errorf("accepted extra stop field: %s", extra)
 		}
@@ -111,13 +112,13 @@ func TestStopExecutionWorkerHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	origin := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","yield_time_ms":0}`)
+	origin := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","name":"Print directory","yield_time_ms":0}`)
 	appendCalls(origin)
 	if err := first.prepareExecution(ctx, machine, origin); err != nil || start.ExecutionID.IsZero() {
 		t.Fatalf("start: %v", err)
 	}
-	request := pendingExecution(domain.PendingCallKindStopExecution, fmt.Sprintf(`{"execution_id":%q}`, start.ExecutionID))
-	sibling := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"unreserved"}`)
+	request := pendingExecution(domain.PendingCallKindStopExecution, fmt.Sprintf(`{"execution_id":%q,"name":"Stop pwd"}`, start.ExecutionID))
+	sibling := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"unreserved","name":"Unreserved script"}`)
 	sibling.CallID = "sibling"
 	appendCalls(request, sibling)
 	state, err := machine.State(ctx)

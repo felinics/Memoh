@@ -202,10 +202,7 @@ func (s *Operator) readSegments(ctx context.Context, r db.Reader, params store.L
 func workItemContent(payload domain.CommitPayload) op.ItemContent {
 	switch p := payload.(type) {
 	case domain.CompletedToolPayload:
-		return op.Tool{
-			InstanceID: p.Call.InstanceID, Name: p.Call.Name, ArgumentsJSON: string(p.Call.Arguments),
-			ResultJSON: string(p.Result.Output), IsError: p.Result.IsError,
-		}
+		return turnview.VisibleCompletedCall(p.Call, p.Result)
 	case domain.ProgressNotePayload:
 		if p.SystemNotice == domain.NoticeSystem {
 			return nil

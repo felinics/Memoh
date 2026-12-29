@@ -145,7 +145,7 @@ func orphanCall(deadline time.Time) domain.PendingToolCall {
 		Kind: domain.PendingCallKindAwaitExecution, Name: "spawn_script", CallID: uuid.NewV7().String(),
 		InstanceID: domain.NewToolInstanceID(), DispatchID: uuid.NewV7().String(), TimeoutAt: &deadline,
 		WorkspaceID: workspace.NewWorkspaceID().String(), ExecutionID: "exec_01jzj5f4esed2rrhxjb06pnpfm",
-		Arguments: []byte(`{"script":"pwd","yield_time_ms":30000}`),
+		Arguments: []byte(`{"script":"pwd","name":"Print directory","yield_time_ms":30000}`),
 	}
 }
 
@@ -280,7 +280,7 @@ func testExecutionWaitRecovery(t *testing.T, answer *op.AnswerCommand) {
 	resolver := authority.New(pools.App, st, turns)
 	request := executionRequestFor(t, lease, call)
 	intent, deliver, resolveErr := resolver.ResolveStart(ctx, request)
-	if resolveErr != nil || deliver == nil || deliver(ctx) != nil || intent.ActorID != actor || intent.Script != "pwd" || intent.Directory != "project" || len(intent.Env) != 0 || intent.DisplayName != "" {
+	if resolveErr != nil || deliver == nil || deliver(ctx) != nil || intent.ActorID != actor || intent.Script != "pwd" || intent.Directory != "project" || len(intent.Env) != 0 || intent.DisplayName != "Print directory" {
 		t.Fatalf("original start unavailable: %v", resolveErr)
 	}
 	if ok, err = turns.Relinquish(ctx, lease, true); err != nil || !ok {

@@ -205,6 +205,8 @@ type Tool struct {
 	InstanceID string
 	// Name identifies the tool requested by the model.
 	Name string
+	// Title is the sanitized, customer-visible single-line intent label for this invocation.
+	Title string `json:",omitzero"`
 	// ArgumentsJSON contains the invocation arguments encoded as JSON.
 	ArgumentsJSON string
 	// ResultJSON contains the JSON result, or is empty before settlement.

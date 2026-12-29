@@ -35,7 +35,7 @@ func TestApplyPatchStopDistinguishesUnsentSibling(t *testing.T) {
 	owned := st.WithLease(lease.Token)
 	first := domain.PendingToolCall{
 		Kind: domain.PendingCallKindApplyPatch, Name: "apply_patch", CallID: "first", InstanceID: domain.NewToolInstanceID(),
-		Arguments: []byte(`{"patch":"*** Begin Patch\n*** Add File: local.txt\n+private marker\n*** End Patch"}`),
+		Arguments: []byte(`{"name":"Add local file","patch":"*** Begin Patch\n*** Add File: local.txt\n+private marker\n*** End Patch"}`),
 	}
 	sibling := first
 	sibling.CallID, sibling.InstanceID = "second", domain.NewToolInstanceID()
@@ -109,7 +109,7 @@ func TestApplyPatchWorkerTakeover(t *testing.T) {
 			ackOpeningControl(ctx, t, turns, lease, message)
 			call := domain.PendingToolCall{
 				Kind: domain.PendingCallKindApplyPatch, Name: "apply_patch", CallID: "reused", InstanceID: domain.NewToolInstanceID(),
-				Arguments: []byte(fmt.Sprintf(`{"patch":%q}`, patch)),
+				Arguments: []byte(fmt.Sprintf(`{"name":"Update file","patch":%q}`, patch)),
 			}
 			after := appendOriginCall(ctx, t, pools.Worker, lease, call)
 			bound := call

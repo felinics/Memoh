@@ -64,6 +64,12 @@ func CancelTx(ctx context.Context, tx db.Tx, owned *store.Store, session domain.
 			} else {
 				result = UnknownInputResult(call.ExecutionID)
 			}
+		case domain.PendingCallKindStartExecution, domain.PendingCallKindAwaitExecution, domain.PendingCallKindAwaitEvent:
+			if call.ExecutionID != "" {
+				result = domain.CancelledExecutionResult(call.ExecutionID)
+			} else {
+				result = domain.ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)}
+			}
 		default:
 			result = domain.ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)}
 		}

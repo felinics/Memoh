@@ -379,6 +379,9 @@ func (t *turn) startSystemControl(ctx context.Context, head store.TurnControl, c
 	if ctrl.ScheduleDelivery != nil {
 		return t.startScheduleDelivery(ctx, head, *ctrl.ScheduleDelivery)
 	}
+	if ctrl.ExecutionUpdated != nil {
+		return t.startExecutionUpdated(ctx, head, *ctrl.ExecutionUpdated)
+	}
 	baseline, sess, state, err := t.loadSystemControlBaseline(ctx)
 	if err != nil {
 		return false, err

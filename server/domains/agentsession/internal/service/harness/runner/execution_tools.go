@@ -77,9 +77,10 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 	const executionProperty = `"execution_id":{"type":"string","minLength":1}`
 	const readProperties = executionProperty + `,
 					"offset":{"type":"integer","minimum":0,"maximum":9223372036854775807,"default":0}`
+	const nameProperty = `"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent in the conversation's language. Describe what this tool call is for; do not copy arguments, include secrets, or claim success."}`
 	var tools []llm.ToolDefinition
 	if caps.CanStart && caps.CanInspect && caps.CanReadOutput {
-		description := "Starts a shell command or script in a PTY in the bound workspace directory and assigns an `execution_id`. Waits up to `yield_time_ms` milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately) before returning status and available output without stopping the process."
+		description := "Starts a shell command or script in a PTY in the bound workspace directory and assigns an `execution_id`. Waits up to `yield_time_ms` milliseconds (default " + defaultStart + ", maximum " + maxStart + ", 0 returns immediately) before returning status and available output without stopping the process. When the script continues running in the background and `notify_on_exit` is true (the default), the session is automatically notified when it finishes; pass `notify_on_exit = false` for daemons or long-lived servers."
 		if caps.CLI {
 			description += " " + toolcli.ManagedHint(caps.CanAsk)
 		}
@@ -92,16 +93,17 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 					"script":{"type":"string","minLength":1},
 					"env":{"type":"object","additionalProperties":{"type":"string"}},
 					"yield_time_ms":{"type":"integer","minimum":0,"maximum":` + maxStart + `,"default":` + defaultStart + `},
-					"name":{"type":"string","description":"Optional public label. Do not include secrets."}
+					` + nameProperty + `,
+					"notify_on_exit":{"type":"boolean","default":true,"description":"Deliver a completion notification to this session when a background script exits. Defaults to true; pass false for daemons or servers."}
 				},
-				"required":["script"],"additionalProperties":false
+				"required":["script","name"],"additionalProperties":false
 			}`),
 		})
 	}
 	if caps.CanInspect && caps.CanReadOutput {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindAwaitEvent),
-			Description: "Wait asynchronously in one of two mutually exclusive forms: (1) event or timer wait with `message`, `timeout` in whole seconds, and optional `events`; or (2) workspace execution wait with `execution_id`, optional `offset`, and `yield_time_ms` (default " + defaultWait + ", maximum " + maxWait + ") to return status and available output without stopping the process.",
+			Description: "Wait asynchronously in one of two mutually exclusive forms (always pass a short, single-line `message` explaining what you are waiting for): (1) event or timer wait with `message`, `timeout` in whole seconds, and optional `events`; or (2) workspace execution wait with `message`, `execution_id`, optional `offset`, and `yield_time_ms` (default " + defaultWait + ", maximum " + maxWait + ") to return status and available output without stopping the process.",
 			Parameters: jsontext.Value(`{
 				"type":"object",
 				"properties":{
@@ -109,6 +111,7 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 					` + readProperties + `,
 					"yield_time_ms":{"type":"integer","minimum":1,"maximum":` + maxWait + `,"default":` + defaultWait + `}
 				},
+				"required":["message"],
 				"additionalProperties":false
 			}`),
 		})
@@ -118,23 +121,23 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 			Name:        string(domain.PendingCallKindReadOutput),
 			Description: "Read available PTY output immediately for an `execution_id` started in this session. Pass `next_offset` as `offset` to continue; a returned `offset` larger than requested indicates a gap. `data` is UTF-8 unless `encoding` is `base64`.",
 			Parameters: jsontext.Value(`{
-				"type":"object","properties":{` + readProperties + `},
-				"required":["execution_id"],"additionalProperties":false
+				"type":"object","properties":{` + readProperties + `,` + nameProperty + `},
+				"required":["execution_id","name"],"additionalProperties":false
 			}`),
 		})
 	}
-	return append(tools, executionControlTools(caps, executionProperty)...)
+	return append(tools, executionControlTools(caps, executionProperty, nameProperty)...)
 }
 
-func executionControlTools(caps public.WorkspaceCapabilities, executionProperty string) []llm.ToolDefinition {
+func executionControlTools(caps public.WorkspaceCapabilities, executionProperty, nameProperty string) []llm.ToolDefinition {
 	var tools []llm.ToolDefinition
 	if caps.CanWriteStdin {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindWriteStdin),
 			Description: "Write verbatim UTF-8 input to a running `execution_id` started in this session without appending a newline.",
 			Parameters: jsontext.Value(`{
-				"type":"object","properties":{` + executionProperty + `,"data":{"type":"string","minLength":1}},
-				"required":["execution_id","data"],"additionalProperties":false
+				"type":"object","properties":{` + executionProperty + `,"data":{"type":"string","minLength":1},` + nameProperty + `},
+				"required":["execution_id","data","name"],"additionalProperties":false
 			}`),
 		})
 	}
@@ -143,8 +146,8 @@ func executionControlTools(caps public.WorkspaceCapabilities, executionProperty 
 			Name:        string(domain.PendingCallKindStopExecution),
 			Description: "Request a stop for a running `execution_id` started in this session and return its current status without waiting or reading output.",
 			Parameters: jsontext.Value(`{
-				"type":"object","properties":{` + executionProperty + `},
-				"required":["execution_id"],"additionalProperties":false
+				"type":"object","properties":{` + executionProperty + `,` + nameProperty + `},
+				"required":["execution_id","name"],"additionalProperties":false
 			}`),
 		})
 	}

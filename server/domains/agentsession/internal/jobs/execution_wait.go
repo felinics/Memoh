@@ -30,6 +30,76 @@ type ExecutionWaitJobArgs struct {
 	Deadline    time.Time `json:"deadline,omitzero"`
 }
 
+// ExecutionOwnerNotifyJobArgs wakes the originating session when a background
+// script finishes after its spawn_script call has already returned.
+type ExecutionOwnerNotifyJobArgs struct {
+	TenantID    string `json:"tenant_id"`
+	SessionID   string `json:"session_id"`
+	InstanceID  string `json:"instance_id"`
+	DispatchID  string `json:"dispatch_id"`
+	WorkspaceID string `json:"workspace_id"`
+	ExecutionID string `json:"execution_id"`
+	EventID     string `json:"event_id"`
+	Name        string `json:"name,omitzero"`
+}
+
+// Kind keeps owner completion notifications distinct from active wait checks.
+func (ExecutionOwnerNotifyJobArgs) Kind() string { return "agentcore.execution.owner_notify" }
+
+// LogScope supplies the tenant without exposing the invocation.
+func (a ExecutionOwnerNotifyJobArgs) LogScope() (string, string) { return a.TenantID, "" }
+
+// InsertPolicy shares the isolated wakeup queue and deduplicates by full payload.
+func (ExecutionOwnerNotifyJobArgs) InsertPolicy() kerneljobs.InsertOpts {
+	return WakeupJobArgs{}.InsertPolicy()
+}
+
+func (a ExecutionOwnerNotifyJobArgs) validate() (uuid.UUID, public.SessionID, error) {
+	tenantID, err := uuid.Parse(a.TenantID)
+	if err != nil || tenantID == uuid.Nil() {
+		return uuid.Nil(), public.SessionID{}, errors.New("agentsession: invalid execution owner notify tenant_id")
+	}
+	sessionID, err := public.ParseSessionID(a.SessionID)
+	if err != nil {
+		return uuid.Nil(), public.SessionID{}, errors.New("agentsession: invalid execution owner notify session_id")
+	}
+	if _, err := workspace.ParseWorkspaceID(a.WorkspaceID); err != nil ||
+		!executionIDValid(a.ExecutionID) ||
+		strings.TrimSpace(a.InstanceID) == "" ||
+		strings.TrimSpace(a.DispatchID) == "" ||
+		strings.TrimSpace(a.EventID) == "" {
+		return uuid.Nil(), public.SessionID{}, errors.New("agentsession: invalid execution owner notify signal")
+	}
+	return tenantID, sessionID, nil
+}
+
+// RegisterExecutionOwnerNotifyWorker belongs only to the isolated session wakeup queue.
+func RegisterExecutionOwnerNotifyWorker(
+	reg *kerneljobs.Registry,
+	timeout time.Duration,
+	logger *slog.Logger,
+	notify func(context.Context, uuid.UUID, public.SessionID, ExecutionOwnerNotifyJobArgs) error,
+) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	kerneljobs.RegisterTask(reg, kerneljobs.TaskSpec[ExecutionOwnerNotifyJobArgs]{
+		Timeout:  timeout,
+		Recovery: kerneljobs.Recovery{Kind: kerneljobs.RecoveryOnDiscard},
+		Handle: func(ctx context.Context, job kerneljobs.Job[ExecutionOwnerNotifyJobArgs]) error {
+			tenantID, sessionID, err := job.Args.validate()
+			if err != nil {
+				return kerneljobs.Cancel(err)
+			}
+			return notify(ctx, tenantID, sessionID, job.Args)
+		},
+		OnDiscard: func(ctx context.Context, job kerneljobs.Job[ExecutionOwnerNotifyJobArgs], _ error) error {
+			logger.WarnContext(ctx, "discarded execution owner notify signal", slog.Int64("job_id", job.ID))
+			return nil
+		},
+	})
+}
+
 // Kind keeps deferred inspections distinct from immediate session wakeups.
 func (ExecutionWaitJobArgs) Kind() string { return "agentcore.execution.wait" }
 

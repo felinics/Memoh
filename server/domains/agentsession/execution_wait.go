@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -56,9 +57,9 @@ func (s executionSubscriber) enqueue(ctx context.Context, tx db.Tx, notice agent
 	st := store.New()
 	var after uuid.UUID
 	for {
-		waits, next, err := st.FindExecutionWaits(ctx, tx, tenant, notice.WorkspaceID, notice.ExecutionID, after)
-		if err != nil {
-			return err
+		waits, next, findErr := st.FindExecutionWaits(ctx, tx, tenant, notice.WorkspaceID, notice.ExecutionID, after)
+		if findErr != nil {
+			return findErr
 		}
 		if len(waits) != 0 {
 			items := make([]kerneljobs.BatchItem, len(waits))
@@ -67,15 +68,40 @@ func (s executionSubscriber) enqueue(ctx context.Context, tx db.Tx, notice agent
 				args.SessionID, args.InstanceID = wait.SessionID.String(), wait.InstanceID
 				items[i].Args = args
 			}
-			if _, err := s.queue.InsertManyTx(ctx, tx, items); err != nil {
-				return err
+			if _, insertErr := s.queue.InsertManyTx(ctx, tx, items); insertErr != nil {
+				return insertErr
 			}
 		}
 		if next == uuid.Nil() {
-			return nil
+			break
 		}
 		after = next
 	}
+	return s.enqueueOwnerNotify(ctx, tx, st, tenant, notice)
+}
+
+func (s executionSubscriber) enqueueOwnerNotify(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	tenant uuid.UUID,
+	notice agentjobs.ExecutionWaitJobArgs,
+) error {
+	owner, found, err := st.FindExecutionOwner(ctx, tx, tenant, notice.WorkspaceID, notice.ExecutionID)
+	if err != nil || !found || !owner.NotifyOnExit {
+		return err
+	}
+	_, err = s.queue.InsertTx(ctx, tx, agentjobs.ExecutionOwnerNotifyJobArgs{
+		TenantID:    notice.TenantID,
+		SessionID:   owner.SessionID.String(),
+		InstanceID:  owner.InstanceID,
+		DispatchID:  owner.DispatchID,
+		WorkspaceID: owner.WorkspaceID,
+		ExecutionID: owner.ExecutionID,
+		EventID:     notice.EventID,
+		Name:        owner.Name,
+	}, nil)
+	return err
 }
 
 func configureExecutionWaits(m *Module, turns *store.TurnStore, deps Dependencies) {
@@ -96,6 +122,79 @@ func registerExecutionWaitWorker(m *Module, reg *kerneljobs.Registry, wake domai
 	agentjobs.RegisterExecutionWaitWorker(reg, m.wakeupConfig.WakeupTimeout, m.logger, func(ctx context.Context, req domain.WakeupRequest, args agentjobs.ExecutionWaitJobArgs) error {
 		return m.wakeExecution(ctx, req, args, wake)
 	})
+	agentjobs.RegisterExecutionOwnerNotifyWorker(reg, m.wakeupConfig.WakeupTimeout, m.logger, func(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, args agentjobs.ExecutionOwnerNotifyJobArgs) error {
+		return m.notifyExecutionOwner(ctx, tenantID, sessionID, args)
+	})
+}
+
+// notifyExecutionOwner delivers a SystemKindExecutionUpdated control to the originating
+// session when a background script exits after its spawn_script call already settled.
+func (m *Module) notifyExecutionOwner(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, args agentjobs.ExecutionOwnerNotifyJobArgs) error {
+	if m.pool == nil || m.systemDelivery == nil {
+		return errors.New("agentsession: execution owner notifier is not configured")
+	}
+	snapshot, origin, eligible, err := m.loadExecutionOwnerStatus(ctx, tenantID, sessionID, args)
+	if turncontrol.MissingSession(err) {
+		return nil
+	}
+	if err != nil || !eligible {
+		return err
+	}
+	// If the session is currently starting or actively waiting on this exact execution,
+	// let that call settle first so we do not emit a duplicate background notice.
+	if slices.ContainsFunc(snapshot.State.PendingCalls, func(call domain.PendingToolCall) bool {
+		return call.ExecutionID == args.ExecutionID && call.WorkspaceID == args.WorkspaceID
+	}) {
+		return kerneljobs.Snooze(500 * time.Millisecond)
+	}
+	err = m.systemDelivery.DeliverExecutionUpdated(ctx, store.TurnKey{TenantID: tenantID, SessionID: sessionID}, turncontrol.ExecutionUpdatedControl{
+		InstanceID:  origin.InstanceID,
+		DispatchID:  origin.DispatchID,
+		WorkspaceID: origin.WorkspaceID,
+		ExecutionID: origin.ExecutionID,
+		EventID:     args.EventID,
+		Name:        origin.Name,
+	})
+	if errors.Is(err, store.ErrTurnConflict) {
+		return kerneljobs.Snooze(250 * time.Millisecond)
+	}
+	return err
+}
+
+func (m *Module) loadExecutionOwnerStatus(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	sessionID public.SessionID,
+	args agentjobs.ExecutionOwnerNotifyJobArgs,
+) (store.TurnSnapshotResult, store.ExecutionOwner, bool, error) {
+	st := store.New()
+	var (
+		snapshot store.TurnSnapshotResult
+		origin   store.ExecutionOwner
+		eligible bool
+	)
+	err := m.pool.WithinTenantRead(ctx, tenantID, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		snapshot, readErr = st.GetTurnSnapshot(ctx, r, store.TurnSnapshotParams{TenantID: tenantID, SessionID: sessionID})
+		if readErr != nil {
+			return readErr
+		}
+		var found bool
+		origin, found, readErr = st.FindSessionExecutionOrigin(ctx, r, snapshot.Session, args.WorkspaceID, args.ExecutionID)
+		if readErr != nil || !found || !matchesOwnerNotify(origin, args) {
+			return readErr
+		}
+		absorbed, readErr := st.IsExecutionNotifiedOrTerminal(ctx, r, snapshot.Session, origin.CommitIndex, origin.InstanceID, origin.ExecutionID)
+		if readErr == nil && !absorbed {
+			eligible = true
+		}
+		return readErr
+	})
+	return snapshot, origin, eligible, err
+}
+
+func matchesOwnerNotify(origin store.ExecutionOwner, args agentjobs.ExecutionOwnerNotifyJobArgs) bool {
+	return origin.NotifyOnExit && origin.InstanceID == args.InstanceID && origin.DispatchID == args.DispatchID
 }
 
 func (m *Module) wakeExecution(ctx context.Context, req domain.WakeupRequest, args agentjobs.ExecutionWaitJobArgs, wake domain.WakeupHandler) error {

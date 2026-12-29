@@ -219,7 +219,12 @@ func toObservedRecord(item sessionoperator.ObservedRecord) (*v1.ConversationReco
 func toObservedTools(tools []sessionoperator.ObservedTool) []*v1.ObservedTool {
 	items := make([]*v1.ObservedTool, 0, len(tools))
 	for _, tool := range tools {
-		items = append(items, &v1.ObservedTool{InstanceId: tool.InstanceID, Name: tool.Name, IsError: tool.IsError})
+		items = append(items, &v1.ObservedTool{
+			InstanceId: tool.InstanceID,
+			Name:       tool.Name,
+			Title:      tool.Title,
+			IsError:    tool.IsError,
+		})
 	}
 	return items
 }

@@ -63,7 +63,7 @@ func TestConversationProjectionAfterInputOrAnswer(t *testing.T) {
 		State:       domain.AgentState{PendingCalls: []domain.PendingToolCall{call}},
 		HasSettings: true,
 	}
-	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, ArgumentsJSON: string(call.Arguments)}
+	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name, ArgumentsJSON: string(call.Arguments)}
 	if got := turnview.VisibleCall(snap.State.PendingCalls[0]); got != want {
 		t.Fatalf("interactive pending tool: %+v", got)
 	}
@@ -73,7 +73,7 @@ func TestConversationProjectionAfterInputOrAnswer(t *testing.T) {
 			snap.OpeningInput = &domain.CommitRecord{Payload: opening}
 			state, err := persistedStateFromSnapshot(snap, live)
 			if err != nil || !state.TurnOpen || !state.CanAppend ||
-				!slices.Equal(state.Tools, []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name}}) {
+				!slices.Equal(state.Tools, []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name}}) {
 				t.Fatalf("opening %T, bound=%t: %+v, %v", opening, binding != nil, state, err)
 			}
 		}
@@ -89,7 +89,7 @@ func TestObservedToolRecordsOnlyExposeSummaries(t *testing.T) {
 	} {
 		record := observeRecord(domain.CommitRecord{CommitType: payload.CommitType(), Payload: payload})
 		_, completed := payload.(domain.CompletedToolPayload)
-		want := op.ObservedTool{InstanceID: call.InstanceID, Name: call.Name, IsError: completed}
+		want := op.ObservedTool{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name, IsError: completed}
 		if record == nil || record.Message != nil || !slices.Equal(record.Tools, []op.ObservedTool{want}) {
 			t.Fatalf("%T: expected only a tool summary, got %+v", payload, record)
 		}
@@ -229,7 +229,7 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		page.State.Settings.ThinkingBudgetTokens != 4096 || len(page.State.Tools) != 1 || page.State.Tools[0].InstanceID != call.InstanceID {
 		t.Fatalf("open turn without a queue owner: %+v, %v", page, err)
 	}
-	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, ArgumentsJSON: string(call.Arguments)}
+	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name, ArgumentsJSON: string(call.Arguments)}
 	if len(page.Items) != 4 || page.Items[2].Pos == nil || page.Items[2].Content != (op.UserMessage{MessageID: joined, Text: "B"}) ||
 		page.Items[3] != (op.Item{Content: want}) {
 		t.Fatalf("missing pending tool at the end of the latest page: %+v", page.Items)

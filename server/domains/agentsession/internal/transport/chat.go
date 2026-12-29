@@ -553,6 +553,7 @@ func toChatTool(call sessionoperator.Tool) *agentsessionv1.ChatTool {
 	out := &agentsessionv1.ChatTool{
 		InstanceId:    call.InstanceID,
 		Name:          call.Name,
+		Title:         call.Title,
 		ArgumentsJson: call.ArgumentsJSON,
 		ResultJson:    call.ResultJSON,
 		IsError:       call.IsError,

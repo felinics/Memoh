@@ -81,6 +81,8 @@ type ObservedTool struct {
 	InstanceID string
 	// Name identifies the requested tool.
 	Name string
+	// Title is the sanitized public single-line intent label, never raw arguments or results.
+	Title string
 	// IsError marks a failed result. Pending calls also have a false value.
 	IsError bool
 }

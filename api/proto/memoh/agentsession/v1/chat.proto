@@ -259,6 +259,8 @@ message ObservedTool {
   string instance_id = 1;
   string name = 2;
   bool is_error = 5;
+  // Public single-line intent label, never raw arguments or results.
+  string title = 6;
 }
 
 message ObservedSettings {
@@ -441,6 +443,8 @@ message ChatTool {
   bool is_error = 5;
   // Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
   google.protobuf.Timestamp timeout_at = 6;
+  // Sanitized single-line intent label for this invocation.
+  string title = 7;
 }
 
 // RevertConversationRequest truncates committed history after target_commit_index.

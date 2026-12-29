@@ -40,7 +40,11 @@ func observedUsage(p domain.ProviderRequestLogPayload) *op.ObservedUsage {
 func observedTools(calls []domain.PendingToolCall) []op.ObservedTool {
 	tools := make([]op.ObservedTool, 0, len(calls))
 	for _, call := range calls {
-		tools = append(tools, op.ObservedTool{InstanceID: call.InstanceID, Name: call.Name})
+		tools = append(tools, op.ObservedTool{
+			InstanceID: call.InstanceID,
+			Name:       call.Name,
+			Title:      domain.ToolTitleFromArguments(call.Name, call.Arguments),
+		})
 	}
 	return tools
 }
@@ -66,7 +70,12 @@ func observeRecord(record domain.CommitRecord) *op.ObservedRecord {
 	case domain.PendingToolsSnapshotPayload:
 		out.Tools = observedTools(p.Calls)
 	case domain.CompletedToolPayload:
-		out.Tools = []op.ObservedTool{{InstanceID: p.Call.InstanceID, Name: p.Call.Name, IsError: p.Result.IsError}}
+		out.Tools = []op.ObservedTool{{
+			InstanceID: p.Call.InstanceID,
+			Name:       p.Call.Name,
+			Title:      domain.ToolTitleFromArguments(p.Call.Name, p.Call.Arguments),
+			IsError:    p.Result.IsError,
+		}}
 	case domain.ResumePayload:
 		out.ResumeReason = op.ResumeReason(p.Reason)
 	}

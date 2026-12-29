@@ -81,11 +81,11 @@ func TestWorkspaceConnectToolSchema(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
 		t.Fatalf("unmarshal workspace_connect schema: %v", err)
 	}
-	if schema.Type != "object" || len(schema.Properties) != 2 || len(schema.Required) != 0 || schema.Additional == nil || *schema.Additional {
+	if schema.Type != "object" || len(schema.Properties) != 2 || len(schema.Required) != 1 || schema.Required[0] != "name" || schema.Additional == nil || *schema.Additional {
 		t.Fatalf("unexpected workspace_connect schema: %+v", schema)
 	}
 	if _, ok := schema.Properties["name"]; !ok {
-		t.Fatal("schema missing optional name property")
+		t.Fatal("schema missing required name property")
 	}
 	if _, ok := schema.Properties["workdir"]; !ok {
 		t.Fatal("schema missing optional workdir property")
@@ -97,7 +97,7 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 	tenant := uuid.NewV7()
 
 	// Without an issuer wired, returns a clear error directing to /settings/workspaces.
-	for _, raw := range []string{"", "   ", "{}", `{"name":"dev-mac","workdir":"/work"}`} {
+	for _, raw := range []string{`{"name":"dev-mac"}`, `{"name":"dev-mac","workdir":"/work"}`, ` { "name" : "Connect local workspace" } `} {
 		call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(raw)}
 		res := ordinaryToolResult(tenant, call)
 		if err := res.Validate(); err != nil || !res.IsError {
@@ -114,6 +114,11 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 
 	// Reject unknown fields and non-object JSON without echoing values.
 	for _, raw := range []string{
+		``,
+		`   `,
+		`{}`,
+		`{"name":""}`,
+		`{"name":"line1\nline2"}`,
 		`null`,
 		`[]`,
 		`"text"`,
@@ -122,6 +127,7 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 		`{"team":"tnt_01j00000000000000000000000"}`,
 		`{"user_code":"SECRET-CODE"}`,
 		`{"approve":true}`,
+		`{"name":"Connect","approve":true}`,
 	} {
 		call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(raw)}
 		res := ordinaryToolResult(tenant, call)
@@ -142,7 +148,7 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 		}
 	}
 
-	call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{}`)}
+	call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{"name":"Get connect command"}`)}
 	res := ordinaryToolResult(uuid.Nil(), call)
 	if err := res.Validate(); err != nil || !res.IsError {
 		t.Fatalf("nil tenant: expected error, got %+v err=%v", res, err)

@@ -80,14 +80,15 @@ type AwaitMeta struct {
 }
 
 type awaitResult struct {
-	Status     string         `json:"status"`
-	Timestamp  time.Time      `json:"timestamp"`
-	Events     []string       `json:"events"`
-	EventID    string         `json:"event_id,omitzero"`
-	OccurredAt *time.Time     `json:"occurred_at,omitzero"`
-	Payload    jsontext.Value `json:"payload,omitzero"`
-	Reason     string         `json:"reason,omitzero"`
-	Message    string         `json:"message,omitzero"`
+	Status      string         `json:"status"`
+	ExecutionID string         `json:"execution_id,omitzero"`
+	Timestamp   time.Time      `json:"timestamp"`
+	Events      []string       `json:"events"`
+	EventID     string         `json:"event_id,omitzero"`
+	OccurredAt  *time.Time     `json:"occurred_at,omitzero"`
+	Payload     jsontext.Value `json:"payload,omitzero"`
+	Reason      string         `json:"reason,omitzero"`
+	Message     string         `json:"message,omitzero"`
 }
 
 // Error implements error.
@@ -209,9 +210,9 @@ func parseAwaitMessageField(raw jsontext.Value) (string, error) {
 	if err := json.Unmarshal(raw, &msg); err != nil {
 		return "", newAwaitArgError(AwaitErrCodeInvalidMessage, awaitFieldMessage, "Field message must be a nonempty string.")
 	}
-	trimmed := strings.TrimSpace(msg)
-	if trimmed == "" {
-		return "", newAwaitArgError(AwaitErrCodeInvalidMessage, awaitFieldMessage, "Field message must be a nonempty string.")
+	trimmed, err := ValidateToolTitle(msg)
+	if err != nil {
+		return "", newAwaitArgError(AwaitErrCodeInvalidMessage, awaitFieldMessage, "Field message must be nonblank single-line text.")
 	}
 	return trimmed, nil
 }
@@ -383,16 +384,55 @@ func AwaitTimedOutResult(meta AwaitMeta, now time.Time) ToolResult {
 // AwaitInterruptedByUserResult reports a wait displaced by a new message.
 func AwaitInterruptedByUserResult(meta AwaitMeta, now time.Time) ToolResult {
 	return awaitResult{
-		Status: "interrupted", Timestamp: now.UTC(), Events: meta.EventIDs,
+		Status: string(SettlementInterrupted), Timestamp: now.UTC(), Events: meta.EventIDs,
 		Reason: "user_input", Message: "Wait interrupted by new user message.",
 	}.toolResult()
+}
+
+// ExecutionAwaitInterruptedByUserResult reports an execution wait displaced by a new user message
+// while preserving the allocated execution_id so the running script is never orphaned.
+func ExecutionAwaitInterruptedByUserResult(executionID string, now time.Time) ToolResult {
+	return awaitResult{
+		Status:      string(SettlementInterrupted),
+		ExecutionID: executionID,
+		Timestamp:   now.UTC(),
+		Reason:      "user_input",
+		Message:     "Wait interrupted by new user message. The script may still be running in the background.",
+	}.toolResult()
+}
+
+// CancelledExecutionResult records a cancelled execution start or wait while preserving
+// an already-allocated execution_id so the model and user can still track or stop it.
+func CancelledExecutionResult(executionID string) ToolResult {
+	if executionID == "" {
+		return ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)}
+	}
+	out, err := json.Marshal(struct {
+		ExecutionID string `json:"execution_id"`
+		Error       string `json:"error"`
+	}{
+		ExecutionID: executionID,
+		Error:       "Tool execution cancelled. The script may still be running in the background.",
+	})
+	if err != nil {
+		return ToolResult{IsError: true, Output: []byte(`"Tool execution cancelled."`)}
+	}
+	return ToolResult{IsError: true, Output: out}
 }
 
 // AwaitInterruptedBySiblingResult reports a wait displaced by another call's event.
 func AwaitInterruptedBySiblingResult(meta AwaitMeta, now time.Time) ToolResult {
 	return awaitResult{
-		Status: "interrupted", Timestamp: now.UTC(), Events: meta.EventIDs,
+		Status: string(SettlementInterrupted), Timestamp: now.UTC(), Events: meta.EventIDs,
 		Reason: "sibling_event_triggered", Message: "Another wait in this batch received an event.",
+	}.toolResult()
+}
+
+// AwaitInterruptedByExecutionResult reports a wait displaced by a background execution completion.
+func AwaitInterruptedByExecutionResult(meta AwaitMeta, now time.Time) ToolResult {
+	return awaitResult{
+		Status: string(SettlementInterrupted), Timestamp: now.UTC(), Events: meta.EventIDs,
+		Reason: "execution_updated", Message: "Wait interrupted by background script completion.",
 	}.toolResult()
 }
 

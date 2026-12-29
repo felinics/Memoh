@@ -122,6 +122,7 @@ type Module struct {
 	drainTimedOut          atomic.Bool
 	runner                 *runner.Runner
 	executionTurns         *store.TurnStore
+	systemDelivery         turncontrol.SystemDelivery
 	wakeupDrain            *kerneljobs.DrainStop
 	stopWakeupRunner       func(context.Context) error
 	metrics                *metrics.Recorder
@@ -288,6 +289,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		timeoutEnq = agentjobs.NewAwaitTimeoutEnqueuer(deps.WakeupEnqueuer)
 		completionRelayEnq = agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
 		systemDelivery = turncontrol.NewSystemDeliverer(turns, wakeups.Dispatch)
+		m.systemDelivery = systemDelivery
 	}
 	if deps.Worker {
 		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, systemDelivery, wakeupConfig)

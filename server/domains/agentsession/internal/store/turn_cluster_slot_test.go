@@ -160,6 +160,7 @@ func TestAllLuaScriptsPassRueidisClusterSlotCheck(t *testing.T) {
 		{name: "renewSnapshot", script: renew, suffixes: []string{":receipt:m1", ":stream:m1", ":system-receipt:m2"}},
 		{name: "verify", script: verify},
 		{name: "turnLease", script: turnLease},
+		{name: "executionOriginLease", script: executionOriginLease},
 		{name: "verifyRunning", script: verifyRunning},
 		{name: "verifyDispatch", script: verifyDispatch},
 		{name: "readStreamTail", script: readStreamTail, suffixes: []string{":receipt:m1", ":stream:m1"}},

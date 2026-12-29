@@ -36,7 +36,7 @@ func (capabilityConnector) WorkspaceCapabilities(context.Context, public.Binding
 // A zero-yield start settles without ever entering the execution wait index.
 func reserveOrigin(ctx context.Context, tx db.Tx, st *store.Store, session domain.Session) error {
 	call := domain.PendingToolCall{
-		Kind: domain.PendingCallKindStartExecution, Name: "spawn_script", Arguments: []byte(`{"script":"pwd","yield_time_ms":0}`),
+		Kind: domain.PendingCallKindStartExecution, Name: "spawn_script", Arguments: []byte(`{"script":"pwd","name":"Print directory","yield_time_ms":0}`),
 		CallID: "reused", InstanceID: domain.NewToolInstanceID(),
 	}
 	if _, err := st.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
@@ -419,14 +419,14 @@ func assertOriginOutput(t *testing.T, result domain.ToolResult, exit int32) {
 func originWait(fields string) domain.PendingToolCall {
 	return domain.PendingToolCall{
 		Kind: domain.PendingCallKindAwaitEvent, Name: "await_event", CallID: "reused", InstanceID: domain.NewToolInstanceID(),
-		Arguments: []byte(`{"execution_id":"` + waitExecution + `"` + fields + `}`),
+		Arguments: []byte(`{"execution_id":"` + waitExecution + `","message":"Wait for script"` + fields + `}`),
 	}
 }
 
 func originRead(execution string) domain.PendingToolCall {
 	return domain.PendingToolCall{
 		Kind: domain.PendingCallKindReadOutput, Name: "read_output", CallID: "reused", InstanceID: domain.NewToolInstanceID(),
-		Arguments: []byte(`{"execution_id":"` + execution + `","offset":3}`),
+		Arguments: []byte(`{"execution_id":"` + execution + `","name":"Read script output","offset":3}`),
 	}
 }
 

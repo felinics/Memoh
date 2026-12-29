@@ -365,7 +365,7 @@ func checkPatchDispatch(t *testing.T, pool db.TenantTransactor, turns *store.Tur
 	e.WorkerFence = lease.WorkerFence()
 	call := domain.PendingToolCall{
 		InstanceID: e.InstanceID, CallID: "c1", Name: "apply_patch", Kind: domain.PendingCallKindApplyPatch,
-		Arguments: []byte(`{"patch":"original\n"}`),
+		Arguments: []byte(`{"name":"Update file","patch":"original\n"}`),
 	}
 	bound := call
 	bound.WorkspaceID, bound.DispatchID = e.WorkspaceID.String(), e.DispatchID
@@ -553,7 +553,7 @@ func TestDispatchSlotClaimAndClear(t *testing.T) {
 	// Sequential write_stdin + unbound sibling: claim leaves commit_seq unchanged and keeps recheck valid.
 	writeCall := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "w1", Name: "write_stdin", Kind: domain.PendingCallKindWriteStdin,
-		Arguments: []byte(`{"execution_id":"` + executionID + `","data":"yes\n"}`),
+		Arguments: []byte(`{"execution_id":"` + executionID + `","name":"Confirm prompt","data":"yes\n"}`),
 	}
 	sibling := writeCall
 	sibling.InstanceID, sibling.CallID = domain.NewToolInstanceID(), "w2"
@@ -629,7 +629,7 @@ func TestDispatchSlotClaimAndClear(t *testing.T) {
 	// stop_execution shares the same one-shot claim and clears when settled unclaimed.
 	stopCall := domain.PendingToolCall{
 		InstanceID: domain.NewToolInstanceID(), CallID: "s1", Name: "stop_execution", Kind: domain.PendingCallKindStopExecution,
-		Arguments: []byte(`{"execution_id":"` + executionID + `"}`),
+		Arguments: []byte(`{"execution_id":"` + executionID + `","name":"Stop script"}`),
 	}
 	boundStop := stopCall
 	boundStop.WorkspaceID, boundStop.ExecutionID, boundStop.DispatchID = workspaceID, executionID, uuid.NewV7().String()

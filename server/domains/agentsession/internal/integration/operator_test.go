@@ -503,7 +503,7 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 	}
 	id := list.Items[0].ConversationID
 	query := op.ConversationRequest{ConversationID: id, CheckMessageIDs: []string{opening}}
-	wantTools := []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name}}
+	wantTools := []op.ObservedTool{{InstanceID: call.InstanceID, Name: call.Name, Title: domain.ToolTitleFromArguments(call.Name, call.Arguments)}}
 	_, err = svc.GetConversation(unscopedPAT, tenant, actor, query)
 	requireDenied(err)
 	page, err := svc.GetConversation(browser, tenant, actor, query)

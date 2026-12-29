@@ -318,7 +318,7 @@ func TestWorkItemContentAndAddWorkReasoning(t *testing.T) {
 		Call:   domain.ToolCall{InstanceID: "i1", CallID: "c1", Name: "run"},
 		Result: domain.ToolResult{Output: []byte(`"ok"`), IsError: true},
 	}
-	if got := workItemContent(tool); got != (op.Tool{InstanceID: "i1", Name: "run", ResultJSON: `"ok"`, IsError: true}) {
+	if got := workItemContent(tool); got != (op.Tool{InstanceID: "i1", Name: "run", Title: "run", ResultJSON: `"ok"`, IsError: true}) {
 		t.Fatalf("tool content = %#v", got)
 	}
 	if got := workItemContent(domain.ProgressNotePayload{Message: "note"}); got != op.Progress("note") {

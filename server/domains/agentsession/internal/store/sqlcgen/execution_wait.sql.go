@@ -11,6 +11,35 @@ import (
 	"uuid"
 )
 
+const findExecutionOwner = `-- name: FindExecutionOwner :one
+SELECT c.agent_session_id, c.commit_index, c.payload
+FROM public.agent_session_commits AS c
+WHERE c.tenant_id = $1
+  AND c.source_event_id = $2::text
+  AND starts_with(c.source_event_id, 'execution:')
+  AND c.commit_type = 'Snapshot.PendingTools'
+LIMIT 1
+`
+
+type FindExecutionOwnerParams struct {
+	TenantID      uuid.UUID
+	SourceEventID string
+}
+
+type FindExecutionOwnerRow struct {
+	AgentSessionID uuid.UUID
+	CommitIndex    int64
+	Payload        []byte
+}
+
+// Locate the originating session that reserved this server-allocated execution ID.
+func (q *Queries) FindExecutionOwner(ctx context.Context, db DBTX, arg FindExecutionOwnerParams) (FindExecutionOwnerRow, error) {
+	row := db.QueryRow(ctx, findExecutionOwner, arg.TenantID, arg.SourceEventID)
+	var i FindExecutionOwnerRow
+	err := row.Scan(&i.AgentSessionID, &i.CommitIndex, &i.Payload)
+	return i, err
+}
+
 const findExecutionWaits = `-- name: FindExecutionWaits :many
 WITH candidates AS MATERIALIZED (
     SELECT DISTINCT ON (w.agent_session_id) w.agent_session_id, w.commit_index, w.part_index
@@ -81,6 +110,60 @@ func (q *Queries) FindExecutionWaits(ctx context.Context, db DBTX, arg FindExecu
 	for rows.Next() {
 		var i FindExecutionWaitsRow
 		if err := rows.Scan(&i.AgentSessionID, &i.Instances, &i.TurnOpen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompletedToolsAfter = `-- name: ListCompletedToolsAfter :many
+SELECT commit_index, part_index, payload
+FROM public.agent_session_commits
+WHERE tenant_id = $1
+  AND agent_session_id = $2
+  AND commit_type = 'Work.CompletedTool'
+  AND commit_index > $3::bigint
+  AND commit_index <= $4::bigint
+ORDER BY commit_index ASC, part_index ASC
+LIMIT $5::int
+`
+
+type ListCompletedToolsAfterParams struct {
+	TenantID         uuid.UUID
+	AgentSessionID   uuid.UUID
+	AfterCommitIndex int64
+	UpToCommitIndex  int64
+	RowLimit         int32
+}
+
+type ListCompletedToolsAfterRow struct {
+	CommitIndex int64
+	PartIndex   int32
+	Payload     []byte
+}
+
+// Read completed tools after a reserved execution start to determine whether the
+// session has already absorbed a terminal execution phase.
+func (q *Queries) ListCompletedToolsAfter(ctx context.Context, db DBTX, arg ListCompletedToolsAfterParams) ([]ListCompletedToolsAfterRow, error) {
+	rows, err := db.Query(ctx, listCompletedToolsAfter,
+		arg.TenantID,
+		arg.AgentSessionID,
+		arg.AfterCommitIndex,
+		arg.UpToCommitIndex,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCompletedToolsAfterRow{}
+	for rows.Next() {
+		var i ListCompletedToolsAfterRow
+		if err := rows.Scan(&i.CommitIndex, &i.PartIndex, &i.Payload); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

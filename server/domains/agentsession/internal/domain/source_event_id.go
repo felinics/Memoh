@@ -16,6 +16,11 @@ func ControlFailureSourceID(id string) string {
 	return StopSourceID(CommitTypeCompletedFailure, ControlSourceID(id))
 }
 
+// ExecutionExitSourceID identifies the durable background execution completion notice.
+func ExecutionExitSourceID(executionID string) string {
+	return "execution_exit:" + executionID
+}
+
 // AdmissionSourceIDs lists the persisted sources that prevent reuse of a message ID.
 func AdmissionSourceIDs(id string) []string {
 	return []string{id, ControlSourceID(id), ProgressSourceID(id), ControlFailureSourceID(id)}

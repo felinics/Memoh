@@ -184,6 +184,7 @@ func VisibleCall(call domain.PendingToolCall) op.Tool {
 	out := op.Tool{
 		InstanceID:    call.InstanceID,
 		Name:          call.Name,
+		Title:         domain.ToolTitleFromArguments(call.Name, call.Arguments),
 		ArgumentsJSON: string(call.Arguments),
 	}
 	if call.IsAwaitCall() && call.TimeoutAt != nil && !call.TimeoutAt.IsZero() {
@@ -191,6 +192,18 @@ func VisibleCall(call domain.PendingToolCall) op.Tool {
 		out.TimeoutAt = &deadline
 	}
 	return out
+}
+
+// VisibleCompletedCall projects a persisted completed tool record for chat work views.
+func VisibleCompletedCall(call domain.ToolCall, result domain.ToolResult) op.Tool {
+	return op.Tool{
+		InstanceID:    call.InstanceID,
+		Name:          call.Name,
+		Title:         domain.ToolTitleFromArguments(call.Name, call.Arguments),
+		ArgumentsJSON: string(call.Arguments),
+		ResultJSON:    string(result.Output),
+		IsError:       result.IsError,
+	}
 }
 
 // VisibleSettledCall projects a completed tool call without transient pending timeout metadata.

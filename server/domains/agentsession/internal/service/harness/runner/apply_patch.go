@@ -25,8 +25,11 @@ func patchTool() llm.ToolDefinition {
 		Name:        string(domain.PendingCallKindApplyPatch),
 		Description: fmt.Sprintf(`Use the apply_patch tool to edit files relative to the bound workspace directory (at most %d UTF-8 bytes, no NUL). Start with *** Begin Patch and end with *** End Patch, each on its own line. Use *** Add File: path with + lines, *** Delete File: path, or *** Update File: path with optional *** Move to: path and change chunks (the first chunk may omit @@; later chunks start with @@ or @@ context, and may end with *** End of File). Prefix context with a space (or leave a blank line), removals with - and additions with +. Check each change result before continuing.`, patch.MaxInputBytes),
 		Parameters: jsontext.Value(`{
-			"type":"object","properties":{"patch":{"type":"string","minLength":1}},
-			"required":["patch"],"additionalProperties":false
+			"type":"object","properties":{
+				"patch":{"type":"string","minLength":1},
+				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent in the conversation's language. Describe what this patch changes; do not copy patch text, include secrets, or claim success."}
+			},
+			"required":["patch","name"],"additionalProperties":false
 		}`),
 	}
 }

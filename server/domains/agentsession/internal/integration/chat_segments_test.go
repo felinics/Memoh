@@ -87,7 +87,14 @@ func makeTool(callID, name, args, out string, isError bool) (domain.CompletedToo
 		Call:   domain.ToolCall{InstanceID: domain.NewToolInstanceID(), CallID: callID, Name: name, Arguments: jsontext.Value(args)},
 		Result: domain.ToolResult{Output: jsontext.Value(out), IsError: isError},
 	}
-	return p, op.Tool{InstanceID: p.Call.InstanceID, Name: name, ArgumentsJSON: args, ResultJSON: out, IsError: isError}
+	return p, op.Tool{
+		InstanceID:    p.Call.InstanceID,
+		Name:          name,
+		Title:         domain.ToolTitleFromArguments(name, jsontext.Value(args)),
+		ArgumentsJSON: args,
+		ResultJSON:    out,
+		IsError:       isError,
+	}
 }
 
 func checkPos(t *testing.T, label string, got, want *public.CommitPos) {

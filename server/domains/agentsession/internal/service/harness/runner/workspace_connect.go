@@ -20,7 +20,7 @@ import (
 
 const (
 	workspaceConnectToolName      = "workspace_connect"
-	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Supported optional fields: name, workdir."
+	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional field: workdir."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
 	workspaceConnectUnavailable   = "Direct connect command issuance is unavailable on this worker. Open /settings/workspaces and click Connect device to copy a one-line connect command."
 )
@@ -43,13 +43,14 @@ type workspaceConnectOutput struct {
 func workspaceConnectTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        workspaceConnectToolName,
-		Description: "Generate a single-use one-line command to enroll and connect a device to this session's team workspace. Optional arguments: name (workspace display name) and workdir (initial project directory on the target machine). Running the returned command on the target machine automatically registers the device, enables file access for the working directory, and connects the daemon without manual pairing codes.",
+		Description: "Generate a single-use one-line command to enroll and connect a device to this session's team workspace. Required argument: name (short single-line workspace display name / tool intent). Optional argument: workdir (initial project directory on the target machine). Running the returned command on the target machine automatically registers the device, enables file access for the working directory, and connects the daemon without manual pairing codes.",
 		Parameters: jsontext.Value(`{
 			"type":"object",
 			"properties":{
-				"name":{"type":"string","description":"Optional display name for the connected device."},
+				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line display name / intent for connecting the device."},
 				"workdir":{"type":"string","description":"Optional working directory on the target machine."}
 			},
+			"required":["name"],
 			"additionalProperties":false
 		}`),
 	}
@@ -143,7 +144,7 @@ func formatWorkspaceConnectError(err error) string {
 func parseWorkspaceConnectArgs(raw jsontext.Value) (workspaceConnectArgs, error) {
 	trimmed := jsontext.Value(bytes.TrimSpace(raw))
 	if len(trimmed) == 0 {
-		return workspaceConnectArgs{}, nil
+		return workspaceConnectArgs{}, errors.New("invalid arguments")
 	}
 	if !trimmed.IsValid() || trimmed.Kind() != '{' {
 		return workspaceConnectArgs{}, errors.New("invalid arguments")
@@ -152,6 +153,11 @@ func parseWorkspaceConnectArgs(raw jsontext.Value) (workspaceConnectArgs, error)
 	if err := json.Unmarshal(trimmed, &args, json.RejectUnknownMembers(true)); err != nil {
 		return workspaceConnectArgs{}, errors.New("invalid arguments")
 	}
+	name, err := domain.ValidateToolTitle(args.Name)
+	if err != nil {
+		return workspaceConnectArgs{}, errors.New("invalid arguments")
+	}
+	args.Name = name
 	return args, nil
 }
 

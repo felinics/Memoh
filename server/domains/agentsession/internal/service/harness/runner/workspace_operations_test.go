@@ -122,7 +122,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 	ctx, key := t.Context(), s.key
 	tenant, session := key.TenantID, key.SessionID
 	pool, st := s.pool, s.st
-	call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","yield_time_ms":30000}`)
+	call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","name":"Print directory","yield_time_ms":30000}`)
 	var sent public.ExecutionRequest
 	var currentFence string
 	var scheduled domain.PendingToolCall
@@ -245,7 +245,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 
 	// The provider reuses its call ID. Interrupt the separately reserved read,
 	// then require the next worker to use its original identity and cursors.
-	read := pendingExecution(domain.PendingCallKindReadOutput, `{"execution_id":"`+sent.ExecutionID.String()+`","offset":4}`)
+	read := pendingExecution(domain.PendingCallKindReadOutput, `{"execution_id":"`+sent.ExecutionID.String()+`","name":"Read remaining output","offset":4}`)
 	if err = third.locked(ctx, func(c context.Context, tx db.Tx, current domain.Session) error {
 		_, appendErr := third.store.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{TenantID: tenant, SessionID: session, Fence: current.Fence(), Commits: []store.CommitInput{{Payload: domain.PendingToolsSnapshotPayload{Calls: []domain.PendingToolCall{read}}}}})
 		return appendErr
@@ -345,12 +345,12 @@ func TestWriteStdinOneShotAndRecoveryNeverReplays(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	origin := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"cat","yield_time_ms":0}`)
+	origin := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"cat","name":"Start interactive cat","yield_time_ms":0}`)
 	appendCalls(origin)
 	if err := first.prepareExecution(ctx, machine, origin); err != nil || startReq.ExecutionID.IsZero() {
 		t.Fatalf("start: %v", err)
 	}
-	writeCall := pendingExecution(domain.PendingCallKindWriteStdin, fmt.Sprintf(`{"execution_id":%q,"data":"yes\n"}`, startReq.ExecutionID))
+	writeCall := pendingExecution(domain.PendingCallKindWriteStdin, fmt.Sprintf(`{"execution_id":%q,"name":"Send confirmation","data":"yes\n"}`, startReq.ExecutionID))
 	appendCalls(writeCall)
 	if _, lost := errors.AsType[handoff](first.prepareExecution(ctx, machine, writeCall)); !lost || writes != 1 || sentWrite.DispatchID == "" {
 		t.Fatalf("write_stdin handoff: writes=%d dispatch=%q", writes, sentWrite.DispatchID)

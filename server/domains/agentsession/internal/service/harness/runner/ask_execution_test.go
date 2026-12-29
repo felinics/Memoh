@@ -30,7 +30,7 @@ func checkExecutionAsk(t *testing.T, beforeRelease, withProgress bool) {
 	s := newWorkspaceSession(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"memoh ask create","yield_time_ms":30000}`)
+	call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"memoh ask create","name":"Ask user question","yield_time_ms":30000}`)
 	id := uuid.NewV7().String()
 	var sent public.ExecutionRequest
 	var inspections int

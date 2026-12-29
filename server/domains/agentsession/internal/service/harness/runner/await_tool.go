@@ -15,7 +15,7 @@ const eventAwaitProperties = `"events":{
 						"items":{"type":"string","minLength":1,"maxLength":256},
 						"description":"Optional canonical dynamic event identifiers. Omit or pass an empty array for a timer-only wait."
 					},
-					"message":{"type":"string","minLength":1,"description":"Briefly tell the user what you are waiting for."},
+					"message":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line reason for waiting, in the conversation's language. Do not copy arguments, include secrets, or predict the result."},
 					"timeout":{"type":"integer","minimum":1,"maximum":9223372036,"description":"Wait timeout duration in whole seconds."}`
 
 func eventAwaitTool() llm.ToolDefinition {

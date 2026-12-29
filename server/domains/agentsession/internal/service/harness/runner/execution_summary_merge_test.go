@@ -71,11 +71,11 @@ func checkExecutionMerges(t *testing.T, cases []executionMergeCase, tail public.
 			var pending domain.PendingToolCall
 			switch tc.kind {
 			case domain.PendingCallKindStartExecution:
-				pending = pendingExecution(tc.kind, `{"script":"pwd","yield_time_ms":0}`)
+				pending = pendingExecution(tc.kind, `{"script":"pwd","name":"Run pwd","yield_time_ms":0}`)
 			case domain.PendingCallKindAwaitExecution:
-				pending = pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","yield_time_ms":1}`)
+				pending = pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","name":"Run pwd","yield_time_ms":1}`)
 			case domain.PendingCallKindAwaitEvent:
-				pending = pendingExecution(tc.kind, fmt.Sprintf(`{"execution_id":%q,"yield_time_ms":1}`, newExecutionID()))
+				pending = pendingExecution(tc.kind, fmt.Sprintf(`{"execution_id":%q,"message":"Wait for pwd","yield_time_ms":1}`, newExecutionID()))
 			default:
 				t.Fatalf("unexpected pending call kind: %q", tc.kind)
 			}

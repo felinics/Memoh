@@ -87,9 +87,13 @@ func settleAwaitOnUserTx(
 	for i, call := range waits {
 		// Invalid metadata must not block user input.
 		meta, _ := domain.ExtractAwaitMeta(call)
+		result := domain.AwaitInterruptedByUserResult(meta, settledAt)
+		if call.IsExecutionAwait() && call.ExecutionID != "" {
+			result = domain.ExecutionAwaitInterruptedByUserResult(call.ExecutionID, settledAt)
+		}
 		settlements[i] = store.PendingToolSettlement{
 			ExpectedCall:   call,
-			Result:         domain.AwaitInterruptedByUserResult(meta, settledAt),
+			Result:         result,
 			SettlementKind: domain.SettlementInterrupted,
 		}
 	}

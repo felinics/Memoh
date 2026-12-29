@@ -19,6 +19,7 @@ type SystemDelivery interface {
 	DeliverEventReady(ctx context.Context, key store.TurnKey, ctrl EventReadyControl) error
 	DeliverAwaitTimeout(ctx context.Context, key store.TurnKey, ctrl AwaitTimeoutControl) error
 	DeliverScheduleDelivery(ctx context.Context, key store.TurnKey, ctrl ScheduleDeliveryControl) error
+	DeliverExecutionUpdated(ctx context.Context, key store.TurnKey, ctrl ExecutionUpdatedControl) error
 	DeliverSystemControl(ctx context.Context, key store.TurnKey, ctrl SystemControl) error
 }
 
@@ -67,6 +68,15 @@ func (d *SystemDeliverer) DeliverAwaitTimeout(ctx context.Context, key store.Tur
 // DeliverScheduleDelivery admits a fired schedule occurrence and dispatches a steer wakeup.
 func (d *SystemDeliverer) DeliverScheduleDelivery(ctx context.Context, key store.TurnKey, ctrl ScheduleDeliveryControl) error {
 	sc, err := NewScheduleDeliveryControl(ctrl.ScheduleID, ctrl.FireSeq)
+	if err != nil {
+		return err
+	}
+	return d.DeliverSystemControl(ctx, key, sc)
+}
+
+// DeliverExecutionUpdated admits a background execution completion control and dispatches a wakeup.
+func (d *SystemDeliverer) DeliverExecutionUpdated(ctx context.Context, key store.TurnKey, ctrl ExecutionUpdatedControl) error {
+	sc, err := NewExecutionUpdatedControl(ctrl)
 	if err != nil {
 		return err
 	}

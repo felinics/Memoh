@@ -26,14 +26,14 @@ const addPatch = `*** Begin Patch
 func TestPatchToolIsNotAnExecution(t *testing.T) {
 	t.Parallel()
 	tool := patchTool()
-	const schema = `{"type":"object","properties":{"patch":{"type":"string","minLength":1}},"required":["patch"],"additionalProperties":false}`
+	const schema = `{"type":"object","properties":{"patch":{"type":"string","minLength":1},"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent in the conversation's language. Describe what this patch changes; do not copy patch text, include secrets, or claim success."}},"required":["patch","name"],"additionalProperties":false}`
 	if tool.Name != "apply_patch" || !domain.JSONValuesEqualLossless(tool.Parameters, []byte(schema)) {
 		t.Fatalf("unexpected patch schema: %s", tool.Parameters)
 	}
 	if !strings.Contains(tool.Description, "1048576 UTF-8 bytes") || !strings.Contains(tool.Description, "no NUL") {
 		t.Fatalf("missing patch byte or text constraints: %s", tool.Description)
 	}
-	args, err := json.Marshal(map[string]string{"patch": addPatch})
+	args, err := json.Marshal(map[string]string{"name": "Add target file", "patch": addPatch})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestPatchToolIsNotAnExecution(t *testing.T) {
 		t.Fatal("bound patch must settle before inference without a wait or resume")
 	}
 	visible := turnview.VisibleCall(call)
-	if visible.ArgumentsJSON != string(call.Arguments) {
+	if visible.ArgumentsJSON != string(call.Arguments) || visible.Title != "Add target file" {
 		t.Fatal("lost authorized session arguments")
 	}
 	for _, index := range []int64{0, 1} {
@@ -58,7 +58,7 @@ func TestPatchToolIsNotAnExecution(t *testing.T) {
 		}
 		frame, err := turnview.EncodeFrame(op.Event{CommitIndex: index, Content: visible})
 		if err != nil || bytes.Contains(frame, []byte("private")) || !bytes.Contains(frame, []byte(call.InstanceID)) ||
-			!bytes.Contains(frame, []byte(tool.Name)) || (index != 0 && !bytes.Contains(frame, []byte("unknown"))) {
+			!bytes.Contains(frame, []byte(tool.Name)) || !bytes.Contains(frame, []byte("Add target file")) || (index != 0 && !bytes.Contains(frame, []byte("unknown"))) {
 			t.Fatal("invalid patch event or leaked patch body")
 		}
 	}

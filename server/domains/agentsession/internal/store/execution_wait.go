@@ -8,11 +8,13 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/rueidis"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
@@ -40,11 +42,13 @@ return 1
 	// before the lease is released must be consumed by this owner, not stranded
 	// behind a wakeup which might already have seen the lease.
 	parkExecution = rueidis.NewLuaScript(requireLease + `
-if redis.call("HGET", state, "current") ~= ARGV[2] or redis.call("HGET", state, "current_scope") ~= "client" then return -1 end
+local curScope = redis.call("HGET", state, "current_scope")
+if redis.call("HGET", state, "current") ~= ARGV[2] or (curScope ~= "client" and curScope ~= "system") then return -1 end
 ` + noPendingControls + `
 if redis.call("HEXISTS", state, "closing") == 1 then return -1 end
 local expires = tonumber(ARGV[3]) + ` + safetyTTLSeconds + `
-for _, k in ipairs({state, receipt, stream}) do
+local keys = curScope == "system" and {state, receipt} or {state, receipt, stream}
+for _, k in ipairs(keys) do
   refreshTTL(k)
   redis.call("EXPIREAT", k, expires, "GT")
 end
@@ -60,6 +64,175 @@ return 1
 type ExecutionWait struct {
 	SessionID  public.SessionID
 	InstanceID string
+}
+
+// ExecutionOwner identifies the session and reserved start call that created an execution.
+type ExecutionOwner struct {
+	SessionID    public.SessionID
+	CommitIndex  int64
+	InstanceID   string
+	DispatchID   string
+	WorkspaceID  string
+	ExecutionID  string
+	Name         string
+	NotifyOnExit bool
+}
+
+// FindExecutionOwner locates the session that reserved executionID in workspaceID.
+// Only a valid start reservation with matching workspace and execution IDs is returned.
+func (s *Store) FindExecutionOwner(ctx context.Context, r db.Reader, tenant uuid.UUID, workspaceID, executionID string) (ExecutionOwner, bool, error) {
+	if tenant == uuid.Nil() || workspaceID == "" || executionID == "" {
+		return ExecutionOwner{}, false, nil
+	}
+	row, err := s.q.FindExecutionOwner(ctx, raw.UnwrapReader(r), sqlcgen.FindExecutionOwnerParams{
+		TenantID:      tenant,
+		SourceEventID: executionSource(executionID),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ExecutionOwner{}, false, nil
+	}
+	if err != nil {
+		return ExecutionOwner{}, false, wrapStoreErr(ctx, err, "failed to find execution owner")
+	}
+	payload, err := domain.UnmarshalCommitPayload(domain.CommitTypeSnapshotPendingTools, row.Payload)
+	if err != nil {
+		return ExecutionOwner{}, false, err
+	}
+	snapshot, ok := payload.(domain.PendingToolsSnapshotPayload)
+	if !ok {
+		return ExecutionOwner{}, false, nil
+	}
+	owner, ok := extractExecutionOwner(public.SessionIDFromUUID(row.AgentSessionID), row.CommitIndex, snapshot, workspaceID, executionID, nil)
+	return owner, ok, nil
+}
+
+// FindSessionExecutionOrigin verifies that session owns the original start reservation
+// for executionID on the current revert clock and returns its notification policy.
+func (s *Store) FindSessionExecutionOrigin(ctx context.Context, r db.Reader, session domain.Session, workspaceID, executionID string) (ExecutionOwner, bool, error) {
+	origin, found, err := s.FindInput(ctx, r, session.TenantID, session.ID, executionSource(executionID))
+	if err != nil || !found {
+		return ExecutionOwner{}, false, err
+	}
+	if origin.CommitIndex > session.HeadCommitIndex {
+		return ExecutionOwner{}, false, nil
+	}
+	snapshot, ok := origin.Payload.(domain.PendingToolsSnapshotPayload)
+	if !ok {
+		return ExecutionOwner{}, false, nil
+	}
+	owner, ok := extractExecutionOwner(session.ID, origin.CommitIndex, snapshot, workspaceID, executionID, &session.RevertClock)
+	return owner, ok, nil
+}
+
+func extractExecutionOwner(
+	sessionID public.SessionID,
+	commitIndex int64,
+	snapshot domain.PendingToolsSnapshotPayload,
+	workspaceID, executionID string,
+	expectedRevertClock *int64,
+) (ExecutionOwner, bool) {
+	if snapshot.DispatchProof == "" || snapshot.StartInstanceID == "" {
+		return ExecutionOwner{}, false
+	}
+	if expectedRevertClock != nil && (snapshot.StartRevertClock == nil || *snapshot.StartRevertClock != *expectedRevertClock) {
+		return ExecutionOwner{}, false
+	}
+	for _, start := range snapshot.Calls {
+		if start.InstanceID != snapshot.StartInstanceID {
+			continue
+		}
+		if start.Kind != domain.PendingCallKindStartExecution || start.DispatchID == "" ||
+			start.WorkspaceID != workspaceID || start.ExecutionID != executionID || start.Validate() != nil {
+			return ExecutionOwner{}, false
+		}
+		meta, ok := domain.ParseSpawnScriptMeta(start.Arguments)
+		if !ok {
+			return ExecutionOwner{}, false
+		}
+		return ExecutionOwner{
+			SessionID:    sessionID,
+			CommitIndex:  commitIndex,
+			InstanceID:   start.InstanceID,
+			DispatchID:   start.DispatchID,
+			WorkspaceID:  start.WorkspaceID,
+			ExecutionID:  start.ExecutionID,
+			Name:         meta.Name,
+			NotifyOnExit: meta.NotifyOnExit,
+		}, true
+	}
+	return ExecutionOwner{}, false
+}
+
+// IsExecutionNotifiedOrTerminal reports whether the session has already committed either
+// a Work.Event.ExecutionUpdated notice for executionID or a terminal tool settlement for it.
+func (s *Store) IsExecutionNotifiedOrTerminal(
+	ctx context.Context,
+	r db.Reader,
+	session domain.Session,
+	originCommitIndex int64,
+	startInstanceID, executionID string,
+) (bool, error) {
+	if _, found, err := s.FindInput(ctx, r, session.TenantID, session.ID, domain.ExecutionExitSourceID(executionID)); err != nil || found {
+		return found, err
+	}
+	if originCommitIndex >= session.HeadCommitIndex {
+		return false, nil
+	}
+	const pageSize = 64
+	after := originCommitIndex
+	for after < session.HeadCommitIndex {
+		rows, err := s.q.ListCompletedToolsAfter(ctx, raw.UnwrapReader(r), sqlcgen.ListCompletedToolsAfterParams{
+			TenantID:         session.TenantID,
+			AgentSessionID:   session.ID.UUID(),
+			AfterCommitIndex: after,
+			UpToCommitIndex:  session.HeadCommitIndex,
+			RowLimit:         pageSize,
+		})
+		if err != nil {
+			return false, wrapStoreErr(ctx, err, "failed to inspect settled execution tools")
+		}
+		if len(rows) == 0 {
+			return false, nil
+		}
+		for _, row := range rows {
+			payload, err := domain.UnmarshalCommitPayload(domain.CommitTypeWorkCompletedTool, row.Payload)
+			if err != nil {
+				continue
+			}
+			completed, ok := payload.(domain.CompletedToolPayload)
+			if !ok {
+				continue
+			}
+			if completedToolAbsorbsExecutionExit(completed, startInstanceID, executionID) {
+				return true, nil
+			}
+			if row.CommitIndex > after {
+				after = row.CommitIndex
+			}
+		}
+		if len(rows) < pageSize {
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+func completedToolAbsorbsExecutionExit(completed domain.CompletedToolPayload, startInstanceID, executionID string) bool {
+	var report struct {
+		ExecutionID string                   `json:"execution_id"`
+		Phase       workspace.ExecutionPhase `json:"phase"`
+	}
+	_ = json.Unmarshal(completed.Result.Output, &report)
+	terminal := report.Phase == workspace.ExecutionPhaseFinished || report.Phase == workspace.ExecutionPhaseOutcomeUnknown
+	if completed.Call.InstanceID == startInstanceID {
+		// If spawn_script itself settled with a terminal phase or failed without
+		// leaving a running execution ID behind, no separate background notice is needed.
+		if terminal || (completed.Result.IsError && report.ExecutionID == "") {
+			return true
+		}
+		return false
+	}
+	return report.ExecutionID == executionID && terminal
 }
 
 // FindExecutionWaits returns one window of matches and the next session cursor.
@@ -130,7 +303,7 @@ func (s *TurnStore) Park(ctx context.Context, l TurnLease, calls []domain.Pendin
 	if err != nil {
 		return false, err
 	}
-	if !view.Running || view.MessageID == "" || view.Scope != ScopeClient {
+	if !canParkView(view) {
 		return false, ErrTurnLeaseLost
 	}
 	if len(view.Pending) > 0 || view.Cancel != nil {
@@ -139,7 +312,14 @@ func (s *TurnStore) Park(ctx context.Context, l TurnLease, calls []domain.Pendin
 	if err := s.scheduleWaits(ctx, l.TurnKey, calls); err != nil {
 		return false, err
 	}
+	if view.Scope == ScopeSystem {
+		return status(s.runSuffixes(ctx, l.TurnKey, parkExecution, []string{":system-receipt:" + view.MessageID}, l.Token, view.MessageID, strconv.FormatInt(last.Unix(), 10), member))
+	}
 	return status(s.run(ctx, l.TurnKey, parkExecution, view.MessageID, l.Token, view.MessageID, strconv.FormatInt(last.Unix(), 10), member))
+}
+
+func canParkView(view TurnSnapshot) bool {
+	return view.Running && view.MessageID != "" && (view.Scope == ScopeClient || view.Scope == ScopeSystem)
 }
 
 // A single elapsed deadline makes the batch runnable instead of parkable.

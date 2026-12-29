@@ -104,7 +104,7 @@ func (model *managedAskModel) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			fail("missing start tool or unexpected private input")
 			return
 		}
-		args := fmt.Sprintf(`{"script":%q,"name":"ask","yield_time_ms":30000}`, model.script)
+		args := fmt.Sprintf(`{"script":%q,"name":"ask","yield_time_ms":30000,"notify_on_exit":false}`, model.script)
 		_, _ = fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"ask_start","type":"function","function":{"name":"spawn_script","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n", args)
 	case 2:
 		if !model.checkAnswer(data) {
@@ -514,13 +514,14 @@ func (model *managedAskModel) checkAnswer(data []byte) bool {
 
 func managedAskInterrupted(content string) bool {
 	var report struct {
-		Status    string    `json:"status"`
-		Reason    string    `json:"reason"`
-		Timestamp time.Time `json:"timestamp"`
-		Events    []string  `json:"events"`
-		Message   string    `json:"message"`
+		Status      string    `json:"status"`
+		ExecutionID string    `json:"execution_id"`
+		Reason      string    `json:"reason"`
+		Timestamp   time.Time `json:"timestamp"`
+		Events      []string  `json:"events"`
+		Message     string    `json:"message"`
 	}
 	return json.Unmarshal([]byte(content), &report, json.RejectUnknownMembers(true)) == nil &&
-		report.Status == "interrupted" && report.Reason == "user_input" && !report.Timestamp.IsZero() &&
-		len(report.Events) == 0 && report.Message == "Wait interrupted by new user message."
+		report.Status == "interrupted" && report.ExecutionID != "" && report.Reason == "user_input" && !report.Timestamp.IsZero() &&
+		len(report.Events) == 0 && strings.HasPrefix(report.Message, "Wait interrupted by new user message.")
 }

@@ -43,12 +43,16 @@ func failExecutionWait(ctx context.Context, tx db.Tx, st *store.Store, session d
 			{Payload: domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonInterrupted, Message: notice}},
 		}
 	}
+	result := domain.ToolResult{IsError: true, Output: []byte(`{"error":"Execution wait interrupted; outcome unknown."}`)}
+	if expected.ExecutionID != "" {
+		result = domain.ToolResult{IsError: true, Output: []byte(`{"execution_id":"` + expected.ExecutionID + `","error":"Execution wait interrupted; outcome unknown."}`)}
+	}
 	_, err := st.SettlePendingTools(ctx, tx, store.SettlePendingToolsParams{
 		TenantID: session.TenantID, SessionID: session.ID, Fence: session.Fence(),
 		ExpectedMainTrackIndex: &session.MainTrackCommitIndex, TrailingCommits: tail,
 		Settlements: []store.PendingToolSettlement{{
 			ExpectedCall:   expected,
-			Result:         domain.ToolResult{IsError: true, Output: []byte(`{"error":"Execution wait interrupted; outcome unknown."}`)},
+			Result:         result,
 			SettlementKind: domain.SettlementInterrupted,
 		}},
 	})

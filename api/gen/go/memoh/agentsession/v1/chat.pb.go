@@ -2043,10 +2043,12 @@ func (x *ConversationState) GetCanAppend() bool {
 
 // No arguments, dispatch tickets, event identifiers or result payloads.
 type ObservedTool struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InstanceId    string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	IsError       bool                   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	InstanceId string                 `protobuf:"bytes,1,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	Name       string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	IsError    bool                   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
+	// Public single-line intent label, never raw arguments or results.
+	Title         string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2100,6 +2102,13 @@ func (x *ObservedTool) GetIsError() bool {
 		return x.IsError
 	}
 	return false
+}
+
+func (x *ObservedTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
 }
 
 type ObservedSettings struct {
@@ -3316,7 +3325,9 @@ type ChatTool struct {
 	ResultJson string `protobuf:"bytes,4,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
 	IsError    bool   `protobuf:"varint,5,opt,name=is_error,json=isError,proto3" json:"is_error,omitempty"`
 	// Authoritative UTC deadline for an unsettled wait invocation, absent once settled or for ordinary tools.
-	TimeoutAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=timeout_at,json=timeoutAt,proto3" json:"timeout_at,omitempty"`
+	TimeoutAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=timeout_at,json=timeoutAt,proto3" json:"timeout_at,omitempty"`
+	// Sanitized single-line intent label for this invocation.
+	Title         string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3391,6 +3402,13 @@ func (x *ChatTool) GetTimeoutAt() *timestamppb.Timestamp {
 		return x.TimeoutAt
 	}
 	return nil
+}
+
+func (x *ChatTool) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
 }
 
 // RevertConversationRequest truncates committed history after target_commit_index.
@@ -4155,12 +4173,13 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\flatest_usage\x18\x10 \x01(\v2$.memoh.agentsession.v1.ObservedUsageR\vlatestUsage\x12%\n" +
 	"\x0efailure_notice\x18\x11 \x01(\tR\rfailureNotice\x12\x1d\n" +
 	"\n" +
-	"can_append\x18\x12 \x01(\bR\tcanAppend\"\x80\x01\n" +
+	"can_append\x18\x12 \x01(\bR\tcanAppend\"\x96\x01\n" +
 	"\fObservedTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n" +
-	"\bis_error\x18\x05 \x01(\bR\aisErrorJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bawaitingR\n" +
+	"\bis_error\x18\x05 \x01(\bR\aisError\x12\x14\n" +
+	"\x05title\x18\x06 \x01(\tR\x05titleJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\bawaitingR\n" +
 	"timeout_at\"\xb9\x02\n" +
 	"\x10ObservedSettings\x12\x1f\n" +
 	"\vprovider_id\x18\x01 \x01(\tR\n" +
@@ -4277,7 +4296,7 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x13compaction_rejected\x18\x10 \x01(\v2-.memoh.agentsession.v1.ChatCompactionRejectedH\x00R\x12compactionRejected\x12E\n" +
 	"\n" +
 	"work_event\x18\x11 \x01(\v2$.memoh.agentsession.v1.ChatWorkEventH\x00R\tworkEventB\t\n" +
-	"\acontent\"\xdd\x01\n" +
+	"\acontent\"\xf3\x01\n" +
 	"\bChatTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x12\n" +
@@ -4287,7 +4306,8 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"resultJson\x12\x19\n" +
 	"\bis_error\x18\x05 \x01(\bR\aisError\x129\n" +
 	"\n" +
-	"timeout_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimeoutAt\"\xc0\x01\n" +
+	"timeout_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimeoutAt\x12\x14\n" +
+	"\x05title\x18\a \x01(\tR\x05title\"\xc0\x01\n" +
 	"\x19RevertConversationRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x122\n" +
 	"\x15expected_revert_clock\x18\x02 \x01(\x03R\x13expectedRevertClock\x12.\n" +

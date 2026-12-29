@@ -62,14 +62,17 @@ func (r *Resolver) ResolveStart(ctx context.Context, req public.ExecutionRequest
 
 func (r *Resolver) ResolveInspect(ctx context.Context, req public.ExecutionRequest) (uuid.UUID, func(context.Context) error, error) {
 	verified, err := r.verifyExecution(ctx, req, false)
-	if err != nil {
+	if err == nil {
+		actor, inspectErr := verified.inspect()
+		if inspectErr != nil {
+			return uuid.Nil(), nil, inspectErr
+		}
+		return actor, r.leaseCheck(verified.session, verified.owner, req.WorkerFence), nil
+	}
+	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindPermissionDenied {
 		return uuid.Nil(), nil, err
 	}
-	actor, err := verified.inspect()
-	if err != nil {
-		return uuid.Nil(), nil, err
-	}
-	return actor, r.leaseCheck(verified.session, verified.owner, req.WorkerFence), nil
+	return r.resolveOriginInspect(ctx, req)
 }
 
 func (r *Resolver) ResolveInput(ctx context.Context, req public.ExecutionRequest) (public.InputIntent, func(context.Context) error, error) {
@@ -137,6 +140,149 @@ func (r *Resolver) ClaimDispatch(ctx context.Context, inv public.Invocation) err
 	}
 	// A stop or handoff while waiting for the row lock forfeits the send.
 	return r.leaseCheck(verified.session, verified.owner, inv.WorkerFence)(ctx)
+}
+
+// resolveOriginInspect authorizes inspecting a settled background execution whose
+// original spawn_script reservation enabled notify_on_exit. Pending calls must still
+// pass the strict pending-invocation path above.
+func (r *Resolver) resolveOriginInspect(ctx context.Context, req public.ExecutionRequest) (uuid.UUID, func(context.Context) error, error) {
+	if r == nil || r.pool == nil || r.store == nil || r.turns == nil {
+		return uuid.Nil(), nil, apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "client authority is not configured")
+	}
+	if !req.Valid() {
+		return uuid.Nil(), nil, denied()
+	}
+	snapshot, owner, err := r.loadOriginInspectOwner(ctx, req)
+	if err != nil {
+		return uuid.Nil(), nil, authorityError(err)
+	}
+	if err := verifyOriginBinding(bindingFor(req.Invocation), owner, snapshot); err != nil {
+		return uuid.Nil(), nil, err
+	}
+	if err := r.verifyOriginLease(ctx, snapshot.Session.TurnOpen, owner); err != nil {
+		return uuid.Nil(), nil, authorityError(err)
+	}
+	return owner.ActorID, r.originLeaseCheck(snapshot.Session, owner, req.WorkerFence), nil
+}
+
+func (r *Resolver) loadOriginInspectOwner(ctx context.Context, req public.ExecutionRequest) (store.TurnSnapshotResult, store.TurnOwner, error) {
+	var (
+		snapshot store.TurnSnapshotResult
+		owner    store.TurnOwner
+	)
+	err := r.pool.WithinTenantRead(ctx, req.TenantID, func(ctx context.Context, reader db.Reader) error {
+		var readErr error
+		snapshot, readErr = r.store.GetTurnSnapshot(ctx, reader, store.TurnSnapshotParams{
+			TenantID: req.TenantID, SessionID: req.SessionID, IncludeSettings: true,
+		})
+		if readErr != nil {
+			return readErr
+		}
+		if hasPendingInstance(snapshot.State.PendingCalls, req.InstanceID) {
+			return denied()
+		}
+		origin, found, originErr := r.store.FindSessionExecutionOrigin(ctx, reader, snapshot.Session, req.WorkspaceID.String(), req.ExecutionID.String())
+		if originErr != nil {
+			return originErr
+		}
+		if !matchesInspectOrigin(origin, found, req) {
+			return denied()
+		}
+		owner, readErr = r.readOriginOwner(ctx, reader, snapshot.Session, req)
+		return readErr
+	})
+	return snapshot, owner, err
+}
+
+func (r *Resolver) readOriginOwner(ctx context.Context, reader db.Reader, session domain.Session, req public.ExecutionRequest) (store.TurnOwner, error) {
+	if session.TurnOpen {
+		return r.store.GetTurnOwner(ctx, reader, session, req.WorkerFence)
+	}
+	actorID, convID, err := r.store.ManagedAskOwner(ctx, reader, session)
+	if err != nil {
+		return store.TurnOwner{}, err
+	}
+	return store.NewOriginTurnOwner(req.TenantID, req.SessionID, actorID, convID, req.WorkerFence), nil
+}
+
+func hasPendingInstance(calls []domain.PendingToolCall, instanceID string) bool {
+	for _, call := range calls {
+		if call.InstanceID == instanceID {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesInspectOrigin(origin store.ExecutionOwner, found bool, req public.ExecutionRequest) bool {
+	return found && origin.NotifyOnExit && origin.InstanceID == req.InstanceID && origin.DispatchID == req.DispatchID
+}
+
+func verifyOriginBinding(req public.BindingRequest, owner store.TurnOwner, snapshot store.TurnSnapshotResult) error {
+	session := snapshot.Session
+	id, err := turncontrol.SessionID(session.TenantID, owner.ActorID, owner.ConversationID.String())
+	if err != nil || id != session.ID || session.ID != req.SessionID || session.TenantID != req.TenantID {
+		return denied()
+	}
+	settings, ok := snapshot.Settings.Payload.(domain.LlmSettingsSnapshotPayload)
+	if !snapshot.HasSettings || !ok || settings.Cwd == nil || settings.Cwd.Validate() != nil ||
+		settings.Cwd.EnvironmentID != req.WorkspaceID.String() || strings.ContainsRune(settings.Cwd.Path, 0) {
+		return denied()
+	}
+	return nil
+}
+
+func (r *Resolver) verifyOriginLease(ctx context.Context, turnOpen bool, owner store.TurnOwner) error {
+	if turnOpen {
+		return r.turns.VerifyTurnLease(ctx, owner)
+	}
+	return r.turns.VerifyExecutionOriginLease(ctx, owner)
+}
+
+func (r *Resolver) originLeaseCheck(session domain.Session, owner store.TurnOwner, workerFence string) func(context.Context) error {
+	fence := domain.Session{
+		TenantID: session.TenantID, ID: session.ID,
+		TurnClock: session.TurnClock, RevertClock: session.RevertClock, CommitSeq: session.CommitSeq,
+		TurnOpen: session.TurnOpen,
+	}
+	return func(ctx context.Context) error {
+		err := r.pool.WithinTenantRead(ctx, fence.TenantID, func(ctx context.Context, reader db.Reader) error {
+			return r.checkOriginFence(ctx, reader, fence, owner, workerFence)
+		})
+		if err != nil {
+			return authorityError(err)
+		}
+		return authorityError(r.verifyOriginLease(ctx, fence.TurnOpen, owner))
+	}
+}
+
+func (r *Resolver) checkOriginFence(ctx context.Context, reader db.Reader, fence domain.Session, owner store.TurnOwner, workerFence string) error {
+	if fence.TurnOpen {
+		current, err := r.store.GetTurnOwner(ctx, reader, fence, workerFence)
+		if err != nil {
+			return err
+		}
+		if current != owner {
+			return denied()
+		}
+		return nil
+	}
+	baseline, err := r.store.GetSessionBaseline(ctx, reader, fence.TenantID, fence.ID)
+	if err != nil {
+		return err
+	}
+	if !baseline.Exists || baseline.TurnOpen || baseline.TurnClock != fence.TurnClock ||
+		baseline.RevertClock != fence.RevertClock || baseline.CommitSeq != fence.CommitSeq {
+		return denied()
+	}
+	actorID, convID, err := r.store.ManagedAskOwner(ctx, reader, fence)
+	if err != nil {
+		return err
+	}
+	if actorID != owner.ActorID || convID != owner.ConversationID {
+		return denied()
+	}
+	return nil
 }
 
 func (r *Resolver) verifyExecution(ctx context.Context, req public.ExecutionRequest, requireOriginal bool) (verifiedInvocation, error) {

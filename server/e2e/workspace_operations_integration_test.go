@@ -830,17 +830,22 @@ func (m *workspaceOperationModel) arguments(reports []workspaceOperationReport) 
 	next := m.steps[len(reports)]
 	switch next.name {
 	case "apply_patch":
-		return fmt.Sprintf(`{"patch":%q}`, next.patch)
+		return fmt.Sprintf(`{"name":"apply patch","patch":%q}`, next.patch)
 	case "spawn_script":
 		return m.startArgs
 	}
 	last := reports[len(reports)-1]
 	args := fmt.Sprintf(`{"execution_id":%q`, last.ExecutionID)
 	if next.name == "stop_execution" {
-		return args + "}"
+		return args + `,"name":"stop check"}`
 	}
 	if next.name == "write_stdin" {
-		return fmt.Sprintf(`%s,"data":%q}`, args, next.data)
+		return fmt.Sprintf(`%s,"name":"send input","data":%q}`, args, next.data)
+	}
+	if next.name == "await_event" {
+		args += `,"message":"wait for check"`
+	} else {
+		args += `,"name":"read check output"`
 	}
 	if ms := next.yieldMS; ms != 0 {
 		args += fmt.Sprintf(`,"yield_time_ms":%d`, ms)

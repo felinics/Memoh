@@ -170,10 +170,14 @@ type ExecutionUpdatedPayload struct {
 	WorkspaceID string `json:"workspace_id"`
 	// ExecutionID identifies the attempt to recheck.
 	ExecutionID string `json:"execution_id"`
+	// Name optionally preserves the public intent label of the originating script.
+	Name string `json:"name,omitzero"`
 	// Status optionally records the observed execution phase.
 	Status string `json:"status,omitzero"`
 	// ExitCode is present only for a confirmed exit with a known code.
 	ExitCode *int32 `json:"exit_code,omitzero"`
+	// Signal is present only for a confirmed finished execution terminated by a signal.
+	Signal string `json:"signal,omitzero"`
 	// Output optionally carries bounded process output.
 	Output string `json:"output,omitzero"`
 	// Metadata optionally preserves additional result information.
@@ -728,8 +732,11 @@ func (p ExecutionUpdatedPayload) Validate() error {
 	if strings.TrimSpace(p.WorkspaceID) == "" || strings.TrimSpace(p.ExecutionID) == "" {
 		return errors.New("agentcore: execution update requires workspace_id and execution_id")
 	}
-	if p.ExitCode != nil && p.Status != "finished" {
-		return errors.New("agentcore: only a finished execution may have an exit_code")
+	if (p.ExitCode != nil || p.Signal != "") && p.Status != "finished" {
+		return errors.New("agentcore: only a finished execution may have an exit_code or signal")
+	}
+	if p.Name != "" && !IsValidToolTitle(p.Name) {
+		return errors.New("agentcore: execution update name must be valid single-line text")
 	}
 	return validateOptionalJSON("execution_updated.metadata", p.Metadata)
 }

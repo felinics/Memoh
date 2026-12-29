@@ -12,14 +12,26 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store/sqlcgen"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
 var turnLease = rueidis.NewLuaScript(leaseBinding + `
 if redis.call("HEXISTS", state, "current") == 0 or
-   redis.call("HGET", state, "current_scope") ~= "client" or
+   (redis.call("HGET", state, "current_scope") ~= "client" and redis.call("HGET", state, "current_scope") ~= "system") or
    redis.call("HEXISTS", state, "cancel") == 1 or
+   redis.call("HEXISTS", state, "closing") == 1 or
+   redis.call("PTTL", lease) <= 0 then return "" end
+local raw = redis.call("GET", lease)
+if not raw then return "" end
+local token = string.match(raw, "^([^%z]+)")
+if not token or raw ~= leaseValue(token) then return "" end
+return token
+`)
+
+var executionOriginLease = rueidis.NewLuaScript(leaseBinding + `
+if redis.call("HEXISTS", state, "cancel") == 1 or
    redis.call("HEXISTS", state, "closing") == 1 or
    redis.call("PTTL", lease) <= 0 then return "" end
 local raw = redis.call("GET", lease)
@@ -269,4 +281,28 @@ func (s *TurnStore) VerifyTurnLease(ctx context.Context, owner TurnOwner) error 
 		return ErrTurnLeaseLost
 	}
 	return nil
+}
+
+// VerifyExecutionOriginLease checks the live worker lease for inspecting a settled
+// background execution before a system turn has acknowledged a current owner.
+func (s *TurnStore) VerifyExecutionOriginLease(ctx context.Context, owner TurnOwner) error {
+	token, err := s.run(ctx, owner.key, executionOriginLease, "").ToString()
+	if err != nil {
+		return mapTurnErr(err)
+	}
+	if token == "" || hashLeaseToken(token) != owner.leaseHash {
+		return ErrTurnLeaseLost
+	}
+	return nil
+}
+
+// NewOriginTurnOwner constructs a TurnOwner fence for an origin-backed read when
+// the session turn is currently closed.
+func NewOriginTurnOwner(tenantID uuid.UUID, sessionID public.SessionID, actorID, conversationID uuid.UUID, workerFence string) TurnOwner {
+	return TurnOwner{
+		ActorID:        actorID,
+		ConversationID: conversationID,
+		key:            TurnKey{TenantID: tenantID, SessionID: sessionID},
+		leaseHash:      workerFence,
+	}
 }

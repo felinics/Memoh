@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
@@ -128,6 +129,9 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
 	if ctrl.ScheduleDelivery != nil {
 		return t.consumeScheduleDelivery(ctx, c, *ctrl.ScheduleDelivery)
+	}
+	if ctrl.ExecutionUpdated != nil {
+		return t.consumeExecutionUpdated(ctx, c, *ctrl.ExecutionUpdated, state)
 	}
 	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
 	if err != nil {
@@ -319,9 +323,14 @@ func settlesIndependently(code string, join bool) bool {
 // structured user_input outcome from the atomic settlement instead.
 func (t *turn) emitInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {
 	for _, call := range calls {
-		visible := turnview.VisibleSettledCall(call, domain.ToolResult{
+		res := domain.ToolResult{
 			IsError: true, Output: []byte(`"Await interrupted by new user message."`),
-		})
+		}
+		if call.IsExecutionAwait() && call.ExecutionID != "" {
+			res = domain.ExecutionAwaitInterruptedByUserResult(call.ExecutionID, time.Now().UTC())
+			res.IsError = true
+		}
+		visible := turnview.VisibleSettledCall(call, res)
 		if err := t.emit(ctx, op.Event{RequestIndex: t.toolRequestIndex(), CommitIndex: commitIndex, Content: visible}); err != nil {
 			return err
 		}

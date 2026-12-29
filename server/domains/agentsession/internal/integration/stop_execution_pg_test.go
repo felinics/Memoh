@@ -76,7 +76,7 @@ func openWorkspaceSession(ctx context.Context, t *testing.T, pool *db.Pool, turn
 func pendingStop() domain.PendingToolCall {
 	return domain.PendingToolCall{
 		Kind: domain.PendingCallKindStopExecution, Name: "stop_execution", CallID: "reused", InstanceID: domain.NewToolInstanceID(),
-		Arguments: []byte(`{"execution_id":"` + waitExecution + `"}`),
+		Arguments: []byte(`{"execution_id":"` + waitExecution + `","name":"Stop script"}`),
 	}
 }
 

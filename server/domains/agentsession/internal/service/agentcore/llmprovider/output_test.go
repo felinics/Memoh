@@ -117,7 +117,7 @@ func TestWorkspaceCallsRequireRequestOffer(t *testing.T) {
 	}
 	patch := llm.ToolCallItem{
 		ID: "item", CallID: "p", Name: "apply_patch", Signature: "sig",
-		Arguments: jsontext.Value(`{"patch":"*** Begin Patch\n*** Add File: a\n+private\n*** End Patch"}`),
+		Arguments: jsontext.Value(`{"name":"Add file a","patch":"*** Begin Patch\n*** Add File: a\n+private\n*** End Patch"}`),
 	}
 	available = []llm.ToolDefinition{{Name: patch.Name}}
 	if _, calls, err := s.collectOutput([]llm.InputItem{patch}, llm.FinishReasonToolCalls); err == nil || len(calls) != 0 || strings.Contains(err.Error(), "private") {
@@ -155,9 +155,11 @@ func TestPatchArgumentsSurviveStorageWithoutSubstitution(t *testing.T) {
 	tool := llm.ToolCallItem{CallID: "c1", Name: "apply_patch"}
 	limit := strings.Repeat("\u00e9", 1<<19)
 	for _, raw := range []string{
-		`{"patch":"before\u0000after"}`, `{"patch":"a","patch":"b"}`, `{"patch":`, `{"patch":"` + string([]byte{0xff}) + `"}`,
-		`{"patch":null}`, `{"patch":" \n"}`, `{"patch":"private","directory":"other"}`,
-		`{"patch":"` + limit + `x"}`,
+		`{"name":"Edit","patch":"before\u0000after"}`, `{"name":"Edit","patch":"a","patch":"b"}`, `{"name":"Edit","patch":`, `{"name":"Edit","patch":"` + string([]byte{0xff}) + `"}`,
+		`{"name":"Edit","patch":null}`, `{"name":"Edit","patch":" \n"}`, `{"name":"Edit","patch":"private","directory":"other"}`,
+		`{"name":"Edit","patch":"` + limit + `x"}`,
+		`{"patch":"*** Begin Patch\n*** Add File: a\n+ok\n*** End Patch"}`,
+		`{"name":"bad\ntitle","patch":"*** Begin Patch\n*** Add File: a\n+ok\n*** End Patch"}`,
 	} {
 		tool.Arguments = jsontext.Value(raw)
 		_, calls, err := s.collectOutput([]llm.InputItem{tool}, llm.FinishReasonToolCalls)
@@ -165,11 +167,11 @@ func TestPatchArgumentsSurviveStorageWithoutSubstitution(t *testing.T) {
 			t.Fatal("unsafe patch reached pending history")
 		}
 	}
-	tool.Arguments = jsontext.Value(`{"patch":"` + limit + `"}`)
+	tool.Arguments = jsontext.Value(`{"name":"Large edit","patch":"` + limit + `"}`)
 	if _, calls, err := s.collectOutput([]llm.InputItem{tool}, llm.FinishReasonToolCalls); err != nil || len(calls) != 1 {
 		t.Fatal("patch at the decoded byte limit was rejected")
 	}
-	tool.Arguments = jsontext.Value(`{"patch":"*** Begin Patch\n*** Add File: a\n+literal \\u0000\n*** End Patch"}`)
+	tool.Arguments = jsontext.Value(`{"name":"Literal escape","patch":"*** Begin Patch\n*** Add File: a\n+literal \\u0000\n*** End Patch"}`)
 	_, calls, err := s.collectOutput([]llm.InputItem{tool}, llm.FinishReasonToolCalls)
 	if err != nil || len(calls) != 1 || calls[0].Kind != domain.PendingCallKindApplyPatch || !reflect.DeepEqual(calls[0].Arguments, tool.Arguments) {
 		t.Fatal("literal escape changed before registration")

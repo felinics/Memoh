@@ -106,18 +106,19 @@ func TestExecutionWaitBounds(t *testing.T) {
 		raw  string
 		wait time.Duration
 	}{
-		{start, `{"script":"pwd"}`, 10 * time.Second},
-		{start, `{"script":"pwd","yield_time_ms":0}`, 0},
+		{start, `{"script":"pwd","name":"Print working directory"}`, 10 * time.Second},
+		{start, `{"script":"pwd","name":"Print working directory","yield_time_ms":0}`, 0},
+		{start, `{"script":"pwd","name":"Run background daemon","yield_time_ms":0,"notify_on_exit":false}`, 0},
 		{start, `{"script":"pwd","yield_time_ms":0,"name":"list","env":{"FOO":"bar"}}`, 0},
-		{start, `{"script":"pwd","yield_time_ms":1}`, time.Millisecond},
-		{start, `{"script":"pwd","yield_time_ms":30000}`, 30 * time.Second},
-		{wait, request + `}`, 30 * time.Second},
-		{wait, request + `,"yield_time_ms":1}`, time.Millisecond},
-		{wait, request + `,"yield_time_ms":1,"offset":7}`, time.Millisecond},
-		{wait, request + `,"yield_time_ms":5000}`, 5 * time.Second},
-		{wait, request + `,"yield_time_ms":300000}`, 5 * time.Minute},
-		{read, request + `}`, 0},
-		{read, request + `,"offset":9223372036854775807}`, 0},
+		{start, `{"script":"pwd","name":"Quick check","yield_time_ms":1}`, time.Millisecond},
+		{start, `{"script":"pwd","name":"Long check","yield_time_ms":30000}`, 30 * time.Second},
+		{wait, request + `,"message":"Wait for script"}`, 30 * time.Second},
+		{wait, request + `,"message":"Wait briefly","yield_time_ms":1}`, time.Millisecond},
+		{wait, request + `,"message":"Wait from offset","yield_time_ms":1,"offset":7}`, time.Millisecond},
+		{wait, request + `,"message":"Wait 5s","yield_time_ms":5000}`, 5 * time.Second},
+		{wait, request + `,"message":"Wait 5m","yield_time_ms":300000}`, 5 * time.Minute},
+		{read, request + `,"name":"Read script output"}`, 0},
+		{read, request + `,"name":"Read script tail","offset":9223372036854775807}`, 0},
 	} {
 		call := pendingExecution(tc.kind, tc.raw)
 		reserved, ok := reserveExecution(call, now)
@@ -196,11 +197,11 @@ func TestExecutionToolSchemas(t *testing.T) {
 		required   []string
 		properties int
 	}{
-		{domain.PendingCallKindStartExecution, 0, 30000, []string{"script"}, 4},
-		{domain.PendingCallKindAwaitEvent, 1, 300000, nil, 6},
-		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id"}, 2},
-		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "data"}, 2},
-		{domain.PendingCallKindStopExecution, 0, 0, []string{"execution_id"}, 1},
+		{domain.PendingCallKindStartExecution, 0, 30000, []string{"script", "name"}, 5},
+		{domain.PendingCallKindAwaitEvent, 1, 300000, []string{"message"}, 6},
+		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id", "name"}, 3},
+		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "data", "name"}, 3},
+		{domain.PendingCallKindStopExecution, 0, 0, []string{"execution_id", "name"}, 2},
 	} {
 		var schema struct {
 			Properties map[string]struct {
@@ -208,7 +209,7 @@ func TestExecutionToolSchemas(t *testing.T) {
 				MinLength            int               `json:"minLength"`
 				Minimum              *int64            `json:"minimum"`
 				Maximum              int64             `json:"maximum"`
-				Default              *int64            `json:"default"`
+				Default              any               `json:"default"`
 				AdditionalProperties map[string]string `json:"additionalProperties"`
 			} `json:"properties"`
 			Required   []string `json:"required"`
@@ -229,13 +230,15 @@ func TestExecutionToolSchemas(t *testing.T) {
 			t.Fatalf("%s yield_time_ms schema: %+v", tc.kind, schema)
 		}
 		if tc.kind == domain.PendingCallKindStartExecution {
-			if limit.Default == nil || *limit.Default != 10000 || schema.Properties["script"].Type != "string" || schema.Properties["env"].Type != "object" || schema.Properties["name"].Type != "string" {
+			if limit.Default != float64(10000) || schema.Properties["script"].Type != "string" || schema.Properties["env"].Type != "object" ||
+				schema.Properties["name"].Type != "string" || schema.Properties["name"].MinLength != 1 ||
+				schema.Properties["notify_on_exit"].Type != "boolean" || schema.Properties["notify_on_exit"].Default != true {
 				t.Fatalf("start schema: %+v", schema)
 			}
 			continue
 		}
 		if tc.kind == domain.PendingCallKindAwaitEvent {
-			if limit.Default == nil || *limit.Default != 30000 {
+			if limit.Default != float64(30000) {
 				t.Fatalf("await yield_time_ms schema: %+v", schema)
 			}
 			for _, key := range []string{"events", "message", "timeout"} {
@@ -248,16 +251,19 @@ func TestExecutionToolSchemas(t *testing.T) {
 			t.Fatalf("%s execution_id schema: %+v", tc.kind, schema)
 		}
 		if tc.kind == domain.PendingCallKindStopExecution {
+			if n := schema.Properties["name"]; n.Type != "string" || n.MinLength != 1 {
+				t.Fatalf("stop_execution name schema: %+v", schema)
+			}
 			continue
 		}
 		if tc.kind == domain.PendingCallKindWriteStdin {
-			if d := schema.Properties["data"]; d.Type != "string" || d.MinLength != 1 {
+			if d := schema.Properties["data"]; d.Type != "string" || d.MinLength != 1 || schema.Properties["name"].Type != "string" {
 				t.Fatalf("write_stdin data schema: %+v", schema)
 			}
 			continue
 		}
 		f := schema.Properties["offset"]
-		if f.Type != "integer" || f.Minimum == nil || *f.Minimum != 0 || f.Maximum != math.MaxInt64 || f.Default == nil || *f.Default != 0 {
+		if f.Type != "integer" || f.Minimum == nil || *f.Minimum != 0 || f.Maximum != math.MaxInt64 || f.Default != float64(0) {
 			t.Fatalf("%s offset schema: %+v", tc.kind, schema)
 		}
 	}
@@ -266,7 +272,7 @@ func TestExecutionToolSchemas(t *testing.T) {
 func TestExecutionReservationSurvivesRecovery(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
-	first := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"date","yield_time_ms":30000}`)
+	first := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"date","name":"Check current time","yield_time_ms":30000}`)
 	second := pendingExecution(first.Kind, string(first.Arguments))
 	a, ok := reserveExecution(first, now)
 	b, okB := reserveExecution(second, now)
@@ -378,11 +384,15 @@ func TestExecutionOutputSettlement(t *testing.T) {
 		{domain.PendingCallKindReadOutput, workspace.ExecutionPhaseFinished, new(int32(7)), false, false},
 		{domain.PendingCallKindReadOutput, workspace.ExecutionPhaseRunning, nil, false, false},
 	} {
-		call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd"}`)
+		call := pendingExecution(domain.PendingCallKindStartExecution, `{"script":"pwd","name":"Run pwd"}`)
 		var offset int64
 		if tc.kind == domain.PendingCallKindAwaitEvent || tc.kind == domain.PendingCallKindReadOutput {
 			offset = 5
-			call = pendingExecution(tc.kind, fmt.Sprintf(`{"execution_id":%q,"offset":5}`, id))
+			if tc.kind == domain.PendingCallKindAwaitEvent {
+				call = pendingExecution(tc.kind, fmt.Sprintf(`{"execution_id":%q,"message":"Wait for script","offset":5}`, id))
+			} else {
+				call = pendingExecution(tc.kind, fmt.Sprintf(`{"execution_id":%q,"name":"Read script output","offset":5}`, id))
+			}
 		}
 		call.Kind, call.ExecutionID = tc.kind, id.String()
 		result := public.ExecutionResult{ExecutionID: id, Phase: tc.phase, ExitCode: tc.exit}
@@ -421,7 +431,7 @@ func TestExecutionOutputSettlement(t *testing.T) {
 func TestExecutionOutputWithNUL(t *testing.T) {
 	t.Parallel()
 	id := workspace.NewExecutionID()
-	call := pendingExecution(domain.PendingCallKindReadOutput, fmt.Sprintf(`{"execution_id":%q,"offset":5}`, id))
+	call := pendingExecution(domain.PendingCallKindReadOutput, fmt.Sprintf(`{"execution_id":%q,"name":"Read binary output","offset":5}`, id))
 	call.ExecutionID = id.String()
 	result := public.OutputResult{Execution: public.ExecutionResult{ExecutionID: id, Phase: workspace.ExecutionPhaseRunning}, Output: public.ClientOutput{
 		Stdout: public.ClientOutputRange{Data: []byte("a\x00b"), Offset: 5, NextOffset: 8, Truncated: true},
@@ -475,7 +485,7 @@ func TestExecutionOutputRejectsInvalidEvidence(t *testing.T) {
 func TestExecutionReadRejectsUnverifiedOutput(t *testing.T) {
 	t.Parallel()
 	id := workspace.NewExecutionID()
-	call, ok := reserveExecution(pendingExecution(domain.PendingCallKindReadOutput, fmt.Sprintf(`{"execution_id":%q,"offset":4}`, id)), time.Now())
+	call, ok := reserveExecution(pendingExecution(domain.PendingCallKindReadOutput, fmt.Sprintf(`{"execution_id":%q,"name":"Read script output","offset":4}`, id)), time.Now())
 	call.WorkspaceID = testWorkspace
 	state := domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{call}}
 	if !ok || call.Validate() != nil || call.IsAwaitCall() || call.TimeoutAt != nil || needsRecovery(state, false) || state.CanPark(true) {
