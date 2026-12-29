@@ -11,6 +11,10 @@ func TestParseWorkspaceOriginValid(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]string{
+		"http://localhost:18080":         "http://localhost:18080",
+		"http://127.0.0.1:18080":         "http://127.0.0.1:18080",
+		"http://[::1]:18080":             "http://[::1]:18080",
+		"http://LOCALHOST:80/":           "http://localhost",
 		"https://memoh.example.com":      "https://memoh.example.com",
 		"HTTPS://MEMOH.EXAMPLE.COM:443/": "https://memoh.example.com",
 		"https://app.example.com:8443/":  "https://app.example.com:8443",
@@ -40,9 +44,9 @@ func TestParseWorkspaceOriginRejectsUnsafeInputs(t *testing.T) {
 		" https://memoh.example.com",
 		"https://memoh.example.com ",
 		"http://memoh.example.com",
-		"http://127.0.0.1:18080",
-		"http://localhost:18080",
-		"http://[::1]:18080",
+		"http://127.0.0.1.example:18080",
+		"http://localhost.example:18080",
+		"http://[::2]:18080",
 		"ws://memoh.example.com",
 		"ftp://memoh.example.com",
 		"javascript:alert(1)",

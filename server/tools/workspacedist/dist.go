@@ -15,14 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
+
+	"github.com/felinics/memoh/v2/cli/releasesource"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 	manifest   = "manifest.json"
 	request    = "payload.json"
 	metadata   = "build.json"
-	usage      = `usage: mise run workspace:dist -- prepare RELEASE GOOS GOARCH MANIFEST_HTTPS_URL ED25519_PUBLIC_KEY_BASE64 NEW_DIR
+	usage      = `usage: mise run workspace:dist -- prepare RELEASE GOOS GOARCH MANIFEST_URL ED25519_PUBLIC_KEY_BASE64 NEW_DIR
        Sign the exact bytes of NEW_DIR/payload.json externally with Ed25519.
        mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`
 )
@@ -73,13 +73,6 @@ func run(ctx context.Context, args []string) error {
 	default:
 		return errors.New(usage)
 	}
-}
-
-func validURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
-		u.Path != "" && u.Path != "/" && u.RawPath == "" && path.Clean(u.Path) == u.Path &&
-		!strings.ContainsAny(raw, "?#'\"\\") && strings.IndexFunc(raw, unicode.IsSpace) == -1
 }
 
 func (b build) validate() error {
@@ -172,8 +165,9 @@ func prepare(ctx context.Context, args [6]string) error {
 	number, goos, arch := args[0], args[1], args[2]
 	source, publicKey, dir := args[3], args[4], args[5]
 	n, err := strconv.ParseUint(number, 10, 64)
-	if err != nil || strconv.FormatUint(n, 10) != number || !validURL(source) {
-		return errors.New("expected a decimal release and an HTTPS manifest URL without credentials, query or fragment")
+	_, valid := releasesource.Parse(source)
+	if err != nil || strconv.FormatUint(n, 10) != number || !valid {
+		return errors.New("expected a decimal release and a manifest URL on HTTPS or loopback HTTP without credentials, query or fragment")
 	}
 	key, err := base64.StdEncoding.DecodeString(publicKey)
 	if err != nil || base64.StdEncoding.EncodeToString(key) != publicKey {
@@ -190,7 +184,14 @@ func prepare(ctx context.Context, args [6]string) error {
 	defer func() { _ = root.Close() }()
 	launcher, core := b.names()
 	flags := fmt.Sprintf(" -X %s.ManifestURL=%s -X %s.PublicKey=%s", releasePkg, source, releasePkg, publicKey)
-	if err := b.compile(ctx, root, "./daemon/launcher", launcher, flags); err != nil {
+	if err = b.compile(ctx, root, "./daemon/launcher", launcher, flags); err != nil {
+		return err
+	}
+	bin, err := root.ReadFile(launcher)
+	if err != nil {
+		return err
+	}
+	if err = root.WriteFile("bin/memoh"+path.Ext(launcher), bin, 0o700); err != nil {
 		return err
 	}
 	if err := b.compile(ctx, root, "./daemon/memohd", core, ""); err != nil {
@@ -305,6 +306,7 @@ func (b build) bundle(root *os.Root, raw, envelope []byte) error {
 	archive, err := pack([]entry{
 		{"bin/", 0o700, nil},
 		{launcher, 0o700, bin},
+		{"bin/memoh" + path.Ext(launcher), 0o700, bin},
 		{"versions/", 0o700, nil},
 		{version, 0o700, nil},
 		{core, 0o700, data},

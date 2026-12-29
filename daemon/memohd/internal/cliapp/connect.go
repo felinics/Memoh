@@ -272,7 +272,7 @@ func connectFlags(args []string, stderr io.Writer) (connectOptions, error) {
 	var opts connectOptions
 	fs := flag.NewFlagSet("memoh-client daemon connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&opts.server, "server", "", "trusted https:// server origin (required)")
+	fs.StringVar(&opts.server, "server", "", "trusted HTTPS or loopback HTTP server origin (required)")
 	fs.StringVar(&opts.tenantID, "team", "", "team tenant ID (tnt_...) (required)")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, _ = fmt.Fprintln(stderr, "Usage of memoh-client daemon connect:")

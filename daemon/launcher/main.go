@@ -7,22 +7,31 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/felinics/memoh/v2/daemon/internal/release"
 )
 
 const (
-	usage      = "Usage: memoh-client version | update | daemon run|connect|register|unregister|status"
-	toolUsage  = "Usage: memoh tool|ask|agent|session|provider|schedule <command>"
-	toolName   = "memoh" + suffix
-	clientName = "memoh-client" + suffix
-	serviceRun = "__service-run"
+	usage       = "Usage: memoh-client version | update | launcher status|update|clean | daemon run|connect|register|unregister|status"
+	toolUsage   = "Usage: memoh tool|ask|agent|session|provider|schedule <command>"
+	toolName    = "memoh" + suffix
+	clientName  = "memoh-client" + suffix
+	serviceRun  = "__service-run"
+	launcherCmd = "launcher"
+	daemonCmd   = "daemon"
+	updateCmd   = "update"
+	statusCmd   = "status"
+	versionCmd  = "version"
+	runCmd      = "run"
+	helpFlag    = "--help"
 )
 
 type invocation struct {
 	args      []string
 	minimum   uint64
 	localOnly bool
+	refresh   bool
 }
 
 func main() {
@@ -39,8 +48,16 @@ func run() int {
 		return failure("use the launcher in the private installation's bin directory")
 	}
 	_, toolShell := os.LookupEnv("MEMOHD_TOOL_SOCKET")
+	managed := toolShell || os.Getenv("MEMOH_NO_PROFILE") == "1"
+	if filepath.Base(launcher) == toolName && !managed {
+		return runCLI(context.Background(), root, launcher, os.Args[1:])
+	}
 	toolOnly := toolShell || filepath.Base(launcher) == toolName
-	if !toolOnly && len(os.Args) == 2 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
+	return runClient(root, launcher, toolOnly, managed)
+}
+
+func runClient(root, launcher string, toolOnly, managed bool) int {
+	if !toolOnly && len(os.Args) == 2 && (os.Args[1] == helpFlag || os.Args[1] == "-h") {
 		_, _ = fmt.Fprintln(os.Stdout, usage)
 		return 0
 	}
@@ -53,17 +70,16 @@ func run() int {
 		_, _ = fmt.Fprintln(os.Stderr, message)
 		return 2
 	}
+	if managed && (cmd.args[0] == launcherCmd || cmd.args[0] == updateCmd || cmd.args[0] == daemonCmd) {
+		return failure("daemon and update commands are unavailable in a managed session")
+	}
+	cmd.localOnly = cmd.localOnly || managed
 	return cmd.launch(context.Background(), root, launcher)
 }
 
 func (cmd invocation) launch(ctx context.Context, root, launcher string) int {
-	if cmd.args[0] == "update" {
-		installed, err := release.Update(ctx, root)
-		if err != nil {
-			return failure("update failed; check for a newer signed release or reinstall from a trusted bundle in a new private directory")
-		}
-		_, _ = fmt.Fprintln(os.Stdout, "memoh-client-core", installed.Number)
-		return 0
+	if cmd.args[0] == updateCmd || cmd.args[0] == launcherCmd {
+		return manage(ctx, root, cmd.args)
 	}
 	core, err := cmd.openCore(ctx, root)
 	if err != nil {
@@ -75,6 +91,11 @@ func (cmd invocation) launch(ctx context.Context, root, launcher string) int {
 }
 
 func (cmd invocation) openCore(ctx context.Context, root string) (*os.File, error) {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+	defer cancel()
+	if cmd.refresh && !cmd.localOnly && cmd.minimum == 0 && os.Getenv("MEMOH_NO_AUTO_UPDATE") != "1" {
+		return release.Refresh(ctx, root)
+	}
 	if !cmd.localOnly {
 		core, _, err := release.Open(ctx, root, cmd.minimum)
 		return core, err
@@ -88,7 +109,11 @@ func (cmd invocation) openCore(ctx context.Context, root string) (*os.File, erro
 }
 
 func failure(message string) int {
-	_, _ = fmt.Fprintln(os.Stderr, "memoh-client:", message)
+	name := clientName
+	if len(os.Args) != 0 && filepath.Base(os.Args[0]) == toolName {
+		name = toolName
+	}
+	_, _ = fmt.Fprintln(os.Stderr, name+":", message)
 	return 1
 }
 
@@ -101,20 +126,23 @@ func parse(args []string, toolOnly bool) (invocation, bool) {
 		return cmd, managedCommand(args)
 	}
 	switch args[0] {
+	case launcherCmd:
+		return cmd, validAction(args)
 	case "tool", "ask":
 		cmd.localOnly = true
 		return cmd, true
 	case "--version":
-		return invocation{args: []string{"version"}}, len(args) == 1
-	case "version", "update":
+		return invocation{args: []string{versionCmd}}, len(args) == 1
+	case versionCmd, updateCmd:
 		return cmd, len(args) == 1
-	case "daemon":
+	case daemonCmd:
 		if len(args) < 2 {
 			return invocation{}, false
 		}
 		switch args[1] {
-		case "run", "connect", "register", "unregister", "status", serviceRun:
+		case runCmd, "connect", "register", "unregister", statusCmd, serviceRun:
 			cmd.localOnly = args[1] == serviceRun
+			cmd.refresh = args[1] == runCmd || args[1] == "connect"
 			return cmd, true
 		}
 		return invocation{}, false
@@ -128,14 +156,14 @@ func managedCommand(args []string) bool {
 	switch args[0] {
 	case "tool", "ask", "agent", "session", "provider", "schedule":
 		return true
-	case "--help", "-h":
+	case helpFlag, "-h":
 		return len(args) == 1
 	}
 	return false
 }
 
 func restart(args []string) (invocation, bool) {
-	if len(args) < 4 || args[2] != "daemon" || args[3] != "run" {
+	if len(args) < 4 || args[2] != daemonCmd || args[3] != runCmd {
 		return invocation{}, false
 	}
 	n, err := strconv.ParseUint(args[1], 10, 64)

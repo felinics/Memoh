@@ -3,10 +3,14 @@
 package cliapp
 
 import (
+	"io"
 	"os"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/felinics/memoh/v2/daemon/memohd/internal/service"
 )
 
 const exeSuffix = ""
@@ -19,8 +23,20 @@ func trustedEntry(_ string, info os.FileInfo) bool {
 		(info.IsDir() || stat.Nlink == 1)
 }
 
-func replaceDaemon(path string, argv []string, stdin *os.File) error {
-	return replaceDaemonWithEnv(path, argv, stdin, os.Environ())
+func restartPlatform(launcher string, pinned *service.Executable, minimum uint64, args []string, token string, stderr io.Writer) int {
+	path, err := pinned.ExecutionPath()
+	if err != nil {
+		return refuseLauncher(stderr)
+	}
+	stdin, err := restartPipe(token)
+	if err != nil {
+		return restartFailed(stderr)
+	}
+	defer func() { _ = stdin.Close() }()
+	argv := make([]string, 0, 5+len(args))
+	argv = append(argv, launcher, "--minimum-release", strconv.FormatUint(minimum, 10), daemonCmd, daemonRunCmd)
+	_ = replaceDaemonWithEnv(path, append(argv, args...), stdin, os.Environ())
+	return restartFailed(stderr)
 }
 
 func replaceDaemonWithEnv(path string, argv []string, stdin *os.File, env []string) error {

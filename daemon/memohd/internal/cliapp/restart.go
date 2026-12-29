@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
+	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/release"
@@ -16,18 +16,24 @@ func restart(launcher string, pinned *service.Executable, minimum uint64, args [
 	if minimum <= release.Number() || pinned == nil || installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, cfg.fileRoot) {
 		return refuseLauncher(stderr)
 	}
-	path, err := pinned.ExecutionPath()
-	if err != nil {
-		return refuseLauncher(stderr)
-	}
-	argv := []string{launcher, "--minimum-release", strconv.FormatUint(minimum, 10), daemonCmd, daemonRunCmd}
-	stdin, err := restartPipe(cfg.token)
-	if err == nil {
-		defer func() { _ = stdin.Close() }()
-		_ = replaceDaemon(path, append(argv, args...), stdin)
-	}
+	return restartPlatform(launcher, pinned, minimum, args, cfg.token, stderr)
+}
+
+func restartFailed(stderr io.Writer) int {
 	_, _ = fmt.Fprintln(stderr, "memoh-client: cannot restart; run memoh-client update manually")
 	return clikit.ExitUnavailable
+}
+
+func cleanDaemonEnv(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "MEMOHD_") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // readCredential has already checked the token and closed the original pipe.

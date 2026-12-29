@@ -3,22 +3,28 @@ package release
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/felinics/memoh/v2/cli/releasesource"
 )
 
 var errBusy = errors.New("client installation in progress")
 
 // Do not inherit proxy settings, cookies or the application's HTTP transport.
 var client = &http.Client{
-	Transport:     &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 64 << 10},
+	Transport: &http.Transport{
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: 64 << 10,
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS13},
+	},
 	Timeout:       5 * time.Minute,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
@@ -55,6 +61,32 @@ func Open(ctx context.Context, cache string, minimum uint64) (*os.File, uint64, 
 // Update explicitly checks the publisher, without replacing an existing release.
 func Update(ctx context.Context, cache string) (Installed, error) {
 	return install(ctx, cache, 0, true)
+}
+
+// Refresh only checks for a newer release when a trusted local image exists.
+// On failure, reselect locally (never reuse a stale descriptor or bypass the
+// installed floor). First installs and mandatory upgrades use Open instead.
+func Refresh(ctx context.Context, cache string) (*os.File, error) {
+	local, err := Local(ctx, cache)
+	if errors.Is(err, os.ErrNotExist) {
+		core, _, openErr := Open(ctx, cache, 0)
+		return core, openErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	budget, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	installed, err := Update(budget, cache)
+	if err != nil {
+		installed = local
+	}
+	core, number, err := OpenLocal(ctx, cache)
+	if err == nil && number < max(local.Number, installed.Number) {
+		_ = core.Close()
+		return nil, errUnsafe
+	}
+	return core, err
 }
 
 func install(ctx context.Context, cache string, minimum uint64, explicit bool) (Installed, error) {
@@ -132,10 +164,8 @@ func publisher() (*url.URL, error) {
 	if _, err := trustKey(); err != nil {
 		return nil, err
 	}
-	u, err := url.Parse(ManifestURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-		strings.ContainsAny(ManifestURL, "?#\\") || u.Path == "" || u.Path != path.Clean(u.Path) ||
-		u.Path == "/" || u.RawPath != "" {
+	u, ok := releasesource.Parse(ManifestURL)
+	if !ok {
 		return nil, errors.New("client release source is not configured correctly")
 	}
 	return u, nil
@@ -152,12 +182,14 @@ func fetch(ctx context.Context, u *url.URL) (io.ReadCloser, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		_ = resp.Body.Close()
-		return nil, errors.New("unexpected client release response")
+		return nil, fmt.Errorf("release download: HTTP %d", resp.StatusCode)
 	}
 	return resp.Body, nil
 }
 
 func fetchManifest(ctx context.Context, source *url.URL) ([]byte, manifest, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	key, err := trustKey()
 	if err != nil {
 		return nil, manifest{}, err
@@ -197,6 +229,9 @@ func (s *store) publish(ctx context.Context, source *url.URL, data []byte, m man
 	}()
 	u := source.JoinPath("..", versions, name, binaryName())
 	err = m.download(ctx, dir, u, data)
+	if err == nil {
+		syncRoot(dir)
+	}
 	_ = dir.Close()
 	if err != nil {
 		return Installed{}, err
@@ -227,6 +262,9 @@ func (m manifest) download(ctx context.Context, dir *os.Root, u *url.URL, signed
 	if err = m.verify(body, f); err == nil {
 		err = f.Chmod(0o700)
 	}
+	if err == nil {
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
@@ -234,6 +272,8 @@ func (m manifest) download(ctx context.Context, dir *os.Root, u *url.URL, signed
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(signed)
+	if _, err = file.Write(signed); err == nil {
+		err = file.Sync()
+	}
 	return errors.Join(err, file.Close())
 }

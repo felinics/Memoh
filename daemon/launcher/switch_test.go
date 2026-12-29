@@ -148,14 +148,18 @@ func (c localClient) checkSwitch(t *testing.T, peer *switchPeer, probes int32, p
 	if projectContainsLauncher {
 		cmd.Dir = c.home
 	}
+	reentry := "41 restart\n"
+	if runtime.GOOS == "windows" {
+		reentry = "" // The waiting launcher runs the successor itself.
+	}
 	switch {
-	case projectContainsLauncher || runtime.GOOS == "windows":
+	case projectContainsLauncher:
 		probes = 1
 		checkExit(t, cmd, 78, "41\n42\n", "trusted installation; run memoh-client update manually")
 	case probes == 2:
-		checkExit(t, cmd, 77, "41\n42\n41 restart\n43\n", "")
+		checkExit(t, cmd, 77, "41\n42\n"+reentry+"43\n", "")
 	default:
-		checkExit(t, cmd, 1, "41\n42\n41 restart\n", "update manually")
+		checkExit(t, cmd, 1, "41\n42\n"+reentry, "update manually")
 	}
 	if got := peer.calls.Load(); got != probes {
 		t.Fatalf("identity probes = %d, want %d", got, probes)

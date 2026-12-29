@@ -1,9 +1,13 @@
 package release
 
 import (
+	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -93,7 +97,66 @@ func safeFile(f *os.File, _ os.FileInfo, _ bool) bool {
 
 // StartCore holds the whole path against renames until CreateProcess has
 // mapped the locked image. Do not keep directory handles while the child runs.
-func StartCore(core *os.File, argv []string) (*os.Process, error) {
+func StartCore(core *os.File, argv []string, stdin, restart *os.File) (*os.Process, error) {
+	attr := &os.ProcAttr{Env: os.Environ(), Files: []*os.File{stdin, os.Stdout, os.Stderr}}
+	if restart != nil {
+		h := syscall.Handle(restart.Fd())
+		if err := syscall.SetHandleInformation(h, syscall.HANDLE_FLAG_INHERIT, syscall.HANDLE_FLAG_INHERIT); err != nil {
+			return nil, err
+		}
+		attr.Sys = &syscall.SysProcAttr{AdditionalInheritedHandles: []syscall.Handle{h}}
+		attr.Env = slices.DeleteFunc(attr.Env, func(entry string) bool {
+			key, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(key, restartHandle)
+		})
+		attr.Env = append(attr.Env, restartHandle+"="+strconv.FormatUint(uint64(h), 10))
+	}
+	return startPinned(core, argv, attr)
+}
+
+const (
+	restartHandle = "MEMOHD_RESTART_HANDLE"
+	RestartExit   = 85
+)
+
+// The original launcher reads exactly eight bytes and passes the rest of
+// this anonymous pipe (the credential) straight to the successor as stdin.
+func RequestRestart(minimum uint64, token string) error {
+	h, err := strconv.ParseUint(os.Getenv(restartHandle), 10, 64)
+	if err != nil || h == 0 {
+		return os.ErrInvalid
+	}
+	f := os.NewFile(uintptr(h), "launcher handoff")
+	if f == nil {
+		return os.ErrInvalid
+	}
+	defer func() { _ = f.Close() }()
+	if info, statErr := f.Stat(); statErr != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		return os.ErrInvalid
+	}
+	if err := binary.Write(f, binary.LittleEndian, minimum); err != nil {
+		return err
+	}
+	_, err = io.WriteString(f, token)
+	return err
+}
+
+// OpenLauncher pins the private launcher's identity and denies writes and
+// deletion until the holder closes it.
+func OpenLauncher(path string) (*os.File, error) {
+	if filepath.Base(path) != "memoh-client.exe" || !TrustedLauncher(path) {
+		return nil, errUnsafe
+	}
+	return openHandle(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ)
+}
+
+// StartPinned keeps the checked ancestors stable through process creation.
+// Only the supplied standard handles cross into the successor.
+func StartPinned(core *os.File, argv, env []string, stdin *os.File) (*os.Process, error) {
+	return startPinned(core, argv, &os.ProcAttr{Env: env, Files: []*os.File{stdin, os.Stdout, os.Stderr}})
+}
+
+func startPinned(core *os.File, argv []string, attr *os.ProcAttr) (*os.Process, error) {
 	for path := filepath.Dir(core.Name()); ; path = filepath.Dir(path) {
 		dir, err := openHandle(path, 0x80, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE)
 		if err != nil {
@@ -109,7 +172,7 @@ func StartCore(core *os.File, argv []string) (*os.Process, error) {
 	if err != nil || statErr != nil || !os.SameFile(info, actual) || !safeFile(core, info, true) {
 		return nil, errUnsafe
 	}
-	return os.StartProcess(core.Name(), argv, &os.ProcAttr{Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}})
+	return os.StartProcess(core.Name(), argv, attr)
 }
 
 // Readers deny write sharing too, so a writer excludes all other lock holders.
@@ -138,3 +201,5 @@ func tryLock(dir *os.Root, shared bool) (*os.File, error) {
 	}
 	return f, nil
 }
+
+func syncRoot(_ *os.Root) {}

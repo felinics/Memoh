@@ -21,13 +21,12 @@ type workspaceTeamPrefix struct{}
 
 func (workspaceTeamPrefix) Prefix() string { return "tnt" }
 
-// ParseWorkspaceOrigin validates and normalizes a trusted HTTPS server origin
-// ("https://host[:port]") with an optional single trailing slash.
+// ParseWorkspaceOrigin normalizes an HTTPS or loopback HTTP server origin.
 // It rejects credentials, non-root paths, queries, fragments, non-ASCII or shell
 // metacharacters, unspecified IP addresses (including IPv4-mapped IPv6),
 // non-canonical IPv4 forms, and invalid ports. Returned errors never echo raw input.
 func ParseWorkspaceOrigin(raw string) (string, error) {
-	u, err := parseSafeHTTPSURL(raw)
+	u, err := parseOrigin(raw)
 	if err != nil {
 		return "", err
 	}
@@ -43,8 +42,16 @@ func ParseWorkspaceOrigin(raw string) (string, error) {
 	if !ok {
 		return "", invalidWorkspaceOriginError()
 	}
-	origin := schemeHTTPS + "://" + host
-	if port != "" && port != defaultHTTPSPort {
+	defaultPort := defaultHTTPSPort
+	if u.Scheme == "http" {
+		addr, _ := netip.ParseAddr(u.Hostname())
+		if host != "localhost" && !addr.Unmap().IsLoopback() {
+			return "", invalidWorkspaceOriginError()
+		}
+		defaultPort = "80"
+	}
+	origin := u.Scheme + "://" + host
+	if port != "" && port != defaultPort {
 		origin += ":" + port
 	}
 	return origin, nil
@@ -63,12 +70,12 @@ func ParseWorkspaceTeam(raw string) (string, error) {
 	return id.String(), nil
 }
 
-func parseSafeHTTPSURL(raw string) (*url.URL, error) {
+func parseOrigin(raw string) (*url.URL, error) {
 	if raw == "" || len(raw) > maxWorkspaceOriginLen || !isSafeOriginChars(raw) {
 		return nil, invalidWorkspaceOriginError()
 	}
 	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Scheme, schemeHTTPS) || u.Opaque != "" || u.User != nil {
+	if err != nil || (u.Scheme != schemeHTTPS && u.Scheme != "http") || u.Opaque != "" || u.User != nil {
 		return nil, invalidWorkspaceOriginError()
 	}
 	if !hasOriginOnlyComponents(u) {
@@ -90,7 +97,7 @@ func hasOriginOnlyComponents(u *url.URL) bool {
 func invalidWorkspaceOriginError() error {
 	return UsageWithHint(
 		"invalid --server value",
-		"pass a trusted https://host[:port] origin without credentials, path, query, or fragment",
+		"pass a trusted https://host[:port] or loopback HTTP origin without credentials, path, query, or fragment",
 	)
 }
 

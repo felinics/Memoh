@@ -454,12 +454,12 @@ Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `Send
 ### Install the workspace client
 
 Get the launcher for your operating system and architecture from a trusted distributor. Verify its origin before running it.
-The launcher pins the HTTPS release source and Ed25519 public key at build time. A development build has no default trust key.
+The launcher pins the release source and Ed25519 public key at build time. Use HTTPS, or HTTP on localhost or a loopback address for local development. A development build has no default trust key.
 
 Use a new private directory outside the project, owned by the account running the client. On Unix, set its mode to `0700`.
 Unpack the matching bundle there, or install only the launcher as `bin/memoh-client` for an online first start.
 Keep the signed manifest beside the core in `versions/<release>/`. Windows executables use the `.exe` suffix.
-Keep the launcher separate from [memohctl](authentication.md#cli-sign-in-with-memohctl). Do not use symlinks.
+The bundle provides `bin/memoh` and `bin/memoh-client` in the same directory. Do not symlink them. Use the physical directory path on macOS. Keep [memohctl](authentication.md#cli-sign-in-with-memohctl) separate.
 
 Run the following examples from the installation directory, outside a workspace shell.
 
@@ -467,16 +467,16 @@ Run the following examples from the installation directory, outside a workspace 
 ./bin/memoh-client version
 ```
 
-The launcher downloads the core on first use if none is installed. A complete bundle works without contacting the release server.
+The launcher downloads the core on first use if none is installed. A complete bundle also works offline.
 The tool CLI and `memohd` share one executable, `memoh-client-core`. The printed number identifies that core, not the Link protocol.
-Subsequent starts verify the highest installed release locally. A failed check stops startup instead of selecting an older release.
+Subsequent starts verify the highest installed release locally. A failed local check stops startup instead of selecting an older release.
 `memoh-client update` replaces the core, not the launcher. Get launcher updates from your trusted distributor.
 Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command), not as a personal login client.
 
 ### Register and run memohd
 
 For a human-attended machine, start interactive pairing from a private terminal outside any workspace shell.
-Use an explicit HTTPS origin and the full `tnt_` tenant ID.
+Use an explicit HTTPS or loopback HTTP origin and the full `tnt_` tenant ID.
 The command rejects managed workspace environments, tool aliases, `MEMOHD_TOKEN`, and automatic confirmation flags.
 
 ```sh
@@ -556,10 +556,16 @@ Wait for work to finish before removing the service or changing its settings:
 
 ### Update the workspace client
 
-To check the pinned release source explicitly, run:
+Signed releases check for updates on `memoh-client daemon run`, `memoh-client daemon connect` and installed `memoh` tool commands outside managed terminals. Set `MEMOH_NO_AUTO_UPDATE=1` to skip voluntary checks. If the publisher is unreachable or verification fails, a voluntary check uses the verified local release. Version queries on installed clients and `launcher status` work offline. Inside a managed terminal, `memoh` follows the daemon and cannot update or clean a cache.
+
+Use these commands outside managed shells. Both entry points manage one installation. Standalone source builds have no publisher; install a signed bundle to enable updates.
 
 ```sh
 ./bin/memoh-client update
+./bin/memoh --version
+./bin/memoh launcher status
+./bin/memoh launcher update
+./bin/memoh launcher clean
 ```
 
 The launcher verifies the signed manifest, operating system, architecture, file size and SHA-256 digest before switching releases.
@@ -568,12 +574,16 @@ It rejects downgrades. An update changes the core for subsequent starts, not a r
 Set `workspace.minimum_client_release` only after every supported platform has a signed release that meets the requirement. Zero disables the requirement.
 An upgrade request contains only a minimum release number, never a download URL or command.
 
-Test automatic restart on Linux and macOS separately before relying on it. On Windows, update manually and start the daemon again.
+Linux and macOS replace the process. Windows starts a pinned successor and waits for its exit code.
 If the running release is too old, the daemon stops accepting work and waits for requests and processes, including interactive PTYs, to finish without force-killing them.
 Automatic restart requires the original, verified launcher. If the daemon cannot verify the file, it stops without passing the credential.
-The launcher downloads only if no installed release qualifies.
+On a required restart the launcher downloads only if no installed release qualifies. The voluntary opt-out does not override a server minimum.
 If the update fails, the previous installation stays intact. The machine stays offline until it meets the minimum.
 Fix the release source or installation, run the explicit update and start the daemon again. Do not reset its state.
+
+`launcher clean` skips active daemon releases and preserves the installed floor. A new terminal after restart uses the new core.
+
+To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish only the versioned binary tree and bundle, then `manifest.json`, in a separate directory per platform. Serve the files directly without redirects. Keep the private key off the web host.
 
 ### Check the connection and run a command
 

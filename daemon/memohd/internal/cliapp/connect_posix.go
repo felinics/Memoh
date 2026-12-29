@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
@@ -125,16 +124,4 @@ func handoffPairedDaemon(launcher string, pinned *service.Executable, canonicalA
 	_ = replaceDaemonWithEnv(path, argv, stdin, cleanDaemonEnv(os.Environ()))
 	_, _ = fmt.Fprintln(stderr, "memoh-client: cannot start daemon after pairing; check /settings/workspaces and revoke the credential before re-pairing")
 	return clikit.ExitUnavailable
-}
-
-func cleanDaemonEnv(environ []string) []string {
-	out := make([]string, 0, len(environ))
-	for _, entry := range environ {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "MEMOHD_") {
-			continue
-		}
-		out = append(out, entry)
-	}
-	return out
 }

@@ -200,7 +200,7 @@ func TestConnectFlagsNormalizeHTTPSOriginAndRejectUnsafeValues(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"http://memoh.example.com",
-		"http://127.0.0.1:18080",
+		"http://192.0.2.1:18080",
 		"https://user:secret@memoh.example.com",
 		"https://memoh.example.com/api",
 		"https://memoh.example.com?team=1",

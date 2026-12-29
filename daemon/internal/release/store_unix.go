@@ -90,3 +90,11 @@ func tryLock(dir *os.Root, shared bool) (*os.File, error) {
 	}
 	return nil, err
 }
+
+// Directory sync is best effort on filesystems that don't support it.
+func syncRoot(dir *os.Root) {
+	if f, err := dir.Open("."); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
+}

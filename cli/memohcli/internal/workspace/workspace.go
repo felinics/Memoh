@@ -30,7 +30,7 @@ func connectCommand() *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
 		Short: "Print a secret-free command to connect a new device",
-		Long: "Prints the memoh-client daemon connect command for a trusted HTTPS server origin\n" +
+		Long: "Prints the memoh-client daemon connect command for a trusted HTTPS or loopback HTTP origin\n" +
 			"and team tenant ID (tnt_...). This command runs offline without signing in,\n" +
 			"reading saved profiles, or contacting the server.\n\n" +
 			"Both --server and --team must be passed explicitly on the command line;\n" +

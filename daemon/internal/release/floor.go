@@ -91,6 +91,10 @@ func (s *store) commit(ctx context.Context, source string, info os.FileInfo, num
 		return err
 	}
 	defer func() { _ = lock.Close() }()
+	return s.commitLocked(source, info, number, tmp)
+}
+
+func (s *store) commitLocked(source string, info os.FileInfo, number uint64, tmp string) error {
 	name := strconv.FormatUint(number, 10)
 	prior, err := s.highest()
 	if err != nil || !matches(s.dir, source, info) {
@@ -101,7 +105,11 @@ func (s *store) commit(ctx context.Context, source string, info os.FileInfo, num
 		if prior != number {
 			return errUnsafe
 		}
-		return s.root.Rename(tmp, floorFile)
+		if err = s.root.Rename(tmp, floorFile); err != nil {
+			return err
+		}
+		syncRoot(s.root)
+		return nil
 	}
 	if prior >= number {
 		return errUnsafe
@@ -112,6 +120,7 @@ func (s *store) commit(ctx context.Context, source string, info os.FileInfo, num
 	if !matches(s.dir, name, info) || !s.current() {
 		return errUnsafe
 	}
+	syncRoot(s.dir)
 	if err = s.root.Rename(tmp, floorFile); err != nil {
 		// Only undo our own publication, never an existing or replaced version.
 		if !matches(s.dir, name, info) {
@@ -119,5 +128,6 @@ func (s *store) commit(ctx context.Context, source string, info os.FileInfo, num
 		}
 		return errors.Join(err, s.dir.Rename(name, source))
 	}
+	syncRoot(s.root)
 	return nil
 }

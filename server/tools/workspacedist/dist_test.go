@@ -148,6 +148,7 @@ func testDistribution(t *testing.T, external bool) {
 	for _, want := range []entry{
 		{"bin/", 0o700, nil},
 		{launcher, 0o700, read(launcher)},
+		{"bin/memoh.exe", 0o700, read(launcher)},
 		{"versions/", 0o700, nil},
 		{"versions/42/", 0o700, nil},
 		{core, 0o700, read(core)},

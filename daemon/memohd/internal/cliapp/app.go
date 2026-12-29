@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -59,6 +60,12 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	if launcher == "" && !directEntry() {
 		return refuseLauncher(stderr)
 	}
+	// Every PTY resolves its temporary memoh alias back to this exact image.
+	releaseVersion, err := release.HoldVersion()
+	if err != nil {
+		return refuseLauncher(stderr)
+	}
+	defer releaseVersion()
 	// Pin before waiting for stdin, not just before the first Link probe.
 	pinned := service.PinLauncher(launcher)
 	if pinned != nil {
@@ -76,7 +83,7 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	}
 	// readCredential closed descriptor 0. Reserve it before signal.Notify
 	// or another runtime pipe can claim it. Never overwrite an unrelated fd.
-	if pinned != nil {
+	if pinned != nil && runtime.GOOS != "windows" {
 		reserved, openErr := os.Open(os.DevNull)
 		if openErr != nil {
 			return refuseLauncher(stderr)

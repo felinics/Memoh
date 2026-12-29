@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	requirePinnedLauncher = false
+	requirePinnedLauncher = true
 
 	// Win32 flags for GetFinalPathNameByHandle.
 	winFileNameNormalized = 0x0
@@ -155,9 +155,15 @@ func verifyExclusivePrivateDir(dir string) bool {
 	return err == nil && info.IsDir() && statelock.PrivateToUser(dir, info)
 }
 
-func handoffPairedDaemon(launcher string, _ *service.Executable, canonicalArgs []string, cfg config, stderr io.Writer) int {
-	if installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, "") {
+func handoffPairedDaemon(launcher string, pinned *service.Executable, canonicalArgs []string, cfg config, stderr io.Writer) int {
+	if pinned == nil || installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, "") {
 		return refuseLauncher(stderr)
 	}
-	return serveWithRestart(launcher, nil, canonicalArgs, cfg, stderr)
+	stdin, err := restartPipe(cfg.token)
+	if err != nil {
+		return refuseLauncher(stderr)
+	}
+	defer func() { _ = stdin.Close() }()
+	argv := append([]string{launcher, daemonCmd, daemonRunCmd}, canonicalArgs...)
+	return handoff(pinned, argv, stdin, cleanDaemonEnv(os.Environ()), stderr)
 }
