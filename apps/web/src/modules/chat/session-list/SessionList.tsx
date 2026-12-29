@@ -15,6 +15,7 @@ import { NewSessionButton } from './NewSessionButton'
 import { Folder, ListChecks, MessageCircle, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  useEffect,
   useId,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -305,6 +306,19 @@ export function SessionList({
     setBatchDeleteOpen(false)
     setSelectedKeys(new Set())
   }
+
+  useEffect(() => {
+    if (!isMultiSelectMode || batchDeleteOpen || editingSessionId) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+      event.preventDefault()
+      setBatchDeleteOpen(false)
+      setSelectedKeys(new Set())
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isMultiSelectMode, batchDeleteOpen, editingSessionId])
 
   function handleConfirmBatchDelete() {
     if (isBatchDeleting || selectedItems.length === 0) return
@@ -670,12 +684,6 @@ export function SessionList({
       ref={attachListRoot}
       onClickCapture={handleClickCapture}
       className={cn('flex w-full min-w-0 flex-col', className)}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && isMultiSelectMode && !batchDeleteOpen) {
-          event.stopPropagation()
-          clearSelection()
-        }
-      }}
     >
       {isMultiSelectMode && (
         <SessionSelectionBar
