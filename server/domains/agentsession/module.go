@@ -47,8 +47,10 @@ import (
 )
 
 const (
-	defaultModuleCloseTimeout = 5 * time.Second
-	completionRelayCapSnooze  = 100 * time.Millisecond
+	defaultModuleCloseTimeout   = 5 * time.Second
+	completionRelayCapSnooze    = 100 * time.Millisecond
+	dynamicRelayConflictSnooze  = 250 * time.Millisecond
+	dynamicRelayOwnerWaitSnooze = 500 * time.Millisecond
 )
 
 var (
@@ -116,33 +118,35 @@ type Dependencies struct {
 // Module binds session turns and provider management to the same tenant store.
 // It deliberately does not implement app.WorkerRegistrar: wakeups require a separate River schema.
 type Module struct {
-	pool                   *db.Pool
-	clientSvc              *client.Service
-	providerSvc            llm.Service
-	operator               sessionoperator.Service
-	managedAsks            sessionoperator.ManagedAsks
-	schedules              *schedule.Service
-	authority              *authority.Resolver
-	role                   app.Role
-	drainObservers         context.CancelFunc
-	drainTimedOut          atomic.Bool
-	runner                 *runner.Runner
-	executionTurns         *store.TurnStore
-	systemDelivery         turncontrol.SystemDelivery
-	wakeupDrain            *kerneljobs.DrainStop
-	stopWakeupRunner       func(context.Context) error
-	metrics                *metrics.Recorder
-	timeoutHandler         domain.AwaitTimeoutHandler
-	completionRelayHandler domain.CompletionRelayHandler
-	eventBus               *eventbus.AgentEventBus
-	deliveryWorker         *eventbus.DeliveryWorker
-	scheduleWorker         *schedule.Worker
-	completionRelay        *eventbus.CompletionRelay
-	timeoutScanner         *runner.AwaitTimeoutScanner
-	wakeupConfig           WakeupConfig
-	logger                 *slog.Logger
-	meterProvider          metric.MeterProvider
-	tracerProvider         trace.TracerProvider
+	pool                     *db.Pool
+	clientSvc                *client.Service
+	providerSvc              llm.Service
+	operator                 sessionoperator.Service
+	managedAsks              sessionoperator.ManagedAsks
+	schedules                *schedule.Service
+	authority                *authority.Resolver
+	role                     app.Role
+	drainObservers           context.CancelFunc
+	drainTimedOut            atomic.Bool
+	runner                   *runner.Runner
+	executionTurns           *store.TurnStore
+	systemDelivery           turncontrol.SystemDelivery
+	wakeupDrain              *kerneljobs.DrainStop
+	stopWakeupRunner         func(context.Context) error
+	metrics                  *metrics.Recorder
+	timeoutHandler           domain.AwaitTimeoutHandler
+	completionRelayHandler   domain.CompletionRelayHandler
+	dynamicEventRelayHandler domain.DynamicEventRelayHandler
+	eventBus                 *eventbus.AgentEventBus
+	deliveryWorker           *eventbus.DeliveryWorker
+	scheduleWorker           *schedule.Worker
+	completionRelay          *eventbus.CompletionRelay
+	dynamicEventRelay        *eventbus.DynamicEventRelay
+	timeoutScanner           *runner.AwaitTimeoutScanner
+	wakeupConfig             WakeupConfig
+	logger                   *slog.Logger
+	meterProvider            metric.MeterProvider
+	tracerProvider           trace.TracerProvider
 }
 
 // Neither caller can recover the other capability by asserting the operator's type.
@@ -287,6 +291,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		wakeups            *agentjobs.WakeupEnqueuer
 		timeoutEnq         *agentjobs.AwaitTimeoutEnqueuer
 		completionRelayEnq *agentjobs.CompletionRelayEnqueuer
+		dynamicRelayEnq    *agentjobs.DynamicEventRelayEnqueuer
 		systemDelivery     turncontrol.SystemDelivery
 	)
 	if turns != nil && deps.Role != app.RoleClientConnector && deps.WakeupEnqueuer != nil {
@@ -296,11 +301,12 @@ func New(cfg Config, deps Dependencies) *Module {
 		}
 		timeoutEnq = agentjobs.NewAwaitTimeoutEnqueuer(deps.WakeupEnqueuer)
 		completionRelayEnq = agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
+		dynamicRelayEnq = agentjobs.NewDynamicEventRelayEnqueuer(deps.WakeupEnqueuer)
 		systemDelivery = turncontrol.NewSystemDeliverer(turns, wakeups.Dispatch)
 		m.systemDelivery = systemDelivery
 	}
 	if deps.Worker {
-		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, systemDelivery, wakeupConfig)
+		m.initWorker(deps, st, clientSvc, turns, wakeups, timeoutEnq, completionRelayEnq, dynamicRelayEnq, systemDelivery, wakeupConfig)
 	} else {
 		configureOperators(m, deps, st, turns, enqueue)
 		m.schedules = schedule.New(deps.TenantTx, st, deps.CursorSealer)
@@ -446,6 +452,7 @@ func (m *Module) initWorker(
 	wakeups *agentjobs.WakeupEnqueuer,
 	timeoutEnq *agentjobs.AwaitTimeoutEnqueuer,
 	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
+	dynamicRelayEnq *agentjobs.DynamicEventRelayEnqueuer,
 	systemDelivery turncontrol.SystemDelivery,
 	wakeupConfig WakeupConfig,
 ) {
@@ -453,19 +460,7 @@ func (m *Module) initWorker(
 		return
 	}
 	enqueue := wakeups.Dispatch
-	workerStore := st
-	if deps.AgentEventsPool != nil {
-		workerStore = st.WithCompletionIntentsEnabled(true)
-		if completionRelayEnq != nil {
-			workerStore = workerStore.WithCompletionRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID) error {
-				_, err := completionRelayEnq.EnqueueTx(ctx, tx, domain.CompletionRelayRequest{
-					TenantID:  tenantID,
-					SessionID: sessionID,
-				})
-				return err
-			})
-		}
-	}
+	workerStore := configureWorkerStore(st, deps.AgentEventsPool != nil, completionRelayEnq, dynamicRelayEnq)
 	eventsStore := store.NewEventStore()
 	var eventsTx eventbus.EventsTransactor
 	if deps.AgentEventsPool != nil {
@@ -550,11 +545,47 @@ func (m *Module) initBackgroundWorkers(
 		}
 		return nil
 	}
+	m.initDynamicEventRelay(deps, timerReader, workerStore, systemDelivery)
 	if timerReader != nil && timeoutEnq != nil {
 		m.timeoutScanner = runner.NewAwaitTimeoutScanner(
 			timerReader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
 			runner.AwaitTimeoutScannerConfig{Logger: deps.Logger, Now: deps.Now},
 		)
+	}
+}
+
+func (m *Module) initDynamicEventRelay(
+	deps Dependencies,
+	timerReader db.SystemReadRunner,
+	workerStore *store.Store,
+	systemDelivery turncontrol.SystemDelivery,
+) {
+	if deps.TenantTx != nil {
+		m.dynamicEventRelay = eventbus.NewDynamicEventRelay(
+			timerReader,
+			deps.TenantTx,
+			workerStore,
+			m.eventBus,
+			systemDelivery,
+			eventbus.DynamicRelayConfig{
+				Logger: deps.Logger,
+				Now:    deps.Now,
+			},
+		)
+	}
+	m.dynamicEventRelayHandler = func(ctx context.Context, req domain.DynamicEventRelayRequest) error {
+		if m.dynamicEventRelay == nil {
+			return eventbus.ErrDynamicRelayNotConfigured
+		}
+		err := m.dynamicEventRelay.RelayEvent(ctx, req.TenantID, req.EventID)
+		switch {
+		case errors.Is(err, eventbus.ErrOwnerWaitActive):
+			return kerneljobs.Snooze(dynamicRelayOwnerWaitSnooze)
+		case errors.Is(err, store.ErrTurnConflict):
+			return kerneljobs.Snooze(dynamicRelayConflictSnooze)
+		default:
+			return err
+		}
 	}
 }
 
@@ -566,4 +597,35 @@ func resolveTimerReader(deps Dependencies) db.SystemReadRunner {
 		return ownerAwaitReader{pool: deps.Pool}
 	}
 	return deps.Pool
+}
+
+func configureWorkerStore(
+	st *store.Store,
+	eventsEnabled bool,
+	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
+	dynamicRelayEnq *agentjobs.DynamicEventRelayEnqueuer,
+) *store.Store {
+	workerStore := st
+	if eventsEnabled {
+		workerStore = st.WithCompletionIntentsEnabled(true)
+		if completionRelayEnq != nil {
+			workerStore = workerStore.WithCompletionRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID) error {
+				_, err := completionRelayEnq.EnqueueTx(ctx, tx, domain.CompletionRelayRequest{
+					TenantID:  tenantID,
+					SessionID: sessionID,
+				})
+				return err
+			})
+		}
+	}
+	if dynamicRelayEnq != nil {
+		workerStore = workerStore.WithDynamicEventRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, eventID string) error {
+			_, err := dynamicRelayEnq.EnqueueTx(ctx, tx, domain.DynamicEventRelayRequest{
+				TenantID: tenantID,
+				EventID:  eventID,
+			})
+			return err
+		})
+	}
+	return workerStore
 }

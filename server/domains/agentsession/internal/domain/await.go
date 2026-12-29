@@ -497,3 +497,8 @@ func newAwaitAuthError(field, message string) *AwaitValidationError {
 		cause:   ErrUnauthorizedAwaitEvent,
 	}
 }
+
+// NewAwaitAuthFieldError constructs a deterministic event_not_authorized error pinned to field.
+func NewAwaitAuthFieldError(field, message string) error {
+	return newAwaitAuthError(field, message)
+}

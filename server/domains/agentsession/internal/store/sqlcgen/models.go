@@ -54,6 +54,20 @@ type AgentSessionCompletionIntent struct {
 	CreatedAt       time.Time
 }
 
+type AgentSessionDynamicEventIntent struct {
+	TenantID       uuid.UUID
+	EventID        string
+	EventKind      string
+	OwnerSessionID *uuid.UUID
+	NotifyOwner    bool
+	EventPublished bool
+	WorkspaceID    *string
+	ExecutionID    *string
+	Payload        []byte
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type AgentSessionScheduleDelivery struct {
 	TenantID          uuid.UUID
 	AgentSessionID    uuid.UUID

@@ -11,7 +11,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -23,9 +22,8 @@ import (
 )
 
 type executionSubscriber struct {
-	queue          kerneljobs.Enqueuer
-	eventPublisher eventbuspub.Publisher
-	err            error
+	queue kerneljobs.Enqueuer
+	err   error
 }
 
 // NewExecutionWaitSubscriber lets the shared event worker deliver notices
@@ -36,19 +34,7 @@ func NewExecutionWaitSubscriber(deps Dependencies) app.EventRegistrar {
 		return executionSubscriber{err: err}
 	}
 	queue, err := kerneljobs.NewEnqueuer(deps.Pool, kerneljobs.WithSchema(settings.WakeupRiverSchema))
-	var publisher eventbuspub.Publisher
-	if deps.EventPublisher != nil {
-		publisher = deps.EventPublisher
-	} else if deps.AgentEventsPool != nil {
-		bus := eventbus.New(deps.AgentEventsPool, store.NewEventStore(), nil, eventbus.Config{
-			Logger:                deps.Logger,
-			MeterProvider:         deps.MeterProvider,
-			Now:                   deps.Now,
-			AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
-		})
-		publisher = bus.Publisher()
-	}
-	return executionSubscriber{queue: queue, eventPublisher: publisher, err: err}
+	return executionSubscriber{queue: queue, err: err}
 }
 
 // RegisterEventSubscribers supplies the same routing topology to publishers.
@@ -70,7 +56,6 @@ func (s executionSubscriber) enqueue(ctx context.Context, tx db.Tx, notice agent
 	if err != nil {
 		return events.Terminal(err)
 	}
-	s.publishTerminalExited(ctx, tenant, notice)
 	st := store.New()
 	var after uuid.UUID
 	for {
@@ -105,19 +90,54 @@ func (s executionSubscriber) enqueueOwnerNotify(
 	notice agentjobs.ExecutionWaitJobArgs,
 ) error {
 	owner, found, err := st.FindExecutionOwner(ctx, tx, tenant, notice.WorkspaceID, notice.ExecutionID)
-	if err != nil || !found || !owner.NotifyOnExit {
+	if err != nil {
 		return err
 	}
-	_, err = s.queue.InsertTx(ctx, tx, agentjobs.ExecutionOwnerNotifyJobArgs{
-		TenantID:    notice.TenantID,
-		SessionID:   owner.SessionID.String(),
-		InstanceID:  owner.InstanceID,
-		DispatchID:  owner.DispatchID,
-		WorkspaceID: owner.WorkspaceID,
-		ExecutionID: owner.ExecutionID,
+	termEventID, err := eventbuspub.TerminalExited(notice.ExecutionID)
+	if err != nil {
+		return events.Terminal(err)
+	}
+	var (
+		ownerSessionID *public.SessionID
+		notifyOwner    bool
+		name           string
+	)
+	if found {
+		sid := owner.SessionID
+		ownerSessionID = &sid
+		notifyOwner = owner.NotifyOnExit
+		name = owner.Name
+	}
+	rawPayload, err := json.Marshal(domain.TerminalExitedEventPayload{
+		WorkspaceID: notice.WorkspaceID,
+		ExecutionID: notice.ExecutionID,
 		EventID:     notice.EventID,
-		Name:        owner.Name,
-	}, nil)
+		Name:        name,
+	})
+	if err != nil {
+		return err
+	}
+	inserted, err := st.InsertDynamicEventIntent(ctx, tx, domain.DynamicEventIntent{
+		TenantID:       tenant,
+		EventID:        termEventID.String(),
+		EventKind:      eventbuspub.KindTerminalExited,
+		OwnerSessionID: ownerSessionID,
+		NotifyOwner:    notifyOwner,
+		EventPublished: false,
+		WorkspaceID:    notice.WorkspaceID,
+		ExecutionID:    notice.ExecutionID,
+		Payload:        rawPayload,
+	})
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		return nil
+	}
+	_, err = agentjobs.NewDynamicEventRelayEnqueuer(s.queue).EnqueueTx(ctx, tx, domain.DynamicEventRelayRequest{
+		TenantID: tenant,
+		EventID:  termEventID.String(),
+	})
 	return err
 }
 
@@ -159,8 +179,16 @@ func (m *Module) notifyExecutionOwner(ctx context.Context, tenantID uuid.UUID, s
 	}
 	// If the session is currently starting or actively waiting on this exact execution,
 	// let that call settle first so we do not emit a duplicate background notice.
+	termEventID := "terminal:" + args.ExecutionID + ":exited"
 	if slices.ContainsFunc(snapshot.State.PendingCalls, func(call domain.PendingToolCall) bool {
-		return call.ExecutionID == args.ExecutionID && call.WorkspaceID == args.WorkspaceID
+		if call.ExecutionID == args.ExecutionID && call.WorkspaceID == args.WorkspaceID {
+			return true
+		}
+		if call.IsEventAwait() {
+			meta, metaErr := domain.ExtractAwaitMeta(call)
+			return metaErr == nil && slices.Contains(meta.EventIDs, termEventID)
+		}
+		return false
 	}) {
 		return kerneljobs.Snooze(500 * time.Millisecond)
 	}
@@ -303,31 +331,4 @@ func (m *Module) recoverExecutionWait(ctx context.Context, session domain.Sessio
 		return false, kerneljobs.Snooze(time.Second)
 	}
 	return messageID != "", err
-}
-
-func (s executionSubscriber) publishTerminalExited(ctx context.Context, tenant uuid.UUID, notice agentjobs.ExecutionWaitJobArgs) {
-	if s.eventPublisher == nil || notice.ExecutionID == "" {
-		return
-	}
-	evID, err := eventbuspub.TerminalExited(notice.ExecutionID)
-	if err != nil {
-		return
-	}
-	payload, err := json.Marshal(struct {
-		WorkspaceID string `json:"workspace_id,omitzero"`
-		ExecutionID string `json:"execution_id"`
-	}{
-		WorkspaceID: notice.WorkspaceID,
-		ExecutionID: notice.ExecutionID,
-	})
-	if err != nil {
-		return
-	}
-	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_, _ = s.eventPublisher.Occur(pubCtx, eventbuspub.OccurRequest{
-		TenantID: tenant,
-		EventID:  evID,
-		Payload:  payload,
-	})
 }

@@ -96,6 +96,23 @@ type CompletionIntent struct {
 	CreatedAt       time.Time
 }
 
+// DynamicEventIntent represents one durable primary-DB dynamic event occurrence intent
+// unifying external EventBus publication (for explicit await_event listeners) and
+// owner-session notification routing (for notify_on_exit / owner-steerable events).
+type DynamicEventIntent struct {
+	TenantID       uuid.UUID
+	EventID        string
+	EventKind      eventbuspub.Kind
+	OwnerSessionID *public.SessionID
+	NotifyOwner    bool
+	EventPublished bool
+	WorkspaceID    string
+	ExecutionID    string
+	Payload        jsontext.Value
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 // CompletionImmutableResult is the minimal immutable JSON payload captured at primary commit time
 // for session completion notifications so subsequent history reverts cannot lose the fact.
 type CompletionImmutableResult struct {

@@ -10,37 +10,15 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
-	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 type awaitAuthScope struct {
-	st                  *store.Store
-	r                   db.Reader
-	tenantID            uuid.UUID
-	sessionID           public.SessionID
-	callerActor         uuid.UUID
-	checkedBinding      bool
-	hasWorkspaceBinding bool
-}
-
-func (s *awaitAuthScope) hasWorkspace(ctx context.Context) bool {
-	if s.checkedBinding {
-		return s.hasWorkspaceBinding
-	}
-	s.checkedBinding = true
-	snap, err := s.st.GetTurnSnapshot(ctx, s.r, store.TurnSnapshotParams{
-		TenantID:        s.tenantID,
-		SessionID:       s.sessionID,
-		IncludeSettings: true,
-	})
-	if err == nil && snap.HasSettings {
-		if settings, ok := snap.Settings.Payload.(domain.LlmSettingsSnapshotPayload); ok &&
-			settings.Cwd != nil && settings.Cwd.Validate() == nil {
-			s.hasWorkspaceBinding = true
-		}
-	}
-	return s.hasWorkspaceBinding
+	st          *store.Store
+	r           db.Reader
+	tenantID    uuid.UUID
+	sessionID   public.SessionID
+	callerActor uuid.UUID
 }
 
 func (s *awaitAuthScope) checkEvent(ctx context.Context, field string, ev eventbuspub.DynamicEventID) error {
@@ -79,29 +57,28 @@ func (s *awaitAuthScope) checkTerminalEvent(ctx context.Context, field string, e
 	if !ok {
 		return awaitAuthDenied(field, "Event identifier is missing a valid terminal execution ID.")
 	}
-	if _, found, err := s.st.FindInput(ctx, s.r, s.tenantID, s.sessionID, "execution:"+termID); err == nil && found {
+	owner, found, err := s.st.FindExecutionOwnerAnyWorkspace(ctx, s.r, s.tenantID, termID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return awaitAuthDenied(field, "Session is not authorized to watch an unknown or foreign terminal exit event.")
+	}
+	if owner.SessionID == s.sessionID || (s.callerActor != uuid.Nil() && owner.ActorID == s.callerActor) {
 		return nil
 	}
-	if _, err := workspace.ParseExecutionID(termID); err == nil && s.hasWorkspace(ctx) {
-		return nil
-	}
-	return awaitAuthDenied(field, "Session is not authorized to watch this terminal exit event.")
+	return awaitAuthDenied(field, "Session is not authorized to watch another member's terminal exit event.")
 }
 
 func awaitAuthDenied(field, message string) error {
-	return &domain.AwaitValidationError{
-		Code:    domain.AwaitErrCodeEventNotAuthorized,
-		Field:   field,
-		Message: message,
-	}
+	return domain.NewAwaitAuthFieldError(field, message)
 }
 
 // defaultAwaitAuthorizer authorizes dynamic event waits within the caller's
 // tenant and actor ownership boundary:
 //   - KindAskAnswered: caller's own session or any session owned by the same actor in the same tenant.
 //   - KindSessionCompleted: caller's own session or any session owned by the same actor in the same tenant.
-//   - KindTerminalExited: any execution originated by this session, or any valid workspace execution ID
-//     when the calling session has an active workspace binding in the same tenant.
+//   - KindTerminalExited: any execution originated by this session or another session owned by the same actor in the same tenant.
 func defaultAwaitAuthorizer(pool db.TenantTransactor, st *store.Store) runner.AwaitAuthorizer {
 	return func(ctx context.Context, tenantID uuid.UUID, sessionID public.SessionID, events []eventbuspub.DynamicEventID) error {
 		if tenantID == uuid.Nil() || sessionID.IsZero() {

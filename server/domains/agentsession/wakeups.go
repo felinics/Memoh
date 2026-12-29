@@ -137,14 +137,16 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		reg.SetMeterProvider(m.meterProvider)
 	}
 	var (
-		wake                   domain.WakeupHandler
-		timeoutHandler         domain.AwaitTimeoutHandler
-		completionRelayHandler domain.CompletionRelayHandler
+		wake                     domain.WakeupHandler
+		timeoutHandler           domain.AwaitTimeoutHandler
+		completionRelayHandler   domain.CompletionRelayHandler
+		dynamicEventRelayHandler domain.DynamicEventRelayHandler
 	)
 	if m.runner != nil {
 		wake = m.runner.Wake
 		timeoutHandler = m.timeoutHandler
 		completionRelayHandler = m.completionRelayHandler
+		dynamicEventRelayHandler = m.dynamicEventRelayHandler
 	}
 	agentjobs.RegisterWakeupWorkers(reg, agentjobs.WakeupWorkerOptions{
 		Workers: m.wakeupConfig.WakeupWorkers,
@@ -162,6 +164,12 @@ func (m *Module) BuildWakeupRegistry() *kerneljobs.Registry {
 		Workers: m.wakeupConfig.WakeupWorkers,
 		Timeout: m.wakeupConfig.WakeupTimeout,
 		Handler: completionRelayHandler,
+		Logger:  m.logger,
+	})
+	agentjobs.RegisterDynamicEventRelayWorkers(reg, agentjobs.DynamicEventRelayWorkerOptions{
+		Workers: m.wakeupConfig.WakeupWorkers,
+		Timeout: m.wakeupConfig.WakeupTimeout,
+		Handler: dynamicEventRelayHandler,
 		Logger:  m.logger,
 	})
 	if m.deliveryWorker != nil {
@@ -472,6 +480,11 @@ func (m *Module) startBackgroundLoops(ctx context.Context) error {
 			return fmt.Errorf("start completion lifecycle relay: %w", err)
 		}
 	}
+	if m.dynamicEventRelay != nil {
+		if err := m.dynamicEventRelay.Start(ctx); err != nil {
+			return fmt.Errorf("start dynamic event relay: %w", err)
+		}
+	}
 	if m.timeoutScanner != nil {
 		if err := m.timeoutScanner.Start(ctx); err != nil {
 			return fmt.Errorf("start await timeout fallback scanner: %w", err)
@@ -503,6 +516,9 @@ func (m *Module) stopBackgroundLoops(ctx context.Context) error {
 	}
 	if m.completionRelay != nil {
 		stopOne(m.completionRelay.Stop)
+	}
+	if m.dynamicEventRelay != nil {
+		stopOne(m.dynamicEventRelay.Stop)
 	}
 	wg.Wait()
 	return errors.Join(errs...)

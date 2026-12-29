@@ -47,6 +47,18 @@ WHERE c.tenant_id = sqlc.arg(tenant_id)
   AND c.commit_type = 'Snapshot.PendingTools'
 LIMIT 1;
 
+-- name: FindExecutionOwnerWithActor :one
+-- Locate the originating session and owning actor for an execution ID regardless of workspace.
+SELECT c.agent_session_id, c.commit_index, c.payload, s.actor_id
+FROM public.agent_session_commits AS c
+JOIN public.agent_sessions AS s
+  ON s.tenant_id = c.tenant_id AND s.id = c.agent_session_id
+WHERE c.tenant_id = sqlc.arg(tenant_id)
+  AND c.source_event_id = sqlc.arg(source_event_id)::text
+  AND starts_with(c.source_event_id, 'execution:')
+  AND c.commit_type = 'Snapshot.PendingTools'
+LIMIT 1;
+
 -- name: ListCompletedToolsAfter :many
 -- Read completed tools after a reserved execution start to determine whether the
 -- session has already absorbed a terminal execution phase.

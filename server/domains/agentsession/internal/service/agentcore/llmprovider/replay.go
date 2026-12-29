@@ -405,6 +405,8 @@ func (w *replayWindow) markRecord(payload domain.CommitPayload, before, end int)
 	switch payload.(type) {
 	case domain.UserMessagePayload, domain.AskUserAnsweredPayload, domain.SchedulePayload:
 		w.markInput(end)
+	case domain.ExecutionUpdatedPayload, domain.DynamicEventObservedPayload:
+		w.markInput(end)
 	case domain.AssistantFinalPayload:
 		w.questions = nil
 		if native, ok := w.items[before].(llm.UnknownItem); ok && native.Protocol == llm.ProtocolGeminiInteractions {

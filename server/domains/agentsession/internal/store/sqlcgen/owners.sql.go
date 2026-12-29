@@ -243,6 +243,25 @@ func (q *Queries) GetOwnedConversationForFork(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const getSessionActor = `-- name: GetSessionActor :one
+SELECT actor_id
+FROM public.agent_sessions
+WHERE tenant_id = $1
+  AND id = $2
+`
+
+type GetSessionActorParams struct {
+	TenantID uuid.UUID
+	ID       uuid.UUID
+}
+
+func (q *Queries) GetSessionActor(ctx context.Context, db DBTX, arg GetSessionActorParams) (*uuid.UUID, error) {
+	row := db.QueryRow(ctx, getSessionActor, arg.TenantID, arg.ID)
+	var actor_id *uuid.UUID
+	err := row.Scan(&actor_id)
+	return actor_id, err
+}
+
 const listOwnedConversationsFirst = `-- name: ListOwnedConversationsFirst :many
 SELECT id, turn_clock, turn_open, created_at, updated_at, actor_id, conversation_id, next_await_timeout_at, title, archived_at
 FROM public.agent_sessions

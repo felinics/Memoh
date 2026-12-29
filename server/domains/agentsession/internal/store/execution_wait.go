@@ -69,6 +69,7 @@ type ExecutionWait struct {
 // ExecutionOwner identifies the session and reserved start call that created an execution.
 type ExecutionOwner struct {
 	SessionID    public.SessionID
+	ActorID      uuid.UUID
 	CommitIndex  int64
 	InstanceID   string
 	DispatchID   string
@@ -104,6 +105,40 @@ func (s *Store) FindExecutionOwner(ctx context.Context, r db.Reader, tenant uuid
 	}
 	owner, ok := extractExecutionOwner(public.SessionIDFromUUID(row.AgentSessionID), row.CommitIndex, snapshot, workspaceID, executionID, nil)
 	return owner, ok, nil
+}
+
+// FindExecutionOwnerAnyWorkspace locates the originating session and owning actor for an
+// execution ID regardless of workspace ID, used for dynamic await_event authorization.
+func (s *Store) FindExecutionOwnerAnyWorkspace(ctx context.Context, r db.Reader, tenant uuid.UUID, executionID string) (ExecutionOwner, bool, error) {
+	if tenant == uuid.Nil() || executionID == "" {
+		return ExecutionOwner{}, false, nil
+	}
+	row, err := s.q.FindExecutionOwnerWithActor(ctx, raw.UnwrapReader(r), sqlcgen.FindExecutionOwnerWithActorParams{
+		TenantID:      tenant,
+		SourceEventID: executionSource(executionID),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ExecutionOwner{}, false, nil
+	}
+	if err != nil {
+		return ExecutionOwner{}, false, wrapStoreErr(ctx, err, "failed to find execution owner")
+	}
+	payload, err := domain.UnmarshalCommitPayload(domain.CommitTypeSnapshotPendingTools, row.Payload)
+	if err != nil {
+		return ExecutionOwner{}, false, err
+	}
+	snapshot, ok := payload.(domain.PendingToolsSnapshotPayload)
+	if !ok {
+		return ExecutionOwner{}, false, nil
+	}
+	owner, ok := extractExecutionOwner(public.SessionIDFromUUID(row.AgentSessionID), row.CommitIndex, snapshot, "", executionID, nil)
+	if !ok {
+		return ExecutionOwner{}, false, nil
+	}
+	if row.ActorID != nil {
+		owner.ActorID = *row.ActorID
+	}
+	return owner, true, nil
 }
 
 // FindSessionExecutionOrigin verifies that session owns the original start reservation
@@ -142,7 +177,7 @@ func extractExecutionOwner(
 			continue
 		}
 		if start.Kind != domain.PendingCallKindStartExecution || start.DispatchID == "" ||
-			start.WorkspaceID != workspaceID || start.ExecutionID != executionID || start.Validate() != nil {
+			(workspaceID != "" && start.WorkspaceID != workspaceID) || start.ExecutionID != executionID || start.Validate() != nil {
 			return ExecutionOwner{}, false
 		}
 		meta, ok := domain.ParseSpawnScriptMeta(start.Arguments)
@@ -221,8 +256,16 @@ func completedToolAbsorbsExecutionExit(completed domain.CompletedToolPayload, st
 	var report struct {
 		ExecutionID string                   `json:"execution_id"`
 		Phase       workspace.ExecutionPhase `json:"phase"`
+		Status      string                   `json:"status"`
+		EventID     string                   `json:"event_id"`
 	}
 	_ = json.Unmarshal(completed.Result.Output, &report)
+	// An explicit dynamic await_event(events=["terminal:<id>:exited"]) that observed the exit
+	// already delivered the termination fact to the model, so suppress duplicate owner notice.
+	if completed.Call.Name == string(domain.PendingCallKindAwaitEvent) &&
+		report.Status == "event_occurred" && report.EventID == "terminal:"+executionID+":exited" {
+		return true
+	}
 	terminal := report.Phase == workspace.ExecutionPhaseFinished || report.Phase == workspace.ExecutionPhaseOutcomeUnknown
 	if completed.Call.InstanceID == startInstanceID {
 		// If spawn_script itself settled with a terminal phase or failed without

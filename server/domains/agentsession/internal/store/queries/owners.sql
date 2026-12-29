@@ -166,3 +166,9 @@ WHERE c.tenant_id = sqlc.arg(tenant_id)
   AND c.commit_index >= 1
   AND c.commit_index <= sqlc.arg(target_commit_index)::bigint
 ORDER BY c.commit_index ASC, c.part_index ASC;
+-- name: GetSessionActor :one
+SELECT actor_id
+FROM public.agent_sessions
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND id = sqlc.arg(id);
+

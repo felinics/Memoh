@@ -69,6 +69,7 @@ type Store struct {
 	controlSource            string
 	completionIntentsEnabled bool
 	completionRelayTrigger   CompletionRelayTrigger
+	dynamicEventRelayTrigger DynamicEventRelayTrigger
 }
 
 // New constructs a Store with default kernel pagination bounds.
@@ -127,6 +128,14 @@ func (s *Store) WithCompletionRelayTrigger(fn CompletionRelayTrigger) *Store {
 	if fn != nil {
 		clone.completionIntentsEnabled = true
 	}
+	return &clone
+}
+
+// WithDynamicEventRelayTrigger returns a copy that invokes fn inside the same primary PostgreSQL
+// transaction whenever a durable dynamic event intent is recorded.
+func (s *Store) WithDynamicEventRelayTrigger(fn DynamicEventRelayTrigger) *Store {
+	clone := *s
+	clone.dynamicEventRelayTrigger = fn
 	return &clone
 }
 
@@ -527,7 +536,16 @@ func (s *Store) BeginTurnAndAppendLocked(
 	if locked.LeaseTokenHash != expectedLeaseHash {
 		return domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session lease conflict")
 	}
-	return s.advanceTurnLocked(ctx, raw.UnwrapTx(tx), locked.Session, mode, pending, commits, now)
+	session, err := s.advanceTurnLocked(ctx, raw.UnwrapTx(tx), locked.Session, mode, pending, commits, now)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if len(commits) > 0 {
+		if err := s.recordAskAnsweredIntentsTx(ctx, tx, session.TenantID, session.ID, session.RevertClock, commits, now); err != nil {
+			return domain.Session{}, err
+		}
+	}
+	return session, nil
 }
 
 // LockTurn returns the fenced head under FOR UPDATE, including an already
@@ -604,6 +622,11 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 			return AppendCommitGroupResult{}, err
 		}
 	}
+	if !res.AlreadyCommitted && len(params.Commits) > 0 {
+		if err := s.recordAskAnsweredIntentsTx(ctx, tx, params.TenantID, params.SessionID, params.Fence.RevertClock, params.Commits, params.Now); err != nil {
+			return AppendCommitGroupResult{}, err
+		}
+	}
 	return res, nil
 }
 
@@ -646,10 +669,8 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if err := s.clearClaimedSettlementsLocked(ctx, conn, locked, params.Settlements); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	if len(res.CompletionIntents) > 0 {
-		if trigErr := s.triggerCompletionRelayTx(ctx, tx, params.TenantID, params.SessionID); trigErr != nil {
-			return AppendCommitGroupResult{}, trigErr
-		}
+	if err := s.finalizeBatchIntentsTx(ctx, tx, params.TenantID, params.SessionID, locked.Session.RevertClock, res, params.TrailingCommits, params.Now); err != nil {
+		return AppendCommitGroupResult{}, err
 	}
 	return res, nil
 }

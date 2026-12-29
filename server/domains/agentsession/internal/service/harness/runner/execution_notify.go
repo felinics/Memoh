@@ -11,6 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -168,9 +169,26 @@ func (t *turn) checkExecutionNoticeActionable(
 }
 
 func hasPendingExecution(calls []domain.PendingToolCall, workspaceID, executionID string) bool {
+	termEventID := "terminal:" + executionID + ":exited"
 	return slices.ContainsFunc(calls, func(call domain.PendingToolCall) bool {
-		return call.WorkspaceID == workspaceID && call.ExecutionID == executionID
+		if call.WorkspaceID == workspaceID && call.ExecutionID == executionID {
+			return true
+		}
+		if call.IsEventAwait() {
+			meta, err := domain.ExtractAwaitMeta(call)
+			return err == nil && slices.Contains(meta.EventIDs, termEventID)
+		}
+		return false
 	})
+}
+
+func (t *turn) clearExecutionIntentOwnerNotifyTx(ctx context.Context, tx db.Tx, executionID string) error {
+	evID, err := eventbuspub.TerminalExited(executionID)
+	if err == nil {
+		requirePublish := t.events != nil && t.events.DynamicEnabled()
+		return t.store.ClearDynamicEventIntentOwnerNotify(ctx, tx, t.lease.TenantID, evID.String(), requirePublish, time.Time{})
+	}
+	return nil
 }
 
 func (t *turn) inspectExecutionNotice(ctx context.Context, origin store.ExecutionOwner) (domain.ExecutionUpdatedPayload, bool, error) {
@@ -322,6 +340,9 @@ func (t *turn) commitExecutionUpdatedLocked(
 			ctx, tx, locked, baseline.TurnClock, baseline.LeaseTokenHash,
 			mode, latest.PendingCalls, []store.CommitInput{commit}, time.Time{},
 		)
+		if err == nil {
+			err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID)
+		}
 		return nil, err
 	}
 	t.session, err = t.store.BeginTurnAndAppendLocked(
@@ -333,6 +354,9 @@ func (t *turn) commitExecutionUpdatedLocked(
 	}
 	waits, idx, err := t.settleParkedAwaitsForExecutionTx(ctx, tx, t.session, latest.PendingCalls, commit)
 	if err != nil {
+		return nil, err
+	}
+	if err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID); err != nil {
 		return nil, err
 	}
 	t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = idx, idx
@@ -397,6 +421,9 @@ func (t *turn) appendExecutionUpdatedLocked(
 	}
 	if isParkableAwaitState(latest.AtSafePoint()) {
 		waits, idx, settleErr := t.settleParkedAwaitsForExecutionTx(ctx, tx, current, latest.PendingCalls, commit)
+		if settleErr == nil {
+			settleErr = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID)
+		}
 		return waits, idx, settleErr == nil, settleErr
 	}
 	res, err := t.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
@@ -407,6 +434,9 @@ func (t *turn) appendExecutionUpdatedLocked(
 		Commits:                []store.CommitInput{commit},
 	})
 	if err != nil {
+		return nil, 0, false, err
+	}
+	if err = t.clearExecutionIntentOwnerNotifyTx(ctx, tx, origin.ExecutionID); err != nil {
 		return nil, 0, false, err
 	}
 	return nil, res.CommitIndex, !res.AlreadyCommitted, nil
