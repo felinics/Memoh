@@ -15,9 +15,9 @@ import (
 const (
 	// DefaultServerURL is the default customer-plane endpoint.
 	DefaultServerURL = "http://127.0.0.1:18080"
-	// AppName is the customer management binary name.
-	AppName = "memohctl"
-	// Existing logins stay in the original XDG directory.
+	// AppName is the unified customer CLI binary name.
+	AppName = "memoh"
+	// Existing logins stay in the XDG memoh directory.
 	configDir = "memoh"
 
 	// FlagServer is the global flag name selecting the server base URL.
@@ -182,7 +182,7 @@ func (rt *Runtime) RPC(_ context.Context, inv *clikit.Invocation, requireAuth bo
 		}
 		return nil, clikit.ConfigWithHint(
 			"not signed in",
-			fmt.Sprintf("run '%s auth login' or set %s", AppName, EnvToken),
+			fmt.Sprintf("run '%s config login' or set %s", AppName, EnvToken),
 		)
 	}
 	return rt.NewRPCWith(inv, rt.ServerURL(inv, cfg), token, rt.TenantID(inv, cfg))

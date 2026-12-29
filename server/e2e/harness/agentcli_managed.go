@@ -159,10 +159,8 @@ func newAgentCLIShell(t *testing.T, project, bins string) *agentCLIShell {
 		},
 		root: root, conv: id(), opening: id(), foreign: id(), spawned: id(), first: id(), noteID: id(), lostID: id(),
 	}
-	for _, name := range []string{cliTool, cliManagement} {
-		if err = os.Symlink(filepath.Join(bins, name), filepath.Join(project, name)); err != nil {
-			t.Fatal(err)
-		}
+	if err = os.Symlink(filepath.Join(bins, cliUnified), filepath.Join(project, cliUnified)); err != nil {
+		t.Fatal(err)
 	}
 	return sh
 }
@@ -437,7 +435,7 @@ run both 64 memoh agent commit --message-id "$first" --message private-input --f
 run bad-clock 64 memoh session spawn --agent "$spawned" --message-id "$first" --provider "$healthy" --expected-turn-clock 1 --message private-input
 run zero 64 memoh agent submit --message-id "$first" --expected-turn-clock 0 --message private-input
 run login 64 ./memoh auth login
-run management 64 ./memohctl agent status
+run management 64 ./memoh config login
 barrier v
 `, noLogin.URL, sh.provider, sh.healthy, sh.failing, sh.conv, sh.opening, sh.foreign, sh.spawned,
 		sh.first, sh.noteID, sh.lostID, sh.question, sh.note)

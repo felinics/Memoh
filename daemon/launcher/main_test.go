@@ -20,13 +20,17 @@ import (
 func TestLauncherCommandBoundary(t *testing.T) {
 	for _, args := range [][]string{
 		{"version"},
-		{"update"},
 		{"daemon", "run"},
 		{"daemon", "connect"},
+		{"daemon", "enroll"},
 		{"daemon", "register"},
 		{"daemon", "unregister"},
 		{"daemon", "status"},
 		{"daemon", "__service-run", "--workdir", "a b"},
+		{"config", "login"},
+		{"profile", "list"},
+		{"environment", "list"},
+		{"script", "spawn"},
 	} {
 		cmd, ok := parse(args, false)
 		if !ok || !slices.Equal(cmd.args, args) || cmd.localOnly != (len(args) > 1 && args[1] == "__service-run") {
@@ -36,8 +40,17 @@ func TestLauncherCommandBoundary(t *testing.T) {
 			t.Errorf("tool shell accepted %q", args)
 		}
 	}
-	if cmd, ok := parse([]string{"--version"}, false); !ok || cmd.localOnly || !slices.Equal(cmd.args, []string{"version"}) {
-		t.Fatal("version flag did not select the signed core version")
+	if cmd, ok := parse([]string{"update"}, false); !ok || !cmd.manage || !slices.Equal(cmd.args, []string{"launcher", "update"}) {
+		t.Fatalf("update did not route to launcher update: %+v", cmd)
+	}
+	if cmd, ok := parse([]string{"launcher", "update", "--backend-url", "https://example.invalid"}, false); !ok || !cmd.manage || cmd.backend != "https://example.invalid" {
+		t.Fatalf("launcher update --backend-url failed: %+v", cmd)
+	}
+	if cmd, ok := parse([]string{"launcher", "status"}, false); !ok || !cmd.manage {
+		t.Fatalf("launcher status failed: %+v", cmd)
+	}
+	if cmd, ok := parse([]string{"launcher", "clean"}, false); !ok || !cmd.manage {
+		t.Fatalf("launcher clean failed: %+v", cmd)
 	}
 	for _, args := range [][]string{
 		{"tool", "list", "--", "update"},
@@ -57,20 +70,32 @@ func TestLauncherCommandBoundary(t *testing.T) {
 			t.Fatalf("unexpected managed dispatch for %q: %+v", args, cmd)
 		}
 		cmd, ok = parse(args, false)
-		if ok != (args[0] == "tool" || args[0] == "ask") || (ok && (!cmd.localOnly || !slices.Equal(cmd.args, args))) {
-			t.Fatalf("unexpected management dispatch for %q: %+v", args, cmd)
+		if !ok || !slices.Equal(cmd.args, args) {
+			t.Fatalf("unified launcher should pass user command %q through to memoh-core: %+v", args, cmd)
 		}
 	}
 	if _, ok := parse([]string{"--version"}, true); ok {
 		t.Fatal("managed entry exposed daemon version")
 	}
 	for _, args := range [][]string{
-		nil,
-		{"managed"},
 		{"__launch"},
-		{"daemon"},
 		{"daemon", "update"},
 		{"update", "--source"},
+		{"launcher"},
+		{"launcher", "unknown"},
+		{"launcher", "status", "extra"},
+		{"launcher", "update", "--backend-url"},
+	} {
+		for _, restricted := range []bool{false, true} {
+			if _, ok := parse(args, restricted); ok {
+				t.Errorf("accepted unsupported invocation %q (restricted=%t)", args, restricted)
+			}
+		}
+	}
+	for _, args := range [][]string{
+		nil,
+		{"managed"},
+		{"daemon"},
 		{"--server", "example"},
 		{"--help", "daemon"},
 		{"-h", "update"},
@@ -83,10 +108,8 @@ func TestLauncherCommandBoundary(t *testing.T) {
 		{"auth", "login"},
 		{"profile", "list"},
 	} {
-		for _, restricted := range []bool{false, true} {
-			if _, ok := parse(args, restricted); ok {
-				t.Errorf("accepted unsupported invocation %q (restricted=%t)", args, restricted)
-			}
+		if _, ok := parse(args, true); ok {
+			t.Errorf("tool shell accepted non-managed invocation %q", args)
 		}
 	}
 }
@@ -140,23 +163,24 @@ func TestLauncherRequiresPrivateInstallation(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := filepath.Join(bin, clientName)
+	launcher := filepath.Join(bin, launcherName)
 	if err := os.WriteFile(launcher, nil, 0o700); err != nil { //nolint:gosec // G306: the private launcher fixture must be executable by its owner.
 		t.Fatal(err)
 	}
-	for _, argv0 := range []string{launcher, clientName} {
+	for _, argv0 := range []string{launcher, launcherName} {
 		gotRoot, gotLauncher, ok := installation(launcher, argv0)
 		if !ok || gotRoot != root || gotLauncher != launcher {
 			t.Fatalf("incorrect stable path for %q: %q, %q", argv0, gotRoot, gotLauncher)
 		}
 	}
-	for _, argv0 := range []string{"", toolName, filepath.Join(root, clientName), filepath.Join(bin, toolName)} {
+	const otherName = "other-launcher" + suffix
+	for _, argv0 := range []string{"", otherName, filepath.Join(root, launcherName), filepath.Join(bin, otherName)} {
 		if _, _, ok := installation(launcher, argv0); ok {
 			t.Errorf("trusted mismatched argv[0] %q", argv0)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		alias := filepath.Join(bin, toolName)
+		alias := filepath.Join(bin, otherName)
 		if err := os.Symlink(launcher, alias); err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +237,7 @@ func TestLauncherHandoff(t *testing.T) {
 			os.Exit(77)
 		}
 	}
-	launcher := filepath.Join(t.TempDir(), "private bin", clientName)
+	launcher := filepath.Join(t.TempDir(), "private bin", launcherName)
 	cmd := exec.CommandContext(t.Context(), exe, runTest, "--", "launcher", launcher) //nolint:gosec // G204: only re-execute this test binary.
 	cmd.Stdin = strings.NewReader("pipe input")
 	var stderr bytes.Buffer

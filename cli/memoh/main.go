@@ -1,18 +1,19 @@
-// Command memoh runs tools delegated to the current terminal.
+// Command memoh is the unified memoh-core binary combining customer CLI
+// commands, managed PTY tool dispatch, and the workspace daemon.
 package main
 
 import (
-	"context"
 	"os"
-	"os/signal"
-	"syscall"
 
-	"github.com/felinics/memoh/v2/cli/toolclient"
+	"github.com/felinics/memoh/v2/cli/memohcli"
+	"github.com/felinics/memoh/v2/daemon/coreapp"
 )
 
+var version = "dev"
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := toolclient.RunRoot(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
+	if len(os.Args) == 0 {
+		os.Exit(64)
+	}
+	os.Exit(coreapp.Run(os.Args[1:], os.Stdout, os.Stderr, memohcli.WithVersion(version)))
 }

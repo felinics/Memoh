@@ -1,0 +1,487 @@
+// Package daemon connects to the server and supervises in-memory single-script
+// PTY terminals for one daemon boot.
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/felinics/memoh/v2/daemon/internal/execution"
+	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
+	"github.com/felinics/memoh/v2/daemon/internal/proc"
+	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/store"
+	"github.com/felinics/memoh/v2/daemon/internal/upstream"
+)
+
+const (
+	defaultRedialDelay   = time.Second
+	defaultReadLimit     = 64 << 10
+	maxReadLimit         = 1 << 20
+	defaultAnswerTimeout = 30 * time.Second
+	finishedSweepEvery   = time.Minute
+)
+
+// Config configures a Daemon.
+type Config struct {
+	// WorkDir sets the default command directory independently of file access.
+	WorkDir string
+	// FileRoot opts in to scoped file operations. When enabled, WorkDir must be inside it.
+	FileRoot string
+	// ProfilePath keeps the daemon configuration outside the shared file tree.
+	ProfilePath string
+	// StateDir is the private directory holding the lock and identity binding.
+	StateDir string
+	// ServerURL is the validated server origin returned to terminal tool calls over IPC.
+	ServerURL string
+	// Store holds the directory's verified identity binding; the caller closes it after Run returns.
+	Store *store.Store
+	// Dialer opens connections to the server.
+	Dialer upstream.Dialer
+	// WorkspaceID is the Workspace the daemon is configured for.
+	WorkspaceID string
+	// Start creates held processes; nil uses execution.StartProcess.
+	Start execution.StartFunc
+	// Logger receives operational logs; nil discards them.
+	Logger *slog.Logger
+	// RedialDelay is the first wait after a failed connection attempt.
+	RedialDelay time.Duration
+	// AnswerTimeout bounds one-shot server calls such as Identify and FinalEvent sends.
+	AnswerTimeout time.Duration
+}
+
+// Daemon supervises in-memory terminal executions for one daemon boot.
+type Daemon struct {
+	files      *filesystem.Files
+	initialDir os.FileInfo
+	cfg        Config
+	log        *slog.Logger
+	mgr        *execution.Manager
+	instanceID string
+	identity   upstream.Identity
+
+	mu       sync.Mutex
+	startSeq int64
+	conn     upstream.Conn
+}
+
+// New returns a Daemon for cfg.
+func New(cfg Config) *Daemon {
+	if cfg.Start == nil {
+		cfg.Start = execution.StartProcess
+	}
+	if cfg.RedialDelay <= 0 {
+		cfg.RedialDelay = defaultRedialDelay
+	}
+	if cfg.AnswerTimeout <= 0 {
+		cfg.AnswerTimeout = defaultAnswerTimeout
+	}
+	log := cfg.Logger
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	d := &Daemon{
+		cfg:        cfg,
+		log:        log,
+		instanceID: "inst_" + rand.Text(),
+	}
+	d.mgr = execution.NewManager(d.start)
+	return d
+}
+
+// Run verifies the directory binding with the server, opens the configured
+// working directory and optional file root, then connects and serves commands
+// until ctx ends or a terminal error occurs.
+//
+// A required upgrade stops dispatch and drains running executions without
+// signaling them before returning *release.Required. Revocation and takeover
+// terminate all active terminals and revoke all tool credentials immediately.
+func (d *Daemon) Run(ctx context.Context) error {
+	d.mgr.SetObserver(execution.Observer{
+		FinalEvent: func(ev upstream.Event) {
+			d.sendFinalEvent(ctx, ev)
+		},
+		Error: func(executionID string, err error) {
+			d.log.ErrorContext(ctx, "execution failed", slog.String("execution_id", executionID), slog.Any("error", err))
+		},
+	})
+	defer d.mgr.Close(ctx)
+	if err := d.confirmIdentity(ctx); err != nil {
+		return err
+	}
+	if err := d.openProject(); err != nil {
+		return err
+	}
+	if d.files != nil {
+		defer func() { _ = d.files.Close() }()
+	}
+
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		tick := time.NewTicker(finishedSweepEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-sweepCtx.Done():
+				return
+			case <-tick.C:
+				d.mgr.SweepFinished()
+			}
+		}
+	})
+
+	err := d.serve(ctx)
+	stopSweep()
+	wg.Wait()
+	if _, ok := errors.AsType[*release.Required](err); ok {
+		if drainErr := d.mgr.Drain(ctx); drainErr != nil {
+			return drainErr
+		}
+	}
+	return err
+}
+
+func (d *Daemon) sendFinalEvent(ctx context.Context, ev upstream.Event) {
+	conn := d.currentConn()
+	if conn == nil {
+		d.log.WarnContext(ctx, "final event dropped while disconnected",
+			slog.String("event_id", ev.ID), slog.String("execution_id", ev.ExecutionID))
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, d.cfg.AnswerTimeout)
+	defer cancel()
+	if err := conn.SendEvent(sendCtx, ev); err != nil {
+		d.log.WarnContext(ctx, "final event delivery failed",
+			slog.String("event_id", ev.ID), slog.String("execution_id", ev.ExecutionID), slog.Any("error", err))
+	}
+}
+
+func (d *Daemon) openProject() error {
+	if d.cfg.WorkDir != "" {
+		path, err := filesystem.WorkingDirectory(d.cfg.WorkDir)
+		if err != nil {
+			return fmt.Errorf("daemon: open working directory: %w", err)
+		}
+		d.cfg.WorkDir = path
+		d.initialDir, err = os.Stat(path)
+		if err != nil {
+			return err
+		}
+	}
+	if d.cfg.FileRoot != "" {
+		files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath)
+		if err != nil {
+			return fmt.Errorf("daemon: open project root: %w", err)
+		}
+		d.cfg.WorkDir, err = files.Base()
+		if err != nil {
+			return errors.Join(err, files.Close())
+		}
+		d.files = files
+	}
+	return nil
+}
+
+func upgradeError(err error) error {
+	required, ok := errors.AsType[*release.Required](err)
+	if !ok {
+		return nil
+	}
+	if required == nil || required.Minimum <= release.Number() {
+		return errors.New("daemon: invalid minimum release")
+	}
+	return required
+}
+
+func dispatchStop(ctx, linkCtx context.Context) error {
+	if cause := context.Cause(linkCtx); cause != nil {
+		return cause
+	}
+	return ctx.Err()
+}
+
+func (d *Daemon) serve(ctx context.Context) error {
+	retry := d.newBackoff()
+	for {
+		conn, err := d.cfg.Dialer.Dial(ctx, d.instanceID)
+		if err == nil {
+			err = d.handle(ctx, conn, retry)
+			err = errors.Join(err, dispatchStop(ctx, conn.Context()))
+		}
+		if errors.Is(err, upstream.ErrRevoked) {
+			d.log.ErrorContext(ctx, "credential revoked, terminating all running processes", slog.Any("error", err))
+			return errors.Join(upstream.ErrRevoked, d.killAll(context.WithoutCancel(ctx)))
+		}
+		if errors.Is(err, upstream.ErrSuperseded) {
+			d.log.ErrorContext(ctx, "superseded by a newer daemon, terminating all running processes", slog.Any("error", err))
+			return errors.Join(upstream.ErrSuperseded, d.killAll(context.WithoutCancel(ctx)))
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if upgrade := upgradeError(err); upgrade != nil {
+			return upgrade
+		}
+		if errors.Is(err, upstream.ErrIncompatible) || errors.Is(err, store.ErrIdentityMismatch) {
+			return err
+		}
+		d.log.WarnContext(ctx, "connection ended", slog.Any("error", err))
+		if err := retry.wait(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func (d *Daemon) killAll(ctx context.Context) error {
+	var errs []error
+	for _, id := range d.mgr.Live() {
+		if err := d.mgr.Kill(ctx, id, true); err != nil {
+			errs = append(errs, fmt.Errorf("daemon: terminate %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (d *Daemon) handle(ctx context.Context, conn upstream.Conn, retry *backoff) error {
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer func() { _ = conn.Close() }()
+	if got := conn.Identity(); got != d.identity {
+		return fmt.Errorf("daemon: connected to %+v instead of %+v: %w", got, d.identity, store.ErrIdentityMismatch)
+	}
+	if err := d.bindStartSeq(conn.StartSeq()); err != nil {
+		return err
+	}
+	conn.SetLiveSource(d.mgr.LiveConfirmed)
+	hello := upstream.Hello{StartSeq: d.seq(), Live: d.mgr.LiveConfirmed()}
+	if err := conn.SendHello(ctx, hello); err != nil {
+		return fmt.Errorf("daemon: send Hello: %w", err)
+	}
+	adopted := time.Now()
+	defer func() {
+		if time.Since(adopted) >= stableAfter*d.cfg.RedialDelay {
+			retry.reset()
+		}
+	}()
+	d.setConn(conn)
+	defer d.setConn(nil)
+	return d.serveCommands(ctx, conn.Context(), conn, retry, &running)
+}
+
+func (d *Daemon) serveCommands(ctx, linkCtx context.Context, conn upstream.Conn, retry *backoff, running *sync.WaitGroup) error {
+	queues := newExecutionQueues()
+	connCtx, disconnect := context.WithCancel(linkCtx)
+	defer disconnect()
+	fileSlots := make(chan struct{}, 8)
+	for {
+		cmd, err := conn.Recv(ctx)
+		if err != nil {
+			return fmt.Errorf("daemon: receive: %w", err)
+		}
+		if stop := dispatchStop(ctx, connCtx); stop != nil {
+			return stop
+		}
+		retry.reset()
+		if cmd.File != nil {
+			select {
+			case fileSlots <- struct{}{}:
+				running.Go(func() {
+					defer func() { <-fileSlots }()
+					d.reply(connCtx, conn, cmd)
+				})
+			default:
+				busy := upstream.Reply{CommandID: cmd.ID, File: &filesystem.Result{}, FileError: filesystem.ErrLimit}
+				if err = conn.Reply(ctx, busy); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		queues.run(cmd.ExecutionID, running, func() { d.replyQueued(ctx, connCtx, conn, cmd) })
+	}
+}
+
+// A queued spawn must never start on a disconnected link, and release stays
+// gated on the spawning link until the process begins running.
+func (d *Daemon) replyQueued(runCtx, connCtx context.Context, conn upstream.Conn, cmd upstream.Command) {
+	if cmd.Kind == upstream.CommandSpawn {
+		if connCtx.Err() != nil {
+			return
+		}
+		runCtx = connCtx
+	}
+	d.reply(runCtx, conn, cmd)
+}
+
+func (d *Daemon) reply(ctx context.Context, conn upstream.Conn, cmd upstream.Command) {
+	reply := d.execute(ctx, cmd)
+	reply.CommandID = cmd.ID
+	if err := conn.Reply(ctx, reply); err != nil {
+		d.log.WarnContext(ctx, "reply not sent", slog.String("command_id", cmd.ID), slog.Any("error", err))
+	}
+}
+
+func (d *Daemon) execute(ctx context.Context, cmd upstream.Command) upstream.Reply {
+	if cmd.File != nil {
+		if d.files == nil {
+			return upstream.Reply{File: &filesystem.Result{}, FileError: errors.ErrUnsupported}
+		}
+		result, err := d.files.Do(ctx, *cmd.File)
+		return upstream.Reply{File: &result, FileError: err}
+	}
+	switch cmd.Kind {
+	case upstream.CommandSpawn:
+		return d.spawn(ctx, cmd)
+	case upstream.CommandKill:
+		if err := execution.ValidateID(cmd.ExecutionID); err != nil {
+			return errorReply(err)
+		}
+		if err := d.mgr.Kill(ctx, cmd.ExecutionID, cmd.StartSeq == d.seq()); err != nil {
+			return errorReply(err)
+		}
+		return upstream.Reply{Status: upstream.ReplyOK}
+	case upstream.CommandReadOutput:
+		return d.readOutput(cmd)
+	case upstream.CommandWriteStdin:
+		return d.writeStdin(ctx, cmd)
+	default:
+		return upstream.Reply{Status: upstream.ReplyError, Message: fmt.Sprintf("unknown command kind %d", cmd.Kind)}
+	}
+}
+
+func (d *Daemon) start(ctx context.Context, spec proc.Spec) (execution.Process, error) {
+	if d.files != nil {
+		if _, err := d.files.Base(); err != nil {
+			return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: err}
+		}
+	} else if d.initialDir != nil {
+		now, err := os.Stat(d.cfg.WorkDir)
+		if err != nil || !os.SameFile(d.initialDir, now) {
+			return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: os.ErrPermission}
+		}
+	}
+	return d.cfg.Start(ctx, spec)
+}
+
+func (d *Daemon) spawn(ctx context.Context, cmd upstream.Command) upstream.Reply {
+	if cmd.StartSeq != d.seq() {
+		return upstream.Reply{Status: upstream.ReplyStaleBoot}
+	}
+	if len(cmd.Spawn.ToolCredential) != 0 && (!upstream.SupportsCLI || !upstream.ValidToolCredential(cmd.Spawn.ToolCredential)) {
+		return upstream.Reply{Status: upstream.ReplyError}
+	}
+	env, overrides, dir, err := processEnv(cmd.Spawn, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.StateDir)
+	if err != nil && !errors.Is(err, os.ErrInvalid) {
+		return errorReply(err)
+	}
+	res, err := d.mgr.Spawn(ctx, execution.Request{
+		InvalidDirectory: err != nil,
+		ExecutionID:      cmd.ExecutionID,
+		StartSeq:         cmd.StartSeq,
+		Script:           cmd.Spawn.Script,
+		Interpreter:      cmd.Spawn.Interpreter,
+		Env:              env,
+		Overrides:        overrides,
+		Dir:              dir,
+		ToolCredential:   cmd.Spawn.ToolCredential,
+		ServerURL:        d.cfg.ServerURL,
+		Identity:         d.identity,
+		Timeout:          cmd.Spawn.Timeout,
+	})
+	if err != nil {
+		return errorReply(err)
+	}
+	switch res.Status {
+	case execution.SpawnStarted:
+		return upstream.Reply{Status: upstream.ReplyOK}
+	case execution.SpawnStartFailed:
+		return upstream.Reply{Status: upstream.ReplyStartFailed}
+	case execution.SpawnFinal:
+		return upstream.Reply{Status: upstream.ReplyFinal}
+	default:
+		return upstream.Reply{Status: upstream.ReplyError, Message: "unknown spawn outcome"}
+	}
+}
+
+func (d *Daemon) writeStdin(ctx context.Context, cmd upstream.Command) upstream.Reply {
+	if cmd.StartSeq != d.seq() {
+		return upstream.Reply{Status: upstream.ReplyStaleBoot}
+	}
+	status, err := d.mgr.Write(ctx, cmd.ExecutionID, cmd.Write.ID, cmd.Write.Data)
+	if err != nil {
+		return errorReply(err)
+	}
+	switch status {
+	case execution.WriteApplied:
+		return upstream.Reply{Status: upstream.ReplyOK}
+	case execution.WriteNotApplied:
+		return upstream.Reply{Status: upstream.ReplyNotApplied}
+	default:
+		return upstream.Reply{Status: upstream.ReplyUnknown}
+	}
+}
+
+func (d *Daemon) readOutput(cmd upstream.Command) upstream.Reply {
+	limit := cmd.Read.Limit
+	if limit <= 0 {
+		limit = defaultReadLimit
+	}
+	limit = min(limit, maxReadLimit)
+	r, err := d.mgr.ReadOutput(cmd.ExecutionID, cmd.Read.Offset, limit)
+	if errors.Is(err, execution.ErrUnknownExecution) {
+		return upstream.Reply{Status: upstream.ReplyNotFound}
+	}
+	if err != nil {
+		return errorReply(err)
+	}
+	return upstream.Reply{
+		Status: upstream.ReplyOK,
+		OutputRange: &upstream.OutputRange{
+			Data:   r.Data,
+			Offset: r.Offset,
+			EOF:    r.EOF,
+		},
+	}
+}
+
+func (d *Daemon) bindStartSeq(seq int64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.startSeq == 0 {
+		d.startSeq = seq
+		return nil
+	}
+	if d.startSeq != seq {
+		return fmt.Errorf("daemon: server assigned start sequence %d to this run, which has %d", seq, d.startSeq)
+	}
+	return nil
+}
+
+func (d *Daemon) seq() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.startSeq
+}
+
+func (d *Daemon) setConn(conn upstream.Conn) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.conn = conn
+}
+
+func (d *Daemon) currentConn() upstream.Conn {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.conn
+}
+
+func errorReply(err error) upstream.Reply {
+	return upstream.Reply{Status: upstream.ReplyError, Message: err.Error()}
+}

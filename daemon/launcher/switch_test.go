@@ -66,7 +66,7 @@ func TestLauncherSwitchesSignedCoreOnIdentity(t *testing.T) {
 	overlay := entryProbe(t)
 	base := buildLocalClient(t, overlay)
 	next := filepath.Join(base.home, "staged", filepath.Base(base.core))
-	buildClient(t, next, "../memohd", "-X "+releasePkg+".Build=43", overlay)
+	buildClient(t, next, "../../cli/memoh", "-X "+releasePkg+".Build=43", overlay)
 	launcher := readFixture(t, base.launcher)
 	current := readFixture(t, base.core)
 	manifest := readFixture(t, filepath.Join(filepath.Dir(base.core), "manifest.json"))
@@ -155,7 +155,7 @@ func (c localClient) checkSwitch(t *testing.T, peer *switchPeer, probes int32, p
 	switch {
 	case projectContainsLauncher:
 		probes = 1
-		checkExit(t, cmd, 78, "41\n42\n", "trusted installation; run memoh-client update manually")
+		checkExit(t, cmd, 78, "41\n42\n", "trusted installation; run memoh launcher update manually")
 	case probes == 2:
 		checkExit(t, cmd, 77, "41\n42\n"+reentry+"43\n", "")
 	default:

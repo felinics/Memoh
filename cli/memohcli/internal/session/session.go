@@ -1,0 +1,250 @@
+package session
+
+import (
+	"context"
+	"os"
+	"strings"
+	"uuid"
+
+	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
+)
+
+const (
+	maxFileInputBytes = 256 << 10
+	flagAgent         = "agent"
+	descConversation  = "Conversation UUID"
+	fieldConversation = "conversation_id"
+)
+
+// NewCommand builds the Kodex-aligned session command group.
+func NewCommand(rt *runtime.Runtime) *clikit.Command {
+	observeClient := func(ctx context.Context, inv *clikit.Invocation) (agentsessionv1connect.AgentObservationServiceClient, error) {
+		rpc, err := rt.RPC(ctx, inv, true)
+		if err != nil {
+			return nil, err
+		}
+		return agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()), nil
+	}
+
+	cmd := &clikit.Command{
+		Name:  "session",
+		Short: "Manage agent sessions (list, spawn, rename, archive, unarchive, delete)",
+	}
+	cmd.Add(
+		clikit.Unary("list", "List your conversations in the active team", observeClient, agentsessionv1connect.AgentObservationServiceClient.ListConversations,
+			clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true}),
+		),
+		spawnCommand(rt),
+		renameCommand(rt),
+		archiveCommand(rt, "archive", "Archive a conversation", true),
+		archiveCommand(rt, "unarchive", "Restore an archived conversation", false),
+		deleteCommand(rt),
+	)
+	return cmd
+}
+
+func renameCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "rename",
+		Short: "Rename a conversation",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: "name", Type: clikit.FlagString, Required: true, Description: "New conversation title"},
+		},
+		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).RenameConversation(ctx, &agentsessionv1.RenameConversationRequest{
+				ConversationId: inv.String(flagAgent),
+				Title:          inv.String("name"),
+			})
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversation, Value: inv.String(flagAgent)},
+					{Key: "title", Value: inv.String("name")},
+				},
+			})
+		},
+	}
+}
+
+func archiveCommand(rt *runtime.Runtime, name, short string, archived bool) *clikit.Command {
+	return &clikit.Command{
+		Name:  name,
+		Short: short,
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+		},
+		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SetConversationArchived(ctx, &agentsessionv1.SetConversationArchivedRequest{
+				ConversationId: inv.String(flagAgent),
+				Archived:       archived,
+			})
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Fields{
+					{Key: fieldConversation, Value: inv.String(flagAgent)},
+					{Key: "archived", Value: map[bool]string{true: "true", false: "false"}[archived]},
+				},
+			})
+		},
+	}
+}
+
+func deleteCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "delete",
+		Short: "Delete a conversation permanently",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+		},
+		Annotations: clikit.Annotations{Destructive: true, RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			rpc, err := rt.RPC(ctx, inv, true)
+			if err != nil {
+				return err
+			}
+			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).DeleteConversation(ctx, &agentsessionv1.DeleteConversationRequest{
+				ConversationId: inv.String(flagAgent),
+			})
+			if err != nil {
+				return err
+			}
+			return inv.Print(clikit.Result{
+				Data: res,
+				View: clikit.Message("Deleted conversation " + inv.String(flagAgent)),
+			})
+		},
+	}
+}
+
+func spawnCommand(rt *runtime.Runtime) *clikit.Command {
+	return &clikit.Command{
+		Name:  "spawn",
+		Short: "Start a new conversation session",
+		Flags: []clikit.FlagSpec{
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: "Conversation UUID (auto-generated UUIDv7 when omitted)"},
+			{Name: "message-id", Type: clikit.FlagString, Description: "Idempotent message UUID (auto-generated UUIDv7 when omitted)"},
+			{Name: "provider", Type: clikit.FlagString, Required: true, Description: "LLM provider ID (llmp_...)"},
+			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
+			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
+			{Name: "service-tier", Type: clikit.FlagString, Description: "Provider service tier"},
+			{Name: "workspace", Type: clikit.FlagString, Description: "Workspace ID (wrk_...) to bind"},
+			{Name: "workdir", Type: clikit.FlagString, Description: "Initial working directory inside the bound workspace"},
+			{Name: "message", Type: clikit.FlagString, Description: "Opening message text"},
+			{Name: "file", Type: clikit.FlagString, Description: "Read opening message text from a local file"},
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runSpawn(ctx, rt, inv)
+		},
+	}
+}
+
+func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	text, err := readMessageInput(inv, true)
+	if err != nil {
+		return err
+	}
+	convID := strings.TrimSpace(inv.String(flagAgent))
+	if convID == "" {
+		convID = uuid.NewV7().String()
+	}
+	msgID := strings.TrimSpace(inv.String("message-id"))
+	if msgID == "" {
+		msgID = uuid.NewV7().String()
+	}
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	input := buildSpawnInput(inv, text)
+	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SubmitControl(ctx, &agentsessionv1.SubmitControlRequest{
+		ConversationId:    convID,
+		MessageId:         msgID,
+		ExpectedTurnClock: 0,
+		Action:            &agentsessionv1.SubmitControlRequest_Input{Input: input},
+	})
+	if err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: fieldConversation, Value: res.GetConversationId()},
+			{Key: "message_id", Value: res.GetMessageId()},
+		},
+	})
+}
+
+func buildSpawnInput(inv *clikit.Invocation, text string) *agentsessionv1.ChatInput {
+	input := &agentsessionv1.ChatInput{
+		Text:       text,
+		ProviderId: strings.TrimSpace(inv.String("provider")),
+		Model:      strings.TrimSpace(inv.String("model")),
+	}
+	if inv.FlagSet("reasoning-effort") {
+		v := inv.String("reasoning-effort")
+		input.ReasoningEffort = &v
+	}
+	if inv.FlagSet("service-tier") {
+		v := inv.String("service-tier")
+		input.ServiceTier = &v
+	}
+	if inv.FlagSet("workspace") {
+		v := strings.TrimSpace(inv.String("workspace"))
+		input.WorkspaceId = &v
+	}
+	if inv.FlagSet("workdir") {
+		v := inv.String("workdir")
+		input.WorkingDirectory = &v
+	}
+	return input
+}
+
+func readMessageInput(inv *clikit.Invocation, required bool) (string, error) {
+	hasMsg := inv.FlagSet("message")
+	hasFile := inv.FlagSet("file")
+	if hasMsg && hasFile {
+		return "", clikit.Usagef("pass either --message or --file, not both")
+	}
+	if !hasMsg && !hasFile {
+		if required {
+			return "", clikit.Usagef("either --message or --file is required")
+		}
+		return "", nil
+	}
+	if hasMsg {
+		v := inv.String("message")
+		if strings.TrimSpace(v) == "" {
+			return "", clikit.Usagef("--message must not be empty")
+		}
+		return v, nil
+	}
+	data, err := os.ReadFile(inv.String("file"))
+	if err != nil {
+		return "", clikit.Usagef("read --file: %v", err)
+	}
+	if len(data) == 0 || len(data) > maxFileInputBytes || strings.TrimSpace(string(data)) == "" {
+		return "", clikit.Usagef("--file is empty or exceeds maximum length")
+	}
+	return string(data), nil
+}

@@ -40,7 +40,7 @@ test "$MEMOH_NO_PROFILE" = 1
 bundled=${MEMOHD_TOOL_SOCKET%/*}/memoh
 test "${PATH%%:*}" = "${MEMOHD_TOOL_SOCKET%/*}"
 test "$(command -v memoh)" = "$bundled"
-test "$LEGACY_MEMOH" -ef "$(command -v memohctl)"
+test "$LEGACY_MEMOH" -ef "$(command -v memoh-legacy)"
 test ! "$MANAGED_CLI" -ef "$bundled"
 memoh tool list
 "$MANAGED_CLI" tool list --json
@@ -54,9 +54,11 @@ for entry in memoh "$MANAGED_CLI"; do
   require_denied "$entry" ask list
   require_denied "$entry" schedule list
 done
-memohctl auth --help >/dev/null
 rc=0
-memohctl tool list >/dev/null 2>&1 || rc=$?
+"$LEGACY_MEMOH" auth login >/dev/null 2>&1 || rc=$?
+test "$rc" -eq 64
+rc=0
+"$LEGACY_MEMOH" config login >/dev/null 2>&1 || rc=$?
 test "$rc" -eq 64
 exec memoh tool list --token=argument-canary`
 	req := &pb.SpawnProcessRequest{
@@ -344,9 +346,13 @@ func requireToolDiagnostic(t *testing.T, data []byte, private ...string) {
 func workspaceToolEnv(t *testing.T, tenant string) map[string]string {
 	t.Helper()
 	bin := buildWorkspaceBinary(t, "./cli/memoh")
-	ctl := buildWorkspaceBinary(t, "./cli/memohctl")
-	legacy := filepath.Join(t.TempDir(), "memoh")
-	if err := os.Symlink(ctl, legacy); err != nil {
+	legacyDir := t.TempDir()
+	legacy := filepath.Join(legacyDir, "memoh")
+	legacyAlias := filepath.Join(legacyDir, "memoh-legacy")
+	if err := os.Symlink(bin, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bin, legacyAlias); err != nil {
 		t.Fatal(err)
 	}
 	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -355,7 +361,7 @@ func workspaceToolEnv(t *testing.T, tenant string) map[string]string {
 	}))
 	t.Cleanup(fallback.Close)
 	env := map[string]string{
-		"PATH":            filepath.Dir(legacy) + ":" + filepath.Dir(bin) + ":" + filepath.Dir(ctl) + ":/usr/bin:/bin",
+		"PATH":            legacyDir + ":" + filepath.Dir(bin) + ":/usr/bin:/bin",
 		"LEGACY_MEMOH":    legacy,
 		"MANAGED_CLI":     bin,
 		"XDG_CONFIG_HOME": t.TempDir(),

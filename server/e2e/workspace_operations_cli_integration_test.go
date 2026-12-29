@@ -22,7 +22,7 @@ func TestWorkspaceOperationManagedAsk(t *testing.T) {
 	owner := registerPasswordUser(t, admin, "ask-owner@example.com", selfHostInitialPassword, "Owner", "")
 	tenant := owner.GetActiveTenantId()
 	member, _ := inviteWorkspaceMember(t, api, admin, tenant, "ask-member")
-	bin := buildWorkspaceBinary(t, "./daemon/memohd")
+	bin := buildWorkspaceBinary(t, "./cli/memoh")
 	target, project := workspaceOperationMachine(t, connector, admin, tenant, bin, "target", false)
 	start(false, false)
 	harness.CheckManagedAsk(t, admin, member, connector.Public, tenant, target, project)

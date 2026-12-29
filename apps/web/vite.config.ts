@@ -106,6 +106,9 @@ export default defineConfig(({ mode }) => {
     '^/memoh\\.': { target: publicTarget, changeOrigin: true },
     '/auth/': { target: publicTarget, changeOrigin: true },
     '/.well-known/': { target: publicTarget, changeOrigin: true },
+    '/connect.sh': { target: publicTarget, changeOrigin: true },
+    '/connect.ps1': { target: publicTarget, changeOrigin: true },
+    '/downloads/': { target: publicTarget, changeOrigin: true },
   };
 
   return {

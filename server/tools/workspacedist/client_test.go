@@ -66,8 +66,7 @@ func TestSharedDistributionUpdatesOnLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	launcher, _ := (build{OS: runtime.GOOS}).names()
-	daemon := filepath.Join(dir, launcher)
-	cli := filepath.Join(dir, "bin", "memoh"+filepath.Ext(launcher))
+	memohBin := filepath.Join(dir, launcher)
 	invoke := func(program, want string, args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // G204: test-built launcher in a private directory.
@@ -77,15 +76,14 @@ func TestSharedDistributionUpdatesOnLoopback(t *testing.T) {
 			t.Fatalf("%v: %s (%v)", args, got, err)
 		}
 	}
-	invoke(cli, "memoh 1", "--version")
-	invoke(cli, "memoh-client-core: 1", "launcher", "status")
+	invoke(memohBin, "memoh-core 1", "--version")
+	invoke(memohBin, "memoh-core: 1", "launcher", "status")
 	if hits.Load() != 0 {
 		t.Fatal("offline commands contacted publisher")
 	}
-	invoke(cli, "memoh-client-core 2", "launcher", "update")
-	invoke(cli, "memoh 2", "--version")
-	invoke(daemon, "memoh-client-core 2", "--version")
-	invoke(cli, "removed: [1]", "launcher", "clean")
+	invoke(memohBin, "memoh-core 2", "launcher", "update")
+	invoke(memohBin, "memoh-core 2", "--version")
+	invoke(memohBin, "removed: [1]", "launcher", "clean")
 	if _, err := os.Stat(filepath.Join(dir, "versions", "1")); !errors.Is(err, os.ErrNotExist) || hits.Load() != 2 {
 		t.Fatalf("unexpected cleanup or publisher traffic: %v, %d", err, hits.Load())
 	}

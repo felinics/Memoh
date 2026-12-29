@@ -85,7 +85,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		for _, target := range targets {
 			gotPkgs = append(gotPkgs, target.pkg)
 		}
-		for _, want := range []string{"./cli/memoh", "./cli/memohctl", "./daemon/launcher", "./daemon/memohd", "./server/cmd/memoh-oss"} {
+		for _, want := range []string{"./cli/memoh", "./daemon/launcher", "./server/cmd/memoh-oss"} {
 			if !slices.Contains(gotPkgs, want) {
 				t.Errorf("expected discovered live OSS binaries %v to include %q", gotPkgs, want)
 			}
@@ -267,23 +267,20 @@ func TestCLIBinaryBoundaries(t *testing.T) {
 	const (
 		managed = "0000000100001000 T " + ossModulePath + "/cli/toolclient.RunRoot\n"
 		user    = "0000000100002000 T " + ossModulePath + "/cli/memohcli.NewApp\n"
-		store   = "0000000100003000 T " + ossModulePath + "/cli/clikit.(*Store).Load\n"
-		config  = "0000000100004000 T " + ossModulePath + "/cli/clikit.NewStore\n"
+		server  = "0000000100003000 T " + ossModulePath + "/cli/toolcli.Run\n"
 	)
 	for _, tc := range []struct {
 		pkg, symbols string
 		reject       bool
 	}{
-		{"./cli/memoh", managed, false},
-		{"./cli/memoh", "0000000100001000 T main.main\n", true},
-		{"./cli/memoh", managed + user, true},
-		{"./cli/memoh", managed + store, true},
-		{"./cli/memoh", managed + config, true},
-		{"./cli/memohctl", user + store, false},
-		{"./cli/memohctl", user + managed, true},
-		{"./daemon/memohd", managed + store, false},
-		{"./daemon/memohd", managed + user, true},
+		{"./cli/memoh", managed + user, false},
+		{"./cli/memoh", managed, true},
+		{"./cli/memoh", user, true},
+		{"./cli/memoh", managed + user + server, true},
+		{"./daemon/launcher", "0000000100001000 T main.main\n", false},
 		{"./daemon/launcher", managed, true},
+		{"./daemon/launcher", user, true},
+		{"./daemon/launcher", server, true},
 	} {
 		if err := policy.CheckCLISymbols(tc.pkg, tc.symbols); (err != nil) != tc.reject {
 			t.Errorf("%s symbols %q: reject=%t, got %v", tc.pkg, tc.symbols, tc.reject, err)

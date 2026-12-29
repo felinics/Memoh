@@ -26,9 +26,8 @@ import (
 
 const (
 	agentCLIRelease = "42"
-	cliManagement   = "memohctl"
-	cliTool         = "memoh"
-	cliLauncher     = "memoh-client"
+	cliUnified      = "memoh"
+	cliLauncher     = "memoh-launcher"
 	cliUnavailable  = "memoh tool is unavailable\n"
 	cliUsage        = "Usage: memoh tool <command>\n"
 )
@@ -91,7 +90,7 @@ func InstallAgentCLI(t *testing.T, moduleDir string) string {
 		t.Fatal(err)
 	}
 	checkInstalledAgentCore(t, root, versionDir)
-	return filepath.Join(dir, "bin", "memoh-client")
+	return filepath.Join(dir, "bin", "memoh")
 }
 
 func runAgentDist(t *testing.T, moduleDir string, args ...string) {
@@ -111,33 +110,29 @@ func runAgentDist(t *testing.T, moduleDir string, args ...string) {
 func checkInstalledAgentCore(t *testing.T, root *os.Root, versionDir string) {
 	t.Helper()
 	// Distribution binaries are stripped. Check the actual linked core, not a second build.
-	core, err := root.ReadFile(filepath.Join(versionDir, "memoh-client-core"))
+	core, err := root.ReadFile(filepath.Join(versionDir, "memoh-core"))
 	if err != nil || !bytes.Contains(core, []byte("memoh.workspace.v1.ToolService")) {
 		t.Fatalf("missing managed tool RPC in the installed core: %v", err)
 	}
-	for _, pattern := range []string{
-		".admin.v1", "/admin/v1", "adminv1connect",
-		"/memoh.agentsession.v1.AgentChatService/", "/memoh.llmrequests.v1.LlmProviderService/",
-		"/memoh.iam.v1.AccountService/",
-	} {
+	for _, pattern := range []string{".admin.v1", "/admin/v1", "adminv1connect"} {
 		if bytes.Contains(core, []byte(pattern)) {
-			t.Fatalf("memoh-client-core links forbidden RPC pattern %q", pattern)
+			t.Fatalf("memoh-core links forbidden staff RPC pattern %q", pattern)
 		}
 	}
 }
 
-// BuildAgentCLIs builds the two independent entry points from the suite's own module.
+// BuildAgentCLIs builds the unified memoh binary from the suite's own module.
 func BuildAgentCLIs(t *testing.T, moduleDir string) string {
 	t.Helper()
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-buildvcs=false", "-o")
-	cmd.Args = append(cmd.Args, dir, "./cli/memohctl", "./cli/memoh")
+	cmd.Args = append(cmd.Args, filepath.Join(dir, "memoh"), "./cli/memoh")
 	cmd.Dir = moduleDir
 	cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOPROXY=off", "GOENV=off", "GOFLAGS=-p=1", "GOMAXPROCS=2")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI pair: %v\n%s", err, out)
+		t.Fatalf("build unified CLI: %v\n%s", err, out)
 	}
 	return dir
 }
@@ -153,12 +148,9 @@ func newAgentCLIRun(t *testing.T, dir, signed, token string) agentCLIRun {
 		var cmd *exec.Cmd
 		switch bin {
 		case cliLauncher:
-			cmd = exec.CommandContext(ctx, "./memoh-client")
+			cmd = exec.CommandContext(ctx, "./memoh")
 			cmd.Dir = filepath.Dir(signed)
-		case cliManagement:
-			cmd = exec.CommandContext(ctx, "./memohctl")
-			cmd.Dir = dir
-		case cliTool:
+		case cliUnified:
 			cmd = exec.CommandContext(ctx, "./memoh")
 			cmd.Dir = dir
 		default:
@@ -167,7 +159,7 @@ func newAgentCLIRun(t *testing.T, dir, signed, token string) agentCLIRun {
 		cmd.Args = append(cmd.Args, strings.Fields(args)...)
 		cmd.Env = slices.Concat(env, extra)
 		cmd.WaitDelay = 2 * time.Second
-		if strings.HasPrefix(args, "auth set-token ") {
+		if strings.HasPrefix(args, "auth set-token ") || strings.HasPrefix(args, "config set-token ") {
 			cmd.Stdin = strings.NewReader(token + "\n")
 		}
 		var out, diagnostic bytes.Buffer
@@ -202,25 +194,25 @@ func agentCLIExit(t *testing.T, err error) int {
 func CheckAgentCLIEntrypoints(t *testing.T, dir, signed, server, token, tenant string) {
 	t.Helper()
 	run := newAgentCLIRun(t, dir, signed, token)
-	help := run(cliManagement, "--help", 0)
-	if !strings.Contains(help, cliManagement) || !strings.Contains(help, "  auth ") {
-		t.Fatal("management help lost its name or authentication commands")
+	help := run(cliUnified, "--help", 0)
+	if !strings.Contains(help, cliUnified) || !strings.Contains(help, "  config ") {
+		t.Fatal("unified help lost its name or config commands")
 	}
-	run(cliManagement, "auth set-token --stdin --profile e2e", 0, "MEMOH_SERVER="+server)
+	run(cliUnified, "config set-token --stdin --profile e2e", 0, "MEMOH_SERVER="+server)
 	status := RequireCompactJSON[struct {
 		Authenticated bool   `json:"authenticated"`
 		Profile       string `json:"profile"`
 		Server        string `json:"server"`
-	}](t, run(cliManagement, "auth status --json --compact", 0))
+	}](t, run(cliUnified, "config status --json --compact", 0))
 	if !status.Authenticated || status.Profile != "e2e" || status.Server != server {
-		t.Fatal("management login was not persisted")
+		t.Fatal("unified login was not persisted")
 	}
-	if run(cliLauncher, "--version", 0) != "memoh-client-core "+agentCLIRelease+"\n" {
+	if run(cliLauncher, "--version", 0) != "memoh-core "+agentCLIRelease+"\n" {
 		t.Fatal("the launcher did not select the signed core")
 	}
 	checkCLIIsolation(t, run, help, token, tenant)
-	run(cliManagement, "auth logout", 0)
-	run(cliManagement, "auth whoami", 78)
+	run(cliUnified, "config logout", 0)
+	run(cliUnified, "config whoami", 78)
 }
 
 func checkCLIIsolation(t *testing.T, run agentCLIRun, help, token, tenant string) {
@@ -232,32 +224,28 @@ func checkCLIIsolation(t *testing.T, run agentCLIRun, help, token, tenant string
 	other.Start()
 	login := []string{"MEMOH_SERVER=" + other.URL, "MEMOH_TOKEN=" + token, "MEMOH_TEAM=" + tenant}
 	for _, path := range []string{"agent status", "session list", "provider list", "ask list", "schedule list", "tool list"} {
-		if strings.Contains(help, "  "+strings.Fields(path)[0]+" ") {
-			t.Fatalf("management help exposed %s", path)
-		}
-		run(cliManagement, path, 64)
-		run(cliManagement, path, 64, "MEMOHD_TOOL_SOCKET=")
-		if run(cliTool, path, 69) != cliUnavailable {
-			t.Fatalf("%s consulted the management profile", path)
+		if !strings.Contains(help, "  "+strings.Fields(path)[0]+" ") {
+			t.Fatalf("unified help missing %s", path)
 		}
 		checkMissingSocket(t, run, path, login)
 	}
+	managedLogin := append(slices.Clone(login), "MEMOHD_TOOL_SOCKET=")
 	for _, args := range []string{
-		"auth login", "auth status", "team list", "daemon status", "--server private session list",
+		"auth login", "config login", "auth status", "config status", "team list", "daemon status", "--server private session list",
 		"--profile e2e agent status", "session unknown", "agent session list", "agent provider list",
 		"agent tool list", "session submit", "tool ask list", "agent submit --stdin --message private",
 		"provider list --json", "-- --json tool list",
 	} {
-		if run(cliTool, args, 64, login...) != cliUsage {
+		if run(cliUnified, args, 64, managedLogin...) != cliUsage {
 			t.Fatalf("unexpected managed usage diagnostic for %s", args)
 		}
 	}
-	run(cliTool, "--help", 69, login...)
+	run(cliUnified, "--help", 69, managedLogin...)
 }
 
 func checkMissingSocket(t *testing.T, run agentCLIRun, path string, login []string) {
 	t.Helper()
-	for _, bin := range []string{cliTool, cliLauncher} {
+	for _, bin := range []string{cliUnified, cliLauncher} {
 		for _, socket := range []string{"", "/missing/tool.sock"} {
 			if run(bin, path, 69, append(login, "MEMOHD_TOOL_SOCKET="+socket)...) != cliUnavailable {
 				t.Fatalf("%s %s fell back to customer credentials", bin, path)

@@ -415,7 +415,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"--server", srv.URL, "auth", "whoami"}); code != clikit.ExitConfig {
 		t.Fatalf("unauthenticated whoami exit=%d, want %d", code, clikit.ExitConfig)
 	}
-	if !strings.Contains(stderr.String(), "memohctl auth login") {
+	if !strings.Contains(stderr.String(), "memoh config login") {
 		t.Fatalf("missing management login hint: %s", stderr.String())
 	}
 
@@ -604,7 +604,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"version"}); code != clikit.ExitOK {
 		t.Fatalf("version exit=%d stderr=%s", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != "memohctl 2.0.0-test" {
+	if strings.TrimSpace(stdout.String()) != "memoh 2.0.0-test" {
 		t.Fatalf("version text = %q", stdout.String())
 	}
 	stdout.Reset()
@@ -612,7 +612,7 @@ func TestDeviceLoginSwitchTeamAndExtension(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"version", "--json", "--compact"}); code != clikit.ExitOK {
 		t.Fatalf("version --json exit=%d stderr=%s", code, stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != `{"name":"memohctl","version":"2.0.0-test"}` {
+	if strings.TrimSpace(stdout.String()) != `{"name":"memoh","version":"2.0.0-test"}` {
 		t.Fatalf("version json = %q", stdout.String())
 	}
 

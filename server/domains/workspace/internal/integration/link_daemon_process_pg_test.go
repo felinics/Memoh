@@ -35,15 +35,15 @@ func (s *linkServer) ConfigureDaemon(t *testing.T, cmd *exec.Cmd) {
 func TestMemohdSpawnAcrossProcesses(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	redistest.RequireRedis(t)
-	bin := filepath.Join(t.TempDir(), "memohd")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "./daemon/memohd") //nolint:gosec // G204: build the local daemon in a test-owned directory.
+	bin := filepath.Join(t.TempDir(), "memoh")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "./cli/memoh") //nolint:gosec // G204: build the unified memoh core in a test-owned directory.
 	build.Dir = filepath.Join("..", "..", "..", "..", "..")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build daemon: %v: %s", err, output)
 	}
 	runDaemon := func(t *testing.T, srv *linkServer, project string, run func()) {
 		t.Helper()
-		daemon := exec.CommandContext(t.Context(), bin, "--workdir", project, "--file-root", project) //nolint:gosec // G204: run only the binary built by this test.
+		daemon := exec.CommandContext(t.Context(), bin, "daemon", "run", "--workdir", project, "--file-root", project) //nolint:gosec // G204: run only the binary built by this test.
 		daemon.Env = []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "MEMOHD_STATE_DIR=" + t.TempDir()}
 		srv.ConfigureDaemon(t, daemon)
 		if err := daemon.Start(); err != nil {

@@ -112,7 +112,7 @@ func (p *releasePublisher) reset(envelope, binary []byte, release uint64) {
 	defer p.mu.Unlock()
 	p.manifestEnvelope = envelope
 	p.binary = binary
-	p.binaryPath = fmt.Sprintf("/channel/versions/%d/memoh-client-core", release)
+	p.binaryPath = fmt.Sprintf("/channel/versions/%d/memoh-core", release)
 	if runtime.GOOS == "windows" {
 		p.binaryPath += ".exe"
 	}
@@ -331,8 +331,8 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 		"-X "+releasePkg+".Build=41 -X "+releasePkg+".ManifestURL="+manifestURL+" -X "+releasePkg+".PublicKey="+base64.StdEncoding.EncodeToString(pub),
 		overlay,
 	)
-	buildClient(t, base.core, "../memohd", "-X "+releasePkg+".Build=42", "")
-	buildClient(t, core43Path, "../memohd", "-X "+releasePkg+".Build=43", "")
+	buildClient(t, base.core, "../../cli/memoh", "-X "+releasePkg+".Build=42", "")
+	buildClient(t, core43Path, "../../cli/memoh", "-X "+releasePkg+".Build=43", "")
 	writeManifest(t, base.core, 42, key, readFixture(t, base.core))
 
 	launcherBin := readFixture(t, base.launcher)
@@ -359,7 +359,7 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 		cmd.Stdin = strings.NewReader("")
 		checkExit(t, cmd, 0, "", "Usage")
 		client.checkVersion(t, 43)
-		checkExit(t, client.command(t, "update"), 0, "memoh-client-core 43\n", "")
+		checkExit(t, client.command(t, "update"), 0, "memoh-core 43\n", "")
 		checkExit(t, client.command(t, "launcher", "clean"), 0, "active: 43\nremoved: [42]\nin use: []\n", "")
 		if publisher.binaryRequests.Load() != 1 || publisher.manifestRequests.Load() != 2 {
 			t.Fatal("explicit update did not reuse verified installation")
@@ -396,7 +396,7 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 			wantConnectCalls:   2,
 			wantHelloCalls:     1,
 			wantActiveRelease:  43,
-			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 43\ncached: [42 43]\nmemoh-client-core: 43\n", manifestURL),
+			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 43\ncached: [42 43]\nmemoh-core: 43\n", manifestURL),
 		},
 		{
 			name:               "heartbeat upgrade",
@@ -411,7 +411,7 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 			wantConnectCalls:   2,
 			wantHelloCalls:     2,
 			wantActiveRelease:  43,
-			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 43\ncached: [42 43]\nmemoh-client-core: 43\n", manifestURL),
+			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 43\ncached: [42 43]\nmemoh-core: 43\n", manifestURL),
 		},
 		{
 			name:               "bad signature",
@@ -427,7 +427,7 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 			wantConnectCalls:   1,
 			wantHelloCalls:     0,
 			wantActiveRelease:  42,
-			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 0\ncached: [42]\nmemoh-client-core: 42\n", manifestURL),
+			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 0\ncached: [42]\nmemoh-core: 42\n", manifestURL),
 		},
 		{
 			name:               "downgrade",
@@ -443,7 +443,7 @@ func TestLauncherDownloadsSignedCoreOverHTTPS(t *testing.T) {
 			wantConnectCalls:   1,
 			wantHelloCalls:     0,
 			wantActiveRelease:  42,
-			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 0\ncached: [42]\nmemoh-client-core: 42\n", manifestURL),
+			wantStatus:         fmt.Sprintf("launcher: 41\nsource: %s\nkey configured: true\nfloor: 0\ncached: [42]\nmemoh-core: 42\n", manifestURL),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

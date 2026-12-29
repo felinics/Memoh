@@ -307,10 +307,14 @@ func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) stri
 }
 
 // FormatOneLineConnectCommand builds a POSIX-safe single-line command for connecting a device.
+// The command fetches /connect.sh from serverOrigin, downloads and verifies the memoh binary
+// if needed, and immediately executes `memoh daemon connect`.
 func FormatOneLineConnectCommand(serverOrigin, token, name, workdir string) string {
 	var b strings.Builder
-	b.WriteString("memoh-client daemon connect --server ")
-	b.WriteString(shellQuoteIfNeeded(serverOrigin))
+	b.WriteString("curl -fsSL ")
+	b.WriteString(posixSingleQuote(serverOrigin + "/connect.sh"))
+	b.WriteString(" | sh -s -- --server ")
+	b.WriteString(posixSingleQuote(serverOrigin))
 	b.WriteString(" --token ")
 	b.WriteString(token)
 	if name != "" {
@@ -472,13 +476,6 @@ func hasDisallowedControl(s string) bool {
 		}
 	}
 	return false
-}
-
-func shellQuoteIfNeeded(s string) string {
-	if strings.ContainsAny(s, "[]'\"\\ \t\n") {
-		return posixSingleQuote(s)
-	}
-	return s
 }
 
 func posixSingleQuote(s string) string {

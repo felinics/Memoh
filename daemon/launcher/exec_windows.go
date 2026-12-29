@@ -40,7 +40,7 @@ func start(core *os.File, argv []string) int {
 		core, err = (invocation{minimum: minimum}).openCore(context.Background(), root)
 		if err != nil {
 			_ = input.Close()
-			return failure("no verified client meets the requirement; run memoh-client update manually")
+			return failure("no verified client meets the requirement; run memoh launcher update manually")
 		}
 		stdin = input
 	}

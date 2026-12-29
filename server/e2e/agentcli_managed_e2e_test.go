@@ -17,7 +17,7 @@ func TestAgentCliE2EManaged(t *testing.T) {
 	link := harness.NewAgentCLILink(t, connector.Servers.Public.Handler)
 	machine := *connector
 	machine.Public = link.Server
-	bin := buildWorkspaceBinary(t, "./daemon/memohd")
+	bin := buildWorkspaceBinary(t, "./cli/memoh")
 	target, project := workspaceOperationMachine(t, &machine, admin, tenant, bin, "cli-target", false)
 	start(false, false)
 	link.CheckManagedAgentCLI(t, admin, member, user.String(), connector.Public, tenant, target, project, harness.BuildAgentCLIs(t, "../.."))

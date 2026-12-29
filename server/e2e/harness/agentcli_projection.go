@@ -114,7 +114,7 @@ func (sh *agentCLIShell) checkUsageAndConfig(parked *agent.ConversationState) {
 func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	t := sh.t
 	help := sh.output(name)
-	for _, forbidden := range []string{cliManagement, "memoh auth", "memoh team", "--token", "--server", "agent spawn"} {
+	for _, forbidden := range []string{"memohctl", "memoh auth", "memoh config", "memoh team", "--token", "--server", "agent spawn"} {
 		if strings.Contains(help, forbidden) {
 			t.Fatalf("managed help exposed %s", forbidden)
 		}

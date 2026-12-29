@@ -46,7 +46,7 @@ type WorkspaceConnectRequest struct {
 type WorkspaceConnectCommand struct {
 	// EnrollmentID is the TypeID (wen_<base32>) of the issued enrollment token.
 	EnrollmentID string
-	// Command is the copy-ready single-line memoh-client command for the target machine.
+	// Command is the copy-ready single-line memoh command for the target machine.
 	Command string
 	// ServerOrigin is the normalized http:// or https:// origin embedded in Command.
 	ServerOrigin string

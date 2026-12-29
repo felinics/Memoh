@@ -253,7 +253,7 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 		app: app, pg: app.Stack.DB.OpenSuperuser(t), workspaces: member, credentials: credentials,
 		processes: workspacev1connect.NewProcessControlServiceClient(br), executions: workspacev1connect.NewExecutionServiceClient(br),
 		asOwner: asMember, tenant: tenant,
-		workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
+		workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
 	}
 	daemon := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
 	terminal := f.runToEnd(t, daemon, "echo original")

@@ -36,6 +36,8 @@ const (
 	flagScopes         = "scopes"
 	flagScopedTenantID = "scoped-tenant-id"
 	flagStdin          = "stdin"
+	flagBackendURL     = "backend-url"
+	flagFile           = "file"
 
 	fieldProfile = "profile"
 	fieldServer  = "server"
@@ -76,11 +78,12 @@ type logoutResult struct {
 	SignedOut bool   `json:"signed_out"`
 }
 
-// NewCommand builds the auth command group.
+// NewCommand builds the config command group (aliased as auth).
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
-		Name:  "auth",
-		Short: "Authenticate and manage stored credentials",
+		Name:    "config",
+		Aliases: []string{"auth"},
+		Short:   "Authenticate and manage stored backend credentials",
 	}
 	cmd.Add(
 		loginCommand(rt),
@@ -97,6 +100,8 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "login",
 		Short: "Sign in via browser device authorization, interactive prompt, or --token",
 		Flags: []clikit.FlagSpec{
+			{Name: flagBackendURL, Type: clikit.FlagString, Description: "Backend base URL (alias for --server)"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read bearer access token from a local file"},
 			{Name: flagNoBrowser, Type: clikit.FlagBool, Description: "Print the verification URL without opening a browser"},
 			{Name: flagPrompt, Type: clikit.FlagBool, Description: "Sign in interactively in the terminal and mint a personal access token"},
 			{Name: flagOTP, Type: clikit.FlagBool, Description: "Use email one-time code instead of password with --prompt"},
@@ -107,18 +112,22 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			if inv.FlagSet(runtime.FlagToken) {
-				if tok := strings.TrimSpace(inv.String(runtime.FlagToken)); tok != "" {
-					return bindStaticToken(ctx, rt, inv, tok)
-				}
+			backendOverride, err := resolveLoginServerOverride(inv)
+			if err != nil {
+				return err
+			}
+			if tok, ok, tokErr := resolveLoginStaticToken(inv); tokErr != nil {
+				return tokErr
+			} else if ok {
+				return bindStaticToken(ctx, rt, inv, tok, backendOverride)
 			}
 			scopes := clikit.SplitCSV(inv.String(flagScopes))
 			clientName := inv.String(flagName)
 			scopedTenantID := inv.String(flagScopedTenantID)
 			if inv.Bool(flagPrompt) {
-				return loginPrompt(ctx, rt, inv, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
+				return loginPrompt(ctx, rt, inv, backendOverride, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
 			}
-			return loginDevice(ctx, rt, inv, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
+			return loginDevice(ctx, rt, inv, backendOverride, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
 		},
 	}
 }
@@ -135,7 +144,7 @@ func setTokenCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{Idempotent: true, Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			return bindStaticToken(ctx, rt, inv, "")
+			return bindStaticToken(ctx, rt, inv, "", "")
 		},
 	}
 }
@@ -278,7 +287,7 @@ func revokeStoredToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Inv
 	_, _ = iamv1connect.NewAuthServiceClient(rpc.Conn()).Logout(ctx, &iamv1.LogoutRequest{})
 }
 
-func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token string) error {
+func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, token, serverOverride string) error {
 	store, err := rt.Store(inv)
 	if err != nil {
 		return err
@@ -291,7 +300,7 @@ func bindStaticToken(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoc
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
+	server := effectiveServer(rt, inv, cfg, serverOverride)
 	subject, resolvedTenantID, err := verifyStaticTokenAndTeam(ctx, rt, inv, cfg, server, token)
 	if err != nil {
 		return err
@@ -419,6 +428,7 @@ func loginDevice(
 	ctx context.Context,
 	rt *runtime.Runtime,
 	inv *clikit.Invocation,
+	serverOverride string,
 	noBrowser bool,
 	clientName string,
 	scopes []string,
@@ -432,7 +442,7 @@ func loginDevice(
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
+	server := effectiveServer(rt, inv, cfg, serverOverride)
 	rpc, err := rt.NewRPCWith(inv, server, "", rt.TenantID(inv, cfg))
 	if err != nil {
 		return err
@@ -506,6 +516,7 @@ func loginPrompt(
 	ctx context.Context,
 	rt *runtime.Runtime,
 	inv *clikit.Invocation,
+	serverOverride string,
 	email string,
 	useOTP bool,
 	clientName string,
@@ -520,7 +531,7 @@ func loginPrompt(
 	if err != nil {
 		return err
 	}
-	server := rt.ServerURL(inv, cfg)
+	server := effectiveServer(rt, inv, cfg, serverOverride)
 	if strings.TrimSpace(email) == "" {
 		if email, err = inv.Prompt("Email: "); err != nil {
 			return err

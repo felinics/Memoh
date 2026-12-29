@@ -24,13 +24,34 @@ type connectResult struct {
 	Name         string `json:"name,omitempty"`
 }
 
-// NewCommand builds the workspace command group.
+// NewCommand builds the environment command group (aliased as workspace).
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
-	cmd := &clikit.Command{
-		Name:  "workspace",
-		Short: "Generate commands to connect devices to a team workspace",
+	wsClient := func(ctx context.Context, inv *clikit.Invocation) (workspacev1connect.WorkspaceServiceClient, error) {
+		rpc, err := rt.RPC(ctx, inv, true)
+		if err != nil {
+			return nil, err
+		}
+		return workspacev1connect.NewWorkspaceServiceClient(rpc.Conn()), nil
 	}
-	cmd.Add(connectCommand(rt))
+	readOnlyAuth := clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true})
+	writeAuth := clikit.Annotate(clikit.Annotations{RequiresAuth: true})
+	destructiveAuth := clikit.Annotate(clikit.Annotations{Destructive: true, RequiresAuth: true})
+
+	cmd := &clikit.Command{
+		Name:    "environment",
+		Aliases: []string{"workspace"},
+		Short:   "Manage connected team environments and workspaces",
+	}
+	cmd.Add(
+		clikit.Unary("list", "List connected workspaces in the active team", wsClient, workspacev1connect.WorkspaceServiceClient.ListWorkspaces, readOnlyAuth),
+		clikit.Unary("get", "Show details of a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.GetWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), readOnlyAuth),
+		connectCommand(rt),
+		clikit.Unary("rename", "Rename a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.RenameWorkspace, clikit.OptionalArgs("workspace_id", "name"), clikit.Require("workspace_id", "name"), writeAuth),
+		clikit.Unary("enable", "Enable a disabled workspace", wsClient, workspacev1connect.WorkspaceServiceClient.EnableWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), writeAuth),
+		clikit.Unary("disable", "Disable a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.DisableWorkspace, clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), writeAuth),
+		clikit.Unary("remove", "Delete a workspace", wsClient, workspacev1connect.WorkspaceServiceClient.DeleteWorkspace, clikit.Aliases("delete"), clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), destructiveAuth),
+		clikit.Unary("register", "Register a new workspace machine", wsClient, workspacev1connect.WorkspaceServiceClient.RegisterMachine, clikit.OptionalArgs("name"), clikit.Require("name"), writeAuth),
+	)
 	return cmd
 }
 
@@ -39,7 +60,7 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "connect",
 		Short: "Issue a one-line command to connect a new device",
 		Long: "Issues a short-lived single-use enrollment token for the active team and prints\n" +
-			"a ready-to-run single-line memoh-client daemon connect command.\n\n" +
+			"a ready-to-run single-line memoh daemon connect command.\n\n" +
 			"Run the printed command on the target machine to register the workspace,\n" +
 			"enable file access for the working directory, and start the daemon immediately.",
 		Flags: []clikit.FlagSpec{
@@ -47,9 +68,10 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagWorkdir, Type: clikit.FlagString, Description: "Optional initial working directory on the target machine"},
 		},
 		Examples: []string{
+			runtime.AppName + " environment connect",
 			runtime.AppName + " workspace connect",
-			runtime.AppName + " workspace connect --name my-laptop --workdir /path/to/repo",
-			runtime.AppName + " workspace connect --json",
+			runtime.AppName + " environment connect --name my-laptop --workdir /path/to/repo",
+			runtime.AppName + " environment connect --json",
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {

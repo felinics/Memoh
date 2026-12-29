@@ -714,13 +714,13 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
     argumentsJson: '{}',
     resultJson: JSON.stringify({
       tenant_id: 'tnt_abc',
-      command: 'memoh-client daemon connect --server <https-origin> --team tnt_abc',
+      command: 'memoh daemon connect --server <https-origin> --team tnt_abc',
       next_step: 'Approve in /settings/workspaces.',
     }),
   });
   const { unmount: unmountConnect } = render(<ToolRow tool={connectTool} />);
   fireEvent.click(screen.getByRole('button', { name: /Workspace connect instructions/ }));
-  expect(screen.getByText(/memoh-client daemon connect/)).toBeTruthy();
+  expect(screen.getByText(/memoh daemon connect/)).toBeTruthy();
   expect(screen.getByText('Approve in /settings/workspaces.')).toBeTruthy();
   unmountConnect();
 

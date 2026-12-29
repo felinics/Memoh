@@ -46,7 +46,7 @@ func Open(ctx context.Context, cache string, minimum uint64) (*os.File, uint64, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, 0, err
 	}
-	installed, err := install(ctx, cache, minimum, false)
+	installed, err := install(ctx, cache, "", minimum, false)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -60,7 +60,13 @@ func Open(ctx context.Context, cache string, minimum uint64) (*os.File, uint64, 
 
 // Update explicitly checks the publisher, without replacing an existing release.
 func Update(ctx context.Context, cache string) (Installed, error) {
-	return install(ctx, cache, 0, true)
+	return install(ctx, cache, "", 0, true)
+}
+
+// UpdateFrom explicitly checks a caller-supplied manifest URL while still
+// requiring a valid Ed25519 signature from the pinned release key.
+func UpdateFrom(ctx context.Context, cache, manifestURL string) (Installed, error) {
+	return install(ctx, cache, manifestURL, 0, true)
 }
 
 // Refresh only checks for a newer release when a trusted local image exists.
@@ -89,8 +95,8 @@ func Refresh(ctx context.Context, cache string) (*os.File, error) {
 	return core, err
 }
 
-func install(ctx context.Context, cache string, minimum uint64, explicit bool) (Installed, error) {
-	source, err := publisher()
+func install(ctx context.Context, cache, overrideURL string, minimum uint64, explicit bool) (Installed, error) {
+	source, err := publisherFrom(overrideURL)
 	if err != nil {
 		return Installed{}, err
 	}
@@ -161,10 +167,18 @@ func acquire(ctx context.Context, dir *os.Root, shared bool) (*os.File, error) {
 }
 
 func publisher() (*url.URL, error) {
+	return publisherFrom("")
+}
+
+func publisherFrom(overrideURL string) (*url.URL, error) {
 	if _, err := trustKey(); err != nil {
 		return nil, err
 	}
-	u, ok := releasesource.Parse(ManifestURL)
+	raw := ManifestURL
+	if overrideURL != "" {
+		raw = overrideURL
+	}
+	u, ok := releasesource.Parse(raw)
 	if !ok {
 		return nil, errors.New("client release source is not configured correctly")
 	}

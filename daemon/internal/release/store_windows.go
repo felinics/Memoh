@@ -144,7 +144,7 @@ func RequestRestart(minimum uint64, token string) error {
 // OpenLauncher pins the private launcher's identity and denies writes and
 // deletion until the holder closes it.
 func OpenLauncher(path string) (*os.File, error) {
-	if filepath.Base(path) != "memoh-client.exe" || !TrustedLauncher(path) {
+	if filepath.Base(path) != "memoh.exe" || !TrustedLauncher(path) {
 		return nil, errUnsafe
 	}
 	return openHandle(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ)

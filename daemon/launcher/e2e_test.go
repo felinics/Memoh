@@ -40,8 +40,8 @@ func newLocalClient(t *testing.T, key ed25519.PrivateKey) localClient {
 		suffix = ".exe"
 	}
 	root := filepath.Join(home, "client install")
-	launcher := filepath.Join(root, "bin", "memoh-client"+suffix)
-	core := filepath.Join(root, "versions", "42", "memoh-client-core"+suffix)
+	launcher := filepath.Join(root, "bin", "memoh"+suffix)
+	core := filepath.Join(root, "versions", "42", "memoh-core"+suffix)
 	original := filepath.Join(home, "memoh"+suffix)
 	writeExecutable(t, original, []byte("original CLI"))
 	return localClient{home: home, launcher: launcher, original: original, core: core, key: key}
@@ -66,7 +66,7 @@ func buildLocalClient(t *testing.T, overlay string) localClient {
 	client := newLocalClient(t, key)
 	// No release URL: an unsatisfied minimum cannot fetch or run a fallback.
 	buildClient(t, client.launcher, ".", "-X "+releasePkg+".Build=41 -X "+releasePkg+".ManifestURL= -X "+releasePkg+".PublicKey="+base64.StdEncoding.EncodeToString(pub), overlay)
-	buildClient(t, client.core, "../memohd", "-X "+releasePkg+".Build=42", overlay)
+	buildClient(t, client.core, "../../cli/memoh", "-X "+releasePkg+".Build=42", overlay)
 	writeManifest(t, client.core, 42, key, readFixture(t, client.core))
 	return client
 }
@@ -97,40 +97,12 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	}
 	client := buildLocalClient(t, "")
 	client.checkVersion(t, 42)
-	checkExit(t, client.command(t, "--version"), 0, "memoh-client-core 42\n", "")
-	checkExit(t, client.command(t, "--profile=example", "--team", "example", "--version"), 2, "", "Usage:")
-	checkExit(t, client.command(t, "ask", "list"), 69, "", "unavailable")
-	checkExit(t, client.command(t, "tool", "list", "--json"), 69, "", "unavailable")
-	for _, args := range [][]string{
-		{"--tenant=example", "--", "session", "list"},
-		{"--server", "https://example.invalid", "agent", "read"},
-		{"session", "list"},
-		{"agent", "read"},
-		{"provider", "list"},
-		{"schedule", "list"},
-		{"auth", "login"},
-	} {
-		cmd := client.command(t, args...)
-		cmd.Env = append(cmd.Env, "MEMOH_TOKEN=test-only", "MEMOH_CONFIG=not-a-profile")
-		checkExit(t, cmd, 2, "", "Usage: memoh-client")
+	checkExit(t, client.command(t, "--version"), 0, "memoh-core 42\n", "")
+	checkExit(t, client.command(t, "launcher", "--help"), 0, "Usage: memoh launcher status | update [--backend-url <url>] | clean\n", "")
+	if out, err := client.command(t, "--help").Output(); err != nil || !strings.Contains(string(out), "Unified Memoh CLI and Workspace Daemon") {
+		t.Fatalf("root --help failed: %v %q", err, out)
 	}
-	help := client.command(t, "--help")
-	help.Env = append(help.Env, "MEMOH_NO_PROFILE=1")
-	if out, err := help.Output(); err != nil || string(out) != "Usage: memoh-client version | update | launcher status|update|clean | daemon run|connect|enroll|register|unregister|status\n" {
-		t.Fatalf("signed client help: %v %q", err, out)
-	}
-	for _, args := range [][]string{
-		{"agent", "session", "list"},
-		{"agent", "provider", "list"},
-		{"agent", "tool", "list"},
-		{"session", "submit"},
-	} {
-		checkExit(t, client.command(t, args...), 2, "", "Usage:")
-	}
-	checkExit(t, client.command(t, "tool", "ask", "list"), 64, "", "Usage: memoh tool <command>")
-	tool := client
-	tool.launcher = filepath.Join(filepath.Dir(client.launcher), filepath.Base(client.original))
-	writeExecutable(t, tool.launcher, readFixture(t, client.launcher))
+	checkExit(t, client.command(t, "daemon", "--help"), 0, "Usage: memoh daemon run | connect | enroll | register | unregister | status\n", "")
 	t.Run("tool shell", func(t *testing.T) {
 		for _, args := range [][]string{{"daemon", "run", "--help"}, {"daemon", "register"}, {"launcher", "clean"}, {"--minimum-release", "43", "daemon", "run"}} {
 			cmd := client.command(t, args...)
@@ -148,30 +120,24 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 			{"provider", "list"},
 			{"schedule", "list"},
 		} {
-			checkExit(t, tool.command(t, args...), 69, "", "unavailable")
 			cmd := client.command(t, args...)
 			cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=", "MEMOH_TOKEN=test-only", "MEMOH_SERVER=https://example.invalid")
 			checkExit(t, cmd, 69, "", "unavailable")
 		}
-		checkExit(t, tool.command(t, "--profile", "default", "tool", "list"), 2, "", "Usage:")
-		checkExit(t, tool.command(t, "--server=https://example.invalid", "session", "list"), 2, "", "Usage:")
-		checkExit(t, tool.command(t, "auth", "login"), 2, "", "Usage:")
-		checkExit(t, tool.command(t, "update"), 1, "", "update failed")
-		for _, args := range [][]string{{"update"}, {"launcher", "clean"}, {"launcher", "update"}, {"launcher", "status"}, {"--version"}} {
-			cmd := tool.command(t, args...)
-			cmd.Env = append(cmd.Env, "MEMOH_NO_PROFILE=1")
+		for _, args := range [][]string{
+			{"--profile", "default", "tool", "list"},
+			{"--server=https://example.invalid", "session", "list"},
+			{"config", "login"},
+			{"auth", "login"},
+			{"daemon", "run", "--help"},
+		} {
+			cmd := client.command(t, args...)
+			cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
 			checkExit(t, cmd, 2, "", "Usage:")
 		}
-		checkExit(t, tool.command(t, "ask", "--help"), 69, "", "unavailable")
-		checkExit(t, tool.command(t, "--help"), 0, "Usage: memoh tool|ask|agent|session|provider|schedule <command>\n       memoh version | update | launcher status|update|clean\n", "")
-		checkExit(t, tool.command(t, "tool", "ask", "list"), 64, "", "Usage: memoh tool <command>")
-		checkExit(t, tool.command(t, "tool", "help"), 69, "", "unavailable")
 		cmd := client.command(t, "tool", "list")
 		cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
 		checkExit(t, cmd, 69, "", "unavailable")
-		cmd = client.command(t, "daemon", "run", "--help")
-		cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
-		checkExit(t, cmd, 2, "", "Usage:")
 	})
 	t.Run("untrusted invocation", func(t *testing.T) {
 		cmd := client.command(t, "daemon", "run", "--help")
@@ -189,11 +155,7 @@ func TestLauncherRunsSignedCoreOffline(t *testing.T) {
 	writeManifest(t, client.core, 42, untrusted, binary)
 	checkExit(t, client.command(t, "version"), 1, "", "update")
 	checkExit(t, client.command(t, "--version"), 1, "", "update")
-	checkExit(t, client.command(t, "provider", "models", "list"), 2, "", "Usage:")
-	checkExit(t, tool.command(t, "provider", "models", "list"), 1, "", "update")
-	checkExit(t, tool.command(t, "tool", "help"), 1, "", "update")
-	checkExit(t, tool.command(t, "ask", "list"), 1, "", "update")
-	checkExit(t, tool.command(t, "--version"), 1, "", "update")
+	checkExit(t, client.command(t, "provider", "models", "list"), 1, "", "update")
 	// The socket admits only tools, before the common signature check.
 	cmd := client.command(t, "--server", "https://example.invalid", "agent", "status")
 	cmd.Env = append(cmd.Env, "MEMOHD_TOOL_SOCKET=")
@@ -246,7 +208,7 @@ func (c localClient) command(t *testing.T, args ...string) *exec.Cmd {
 
 func (c localClient) checkVersion(t *testing.T, number uint64) {
 	t.Helper()
-	checkExit(t, c.command(t, "version"), 0, fmt.Sprintf("memoh-client-core %d\n", number), "")
+	checkExit(t, c.command(t, "version"), 0, fmt.Sprintf("memoh-core %d\n", number), "")
 }
 
 func (c localClient) checkStartup(t *testing.T) {

@@ -2015,6 +2015,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "cli_assets_dir": {
+          "description": "Optional directory containing memoh CLI binaries/archives and SHA256SUMS.txt served at /downloads/",
+          "type": "string"
+        },
+        "cli_release_base_url": {
+          "description": "Optional upstream HTTP(S) base URL to fetch and cache missing memoh CLI release assets",
+          "type": "string"
+        },
         "enabled_tenant_ids": {
           "description": "Tenant IDs allowed to use workspaces on a standalone server; empty disables access",
           "type": "array",

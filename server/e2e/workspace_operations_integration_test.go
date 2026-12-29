@@ -309,7 +309,7 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	tenant := owner.GetActiveTenantId()
 	asAdmin := harness.BrowserTenantContext(t.Context(), admin, tenant)
 	adminRPC := rpckit.NewClient(admin.Client, api.Public.URL)
-	bin := buildWorkspaceBinary(t, "./daemon/memohd")
+	bin := buildWorkspaceBinary(t, "./cli/memoh")
 	files := model.steps[0].name == "apply_patch"
 	other, untouched := workspaceOperationMachine(t, connector, admin, tenant, bin, "other", files)
 	target, project := workspaceOperationMachine(t, connector, admin, tenant, bin, "target", files)

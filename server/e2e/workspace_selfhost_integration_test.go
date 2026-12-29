@@ -83,7 +83,7 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 		processes:   workspacev1connect.NewProcessControlServiceClient(rpc),
 		executions:  workspacev1connect.NewExecutionServiceClient(rpc),
 		asOwner:     asOwner, workspaceID: items[0].GetId(),
-		bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
+		bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	f.checkReenrollment(t, base)
 	if status := enabled.stop(t); status != 0 {
@@ -131,7 +131,7 @@ func TestWorkspaceStandaloneWithoutRedis(t *testing.T) {
 	f := &memohdFixture{
 		workspaces: owner, credentials: credentials, processes: processes, executions: executions,
 		asOwner: asOwner, workspaceID: wsID, credential: harness.Must(t, issued, err),
-		bin: buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
+		bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	project := t.TempDir()
 	daemon := f.startAt(t, base, "--workdir", project, "--file-root", project)

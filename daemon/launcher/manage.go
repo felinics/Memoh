@@ -4,21 +4,68 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/felinics/memoh/v2/cli/releasesource"
 	"github.com/felinics/memoh/v2/daemon/internal/release"
 )
 
-func validAction(args []string) bool {
-	return len(args) == 2 && args[0] == launcherCmd && slices.Contains([]string{statusCmd, updateCmd, "clean"}, args[1])
+func parseLauncherAction(args []string) (invocation, bool) {
+	if len(args) < 2 || args[0] != launcherCmd {
+		return invocation{}, false
+	}
+	action := args[1]
+	if action == statusCmd || action == cleanCmd {
+		return invocation{args: args, manage: true}, len(args) == 2
+	}
+	if action != updateCmd {
+		return invocation{}, false
+	}
+	backend, ok := parseUpdateBackendFlag(args[2:])
+	if !ok {
+		return invocation{}, false
+	}
+	return invocation{args: []string{launcherCmd, updateCmd}, manage: true, backend: backend}, true
 }
 
-func manage(ctx context.Context, root string, args []string) int {
+func parseUpdateBackendFlag(args []string) (string, bool) {
+	var backend string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--backend-url":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") || backend != "" {
+				return "", false
+			}
+			backend = strings.TrimSpace(args[i+1])
+			i++
+		case strings.HasPrefix(arg, "--backend-url="):
+			if backend != "" {
+				return "", false
+			}
+			backend = strings.TrimSpace(strings.TrimPrefix(arg, "--backend-url="))
+		default:
+			return "", false
+		}
+		if backend == "" {
+			return "", false
+		}
+	}
+	return backend, true
+}
+
+func manage(ctx context.Context, root string, args []string, backendURL string) int {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
-	const name = "memoh-client-core"
-	switch args[len(args)-1] {
+	const name = "memoh-core"
+	action := args[len(args)-1]
+	if !slices.Contains([]string{statusCmd, updateCmd, cleanCmd}, action) {
+		return 2
+	}
+	switch action {
 	case statusCmd:
 		st, err := release.Status(ctx, root)
 		if err != nil {
@@ -26,48 +73,30 @@ func manage(ctx context.Context, root string, args []string) int {
 		}
 		_, _ = fmt.Fprintf(os.Stdout, "launcher: %d\nsource: %s\nkey configured: %t\nfloor: %d\ncached: %v\n%s: %d\n",
 			st.LauncherBuild, st.ManifestURL, st.KeyConfigured, st.Floor, st.CachedReleases, name, st.Active.Number)
-	case "clean":
+	case cleanCmd:
 		res, err := release.Clean(ctx, root)
 		if err != nil {
 			return failure("cannot clean installation")
 		}
 		_, _ = fmt.Fprintf(os.Stdout, "active: %d\nremoved: %v\nin use: %v\n", res.KeptRelease, res.RemovedReleases, res.SkippedInUse)
 	case updateCmd:
-		installed, err := release.Update(ctx, root)
+		var (
+			installed release.Installed
+			err       error
+		)
+		if backendURL != "" {
+			manifestURL := strings.TrimRight(backendURL, "/") + "/client-releases/" + runtime.GOOS + "-" + runtime.GOARCH + "/manifest.json"
+			if _, ok := releasesource.Parse(manifestURL); !ok {
+				return failure("invalid --backend-url; expected an HTTPS or loopback HTTP origin")
+			}
+			installed, err = release.UpdateFrom(ctx, root, manifestURL)
+		} else {
+			installed, err = release.Update(ctx, root)
+		}
 		if err != nil {
 			return failure("update failed: " + err.Error())
 		}
 		_, _ = fmt.Fprintln(os.Stdout, name, installed.Number)
-	default:
-		return 2
 	}
 	return 0
-}
-
-// Both installed names select the same release. PTY aliases bypass this
-// entry and never see launcher operations or perform network refreshes.
-func runCLI(ctx context.Context, root, launcher string, args []string) int {
-	if validAction(args) || len(args) == 1 && args[0] == updateCmd {
-		return manage(ctx, root, args)
-	}
-	if len(args) == 1 {
-		switch args[0] {
-		case helpFlag, "-h":
-			_, _ = fmt.Fprintln(os.Stdout, toolUsage+"\n       memoh version | update | launcher status|update|clean")
-			return 0
-		case versionCmd, "--version":
-			core, number, err := release.Open(ctx, root, 0)
-			if err != nil {
-				return failure("cannot verify installation; run memoh update")
-			}
-			_ = core.Close()
-			_, _ = fmt.Fprintln(os.Stdout, "memoh", number)
-			return 0
-		}
-	}
-	if len(args) == 0 || !managedCommand(args) {
-		_, _ = fmt.Fprintln(os.Stderr, toolUsage)
-		return 2
-	}
-	return (invocation{args: args, refresh: true}).launch(ctx, root, launcher)
 }

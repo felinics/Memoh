@@ -45,7 +45,7 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 			EnrollmentId: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
 			Token:        "mc_enr_live_fake_token_123456",
 			ServerOrigin: "http://127.0.0.1:18080",
-			Command:      "memoh-client daemon connect --server http://127.0.0.1:18080 --token mc_enr_live_fake_token_123456 --name 'my-laptop' --workdir '/work/repo'",
+			Command:      "memoh daemon connect --server http://127.0.0.1:18080 --token mc_enr_live_fake_token_123456 --name 'my-laptop' --workdir '/work/repo'",
 			ExpiresAt:    timestamppb.New(expires),
 			Name:         "my-laptop",
 		},

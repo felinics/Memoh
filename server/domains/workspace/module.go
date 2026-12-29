@@ -110,6 +110,7 @@ type Module struct {
 	handler          *transport.Handler
 	pairing          *transport.PairingHandler
 	pairingSvc       *pairing.Service
+	connectAssets    *transport.ConnectAssetsHandler
 	link             *linktransport.Service
 	processes        *process.Service
 	watchdogStore    *wiring.TerminalStoreAdapter
@@ -189,6 +190,13 @@ func New(cfg Config, deps Dependencies) (*Module, error) {
 		terminalsEnabled: deps.Redis != nil && deps.Redis.Enabled(),
 		hasEvents:        deps.Events != nil,
 		logger:           deps.Logger,
+	}
+	if m.business {
+		m.connectAssets = transport.NewConnectAssetsHandler(transport.ConnectAssetsConfig{
+			AssetsDir:      cfg.CLIAssetsDir,
+			ReleaseBaseURL: cfg.CLIReleaseBaseURL,
+			PublicBaseURL:  deps.PublicBaseURL,
+		})
 	}
 	if deps.Forwarding != nil {
 		nodes, err := deps.forwardingNodes()
@@ -311,6 +319,9 @@ func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.
 	if m.business {
 		m.handler.RegisterBusiness(reg, router)
 		m.pairing.RegisterBusiness(reg, router)
+		if m.connectAssets != nil {
+			m.connectAssets.RegisterBusiness(router)
+		}
 	}
 }
 

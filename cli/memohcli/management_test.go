@@ -23,9 +23,9 @@ func TestCustomerHelpKeepsGlobalFlags(t *testing.T) {
 			t.Errorf("expected one help entry for %s", name)
 		}
 	}
-	for _, name := range []string{"agent", "session", "provider", "schedule", "tool", "ask"} {
-		if app.Root.Find(name) != nil || strings.Contains(out.String(), "  "+name+" ") {
-			t.Errorf("management CLI exposes managed command %s", name)
+	for _, name := range []string{"agent", "session", "provider", "schedule", "tool", "ask", "environment", "script", "config", "daemon", "launcher"} {
+		if app.Root.Find(name) == nil || !strings.Contains(out.String(), "  "+name+" ") {
+			t.Errorf("unified CLI missing Kodex-aligned command %s", name)
 		}
 	}
 }

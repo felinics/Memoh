@@ -71,10 +71,10 @@ func testDistribution(t *testing.T, external bool) {
 		return data
 	}
 	const (
-		launcher  = "bin/memoh-client.exe"
-		core      = "versions/42/memoh-client-core.exe"
+		launcher  = "bin/memoh.exe"
+		core      = "versions/42/memoh-core.exe"
 		signature = "signature"
-		archive   = "memoh-client-42-windows-amd64.tar.gz"
+		archive   = "memoh-42-windows-amd64.tar.gz"
 	)
 	write(launcher, []byte("launcher"))
 	write(core, []byte("core"))
@@ -148,7 +148,6 @@ func testDistribution(t *testing.T, external bool) {
 	for _, want := range []entry{
 		{"bin/", 0o700, nil},
 		{launcher, 0o700, read(launcher)},
-		{"bin/memoh.exe", 0o700, read(launcher)},
 		{"versions/", 0o700, nil},
 		{"versions/42/", 0o700, nil},
 		{core, 0o700, read(core)},

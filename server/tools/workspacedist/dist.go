@@ -90,7 +90,7 @@ func (b build) names() (string, string) {
 	if b.OS == "windows" {
 		ext = ".exe"
 	}
-	return "bin/memoh-client" + ext, fmt.Sprintf("versions/%d/memoh-client-core%s", b.Release, ext)
+	return "bin/memoh" + ext, fmt.Sprintf("versions/%d/memoh-core%s", b.Release, ext)
 }
 
 func (b build) compile(ctx context.Context, root *os.Root, source, name, flags string) error {
@@ -187,14 +187,7 @@ func prepare(ctx context.Context, args [6]string) error {
 	if err = b.compile(ctx, root, "./daemon/launcher", launcher, flags); err != nil {
 		return err
 	}
-	bin, err := root.ReadFile(launcher)
-	if err != nil {
-		return err
-	}
-	if err = root.WriteFile("bin/memoh"+path.Ext(launcher), bin, 0o700); err != nil {
-		return err
-	}
-	if err := b.compile(ctx, root, "./daemon/memohd", core, ""); err != nil {
+	if err := b.compile(ctx, root, "./cli/memoh", core, ""); err != nil {
 		return err
 	}
 	return b.writeRequest(root)
@@ -306,7 +299,6 @@ func (b build) bundle(root *os.Root, raw, envelope []byte) error {
 	archive, err := pack([]entry{
 		{"bin/", 0o700, nil},
 		{launcher, 0o700, bin},
-		{"bin/memoh" + path.Ext(launcher), 0o700, bin},
 		{"versions/", 0o700, nil},
 		{version, 0o700, nil},
 		{core, 0o700, data},
@@ -315,7 +307,7 @@ func (b build) bundle(root *os.Root, raw, envelope []byte) error {
 	if err != nil {
 		return err
 	}
-	name := fmt.Sprintf("memoh-client-%d-%s-%s.tar.gz", b.Release, b.OS, b.Arch)
+	name := fmt.Sprintf("memoh-%d-%s-%s.tar.gz", b.Release, b.OS, b.Arch)
 	if err := writeNew(root, name, archive); err != nil {
 		return err
 	}

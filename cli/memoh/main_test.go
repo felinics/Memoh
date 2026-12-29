@@ -121,13 +121,11 @@ func TestInstalledManagedCLI(t *testing.T) {
 	srv.Start()
 	user := []string{"MEMOH_TOKEN=mc_pat_test", "MEMOH_SERVER=" + srv.URL, "MEMOH_TEAM=tnt_test"}
 	emptySocket := append(slices.Clone(user), toolipc.SocketEnv+"=")
-	for _, env := range [][]string{user, emptySocket} {
-		for _, command := range []string{
-			"-h", "--help", "tool list", "ask list", "session list", "agent status --agent 018f8d35-2e33-72ce-a8e9-1a1a8f217046", "provider list", "schedule list",
-			"session spawn --help", "agent status --help", "provider models list --help", "provider test --help", "tool help list",
-		} {
-			invoke(env, command, 69)
-		}
+	for _, command := range []string{
+		"-h", "--help", "tool list", "ask list", "session list", "agent status --agent 018f8d35-2e33-72ce-a8e9-1a1a8f217046", "provider list", "schedule list",
+		"session spawn --help", "agent status --help", "provider models list --help", "provider test --help", "tool help list",
+	} {
+		invoke(emptySocket, command, 69)
 	}
 
 	svc := startTerminalTools(t)
@@ -192,10 +190,10 @@ func TestInstalledManagedCLI(t *testing.T) {
 	}
 	revoked.Store(true)
 	invoke(managed, "ask list", 77)
-	for _, env := range [][]string{user, managed, emptySocket} {
+	for _, env := range [][]string{managed, emptySocket} {
 		for _, command := range []string{
 			"agent session list", "agent provider list", "agent tool list", "session submit",
-			"tool ask list", "auth status", "profile list", "team list", "inbox list", "auth login",
+			"tool ask list", "auth status", "config status", "profile list", "team list", "inbox list", "auth login", "config login",
 			"--server " + srv.URL + " session list", "--team tnt_test tool list", "--profile local auth status", "-- session list",
 		} {
 			invoke(env, command, 64)

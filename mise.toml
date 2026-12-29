@@ -61,21 +61,16 @@ run = "WEB=1 mise run up"
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
-[tasks."build:memohctl"]
-description = "Build the customer management CLI in bin/"
-run = "go build -o ./bin/ ./cli/memohctl"
-
 [tasks."build:memoh"]
-description = "Build the managed Agent CLI in bin/"
+description = "Build the unified Memoh CLI and daemon core (memoh) in bin/"
 run = "go build -o ./bin/ ./cli/memoh"
 
-[tasks.memohctl]
-description = "Run the customer management CLI"
-depends = ["build:memohctl"]
-run = "./bin/memohctl"
+[tasks."build:memoh-launcher"]
+description = "Build the signed Memoh launcher in bin/memoh-launcher"
+run = "go build -o ./bin/memoh-launcher ./daemon/launcher"
 
 [tasks.memoh]
-description = "Run the Agent CLI with the current execution's delegation"
+description = "Run the unified Memoh CLI"
 depends = ["build:memoh"]
 run = "./bin/memoh"
 

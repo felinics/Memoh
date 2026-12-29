@@ -43,7 +43,7 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	if issued.ID == uuid.Nil() || issued.ServerOrigin != "http://localhost:3029" || issued.Name != "Mac Studio" {
 		t.Fatalf("unexpected issued metadata: %+v", issued)
 	}
-	if !strings.HasPrefix(issued.Command, "memoh-client daemon connect --server http://localhost:3029 --token "+issued.Token) ||
+	if !strings.HasPrefix(issued.Command, "curl -fsSL 'http://localhost:3029/connect.sh' | sh -s -- --server 'http://localhost:3029' --token "+issued.Token) ||
 		!strings.Contains(issued.Command, "--name 'Mac Studio'") ||
 		!strings.Contains(issued.Command, "--workdir '/work/app'") {
 		t.Fatalf("unexpected command: %q", issued.Command)

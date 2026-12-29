@@ -56,9 +56,20 @@ func Number() uint64 {
 
 func binaryName() string {
 	if runtime.GOOS == "windows" {
-		return "memoh-client-core.exe"
+		return "memoh-core.exe"
 	}
-	return "memoh-client-core"
+	return "memoh-core"
+}
+
+// CoreName returns the platform-specific core executable name.
+func CoreName() string { return binaryName() }
+
+// LauncherName returns the platform-specific launcher executable name.
+func LauncherName() string {
+	if runtime.GOOS == "windows" {
+		return "memoh.exe"
+	}
+	return "memoh"
 }
 
 func trustKey() (ed25519.PublicKey, error) {

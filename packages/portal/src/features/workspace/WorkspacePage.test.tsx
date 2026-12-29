@@ -1387,8 +1387,7 @@ describe('Workspace management and pairing', () => {
   const managedIdentity = { tenantId: validTenantId, userId: 'user-a' };
   const enrollmentId = 'wen_01h455vb4pex5vsknk084sn02q';
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
-  const oneLineCommand =
-    'memoh-client daemon connect --server http://localhost:3000 --token mc_enr_live_one_line_token';
+  const oneLineCommand = 'memoh daemon connect --server http://localhost:3000 --token mc_enr_live_one_line_token';
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
     ...machine,
@@ -1622,14 +1621,14 @@ describe('Workspace management and pairing', () => {
   it('regenerates the one-line connect command with optional name and workdir on HTTPS', async () => {
     stubHttpsOrigin();
     const customCmd =
-      "memoh-client daemon connect --server https://memoh.example.com --token mc_enr_live_second --name 'Lab Mac' --workdir '/work/app'";
+      "memoh daemon connect --server https://memoh.example.com --token mc_enr_live_second --name 'Lab Mac' --workdir '/work/app'";
     vi.mocked(pairingClient.createConnectToken)
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
           enrollmentId,
           token: 'mc_enr_live_first',
           serverOrigin: 'https://memoh.example.com',
-          command: 'memoh-client daemon connect --server https://memoh.example.com --token mc_enr_live_first',
+          command: 'memoh daemon connect --server https://memoh.example.com --token mc_enr_live_first',
           expiresAt: { seconds: 1_700_000_600n },
         }),
       )

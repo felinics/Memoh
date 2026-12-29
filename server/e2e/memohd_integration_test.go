@@ -414,7 +414,7 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 		processes:   workspacev1connect.NewProcessControlServiceClient(rpc),
 		executions:  workspacev1connect.NewExecutionServiceClient(rpc),
 		asOwner:     func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
-		bin:         buildWorkspaceBinary(t, "./daemon/memohd"), stateDir: t.TempDir(),
+		bin:         buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
 	}
 	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "laptop"})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()
@@ -450,7 +450,7 @@ func (f *memohdFixture) start(t *testing.T) *workspaceTestProcess {
 
 func (f *memohdFixture) startAt(t *testing.T, server string, options ...string) *workspaceTestProcess {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), f.bin) //nolint:gosec // G204: the test runs the binary it built.
+	cmd := exec.CommandContext(t.Context(), f.bin, "daemon", "run") //nolint:gosec // G204: the test runs the binary it built.
 	cmd.Args = append(cmd.Args, options...)
 	cmd.Stdin = strings.NewReader(f.credential.GetToken())
 	cmd.Env = []string{

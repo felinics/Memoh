@@ -165,7 +165,7 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	tenant := uuid.NewV7()
 	actor := uuid.NewV7()
 	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd := "memoh-client daemon connect --server http://localhost:18080 --token mc_enr_test_token --name 'dev-box' --workdir '/repo'"
+	wantCmd := "curl -fsSL 'http://localhost:18080/connect.sh' | sh -s -- --server 'http://localhost:18080' --token mc_enr_test_token --name 'dev-box' --workdir '/repo'"
 	expires := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 
 	var gotReq public.WorkspaceConnectRequest

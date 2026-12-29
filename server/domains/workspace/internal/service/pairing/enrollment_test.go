@@ -48,7 +48,7 @@ func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
 	}
 
 	cmd := FormatOneLineConnectCommand("http://localhost:3029", "mc_enr_live_abc", "Alice's Mac", "/work/my repo")
-	want := "memoh-client daemon connect --server http://localhost:3029 --token mc_enr_live_abc --name 'Alice'\\''s Mac' --workdir '/work/my repo'"
+	want := "curl -fsSL 'http://localhost:3029/connect.sh' | sh -s -- --server 'http://localhost:3029' --token mc_enr_live_abc --name 'Alice'\\''s Mac' --workdir '/work/my repo'"
 	if cmd != want {
 		t.Fatalf("FormatOneLineConnectCommand = %q, want %q", cmd, want)
 	}
