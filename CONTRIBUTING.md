@@ -37,11 +37,11 @@ Thank you for your interest in contributing to Memoh. This guide describes the l
    mise run gen
    ```
 
-5. Run the fast inner loop or full pre-PR verification gate:
+5. Optional local commands when reproducing checks locally:
 
    ```sh
    mise run test:fast    # fast -short -race unit & policy tests (no Docker)
-   mise run check        # full mod-tidy, lint, proto, sqlc, config-schema, web, build & -race tests
+   mise run check        # reproduce the full gate locally (mod-tidy, lint, proto, sqlc, config-schema, web, build & -race tests)
    ```
 
 ## Repository Standards
@@ -59,7 +59,7 @@ Thank you for your interest in contributing to Memoh. This guide describes the l
 - **Database Safety**: Access PostgreSQL only through `server/kernel/db` opaque helpers (`WithinTenantTx`, `WithinTenantRead`, `WithinGlobalTx`, `WithinSystemRead`). Never add cross-domain foreign keys or joins; every tenant-scoped table must enforce `ENABLE` and `FORCE ROW LEVEL SECURITY`.
 - **Zero `if dev` & Zero Build Tags**: Never guard dev logic with build tags or environment-name checks inside production packages. Keep seeding and simulation strictly in `server/cmd/seed` and `server/tools/devsim`.
 - **Protobuf Contracts**: Declare packages under `memoh.<domain>.v1` in `api/proto/` (and cluster-internal S2S protos under `api/proto-internal/memoh/<domain>/<capability>/v1`). Avoid cross-language reserved keywords (`internal`, `private`, `public`, etc.) as package segments and annotate every service/RPC with `memoh.common.v1.service_auth` and `memoh.common.v1.method_auth`.
-- **Testing**: Include unit tests for pure domain logic and PostgreSQL-backed integration tests for store, RLS, and service invariants. Always verify with `-race`.
+- **Testing**: Include unit tests for pure domain logic and PostgreSQL-backed integration tests for store, RLS, and service invariants. Run applicable tests with `-race` via CI or targeted local runs when reproducing.
 
 ## AI Contribution & Comprehension Policy
 
@@ -73,8 +73,8 @@ We welcome thoughtful contributions regardless of whether you used AI coding too
 ## Pull Request Expectations
 
 - `mise run gen` produces zero uncommitted diff on generated files (Protobuf, Web SDK, `sqlc`, and config JSON schemas).
-- `mise run check` passes locally (linters, migration lint, architecture boundary tests, docs policy tests, web checks, binary hygiene, and `-race` Go tests).
+- Required CI checks pass (linters, migration lint, architecture boundary tests, docs policy tests, web checks, binary hygiene, and `-race` Go tests). Use `mise run check` locally when reproducing the full gate.
 - New configuration keys include validation in `Validate()` and safe fail-closed defaults.
 - Relevant self-hosting guides under `docs/` are updated when user-facing behavior or configuration changes (while keeping `docs/` strictly to its 3 guides).
 - PR titles and commit messages use English Conventional Commits `<type>(<scope>):` prefixes (`feat(iam): ...`, `fix(notifications): ...`, `docs: ...`; never prefix PR titles with `wip:`). Commit summaries and PR bodies default to Chinese for Chinese-session and internal work, while external community PRs and commits in either Chinese or English are accepted.
-- The PR description includes `Verified at: <7-char HEAD SHA>`, exact commands run, and any uncovered scope; never commit binary screenshots into Git history.
+- The PR description includes `Verified at: <7-char HEAD SHA>`, the actual checks observed (or `No local checks run` with the corresponding CI status when no local commands were run), and any uncovered scope; do not run or fabricate commands just to fill the template, and never commit binary screenshots into Git history.
