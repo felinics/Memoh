@@ -114,3 +114,18 @@ func TestConnectDownloadsFallbackUpstream(t *testing.T) {
 		t.Fatalf("expected cached asset on disk: err=%v data=%q", err, cached)
 	}
 }
+
+func TestResolveDefaultAssetsDir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if got := resolveDefaultAssetsDir("/custom/dir", dir); got != "/custom/dir" {
+		t.Fatalf("configured dir = %q, want /custom/dir", got)
+	}
+	if got := resolveDefaultAssetsDir("", dir); got != dir {
+		t.Fatalf("fallback existing dir = %q, want %q", got, dir)
+	}
+	missing := filepath.Join(dir, "does-not-exist")
+	if got := resolveDefaultAssetsDir("", missing); got != "" {
+		t.Fatalf("fallback missing dir = %q, want empty", got)
+	}
+}

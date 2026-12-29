@@ -29,6 +29,8 @@ const (
 	downloadsPath      = "/downloads/{asset}"
 	checksumsAssetName = "SHA256SUMS.txt"
 
+	defaultBundledCLIAssetsDir = "/usr/share/memoh/cli-assets"
+
 	maxUpstreamAssetBytes    = 256 << 20 // 256 MiB
 	maxUpstreamChecksumBytes = 1 << 20   // 1 MiB
 	upstreamFetchTimeout     = 60 * time.Second
@@ -62,12 +64,26 @@ func NewConnectAssetsHandler(cfg ConnectAssetsConfig) *ConnectAssetsHandler {
 	if client == nil {
 		client = &http.Client{Timeout: upstreamFetchTimeout}
 	}
+	assetsDir := resolveDefaultAssetsDir(strings.TrimSpace(cfg.AssetsDir), defaultBundledCLIAssetsDir)
 	return &ConnectAssetsHandler{
-		assetsDir:      strings.TrimSpace(cfg.AssetsDir),
+		assetsDir:      assetsDir,
 		releaseBaseURL: strings.TrimRight(strings.TrimSpace(cfg.ReleaseBaseURL), "/"),
 		publicBaseURL:  strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"),
 		httpClient:     client,
 	}
+}
+
+func resolveDefaultAssetsDir(configured, fallback string) string {
+	if configured != "" {
+		return configured
+	}
+	if fallback == "" {
+		return ""
+	}
+	if info, err := os.Stat(fallback); err == nil && info.IsDir() {
+		return fallback
+	}
+	return ""
 }
 
 // RegisterBusiness mounts the public unauthenticated connect scripts and CLI downloads.
