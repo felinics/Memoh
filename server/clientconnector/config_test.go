@@ -1,4 +1,4 @@
-package bootstrap
+package clientconnector_test
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
@@ -35,12 +36,28 @@ type tlsOperations struct {
 	start, inspect func(context.Context, sessionpub.ExecutionRequest) (sessionpub.ExecutionResult, error)
 }
 
+type stubConnectResolver struct {
+	resolve func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error)
+}
+
+type stubConnectMinter struct {
+	mint func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error)
+}
+
 func (s tlsOperations) StartExecution(ctx context.Context, req sessionpub.ExecutionRequest) (sessionpub.ExecutionResult, error) {
 	return s.start(ctx, req)
 }
 
 func (s tlsOperations) InspectExecution(ctx context.Context, req sessionpub.ExecutionRequest) (sessionpub.ExecutionResult, error) {
 	return s.inspect(ctx, req)
+}
+
+func (s stubConnectResolver) ResolveConnect(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
+	return s.resolve(ctx, target)
+}
+
+func (s stubConnectMinter) IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+	return s.mint(ctx, req)
 }
 
 func testOperation() sessionpub.ExecutionRequest {
@@ -63,9 +80,9 @@ func operationRouter(t *testing.T, secret config.Secret, svc sessionpub.Workspac
 	return httpkit.InternalEdgeMiddleware(router, nil)
 }
 
-func operationClient(t *testing.T, srv *httptest.Server, cfg WorkspaceOperationsConfig) clientconnector.Client {
+func operationClient(t *testing.T, srv *httptest.Server, cfg clientconnector.ClientConfig) clientconnector.Client {
 	t.Helper()
-	transport, err := cfg.clientTransport()
+	transport, err := cfg.ClientTransport(false)
 	if err != nil || transport == nil {
 		t.Fatalf("configure operations: %v", err)
 	}
@@ -87,52 +104,19 @@ func operationClient(t *testing.T, srv *httptest.Server, cfg WorkspaceOperations
 	return clientconnector.NewClient(cfg.BaseURL, cfg.SharedSecret, transport)
 }
 
-func testWorkerConnector(t *testing.T) WorkspaceOperationsConfig {
-	t.Helper()
-	client, key := operationIdentity(t, x509.ExtKeyUsageClientAuth)
-	server, _ := operationIdentity(t, x509.ExtKeyUsageServerAuth)
-	return WorkspaceOperationsConfig{
-		BaseURL: "https://10.0.0.12:19092", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
-		CAFile: server, CertFile: client, KeyFile: key,
-	}
-}
-
-func TestDedicatedWorkerRequiresConnector(t *testing.T) {
+func TestClientConfigRequireFixedPrivateOrigin(t *testing.T) {
 	t.Parallel()
-	for _, env := range []string{"", "production", "staging", "ci"} {
-		cfg := DefaultAgentWorkerConfig()
-		cfg.Env = env
-		cfg.WorkspaceOperations.Env = "local"
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
-			t.Errorf("env=%q validation: %v", env, err)
-		}
-		if worker, err := AssembleAgentWorker(cfg, AgentWorkerDeps{}); worker != nil || err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
-			t.Errorf("env=%q assembly: %v", env, err)
-		}
+	if client, err := (clientconnector.ClientConfig{}).Open(true); client != nil || err != nil {
+		t.Fatal("empty dev configuration must disable dispatch")
 	}
-	for _, env := range []string{"dev", "development", "local", "test"} {
-		var deps AgentWorkerDeps
-		if err := deps.wireWorkspace(AgentWorkerConfig{Env: env}); err != nil || deps.WorkspaceOperations != nil || deps.WorkspaceConnectIssuer != nil {
-			t.Errorf("env=%q: unexpected remote ports: %v", env, err)
-		}
+	if client, err := (clientconnector.ClientConfig{}).Open(false); client != nil || err == nil {
+		t.Fatal("empty non-dev configuration must fail closed")
 	}
-	var deps AgentWorkerDeps
-	cfg := AgentWorkerConfig{Env: "production", WorkspaceOperations: testWorkerConnector(t)}
-	if err := deps.wireWorkspace(cfg); err != nil || deps.WorkspaceOperations == nil || deps.WorkspaceConnectIssuer == nil {
-		t.Fatalf("missing worker connector ports: %v", err)
-	}
-}
-
-func TestWorkspaceOperationsRequireFixedPrivateOrigin(t *testing.T) {
-	t.Parallel()
-	if client, err := NewWorkspaceOperations(WorkspaceOperationsConfig{Env: "test"}); client != nil || err != nil {
-		t.Fatal("empty configuration must disable dispatch")
-	}
-	cfg := WorkspaceOperationsConfig{
+	cfg := clientconnector.ClientConfig{
 		BaseURL: "https://10.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
 		CAFile: "ca.pem", CertFile: "client.pem", KeyFile: "client.key",
 	}
-	if err := cfg.Validate("production"); err != nil {
+	if err := cfg.Validate(false); err != nil {
 		t.Fatal(err)
 	}
 	for _, origin := range []string{
@@ -142,19 +126,22 @@ func TestWorkspaceOperationsRequireFixedPrivateOrigin(t *testing.T) {
 	} {
 		bad := cfg
 		bad.BaseURL = origin
-		if bad.Validate("test") == nil {
+		if bad.Validate(true) == nil {
 			t.Errorf("accepted origin %q", origin)
 		}
 	}
-	for _, bad := range []WorkspaceOperationsConfig{
-		{BaseURL: cfg.BaseURL, SharedSecret: cfg.SharedSecret, CAFile: cfg.CAFile},
-		{BaseURL: "http://127.0.0.1:19090", SharedSecret: cfg.SharedSecret},
-		{BaseURL: "http://10.0.0.1:19090", SharedSecret: cfg.SharedSecret, Env: "test"},
-		{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(DevInternalRPCSharedSecret), Env: "test"},
-		{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text()), Env: "test"},
-		{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text() + "\r\n" + rand.Text()), Env: "test"},
+	for _, tc := range []struct {
+		cfg   clientconnector.ClientConfig
+		isDev bool
+	}{
+		{clientconnector.ClientConfig{BaseURL: cfg.BaseURL, SharedSecret: cfg.SharedSecret, CAFile: cfg.CAFile}, false},
+		{clientconnector.ClientConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: cfg.SharedSecret}, false},
+		{clientconnector.ClientConfig{BaseURL: "http://10.0.0.1:19090", SharedSecret: cfg.SharedSecret}, true},
+		{clientconnector.ClientConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret("dev-only-memoh-internal-rpc-secret-change-in-production")}, true},
+		{clientconnector.ClientConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text())}, true},
+		{clientconnector.ClientConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text() + "\r\n" + rand.Text())}, true},
 	} {
-		if client, err := NewWorkspaceOperations(bad); client != nil || err == nil {
+		if client, err := tc.cfg.Open(tc.isDev); client != nil || err == nil {
 			t.Error("accepted partial or unsafe connector settings")
 		}
 	}
@@ -164,7 +151,7 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	t.Parallel()
 	workerCert, workerKey := operationIdentity(t, x509.ExtKeyUsageClientAuth)
 	serverCert, serverKey := operationIdentity(t, x509.ExtKeyUsageServerAuth)
-	settings, err := (WorkspaceOperationsServerConfig{CAFile: workerCert, CertFile: serverCert, KeyFile: serverKey}).serverTLS()
+	settings, err := (clientconnector.ServerConfig{CAFile: workerCert, CertFile: serverCert, KeyFile: serverKey}).ServerTLS()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +197,7 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	srv.TLS = settings
-	cfg := WorkspaceOperationsConfig{BaseURL: "https://127.0.0.1:19090", SharedSecret: secret, CAFile: serverCert, CertFile: workerCert, KeyFile: workerKey}
+	cfg := clientconnector.ClientConfig{BaseURL: "https://127.0.0.1:19090", SharedSecret: secret, CAFile: serverCert, CertFile: workerCert, KeyFile: workerKey}
 	client := operationClient(t, srv, cfg)
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set("Authorization", "must-not-forward")
@@ -235,7 +222,7 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	wrongToken.SharedSecret = config.NewSecret(rand.Text() + rand.Text())
 	wrongWorker.CertFile, wrongWorker.KeyFile = operationIdentity(t, x509.ExtKeyUsageClientAuth)
 	wrongServer.CAFile = workerCert
-	for _, bad := range []WorkspaceOperationsConfig{wrongToken, wrongWorker, wrongServer} {
+	for _, bad := range []clientconnector.ClientConfig{wrongToken, wrongWorker, wrongServer} {
 		if cmd, issueErr := operationClient(t, srv, bad).IssueConnectCommand(ctx, req); issueErr == nil || cmd != (sessionpub.WorkspaceConnectCommand{}) {
 			t.Error("untrusted peer issued a command")
 		}
@@ -249,6 +236,47 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("expected exactly one start and one inspection, got %d calls", calls.Load())
+	}
+}
+
+func TestNewConnectIssuerRechecksLeaseAfterMint(t *testing.T) {
+	t.Parallel()
+	if clientconnector.NewConnectIssuer(nil, stubConnectMinter{}) != nil || clientconnector.NewConnectIssuer(stubConnectResolver{}, nil) != nil {
+		t.Fatal("expected nil issuer when either collaborator is missing")
+	}
+
+	var order []string
+	wantCmd := sessionpub.WorkspaceConnectCommand{EnrollmentID: "wen_1", ServerOrigin: "https://api.example.com", Command: "curl https://api.example.com/connect.sh"}
+	leaseErr := errors.New("lease lost")
+
+	issuer := clientconnector.NewConnectIssuer(
+		stubConnectResolver{resolve: func(_ context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
+			order = append(order, "resolve")
+			return target, func(context.Context) error {
+				order = append(order, "verify")
+				return nil
+			}, nil
+		}},
+		stubConnectMinter{mint: func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+			order = append(order, "mint")
+			return wantCmd, nil
+		}},
+	)
+	got, err := issuer(t.Context(), sessionpub.WorkspaceConnectRequest{})
+	if err != nil || got != wantCmd || !reflect.DeepEqual(order, []string{"resolve", "mint", "verify"}) {
+		t.Fatalf("happy path = (%+v, %v, order=%v)", got, err, order)
+	}
+
+	failing := clientconnector.NewConnectIssuer(
+		stubConnectResolver{resolve: func(_ context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
+			return target, func(context.Context) error { return leaseErr }, nil
+		}},
+		stubConnectMinter{mint: func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+			return wantCmd, nil
+		}},
+	)
+	if cmd, verifyErr := failing(t.Context(), sessionpub.WorkspaceConnectRequest{}); !errors.Is(verifyErr, leaseErr) || cmd != (sessionpub.WorkspaceConnectCommand{}) {
+		t.Fatalf("expected failed post-mint verify to suppress command, got (%+v, %v)", cmd, verifyErr)
 	}
 }
 

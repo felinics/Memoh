@@ -1,4 +1,4 @@
-package bootstrap_test
+package procboot_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/procboot"
 )
 
 func TestReadyzURLFromListenAddr(t *testing.T) {
@@ -38,7 +38,7 @@ func TestReadyzURLFromListenAddr(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := bootstrap.ReadyzURLFromListenAddr(tc.addr); got != tc.want {
+			if got := procboot.ReadyzURLFromListenAddr(tc.addr); got != tc.want {
 				t.Fatalf("ReadyzURLFromListenAddr(%q) = %q, want %q", tc.addr, got, tc.want)
 			}
 		})
@@ -58,7 +58,7 @@ func TestRunHealthcheckStatusCodes(t *testing.T) {
 	}))
 	t.Cleanup(okSrv.Close)
 
-	if err := bootstrap.RunHealthcheck(t.Context(), okSrv.URL+"/readyz"); err != nil {
+	if err := procboot.RunHealthcheck(t.Context(), okSrv.URL+"/readyz"); err != nil {
 		t.Fatalf("RunHealthcheck(200 OK) returned unexpected error: %v", err)
 	}
 
@@ -68,7 +68,7 @@ func TestRunHealthcheckStatusCodes(t *testing.T) {
 	}))
 	t.Cleanup(unreadySrv.Close)
 
-	err := bootstrap.RunHealthcheck(t.Context(), unreadySrv.URL+"/readyz")
+	err := procboot.RunHealthcheck(t.Context(), unreadySrv.URL+"/readyz")
 	if err == nil {
 		t.Fatal("expected error for HTTP 503 response")
 	}
@@ -81,7 +81,7 @@ func TestRunHealthcheckStatusCodes(t *testing.T) {
 	}))
 	t.Cleanup(redirectSrv.Close)
 
-	err = bootstrap.RunHealthcheck(t.Context(), redirectSrv.URL+"/readyz")
+	err = procboot.RunHealthcheck(t.Context(), redirectSrv.URL+"/readyz")
 	if err == nil || !strings.Contains(err.Error(), "302") {
 		t.Fatalf("expected redirect not to be followed and report 302, got %v", err)
 	}
@@ -99,8 +99,8 @@ func TestRunHealthcheckConnectionRefused(t *testing.T) {
 		t.Fatalf("close ephemeral listener: %v", err)
 	}
 
-	target := bootstrap.ReadyzURLFromListenAddr(closedAddr)
-	if err := bootstrap.RunHealthcheck(t.Context(), target); err == nil {
+	target := procboot.ReadyzURLFromListenAddr(closedAddr)
+	if err := procboot.RunHealthcheck(t.Context(), target); err == nil {
 		t.Fatalf("expected connection refused error for closed port %s", target)
 	}
 }
@@ -125,7 +125,7 @@ func TestRunHealthcheckTimeout(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	err := bootstrap.RunHealthcheck(ctx, slowSrv.URL+"/readyz")
+	err := procboot.RunHealthcheck(ctx, slowSrv.URL+"/readyz")
 	if err == nil {
 		t.Fatal("expected timeout error from slow healthcheck server")
 	}
@@ -148,7 +148,7 @@ func TestRunHealthcheckInvalidURL(t *testing.T) {
 	}
 
 	for _, raw := range badURLs {
-		if err := bootstrap.RunHealthcheck(t.Context(), raw); err == nil {
+		if err := procboot.RunHealthcheck(t.Context(), raw); err == nil {
 			t.Errorf("expected error for invalid URL %q", raw)
 		}
 	}
@@ -170,31 +170,24 @@ func TestResolveHealthcheckURL(t *testing.T) {
 
 	const envKey = "MEMOH_TEST_HEALTHCHECK_ADDR"
 
-	// 1. Explicit URL takes highest precedence.
 	t.Setenv(envKey, ":38080")
-	if got := bootstrap.ResolveHealthcheckURL("http://127.0.0.1:48080/readyz", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:48080/readyz" {
+	if got := procboot.ResolveHealthcheckURL("http://127.0.0.1:48080/readyz", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:48080/readyz" {
 		t.Fatalf("explicit URL precedence = %q, want http://127.0.0.1:48080/readyz", got)
 	}
-
-	// 2. Environment variable overrides YAML and default.
-	if got := bootstrap.ResolveHealthcheckURL("", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:38080/readyz" {
+	if got := procboot.ResolveHealthcheckURL("", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:38080/readyz" {
 		t.Fatalf("env override precedence = %q, want http://127.0.0.1:38080/readyz", got)
 	}
 
-	// 3. YAML block mapping overrides default when env is unset.
 	t.Setenv(envKey, "")
-	if got := bootstrap.ResolveHealthcheckURL("", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:28080/readyz" {
+	if got := procboot.ResolveHealthcheckURL("", yamlPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:28080/readyz" {
 		t.Fatalf("yaml block mapping = %q, want http://127.0.0.1:28080/readyz", got)
 	}
-
-	// 4. YAML flow mapping overrides default when env is unset.
-	if got := bootstrap.ResolveHealthcheckURL("", yamlPath, "probe_http", envKey, ":18090"); got != "http://127.0.0.1:28090/readyz" {
+	if got := procboot.ResolveHealthcheckURL("", yamlPath, "probe_http", envKey, ":18090"); got != "http://127.0.0.1:28090/readyz" {
 		t.Fatalf("yaml flow mapping = %q, want http://127.0.0.1:28090/readyz", got)
 	}
 
-	// 5. Missing config file gracefully falls back to default listen address.
 	missingPath := filepath.Join(dir, "does-not-exist.yaml")
-	if got := bootstrap.ResolveHealthcheckURL("", missingPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:18080/readyz" {
+	if got := procboot.ResolveHealthcheckURL("", missingPath, "public_http", envKey, ":18080"); got != "http://127.0.0.1:18080/readyz" {
 		t.Fatalf("missing yaml fallback = %q, want http://127.0.0.1:18080/readyz", got)
 	}
 }
@@ -354,7 +347,7 @@ func TestResolveHealthcheckURLYAMLEdgeCases(t *testing.T) {
 			if err := os.WriteFile(yamlPath, []byte(tc.yaml), 0o600); err != nil {
 				t.Fatalf("write temp config: %v", err)
 			}
-			if got := bootstrap.ResolveHealthcheckURL("", yamlPath, tc.section, "", defaultAddr); got != tc.want {
+			if got := procboot.ResolveHealthcheckURL("", yamlPath, tc.section, "", defaultAddr); got != tc.want {
 				t.Fatalf("ResolveHealthcheckURL() = %q, want %q", got, tc.want)
 			}
 		})

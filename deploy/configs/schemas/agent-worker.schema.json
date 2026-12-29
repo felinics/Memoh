@@ -55,7 +55,7 @@
     },
     "workspace_operations": {
       "description": "Dedicated connector for workspace operations; required outside development",
-      "$ref": "#/$defs/WorkspaceOperationsConfig"
+      "$ref": "#/$defs/ClientconnectorClientConfig"
     }
   },
   "$defs": {
@@ -232,6 +232,33 @@
           "default": 0,
           "minimum": 0,
           "maximum": 8
+        }
+      }
+    },
+    "ClientconnectorClientConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "description": "Connector origin with a literal private IP and port; plain HTTP requires development loopback",
+          "type": "string"
+        },
+        "ca_file": {
+          "description": "PEM trust anchors for the connector server certificate",
+          "type": "string"
+        },
+        "cert_file": {
+          "description": "PEM worker client certificate chain",
+          "type": "string"
+        },
+        "key_file": {
+          "description": "Worker client private key file",
+          "type": "string"
+        },
+        "shared_secret": {
+          "description": "Dedicated worker-to-connector workload token",
+          "type": "string",
+          "writeOnly": true
         }
       }
     },
@@ -900,33 +927,6 @@
             "type": "string",
             "writeOnly": true
           }
-        }
-      }
-    },
-    "WorkspaceOperationsConfig": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "base_url": {
-          "description": "Connector origin with a literal private IP and port; plain HTTP requires development loopback",
-          "type": "string"
-        },
-        "ca_file": {
-          "description": "PEM trust anchors for the connector server certificate",
-          "type": "string"
-        },
-        "cert_file": {
-          "description": "PEM worker client certificate chain",
-          "type": "string"
-        },
-        "key_file": {
-          "description": "Worker client private key file",
-          "type": "string"
-        },
-        "shared_secret": {
-          "description": "Dedicated worker-to-connector workload token",
-          "type": "string",
-          "writeOnly": true
         }
       }
     }

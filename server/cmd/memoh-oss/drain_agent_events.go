@@ -5,9 +5,10 @@ import (
 	"io"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/procboot"
 )
 
-const drainAgentEventsSubcommand = bootstrap.DrainAgentEventsSubcommand
+const drainAgentEventsSubcommand = procboot.DrainAgentEventsSubcommand
 
 func defaultOSSAgentEventsDrainConfig() bootstrap.AgentEventsDrainConfig {
 	cfg := bootstrap.DefaultAgentEventsDrainConfig()
@@ -16,8 +17,8 @@ func defaultOSSAgentEventsDrainConfig() bootstrap.AgentEventsDrainConfig {
 	return cfg
 }
 
-func ossDrainAgentEventsOptions() bootstrap.DrainAgentEventsCommandOptions {
-	return bootstrap.DrainAgentEventsCommandOptions{
+func ossDrainAgentEventsOptions() procboot.DrainAgentEventsCommandOptions {
+	return procboot.DrainAgentEventsCommandOptions{
 		Defaults:        defaultOSSAgentEventsDrainConfig(),
 		EnvPrefix:       envPrefix,
 		ConfigFlagUsage: "optional path to Memoh OSS YAML configuration file (omit to load purely from MEMOH_* environment variables)",
@@ -25,5 +26,5 @@ func ossDrainAgentEventsOptions() bootstrap.DrainAgentEventsCommandOptions {
 }
 
 func runDrainAgentEventsCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return bootstrap.RunDrainAgentEventsCommand(ctx, args, stdout, stderr, ossDrainAgentEventsOptions())
+	return procboot.RunDrainAgentEventsCommand(ctx, args, stdout, stderr, ossDrainAgentEventsOptions())
 }

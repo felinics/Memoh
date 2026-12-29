@@ -1,4 +1,4 @@
-package bootstrap
+package procboot
 
 import (
 	"bytes"
@@ -10,81 +10,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 )
-
-func TestAgentEventsMaintenanceTargets(t *testing.T) {
-	t.Setenv("TESTTARGET_ENV", "test")
-	t.Setenv("TESTTARGET_AGENT_EVENTS_MIGRATOR__DSN", "postgres://role_migrator@events/ledger")
-	t.Setenv("TESTTARGET_AGENT_EVENTS__DB__DSN", "postgres://role_worker@events/ledger")
-	t.Setenv("TESTTARGET_DB__DSN", "postgres://role_app_tenant@main/primary")
-	t.Setenv("TESTTARGET_WORKER_DB__DSN", "postgres://role_worker@shared/primary")
-	t.Setenv("TESTTARGET_AGENT_WORKER_DB__DSN", "postgres://role_worker@dedicated/primary")
-	cfg, err := LoadAgentEventsMigrateConfig(DefaultAgentEventsMigrateConfig(), nil, "TESTTARGET_")
-	if err != nil {
-		t.Fatal(err)
-	}
-	drain := cfg.AgentEventsDrainConfig
-	for _, tc := range []struct {
-		field string
-		host  string
-		dsn   *config.Secret
-	}{
-		{"agent_worker_db.dsn", "dedicated", &drain.AgentWorkerDB.DSN},
-		{"worker_db.dsn", "shared", &drain.WorkerDB.DSN},
-		{"db.dsn", "main", &drain.DB.DSN},
-	} {
-		field, pool := drain.EffectivePrimaryPool()
-		if field != tc.field || !strings.Contains(pool.DSN.ExposeSecret(), "@"+tc.host+"/primary") {
-			t.Fatalf("primary field = %s, want %s on %s", field, tc.field, tc.host)
-		}
-		if err := drain.Validate(); err != nil {
-			t.Fatal(err)
-		}
-		*tc.dsn = config.Secret{}
-	}
-	if err := drain.Validate(); !errors.Is(err, errAgentEventsDrainPrimaryRequired) {
-		t.Fatalf("missing primary: %v", err)
-	}
-	drain = cfg.AgentEventsDrainConfig
-	drain.AgentEvents.DB.DSN = config.Secret{}
-	if err := drain.Validate(); !errors.Is(err, errAgentEventsDrainEventsRequired) {
-		t.Fatalf("missing events: %v", err)
-	}
-	for _, tc := range []struct{ runtime, migrator, reason string }{
-		{"events/other", "events/ledger", "same agent events database"},
-		{"dedicated/primary", "events/primary", "distinct PostgreSQL databases"},
-		{"", "dedicated/primary", "distinct PostgreSQL databases"},
-		{"dedicated", "events/ledger", "distinct PostgreSQL databases"},
-		{"", "dedicated", "distinct PostgreSQL databases"},
-	} {
-		bad := cfg
-		bad.AgentEvents.DB.DSN = config.Secret{}
-		if tc.runtime != "" {
-			bad.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@" + tc.runtime)
-		}
-		bad.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
-		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tc.reason) {
-			t.Errorf("migration targets %v: %v", tc, err)
-		}
-	}
-	for _, tc := range []struct{ runtime, migrator string }{
-		{"dedicated/ledger", "dedicated/ledger"},
-		{"", "dedicated/ledger"},
-		{"events/primary", "events/primary"},
-	} {
-		okCfg := cfg
-		okCfg.AgentEvents.DB.DSN = config.Secret{}
-		if tc.runtime != "" {
-			okCfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@" + tc.runtime)
-		}
-		okCfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
-		if err := okCfg.Validate(); err != nil {
-			t.Errorf("valid distinct migration targets %v: %v", tc, err)
-		}
-	}
-}
 
 func TestDrainRequiresPositiveBudgetAndValidArguments(t *testing.T) {
 	t.Parallel()
@@ -106,14 +35,14 @@ func TestDrainCannotCertifyAnExpiredOperation(t *testing.T) {
 		// turn an expired budget into evidence of a safe shutdown.
 		release := make(chan struct{})
 		defer close(release)
-		cfg := DefaultAgentEventsDrainConfig()
+		cfg := bootstrap.DefaultAgentEventsDrainConfig()
 		cfg.Env = "test"
 		cfg.DB.DSN = config.NewSecret("postgres://role_worker@primary/main")
 		cfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@events/ledger")
 		started := make(chan struct{})
 		opts := DrainAgentEventsCommandOptions{
 			Defaults: cfg,
-			Drain: func(context.Context, AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error) {
+			Drain: func(context.Context, bootstrap.AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error) {
 				report := agentsession.DrainAgentEventsReport{
 					IntentsApplied: 4, IntentsAcked: 2, RelayCounted: true, IntentsCounted: true, ListenersCounted: true,
 				}
@@ -183,9 +112,11 @@ func TestDrainCancellationWinsOverLateSuccess(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		opts := DrainAgentEventsCommandOptions{
-			Load:     func([]string) (AgentEventsDrainConfig, error) { return DefaultAgentEventsDrainConfig(), nil },
-			Validate: func(AgentEventsDrainConfig) error { return nil },
-			Drain: func(context.Context, AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error) {
+			Load: func([]string) (bootstrap.AgentEventsDrainConfig, error) {
+				return bootstrap.DefaultAgentEventsDrainConfig(), nil
+			},
+			Validate: func(bootstrap.AgentEventsDrainConfig) error { return nil },
+			Drain: func(context.Context, bootstrap.AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error) {
 				cancel()
 				return agentsession.DrainAgentEventsReport{RelayCounted: true, IntentsCounted: true, ListenersCounted: true}, nil
 			},

@@ -1279,7 +1279,7 @@ func TestAgentWorkerTurnHandoffTimeout(t *testing.T) {
 				}
 				var deps AgentWorkerDeps
 				if mode != "dedicated" {
-					deps.WorkspaceOperations = tlsOperations{}
+					deps.WorkspaceOperations = struct{ sessionpub.WorkspaceOperations }{}
 				}
 				worker, err := AssembleAgentWorker(cfg, deps)
 				if err != nil {

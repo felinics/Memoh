@@ -34,6 +34,7 @@ import (
 	ws "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/clientconnector"
 	agentsession "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -284,7 +285,7 @@ func workspaceOperationHosts(t *testing.T) (*harness.OSSApp, *harness.OSSApp, fu
 	stack.API.InternalRPC.HTTP.Addr = internal.Listener.Addr().String()
 	workload := config.NewSecret(rand.Text() + rand.Text())
 	connector := workspaceOperationHost(t, stack, bootstrap.Extension{
-		Role: app.RoleClientConnector, WorkspaceOperationsServer: bootstrap.WorkspaceOperationsServerConfig{SharedSecret: workload},
+		Role: app.RoleClientConnector, WorkspaceOperationsServer: clientconnector.ServerConfig{SharedSecret: workload},
 	})
 	internal.Config.Handler = connector.Servers.InternalRPC.Handler
 	internal.Start()
@@ -297,7 +298,7 @@ func workspaceOperationHosts(t *testing.T) (*harness.OSSApp, *harness.OSSApp, fu
 		} else if loseWriteStdinReply {
 			endpoint = loseWorkspaceWriteStdinReply(t, internal.Config.Handler)
 		}
-		startWorkspaceOperationWorkers(t, stack, bootstrap.WorkspaceOperationsConfig{BaseURL: endpoint, SharedSecret: workload})
+		startWorkspaceOperationWorkers(t, stack, clientconnector.ClientConfig{BaseURL: endpoint, SharedSecret: workload})
 	}
 	return api, connector, start
 }
@@ -521,7 +522,7 @@ func workspaceOperationHost(t *testing.T, stack harness.Stack, role bootstrap.Ex
 	return &harness.OSSApp{Stack: stack, Assembly: asm, Servers: servers, Public: public}
 }
 
-func startWorkspaceOperationWorkers(t *testing.T, stack harness.Stack, remote bootstrap.WorkspaceOperationsConfig) {
+func startWorkspaceOperationWorkers(t *testing.T, stack harness.Stack, remote clientconnector.ClientConfig) {
 	t.Helper()
 	cache, err := redis.Open(stack.API.Redis)
 	if err != nil {

@@ -1,4 +1,4 @@
-package bootstrap
+package procboot
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 )
 
@@ -40,13 +41,13 @@ var (
 
 // DrainAgentEventsCommandOptions configures the shared drain-agent-events CLI pipeline.
 type DrainAgentEventsCommandOptions struct {
-	Defaults         AgentEventsDrainConfig
+	Defaults         bootstrap.AgentEventsDrainConfig
 	EnvPrefix        string
 	ConfigFlagUsage  string
 	RepeatableConfig bool
-	Load             func(paths []string) (AgentEventsDrainConfig, error)
-	Validate         func(cfg AgentEventsDrainConfig) error
-	Drain            func(ctx context.Context, cfg AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error)
+	Load             func(paths []string) (bootstrap.AgentEventsDrainConfig, error)
+	Validate         func(cfg bootstrap.AgentEventsDrainConfig) error
+	Drain            func(ctx context.Context, cfg bootstrap.AgentEventsDrainConfig) (agentsession.DrainAgentEventsReport, error)
 }
 
 type drainPipelineOutcome struct {
@@ -184,19 +185,19 @@ func executeDrainPipeline(
 	if opts.Drain != nil {
 		report, err = opts.Drain(ctx, cfg)
 	} else {
-		report, err = DrainAgentEvents(ctx, cfg)
+		report, err = bootstrap.DrainAgentEvents(ctx, cfg)
 	}
 	return drainPipelineOutcome{stage: drainStageDrain, report: report, err: err}
 }
 
-func loadDrainConfig(paths []string, opts DrainAgentEventsCommandOptions) (AgentEventsDrainConfig, error) {
+func loadDrainConfig(paths []string, opts DrainAgentEventsCommandOptions) (bootstrap.AgentEventsDrainConfig, error) {
 	if opts.Load != nil {
 		return opts.Load(paths)
 	}
-	return LoadAgentEventsDrainConfig(opts.Defaults, paths, opts.EnvPrefix)
+	return bootstrap.LoadAgentEventsDrainConfig(opts.Defaults, paths, opts.EnvPrefix)
 }
 
-func validateDrainConfig(cfg AgentEventsDrainConfig, opts DrainAgentEventsCommandOptions) error {
+func validateDrainConfig(cfg bootstrap.AgentEventsDrainConfig, opts DrainAgentEventsCommandOptions) error {
 	if opts.Validate != nil {
 		return opts.Validate(cfg)
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/db/migrations"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
@@ -27,6 +28,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/storage"
+	"github.com/felinics/memoh/v2/server/procboot"
 )
 
 var ossRuntimeCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
@@ -312,7 +314,7 @@ func TestOSSReadinessDuringEventStoreOutage(t *testing.T) {
 	dbtest.RequireAgentEventsPostgres(t)
 	primary := ossRuntimeCluster.NewDatabase(t)
 	events := dbtest.OpenCluster(t, dbtest.ClusterSpec{
-		DSNEnv: dbtest.AgentEventsPostgresDSNEnv, RoleSpecs: dbtest.AgentEventsRoleSpecs(), Migrate: bootstrap.RunAgentEventMigrations,
+		DSNEnv: dbtest.AgentEventsPostgresDSNEnv, RoleSpecs: dbtest.AgentEventsRoleSpecs(), Migrate: agentsession.RunAgentEventMigrations,
 	}).NewDatabase(t)
 	cfg := defaultOSSConfig().AllInOneConfig
 	cfg.AgentWorker.Enabled, cfg.AgentEvents.Enabled = true, true
@@ -459,7 +461,7 @@ func TestRunHealthcheckFlag(t *testing.T) {
 	}
 
 	stderr.Reset()
-	if code := runHealthcheck(t.Context(), "nonexistent.yaml", bootstrap.ReadyzURLFromListenAddr(closedAddr), &stderr); code != 1 {
+	if code := runHealthcheck(t.Context(), "nonexistent.yaml", procboot.ReadyzURLFromListenAddr(closedAddr), &stderr); code != 1 {
 		t.Fatalf("refused exit code = %d, want 1", code)
 	}
 	if !strings.Contains(stderr.String(), "healthcheck failed:") {

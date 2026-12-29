@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
@@ -28,6 +29,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
+	"github.com/felinics/memoh/v2/server/procboot"
 )
 
 const (
@@ -117,14 +119,14 @@ func main() {
 }
 
 func runHealthcheck(ctx context.Context, cfgPath, explicitURL string, stderr io.Writer) int {
-	targetURL := bootstrap.ResolveHealthcheckURL(
+	targetURL := procboot.ResolveHealthcheckURL(
 		explicitURL,
 		cfgPath,
 		"public_http",
 		publicHTTPAddrEnv,
 		defaultOSSConfig().PublicHTTP.Addr,
 	)
-	if err := bootstrap.RunHealthcheck(ctx, targetURL); err != nil {
+	if err := procboot.RunHealthcheck(ctx, targetURL); err != nil {
 		_, _ = fmt.Fprintf(stderr, "healthcheck failed: %v\n", err)
 		return 1
 	}
@@ -389,7 +391,7 @@ func runOSSWithTelemetry(
 		)
 	}
 	if cfg.AgentWorker.Enabled && cfg.AgentEvents.Enabled {
-		if preflightErr := bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, migCfg, cfg.AgentEventsMigrator, cfg.AgentEvents.DB); preflightErr != nil {
+		if preflightErr := agentsession.PreflightAllInOneAgentEventsMigrationTarget(ctx, migCfg, cfg.AgentEventsMigrator, cfg.AgentEvents.DB); preflightErr != nil {
 			return preflightErr
 		}
 	}
@@ -399,7 +401,7 @@ func runOSSWithTelemetry(
 	}
 	if cfg.AgentWorker.Enabled && cfg.AgentEvents.Enabled {
 		logger.InfoContext(ctx, "memoh_oss_migrating_agent_events_database")
-		if eventsMigErr := bootstrap.RunAgentEventMigrations(ctx, cfg.AgentEventsMigrator); eventsMigErr != nil {
+		if eventsMigErr := agentsession.RunAgentEventMigrations(ctx, cfg.AgentEventsMigrator); eventsMigErr != nil {
 			return eventsMigErr
 		}
 	}

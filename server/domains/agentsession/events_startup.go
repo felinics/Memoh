@@ -1,4 +1,4 @@
-package bootstrap
+package agentsession
 
 import (
 	"context"
@@ -6,10 +6,16 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
-
-	"github.com/felinics/memoh/v2/server/domains/agentsession"
-	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+// StartupEventPreflightOptions configures bounded startup verification of the agent events store.
+type StartupEventPreflightOptions struct {
+	Timeout    time.Duration
+	Enabled    bool
+	SingleDSN  bool
+	Logger     *slog.Logger
+	OpenEvents func(context.Context) (AgentEventsMaintenance, error)
+}
 
 type eventPreflight struct {
 	ctx          context.Context
@@ -18,48 +24,46 @@ type eventPreflight struct {
 	stage        string
 }
 
-// PreflightEvents returns a verified events pool or the single-DSN timer mode.
-// No worker resources are handed off until the whole startup check succeeds.
-func (c AgentWorkerConfig) PreflightEvents(
-	parent context.Context, primary *db.Pool, singleDSN bool, logger *slog.Logger,
-	open func(context.Context, db.PoolConfig) (*db.Pool, error),
-) (*db.Pool, bool, error) {
-	ctx, cancel := context.WithTimeout(parent, c.AgentWorker.EventPreflightTimeout)
+// RunStartupPreflight verifies the configured events store (or disabled/single-DSN state)
+// within opts.Timeout, returning whether single-DSN owner timer scanning is enabled.
+// No worker resources should be handed off until this check succeeds.
+func (m AgentEventsMaintenance) RunStartupPreflight(
+	parent context.Context,
+	opts StartupEventPreflightOptions,
+) (bool, error) {
+	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
 	defer cancel()
 	start := time.Now()
-	p := eventPreflight{ctx: ctx, logger: logger, start: start, since: start, stage: "start"}
+	p := eventPreflight{ctx: ctx, logger: opts.Logger, start: start, since: start, stage: "start"}
 	err := ctx.Err()
 	if err != nil {
-		return nil, false, p.finish(err)
+		return false, p.finish(err)
 	}
-	if c.AgentEvents.Enabled && open == nil {
-		return nil, false, p.finish(errors.New("agent events pool opener is required"))
+	if opts.Enabled && opts.OpenEvents == nil {
+		return false, p.finish(errors.New("agent events pool opener is required"))
 	}
-	var pool *db.Pool
 	var owner bool
-	if c.AgentEvents.Enabled {
+	if opts.Enabled {
 		p.begin("open_events")
-		pool, err = open(ctx, ApplyAgentEventsPoolHardening(c.AgentEvents.DB, c.Env))
+		var opened AgentEventsMaintenance
+		opened, err = opts.OpenEvents(ctx)
 		if err == nil && ctx.Err() == nil {
 			p.begin("store_contract")
-			err = preflightAgentEventsDB(ctx, primary, pool, p.begin)
+			opened.OnPreflightStage = p.begin
+			err = opened.PreflightDB(ctx)
 		}
 	} else {
-		m := agentsession.NewAgentEventsMaintenance(primary, nil)
 		m.OnPreflightStage = p.begin
-		if singleDSN {
+		if opts.SingleDSN {
 			owner, err = m.VerifySingleDSN(ctx)
 		} else {
-			err = preflightAgentEventsDisabled(ctx, m)
+			err = m.PreflightDisabled(ctx)
 		}
 	}
 	if err = p.finish(err); err != nil {
-		if pool != nil {
-			pool.Close()
-		}
-		return nil, false, err
+		return false, err
 	}
-	return pool, owner, nil
+	return owner, nil
 }
 
 func (p *eventPreflight) begin(stage string) {

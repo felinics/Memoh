@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/felinics/memoh/v2/server/clientconnector"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
@@ -148,7 +149,7 @@ type Extension struct {
 	// Role defaults to a combined business and connection host.
 	Role app.Role
 	// WorkspaceOperationsServer authenticates the dedicated worker on the connector.
-	WorkspaceOperationsServer WorkspaceOperationsServerConfig
+	WorkspaceOperationsServer clientconnector.ServerConfig
 	// WorkspaceForwarding supplies trusted peers and, on holders only, a listener.
 	WorkspaceForwarding *workspacespi.Forwarding
 	// Notifications supplies pre-core notification categories, inbox template packs, and preference channels.

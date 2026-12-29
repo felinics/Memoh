@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	"github.com/felinics/memoh/v2/server/procboot"
 )
 
 func TestDrainRequiresTwoIsolatedWorkerTargets(t *testing.T) {
@@ -35,7 +36,7 @@ func TestDrainRequiresTwoIsolatedWorkerTargets(t *testing.T) {
 			}, tc.err
 		}
 		var out, diag bytes.Buffer
-		code := bootstrap.RunDrainAgentEventsCommand(t.Context(), nil, &out, &diag, opts)
+		code := procboot.RunDrainAgentEventsCommand(t.Context(), nil, &out, &diag, opts)
 		requireMaintenanceResult(t, code, tc.exit, &out, &diag)
 	}
 }

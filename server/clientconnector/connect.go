@@ -13,6 +13,38 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
+// ConnectResolver resolves a leased tool target into a connect intent and returns a post-mint lease verifier.
+type ConnectResolver interface {
+	ResolveConnect(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error)
+}
+
+// ConnectMinter mints a short-lived one-line connect command for an authorized agent connect intent.
+type ConnectMinter interface {
+	IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error)
+}
+
+// NewConnectIssuer orchestrates lease resolution, connect command minting, and lease re-verification
+// before returning a bearer enrollment command. A lost reply leaves the enrollment to expire; never retry.
+func NewConnectIssuer(resolver ConnectResolver, minter ConnectMinter) sessionpub.WorkspaceConnectIssuer {
+	if resolver == nil || minter == nil {
+		return nil
+	}
+	return func(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+		intent, verify, err := resolver.ResolveConnect(ctx, target)
+		if err != nil {
+			return sessionpub.WorkspaceConnectCommand{}, err
+		}
+		cmd, err := minter.IssueAgentConnectCommand(ctx, intent)
+		if err != nil {
+			return sessionpub.WorkspaceConnectCommand{}, err
+		}
+		if err = verify(ctx); err != nil {
+			return sessionpub.WorkspaceConnectCommand{}, err
+		}
+		return cmd, nil
+	}
+}
+
 func (c client) IssueConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
 	var empty sessionpub.WorkspaceConnectCommand
 	if !req.ValidTarget() {

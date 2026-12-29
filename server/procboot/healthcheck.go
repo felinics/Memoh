@@ -1,4 +1,5 @@
-package bootstrap
+// Package procboot provides shared production CLI bootstrap helpers for Memoh service entrypoints.
+package procboot
 
 import (
 	"context"

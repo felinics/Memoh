@@ -1,22 +1,63 @@
 package bootstrap
 
 import (
-	"bytes"
-	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
-	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/clientconnector"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+func testWorkerConnector(t *testing.T) clientconnector.ClientConfig {
+	t.Helper()
+	writeIdentity := func(usage x509.ExtKeyUsage) (string, string) {
+		t.Helper()
+		pub, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf := &x509.Certificate{
+			SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, pub, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		private, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		write := func(name string, data []byte) string {
+			path := filepath.Join(dir, name+".pem")
+			if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: name, Bytes: data}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
+		return write("CERTIFICATE", der), write("PRIVATE KEY", private)
+	}
+	client, key := writeIdentity(x509.ExtKeyUsageClientAuth)
+	server, _ := writeIdentity(x509.ExtKeyUsageServerAuth)
+	return clientconnector.ClientConfig{
+		BaseURL: "https://10.0.0.12:19092", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
+		CAFile: server, CertFile: client, KeyFile: key,
+	}
+}
 
 func TestWorkerEventPreflightBudget(t *testing.T) {
 	cfg := DefaultAgentWorkerConfig()
@@ -38,58 +79,6 @@ func TestWorkerEventPreflightBudget(t *testing.T) {
 	loaded, err := config.Load(cfg, nil, "TESTAE_")
 	if err != nil || loaded.AgentWorker.EventPreflightTimeout != 875*time.Millisecond {
 		t.Fatalf("budget override: %v, %v", loaded.AgentWorker.EventPreflightTimeout, err)
-	}
-}
-
-func TestWorkerPreflightCannotCertifyLateResults(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		cfg := DefaultAgentWorkerConfig()
-		cfg.AgentEvents.Enabled = true
-		cfg.AgentWorker.EventPreflightTimeout = 3 * time.Second
-		for _, limit := range []time.Duration{time.Second, time.Minute} {
-			parent, cancel := context.WithTimeout(t.Context(), limit)
-			var logs bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&logs, nil))
-			start := time.Now()
-			pool, owner, err := cfg.PreflightEvents(parent, nil, false, logger, func(ctx context.Context, _ db.PoolConfig) (*db.Pool, error) {
-				<-ctx.Done()
-				return nil, errors.New("private-driver-detail")
-			})
-			cancel()
-			if pool != nil || owner || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != min(limit, cfg.AgentWorker.EventPreflightTimeout) {
-				t.Fatalf("parent %s, elapsed %s: %v", limit, time.Since(start), err)
-			}
-			if !strings.Contains(err.Error(), "open_events") || strings.Contains(logs.String()+err.Error(), "private-driver-detail") ||
-				!strings.Contains(logs.String(), "result=timeout") || !strings.Contains(logs.String(), "stage_elapsed=") {
-				t.Fatalf("missing or unsafe diagnostics: %v, %s", err, logs.String())
-			}
-		}
-	})
-}
-
-func TestEventPreflightChecksDeadlineAfterFinalDiagnostic(t *testing.T) {
-	t.Parallel()
-	for _, result := range []error{nil, errors.New("private-driver-detail")} {
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			var logs bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
-				ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-					if a.Key == "stage" {
-						<-ctx.Done()
-					}
-					return a
-				},
-			}))
-			p := eventPreflight{ctx: ctx, logger: logger, start: time.Now(), since: time.Now(), stage: "open_waits"}
-			err := p.finish(result)
-			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "open_waits") ||
-				!strings.Contains(logs.String(), "result=timeout") || strings.Contains(logs.String()+err.Error(), "private-driver-detail") {
-				t.Fatalf("late diagnostics lost the rejection stage: %v, %s", err, logs.String())
-			}
-		})
 	}
 }
 
@@ -214,7 +203,7 @@ func TestAgentEventsDrainPreservesWorkerRequirements(t *testing.T) {
 	for target, reason := range map[string]string{
 		"db.memoh.example/memoh": "distinct PostgreSQL databases",
 		"db.memoh.example":       "distinct PostgreSQL databases",
-		"events.example/other":   "same agent events database",
+		"events.example/other":   "same database",
 	} {
 		cfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator:prod-events-mig-secret@" + target + "?sslmode=verify-full")
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), reason) {
@@ -275,5 +264,77 @@ func TestAgentEventsAdmissionOverrideEquivalence(t *testing.T) {
 	if !yaml.Enabled || yaml.AcceptNewDynamicWaits == nil || *yaml.AcceptNewDynamicWaits ||
 		yaml.EffectiveAcceptNewDynamicWaits() || !reflect.DeepEqual(yaml, load(enabled)) {
 		t.Fatal("explicit false must preserve the pool and block admission in both sources")
+	}
+}
+
+func TestAgentEventsMaintenanceTargets(t *testing.T) {
+	t.Setenv("TESTTARGET_ENV", "test")
+	t.Setenv("TESTTARGET_AGENT_EVENTS_MIGRATOR__DSN", "postgres://role_migrator@events/ledger")
+	t.Setenv("TESTTARGET_AGENT_EVENTS__DB__DSN", "postgres://role_worker@events/ledger")
+	t.Setenv("TESTTARGET_DB__DSN", "postgres://role_app_tenant@main/primary")
+	t.Setenv("TESTTARGET_WORKER_DB__DSN", "postgres://role_worker@shared/primary")
+	t.Setenv("TESTTARGET_AGENT_WORKER_DB__DSN", "postgres://role_worker@dedicated/primary")
+	cfg, err := LoadAgentEventsMigrateConfig(DefaultAgentEventsMigrateConfig(), nil, "TESTTARGET_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := cfg.AgentEventsDrainConfig
+	for _, tc := range []struct {
+		field string
+		host  string
+		dsn   *config.Secret
+	}{
+		{"agent_worker_db.dsn", "dedicated", &drain.AgentWorkerDB.DSN},
+		{"worker_db.dsn", "shared", &drain.WorkerDB.DSN},
+		{"db.dsn", "main", &drain.DB.DSN},
+	} {
+		field, pool := drain.EffectivePrimaryPool()
+		if field != tc.field || !strings.Contains(pool.DSN.ExposeSecret(), "@"+tc.host+"/primary") {
+			t.Fatalf("primary field = %s, want %s on %s", field, tc.field, tc.host)
+		}
+		if err := drain.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		*tc.dsn = config.Secret{}
+	}
+	if err := drain.Validate(); !errors.Is(err, errAgentEventsDrainPrimaryRequired) {
+		t.Fatalf("missing primary: %v", err)
+	}
+	drain = cfg.AgentEventsDrainConfig
+	drain.AgentEvents.DB.DSN = config.Secret{}
+	if err := drain.Validate(); !errors.Is(err, errAgentEventsDrainEventsRequired) {
+		t.Fatalf("missing events: %v", err)
+	}
+	for _, tc := range []struct{ runtime, migrator, reason string }{
+		{"events/other", "events/ledger", "same database"},
+		{"dedicated/primary", "events/primary", "distinct PostgreSQL databases"},
+		{"", "dedicated/primary", "distinct PostgreSQL databases"},
+		{"dedicated", "events/ledger", "distinct PostgreSQL databases"},
+		{"", "dedicated", "distinct PostgreSQL databases"},
+	} {
+		bad := cfg
+		bad.AgentEvents.DB.DSN = config.Secret{}
+		if tc.runtime != "" {
+			bad.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@" + tc.runtime)
+		}
+		bad.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
+		if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), tc.reason) {
+			t.Errorf("migration targets %v: %v", tc, err)
+		}
+	}
+	for _, tc := range []struct{ runtime, migrator string }{
+		{"dedicated/ledger", "dedicated/ledger"},
+		{"", "dedicated/ledger"},
+		{"events/primary", "events/primary"},
+	} {
+		okCfg := cfg
+		okCfg.AgentEvents.DB.DSN = config.Secret{}
+		if tc.runtime != "" {
+			okCfg.AgentEvents.DB.DSN = config.NewSecret("postgres://role_worker@" + tc.runtime)
+		}
+		okCfg.AgentEventsMigrator.DSN = config.NewSecret("postgres://role_migrator@" + tc.migrator)
+		if err := okCfg.Validate(); err != nil {
+			t.Errorf("valid distinct migration targets %v: %v", tc, err)
+		}
 	}
 }

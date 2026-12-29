@@ -11,14 +11,12 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/felinics/memoh/v2/server/clientconnector"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
-	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
@@ -64,19 +62,19 @@ type AllInOneAgentWorkerConfig struct {
 
 // AgentWorkerConfig is the least-privilege startup configuration for dedicated AgentCore wakeup worker processes.
 type AgentWorkerConfig struct {
-	WorkspaceOperations WorkspaceOperationsConfig `json:"workspace_operations,omitzero" doc:"Dedicated connector for workspace operations; required outside development"`
-	AgentMediaStorage   storage.StoreConfig       `json:"agent_media_storage,omitzero" doc:"Private chat attachment storage shared with the API and connector; omit for inline attachments"`
-	Env                 string                    `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
-	CellID              string                    `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
-	Security            SecurityConfig            `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
-	Telemetry           telemetry.Config          `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
-	Diagnostics         httpkit.DiagnosticsConfig `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
-	ProbeHTTP           httpkit.ServerConfig      `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18091)"`
-	DB                  db.PoolConfig             `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
-	Redis               redis.Config              `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
-	AgentWorker         AgentWorkerSettings       `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
-	AgentEvents         AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
-	LLMRequests         agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
+	WorkspaceOperations clientconnector.ClientConfig `json:"workspace_operations,omitzero" doc:"Dedicated connector for workspace operations; required outside development"`
+	AgentMediaStorage   storage.StoreConfig          `json:"agent_media_storage,omitzero" doc:"Private chat attachment storage shared with the API and connector; omit for inline attachments"`
+	Env                 string                       `json:"env" doc:"Lowercase deployment environment name (^[a-z][a-z0-9_-]{1,31}$); dev modes: dev, development, local, test"`
+	CellID              string                       `json:"cell_id,omitzero" doc:"Optional share-nothing deployment cell identifier (empty for standalone OSS)"`
+	Security            SecurityConfig               `json:"security,omitzero" doc:"Master secret HKDF derivation and transport TLS policy configuration"`
+	Telemetry           telemetry.Config             `json:"telemetry" doc:"Structured logging and OpenTelemetry tracing configuration"`
+	Diagnostics         httpkit.DiagnosticsConfig    `json:"diagnostics,omitzero" doc:"Optional fail-closed runtime diagnostics listener configuration (loopback-only pprof)"`
+	ProbeHTTP           httpkit.ServerConfig         `json:"probe_http" doc:"Kubernetes /healthz and /readyz HTTP probe listener (:18091)"`
+	DB                  db.PoolConfig                `json:"db" doc:"Dedicated PostgreSQL connection pool (role_worker) for AgentCore session wakeups and turn execution"`
+	Redis               redis.Config                 `json:"redis" doc:"Required Redis/Valkey multiplexed client configuration for AgentCore turn control and lease state"`
+	AgentWorker         AgentWorkerSettings          `json:"agent_worker" doc:"Isolated AgentCore River wakeup concurrency, timeout, polling, and drain configuration (fixed agentcore_jobs schema)"`
+	AgentEvents         AgentEventsConfig            `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false)"`
+	LLMRequests         agentsession.Config          `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
 // AgentWorkerDeps carries live runtime handles injected by dedicated agent-worker or all-in-one entrypoints.
@@ -254,10 +252,10 @@ func (c AgentWorkerConfig) Validate() error {
 		c.DB.Validate(),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.AgentWorker.validate(c.LLMRequests.WakeupMaxAttempts),
-		c.WorkspaceOperations.Validate(c.Env),
+		c.WorkspaceOperations.Validate(isDev),
 		validateAgentMediaStorage(c.AgentMediaStorage, c.Env, c.Security),
 		c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS),
-		ValidateDistinctPostgresDSNs("db.dsn", c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
+		db.ValidateDistinctPostgresDSNs("db.dsn", c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
 		validateSlotPoolHeadroom(isDev, "db.max_conns", c.DB.MaxConns, false, c.AgentWorker.WakeupConfig().WorkerSlots(c.AgentEvents.Enabled)),
 		resolved.LLMRequests.ValidateWithOptions(agentsession.ValidateOptions{
 			IsDev:            isDev,
@@ -271,6 +269,41 @@ func (c AgentWorkerConfig) Validate() error {
 		errs = append(errs, ValidateNonDevPostgresDSN(c.Env, strictTLS, "db.dsn", c.DB.DSN)...)
 	}
 	return errors.Join(errs...)
+}
+
+// PreflightEvents returns a verified events pool or the single-DSN timer mode.
+// No worker resources are handed off until the whole startup check succeeds.
+func (c AgentWorkerConfig) PreflightEvents(
+	parent context.Context, primary *db.Pool, singleDSN bool, logger *slog.Logger,
+	open func(context.Context, db.PoolConfig) (*db.Pool, error),
+) (*db.Pool, bool, error) {
+	var pool *db.Pool
+	var openEvents func(context.Context) (agentsession.AgentEventsMaintenance, error)
+	if open != nil {
+		hardened := ApplyAgentEventsPoolHardening(c.AgentEvents.DB, c.Env)
+		openEvents = func(ctx context.Context) (agentsession.AgentEventsMaintenance, error) {
+			opened, err := open(ctx, hardened)
+			if err != nil {
+				return agentsession.AgentEventsMaintenance{}, err
+			}
+			pool = opened
+			return agentsession.NewAgentEventsMaintenance(primary, opened), nil
+		}
+	}
+	owner, err := agentsession.NewAgentEventsMaintenance(primary, nil).RunStartupPreflight(parent, agentsession.StartupEventPreflightOptions{
+		Timeout:    c.AgentWorker.EventPreflightTimeout,
+		Enabled:    c.AgentEvents.Enabled,
+		SingleDSN:  singleDSN,
+		Logger:     logger,
+		OpenEvents: openEvents,
+	})
+	if err != nil {
+		if pool != nil {
+			pool.Close()
+		}
+		return nil, false, err
+	}
+	return pool, owner, nil
 }
 
 func (c AgentWorkerConfig) resolveSecurityDefaultsWithDerived() (AgentWorkerConfig, []string, error) {
@@ -359,22 +392,31 @@ func registerAgentWorkerPoolGUCs(deps AgentWorkerDeps) error {
 	return nil
 }
 
+func (deps *AgentWorkerDeps) wireWorkspace(cfg AgentWorkerConfig) error {
+	if deps.WorkspaceOperations != nil {
+		if cfg.WorkspaceOperations != (clientconnector.ClientConfig{}) {
+			return errors.New("bootstrap: cannot combine local and remote workspace operations")
+		}
+		return nil
+	}
+	client, err := cfg.WorkspaceOperations.Open(cfg.IsDevEnv())
+	if err != nil || client == nil {
+		return err
+	}
+	deps.WorkspaceOperations = client
+	if deps.WorkspaceConnectIssuer == nil {
+		deps.WorkspaceConnectIssuer = client.IssueConnectCommand
+	}
+	return nil
+}
+
 func defaultScheduleAuthorizer(pool *db.Pool, logger *slog.Logger, now func() time.Time) func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	iamMod := iam.New(iam.Config{}, iam.Dependencies{
 		Pool:   pool,
 		Logger: logger,
 		Now:    now,
 	})
-	return func(ctx context.Context, tenant, owner, _ uuid.UUID) error {
-		ok, err := iamMod.IsTenantMember(ctx, iampub.TenantIDFromUUID(tenant), iampub.UserIDFromUUID(owner))
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "schedule owner is not an active tenant member")
-		}
-		return nil
-	}
+	return agentsession.NewScheduleMemberAuthorizer(iamMod)
 }
 
 // Start launches the isolated AgentCore River wakeup client and turn runner.

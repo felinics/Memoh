@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1/operationsv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/server/clientconnector"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -92,7 +93,7 @@ func connectorConfig() (APIConfig, Extension) {
 	cfg.InternalRPC.Enabled = true
 	cfg.InternalRPC.HTTP.Addr = "127.0.0.1:19090"
 	cfg.InternalRPC.SharedSecret = config.NewSecret(rand.Text() + rand.Text())
-	return cfg, Extension{Role: app.RoleClientConnector, WorkspaceOperationsServer: WorkspaceOperationsServerConfig{
+	return cfg, Extension{Role: app.RoleClientConnector, WorkspaceOperationsServer: clientconnector.ServerConfig{
 		SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
 	}}
 }
@@ -322,20 +323,20 @@ func TestAgentWorkerWorkspaceOperationsSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = combined.Close() })
-	remote := WorkspaceOperationsConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text() + rand.Text()), Env: "local"}
+	remote := clientconnector.ClientConfig{BaseURL: "http://127.0.0.1:19090", SharedSecret: config.NewSecret(rand.Text() + rand.Text())}
 	for _, tc := range []struct {
 		name, env string
 		local     sessionpub.WorkspaceOperations
-		connector WorkspaceOperationsConfig
+		connector clientconnector.ClientConfig
 		wantErr   bool
 	}{
-		{"disabled", "local", nil, WorkspaceOperationsConfig{}, false},
-		{"missing production connector", "production", nil, WorkspaceOperationsConfig{}, true},
-		{"embedded production", "production", combined.WorkspaceOperations, WorkspaceOperationsConfig{}, false},
-		{"embedded", "local", combined.WorkspaceOperations, WorkspaceOperationsConfig{}, false},
+		{"disabled", "local", nil, clientconnector.ClientConfig{}, false},
+		{"missing production connector", "production", nil, clientconnector.ClientConfig{}, true},
+		{"embedded production", "production", combined.WorkspaceOperations, clientconnector.ClientConfig{}, false},
+		{"embedded", "local", combined.WorkspaceOperations, clientconnector.ClientConfig{}, false},
 		{"dedicated", "local", nil, remote, false},
 		{"ambiguous dispatch", "local", combined.WorkspaceOperations, remote, true},
-		{"worker environment overrides nested environment", "production", nil, remote, true},
+		{"production rejects plaintext loopback connector", "production", nil, remote, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := DefaultAgentWorkerConfig()
@@ -348,5 +349,30 @@ func TestAgentWorkerWorkspaceOperationsSelection(t *testing.T) {
 				t.Fatalf("worker present=%t, err=%v, want error=%t", worker != nil, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestDedicatedWorkerRequiresConnector(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{"", "production", "staging", "ci"} {
+		cfg := DefaultAgentWorkerConfig()
+		cfg.Env = env
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
+			t.Errorf("env=%q validation: %v", env, err)
+		}
+		if worker, err := AssembleAgentWorker(cfg, AgentWorkerDeps{}); worker != nil || err == nil || !strings.Contains(err.Error(), "workspace_operations is required") {
+			t.Errorf("env=%q assembly: %v", env, err)
+		}
+	}
+	for _, env := range []string{"dev", "development", "local", "test"} {
+		var deps AgentWorkerDeps
+		if err := deps.wireWorkspace(AgentWorkerConfig{Env: env}); err != nil || deps.WorkspaceOperations != nil || deps.WorkspaceConnectIssuer != nil {
+			t.Errorf("env=%q: unexpected remote ports: %v", env, err)
+		}
+	}
+	var deps AgentWorkerDeps
+	cfg := AgentWorkerConfig{Env: "production", WorkspaceOperations: testWorkerConnector(t)}
+	if err := deps.wireWorkspace(cfg); err != nil || deps.WorkspaceOperations == nil || deps.WorkspaceConnectIssuer == nil {
+		t.Fatalf("missing worker connector ports: %v", err)
 	}
 }

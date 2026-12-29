@@ -609,11 +609,11 @@ func validateAllInOneAgentEvents(c AllInOneConfig, isDev, strictTLS bool) []erro
 			continue
 		}
 		errs = append(errs,
-			ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
-			ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN),
+			db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
+			db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN),
 		)
 	}
-	errs = append(errs, ValidateSameEventDatabaseName("agent_events.db.dsn", c.AgentEvents.DB.DSN, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN))
+	errs = append(errs, db.ValidateSamePostgresDatabaseName("agent_events.db.dsn", c.AgentEvents.DB.DSN, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN))
 	return errs
 }
 

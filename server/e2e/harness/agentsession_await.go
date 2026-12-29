@@ -26,6 +26,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1/llmrequestsv1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/db/agentevents"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -75,7 +76,7 @@ func AwaitEventsCluster(t *testing.T, namespace string) *dbtest.TemplateCluster 
 		DSNEnv:      dbtest.AgentEventsPostgresDSNEnv,
 		RoleSpecs:   roles,
 		TemplateKey: dbtest.MigrationFingerprintForRoles(namespace, "", roles, agentevents.FS),
-		Migrate:     bootstrap.RunAgentEventMigrations,
+		Migrate:     agentsession.RunAgentEventMigrations,
 	})
 }
 
@@ -85,8 +86,8 @@ func AwaitWorkerDeps(t *testing.T, events *dbtest.TemplateCluster, main *dbtest.
 	eventsDB := events.NewDatabase(t)
 	eventsPool := eventsDB.OpenRolePool(t, dbtest.RoleWorker, 0)
 	workerPool := main.OpenRolePool(t, dbtest.RoleWorker, 8)
-	if err := bootstrap.PreflightAgentEventsDB(t.Context(), workerPool, eventsPool); err != nil {
-		t.Fatalf("PreflightAgentEventsDB: %v", err)
+	if err := agentsession.NewAgentEventsMaintenance(workerPool, eventsPool).PreflightDB(t.Context()); err != nil {
+		t.Fatalf("PreflightDB: %v", err)
 	}
 	cfg.AgentEvents.Enabled = true
 	cfg.AgentEvents.DB = eventsDB.PoolConfig(dbtest.RoleWorker, 4)

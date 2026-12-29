@@ -30,7 +30,7 @@ import (
 var ossBootstrapEventsCluster = dbtest.NewManagedCluster(dbtest.ClusterSpec{
 	DSNEnv:    dbtest.AgentEventsPostgresDSNEnv,
 	RoleSpecs: dbtest.AgentEventsRoleSpecs(),
-	Migrate:   bootstrap.RunAgentEventMigrations,
+	Migrate:   agentsession.RunAgentEventMigrations,
 })
 
 // Settle the targeted wait after its primary snapshot has supplied the
@@ -118,7 +118,7 @@ func requireCheck(t *testing.T, err error, reasons ...string) {
 
 func requirePreflight(t *testing.T, primary, events *db.Pool, reasons ...string) {
 	t.Helper()
-	requireCheck(t, bootstrap.PreflightAgentEventsDB(t.Context(), primary, events), reasons...)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primary, events).PreflightDB(t.Context()), reasons...)
 }
 
 func tenantExec(t *testing.T, pool *db.Pool, tenant uuid.UUID, sql string, args ...any) {
@@ -171,7 +171,7 @@ func TestEventMigrationDoesNotGrantLegacyApplicationRole(t *testing.T) {
 	legacy := ossBootstrapCluster.NewEmptyDatabase(t)
 	cfg := db.DefaultMigrateConfig()
 	cfg.DSN = config.NewSecret(legacy.Migrator)
-	requireCheck(t, bootstrap.RunAgentEventMigrations(ctx, cfg))
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, cfg))
 	app := legacy.OpenRolePool(t, dbtest.RoleAppTenant, 1)
 	dbtest.AssertSQLState(t, app.VerifySystemReadRole(ctx), "42501")
 	requireState(t, legacy.OpenSuperuser(t), `
@@ -328,7 +328,7 @@ func TestUnsafePrimaryScansPreserveUnrelayedIntentsPostgres18(t *testing.T) {
 		ctx := t.Context()
 		requirePreflight(t, p, e, "role_system_ro", reason)
 		requireCheck(t, maintenance.VerifyWatermarks(ctx), "role_system_ro", reason)
-		requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p), "role_system_ro", reason)
+		requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx), "role_system_ro", reason)
 		requireCheck(t, maintenance.VerifySafeToDisable(ctx), "role_system_ro", reason)
 		_, err := maintenance.Drain(ctx)
 		requireCheck(t, err, "role_system_ro", reason)
@@ -558,26 +558,26 @@ func TestAgentEventsDisableDomainPostgres18(t *testing.T) {
 	t.Parallel()
 	p, primary := preflightPrimary(t)
 	ctx := t.Context()
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p))
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx))
 	tenant, session := uuid.NewV7(), public.NewSessionID()
 	seedAwait(t, p, tenant, session, "", false)
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p))
-	if bootstrap.PreflightAgentEventsDisabled(ctx, primary.OpenRolePool(t, dbtest.RoleAppTenant, 1)) == nil {
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx))
+	if agentsession.NewAgentEventsMaintenance(primary.OpenRolePool(t, dbtest.RoleAppTenant, 1), nil).PreflightDisabled(ctx) == nil {
 		t.Fatal("tenant visibility cannot prove drain safety")
 	}
 	tenantExec(t, p, tenant, `UPDATE public.agent_sessions SET completion_seq = 1 WHERE id = $1`, session.UUID())
 	tenantExec(t, p, tenant, `INSERT INTO public.agent_session_completion_intents (tenant_id, session_id, seq, operation)
 		VALUES ($1, $2, 1, 'reset')`, tenant, session.UUID())
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p), "unacknowledged completion relay intents")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx), "unacknowledged completion relay intents")
 	tenantExec(t, p, tenant, `DELETE FROM public.agent_session_completion_intents WHERE session_id = $1`, session.UUID())
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p))
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx))
 
 	dynamic := public.NewSessionID()
 	deadline := seedAwait(t, p, tenant, dynamic, "terminal:job:exited", true)
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p), dynamic.String(), "inst-7")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx), dynamic.String(), "inst-7")
 	tenantExec(t, p, tenant, `UPDATE public.agent_sessions SET turn_open = false, next_await_timeout_at = $2 WHERE id = $1`,
 		dynamic.UUID(), deadline)
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(ctx, p), dynamic.String(), "inst-7")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(ctx), dynamic.String(), "inst-7")
 }
 
 func TestParkedWaitRequiresItsOwnListenerUntilSettlementPostgres18(t *testing.T) {
@@ -654,7 +654,7 @@ func TestParkedWaitRequiresItsOwnListenerUntilSettlementPostgres18(t *testing.T)
 		remove()
 	}}
 	requirePreflight(t, p, openPreflightPool(t, cfg))
-	requireCheck(t, bootstrap.PreflightAgentEventsDisabled(t.Context(), p))
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(p, nil).PreflightDisabled(t.Context()))
 	requireCheck(t, e.VerifySystemReadContract(t.Context(), `SELECT NOT (listeners ? $2) FROM public.pending_events WHERE event_id = $1`, event, key))
 }
 
@@ -674,7 +674,7 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	mig := db.DefaultMigrateConfig()
 	mig.DSN = config.NewSecret(primary.Migrator)
 	requireCheck(t, cfg.Validate())
-	requireCheck(t, bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, cfg.AgentEventsMigrator, cfg.AgentEvents.DB))
+	requireCheck(t, agentsession.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, cfg.AgentEventsMigrator, cfg.AgentEvents.DB))
 
 	// Change just the database, then just the cluster. Neither is the same target.
 	other := ossBootstrapEventsCluster.NewDatabase(t)
@@ -690,7 +690,7 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	for _, dsn := range []string{other.Worker, strings.Replace(primary.Worker, "/"+primary.Name, "/"+events.Name, 1)} {
 		bad := cfg
 		bad.AgentEvents.DB.DSN = config.NewSecret(dsn)
-		requireCheck(t, bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, bad.AgentEventsMigrator, bad.AgentEvents.DB),
+		requireCheck(t, agentsession.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, bad.AgentEventsMigrator, bad.AgentEvents.DB),
 			"migrator and runtime target mismatch", "do not resolve")
 		requireCheck(t, bad.Migrate(ctx), "runtime target mismatch", "do not resolve")
 	}
@@ -707,8 +707,8 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	before := history(admin)
 	alias := mig
 	alias.DSN = config.NewSecret(strings.Replace(primary.Migrator, "127.0.0.1", "localhost", 1))
-	requireCheck(t, bootstrap.PreflightAgentEventsMigrationTarget(ctx, mig, alias), "same PostgreSQL cluster and database")
-	requireCheck(t, bootstrap.RunAgentEventMigrations(ctx, alias), "public.agent_sessions")
+	requireCheck(t, agentsession.PreflightAgentEventsMigrationTarget(ctx, mig, alias), "same PostgreSQL cluster and database")
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, alias), "public.agent_sessions")
 	requireCheck(t, cfg.Migrate(ctx))
 	applied := history(eventAdmin)
 	requireCheck(t, cfg.Migrate(ctx))
@@ -725,7 +725,7 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	sameClusterCfg.AgentEvents.DB.DSN = config.NewSecret(sameClusterEvents.Worker)
 	sameClusterCfg.AgentEventsMigrator.DSN = config.NewSecret(sameClusterEvents.Migrator)
 	requireCheck(t, sameClusterCfg.Validate())
-	requireCheck(t, bootstrap.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, sameClusterCfg.AgentEventsMigrator, sameClusterCfg.AgentEvents.DB))
+	requireCheck(t, agentsession.PreflightAllInOneAgentEventsMigrationTarget(ctx, mig, sameClusterCfg.AgentEventsMigrator, sameClusterCfg.AgentEvents.DB))
 	requireCheck(t, sameClusterCfg.Migrate(ctx))
 	requirePreflight(t, p, sameClusterEvents.OpenRolePool(t, dbtest.RoleWorker, 1))
 
