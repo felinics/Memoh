@@ -1398,6 +1398,7 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		SystemPrompt:          prefix.SystemPrompt,
 		Now:                   t.now,
 		Restore429:            t.turns != nil && control == "",
+		RetryDelay:            t.retryDelay,
 		AcceptNewDynamicWaits: t.events.AcceptsNewDynamicWaits,
 		EnableTurnCache:       control == "",
 	}
@@ -1876,6 +1877,9 @@ func stopRequest(clock int64, runErr error) domain.StopRequest {
 		failure.AbortReason = domain.AbortReasonToolLimit
 	case protocolError, ae != nil && ae.Code == llm.CodeUpstreamFailed:
 		failure.AbortReason = domain.AbortReasonUpstreamFailed
+		summary := llm.FormatUpstreamFailureSummary(runErr)
+		failure.Message = summary
+		return domain.StopRequest{Failure: failure, UserMessage: summary}
 	}
 	return domain.StopRequest{Failure: failure}
 }

@@ -357,11 +357,12 @@ func (ep ResolvedEndpoint) validateModelChoices(models []llm.ModelSpec) error {
 	return nil
 }
 
-// ValidateContextWindowEligible checks execution only. Probes and catalog reads need no window.
+// ValidateContextWindowEligible allows unknown or any positive context window,
+// rejecting only invalid non-positive explicit values.
 func ValidateContextWindowEligible(spec llm.ModelSpec) error {
-	if spec.ContextWindow == nil || *spec.ContextWindow < 256000 {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "model requires a known context window of at least 256000 tokens",
-			"model", apperr.ViolationNotAllowed, "select a model with a context window of at least 256000 tokens")
+	if spec.ContextWindow != nil && *spec.ContextWindow <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "context_window must be positive",
+			"model", apperr.ViolationMinValue, "context_window must be positive when specified")
 	}
 	return nil
 }

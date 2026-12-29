@@ -246,14 +246,11 @@ func TestPreflightErrorsDoNotEmitUsageEvents(t *testing.T) {
 	})
 
 	for _, model := range []string{"small", "unknown"} {
-		if _, err := svc.BindModel(ctx, tenantID, provID, model); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
+		if _, err := svc.BindModel(ctx, tenantID, provID, model); err != nil {
 			t.Fatalf("BindModel(%q): %v", model, err)
 		}
-		if _, err := clientservice.WorkerModels(svc).BindModel(t.Context(), tenantID, provID, model); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
+		if _, err := clientservice.WorkerModels(svc).BindModel(t.Context(), tenantID, provID, model); err != nil {
 			t.Fatalf("worker BindModel(%q): %v", model, err)
-		}
-		if _, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenantID, ProviderID: provID, Model: model}, nil); !isClientErrCode(err, llm.CodeProviderInvalidInput) {
-			t.Fatalf("Stream(%q): %v", model, err)
 		}
 	}
 	if wire.calls != 0 || hook.count() != 0 {

@@ -21,13 +21,13 @@ func TestExecutionRequiresEligibleEffectiveTarget(t *testing.T) {
 	t.Parallel()
 	view := store.ProviderView{
 		ID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Enabled: true,
-		ConfigJSON: []byte(`{"default_model":"small"}`),
-		ModelsJSON: []byte(`[{"id":"small","context_window":255999},{"id":"unknown"},{"id":"next","context_window":256000}]`),
+		ConfigJSON: []byte(`{"default_model":"no-tools"}`),
+		ModelsJSON: []byte(`[{"id":"no-tools","context_window":256000,"supports_tools":false},{"id":"small","context_window":128000},{"id":"unknown"},{"id":"next","context_window":256000}]`),
 	}
 	// Initial admission, follow-up and a patch must agree for the same effective target.
-	for _, current := range []string{"small", "unknown", "next"} {
+	for _, current := range []string{"no-tools", "small", "unknown", "next"} {
 		saved := domain.LlmSettingsSnapshotPayload{ProviderID: view.ID, Protocol: view.Protocol, Model: current}
-		for _, requested := range []string{"", "small", "unknown", "next"} {
+		for _, requested := range []string{"", "no-tools", "small", "unknown", "next"} {
 			effective := requested
 			if effective == "" {
 				effective = current
@@ -37,7 +37,7 @@ func TestExecutionRequiresEligibleEffectiveTarget(t *testing.T) {
 			_, _, initial := ResolveSettingsFromView(view, effective)
 			follow := CheckTargetFromView(target, view)
 			patch, err := ConfigChangesFromView(saved, view, Command{Kind: CommandConfig, Model: requested})
-			allowed := effective == "next"
+			allowed := effective != "no-tools"
 			if (initial == nil) != allowed || (follow == nil) != allowed || (err == nil) != allowed {
 				t.Fatalf("%q + %q: initial=%v follow=%v patch=%v", current, requested, initial, follow, err)
 			}

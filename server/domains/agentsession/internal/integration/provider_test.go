@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -819,6 +820,12 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	models := sess.newModelStub(
 		256000,
 		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
+		providerStubTurn{err: transient503},
 		assistantStopTurn(
 			"msg_commentary",
 			llm.MessagePhaseCommentary,
@@ -834,18 +841,19 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	)
 	prov := sess.openProvider(models, func(spec *domain.ProviderTurn) {
 		spec.SystemPrompt = strings.Repeat("immutable prefix ", 80000)
+		spec.RetryDelay = func(context.Context, time.Duration) error { return nil }
 	})
 
-	// 1. Over budget with no consumable original history still issues one inference;
-	// a transient 5xx leaves history unchanged without persisting Completed.Failure.
+	// 1. Over budget with no consumable original history still retries transient 5xx up to 6 times
+	// without persisting Completed.Failure when retries exhaust.
 	if idx, err := prov.RequestLLM(ctx, nil); idx != 0 || !llm.IsRetryableProtocolError(err) {
 		t.Fatalf("transient 5xx RequestLLM = (%d, %v), want (0, retryable ProtocolError)", idx, err)
 	}
-	if len(models.streamReqs) != 1 {
-		t.Fatalf("after step 1: streamReqs=%d, want 1", len(models.streamReqs))
+	if len(models.streamReqs) != 7 {
+		t.Fatalf("after step 1: streamReqs=%d, want 7 (1 initial + 6 retries)", len(models.streamReqs))
 	}
-	if head, st := sess.readHead(); head != 1 || st.Stage != domain.StateStageUserMessage {
-		t.Fatalf("post-5xx head/state = (%d, %s), want (1, %s)", head, st.Stage, domain.StateStageUserMessage)
+	if head, st := sess.readHead(); head != 7 || st.Stage != domain.StateStageUserMessage {
+		t.Fatalf("post-5xx head/state = (%d, %s), want (7, %s)", head, st.Stage, domain.StateStageUserMessage)
 	}
 
 	// 2. Persist one complete exchange that exceeds the compaction budget on its own.
@@ -860,10 +868,10 @@ func TestAgentCoreProviderOverBudgetAndTransient5xx(t *testing.T) {
 	if sess.lastIdx != before.Session.HeadCommitIndex+1 || sess.snapshot().Compaction.CommitIndex != before.Compaction.CommitIndex {
 		t.Fatalf("non-reducing inference changed the window: head %d -> %d", before.Session.HeadCommitIndex, sess.lastIdx)
 	}
-	if len(models.streamReqs) != 3 {
-		t.Fatalf("after step 3: streamReqs=%d, want 3", len(models.streamReqs))
+	if len(models.streamReqs) != 9 {
+		t.Fatalf("after step 3: streamReqs=%d, want 9", len(models.streamReqs))
 	}
-	if req := models.streamReqs[2]; req.ContinuationID != "" || req.Store != nil || len(req.Input) != 3 || g2[domain.CommitTypeContinuation] != nil {
+	if req := models.streamReqs[8]; req.ContinuationID != "" || req.Store != nil || len(req.Input) != 3 || g2[domain.CommitTypeContinuation] != nil {
 		t.Fatalf("expected local replay of the whole Responses exchange, got %+v", req)
 	}
 	if st2.Stage != domain.StateStageCompletedSuccess {

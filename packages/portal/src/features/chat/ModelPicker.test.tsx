@@ -64,7 +64,7 @@ afterEach(() => {
   setActiveTenantId(null);
 });
 
-const catalog = [undefined, 0n, 255999n, 256000n, 256001n, 1000000n].flatMap((contextWindow) =>
+const catalog = [undefined, 0n, 128000n, 200000n, 255999n, 256000n, 1000000n].flatMap((contextWindow) =>
   [undefined, false, true].map((supportsTools) => ({
     id: `${contextWindow}-${supportsTools}`,
     contextWindow,
@@ -79,7 +79,7 @@ it.each([undefined, [], catalog, catalog.toReversed()].map((entries) => ({ entri
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     const selection = { providerId: 'provider', model: entries?.[0]?.id ?? 'custom' };
     const eligible = entries?.filter(
-      (entry) => (entry.contextWindow ?? 0n) >= 256000n && entry.supportsTools !== false,
+      (entry) => (entry.contextWindow === undefined || entry.contextWindow > 0n) && entry.supportsTools !== false,
     );
     client.setQueryData(providerKey('team', 'user'), [
       {
@@ -120,60 +120,57 @@ it.each([undefined, [], catalog, catalog.toReversed()].map((entries) => ({ entri
   },
 );
 
-it.each(['missing', 'empty', 'unknown', 'small'])(
-  'binding identity survives loss of eligibility (%s)',
-  async (state) => {
-    setActiveTenantId('team', { userId: 'user' });
-    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
-    const providers = ['legacy', 'replacement'].map((id) => {
-      const legacy = id === 'legacy';
-      const hasModelCatalog = !legacy || state !== 'missing';
-      const contextWindow = !legacy ? 256000n : state === 'unknown' ? undefined : 255999n;
-      const models = !hasModelCatalog || (legacy && state === 'empty') ? [] : [{ id, contextWindow }];
-      client.setQueryData(modelCatalogKey('team', 'user', id), {
-        case: 'http',
-        value: { defaultModel: id, catalog: hasModelCatalog ? { models } : undefined },
-      });
-      return {
-        id,
-        displayName: `${id} connection`,
-        enabled: true,
-        capabilities: { transport: ProviderTransport.HTTP },
-        protocolConfig: { case: 'responses', value: {} },
-        hasModelCatalog,
-        models,
-      };
+it.each(['missing', 'empty', 'invalidWindow'])('binding identity survives loss of eligibility (%s)', async (state) => {
+  setActiveTenantId('team', { userId: 'user' });
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const providers = ['legacy', 'replacement'].map((id) => {
+    const legacy = id === 'legacy';
+    const hasModelCatalog = !legacy || state !== 'missing';
+    const contextWindow = !legacy ? 128000n : state === 'invalidWindow' ? 0n : 128000n;
+    const models = !hasModelCatalog || (legacy && state === 'empty') ? [] : [{ id, contextWindow }];
+    client.setQueryData(modelCatalogKey('team', 'user', id), {
+      case: 'http',
+      value: { defaultModel: id, catalog: hasModelCatalog ? { models } : undefined },
     });
-    client.setQueryData(providerKey('team', 'user'), providers);
-    const initial = { providerId: 'legacy', model: 'legacy' };
-    function Picker() {
-      const [selection, setSelection] = useState<ModelSelection>(initial);
-      const providersQuery = useChatProviders();
-      const target = useHttpModel(providersQuery, selection, 'bound');
-      return (
-        <>
-          <ModelStatus target={target} bound />
-          <TargetPicker target={target} onChange={setSelection} />
-          <button disabled={!target.canSubmit()}>Send</button>
-        </>
-      );
-    }
-    render(
-      <QueryClientProvider client={client}>
-        <Picker />
-      </QueryClientProvider>,
+    return {
+      id,
+      displayName: `${id} connection`,
+      enabled: true,
+      capabilities: { transport: ProviderTransport.HTTP },
+      protocolConfig: { case: 'responses', value: {} },
+      hasModelCatalog,
+      models,
+    };
+  });
+  client.setQueryData(providerKey('team', 'user'), providers);
+  const initial = { providerId: 'legacy', model: 'legacy' };
+  function Picker() {
+    const [selection, setSelection] = useState<ModelSelection>(initial);
+    const providersQuery = useChatProviders();
+    const target = useHttpModel(providersQuery, selection, 'bound');
+    return (
+      <>
+        <ModelStatus target={target} bound />
+        <TargetPicker target={target} onChange={setSelection} />
+        <button disabled={!target.canSubmit()}>Send</button>
+      </>
     );
-    const send = screen.getByRole('button', { name: 'Send' });
-    expect(send.hasAttribute('disabled')).toBe(true);
-    const alert = screen.getByRole('alert');
-    expect(alert.textContent?.includes(m.chat_model_noCatalog())).toBe(state === 'missing');
-    expect(alert.textContent?.includes(m.chat_model_window())).toBe(state === 'unknown' || state === 'small');
-    expect(screen.getByRole('button', { name: /legacy/ }).textContent).toContain(initial.model);
-    fireEvent.click(screen.getByRole('button', { name: /legacy/ }));
-    fireEvent.keyDown(await screen.findByText('replacement connection'), { key: 'ArrowRight' });
-    fireEvent.click(await screen.findByText('replacement'));
-    await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false));
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: /replacement/ }).textContent).toBe('replacement');
-  },
-);
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Picker />
+    </QueryClientProvider>,
+  );
+  const send = screen.getByRole('button', { name: 'Send' });
+  expect(send.hasAttribute('disabled')).toBe(true);
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent?.includes(m.chat_model_noCatalog())).toBe(state === 'missing');
+  expect(alert.textContent?.includes(m.chat_model_window())).toBe(state === 'invalidWindow');
+  expect(screen.getByRole('button', { name: /legacy/ }).textContent).toContain(initial.model);
+  fireEvent.click(screen.getByRole('button', { name: /legacy/ }));
+  fireEvent.keyDown(await screen.findByText('replacement connection'), { key: 'ArrowRight' });
+  fireEvent.click(await screen.findByText('replacement'));
+  await waitFor(() => expect(send.hasAttribute('disabled')).toBe(false));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('button', { name: /replacement/ }).textContent).toBe('replacement');
+});

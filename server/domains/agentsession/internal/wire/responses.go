@@ -25,6 +25,10 @@ const (
 	wireTypeFunctionCallOutput    = "function_call_output"
 	wireTypeSummaryText           = "summary_text"
 	wireTypeMessage               = "message"
+	wireTypeCompaction            = "compaction"
+	wireTypeCompactionTrigger     = "compaction_trigger"
+	headerCodexBetaFeatures       = "X-Codex-Beta-Features"
+	remoteCompactionV2Feature     = "remote_compaction_v2"
 	msgResponsesTerminalConflict  = "response terminal output conflicted with previously emitted output_item.done"
 	msgResponsesTerminalAmbiguous = "response terminal output could not be uniquely aligned with output_item.done"
 	msgResponsesArgumentConflict  = "response.function_call_arguments.done conflicted with the completed call"
@@ -58,11 +62,13 @@ type responsesRequest struct {
 
 type openAIResponsesRequest struct {
 	responsesRequest
-	Store       bool            `json:"store"`
-	Include     []string        `json:"include,omitzero"`
-	Reasoning   responsesReason `json:"reasoning,omitzero"`
-	ServiceTier llm.ServiceTier `json:"service_tier,omitzero"`
-	Temperature *float64        `json:"temperature,omitempty"`
+	Store              bool            `json:"store"`
+	PreviousResponseID string          `json:"previous_response_id,omitzero"`
+	Include            []string        `json:"include,omitzero"`
+	Reasoning          responsesReason `json:"reasoning,omitzero"`
+	ServiceTier        llm.ServiceTier `json:"service_tier,omitzero"`
+	PromptCacheKey     string          `json:"prompt_cache_key,omitzero"`
+	Temperature        *float64        `json:"temperature,omitempty"`
 }
 
 type responsesReason struct {
@@ -105,6 +111,7 @@ type responsesSSEPayload struct {
 	SummaryIndex *int               `json:"summary_index"`
 	ContentIndex *int               `json:"content_index"`
 	Item         jsontext.Value     `json:"item"`
+	Headers      map[string]string  `json:"headers"`
 	Code         any                `json:"code"`
 	Param        string             `json:"param"`
 	Message      string             `json:"message"`
@@ -113,6 +120,8 @@ type responsesSSEPayload struct {
 }
 
 type responsesEnvelope struct {
+	ID                string               `json:"id"`
+	Model             string               `json:"model"`
 	Status            string               `json:"status"`
 	Output            *[]jsontext.Value    `json:"output"`
 	Usage             *responsesUsage      `json:"usage"`
@@ -158,8 +167,10 @@ type responsesContentPart struct {
 
 type responsesStreamState struct {
 	protocol          llm.Protocol
+	responseID        string
 	responseStarted   bool
 	progressStatus    string
+	terminalItems     []llm.InputItem
 	callByItemID      map[string]responsesCallMeta
 	callByOutputIndex map[int]responsesCallMeta
 	callByCallID      map[string]responsesCallMeta
@@ -689,6 +700,11 @@ func (e *Executor) streamResponses(
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
+	if openAIReq, ok := payload.(openAIResponsesRequest); ok && protocol == llm.ProtocolResponses && req.ResponsesSessionKey != "" {
+		if res, handled, wsErr := e.tryStreamResponsesWebSocket(ctx, target, req, openAIReq, onEvent); handled {
+			return res, wsErr
+		}
+	}
 
 	start := time.Now()
 	resp, err := e.doJSONPost(ctx, target, responsesURL(target.Endpoint.BaseURL, "/responses"), openAIHeaders(target), payload, false)
@@ -821,7 +837,7 @@ func (s *responsesStreamState) dispatchStreamEvent(eventType string, msg respons
 	case "response.function_call_arguments.done":
 		s.doneArguments = append(s.doneArguments, msg.responsesArgumentFrame)
 		return nil
-	case "response.output_item.done":
+	case wireEventOutputItemDone:
 		return s.handleItemDone(msg.OutputIndex, msg.Item, onEvent)
 	default:
 		return nil
@@ -1234,6 +1250,9 @@ func (s *responsesStreamState) contiguousDoneItems() ([]llm.InputItem, bool) {
 
 func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesEnvelope, onEvent func(llm.StreamEvent) error) error {
 	// Save terminal usage before validation failures or abortable consumer callbacks.
+	if resp != nil && resp.ID != "" {
+		s.responseID = resp.ID
+	}
 	s.recordUsage(resp)
 	if err := s.validateTerminalStatus(eventType, resp); err != nil {
 		return err
@@ -1258,6 +1277,7 @@ func (s *responsesStreamState) handleTerminal(eventType string, resp *responsesE
 			return err
 		}
 	}
+	s.terminalItems = slices.Clone(reconciled)
 	if err := emitCompletion(onEvent, reason, s.usage, s.hasUsage); err != nil {
 		return err
 	}
@@ -2014,23 +2034,31 @@ func terminalErrorDetail(eventType, status string, eb *errorBody) string {
 
 func (s *responsesStreamState) buildStreamProtocolError(msg responsesSSEPayload) error {
 	errCtx := errorClassificationCtx{responseStarted: s.responseStarted}
+	var pe *llm.ProtocolError
 	switch {
 	case msg.Error != nil:
-		return streamProtocolError(s.protocol, msg.Error, errCtx)
+		pe = streamProtocolError(s.protocol, msg.Error, errCtx)
 	case msg.Response != nil && msg.Response.Error != nil:
-		return streamProtocolError(s.protocol, msg.Response.Error, errCtx)
+		pe = streamProtocolError(s.protocol, msg.Response.Error, errCtx)
 	default:
 		errType := ""
 		if strings.HasSuffix(msg.Type, "_error") {
 			errType = msg.Type
 		}
-		return streamProtocolError(s.protocol, &errorBody{
+		pe = streamProtocolError(s.protocol, &errorBody{
 			Type:    errType,
 			Code:    msg.Code,
 			Param:   msg.Param,
 			Message: msg.Message,
 		}, errCtx)
 	}
+	for k, v := range msg.Headers {
+		if strings.EqualFold(k, "retry-after") {
+			pe.RetryAfter, pe.RetryAfterAt = parseRetryAfterHeader(v)
+			break
+		}
+	}
+	return pe
 }
 
 func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities, req llm.StreamRequest) (any, error) {
@@ -2079,6 +2107,7 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 		Store:            false,
 		Reasoning:        responsesReason{Effort: req.ReasoningEffort, Summary: req.ReasoningSummary},
 		ServiceTier:      req.ServiceTier,
+		PromptCacheKey:   strings.TrimSpace(req.PromptCacheKey),
 		Temperature:      req.Temperature,
 	}
 	if req.IncludeEncryptedReasoning {
@@ -2193,6 +2222,19 @@ func encodeOneResponsesItem(protocol llm.Protocol, caps llm.ProviderCapabilities
 		return raw, true, err
 	case llm.ToolResultItem:
 		raw, err := encodeResponsesToolResult(item)
+		return raw, true, err
+	case llm.CompactionItem:
+		if protocol != llm.ProtocolResponses || !caps.SupportsEncryptedReasoning || strings.TrimSpace(item.EncryptedContent) == "" {
+			return nil, false, apperr.FieldError(llm.CodeProviderInvalidInput, "unsupported Responses compaction item", "input", apperr.ViolationNotAllowed, "provider cannot replay this compaction item")
+		}
+		m := map[string]any{
+			wireKeyType:         wireTypeCompaction,
+			"encrypted_content": item.EncryptedContent,
+		}
+		if strings.TrimSpace(item.ID) != "" {
+			m["id"] = item.ID
+		}
+		raw, err := marshalRequestJSON(m)
 		return raw, true, err
 	case llm.UnknownItem:
 		if protocol != llm.ProtocolResponses || item.Protocol != protocol || !item.CanReplayOn(caps) {

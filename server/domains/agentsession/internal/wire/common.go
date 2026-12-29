@@ -75,6 +75,7 @@ const (
 	wireStatusIncomplete         = "incomplete"
 	wireEventResponseCompleted   = "response.completed"
 	wireEventResponseIncomplete  = "response.incomplete"
+	wireEventOutputItemDone      = "response.output_item.done"
 	codeStreamTruncated          = "stream_truncated"
 	codeStreamIdleTimeout        = "stream_idle_timeout"
 	codeInvalidToolArguments     = "invalid_tool_arguments"
@@ -83,6 +84,7 @@ const (
 	codeProtocolViolation        = "protocol_violation"
 	codeUnsupportedParameter     = "unsupported_parameter"
 	codeInvalidEncryptedContent  = "invalid_encrypted_content"
+	maxRetryAfterHeaderDuration  = 24 * time.Hour
 )
 
 var (
@@ -108,20 +110,25 @@ type Options struct {
 	ResponseHeaderTimeout      time.Duration
 	StreamIdleTimeout          time.Duration
 	AllowInsecureCustomBaseURL bool
-	MeterProvider              metric.MeterProvider
-	TracerProvider             trace.TracerProvider
-	HTTPClient                 *http.Client
+	// EnableResponsesWebSocket overrides automatic WebSocket v2 selection for OpenAI Responses.
+	// When nil, WebSocket v2 is enabled for official OpenAI endpoints without a test HTTPClient override.
+	EnableResponsesWebSocket *bool
+	MeterProvider            metric.MeterProvider
+	TracerProvider           trace.TracerProvider
+	HTTPClient               *http.Client
 }
 
 // Executor selects the catalog and streaming adapters by protocol.
 type Executor struct {
-	allowInsecure     bool
-	requestTimeout    time.Duration
-	headerTimeout     time.Duration
-	streamIdleTimeout time.Duration
-	overrideClient    *http.Client
-	officialClient    *http.Client
-	customClient      *http.Client
+	allowInsecure            bool
+	enableResponsesWebSocket *bool
+	requestTimeout           time.Duration
+	headerTimeout            time.Duration
+	streamIdleTimeout        time.Duration
+	overrideClient           *http.Client
+	officialClient           *http.Client
+	customClient             *http.Client
+	wsSessions               *responsesWSSessionPool
 }
 
 type errorEnvelope struct {
@@ -194,11 +201,13 @@ func NewExecutor(opts Options) *Executor {
 		idleTimeout = defaultStreamIdleTimeout
 	}
 	exec := &Executor{
-		allowInsecure:     opts.AllowInsecureCustomBaseURL,
-		requestTimeout:    reqTimeout,
-		headerTimeout:     hdrTimeout,
-		streamIdleTimeout: idleTimeout,
-		overrideClient:    opts.HTTPClient,
+		allowInsecure:            opts.AllowInsecureCustomBaseURL,
+		enableResponsesWebSocket: opts.EnableResponsesWebSocket,
+		requestTimeout:           reqTimeout,
+		headerTimeout:            hdrTimeout,
+		streamIdleTimeout:        idleTimeout,
+		overrideClient:           opts.HTTPClient,
+		wsSessions:               newResponsesWSSessionPool(),
 	}
 	if opts.HTTPClient != nil {
 		return exec
@@ -369,7 +378,7 @@ func normalizeOneInputItem(raw llm.InputItem) (llm.InputItem, error) {
 
 func derefInputItem(raw llm.InputItem) (llm.InputItem, bool) {
 	switch item := raw.(type) {
-	case llm.MessageItem, llm.ReasoningItem, llm.ToolCallItem, llm.ToolResultItem, llm.UnknownItem:
+	case llm.MessageItem, llm.ReasoningItem, llm.ToolCallItem, llm.ToolResultItem, llm.UnknownItem, llm.CompactionItem:
 		return item, true
 	case *llm.MessageItem:
 		if item != nil {
@@ -388,6 +397,10 @@ func derefInputItem(raw llm.InputItem) (llm.InputItem, bool) {
 			return *item, true
 		}
 	case *llm.UnknownItem:
+		if item != nil {
+			return *item, true
+		}
+	case *llm.CompactionItem:
 		if item != nil {
 			return *item, true
 		}
@@ -784,26 +797,46 @@ func (e *Executor) readProtocolError(ctx context.Context, protocol llm.Protocol,
 	cause := errors.Join(readErr, ctxErr, budgetErr)
 	incomplete := readErr != nil || len(body) > maxErrorBodyBytes
 	body = body[:min(len(body), maxErrorBodyBytes)]
-	canceled := errors.Is(cause, context.Canceled)
-	if canceled || domain.IsTimeout(cause) {
-		code := ""
-		if !canceled && budgetErr != nil {
-			code = codeStreamIdleTimeout
-		}
-		return &llm.ProtocolError{
-			StatusCode:       resp.StatusCode,
-			Protocol:         protocol,
-			Code:             code,
-			Message:          "upstream error response body read interrupted",
-			Retryable:        !errors.Is(ctxErr, context.Canceled),
-			OutcomeUncertain: rateLimited || interruptedBodyHasOutput(protocol, body),
-			Err:              cause,
-		}
+	if pe := interruptedProtocolError(protocol, resp, body, rateLimited, ctxErr, budgetErr, cause); pe != nil {
+		return pe
 	}
-	return parseProtocolError(protocol, resp.StatusCode, body, errorClassificationCtx{
+	pe := parseProtocolError(protocol, resp.StatusCode, body, errorClassificationCtx{
 		hasContinuation: hasContinuation,
 		bodyIncomplete:  incomplete,
 	})
+	pe.RequestID = extractResponseRequestID(resp.Header)
+	pe.RetryAfter, pe.RetryAfterAt = parseRetryAfterHeader(resp.Header.Get("Retry-After"))
+	return pe
+}
+
+func interruptedProtocolError(
+	protocol llm.Protocol,
+	resp *http.Response,
+	body []byte,
+	rateLimited bool,
+	ctxErr, budgetErr, cause error,
+) *llm.ProtocolError {
+	canceled := errors.Is(cause, context.Canceled)
+	if !canceled && !domain.IsTimeout(cause) {
+		return nil
+	}
+	code := ""
+	if !canceled && budgetErr != nil {
+		code = codeStreamIdleTimeout
+	}
+	retryAfter, retryAfterAt := parseRetryAfterHeader(resp.Header.Get("Retry-After"))
+	return &llm.ProtocolError{
+		StatusCode:       resp.StatusCode,
+		Protocol:         protocol,
+		Code:             code,
+		RequestID:        extractResponseRequestID(resp.Header),
+		Message:          "upstream error response body read interrupted",
+		Retryable:        !errors.Is(ctxErr, context.Canceled),
+		RetryAfter:       retryAfter,
+		RetryAfterAt:     retryAfterAt,
+		OutcomeUncertain: rateLimited || interruptedBodyHasOutput(protocol, body),
+		Err:              cause,
+	}
 }
 
 func interruptedBodyHasOutput(protocol llm.Protocol, body []byte) bool {
@@ -1173,6 +1206,8 @@ func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamError
 		StatusCode:               statusCode,
 		Protocol:                 protocol,
 		Code:                     meta.code,
+		ErrorType:                meta.errType,
+		ErrorParam:               sanitizeErrorCode(meta.param),
 		Message:                  meta.message,
 		Retryable:                retryable,
 		ContinuationExpired:      continuationExpired,
@@ -1181,6 +1216,49 @@ func classifyRejection(protocol llm.Protocol, statusCode int, meta upstreamError
 		ContextWindowExceeded:    contextWindowExceeded,
 		OutcomeUncertain:         errCtx.responseStarted,
 	}
+}
+
+// parseRetryAfterHeader parses an HTTP Retry-After header containing either
+// non-negative integer delay-seconds or an HTTP-date (RFC 1123 / RFC 850 / ANSIC).
+func parseRetryAfterHeader(raw string) (time.Duration, *time.Time) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	allDigits := true
+	for _, r := range trimmed {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		secs, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil || secs < 0 {
+			return 0, nil
+		}
+		if secs > int64(maxRetryAfterHeaderDuration/time.Second) {
+			return maxRetryAfterHeaderDuration, nil
+		}
+		return time.Duration(secs) * time.Second, nil
+	}
+	if ts, err := http.ParseTime(trimmed); err == nil {
+		utc := ts.UTC()
+		return 0, &utc
+	}
+	return 0, nil
+}
+
+func extractResponseRequestID(h http.Header) string {
+	if h == nil {
+		return ""
+	}
+	for _, key := range []string{"x-request-id", "x-oai-request-id", "request-id", "cf-ray"} {
+		if val := sanitizeErrorCode(h.Get(key)); val != "" {
+			return val
+		}
+	}
+	return ""
 }
 
 // A code-less 429 can still carry output in an object or non-empty batch.

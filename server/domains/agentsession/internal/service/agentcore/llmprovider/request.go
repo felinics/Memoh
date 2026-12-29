@@ -2,8 +2,10 @@ package llmprovider
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
-	"net/http"
+	"fmt"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -16,15 +18,22 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+const (
+	maxTransientRetries = int32(6)
+	retryBaseDelay      = time.Second
+	maxRetryDelay       = 30 * time.Second
+)
+
 var errStaleCache = errors.New("agentcore: cached turn snapshot superseded before dispatch")
 
 // A new checkpoint changes the replay window, not the retry budget or the
 // upstream's rejection of server-side storage for this inference.
 type inference struct {
-	out       output
-	backedOff bool
-	compacted bool
-	stateless bool
+	out            output
+	retries        int32
+	restoredBudget bool
+	compacted      bool
+	stateless      bool
 }
 
 type output struct {
@@ -68,15 +77,15 @@ func (r *Provider) RequestLLM(ctx context.Context, onDelta domain.DeltaHandler) 
 	}
 }
 
-// A takeover may repeat the authorized dispatch, but not its backoff. Search
-// past transparent checkpoints without loading unrelated model output.
-func (s *step) restore429(ctx context.Context) (bool, error) {
+// A takeover may repeat the authorized dispatch, but must inherit the already
+// spent retry count. Search past transparent checkpoints without loading unrelated output.
+func (s *step) restoreRetryCount(ctx context.Context) (int32, error) {
 	if s.SettingsAt >= s.Session.HeadCommitIndex {
-		return false, nil
+		return 0, nil
 	}
-	var used bool
+	var used int32
 	err := s.Owner.Tx.WithinTenantRead(ctx, s.Session.TenantID, func(ctx context.Context, reader db.Reader) error {
-		used = false
+		used = 0
 		head := s.Session.HeadCommitIndex
 		page := store.ListCommitsRangeParams{
 			TenantID: s.Session.TenantID, SessionID: s.Session.ID, ExpectedRevertClock: &s.Session.RevertClock,
@@ -96,10 +105,13 @@ func (s *step) restore429(ctx context.Context) (bool, error) {
 				return err
 			}
 			head = rows[0].CommitIndex - 1
-			var decided bool
-			used, decided, err = s.retryPage(ctx, reader, rows)
-			if err != nil || decided {
-				return err
+			count, stopped, pageErr := s.retryPageCount(ctx, reader, rows)
+			if pageErr != nil {
+				return pageErr
+			}
+			used += count
+			if stopped {
+				return nil
 			}
 		}
 		return nil
@@ -107,7 +119,8 @@ func (s *step) restore429(ctx context.Context) (bool, error) {
 	return used, err
 }
 
-func (s *step) retryPage(ctx context.Context, reader db.Reader, rows []domain.CommitRecord) (bool, bool, error) {
+func (s *step) retryPageCount(ctx context.Context, reader db.Reader, rows []domain.CommitRecord) (int32, bool, error) {
+	var total int32
 	for len(rows) > 0 {
 		start := len(rows) - 1
 		index := rows[start].CommitIndex
@@ -121,34 +134,37 @@ func (s *step) retryPage(ctx context.Context, reader db.Reader, rows []domain.Co
 			var err error
 			group, err = s.ReadRange(ctx, reader, index-1, index)
 			if err != nil {
-				return false, false, err
+				return 0, false, err
 			}
 		}
-		if spent, decided := retryDecision(group); decided {
-			return spent, true, nil
+		count, reset := retryGroupCount(group)
+		if reset {
+			return total, true, nil
 		}
+		total += count
 	}
-	return false, false, nil
+	return total, false, nil
 }
 
-func retryDecision(group []domain.CommitRecord) (bool, bool) {
+// retryGroupCount counts unscoped retry logs in group and reports whether group resets the retry budget.
+func retryGroupCount(group []domain.CommitRecord) (int32, bool) {
 	if automaticCheckpoint(group) {
-		return false, false
+		return 0, false
 	}
-	spent := false
+	var count int32
 	for _, r := range group {
 		switch r.CommitType {
 		case domain.CommitTypeLogOther:
 			if retry, ok := r.Payload.(domain.RetryLogPayload); ok && retry.RecoveryScope == "" {
-				spent = true
+				count++
 			}
 		case domain.CommitTypeResume:
 			if resume, ok := r.Payload.(domain.ResumePayload); !ok || resume.Reason != domain.ResumeReasonRecovery {
-				return false, true
+				return 0, true
 			}
 		case domain.CommitTypeWorkCompletedTool,
 			domain.CommitTypeCompactionPoint, domain.CommitTypeLogProviderRequest, domain.CommitTypeCompletedFailure, domain.CommitTypeSnapshotLlmSettings:
-			return false, true
+			return 0, true
 		default:
 			if r.CommitType.IsIndexEventSteer() || r.CommitType.IsWorkEvent() {
 				return false, true
@@ -156,7 +172,7 @@ func retryDecision(group []domain.CommitRecord) (bool, bool) {
 			continue
 		}
 	}
-	return spent, spent
+	return count, false
 }
 
 func automaticCheckpoint(group []domain.CommitRecord) bool {
@@ -274,6 +290,8 @@ func encryptedItem(item llm.InputItem) bool {
 	switch v := item.(type) {
 	case llm.ReasoningItem:
 		return v.EncryptedContent != ""
+	case llm.CompactionItem:
+		return v.EncryptedContent != ""
 	case llm.UnknownItem:
 		return v.Protocol == llm.ProtocolResponses && !v.CanReplayOn(llm.ProviderCapabilities{})
 	default:
@@ -326,46 +344,143 @@ func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.Strea
 	return res, err
 }
 
-// Only an explicit HTTP 429 before any output permits one local retry.
-// Reuse the input only while the current prompt and tool offer still match.
+// Retry transient upstream failures (429, 408, 409, 5xx, and safe pre-output
+// stream interruptions/idle timeouts) up to maxTransientRetries with exponential
+// backoff, jitter, and Retry-After support while honoring BeforeModelDispatch yield.
 func (call *inference) stream(ctx context.Context, s *step, model llm.BoundModel, input replayWindow, out *output) (llm.StreamResult, error) {
 	req := s.streamRequest(input.items, input.continuationID)
 	check := s.Owner.Spec.BeforeModelDispatch
-	res, err := s.dispatch(ctx, model, req, out, check)
-	pe := providerRejection(ctx, err)
-	if out.started || pe == nil || call.backedOff || !pe.Retryable || pe.StatusCode != http.StatusTooManyRequests {
-		return res, err
-	}
-	if s.Owner.Spec.Restore429 {
-		used, restoreErr := s.restore429(ctx)
-		if restoreErr != nil {
-			if ctx.Err() != nil {
-				return llm.StreamResult{}, restoreErr
-			}
-			return llm.StreamResult{}, errors.Join(domain.ErrDispatchCheckFailed, restoreErr)
-		}
-		if used {
-			call.backedOff = true
+	for {
+		res, err := s.dispatch(ctx, model, req, out, check)
+		pe, retryable := transientRetryCandidate(ctx, err, out.started, input.continuationID != "")
+		if !retryable {
 			return res, err
 		}
+		nextModel, proceed, retryErr := call.prepareNextRetry(ctx, s, pe, err, check)
+		if retryErr != nil {
+			return res, retryErr
+		}
+		if !proceed {
+			return res, err
+		}
+		model = nextModel
 	}
-	if err = s.backoff(ctx); err != nil {
-		return res, err
+}
+
+func (call *inference) prepareNextRetry(
+	ctx context.Context,
+	s *step,
+	pe *llm.ProtocolError,
+	cause error,
+	check func(context.Context) error,
+) (llm.BoundModel, bool, error) {
+	if err := call.syncRestoredRetries(ctx, s); err != nil {
+		return nil, false, err
 	}
+	if call.retries >= maxTransientRetries {
+		return nil, false, nil
+	}
+	attempt := call.retries + 1
+	delay := computeRetryDelay(int(attempt), pe, s.now())
+	if err := s.backoff(ctx, attempt, delay, pe, cause); err != nil {
+		return nil, false, err
+	}
+	call.retries = attempt
 	if check != nil {
-		if checkErr := check(ctx); checkErr != nil {
-			return llm.StreamResult{}, checkErr
+		if err := check(ctx); err != nil {
+			return nil, false, err
 		}
 	}
-	call.backedOff = true
-	if err = s.checkRetryPrefix(ctx); err != nil {
-		return llm.StreamResult{}, err
+	if err := s.checkRetryPrefix(ctx); err != nil {
+		return nil, false, err
 	}
-	model, err = s.bind(ctx)
+	model, err := s.bind(ctx)
 	if err != nil {
-		return res, err
+		return nil, false, err
 	}
-	return s.dispatch(ctx, model, req, out, check)
+	return model, true, nil
+}
+
+func (call *inference) syncRestoredRetries(ctx context.Context, s *step) error {
+	if !s.Owner.Spec.Restore429 || call.restoredBudget {
+		return nil
+	}
+	used, err := s.restoreRetryCount(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return errors.Join(domain.ErrDispatchCheckFailed, err)
+	}
+	call.restoredBudget = true
+	call.retries = max(call.retries, used)
+	return nil
+}
+
+// transientRetryCandidate checks whether err is eligible for automated exponential backoff retry
+// without violating safety invariants (no visible output emitted, no coordination error, no
+// uncertain stateful continuation replay).
+func transientRetryCandidate(ctx context.Context, err error, started, statefulContinuation bool) (*llm.ProtocolError, bool) {
+	if err == nil || started || isRetryBlockedError(ctx, err) {
+		return nil, false
+	}
+	if pe, ok := errors.AsType[*llm.ProtocolError](err); ok && pe != nil {
+		if isRetryableProtocolFailure(pe, statefulContinuation) {
+			return pe, true
+		}
+		return nil, false
+	}
+	return nil, !statefulContinuation && isRetryableTransportError(err)
+}
+
+func isRetryBlockedError(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, domain.ErrDispatchCheckFailed) || errors.Is(err, domain.ErrDispatchYielded)
+}
+
+func isRetryableProtocolFailure(pe *llm.ProtocolError, statefulContinuation bool) bool {
+	if !pe.Retryable {
+		return false
+	}
+	if !pe.OutcomeUncertain {
+		return true
+	}
+	// Recoverable stream interruptions/idle timeouts or pre-header timeouts are safe to retry
+	// only before any output is emitted and on stateless (pure) requests.
+	if statefulContinuation || pe.StatusCode != 0 {
+		return false
+	}
+	return pe.Code == "stream_idle_timeout" || pe.Code == "stream_truncated" || errors.Is(pe.Err, context.DeadlineExceeded)
+}
+
+func isRetryableTransportError(err error) bool {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	return ok && ae.Retryable && ae.Code == llm.CodeUpstreamFailed &&
+		(ae.Kind == apperr.KindDependency || ae.Kind == apperr.KindTimeout)
+}
+
+func (s *step) now() time.Time {
+	if s.Owner != nil && s.Owner.Spec.Now != nil {
+		return s.Owner.Spec.Now()
+	}
+	return time.Now()
+}
+
+func computeRetryDelay(attempt int, pe *llm.ProtocolError, now time.Time) time.Duration {
+	return computeRetryDelayWithRand(attempt, pe, now, rand.Int64N)
+}
+
+func computeRetryDelayWithRand(attempt int, pe *llm.ProtocolError, now time.Time, randInt64N func(int64) int64) time.Duration {
+	shift := max(0, min(attempt-1, 10))
+	base := min(retryBaseDelay<<shift, maxRetryDelay)
+	low := base * 9 / 10
+	high := base + base/10
+	span := int64(high-low) + 1
+	jittered := low
+	if span > 1 && randInt64N != nil {
+		jittered = low + time.Duration(randInt64N(span))
+	}
+	serverDelay := pe.RetryAfterDelay(now)
+	return min(max(jittered, serverDelay), maxRetryDelay)
 }
 
 func (s *step) checkRetryPrefix(ctx context.Context) error {
@@ -406,6 +521,10 @@ func (s *step) streamRequest(input []llm.InputItem, continuationID string) llm.S
 		IncludeEncryptedReasoning: s.profile.Capabilities.SupportsEncryptedReasoning &&
 			supportsReasoning && s.Settings.ReasoningEffort != llm.ReasoningEffortNone,
 	}
+	if s.Settings.Protocol == llm.ProtocolResponses && !s.Session.ID.IsZero() {
+		req.PromptCacheKey = s.Session.ID.String()
+		req.ResponsesSessionKey = fmt.Sprintf("%s:%s:%d:%d", s.Session.TenantID.String(), s.Session.ID.String(), s.Session.RevertClock, s.Session.TurnClock)
+	}
 	if s.supportsContinuation() {
 		req.ContinuationID = continuationID
 	} else if !s.profile.Stateful && s.profile.Capabilities.SupportsStore {
@@ -431,12 +550,38 @@ func (s *step) commitRejection(ctx context.Context, payload domain.CommitPayload
 	return nil
 }
 
-func (s *step) backoff(ctx context.Context) error {
-	const delay = 500 * time.Millisecond
+func (s *step) backoff(ctx context.Context, attempt int32, delay time.Duration, pe *llm.ProtocolError, cause error) error {
+	reason := retryAuditReason(pe, cause)
+	var meta []byte
+	if pe != nil {
+		diag := struct {
+			StatusCode   int    `json:"status_code,omitzero"`
+			Code         string `json:"code,omitzero"`
+			RetryAfterMS int64  `json:"retry_after_ms,omitzero"`
+			RequestID    string `json:"request_id,omitzero"`
+		}{
+			StatusCode:   pe.StatusCode,
+			Code:         pe.Code,
+			RetryAfterMS: pe.RetryAfterDelay(s.now()).Milliseconds(),
+			RequestID:    pe.RequestID,
+		}
+		if raw, mErr := json.Marshal(diag); mErr == nil && string(raw) != "{}" {
+			meta = raw
+		}
+	}
 	if err := s.commitRejection(ctx, domain.RetryLogPayload{
-		Attempt: 1, BackoffMS: delay.Milliseconds(), Reason: "transient provider rejection",
+		Attempt:   attempt,
+		BackoffMS: delay.Milliseconds(),
+		Reason:    reason,
+		Metadata:  meta,
 	}); err != nil {
 		return err
+	}
+	if s.Owner != nil && s.Owner.Spec.RetryDelay != nil {
+		return s.Owner.Spec.RetryDelay(ctx, delay)
+	}
+	if delay <= 0 {
+		return ctx.Err()
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -448,12 +593,26 @@ func (s *step) backoff(ctx context.Context) error {
 	}
 }
 
+func retryAuditReason(pe *llm.ProtocolError, cause error) string {
+	if pe != nil {
+		return llm.FormatUpstreamFailureSummary(pe)
+	}
+	if cause != nil {
+		return llm.FormatUpstreamFailureSummary(cause)
+	}
+	return "transient provider rejection"
+}
+
 func (s *step) failRequest(ctx context.Context, err error) (int64, error) {
+	summary := llm.FormatUpstreamFailureSummary(err)
 	index, writeErr := s.appendGroup(ctx, []domain.CommitPayload{
+		domain.FailureNoticePayload{
+			Message: summary,
+		},
 		domain.CompletedFailurePayload{
 			Kind:        domain.FailureKindFailed,
 			AbortReason: domain.AbortReasonUpstreamFailed,
-			Message:     "The provider could not complete the request.",
+			Message:     summary,
 		},
 	}, nil)
 	if writeErr != nil {

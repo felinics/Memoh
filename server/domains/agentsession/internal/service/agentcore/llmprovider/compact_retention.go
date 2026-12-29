@@ -30,6 +30,9 @@ func (s *step) commitCompaction(ctx context.Context, history *windowHistory, dec
 		if err != nil {
 			return 0, err
 		}
+		if native := s.tryRemoteCompactionV2(ctx, history.records); native != nil {
+			point.NativeCompaction = native
+		}
 		head := s.Session.HeadCommitIndex
 		index, err := s.appendGroup(ctx, []domain.CommitPayload{point, decision}, &head)
 		if !errors.Is(err, store.ErrRetentionChanged) {

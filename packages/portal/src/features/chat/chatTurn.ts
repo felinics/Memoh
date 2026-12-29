@@ -105,12 +105,7 @@ export function rememberSession({ userId, tenantId, conversationId }: ChatSessio
   storeId(storageKey(userId, tenantId), clear ? null : (pending ?? conversationId), pending);
 }
 
-const systemFailures = new Set([
-  ChatOutcome.MAX_TOKENS,
-  ChatOutcome.CONTENT_FILTER,
-  ChatOutcome.INCOMPLETE,
-  ChatOutcome.UPSTREAM_FAILED,
-]);
+const systemFailures = new Set([ChatOutcome.MAX_TOKENS, ChatOutcome.CONTENT_FILTER, ChatOutcome.INCOMPLETE]);
 
 export function savedRows(items: ChatItem[] = []): ChatRow[] {
   if (!items.length) return emptyRows;
@@ -119,7 +114,12 @@ export function savedRows(items: ChatItem[] = []): ChatRow[] {
   for (const { pos, content } of items) {
     if (!pos) continue;
     if (content.case === 'outcome' && systemFailures.has(content.value)) notices.set(pos.commitIndex, false);
-    if (content.case === 'failureNotice' && content.value.trim() && !notices.has(pos.commitIndex)) {
+    if (
+      content.case === 'failureNotice' &&
+      content.value.trim() &&
+      content.value.trim() !== 'The provider could not complete the request.' &&
+      !notices.has(pos.commitIndex)
+    ) {
       notices.set(pos.commitIndex, true);
     }
   }

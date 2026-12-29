@@ -79,7 +79,7 @@ func TestClientAuthorizesBeforeResolutionAndBoundDispatch(t *testing.T) {
 	}
 }
 
-func TestUncataloguedDefaultIsProbeOnly(t *testing.T) {
+func TestUncataloguedDefaultAllowsStreamAndProbe(t *testing.T) {
 	t.Parallel()
 	tenant, id := uuid.NewV7(), llm.NewProviderID()
 	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersWrite)
@@ -94,16 +94,40 @@ func TestUncataloguedDefaultIsProbeOnly(t *testing.T) {
 			}, true, nil
 		}),
 	})
-	if _, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenant, ProviderID: id}, nil); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 0 || hook.count() != 0 {
+	if res, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenant, ProviderID: id}, nil); err != nil || res.Model != "custom" || wire.calls != 1 || hook.count() != 1 {
 		t.Fatalf("uncatalogued stream: %v, calls=%d, usage=%d", err, wire.calls, hook.count())
 	}
 	probe := llm.ProbeProviderInput{TenantID: tenant, ProviderID: id}
-	if res, err := svc.Probe(ctx, probe); err != nil || !res.OK || res.Model != "custom" || wire.calls != 1 || hook.count() != 1 {
+	if res, err := svc.Probe(ctx, probe); err != nil || !res.OK || res.Model != "custom" || wire.calls != 2 || hook.count() != 2 {
 		t.Fatalf("uncatalogued probe: %+v, %v", res, err)
 	}
 	catalog = []llm.ModelSpec{}
-	if _, err := svc.Probe(ctx, probe); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 1 || hook.count() != 1 {
+	if _, err := svc.Probe(ctx, probe); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 2 || hook.count() != 2 {
 		t.Fatalf("empty catalog probe: %v, calls=%d, usage=%d", err, wire.calls, hook.count())
+	}
+	if _, err := svc.Stream(ctx, llm.StreamRequest{TenantID: tenant, ProviderID: id}, nil); !isClientErrCode(err, llm.CodeProviderInvalidInput) || wire.calls != 2 || hook.count() != 2 {
+		t.Fatalf("empty catalog stream: %v, calls=%d, usage=%d", err, wire.calls, hook.count())
+	}
+}
+
+func TestProbeWithoutDefaultModelFallsBackToFirstCatalogModel(t *testing.T) {
+	t.Parallel()
+	tenant, id := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersWrite)
+	wire := &bindingWire{}
+	svc := client.New(client.Dependencies{
+		Wire: wire,
+		TargetResolver: funcResolver(func(_ context.Context, tid uuid.UUID, pid llm.ProviderID) (spi.ResolvedTarget, bool, error) {
+			return spi.ResolvedTarget{
+				TenantID: tid, ProviderID: pid, Credential: spi.NoCredential(),
+				Config: llm.ResponsesConfig{BaseURL: "https://gw.example/v1"},
+				Models: []llm.ModelSpec{{ID: "gpt-4o-mini", ContextWindow: new(int64(128000))}, {ID: "gpt-5"}},
+			}, true, nil
+		}),
+	})
+	res, err := svc.Probe(ctx, llm.ProbeProviderInput{TenantID: tenant, ProviderID: id})
+	if err != nil || !res.OK || res.Model != "gpt-4o-mini" || wire.model != "gpt-4o-mini" {
+		t.Fatalf("Probe fallback = (%+v, bound=%q, err=%v), want gpt-4o-mini", res, wire.model, err)
 	}
 }
 

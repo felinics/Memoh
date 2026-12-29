@@ -67,27 +67,27 @@ func TestRetryDecisionAndPageLaws(t *testing.T) {
 	// Transparent groups leave the decision undecided and never override an older spent backoff;
 	// resetting groups decide a fresh budget even after a spent backoff.
 	for _, g := range transparent {
-		if spent, decided := retryDecision(g); spent || decided {
-			t.Fatalf("transparent group %+v decided (%t,%t)", g, spent, decided)
+		if count, reset := retryGroupCount(g); count != 0 || reset {
+			t.Fatalf("transparent group %+v returned (%d,%t)", g, count, reset)
 		}
 		if !hasCheckpoint(g) {
-			if spent, decided, err := s.retryPage(t.Context(), nil, append(group(2, retry), g...)); err != nil || !spent || !decided {
-				t.Fatalf("transparent group %+v masked spent backoff: (%t,%t,%v)", g, spent, decided, err)
+			if count, stopped, err := s.retryPageCount(t.Context(), nil, append(group(2, retry), g...)); err != nil || count != 1 || stopped {
+				t.Fatalf("transparent group %+v masked spent backoff: (%d,%t,%v)", g, count, stopped, err)
 			}
 		}
 	}
 	for _, g := range resets {
-		if spent, decided := retryDecision(g); spent || !decided {
-			t.Fatalf("resetting group %+v gave (%t,%t), want (false,true)", g, spent, decided)
+		if count, reset := retryGroupCount(g); count != 0 || !reset {
+			t.Fatalf("resetting group %+v gave (%d,%t), want (0,true)", g, count, reset)
 		}
 		if !hasCheckpoint(g) {
-			if spent, decided, err := s.retryPage(t.Context(), nil, append(group(2, retry), g...)); err != nil || spent || !decided {
-				t.Fatalf("resetting group %+v failed to reset spent backoff: (%t,%t,%v)", g, spent, decided, err)
+			if count, stopped, err := s.retryPageCount(t.Context(), nil, append(group(2, retry), g...)); err != nil || count != 0 || !stopped {
+				t.Fatalf("resetting group %+v failed to reset spent backoff: (%d,%t,%v)", g, count, stopped, err)
 			}
 		}
 	}
-	if spent, decided := retryDecision(group(8, retry, retry)); !spent || !decided {
-		t.Fatal("repeated backoff logs must exhaust the same budget")
+	if count, reset := retryGroupCount(group(8, retry, retry)); count != 2 || reset {
+		t.Fatalf("repeated backoff logs must accumulate count, got (%d,%t)", count, reset)
 	}
 }
 
@@ -114,10 +114,16 @@ func TestRebindChecksExecutionWindow(t *testing.T) {
 	if _, err := s.bind(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for _, window := range []*int64{nil, new(int64(0)), new(int64(255999))} {
+	for _, window := range []*int64{new(int64(-1)), new(int64(0))} {
 		b.profile.Model.ContextWindow = window
 		if _, err := s.bind(t.Context()); err == nil {
 			t.Fatalf("accepted ineligible rebind: %v", window)
+		}
+	}
+	for _, window := range []*int64{nil, new(int64(128000)), new(int64(255999))} {
+		b.profile.Model.ContextWindow = window
+		if _, err := s.bind(t.Context()); err != nil {
+			t.Fatalf("rejected eligible rebind %v: %v", window, err)
 		}
 	}
 	b.profile.Model.ContextWindow = new(int64(256000))

@@ -588,7 +588,7 @@ func TestWindowInferenceEquivalenceAndSettlement(t *testing.T) {
 		})
 	}
 
-	for _, window := range []int64{256000, 255999} {
+	for _, window := range []int64{256000, 128000, 0} {
 		t.Run("rebind/"+strconv.FormatInt(window, 10), func(t *testing.T) {
 			s := seedProviderPGSession(t, llm.ResponsesConfig{}, "local", "opening")
 			s.cache = true
@@ -606,7 +606,7 @@ func TestWindowInferenceEquivalenceAndSettlement(t *testing.T) {
 			if len(models.boundModels) != 2 {
 				t.Fatalf("binds=%v", models.boundModels)
 			}
-			if window < 256000 {
+			if window <= 0 {
 				if !hasErrCode(err, llm.CodeProviderInvalidInput) || calls != 1 || after.HasUsage || after.Session.HeadCommitIndex != before.Session.HeadCommitIndex+int64(calls) {
 					t.Fatalf("ineligible rebind: idx=%d calls=%d err=%v", idx, calls, err)
 				}
@@ -639,7 +639,9 @@ func TestTakeoverBackoffTransparency(t *testing.T) {
 		spent := !tc.direct && tc.source == "" && !tc.cfg && tc.extra == nil
 		t.Run(fmt.Sprintf("spent=%t/legacy=%t/cfg=%t/src=%s/dir=%t", spent, tc.legacy, tc.cfg, tc.source, tc.direct), func(t *testing.T) {
 			s := seedProviderPGSession(t, llm.ResponsesConfig{}, "local", "start")
-			s.appendParts(domain.RetryLogPayload{Attempt: 1, BackoffMS: 500, Reason: "transient provider rejection"})
+			for attempt := int32(1); attempt <= 6; attempt++ {
+				s.appendParts(domain.RetryLogPayload{Attempt: attempt, BackoffMS: 500, Reason: "transient provider rejection"})
+			}
 			group := []domain.CommitPayload{point, resume}
 			if tc.legacy {
 				group = []domain.CommitPayload{domain.CompactionSummaryPayload{Summary: "legacy"}, resume, domain.ProviderRequestLogPayload{ProviderID: s.settings.ProviderID, Protocol: s.settings.Protocol, Model: "old-summary-model"}}

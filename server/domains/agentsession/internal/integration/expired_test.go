@@ -1,10 +1,12 @@
 package integration_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -58,10 +60,21 @@ func TestAgentCoreExpiredContinuationAfterFailedReplay(t *testing.T) {
 			first.res.ContinuationID = "expired"
 			failure := &llm.ProtocolError{Protocol: sess.settings.Protocol, StatusCode: status, Retryable: status == http.StatusServiceUnavailable}
 			sess.cache = true
-			models := sess.newModelStub(256000, first, providerStubTurn{err: &llm.ProtocolError{
-				Protocol: sess.settings.Protocol, StatusCode: http.StatusNotFound, ContinuationExpired: true,
-			}}, providerStubTurn{err: failure}, providerStubTurn{res: llm.StreamResult{ContinuationID: "fresh"}})
-			turn := sess.openProvider(models, nil)
+			turns := []providerStubTurn{
+				first,
+				{err: &llm.ProtocolError{Protocol: sess.settings.Protocol, StatusCode: http.StatusNotFound, ContinuationExpired: true}},
+				{err: failure},
+			}
+			if failure.Retryable {
+				for range 6 {
+					turns = append(turns, providerStubTurn{err: failure})
+				}
+			}
+			turns = append(turns, providerStubTurn{res: llm.StreamResult{ContinuationID: "fresh"}})
+			models := sess.newModelStub(256000, turns...)
+			turn := sess.openProvider(models, func(spec *domain.ProviderTurn) {
+				spec.RetryDelay = func(context.Context, time.Duration) error { return nil }
+			})
 			sess.readGroup(turn.RequestLLM(ctx, nil))
 			sess.readGroup(turn.Resume(ctx, domain.ResumeReasonUserRequest))
 			idx, err := turn.RequestLLM(ctx, nil)
@@ -73,7 +86,8 @@ func TestAgentCoreExpiredContinuationAfterFailedReplay(t *testing.T) {
 				sess.readGroup(reopened.Resume(ctx, domain.ResumeReasonUserRequest))
 			}
 			_, group := sess.readGroup(reopened.RequestLLM(ctx, nil))
-			if reqs := models.streamReqs; len(reqs) != 4 || reqs[1].ContinuationID != "expired" || reqs[2].ContinuationID != "" || reqs[3].ContinuationID != "" {
+			wantCalls := len(turns)
+			if reqs := models.streamReqs; len(reqs) != wantCalls || reqs[1].ContinuationID != "expired" || reqs[2].ContinuationID != "" || reqs[wantCalls-1].ContinuationID != "" {
 				t.Fatalf("expected exactly one use of the expired continuation: %+v", reqs)
 			}
 			if next, ok := group[domain.CommitTypeContinuation].(domain.ContinuationGeminiPayload); !ok || next.InteractionID != "fresh" {

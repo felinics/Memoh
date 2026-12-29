@@ -62,7 +62,7 @@ type ProviderTurn struct {
 	AwaitTool *llm.ToolDefinition
 	// SystemPrompt is also used for summaries, which never need a workspace scan.
 	SystemPrompt string
-	// Now optionally supplies the clock used to render date/timezone in the prefix.
+	// Now optionally supplies the clock used for prefix date/timezone rendering and Retry-After evaluation.
 	Now func() time.Time
 	// LoadPrefix projects the turn's cached documents onto a fresh binding probe.
 	LoadPrefix func(context.Context, *WorkspaceCwd) (AgentContextPrefix, error)
@@ -76,6 +76,8 @@ type ProviderTurn struct {
 	// BeforeModelDispatch checks ownership, cancellation and pending controls
 	// before each inference attempt, including retries and replay.
 	BeforeModelDispatch func(context.Context) error
+	// RetryDelay optionally overrides sleep during transient retry backoff (used by tests).
+	RetryDelay func(context.Context, time.Duration) error
 	// BeforeTerminalCommit optionally seals Redis coordination before committing a terminal
 	// Completed.Success output. When it returns closeTurn=true, the commit transaction closes
 	// turn_open atomically in the same PostgreSQL write.

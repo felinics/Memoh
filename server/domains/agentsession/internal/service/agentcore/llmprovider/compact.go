@@ -3,6 +3,8 @@ package llmprovider
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -18,6 +20,8 @@ const (
 	shrinkBestEffort                        // A rejected delta may detach after exhausting the prefix.
 )
 
+const remoteCompactionV2Timeout = 30 * time.Second
+
 var errNoCompactableHistory = apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "no new history is available for compaction")
 
 type shrinkPolicy uint8
@@ -25,6 +29,10 @@ type shrinkPolicy uint8
 type replaceRule struct {
 	policy   shrinkPolicy
 	baseline int64
+}
+
+type remoteCompactionCapability interface {
+	SupportsRemoteCompaction() bool
 }
 
 func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
@@ -177,6 +185,59 @@ func estimateOutput(r domain.CommitRecord) int64 {
 		return estimateAssistantOutput(p.Parts, p.ProviderItem)
 	}
 	return 0
+}
+
+// tryRemoteCompactionV2 attempts native OpenAI Responses remote_v2 compaction when supported
+// by the resolver and bound model. Any failure returns nil so callers smoothly fall back to the local window prefix.
+func (s *step) tryRemoteCompactionV2(ctx context.Context, records []domain.CommitRecord) *domain.NativeCompactionArtifact {
+	if !s.canAttemptRemoteCompactionV2(records) {
+		return nil
+	}
+	w, media, err := s.assembleWindow(replayInput{records: records})
+	if err != nil || len(w.items) == 0 {
+		return nil
+	}
+	resolved, err := s.finishWindow(ctx, w, &media)
+	if err != nil || len(resolved.items) == 0 {
+		return nil
+	}
+	model, err := s.bind(ctx)
+	if err != nil {
+		return nil
+	}
+	compactor, ok := model.(llm.RemoteCompactor)
+	if !ok {
+		return nil
+	}
+	req := s.streamRequest(resolved.items, "")
+	req.ResponsesSessionKey = ""
+	compactCtx, cancel := context.WithTimeout(ctx, remoteCompactionV2Timeout)
+	defer cancel()
+	res, err := compactor.CompactRemoteV2(compactCtx, req)
+	if err != nil || strings.TrimSpace(res.EncryptedContent) == "" {
+		return nil
+	}
+	return &domain.NativeCompactionArtifact{
+		ProviderID:       s.Settings.ProviderID,
+		EndpointDigest:   s.profile.EndpointDigest,
+		Model:            s.Settings.Model,
+		ID:               res.ID,
+		EncryptedContent: res.EncryptedContent,
+	}
+}
+
+func (s *step) canAttemptRemoteCompactionV2(records []domain.CommitRecord) bool {
+	if s.Settings.Protocol != llm.ProtocolResponses || !s.profile.Capabilities.SupportsEncryptedReasoning {
+		return false
+	}
+	if s.profile.EndpointDigest == "" || s.Owner == nil || s.Owner.Models == nil || len(records) == 0 {
+		return false
+	}
+	if s.portableThrough > 0 && s.Session.HeadCommitIndex <= s.portableThrough {
+		return false
+	}
+	capCheck, ok := s.Owner.Models.(remoteCompactionCapability)
+	return ok && capCheck.SupportsRemoteCompaction()
 }
 
 func (s *step) autoCompact(ctx context.Context, history *windowHistory, input replayWindow, rejection error) (int64, error) {

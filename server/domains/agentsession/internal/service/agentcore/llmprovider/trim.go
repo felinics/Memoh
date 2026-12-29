@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	historyBudget = 64000
-	freshTarget   = 48000
-	imageEstimate = 1024
-	fileEstimate  = 4096
+	historyBudget    = 64000
+	freshTarget      = 48000
+	minHistoryBudget = 1024
+	imageEstimate    = 1024
+	fileEstimate     = 4096
 )
 
 // A unit represents a whole occurrence, including all its media.
@@ -58,9 +59,25 @@ func (p trimSelectionPlan) buildPrefix() []domain.TrimHistoryItem {
 	return prefix
 }
 
+// trimBudgetsForWindow scales local retained-history budgets for models with smaller
+// context windows while preserving the 64k/48k ceiling for >=256k or unknown windows.
+func trimBudgetsForWindow(contextWindow *int64) (int64, int64) {
+	if contextWindow == nil || *contextWindow <= 0 || *contextWindow >= 256000 {
+		return historyBudget, freshTarget
+	}
+	budget := max(minHistoryBudget, *contextWindow/4)
+	budget = min(budget, historyBudget)
+	fresh := budget * 3 / 4
+	return budget, fresh
+}
+
 // Both inputs follow replay order. A commit part may occupy several slots;
 // its earliest generation owns the entire unit. Unsourced leaves are distinct.
 func selectTrimPlan(old, fresh []domain.TrimHistoryItem) trimSelectionPlan {
+	return selectTrimPlanWithBudget(old, fresh, historyBudget, freshTarget)
+}
+
+func selectTrimPlanWithBudget(old, fresh []domain.TrimHistoryItem, budget, freshShare int64) trimSelectionPlan {
 	seen := make(map[trimOccurrence]bool)
 	groups := make(map[public.CommitPos]int)
 	var units []trimUnit
@@ -94,7 +111,7 @@ func selectTrimPlan(old, fresh []domain.TrimHistoryItem) trimSelectionPlan {
 	if anchor >= 0 {
 		units[anchor].required = true
 	}
-	keep, evictOrder := trimSelectionWithEviction(units)
+	keep, evictOrder := trimSelectionWithEvictionBudget(units, budget, freshShare)
 	return trimSelectionPlan{units: units, keep: keep, evictOrder: evictOrder}
 }
 
@@ -120,10 +137,14 @@ func trimOrder(units []trimUnit) ([]int, []int) {
 // Evict in strict reverse priority: reclaimed fresh (N2\N1), inherited (O1),
 // reserved fresh (N1), and finally the delivered user anchor (K).
 func trimSelectionWithEviction(units []trimUnit) ([]bool, []int) {
+	return trimSelectionWithEvictionBudget(units, historyBudget, freshTarget)
+}
+
+func trimSelectionWithEvictionBudget(units []trimUnit, budget, freshShare int64) ([]bool, []int) {
 	keep := make([]bool, len(units))
 	old, fresh := trimOrder(units)
 	var admitted []int
-	remaining, reserve := int64(historyBudget), int64(freshTarget)
+	remaining, reserve := budget, freshShare
 	for i, u := range units {
 		if !u.required {
 			continue
@@ -137,7 +158,7 @@ func trimSelectionWithEviction(units []trimUnit) ([]bool, []int) {
 	}
 	// An unused fresh reservation can hold one indivisible head, still
 	// subject to the total budget. Never skip a blocked head.
-	if reserve == freshTarget && len(fresh) > 0 {
+	if reserve == freshShare && len(fresh) > 0 {
 		reserve = max(reserve, units[fresh[0]].cost)
 	}
 	take := func(indices []int, budget int64) []int {

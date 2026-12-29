@@ -36,6 +36,11 @@ func (w workerModels) BindModel(ctx context.Context, tenantID uuid.UUID, id llm.
 	return bound, nil
 }
 
+// SupportsRemoteCompaction reports whether the worker resolver's wire supports remote_v2 compaction.
+func (w workerModels) SupportsRemoteCompaction() bool {
+	return w.svc != nil && w.svc.SupportsRemoteCompaction()
+}
+
 // ResolveACPEnvironment verifies the device binding without dialing the peer
 // or reading HTTP secrets. A host-owned ID never falls through to tenant rows.
 func (w workerModels) ResolveACPEnvironment(ctx context.Context, tenantID uuid.UUID, id llm.ProviderID) (string, error) {

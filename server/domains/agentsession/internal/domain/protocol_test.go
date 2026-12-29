@@ -15,9 +15,9 @@ import (
 
 func TestContextWindowEligibility(t *testing.T) {
 	t.Parallel()
-	for _, window := range []*int64{nil, new(int64(-1)), new(int64(0)), new(int64(255999)), new(int64(256000)), new(int64(1000000))} {
+	for _, window := range []*int64{nil, new(int64(-1)), new(int64(0)), new(int64(32768)), new(int64(128000)), new(int64(200000)), new(int64(255999)), new(int64(256000)), new(int64(1000000))} {
 		err := domain.ValidateContextWindowEligible(llm.ModelSpec{ContextWindow: window})
-		eligible := window != nil && *window >= 256000
+		eligible := window == nil || *window > 0
 		if (err == nil) != eligible || err != nil && !isErrCode(err, llm.CodeProviderInvalidInput) {
 			t.Fatalf("window=%v: eligible=%t, err=%v", window, eligible, err)
 		}

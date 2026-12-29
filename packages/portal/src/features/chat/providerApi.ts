@@ -176,7 +176,7 @@ export function targetLabel(m: PortalMessages, target: HttpModel) {
 }
 
 export function eligibleWindow(model: ModelSpec) {
-  return model.contextWindow !== undefined && model.contextWindow >= 256000n;
+  return model.contextWindow === undefined || model.contextWindow > 0n;
 }
 
 export function supportsChat(model: ModelSpec) {
@@ -239,7 +239,16 @@ export function useHttpModel(
   const configured = http?.defaultModel ?? '';
   const allowCustom = purpose === 'probe' && !!http && !models;
   const defaultModel = configured.trim() && (allowCustom || models?.has(configured)) ? configured : '';
-  const model = selection?.model ?? defaultModel;
+  const protocol = provider?.protocol;
+  const firstProbeModel =
+    purpose === 'probe' && models?.size
+      ? (Array.from(models.values()).find(
+          (entry) => protocol !== 'deepSeekResponses' || !!modelOptions(protocol, entry).defaultLevel,
+        )?.id ??
+        models.keys().next().value ??
+        '')
+      : '';
+  const model = selection?.model ?? (defaultModel || firstProbeModel);
   const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
   const ready =
     providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
@@ -252,7 +261,6 @@ export function useHttpModel(
     !spec &&
     !!http.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
     (!!model || !models?.size);
-  const protocol = provider?.protocol;
   const deepSeek = protocol === 'deepSeekResponses';
   const options = protocol && modelOptions(protocol, spec);
   const { levels = [], defaultLevel, tiers = [] } = options ?? {};

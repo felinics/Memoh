@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { create, type MessageInitShape } from '@bufbuild/protobuf';
-import { AgentChatService, AgentStreamService, ConversationStateSchema, ObservedSettingsSchema } from '@memoh/api-sdk';
+import {
+  AgentChatService,
+  AgentStreamService,
+  ChatOutcome,
+  ConversationStateSchema,
+  ObservedSettingsSchema,
+} from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
@@ -241,6 +247,22 @@ describe('reasoning preview accumulation and ordering', () => {
       ],
     });
     expect(afterUser.map((row) => row.key)).toEqual(['2:0', '3:0']);
+  });
+
+  it('preserves detailed upstream failureNotice alongside UPSTREAM_FAILED outcome while suppressing legacy generic notice', () => {
+    const detailed = savedRows(
+      create(conversation, {
+        items: [
+          {
+            pos: { commitIndex: 4n, partIndex: 0 },
+            content: { case: 'failureNotice', value: 'Model not found (HTTP 404): code=model_not_found' },
+          },
+          { pos: { commitIndex: 4n, partIndex: 1 }, content: { case: 'outcome', value: ChatOutcome.UPSTREAM_FAILED } },
+        ],
+      }).items,
+    );
+    expect(detailed.map((row) => row.content.case)).toEqual(['failureNotice', 'outcome']);
+    expect(detailed[1]?.hasNotice).toBe(true);
   });
 });
 

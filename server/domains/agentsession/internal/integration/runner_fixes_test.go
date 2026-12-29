@@ -3018,7 +3018,7 @@ func TestRunnerNoDouble429BackoffOnTakeoverAndProgressYield(t *testing.T) {
 			p, ok := rec.Payload.(domain.RetryLogPayload)
 			return ok && p.RecoveryScope == ""
 		})
-		if models.streams != 2 || retryLogs != 1 || res == nil || res.Code == "" {
+		if models.streams != 7 || retryLogs != 6 || res == nil || res.Code == "" {
 			t.Fatalf("repeated 429 backoff: streams=%d retryLogs=%d res=%+v", models.streams, retryLogs, res)
 		}
 	}
@@ -3030,7 +3030,7 @@ func TestRunnerNoDouble429BackoffOnTakeoverAndProgressYield(t *testing.T) {
 				if call == 0 && onFirst != nil {
 					onFirst(ctx)
 				}
-				if call <= 1 {
+				if call <= 6 {
 					return llm.StreamResult{}, rateLimit()
 				}
 				_ = emit(llm.OutputItemEvent{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "unexpected retry"}})
@@ -3066,7 +3066,7 @@ func TestRunnerNoDouble429BackoffOnTakeoverAndProgressYield(t *testing.T) {
 			}
 			return nil
 		}, nil)
-		runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+		runRunnerToCompletion(t, pools.Worker, st, models, turns, key, runner.WithRetryDelay(func(context.Context, time.Duration) error { return nil }))
 		if !crashed {
 			t.Fatal("expected simulated crash on retry bind")
 		}
@@ -3083,7 +3083,7 @@ func TestRunnerNoDouble429BackoffOnTakeoverAndProgressYield(t *testing.T) {
 				t.Errorf("admit progress note: %v", admErr)
 			}
 		})
-		runRunnerToCompletion(t, pools.Worker, st, models, turns, key)
+		runRunnerToCompletion(t, pools.Worker, st, models, turns, key, runner.WithRetryDelay(func(context.Context, time.Duration) error { return nil }))
 		var sawNote bool
 		if err := pools.Worker.WithinTenantRead(t.Context(), key.TenantID, func(rCtx context.Context, r db.Reader) error {
 			var readErr error

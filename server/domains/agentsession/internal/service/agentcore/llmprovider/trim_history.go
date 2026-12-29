@@ -449,7 +449,8 @@ func (s *step) encodeTrim(w trimWindow) (trimPlan, error) {
 	if err != nil {
 		return trimPlan{}, err
 	}
-	sel := selectTrimPlan(old, fresh)
+	budget, freshShare := trimBudgetsForWindow(s.profile.Model.ContextWindow)
+	sel := selectTrimPlanWithBudget(old, fresh, budget, freshShare)
 	plan := trimPlan{hasBusiness: len(old)+len(fresh) > 0, fresh: len(fresh) > 0, selection: sel}
 	p := &plan.point
 	p.ThroughCommitIndex, p.ThroughPartIndex = w.through.CommitIndex, w.through.PartIndex

@@ -594,20 +594,7 @@ func (s *step) appendCheckpoint(w *replayWindow, record domain.CommitRecord, mat
 		w.items = append(w.items, llm.MessageItem{Role: llm.RoleUser, Text: text})
 		w.compacted, pending = len(w.items), p.PendingSuffix
 	case domain.CompactionHandoffPayload:
-		if p.Prefix != nil {
-			for _, leaf := range p.Prefix.Items {
-				msg, keys := s.renderHistoryForTarget(leaf)
-				media.captureHistory(len(w.items), keys)
-				w.items = append(w.items, msg)
-			}
-			w.prefixEnd = len(w.items)
-			w.items = append(w.items, s.handoffMessage())
-			w.compacted = len(w.items)
-			matched = false
-		} else if strings.TrimSpace(p.Summary) != "" {
-			w.items = append(w.items, llm.MessageItem{Role: s.internalRole(), Text: p.Summary})
-			w.compacted = len(w.items)
-		}
+		matched = s.appendHandoffCheckpoint(w, p, record.CommitIndex, matched, media)
 		pending = p.PendingSuffix
 	case domain.CompactionSwitchRepairPayload:
 		if p.HasSummary {
@@ -622,6 +609,46 @@ func (s *step) appendCheckpoint(w *replayWindow, record domain.CommitRecord, mat
 		return fmt.Errorf("unsupported checkpoint %T", record.Payload)
 	}
 	return s.appendRetainedItems(w, record, pending, matched, media)
+}
+
+func (s *step) appendHandoffCheckpoint(w *replayWindow, p domain.CompactionHandoffPayload, commitIndex int64, matched bool, media *mediaKeys) bool {
+	switch {
+	case p.NativeCompaction != nil && s.canReplayNativeCompaction(p.NativeCompaction, commitIndex):
+		w.items = append(w.items, llm.CompactionItem{
+			ID:               p.NativeCompaction.ID,
+			EncryptedContent: p.NativeCompaction.EncryptedContent,
+		})
+		w.prefixEnd = len(w.items)
+		w.compacted = len(w.items)
+		return false
+	case p.Prefix != nil:
+		for _, leaf := range p.Prefix.Items {
+			msg, keys := s.renderHistoryForTarget(leaf)
+			media.captureHistory(len(w.items), keys)
+			w.items = append(w.items, msg)
+		}
+		w.prefixEnd = len(w.items)
+		w.items = append(w.items, s.handoffMessage())
+		w.compacted = len(w.items)
+		return false
+	case strings.TrimSpace(p.Summary) != "":
+		w.items = append(w.items, llm.MessageItem{Role: s.internalRole(), Text: p.Summary})
+		w.compacted = len(w.items)
+	}
+	return matched
+}
+
+func (s *step) canReplayNativeCompaction(native *domain.NativeCompactionArtifact, commitIndex int64) bool {
+	if native == nil || s.Settings.Protocol != llm.ProtocolResponses || !s.profile.Capabilities.SupportsEncryptedReasoning {
+		return false
+	}
+	if strings.TrimSpace(native.EncryptedContent) == "" || !s.matchesEndpoint(native.EndpointDigest) {
+		return false
+	}
+	if native.ProviderID != s.Settings.ProviderID || native.Model != s.Settings.Model {
+		return false
+	}
+	return commitIndex == 0 || commitIndex > s.portableThrough
 }
 
 func (st *anthropicTurnState) userBoundary() {
@@ -1388,6 +1415,11 @@ func checkReplayItem(item llm.InputItem, protocol llm.Protocol, caps llm.Provide
 		return checkPartSignature(v.Signature, protocol)
 	case llm.ToolResultItem:
 		return checkMediaParts(v.Parts, protocol)
+	case llm.CompactionItem:
+		if protocol != llm.ProtocolResponses || !caps.SupportsEncryptedReasoning || strings.TrimSpace(v.EncryptedContent) == "" {
+			return errors.New("unsupported Responses compaction item")
+		}
+		return nil
 	case llm.ToolCallItem:
 		return checkPartSignature(v.Signature, protocol)
 	}

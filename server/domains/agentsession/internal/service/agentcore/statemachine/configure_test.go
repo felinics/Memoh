@@ -115,12 +115,12 @@ func TestSwitchChecksOnlyTargetWindow(t *testing.T) {
 	t.Parallel()
 	saved := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "old"}
 	next := MergeSettings(saved, domain.SettingsChanges{Model: new("next")})
-	for _, window := range []*int64{nil, new(int64(255999)), new(int64(256000))} {
+	for _, window := range []*int64{new(int64(-1)), new(int64(0)), nil, new(int64(128000)), new(int64(255999)), new(int64(256000))} {
 		model := switchModel{Protocol: next.Protocol, Model: llm.ModelSpec{ID: next.Model, ContextWindow: window}}
 		current := &agentcore.Snapshot{Owner: &agentcore.Turn{Models: model}, Settings: saved}
 		c := configuration{current: current, next: next}
 		err := c.selectReplay(t.Context(), model, current.State)
-		if window == nil || *window < 256000 {
+		if window != nil && *window <= 0 {
 			if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeProviderInvalidInput || c.replay != nil {
 				t.Fatalf("ineligible target selected: %+v, %v", c.replay, err)
 			}

@@ -399,15 +399,6 @@ func TestRealWireEncodeErrorsClassifyAsLocalInvalidInputWithoutUsage(t *testing.
 		}
 	}
 
-	_, windowErr := mod.Client().Stream(ctx, llm.StreamRequest{
-		TenantID: tenantID, ProviderID: respProvID, Model: "small",
-		Input: []llm.InputItem{llm.MessageItem{Role: llm.RoleUser, Text: "ok"}},
-	}, nil)
-	checkLocalInvalid("small context window", windowErr)
-	if !strings.Contains(windowErr.Error(), "256000") {
-		t.Fatalf("missing execution threshold: %v", windowErr)
-	}
-
 	// 1. Invalid UTF-8 in SystemPrompt (doJSONPost marshalRequestJSON) fails locally without HTTP or metering.
 	_, err := mod.Client().Stream(ctx, llm.StreamRequest{
 		TenantID:     tenantID,

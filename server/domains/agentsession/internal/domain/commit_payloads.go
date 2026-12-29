@@ -64,11 +64,29 @@ type CompactionSwitchPrunePayload struct {
 	Items []jsontext.Value `json:"items"`
 }
 
+// NativeCompactionArtifact stores an optional OpenAI Responses remote_v2 encrypted
+// compaction output alongside the portable local Prefix fallback.
+type NativeCompactionArtifact struct {
+	// ProviderID scopes replay to the originating provider.
+	ProviderID llm.ProviderID `json:"provider_id"`
+	// EndpointDigest scopes replay to the originating route and credential identity.
+	EndpointDigest string `json:"endpoint_digest"`
+	// Model scopes replay to the originating model identifier.
+	Model string `json:"model"`
+	// ID optionally preserves the upstream compaction item ID.
+	ID string `json:"id,omitzero"`
+	// EncryptedContent carries the opaque encrypted compaction blob.
+	EncryptedContent string `json:"encrypted_content"`
+}
+
 // CompactionHandoffPayload holds a transparent CompactionPoint.Handoff hard window-reset checkpoint.
 type CompactionHandoffPayload struct {
 	PendingSuffix
 	// Prefix distinguishes local history from legacy handoff guidance.
 	Prefix *TrimCompactionPrefix `json:"prefix,omitzero"`
+	// NativeCompaction optionally preserves a Responses remote_v2 encrypted checkpoint
+	// while Prefix remains available as the portable fallback.
+	NativeCompaction *NativeCompactionArtifact `json:"native_compaction,omitzero"`
 	// ThroughCommitIndex identifies the inclusive 1-based commit index covered by the handoff boundary.
 	ThroughCommitIndex int64 `json:"through_commit_index"`
 	// ThroughPartIndex identifies the inclusive 0-based part index covered by the handoff boundary.
@@ -549,6 +567,15 @@ func (p CompactionHandoffPayload) Validate() error {
 	}
 	if p.AfterFailure {
 		return errors.New("agentcore: handoff cannot park a failed turn")
+	}
+	if p.NativeCompaction != nil {
+		if p.NativeCompaction.ProviderID.IsZero() || strings.TrimSpace(p.NativeCompaction.EndpointDigest) == "" ||
+			strings.TrimSpace(p.NativeCompaction.Model) == "" || strings.TrimSpace(p.NativeCompaction.EncryptedContent) == "" {
+			return errors.New("agentcore: native compaction artifact is incomplete")
+		}
+		if err := ValidateNativeStrings(p.NativeCompaction.ID, p.NativeCompaction.EncryptedContent, p.NativeCompaction.Model); err != nil {
+			return err
+		}
 	}
 	return p.validateWindow("compaction_handoff.retained_items", p.RetainedItems, p.Prefix)
 }

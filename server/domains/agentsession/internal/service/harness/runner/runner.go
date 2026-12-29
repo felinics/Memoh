@@ -56,6 +56,7 @@ type Runner struct {
 	pool                db.TenantTransactor
 	store               *store.Store
 	models              llm.ModelResolver
+	retryDelay          func(context.Context, time.Duration) error
 	workspaceOperations public.WorkspaceOperations
 	turns               *store.TurnStore
 	enqueue             domain.WakeupHandler
@@ -98,6 +99,7 @@ type turn struct {
 	prefix              prefix.Cache
 	pool                db.TenantTransactor
 	models              llm.ModelResolver
+	retryDelay          func(context.Context, time.Duration) error
 	workspaceOperations public.WorkspaceOperations
 	turns               *store.TurnStore
 	wakePending         func(context.Context, store.TurnKey)
@@ -171,6 +173,11 @@ func WithEventsOpTimeout(d time.Duration) Option {
 // WithWorkspaceOperations enables workspace tools on workers with a connector.
 func WithWorkspaceOperations(operations public.WorkspaceOperations) Option {
 	return func(r *Runner) { r.workspaceOperations = operations }
+}
+
+// WithRetryDelay overrides the sleep function used during transient LLM retry backoff (for tests).
+func WithRetryDelay(fn func(context.Context, time.Duration) error) Option {
+	return func(r *Runner) { r.retryDelay = fn }
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -462,6 +469,7 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		turns:               r.turns,
 		wakePending:         r.wakePending,
 		models:              r.models,
+		retryDelay:          r.retryDelay,
 		workspaceOperations: r.workspaceOperations,
 		events:              r.events,
 		timeouts:            r.timeouts,

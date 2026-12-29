@@ -123,7 +123,7 @@ For `stop_execution`, a direct successful RPC returns `execution_id` and `phase`
 
 ## Provider and history
 
-Use `Module.Providers().ListModels` (`GetModelCatalog` over RPC) before opening a turn. Read one saved connection, never a credential, device or remote endpoint. Require a known context window of at least 256000 tokens for HTTP execution, including existing bindings and retries. Keep smaller or unknown windows available for management and probes. Allow custom HTTP model IDs for probes only when the catalog is absent. An empty catalog permits no models. A default is not a catalog entry.
+Use `Module.Providers().ListModels` (`GetModelCatalog` over RPC) before opening a turn. Read one saved connection, never a credential, device or remote endpoint. Allow any positive or unknown context window for HTTP execution (rejecting only non-positive explicit values) and size local compaction budgets dynamically to the effective window. Allow custom HTTP model IDs for probes only when the catalog is absent. An empty catalog permits no models. A default is not a catalog entry.
 
 Never auto-select the first entry. Offer only reasoning levels and service tiers supported by both the protocol and the selected model. Recheck the selected ID and capabilities against the effective target at dispatch; never silently switch an existing conversation.
 

@@ -212,6 +212,14 @@ type UnknownItem struct {
 	Parts []ContentPart `json:"parts,omitzero"`
 }
 
+// CompactionItem carries an OpenAI Responses native remote_v2 compaction artifact for same-origin replay.
+type CompactionItem struct {
+	// ID optionally carries the upstream compaction item identifier.
+	ID string `json:"id,omitzero"`
+	// EncryptedContent carries the opaque encrypted compaction state returned by remote_v2.
+	EncryptedContent string `json:"encrypted_content"`
+}
+
 // ToolDefinition declares one callable function tool exposed to the model.
 type ToolDefinition struct {
 	// Name uniquely identifies the tool within a request.
@@ -312,6 +320,10 @@ type StreamRequest struct {
 	Tools []ToolDefinition
 	// ContinuationID optionally references a previous Gemini interaction.
 	ContinuationID string
+	// PromptCacheKey optionally supplies a stable cache-routing key for OpenAI Responses.
+	PromptCacheKey string
+	// ResponsesSessionKey optionally scopes persistent Responses WebSocket v2 connection reuse within a turn.
+	ResponsesSessionKey string
 	// Store optionally overrides storage for Gemini Interactions.
 	Store *bool
 	// ReasoningEffort optionally configures reasoning depth where supported.
@@ -345,6 +357,27 @@ type StreamResult struct {
 	TTFT time.Duration
 	// Elapsed is the total wall-clock duration of the stream call.
 	Elapsed time.Duration
+}
+
+// RemoteCompactionResult holds the artifact returned by OpenAI Responses remote_v2 compaction.
+type RemoteCompactionResult struct {
+	// ID optionally carries the upstream compaction item identifier.
+	ID string
+	// EncryptedContent carries the opaque encrypted compaction payload.
+	EncryptedContent string
+	// Model is the resolved model identifier used for compaction.
+	Model string
+	// Usage holds the reported token accounting when present.
+	Usage Usage
+	// Elapsed is the total wall-clock duration of the compaction call.
+	Elapsed time.Duration
+}
+
+// RemoteCompactor is optionally implemented by a BoundModel whose protocol supports
+// native OpenAI Responses remote_v2 compaction.
+type RemoteCompactor interface {
+	// CompactRemoteV2 executes one stateless Responses remote_v2 compaction request.
+	CompactRemoteV2(ctx context.Context, req StreamRequest) (RemoteCompactionResult, error)
 }
 
 // ModelProfile describes the non-secret execution profile of a bound provider and effective model.
@@ -719,6 +752,7 @@ func (ReasoningItem) sealedInputItem()  {}
 func (ToolCallItem) sealedInputItem()   {}
 func (ToolResultItem) sealedInputItem() {}
 func (UnknownItem) sealedInputItem()    {}
+func (CompactionItem) sealedInputItem() {}
 
 func (TextDeltaEvent) sealedStreamEvent()      {}
 func (ReasoningDeltaEvent) sealedStreamEvent() {}

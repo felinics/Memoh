@@ -59,20 +59,18 @@ it.each(['en-US', 'ja-JP', 'zh-CN'] as const)(
     manager();
     const messages = getMessages(locale);
     const hint = screen.getByText(messages.chat_model_noCatalog()).textContent;
-    expect(hint).toContain('CreateProviderRequest.models[].context_window');
-    expect(hint).toContain('UpdateProviderRequest.model_catalog.models[].context_window');
-    expect(hint).toContain('256000');
+    expect(hint).toContain('CreateProviderRequest.models');
+    expect(hint).toContain('UpdateProviderRequest.model_catalog.models');
     expect(hint).not.toContain(messages.chat_provider_fillWindows());
     expect(screen.queryByText(messages.chat_provider_fillWindows())).toBeNull();
   },
 );
 
 const ineligible = [
-  { id: 'small', contextWindow: 255999n },
-  { id: 'unknown' },
-  { id: 'no-tools', contextWindow: 256000n, supportsTools: false },
+  { id: 'zero-window', contextWindow: 0n },
+  { id: 'no-tools', contextWindow: 128000n, supportsTools: false },
 ];
-const ready = { id: 'ready', contextWindow: 256000n };
+const ready = { id: 'ready', contextWindow: 128000n };
 
 it.each(['', 'missing', ready.id, ...ineligible.map((model) => model.id)])(
   'the warning is equivalent to an empty set of eligible defaults (%s)',
@@ -87,7 +85,10 @@ it.each(['', 'missing', ready.id, ...ineligible.map((model) => model.id)])(
 );
 
 it.each([true, false])('execution ineligibility does not restrict probe or edit (catalog: %s)', async (listed) => {
-  manager(listed ? [{ id: 'small', contextWindow: 32768n }] : undefined, listed ? 'small' : '');
+  manager(
+    listed ? [{ id: 'no-tools', contextWindow: 32768n, supportsTools: false }] : undefined,
+    listed ? 'no-tools' : '',
+  );
   const probe = vi
     .spyOn(providerClient, 'probeProvider')
     .mockResolvedValue(create(methods.probeProvider.output, { ok: true }));
@@ -99,52 +100,74 @@ it.each([true, false])('execution ineligibility does not restrict probe or edit 
   if (!listed) fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'custom' } });
   fireEvent.click(dialog.getByRole('button', { name: m.chat_provider_probe() }));
   await waitFor(() =>
-    expect(probe).toHaveBeenCalledWith({ providerId, model: listed ? 'small' : 'custom' }, expect.anything()),
+    expect(probe).toHaveBeenCalledWith({ providerId, model: listed ? 'no-tools' : 'custom' }, expect.anything()),
   );
 });
 
-it.each([true, false])('catalog discovery and completion converge on the same eligibility (fill: %s)', async (fill) => {
-  const provider = manager(fill ? [{ id: 'unknown' }] : undefined);
-  const models = [{ id: 'unknown', contextWindow: 32768n }];
-  const refreshed = {
-    id: provider.id,
-    displayName: provider.displayName,
-    protocolConfig: provider.protocolConfig,
-    enabled: provider.enabled,
-    capabilities: provider.capabilities,
-    authMode: provider.authMode,
-    models,
-    hasModelCatalog: true,
-    updatedAt: { seconds: 2n },
-  };
-  vi.mocked(providerClient.getModelCatalog).mockResolvedValue(
-    create(methods.getModelCatalog.output, {
-      catalog: { case: 'http', value: { catalog: { models }, defaultModel: 'unknown' } },
-    }),
+it.each([true, false])(
+  'catalog discovery and completion admit smaller and unknown windows (fill: %s)',
+  async (fill) => {
+    const provider = manager(fill ? [{ id: 'unknown' }] : undefined);
+    const models = [{ id: 'unknown', contextWindow: 32768n }];
+    const refreshed = {
+      id: provider.id,
+      displayName: provider.displayName,
+      protocolConfig: provider.protocolConfig,
+      enabled: provider.enabled,
+      capabilities: provider.capabilities,
+      authMode: provider.authMode,
+      models,
+      hasModelCatalog: true,
+      updatedAt: { seconds: 2n },
+    };
+    vi.mocked(providerClient.getModelCatalog).mockResolvedValue(
+      create(methods.getModelCatalog.output, {
+        catalog: { case: 'http', value: { catalog: { models }, defaultModel: 'unknown' } },
+      }),
+    );
+    const refresh = vi
+      .spyOn(providerClient, 'refreshModelCatalog')
+      .mockResolvedValue(create(methods.refreshModelCatalog.output, { provider: refreshed }));
+    if (fill) {
+      fireEvent.click(screen.getByRole('button', { name: m.chat_provider_fillWindows() }));
+      const dialog = within(await screen.findByRole('dialog'));
+      fireEvent.click(dialog.getByRole('button', { name: 'openai' }));
+      fireEvent.click(dialog.getByRole('button', { name: m.chat_provider_fillWindows() }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: m.chat_provider_refresh() }));
+    }
+    await waitFor(() =>
+      expect(refresh).toHaveBeenCalledWith(
+        fill ? { providerId, modelsDevSource: 'openai' } : { providerId },
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText(m.chat_provider_fillWindows())).toBeNull());
+    expect(screen.queryByText(m.chat_model_window())).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: m.chat_provider_probe() }));
+    const probe = within(await screen.findByRole('dialog'));
+    expect(await probe.findByText('unknown')).toBeTruthy();
+    expect(providerClient.getModelCatalog).toHaveBeenCalledWith({ providerId }, expect.anything());
+  },
+);
+
+it('probe dialog preselects the first catalog model when default_model is unset', async () => {
+  manager(
+    [
+      { id: 'gpt-4o-mini', contextWindow: 128000n },
+      { id: 'gpt-5', contextWindow: 256000n },
+    ],
+    '',
   );
-  const refresh = vi
-    .spyOn(providerClient, 'refreshModelCatalog')
-    .mockResolvedValue(create(methods.refreshModelCatalog.output, { provider: refreshed }));
-  if (fill) {
-    fireEvent.click(screen.getByRole('button', { name: m.chat_provider_fillWindows() }));
-    const dialog = within(await screen.findByRole('dialog'));
-    fireEvent.click(dialog.getByRole('button', { name: 'openai' }));
-    fireEvent.click(dialog.getByRole('button', { name: m.chat_provider_fillWindows() }));
-  } else {
-    fireEvent.click(screen.getByRole('button', { name: m.chat_provider_refresh() }));
-  }
-  await waitFor(() =>
-    expect(refresh).toHaveBeenCalledWith(
-      fill ? { providerId, modelsDevSource: 'openai' } : { providerId },
-      expect.anything(),
-    ),
-  );
-  await waitFor(() => expect(screen.queryByText(m.chat_provider_fillWindows())).toBeNull());
-  expect(await screen.findByText(m.chat_model_window())).toBeTruthy();
+  const probe = vi
+    .spyOn(providerClient, 'probeProvider')
+    .mockResolvedValue(create(methods.probeProvider.output, { ok: true, model: 'gpt-4o-mini' }));
   fireEvent.click(screen.getByRole('button', { name: m.chat_provider_probe() }));
-  const probe = within(await screen.findByRole('dialog'));
-  expect(await probe.findByText('unknown')).toBeTruthy();
-  expect(providerClient.getModelCatalog).toHaveBeenCalledWith({ providerId }, expect.anything());
+  const dialog = within(await screen.findByRole('dialog'));
+  const probeBtn = dialog.getByRole('button', { name: m.chat_provider_probe() });
+  expect(probeBtn.hasAttribute('disabled')).toBe(false);
+  fireEvent.click(probeBtn);
+  await waitFor(() => expect(probe).toHaveBeenCalledWith({ providerId, model: 'gpt-4o-mini' }, expect.anything()));
 });
 
 it.each(ineligible)('a rename preserves the saved binding outside the eligible set ($id)', async ({ id }) => {

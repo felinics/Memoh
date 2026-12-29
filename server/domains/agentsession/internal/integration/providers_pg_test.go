@@ -231,9 +231,9 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		t.Fatalf("ParseProviderID: %v", err)
 	}
 	before = len(metering.snapshot())
-	_, bindErr := modV1.Client().BindModel(admin, tenantA, providerID, "")
-	if ae, ok := errors.AsType[*apperr.Error](bindErr); !ok || ae.Code != llm.CodeProviderInvalidInput || len(metering.snapshot()) != before {
-		t.Fatalf("small default model should only support probes: %v", bindErr)
+	boundSmall, bindErr := modV1.Client().BindModel(admin, tenantA, providerID, "")
+	if bindErr != nil || boundSmall == nil || len(metering.snapshot()) != before {
+		t.Fatalf("small default model should be eligible for execution without metering: (%+v, %v)", boundSmall, bindErr)
 	}
 	model := pA.GetModels()[0]
 	model.ContextWindow = new(int64(256000))
@@ -909,9 +909,9 @@ func verifyStoredProviderOperations(t *testing.T, appPool *db.Pool, superConn *p
 	svc := clientservice.New(clientservice.Dependencies{
 		TenantTx: pool, Store: store.New(), Wire: wire, TargetResolver: unownedTarget{},
 	})
-	_, err = svc.BindModel(ctx, tenantID, p.ID, "")
-	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeProviderInvalidInput || !strings.Contains(err.Error(), "256000") || counts.resolutions != 1 {
-		t.Fatalf("missing catalog should block execution: %v, reads=%d", err, counts.resolutions)
+	boundUncatalogued, err := svc.BindModel(ctx, tenantID, p.ID, "")
+	if err != nil || boundUncatalogued.Profile().Model.ID != "gpt-5" || counts.resolutions != 1 {
+		t.Fatalf("missing catalog should allow default_model execution: (%+v, %v), reads=%d", boundUncatalogued, err, counts.resolutions)
 	}
 	models := []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}
 	if _, _, err = providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenantID, ProviderID: p.ID, Models: &models}); err != nil || counts.updates != 1 {
