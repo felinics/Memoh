@@ -139,6 +139,26 @@ describe('runBatchSessionDelete', () => {
     expect(result.failed).toEqual([])
   })
 
+  it('handles an active-only selection without scheduling non-active workers', async () => {
+    const active = item('active')
+    const progress: Array<[number, number]> = []
+    const result = await runBatchSessionDelete({
+      items: [active],
+      activeBotId: 'bot-a',
+      activeSessionId: 'active',
+      deleteOne: async () => {},
+      onProgress: (completed, total) => progress.push([completed, total]),
+    })
+
+    expect(result).toEqual({
+      deleted: [active],
+      failed: [],
+      firstError: undefined,
+      aborted: false,
+    })
+    expect(progress).toEqual([[1, 1]])
+  })
+
   it('resolves cleanly for an empty selection', async () => {
     const deleteOne = vi.fn().mockResolvedValue(undefined)
     const result = await runBatchSessionDelete({

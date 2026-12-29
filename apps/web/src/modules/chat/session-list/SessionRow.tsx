@@ -169,11 +169,10 @@ export function SessionRow({
       ) : (
         <>
           {isMultiSelectMode && (
-            <span className="flex shrink-0 items-center pl-2.5">
+            <span aria-hidden="true" className="flex shrink-0 items-center pl-2.5">
               <Checkbox
                 checked={isChecked}
                 tabIndex={-1}
-                aria-label={item.title}
                 onCheckedChange={() => onToggleChecked?.(item)}
               />
             </span>
@@ -182,6 +181,7 @@ export function SessionRow({
             {...touchFeedback}
             ref={rowButtonRef}
             type="button"
+            role={isMultiSelectMode ? 'checkbox' : undefined}
             tabIndex={isOverlay || isDragging ? -1 : undefined}
             onClick={() => {
               if (isOverlay || isDragging) return
@@ -189,7 +189,7 @@ export function SessionRow({
               else onSelect(item.botId, item.id)
             }}
             aria-current={isSelected && !isMultiSelectMode && !isOverlay ? 'page' : undefined}
-            aria-pressed={isMultiSelectMode ? isChecked : undefined}
+            aria-checked={isMultiSelectMode ? isChecked : undefined}
             className={cn(
               isMultiSelectMode ? 'min-w-0 flex-1 overflow-hidden pl-1.5 text-left outline-none' : 'min-w-0 flex-1 overflow-hidden pl-2.5 text-left outline-none',
               compactList ? 'py-[7px] max-md:py-2' : 'py-2 max-md:py-2.5',
