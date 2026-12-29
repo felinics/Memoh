@@ -21,7 +21,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
@@ -64,17 +63,10 @@ func (l *recordingLimiter) Allow(_ context.Context, key string, limit int64, _ t
 	return redis.RateLimitResult{Allowed: true, Remaining: limit}, nil
 }
 
-func newUnitService(enabled bool, tenants *fakeTenants, limiter redis.RateLimiter) *Service {
-	var rules []flags.ReleaseRule
-	if enabled {
-		rules = append(rules, flags.ReleaseRule{
-			Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-		})
-	}
+func newUnitService(tenants *fakeTenants, limiter redis.RateLimiter) *Service {
 	base := shared.New(shared.Deps{
 		Members: tenants,
 		Store:   store.New(),
-		Flags:   flags.NewStore(nil, rules),
 		Now:     func() time.Time { return time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC) },
 	})
 	return New(base, tenants, iampub.EnvTest, limiter)
@@ -108,23 +100,18 @@ func TestPublicEndpointsUniformTenantFailures(t *testing.T) {
 	baseTenant := uuid.NewV7()
 
 	cases := []struct {
-		name    string
-		tenant  uuid.UUID
-		enabled bool
-		record  *iampub.Tenant
+		name   string
+		tenant uuid.UUID
+		record *iampub.Tenant
 	}{
-		{name: "missing tenant", tenant: uuid.NewV7(), enabled: true},
+		{name: "missing tenant", tenant: uuid.NewV7()},
 		{
-			name: "inactive tenant", tenant: baseTenant, enabled: true,
+			name: "inactive tenant", tenant: baseTenant,
 			record: &iampub.Tenant{ID: iampub.TenantIDFromUUID(baseTenant), Status: iampub.TenantPendingDeletion},
 		},
 		{
-			name: "suspended tenant", tenant: baseTenant, enabled: true,
+			name: "suspended tenant", tenant: baseTenant,
 			record: &iampub.Tenant{ID: iampub.TenantIDFromUUID(baseTenant), Status: iampub.TenantActive, SuspendedAt: &suspendedAt},
-		},
-		{
-			name: "flag disabled", tenant: baseTenant, enabled: false,
-			record: &iampub.Tenant{ID: iampub.TenantIDFromUUID(baseTenant), Status: iampub.TenantActive},
 		},
 	}
 
@@ -135,7 +122,7 @@ func TestPublicEndpointsUniformTenantFailures(t *testing.T) {
 			if tc.record != nil {
 				tenants.tenants[tc.tenant] = *tc.record
 			}
-			svc := newUnitService(tc.enabled, tenants, redistest.NewFakeRateLimiter(true))
+			svc := newUnitService(tenants, redistest.NewFakeRateLimiter(true))
 			id := uuid.NewV7()
 			_, sErr := svc.Start(anonCtx(t, "198.51.100.1"), tc.tenant, proofSHA)
 			_, pErr := svc.Poll(anonCtx(t, "198.51.100.1"), tc.tenant, id, proof, tokenSHA, prefix)
@@ -175,7 +162,7 @@ func TestPublicEndpointsRejectIdentifiedCallerAndBadInputs(t *testing.T) {
 	tenants := &fakeTenants{tenants: map[uuid.UUID]iampub.Tenant{
 		tenant: {ID: iampub.TenantIDFromUUID(tenant), Status: iampub.TenantActive},
 	}}
-	svc := newUnitService(true, tenants, redistest.NewFakeRateLimiter(true))
+	svc := newUnitService(tenants, redistest.NewFakeRateLimiter(true))
 	proof, proofSHA, tokenSHA, prefix := newProofAndToken(t, iampub.EnvTest)
 	idCtx := sessionCtx(t, member, tenant, "198.51.100.5")
 
@@ -222,7 +209,7 @@ func TestOwnerMethodsRejectUnauthorizedAndInvalidInputsBeforeTx(t *testing.T) {
 	tenant, member := uuid.NewV7(), uuid.NewV7()
 	code := rand.Text()[:userCodeLen]
 	id := uuid.NewV7()
-	svc := newUnitService(true, &fakeTenants{}, redistest.NewFakeRateLimiter(true))
+	svc := newUnitService(&fakeTenants{}, redistest.NewFakeRateLimiter(true))
 
 	pat := authctxtest.Machine(member, tenant, authctx.CredentialPAT, public.PermUse)
 	pat.CredentialID = iampub.NewPersonalAccessTokenID().String()
@@ -248,11 +235,7 @@ func TestOwnerMethodsRejectUnauthorizedAndInvalidInputsBeforeTx(t *testing.T) {
 	}
 
 	ownerCtx := sessionCtx(t, member, tenant, "198.51.100.2")
-	disabledSvc := newUnitService(false, &fakeTenants{}, redistest.NewFakeRateLimiter(true))
-	_, err := disabledSvc.Inspect(ownerCtx, tenant, code)
-	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeFeatureBlocked)
-
-	_, err = svc.Approve(ownerCtx, tenant, uuid.Nil(), code, "ws")
+	_, err := svc.Approve(ownerCtx, tenant, uuid.Nil(), code, "ws")
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 	_, err = svc.Deny(ownerCtx, tenant, uuid.Nil(), code)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
@@ -279,7 +262,7 @@ func TestRateLimitHashesKeysAndFailsClosed(t *testing.T) {
 	proof, proofSHA, tokenSHA, prefix := newProofAndToken(t, iampub.EnvTest)
 
 	rec := &recordingLimiter{allowed: false, retryAfter: 3 * time.Second}
-	svc := newUnitService(true, tenants, rec)
+	svc := newUnitService(tenants, rec)
 	rawIP := "::ffff:198.51.100.99"
 	anon := anonCtx(t, rawIP)
 	owner := sessionCtx(t, member, tenant, rawIP)
@@ -312,7 +295,7 @@ func TestRateLimitHashesKeysAndFailsClosed(t *testing.T) {
 		t.Fatalf("limiter outage should be retryable: %+v", ae)
 	}
 
-	nilLimiterSvc := newUnitService(true, tenants, nil)
+	nilLimiterSvc := newUnitService(tenants, nil)
 	_, err = nilLimiterSvc.Start(anon, tenant, proofSHA)
 	_ = apperrtest.RequireError(t, err, apperr.KindInternal, public.CodeStoreFailed)
 }

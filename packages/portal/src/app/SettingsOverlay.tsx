@@ -29,12 +29,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Fragment, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  FEATURE_WORKSPACE,
-  hasFeatureRoleAccess,
-  isMultiTenantDeployment,
-  type FeatureRoleGate,
-} from '#shared/auth/capabilities';
+import { hasFeatureRoleAccess, isMultiTenantDeployment, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { DEFAULT_SETTINGS_SECTION, type OssSettingsSection, type SettingsHrefQuery } from '#shared/deeplink/catalog';
 import { useOptionalPortalLocation } from '#shared/deeplink/routerLocation';
 import { useMessages, type PortalMessages } from '#shared/i18n';
@@ -216,7 +211,6 @@ export function buildCoreSettingsGroups(m: PortalMessages): readonly SettingsNav
           id: 'workspaces',
           label: m.settings_workspaces(),
           icon: SquareTerminal,
-          gate: { requiredFeatures: [FEATURE_WORKSPACE] },
           render: () => <WorkspacesSection />,
           preload: () => void LazyWorkspacePage.preload(),
         },

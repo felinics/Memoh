@@ -11,12 +11,7 @@ import {
 } from '@tanstack/react-router';
 import { Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChatSessions } from '#features/chat/ChatSessions';
-import {
-  FEATURE_WORKSPACE,
-  hasFeatureRoleAccess,
-  hasSiteFeature,
-  type FeatureRoleGate,
-} from '#shared/auth/capabilities';
+import { hasFeatureRoleAccess, type FeatureRoleGate } from '#shared/auth/capabilities';
 import { usePortalAccess, useSiteMetaQuery, useWorkspaceSession } from '#shared/auth/useAuth';
 import {
   DEFAULT_SETTINGS_SECTION,
@@ -204,7 +199,7 @@ export function isLegacyWorkspacePathname(pathname: string): boolean {
 
 export function WorkspacesSection() {
   const access = usePortalAccess();
-  const { activeTenantId: tenantId, capabilities, isPending } = access;
+  const { activeTenantId: tenantId, isPending } = access;
   const { eligible, allowed, current, userId, error, canPause } = useWorkspaceSession(access);
   const m = useMessages();
   const [screen, setScreen] = useState<ScopedTenantRecord | null>(null);
@@ -212,9 +207,6 @@ export function WorkspacesSection() {
     setScreen(null);
   }
   if (isPending || (eligible && current.isPending)) return <RouteFallback />;
-  if (!hasSiteFeature(capabilities, FEATURE_WORKSPACE)) {
-    return <EmptyState title={<span data-sentry-unmask="">{m.workspace_feature_disabled()}</span>} />;
-  }
   const failure = error && { error, onRetry: () => void current.refetch(), retrying: current.isFetching };
   // Only an already mounted screen can survive a failed access check, never a new visit.
   const paused = canPause && screen?.tenantId === tenantId && screen.userId === userId;

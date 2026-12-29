@@ -65,7 +65,7 @@ func ReadToolFile(
 	if err != nil {
 		return nil, err
 	}
-	if f.checkActive(ctx, target, &req, access.Scope, access.Principal) != nil || f.base.Enabled(ctx, f.tenant) != nil || ctx.Err() != nil {
+	if f.checkActive(ctx, target, &req, access.Scope, access.Principal) != nil || ctx.Err() != nil {
 		return nil, public.ErrOutcomeUnknown
 	}
 	return res.Data, nil

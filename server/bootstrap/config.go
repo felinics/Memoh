@@ -110,7 +110,7 @@ type WorkerProcessConfig struct {
 // StandaloneConfig adds only the settings managed by the memoh-oss binary.
 type StandaloneConfig struct {
 	AllInOneConfig
-	Workspace workspace.Config `json:"workspace,omitzero" doc:"Standalone user machine access for explicitly selected tenants"`
+	Workspace workspace.Config `json:"workspace,omitzero" doc:"User machine client release policy and CLI asset distribution"`
 }
 
 // AllInOneConfig composes API, migrator, and least-privilege River worker configurations for single-binary deployments.
@@ -139,12 +139,12 @@ type AllInOneConfig struct {
 	LLMRequests         agentsession.Config       `json:"llm_requests,omitzero" doc:"Tenant-scoped LLM provider secret encryption and outbound streaming wire configuration"`
 }
 
-// DefaultStandaloneConfig keeps workspace access off until explicitly selected.
+// DefaultStandaloneConfig returns standalone memoh-oss defaults.
 func DefaultStandaloneConfig() StandaloneConfig {
 	return StandaloneConfig{AllInOneConfig: DefaultAllInOneConfig(), Workspace: workspace.DefaultConfig()}
 }
 
-// Validate rejects invalid tenant lists before opening any database connections.
+// Validate checks standalone configuration before opening any database connections.
 func (c StandaloneConfig) Validate() error {
 	return errors.Join(c.AllInOneConfig.Validate(), c.Workspace.Validate())
 }

@@ -74,9 +74,6 @@ func (s *Service) UpsertWorkspaceScript(ctx context.Context, in UpsertScriptInpu
 			"specify at most one of create_only or update_only",
 		)
 	}
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.WorkspaceScript{}, err
-	}
 	name, err := domain.ValidateScriptName(in.Name)
 	if err != nil {
 		return domain.WorkspaceScript{}, err
@@ -211,9 +208,6 @@ func (s *Service) buildScriptCandidate(
 
 // DeleteWorkspaceScript removes one registered custom script from an active workspace.
 func (s *Service) DeleteWorkspaceScript(ctx context.Context, tenantID uuid.UUID, workspaceID public.WorkspaceID, rawName string) error {
-	if err := s.Enabled(ctx, tenantID); err != nil {
-		return err
-	}
 	name, err := domain.ValidateScriptName(rawName)
 	if err != nil {
 		return err

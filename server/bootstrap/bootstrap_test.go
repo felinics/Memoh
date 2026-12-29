@@ -159,9 +159,6 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 		t.Fatal("Workspace module was not assembled")
 	}
 	checkWorkspaceCustomerRPCPermissions(t, asm.PublicRegistrar)
-	if definition, ok := asm.FlagRegistry.LookupRelease("workspace.enabled"); !ok || definition.DefaultEnabled {
-		t.Fatalf("workspace.enabled registration = (%+v, %v), want registered and disabled", definition, ok)
-	}
 
 	validateUniqueStrings(t, "public_connect_prefixes", asm.PublicRouter.ConnectPrefixes())
 	if len(asm.PublicRouter.ConnectPrefixes()) == 0 {
@@ -2147,14 +2144,10 @@ func TestOSSAssembleHardensExtraResetGUCsAndEnforcesNonSuperuserInNonDevMultiTen
 	t.Cleanup(func() { _ = singleAsm.Close() })
 }
 
-func TestAssembleStandaloneAppliesWorkspaceOptInTenants(t *testing.T) {
+func TestAssembleStandaloneExposesLocalWorkspaceOperations(t *testing.T) {
 	t.Parallel()
 
-	enabledTenant := uuid.NewV7()
-	otherTenant := uuid.NewV7()
-
 	cfg := bootstrap.DefaultStandaloneConfig()
-	cfg.Workspace.EnabledTenantIDs = []string{iampub.FormatTenantID(enabledTenant)}
 
 	offlineAsm, err := bootstrap.AssembleStandalone(cfg, bootstrap.InfraDeps{})
 	if err != nil {
@@ -2171,12 +2164,6 @@ func TestAssembleStandaloneAppliesWorkspaceOptInTenants(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = asm.Close() })
 
-	if !asm.FlagStore.IsReleaseEnabled(t.Context(), "workspace.enabled", enabledTenant, false) {
-		t.Fatal("expected workspace.enabled to be active for configured standalone tenant")
-	}
-	if asm.FlagStore.IsReleaseEnabled(t.Context(), "workspace.enabled", otherTenant, false) {
-		t.Fatal("expected workspace.enabled to remain disabled for unconfigured tenant")
-	}
 	if asm.Workspace == nil || asm.WorkspaceOperations == nil {
 		t.Fatal("expected standalone assembly to expose local workspace operations")
 	}

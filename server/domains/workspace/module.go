@@ -43,7 +43,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -54,7 +53,6 @@ var (
 	_ app.PublicMounter             = (*Module)(nil)
 	_ app.FeatureProvider           = (*Module)(nil)
 	_ app.RolePermissionContributor = (*Module)(nil)
-	_ app.FlagRegistrar             = (*Module)(nil)
 	_ app.BackgroundRunner          = (*Module)(nil)
 	_ app.DrainHook                 = (*Module)(nil)
 	_ app.Closer                    = (*Module)(nil)
@@ -90,7 +88,6 @@ type Dependencies struct {
 	Keyring *crypto.Keyring
 	// CursorSealer scopes registration and execution list cursors to the requesting tenant.
 	CursorSealer *pagination.Sealer
-	Flags        flags.Evaluator
 	Logger       *slog.Logger
 	Now          func() time.Time
 }
@@ -161,7 +158,7 @@ func (a executionAPI) Open(ctx context.Context, id public.WorkspaceID) (public.W
 func IsCredentialToken(token string) bool { _, ok := credential.TokenEnvironment(token); return ok }
 
 func (d Dependencies) forwardingNodes() (*linktransport.Nodes, error) {
-	if d.Pool == nil || d.Keyring == nil || !d.Redis.Enabled() || d.Tenants == nil || d.Flags == nil || d.Events == nil {
+	if d.Pool == nil || d.Keyring == nil || !d.Redis.Enabled() || d.Tenants == nil || d.Events == nil {
 		return nil, errors.New("workspace: incomplete forwarding dependencies")
 	}
 	if d.Role == app.RoleBusinessAPI {
@@ -181,7 +178,6 @@ func New(cfg Config, deps Dependencies) (*Module, error) {
 		Members:  deps.Tenants,
 		TenantTx: tenantTx,
 		Store:    store.New(),
-		Flags:    resolveFlagEvaluator(cfg, deps.Flags),
 		Logger:   deps.Logger,
 		Now:      deps.Now,
 	})
@@ -220,16 +216,6 @@ func resolveDatabasePorts(deps Dependencies) (db.TenantTransactor, db.GlobalRead
 		globalRead = deps.Pool
 	}
 	return tenantTx, globalRead
-}
-
-func resolveFlagEvaluator(cfg Config, eval flags.Evaluator) flags.Evaluator {
-	if eval != nil {
-		return eval
-	}
-	if releases, err := cfg.StandaloneReleases(); err == nil && len(releases) > 0 {
-		return flags.NewStore(nil, releases)
-	}
-	return nil
 }
 
 // SetManagedAsks wires the execution's ask and optional command ports before serving ToolService.
@@ -363,16 +349,6 @@ func (m *Module) RunBackground(ctx context.Context) error {
 
 // SiteFeatures reports the available workspace feature.
 func (m *Module) SiteFeatures() []string { return []string{"workspace"} }
-
-// RegisterFlags declares the tenant rollout flag with a disabled fallback.
-func (m *Module) RegisterFlags(reg *flags.Registry) error {
-	return reg.RegisterReleases(flags.ReleaseDefinition{
-		Key: shared.FlagEnabled, Scope: flags.ScopeTenant, DefaultEnabled: false,
-		DefaultRolloutPt: flags.MaxRolloutBasisPoints, ClientVisible: true,
-		Description:         "Enables workspace access for a tenant.",
-		DefaultExpiresAfter: 24 * time.Hour,
-	})
-}
 
 // RolePermissions gives every tenant member the same scope. Daemons and tools authenticate separately.
 func (m *Module) RolePermissions() app.RolePermissionSet {

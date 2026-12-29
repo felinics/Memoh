@@ -56,7 +56,6 @@ export const FEATURE_IAM_MULTI_TENANT = 'iam.multi_tenant';
 export const FEATURE_IAM_PASSKEY = 'iam.passkey';
 export const FEATURE_IAM_TOTP = 'iam.totp';
 export const FEATURE_NOTIFICATIONS_IN_APP = 'notifications.in_app';
-export const FEATURE_WORKSPACE = 'workspace';
 
 export interface ParsedAuthCapabilities {
   readonly supportsPassword: boolean;

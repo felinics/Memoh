@@ -126,9 +126,6 @@ func (s *Service) TerminalsEnabled() bool {
 // Launch registers one attempt in Redis and dispatches it once.
 // An ID collision fails before dispatch without returning the existing execution.
 func (s *Service) Launch(ctx context.Context, in LaunchInput) (domain.Execution, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Execution{}, err
-	}
 	if err := s.requireTerminals(); err != nil {
 		return domain.Execution{}, err
 	}
@@ -149,9 +146,6 @@ func (s *Service) Launch(ctx context.Context, in LaunchInput) (domain.Execution,
 
 // GetTerminalRecord reads one terminal record from Redis within tenant and workspace scope.
 func (s *Service) GetTerminalRecord(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (TerminalRecord, error) {
-	if err := s.Enabled(ctx, tenant); err != nil {
-		return TerminalRecord{}, err
-	}
 	if err := s.requireTerminals(); err != nil {
 		return TerminalRecord{}, err
 	}
@@ -180,9 +174,6 @@ func (s *Service) GetExecutionRecord(ctx context.Context, in GetExecutionRecordI
 // RecordExit records one single-shot daemon FinalEvent in Redis and publishes
 // its stable notification through PG PublishTx without holding locks across domains.
 func (s *Service) RecordExit(ctx context.Context, in RecordExitInput) (domain.Execution, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Execution{}, err
-	}
 	if err := s.requireTerminals(); err != nil {
 		return domain.Execution{}, err
 	}

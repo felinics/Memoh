@@ -28,7 +28,6 @@ import (
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
@@ -392,9 +391,6 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 	defaults := make([]harness.OSSAppOption, 0, 4+len(options))
 	defaults = append(defaults, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP(), harness.WithWorker())
 	app := harness.StartOSSApp(t, append(defaults, options...)...)
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
-		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}}, nil)
 	browser := app.NewBrowser(t)
 	registered := registerPasswordUser(t, browser, "memohd-owner@example.com", selfHostInitialPassword, "Memohd Owner", "")
 	tenant := registered.GetActiveTenantId()

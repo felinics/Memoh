@@ -261,7 +261,6 @@ export {
   FEATURE_IAM_PASSKEY,
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
-  FEATURE_WORKSPACE,
   formatOAuthAuthMethod,
   hasAllSiteFeatures,
   hasFeatureRoleAccess,

@@ -41,7 +41,7 @@ func (d *changeDiscovery) Machines(_ context.Context, tenant uuid.UUID, ids []pu
 
 func TestWorkspaceDetailRejectsDeniedProbe(t *testing.T) {
 	t.Parallel()
-	svc := executionReaderService(true)
+	svc := executionReaderService()
 	svc.machines = &changeDiscovery{}
 	record := domain.Registration{ID: public.NewWorkspaceID(), TenantID: uuid.NewV7(), Lifecycle: domain.Registered}
 	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), record.TenantID, public.PermUse)
@@ -77,7 +77,7 @@ func TestWorkspaceChangeRequiresVerifiedDelivery(t *testing.T) {
 		{"registration deleted", public.ErrNotFound(), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := executionReaderService(true)
+			svc := executionReaderService()
 			tx := &failedObservation{FakeTransactor: dbtest.NewFakeTransactor(), failure: tc.failure}
 			discovery := &changeDiscovery{}
 			svc.Store, svc.Tx, svc.machines = store.New(), tx, discovery

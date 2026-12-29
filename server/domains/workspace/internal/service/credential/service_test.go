@@ -12,15 +12,12 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 func TestCredentialManagementRequiresLoginBeforeLookup(t *testing.T) {
 	t.Parallel()
 	tenant, user, workspace := uuid.NewV7(), uuid.NewV7(), public.NewWorkspaceID()
-	base := shared.New(shared.Deps{Flags: flags.NewStore(nil, []flags.ReleaseRule{{
-		Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}})})
+	base := shared.New(shared.Deps{})
 	svc := credential.New(credential.Dependencies{Base: base})
 	pat := authctxtest.Machine(user, tenant, authctx.CredentialPAT, public.PermUse)
 	pat.CredentialID = iampub.NewPersonalAccessTokenID().String()

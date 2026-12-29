@@ -94,7 +94,7 @@
       "$ref": "#/$defs/DbPoolConfig"
     },
     "workspace": {
-      "description": "Standalone user machine access for explicitly selected tenants",
+      "description": "User machine client release policy and CLI asset distribution",
       "$ref": "#/$defs/WorkspaceConfig"
     }
   },
@@ -2022,13 +2022,6 @@
         "cli_release_base_url": {
           "description": "Optional upstream HTTP(S) base URL to fetch and cache missing memoh CLI release assets",
           "type": "string"
-        },
-        "enabled_tenant_ids": {
-          "description": "Tenant IDs allowed to use workspaces on a standalone server; empty disables access",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         },
         "minimum_client_release": {
           "description": "Minimum release for user machine clients; zero disables upgrade requests",

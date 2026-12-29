@@ -93,7 +93,7 @@ func clientOutputDenied(err error) bool {
 	if e, ok := errors.AsType[*apperr.Error](err); ok {
 		switch e.Code {
 		case public.CodeAccessRevoked, public.CodeCredentialRevoked, public.CodeCredentialRequired, public.CodeWorkspaceDisabled,
-			public.CodeWorkspaceMismatch, public.CodeWorkspaceRestarted, public.CodeFeatureBlocked:
+			public.CodeWorkspaceMismatch, public.CodeWorkspaceRestarted:
 			return true
 		}
 		if e.Kind == apperr.KindPermissionDenied || e.Kind == apperr.KindUnauthenticated {

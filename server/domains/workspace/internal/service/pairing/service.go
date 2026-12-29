@@ -342,9 +342,6 @@ func (s *Service) withOwnerPairing(
 	if err != nil {
 		return Result{}, err
 	}
-	if err = s.Enabled(ctx, tenant); err != nil {
-		return Result{}, err
-	}
 	codeSum, err := hashUserCode(code)
 	if err != nil {
 		return Result{}, err
@@ -389,9 +386,6 @@ func (s *Service) checkPublicTenant(ctx context.Context, tenant uuid.UUID) error
 		return apperr.Wrap(err, apperr.KindDependency, public.CodeStoreFailed, "pairing service unavailable").WithRetryable(true)
 	}
 	if record.Status != iampub.TenantActive || record.IsSuspended() {
-		return pairingUnavailable()
-	}
-	if s.Flags == nil || !s.Flags.IsReleaseEnabled(ctx, shared.FlagEnabled, tenant, false) {
 		return pairingUnavailable()
 	}
 	return nil

@@ -15,7 +15,6 @@ import (
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
@@ -23,9 +22,6 @@ func TestChatWorkspaceBindingChecksLifecycleOnlyOnAdmission(t *testing.T) {
 	app := harness.StartOSSApp(t, harness.WithPlainHTTP(), harness.WithConfigMutator(func(cfg *bootstrap.APIConfig) {
 		cfg.IAM.LocalPassword.Enabled = true
 	}))
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
-		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}}, nil)
 	owner := app.NewBrowser(t)
 	tenant := registerPasswordUser(t, owner, "owner@example.com", selfHostInitialPassword, "Owner", "").GetActiveTenantId()
 	asOwner := harness.BrowserTenantContext(t.Context(), owner, tenant)
@@ -73,8 +69,5 @@ func TestChatWorkspaceBindingChecksLifecycleOnlyOnAdmission(t *testing.T) {
 	_, err = chat.SubmitControl(asMember, stale)
 	harness.AssertCode(t, err, connect.CodeNotFound, workspace.CodeNotFound)
 
-	app.Flags.ReplaceSnapshot(nil, nil, nil)
-	_, err = chat.SubmitControl(asMember, stale)
-	harness.AssertCode(t, err, connect.CodePermissionDenied, workspace.CodeFeatureBlocked)
 	accepted(first(nil))
 }

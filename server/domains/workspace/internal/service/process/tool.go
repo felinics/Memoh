@@ -235,9 +235,6 @@ func (s *Service) ToolFileScope(ctx context.Context, tenant uuid.UUID, ws public
 	if tenant == uuid.Nil() || ws.IsZero() || id.IsZero() || !s.TerminalsEnabled() {
 		return shared.ForwardAccess{}, "", shared.Forbidden()
 	}
-	if err := s.Enabled(ctx, tenant); err != nil {
-		return shared.ForwardAccess{}, "", err
-	}
 	rec, access, err := s.loadToolRecord(ctx, tenant, ws, id, nil)
 	if err != nil {
 		return shared.ForwardAccess{}, "", err
@@ -256,9 +253,6 @@ func (s *Service) authorizeTool(ctx context.Context, tenant uuid.UUID, ws public
 	var denied toolcli.Caller
 	if tenant == uuid.Nil() || ws.IsZero() || id.IsZero() || !s.TerminalsEnabled() {
 		return denied, shared.Forbidden()
-	}
-	if err := s.Enabled(ctx, tenant); err != nil {
-		return denied, err
 	}
 	initial, access, err := s.loadToolRecord(ctx, tenant, ws, id, rawCred)
 	if err != nil {

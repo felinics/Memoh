@@ -12,7 +12,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
@@ -62,10 +61,7 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	t.Parallel()
 	tenantID := uuid.NewV7()
 	userID := uuid.NewV7()
-	fl := flags.NewStore(nil, []flags.ReleaseRule{
-		{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, AllowTenantIDs: []uuid.UUID{tenantID}},
-	})
-	base := shared.New(shared.Deps{Flags: fl})
+	base := shared.New(shared.Deps{})
 	limiter := &recordingLimiter{allowed: true}
 	svc := New(base, &fakeTenants{}, iampub.EnvLive, limiter)
 	svc.SetConnectOptions(nil, "http://localhost:18080")

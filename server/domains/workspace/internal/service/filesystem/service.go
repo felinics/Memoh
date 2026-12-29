@@ -286,9 +286,6 @@ func (f *Files) do(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, r.accessError(err)
 	}
-	if err = f.base.Enabled(ctx, f.tenant); err != nil {
-		return Result{}, err
-	}
 	if err = r.Validate(); err != nil {
 		return Result{}, err
 	}

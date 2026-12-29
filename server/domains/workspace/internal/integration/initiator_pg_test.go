@@ -44,7 +44,7 @@ func TestInitiatorSurvivesHandoffAndRevocation(t *testing.T) {
 	}
 	key := spi.ProcessKey{WorkspaceID: p.ID, ExecutionID: p.daemon.spawns[0].ExecutionID}
 	p.tenants.removeMember(p.tenantID, user)
-	svc := p.withFlags(enabledFlags()).processService
+	svc := p.buildAPI().processService
 	denied, err := svc.GetProcess(starter, key)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	if denied != (spi.ProcessInfo{}) {

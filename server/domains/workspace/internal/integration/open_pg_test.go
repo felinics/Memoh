@@ -300,7 +300,7 @@ func TestExecutionIDsSurviveReopeningUntilRetention(t *testing.T) {
 	if first == second || len(p.daemon.spawns) != 2 || first != p.daemon.spawns[0].ExecutionID || second != p.daemon.spawns[1].ExecutionID {
 		t.Fatal("two starts did not produce two distinct executions")
 	}
-	reopened, err := p.withFlags(enabledFlags()).Open(ctx, p.ID)
+	reopened, err := p.buildAPI().Open(ctx, p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

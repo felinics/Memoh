@@ -6,7 +6,7 @@ import { accountClient, authClient, notificationClient, siteClient, tenantClient
 import { setErrorTrackingPrincipal } from '#shared/api/errorTracking';
 import { describePortalError, isUnauthenticatedError } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
-import { FEATURE_WORKSPACE, hasSiteFeature, isMultiTenantDeployment } from '#shared/auth/capabilities';
+import { isMultiTenantDeployment } from '#shared/auth/capabilities';
 import { usePortalLifecycle } from '#shared/auth/lifecycleContext';
 import { resetLoginLocaleState } from '#shared/auth/loginLocale';
 import { resetPortalTenantQueries } from '#shared/auth/tenantLifecycle';
@@ -96,7 +96,7 @@ export function usePortalAccess() {
 }
 
 export function useWorkspaceSession(access: ReturnType<typeof usePortalAccess>) {
-  const { activeTenantId, activeMembership, capabilities } = access;
+  const { activeTenantId, activeMembership } = access;
   const userId = useActiveTenantUserId();
   const member = activeMembership?.member;
   const eligible = Boolean(
@@ -108,8 +108,7 @@ export function useWorkspaceSession(access: ReturnType<typeof usePortalAccess>) 
     (!member.userId || member.userId === userId) &&
     (!member.tenantId || member.tenantId === activeTenantId) &&
     !activeMembership.tenant.suspended &&
-    activeMembership.tenant.status !== 'PENDING_DELETION' &&
-    hasSiteFeature(capabilities, FEATURE_WORKSPACE),
+    activeMembership.tenant.status !== 'PENDING_DELETION',
   );
   const current = useCurrentTenantQuery({ enabled: eligible });
   const hasSession =

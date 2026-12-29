@@ -38,7 +38,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
@@ -412,8 +411,7 @@ func (s *linkServer) serve(t *testing.T, table linktransport.RouteTable) {
 	routes := connections.NewRegistry()
 	s.intercepted = &linkInterceptedDaemon{server: s, Client: daemon.NewClient(routes)}
 	s.Daemon = s.intercepted
-	flagStore := flags.NewStore(nil, []flags.ReleaseRule{{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}})
-	base := shared.New(shared.Deps{Members: s.tenants, TenantTx: s.app, Store: store.New(), Flags: flagStore})
+	base := shared.New(shared.Deps{Members: s.tenants, TenantTx: s.app, Store: store.New()})
 	deps := credential.Dependencies{
 		Base: base, GlobalRead: s.app, Tenants: s.tenants, Connections: routes, Events: s.Events, Environment: iampub.EnvTest,
 	}

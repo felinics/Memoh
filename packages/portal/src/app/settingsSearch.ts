@@ -2,7 +2,6 @@ import type { SiteCapabilities } from '@memoh/api-sdk';
 import {
   FEATURE_IAM_EMAIL_CHANGE,
   FEATURE_IAM_PASSKEY,
-  FEATURE_WORKSPACE,
   hasFeatureRoleAccess,
   isMultiTenantDeployment,
   parseAuthCapabilities,
@@ -584,7 +583,6 @@ export function buildCoreSettingsSearchEntries(
       sectionLabel: teamLabel,
       keywords: coreSearchKeywords['workspaces.overview'],
       destination: { kind: 'settings', section: 'workspaces' },
-      gate: { requiredFeatures: [FEATURE_WORKSPACE] },
       accessDenied: !hasActiveTenant,
       preload: () => void LazyWorkspacePage.preload(),
     },

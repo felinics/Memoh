@@ -175,9 +175,6 @@ func (s *Service) prepareClientLaunch(ctx context.Context, execution *clientExec
 	if err := in.prepare(); err != nil {
 		return LaunchInput{}, empty, err
 	}
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return LaunchInput{}, empty, err
-	}
 	var record domain.Registration
 	err := s.AccessTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
 		var e error
@@ -236,9 +233,6 @@ func (s *Service) clientBoot(ctx context.Context, record domain.Registration, ac
 }
 
 func (s *Service) inspectClient(ctx context.Context, execution *clientExecution, rec *TerminalRecord) error {
-	if err := s.Enabled(ctx, execution.access.Tenant); err != nil {
-		return err
-	}
 	if err := s.requireTerminals(); err != nil {
 		return err
 	}

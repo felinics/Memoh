@@ -19,9 +19,6 @@ func (s *Service) CheckMachineUpgrade(ctx context.Context, in AllocateInput) err
 	if in.CredentialID.IsZero() {
 		return shared.Forbidden()
 	}
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return err
-	}
 	return s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
 		instance, err := s.lockMachine(txCtx, tx, in)
 		if err != nil {

@@ -13,7 +13,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 var errStopForwardCheck = errors.New("stop after capturing check context")
@@ -66,10 +65,7 @@ func TestForwardUsesInjectedClockAndCallerDeadline(t *testing.T) {
 		base := shared.New(shared.Deps{
 			TenantTx: tx,
 			Store:    &store.Store{},
-			Flags: flags.NewStore(nil, []flags.ReleaseRule{
-				{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints},
-			}),
-			Now: now,
+			Now:      now,
 		})
 		initiator := uuid.NewV7()
 		original := TerminalRecord{

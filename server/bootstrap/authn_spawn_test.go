@@ -19,7 +19,7 @@ import (
 
 func TestScriptSpawnAuthenticatesOnce(t *testing.T) {
 	t.Parallel()
-	// Stop at the feature gate after authentication and command parsing.
+	// Stop at missing persistence after authentication and command parsing.
 	module, err := workspace.New(workspace.DefaultConfig(), workspace.Dependencies{})
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestScriptSpawnAuthenticatesOnce(t *testing.T) {
 			req.Header.Set(httpkit.HeaderCookie, iampub.HostSessionCookieName+"="+strings.Repeat("A", iampub.SessionTokenLength))
 			rec := httptest.NewRecorder()
 			edge.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden || resolver.resolveCalls != 1 || resolver.recorderInvoked != 0 {
+			if rec.Code != http.StatusInternalServerError || resolver.resolveCalls != 1 || resolver.recorderInvoked != 0 {
 				t.Fatalf("status=%d, login checks=%d, activity=%d", rec.Code, resolver.resolveCalls, resolver.recorderInvoked)
 			}
 		})

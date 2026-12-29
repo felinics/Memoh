@@ -8,7 +8,6 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -25,7 +24,6 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 		workspacev1connect.WorkspacePairingServiceName, workspacev1connect.WorkspaceServiceName,
 	}
 	streams := []string{linkv1connect.LinkServiceName, workspacev1connect.ProcessControlServiceName, workspacev1connect.ToolServiceName}
-	tenant := iampub.NewTenantID()
 	for _, tc := range []struct {
 		name     string
 		deps     Dependencies
@@ -39,7 +37,7 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := tc.deps
 			deps.Pool, deps.Events = new(db.Pool), &eventstest.FakePublisher{}
-			m, err := New(Config{EnabledTenantIDs: []string{tenant.String()}}, deps)
+			m, err := New(Config{}, deps)
 			if err != nil {
 				t.Fatal(err)
 			}

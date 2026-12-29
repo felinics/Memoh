@@ -102,9 +102,6 @@ func (s *Service) issueConnectToken(
 	rawName, rawWorkdir, rawOrigin string,
 	rateLimit bool,
 ) (IssuedConnectToken, error) {
-	if err := s.Enabled(ctx, tenant); err != nil {
-		return IssuedConnectToken{}, err
-	}
 	if !iampub.ValidEnvironment(s.environment) {
 		return IssuedConnectToken{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
 	}
@@ -160,9 +157,6 @@ func (s *Service) issueConnectToken(
 func (s *Service) GetConnectStatus(ctx context.Context, tenant, enrollmentID uuid.UUID) (ConnectStatus, error) {
 	caller, err := shared.Caller(ctx, tenant)
 	if err != nil {
-		return ConnectStatus{}, err
-	}
-	if err = s.Enabled(ctx, tenant); err != nil {
 		return ConnectStatus{}, err
 	}
 	if enrollmentID == uuid.Nil() {

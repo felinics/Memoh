@@ -32,13 +32,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
-
-var _ flags.Evaluator = (*pairingFlagEvaluator)(nil)
 
 type pairingTenantReader struct {
 	mu      sync.RWMutex
@@ -47,15 +44,9 @@ type pairingTenantReader struct {
 	err     error
 }
 
-type pairingFlagEvaluator struct {
-	mu       sync.RWMutex
-	disabled map[uuid.UUID]bool
-}
-
 type pairingEnv struct {
 	fixture
 	tenants  *pairingTenantReader
-	flags    *pairingFlagEvaluator
 	pairings *pairing.Service
 	creds    *credential.Service
 	registry *registry.Service
@@ -126,38 +117,14 @@ func (r *pairingTenantReader) removeMember(tenant, user uuid.UUID) {
 	r.denied[tenantActor(tenant, user)] = struct{}{}
 }
 
-func (e *pairingFlagEvaluator) IsReleaseEnabled(_ context.Context, key string, tenantID uuid.UUID, fallback bool) bool {
-	if key != shared.FlagEnabled {
-		return fallback
-	}
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return !e.disabled[tenantID]
-}
-
-func (e *pairingFlagEvaluator) IsKillSwitchActive(context.Context, string, uuid.UUID) bool {
-	return false
-}
-
-func (e *pairingFlagEvaluator) disable(tenantID uuid.UUID) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.disabled == nil {
-		e.disabled = make(map[uuid.UUID]bool)
-	}
-	e.disabled[tenantID] = true
-}
-
 func newPairingEnv(t *testing.T, activeTenants ...uuid.UUID) *pairingEnv {
 	t.Helper()
 	f := newFixture(t)
 	tenants := newPairingTenantReader(activeTenants...)
-	eval := &pairingFlagEvaluator{}
 	base := shared.New(shared.Deps{
 		Members:  tenants,
 		TenantTx: f.pools.App,
 		Store:    f.store,
-		Flags:    eval,
 		Now:      func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
 	})
 	creds := credential.New(credential.Dependencies{
@@ -176,7 +143,6 @@ func newPairingEnv(t *testing.T, activeTenants ...uuid.UUID) *pairingEnv {
 	return &pairingEnv{
 		fixture:  f,
 		tenants:  tenants,
-		flags:    eval,
 		pairings: pairing.New(base, tenants, iampub.EnvTest, redis.NewMemoryRateLimiter()),
 		creds:    creds,
 		registry: reg,
@@ -404,17 +370,16 @@ func TestPairingLifecycleApprovalAndCredentialActivation(t *testing.T) {
 func TestPairingTenantIsolationAndUniformPublicFailures(t *testing.T) {
 	t.Parallel()
 	tenantA, tenantB := uuid.NewV7(), uuid.NewV7()
-	suspendedTenant, deletedTenant, flagOffTenant, unknownTenant := uuid.NewV7(), uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
-	env := newPairingEnv(t, tenantA, tenantB, suspendedTenant, deletedTenant, flagOffTenant)
+	suspendedTenant, deletedTenant, unknownTenant := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	env := newPairingEnv(t, tenantA, tenantB, suspendedTenant, deletedTenant)
 
 	suspendedAt := time.Now().UTC()
 	env.tenants.setTenant(suspendedTenant, iampub.Tenant{Status: iampub.TenantActive, SuspendedAt: &suspendedAt})
 	env.tenants.setTenant(deletedTenant, iampub.Tenant{Status: iampub.TenantPendingDeletion})
-	env.flags.disable(flagOffTenant)
 
-	// Unknown, suspended, deleting, and disabled tenants fail uniformly without creating rows.
+	// Unknown, suspended, and deleting tenants fail uniformly without creating rows.
 	var firstMsg string
-	for i, tenant := range []uuid.UUID{unknownTenant, suspendedTenant, deletedTenant, flagOffTenant} {
+	for i, tenant := range []uuid.UUID{unknownTenant, suspendedTenant, deletedTenant} {
 		mat := newPairingMaterial(t)
 		_, err := env.pairings.Start(pairingAnonCtx(t.Context(), "198.51.100.20"), tenant, mat.proofSHA[:])
 		ae := apperrtest.RequireError(t, err, apperr.KindNotFound, public.CodeNotFound)
@@ -438,11 +403,9 @@ func TestPairingTenantIsolationAndUniformPublicFailures(t *testing.T) {
 	_, cancelMissingErr := env.pairings.Cancel(anonB, tenantA, uuid.NewV7(), mat.proof[:])
 	_, pollWrongProofErr := env.pairings.Poll(anonB, tenantA, started.ID, otherMat.proof[:], mat.tokenSHA[:], mat.prefix)
 	_, cancelWrongProofErr := env.pairings.Cancel(anonB, tenantA, started.ID, otherMat.proof[:])
-	_, pollFlagOffErr := env.pairings.Poll(anonB, flagOffTenant, started.ID, mat.proof[:], mat.tokenSHA[:], mat.prefix)
-	_, cancelFlagOffErr := env.pairings.Cancel(anonB, flagOffTenant, started.ID, mat.proof[:])
 	_, pollCrossErr := env.pairings.Poll(anonB, tenantB, started.ID, mat.proof[:], mat.tokenSHA[:], mat.prefix)
 	_, cancelCrossErr := env.pairings.Cancel(anonB, tenantB, started.ID, mat.proof[:])
-	assertUniformDeviceUnavailable(t, pollMissingErr, cancelMissingErr, pollWrongProofErr, cancelWrongProofErr, pollFlagOffErr, cancelFlagOffErr, pollCrossErr, cancelCrossErr)
+	assertUniformDeviceUnavailable(t, pollMissingErr, cancelMissingErr, pollWrongProofErr, cancelWrongProofErr, pollCrossErr, cancelCrossErr)
 	_, err := env.pairings.Inspect(tenantBCtx, tenantB, started.UserCode)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	_, err = env.pairings.Approve(tenantBCtx, tenantB, started.ID, started.UserCode, "Cross tenant")

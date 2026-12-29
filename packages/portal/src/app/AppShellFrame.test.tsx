@@ -1191,7 +1191,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
     }
   });
 
-  it('gates workspaces settings nav by feature, resets return href on tenant switch, and unmounts workspaces on mobile back', async () => {
+  it('shows workspaces settings nav, resets return href on tenant switch, and unmounts workspaces on mobile back', async () => {
     const user = userEvent.setup();
     let isMobileViewport = false;
     const matchMediaSpy = mockMobileViewport(() => isMobileViewport);

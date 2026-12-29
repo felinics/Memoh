@@ -97,18 +97,12 @@ func (b *Base) CheckOperation(ctx context.Context, access ForwardAccess, target 
 	if !target.valid(access) {
 		return Forbidden()
 	}
-	if err := b.Enabled(ctx, access.Tenant); err != nil {
-		return err
-	}
 	return b.WithLockedActiveWorkspace(ctx, access.Tenant, target.Workspace, access.Scope, func(c context.Context, tx db.Tx, record domain.Registration) error {
 		if err := b.Store.LockSource(c, tx, record.TenantID, record.ID, target.Route.Credential); err != nil {
 			return err
 		}
 		active, err := b.Store.LockSpawnTarget(c, tx, record.TenantID, record.ID, target.Route.Start, target.Route.Epoch)
 		if err != nil {
-			return err
-		}
-		if err = b.Enabled(c, access.Tenant); err != nil {
 			return err
 		}
 		if err = b.CheckForwardAccess(c, tx, record, access); err != nil {

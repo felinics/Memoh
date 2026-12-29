@@ -28,7 +28,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
@@ -229,13 +228,13 @@ func newFixture(t *testing.T) fixture {
 	if f.keyring, err = crypto.NewKeyringFromSecret("test", "0123456789abcdef0123456789abcdef", nil); err != nil {
 		t.Fatalf("NewKeyring: %v", err)
 	}
-	f.svc = f.withFlags(enabledFlags())
+	f.svc = f.buildAPI()
 	return f
 }
 
-func (f fixture) withFlags(store *flags.Store) api {
+func (f fixture) buildAPI() api {
 	base := shared.New(shared.Deps{
-		Members: f.tenants, TenantTx: f.pools.App, Store: f.store, Flags: store,
+		Members: f.tenants, TenantTx: f.pools.App, Store: f.store,
 		Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
 	})
 	credentials := credential.New(credential.Dependencies{
@@ -250,10 +249,6 @@ func (f fixture) withFlags(store *flags.Store) api {
 		}),
 		credentialService: credentials,
 	}
-}
-
-func enabledFlags() *flags.Store {
-	return flags.NewStore(nil, []flags.ReleaseRule{{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}})
 }
 
 func (f fixture) storedExecution(t *testing.T, tenantID uuid.UUID, workspaceID public.WorkspaceID, id domain.ExecutionID) domain.Execution {
@@ -280,7 +275,7 @@ func (f fixture) terminalRecord(t *testing.T, tenantID uuid.UUID, workspaceID pu
 func (f fixture) createWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFixture {
 	t.Helper()
 	w := f.registerWorkspace(t, tenantID)
-	connSvc := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store, Flags: enabledFlags()}), f.events)
+	connSvc := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
 	boot, err := connSvc.Allocate(t.Context(), connection.AllocateInput{TenantID: tenantID, WorkspaceID: w.ID, CredentialID: w.credentialID, InstanceID: "first"})
 	if err != nil {
 		t.Fatal(err)

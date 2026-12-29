@@ -421,16 +421,13 @@ Route the entire `ProcessControlService` and `ToolService/Run` to the same liste
 The server and daemon require [Link v8](../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for identity lookup and the WebSocket handshake.
 Incompatible peers disconnect before `Hello`. Upgrade both ends together.
 
-### Enable workspace access
+### Configure workspace access
 
-Workspace access is off by default. Sign in to the tenant you intend to enable.
-Add the active tenant ID from sign-in to `workspace.enabled_tenant_ids` in the server YAML, configure `redis.addrs`, and restart the server.
-Use the full `tnt_` ID, not the name or slug. Unlisted tenants stay disabled.
+Workspace access is enabled by default for active tenant members with `workspace:use`. Configure `redis.addrs` to enable PTY terminal operations alongside file operations.
 
 Do not assume an existing deployment with older workspace tables or daemon state directories can switch in place. Stop and isolate older deployments before running this release.
 
-To disconnect a machine, revoke its credential while the tenant is still enabled.
-Removing the tenant from the list does not revoke credentials or stop running commands.
+To disconnect a machine, revoke its credential.
 
 Use machine credentials only for user machines connecting through `memohd`.
 

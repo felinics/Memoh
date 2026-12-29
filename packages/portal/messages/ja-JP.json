@@ -75,7 +75,6 @@
   "workspace_disabled": "ワークスペースが無効です",
   "workspace_offline": "未接続です",
   "workspace_unsupported": "対話型端末は利用できません",
-  "workspace_feature_disabled": "このチームではワークスペースが無効です。",
   "workspace_hint": "接続先のユーザー権限で 24×80 の PTY にて単一のスクリプトを実行します。既存の端末を開くには、exec_ で始まる実行 ID を入力してください。",
   "workspace_start": "スクリプトを実行",
   "workspace_execution_id": "実行 ID",

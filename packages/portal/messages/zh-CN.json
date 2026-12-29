@@ -75,7 +75,6 @@
   "workspace_disabled": "工作环境已停用",
   "workspace_offline": "当前未连接",
   "workspace_unsupported": "不支持交互终端",
-  "workspace_feature_disabled": "当前团队未启用工作环境。",
   "workspace_hint": "以远端机器的用户身份在 24×80 PTY 中运行单个脚本。要查看已有终端，请输入以 exec_ 开头的执行 ID。",
   "workspace_start": "运行脚本",
   "workspace_execution_id": "执行 ID",

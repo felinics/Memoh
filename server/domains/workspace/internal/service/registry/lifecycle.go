@@ -25,9 +25,6 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 	if err != nil {
 		return empty, err
 	}
-	if err = s.Enabled(ctx, ac.TenantID); err != nil {
-		return empty, err
-	}
 	var saved domain.Registration
 	var revoked domain.WorkspaceCredential
 	err = s.WriteTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {

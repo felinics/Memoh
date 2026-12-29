@@ -23,7 +23,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
@@ -154,7 +153,6 @@ func TestWorkspaceMembershipAndCredentialScopes(t *testing.T) {
 
 func TestWorkspaceRechecksSuspendedMember(t *testing.T) {
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithPlainHTTP())
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}}, nil)
 	admin := app.NewBrowser(t)
 	tenant := registerPasswordUser(t, admin, "admin@example.com", selfHostInitialPassword, "Admin", "").GetActiveTenantId()
 	browser, uid := inviteWorkspaceMember(t, app, admin, tenant, "operator")
@@ -212,7 +210,6 @@ func TestWorkspaceSurvivesMemberDeparture(t *testing.T) {
 func sharedMachineLifecycle(t *testing.T, action string) {
 	t.Helper()
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP())
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}}, nil)
 	a := app.NewBrowser(t)
 	admin := registerPasswordUser(t, a, "admin@example.com", selfHostInitialPassword, "Admin", "")
 	tenant := admin.GetActiveTenantId()

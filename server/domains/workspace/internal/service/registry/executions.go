@@ -143,9 +143,6 @@ func (s *Service) executionCaller(ctx context.Context, workspace public.Workspac
 	if err != nil {
 		return uuid.Nil(), domain.Caller{}, authctx.TenantAuditActor{}, err
 	}
-	if err = s.Enabled(ctx, ac.TenantID); err != nil {
-		return uuid.Nil(), domain.Caller{}, authctx.TenantAuditActor{}, err
-	}
 	caller, actor, err := shared.ExecutionActor(ctx, ac.TenantID)
 	if err != nil {
 		return uuid.Nil(), domain.Caller{}, authctx.TenantAuditActor{}, err

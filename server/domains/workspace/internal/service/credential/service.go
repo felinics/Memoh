@@ -93,9 +93,6 @@ func New(deps Dependencies) *Service {
 
 // IssueCredential creates the credential of a Workspace that has no active one.
 func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.IssuedWorkspaceCredential{}, err
-	}
 	caller, err := shared.SessionCaller(ctx, in.TenantID)
 	if err != nil {
 		return domain.IssuedWorkspaceCredential{}, err
@@ -128,9 +125,6 @@ func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) 
 
 // GetCredential returns the active credential of a Workspace.
 func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (domain.WorkspaceCredential, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.WorkspaceCredential{}, err
-	}
 	caller, err := shared.SessionCaller(ctx, in.TenantID)
 	if err != nil {
 		return domain.WorkspaceCredential{}, err

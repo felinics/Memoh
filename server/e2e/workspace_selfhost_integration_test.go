@@ -22,7 +22,6 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -30,8 +29,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-// Start with an empty database. Only the installed server reads the tenant
-// configuration, migrates the database and assembles the release flags.
+// Start with an empty database. Only the installed server migrates the database
+// and serves workspace enrollment out of the box.
 func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 	redisCfg := redistest.Connect(t).NewConfig()
 	stack := harness.StartEmpty(t)
@@ -55,21 +54,9 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	server := start("")
+	server := start()
 	tenant := registerPasswordUser(t, browser, "enroll@example.com", selfHostInitialPassword, "Machine Owner", "").GetActiveTenantId()
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
-	_, err = owner.ListWorkspaces(asOwner(), &workspacev1.ListWorkspacesRequest{})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, workspacepub.CodeFeatureBlocked)
-	if status := server.stop(t); status != 0 {
-		t.Fatalf("server shutdown: %d", status)
-	}
-	unlisted := start(iampub.NewTenantID().String())
-	_, err = owner.ListWorkspaces(asOwner(), &workspacev1.ListWorkspacesRequest{})
-	harness.AssertCode(t, err, connect.CodePermissionDenied, workspacepub.CodeFeatureBlocked)
-	if status := unlisted.stop(t); status != 0 {
-		t.Fatalf("server shutdown: %d", status)
-	}
-	enabled := start(tenant)
 	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "builder"})
 	id := harness.Must(t, created, err).GetWorkspace().GetId()
 	page, err := owner.ListWorkspaces(asOwner(), &workspacev1.ListWorkspacesRequest{})
@@ -86,7 +73,7 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 		bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	f.checkReenrollment(t, base)
-	if status := enabled.stop(t); status != 0 {
+	if status := server.stop(t); status != 0 {
 		t.Fatalf("server shutdown: %d", status)
 	}
 }
@@ -118,12 +105,8 @@ func TestWorkspaceStandaloneWithoutRedis(t *testing.T) {
 	if err = listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	bootstrapSrv := start("")
+	server := start()
 	tenant := registerPasswordUser(t, browser, "no-redis@example.com", selfHostInitialPassword, "Files Owner", "").GetActiveTenantId()
-	if status := bootstrapSrv.stop(t); status != 0 {
-		t.Fatalf("bootstrap server shutdown: %d", status)
-	}
-	server := start(tenant)
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
 	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "files-only"})
 	wsID := harness.Must(t, created, err).GetWorkspace().GetId()
@@ -169,17 +152,14 @@ func TestWorkspaceStandaloneWithoutRedis(t *testing.T) {
 
 func errOf[T any](_ T, err error) error { return err }
 
-func standaloneWorkspaceServer(t *testing.T, stack harness.Stack, origin *url.URL, redisCfg *redis.Config) func(string) *workspaceTestProcess {
+func standaloneWorkspaceServer(t *testing.T, stack harness.Stack, origin *url.URL, redisCfg *redis.Config) func() *workspaceTestProcess {
 	t.Helper()
 	bin := buildWorkspaceBinary(t, "./server/cmd/memoh-oss")
 	secret := rand.Text() + rand.Text()
-	return func(tenant string) *workspaceTestProcess {
+	return func() *workspaceTestProcess {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "oss.yaml")
 		settings := "edge:\n  allow_local_plain_http: true\n  trusted_origins: [" + origin.String() + "]\n"
-		if tenant != "" {
-			settings += "workspace:\n  enabled_tenant_ids: [" + tenant + "]\n"
-		}
 		if redisCfg != nil {
 			quotedAddrs := make([]string, len(redisCfg.Addrs))
 			for i, addr := range redisCfg.Addrs {

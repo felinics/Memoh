@@ -17,7 +17,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 )
@@ -59,18 +58,16 @@ func TestExecutionHistoryRequiresWorkspaceScopeBeforeLookup(t *testing.T) {
 	suspended := reader
 	suspended.TenantSuspended = true
 	for _, tc := range []struct {
-		ac      authctx.AuthContext
-		enabled bool
-		code    string
+		ac   authctx.AuthContext
+		code string
 	}{
-		{reader, false, public.CodeFeatureBlocked},
-		{suspended, true, authctx.CodeForbidden},
-		{authctxtest.Customer(user, tenant, public.PermConnect), true, authctx.CodeForbidden},
-		{authctxtest.Machine(user, tenant, authctx.CredentialMachine, public.PermUse), true, authctx.CodeForbidden},
-		{authctxtest.Machine(user, tenant, authctx.CredentialPAT, public.PermUse), true, authctx.CodeForbidden},
-		{authctxtest.Machine(user, tenant, authctx.CredentialTenantAPIKey, public.PermUse), true, authctx.CodeForbidden},
+		{suspended, authctx.CodeForbidden},
+		{authctxtest.Customer(user, tenant, public.PermConnect), authctx.CodeForbidden},
+		{authctxtest.Machine(user, tenant, authctx.CredentialMachine, public.PermUse), authctx.CodeForbidden},
+		{authctxtest.Machine(user, tenant, authctx.CredentialPAT, public.PermUse), authctx.CodeForbidden},
+		{authctxtest.Machine(user, tenant, authctx.CredentialTenantAPIKey, public.PermUse), authctx.CodeForbidden},
 	} {
-		svc := executionReaderService(tc.enabled)
+		svc := executionReaderService()
 		ctx := authctx.WithContext(t.Context(), tc.ac)
 		_, err := svc.GetExecution(ctx, workspace, id)
 		_ = apperrtest.RequireCode(t, err, tc.code)
@@ -78,7 +75,7 @@ func TestExecutionHistoryRequiresWorkspaceScopeBeforeLookup(t *testing.T) {
 		_ = apperrtest.RequireCode(t, err, tc.code)
 	}
 	ctx := authctx.WithContext(t.Context(), reader)
-	svc := executionReaderService(true)
+	svc := executionReaderService()
 	_, err := svc.GetExecution(ctx, workspace, strings.Replace(id, "exec", "trm", 1))
 	_ = apperrtest.RequireViolation(t, err, "execution_id", apperr.ViolationInvalidSyntax)
 	_, err = svc.ListExecutions(ctx, workspace, -1, "")
@@ -156,7 +153,7 @@ func TestListExecutionsPaginationUsesSharedSealer(t *testing.T) {
 		items: []domain.ExecutionSummary{{ID: domain.NewExecutionID().String(), WorkspaceID: workspace}},
 		next:  raw,
 	}
-	svc := executionReaderService(true)
+	svc := executionReaderService()
 	tx := &allowAccessTx{FakeTransactor: dbtest.NewFakeTransactor()}
 	svc.Store, svc.Tx = store.New(), tx
 	svc.executions = reader
@@ -199,7 +196,7 @@ func TestListExecutionsPaginationUsesSharedSealer(t *testing.T) {
 		}
 	}
 
-	noSealer := executionReaderService(true)
+	noSealer := executionReaderService()
 	noSealerTx := &allowAccessTx{FakeTransactor: dbtest.NewFakeTransactor()}
 	noSealer.Store, noSealer.Tx = store.New(), noSealerTx
 	noSealer.executions = reader
@@ -210,9 +207,7 @@ func TestListExecutionsPaginationUsesSharedSealer(t *testing.T) {
 	}
 }
 
-func executionReaderService(enabled bool) *Service {
-	base := shared.New(shared.Deps{Flags: flags.NewStore(nil, []flags.ReleaseRule{{
-		Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: enabled, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}})})
+func executionReaderService() *Service {
+	base := shared.New(shared.Deps{})
 	return New(Dependencies{Base: base, CursorSealer: paginationtest.NewSealer()})
 }

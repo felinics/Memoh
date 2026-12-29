@@ -332,9 +332,6 @@ func (h *Handler) authorize(ctx context.Context, workspace public.WorkspaceID, a
 		return record, public.ErrUnsupported
 	}
 	base := h.base
-	if err := base.Enabled(ctx, access.Tenant); err != nil {
-		return record, err
-	}
 	err := base.AccessTx(ctx, access.Tenant, func(c context.Context, tx db.Tx) error {
 		var err error
 		record, err = base.ClientWorkspaceAccess(c, tx, workspace, access)
@@ -343,14 +340,14 @@ func (h *Handler) authorize(ctx context.Context, workspace public.WorkspaceID, a
 	if err != nil {
 		return record, err
 	}
-	return record, base.Enabled(ctx, access.Tenant)
+	return record, nil
 }
 
 // The probe may have waited on another holder. Verify the original member,
 // registration and connection again before returning any capabilities.
 func (h *Handler) checkTarget(ctx context.Context, target shared.Machine, access shared.ForwardAccess) error {
 	base := h.base
-	err := base.WithLockedActiveWorkspace(ctx, access.Tenant, target.Workspace, access.Scope, func(c context.Context, tx db.Tx, record domain.Registration) error {
+	return base.WithLockedActiveWorkspace(ctx, access.Tenant, target.Workspace, access.Scope, func(c context.Context, tx db.Tx, record domain.Registration) error {
 		active, err := base.LockMachineTarget(c, tx, record, target, access)
 		if err != nil {
 			return err
@@ -360,10 +357,6 @@ func (h *Handler) checkTarget(ctx context.Context, target shared.Machine, access
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return base.Enabled(ctx, access.Tenant)
 }
 
 func capabilities(env public.EnvironmentInfo) sessionpub.WorkspaceCapabilities {

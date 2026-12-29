@@ -19,7 +19,6 @@ import (
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -50,9 +49,6 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 		cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
 		cfg.IAM.Admission.OpenSignup = true
 	}))
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
-		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}}, nil)
 	owner := func(name string) (*connect.Client, context.Context) {
 		t.Helper()
 		b := app.NewBrowser(t)
@@ -125,9 +121,6 @@ func TestWorkspaceRegistrationPagesStayWithinTenant(t *testing.T) {
 // Workspace credential against the assembled server.
 func TestWorkspaceCredentialThroughThePublicListener(t *testing.T) {
 	app := harness.StartOSSApp(t, harness.WithNoviceOSSDefaults(), harness.WithRedis(), harness.WithPlainHTTP())
-	app.Flags.ReplaceSnapshot(nil, []flags.ReleaseRule{{
-		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}}, nil)
 	browser := app.NewBrowser(t)
 	tenant := registerPasswordUser(t, browser, "workspace-owner@example.com", selfHostInitialPassword, "Workspace Owner", "").GetActiveTenantId()
 	ownerRPC := rpckit.NewClient(browser.Client, app.Public.URL)

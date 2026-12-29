@@ -57,7 +57,7 @@ func TestStopCommittedBeforeRevocationWithholdsReceipt(t *testing.T) {
 	terminals := &stopTerminals{}
 	terminals.rec = TerminalRecord{Execution: attempt, State: TerminalRunning}
 	tx := &stopAccessTx{}
-	s := processWithoutStore(true)
+	s := processWithoutStore()
 	s.Tx, s.Store, s.terminals = tx, &store.Store{}, terminals
 	var sends int
 	s.daemon = clientStopDaemon{kill: func(_ context.Context, req KillRequest) {

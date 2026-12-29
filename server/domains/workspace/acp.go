@@ -24,9 +24,6 @@ func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (se
 		return nil, shared.Forbidden()
 	}
 	base := m.processes.Base
-	if err := base.Enabled(ctx, req.TenantID); err != nil {
-		return nil, err
-	}
 	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: req.ActorID}
 	var reg domain.Registration
 	if err := base.AccessTx(ctx, req.TenantID, func(txCtx context.Context, tx db.Tx) error {

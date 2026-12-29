@@ -42,9 +42,6 @@ func (b *Base) ActiveRegistration(ctx context.Context, tenant uuid.UUID, id publ
 	if id.IsZero() {
 		return domain.Registration{}, Forbidden()
 	}
-	if err := b.Enabled(ctx, tenant); err != nil {
-		return domain.Registration{}, err
-	}
 	var record domain.Registration
 	err := b.AccessTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
 		var err error

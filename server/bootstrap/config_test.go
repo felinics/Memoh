@@ -325,7 +325,6 @@ func TestSecurityConfigHKDFDerivationPrecedenceAndTransportMode(t *testing.T) {
 func TestStandaloneWorkspaceWithoutForwardingKey(t *testing.T) {
 	t.Parallel()
 	cfg := StandaloneConfig{AllInOneConfig: loadHardenedNonDevAllInOneConfig(t)}
-	cfg.Workspace.EnabledTenantIDs = []string{iampub.NewTenantID().String()}
 	if !cfg.Security.SecretKey.IsEmpty() || cfg.Security.WorkspaceForwarding.IsConfigured() {
 		t.Fatal("expected neither a master secret nor a forwarding key")
 	}

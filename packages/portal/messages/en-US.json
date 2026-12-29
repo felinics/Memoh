@@ -75,7 +75,6 @@
   "workspace_disabled": "Workspace disabled",
   "workspace_offline": "No active connection",
   "workspace_unsupported": "Interactive terminal unavailable",
-  "workspace_feature_disabled": "Workspace access is off for this team.",
   "workspace_hint": "Runs a single script in a 24×80 PTY as the remote machine’s user. To open an existing terminal, enter its execution ID (starts with exec_).",
   "workspace_start": "Run script",
   "workspace_execution_id": "Execution ID",

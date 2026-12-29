@@ -173,9 +173,6 @@ func (w *workspaceHandle) probeMachine(ctx context.Context, link shared.MachineR
 	if target.Workspace != w.id || target.Tenant != w.tenant {
 		return shared.Machine{}, shared.Forbidden()
 	}
-	if err = w.service.Enabled(ctx, w.tenant); err != nil {
-		return shared.Machine{}, err
-	}
 	err = w.service.AccessTx(ctx, w.tenant, func(c context.Context, r db.Tx) error {
 		if e := w.authorizeTx(c, r); e != nil {
 			return e
@@ -355,7 +352,7 @@ func startError(err error) error {
 		return public.ErrUnsupported
 	case hasCode(err, public.CodeInvalidInput):
 		return fmt.Errorf("%w: %w", public.ErrStartFailed, err)
-	case hasCode(err, public.CodeFeatureBlocked), hasCode(err, authctx.CodeForbidden), hasCode(err, public.CodeWorkspaceDisabled), hasCode(err, public.CodeNotFound):
+	case hasCode(err, authctx.CodeForbidden), hasCode(err, public.CodeWorkspaceDisabled), hasCode(err, public.CodeNotFound):
 		return err
 	default:
 		return errors.Join(public.ErrOutcomeUnknown, err)

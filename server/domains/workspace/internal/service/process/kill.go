@@ -79,9 +79,6 @@ func (w *workspaceHandle) authorizeSource(ctx context.Context, credential domain
 		return err
 	}
 	s := w.service
-	if err = s.Enabled(ctx, w.tenant); err != nil {
-		return err
-	}
 	access := shared.ForwardAccess{Tenant: w.tenant, Principal: w.principal, Scope: scope, Revision: w.revision}
 	return s.WithLockedActiveWorkspace(ctx, w.tenant, w.id, scope, func(c context.Context, tx db.Tx, record domain.Registration) error {
 		if e := w.run.BindRegistration(record.AccessRevision); e != nil {

@@ -129,7 +129,7 @@ func formatWorkspaceConnectError(err error) string {
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		switch ae.Kind {
 		case apperr.KindPermissionDenied:
-			return "Workspaces are disabled or you do not have permission to connect a device in this team."
+			return "You do not have permission to connect a device in this team."
 		case apperr.KindInvalidInput:
 			return ae.Message
 		case apperr.KindResourceExhausted, apperr.KindRateLimited:

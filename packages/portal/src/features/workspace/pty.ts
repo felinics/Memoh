@@ -96,9 +96,7 @@ export function accessLost(api: MemohApiError) {
     api.kind === 'permission_denied' ||
     api.kind === 'unauthenticated' ||
     api.kind === 'not_found' ||
-    ['workspace.access_revoked', 'workspace.feature_disabled', 'workspace.disabled', 'workspace.not_found'].includes(
-      api.code,
-    )
+    ['workspace.access_revoked', 'workspace.disabled', 'workspace.not_found'].includes(api.code)
   );
 }
 

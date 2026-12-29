@@ -80,7 +80,7 @@ func TestNothingIsSentAfterTheConnectionReturned(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	execution := f.launchExecution(t, tenantID, w.ID, domain.NewExecutionID())
 	exits := slowExits{api: f.svc, started: make(chan struct{}), release: make(chan struct{})}
-	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store, Flags: enabledFlags()}), f.events)
+	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
 	server := connect.NewServer()
 	linkSvc := link.NewService(allocator, exits, nil, link.Timing{})
 	linkSvc.TerminalsEnabled = true

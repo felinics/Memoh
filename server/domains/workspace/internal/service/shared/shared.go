@@ -14,11 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
-
-// FlagEnabled gates all workspace domain operations and defaults to disabled.
-const FlagEnabled = "workspace.enabled"
 
 // Deps carries the collaborators every workspace feature needs.
 type Deps struct {
@@ -26,18 +22,16 @@ type Deps struct {
 	Members  spi.MemberReader
 	TenantTx db.TenantTransactor
 	Store    *store.Store
-	Flags    flags.Evaluator
 	Logger   *slog.Logger
 	Now      func() time.Time
 }
 
-// Base provides transactions, the enabled check, and shared collaborators.
+// Base provides transactions and shared collaborators.
 type Base struct {
 	Events  events.Publisher
 	Members spi.MemberReader
 	Tx      db.TenantTransactor
 	Store   *store.Store
-	Flags   flags.Evaluator
 	Logger  *slog.Logger
 	Now     func() time.Time
 }
@@ -52,15 +46,7 @@ func New(deps Deps) *Base {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Base{Events: deps.Events, Members: deps.Members, Tx: deps.TenantTx, Store: deps.Store, Flags: deps.Flags, Logger: logger, Now: now}
-}
-
-// Enabled rejects the request when the workspace feature flag is off.
-func (b *Base) Enabled(ctx context.Context, tenantID uuid.UUID) error {
-	if b.Flags == nil || !b.Flags.IsReleaseEnabled(ctx, FlagEnabled, tenantID, false) {
-		return apperr.New(apperr.KindPermissionDenied, public.CodeFeatureBlocked, "workspace is currently disabled")
-	}
-	return nil
+	return &Base{Events: deps.Events, Members: deps.Members, Tx: deps.TenantTx, Store: deps.Store, Logger: logger, Now: now}
 }
 
 // PublishResult gives each outcome change its own event ID. Loss and

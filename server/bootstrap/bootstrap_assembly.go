@@ -396,10 +396,7 @@ func assembleCore(cfgs coreConfigs, deps InfraDeps, ext Extension) (coreAssembly
 	}
 	infra := resolveCoreInfra(deps)
 	txPublisher, publisher := initCoreEventPublisher(deps)
-	flagReg, ownsFlagReg, flagStore, flagEval, err := initCoreFlags(cfgs, deps)
-	if err != nil {
-		return coreAssembly{}, Overlay{}, err
-	}
+	flagReg, ownsFlagReg, flagStore, flagEval := initCoreFlags(deps)
 	breakerReg, ownsBreakerReg := initCoreBreakers(deps, flagEval)
 	localeMatcher := BuildLocaleMatcher(cfgs.i18n)
 	notifMod, workspaceMod, sessionMod, iamMod, overlay, closeIAMAvatarStorage, err := buildCoreDomainModules(
@@ -451,7 +448,7 @@ func buildCoreDomainModules(
 	var workspaceMod *workspace.Module
 	var sessionMod *agentsession.Module
 	if !cfgs.includeWorkers {
-		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, publisher, flagEval, cursorSealer)
+		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, publisher, cursorSealer)
 	}
 	if err == nil && workspaceMod != nil {
 		sessionMod, err = buildAgentSession(cfgs, deps, cursorSealer, ext.AgentSession, workspaceMod)
@@ -508,7 +505,7 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 
 // Retention needs a worker pool for both the system read and the tenant delete.
 // Only the API can settle unclaimed registrations and publish their results.
-func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.TenantReader, publisher events.Publisher, flagEval flags.Evaluator, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
+func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.TenantReader, publisher events.Publisher, cursorSealer *pagination.Sealer) (*workspace.Module, error) {
 	keyring, err := cfgs.security.WorkspaceForwarding.BuildKeyring()
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: build workspace forwarding keyring: %w", err)
@@ -522,7 +519,7 @@ func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.Tena
 		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
 		Pool: deps.Pool, Tenants: tenants,
 		CredentialEnvironment: cfgs.iam.CredentialEnvironment, PublicBaseURL: publicBaseURL, Events: publisher,
-		Keyring: keyring, CursorSealer: cursorSealer, Flags: flagEval, Logger: deps.Logger, Now: deps.Now,
+		Keyring: keyring, CursorSealer: cursorSealer, Logger: deps.Logger, Now: deps.Now,
 	})
 }
 
@@ -666,7 +663,7 @@ func initCoreEventPublisher(deps InfraDeps) (*events.TxPublisher, events.Publish
 	return txPub, txPub
 }
 
-func initCoreFlags(cfgs coreConfigs, deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator, error) {
+func initCoreFlags(deps InfraDeps) (*flags.Registry, bool, *flags.Store, flags.Evaluator) {
 	owns := false
 	flagReg := deps.FlagRegistry
 	flagStore := deps.FlagStore
@@ -682,14 +679,10 @@ func initCoreFlags(cfgs coreConfigs, deps InfraDeps) (*flags.Registry, bool, *fl
 		flagEval = flagStore
 	}
 	if flagEval == nil {
-		releases, err := cfgs.workspace.StandaloneReleases()
-		if err != nil {
-			return nil, false, nil, nil, fmt.Errorf("bootstrap: build standalone workspace release flags: %w", err)
-		}
-		flagStore = flags.NewStoreWithRegistry(flagReg, nil, releases, nil)
+		flagStore = flags.NewStoreWithRegistry(flagReg, nil, nil, nil)
 		flagEval = flagStore
 	}
-	return flagReg, owns, flagStore, flagEval, nil
+	return flagReg, owns, flagStore, flagEval
 }
 
 func initCoreBreakers(deps InfraDeps, flagEval flags.Evaluator) (*circuitbreaker.Registry, bool) {

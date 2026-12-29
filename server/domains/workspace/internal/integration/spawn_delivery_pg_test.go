@@ -121,7 +121,7 @@ func TestConcurrentLaunchesOfOneExecutionSendOnlyOnce(t *testing.T) {
 	in := service.LaunchInput{TenantID: p.tenantID, WorkspaceID: p.ID, ExecutionID: domain.NewExecutionID(), Script: "once"}
 	second := p.fixture
 	second.daemon = &fakeDaemon{pty: true, bootSequence: p.daemon.bootSequence, epoch: p.daemon.epoch, credentials: p.daemon.credentials}
-	second.svc = second.withFlags(enabledFlags())
+	second.svc = second.buildAPI()
 	started, release := make(chan struct{}), make(chan struct{})
 	p.daemon.onBoot = func() { close(started); <-release }
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

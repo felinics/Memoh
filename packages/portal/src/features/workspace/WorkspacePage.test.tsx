@@ -491,7 +491,6 @@ describe('Workspace terminal', () => {
       'membership removed',
       'user suspended',
       'suspended',
-      'feature disabled',
       'user changed',
       'tenant changed',
     ])('destroys the active terminal when access is lost: %s', async (reason) => {
@@ -509,11 +508,7 @@ describe('Workspace terminal', () => {
         vi.mocked(tenantClient.getCurrentTenant).mockRejectedValueOnce(new TypeError('network lost'));
         await act(() => queryClient.refetchQueries(accessQuery));
         await screen.findByText(warning);
-        if (reason === 'feature disabled') {
-          vi.mocked(siteClient.getSiteMeta).mockResolvedValue(create(GetSiteMetaResponseSchema));
-          await act(() => queryClient.refetchQueries({ queryKey: portalQueryKeys.siteMeta }));
-          await screen.findByText(m.workspace_feature_disabled());
-        } else if (reason === 'membership removed' || reason === 'user suspended') {
+        if (reason === 'membership removed' || reason === 'user suspended') {
           const member = { ...identity, role: 'MEMBER', userStatus: 'SUSPENDED' };
           vi.mocked(tenantClient.listMyTenants).mockResolvedValue(
             create(ListMyTenantsResponseSchema, { items: reason === 'membership removed' ? [] : [{ tenant, member }] }),

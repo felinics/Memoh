@@ -18,7 +18,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 type releasePeer struct {
@@ -55,7 +54,7 @@ func TestClientReleaseRequiresVerifiedIdentityAndProtocol(t *testing.T) {
 	}{
 		{authctx.CredentialTenantAPIKey, protocolVersion, authctx.CodeForbidden},
 		{authctx.CredentialMachine, protocolVersion - 1, public.CodeProtocolUnsupported},
-		{authctx.CredentialMachine, protocolVersion, public.CodeFeatureBlocked},
+		{authctx.CredentialMachine, protocolVersion, public.CodeStoreFailed},
 	} {
 		ctx := authctxtest.WithMachine(t.Context(), uuid.NewV7(), uuid.NewV7(), tc.kind, public.PermConnect)
 		got, err := s.GetIdentity(ctx, &linkv1.GetIdentityRequest{MinProtocolVersion: uint32(tc.version), ProtocolVersion: tc.version})
@@ -67,9 +66,7 @@ func TestClientReleaseRequiresVerifiedIdentityAndProtocol(t *testing.T) {
 
 func TestOutdatedHandshakeEndsWithoutAssignment(t *testing.T) {
 	t.Parallel()
-	base := shared.New(shared.Deps{Flags: flags.NewStore(nil, []flags.ReleaseRule{{
-		Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}})})
+	base := shared.New(shared.Deps{})
 	s := NewService(connection.New(base, nil), nil, nil, Timing{})
 	credential := domain.NewCredentialID()
 	if s.requiredRelease(credential, 0) != 0 {

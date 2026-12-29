@@ -59,9 +59,6 @@ func (h *Handler) authorizeWorkspace(ctx context.Context, workspace public.Works
 		return record, public.ErrUnsupported
 	}
 	base := h.base
-	if err := base.Enabled(ctx, access.Tenant); err != nil {
-		return record, err
-	}
 	err := base.AccessTx(ctx, access.Tenant, func(c context.Context, tx db.Tx) error {
 		var txErr error
 		record, txErr = base.ClientWorkspaceAccess(c, tx, workspace, access)
@@ -70,7 +67,7 @@ func (h *Handler) authorizeWorkspace(ctx context.Context, workspace public.Works
 	if err != nil {
 		return record, err
 	}
-	return record, base.Enabled(ctx, access.Tenant)
+	return record, nil
 }
 
 // waitForReplacement waits briefly for an active workspace connection generation

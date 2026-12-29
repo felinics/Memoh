@@ -24,7 +24,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 )
 
@@ -52,7 +51,7 @@ func TestWorkspaceDoesNotScanTenantsAtStartup(t *testing.T) {
 			if reader != tc.deps.SystemReader {
 				t.Fatal("unexpected system reader selection")
 			}
-			mod, err := resolveWorkspaceModule(coreConfigs{}, tc.deps, &liveIAMPort{}, events.NewTxPublisher(nil), flags.NewStore(nil, nil), nil)
+			mod, err := resolveWorkspaceModule(coreConfigs{}, tc.deps, &liveIAMPort{}, events.NewTxPublisher(nil), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

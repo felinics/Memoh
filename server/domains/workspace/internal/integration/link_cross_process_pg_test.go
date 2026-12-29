@@ -39,7 +39,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -171,9 +170,8 @@ func (c callerConfig) call(t *testing.T) {
 	}
 	database := dbtest.TestDatabase{App: c.AppDSN}
 	app := database.OpenRolePool(t, dbtest.RoleAppTenant, 2)
-	flagsStore := flags.NewStore(nil, []flags.ReleaseRule{{Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints}})
 	peer := &observedPeer{HolderServiceClient: c.client(t)}
-	base := shared.New(shared.Deps{Members: newActiveTenants(), TenantTx: app, Store: store.New(), Flags: flagsStore})
+	base := shared.New(shared.Deps{Members: newActiveTenants(), TenantTx: app, Store: store.New()})
 	table := routing.Table{Client: client}
 	forwarder := &link.Forwarder{
 		Base: base, Keyring: keys, RouteCurrent: table.Current,

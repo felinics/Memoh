@@ -286,7 +286,6 @@ const OSS_ERROR_CODE_GETTERS: Readonly<Record<string, MessageGetter>> = {
   'notifications.inbox_item_not_found': (m) => m.error_code_notifications_inbox_item_not_found(),
   'notifications.mandatory_category': (m) => m.error_code_notifications_mandatory_category(),
   'notifications.precondition_failed': (m) => m.error_code_notifications_precondition_failed(),
-  'workspace.feature_disabled': (m) => m.workspace_feature_disabled(),
   'workspace.disabled': (m) => m.workspace_disabled(),
   'workspace.offline': (m) => m.workspace_offline(),
   'workspace.access_revoked': (m) => m.error_kind_permission_denied(),

@@ -74,9 +74,6 @@ func New(deps Dependencies) *Service {
 
 // RegisterMachine creates a registration for a user machine.
 func (s *Service) RegisterMachine(ctx context.Context, in RegisterMachineInput) (domain.WorkspaceInfo, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.WorkspaceInfo{}, err
-	}
 	candidate, err := domain.NewRegistration(in.TenantID, in.Name, s.Now())
 	if err != nil {
 		return domain.WorkspaceInfo{}, err
@@ -131,9 +128,6 @@ func (s *Service) ListWorkspaces(ctx context.Context, size int32, token string) 
 	if err != nil {
 		return page, err
 	}
-	if err = s.Enabled(ctx, ac.TenantID); err != nil {
-		return page, err
-	}
 	size, err = pagination.ValidatePageSize(size, pagination.DefaultPageSize, pagination.MaxPageSize)
 	if err != nil {
 		return page, err
@@ -182,9 +176,6 @@ func (s *Service) ListWorkspaces(ctx context.Context, size int32, token string) 
 }
 
 func (s *Service) readWorkspace(ctx context.Context, in GetWorkspaceInput) (domain.Registration, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return domain.Registration{}, err
-	}
 	caller, err := shared.Caller(ctx, in.TenantID)
 	if err != nil {
 		return domain.Registration{}, err
@@ -261,9 +252,6 @@ func (s *Service) canObserve(record domain.Registration) bool {
 // Discovery runs outside both transactions. Even a failed or empty observation
 // must not deliver a stale registration or cursor after membership is revoked.
 func (s *Service) describePage(ctx context.Context, tenant uuid.UUID, records []domain.Registration, targets map[public.WorkspaceID]shared.Machine) ([]domain.WorkspaceInfo, error) {
-	if err := s.Enabled(ctx, tenant); err != nil {
-		return nil, err
-	}
 	caller, err := shared.Caller(ctx, tenant)
 	if err != nil {
 		return nil, err

@@ -6,14 +6,12 @@ import (
 	"testing"
 	"uuid"
 
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 func newTestModule(t *testing.T, cfg workspace.Config, deps workspace.Dependencies) *workspace.Module {
@@ -30,7 +28,7 @@ func newTestModule(t *testing.T, cfg workspace.Config, deps workspace.Dependenci
 	return mod
 }
 
-func TestModuleContractAndDefaultDisabledFlag(t *testing.T) {
+func TestModuleContract(t *testing.T) {
 	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
 	if mod.API() == nil {
 		t.Fatal("expected non-nil API")
@@ -43,14 +41,6 @@ func TestModuleContractAndDefaultDisabledFlag(t *testing.T) {
 		if _, ok := contract.MethodByName(method.Name); !ok {
 			t.Errorf("execution API also exposes %s", method.Name)
 		}
-	}
-	registry := flags.NewRegistry()
-	if err := mod.RegisterFlags(registry); err != nil {
-		t.Fatalf("RegisterFlags: %v", err)
-	}
-	definition, ok := registry.LookupRelease("workspace.enabled")
-	if !ok || definition.DefaultEnabled {
-		t.Fatalf("workspace.enabled definition = (%+v, %v), want registered and disabled", definition, ok)
 	}
 }
 
@@ -69,13 +59,10 @@ func TestWorkspaceRolesShareUseButNotDaemonAccess(t *testing.T) {
 	}
 }
 
-func TestModuleCredentialAuthenticatorMatchesAndConfigFallbackFlags(t *testing.T) {
+func TestModuleCredentialAuthenticatorMatches(t *testing.T) {
 	t.Parallel()
-	enabledTenant := uuid.NewV7()
-	blockedTenant := uuid.NewV7()
-	mod := newTestModule(t, workspace.Config{
-		EnabledTenantIDs: []string{iampub.FormatTenantID(enabledTenant)},
-	}, workspace.Dependencies{})
+	tenant := uuid.NewV7()
+	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
 
 	auth := mod.CredentialAuthenticator()
 	if auth == nil {
@@ -96,13 +83,8 @@ func TestModuleCredentialAuthenticatorMatchesAndConfigFallbackFlags(t *testing.T
 		t.Fatal("expected non-workspace token not to match")
 	}
 
-	// Blocked tenant fails closed on the feature flag before touching the store.
-	blockedCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), blockedTenant, public.PermUse)
-	_, err = mod.API().Open(blockedCtx, public.NewWorkspaceID())
-	_ = apperrtest.RequireCode(t, err, public.CodeFeatureBlocked)
-
-	// Enabled tenant passes the Config fallback flag check and fails only on missing DB dependency.
-	enabledCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), enabledTenant, public.PermUse)
-	_, err = mod.API().Open(enabledCtx, public.NewWorkspaceID())
+	// Authorized tenant member reaches persistence directly and fails only on missing DB dependency.
+	memberCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermUse)
+	_, err = mod.API().Open(memberCtx, public.NewWorkspaceID())
 	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
 }

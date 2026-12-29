@@ -67,7 +67,6 @@ Resolve context reads from the session binding, never a worker-supplied path. Ke
 
 ## Tenant membership and lock order
 
-- `workspace.enabled` gates access. The standalone server uses an explicit tenant list. A flag never grants permissions.
 - Every active member can use and manage every workspace in the tenant. Do not store an owner or per-workspace grants.
 - Require `REQUIRED`, `TENANT`, and `workspace:use` (`public.PermUse`) for all customer Workspace RPCs except `WorkspacePairingService`'s public anonymous onboarding endpoints (`RedeemConnectToken`, `StartPairing`, `PollPairing`, and `CancelPairing`), which reject identified non-anonymous callers and invalid bearer headers and return `no-store`. Preserve each method's `allow_machine` rule (`CreateConnectToken` and `GetConnectStatus` allow both login sessions and machine tokens with `workspace:use`). Require a login session to change existing registrations, manage machine credentials, or inspect, approve, and deny legacy pairings.
 - Intersect personal token scopes with the holder's current permissions and tenant key scopes with the issuer's. Recheck membership on every page, operation, and delivery. Losing membership blocks that caller, not the shared machine credential.

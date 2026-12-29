@@ -66,9 +66,6 @@ func LockDaemon(ctx context.Context, tx db.Tx, base *shared.Base, tenant uuid.UU
 // epoch for the connection, both assigned in one tenant transaction. The
 // source must be active and bound to the claimed Workspace.
 func (s *Service) Allocate(ctx context.Context, in AllocateInput) (Assignment, error) {
-	if err := s.Enabled(ctx, in.TenantID); err != nil {
-		return Assignment{}, err
-	}
 	var allocated store.DaemonAssignment
 	identity := Identity{TenantID: in.TenantID, WorkspaceID: in.WorkspaceID}
 	err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
@@ -92,9 +89,6 @@ func (s *Service) Allocate(ctx context.Context, in AllocateInput) (Assignment, e
 
 // Identify returns the identity of the verified connection source.
 func (s *Service) Identify(ctx context.Context, tenantID uuid.UUID, credentialID domain.CredentialID) (Identity, error) {
-	if err := s.Enabled(ctx, tenantID); err != nil {
-		return Identity{}, err
-	}
 	identity := Identity{TenantID: tenantID}
 	err := s.WriteTx(ctx, tenantID, func(txCtx context.Context, tx db.Tx) error {
 		var err error

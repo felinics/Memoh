@@ -37,14 +37,14 @@ func (f *Files) sendPatch(ctx context.Context, target shared.Machine, req Reques
 	r, err := f.link.FileCall(ctx, target, req)
 	result, replyErr := r.patchReply(string(req.Data), err)
 	if isOfflineBeforeDispatch(replyErr) {
-		if f.base.Enabled(ctx, f.tenant) != nil || (verify != nil && verify(ctx) != nil) || ctx.Err() != nil {
+		if (verify != nil && verify(ctx) != nil) || ctx.Err() != nil {
 			return Result{}, public.ErrOutcomeUnknown
 		}
 		return Result{}, replyErr
 	}
 	// Keep the exact target through delivery. A stale reply proves neither
 	// failure nor that no edits were made. Check the lease after lock waits.
-	if f.checkActive(ctx, target, &req, scope, principal) != nil || f.base.Enabled(ctx, f.tenant) != nil ||
+	if f.checkActive(ctx, target, &req, scope, principal) != nil ||
 		(verify != nil && verify(ctx) != nil) || ctx.Err() != nil {
 		return Result{}, public.ErrOutcomeUnknown
 	}

@@ -41,7 +41,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -509,9 +508,6 @@ func observeWorkspaceOperation(t *testing.T, connector *harness.OSSApp, browser 
 func workspaceOperationHost(t *testing.T, stack harness.Stack, role bootstrap.Extension) *harness.OSSApp {
 	t.Helper()
 	deps := harness.OpenAPI(t, stack.API)
-	deps.FlagStore = flags.NewStore(nil, []flags.ReleaseRule{{
-		Key: "workspace.enabled", Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-	}})
 	asm, err := bootstrap.AssembleWithExtension(stack.API, deps, role)
 	if err != nil {
 		t.Fatal(err)

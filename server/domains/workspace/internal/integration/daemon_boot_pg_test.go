@@ -25,7 +25,7 @@ func TestDaemonBootAllocationIsStablePerInstanceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.registerWorkspace(t, tenantID)
-	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store, Flags: enabledFlags()}), f.events)
+	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
 	allocate := func(instanceID string) (connection.Assignment, error) {
 		return allocator.Allocate(ctx, connection.AllocateInput{TenantID: tenantID, CredentialID: w.credentialID, WorkspaceID: w.ID, InstanceID: instanceID})
 	}
@@ -101,7 +101,7 @@ func TestAllocateAndUpgradeFollowRegistrationCredentialRuntimeLockOrder(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(rawPool.Close)
-	svc := connection.New(shared.New(shared.Deps{Members: p.tenants, TenantTx: db.NewPool(rawPool), Store: p.store, Flags: enabledFlags()}), p.events)
+	svc := connection.New(shared.New(shared.Deps{Members: p.tenants, TenantTx: db.NewPool(rawPool), Store: p.store}), p.events)
 
 	in := connection.AllocateInput{TenantID: p.tenantID, CredentialID: p.credentialID, WorkspaceID: p.ID, InstanceID: "first"}
 	if _, err = svc.Allocate(ctx, in); err != nil {

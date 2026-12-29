@@ -24,7 +24,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -36,9 +35,7 @@ const testPairingTokenPrefix = "mc_wk_test_ABCDEF"
 func newPairingEdgeClient(t *testing.T, auth httpkit.Authenticator) workspacev1connect.WorkspacePairingServiceClient {
 	t.Helper()
 	svc := pairing.New(
-		shared.New(shared.Deps{Flags: flags.NewStore(nil, []flags.ReleaseRule{{
-			Key: shared.FlagEnabled, Scope: flags.ScopeTenant, Enabled: true, RolloutBasisPt: flags.MaxRolloutBasisPoints,
-		}})}),
+		shared.New(shared.Deps{}),
 		nil,
 		"test",
 		redistest.NewFakeRateLimiter(true),

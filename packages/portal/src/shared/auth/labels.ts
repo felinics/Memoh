@@ -13,7 +13,6 @@ import {
   FEATURE_IAM_PASSKEY,
   FEATURE_IAM_TOTP,
   FEATURE_NOTIFICATIONS_IN_APP,
-  FEATURE_WORKSPACE,
 } from './capabilities';
 
 function humanizeWireToken(raw: string): string {
@@ -120,7 +119,7 @@ export function formatSiteFeatureLabel(feature: string, m: PortalMessages): stri
       return m.about_feature_iam_totp();
     case FEATURE_NOTIFICATIONS_IN_APP:
       return m.about_feature_notifications_in_app();
-    case FEATURE_WORKSPACE:
+    case 'workspace':
       return m.credential_scopeGroup_workspace();
     default:
       return humanizeWireToken(feature) || feature;

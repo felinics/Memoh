@@ -10,8 +10,6 @@ const (
 	CodeNotFound = "workspace.not_found"
 	// CodeConflict indicates a workspace resource uniqueness conflict.
 	CodeConflict = "workspace.conflict"
-	// CodeFeatureBlocked indicates that workspace.enabled is off.
-	CodeFeatureBlocked = "workspace.feature_disabled"
 	// CodeStoreFailed indicates a workspace persistence failure.
 	CodeStoreFailed = "workspace.store_failed"
 	// CodeOutputLost means a requested output range is no longer available.

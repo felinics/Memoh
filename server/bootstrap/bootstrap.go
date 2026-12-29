@@ -198,8 +198,7 @@ func Assemble(cfg APIConfig, deps InfraDeps) (*Assembly, error) {
 	return AssembleWithExtension(cfg, deps, Extension{})
 }
 
-// AssembleStandalone constructs an API assembly for the standalone memoh-oss binary,
-// applying static workspace tenant opt-in releases inside bootstrap.
+// AssembleStandalone constructs an API assembly for the standalone memoh-oss binary.
 func AssembleStandalone(cfg StandaloneConfig, deps InfraDeps) (*Assembly, error) {
 	if err := cfg.Workspace.Validate(); err != nil {
 		return nil, err

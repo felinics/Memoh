@@ -22,7 +22,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
-	"github.com/felinics/memoh/v2/server/kernel/flags"
 )
 
 func TestIssuedCredentialAuthenticatesAsItsWorkspaceCredential(t *testing.T) {
@@ -239,23 +238,11 @@ func TestRevocationRollsBackWhenAnEventCannotBePublished(t *testing.T) {
 	}
 }
 
-func TestRevocationWorksWhileTheFeatureIsDisabled(t *testing.T) {
-	t.Parallel()
-	f, tenantID := newFixture(t), uuid.NewV7()
-	w := f.createWorkspace(t, tenantID)
-	disabled := f.withFlags(flags.NewStore(nil, nil))
-	_, err := disabled.IssueCredential(tenantMember(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
-	_ = apperrtest.RequireCode(t, err, public.CodeFeatureBlocked)
-	if _, err := disabled.RevokeCredential(tenantMember(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
-		t.Fatalf("RevokeCredential: %v", err)
-	}
-}
-
 func TestAllocateRequiresAnActiveCredentialBoundToTheWorkspace(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w, other := f.createWorkspace(t, tenantID), f.createWorkspace(t, tenantID)
-	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store, Flags: enabledFlags()}), f.events)
+	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
 	input := connection.AllocateInput{TenantID: tenantID, CredentialID: w.credentialID, WorkspaceID: other.ID, InstanceID: "instance"}
 	_, err := allocator.Allocate(t.Context(), input)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeWorkspaceMismatch)
