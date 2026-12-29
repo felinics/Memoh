@@ -218,12 +218,18 @@ func (s *Store) SetConversationArchived(ctx context.Context, tx db.Tx, tenant, a
 	if actor == uuid.Nil() || conversation == uuid.Nil() {
 		return invalidField("conversation_id", apperr.ViolationRequired, "conversation and owner are required")
 	}
+	conn := raw.UnwrapTx(tx)
+	if archived {
+		if err := s.ensureConversationArchivable(ctx, conn, tenant, actor, conversation, id); err != nil {
+			return err
+		}
+	}
 	ts := resolveTimestamp(now)
 	var archivedAt *time.Time
 	if archived {
 		archivedAt = &ts
 	}
-	n, err := s.q.SetConversationArchived(ctx, raw.UnwrapTx(tx), sqlcgen.SetConversationArchivedParams{
+	n, err := s.q.SetConversationArchived(ctx, conn, sqlcgen.SetConversationArchivedParams{
 		TenantID: tenant, ID: id.UUID(), OwnerID: actor, ConversationID: conversation,
 		ArchivedAt: archivedAt, Now: ts,
 	})
@@ -232,6 +238,31 @@ func (s *Store) SetConversationArchived(ctx context.Context, tx db.Tx, tenant, a
 	}
 	if n == 0 {
 		return apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
+	}
+	return nil
+}
+
+func (s *Store) ensureConversationArchivable(ctx context.Context, conn pgx.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID) error {
+	if _, err := s.q.LockScheduleTarget(ctx, conn, sqlcgen.LockScheduleTargetParams{
+		TenantID: tenant, AgentSessionID: id.UUID(), OwnerID: actor, Conversation: conversation,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
+		}
+		return wrapStoreErr(ctx, err, "failed to lock conversation for archiving")
+	}
+	hasSchedules, err := s.q.HasSessionSchedules(ctx, conn, sqlcgen.HasSessionSchedulesParams{
+		TenantID: tenant, AgentSessionID: id.UUID(),
+	})
+	if err != nil {
+		return wrapStoreErr(ctx, err, "failed to check conversation schedules")
+	}
+	if hasSchedules {
+		return apperr.New(
+			apperr.KindPrecondition,
+			public.CodeScheduleArchiveConflict,
+			"cannot archive a conversation while it has schedules; delete all schedules first",
+		)
 	}
 	return nil
 }

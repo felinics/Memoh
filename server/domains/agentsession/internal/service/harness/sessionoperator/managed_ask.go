@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -304,10 +305,10 @@ func (s *Operator) managedAskResult(ctx context.Context, r db.Reader, session do
 	if err != nil {
 		return op.ManagedAskResult{}, err
 	}
-	return managedAskPage(snap.Entries, session.RevertClock, req.AskID, req.After)
+	return managedAskPage(session.ID, snap.Entries, session.RevertClock, req.AskID, req.After)
 }
 
-func managedAskPage(entries []domain.AskUserEntry, revision, id, after int64) (op.ManagedAskResult, error) {
+func managedAskPage(sessionID public.SessionID, entries []domain.AskUserEntry, revision, id, after int64) (op.ManagedAskResult, error) {
 	out := op.ManagedAskResult{RevertClock: revision}
 	for i := range entries {
 		entry := &entries[i]
@@ -316,7 +317,7 @@ func managedAskPage(entries []domain.AskUserEntry, revision, id, after int64) (o
 			entry.Status != domain.AskUserStatusPending && entry.Status != domain.AskUserStatusAnswered {
 			continue
 		}
-		item := projectManagedAskItem(entry)
+		item := projectManagedAskItem(sessionID, entry)
 		if id != 0 {
 			out.Items = []op.ManagedAskItem{item}
 			return out, nil
@@ -337,11 +338,16 @@ func managedAskPage(entries []domain.AskUserEntry, revision, id, after int64) (o
 	return out, nil
 }
 
-func projectManagedAskItem(entry *domain.AskUserEntry) op.ManagedAskItem {
+func projectManagedAskItem(sessionID public.SessionID, entry *domain.AskUserEntry) op.ManagedAskItem {
+	var resolvedEventID string
+	if ev, err := eventbuspub.AskAnswered(sessionID, entry.AskID); err == nil {
+		resolvedEventID = ev.String()
+	}
 	item := op.ManagedAskItem{
-		AskID:     entry.AskID,
-		Status:    string(entry.Status),
-		CreatedAt: entry.CreatedAt.UTC(),
+		AskID:           entry.AskID,
+		Status:          string(entry.Status),
+		ResolvedEventID: resolvedEventID,
+		CreatedAt:       entry.CreatedAt.UTC(),
 	}
 	var form op.AskForm
 	if len(entry.Questions) != 0 && json.Unmarshal(entry.Questions, &form) == nil && domain.ValidateAsk(form) == nil {

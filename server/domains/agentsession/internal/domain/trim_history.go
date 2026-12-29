@@ -34,6 +34,7 @@ type TrimHistoryItem struct {
 	StorageKeys map[int]string    `json:"storage_keys,omitzero"`
 	SourcePos   *ReplaySourcePos  `json:"source_pos,omitzero"`
 	ToolName    string            `json:"tool_name,omitzero"`
+	ToolTitle   string            `json:"tool_title,omitzero"`
 	Outcome     CompletionOutcome `json:"outcome,omitzero"`
 }
 
@@ -46,6 +47,7 @@ type ReplaySourcePos struct {
 	Kind        string `json:"kind"`
 	Group       string `json:"group,omitzero"`
 	ToolName    string `json:"tool_name,omitzero"`
+	ToolTitle   string `json:"tool_title,omitzero"`
 	InstanceID  string `json:"instance_id,omitzero"`
 }
 
@@ -94,15 +96,16 @@ func (h *TrimHistoryItem) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	var fields struct {
-		Parts  jsontext.Value `json:"parts"`
-		Text   jsontext.Value `json:"text"`
-		Source jsontext.Value `json:"source_pos"`
-		Keys   jsontext.Value `json:"storage_keys"`
+		Parts     jsontext.Value `json:"parts"`
+		Text      jsontext.Value `json:"text"`
+		Source    jsontext.Value `json:"source_pos"`
+		Keys      jsontext.Value `json:"storage_keys"`
+		ToolTitle jsontext.Value `json:"tool_title"`
 	}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if fields.Source.Kind() == 'n' || fields.Parts.Kind() == 'n' || fields.Text.Kind() == 'n' {
+	if fields.Source.Kind() == 'n' || fields.Parts.Kind() == 'n' || fields.Text.Kind() == 'n' || fields.ToolTitle.Kind() == 'n' {
 		return errors.New("null history member")
 	}
 	if fields.Keys != nil {
@@ -171,12 +174,9 @@ func (s ReplaySourcePos) validate() error {
 		return errors.New("invalid replay source coordinates")
 	}
 	if s.tool() {
-		if s.ToolName != "" && !IsPublicTrimTool(s.ToolName) {
-			return errors.New("invalid public tool name")
-		}
-		return nil
+		return s.validateToolIdentity()
 	}
-	if s.ToolName != "" || s.InstanceID != "" {
+	if s.ToolName != "" || s.ToolTitle != "" || s.InstanceID != "" {
 		return errors.New("unexpected tool identity")
 	}
 	switch s.Kind {
@@ -190,6 +190,22 @@ func (s ReplaySourcePos) validate() error {
 	default:
 		return errors.New("invalid replay source kind")
 	}
+}
+
+func (s ReplaySourcePos) validateToolIdentity() error {
+	if s.ToolName != "" && !IsPublicTrimTool(s.ToolName) {
+		return errors.New("invalid public tool name")
+	}
+	if s.ToolTitle == "" {
+		return nil
+	}
+	if s.ToolName == "" {
+		return errors.New("tool title requires tool name")
+	}
+	if title, err := ValidateToolTitle(s.ToolTitle); err != nil || title != s.ToolTitle {
+		return errors.New("invalid public tool title")
+	}
+	return nil
 }
 
 func (r *replaySources) add(s *ReplaySourcePos) error {
@@ -211,14 +227,30 @@ func (r *replaySources) add(s *ReplaySourcePos) error {
 		return errors.New("conflicting replay source group")
 	}
 	r.groups[pos] = s.Group
-	if s.InstanceID != "" {
-		prev, ok := r.tools[s.InstanceID]
-		if ok && (prev.Group != s.Group || prev.ToolName != "" && s.ToolName != "" && prev.ToolName != s.ToolName) {
-			return errors.New("conflicting tool source")
-		}
-		if !ok || prev.ToolName == "" {
-			r.tools[s.InstanceID] = *s
-		}
+	return r.addTool(s)
+}
+
+func (r *replaySources) addTool(s *ReplaySourcePos) error {
+	if s.InstanceID == "" {
+		return nil
+	}
+	prev, ok := r.tools[s.InstanceID]
+	if !ok {
+		r.tools[s.InstanceID] = *s
+		return nil
+	}
+	if prev.Group != s.Group ||
+		(prev.ToolName != "" && s.ToolName != "" && prev.ToolName != s.ToolName) ||
+		(prev.ToolTitle != "" && s.ToolTitle != "" && prev.ToolTitle != s.ToolTitle) {
+		return errors.New("conflicting tool source")
+	}
+	if prev.ToolName == "" {
+		r.tools[s.InstanceID] = *s
+		return nil
+	}
+	if prev.ToolTitle == "" && s.ToolTitle != "" {
+		prev.ToolTitle = s.ToolTitle
+		r.tools[s.InstanceID] = prev
 	}
 	return nil
 }
@@ -244,14 +276,16 @@ func (h TrimHistoryItem) Validate() error {
 		if err := s.validate(); err != nil {
 			return err
 		}
-		if s.Kind != h.Kind || s.ToolName != "" && s.ToolName != h.ToolName {
+		if s.Kind != h.Kind ||
+			s.ToolName != "" && s.ToolName != h.ToolName ||
+			s.ToolTitle != "" && s.ToolTitle != h.ToolTitle {
 			return errors.New("history source mismatch")
 		}
 	}
 	if h.Kind == string(CommitTypeWorkCompletedTool) {
 		return h.validateTool()
 	}
-	if h.ToolName != "" || h.Kind != PayloadTypeSubagentCompleted && h.Outcome != "" {
+	if h.ToolName != "" || h.ToolTitle != "" || h.Kind != PayloadTypeSubagentCompleted && h.Outcome != "" {
 		return errors.New("unexpected history metadata")
 	}
 	return h.validateContent()
@@ -260,6 +294,11 @@ func (h TrimHistoryItem) Validate() error {
 func (h TrimHistoryItem) validateTool() error {
 	if !IsPublicTrimTool(h.ToolName) || h.Text != "" || h.Parts != nil || h.StorageKeys != nil || h.Outcome != "" {
 		return errors.New("invalid tool intent")
+	}
+	if h.ToolTitle != "" {
+		if title, err := ValidateToolTitle(h.ToolTitle); err != nil || title != h.ToolTitle {
+			return errors.New("invalid tool title")
+		}
 	}
 	return nil
 }

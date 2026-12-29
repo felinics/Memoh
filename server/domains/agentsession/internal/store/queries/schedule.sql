@@ -1,8 +1,16 @@
 -- name: LockScheduleTarget :one
-SELECT revert_clock FROM public.agent_sessions
+SELECT revert_clock, archived_at FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(agent_session_id)
   AND actor_id = sqlc.arg(owner_id)::uuid AND conversation_id = sqlc.arg(conversation)::uuid
 FOR UPDATE;
+
+-- name: HasSessionSchedules :one
+SELECT EXISTS (
+    SELECT 1
+    FROM public.agent_session_schedules
+    WHERE tenant_id = sqlc.arg(tenant_id)
+      AND agent_session_id = sqlc.arg(agent_session_id)
+)::bool;
 
 -- name: GetScheduleReceipt :one
 SELECT intent_digest, result FROM public.agent_session_schedule_receipts

@@ -63,7 +63,14 @@ func (sh *agentCLIShell) checkQueries(parked *agent.ConversationState) {
 	sh.checkStatus(parked)
 	sh.checkHistory(parked.GetHeadCommitIndex())
 	sh.checkProviderCatalog()
-	if sh.output("spawn") != fmt.Sprintf(`{"status":"admitted","message_id":%q,"conversation_id":%q}`+"\n", sh.first, sh.spawned) {
+	spawn := RequireCompactJSON[struct {
+		Status            string `json:"status"`
+		MessageID         string `json:"message_id"`
+		ConversationID    string `json:"conversation_id"`
+		CompletionEventID string `json:"completion_event_id"`
+	}](t, sh.output("spawn"))
+	if spawn.Status != "admitted" || spawn.MessageID != sh.first || spawn.ConversationID != sh.spawned ||
+		!strings.HasPrefix(spawn.CompletionEventID, "session:asess_") || !strings.HasSuffix(spawn.CompletionEventID, ":complete") {
 		t.Fatal("unexpected independent conversation receipt")
 	}
 }
@@ -120,7 +127,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		}
 	}
 	want := []string{
-		"session list", "session spawn", "session submit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
+		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop",
 		"provider list", "provider get", "provider models list", "acp client list", "schedule create", "schedule list", "schedule update", "schedule delete",
 	}

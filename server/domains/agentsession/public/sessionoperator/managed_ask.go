@@ -46,6 +46,9 @@ type ManagedAskItem struct {
 	AskID int64
 	// Status is pending or answered.
 	Status string
+	// ResolvedEventID is the canonical dynamic event ID (ask:<session_id>:<ask_id>:answered)
+	// that can be passed to await_event.
+	ResolvedEventID string
 	// Form contains the validated questions when present.
 	Form *AskForm
 	// Response contains the validated answer with non-skipped secret answers redacted.

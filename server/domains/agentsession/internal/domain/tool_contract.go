@@ -86,6 +86,36 @@ func ToolTitleFromArguments(name string, raw jsontext.Value) string {
 	return fallback
 }
 
+// PublicTrimToolTitle extracts the validated public single-line title from a public tool's
+// arguments for trim compaction history, returning empty when absent or invalid.
+// It never inspects private payload fields such as script, patch, env, or stdin data.
+func PublicTrimToolTitle(name string, raw jsontext.Value) string {
+	if !IsPublicTrimTool(name) || len(raw) == 0 {
+		return ""
+	}
+	var fields struct {
+		Name    *string `json:"name"`
+		Message *string `json:"message"`
+	}
+	if json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	var candidate *string
+	if name == string(PendingCallKindAwaitEvent) {
+		candidate = fields.Message
+	} else if _, known := defaultNamedToolTitles[name]; known {
+		candidate = fields.Name
+	}
+	if candidate == nil {
+		return ""
+	}
+	title, err := ValidateToolTitle(*candidate)
+	if err != nil {
+		return ""
+	}
+	return title
+}
+
 func sanitizedTitlePtr(raw *string) (string, bool) {
 	if raw == nil || !IsValidToolTitle(*raw) {
 		return "", false

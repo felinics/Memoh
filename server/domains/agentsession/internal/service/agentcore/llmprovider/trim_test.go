@@ -172,18 +172,26 @@ func TestTrimResponsesAndToolBoundaries(t *testing.T) {
 		}
 	}
 	// Only CompletedToolPayload emits a public tool title without leaking private args/output.
-	tool := domain.CompletedToolPayload{Call: domain.ToolCall{Name: "apply_patch", Arguments: []byte(`{"patch":"private"}`), CallID: "private"}, Result: domain.ToolResult{Output: []byte(`"private"`)}}
+	tool := domain.CompletedToolPayload{Call: domain.ToolCall{Name: "apply_patch", Arguments: []byte(`{"name":"Update config","patch":"private"}`), CallID: "private"}, Result: domain.ToolResult{Output: []byte(`"private"`)}}
 	h, ok := trimRecord(domain.CommitRecord{CommitIndex: 2, Payload: tool})
-	if !ok || h.ToolName != "apply_patch" || h.Validate() != nil {
+	if !ok || h.ToolName != "apply_patch" || h.ToolTitle != "Update config" || h.Validate() != nil {
 		t.Fatalf("bad title: %+v", h)
 	}
-	ref := domain.RetainedItem{PortableTool: true, Item: llm.MessageItem{Text: "private"}, SourcePos: &domain.ReplaySourcePos{CommitIndex: 1, Kind: string(domain.CommitTypeSnapshotPendingTools), ToolName: tool.Call.Name, InstanceID: "instance", Group: "1"}}
+	rendered := renderHistory(h)
+	if !strings.Contains(rendered.Text, "[tool: apply_patch] Update config") {
+		t.Fatalf("rendered tool history missing title: %q", rendered.Text)
+	}
+	legacyRendered := renderHistory(domain.TrimHistoryItem{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "apply_patch"})
+	if !strings.Contains(legacyRendered.Text, "[tool: apply_patch]") {
+		t.Fatalf("rendered legacy tool history mismatch: %q", legacyRendered.Text)
+	}
+	ref := domain.RetainedItem{PortableTool: true, Item: llm.MessageItem{Text: "private"}, SourcePos: &domain.ReplaySourcePos{CommitIndex: 1, Kind: string(domain.CommitTypeSnapshotPendingTools), ToolName: tool.Call.Name, ToolTitle: "Update config", InstanceID: "instance", Group: "1"}}
 	if _, allowed := trimClosed(ref, false); allowed {
 		t.Fatal("duplicate title from manifest")
 	}
 	ref.SourcePos.CommitIndex, ref.SourcePos.Kind = 2, tool.PayloadType()
 	closed, ok := trimClosed(ref, false)
-	if encoded, mErr := json.Marshal([]domain.TrimHistoryItem{h, closed}); !ok || closed.Validate() != nil || closed.ToolName != h.ToolName || mErr != nil || strings.Contains(string(encoded), "private") {
+	if encoded, mErr := json.Marshal([]domain.TrimHistoryItem{h, closed}); !ok || closed.Validate() != nil || closed.ToolName != h.ToolName || closed.ToolTitle != h.ToolTitle || mErr != nil || strings.Contains(string(encoded), "private") {
 		t.Fatalf("tool data leaked or missing title: %s %v", encoded, mErr)
 	}
 }

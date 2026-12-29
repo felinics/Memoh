@@ -41,18 +41,25 @@ func trimRecord(r domain.CommitRecord) (domain.TrimHistoryItem, bool) {
 	case domain.SubagentCompletedPayload:
 		h.Text, h.Outcome = p.Summary, p.Outcome
 	case domain.CompletedToolPayload:
-		return trimIntent(source, p.Call.Name)
+		return trimIntent(source, p.Call.Name, domain.PublicTrimToolTitle(p.Call.Name, p.Call.Arguments))
 	default:
 		return domain.TrimHistoryItem{}, false
 	}
 	return h, true
 }
 
-func trimIntent(src *domain.ReplaySourcePos, name string) (domain.TrimHistoryItem, bool) {
+func trimIntent(src *domain.ReplaySourcePos, name, title string) (domain.TrimHistoryItem, bool) {
 	if !domain.IsPublicTrimTool(name) {
 		return domain.TrimHistoryItem{}, false
 	}
-	return domain.TrimHistoryItem{Kind: src.Kind, SourcePos: src, ToolName: name}, true
+	if title != "" {
+		var err error
+		title, err = domain.ValidateToolTitle(title)
+		if err != nil {
+			title = ""
+		}
+	}
+	return domain.TrimHistoryItem{Kind: src.Kind, SourcePos: src, ToolName: name, ToolTitle: title}, true
 }
 
 func trimAssistant(h domain.TrimHistoryItem, parts []domain.MessagePart, raw []byte) (domain.TrimHistoryItem, bool) {
@@ -131,7 +138,7 @@ func trimClosed(item domain.RetainedItem, progress bool) (domain.TrimHistoryItem
 	}
 	switch src.Kind {
 	case string(domain.CommitTypeWorkCompletedTool):
-		return trimIntent(src, src.ToolName)
+		return trimIntent(src, src.ToolName, src.ToolTitle)
 	case domain.PayloadTypeUserMessage, string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal):
 		return trimMessage(item.Item, item.StorageKeys, src.Kind, src)
 	case domain.PayloadTypeProgressNote, domain.PayloadTypeSubagentCreated, domain.PayloadTypeSubagentAsk, domain.PayloadTypeSubagentCompleted, domain.PayloadTypeAskUserAnswered, domain.PayloadTypeSchedule:

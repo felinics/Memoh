@@ -19,6 +19,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -30,6 +31,7 @@ import (
 const (
 	managedSpawn          = "session spawn"
 	managedSessionSubmit  = "session submit"
+	managedSessionCommit  = "session commit"
 	managedSubmit         = "agent submit"
 	managedCommit         = "agent commit"
 	managedResume         = "agent resume"
@@ -73,7 +75,7 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	case managedList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
-	case managedSpawn, managedSessionSubmit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
+	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
 		return s.managedWrite(ctx, caller, view, req)
 	default:
 		return nil, managedAskDenied()
@@ -89,7 +91,7 @@ func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskC
 	}
 	switch req.Path {
 	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
-		managedSessionSubmit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
+		managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
 		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
 	default:
@@ -194,7 +196,7 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 		if err != nil {
 			return nil, managedWriteError(err)
 		}
-		return managedReceipt("cancel_requested", req)
+		return managedReceipt("cancel_requested", req, public.SessionID{})
 	}
 	return s.managedSubmitWrite(ctx, caller, view, key, conversation, clock, req)
 }
@@ -228,7 +230,7 @@ func (s *Operator) managedStopActive(ctx context.Context, caller op.ManagedAskCa
 		if err = s.stopMessage(ctx, key, targetID, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}, &fence); err != nil {
 			return nil, managedWriteError(err)
 		}
-		return managedReceipt("cancel_requested", req)
+		return managedReceipt("cancel_requested", req, public.SessionID{})
 	}
 	return s.managedStopTurnTarget(ctx, key, view, live)
 }
@@ -290,7 +292,7 @@ func (s *Operator) managedAdmission(ctx context.Context, key store.TurnKey, reas
 			return nil, managedAskUnknown()
 		}
 	}
-	return managedReceipt("admitted", req)
+	return managedReceipt("admitted", req, key.SessionID)
 }
 
 func managedTarget(caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) (store.TurnKey, uuid.UUID, int64, error) {
@@ -343,7 +345,7 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 	switch req.Path {
 	case managedSessionSubmit, managedSubmit:
 		return &op.InputCommand{Text: req.Message, Attachments: attachments}, nil
-	case managedCommit:
+	case managedCommit, managedSessionCommit:
 		return &op.ProgressCommand{Text: req.Message}, nil
 	case managedResume:
 		return &op.ResumeCommand{}, nil
@@ -387,7 +389,7 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 func managedWriteError(err error) error {
 	if failure, ok := errors.AsType[*apperr.Error](controlError(err)); ok {
 		switch failure.Kind {
-		case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied, apperr.KindResourceExhausted, apperr.KindNotFound:
+		case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied, apperr.KindPrecondition, apperr.KindResourceExhausted, apperr.KindNotFound:
 			return apperr.New(failure.Kind, failure.Code, "managed command rejected")
 		default:
 			// Coordination failures may follow a committed write.
@@ -396,16 +398,20 @@ func managedWriteError(err error) error {
 	return managedAskUnknown()
 }
 
-func managedReceipt(status string, req op.ManagedRequest) ([]byte, error) {
-	var conversation string
+func managedReceipt(status string, req op.ManagedRequest, sessionID public.SessionID) ([]byte, error) {
+	var conversation, completionEventID string
 	if req.Path == managedSpawn {
 		conversation = req.Target
+		if ev, err := eventbuspub.SessionCompleted(sessionID); err == nil {
+			completionEventID = ev.String()
+		}
 	}
 	return json.Marshal(struct {
-		Status         string `json:"status"`
-		MessageID      string `json:"message_id"`
-		ConversationID string `json:"conversation_id,omitzero"`
-	}{status, req.MessageID, conversation})
+		Status            string `json:"status"`
+		MessageID         string `json:"message_id"`
+		ConversationID    string `json:"conversation_id,omitzero"`
+		CompletionEventID string `json:"completion_event_id,omitzero"`
+	}{status, req.MessageID, conversation, completionEventID})
 }
 
 func (s *Operator) prepareManagedSubmit(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {

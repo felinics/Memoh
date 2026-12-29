@@ -504,7 +504,10 @@ func renderHistory(item domain.TrimHistoryItem) llm.MessageItem {
 	if len(item.Parts) == 0 {
 		text := item.Text
 		if item.ToolName != "" {
-			text = "Tool intent: " + item.ToolName
+			text = "[tool: " + item.ToolName + "]"
+			if item.ToolTitle != "" {
+				text += " " + item.ToolTitle
+			}
 		}
 		if item.Outcome != "" {
 			text = fmt.Sprintf("Child outcome: %s. %s", item.Outcome, text)

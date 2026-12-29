@@ -18,6 +18,8 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
@@ -658,4 +660,50 @@ func (f scheduleFixture) explain(t *testing.T, pool *db.Pool, query pgx.TraceQue
 		t.Fatal(err)
 	}
 	t.Logf("%s: shared hits=%d reads=%d", index, summary[0].Plan.Hits, summary[0].Plan.Reads)
+}
+
+func TestScheduleArchiveMutualExclusion(t *testing.T) {
+	f := newScheduleFixture(t)
+	setArchived := func(archived bool) error {
+		return f.pools.App.WithinTenantTx(f.ctx, f.target.Tenant, nil, func(ctx context.Context, tx db.Tx) error {
+			return f.st.SetConversationArchived(ctx, tx, f.target.Tenant, f.target.Owner, f.target.Conversation, f.target.Session, archived, time.Now().UTC())
+		})
+	}
+
+	// 1. A conversation with an existing schedule cannot be archived.
+	created, err := f.op.ChangeSchedule(f.ctx, f.target.Conversation, uuid.NewV7(), newReminder())
+	if err != nil {
+		t.Fatalf("create schedule: %v", err)
+	}
+	_ = apperrtest.RequireError(t, setArchived(true), apperr.KindPrecondition, public.CodeScheduleArchiveConflict)
+
+	// Even a paused schedule blocks archiving until deleted.
+	if _, err = f.op.ChangeSchedule(f.ctx, f.target.Conversation, uuid.NewV7(), domain.ScheduleChange{
+		Action: domain.ScheduleUpdate, ID: created.ID, Enabled: new(false),
+	}); err != nil {
+		t.Fatalf("pause schedule: %v", err)
+	}
+	_ = apperrtest.RequireError(t, setArchived(true), apperr.KindPrecondition, public.CodeScheduleArchiveConflict)
+
+	// Deleting the last schedule allows archiving.
+	if _, err = f.op.ChangeSchedule(f.ctx, f.target.Conversation, uuid.NewV7(), domain.ScheduleChange{
+		Action: domain.ScheduleDelete, ID: created.ID,
+	}); err != nil {
+		t.Fatalf("delete schedule: %v", err)
+	}
+	if err = setArchived(true); err != nil {
+		t.Fatalf("archive after deleting schedules: %v", err)
+	}
+
+	// 2. An archived conversation cannot create a schedule.
+	_, err = f.op.ChangeSchedule(f.ctx, f.target.Conversation, uuid.NewV7(), newReminder())
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeScheduleArchiveConflict)
+
+	// Unarchiving allows creating schedules again.
+	if err = setArchived(false); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
+	if _, err = f.op.ChangeSchedule(f.ctx, f.target.Conversation, uuid.NewV7(), newReminder()); err != nil {
+		t.Fatalf("create schedule after unarchive: %v", err)
+	}
 }

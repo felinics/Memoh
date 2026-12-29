@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -27,6 +28,7 @@ import (
 
 func TestManagedAskStatusWindow(t *testing.T) {
 	t.Parallel()
+	sessionID := public.NewSessionID()
 	entries := make([]domain.AskUserEntry, 35)
 	for i := range entries {
 		entries[i] = domain.AskUserEntry{
@@ -37,22 +39,24 @@ func TestManagedAskStatusWindow(t *testing.T) {
 	entries[0].Status = domain.AskUserStatusAnswered
 	entries[1].Source = domain.AskUserSourceACPNative
 	entries[2].DeliveryMode = domain.AskUserDeliverySynchronousCLI
-	first, err := managedAskPage(entries, 7, 0, 0)
+	first, err := managedAskPage(sessionID, entries, 7, 0, 0)
 	if err != nil || first.RevertClock != 7 || first.NextAfter != 32 || len(first.Items) != 32 || entries[0].AskID != 35 {
 		t.Fatalf("first page or snapshot order: %+v, %v", first, err)
 	}
 	for i, item := range first.Items {
-		if item.AskID != int64(i+1) || item.Status != "pending" {
+		wantEv, _ := eventbuspub.AskAnswered(sessionID, int64(i+1))
+		if item.AskID != int64(i+1) || item.Status != "pending" || item.ResolvedEventID != wantEv.String() {
 			t.Fatalf("item %d: %+v", i, item)
 		}
 	}
-	last, err := managedAskPage(entries, 7, 0, first.NextAfter)
-	want := []op.ManagedAskItem{{AskID: 35, Status: "answered"}}
+	last, err := managedAskPage(sessionID, entries, 7, 0, first.NextAfter)
+	wantEv35, _ := eventbuspub.AskAnswered(sessionID, 35)
+	want := []op.ManagedAskItem{{AskID: 35, Status: "answered", ResolvedEventID: wantEv35.String()}}
 	if err != nil || last.NextAfter != 0 || !slices.Equal(last.Items, want) {
 		t.Fatalf("last page: %+v, %v", last, err)
 	}
 	for _, id := range []int64{33, 34, 36} {
-		if got, readErr := managedAskPage(entries, 7, id, 0); readErr == nil || len(got.Items) != 0 {
+		if got, readErr := managedAskPage(sessionID, entries, 7, id, 0); readErr == nil || len(got.Items) != 0 {
 			t.Fatalf("exposed unavailable form %d", id)
 		}
 	}
@@ -84,7 +88,8 @@ func TestManagedAskProjectsFormAndRedactsSecretAnswers(t *testing.T) {
 		Questions: qRaw,
 		Answer:    &domain.AskUserAnswer{Response: aRaw, AnsweredAt: time.Now().UTC()},
 	}}
-	got, err := managedAskPage(entries, 2, 1, 0)
+	sessionID := public.NewSessionID()
+	got, err := managedAskPage(sessionID, entries, 2, 1, 0)
 	if err != nil || len(got.Items) != 1 || got.Items[0].Form == nil || got.Items[0].Response == nil {
 		t.Fatalf("expected projected form and response: %+v, %v", got, err)
 	}

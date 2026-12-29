@@ -14,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -182,7 +183,7 @@ func (o *observer) managedStatus(ctx context.Context, view managedAskView, req o
 		return managedConfigJSON(page.State)
 	}
 	fallbackWindow := o.lookupModelContextWindow(ctx, page.State)
-	return managedStatusJSON(page.State, page.RecordedMessageIDs, fallbackWindow)
+	return managedStatusJSON(view.session.ID, page.State, page.RecordedMessageIDs, fallbackWindow)
 }
 
 func (o *observer) lookupModelContextWindow(ctx context.Context, state op.Observation) *int64 {
@@ -220,11 +221,16 @@ func modelContextWindowFromJSON(raw []byte, modelID string) *int64 {
 	return nil
 }
 
-func managedStatusJSON(state op.Observation, recorded []string, fallbackWindow *int64) ([]byte, error) {
+func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorded []string, fallbackWindow *int64) ([]byte, error) {
+	var completionEventID string
+	if ev, err := eventbuspub.SessionCompleted(sessionID); err == nil {
+		completionEventID = ev.String()
+	}
 	return json.Marshal(struct {
 		managedHead
 		Now                time.Time             `json:"now"`
 		ConversationID     string                `json:"conversation_id,omitzero"`
+		CompletionEventID  string                `json:"completion_event_id,omitzero"`
 		TurnClock          int64                 `json:"turn_clock"`
 		TurnOpen           bool                  `json:"turn_open"`
 		Stage              op.Stage              `json:"stage"`
@@ -239,6 +245,7 @@ func managedStatusJSON(state op.Observation, recorded []string, fallbackWindow *
 		managedHead:        managedHead(state.HistoryHead),
 		Now:                time.Now().UTC(),
 		ConversationID:     state.ConversationID,
+		CompletionEventID:  completionEventID,
 		TurnClock:          state.TurnClock,
 		TurnOpen:           state.TurnOpen,
 		Stage:              state.Stage,

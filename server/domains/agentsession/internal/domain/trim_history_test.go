@@ -155,6 +155,7 @@ func TestHistoryIsAnInertRoundTrip(t *testing.T) {
 			SourcePos:   &domain.ReplaySourcePos{CommitIndex: 1, Kind: domain.PayloadTypeUserMessage},
 		},
 		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "apply_patch"},
+		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "spawn_script", ToolTitle: "Run unit tests"},
 		{Kind: domain.PayloadTypeSubagentCompleted, Outcome: domain.CompletionOutcomeFailure},
 		{Kind: domain.PayloadTypeProgressNote, Text: domain.LegacyRevertNoticeText},
 		{Kind: domain.PayloadTypeProgressNote, Text: "note"},
@@ -183,7 +184,10 @@ func TestHistoryIsAnInertRoundTrip(t *testing.T) {
 	}
 	for _, bad := range []domain.TrimHistoryItem{
 		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "unknown"},
+		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "spawn_script", ToolTitle: "bad\ntitle"},
+		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "spawn_script", ToolTitle: "  untrimmed  "},
 		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "spawn_terminal", Text: "arguments"},
+		{Kind: domain.PayloadTypeProgressNote, Text: "note", ToolTitle: "unexpected"},
 		{Kind: domain.PayloadTypeSubagentCompleted, Text: "missing outcome"},
 		{Kind: domain.PayloadTypeTurnAborted, Text: "control"},
 		{Kind: domain.PayloadTypeUserMessage, Parts: items[0].Parts, StorageKeys: map[int]string{-1: "key"}},

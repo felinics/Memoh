@@ -274,6 +274,7 @@ func (m *mediaKeys) trackSource(index int, r domain.CommitRecord, slot int, grou
 	}
 	if domain.IsPublicTrimTool(call.Name) {
 		src.ToolName = call.Name
+		src.ToolTitle = domain.PublicTrimToolTitle(call.Name, call.Arguments)
 	}
 	m.sources[index] = src
 }

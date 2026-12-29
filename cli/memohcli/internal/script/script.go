@@ -17,7 +17,9 @@ const (
 	defaultReadLimit  = 65536
 	maxFileInputBytes = 256 << 10
 	flagEnv           = "env"
-	descWorkspaceID   = "Workspace ID (wrk_...)"
+	flagWorkspace     = "workspace"
+	descWorkspaceID   = "Workspace ID (wks_...)"
+	descWorkspaceAli  = "Alias for --env: Workspace ID (wks_...)"
 )
 
 // NewCommand builds the Kodex-aligned script command group (aliased as terminal).
@@ -64,7 +66,8 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Run a shell script in a managed PTY on a workspace",
 		Args:  []clikit.ArgSpec{{Name: "script", Description: "Inline script text (or pass --file)"}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagEnv, Type: clikit.FlagString, Required: true, Description: descWorkspaceID},
+			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
+			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "cwd", Type: clikit.FlagString, Description: "Working directory relative to the workspace"},
 			{Name: "name", Type: clikit.FlagString, Description: "Public display label for this execution"},
 			{Name: "timeout", Type: clikit.FlagInt64, Description: "Execution timeout in seconds"},
@@ -72,6 +75,10 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			workspaceID, err := resolveWorkspaceFlag(inv)
+			if err != nil {
+				return err
+			}
 			body, err := readScriptBody(inv)
 			if err != nil {
 				return err
@@ -81,7 +88,7 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			req := &workspacev1.SpawnProcessRequest{
-				WorkspaceId: strings.TrimSpace(inv.String(flagEnv)),
+				WorkspaceId: workspaceID,
 				Dir:         inv.String("cwd"),
 				Script:      body,
 			}
@@ -117,19 +124,24 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "read",
 		Short: "Read output bytes from a running or recent execution",
 		Flags: []clikit.FlagSpec{
-			{Name: flagEnv, Type: clikit.FlagString, Required: true, Description: descWorkspaceID},
+			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
+			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
 			{Name: "offset", Type: clikit.FlagInt64, Description: "Starting byte offset"},
 			{Name: "limit", Type: clikit.FlagInt32, Default: strconv.Itoa(defaultReadLimit), Description: "Maximum bytes to read"},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			workspaceID, err := resolveWorkspaceFlag(inv)
+			if err != nil {
+				return err
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
 			}
 			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).ReadOutput(ctx, &workspacev1.ReadOutputRequest{
-				WorkspaceId: strings.TrimSpace(inv.String(flagEnv)),
+				WorkspaceId: workspaceID,
 				ExecutionId: strings.TrimSpace(inv.String("run")),
 				ByteOffset:  inv.Int64("offset"),
 				MaxBytes:    inv.Int32("limit"),
@@ -151,12 +163,17 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Send input bytes to a running execution",
 		Args:  []clikit.ArgSpec{{Name: "chars", Description: "Input text (or pass --file)"}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagEnv, Type: clikit.FlagString, Required: true, Description: descWorkspaceID},
+			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
+			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
 			{Name: "file", Type: clikit.FlagString, Description: "Read input bytes from a local file"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			workspaceID, err := resolveWorkspaceFlag(inv)
+			if err != nil {
+				return err
+			}
 			data, err := readWriteData(inv)
 			if err != nil {
 				return err
@@ -166,7 +183,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).SendInput(ctx, &workspacev1.SendInputRequest{
-				WorkspaceId: strings.TrimSpace(inv.String(flagEnv)),
+				WorkspaceId: workspaceID,
 				ExecutionId: strings.TrimSpace(inv.String("run")),
 				Data:        data,
 			})
@@ -217,4 +234,25 @@ func readWriteData(inv *clikit.Invocation) ([]byte, error) {
 		return nil, clikit.Usagef("--file is empty or exceeds maximum length")
 	}
 	return data, nil
+}
+
+func resolveWorkspaceFlag(inv *clikit.Invocation) (string, error) {
+	hasEnv := inv.FlagSet(flagEnv)
+	hasWorkspace := inv.FlagSet(flagWorkspace)
+	if hasEnv && hasWorkspace {
+		return "", clikit.Usagef("pass either --env or --workspace, not both")
+	}
+	var raw string
+	switch {
+	case hasEnv:
+		raw = strings.TrimSpace(inv.String(flagEnv))
+	case hasWorkspace:
+		raw = strings.TrimSpace(inv.String(flagWorkspace))
+	default:
+		return "", clikit.Usagef("either --env or --workspace is required")
+	}
+	if raw == "" {
+		return "", clikit.Usagef("workspace ID must not be empty")
+	}
+	return raw, nil
 }

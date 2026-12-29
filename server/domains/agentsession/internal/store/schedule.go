@@ -70,20 +70,20 @@ func (target ScheduleTarget) scope() jobs.ScheduleScope {
 	return jobs.ScheduleScope{TenantID: target.Tenant, ResourceID: target.Session.UUID(), DirectoryID: target.Owner}
 }
 
-func (s *Store) lockScheduleTarget(ctx context.Context, tx db.Tx, target ScheduleTarget) (int64, error) {
-	clock, err := s.q.LockScheduleTarget(ctx, raw.UnwrapTx(tx), sqlcgen.LockScheduleTargetParams{
+func (s *Store) lockScheduleTarget(ctx context.Context, tx db.Tx, target ScheduleTarget) (int64, bool, error) {
+	row, err := s.q.LockScheduleTarget(ctx, raw.UnwrapTx(tx), sqlcgen.LockScheduleTargetParams{
 		TenantID: target.Tenant, AgentSessionID: target.Session.UUID(), OwnerID: target.Owner, Conversation: target.Conversation,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, ErrScheduleNotFound
+		return 0, false, ErrScheduleNotFound
 	}
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if target.ExpectedRevertClock != nil && clock != *target.ExpectedRevertClock {
-		return 0, ErrTurnConflict
+	if target.ExpectedRevertClock != nil && row.RevertClock != *target.ExpectedRevertClock {
+		return 0, false, ErrTurnConflict
 	}
-	return clock, nil
+	return row.RevertClock, row.ArchivedAt != nil, nil
 }
 
 func scheduleRecord(timer jobs.Timer, target ScheduleTarget, description, message string) domain.Schedule {
@@ -119,7 +119,8 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 		return result, domain.ErrScheduleChange
 	}
 	digest := sha256.Sum256(intent)
-	if _, err = s.lockScheduleTarget(ctx, tx, target); err != nil {
+	_, archived, err := s.lockScheduleTarget(ctx, tx, target)
+	if err != nil {
 		return result, err
 	}
 	conn := raw.UnwrapTx(tx)
@@ -136,7 +137,7 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return result, err
 	}
-	result, err = s.applySchedule(ctx, tx, target, change)
+	result, err = s.applySchedule(ctx, tx, target, change, archived)
 	if errors.Is(err, jobs.ErrScheduleMissing) || errors.Is(err, pgx.ErrNoRows) {
 		return domain.Schedule{}, ErrScheduleNotFound
 	}
@@ -153,7 +154,7 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 	return result, err
 }
 
-func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, change domain.ScheduleChange) (domain.Schedule, error) {
+func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, change domain.ScheduleChange, archived bool) (domain.Schedule, error) {
 	// The target remains locked. Only a new mutation depends on the live turn.
 	if target.ExpectedTurnClock != nil {
 		if err := s.checkScheduleClocks(ctx, tx, target); err != nil {
@@ -164,6 +165,13 @@ func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarg
 	scope := target.scope()
 	switch change.Action {
 	case domain.ScheduleCreate:
+		if archived {
+			return domain.Schedule{}, apperr.New(
+				apperr.KindPrecondition,
+				public.CodeScheduleArchiveConflict,
+				"cannot create a schedule on an archived conversation; unarchive it first",
+			)
+		}
 		// The timer ID is the reference. Never copy prompts into scheduler or queue payloads.
 		timer, err := sessionTimers.ScheduleTx(ctx, tx, scope, *change.Trigger, nil)
 		if err != nil {
@@ -310,7 +318,7 @@ func (s *Store) FireSchedule(ctx context.Context, tx db.Tx, key ScheduleCandidat
 // FireScheduleDelivery fires a due schedule and returns the durably recorded
 // occurrence so the worker can deliver it immediately after commit.
 func (s *Store) FireScheduleDelivery(ctx context.Context, tx db.Tx, key ScheduleCandidate) (*ScheduleDelivery, bool, error) {
-	clock, err := s.lockScheduleTarget(ctx, tx, key.Target)
+	clock, _, err := s.lockScheduleTarget(ctx, tx, key.Target)
 	if errors.Is(err, ErrScheduleNotFound) {
 		if absentErr := s.ConfirmSessionAbsent(ctx, tx, key.Target.Tenant, key.Target.Session); absentErr != nil {
 			return nil, false, absentErr

@@ -16,7 +16,7 @@ import (
 
 const (
 	// AskHint describes how to ask the user through the managed CLI in this session.
-	AskHint = "Use `memoh ask create` to ask the user in this session (pass `--wait` or run `memoh ask wait <id>` to block until answered; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
+	AskHint = "Use `memoh ask create` to ask the user in this session (pass `--wait` or run `memoh ask wait <id>` to block until answered, or pass the returned `resolved_event_id` to `await_event`; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
 
 	askCreate = "create"
 	askWait   = "wait"
@@ -34,19 +34,20 @@ const (
 		"Snake-case aliases `is_multi_select` and `is_secret` are also accepted.\n" +
 		`Example AskForm: {"questions":[{"id":"q1","question":"Continue?"}]}` + "\n" +
 		"Omit --message-id to auto-generate a UUIDv7, or reuse the original UUID and form to reconcile an uncertain outcome.\n" +
-		"Pass --wait on create, or run `memoh ask wait <id>`, to block until the user answers. Secret answers are redacted.\n"
+		"Pass --wait on create, run `memoh ask wait <id>`, or pass the returned `resolved_event_id` to `await_event` to wait until the user answers. Secret answers are redacted.\n"
 )
 
 // AskFunc executes one request in the session bound to this invocation.
 type AskFunc func(context.Context, op.ManagedAskRequest) (op.ManagedAskResult, error)
 
 type askItem struct {
-	AskID      string          `json:"ask_id"`
-	Status     string          `json:"status"`
-	Form       *op.AskForm     `json:"form,omitzero"`
-	Response   *op.AskResponse `json:"response,omitzero"`
-	CreatedAt  time.Time       `json:"created_at,omitzero"`
-	AnsweredAt time.Time       `json:"answered_at,omitzero"`
+	AskID           string          `json:"ask_id"`
+	Status          string          `json:"status"`
+	ResolvedEventID string          `json:"resolved_event_id,omitzero"`
+	Form            *op.AskForm     `json:"form,omitzero"`
+	Response        *op.AskResponse `json:"response,omitzero"`
+	CreatedAt       time.Time       `json:"created_at,omitzero"`
+	AnsweredAt      time.Time       `json:"answered_at,omitzero"`
 }
 
 type askCreateFlags struct {
@@ -303,12 +304,13 @@ func askOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bo
 		}
 		last = item.AskID
 		items = append(items, askItem{
-			AskID:      strconv.FormatInt(last, 10),
-			Status:     item.Status,
-			Form:       item.Form,
-			Response:   item.Response,
-			CreatedAt:  item.CreatedAt,
-			AnsweredAt: item.AnsweredAt,
+			AskID:           strconv.FormatInt(last, 10),
+			Status:          item.Status,
+			ResolvedEventID: item.ResolvedEventID,
+			Form:            item.Form,
+			Response:        item.Response,
+			CreatedAt:       item.CreatedAt,
+			AnsweredAt:      item.AnsweredAt,
 		})
 	}
 	if req.Action != list {

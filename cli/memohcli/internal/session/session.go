@@ -147,7 +147,7 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
 			{Name: "service-tier", Type: clikit.FlagString, Description: "Provider service tier"},
-			{Name: "workspace", Type: clikit.FlagString, Description: "Workspace ID (wrk_...) to bind"},
+			{Name: "workspace", Type: clikit.FlagString, Description: "Workspace ID (wks_...) to bind"},
 			{Name: "workdir", Type: clikit.FlagString, Description: "Initial working directory inside the bound workspace"},
 			{Name: "message", Type: clikit.FlagString, Description: "Opening message text"},
 			{Name: "file", Type: clikit.FlagString, Description: "Read opening message text from a local file"},

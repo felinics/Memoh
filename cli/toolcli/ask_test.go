@@ -29,7 +29,11 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 		t.Helper()
 		got := toolcli.RunWithAsk(t.Context(), caller, args, []byte(stdin), func(_ context.Context, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
 			calls = append(calls, req)
-			result := op.ManagedAskResult{RevertClock: 9, Items: []op.ManagedAskItem{{AskID: 123, Status: "pending"}}}
+			result := op.ManagedAskResult{RevertClock: 9, Items: []op.ManagedAskItem{{
+				AskID:           123,
+				Status:          "pending",
+				ResolvedEventID: "ask:asess_01jqq5keq0f00b72qj1z9ar44e:123:answered",
+			}}}
 			switch req.Action {
 			case "create":
 				if req.MessageID != id || len(req.Form.Questions) != 1 || req.Form.Questions[0].Question != "private-input" || !req.Form.Questions[0].IsSecret {
@@ -78,6 +82,7 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 		}
 	}
 	if !strings.Contains(help, `{"questions":[{"id":"q1","question":"Continue?"}]}`) || run("ask\r\n", "help", "--stdin") != help ||
+		!strings.Contains(help, "resolved_event_id") || !strings.Contains(help, "await_event") ||
 		!strings.Contains(overview, "ask create") || len(calls) != 0 {
 		t.Fatal("discovery should explain the form without executing a request")
 	}
@@ -85,10 +90,10 @@ func TestManagedAskDirectoryAndMinimalOutput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"create", "--message-id", id, "--json", testForm}, `{"ask_id":"123","status":"pending","revert_clock":9}`},
-		{[]string{"get", "123"}, `{"ask_id":"123","status":"answered","revert_clock":9}`},
-		{[]string{"list"}, `{"items":[{"ask_id":"123","status":"pending"}],"revert_clock":9,"next_after":"123"}`},
-		{[]string{"list", "--after", "0"}, `{"items":[{"ask_id":"123","status":"pending"}],"revert_clock":9,"next_after":"123"}`},
+		{[]string{"create", "--message-id", id, "--json", testForm}, `{"ask_id":"123","status":"pending","resolved_event_id":"ask:asess_01jqq5keq0f00b72qj1z9ar44e:123:answered","revert_clock":9}`},
+		{[]string{"get", "123"}, `{"ask_id":"123","status":"answered","resolved_event_id":"ask:asess_01jqq5keq0f00b72qj1z9ar44e:123:answered","revert_clock":9}`},
+		{[]string{"list"}, `{"items":[{"ask_id":"123","status":"pending","resolved_event_id":"ask:asess_01jqq5keq0f00b72qj1z9ar44e:123:answered"}],"revert_clock":9,"next_after":"123"}`},
+		{[]string{"list", "--after", "0"}, `{"items":[{"ask_id":"123","status":"pending","resolved_event_id":"ask:asess_01jqq5keq0f00b72qj1z9ar44e:123:answered"}],"revert_clock":9,"next_after":"123"}`},
 		{[]string{"list", "--after", "123"}, `{"items":[],"revert_clock":9}`},
 	} {
 		before := len(calls)

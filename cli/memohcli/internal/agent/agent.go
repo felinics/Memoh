@@ -317,7 +317,7 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
 			{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, Description: "Thinking budget tokens"},
 			{Name: "service-tier", Type: clikit.FlagString, Description: "Service tier"},
-			{Name: "workspace", Type: clikit.FlagString, Description: "Bind conversation to a workspace ID (wrk_...)"},
+			{Name: "workspace", Type: clikit.FlagString, Description: "Bind conversation to a workspace ID (wks_...)"},
 			{Name: "workdir", Type: clikit.FlagString, Description: "Working directory inside the bound workspace"},
 			{Name: "clear-workspace", Type: clikit.FlagBool, Description: "Unbind the conversation's workspace"},
 		},

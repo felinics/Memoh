@@ -315,11 +315,19 @@ func TestManagedProjectionIncludesUsefulFieldsAndRedactsSecrets(t *testing.T) {
 			ContextWindowTokens: new(int64(256000)),
 		},
 	}
-	status, err := managedStatusJSON(state, []string{id}, nil)
+	sessionID := public.NewSessionID()
+	status, err := managedStatusJSON(sessionID, state, []string{id}, nil)
 	if err != nil || !bytes.Contains(status, []byte(id)) || !bytes.Contains(status, []byte(`"now":`)) ||
+		!bytes.Contains(status, []byte(`"completion_event_id":"session:`+sessionID.String()+`:complete"`)) ||
 		!bytes.Contains(status, []byte(`"model":"gpt-5"`)) || !bytes.Contains(status, []byte(`"context_window_tokens":256000`)) ||
 		!bytes.Contains(status, []byte(`"remaining_tokens":206000`)) {
 		t.Fatalf("status missing expected fields: %s, %v", status, err)
+	}
+	convID := uuid.NewV7().String()
+	receipt, err := managedReceipt("admitted", op.ManagedRequest{Path: managedSpawn, MessageID: id, Target: convID}, sessionID)
+	if err != nil || !bytes.Contains(receipt, []byte(`"conversation_id":"`+convID+`"`)) ||
+		!bytes.Contains(receipt, []byte(`"completion_event_id":"session:`+sessionID.String()+`:complete"`)) {
+		t.Fatalf("spawn receipt missing completion_event_id: %s, %v", receipt, err)
 	}
 	config, err := managedConfigJSON(state)
 	if err != nil || !bytes.Contains(config, []byte(`"model":"gpt-5"`)) || !bytes.Contains(config, []byte(`"reasoning_effort":"high"`)) ||

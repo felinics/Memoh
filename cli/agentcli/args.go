@@ -200,7 +200,7 @@ func isWritePath(path string) bool {
 
 func autoMessageID(path string) bool {
 	switch path {
-	case spawn, SessionSubmit, "agent config set", submit, commit, "agent resume", "agent compact",
+	case spawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact",
 		scheduleCreate, scheduleUpdate, scheduleDelete:
 		return true
 	default:

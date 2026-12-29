@@ -149,6 +149,27 @@ func (q *Queries) GetScheduleReceipt(ctx context.Context, db DBTX, arg GetSchedu
 	return i, err
 }
 
+const hasSessionSchedules = `-- name: HasSessionSchedules :one
+SELECT EXISTS (
+    SELECT 1
+    FROM public.agent_session_schedules
+    WHERE tenant_id = $1
+      AND agent_session_id = $2
+)::bool
+`
+
+type HasSessionSchedulesParams struct {
+	TenantID       uuid.UUID
+	AgentSessionID uuid.UUID
+}
+
+func (q *Queries) HasSessionSchedules(ctx context.Context, db DBTX, arg HasSessionSchedulesParams) (bool, error) {
+	row := db.QueryRow(ctx, hasSessionSchedules, arg.TenantID, arg.AgentSessionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertSchedule = `-- name: InsertSchedule :exec
 INSERT INTO public.agent_session_schedules (id, tenant_id, agent_session_id, description, message)
 VALUES ($1, $2, $3, $4, $5)
@@ -272,7 +293,7 @@ func (q *Queries) ListScheduleContent(ctx context.Context, db DBTX, arg ListSche
 }
 
 const lockScheduleTarget = `-- name: LockScheduleTarget :one
-SELECT revert_clock FROM public.agent_sessions
+SELECT revert_clock, archived_at FROM public.agent_sessions
 WHERE tenant_id = $1 AND id = $2
   AND actor_id = $3::uuid AND conversation_id = $4::uuid
 FOR UPDATE
@@ -285,16 +306,21 @@ type LockScheduleTargetParams struct {
 	Conversation   uuid.UUID
 }
 
-func (q *Queries) LockScheduleTarget(ctx context.Context, db DBTX, arg LockScheduleTargetParams) (int64, error) {
+type LockScheduleTargetRow struct {
+	RevertClock int64
+	ArchivedAt  *time.Time
+}
+
+func (q *Queries) LockScheduleTarget(ctx context.Context, db DBTX, arg LockScheduleTargetParams) (LockScheduleTargetRow, error) {
 	row := db.QueryRow(ctx, lockScheduleTarget,
 		arg.TenantID,
 		arg.AgentSessionID,
 		arg.OwnerID,
 		arg.Conversation,
 	)
-	var revert_clock int64
-	err := row.Scan(&revert_clock)
-	return revert_clock, err
+	var i LockScheduleTargetRow
+	err := row.Scan(&i.RevertClock, &i.ArchivedAt)
+	return i, err
 }
 
 const pendingScheduleDeliveriesFirst = `-- name: PendingScheduleDeliveriesFirst :many
