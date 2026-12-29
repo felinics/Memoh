@@ -170,7 +170,7 @@ func (s *Service) prepareClientLaunch(ctx context.Context, execution *clientExec
 	}
 	in := LaunchInput{
 		TenantID: execution.access.Tenant, WorkspaceID: execution.workspace, ExecutionID: execution.id,
-		Script: intent.Script, Env: intent.Env, Dir: intent.Directory, DisplayName: intent.DisplayName, Run: &domain.Run{},
+		Script: intent.Script, Interpreter: intent.Interpreter, Env: intent.Env, Dir: intent.Directory, DisplayName: intent.DisplayName, Run: &domain.Run{},
 	}
 	if err := in.prepare(); err != nil {
 		return LaunchInput{}, empty, err

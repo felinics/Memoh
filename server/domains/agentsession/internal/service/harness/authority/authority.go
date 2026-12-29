@@ -450,7 +450,18 @@ func (v verifiedInvocation) start() (public.StartIntent, error) {
 	if err != nil {
 		return public.StartIntent{}, denied()
 	}
-	return public.StartIntent{ActorID: v.owner.ActorID, Script: args.Script, Env: args.Env, Directory: v.directory, DisplayName: args.Name}, nil
+	dir, err := ResolveWorkdir(v.directory, args.Workdir)
+	if err != nil {
+		return public.StartIntent{}, denied()
+	}
+	return public.StartIntent{
+		ActorID:     v.owner.ActorID,
+		Script:      args.Script,
+		Interpreter: args.Interpreter,
+		Env:         args.Env,
+		Directory:   dir,
+		DisplayName: args.Name,
+	}, nil
 }
 
 func (v verifiedInvocation) input() (public.InputIntent, error) {

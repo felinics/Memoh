@@ -325,8 +325,8 @@ func assertTimedOutWait(ctx context.Context, t *testing.T, pool *db.Pool, key st
 	if err != nil || !ok || !domain.ToolCallMatchesPending(completed.Call, call) || completed.Result.IsError {
 		t.Fatalf("missing deadline settlement: %+v, %v", record.Payload, err)
 	}
-	want := `{"execution_id":"` + call.ExecutionID + `","timed_out":true,"phase":"running",
-		"stdout":{"data":"partial","offset":0,"next_offset":7,"eof":false,"truncated":true,"lost":false,"unavailable":false}}`
+	want := `{"execution_id":"` + call.ExecutionID + `","timed_out":true,"phase":"running","exited_event_id":"terminal:` + call.ExecutionID + `:exited",
+		"stdout":{"data":"partial","offset":0,"next_offset":7,"eof":false,"truncated":true,"lost":false,"unavailable":false,"original_token_count":2}}`
 	if !domain.JSONValuesEqualLossless(completed.Result.Output, []byte(want)) {
 		t.Fatal("timeout lost output status, inferred an exit or accepted a stale result")
 	}

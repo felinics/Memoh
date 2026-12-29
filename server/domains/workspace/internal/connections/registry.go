@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"uuid"
 
@@ -42,6 +43,7 @@ type Capabilities struct {
 	SupportsCLI   bool
 	OS            string
 	Arch          string
+	Interpreters  []string
 }
 
 // Peer represents one active daemon link connection owned by the link transport.
@@ -100,6 +102,7 @@ func (c Capabilities) Environment() public.EnvironmentInfo {
 		PTY:               c.SupportsPTY,
 		OS:                c.OS,
 		Arch:              c.Arch,
+		Interpreters:      strings.Join(c.Interpreters, ","),
 	}
 }
 

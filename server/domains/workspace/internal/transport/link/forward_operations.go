@@ -267,7 +267,7 @@ func (c *serverConn) forwardInput(ctx context.Context, t domain.Execution, call 
 }
 
 func (c *serverConn) forwardOutput(ctx context.Context, t domain.Execution, p holderOutput) (domain.OutputChunk, error) {
-	if p.Offset < 0 || p.Limit <= 0 || p.Limit > 64<<10 || p.Offset > math.MaxInt64-int64(p.Limit) {
+	if p.Offset < 0 || p.Limit <= 0 || p.Limit > 1<<20 || p.Offset > math.MaxInt64-int64(p.Limit) {
 		return domain.OutputChunk{}, fs.ErrInvalid
 	}
 	req := process.ReadOutputRequest{

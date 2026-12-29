@@ -133,6 +133,7 @@ func toProtoWorkspace(workspace domain.WorkspaceInfo) *workspacev1.Workspace {
 			Availability: toProtoAvailability(env.Availability), Os: env.OS, Arch: env.Arch,
 			Files: env.Files, Process: env.Process, Pty: env.PTY,
 			ProcessInspection: env.ProcessInspection, OutputHistory: env.OutputHistory,
+			Interpreters: env.InterpreterList(),
 		},
 	}
 }

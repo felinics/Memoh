@@ -47,6 +47,8 @@ type LaunchInput struct {
 	Timeout time.Duration
 	// Script is the shell script executed inside a PTY at the fixed initial 24x80 size.
 	Script string
+	// Interpreter optionally selects a host interpreter (e.g. bash, zsh, sh, python, node).
+	Interpreter string
 	// Directories lists the working directory bindings, in order, for the target to resolve.
 	Directories []string
 	// Dir selects a directory relative to those bindings, or an absolute path.
@@ -301,7 +303,7 @@ func (s *Service) launch(
 	command := shared.SpawnCommand{
 		Initiator: initiator.ActorID, InitiatorType: initiator.ActorType,
 		TimeoutNanos: int64(in.Timeout), Scope: scope,
-		Script: in.Script, Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env),
+		Script: in.Script, Interpreter: in.Interpreter, Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env),
 	}
 	created, err := s.registerExecution(ctx, in, boot, &command, start, claimClient)
 	if err != nil {

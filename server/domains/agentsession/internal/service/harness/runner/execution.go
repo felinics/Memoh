@@ -177,6 +177,9 @@ func (t *turn) startExecution(ctx context.Context, view store.TurnSnapshot) (boo
 	if t.releaseOnly {
 		return false, t.release(ctx, t.result)
 	}
+	if first.Answer != nil {
+		t.publishAskAnswered(ctx, first.Answer.AskID)
+	}
 	return true, t.ackOpening(ctx, view, first)
 }
 

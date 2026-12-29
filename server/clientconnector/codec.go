@@ -2,6 +2,7 @@ package clientconnector
 
 import (
 	"math"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -65,6 +66,7 @@ func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bo
 		Directory:         caps.Directory,
 		Name:              caps.Name,
 		Shell:             caps.Shell,
+		Interpreters:      splitCSV(caps.Interpreters),
 		Cli:               caps.CLI,
 		CanAsk:            caps.CLI && caps.CanAsk,
 		CanAgent:          caps.CLI && caps.CanAgent,
@@ -87,6 +89,7 @@ func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (s
 		Directory:         caps.GetDirectory(),
 		Name:              caps.GetName(),
 		Shell:             caps.GetShell(),
+		Interpreters:      strings.Join(caps.GetInterpreters(), ","),
 		CLI:               caps.GetCli(),
 		CanAsk:            caps.GetCli() && caps.GetCanAsk(),
 		CanAgent:          caps.GetCli() && caps.GetCanAgent(),
@@ -100,6 +103,20 @@ func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (s
 		CanWriteStdin:     caps.GetCanWriteStdin(),
 		CanPatch:          caps.GetCanPatch(),
 	}, true
+}
+
+func splitCSV(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func encodeProject(p *sessionpub.WorkspaceContext) (*operationsv1.WorkspaceContext, bool) {

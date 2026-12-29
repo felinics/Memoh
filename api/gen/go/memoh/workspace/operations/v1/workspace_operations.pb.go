@@ -226,6 +226,7 @@ type Capabilities struct {
 	CanAgent          bool                   `protobuf:"varint,14,opt,name=can_agent,json=canAgent,proto3" json:"can_agent,omitempty"`
 	CanReadProviders  bool                   `protobuf:"varint,15,opt,name=can_read_providers,json=canReadProviders,proto3" json:"can_read_providers,omitempty"`
 	CanWriteProviders bool                   `protobuf:"varint,16,opt,name=can_write_providers,json=canWriteProviders,proto3" json:"can_write_providers,omitempty"`
+	Interpreters      []string               `protobuf:"bytes,17,rep,name=interpreters,proto3" json:"interpreters,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -370,6 +371,13 @@ func (x *Capabilities) GetCanWriteProviders() bool {
 		return x.CanWriteProviders
 	}
 	return false
+}
+
+func (x *Capabilities) GetInterpreters() []string {
+	if x != nil {
+		return x.Interpreters
+	}
+	return nil
 }
 
 type WorkspaceContext struct {
@@ -1464,7 +1472,7 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\n" +
 	"invocation\x18\x01 \x01(\v2).memoh.workspace.operations.v1.InvocationR\n" +
 	"invocation\x12!\n" +
-	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\"\xa5\x04\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\"\xc9\x04\n" +
 	"\fCapabilities\x12\x1b\n" +
 	"\tcan_start\x18\x01 \x01(\bR\bcanStart\x12\x1f\n" +
 	"\vcan_inspect\x18\x02 \x01(\bR\n" +
@@ -1483,7 +1491,8 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\acan_ask\x18\r \x01(\bR\x06canAsk\x12\x1b\n" +
 	"\tcan_agent\x18\x0e \x01(\bR\bcanAgent\x12,\n" +
 	"\x12can_read_providers\x18\x0f \x01(\bR\x10canReadProviders\x12.\n" +
-	"\x13can_write_providers\x18\x10 \x01(\bR\x11canWriteProviders\"\xd9\x01\n" +
+	"\x13can_write_providers\x18\x10 \x01(\bR\x11canWriteProviders\x12\"\n" +
+	"\finterpreters\x18\x11 \x03(\tR\finterpreters\"\xd9\x01\n" +
 	"\x10WorkspaceContext\x12\x10\n" +
 	"\x03cwd\x18\x01 \x01(\tR\x03cwd\x12U\n" +
 	"\finstructions\x18\x02 \x03(\v21.memoh.workspace.operations.v1.ProjectInstructionR\finstructions\x12<\n" +

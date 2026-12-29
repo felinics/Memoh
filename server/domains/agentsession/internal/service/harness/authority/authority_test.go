@@ -32,14 +32,17 @@ func startIntentEqual(a, b public.StartIntent) bool {
 
 func TestExecutionToolArguments(t *testing.T) {
 	for raw, want := range map[string]StartArgs{
-		`{"script":"  pwd  ","name":"Check working dir"}`:                               {Script: "  pwd  ", Name: "Check working dir", YieldTimeMS: 10_000, NotifyOnExit: true},
-		`{"script":"pwd","name":"Run pwd","yield_time_ms":0}`:                           {Script: "pwd", Name: "Run pwd", NotifyOnExit: true},
-		`{"script":"pwd","name":"Run daemon","yield_time_ms":0,"notify_on_exit":false}`: {Script: "pwd", Name: "Run daemon", NotifyOnExit: false},
-		`{"script":"pwd","yield_time_ms":1,"name":"dir"}`:                               {Script: "pwd", Name: "dir", YieldTimeMS: 1, NotifyOnExit: true},
-		`{"script":"pwd","name":"Long wait","yield_time_ms":30000}`:                     {Script: "pwd", Name: "Long wait", YieldTimeMS: 30_000, NotifyOnExit: true},
-		`{"script":"env","name":"Inspect env","env":{"FOO":"bar","EMPTY":""}}`:          {Script: "env", Name: "Inspect env", Env: map[string]string{"FOO": "bar", "EMPTY": ""}, YieldTimeMS: 10_000, NotifyOnExit: true},
+		`{"script":"  pwd  ","name":"Check working dir"}`:                                                       {Script: "  pwd  ", Name: "Check working dir", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"pwd","name":"Run pwd","yield_time_ms":0}`:                                                   {Script: "pwd", Name: "Run pwd", NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"pwd","name":"Run daemon","yield_time_ms":0,"notify_on_exit":false}`:                         {Script: "pwd", Name: "Run daemon", NotifyOnExit: false, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"pwd","yield_time_ms":1,"name":"dir"}`:                                                       {Script: "pwd", Name: "dir", YieldTimeMS: 1, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"pwd","name":"Long wait","yield_time_ms":300000}`:                                            {Script: "pwd", Name: "Long wait", YieldTimeMS: 300_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"pwd","name":"Timeout wait","timeout":120}`:                                                  {Script: "pwd", Name: "Timeout wait", YieldTimeMS: 120_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"print(1)","name":"Run py","interpreter":"python","workdir":"sub","max_output_tokens":2000}`: {Script: "print(1)", Interpreter: "python", Workdir: "sub", Name: "Run py", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: 2000},
+		`{"script":"echo hi","name":"Run bash","shell":"bash"}`:                                                 {Script: "echo hi", Interpreter: "bash", Name: "Run bash", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"env","name":"Inspect env","env":{"FOO":"bar","EMPTY":""}}`:                                  {Script: "env", Name: "Inspect env", Env: map[string]string{"FOO": "bar", "EMPTY": ""}, YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"env","name":"Check memoh env","env":{"MEMOH_SERVER":"https://example.org","MEMOH_TENANT":"selected","MEMOH_TEAM":"team"}}`: {
-			Script: "env", Name: "Check memoh env", Env: map[string]string{"MEMOH_SERVER": "https://example.org", "MEMOH_TENANT": "selected", "MEMOH_TEAM": "team"}, YieldTimeMS: 10_000, NotifyOnExit: true,
+			Script: "env", Name: "Check memoh env", Env: map[string]string{"MEMOH_SERVER": "https://example.org", "MEMOH_TENANT": "selected", "MEMOH_TEAM": "team"}, YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens,
 		},
 	} {
 		if args, err := ParseStart(jsontext.Value(raw)); err != nil || !reflect.DeepEqual(args, want) {
@@ -58,10 +61,12 @@ func TestExecutionToolArguments(t *testing.T) {
 		`{"script":"x","name":"x","env":{"MEMOH_TOKEN":"x"}}`, `{"script":"x","name":"x","env":{"Memoh_Config":"x"}}`,
 		`{"script":"x","name":"x","env":{"memoh_profile":"x"}}`, `{"script":"x","name":"x","env":{"memoh_NO_PROFILE":"0"}}`,
 		`{"script":"x","name":"x","timeout":null}`, `{"script":"x","name":"x","timeout":-1}`, `{"script":"x","name":"x","timeout":0.5}`,
-		`{"script":"x","name":"x","timeout":1}`, `{"script":"x","name":"x","wait_seconds":1}`, `{"script":"x","name":"x","offset":0}`,
+		`{"script":"x","name":"x","timeout":301}`, `{"script":"x","name":"x","timeout":1,"yield_time_ms":1000}`,
+		`{"script":"x","name":"x","interpreter":"bash","shell":"zsh"}`, `{"script":"x","name":"x","max_output_tokens":0}`,
+		`{"script":"x","name":"x","wait_seconds":1}`, `{"script":"x","name":"x","offset":0}`,
 		`{"script":"x","name":"x","stdout_offset":0}`, `{"script":"x","name":"x","stderr_offset":0}`,
 		`{"script":"x","name":"x","yield_time_ms":null}`, `{"script":"x","name":"x","yield_time_ms":-1}`, `{"script":"x","name":"x","yield_time_ms":0.5}`,
-		`{"script":"x","name":"x","yield_time_ms":30001}`, `{"script":"x","name":"x","yield_time_ms":"1"}`, `{"script":"x","name":"x","yield_time_ms":9223372036854775808}`,
+		`{"script":"x","name":"x","yield_time_ms":300001}`, `{"script":"x","name":"x","yield_time_ms":"1"}`, `{"script":"x","name":"x","yield_time_ms":9223372036854775808}`,
 		`{"script":"x","name":null}`, `{"script":"x","name":2}`, `{"script":"x","name":"x","actor_id":"other"}`,
 		`{"script":"x","name":"x","workspace_id":"other"}`, `{"script":"x","name":"x","cwd":"/"}`, `{"script":"x","name":"x","dispatch_id":"chosen"}`,
 		`{"script":"x","name":"x","worker_fence":"chosen"}`,
@@ -71,10 +76,10 @@ func TestExecutionToolArguments(t *testing.T) {
 		}
 	}
 	const wait = `{"execution_id":"` + executionID + `","message":"Wait for build"`
-	if args, err := ParseAwait(jsontext.Value(wait + `}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 30_000}) {
+	if args, err := ParseAwait(jsontext.Value(wait + `}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 30_000, MaxOutputTokens: public.DefaultMaxOutputTokens}) {
 		t.Fatalf("default wait: %+v, %v", args, err)
 	}
-	if args, err := ParseAwait(jsontext.Value(wait + `,"yield_time_ms":1}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 1}) {
+	if args, err := ParseAwait(jsontext.Value(wait + `,"yield_time_ms":1}`)); err != nil || args != (AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 1, MaxOutputTokens: public.DefaultMaxOutputTokens}) {
 		t.Fatalf("minimum wait: %+v, %v", args, err)
 	}
 	for _, raw := range []string{
@@ -103,11 +108,11 @@ func TestExecutionOutputArguments(t *testing.T) {
 		`,"offset":9007199254740993`:    9007199254740993,
 	} {
 		read, err := ParseReadOutput(jsontext.Value(request + `,"name":"Read build logs"` + fields + `}`))
-		if err != nil || read != (ReadOutputArgs{ExecutionID: executionID, Name: "Read build logs", Offset: offset}) {
+		if err != nil || read != (ReadOutputArgs{ExecutionID: executionID, Name: "Read build logs", Offset: offset, MaxOutputTokens: public.DefaultMaxOutputTokens}) {
 			t.Errorf("read %s: %+v, %v", fields, read, err)
 		}
 		wait, err := ParseAwait(jsontext.Value(request + `,"message":"Wait for build"` + fields + `,"yield_time_ms":300000}`))
-		want := AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 300_000, Offset: offset}
+		want := AwaitArgs{ExecutionID: executionID, Message: "Wait for build", YieldTimeMS: 300_000, Offset: offset, MaxOutputTokens: public.DefaultMaxOutputTokens}
 		if err != nil || wait != want {
 			t.Errorf("wait %s: %+v, %v", fields, wait, err)
 		}
@@ -132,6 +137,30 @@ func TestExecutionOutputArguments(t *testing.T) {
 		}
 		if _, err := ParseAwait(jsontext.Value(request + `,"message":"Wait","yield_time_ms":1,` + fields + `}`)); err == nil {
 			t.Errorf("wait accepted %s", fields)
+		}
+	}
+}
+
+func TestResolveWorkdirBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		bound, req, want string
+		wantErr          bool
+	}{
+		{".", "", ".", false},
+		{".", ".", ".", false},
+		{".", "sub/dir", "sub/dir", false},
+		{".", "../outside", "", true},
+		{".", "/abs/path", "", true},
+		{"/repo/app", "", "/repo/app", false},
+		{"/repo/app", "sub", "/repo/app/sub", false},
+		{"/repo/app", "/repo/app/sub", "/repo/app/sub", false},
+		{"/repo/app", "/repo/other", "", true},
+		{"/repo/app", "../other", "", true},
+	} {
+		got, err := ResolveWorkdir(tc.bound, tc.req)
+		if (err != nil) != tc.wantErr || (!tc.wantErr && got != tc.want) {
+			t.Errorf("ResolveWorkdir(%q, %q) = (%q, %v), want (%q, err=%t)", tc.bound, tc.req, got, err, tc.want, tc.wantErr)
 		}
 	}
 }

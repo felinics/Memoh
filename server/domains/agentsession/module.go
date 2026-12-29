@@ -73,6 +73,8 @@ type Dependencies struct {
 	// AcceptNewDynamicWaits optionally overrides admission of new dynamic waits when AgentEventsPool is set.
 	// Nil inherits AgentEventsPool != nil; explicit false enters drain mode while keeping delivery, GC, and relay active.
 	AcceptNewDynamicWaits *bool
+	// EventPublisher optionally overrides the dynamic event publisher used by execution subscribers.
+	EventPublisher eventbuspub.Publisher
 	// Redis holds control intent and provisional output, not session history.
 	Redis *redis.Client
 	// Worker enables turn handoff only in a worker assembly.
@@ -476,14 +478,20 @@ func (m *Module) initWorker(
 		AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
 	})
 	m.metrics = metrics.New(deps.MeterProvider, deps.Logger)
-	m.runner = runner.New(
-		deps.TenantTx, workerStore, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns,
+	opts := []runner.Option{
 		runner.WithMetrics(m.metrics),
 		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
 		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
 		runner.WithMediaStore(media.NewStore(deps.MediaStorage)),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
+	}
+	if deps.TenantTx != nil {
+		opts = append(opts, runner.WithAwaitAuthorizer(defaultAwaitAuthorizer(deps.TenantTx, workerStore)))
+	}
+	m.runner = runner.New(
+		deps.TenantTx, workerStore, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns,
+		opts...,
 	)
 	m.timeoutHandler = runner.NewAwaitTimeoutHandler(deps.TenantTx, workerStore, m.eventBus, systemDelivery, enqueue, deps.Now)
 	m.initBackgroundWorkers(deps, workerStore, eventsStore, systemDelivery, timeoutEnq, wakeups)

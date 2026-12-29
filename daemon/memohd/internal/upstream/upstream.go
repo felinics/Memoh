@@ -180,6 +180,8 @@ type SpawnSpec struct {
 	Timeout time.Duration
 	// Script is executed verbatim inside a fixed 24x80 PTY.
 	Script string
+	// Interpreter optionally selects an auto-detected interpreter (e.g. bash, zsh, sh, python, node).
+	Interpreter string
 	// Env contains KEY=value overrides for the inherited environment.
 	Env []string
 	// Directories are the successive working directory bindings.

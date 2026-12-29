@@ -47,6 +47,7 @@ message Capabilities {
   bool can_agent = 14;
   bool can_read_providers = 15;
   bool can_write_providers = 16;
+  repeated string interpreters = 17;
 }
 
 message WorkspaceContext {

@@ -352,8 +352,8 @@ func TestManagedProjectionIncludesUsefulFieldsAndRedactsSecrets(t *testing.T) {
 			Result: domain.ToolResult{Output: []byte(`{"changes":[]}`)},
 		},
 	})
-	if patchRec == nil || patchRec.Tool == nil || patchRec.Tool.Arguments != "" || patchRec.Tool.Result != `{"changes":[]}` {
-		t.Fatalf("apply_patch arguments leaked: %+v", patchRec)
+	if patchRec == nil || patchRec.Tool == nil || patchRec.Tool.Arguments != `{"patch":"secret-patch-body"}` || patchRec.Tool.Result != `{"changes":[]}` {
+		t.Fatalf("apply_patch managed projection = %+v, want arguments preserved for session owner", patchRec)
 	}
 	reasonRec := managedCommitRecord(domain.CommitRecord{
 		CommitIndex: 2, PartIndex: 0, CommitType: domain.CommitTypeWorkReasoning,

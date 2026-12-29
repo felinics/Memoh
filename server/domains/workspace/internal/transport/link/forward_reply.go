@@ -3,6 +3,7 @@ package link
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	forwardingv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1"
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
@@ -66,6 +67,7 @@ func (call holderCall) successReply(reply holderReply) (*forwardingv1.Reply, err
 			Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE,
 			Os:           e.OS, Arch: e.Arch, Files: e.Files, Process: e.Process, Pty: e.PTY,
 			ProcessInspection: e.ProcessInspection, OutputHistory: e.OutputHistory,
+			Interpreters: e.InterpreterList(),
 		}}
 	case holderFile:
 		result := encodeFileReply(call.ID.String(), &p.Request, reply.File)
@@ -144,6 +146,7 @@ func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error
 		reply.Environment = public.EnvironmentInfo{
 			Availability: public.Online, OS: e.GetOs(), Arch: e.GetArch(), Files: e.GetFiles(), Process: e.GetProcess(), PTY: e.GetPty(),
 			ProcessInspection: e.GetProcessInspection(), OutputHistory: e.GetOutputHistory(),
+			Interpreters: strings.Join(sanitizeInterpreters(e.GetInterpreters()), ","),
 		}
 	case *forwardingv1.Reply_File:
 		return call.fileReply(result.File)

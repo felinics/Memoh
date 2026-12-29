@@ -120,10 +120,13 @@ func ToolKind(name string) PendingCallKind {
 	}
 }
 
-// HistoryOnlyArguments keeps the original arguments in authorized history and
-// native replay, but out of events, summaries and portable handoff text.
+// HistoryOnlyArguments reports whether a tool's arguments should be withheld
+// from stream events, managed reads, and portable handoff text.
+// Workspace file edits (apply_patch) belong to the session owner and remain
+// visible in live streams, managed reads, and cross-model handoffs; only
+// dedicated secret channels (isSecret ask answers, provider credentials) are redacted.
 func (k PendingCallKind) HistoryOnlyArguments() bool {
-	return k == PendingCallKindApplyPatch
+	return false
 }
 
 // ValidateStoredArguments runs before JSONB sanitization can replace a NUL

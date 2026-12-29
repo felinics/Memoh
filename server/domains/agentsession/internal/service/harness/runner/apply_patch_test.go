@@ -57,9 +57,9 @@ func TestPatchToolIsNotAnExecution(t *testing.T) {
 			visible.IsError = true
 		}
 		frame, err := turnview.EncodeFrame(op.Event{CommitIndex: index, Content: visible})
-		if err != nil || bytes.Contains(frame, []byte("private")) || !bytes.Contains(frame, []byte(call.InstanceID)) ||
+		if err != nil || !bytes.Contains(frame, []byte("private")) || !bytes.Contains(frame, []byte(call.InstanceID)) ||
 			!bytes.Contains(frame, []byte(tool.Name)) || !bytes.Contains(frame, []byte("Add target file")) || (index != 0 && !bytes.Contains(frame, []byte("unknown"))) {
-			t.Fatal("invalid patch event or leaked patch body")
+			t.Fatal("invalid patch event or missing patch arguments")
 		}
 	}
 }

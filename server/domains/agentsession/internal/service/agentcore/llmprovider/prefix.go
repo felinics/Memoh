@@ -38,7 +38,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
-		s.writeEnvironmentContext(&b, "", "", "", false, view.SessionName, false)
+		s.writeEnvironmentContext(&b, "", "", nil, false, view.SessionName, false)
 		return b.String()
 	}
 	label := fieldText.Replace(w.Name)
@@ -55,17 +55,21 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 			writeInstructions(&b, label, p.Instructions)
 		}
 	}
-	s.writeEnvironmentContext(&b, label, cwd, w.Shell, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
 	return b.String()
 }
 
-func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd, shell string, canRun bool, sessionName string, incomplete bool) {
+func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd string, interpreters []string, canRun bool, sessionName string, incomplete bool) {
 	b.WriteString("\n\n<environment_context>\n")
 	if label != "" {
 		fmt.Fprintf(b, "  <cwd>%s:%s</cwd>\n", label, fieldText.Replace(cwd))
 	}
-	if canRun && shell != "" {
-		fmt.Fprintf(b, "  <interpreters>\n    <interpreter>%s</interpreter>\n  </interpreters>\n", fieldText.Replace(shell))
+	if canRun && len(interpreters) > 0 {
+		b.WriteString("  <interpreters>\n")
+		for _, interp := range interpreters {
+			fmt.Fprintf(b, "    <interpreter>%s</interpreter>\n", fieldText.Replace(interp))
+		}
+		b.WriteString("  </interpreters>\n")
 	}
 	now := s.currentTime()
 	fmt.Fprintf(b, "  <current_date>%s</current_date>\n", now.Format(time.DateOnly))
@@ -127,7 +131,7 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 	if canWait {
 		b.WriteString("- When work is pending, use `await_event(message, timeout)` with a short, single-line `message` and a positive integer `timeout` in seconds. Never use `sleep` to wait.\n")
 		if s.acceptsNewDynamicWaits() {
-			b.WriteString("  Pass known canonical event IDs in `events`, or omit `events` for a pure timed delay or recheck.\n")
+			b.WriteString("  Pass known canonical event IDs in `events` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `events` for a pure timed delay or recheck. Do not mix `message`/`timeout`/`events` with `execution_id`/`offset`/`yield_time_ms`.\n")
 		} else {
 			b.WriteString("  Dynamic event waits are unavailable. Omit events.\n")
 		}

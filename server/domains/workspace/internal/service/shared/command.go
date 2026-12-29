@@ -18,6 +18,7 @@ type SpawnCommand struct {
 	ToolProof    []byte `json:"-"`
 	TimeoutNanos int64
 	Script       string
+	Interpreter  string
 	Dir          string
 	Directories  []string
 	Env          map[string]string

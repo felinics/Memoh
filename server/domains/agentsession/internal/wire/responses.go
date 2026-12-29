@@ -23,6 +23,14 @@ import (
 const (
 	wireRefusal                   = "refusal"
 	wireTypeFunctionCallOutput    = "function_call_output"
+	wireTypeCustom                = "custom"
+	wireTypeCustomToolCall        = "custom_tool_call"
+	wireTypeCustomToolCallOutput  = "custom_tool_call_output"
+	wireKeyCustomInput            = "input"
+	wireEventFnArgsDelta          = "response.function_call_arguments.delta"
+	wireEventFnArgsDone           = "response.function_call_arguments.done"
+	wireEventCustomToolInputDelta = "response.custom_tool_call_input.delta"
+	wireEventCustomToolInputDone  = "response.custom_tool_call_input.done"
 	wireTypeSummaryText           = "summary_text"
 	wireTypeMessage               = "message"
 	wireTypeCompaction            = "compaction"
@@ -86,11 +94,12 @@ type deepSeekResponsesRequest struct {
 }
 
 type responsesToolDef struct {
-	Type        string         `json:"type"`
-	Name        string         `json:"name"`
-	Description string         `json:"description,omitzero"`
-	Parameters  jsontext.Value `json:"parameters,omitzero"`
-	Strict      *bool          `json:"strict,omitzero"`
+	Type        string                `json:"type"`
+	Name        string                `json:"name"`
+	Description string                `json:"description,omitzero"`
+	Parameters  jsontext.Value        `json:"parameters,omitzero"`
+	Strict      *bool                 `json:"strict,omitzero"`
+	Format      *llm.CustomToolFormat `json:"format,omitzero"`
 }
 
 type responsesArgumentFrame struct {
@@ -99,6 +108,8 @@ type responsesArgumentFrame struct {
 	CallID      string         `json:"call_id"`
 	Name        string         `json:"name"`
 	Arguments   jsontext.Value `json:"arguments"`
+	Input       jsontext.Value `json:"input"`
+	isCustom    bool
 }
 
 type responsesSSEPayload struct {
@@ -153,6 +164,7 @@ type responsesWireItem struct {
 	CallID           string                 `json:"call_id"`
 	Name             string                 `json:"name"`
 	Arguments        jsontext.Value         `json:"arguments"`
+	Input            jsontext.Value         `json:"input"`
 	EncryptedContent string                 `json:"encrypted_content"`
 	Content          jsontext.Value         `json:"content"`
 	Summary          []responsesContentPart `json:"summary"`
@@ -267,6 +279,7 @@ type responsesStrictDTO struct {
 	Name             string         `json:"name"`
 	Namespace        *string        `json:"namespace"`
 	Arguments        jsontext.Value `json:"arguments"`
+	Input            jsontext.Value `json:"input"`
 }
 
 type responsesCallMeta struct {
@@ -743,7 +756,7 @@ func (s *responsesStreamState) madeProgress(kind, delta string) bool {
 	switch kind {
 	case "response.created", "response.queued", "response.in_progress":
 		return advanceStatus(&s.progressStatus, kind)
-	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.function_call_arguments.delta":
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta", wireEventFnArgsDelta, wireEventCustomToolInputDelta:
 		return delta != ""
 	default:
 		return strings.HasSuffix(kind, ".added") || strings.HasSuffix(kind, ".done") || kind == wireEventResponseCompleted || kind == wireEventResponseIncomplete
@@ -831,15 +844,28 @@ func (s *responsesStreamState) dispatchStreamEvent(eventType string, msg respons
 		return s.handleReasoningPartDone(reasoningKindContent, msg.ContentIndex, "content_index", msg, onEvent)
 	case "response.output_item.added":
 		return s.handleItemAdded(msg.OutputIndex, msg.Item, onEvent)
-	case "response.function_call_arguments.delta":
-		meta := s.resolveCallMeta(msg)
-		return onEvent(llm.ToolCallDeltaEvent{CallID: meta.callID, ToolName: meta.name, ArgumentsDelta: msg.Delta})
-	case "response.function_call_arguments.done":
-		s.doneArguments = append(s.doneArguments, msg.responsesArgumentFrame)
-		return nil
+	case wireEventFnArgsDelta, wireEventFnArgsDone,
+		wireEventCustomToolInputDelta, wireEventCustomToolInputDone:
+		return s.handleToolArgumentEvent(eventType, msg, onEvent)
 	case wireEventOutputItemDone:
 		return s.handleItemDone(msg.OutputIndex, msg.Item, onEvent)
 	default:
+		return nil
+	}
+}
+
+func (s *responsesStreamState) handleToolArgumentEvent(eventType string, msg responsesSSEPayload, onEvent func(llm.StreamEvent) error) error {
+	switch eventType {
+	case wireEventFnArgsDelta, wireEventCustomToolInputDelta:
+		meta := s.resolveCallMeta(msg)
+		return onEvent(llm.ToolCallDeltaEvent{CallID: meta.callID, ToolName: meta.name, ArgumentsDelta: msg.Delta})
+	case wireEventCustomToolInputDone:
+		frame := msg.responsesArgumentFrame
+		frame.isCustom = true
+		s.doneArguments = append(s.doneArguments, frame)
+		return nil
+	default:
+		s.doneArguments = append(s.doneArguments, msg.responsesArgumentFrame)
 		return nil
 	}
 }
@@ -1109,7 +1135,7 @@ func (s *responsesStreamState) handleItemAdded(outputIndex *int, raw jsontext.Va
 		}
 		s.resolvePreviewSlot(previewKindMessage, wi.ID, outputIndex, previewRoleStart, nil)
 		return nil
-	case wireTypeFunctionCall:
+	case wireTypeFunctionCall, wireTypeCustomToolCall:
 	default:
 		return nil
 	}
@@ -1596,14 +1622,21 @@ func reissuedDTOEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
 		return reissuedReasoningEqual(doneItem, a, b)
 	case wireTypeMessage:
 		return reissuedMessageEqual(doneItem, a, b)
-	case wireTypeFunctionCall:
-		_, ok := doneItem.(llm.ToolCallItem)
-		return ok && a.Namespace == nil && b.Namespace == nil &&
-			a.CallID == b.CallID && a.Name == b.Name &&
-			strictJSONStringEqual(a.Arguments, b.Arguments)
+	case wireTypeFunctionCall, wireTypeCustomToolCall:
+		return reissuedToolCallEqual(doneItem, a, b)
 	default:
 		return false
 	}
+}
+
+func reissuedToolCallEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
+	if _, ok := doneItem.(llm.ToolCallItem); !ok || a.Namespace != nil || b.Namespace != nil || a.CallID != b.CallID || a.Name != b.Name {
+		return false
+	}
+	if a.Type == wireTypeCustomToolCall {
+		return strictJSONStringEqual(a.Input, b.Input)
+	}
+	return strictJSONStringEqual(a.Arguments, b.Arguments)
 }
 
 func reissuedReasoningEqual(doneItem llm.InputItem, a, b responsesStrictDTO) bool {
@@ -1696,12 +1729,25 @@ func (s *responsesStreamState) validateArguments(items []llm.InputItem, indices 
 		if !ok {
 			return protocolViolationError(s.protocol, msgResponsesArgumentConflict, s.responseStarted)
 		}
-		completed, decodeErr := decodeResponsesFunctionCall(s.protocol, responsesWireItem{
-			ID:        frame.ItemID,
-			CallID:    cmp.Or(frame.CallID, call.CallID),
-			Name:      cmp.Or(frame.Name, call.Name),
-			Arguments: frame.Arguments,
-		})
+		var (
+			completed llm.InputItem
+			decodeErr error
+		)
+		if frame.isCustom {
+			completed, decodeErr = decodeResponsesCustomToolCall(s.protocol, responsesWireItem{
+				ID:     frame.ItemID,
+				CallID: cmp.Or(frame.CallID, call.CallID),
+				Name:   cmp.Or(frame.Name, call.Name),
+				Input:  frame.Input,
+			})
+		} else {
+			completed, decodeErr = decodeResponsesFunctionCall(s.protocol, responsesWireItem{
+				ID:        frame.ItemID,
+				CallID:    cmp.Or(frame.CallID, call.CallID),
+				Name:      cmp.Or(frame.Name, call.Name),
+				Arguments: frame.Arguments,
+			})
+		}
 		if decodeErr != nil {
 			return decodeErr
 		}
@@ -2065,7 +2111,11 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 	if protocol == llm.ProtocolDeepSeekResponses && !req.ReasoningEffort.IsDeepSeekLevel() {
 		return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "unresolved DeepSeek reasoning effort", "reasoning_effort", apperr.ViolationRequired, "resolve the model's reasoning effort before dispatch")
 	}
-	items, err := encodeResponsesInput(protocol, caps, req.Input)
+	tools, customTools, err := buildResponsesTools(protocol, req.Tools)
+	if err != nil {
+		return nil, err
+	}
+	items, err := encodeResponsesInputWithCustomTools(protocol, caps, req.Input, customTools)
 	if err != nil {
 		return nil, err
 	}
@@ -2073,26 +2123,9 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 		Model:           req.Model,
 		Instructions:    req.SystemPrompt,
 		Input:           items,
+		Tools:           tools,
 		MaxOutputTokens: req.MaxOutputTokens,
 		Stream:          true,
-	}
-	var strict *bool
-	if protocol == llm.ProtocolResponses && len(req.Tools) > 0 {
-		// Responses can otherwise normalize optional parameters into required ones.
-		strict = new(false)
-	}
-	for _, t := range req.Tools {
-		params, paramErr := validateToolSchemaObject(t.Parameters, t.Name)
-		if paramErr != nil {
-			return nil, paramErr
-		}
-		base.Tools = append(base.Tools, responsesToolDef{
-			Type:        wireTypeFunction,
-			Name:        t.Name,
-			Description: t.Description,
-			Parameters:  params,
-			Strict:      strict,
-		})
 	}
 	if protocol == llm.ProtocolDeepSeekResponses {
 		out := deepSeekResponsesRequest{responsesRequest: base}
@@ -2116,9 +2149,44 @@ func buildResponsesRequest(protocol llm.Protocol, caps llm.ProviderCapabilities,
 	return out, nil
 }
 
-func encodeResponsesInput(protocol llm.Protocol, caps llm.ProviderCapabilities, items []llm.InputItem) ([]jsontext.Value, error) {
+func buildResponsesTools(protocol llm.Protocol, defs []llm.ToolDefinition) ([]responsesToolDef, map[string]bool, error) {
+	customTools := make(map[string]bool)
+	var strict *bool
+	if protocol == llm.ProtocolResponses && len(defs) > 0 {
+		// Responses can otherwise normalize optional parameters into required ones.
+		strict = new(false)
+	}
+	var tools []responsesToolDef
+	for _, t := range defs {
+		if protocol == llm.ProtocolResponses && t.Custom != nil && strings.TrimSpace(t.Custom.Type) != "" {
+			customTools[t.Name] = true
+			tools = append(tools, responsesToolDef{
+				Type:        wireTypeCustom,
+				Name:        t.Name,
+				Description: cmp.Or(t.CustomDescription, t.Description),
+				Format:      t.Custom,
+			})
+			continue
+		}
+		params, paramErr := validateToolSchemaObject(t.Parameters, t.Name)
+		if paramErr != nil {
+			return nil, nil, paramErr
+		}
+		tools = append(tools, responsesToolDef{
+			Type:        wireTypeFunction,
+			Name:        t.Name,
+			Description: t.Description,
+			Parameters:  params,
+			Strict:      strict,
+		})
+	}
+	return tools, customTools, nil
+}
+
+func encodeResponsesInputWithCustomTools(protocol llm.Protocol, caps llm.ProviderCapabilities, items []llm.InputItem, customTools map[string]bool) ([]jsontext.Value, error) {
 	out := make([]jsontext.Value, 0, len(items))
 	pending := make(responsesToolBatch)
+	customCallIDs := make(map[string]bool)
 	settling := false
 	for _, item := range items {
 		if protocol == llm.ProtocolDeepSeekResponses && len(pending) != 0 && !inDeepSeekBatch(item, settling) {
@@ -2128,7 +2196,7 @@ func encodeResponsesInput(protocol llm.Protocol, caps llm.ProviderCapabilities, 
 			return nil, err
 		}
 		_, settling = item.(llm.ToolResultItem)
-		encoded, include, err := encodeOneResponsesItem(protocol, caps, item)
+		encoded, include, err := encodeOneResponsesItem(protocol, caps, item, customTools, customCallIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -2160,7 +2228,8 @@ func isResponsesToolItem(raw jsontext.Value) bool {
 		Type string `json:"type"`
 	}
 	return json.Unmarshal(raw, &header) == nil &&
-		(header.Type == wireTypeFunctionCall || header.Type == wireTypeFunctionCallOutput)
+		(header.Type == wireTypeFunctionCall || header.Type == wireTypeFunctionCallOutput ||
+			header.Type == wireTypeCustomToolCall || header.Type == wireTypeCustomToolCallOutput)
 }
 
 func (calls responsesToolBatch) track(protocol llm.Protocol, raw llm.InputItem) error {
@@ -2178,7 +2247,7 @@ func (calls responsesToolBatch) track(protocol llm.Protocol, raw llm.InputItem) 
 		if json.Unmarshal(item.Raw, &wi) != nil {
 			return apperr.FieldError(llm.CodeProviderInvalidInput, "malformed Responses tool item", "input", apperr.ViolationInvalidFormat, "invalid native function call or result")
 		}
-		if wi.Type == wireTypeFunctionCall {
+		if wi.Type == wireTypeFunctionCall || wi.Type == wireTypeCustomToolCall {
 			return calls.add(wi.CallID, wi.Name)
 		}
 		id, name = wi.CallID, wi.Name
@@ -2211,17 +2280,17 @@ func missingDeepSeekResult() error {
 	return apperr.FieldError(llm.CodeProviderInvalidInput, "missing DeepSeek tool result", "input.tool_result", apperr.ViolationRequired, "each call requires a result in the same group")
 }
 
-func encodeOneResponsesItem(protocol llm.Protocol, caps llm.ProviderCapabilities, rawItem llm.InputItem) (jsontext.Value, bool, error) {
+func encodeOneResponsesItem(protocol llm.Protocol, caps llm.ProviderCapabilities, rawItem llm.InputItem, customTools, customCallIDs map[string]bool) (jsontext.Value, bool, error) {
 	switch item := rawItem.(type) {
 	case llm.MessageItem:
 		return encodeResponsesMessage(protocol, item)
 	case llm.ReasoningItem:
 		return encodeResponsesReasoning(protocol, item)
 	case llm.ToolCallItem:
-		raw, err := encodeResponsesToolCall(item)
+		raw, err := encodeResponsesCallItem(protocol, item, customTools, customCallIDs)
 		return raw, true, err
 	case llm.ToolResultItem:
-		raw, err := encodeResponsesToolResult(item)
+		raw, err := encodeResponsesResultItem(protocol, item, customCallIDs)
 		return raw, true, err
 	case llm.CompactionItem:
 		if protocol != llm.ProtocolResponses || !caps.SupportsEncryptedReasoning || strings.TrimSpace(item.EncryptedContent) == "" {
@@ -2266,6 +2335,61 @@ func encodeResponsesMessage(protocol llm.Protocol, item llm.MessageItem) (jsonte
 	}
 	raw, err := marshalRequestJSON(m)
 	return raw, true, err
+}
+
+func encodeResponsesCallItem(protocol llm.Protocol, item llm.ToolCallItem, customTools, customCallIDs map[string]bool) (jsontext.Value, error) {
+	if protocol == llm.ProtocolResponses && customTools[item.Name] {
+		if freeformInput, ok := extractCustomToolInput(item.Name, item.Arguments); ok {
+			customCallIDs[item.CallID] = true
+			return encodeResponsesCustomToolCall(item, freeformInput)
+		}
+	}
+	return encodeResponsesToolCall(item)
+}
+
+func encodeResponsesResultItem(protocol llm.Protocol, item llm.ToolResultItem, customCallIDs map[string]bool) (jsontext.Value, error) {
+	if protocol == llm.ProtocolResponses && customCallIDs[item.CallID] {
+		return encodeResponsesCustomToolResult(item)
+	}
+	return encodeResponsesToolResult(item)
+}
+
+func extractCustomToolInput(name string, raw jsontext.Value) (string, bool) {
+	var patchObj struct {
+		Patch *string `json:"patch"`
+		Name  *string `json:"name"`
+	}
+	if name == string(domain.PendingCallKindApplyPatch) && json.Unmarshal(raw, &patchObj, json.RejectUnknownMembers(true)) == nil && patchObj.Patch != nil {
+		return *patchObj.Patch, true
+	}
+	var inputObj struct {
+		Input *string `json:"input"`
+	}
+	if json.Unmarshal(raw, &inputObj, json.RejectUnknownMembers(true)) == nil && inputObj.Input != nil {
+		return *inputObj.Input, true
+	}
+	return "", false
+}
+
+func encodeResponsesCustomToolCall(item llm.ToolCallItem, input string) (jsontext.Value, error) {
+	return marshalRequestJSON(map[string]any{
+		wireKeyType:        wireTypeCustomToolCall,
+		wireKeyCallID:      item.CallID,
+		wireKeyName:        item.Name,
+		wireKeyCustomInput: input,
+	})
+}
+
+func encodeResponsesCustomToolResult(item llm.ToolResultItem) (jsontext.Value, error) {
+	var output any = item.Output
+	if len(item.Parts) > 0 {
+		output = encodeResponsesContentParts(item.Parts, "input_text")
+	}
+	return marshalRequestJSON(map[string]any{
+		wireKeyType:   wireTypeCustomToolCallOutput,
+		wireKeyCallID: item.CallID,
+		"output":      output,
+	})
 }
 
 func encodeResponsesToolCall(item llm.ToolCallItem) (jsontext.Value, error) {
@@ -2376,6 +2500,9 @@ func decodeResponsesItem(protocol llm.Protocol, raw jsontext.Value) (llm.InputIt
 		case wireTypeFunctionCall:
 			item, err := decodeResponsesFunctionCall(protocol, wi)
 			return item, false, err
+		case wireTypeCustomToolCall:
+			item, err := decodeResponsesCustomToolCall(protocol, wi)
+			return item, false, err
 		}
 	} else if isResponsesToolItem(raw) {
 		return nil, false, invalidToolCallError(protocol, "malformed Responses tool item")
@@ -2416,6 +2543,34 @@ func decodeResponsesReasoningItem(protocol llm.Protocol, wi responsesWireItem) l
 		Text:             text,
 		EncryptedContent: wi.EncryptedContent,
 	}
+}
+
+func decodeResponsesCustomToolCall(protocol llm.Protocol, wi responsesWireItem) (llm.InputItem, error) {
+	if err := validateToolCallIdentity(protocol, wi.CallID, wi.Name); err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(wi.Input)
+	if len(trimmed) == 0 {
+		return nil, invalidToolCallError(protocol, "responses custom tool call missing input")
+	}
+	var freeform string
+	if err := json.Unmarshal(trimmed, &freeform); err != nil {
+		return nil, invalidToolCallError(protocol, "responses custom tool call input must be a JSON string")
+	}
+	payload := map[string]string{wireKeyCustomInput: freeform}
+	if wi.Name == string(domain.PendingCallKindApplyPatch) {
+		payload = map[string]string{"patch": freeform, "name": "Apply patch"}
+	}
+	wrapped, err := json.Marshal(payload)
+	if err != nil {
+		return nil, invalidToolCallError(protocol, "responses custom tool call input could not be normalized")
+	}
+	return llm.ToolCallItem{
+		ID:        wi.ID,
+		CallID:    wi.CallID,
+		Name:      wi.Name,
+		Arguments: jsontext.Value(wrapped),
+	}, nil
 }
 
 func decodeResponsesFunctionCall(protocol llm.Protocol, wi responsesWireItem) (llm.InputItem, error) {

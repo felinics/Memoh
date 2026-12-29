@@ -117,7 +117,7 @@ func outputRequest(t domain.Execution, offset int64, limit int32) ReadOutputRequ
 // readRange fetches one single-stream slice from the daemon ring buffer and
 // preserves any explicit gap where the returned Offset exceeds the requested offset.
 func (s *Service) readRange(ctx context.Context, t domain.Execution, offset, limit int64, access *shared.ForwardAccess) (public.Output, error) {
-	if limit < 1 || limit > 64<<10 {
+	if limit < 1 || limit > 1<<20 {
 		return public.Output{}, public.ErrOutputLost
 	}
 	if s.daemon == nil {

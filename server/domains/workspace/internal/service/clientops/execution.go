@@ -172,5 +172,6 @@ func matchesClientCommand(intent sessionpub.StartIntent, t domain.Execution, cmd
 		cmd.Initiator == t.Initiator && cmd.InitiatorType == t.InitiatorType &&
 		cmd.TimeoutNanos == 0 && len(cmd.Directories) == 0 &&
 		maps.Equal(cmd.Env, intent.Env) &&
-		cmd.Dir == intent.Directory && cmd.Script == intent.Script
+		cmd.Dir == intent.Directory && cmd.Script == intent.Script &&
+		cmd.Interpreter == intent.Interpreter
 }

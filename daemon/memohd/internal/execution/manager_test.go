@@ -300,14 +300,16 @@ func TestLiveCapAndFinishedRetentionEviction(t *testing.T) {
 	}
 	execution.ClearSeeded(m, dummy)
 
-	// Exact 10,000,000 B decimal byte cap evicts oldest finished entries first.
-	for i := range 11 {
+	// Exact MaxFinishedOutputBytes decimal byte cap evicts oldest finished entries first.
+	const chunkSize = 1_000_000
+	capEntries := int(execution.MaxFinishedOutputBytes / chunkSize)
+	for i := range capEntries + 1 {
 		id := fmt.Sprintf("exec_bytes_%02d", i)
-		execution.AppendFinishedForTest(m, id, 1_000_000, now.Add(time.Duration(i)*time.Second))
+		execution.AppendFinishedForTest(m, id, chunkSize, now.Add(time.Duration(i)*time.Second))
 	}
 	count, total := execution.FinishedStats(m)
-	if count != 10 || total != 10_000_000 {
-		t.Fatalf("after byte cap: count=%d total=%d, want 10 and 10000000", count, total)
+	if count != capEntries || total != execution.MaxFinishedOutputBytes {
+		t.Fatalf("after byte cap: count=%d total=%d, want %d and %d", count, total, capEntries, execution.MaxFinishedOutputBytes)
 	}
 	if _, err := m.ReadOutput("exec_bytes_00", 0, 1); !errors.Is(err, execution.ErrUnknownExecution) {
 		t.Fatalf("oldest entry not evicted: %v", err)
@@ -328,11 +330,11 @@ func TestLiveCapAndFinishedRetentionEviction(t *testing.T) {
 		t.Fatalf("oldest count-capped entry survived: %v", err)
 	}
 
-	// 600s TTL expires finished outputs measured from PTY drain completion.
+	// FinishedRetention TTL expires finished outputs measured from PTY drain completion.
 	mu.Lock()
 	now = now.Add(20*time.Second + time.Duration(execution.MaxFinishedExecutions+10)*time.Millisecond + execution.FinishedRetention)
 	mu.Unlock()
-	if _, err := m.ReadOutput("exec_cnt_1033", 0, 1); !errors.Is(err, execution.ErrUnknownExecution) {
+	if _, err := m.ReadOutput(fmt.Sprintf("exec_cnt_%04d", execution.MaxFinishedExecutions+9), 0, 1); !errors.Is(err, execution.ErrUnknownExecution) {
 		t.Fatalf("expired entry remained readable: %v", err)
 	}
 	count, total = execution.FinishedStats(m)

@@ -75,6 +75,7 @@ func (c *Conn) spawnFromProto(cmd upstream.Command, spec *linkv1.SpawnSpec) upst
 		ToolCredential: slices.Clone(cred),
 		Timeout:        time.Duration(spec.GetTimeoutNanos()),
 		Script:         spec.GetScript(),
+		Interpreter:    spec.GetInterpreter(),
 		Env:            spec.GetEnv(),
 		Dir:            spec.GetDir(),
 		Directories:    spec.GetDirectories(),

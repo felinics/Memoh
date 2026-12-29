@@ -222,6 +222,17 @@ type CompactionItem struct {
 	EncryptedContent string `json:"encrypted_content"`
 }
 
+// CustomToolFormat describes a freeform grammar-constrained tool format used by
+// protocols that support native custom tools (such as OpenAI Responses).
+type CustomToolFormat struct {
+	// Type identifies the format kind (e.g. "grammar").
+	Type string `json:"type"`
+	// Syntax identifies the grammar syntax (e.g. "lark").
+	Syntax string `json:"syntax,omitzero"`
+	// Definition holds the grammar definition text.
+	Definition string `json:"definition,omitzero"`
+}
+
 // ToolDefinition declares one callable function tool exposed to the model.
 type ToolDefinition struct {
 	// Name uniquely identifies the tool within a request.
@@ -230,6 +241,11 @@ type ToolDefinition struct {
 	Description string `json:"description,omitzero"`
 	// Parameters holds the JSON Schema object describing accepted tool arguments.
 	Parameters jsontext.Value `json:"parameters,omitzero"`
+	// Custom optionally declares a native freeform custom tool format for protocols
+	// that support it (OpenAI Responses). Other protocols use Parameters as a JSON function tool.
+	Custom *CustomToolFormat `json:"custom,omitzero"`
+	// CustomDescription optionally overrides Description when emitted as a freeform custom tool.
+	CustomDescription string `json:"custom_description,omitzero"`
 }
 
 // Usage captures normalized token accounting across protocols.

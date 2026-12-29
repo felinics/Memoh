@@ -636,6 +636,7 @@ func assembleOSSWorkerAssembly(
 	workerDeps := buildOSSWorkerInfraDeps(cfg.ToWorkerProcessConfig(), logger, deps, workerEnqueuer)
 	wakeup := cfg.AgentWorker.WakeupConfig()
 	workerDeps.AgentWakeup = &wakeup
+	workerDeps.AgentEventsPool = deps.agentEventsPool
 	workerDeps.BreakerRegistry = asm.BreakerRegistry
 	return bootstrap.AssembleWorkers(workerDeps)
 }

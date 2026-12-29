@@ -24,13 +24,13 @@ const (
 	// inside a single Hello or Heartbeat without truncation.
 	MaxLiveExecutions = upstream.MaxLiveExecutions
 	// MaxFinishedOutputBytes caps combined retained output across finished
-	// terminals in exact decimal bytes (10,000,000 B).
-	MaxFinishedOutputBytes int64 = 10_000_000
+	// terminals in exact decimal bytes (64,000,000 B).
+	MaxFinishedOutputBytes int64 = 64_000_000
 	// MaxFinishedExecutions caps the number of retained finished terminals.
-	MaxFinishedExecutions = 1024
-	// FinishedRetention expires finished terminal output 600 seconds after
+	MaxFinishedExecutions = 4096
+	// FinishedRetention expires finished terminal output 6 hours after
 	// the PTY finishes draining.
-	FinishedRetention = 600 * time.Second
+	FinishedRetention = 6 * time.Hour
 
 	maxIDLength       = 128
 	maxSeenExecutions = 1 << 16
@@ -75,6 +75,7 @@ type Request struct {
 	ExecutionID      string
 	StartSeq         int64
 	Script           string
+	Interpreter      string
 	Env              []string
 	Overrides        []string
 	Dir              string
@@ -351,7 +352,7 @@ func (m *Manager) startReserved(ctx context.Context, req Request) (SpawnResult, 
 		m.finishStartFailure(req.ExecutionID, failure)
 		return SpawnResult{Status: SpawnStartFailed, StartFailure: failureOf(failure)}, nil
 	}
-	spec, err := proc.ScriptSpec(req.Script, req.Env, req.Overrides, req.Dir)
+	spec, err := proc.ScriptSpecWithInterpreter(req.Script, req.Interpreter, req.Env, req.Overrides, req.Dir)
 	if err != nil {
 		failure := asStartError(err)
 		m.finishStartFailure(req.ExecutionID, failure)

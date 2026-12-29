@@ -860,6 +860,9 @@ func (m *workspaceOperationModel) arguments(reports []workspaceOperationReport) 
 	if offset != 0 {
 		args += fmt.Sprintf(`,"offset":%d`, offset)
 	}
+	if next.name == "await_event" || next.name == "read_output" {
+		args += fmt.Sprintf(`,"max_output_tokens":%d`, agentsession.MaxOutputTokensLimit)
+	}
 	return args + "}"
 }
 

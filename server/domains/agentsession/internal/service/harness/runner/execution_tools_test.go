@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/felinics/memoh/v2/cli/toolcli"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -36,7 +38,10 @@ func TestExecutionToolArguments(t *testing.T) {
 		{start, `{}`},
 		{start, `{"cmd":"pwd"}`},
 		{start, `{"script":"pwd","wait_seconds":1}`},
-		{start, `{"script":"pwd","timeout":1}`},
+		{start, `{"script":"pwd","timeout":301}`},
+		{start, `{"script":"pwd","timeout":1,"yield_time_ms":1000}`},
+		{start, `{"script":"pwd","interpreter":"bash","shell":"zsh"}`},
+		{start, `{"script":"pwd","max_output_tokens":0}`},
 		{start, `{"script":"pwd","offset":0}`},
 		{start, `{"script":"pwd","stdout_offset":0}`},
 		{start, `{"script":"test","directory":"."}`},
@@ -51,7 +56,7 @@ func TestExecutionToolArguments(t *testing.T) {
 		{start, `{"script":"test","yield_time_ms":null}`},
 		{start, `{"script":"test","yield_time_ms":-1}`},
 		{start, `{"script":"test","yield_time_ms":0.1}`},
-		{start, `{"script":"test","yield_time_ms":30001}`},
+		{start, `{"script":"test","yield_time_ms":300001}`},
 		{start, `{"script":"test","yield_time_ms":9000000000}`},
 		{start, `{"script":"test","yield_time_ms":9223372036854775807}`},
 		{start, `{"script":""}`},
@@ -111,7 +116,8 @@ func TestExecutionWaitBounds(t *testing.T) {
 		{start, `{"script":"pwd","name":"Run background daemon","yield_time_ms":0,"notify_on_exit":false}`, 0},
 		{start, `{"script":"pwd","yield_time_ms":0,"name":"list","env":{"FOO":"bar"}}`, 0},
 		{start, `{"script":"pwd","name":"Quick check","yield_time_ms":1}`, time.Millisecond},
-		{start, `{"script":"pwd","name":"Long check","yield_time_ms":30000}`, 30 * time.Second},
+		{start, `{"script":"pwd","name":"Long check","yield_time_ms":300000}`, 300 * time.Second},
+		{start, `{"script":"pwd","name":"Timeout check","timeout":120}`, 120 * time.Second},
 		{wait, request + `,"message":"Wait for script"}`, 30 * time.Second},
 		{wait, request + `,"message":"Wait briefly","yield_time_ms":1}`, time.Millisecond},
 		{wait, request + `,"message":"Wait from offset","yield_time_ms":1,"offset":7}`, time.Millisecond},
@@ -197,9 +203,9 @@ func TestExecutionToolSchemas(t *testing.T) {
 		required   []string
 		properties int
 	}{
-		{domain.PendingCallKindStartExecution, 0, 30000, []string{"script", "name"}, 5},
-		{domain.PendingCallKindAwaitEvent, 1, 300000, []string{"message"}, 6},
-		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id", "name"}, 3},
+		{domain.PendingCallKindStartExecution, 0, 300000, []string{"script", "name"}, 10},
+		{domain.PendingCallKindAwaitEvent, 1, 300000, []string{"message"}, 7},
+		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id", "name"}, 4},
 		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "data", "name"}, 3},
 		{domain.PendingCallKindStopExecution, 0, 0, []string{"execution_id", "name"}, 2},
 	} {
@@ -414,7 +420,7 @@ func TestExecutionOutputSettlement(t *testing.T) {
 		if json.Unmarshal(out.Output, &report) != nil || out.Validate() != nil || out.IsError != tc.isError || report.TimedOut != tc.timedOut || report.Phase != tc.phase || report.ExecutionID != id || (report.ExitCode == nil) != (tc.exit == nil) || tc.exit != nil && *report.ExitCode != *tc.exit {
 			t.Fatalf("%s: output changed the command verdict", tc.kind)
 		}
-		if report.Stdout == nil || *report.Stdout != (outputRange{Data: "é", Offset: offset + 2, NextOffset: offset + 4, Truncated: true}) {
+		if report.Stdout == nil || *report.Stdout != (outputRange{Data: "é", Offset: offset + 2, NextOffset: offset + 4, Truncated: true, OriginalTokenCount: 1}) {
 			t.Fatalf("%s: wrong byte offsets or encoding: %+v", tc.kind, report.Stdout)
 		}
 		output = public.ClientOutput{
@@ -441,8 +447,60 @@ func TestExecutionOutputWithNUL(t *testing.T) {
 	if out.IsError || out.Validate() != nil || json.Unmarshal(out.Output, &report) != nil {
 		t.Fatal("could not read output containing a NUL byte")
 	}
-	if report.Stdout == nil || *report.Stdout != (outputRange{Data: "YQBi", Encoding: "base64", Offset: 5, NextOffset: 8, Truncated: true}) {
+	if report.Stdout == nil || *report.Stdout != (outputRange{Data: "YQBi", Encoding: "base64", Offset: 5, NextOffset: 8, Truncated: true, OriginalTokenCount: 1}) {
 		t.Fatal("NUL must be encoded without shifting the raw byte cursor")
+	}
+}
+
+func TestTruncateOutputToTokenBudgetPreservesHeadTailAndUTF8(t *testing.T) {
+	t.Parallel()
+	head := "HEAD_START_" + strings.Repeat("你", 100)
+	middle := strings.Repeat("m", 400)
+	tail := strings.Repeat("界", 100) + "_TAIL_ERROR_LINE"
+	raw := []byte(head + middle + tail)
+
+	out, origTokens, truncated := truncateOutputToTokenBudget(raw, 40) // 160-byte budget
+	if !truncated {
+		t.Fatal("expected output exceeding token budget to be truncated")
+	}
+	wantOrigTokens := (int64(len(raw)) + 3) / 4
+	if origTokens != wantOrigTokens {
+		t.Fatalf("origTokens = %d, want %d", origTokens, wantOrigTokens)
+	}
+	if !strings.HasPrefix(out, "HEAD_START_") {
+		t.Fatalf("expected head preserved, got %q", out)
+	}
+	if !strings.HasSuffix(out, "_TAIL_ERROR_LINE") {
+		t.Fatalf("expected tail preserved, got %q", out)
+	}
+	if !strings.Contains(out, "tokens truncated...") {
+		t.Fatalf("expected truncation marker, got %q", out)
+	}
+	if !utf8.ValidString(out) {
+		t.Fatalf("truncated output broke UTF-8 boundary: %q", out)
+	}
+
+	exact, exactTokens, exactTrunc := truncateOutputToTokenBudget([]byte("hello world"), 100)
+	if exactTrunc || exact != "hello world" || exactTokens != 3 {
+		t.Fatalf("unexpected within-budget result: %q, %d, %v", exact, exactTokens, exactTrunc)
+	}
+}
+
+func TestAwaitEventConflictDiagnostics(t *testing.T) {
+	t.Parallel()
+	id := newExecutionID()
+	call := pendingExecution(domain.PendingCallKindAwaitEvent, fmt.Sprintf(`{"execution_id":%q,"timeout":30,"message":"wait"}`, id))
+	_, err := reserveExecutionChecked(call, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "cannot mix execution_id") {
+		t.Fatalf("expected clear conflict error for mixed await_event args, got %v", err)
+	}
+	_, err = domain.ParseAwaitEventArgs(jsontext.Value(`{"message":"wait","timeout":10,"event_ids":["terminal:1:exited"]}`))
+	if err == nil || !strings.Contains(err.Error(), `use "events"`) {
+		t.Fatalf("expected clear hint for event_ids typo, got %v", err)
+	}
+	_, err = domain.ParseAwaitEventArgs(jsontext.Value(`{"message":"wait","timeout":10,"yield_time_ms":5000}`))
+	if err == nil || !strings.Contains(err.Error(), "Cannot mix") {
+		t.Fatalf("expected clear conflict error for yield_time_ms in event wait, got %v", err)
 	}
 }
 

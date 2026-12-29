@@ -291,6 +291,26 @@ func (c *serverConn) setCapabilities(selected []string) {
 	c.caps.SupportsCLI = slices.Contains(selected, capabilityCLI)
 }
 
+func sanitizeInterpreters(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, min(len(raw), 32))
+	for _, item := range raw {
+		if len(out) >= 32 {
+			break
+		}
+		name := strings.TrimSpace(item)
+		if name == "" || len(name) > 64 || strings.ContainsAny(name, ",\x00\r\n") || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
 func (c *serverConn) next() (*linkv1.ConnectRequest, error) {
 	c.silence.Reset(c.service.timing.SilenceLimit)
 	defer c.silence.Stop()
@@ -354,6 +374,7 @@ func (c *serverConn) handshake(ctx context.Context) error {
 		return fmt.Errorf("workspace link: allocate daemon boot: %w", err)
 	}
 	c.caps.OS, c.caps.Arch = handshake.GetOs(), handshake.GetArch()
+	c.caps.Interpreters = sanitizeInterpreters(handshake.GetInterpreters())
 	c.setCapabilities(capabilities)
 	c.service.registry.Assign(c.entry, workspaceID, assignment)
 	if !c.entry.CredentialID.IsZero() && c.service.Revocations != nil {

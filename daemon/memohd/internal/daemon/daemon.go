@@ -377,7 +377,7 @@ func (d *Daemon) spawn(ctx context.Context, cmd upstream.Command) upstream.Reply
 	if len(cmd.Spawn.ToolCredential) != 0 && (!upstream.SupportsCLI || !upstream.ValidToolCredential(cmd.Spawn.ToolCredential)) {
 		return upstream.Reply{Status: upstream.ReplyError}
 	}
-	env, overrides, dir, err := processEnv(cmd.Spawn, d.cfg.WorkDir)
+	env, overrides, dir, err := processEnv(cmd.Spawn, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.StateDir)
 	if err != nil && !errors.Is(err, os.ErrInvalid) {
 		return errorReply(err)
 	}
@@ -386,6 +386,7 @@ func (d *Daemon) spawn(ctx context.Context, cmd upstream.Command) upstream.Reply
 		ExecutionID:      cmd.ExecutionID,
 		StartSeq:         cmd.StartSeq,
 		Script:           cmd.Spawn.Script,
+		Interpreter:      cmd.Spawn.Interpreter,
 		Env:              env,
 		Overrides:        overrides,
 		Dir:              dir,

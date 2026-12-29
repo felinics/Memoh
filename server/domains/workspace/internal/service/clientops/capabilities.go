@@ -184,16 +184,23 @@ func (h *Handler) checkTarget(ctx context.Context, target shared.Machine, access
 func capabilities(env public.EnvironmentInfo) sessionpub.WorkspaceCapabilities {
 	canExec := process.SupportsAgentShell(env)
 	var shell string
+	var interpreters string
 	if canExec {
-		switch env.OS {
-		case "linux", "darwin":
-			shell = "/bin/sh"
-		case "windows":
-			shell = "cmd.exe"
+		if list := env.InterpreterList(); len(list) > 0 {
+			shell = list[0]
+			interpreters = env.Interpreters
+		} else {
+			switch env.OS {
+			case "linux", "darwin":
+				shell = "/bin/sh"
+			case "windows":
+				shell = "cmd.exe"
+			}
 		}
 	}
 	return sessionpub.WorkspaceCapabilities{
 		Shell:         shell,
+		Interpreters:  interpreters,
 		CanStart:      canExec,
 		CanInspect:    env.Process && env.ProcessInspection,
 		CanReadOutput: env.Process && env.OutputHistory,

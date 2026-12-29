@@ -217,8 +217,8 @@ func TestPatchReplayKeepsOneNativeExchange(t *testing.T) {
 	}
 	message, isMessage := pw.items[0].(llm.MessageItem)
 	if !isMessage || !reflect.DeepEqual(message, toolCallItem(bound.ToolCall(), false)) ||
-		strings.Contains(message.Text, "private text") || message.Text != "[tool_call apply_patch (p)]" {
-		t.Fatal("patch body leaked into a portable message")
+		!strings.Contains(message.Text, "private text") || !strings.HasPrefix(message.Text, "[tool_call apply_patch (p)] ") {
+		t.Fatalf("portable patch message = %q, want patch arguments preserved", message.Text)
 	}
 	wantResult := toolResultMessage(llm.ToolResultItem{CallID: tool.CallID, Name: tool.Name, IsError: true, Output: result})
 	if !reflect.DeepEqual(pw.items[1], wantResult) {

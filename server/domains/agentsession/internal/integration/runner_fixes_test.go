@@ -682,39 +682,38 @@ func TestRunnerToolFramesAfterTakeoverAndAwaitInterruption(t *testing.T) {
 			t.Fatalf("frame %d: %+v, want request %d committed", i, events[i], want)
 		}
 	}
-	// Workspace executions dispatch and settle sequentially with unique bindings.
-	leftIndex, rightIndex := events[3].CommitIndex, events[5].CommitIndex
-	if leftIndex <= events[1].CommitIndex || rightIndex <= leftIndex || events[6].CommitIndex <= rightIndex {
-		t.Fatalf("workspace executions did not commit sequentially between requests: %+v", events)
+	// Multiple spawn_script calls launch concurrently and settle in a single batch commit.
+	batchIndex := events[4].CommitIndex
+	if batchIndex <= events[1].CommitIndex || events[5].CommitIndex != batchIndex || events[6].CommitIndex <= batchIndex {
+		t.Fatalf("workspace executions did not commit together between requests: %+v", events)
+	}
+	var group []domain.CommitRecord
+	if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
+		var err error
+		group, err = st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: batchIndex})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(group) != 3 || group[2].CommitType != domain.CommitTypeSnapshotPendingTools {
+		t.Fatalf("batch commit: want two executed tools and one pending snapshot, got %+v", group)
 	}
 	var previous string
 	for i, tc := range []struct {
-		id     string
-		start  int
-		end    int
-		commit int64
+		id    string
+		start int
+		end   int
 	}{
-		{"left", 2, 3, leftIndex},
-		{"right", 4, 5, rightIndex},
+		{"left", 2, 4},
+		{"right", 3, 5},
 	} {
-		var group []domain.CommitRecord
-		if err := pools.Worker.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
-			var err error
-			group, err = st.GetCommitExact(ctx, r, store.GetCommitExactParams{TenantID: key.TenantID, SessionID: key.SessionID, CommitIndex: tc.commit})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if len(group) != 2 || group[1].CommitType != domain.CommitTypeSnapshotPendingTools {
-			t.Fatalf("call %d: want one executed tool and its pending snapshot, got %+v", i, group)
-		}
 		start, started := events[tc.start].Content.(op.Tool)
 		end, settled := events[tc.end].Content.(op.Tool)
-		tool, committed := group[0].Payload.(domain.CompletedToolPayload)
+		tool, committed := group[i].Payload.(domain.CompletedToolPayload)
 		if !started || !settled || start.InstanceID == "" || start.InstanceID == previous || start.InstanceID != end.InstanceID ||
 			start.ResultJSON != "" || end.ResultJSON == "" || end.IsError || events[tc.start].RequestIndex != 3 || events[tc.end].RequestIndex != 3 ||
 			events[tc.start].CommitIndex != 0 || !committed || tool.Call.InstanceID != start.InstanceID || tool.Call.CallID != tc.id || tool.SettlementKind != domain.SettlementExecuted {
-			t.Fatalf("expected paired tool frames for %s on request 3: %+v, %+v; commit=%+v", tc.id, events[tc.start], events[tc.end], group[0])
+			t.Fatalf("expected paired tool frames for %s on request 3: %+v, %+v; commit=%+v", tc.id, events[tc.start], events[tc.end], group[i])
 		}
 		previous = start.InstanceID
 	}

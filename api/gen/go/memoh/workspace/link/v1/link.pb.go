@@ -880,8 +880,10 @@ type Handshake struct {
 	MinProtocolVersion uint32          `protobuf:"varint,8,opt,name=min_protocol_version,json=minProtocolVersion,proto3" json:"min_protocol_version,omitempty"`
 	Capabilities       []string        `protobuf:"bytes,9,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	ClientRelease      uint64          `protobuf:"varint,10,opt,name=client_release,json=clientRelease,proto3" json:"client_release,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Auto-detected interpreters available on the host, default first.
+	Interpreters  []string `protobuf:"bytes,11,rep,name=interpreters,proto3" json:"interpreters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Handshake) Reset() {
@@ -968,6 +970,13 @@ func (x *Handshake) GetClientRelease() uint64 {
 		return x.ClientRelease
 	}
 	return 0
+}
+
+func (x *Handshake) GetInterpreters() []string {
+	if x != nil {
+		return x.Interpreters
+	}
+	return nil
 }
 
 type Welcome struct {
@@ -1254,8 +1263,10 @@ type SpawnSpec struct {
 	// Optional server-generated restricted tool credential for this terminal.
 	// Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
 	ToolCredential []byte `protobuf:"bytes,8,opt,name=tool_credential,json=toolCredential,proto3" json:"tool_credential,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Optional interpreter name (e.g. bash, zsh, sh, python, node, pwsh, cmd).
+	Interpreter   string `protobuf:"bytes,9,opt,name=interpreter,proto3" json:"interpreter,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SpawnSpec) Reset() {
@@ -1328,6 +1339,13 @@ func (x *SpawnSpec) GetToolCredential() []byte {
 		return x.ToolCredential
 	}
 	return nil
+}
+
+func (x *SpawnSpec) GetInterpreter() string {
+	if x != nil {
+		return x.Interpreter
+	}
+	return ""
 }
 
 type SpawnCommand struct {
@@ -1859,7 +1877,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x0fminimum_release\x18\x01 \x01(\x04R\x0eminimumRelease\"`\n" +
 	"\tHeartbeat\x12%\n" +
 	"\x0eclient_release\x18\x01 \x01(\x04R\rclientRelease\x12,\n" +
-	"\x12live_execution_ids\x18\x02 \x03(\tR\x10liveExecutionIds\"\xef\x02\n" +
+	"\x12live_execution_ids\x18\x02 \x03(\tR\x10liveExecutionIds\"\x93\x03\n" +
 	"\tHandshake\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -1870,7 +1888,8 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x14min_protocol_version\x18\b \x01(\rR\x12minProtocolVersion\x12\"\n" +
 	"\fcapabilities\x18\t \x03(\tR\fcapabilities\x12%\n" +
 	"\x0eclient_release\x18\n" +
-	" \x01(\x04R\rclientReleaseJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\fsupports_ptyR\x0esupports_files\"\xfe\x01\n" +
+	" \x01(\x04R\rclientRelease\x12\"\n" +
+	"\finterpreters\x18\v \x03(\tR\finterpretersJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\fsupports_ptyR\x0esupports_files\"\xfe\x01\n" +
 	"\aWelcome\x12%\n" +
 	"\x0estart_sequence\x18\x01 \x01(\x04R\rstartSequence\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12S\n" +
@@ -1890,14 +1909,15 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"readOutput\x12M\n" +
 	"\vwrite_stdin\x18\x18 \x01(\v2*.memoh.workspace.link.v1.WriteStdinCommandH\x00R\n" +
 	"writeStdinB\v\n" +
-	"\toperationJ\x04\b\x02\x10\x03J\x04\b\x05\x10\x15J\x04\b\x19\x10\x1dR\x04kindR\x04argvR\x03envR\x03dirR\achannelR\x06offsetR\x05limitR\bwrite_idR\x04dataR\bpty_sizeR\x06viewerR\tafter_seqR\x05stdinR\vdirectoriesR\rtimeout_nanosR\x0fwait_for_viewerR\rcontroller_idR\tspawn_ptyR\rupdate_viewerR\vread_viewerR\vclose_stdin\"\xd5\x01\n" +
+	"\toperationJ\x04\b\x02\x10\x03J\x04\b\x05\x10\x15J\x04\b\x19\x10\x1dR\x04kindR\x04argvR\x03envR\x03dirR\achannelR\x06offsetR\x05limitR\bwrite_idR\x04dataR\bpty_sizeR\x06viewerR\tafter_seqR\x05stdinR\vdirectoriesR\rtimeout_nanosR\x0fwait_for_viewerR\rcontroller_idR\tspawn_ptyR\rupdate_viewerR\vread_viewerR\vclose_stdin\"\xf7\x01\n" +
 	"\tSpawnSpec\x12\x10\n" +
 	"\x03env\x18\x02 \x03(\tR\x03env\x12\x10\n" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\x12 \n" +
 	"\vdirectories\x18\x04 \x03(\tR\vdirectories\x12#\n" +
 	"\rtimeout_nanos\x18\x05 \x01(\x03R\ftimeoutNanos\x12\x16\n" +
 	"\x06script\x18\a \x01(\tR\x06script\x12'\n" +
-	"\x0ftool_credential\x18\b \x01(\fR\x0etoolCredentialJ\x04\b\x01\x10\x02J\x04\b\x06\x10\aR\x04argvR\n" +
+	"\x0ftool_credential\x18\b \x01(\fR\x0etoolCredential\x12 \n" +
+	"\vinterpreter\x18\t \x01(\tR\vinterpreterJ\x04\b\x01\x10\x02J\x04\b\x06\x10\aR\x04argvR\n" +
 	"tool_proof\"k\n" +
 	"\fSpawnCommand\x126\n" +
 	"\x04spec\x18\x01 \x01(\v2\".memoh.workspace.link.v1.SpawnSpecR\x04specJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x05stdinR\n" +

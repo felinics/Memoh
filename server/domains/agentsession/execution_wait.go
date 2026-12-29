@@ -2,6 +2,7 @@ package agentsession
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"slices"
 	"time"
@@ -10,9 +11,11 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	agentjobs "github.com/felinics/memoh/v2/server/domains/agentsession/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -20,8 +23,9 @@ import (
 )
 
 type executionSubscriber struct {
-	queue kerneljobs.Enqueuer
-	err   error
+	queue          kerneljobs.Enqueuer
+	eventPublisher eventbuspub.Publisher
+	err            error
 }
 
 // NewExecutionWaitSubscriber lets the shared event worker deliver notices
@@ -32,7 +36,19 @@ func NewExecutionWaitSubscriber(deps Dependencies) app.EventRegistrar {
 		return executionSubscriber{err: err}
 	}
 	queue, err := kerneljobs.NewEnqueuer(deps.Pool, kerneljobs.WithSchema(settings.WakeupRiverSchema))
-	return executionSubscriber{queue: queue, err: err}
+	var publisher eventbuspub.Publisher
+	if deps.EventPublisher != nil {
+		publisher = deps.EventPublisher
+	} else if deps.AgentEventsPool != nil {
+		bus := eventbus.New(deps.AgentEventsPool, store.NewEventStore(), nil, eventbus.Config{
+			Logger:                deps.Logger,
+			MeterProvider:         deps.MeterProvider,
+			Now:                   deps.Now,
+			AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
+		})
+		publisher = bus.Publisher()
+	}
+	return executionSubscriber{queue: queue, eventPublisher: publisher, err: err}
 }
 
 // RegisterEventSubscribers supplies the same routing topology to publishers.
@@ -54,6 +70,7 @@ func (s executionSubscriber) enqueue(ctx context.Context, tx db.Tx, notice agent
 	if err != nil {
 		return events.Terminal(err)
 	}
+	s.publishTerminalExited(ctx, tenant, notice)
 	st := store.New()
 	var after uuid.UUID
 	for {
@@ -286,4 +303,31 @@ func (m *Module) recoverExecutionWait(ctx context.Context, session domain.Sessio
 		return false, kerneljobs.Snooze(time.Second)
 	}
 	return messageID != "", err
+}
+
+func (s executionSubscriber) publishTerminalExited(ctx context.Context, tenant uuid.UUID, notice agentjobs.ExecutionWaitJobArgs) {
+	if s.eventPublisher == nil || notice.ExecutionID == "" {
+		return
+	}
+	evID, err := eventbuspub.TerminalExited(notice.ExecutionID)
+	if err != nil {
+		return
+	}
+	payload, err := json.Marshal(struct {
+		WorkspaceID string `json:"workspace_id,omitzero"`
+		ExecutionID string `json:"execution_id"`
+	}{
+		WorkspaceID: notice.WorkspaceID,
+		ExecutionID: notice.ExecutionID,
+	})
+	if err != nil {
+		return
+	}
+	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, _ = s.eventPublisher.Occur(pubCtx, eventbuspub.OccurRequest{
+		TenantID: tenant,
+		EventID:  evID,
+		Payload:  payload,
+	})
 }

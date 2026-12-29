@@ -22,6 +22,7 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/memohd/internal/proc"
 	"github.com/felinics/memoh/v2/daemon/memohd/internal/upstream"
 )
 
@@ -182,6 +183,7 @@ func (d *Dialer) handshake(ctx context.Context, instanceID string) (_ *Conn, err
 		WorkspaceId: d.workspaceID, InstanceId: instanceID, Os: runtime.GOOS, Arch: runtime.GOARCH,
 		MinProtocolVersion: uint32(protocolVersion), ProtocolVersion: protocolVersion, Capabilities: d.capabilities(),
 		ClientRelease: release.Number(),
+		Interpreters:  proc.DiscoverInterpreterNames(),
 	}}}); err != nil && !errors.Is(err, io.EOF) {
 		return nil, closeError(err)
 	}

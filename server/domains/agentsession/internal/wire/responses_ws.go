@@ -342,7 +342,7 @@ func (e *Executor) runWSAttemptLocked(
 	}
 	res, state, streamErr := e.readResponsesWSStream(ctx, sess.conn, req.Model, start, onEvent)
 	if streamErr == nil {
-		sess.recordWSBaselineLocked(scope, target.Capabilities, fullReq.Input, state)
+		sess.recordWSBaselineLocked(scope, target.Capabilities, fullReq.Input, customToolNames(fullReq.Tools), state)
 		return res, true, false, nil
 	}
 	if shouldRetryWSFullRequest(usedIncremental, attempt, state.responseStarted, streamErr) {
@@ -371,12 +371,25 @@ func (s *responsesWSSession) selectWSWireRequestLocked(reused bool, scope respon
 	return wireReq, true
 }
 
-func (s *responsesWSSession) recordWSBaselineLocked(scope responsesWSScope, caps llm.ProviderCapabilities, fullInput []jsontext.Value, state *responsesStreamState) {
+func customToolNames(tools []responsesToolDef) map[string]bool {
+	var names map[string]bool
+	for _, t := range tools {
+		if t.Type == wireTypeCustom && t.Name != "" {
+			if names == nil {
+				names = make(map[string]bool)
+			}
+			names[t.Name] = true
+		}
+	}
+	return names
+}
+
+func (s *responsesWSSession) recordWSBaselineLocked(scope responsesWSScope, caps llm.ProviderCapabilities, fullInput []jsontext.Value, customTools map[string]bool, state *responsesStreamState) {
 	if state.responseID == "" || len(state.terminalItems) == 0 {
 		s.clearBaselineLocked()
 		return
 	}
-	encodedOut, err := encodeResponsesOutputBaseline(caps, state.terminalItems)
+	encodedOut, err := encodeResponsesOutputBaseline(caps, customTools, state.terminalItems)
 	if err != nil || len(encodedOut) == 0 {
 		s.clearBaselineLocked()
 		return
@@ -494,10 +507,11 @@ func (e *Executor) readResponsesWSStream(
 	}
 }
 
-func encodeResponsesOutputBaseline(caps llm.ProviderCapabilities, items []llm.InputItem) ([]jsontext.Value, error) {
+func encodeResponsesOutputBaseline(caps llm.ProviderCapabilities, customTools map[string]bool, items []llm.InputItem) ([]jsontext.Value, error) {
 	out := make([]jsontext.Value, 0, len(items))
+	customCallIDs := make(map[string]bool)
 	for _, item := range items {
-		encoded, include, err := encodeOneResponsesItem(llm.ProtocolResponses, caps, item)
+		encoded, include, err := encodeOneResponsesItem(llm.ProtocolResponses, caps, item, customTools, customCallIDs)
 		if err != nil {
 			return nil, err
 		}

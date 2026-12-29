@@ -1,7 +1,10 @@
 // Package public exposes the execution contracts of a workspace.
 package public
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 const (
 	// Online identifies a usable local connection after the handshake.
@@ -67,10 +70,28 @@ type EnvironmentInfo struct {
 	ProcessInspection bool
 	// OutputHistory supports byte-range reads without moving a live cursor.
 	OutputHistory bool
+	// Interpreters is a comma-separated list of auto-detected host interpreters,
+	// default first (kept as a comparable string for value-type snapshots).
+	Interpreters string
 }
 
 // EnvironmentReader inspects an opened workspace without probing it with a command.
 type EnvironmentReader interface {
 	// Environment rejects a replaced run. An offline result does not invalidate historical outcomes.
 	Environment(context.Context) (EnvironmentInfo, error)
+}
+
+// InterpreterList returns the ordered, non-empty interpreter names advertised by the host.
+func (e EnvironmentInfo) InterpreterList() []string {
+	if e.Interpreters == "" {
+		return nil
+	}
+	parts := strings.Split(e.Interpreters, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

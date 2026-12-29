@@ -14,6 +14,25 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
 )
 
+const (
+	applyPatchFreeformDescription = "Use the `apply_patch` tool to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON."
+	applyPatchLarkGrammar         = "start: begin_patch hunk+ end_patch\n" +
+		"begin_patch: \"*** Begin Patch\" LF\n" +
+		"end_patch: \"*** End Patch\" LF?\n\n" +
+		"hunk: add_hunk | delete_hunk | update_hunk\n" +
+		"add_hunk: \"*** Add File: \" filename LF add_line+\n" +
+		"delete_hunk: \"*** Delete File: \" filename LF\n" +
+		"update_hunk: \"*** Update File: \" filename LF change_move? change?\n" +
+		"filename: /(.+)/\n" +
+		"add_line: \"+\" /(.*)/ LF -> line\n\n" +
+		"change_move: \"*** Move to: \" filename LF\n" +
+		"change: (change_context | change_line)+ eof_line?\n" +
+		"change_context: (\"@@\" | \"@@ \" /(.+)/) LF\n" +
+		"change_line: (\"+\" | \"-\" | \" \") /(.*)/ LF\n" +
+		"eof_line: \"*** End of File\" LF\n\n" +
+		"%import common.LF"
+)
+
 type patchReport struct {
 	Changes []patch.Change `json:"changes"`
 	Status  patch.Status   `json:"status,omitzero"`
@@ -31,6 +50,12 @@ func patchTool() llm.ToolDefinition {
 			},
 			"required":["patch","name"],"additionalProperties":false
 		}`),
+		Custom: &llm.CustomToolFormat{
+			Type:       "grammar",
+			Syntax:     "lark",
+			Definition: applyPatchLarkGrammar,
+		},
+		CustomDescription: applyPatchFreeformDescription,
 	}
 }
 

@@ -30,6 +30,8 @@ message Environment {
   bool process_inspection = 7;
   bool output_history = 8;
   bool pty_viewers = 9;
+  // Auto-detected interpreters available on the host, default first.
+  repeated string interpreters = 10;
 }
 
 message RegisterMachineRequest {

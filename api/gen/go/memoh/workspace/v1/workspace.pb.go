@@ -113,8 +113,10 @@ type Environment struct {
 	ProcessInspection bool `protobuf:"varint,7,opt,name=process_inspection,json=processInspection,proto3" json:"process_inspection,omitempty"`
 	OutputHistory     bool `protobuf:"varint,8,opt,name=output_history,json=outputHistory,proto3" json:"output_history,omitempty"`
 	PtyViewers        bool `protobuf:"varint,9,opt,name=pty_viewers,json=ptyViewers,proto3" json:"pty_viewers,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Auto-detected interpreters available on the host, default first.
+	Interpreters  []string `protobuf:"bytes,10,rep,name=interpreters,proto3" json:"interpreters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Environment) Reset() {
@@ -208,6 +210,13 @@ func (x *Environment) GetPtyViewers() bool {
 		return x.PtyViewers
 	}
 	return false
+}
+
+func (x *Environment) GetInterpreters() []string {
+	if x != nil {
+		return x.Interpreters
+	}
+	return nil
 }
 
 type RegisterMachineRequest struct {
@@ -1394,7 +1403,7 @@ const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12D\n" +
 	"\tlifecycle\x18\x06 \x01(\x0e2&.memoh.workspace.v1.WorkspaceLifecycleR\tlifecycle\x12A\n" +
 	"\venvironment\x18\a \x01(\v2\x1f.memoh.workspace.v1.EnvironmentR\venvironmentJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"R\x04kind\"\xbb\x02\n" +
+	"R\x04kind\"\xdf\x02\n" +
 	"\vEnvironment\x12O\n" +
 	"\favailability\x18\x01 \x01(\x0e2+.memoh.workspace.v1.EnvironmentAvailabilityR\favailability\x12\x0e\n" +
 	"\x02os\x18\x02 \x01(\tR\x02os\x12\x12\n" +
@@ -1405,7 +1414,9 @@ const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x12process_inspection\x18\a \x01(\bR\x11processInspection\x12%\n" +
 	"\x0eoutput_history\x18\b \x01(\bR\routputHistory\x12\x1f\n" +
 	"\vpty_viewers\x18\t \x01(\bR\n" +
-	"ptyViewers\"2\n" +
+	"ptyViewers\x12\"\n" +
+	"\finterpreters\x18\n" +
+	" \x03(\tR\finterpreters\"2\n" +
 	"\x16RegisterMachineRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04nameJ\x04\b\x02\x10\x03\"V\n" +
 	"\x17RegisterMachineResponse\x12;\n" +

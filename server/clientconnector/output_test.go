@@ -84,7 +84,7 @@ func TestWorkspaceOperationsRejectInvalidOutputOnBothSides(t *testing.T) {
 		{"negative cursor", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Offset: -1, NextOffset: -1}}},
 		{"overflow", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Offset: math.MaxInt64, NextOffset: math.MinInt64, Data: []byte{1}}}},
 		{"skipped byte", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{NextOffset: 1}}},
-		{"too large", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: make([]byte, 8193), NextOffset: 8193}}},
+		{"too large", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: make([]byte, sessionpub.MaxClientOutputBytes+1), NextOffset: sessionpub.MaxClientOutputBytes + 1}}},
 		{"unavailable data", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: []byte{1}, NextOffset: 1, Unavailable: true}}},
 		{"conflicting end", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{EOF: true, Truncated: true}}},
 		{"conflicting gaps", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Unavailable: true, Lost: true}}},

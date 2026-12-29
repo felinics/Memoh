@@ -138,6 +138,8 @@ message Handshake {
   uint32 min_protocol_version = 8;
   repeated string capabilities = 9;
   uint64 client_release = 10;
+  // Auto-detected interpreters available on the host, default first.
+  repeated string interpreters = 11;
 }
 
 message Welcome {
@@ -191,6 +193,8 @@ message SpawnSpec {
   // Optional server-generated restricted tool credential for this terminal.
   // Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
   bytes tool_credential = 8;
+  // Optional interpreter name (e.g. bash, zsh, sh, python, node, pwsh, cmd).
+  string interpreter = 9;
 }
 
 message SpawnCommand {

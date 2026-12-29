@@ -137,6 +137,18 @@ func ParseAwaitEventArgs(raw jsontext.Value) (AwaitEventArgs, error) {
 	for _, key := range slices.Sorted(maps.Keys(obj)) {
 		switch key {
 		case awaitFieldEvents, awaitFieldMessage, awaitFieldTimeout:
+		case "execution_id", "offset", "yield_time_ms":
+			return AwaitEventArgs{}, newAwaitArgError(
+				AwaitErrCodeUnknownField,
+				key,
+				fmt.Sprintf("Cannot mix %q with event-wait arguments: use either {message, timeout, events?} for event/timer waits or {execution_id, offset?, yield_time_ms?} for execution waits.", key),
+			)
+		case "event_ids":
+			return AwaitEventArgs{}, newAwaitArgError(
+				AwaitErrCodeUnknownField,
+				key,
+				`Unknown field "event_ids": use "events" for canonical dynamic event IDs.`,
+			)
 		default:
 			return AwaitEventArgs{}, newAwaitArgError(AwaitErrCodeUnknownField, key, fmt.Sprintf("Unknown field %q.", key))
 		}

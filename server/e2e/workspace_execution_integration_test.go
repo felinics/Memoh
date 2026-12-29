@@ -279,11 +279,14 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	})
 	listed, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	items := harness.Must(t, listed, listErr).GetItems()
+	if len(items) != 1 || items[0].GetId() != f.workspaceID || len(items[0].GetEnvironment().GetInterpreters()) == 0 {
+		t.Fatal("the list did not reflect the connected machine's capabilities")
+	}
 	onlineEnv := &workspacev1.Environment{
 		Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE, Os: runtime.GOOS, Arch: runtime.GOARCH, Process: true, Pty: true,
-		ProcessInspection: true, OutputHistory: true,
+		ProcessInspection: true, OutputHistory: true, Interpreters: items[0].GetEnvironment().GetInterpreters(),
 	}
-	if len(items) != 1 || items[0].GetId() != f.workspaceID || !proto.Equal(items[0].GetEnvironment(), onlineEnv) {
+	if !proto.Equal(items[0].GetEnvironment(), onlineEnv) {
 		t.Fatal("the list did not reflect the connected machine's capabilities")
 	}
 	if env := observe(); !proto.Equal(env, onlineEnv) || f.processCount(t) != 0 {

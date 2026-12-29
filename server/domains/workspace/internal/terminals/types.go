@@ -35,8 +35,8 @@ const (
 	MaxSweepLimit = 256
 	// DefaultLivenessTimeout marks unrenewed active attempts lost after 60s on Redis TIME.
 	DefaultLivenessTimeout = 60 * time.Second
-	// DefaultRetentionTTL retains finished or lost metadata and recent entries for 10 minutes.
-	DefaultRetentionTTL = 600 * time.Second
+	// DefaultRetentionTTL retains finished or lost metadata and recent entries for 6 hours.
+	DefaultRetentionTTL = 6 * time.Hour
 	// DefaultDedupTTL retains execution-ID anti-collision state independently of metadata retention.
 	DefaultDedupTTL = 24 * time.Hour
 	// DefaultNotifyClaimLease prevents concurrent watchdogs from retrying the same notification simultaneously.

@@ -515,6 +515,9 @@ func (t *turn) settleTools(ctx context.Context, machine domain.AgentStateMachine
 			return t.settleToolBatch(ctx, batcher, batch)
 		}
 	}
+	if starts := collectUnboundStarts(state.PendingCalls); len(starts) > 1 && t.workspaceOperations != nil {
+		return t.prepareExecutionBatch(ctx, machine, starts)
+	}
 	reqIdx := t.toolRequestIndex()
 	// A waiting sibling must not prevent the remaining starts from running.
 	for _, call := range state.PendingCalls {
@@ -544,6 +547,16 @@ func collectOrdinaryPendingTools(pending []domain.PendingToolCall) []domain.Pend
 			continue
 		}
 		batch = append(batch, call)
+	}
+	return batch
+}
+
+func collectUnboundStarts(pending []domain.PendingToolCall) []domain.PendingToolCall {
+	batch := make([]domain.PendingToolCall, 0, len(pending))
+	for _, call := range pending {
+		if call.Kind == domain.PendingCallKindStartExecution && call.DispatchID == "" {
+			batch = append(batch, call)
+		}
 	}
 	return batch
 }

@@ -485,8 +485,12 @@ func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher
 			wakeupCfg = *deps.AgentWakeup
 		}
 		core.container.Add(agentsession.NewExecutionWaitSubscriber(agentsession.Dependencies{
-			Pool:         deps.Pool,
-			WakeupConfig: wakeupCfg,
+			Pool:            deps.Pool,
+			AgentEventsPool: deps.AgentEventsPool,
+			WakeupConfig:    wakeupCfg,
+			Logger:          deps.Logger,
+			MeterProvider:   deps.MeterProvider,
+			Now:             deps.Now,
 		}))
 		var err error
 		core.subscribers, core.workers, err = wireSubscribersAndWorkers(deps, core.container)

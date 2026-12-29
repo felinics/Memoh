@@ -46,6 +46,7 @@ func (c *serverConn) spawn(ctx context.Context, req process.SpawnRequest, op *op
 	}
 	spec := &linkv1.SpawnSpec{
 		Script:       req.Script,
+		Interpreter:  req.Interpreter,
 		Dir:          req.Dir,
 		Directories:  slices.Clone(req.Directories),
 		TimeoutNanos: req.TimeoutNanos,

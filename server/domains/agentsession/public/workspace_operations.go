@@ -3,6 +3,7 @@ package public
 import (
 	"context"
 	"crypto/sha256"
+	"strings"
 	"time"
 	"uuid"
 
@@ -10,8 +11,16 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
 )
 
-// MaxClientOutputBytes bounds the stdout range in a single read.
-const MaxClientOutputBytes = 8192
+// MaxClientOutputBytes bounds the stdout range in a single read (128 KiB).
+// Kept well below the daemon's 1 MiB PTY ring buffer so multi-chunk drains
+// never suffer premature ring eviction while giving 16x more budget than 8 KiB.
+const MaxClientOutputBytes = 128 << 10
+
+// DefaultMaxOutputTokens is the default approximate output-token budget (4 bytes/token ≈ 40KB).
+const DefaultMaxOutputTokens int64 = 10_000
+
+// MaxOutputTokensLimit caps explicit max_output_tokens requests at MaxClientOutputBytes / 4.
+const MaxOutputTokensLimit int64 = MaxClientOutputBytes / 4
 
 // Terminal input outcomes returned by WriteStdin.
 const (
@@ -113,6 +122,8 @@ type WorkspaceCapabilities struct {
 	Name string
 	// Shell is the daemon's script executor, if known.
 	Shell string
+	// Interpreters is a comma-separated list of auto-detected host interpreters, default first.
+	Interpreters string
 	// CLI indicates terminal command discovery support. Without it, no managed commands are available.
 	CLI bool
 	// CanAsk permits conditional guidance, subject to discovery in the actual terminal.
@@ -242,6 +253,8 @@ type StartIntent struct {
 	ActorID uuid.UUID
 	// Script is the original pending script, never supplied by the transport.
 	Script string
+	// Interpreter optionally selects a host interpreter (e.g. bash, zsh, sh, python, node).
+	Interpreter string
 	// Env holds optional environment overrides from the pending start call.
 	Env map[string]string
 	// Directory is the directory bound by the user for this session.
@@ -296,6 +309,24 @@ type ClientAuthority interface {
 	ResolveBinding(context.Context, BindingRequest) (BindingIntent, func(context.Context) error, error)
 	// ClaimDispatch consumes a claimable pending action once on the connection holder.
 	ClaimDispatch(context.Context, Invocation) error
+}
+
+// InterpreterList returns the ordered, non-empty interpreter names advertised by the workspace.
+func (w WorkspaceCapabilities) InterpreterList() []string {
+	if w.Interpreters == "" {
+		if w.Shell != "" {
+			return []string{w.Shell}
+		}
+		return nil
+	}
+	parts := strings.Split(w.Interpreters, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Valid checks the binding identity and digest format, not ownership.

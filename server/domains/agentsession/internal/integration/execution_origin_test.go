@@ -410,7 +410,7 @@ func settleOriginRead(ctx context.Context, t *testing.T, resolver *authority.Res
 func assertOriginOutput(t *testing.T, result domain.ToolResult, exit int32) {
 	t.Helper()
 	want := `{"execution_id":"` + waitExecution + `","phase":"finished","exit_code":` + strconv.Itoa(int(exit)) + `,
-		"stdout":{"data":"OK","offset":3,"next_offset":5,"eof":true,"truncated":false,"lost":false,"unavailable":false}}`
+		"stdout":{"data":"OK","offset":3,"next_offset":5,"eof":true,"truncated":false,"lost":false,"unavailable":false,"original_token_count":1}}`
 	if result.IsError || !domain.JSONValuesEqualLossless(result.Output, []byte(want)) {
 		t.Fatal("read did not preserve the command outcome and output range")
 	}

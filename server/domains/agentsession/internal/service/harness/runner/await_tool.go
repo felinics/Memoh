@@ -13,10 +13,10 @@ const eventAwaitProperties = `"events":{
 						"type":"array",
 						"maxItems":64,
 						"items":{"type":"string","minLength":1,"maxLength":256},
-						"description":"Optional canonical dynamic event identifiers. Omit or pass an empty array for a timer-only wait."
+						"description":"Mode 1 only: optional canonical dynamic event IDs (e.g. terminal:<execution_id>:exited, ask:<session_id>:<ask_id>:answered, session:<session_id>:complete). Omit or pass an empty array for a timer-only wait."
 					},
 					"message":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line reason for waiting, in the conversation's language. Do not copy arguments, include secrets, or predict the result."},
-					"timeout":{"type":"integer","minimum":1,"maximum":9223372036,"description":"Wait timeout duration in whole seconds."}`
+					"timeout":{"type":"integer","minimum":1,"maximum":9223372036,"description":"Mode 1 only: wait timeout duration in whole seconds."}`
 
 func eventAwaitTool() llm.ToolDefinition {
 	return llm.ToolDefinition{

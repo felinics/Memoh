@@ -83,6 +83,7 @@ type InfraDeps struct {
 	Notifications      *notifications.Config
 	Workspace          *workspace.Config
 	AgentWakeup        *agentsession.WakeupConfig
+	AgentEventsPool    *db.Pool
 	DisableAgentWakeup bool
 	MeterProvider      metric.MeterProvider
 	TracerProvider     trace.TracerProvider
