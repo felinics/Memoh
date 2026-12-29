@@ -432,8 +432,8 @@ barrier() {
 }
 mkfifo private-file
 run file-spawn 65 memoh session spawn --agent "$spawned" --message-id "$first" --provider "$healthy" --file private-file
-run file-submit 65 ./memoh agent submit --message-id "$first" --file workspace:private-file
-run both 64 memoh agent submit --message-id "$first" --message private-input --file private-file
+run file-submit 65 ./memoh agent commit --message-id "$first" --file workspace:private-file
+run both 64 memoh agent commit --message-id "$first" --message private-input --file private-file
 run bad-clock 64 memoh session spawn --agent "$spawned" --message-id "$first" --provider "$healthy" --expected-turn-clock 1 --message private-input
 run zero 64 memoh agent submit --message-id "$first" --expected-turn-clock 0 --message private-input
 run login 64 ./memoh auth login

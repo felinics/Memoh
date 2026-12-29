@@ -12,9 +12,13 @@ import (
 const (
 	// ProviderTest runs a live probe and can return a completed negative result.
 	ProviderTest = "provider test"
+	// SessionSubmit submits text or a workspace media/file reference to a session.
+	SessionSubmit = "session submit"
+	// AgentSubmit is the agent-namespace alias for SessionSubmit.
+	AgentSubmit = "agent submit"
 
 	spawn          = "session spawn"
-	submit         = "agent submit"
+	submit         = AgentSubmit
 	commit         = "agent commit"
 	stop           = "agent stop"
 	modelsList     = "provider models list"
@@ -23,8 +27,11 @@ const (
 	scheduleDelete = "schedule delete"
 
 	agentFlag       = "agent"
+	sessionFlag     = "session"
 	messageFlag     = "message"
 	fileFlag        = "file"
+	mediaFlag       = "media"
+	detailFlag      = "detail"
 	providerFlag    = "provider"
 	modelFlag       = "model"
 	descriptionFlag = "description"
@@ -36,6 +43,7 @@ const (
 	tierFlag        = "service-tier"
 	delayFlag       = "delay-seconds"
 	cronFlag        = "cron"
+	uuidValue       = "UUID"
 )
 
 var commands = catalog()
@@ -60,15 +68,21 @@ func (c command) requiresTextInput() bool {
 }
 
 func requiresTextInput(path string) bool {
-	return path == spawn || path == submit || path == commit || path == scheduleCreate
+	return path == spawn || path == commit || path == scheduleCreate
+}
+
+// IsSubmit reports whether path is session submit or agent submit.
+func IsSubmit(path string) bool {
+	return path == SessionSubmit || path == AgentSubmit
 }
 
 func catalog() []command {
 	session := func(a Access) bool { return a.Session }
 	read := func(a Access) bool { return a.ProvidersRead }
 	write := func(a Access) bool { return a.ProvidersWrite }
-	agent := clikit.FlagSpec{Name: agentFlag, Short: "a", ValueName: "UUID"}
-	id := clikit.FlagSpec{Name: "message-id", ValueName: "UUID"}
+	agent := clikit.FlagSpec{Name: agentFlag, Short: "a", ValueName: uuidValue}
+	sessionTarget := clikit.FlagSpec{Name: sessionFlag, Short: "s", ValueName: uuidValue}
+	id := clikit.FlagSpec{Name: "message-id", ValueName: uuidValue}
 	clock := clikit.FlagSpec{Name: "expected-turn-clock", Type: clikit.FlagInt64, ValueName: "N"}
 	provider := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}
 	model := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}
@@ -78,19 +92,21 @@ func catalog() []command {
 	resume := clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
 	message := clikit.FlagSpec{Name: messageFlag, ValueName: "TEXT"}
 	file := clikit.FlagSpec{Name: fileFlag, ValueName: "PATH"}
+	media, detail := clikit.FlagSpec{Name: mediaFlag, ValueName: "PATH"}, clikit.FlagSpec{Name: detailFlag, ValueName: "high|original"}
 	limit := clikit.FlagSpec{Name: "limit", Type: clikit.FlagInt32, ValueName: "N"}
 	page := clikit.FlagSpec{Name: "page-token", ValueName: "TOKEN"}
-	revision := clikit.FlagSpec{Name: revertFlag, Type: clikit.FlagInt64, ValueName: "N"}
-	from := clikit.FlagSpec{Name: "from", Type: clikit.FlagInt64, ValueName: "N"}
-	to := clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
+	revision, from, to := clikit.FlagSpec{Name: revertFlag, Type: clikit.FlagInt64, ValueName: "N"},
+		clikit.FlagSpec{Name: "from", Type: clikit.FlagInt64, ValueName: "N"},
+		clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
-	delay := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: "SECONDS"}
-	at := clikit.FlagSpec{Name: "at", ValueName: "INSTANT"}
-	cron := clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
+	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: "SECONDS"},
+		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
+		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
 	return []command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, required(provider), message, file, clock, model, effort, tier}},
+		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{"agent read", session, []clikit.FlagSpec{
 			agent, revision, from, to,
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
@@ -103,7 +119,7 @@ func catalog() []command {
 		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
 		{"agent config get", session, []clikit.FlagSpec{agent}},
 		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, model, effort, budget, tier}},
-		{submit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
+		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
 		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
 		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
 		{stop, session, []clikit.FlagSpec{agent, id}},
@@ -189,9 +205,13 @@ func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec) {
 	switch {
 	case flag.Name == messageFlag && c.requiresTextInput():
 		out.WriteString(" (--message TEXT | --file PATH)")
+	case flag.Name == messageFlag && IsSubmit(c.path):
+		out.WriteString(" [--message TEXT] [--file PATH | --media PATH]")
 	case flag.Name == messageFlag && c.path == scheduleUpdate:
 		out.WriteString(" [--message TEXT | --file PATH]")
-	case flag.Name == fileFlag:
+	case flag.Name == fileFlag, flag.Name == mediaFlag:
+	case flag.Name == sessionFlag && c.path == AgentSubmit:
+	case flag.Name == agentFlag && c.path == SessionSubmit:
 	case flag.Required:
 		out.WriteString(" " + formatFlagLabel(flag))
 	default:

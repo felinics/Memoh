@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -123,6 +124,12 @@ type (
 
 type machineAuthenticator struct {
 	svc *credential.Service
+}
+
+type toolFileReader struct {
+	base      *shared.Base
+	link      filesystem.ClientLink
+	processes *process.Service
 }
 
 // Limit the execution entry point to opening a workspace. No concrete
@@ -410,14 +417,35 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 	if m.business {
 		m.assemblePairing(deps, base, globalRead, env)
 	}
-	if sockets != nil {
-		m.files = client
-		m.credentials = machineAuthenticator{svc: credentials}
-		m.assembleConnector(deps, base, sockets, local)
-		if m.terminalsEnabled {
-			m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}
-		}
+	m.assembleSockets(deps, base, sockets, local, client, credentials)
+}
+
+func (m *Module) assembleSockets(
+	deps Dependencies,
+	base *shared.Base,
+	sockets *connections.Registry,
+	local *daemon.Client,
+	client *daemon.Client,
+	credentials *credential.Service,
+) {
+	if sockets == nil {
+		return
 	}
+	m.files = client
+	m.credentials = machineAuthenticator{svc: credentials}
+	m.assembleConnector(deps, base, sockets, local)
+	if m.terminalsEnabled {
+		m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}
+		m.handler.SetToolFileReader(toolFileReader{base: base, link: client, processes: m.processes})
+	}
+}
+
+func (r toolFileReader) ReadToolFile(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID, filePath string) ([]byte, error) {
+	access, dir, err := r.processes.ToolFileScope(ctx, tenant, ws, id)
+	if err != nil {
+		return nil, err
+	}
+	return filesystem.ReadToolFile(ctx, r.base, r.link, ws, access, dir, filePath)
 }
 
 func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner, env string) {

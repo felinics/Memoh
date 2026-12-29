@@ -88,7 +88,7 @@ func TestConversationChecksOffPageMessageIDs(t *testing.T) {
 	req.Before, req.KnownHeadCommitIndex = page.NextBefore, nil
 	older, err := svc.GetConversation(ctx, tenant, actor, req)
 	if err != nil || older.Unchanged || older.NextBefore != nil || len(older.Items) != 1 ||
-		older.Items[0].Content != (op.UserMessage{MessageID: written, Text: "same text"}) || !reflect.DeepEqual(older.State, state) {
+		!reflect.DeepEqual(older.Items[0].Content, op.UserMessage{MessageID: written, Text: "same text"}) || !reflect.DeepEqual(older.State, state) {
 		t.Fatalf("older window: %+v, %v", older, err)
 	}
 	req.ExpectedRevertClock = new(state.RevertClock + 1)

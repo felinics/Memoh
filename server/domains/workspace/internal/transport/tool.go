@@ -3,6 +3,8 @@ package transport
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"path"
 	"slices"
 	"strings"
 	"uuid"
@@ -31,6 +33,11 @@ type ToolAuthorizer interface {
 	AuthorizeToolRun(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (toolcli.Caller, error)
 }
 
+// ToolFileReader reads one bounded file from the calling terminal's bound workspace and directory.
+type ToolFileReader interface {
+	ReadToolFile(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID, filePath string) ([]byte, error)
+}
+
 type chatAuthorizer interface {
 	CheckToolChat(context.Context, toolcli.Caller) error
 }
@@ -46,6 +53,7 @@ type toolAccess struct {
 	bindingErr  error
 	canAsk      bool
 	commands    op.ManagedCommands
+	toolFiles   ToolFileReader
 	grants      agentcli.Access
 	providerErr error
 }
@@ -213,6 +221,7 @@ func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspace
 	}
 	var invoke func(context.Context, op.ManagedRequest) ([]byte, error)
 	if access.commands != nil {
+		access.toolFiles = h.toolFiles
 		invoke = access.invoke
 	}
 	result := toolcli.RunManaged(ctx, access.caller, req.GetArgs(), req.GetStdin(), ask, access.grants, invoke)
@@ -231,6 +240,23 @@ func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, 
 	if !agentcli.Allowed(req.Path, a.grants) {
 		return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "command access denied")
 	}
+	if agentcli.IsSubmit(req.Path) && req.File != "" {
+		if a.toolFiles == nil {
+			return nil, apperr.FieldError("workspace.invalid_file", "workspace file reader unavailable", "file", apperr.ViolationNotAllowed, "workspace file reader is unavailable")
+		}
+		data, err := a.toolFiles.ReadToolFile(
+			ctx,
+			a.caller.TenantID,
+			public.WorkspaceIDFromUUID(a.caller.WorkspaceID),
+			domain.ExecutionIDFromUUID(a.caller.ExecutionID),
+			req.File,
+		)
+		if err != nil {
+			return nil, mapToolFileError(err)
+		}
+		req.FileData = data
+		req.FileName = path.Base(strings.ReplaceAll(req.File, "\\", "/"))
+	}
 	// Keep the authenticated execution as principal. Only the provider call
 	// receives a single member grant, never a login or the tool's full scope.
 	if strings.HasPrefix(req.Path, "provider ") {
@@ -247,6 +273,17 @@ func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, 
 		ctx = authctx.WithContext(ctx, ac)
 	}
 	return a.commands.ManagedCommand(ctx, a.bound, req)
+}
+
+func mapToolFileError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission), errors.Is(err, fs.ErrInvalid), errors.Is(err, public.ErrFileLimit):
+		return apperr.WrapFieldError(err, "workspace.invalid_file", "invalid workspace file", "file", apperr.ViolationInvalidReference, "workspace file could not be read")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, public.ErrWorkspaceOffline), errors.Is(err, public.ErrOutcomeUnknown):
+		return apperr.New(apperr.KindDependency, public.CodeDaemonFailed, "workspace file unavailable").WithRetryable(true)
+	default:
+		return apperr.WrapFieldError(err, "workspace.invalid_file", "failed to read workspace file", "file", apperr.ViolationInvalidFormat, "failed to read workspace file")
+	}
 }
 
 func toolRefusal(err error) toolcli.Result {

@@ -1089,11 +1089,6 @@
   "chat_turn_toolApplyPatchFailedSingle": "编辑 {file} 失败",
   "chat_turn_toolApplyPatchFailedCount": "编辑 {count} 个文件失败",
   "chat_turn_toolWorkspaceConnect": "连接工作环境说明",
-  "chat_turn_toolReadMedia": "读取媒体",
-  "chat_turn_toolReadMediaPath": "读取媒体：{path}",
-  "chat_turn_toolReadMediaRunning": "正在读取媒体",
-  "chat_turn_toolReadMediaRunningPath": "正在读取媒体：{path}",
-  "chat_turn_toolReadMediaFailed": "读取媒体失败",
   "chat_turn_toolStderr": "标准错误",
   "chat_turn_toolInputEmpty": "（空输入）",
   "chat_turn_toolInputEof": "EOF",
@@ -1197,5 +1192,15 @@
   "chat_workspace_browseOffline": "工作区当前离线，仍可手动输入目录路径。",
   "chat_workspace_browseNoFiles": "该工作区不支持目录浏览，请手动输入目录路径。",
   "chat_workspace_browseTruncated": "仅显示前部分目录，请继续进入或手动输入路径。",
-  "chat_workspace_switchHint": "你可以随时绑定、切换或清除当前会话的工作区和工作目录。"
+  "chat_workspace_switchHint": "你可以随时绑定、切换或清除当前会话的工作区和工作目录。",
+  "chat_media_attach": "添加图片或文件",
+  "chat_media_remove": "移除 {name}",
+  "chat_media_uploading": "上传中…",
+  "chat_media_uploadFailed": "上传失败",
+  "chat_media_tooLarge": "文件超过 4 MB 限制",
+  "chat_media_imageLabel": "图片附件",
+  "chat_media_enlarge": "放大查看 {name}",
+  "chat_media_fit": "适应窗口",
+  "chat_media_zoomIn": "放大",
+  "chat_media_zoomOut": "缩小"
 }

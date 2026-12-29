@@ -144,11 +144,11 @@ func TestManagedControlFencesAreNotCustomerOrSpawnSettings(t *testing.T) {
 		{Path: "agent config set", Model: "next", Resume: new(false)},
 	} {
 		req.MessageID = uuid.NewV7().String()
-		cmd, err := managedSubmission(caller, req, 3, 0)
+		cmd, err := managedSubmission(caller, req, nil, 3, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		next, err := managedSubmission(caller, req, 3, 1)
+		next, err := managedSubmission(caller, req, nil, 3, 1)
 		if err != nil || next.control.Intent == cmd.control.Intent {
 			t.Fatalf("%s reused a receipt across revisions: %v", req.Path, err)
 		}
@@ -191,7 +191,7 @@ func TestManagedControlFencesAreNotCustomerOrSpawnSettings(t *testing.T) {
 	if err != nil || key.SessionID == view.session.ID || conversation.String() != spawn.Target || clock != 0 {
 		t.Fatalf("wrong spawn target: %v", err)
 	}
-	cmd, err := managedSubmission(caller, spawn, clock, 9)
+	cmd, err := managedSubmission(caller, spawn, nil, clock, 9)
 	if err != nil || cmd.managedRevertClock != nil || cmd.input == nil || cmd.input.WorkspaceID != nil || cmd.input.WorkingDirectory != nil {
 		t.Fatalf("spawn inherited parent authority: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestManagedAdmissionRetryAfterTurnAdvance(t *testing.T) {
 		_ = apperrtest.RequireCode(t, err, public.CodeClockConflict)
 		other := caller
 		other.ExecutionID = workspace.NewExecutionID().String()
-		foreign, buildErr := managedSubmission(other, req, 1, 0)
+		foreign, buildErr := managedSubmission(other, req, nil, 1, 0)
 		if buildErr != nil {
 			t.Fatal(buildErr)
 		}

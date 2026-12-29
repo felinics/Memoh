@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"slices"
+	"reflect"
 	"testing"
 	"uuid"
 
@@ -81,7 +81,7 @@ func TestConversationLiveProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []op.UserMessage{{MessageID: next, Text: "follow-up"}}
-	if !view.TurnOpen || view.Phase != "running" || view.ActiveMessageID != owner || !slices.Equal(view.Pending, want) || view.Settings.Model != "saved" {
+	if !view.TurnOpen || view.Phase != "running" || view.ActiveMessageID != owner || !reflect.DeepEqual(view.Pending, want) || view.Settings.Model != "saved" {
 		t.Fatalf("live projection: %+v", view)
 	}
 	live.MessageID, live.Running = "", false
@@ -90,7 +90,7 @@ func TestConversationLiveProjection(t *testing.T) {
 	if err := mergeLive(&view, key, actor, live, nil); err != nil {
 		t.Fatal(err)
 	}
-	if view.ActiveMessageID != "" || view.Phase != "queued" || !slices.Equal(view.Pending, want) {
+	if view.ActiveMessageID != "" || view.Phase != "queued" || !reflect.DeepEqual(view.Pending, want) {
 		t.Fatalf("internal queue head: %+v", view)
 	}
 }
@@ -176,7 +176,7 @@ func TestConversationBeforeCreation(t *testing.T) {
 	next := uuid.NewV7().String()
 	live.Pending = append(live.Pending, store.TurnControl{MessageID: next, Payload: `{"text":"valid"}`})
 	view = op.Observation{}
-	if err = mergeLive(&view, key, actor, live, nil); err != nil || !slices.Equal(view.Pending, []op.UserMessage{{MessageID: next, Text: "valid"}}) {
+	if err = mergeLive(&view, key, actor, live, nil); err != nil || !reflect.DeepEqual(view.Pending, []op.UserMessage{{MessageID: next, Text: "valid"}}) {
 		t.Fatalf("damaged control blocked valid input: %+v, %v", view, err)
 	}
 }
@@ -318,7 +318,7 @@ func TestWorkItemContentAndAddWorkReasoning(t *testing.T) {
 		Call:   domain.ToolCall{InstanceID: "i1", CallID: "c1", Name: "run"},
 		Result: domain.ToolResult{Output: []byte(`"ok"`), IsError: true},
 	}
-	if got := workItemContent(tool); got != (op.Tool{InstanceID: "i1", Name: "run", Title: "run", ResultJSON: `"ok"`, IsError: true}) {
+	if got := workItemContent(tool); !reflect.DeepEqual(got, op.Tool{InstanceID: "i1", Name: "run", Title: "run", ResultJSON: `"ok"`, IsError: true}) {
 		t.Fatalf("tool content = %#v", got)
 	}
 	if got := workItemContent(domain.ProgressNotePayload{Message: "note"}); got != op.Progress("note") {

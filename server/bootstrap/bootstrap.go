@@ -65,6 +65,7 @@ type InfraDeps struct {
 	Redis              *redis.Client
 	Limiter            redis.RateLimiter
 	IAMAvatarStorage   storage.Store
+	AgentMediaStorage  storage.Store
 	Enqueuer           jobs.Enqueuer
 	Flags              flags.Evaluator
 	FlagStore          *flags.Store

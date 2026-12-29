@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -146,7 +147,7 @@ func TestPreviewLegacyToolFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := op.Tool{InstanceID: "call-7", Name: "lookup", ArgumentsJSON: "[7]", ResultJSON: "false", IsError: true}
-	if got.RequestIndex != 2 || got.CommitIndex != 9 || got.Offset != frame.Offset || got.Content != want {
+	if got.RequestIndex != 2 || got.CommitIndex != 9 || got.Offset != frame.Offset || !reflect.DeepEqual(got.Content, want) {
 		t.Fatalf("legacy tool replay: %+v", got)
 	}
 	const wantFrame = `{"request":2,"commit":9,"tool":{"InstanceID":"call-7","Name":"lookup","ArgumentsJSON":"[7]","ResultJSON":"false","IsError":true,"TimeoutAt":null}}`
@@ -174,7 +175,7 @@ func TestPreviewReplay(t *testing.T) {
 		var got op.Event
 		err = turnview.EmitFrame(frame, func(e op.Event) error { got = e; return nil })
 		event.Offset = frame.Offset
-		if err != nil || got != event {
+		if err != nil || !reflect.DeepEqual(got, event) {
 			t.Errorf("replayed %#v, %v; want %#v", got, err, event)
 		}
 	}

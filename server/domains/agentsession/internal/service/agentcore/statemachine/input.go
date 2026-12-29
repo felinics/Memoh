@@ -2,22 +2,54 @@ package statemachine
 
 import (
 	"context"
+	"encoding/json/v2"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 // UserMessageCommits constructs the commit inputs for an opening or follow-up user message.
 func UserMessageCommits(id, text string, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
+	return UserMessageCommitsWithAttachments(id, text, nil, settings)
+}
+
+// UserMessageCommitsWithAttachments constructs commit inputs for a user message with optional attachments.
+func UserMessageCommitsWithAttachments(id, text string, attachments []op.Attachment, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
 	var commits []store.CommitInput
 	if settings != nil {
 		commits = append(commits, store.CommitInput{SourceEventID: "settings:" + id, Payload: *settings})
 	}
+	parts := make([]domain.MessagePart, 0, len(attachments)+1)
+	if text != "" {
+		parts = append(parts, domain.MessagePart{Type: domain.MessagePartTypeText, Text: text})
+	}
+	for _, att := range attachments {
+		partType := domain.MessagePartTypeFile
+		if att.Kind == "image" {
+			partType = domain.MessagePartTypeImage
+		}
+		var meta []byte
+		if att.SizeBytes > 0 || att.Detail != "" {
+			meta, _ = json.Marshal(struct {
+				SizeBytes int64  `json:"size_bytes,omitzero"`
+				Detail    string `json:"detail,omitzero"`
+			}{SizeBytes: att.SizeBytes, Detail: att.Detail})
+		}
+		parts = append(parts, domain.MessagePart{
+			Type:       partType,
+			MIMEType:   att.MIMEType,
+			StorageKey: att.StorageKey,
+			URL:        att.URL,
+			Name:       att.Name,
+			Metadata:   meta,
+		})
+	}
 	return append(commits, store.CommitInput{SourceEventID: id, Payload: domain.UserMessagePayload{
-		Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: text}},
+		Parts: parts,
 	}})
 }
 

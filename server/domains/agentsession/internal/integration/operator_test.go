@@ -149,7 +149,7 @@ func TestOperatorRunsTurnWithoutProviderWrite(t *testing.T) {
 	message := op.UserMessage{MessageID: admitted.MessageID, Text: prompt.Text}
 	queued, err := chat.GetConversation(run, tenant, actor, query)
 	if err != nil || queued.State.Initialized || !queued.State.TurnOpen || queued.State.CanAppend ||
-		!slices.Equal(queued.State.Pending, []op.UserMessage{message}) || len(queued.RecordedMessageIDs) != 0 {
+		!reflect.DeepEqual(queued.State.Pending, []op.UserMessage{message}) || len(queued.RecordedMessageIDs) != 0 {
 		t.Fatalf("queued input: %+v, %v", queued, err)
 	}
 	start()
@@ -176,7 +176,7 @@ func TestOperatorRunsTurnWithoutProviderWrite(t *testing.T) {
 	page, err := chat.GetConversation(run, tenant, actor, query)
 	if err != nil || page.State.TurnOpen || page.State.CanAppend || page.State.TurnClock != *turn.CompletedTurnClock ||
 		page.State.Settings.ProviderID != prompt.ProviderID || page.State.Settings.Model != prompt.Model ||
-		len(page.Items) != 2 || page.Items[0].Content != message || page.Items[1].Content != op.OutcomeSuccess {
+		len(page.Items) != 2 || !reflect.DeepEqual(page.Items[0].Content, message) || page.Items[1].Content != op.OutcomeSuccess {
 		t.Fatalf("closed conversation: %+v, %v", page, err)
 	}
 
@@ -508,7 +508,7 @@ func TestWorkspaceConversationReaderScope(t *testing.T) {
 	requireDenied(err)
 	page, err := svc.GetConversation(browser, tenant, actor, query)
 	if err != nil || !slices.Equal(page.RecordedMessageIDs, query.CheckMessageIDs) || len(page.Items) == 0 ||
-		page.Items[0].Content != (op.UserMessage{MessageID: opening, Text: "start"}) {
+		!reflect.DeepEqual(page.Items[0].Content, op.UserMessage{MessageID: opening, Text: "start"}) {
 		t.Fatalf("visible input and receipt: %+v, %v", page, err)
 	}
 	_, err = observer.State(unscopedPAT, id)

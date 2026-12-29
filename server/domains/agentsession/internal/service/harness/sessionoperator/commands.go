@@ -38,6 +38,15 @@ func (s *Operator) SubmitControl(ctx context.Context, req op.Submission) (op.Adm
 	if err != nil {
 		return op.Admission{}, err
 	}
+	if input, ok := req.Action.(*op.InputCommand); ok && input != nil && len(input.Attachments) > 0 {
+		validated, valErr := s.validateSubmittedAttachments(ctx, req.TenantID, input.Attachments)
+		if valErr != nil {
+			return op.Admission{}, valErr
+		}
+		copied := *input
+		copied.Attachments = validated
+		req.Action = &copied
+	}
 	cmd, err := newSubmission(id, req.ExpectedTurnClock, req.Action)
 	if err != nil {
 		return op.Admission{}, err
@@ -119,7 +128,7 @@ func controlSubmission(c store.TurnControl, action op.Command) (submission, erro
 
 func (cmd *submission) validateInput() error {
 	input, expected := cmd.input, cmd.control.ExpectedTurnClock
-	if strings.TrimSpace(input.Text) == "" {
+	if strings.TrimSpace(input.Text) == "" && len(input.Attachments) == 0 {
 		return turncontrol.Invalid("text", apperr.ViolationRequired, "message text is required")
 	}
 	if expected == 0 && input.ProviderID.IsZero() {
@@ -306,7 +315,7 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
 		return err
 	}
-	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Actor: actor, Conversation: conversation, Settings: &settings})
+	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Attachments: input.Attachments, Actor: actor, Conversation: conversation, Settings: &settings})
 }
 
 func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, owner string, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
@@ -403,7 +412,7 @@ func (s *Operator) prepareExistingFromAdmission(
 	if cmd.answer != nil {
 		return cmd.encodeInput(turncontrol.Input{Answer: cmd.answer, Predecessor: owner})
 	}
-	return cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Predecessor: owner})
+	return cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Attachments: cmd.input.Attachments, Predecessor: owner})
 }
 
 func (s *Operator) prepareExistingCommand(

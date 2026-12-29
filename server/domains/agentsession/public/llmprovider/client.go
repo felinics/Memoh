@@ -138,6 +138,8 @@ type ContentPart struct {
 	Data string `json:"data,omitzero"`
 	// Filename optionally carries the attachment display filename for ContentPartTypeFile.
 	Filename string `json:"filename,omitzero"`
+	// Detail optionally carries image inspection detail ("high" or "original") for image parts.
+	Detail string `json:"detail,omitzero"`
 }
 
 // MessageItem carries text or multimodal content attributed to a user, developer, or assistant role.

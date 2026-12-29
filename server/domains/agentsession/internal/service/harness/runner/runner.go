@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/prefix"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
@@ -59,6 +60,7 @@ type Runner struct {
 	retryDelay             func(context.Context, time.Duration) error
 	workspaceOperations    public.WorkspaceOperations
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
+	mediaStore             *media.Store
 	turns                  *store.TurnStore
 	enqueue                domain.WakeupHandler
 	events                 *eventbus.AgentEventBus
@@ -103,6 +105,7 @@ type turn struct {
 	retryDelay             func(context.Context, time.Duration) error
 	workspaceOperations    public.WorkspaceOperations
 	workspaceConnectIssuer public.WorkspaceConnectIssuer
+	mediaStore             *media.Store
 	sessionActorOverride   uuid.UUID
 	turns                  *store.TurnStore
 	wakePending            func(context.Context, store.TurnKey)
@@ -186,6 +189,11 @@ func WithRetryDelay(fn func(context.Context, time.Duration) error) Option {
 // WithWorkspaceConnectIssuer configures single-use connect command issuance for workspace_connect.
 func WithWorkspaceConnectIssuer(issuer public.WorkspaceConnectIssuer) Option {
 	return func(r *Runner) { r.workspaceConnectIssuer = issuer }
+}
+
+// WithMediaStore attaches optional tenant-isolated object storage for chat attachments and workspace media.
+func WithMediaStore(store *media.Store) Option {
+	return func(r *Runner) { r.mediaStore = store }
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -480,6 +488,7 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 		retryDelay:             r.retryDelay,
 		workspaceOperations:    r.workspaceOperations,
 		workspaceConnectIssuer: r.workspaceConnectIssuer,
+		mediaStore:             r.mediaStore,
 		events:                 r.events,
 		timeouts:               r.timeouts,
 		authorizeAwait:         r.authorizeAwait,

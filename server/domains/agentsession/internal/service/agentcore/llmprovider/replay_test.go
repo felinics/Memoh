@@ -1760,6 +1760,14 @@ func TestProjectSnapshotLifetimeAndProjection(t *testing.T) {
 		req := s.streamRequest(nil, "")
 		// With unchanged files and tools, only the managed directory should change.
 		want := strings.Replace(discovery.prompt, toolcli.ManagedUsage(false), toolcli.ManagedUsage(false, access), 1)
+		if access.Session {
+			want = strings.Replace(
+				want,
+				"- End your turn only when work is complete",
+				"- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n- End your turn only when work is complete",
+				1,
+			)
+		}
 		if req.SystemPrompt != want || s.digest == discovery.digest || s.digest != prefixDigest(req.SystemPrompt, req.Tools) {
 			t.Fatalf("request or digest diverged from the current managed directory for %+v", access)
 		}

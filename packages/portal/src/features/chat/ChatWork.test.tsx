@@ -735,29 +735,7 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
   expect(screen.getByText(/"hits": 3/)).toBeTruthy();
 });
 
-it('renders read_media states, pure timer await_event, await delivery_failed, and redacts inline data URIs in generic tools', () => {
-  const runningMedia = create(ChatToolSchema, {
-    name: 'read_media',
-    argumentsJson: JSON.stringify({ path: 'assets/diagram.png', detail: 'original' }),
-  });
-  const { rerender, unmount } = render(<ToolRow tool={runningMedia} />);
-  const mediaBtn = screen.getByRole('button', { name: /Reading media: assets\/diagram\.png/ });
-  fireEvent.click(mediaBtn);
-  expect(screen.getByText(/read_media; detail=original/)).toBeTruthy();
-  expect(screen.getByText('path: assets/diagram.png')).toBeTruthy();
-
-  rerender(
-    <ToolRow
-      tool={create(ChatToolSchema, {
-        name: 'read_media',
-        argumentsJson: JSON.stringify({ path: 'assets/diagram.png' }),
-        resultJson: JSON.stringify({ detail: 'original' }),
-      })}
-    />,
-  );
-  expect(screen.getByText('Read media: assets/diagram.png')).toBeTruthy();
-  unmount();
-
+it('renders pure timer await_event, await delivery_failed, and redacts inline data URIs in generic tools', () => {
   const timerWait = create(ChatToolSchema, {
     name: 'await_event',
     argumentsJson: JSON.stringify({ timeout: 45 }),

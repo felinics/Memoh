@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/schedule"
 	operator "github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/transport"
@@ -42,6 +43,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 )
 
 const (
@@ -79,6 +81,8 @@ type Dependencies struct {
 	WorkspaceOperations public.WorkspaceOperations
 	// WorkspaceConnectIssuer mints single-use one-line device connect commands during turns.
 	WorkspaceConnectIssuer public.WorkspaceConnectIssuer
+	// MediaStorage optionally provides tenant-isolated object storage for chat attachments and workspace media.
+	MediaStorage storage.Store
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
@@ -224,9 +228,11 @@ func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.Wake
 }
 
 func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *store.TurnStore, enqueue domain.WakeupHandler) {
+	mediaStore := media.NewStore(deps.MediaStorage)
 	op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
-		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding)
+		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
+		WithMediaStore(mediaStore)
 	m.drainObservers = op.BindObservationDrain()
 	m.operator = customerPort{op}
 	if deps.Role == app.RoleBusinessAPI {
@@ -475,6 +481,7 @@ func (m *Module) initWorker(
 		runner.WithMetrics(m.metrics),
 		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
 		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
+		runner.WithMediaStore(media.NewStore(deps.MediaStorage)),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
 	)

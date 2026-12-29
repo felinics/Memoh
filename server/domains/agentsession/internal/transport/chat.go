@@ -190,7 +190,8 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 		return nil, err
 	}
 	cmd := &sessionoperator.InputCommand{
-		Text: input.GetText(), ProviderID: id, Model: input.GetModel(),
+		Text: input.GetText(), Attachments: fromChatAttachments(input.GetAttachments()),
+		ProviderID: id, Model: input.GetModel(),
 		WorkspaceID: input.WorkspaceId, WorkingDirectory: input.WorkingDirectory,
 	}
 	if input.ReasoningEffort != nil {
@@ -395,6 +396,50 @@ func (h *ChatHandler) DeleteConversation(
 	return &agentsessionv1.DeleteConversationResponse{}, nil
 }
 
+// UploadAttachment validates and stores one attachment in the active tenant scope.
+func (h *ChatHandler) UploadAttachment(
+	ctx context.Context,
+	req *agentsessionv1.UploadAttachmentRequest,
+) (*agentsessionv1.UploadAttachmentResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	att, err := h.svc.UploadAttachment(ctx, sessionoperator.UploadAttachmentInput{
+		TenantID:    ac.TenantID,
+		ActorID:     ac.ActorID,
+		Filename:    req.GetFilename(),
+		ContentType: req.GetContentType(),
+		Data:        req.GetData(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.UploadAttachmentResponse{Attachment: toChatAttachment(att)}, nil
+}
+
+// GetAttachment returns a tenant-owned attachment or workspace media payload by storage key.
+func (h *ChatHandler) GetAttachment(
+	ctx context.Context,
+	req *agentsessionv1.GetAttachmentRequest,
+) (*agentsessionv1.GetAttachmentResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	data, err := h.svc.GetAttachment(ctx, ac.TenantID, ac.ActorID, req.GetStorageKey())
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.GetAttachmentResponse{
+		Data:     data.Data,
+		MimeType: data.MIMEType,
+		Name:     data.Name,
+	}, nil
+}
+
 func fromChatPosition(pos *agentsessionv1.ChatPosition) *public.CommitPos {
 	if pos == nil {
 		return nil
@@ -410,7 +455,54 @@ func toChatPosition(pos *public.CommitPos) *agentsessionv1.ChatPosition {
 }
 
 func toChatUserMessage(message sessionoperator.UserMessage) *agentsessionv1.ChatUserMessage {
-	return &agentsessionv1.ChatUserMessage{MessageId: message.MessageID, Text: message.Text}
+	return &agentsessionv1.ChatUserMessage{
+		MessageId:   message.MessageID,
+		Text:        message.Text,
+		Attachments: toChatAttachments(message.Attachments),
+	}
+}
+
+func fromChatAttachments(items []*agentsessionv1.ChatAttachment) []sessionoperator.Attachment {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]sessionoperator.Attachment, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		out = append(out, sessionoperator.Attachment{
+			Kind:       item.GetKind(),
+			MIMEType:   item.GetMimeType(),
+			Name:       item.GetName(),
+			URL:        item.GetUrl(),
+			SizeBytes:  item.GetSizeBytes(),
+			StorageKey: item.GetStorageKey(),
+		})
+	}
+	return out
+}
+
+func toChatAttachment(att sessionoperator.Attachment) *agentsessionv1.ChatAttachment {
+	return &agentsessionv1.ChatAttachment{
+		Kind:       att.Kind,
+		MimeType:   att.MIMEType,
+		Name:       att.Name,
+		Url:        att.URL,
+		SizeBytes:  att.SizeBytes,
+		StorageKey: att.StorageKey,
+	}
+}
+
+func toChatAttachments(items []sessionoperator.Attachment) []*agentsessionv1.ChatAttachment {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]*agentsessionv1.ChatAttachment, len(items))
+	for i, item := range items {
+		out[i] = toChatAttachment(item)
+	}
+	return out
 }
 
 func toChatWorkPage(page sessionoperator.WorkPage) (*agentsessionv1.GetChatWorkResponse, error) {

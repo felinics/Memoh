@@ -11,6 +11,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -33,6 +34,7 @@ type Operator struct {
 	cursorSealer *pagination.Sealer
 	providers    managedProviderService
 	checkBinding func(context.Context, workspace.WorkspaceID) error
+	mediaStore   *media.Store
 	observers    context.Context
 	streams      streamHub
 	observe      observeHub
@@ -49,6 +51,12 @@ func New(pool db.TenantTransactor, st *store.Store, turns *store.TurnStore, enqu
 // WithWorkspaceBindingCheck connects first-input admission to the workspace registry.
 func (s *Operator) WithWorkspaceBindingCheck(check func(context.Context, workspace.WorkspaceID) error) *Operator {
 	s.checkBinding = check
+	return s
+}
+
+// WithMediaStore attaches optional tenant-isolated object storage for chat attachments.
+func (s *Operator) WithMediaStore(store *media.Store) *Operator {
+	s.mediaStore = store
 	return s
 }
 

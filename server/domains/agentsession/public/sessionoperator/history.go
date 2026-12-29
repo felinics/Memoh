@@ -155,6 +155,8 @@ type UserMessage struct {
 	MessageID string
 	// Text contains the visible text of the input.
 	Text string
+	// Attachments contains visible image or file attachments sent with the message.
+	Attachments []Attachment
 }
 
 // Commentary is the visible text of an intermediate assistant message.

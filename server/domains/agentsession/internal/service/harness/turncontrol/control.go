@@ -26,6 +26,7 @@ const (
 type Input struct {
 	Answer       *op.AnswerCommand                  `json:"answer,omitzero"`
 	Text         string                             `json:"text,omitzero"`
+	Attachments  []op.Attachment                    `json:"attachments,omitzero"`
 	Command      *Command                           `json:"command,omitzero"`
 	System       *SystemControl                     `json:"system,omitzero"`
 	Actor        uuid.UUID                          `json:"actor,omitzero"`
@@ -55,7 +56,9 @@ type Command struct {
 }
 
 // IsInput includes both kinds of user input, never a non-steering command.
-func (in Input) IsInput() bool { return in.Text != "" || in.Answer != nil }
+func (in Input) IsInput() bool {
+	return in.Text != "" || len(in.Attachments) > 0 || in.Answer != nil
+}
 
 // MatchesManagedRevision leaves customer and separately versioned Ask inputs unchanged.
 func (in Input) MatchesManagedRevision(clock int64) bool {

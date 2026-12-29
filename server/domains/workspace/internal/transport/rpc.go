@@ -58,6 +58,7 @@ type Handler struct {
 	svc       Service
 	processes spi.Processes
 	toolAuth  ToolAuthorizer
+	toolFiles ToolFileReader
 	asks      op.ManagedAsks
 }
 
@@ -68,6 +69,11 @@ func NewHandler(svc Service, processes spi.Processes) *Handler {
 // SetToolAuthorizer configures the authorization check used by ToolService.Run.
 func (h *Handler) SetToolAuthorizer(auth ToolAuthorizer) {
 	h.toolAuth = auth
+}
+
+// SetToolFileReader configures bounded workspace file reads for managed CLI commands.
+func (h *Handler) SetToolFileReader(reader ToolFileReader) {
+	h.toolFiles = reader
 }
 
 // SetManagedAsks installs the optional session capability during assembly.

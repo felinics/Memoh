@@ -17,6 +17,14 @@ type ManagedRequest struct {
 	Model string
 	// Message holds input text, a progress note or scheduled content.
 	Message string
+	// File carries a workspace-relative or absolute file path for session/agent submit --file/--media.
+	File string
+	// FileName holds the display filename resolved for FileData.
+	FileName string
+	// FileData carries raw file bytes read from the caller's workspace by the server.
+	FileData []byte
+	// Detail optionally selects image inspection detail ("high" or "original").
+	Detail string
 	// Description labels a schedule.
 	Description string
 	// ScheduleID selects a schedule to modify.

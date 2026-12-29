@@ -139,12 +139,17 @@ func runCommand(ctx context.Context, args []string, stdin []byte, access agentcl
 	if invoke == nil || !agentcli.Allowed(req.Path, access) {
 		return Denied()
 	}
-	if req.File != "" {
+	switch {
+	case agentcli.IsSubmit(req.Path):
+		if len(stdin) != 0 {
+			return unexpectedInput()
+		}
+	case req.File != "":
 		if !validFilePayload(stdin) {
 			return unexpectedInput()
 		}
 		req.Message = string(stdin)
-	} else if len(stdin) != 0 {
+	case len(stdin) != 0:
 		return unexpectedInput()
 	}
 	data, err := invoke(ctx, toManagedRequest(req))
@@ -162,7 +167,7 @@ func runCommand(ctx context.Context, args []string, stdin []byte, access agentcl
 func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 	return op.ManagedRequest{
 		Path: req.Path, Target: req.Target, MessageID: req.MessageID, Provider: req.Provider,
-		Model: req.Model, Message: req.Message, Description: req.Description,
+		Model: req.Model, Message: req.Message, File: req.File, Detail: req.Detail, Description: req.Description,
 		ScheduleID: req.ScheduleID, At: req.At, Cron: req.Cron, PageToken: req.PageToken,
 		CheckMessageID: req.CheckMessageID, Clock: req.Clock, From: req.From, To: req.To,
 		DelaySeconds: req.DelaySeconds, Resume: req.Resume, Enabled: req.Enabled,
@@ -213,6 +218,9 @@ func commandFailure(ctx context.Context, err error, unknown Result) Result {
 		case apperr.KindPermissionDenied, apperr.KindUnauthenticated, apperr.KindNotFound:
 			return Denied()
 		case apperr.KindInvalidInput:
+			if ae.Code == "workspace.invalid_file" {
+				return unexpectedInput()
+			}
 			return UsageError()
 		default:
 		}

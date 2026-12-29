@@ -1,7 +1,7 @@
 import { isApiErrorCode } from '@memoh/api-sdk';
 import { Button, IconButton, Textarea, cn, composerSurfaceClass } from '@memoh/ui';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Minimize2, Play, Plus, Settings2, Square, X } from 'lucide-react';
+import { ArrowUp, Minimize2, Paperclip, Play, Plus, Settings2, Square, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -10,30 +10,39 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
   type ContextType,
 } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { TURN_QUEUE_FULL_CODE } from '#shared/api/errors';
+import { TENANT_ID_HEADER } from '#shared/api/transport';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { ChatAskForm } from './ChatAskForm';
 import { ControlReceipts, PendingSteerCard } from './ChatControls';
+import {
+  ACCEPTED_CHAT_FILE_TYPES,
+  ComposerAttachmentStrip,
+  MAX_CHAT_ATTACHMENT_BYTES,
+  MAX_CHAT_ATTACHMENTS,
+  type StagedAttachment,
+} from './ChatMedia';
 import type { ChatSessions } from './ChatSessions';
 import { ChatStatusMetrics } from './ChatStatusMetrics';
 import { ChatTranscript } from './ChatTranscript';
 import { useChatWorkspace } from './ChatWorkspace';
 import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
-import { initializationFailed } from './chatHistory';
+import { chatClient, initializationFailed } from './chatHistory';
 import {
   captureReturnSnapshot,
   matchesReturnTarget,
   RETURN_SNAPSHOT_TTL_MS,
   type ChatReturnSnapshot,
 } from './chatReturn';
-import { savedRows, useChatTurn, type ChatRow } from './chatTurn';
+import { newChatId, savedRows, useChatTurn, type ChatRow } from './chatTurn';
 import { modelChange, useChatProviders, useHttpModel, type ModelSelection } from './providerApi';
 
 const emptyRows: ChatRow[] = [];
@@ -49,6 +58,19 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   const [initialSentVersion] = useState(sentVersion);
   const [returnSnapshot, setReturnSnapshot] = useState(() => returnStore.read(session));
   const [composing, setComposing] = useState(false);
+  const [attachments, setAttachments] = useState<StagedAttachment[]>([]);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerFormRef = useRef<HTMLFormElement | null>(null);
+  const attachmentsRef = useRef<StagedAttachment[]>([]);
+  attachmentsRef.current = attachments;
+  useEffect(() => {
+    return () => {
+      for (const item of attachmentsRef.current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
   const awaitingDispatch = turn.controlError === 'dispatch';
   const receipts = awaitingDispatch ? turn.receipts.filter((receipt) => receipt.result) : turn.receipts;
   const replacing = history.data && revisionFloor !== undefined && history.data.revertClock < revisionFloor;
@@ -138,6 +160,12 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
         }
       : undefined,
   );
+  const readyAttachments = useMemo(
+    () => attachments.flatMap((item) => (item.attachment && !item.uploading && !item.error ? [item.attachment] : [])),
+    [attachments],
+  );
+  const uploadingAttachments = attachments.some((item) => item.uploading);
+  const hasAttachmentErrors = attachments.some((item) => !!item.error);
   const canSend =
     !targetInvalid &&
     !activeReturn &&
@@ -146,7 +174,9 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     target.valid &&
     workspace.ready &&
     !turn.busy &&
-    !!draft.trim();
+    !uploadingAttachments &&
+    !hasAttachmentErrors &&
+    (!!draft.trim() || readyAttachments.length > 0);
   // Discard an open submenu if its original target has changed.
   const pickerKey = saved
     ? [saved.turnClock, saved.providerId, saved.model, saved.reasoningEffort, saved.serviceTier].join(':')
@@ -257,8 +287,109 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     if (!session.resume) editDraft();
   }
 
+  const stageFiles = useCallback(
+    (fileList: FileList | readonly File[]) => {
+      const incoming = Array.from(fileList);
+      if (!incoming.length) return;
+      const available = Math.max(0, MAX_CHAT_ATTACHMENTS - attachmentsRef.current.length);
+      const batch = incoming.slice(0, available);
+      if (!batch.length) return;
+      for (const file of batch) {
+        const id = newChatId();
+        const isImage = file.type.startsWith('image/');
+        const previewUrl = isImage ? URL.createObjectURL(file) : undefined;
+        if (file.size > MAX_CHAT_ATTACHMENT_BYTES) {
+          setAttachments((prev) => [
+            ...prev,
+            {
+              id,
+              name: file.name || m.chat_media_imageLabel(),
+              kind: isImage ? 'image' : 'file',
+              mimeType: file.type,
+              sizeBytes: file.size,
+              previewUrl,
+              uploading: false,
+              error: m.chat_media_tooLarge(),
+            },
+          ]);
+          continue;
+        }
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id,
+            name: file.name || m.chat_media_imageLabel(),
+            kind: isImage ? 'image' : 'file',
+            mimeType: file.type,
+            sizeBytes: file.size,
+            previewUrl,
+            uploading: true,
+          },
+        ]);
+        void file
+          .arrayBuffer()
+          .then((buffer) =>
+            chatClient.uploadAttachment(
+              {
+                filename: file.name || 'attachment',
+                contentType: file.type || 'application/octet-stream',
+                data: new Uint8Array(buffer),
+              },
+              { headers: { [TENANT_ID_HEADER]: session.tenantId } },
+            ),
+          )
+          .then((res) => {
+            const uploaded = res.attachment;
+            setAttachments((prev) =>
+              prev.map((item) =>
+                item.id === id
+                  ? {
+                      ...item,
+                      kind: uploaded?.kind === 'image' ? 'image' : 'file',
+                      mimeType: uploaded?.mimeType || item.mimeType,
+                      name: uploaded?.name || item.name,
+                      attachment: uploaded,
+                      uploading: false,
+                      error: uploaded ? undefined : m.chat_media_uploadFailed(),
+                    }
+                  : item,
+              ),
+            );
+          })
+          .catch((err: unknown) => {
+            setAttachments((prev) =>
+              prev.map((item) => (item.id === id ? { ...item, uploading: false, error: formatError(err) } : item)),
+            );
+          });
+      }
+    },
+    [formatError, m, session.tenantId],
+  );
+
+  const removeAttachment = useCallback((id: string) => {
+    setAttachments((prev) => {
+      const targetItem = prev.find((item) => item.id === id);
+      if (targetItem?.previewUrl) URL.revokeObjectURL(targetItem.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData.files);
+    if (!files.length) return;
+    event.preventDefault();
+    stageFiles(files);
+  }
+
   function submit() {
     if (!canSend || !target.canSubmit() || !workspace.canSubmit()) return;
+    const outgoing = readyAttachments;
+    if (attachments.length > 0) {
+      for (const item of attachments) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      setAttachments([]);
+    }
     void turn.send(
       {
         providerId: target.providerId,
@@ -266,6 +397,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
         ...(fixed ? {} : { reasoningEffort: selection?.reasoningEffort, serviceTier: selection?.serviceTier }),
       },
       workspace.binding,
+      outgoing,
     );
   }
 
@@ -276,6 +408,35 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     !targetInvalid &&
     !coldHistoryError &&
     (hasProviderChoice ? !restoring || !!session.listed : canTypeEarly || (!fixed && (!!draft || composing)));
+
+  useEffect(() => {
+    const form = composerFormRef.current;
+    if (!showComposer || !form) return;
+    function onDragOver(event: globalThis.DragEvent) {
+      if (!event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      setDraggingFiles(true);
+    }
+    function onDragLeave(event: globalThis.DragEvent) {
+      if (!form?.contains(event.relatedTarget as Node | null)) {
+        setDraggingFiles(false);
+      }
+    }
+    function onDrop(event: globalThis.DragEvent) {
+      if (!event.dataTransfer?.files.length) return;
+      event.preventDefault();
+      setDraggingFiles(false);
+      stageFiles(event.dataTransfer.files);
+    }
+    form.addEventListener('dragover', onDragOver);
+    form.addEventListener('dragleave', onDragLeave);
+    form.addEventListener('drop', onDrop);
+    return () => {
+      form.removeEventListener('dragover', onDragOver);
+      form.removeEventListener('dragleave', onDragLeave);
+      form.removeEventListener('drop', onDrop);
+    };
+  }, [showComposer, stageFiles]);
 
   let status: string | undefined;
   const phase = saved?.phase || live?.phase;
@@ -477,18 +638,37 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
         )}
         {showComposer && (
           <form
-            className={cn(composerSurfaceClass(), 'flex flex-col gap-2 p-2 focus-within:border-control-border-focus')}
+            ref={composerFormRef}
+            className={cn(
+              composerSurfaceClass(),
+              'flex flex-col gap-2 p-2 focus-within:border-control-border-focus',
+              draggingFiles && 'border-accent ring-2 ring-accent/25',
+            )}
             onSubmit={(event) => {
               event.preventDefault();
               submit();
             }}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ACCEPTED_CHAT_FILE_TYPES}
+              className="hidden"
+              aria-label={m.chat_media_attach()}
+              onChange={(event) => {
+                if (event.target.files) stageFiles(event.target.files);
+                event.target.value = '';
+              }}
+            />
+            <ComposerAttachmentStrip items={attachments} onRemove={removeAttachment} />
             <Textarea
               variant="composer"
               autoResize
               rows={1}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
+              onPaste={handlePaste}
               onCompositionStart={() => setComposing(true)}
               onCompositionEnd={() => setComposing(false)}
               onKeyDown={(event) => {
@@ -505,6 +685,14 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
             {workspace.control}
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <IconButton
+                  size="sm"
+                  label={m.chat_media_attach()}
+                  disabled={turn.busy || attachments.length >= MAX_CHAT_ATTACHMENTS}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Paperclip size={16} aria-hidden="true" />
+                </IconButton>
                 <TargetPicker key={pickerKey} target={target} disabled={pickerDisabled} onChange={chooseModel} />
                 {!targetInvalid && !activeReturn && (
                   <ChatStatusMetrics usage={saved?.latestUsage} fallbackContextWindow={activeModelWindow} />

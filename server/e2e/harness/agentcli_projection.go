@@ -120,7 +120,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		}
 	}
 	want := []string{
-		"session list", "session spawn", "agent status", "agent read", "agent index", "agent usage", "agent config get",
+		"session list", "session spawn", "session submit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop",
 		"provider list", "provider get", "provider models list", "schedule create", "schedule list", "schedule update", "schedule delete",
 	}

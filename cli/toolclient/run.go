@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -42,6 +43,7 @@ const (
 	helpFlag         = "--help"
 	stdinFlag        = "--stdin"
 	fileFlag         = "--file"
+	mediaFlag        = "--media"
 	usageMsg         = "Usage: memoh tool <command>\n"
 )
 
@@ -139,7 +141,11 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		return invocation{}, err
 	}
 	call.path = req.Path
-	if req.File != "" {
+	if agentcli.IsSubmit(req.Path) {
+		if req.File != "" {
+			resolveSubmitFileArg(call.args)
+		}
+	} else if req.File != "" {
 		call.filePath = req.File
 		rewriteFileArg(call.args)
 	}
@@ -147,6 +153,37 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		call.unknown = toolipc.CommandOutcomeUnknown
 	}
 	return call, nil
+}
+
+// resolveSubmitFileArg resolves relative workspace paths against the shell's current
+// directory so server-side workspace reads honor cd inside the terminal.
+func resolveSubmitFileArg(args []string) {
+	for i := range args {
+		if args[i] == "--" {
+			return
+		}
+		switch {
+		case (args[i] == fileFlag || args[i] == mediaFlag) && i+1 < len(args):
+			args[i+1] = absolutizeLocalPath(args[i+1])
+			return
+		case strings.HasPrefix(args[i], fileFlag+"="):
+			args[i] = fileFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], fileFlag+"="))
+			return
+		case strings.HasPrefix(args[i], mediaFlag+"="):
+			args[i] = mediaFlag + "=" + absolutizeLocalPath(strings.TrimPrefix(args[i], mediaFlag+"="))
+			return
+		}
+	}
+}
+
+func absolutizeLocalPath(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, "~/") || filepath.IsAbs(raw) {
+		return raw
+	}
+	if abs, err := filepath.Abs(raw); err == nil && abs != "" {
+		return abs
+	}
+	return raw
 }
 
 func scanAskCreate(flags []string) (string, bool) {

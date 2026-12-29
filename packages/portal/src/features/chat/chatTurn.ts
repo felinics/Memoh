@@ -3,6 +3,7 @@ import {
   ChatOutcome,
   parseApiError,
   type ApiErrorKind,
+  type ChatAttachment,
   type ChatInput,
   type ChatItem,
   type ChatPosition,
@@ -247,13 +248,21 @@ interface Subscription {
   error?: unknown;
 }
 
-export function subscription(messageId: string, target: ChatTarget, draft?: string): Subscription {
+export function subscription(
+  messageId: string,
+  target: ChatTarget,
+  draft?: string,
+  attachments: ChatAttachment[] = [],
+): Subscription {
+  const hasUser = Boolean(draft || attachments.length > 0);
   return {
     messageId,
     target,
     draft,
-    user: draft ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft.trim() } : undefined,
-    accepted: draft === undefined,
+    user: hasUser
+      ? { $typeName: 'memoh.agentsession.v1.ChatUserMessage', messageId, text: draft?.trim() ?? '', attachments }
+      : undefined,
+    accepted: !hasUser,
     afterOffset: '',
     outputs: new Map(),
     lastTools: emptyLiveItems,
@@ -1041,7 +1050,15 @@ export function useChatTurn(
     const messageId = newChatId();
     // Joined inputs share the owner's output and cursor. Only a new owner or
     // an independent control needs a subscription of its own.
-    const turn = append ? null : subscription(messageId, target, configuring ? undefined : draft);
+    const inputAttachments = action.case === 'input' ? (action.value.attachments ?? []) : [];
+    const turn = append
+      ? null
+      : subscription(
+          messageId,
+          target,
+          configuring ? undefined : draft,
+          configuring ? [] : (inputAttachments as ChatAttachment[]),
+        );
     if (turn) {
       turn.configuring = configuring;
       turn.accepted = false;
@@ -1052,7 +1069,8 @@ export function useChatTurn(
     if (configuring) {
       if (!append) storeId(controlKey, messageId);
     } else {
-      if (!saved) rejectFirst = onFirstSend(draft.trim());
+      const firstLabel = draft.trim() || inputAttachments[0]?.name || '[attachment]';
+      if (!saved) rejectFirst = onFirstSend(firstLabel);
       setSentVersion((version) => version + 1);
       const pending = drafts.get(conversationId)?.unconfirmed ?? [];
       saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft }] });
@@ -1095,11 +1113,19 @@ export function useChatTurn(
     }
   }
 
-  async function send(target: ChatTarget, workspace?: ChatWorkspace) {
+  async function send(target: ChatTarget, workspace?: ChatWorkspace, attachments: ChatAttachment[] = []) {
     if (session.resume && !saved?.turnClock) return;
-    if (!draft.trim() || !target.providerId || !(saved ? target.model : target.model.trim())) return;
+    if (
+      (!draft.trim() && attachments.length === 0) ||
+      !target.providerId ||
+      !(saved ? target.model : target.model.trim())
+    )
+      return;
     const initial = saved ? {} : { ...target, ...workspace };
-    await submit({ case: 'input', value: { text: draft.trim(), ...initial } }, target);
+    await submit(
+      { case: 'input', value: { text: draft.trim(), ...(attachments.length > 0 ? { attachments } : {}), ...initial } },
+      target,
+    );
   }
 
   async function submitControl(action: ChatControlAction) {

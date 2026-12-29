@@ -102,6 +102,8 @@ message Call {
   ClientPatch client_patch = 8;
   // A connector-initiated project scan is read-only and never claims a dispatch.
   bool context_read = 9;
+  // A managed CLI file read (e.g. memoh session submit --file) is read-only and scoped to the caller's workspace.
+  bool tool_read = 10;
 }
 
 // Failures carry only stable classifications, never diagnostic text.

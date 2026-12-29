@@ -59,6 +59,7 @@ type Request struct {
 	// separately in the sealed handoff, never in the daemon file payload.
 	ClientPatch               *sessionpub.Invocation `json:"-"`
 	ContextRead               bool                   `json:"-"`
+	ToolRead                  bool                   `json:"-"`
 	ClientAccess              shared.ForwardAccess   `json:"-"`
 	AccessRevision            int64                  `json:"-"`
 	Action                    Action

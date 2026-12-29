@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
+	"github.com/felinics/memoh/v2/server/kernel/storage"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry"
 )
 
@@ -81,6 +82,7 @@ type AgentWorkerConfig struct {
 type AgentWorkerDeps struct {
 	WorkspaceOperations    sessionpub.WorkspaceOperations
 	WorkspaceConnectIssuer sessionpub.WorkspaceConnectIssuer
+	AgentMediaStorage      storage.Store
 	Pool                   *db.Pool
 	AgentEventsPool        *db.Pool
 	ScanTimersAsOwner      bool
@@ -309,6 +311,7 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
 		WorkspaceOperations:    deps.WorkspaceOperations,
 		WorkspaceConnectIssuer: deps.WorkspaceConnectIssuer,
+		MediaStorage:           deps.AgentMediaStorage,
 		Pool:                   deps.Pool,
 		AgentEventsPool:        agentEventsPool,
 		ScanTimersAsOwner:      deps.ScanTimersAsOwner,

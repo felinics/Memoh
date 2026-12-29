@@ -1304,6 +1304,12 @@ func mediaPart(part domain.MessagePart) (llm.ContentPart, error) {
 	switch part.Type {
 	case domain.MessagePartTypeImage:
 		media.Type = llm.ContentPartTypeImageURL
+		var meta struct {
+			Detail string `json:"detail"`
+		}
+		if len(part.Metadata) > 0 && json.Unmarshal(part.Metadata, &meta) == nil && (meta.Detail == "high" || meta.Detail == "original") {
+			media.Detail = meta.Detail
+		}
 	case domain.MessagePartTypeFile:
 		media.Type, media.Filename = llm.ContentPartTypeFile, part.Name
 		var meta struct {

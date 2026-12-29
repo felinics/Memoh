@@ -230,6 +230,28 @@ func (s *Service) AuthorizeToolRun(ctx context.Context, tenant uuid.UUID, ws pub
 	return s.authorizeTool(ctx, tenant, ws, id, nil)
 }
 
+// ToolFileScope returns the active ForwardAccess and bound working directory for a live execution.
+func (s *Service) ToolFileScope(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID) (shared.ForwardAccess, string, error) {
+	if tenant == uuid.Nil() || ws.IsZero() || id.IsZero() || !s.TerminalsEnabled() {
+		return shared.ForwardAccess{}, "", shared.Forbidden()
+	}
+	if err := s.Enabled(ctx, tenant); err != nil {
+		return shared.ForwardAccess{}, "", err
+	}
+	rec, access, err := s.loadToolRecord(ctx, tenant, ws, id, nil)
+	if err != nil {
+		return shared.ForwardAccess{}, "", err
+	}
+	route, err := s.activeToolRoute(ctx, rec.Execution)
+	if err != nil {
+		return shared.ForwardAccess{}, "", err
+	}
+	if err := s.CheckOperation(ctx, access, shared.OperationTarget{Workspace: ws, Route: route}); err != nil {
+		return shared.ForwardAccess{}, "", err
+	}
+	return access, rec.ToolOrigin.WorkingDir, nil
+}
+
 func (s *Service) authorizeTool(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, id domain.ExecutionID, rawCred []byte) (toolcli.Caller, error) {
 	var denied toolcli.Caller
 	if tenant == uuid.Nil() || ws.IsZero() || id.IsZero() || !s.TerminalsEnabled() {

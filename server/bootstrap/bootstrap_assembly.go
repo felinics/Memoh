@@ -308,6 +308,7 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 		Logger:         deps.Logger,
 		Now:            deps.Now,
 		Redis:          deps.Redis,
+		MediaStorage:   deps.AgentMediaStorage,
 		Extension:      ext,
 	}
 	if deps.AgentWakeup != nil {

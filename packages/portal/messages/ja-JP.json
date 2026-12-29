@@ -1089,11 +1089,6 @@
   "chat_turn_toolApplyPatchFailedSingle": "{file} の編集に失敗しました",
   "chat_turn_toolApplyPatchFailedCount": "{count} 件のファイルの編集に失敗しました",
   "chat_turn_toolWorkspaceConnect": "ワークスペース接続手順",
-  "chat_turn_toolReadMedia": "メディアを読み取る",
-  "chat_turn_toolReadMediaPath": "メディアを読み取る: {path}",
-  "chat_turn_toolReadMediaRunning": "メディアを読み取り中",
-  "chat_turn_toolReadMediaRunningPath": "メディアを読み取り中: {path}",
-  "chat_turn_toolReadMediaFailed": "メディアの読み取りに失敗しました",
   "chat_turn_toolStderr": "標準エラー",
   "chat_turn_toolInputEmpty": "（空の入力）",
   "chat_turn_toolInputEof": "EOF",
@@ -1197,5 +1192,15 @@
   "chat_workspace_browseOffline": "ワークスペースはオフラインです。ディレクトリパスを手動で入力できます。",
   "chat_workspace_browseNoFiles": "このワークスペースではディレクトリ参照を利用できません。パスを手動で入力してください。",
   "chat_workspace_browseTruncated": "先頭の一部のみ表示しています。パスを直接入力することもできます。",
-  "chat_workspace_switchHint": "セッションのワークスペースと作業ディレクトリはいつでもバインド・変更・解除できます。"
+  "chat_workspace_switchHint": "セッションのワークスペースと作業ディレクトリはいつでもバインド・変更・解除できます。",
+  "chat_media_attach": "画像またはファイルを添付",
+  "chat_media_remove": "{name} を削除",
+  "chat_media_uploading": "アップロード中…",
+  "chat_media_uploadFailed": "アップロードに失敗しました",
+  "chat_media_tooLarge": "ファイルサイズが 4 MB の上限を超えています",
+  "chat_media_imageLabel": "画像添付",
+  "chat_media_enlarge": "{name} を拡大表示",
+  "chat_media_fit": "画面に合わせる",
+  "chat_media_zoomIn": "拡大",
+  "chat_media_zoomOut": "縮小"
 }

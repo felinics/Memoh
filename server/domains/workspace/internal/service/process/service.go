@@ -449,6 +449,9 @@ func (s *Service) authorizeLaunchTx(
 	// Forwarded probes do not carry CLI capability; always mint the proof here
 	// and let the holder gate ToolCredential on its local negotiated capability.
 	candidate.ToolOrigin, command.ToolProof = s.newToolOrigin(txCtx, *candidate, command.Scope, record.AccessRevision, start)
+	if candidate.ToolOrigin.Kind != "" {
+		candidate.ToolOrigin.WorkingDir = command.Dir
+	}
 	candidate.CreatedAt = s.Now().Truncate(time.Microsecond)
 	return nil
 }

@@ -16,7 +16,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := []string{
-		"session list", "session spawn", "agent read", "agent status", "agent index", "agent usage",
+		"session list", "session spawn", "session submit", "agent read", "agent status", "agent index", "agent usage",
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent compact",
 		"schedule create", "schedule list", "schedule update", "schedule delete",
 	}
@@ -39,11 +39,14 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 			t.Fatalf("access %+v: domains %q, want %q", tc.access, got, tc.domains)
 		}
 		usage := Usage(tc.access)
-		if strings.Count(usage, "\n") != len(tc.paths) || strings.Contains(usage, "--session") {
+		if strings.Count(usage, "\n") != len(tc.paths) {
 			t.Fatalf("unexpected usage: %q", usage)
 		}
 		if tc.access.Session && !strings.Contains(usage, "--file PATH") {
 			t.Fatalf("expected --file PATH in session usage: %q", usage)
+		}
+		if tc.access.Session && (!strings.Contains(usage, "memoh session submit") || !strings.Contains(usage, "--media PATH")) {
+			t.Fatalf("expected session submit --media PATH in session usage: %q", usage)
 		}
 		if tc.access.Session && !strings.Contains(usage, "[--message-id UUID]") {
 			t.Fatalf("expected optional [--message-id UUID] in session usage: %q", usage)
@@ -66,7 +69,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 	t.Parallel()
 	all := Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
-	for _, path := range []string{"agent", "agent config", "provider models", "provider probe", "agent read private", "session submit", "ask list", "tool list", "schedule", ""} {
+	for _, path := range []string{"agent", "agent config", "provider models", "provider probe", "agent read private", "session delete", "ask list", "tool list", "schedule", ""} {
 		if Allowed(path, all) {
 			t.Fatalf("allowed non-command %q", path)
 		}

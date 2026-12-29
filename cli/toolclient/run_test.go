@@ -173,7 +173,7 @@ func TestRunRootPreservesManagedWireArguments(t *testing.T) {
 		{[]string{"tool", "ask", "list"}, 64},
 		{[]string{"agent", "status", "--token=private-input"}, 64},
 		{[]string{"tool", "help", "private-input"}, 64},
-		{[]string{"agent", "submit", "--message-id", id, "--file", "private-input"}, 65},
+		{[]string{"agent", "commit", "--message-id", id, "--file", "private-input"}, 65},
 	} {
 		var stderr bytes.Buffer
 		if code := RunRoot(t.Context(), tc.args, nil, io.Discard, &stderr); code != tc.code || fetches.Load() != before || strings.Contains(stderr.String(), "private-input") {
@@ -587,5 +587,15 @@ func TestRunRootReadsLocalFileAndSupportsAskWait(t *testing.T) {
 	code = RunRoot(t.Context(), []string{"agent", "commit", "--file", dir + "/missing.txt"}, nil, &stdout, &stderr)
 	if code != exitData || stdout.Len() != 0 || stderr.String() != "memoh tool: invalid input\n" {
 		t.Fatalf("missing file should fail with exitData: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"session", "submit", "--file", dir + "/shot.png", "--detail", "original"}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("session submit --file failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if got := svc.reqs[len(svc.reqs)-1]; !slices.Equal(got.GetArgs(), []string{"session", "submit", "--file", dir + "/shot.png", "--detail", "original"}) || len(got.GetStdin()) != 0 {
+		t.Fatalf("session submit --file wire mismatch: args=%v stdin=%q", got.GetArgs(), got.GetStdin())
 	}
 }

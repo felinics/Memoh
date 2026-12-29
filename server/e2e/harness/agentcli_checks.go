@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -497,7 +498,7 @@ func (p portalConversation) requireTurnHistory(t *testing.T, msg, message string
 		t.Fatalf("expected durable successful turn %d: %v", clock, err)
 	}
 	n := len(page.Items)
-	if n < 3 || page.Items[n-3].Content != (op.UserMessage{MessageID: msg, Text: message}) ||
+	if n < 3 || !reflect.DeepEqual(page.Items[n-3].Content, op.UserMessage{MessageID: msg, Text: message}) ||
 		page.Items[n-2].Content != op.FinalText("PART1 PART2") || page.Items[n-1].Content != op.OutcomeSuccess {
 		t.Fatal("unexpected durable turn history")
 	}

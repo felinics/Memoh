@@ -21,7 +21,7 @@ var errInvalid = errors.New("invalid command arguments")
 type Request struct {
 	Path                                                     string
 	Target, MessageID, Provider, Model, Message, Description string
-	File                                                     string
+	File, Detail                                             string
 	ScheduleID, At, Cron, PageToken, CheckMessageID          string
 	Clock, From, To, DelaySeconds                            *int64
 	Resume, Enabled                                          *bool
@@ -100,8 +100,8 @@ func bind(inv *clikit.Invocation) Request {
 		Path: strings.Join(inv.Path, " "), Target: inv.String(agentFlag), MessageID: inv.String("message-id"),
 		Provider: strings.TrimSpace(inv.String(providerFlag)), Model: inv.String(modelFlag),
 		Message: inv.String(messageFlag), Description: inv.String(descriptionFlag),
-		File: inv.String(fileFlag),
-		At:   inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
+		File: inv.String(fileFlag), Detail: strings.TrimSpace(inv.String(detailFlag)),
+		At: inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
 		Clock: optional(inv, "expected-turn-clock", inv.Int64), RevertClock: optional(inv, revertFlag, inv.Int64),
 		From: optional(inv, "from", inv.Int64), To: optional(inv, "to", inv.Int64),
 		DelaySeconds: optional(inv, delayFlag, inv.Int64),
@@ -119,6 +119,12 @@ func bind(inv *clikit.Invocation) Request {
 	}
 	if inv.FlagSet(afterFlag) {
 		req.PageToken = inv.String(afterFlag)
+	}
+	if inv.FlagSet(sessionFlag) && req.Target == "" {
+		req.Target = inv.String(sessionFlag)
+	}
+	if inv.FlagSet(mediaFlag) && req.File == "" {
+		req.File = inv.String(mediaFlag)
 	}
 	if req.Path == ProviderTest {
 		req.Model = strings.TrimSpace(req.Model)
@@ -139,7 +145,14 @@ func (r *Request) validate(inv *clikit.Invocation) error {
 }
 
 func (r *Request) validateInput(inv *clikit.Invocation) error {
+	if err := r.validateSubmitFlags(inv); err != nil {
+		return err
+	}
 	switch {
+	case IsSubmit(r.Path):
+		if !inv.FlagSet(messageFlag) && !inv.FlagSet(fileFlag) && !inv.FlagSet(mediaFlag) {
+			return errInvalid
+		}
 	case requiresTextInput(r.Path):
 		if inv.FlagSet(fileFlag) == inv.FlagSet(messageFlag) {
 			return errInvalid
@@ -152,13 +165,25 @@ func (r *Request) validateInput(inv *clikit.Invocation) error {
 	return nil
 }
 
+func (r *Request) validateSubmitFlags(inv *clikit.Invocation) error {
+	if inv.FlagSet(agentFlag) && inv.FlagSet(sessionFlag) || inv.FlagSet(fileFlag) && inv.FlagSet(mediaFlag) {
+		return errInvalid
+	}
+	if inv.FlagSet(detailFlag) {
+		if !IsSubmit(r.Path) || r.File == "" || (r.Detail != "high" && r.Detail != "original") {
+			return errInvalid
+		}
+	}
+	return nil
+}
+
 func isWritePath(path string) bool {
 	return autoMessageID(path) || path == stop
 }
 
 func autoMessageID(path string) bool {
 	switch path {
-	case spawn, "agent config set", submit, commit, "agent resume", "agent compact",
+	case spawn, SessionSubmit, "agent config set", submit, commit, "agent resume", "agent compact",
 		scheduleCreate, scheduleUpdate, scheduleDelete:
 		return true
 	default:
@@ -197,7 +222,7 @@ func (r *Request) validSettings() bool {
 			return false
 		}
 	}
-	if r.Clock != nil && (*r.Clock < 0 || r.Path == spawn && *r.Clock != 0 || r.Path == submit && *r.Clock == 0) {
+	if r.Clock != nil && (*r.Clock < 0 || r.Path == spawn && *r.Clock != 0 || IsSubmit(r.Path) && *r.Clock == 0) {
 		return false
 	}
 	if r.ThinkingBudget != nil && *r.ThinkingBudget < 0 {

@@ -942,7 +942,7 @@ func (t *turn) createFirstTurn(ctx context.Context, first turncontrol.Input, vie
 		ActorID:        &first.Actor,
 		ConversationID: &first.Conversation,
 	}
-	commits := statemachine.UserMessageCommits(t.messageID, first.Text, first.Settings)
+	commits := statemachine.UserMessageCommitsWithAttachments(t.messageID, first.Text, first.Attachments, first.Settings)
 	return t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
 		if err := t.store.LockSessionCreation(ctx, tx, key.SessionID); err != nil {
 			return err
@@ -1411,6 +1411,9 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		spec.LoadPrefix = func(ctx context.Context, cwd *domain.WorkspaceCwd) (domain.AgentContextPrefix, error) {
 			return t.prefix.Load(ctx, cwd, req, t.workspaceOperations.WorkspaceCapabilities)
 		}
+	}
+	if t.mediaStore != nil {
+		spec.ResolveMedia = t.mediaStore.ResolveBatch
 	}
 	if spec.EnableTurnCache && len(t.initialCommits) > 0 && t.session.HeadCommitIndex == 1 && !t.recovering {
 		sessCopy := t.session

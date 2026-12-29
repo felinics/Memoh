@@ -48,11 +48,55 @@ type TurnTarget struct {
 // Command is a non-nil pointer to one of the supported actions.
 type Command interface{ command() }
 
+// Attachment describes a validated image or file attachment on a chat message.
+type Attachment struct {
+	// Kind classifies the attachment as "image" or "file".
+	Kind string `json:"kind"`
+	// MIMEType is the validated MIME type of the attachment payload.
+	MIMEType string `json:"mime_type,omitzero"`
+	// Name is the sanitized display filename for the attachment.
+	Name string `json:"name,omitzero"`
+	// URL optionally carries an inline data URL when object storage is not used.
+	URL string `json:"url,omitzero"`
+	// SizeBytes is the byte length of the attachment payload.
+	SizeBytes int64 `json:"size_bytes,omitzero"`
+	// StorageKey is the tenant-scoped object storage key for persisted attachments.
+	StorageKey string `json:"storage_key,omitzero"`
+	// Detail optionally records image inspection detail ("high" or "original").
+	Detail string `json:"detail,omitzero"`
+}
+
+// UploadAttachmentInput carries raw file bytes uploaded by a customer in the active tenant.
+type UploadAttachmentInput struct {
+	// TenantID identifies the owning tenant for object storage isolation.
+	TenantID uuid.UUID
+	// ActorID identifies the authenticated customer uploading the attachment.
+	ActorID uuid.UUID
+	// Filename is the caller-provided original filename before sanitization.
+	Filename string
+	// ContentType is the optional caller-declared MIME type checked against magic bytes.
+	ContentType string
+	// Data holds the raw attachment payload bytes.
+	Data []byte
+}
+
+// AttachmentData carries downloaded attachment bytes and metadata for tenant-authorized preview.
+type AttachmentData struct {
+	// Data holds the raw attachment bytes returned to the caller.
+	Data []byte
+	// MIMEType is the validated MIME type of the attachment payload.
+	MIMEType string
+	// Name is the sanitized download filename for the attachment.
+	Name string
+}
+
 // InputCommand starts a turn or appends to the active turn. Only the first
 // input of a new conversation selects the initial settings.
 type InputCommand struct {
 	// Text contains the user's nonblank input.
 	Text string
+	// Attachments optionally carries validated image or file attachments submitted with this message.
+	Attachments []Attachment
 	// ProviderID is required on creation and must be zero on subsequent turns.
 	ProviderID llm.ProviderID
 	// Model selects an initial catalog entry. Empty uses the provider default.

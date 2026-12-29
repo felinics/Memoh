@@ -3,6 +3,7 @@ package sessionoperator
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -64,7 +65,7 @@ func TestConversationProjectionAfterInputOrAnswer(t *testing.T) {
 		HasSettings: true,
 	}
 	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name, ArgumentsJSON: string(call.Arguments)}
-	if got := turnview.VisibleCall(snap.State.PendingCalls[0]); got != want {
+	if got := turnview.VisibleCall(snap.State.PendingCalls[0]); !reflect.DeepEqual(got, want) {
 		t.Fatalf("interactive pending tool: %+v", got)
 	}
 	for _, binding := range []*domain.WorkspaceCwd{nil, cwd} {
@@ -230,8 +231,8 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		t.Fatalf("open turn without a queue owner: %+v, %v", page, err)
 	}
 	want := op.Tool{InstanceID: call.InstanceID, Name: call.Name, Title: call.Name, ArgumentsJSON: string(call.Arguments)}
-	if len(page.Items) != 4 || page.Items[2].Pos == nil || page.Items[2].Content != (op.UserMessage{MessageID: joined, Text: "B"}) ||
-		page.Items[3] != (op.Item{Content: want}) {
+	if len(page.Items) != 4 || page.Items[2].Pos == nil || !reflect.DeepEqual(page.Items[2].Content, op.UserMessage{MessageID: joined, Text: "B"}) ||
+		!reflect.DeepEqual(page.Items[3], op.Item{Content: want}) {
 		t.Fatalf("missing pending tool at the end of the latest page: %+v", page.Items)
 	}
 	req.Before, req.ExpectedRevertClock = page.Items[2].Pos, &page.State.RevertClock
@@ -240,7 +241,7 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		t.Fatalf("older page lost pending state: %+v, %v", older, err)
 	}
 	if len(older.Items) != 2 || older.Items[0].Pos == nil || older.Items[1].Pos == nil ||
-		older.Items[0].Content != (op.UserMessage{MessageID: opening, Text: "A"}) || older.Items[1].Content != op.OutcomeSuccess {
+		!reflect.DeepEqual(older.Items[0].Content, op.UserMessage{MessageID: opening, Text: "A"}) || older.Items[1].Content != op.OutcomeSuccess {
 		t.Fatalf("expected only the opening input and its outcome before the joined input: %+v", older.Items)
 	}
 
@@ -398,7 +399,9 @@ func TestConversationAppendAfterJoinedInput(t *testing.T) {
 		})
 		if err != nil || got.State.ActiveMessageID != opening || got.State.CanAppend || got.State.Phase != "cancelling" ||
 			len(got.State.Pending) != 0 || got.Unchanged || !slices.Equal(got.RecordedMessageIDs, []string{next.MessageID}) ||
-			!slices.ContainsFunc(got.Items, func(item op.Item) bool { return item.Content == (op.UserMessage{MessageID: next.MessageID, Text: "C"}) }) {
+			!slices.ContainsFunc(got.Items, func(item op.Item) bool {
+				return reflect.DeepEqual(item.Content, op.UserMessage{MessageID: next.MessageID, Text: "C"})
+			}) {
 			t.Fatalf("lost joined input %s at stop: %+v, %v", next.MessageID, got, err)
 		}
 	})

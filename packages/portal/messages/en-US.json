@@ -1089,11 +1089,6 @@
   "chat_turn_toolApplyPatchFailedSingle": "Failed to edit {file}",
   "chat_turn_toolApplyPatchFailedCount": "Failed to edit {count} files",
   "chat_turn_toolWorkspaceConnect": "Workspace connect instructions",
-  "chat_turn_toolReadMedia": "Read media",
-  "chat_turn_toolReadMediaPath": "Read media: {path}",
-  "chat_turn_toolReadMediaRunning": "Reading media",
-  "chat_turn_toolReadMediaRunningPath": "Reading media: {path}",
-  "chat_turn_toolReadMediaFailed": "Failed to read media",
   "chat_turn_toolStderr": "Standard error",
   "chat_turn_toolInputEmpty": "(empty input)",
   "chat_turn_toolInputEof": "EOF",
@@ -1197,5 +1192,15 @@
   "chat_workspace_browseOffline": "Workspace is offline. You can still enter a directory path manually.",
   "chat_workspace_browseNoFiles": "File browsing is not supported on this workspace. Enter a directory path manually.",
   "chat_workspace_browseTruncated": "Showing the first entries. Narrow the path or type a path manually.",
-  "chat_workspace_switchHint": "You can bind, switch, or clear the workspace and working directory at any time."
+  "chat_workspace_switchHint": "You can bind, switch, or clear the workspace and working directory at any time.",
+  "chat_media_attach": "Attach image or file",
+  "chat_media_remove": "Remove {name}",
+  "chat_media_uploading": "Uploading…",
+  "chat_media_uploadFailed": "Upload failed",
+  "chat_media_tooLarge": "File exceeds 4 MB limit",
+  "chat_media_imageLabel": "Image attachment",
+  "chat_media_enlarge": "Enlarge {name}",
+  "chat_media_fit": "Fit",
+  "chat_media_zoomIn": "Zoom in",
+  "chat_media_zoomOut": "Zoom out"
 }

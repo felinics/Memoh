@@ -2300,9 +2300,17 @@ func encodeResponsesContentParts(parts []llm.ContentPart, textType string) []map
 		case llm.ContentPartTypeText:
 			out = append(out, map[string]any{wireKeyType: textType, wireTypeText: p.Text})
 		case llm.ContentPartTypeImageURL:
-			out = append(out, map[string]any{wireKeyType: "input_image", wireKeyImageURL: p.URL})
+			img := map[string]any{wireKeyType: "input_image", wireKeyImageURL: p.URL}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, img)
 		case llm.ContentPartTypeImageBase64:
-			out = append(out, map[string]any{wireKeyType: "input_image", wireKeyImageURL: toDataURL(p.MIMEType, p.Data)})
+			img := map[string]any{wireKeyType: "input_image", wireKeyImageURL: toDataURL(p.MIMEType, p.Data)}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, img)
 		case llm.ContentPartTypeFile:
 			f := map[string]any{wireKeyType: "input_file"}
 			if p.URL != "" {

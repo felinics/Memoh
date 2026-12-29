@@ -440,7 +440,9 @@ type Call struct {
 	Operation   isCall_Operation  `protobuf_oneof:"operation"`
 	ClientPatch *Call_ClientPatch `protobuf:"bytes,8,opt,name=client_patch,json=clientPatch,proto3" json:"client_patch,omitempty"`
 	// A connector-initiated project scan is read-only and never claims a dispatch.
-	ContextRead   bool `protobuf:"varint,9,opt,name=context_read,json=contextRead,proto3" json:"context_read,omitempty"`
+	ContextRead bool `protobuf:"varint,9,opt,name=context_read,json=contextRead,proto3" json:"context_read,omitempty"`
+	// A managed CLI file read (e.g. memoh session submit --file) is read-only and scoped to the caller's workspace.
+	ToolRead      bool `protobuf:"varint,10,opt,name=tool_read,json=toolRead,proto3" json:"tool_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -540,6 +542,13 @@ func (x *Call) GetClientPatch() *Call_ClientPatch {
 func (x *Call) GetContextRead() bool {
 	if x != nil {
 		return x.ContextRead
+	}
+	return false
+}
+
+func (x *Call) GetToolRead() bool {
+	if x != nil {
+		return x.ToolRead
 	}
 	return false
 }
@@ -969,7 +978,7 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\x13expires_unix_millis\x18\x04 \x01(\x03R\x11expiresUnixMillis\x12L\n" +
 	"\x0esealed_command\x18\x06 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\rsealedCommandJ\x04\b\x05\x10\x06R\bpty_size\"`\n" +
 	"\x14ForwardSpawnResponse\x12H\n" +
-	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\xcd\x04\n" +
+	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\xea\x04\n" +
 	"\x04Call\x12.\n" +
 	"\x13expires_unix_millis\x18\x01 \x01(\x03R\x11expiresUnixMillis\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
@@ -978,7 +987,9 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\acommand\x18\x06 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x12@\n" +
 	"\x04file\x18\a \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\x04file\x12R\n" +
 	"\fclient_patch\x18\b \x01(\v2/.memoh.workspace.forwarding.v1.Call.ClientPatchR\vclientPatch\x12!\n" +
-	"\fcontext_read\x18\t \x01(\bR\vcontextRead\x1a\x91\x01\n" +
+	"\fcontext_read\x18\t \x01(\bR\vcontextRead\x12\x1b\n" +
+	"\ttool_read\x18\n" +
+	" \x01(\bR\btoolRead\x1a\x91\x01\n" +
 	"\vClientPatch\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1f\n" +

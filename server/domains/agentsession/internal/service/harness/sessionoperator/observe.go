@@ -515,8 +515,8 @@ func mergePending(view *op.Observation, key store.TurnKey, actor uuid.UUID, pend
 			view.Settings = observedSettings(*in.Settings)
 		}
 	}
-	if in.Text != "" && (in.IsFollowUp() || view.TurnClock <= pending.ExpectedTurnClock) {
-		view.Pending = append(view.Pending, op.UserMessage{MessageID: messageID, Text: in.Text})
+	if (in.Text != "" || len(in.Attachments) > 0) && (in.IsFollowUp() || view.TurnClock <= pending.ExpectedTurnClock) {
+		view.Pending = append(view.Pending, op.UserMessage{MessageID: messageID, Text: in.Text, Attachments: in.Attachments})
 	}
 	return nil
 }

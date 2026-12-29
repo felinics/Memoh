@@ -100,6 +100,42 @@ message SubmitControlResponse {
   string message_id = 2;
 }
 
+// ChatAttachment describes a single image or file attachment on a chat message.
+message ChatAttachment {
+  // Kind is "image" or "file".
+  string kind = 1;
+  // Validated MIME type (e.g. "image/png", "application/pdf", "text/plain").
+  string mime_type = 2;
+  // Display filename for the attachment.
+  string name = 3;
+  // Inline data URL when media storage is not used, or omitted when storage_key is set.
+  string url = 4;
+  // Byte length of the attachment payload when known.
+  int64 size_bytes = 5;
+  // Tenant-scoped object storage key returned by UploadAttachment.
+  string storage_key = 6;
+}
+
+message UploadAttachmentRequest {
+  string filename = 1;
+  string content_type = 2;
+  bytes data = 3;
+}
+
+message UploadAttachmentResponse {
+  ChatAttachment attachment = 1;
+}
+
+message GetAttachmentRequest {
+  string storage_key = 1;
+}
+
+message GetAttachmentResponse {
+  bytes data = 1;
+  string mime_type = 2;
+  string name = 3;
+}
+
 // Start a turn or append to the active turn. Only the first input of a new
 // conversation selects a provider, model, reasoning level or service tier.
 message ChatInput {
@@ -112,6 +148,8 @@ message ChatInput {
   optional string workspace_id = 6;
   // Only valid with workspace_id on the first input. Defaults to ".".
   optional string working_directory = 7;
+  // Optional validated image or file attachments submitted with this message.
+  repeated ChatAttachment attachments = 8;
 }
 
 message ChatResume {}
@@ -317,6 +355,7 @@ message GetChatWorkResponse {
 message ChatUserMessage {
   string message_id = 1;
   string text = 2;
+  repeated ChatAttachment attachments = 3;
 }
 
 // ChatScheduleEvent represents a fired schedule trigger steered into the session.
@@ -602,6 +641,27 @@ service AgentChatService {
 
   // DeleteConversation permanently deletes an idle owned conversation.
   rpc DeleteConversation(DeleteConversationRequest) returns (DeleteConversationResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // UploadAttachment validates and stores one image or file attachment for the active tenant.
+  rpc UploadAttachment(UploadAttachmentRequest) returns (UploadAttachmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
+
+  // GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
+  rpc GetAttachment(GetAttachmentRequest) returns (GetAttachmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT

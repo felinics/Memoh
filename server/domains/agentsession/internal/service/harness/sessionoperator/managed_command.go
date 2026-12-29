@@ -1,16 +1,22 @@
 package sessionoperator
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"path"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/media"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -23,6 +29,7 @@ import (
 
 const (
 	managedSpawn          = "session spawn"
+	managedSessionSubmit  = "session submit"
 	managedSubmit         = "agent submit"
 	managedCommit         = "agent commit"
 	managedResume         = "agent resume"
@@ -65,7 +72,7 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	case managedList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
-	case managedSpawn, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
+	case managedSpawn, managedSessionSubmit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
 		return s.managedWrite(ctx, caller, view, req)
 	default:
 		return nil, managedAskDenied()
@@ -81,7 +88,7 @@ func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskC
 	}
 	switch req.Path {
 	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
-		managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
+		managedSessionSubmit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
 		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
 		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
 	default:
@@ -192,7 +199,11 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 }
 
 func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, key store.TurnKey, conversation uuid.UUID, clock int64, req op.ManagedRequest) ([]byte, error) {
-	cmd, err := managedSubmission(caller, req, clock, view.session.RevertClock)
+	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := managedSubmission(caller, prepared, attachments, clock, view.session.RevertClock)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +211,7 @@ func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskC
 	if err != nil {
 		return nil, managedWriteError(err)
 	}
-	return s.managedAdmission(ctx, key, cmd.reason, wake, req)
+	return s.managedAdmission(ctx, key, cmd.reason, wake, prepared)
 }
 
 func (s *Operator) managedStopActive(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
@@ -254,7 +265,11 @@ func (s *Operator) managedStopTurnTarget(ctx context.Context, key store.TurnKey,
 
 func (s *Operator) recoverManagedAdmission(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
-	cmd, err := managedSubmission(caller, req, *req.Clock, view.session.RevertClock)
+	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := managedSubmission(caller, prepared, attachments, *req.Clock, view.session.RevertClock)
 	if err != nil {
 		return nil, err
 	}
@@ -299,8 +314,8 @@ func managedTarget(caller op.ManagedAskCaller, view managedAskView, req op.Manag
 
 // The execution and revision participate in receipt identity, not the live owner.
 // A spawn opens an ordinary new conversation with no inherited workspace or clocks.
-func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, clock, revision int64) (submission, error) {
-	action, err := managedAction(req)
+func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, attachments []op.Attachment, clock, revision int64) (submission, error) {
+	action, err := managedAction(req, attachments)
 	if err != nil {
 		return submission{}, err
 	}
@@ -323,10 +338,10 @@ func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, clock,
 	return cmd, err
 }
 
-func managedAction(req op.ManagedRequest) (op.Command, error) {
+func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Command, error) {
 	switch req.Path {
-	case managedSubmit:
-		return &op.InputCommand{Text: req.Message}, nil
+	case managedSessionSubmit, managedSubmit:
+		return &op.InputCommand{Text: req.Message, Attachments: attachments}, nil
 	case managedCommit:
 		return &op.ProgressCommand{Text: req.Message}, nil
 	case managedResume:
@@ -390,4 +405,89 @@ func managedReceipt(status string, req op.ManagedRequest) ([]byte, error) {
 		MessageID      string `json:"message_id"`
 		ConversationID string `json:"conversation_id,omitzero"`
 	}{status, req.MessageID, conversation})
+}
+
+func (s *Operator) prepareManagedSubmit(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
+	if req.Path != managedSessionSubmit && req.Path != managedSubmit {
+		return req, nil, nil
+	}
+	if req.File == "" && len(req.FileData) == 0 {
+		return req, nil, nil
+	}
+	if len(req.FileData) == 0 {
+		return req, nil, apperr.FieldError("workspace.invalid_file", "file payload is empty", "file", apperr.ViolationRequired, "file payload must not be empty")
+	}
+	name := media.SanitizeFilename(cmp.Or(req.FileName, path.Base(strings.ReplaceAll(req.File, "\\", "/"))))
+	if media.DetectImageMIME(req.FileData) != "" {
+		att, err := s.storeManagedImage(ctx, caller.TenantID, name, req.Detail, req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	if req.Detail != "" {
+		return req, nil, apperr.FieldError("workspace.invalid_file", "--detail is only supported for image files", "detail", apperr.ViolationNotAllowed, "detail is only supported for image files")
+	}
+	return s.prepareManagedNonImageSubmit(ctx, caller.TenantID, name, req)
+}
+
+func (s *Operator) prepareManagedNonImageSubmit(ctx context.Context, tenantID uuid.UUID, name string, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
+	if bytes.HasPrefix(req.FileData, []byte("%PDF-")) {
+		att, err := s.storeManagedFile(ctx, tenantID, name, "application/pdf", req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	if utf8.Valid(req.FileData) && !bytes.ContainsRune(req.FileData, 0) {
+		if req.Message == "" && len(req.FileData) <= toolipc.MaxStream && strings.TrimSpace(string(req.FileData)) != "" {
+			req.Message = string(req.FileData)
+			return req, nil, nil
+		}
+		att, err := s.storeManagedFile(ctx, tenantID, name, "text/plain", req.FileData)
+		if err != nil {
+			return req, nil, err
+		}
+		return req, []op.Attachment{att}, nil
+	}
+	return req, nil, apperr.FieldError("workspace.invalid_file", "unsupported file type", "file", apperr.ViolationNotAllowed, "unsupported file type")
+}
+
+func (s *Operator) storeManagedImage(ctx context.Context, tenantID uuid.UUID, name, detail string, raw []byte) (op.Attachment, error) {
+	processed, err := media.ValidateAndProcessImage(raw, detail)
+	if err != nil {
+		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid image file", "file", apperr.ViolationInvalidFormat, "invalid image file")
+	}
+	return s.persistManagedAttachment(ctx, tenantID, media.KindImage, processed.MIMEType, name, processed.Detail, processed.Data)
+}
+
+func (s *Operator) storeManagedFile(ctx context.Context, tenantID uuid.UUID, name, contentType string, raw []byte) (op.Attachment, error) {
+	validated, err := media.ValidateAttachmentBytes(name, contentType, raw)
+	if err != nil {
+		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid attachment file", "file", apperr.ViolationInvalidFormat, "invalid attachment file")
+	}
+	return s.persistManagedAttachment(ctx, tenantID, validated.Kind, validated.MIMEType, validated.Name, "", validated.Data)
+}
+
+func (s *Operator) persistManagedAttachment(ctx context.Context, tenantID uuid.UUID, kind, mimeType, name, detail string, data []byte) (op.Attachment, error) {
+	out := op.Attachment{
+		Kind:      kind,
+		MIMEType:  mimeType,
+		Name:      name,
+		SizeBytes: int64(len(data)),
+		Detail:    detail,
+	}
+	if s != nil && s.mediaStore != nil {
+		key, err := s.mediaStore.Put(ctx, tenantID, media.ScopeMedia, mimeType, data)
+		if err != nil {
+			return op.Attachment{}, err
+		}
+		out.StorageKey = key
+		return out, nil
+	}
+	if len(data) > media.MaxInlineDataURLBytes {
+		return op.Attachment{}, apperr.FieldError("workspace.invalid_file", "media exceeds inline size limit", "file", apperr.ViolationMaxValue, "media exceeds inline size limit")
+	}
+	out.URL = media.FormatDataURL(mimeType, data)
+	return out, nil
 }

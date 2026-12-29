@@ -248,7 +248,7 @@ func (t *turn) inputCommits(ctx context.Context, tx db.Tx, current domain.Sessio
 		commits, err := t.store.AnswerCommits(ctx, tx, current, id, in.Answer)
 		return commits, askWriteError(err)
 	}
-	return statemachine.UserMessageCommits(id, in.Text, in.Settings), nil
+	return statemachine.UserMessageCommitsWithAttachments(id, in.Text, in.Attachments, in.Settings), nil
 }
 
 // Check the delivery in the same transaction as the input, progress note or

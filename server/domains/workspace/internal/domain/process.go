@@ -80,6 +80,7 @@ type ToolOrigin struct {
 	Kind           string
 	CredentialID   string
 	AgentSessionID string
+	WorkingDir     string
 }
 
 // Execution tracks one terminal execution attempt, even if no process starts.

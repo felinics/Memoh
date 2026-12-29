@@ -65,15 +65,10 @@ func (s Forwarder) FileCall(ctx context.Context, target shared.Machine, r files.
 	}
 	var call holderCall
 	var file holderFile
-	if r.ContextRead || r.ClientPatch != nil || r.ClientAccess != (shared.ForwardAccess{}) {
-		if !validClientFile(ctx, target, r) {
+	if isClientFileRequest(r) {
+		if !bindClientFileForward(ctx, target, &call, &file, &r) {
 			return files.Result{}, shared.Forbidden()
 		}
-		call.Access, file.ContextRead = r.ClientAccess, r.ContextRead
-		if r.ClientPatch != nil {
-			file.ClientPatch = new(*r.ClientPatch)
-		}
-		r.ClientAccess, r.ClientPatch, r.ContextRead = shared.ForwardAccess{}, nil, false
 	} else {
 		var err error
 		call.Access, err = s.Base.ForwardAccessFor(ctx, target.Tenant, target.Workspace)
@@ -101,9 +96,28 @@ func validClientFile(ctx context.Context, target shared.Machine, r files.Request
 		return false
 	}
 	if r.ContextRead {
-		return validContextRead(r.ClientAccess, r)
+		return !r.ToolRead && r.ClientPatch == nil && validContextRead(r.ClientAccess, r)
+	}
+	if r.ToolRead {
+		return r.ClientPatch == nil && validToolRead(r.ClientAccess, r)
 	}
 	return r.ClientPatch != nil && r.ClientPatch.WorkspaceID == target.Workspace && validPatchDispatch(*r.ClientPatch, r.ClientAccess, r)
+}
+
+func isClientFileRequest(r files.Request) bool {
+	return r.ContextRead || r.ToolRead || r.ClientPatch != nil || r.ClientAccess != (shared.ForwardAccess{})
+}
+
+func bindClientFileForward(ctx context.Context, target shared.Machine, call *holderCall, file *holderFile, r *files.Request) bool {
+	if !validClientFile(ctx, target, *r) {
+		return false
+	}
+	call.Access, file.ContextRead, file.ToolRead = r.ClientAccess, r.ContextRead, r.ToolRead
+	if r.ClientPatch != nil {
+		file.ClientPatch = new(*r.ClientPatch)
+	}
+	r.ClientAccess, r.ClientPatch, r.ToolRead, r.ContextRead = shared.ForwardAccess{}, nil, false, false
+	return true
 }
 
 func (s Forwarder) Kill(ctx context.Context, route shared.Route, req process.KillRequest) error {

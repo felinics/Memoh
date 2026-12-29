@@ -12,14 +12,22 @@ import (
 
 func (call holderCall) validFile(p holderFile) bool {
 	r := p.Request
-	if !call.Execution.IsZero() || call.ProcessBoot != 0 || r.ClientPatch != nil || r.ClientAccess != (shared.ForwardAccess{}) || r.ContextRead ||
-		r.AccessRevision != call.Access.Revision || r.Validate() != nil {
+	if !call.validFileEnvelope(r) {
 		return false
 	}
 	if p.ContextRead {
-		return p.ClientPatch == nil && call.ActorType == "" && validContextRead(call.Access, r)
+		return p.ClientPatch == nil && !p.ToolRead && call.ActorType == "" && validContextRead(call.Access, r)
+	}
+	if p.ToolRead {
+		return p.ClientPatch == nil && call.ActorType == "" && validToolRead(call.Access, r)
 	}
 	return p.ClientPatch == nil || call.ActorType == "" && validPatchDispatch(*p.ClientPatch, call.Access, r)
+}
+
+func (call holderCall) validFileEnvelope(r files.Request) bool {
+	return call.Execution.IsZero() && call.ProcessBoot == 0 &&
+		r.ClientPatch == nil && !r.ToolRead && r.ClientAccess == (shared.ForwardAccess{}) && !r.ContextRead &&
+		r.AccessRevision == call.Access.Revision && r.Validate() == nil
 }
 
 // openPayload rejects unknown fields, including retired mutation options.

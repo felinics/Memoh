@@ -35,7 +35,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 		}))
 		b.WriteString("</tool_cli_instructions>\n\n")
 	}
-	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk)
+	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
 		s.writeEnvironmentContext(&b, "", "", "", false, view.SessionName, false)
@@ -105,7 +105,7 @@ func (s *step) offers(name string) bool {
 	return slices.ContainsFunc(s.tools, func(t llm.ToolDefinition) bool { return t.Name == name })
 }
 
-func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk bool) {
+func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 	canWait := s.offers(domain.AwaitEventToolName)
 	canPatch := s.offers(string(domain.PendingCallKindApplyPatch))
 	if !canRun && !canWait && !canPatch {
@@ -119,6 +119,9 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk bool) {
 		}
 		if canAsk {
 			b.WriteString("- " + toolcli.AskHint + "\n")
+		}
+		if canAgent {
+			b.WriteString("- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n")
 		}
 	}
 	if canWait {

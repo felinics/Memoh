@@ -30,6 +30,7 @@ import type { ChatSession } from './chatHistory';
 import type { ChatRow } from './chatTurn';
 import { formatWorkGroupHeading } from './chatToolPresentation';
 import { AnsweredAskView } from './ChatAskForm';
+import { ChatAttachmentList } from './ChatMedia';
 import { DisclosureHeading, WorkRow } from './ChatWork';
 import { VirtualTranscript } from './VirtualTranscript';
 
@@ -190,7 +191,7 @@ const MessageRow = memo(function MessageRow({
   const m = useMessages();
   switch (content.case) {
     case 'user':
-      if (!content.value.text.trim()) {
+      if (!content.value.text.trim() && content.value.attachments.length === 0) {
         return (
           <div className="flex justify-end px-2 py-1" data-testid="history-user-bubble">
             <span className="sr-only">{m.chat_turn_you()}</span>
@@ -205,15 +206,20 @@ const MessageRow = memo(function MessageRow({
               {actions}
             </div>
           )}
-          <MessageCopyAction value={content.value.text} />
+          {content.value.text.trim() && <MessageCopyAction value={content.value.text} />}
           <div
             data-testid="history-user-bubble"
             className="w-fit max-w-[82%] rounded-2xl rounded-br-[4px] bg-selected px-3.5 py-2.25 text-ink select-text sm:max-w-[680px]"
           >
             <span className="sr-only">{m.chat_turn_you()}</span>
-            <p dir="auto" className="text-[14px] leading-[21px] whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {content.value.text}
-            </p>
+            <div className="flex flex-col gap-2">
+              {content.value.text && (
+                <p dir="auto" className="text-[14px] leading-[21px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {content.value.text}
+                </p>
+              )}
+              {content.value.attachments.length > 0 && <ChatAttachmentList attachments={content.value.attachments} />}
+            </div>
           </div>
         </div>
       );

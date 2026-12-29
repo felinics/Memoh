@@ -8,7 +8,6 @@ import {
   CornerDownLeft,
   FileDiff,
   FileText,
-  Image as ImageIcon,
   OctagonX,
   Plug,
   Terminal,
@@ -1042,65 +1041,6 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
                 <p className="text-[12px] text-ink-2 [overflow-wrap:anywhere]">{nextStep}</p>
               </div>
             )}
-            {errorText && <ErrorLine label={m.chat_turn_toolErrorDetail()} message={errorText} />}
-          </DetailContainer>
-        )}
-      </div>
-    );
-  }
-
-  // 7b. read_media (aligned with Kodex StableReadMedia / PendingReadMedia)
-  if (tool.name === 'read_media') {
-    const failed = !cancelled && (tool.isError || !!nonBlankString(report?.error));
-    const isRunning = !cancelled && !failed && !hasResult;
-    const mediaPath = nonBlankString(args?.path);
-    const detail = nonBlankString(args?.detail);
-    const outputDetail = nonBlankString(report?.detail);
-    const errorText =
-      nonBlankString(report?.error) ?? (tool.isError && typeof result === 'string' && !cancelled ? result : undefined);
-    const tone: ToolTone = cancelled ? 'muted' : failed ? 'danger' : !hasResult ? 'running' : 'neutral';
-    const summary =
-      customTitle ??
-      (failed
-        ? m.chat_turn_toolReadMediaFailed()
-        : isRunning
-          ? mediaPath
-            ? m.chat_turn_toolReadMediaRunningPath({ path: singleLinePreview(mediaPath, 160) })
-            : m.chat_turn_toolReadMediaRunning()
-          : mediaPath
-            ? m.chat_turn_toolReadMediaPath({ path: singleLinePreview(mediaPath, 160) })
-            : m.chat_turn_toolReadMedia());
-    const status = cancelled
-      ? m.chat_turn_cancelled()
-      : failed
-        ? m.chat_turn_toolFailed()
-        : isRunning
-          ? m.chat_turn_toolRunning()
-          : undefined;
-    return (
-      <div>
-        <DisclosureHeading control={control} tone={tone} showRunningSpinner={isRunning}>
-          <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
-          <span
-            dir="auto"
-            className={cn(
-              'min-w-0 font-semibold',
-              expanded ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'truncate',
-            )}
-          >
-            {summary}
-          </span>
-          {status && <StatusPill tone={tone}>{status}</StatusPill>}
-        </DisclosureHeading>
-        {expanded && (
-          <DetailContainer>
-            <MetadataLine
-              text={compactMetadataLine('read_media', [
-                ['detail', detail && detail !== 'high' ? detail : undefined],
-                ['output_detail', outputDetail && outputDetail !== (detail ?? 'high') ? outputDetail : undefined],
-              ])}
-            />
-            {mediaPath && <MetadataLine text={`path: ${mediaPath}`} />}
             {errorText && <ErrorLine label={m.chat_turn_toolErrorDetail()} message={errorText} />}
           </DetailContainer>
         )}

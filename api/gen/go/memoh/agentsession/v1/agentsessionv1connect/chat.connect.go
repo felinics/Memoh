@@ -53,6 +53,12 @@ const (
 	// AgentChatServiceDeleteConversationProcedure is the procedure name of the AgentChatService's
 	// DeleteConversation RPC.
 	AgentChatServiceDeleteConversationProcedure = "/memoh.agentsession.v1.AgentChatService/DeleteConversation"
+	// AgentChatServiceUploadAttachmentProcedure is the procedure name of the AgentChatService's
+	// UploadAttachment RPC.
+	AgentChatServiceUploadAttachmentProcedure = "/memoh.agentsession.v1.AgentChatService/UploadAttachment"
+	// AgentChatServiceGetAttachmentProcedure is the procedure name of the AgentChatService's
+	// GetAttachment RPC.
+	AgentChatServiceGetAttachmentProcedure = "/memoh.agentsession.v1.AgentChatService/GetAttachment"
 )
 
 var (
@@ -128,6 +134,21 @@ var (
 			Procedure:  AgentChatServiceDeleteConversationProcedure,
 		}
 	})
+	agentChatServiceUploadAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("UploadAttachment"),
+			Procedure:  AgentChatServiceUploadAttachmentProcedure,
+		}
+	})
+	agentChatServiceGetAttachmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("GetAttachment"),
+			Procedure:        AgentChatServiceGetAttachmentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // AgentChatServiceClient is a client for the memoh.agentsession.v1.AgentChatService service.
@@ -154,6 +175,10 @@ type AgentChatServiceClient interface {
 	SetConversationArchived(context.Context, *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error)
 	// DeleteConversation permanently deletes an idle owned conversation.
 	DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error)
+	// UploadAttachment validates and stores one image or file attachment for the active tenant.
+	UploadAttachment(context.Context, *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error)
+	// GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
+	GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error)
 }
 
 // NewAgentChatServiceClient constructs a client for the memoh.agentsession.v1.AgentChatService
@@ -187,6 +212,10 @@ type AgentChatServiceHandler interface {
 	SetConversationArchived(context.Context, *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error)
 	// DeleteConversation permanently deletes an idle owned conversation.
 	DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error)
+	// UploadAttachment validates and stores one image or file attachment for the active tenant.
+	UploadAttachment(context.Context, *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error)
+	// GetAttachment downloads a tenant-owned chat attachment or workspace media artifact by storage_key.
+	GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error)
 }
 
 // RegisterAgentChatServiceHandler registers svc as the memoh.agentsession.v1.AgentChatService
@@ -204,6 +233,8 @@ func RegisterAgentChatServiceHandler(server *connect.Server, svc AgentChatServic
 		connect.Method{Spec: agentChatServiceRenameConversationSpec(), Handler: adapter.renameConversation},
 		connect.Method{Spec: agentChatServiceSetConversationArchivedSpec(), Handler: adapter.setConversationArchived},
 		connect.Method{Spec: agentChatServiceDeleteConversationSpec(), Handler: adapter.deleteConversation},
+		connect.Method{Spec: agentChatServiceUploadAttachmentSpec(), Handler: adapter.uploadAttachment},
+		connect.Method{Spec: agentChatServiceGetAttachmentSpec(), Handler: adapter.getAttachment},
 	)
 }
 
@@ -248,6 +279,14 @@ func (UnimplementedAgentChatServiceHandler) SetConversationArchived(context.Cont
 
 func (UnimplementedAgentChatServiceHandler) DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.DeleteConversation is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) UploadAttachment(context.Context, *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.UploadAttachment is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) GetAttachment(context.Context, *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.GetAttachment is not implemented")
 }
 
 type agentChatServiceClient struct {
@@ -329,6 +368,22 @@ func (c *agentChatServiceClient) SetConversationArchived(ctx context.Context, re
 func (c *agentChatServiceClient) DeleteConversation(ctx context.Context, req *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error) {
 	var res v1.DeleteConversationResponse
 	if err := c.client.CallUnary(ctx, agentChatServiceDeleteConversationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) UploadAttachment(ctx context.Context, req *v1.UploadAttachmentRequest) (*v1.UploadAttachmentResponse, error) {
+	var res v1.UploadAttachmentResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceUploadAttachmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) GetAttachment(ctx context.Context, req *v1.GetAttachmentRequest) (*v1.GetAttachmentResponse, error) {
+	var res v1.GetAttachmentResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceGetAttachmentSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -450,6 +505,30 @@ func (h agentChatServiceHandler) deleteConversation(ctx context.Context, _ conne
 		return err
 	}
 	res, err := h.svc.DeleteConversation(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) uploadAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UploadAttachmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UploadAttachment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) getAttachment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetAttachmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetAttachment(ctx, &req)
 	if err != nil {
 		return err
 	}

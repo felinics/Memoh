@@ -48,10 +48,13 @@ func (c *serverConn) fileCall(ctx context.Context, r files.Request, op *operatio
 		return files.Result{}, err
 	}
 	msg := &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_FileRequest{FileRequest: req}}
-	if r.Action == files.ApplyPatch {
+	switch {
+	case r.Action == files.ApplyPatch:
 		// Verify exactly the bytes and directories queued for this connection.
 		r.Data, r.Directories = []byte(req.GetApplyPatch().GetPatch()), req.GetDirectories()
-	} else if op.contextRead {
+	case op.toolRead:
+		r.Path, r.Directories = req.GetRead().GetPath(), req.GetDirectories()
+	case op.contextRead:
 		r.Directories = req.GetDirectories()
 	}
 	op.file = &r

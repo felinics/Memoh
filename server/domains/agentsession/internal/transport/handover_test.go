@@ -156,7 +156,7 @@ func TestSubmitControlAdmitsChatInput(t *testing.T) {
 	req.Action = &agentsessionv1.SubmitControlRequest_Input{Input: &agentsessionv1.ChatInput{Text: "follow-up"}}
 	_, err = h.SubmitControl(ctx, req)
 	cmd, ok = svc.submitted.Action.(*op.InputCommand)
-	if err != nil || !ok || svc.submitted.ExpectedTurnClock != 4 || *cmd != (op.InputCommand{Text: "follow-up"}) {
+	if err != nil || !ok || svc.submitted.ExpectedTurnClock != 4 || !reflect.DeepEqual(*cmd, op.InputCommand{Text: "follow-up"}) {
 		t.Fatalf("follow-up: %+v, %v", svc.submitted, err)
 	}
 }

@@ -556,9 +556,17 @@ func encodeChatContentParts(parts []llm.ContentPart) []map[string]any {
 		case llm.ContentPartTypeText:
 			out = append(out, map[string]any{wireKeyType: wireTypeText, wireTypeText: p.Text})
 		case llm.ContentPartTypeImageURL:
-			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: map[string]string{wireKeyURL: p.URL}})
+			img := map[string]string{wireKeyURL: p.URL}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: img})
 		case llm.ContentPartTypeImageBase64:
-			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: map[string]string{wireKeyURL: toDataURL(p.MIMEType, p.Data)}})
+			img := map[string]string{wireKeyURL: toDataURL(p.MIMEType, p.Data)}
+			if p.Detail != "" {
+				img["detail"] = p.Detail
+			}
+			out = append(out, map[string]any{wireKeyType: wireKeyImageURL, wireKeyImageURL: img})
 		case llm.ContentPartTypeFile:
 			f := map[string]string{}
 			if p.Filename != "" {

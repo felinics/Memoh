@@ -23,8 +23,14 @@ func AnchorContent(record domain.CommitRecord) op.ItemContent {
 	}
 	switch p := record.Payload.(type) {
 	case domain.UserMessagePayload:
-		if text := messageText(p.Parts); text != "" {
-			return op.UserMessage{MessageID: CustomerMessageID(record.SourceEventID), Text: text}
+		text := messageText(p.Parts)
+		attachments := MessageAttachments(p.Parts)
+		if text != "" || len(attachments) > 0 {
+			return op.UserMessage{
+				MessageID:   CustomerMessageID(record.SourceEventID),
+				Text:        text,
+				Attachments: attachments,
+			}
 		}
 	case domain.AssistantCommentaryPayload:
 		if text := messageText(p.Parts); text != "" {
@@ -212,6 +218,33 @@ func VisibleSettledCall(call domain.PendingToolCall, result domain.ToolResult) o
 	out.TimeoutAt = nil
 	out.ResultJSON = string(result.Output)
 	out.IsError = result.IsError
+	return out
+}
+
+// MessageAttachments projects image and file MessageParts into customer-visible Attachments.
+func MessageAttachments(parts []domain.MessagePart) []op.Attachment {
+	var out []op.Attachment
+	for _, part := range parts {
+		if part.Type != domain.MessagePartTypeImage && part.Type != domain.MessagePartTypeFile {
+			continue
+		}
+		var meta struct {
+			SizeBytes int64  `json:"size_bytes"`
+			Detail    string `json:"detail"`
+		}
+		if len(part.Metadata) > 0 {
+			_ = json.Unmarshal(part.Metadata, &meta)
+		}
+		out = append(out, op.Attachment{
+			Kind:       string(part.Type),
+			MIMEType:   part.MIMEType,
+			Name:       part.Name,
+			URL:        part.URL,
+			SizeBytes:  meta.SizeBytes,
+			StorageKey: part.StorageKey,
+			Detail:     meta.Detail,
+		})
+	}
 	return out
 }
 

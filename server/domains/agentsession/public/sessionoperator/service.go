@@ -40,6 +40,10 @@ type Service interface {
 	SetConversationArchived(ctx context.Context, tenant, actor uuid.UUID, conversation string, archived bool) error
 	// DeleteConversation permanently deletes an idle owned conversation.
 	DeleteConversation(ctx context.Context, tenant, actor uuid.UUID, conversation string) error
+	// UploadAttachment validates and stores one image or file attachment for the active tenant.
+	UploadAttachment(ctx context.Context, in UploadAttachmentInput) (Attachment, error)
+	// GetAttachment downloads a tenant-owned attachment or workspace media image by storage_key.
+	GetAttachment(ctx context.Context, tenant, actor uuid.UUID, storageKey string) (AttachmentData, error)
 	// Observer binds subsequent directory and history reads to the current customer.
 	Observer(ctx context.Context, tenant, actor uuid.UUID) (Observer, error)
 }
