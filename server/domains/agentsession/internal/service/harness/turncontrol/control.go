@@ -49,6 +49,9 @@ type Command struct {
 	ServiceTier          *llm.ServiceTier     `json:"service_tier,omitzero"`
 	Resume               *bool                `json:"resume,omitzero"`
 	Text                 string               `json:"text,omitzero"`
+	WorkspaceID          *string              `json:"workspace_id,omitzero"`
+	WorkingDirectory     *string              `json:"working_directory,omitzero"`
+	ClearWorkspace       bool                 `json:"clear_workspace,omitzero"`
 }
 
 // IsInput includes both kinds of user input, never a non-steering command.
@@ -77,6 +80,7 @@ func NewCommand(action op.Command) (Command, error) {
 				Kind: CommandConfig, ProviderID: c.ProviderID, Model: c.Model,
 				ReasoningEffort: c.ReasoningEffort, ThinkingBudgetTokens: c.ThinkingBudgetTokens,
 				ServiceTier: c.ServiceTier, Resume: new(c.Resume),
+				WorkspaceID: c.WorkspaceID, WorkingDirectory: c.WorkingDirectory, ClearWorkspace: c.ClearWorkspace,
 			}, nil
 		}
 	case *op.CompactCommand:
@@ -97,7 +101,8 @@ func NewCommand(action op.Command) (Command, error) {
 
 func hasSettings(cmd Command) bool {
 	return !cmd.ProviderID.IsZero() || cmd.Model != "" || cmd.ReasoningEffort != "" ||
-		cmd.ThinkingBudgetTokens != nil || cmd.ServiceTier != nil
+		cmd.ThinkingBudgetTokens != nil || cmd.ServiceTier != nil ||
+		cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil || cmd.ClearWorkspace
 }
 
 func validateFields(cmd Command) error {

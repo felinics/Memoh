@@ -7,9 +7,21 @@ import {
   type ChatSubagentEvent,
   type ChatPosition,
 } from '@memoh/api-sdk';
-import { Button, Spinner, cn, useCopyFeedback } from '@memoh/ui';
+import {
+  Button,
+  Dialog,
+  DialogFooter,
+  IconButton,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+  Spinner,
+  cn,
+  useCopyFeedback,
+} from '@memoh/ui';
 import { Markdown } from '@memoh/ui/markdown';
-import { AlertCircle, AlertTriangle, Check, Copy } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Check, Copy, GitFork, MoreHorizontal, PencilLine, RotateCcw } from 'lucide-react';
 import { memo, useMemo, useState, type ReactNode } from 'react';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
@@ -173,7 +185,8 @@ const SubagentEventRow = memo(function SubagentEventRow({ event }: { event: Chat
 const MessageRow = memo(function MessageRow({
   content,
   suppressHeading = false,
-}: Pick<ChatRow, 'content'> & { suppressHeading?: boolean }) {
+  actions,
+}: Pick<ChatRow, 'content'> & { suppressHeading?: boolean; actions?: ReactNode }) {
   const m = useMessages();
   switch (content.case) {
     case 'user':
@@ -187,6 +200,11 @@ const MessageRow = memo(function MessageRow({
       }
       return (
         <div className="group/msg flex items-end justify-end gap-1.5 px-2 py-1">
+          {actions && (
+            <div className="shrink-0 opacity-0 transition-opacity group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 max-md:opacity-100">
+              {actions}
+            </div>
+          )}
           <MessageCopyAction value={content.value.text} />
           <div
             data-testid="history-user-bubble"
@@ -227,22 +245,33 @@ const MessageRow = memo(function MessageRow({
     case 'finalText':
       return content.value ? (
         <div className="group/msg min-w-0 px-2 select-text">
-          {!suppressHeading && (
+          {(!suppressHeading || actions) && (
             <div className="mb-1 flex items-center justify-between gap-2 py-0.5">
-              <p
-                data-testid={
-                  content.case === 'preview' ? 'history-streaming-assistant-heading' : 'history-assistant-heading'
-                }
-                className={cn(
-                  'leading-[21px]',
-                  content.case === 'commentary'
-                    ? 'text-[12.5px] font-medium text-ink-3'
-                    : 'text-[14px] font-bold text-ink',
+              {!suppressHeading ? (
+                <p
+                  data-testid={
+                    content.case === 'preview' ? 'history-streaming-assistant-heading' : 'history-assistant-heading'
+                  }
+                  className={cn(
+                    'leading-[21px]',
+                    content.case === 'commentary'
+                      ? 'text-[12.5px] font-medium text-ink-3'
+                      : 'text-[14px] font-bold text-ink',
+                  )}
+                >
+                  {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
+                </p>
+              ) : (
+                <span />
+              )}
+              <div className="flex shrink-0 items-center gap-1">
+                {content.case !== 'preview' && !suppressHeading && <MessageCopyAction value={content.value} />}
+                {actions && (
+                  <div className="shrink-0 opacity-0 transition-opacity group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 max-md:opacity-100">
+                    {actions}
+                  </div>
                 )}
-              >
-                {content.case === 'commentary' ? m.chat_turn_commentary() : m.chat_turn_assistant()}
-              </p>
-              {content.case !== 'preview' && <MessageCopyAction value={content.value} />}
+              </div>
             </div>
           )}
           <Markdown content={content.value} isStreaming={content.case === 'preview'} dense />
@@ -348,6 +377,11 @@ interface TranscriptProps {
   children?: ReactNode;
   onOlder?: () => void;
   loadingOlder: boolean;
+  canEditHistory?: boolean;
+  historyActionPending?: boolean;
+  onRevert?: (commitIndex: bigint, resume: boolean) => Promise<boolean>;
+  onRevertAndEdit?: (commitIndex: bigint, text: string) => Promise<void>;
+  onFork?: (commitIndex: bigint) => Promise<void>;
 }
 
 export function ChatTranscript(props: TranscriptProps) {
@@ -375,10 +409,16 @@ function TranscriptWindow({
   loadingOlder,
   children,
   status,
+  canEditHistory = false,
+  historyActionPending = false,
+  onRevert,
+  onRevertAndEdit,
+  onFork,
 }: TranscriptProps) {
   const m = useMessages();
   const [following, setFollowing] = useState(true);
   const [jump, setJump] = useState(0);
+  const [confirmRevert, setConfirmRevert] = useState<bigint | null>(null);
   const [reading, setReading] = useState({ stableItems, headCommitIndex, sentVersion });
   // Keep the last contiguous window while reading. Its end is not the live tail.
   const detached =
@@ -547,7 +587,59 @@ function TranscriptWindow({
       const suppressHeading =
         ((kind === 'finalText' || kind === 'preview') && (prevKind === 'finalText' || prevKind === 'preview')) ||
         (kind === 'commentary' && prevKind === 'commentary');
-      return <MessageRow content={row.content} suppressHeading={suppressHeading} />;
+      const commitIndex = row.pos?.commitIndex;
+      const editable =
+        canEditHistory &&
+        !readOnly &&
+        !tailEntry &&
+        commitIndex !== undefined &&
+        commitIndex > 0n &&
+        (kind === 'user' || kind === 'commentary' || kind === 'finalText');
+      const editableUserText =
+        row.content.case === 'user' && commitIndex !== undefined && commitIndex > 1n
+          ? row.content.value.text
+          : undefined;
+      const actions = editable ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                quiet
+                size="xs"
+                label={m.chat_history_actions()}
+                disabled={historyActionPending}
+                className="text-ink-3 hover:bg-hover hover:text-ink"
+              >
+                <MoreHorizontal size={14} aria-hidden="true" />
+              </IconButton>
+            }
+          />
+          <MenuContent align="end" className="w-44">
+            {onRevert && (
+              <MenuItem disabled={historyActionPending} onClick={() => setConfirmRevert(commitIndex)}>
+                <RotateCcw size={13} aria-hidden="true" />
+                {m.chat_history_revert()}
+              </MenuItem>
+            )}
+            {onFork && (
+              <MenuItem disabled={historyActionPending} onClick={() => void onFork(commitIndex)}>
+                <GitFork size={13} aria-hidden="true" />
+                {m.chat_history_fork()}
+              </MenuItem>
+            )}
+            {onRevertAndEdit && editableUserText !== undefined && (
+              <MenuItem
+                disabled={historyActionPending}
+                onClick={() => void onRevertAndEdit(commitIndex - 1n, editableUserText)}
+              >
+                <PencilLine size={13} aria-hidden="true" />
+                {m.chat_history_revertAndEdit()}
+              </MenuItem>
+            )}
+          </MenuContent>
+        </Menu>
+      ) : undefined;
+      return <MessageRow content={row.content} suppressHeading={suppressHeading} actions={actions} />;
     }
     const control =
       !readOnly &&
@@ -588,6 +680,51 @@ function TranscriptWindow({
             {m.chat_turn_latest()}
           </Button>
         </div>
+      )}
+      {confirmRevert !== null && onRevert && (
+        <Dialog
+          open
+          title={m.chat_history_revertTitle()}
+          description={m.chat_history_revertBody()}
+          onOpenChange={(open) => !open && !historyActionPending && setConfirmRevert(null)}
+        >
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={historyActionPending}
+              onClick={() => setConfirmRevert(null)}
+            >
+              {m.common_cancel()}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              loading={historyActionPending}
+              onClick={() => {
+                const target = confirmRevert;
+                void onRevert(target, false).then((ok) => {
+                  if (ok) setConfirmRevert(null);
+                });
+              }}
+            >
+              {m.chat_history_revertConfirm()}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              loading={historyActionPending}
+              onClick={() => {
+                const target = confirmRevert;
+                void onRevert(target, true).then((ok) => {
+                  if (ok) setConfirmRevert(null);
+                });
+              }}
+            >
+              {m.chat_history_revertAndResume()}
+            </Button>
+          </DialogFooter>
+        </Dialog>
       )}
     </div>
   );

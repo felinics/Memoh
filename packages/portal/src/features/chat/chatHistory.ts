@@ -46,8 +46,9 @@ export const chatStreamClient = createClient(AgentStreamService, portalTransport
 export const directoryRefreshInterval = 15_000;
 export const firstSendWindow = 3 * directoryRefreshInterval;
 
-export function chatConversationsKey({ tenantId, userId }: Principal) {
-  return [...portalQueryKeys.currentTenant(tenantId), 'chatConversations', userId] as const;
+export function chatConversationsKey({ tenantId, userId }: Principal, includeArchived = false) {
+  const base = [...portalQueryKeys.currentTenant(tenantId), 'chatConversations', userId] as const;
+  return includeArchived ? ([...base, 'archived'] as const) : base;
 }
 
 // Only a synchronous start identifies a background fetch. Pages and retries
@@ -84,16 +85,22 @@ export function directoryHead(client: QueryClient, queryKey: QueryKey) {
 }
 
 function refreshDirectory(client: QueryClient, principal: Principal) {
-  const queryKey = chatConversationsKey(principal);
-  const { query, refresh, pending } = directoryHead(client, queryKey);
-  if (!query) return;
-  const { fetchMeta, fetchStatus, status } = query.state;
-  const busy = fetchStatus !== 'idle' || status === 'error';
-  if (pending || (busy && fetchMeta?.fetchMore?.direction === 'forward')) {
-    directoryRefreshes.set(query, refresh + 1);
-    if (busy) return;
+  for (const includeArchived of [false, true]) {
+    const queryKey = chatConversationsKey(principal, includeArchived);
+    const { query, refresh, pending } = directoryHead(client, queryKey);
+    if (!query) continue;
+    const { fetchMeta, fetchStatus, status } = query.state;
+    const busy = fetchStatus !== 'idle' || status === 'error';
+    if (pending || (busy && fetchMeta?.fetchMore?.direction === 'forward')) {
+      directoryRefreshes.set(query, refresh + 1);
+      if (busy) continue;
+    }
+    void client.invalidateQueries({ queryKey, exact: true });
   }
-  void client.invalidateQueries({ queryKey, exact: true });
+}
+
+export function invalidateConversationDirectory(client: QueryClient, principal: Principal) {
+  refreshDirectory(client, principal);
 }
 
 export function chatOptions({ tenantId }: Principal, signal: AbortSignal) {
@@ -115,10 +122,23 @@ export type ConversationView = WindowData &
   Clocks &
   Pick<
     ConversationState,
-    'turnOpen' | 'stage' | 'outcome' | 'activeMessageId' | 'pending' | 'phase' | 'canAppend' | 'errorCode'
+    | 'turnOpen'
+    | 'stage'
+    | 'outcome'
+    | 'activeMessageId'
+    | 'pending'
+    | 'phase'
+    | 'canAppend'
+    | 'errorCode'
+    | 'latestUsage'
   > &
   Pick<ObservedSettings, 'providerId' | 'model'> &
-  Partial<Pick<ObservedSettings, 'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens'>>;
+  Partial<
+    Pick<
+      ObservedSettings,
+      'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens' | 'workspaceId' | 'workingDirectory'
+    >
+  >;
 type Conversation = ConversationView | null;
 
 function project(
@@ -141,11 +161,14 @@ function project(
     pending: state.pending,
     phase: state.phase,
     canAppend: state.canAppend,
+    latestUsage: state.latestUsage,
     providerId: settings?.providerId ?? '',
     model: settings?.model ?? '',
     reasoningEffort: settings?.reasoningEffort,
     serviceTier: settings?.serviceTier,
     thinkingBudgetTokens: settings?.thinkingBudgetTokens,
+    workspaceId: settings?.workspaceId ?? '',
+    workingDirectory: settings?.workingDirectory ?? '',
     // A terminal outcome already has its own row. Only show an independent error here.
     errorCode:
       !state.turnOpen && (outcome === ChatOutcome.UNSPECIFIED || errorCode === 'operation_failed') ? errorCode : '',

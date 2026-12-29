@@ -208,6 +208,45 @@ notify(state, controls)
 
 var inspect = rueidis.NewLuaScript(sessionKeys + readSnapshot)
 
+// removePendingInput withdraws one unconsumed queued client control matching exact raw bytes.
+//
+//nolint:dupword // Lua block terminators repeat "end" on adjacent lines.
+var removePendingInput = rueidis.NewLuaScript(sessionKeys + controlHeader + `
+local targetID, expectedRaw, member = unpack(ARGV)
+local current, ownerScope = unpack(redis.call("HMGET", state, "current", "current_scope"))
+if current == targetID and (ownerScope or "client") == "client" then
+  return 0
+end
+local pending = redis.call("LRANGE", controls, 0, -1)
+for i, entry in ipairs(pending) do
+  if entry == expectedRaw then
+    local scope, id = parseHeader(entry)
+    if scope == "client" and id == targetID then
+      redis.call("HINCRBY", state, "version", 1)
+      if i == 1 then
+        redis.call("LPOP", controls)
+      else
+        local marker = "withdraw:" .. tostring(i - 1)
+        while redis.call("LPOS", controls, marker) do marker = marker .. ":" end
+        redis.call("LSET", controls, i - 1, marker)
+        redis.call("LREM", controls, 1, marker)
+      end
+      if receipt then
+        redis.call("HSET", receipt, "clock", "0", "code", "rpc.canceled", "notice", "")
+        redis.call("EXPIRE", receipt, ` + retentionSeconds + `)
+      end
+      redis.call("HDEL", state, "wd_attempts", "wd_claim")
+      refreshTTL(state)
+      refreshTTL(controls)
+      syncRecovery(state, lease, controls, recovery, member, 0)
+      notify(state, controls)
+      return 1
+    end
+  end
+end
+return 0
+`)
+
 // Receipt keys are learned from the snapshot and declared explicitly for
 // Cluster. Never attach a newer receipt's status to an older queue entry.
 var verifyDeliveries = rueidis.NewLuaScript(sessionKeys + receiptDelivery + `
@@ -879,6 +918,22 @@ func (s *TurnStore) Cancel(ctx context.Context, key TurnKey, messageID string, r
 		return mapTurnErr(err)
 	}
 	return verifyCancelReply(reply, reason)
+}
+
+// RemovePendingInput removes an unconsumed queued client entry matching exact raw bytes.
+func (s *TurnStore) RemovePendingInput(ctx context.Context, key TurnKey, entry TurnControl) (bool, error) {
+	if entry.Scope.normalized() != ScopeClient || entry.MessageID == "" || entry.Raw == "" {
+		return false, ErrTurnConflict
+	}
+	member, err := EncodeRecoveryMember(key)
+	if err != nil {
+		return false, mapTurnErr(err)
+	}
+	n, err := s.runSuffixes(ctx, key, removePendingInput, entry.suffixes(), entry.MessageID, entry.Raw, member).AsInt64()
+	if err != nil {
+		return false, mapTurnErr(err)
+	}
+	return n == 1, nil
 }
 
 // AckAndInspect promotes the exact opening delivery, publishes the optional

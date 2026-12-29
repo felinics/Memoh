@@ -85,6 +85,12 @@ type ConfigCommand struct {
 	ServiceTier *llm.ServiceTier
 	// Resume requests inference after applying the settings.
 	Resume bool
+	// WorkspaceID optionally binds or switches the workspace.
+	WorkspaceID *string
+	// WorkingDirectory optionally updates the working directory within the bound workspace.
+	WorkingDirectory *string
+	// ClearWorkspace removes the workspace binding when true.
+	ClearWorkspace bool
 }
 
 // CompactCommand requests manual compaction of the conversation.
@@ -100,6 +106,38 @@ type ResumeCommand struct{}
 type ProgressCommand struct {
 	// Text contains the nonblank progress note.
 	Text string
+}
+
+// RevertRequest truncates an idle conversation back to TargetCommitIndex.
+type RevertRequest struct {
+	// ConversationID is the caller's conversation UUID scoped to tenant and actor.
+	ConversationID string
+	// ExpectedRevertClock pins the history revision to prevent stale rewinds.
+	ExpectedRevertClock int64
+	// TargetCommitIndex is the last commit group to retain (>= 1).
+	TargetCommitIndex int64
+	// Resume starts a resume turn immediately after reverting when true.
+	Resume bool
+}
+
+// ForkRequest clones an idle conversation prefix into a new independent conversation.
+type ForkRequest struct {
+	// ConversationID is the source conversation UUID.
+	ConversationID string
+	// TargetConversationID is the caller-assigned UUID for the new conversation.
+	TargetConversationID string
+	// ExpectedRevertClock pins the source history revision.
+	ExpectedRevertClock int64
+	// TargetCommitIndex optionally bounds the copied prefix. Nil forks at current head.
+	TargetCommitIndex *int64
+}
+
+// ForkResult identifies the newly created conversation and its initial observation.
+type ForkResult struct {
+	// ConversationID is the new conversation's UUID.
+	ConversationID string
+	// State is the initial persisted state of the forked conversation.
+	State Observation
 }
 
 func (*InputCommand) command()    {}

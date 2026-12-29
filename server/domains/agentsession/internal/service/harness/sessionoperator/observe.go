@@ -37,10 +37,15 @@ func (s *Operator) Observer(ctx context.Context, tenant, actor uuid.UUID) (op.Ob
 
 // ListConversations binds even the opaque cursor to both the tenant and actor.
 func (o *observer) ListConversations(ctx context.Context, pageSize int32, token string) (op.ConversationPage, error) {
+	return o.ListConversationsFiltered(ctx, pageSize, token, false)
+}
+
+// ListConversationsFiltered binds even the opaque cursor to tenant, actor, and archive filter.
+func (o *observer) ListConversationsFiltered(ctx context.Context, pageSize int32, token string, includeArchived bool) (op.ConversationPage, error) {
 	if err := authorize(ctx, o.tenant, o.actor); err != nil {
 		return op.ConversationPage{}, err
 	}
-	return o.listConversations(ctx, pageSize, token, true)
+	return o.listConversations(ctx, pageSize, token, true, includeArchived)
 }
 
 // Observe subscribes before the initial read. Signals, including reconnection,
@@ -80,7 +85,7 @@ func (o *observer) State(ctx context.Context, conversation string) (op.Observati
 	return o.snapshot(ctx, store.TurnKey{TenantID: o.tenant, SessionID: id}, conversation)
 }
 
-func (o *observer) listConversations(ctx context.Context, pageSize int32, token string, previews bool) (op.ConversationPage, error) {
+func (o *observer) listConversations(ctx context.Context, pageSize int32, token string, previews, includeArchived bool) (op.ConversationPage, error) {
 	var result op.ConversationPage
 	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
 	if err != nil {
@@ -90,13 +95,17 @@ func (o *observer) listConversations(ctx context.Context, pageSize int32, token 
 		return result, err
 	}
 	sealer := o.svc.cursorSealer
+	filterHash := pagination.NewFilterHasher().UUID("actor_id", &o.actor)
+	if includeArchived {
+		filterHash = filterHash.Bool("include_archived", includeArchived)
+	}
 	plan, err := pagination.PrepareList(sealer, pagination.ListRequest{
 		Procedure:      "/memoh.agentsession.v1.AgentObservationService/ListConversations",
 		PrincipalScope: pagination.PrincipalTenant(o.tenant),
 		SortField:      "updated_at",
 		SortDirection:  pagination.SortDesc,
 		CursorKind:     pagination.CursorTime,
-		FilterDigest:   pagination.NewFilterHasher().UUID("actor_id", &o.actor).Hex(),
+		FilterDigest:   filterHash.Hex(),
 		PageSize:       size,
 		PageToken:      token,
 	})
@@ -111,7 +120,7 @@ func (o *observer) listConversations(ctx context.Context, pageSize int32, token 
 				if cur != nil {
 					before = &store.SessionCursor{UpdatedAt: *cur.Time, ID: public.SessionIDFromUUID(*cur.UUID)}
 				}
-				return o.svc.store.ListOwnedConversations(ctx, r, o.tenant, o.actor, before, cur.IsBackward(), plan.Limit)
+				return o.svc.store.ListOwnedConversationsFiltered(ctx, r, o.tenant, o.actor, before, cur.IsBackward(), plan.Limit, includeArchived)
 			},
 			func(row store.OwnedConversation) pagination.Cursor {
 				return pagination.TimeUUIDCursor(row.UpdatedAt, row.ID.UUID())
@@ -189,6 +198,7 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 		items[i] = op.ConversationSummary{
 			ConversationID: row.ConversationID.String(), CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
+			Title: row.Title, ArchivedAt: row.ArchivedAt,
 		}
 	}
 	if !includePreviews {

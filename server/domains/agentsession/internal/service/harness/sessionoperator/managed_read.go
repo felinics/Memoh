@@ -141,7 +141,7 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 }
 
 func (o *observer) managedDirectory(ctx context.Context, req op.ManagedRequest) ([]byte, error) {
-	page, err := o.listConversations(ctx, req.Limit, req.PageToken, false)
+	page, err := o.listConversations(ctx, req.Limit, req.PageToken, false, false)
 	if err != nil {
 		return nil, err
 	}

@@ -28,6 +28,8 @@ type AgentSession struct {
 	CompletionSeq          int64
 	CompletionResetPending bool
 	AskClock               int64
+	Title                  string
+	ArchivedAt             *time.Time
 }
 
 type AgentSessionCommit struct {

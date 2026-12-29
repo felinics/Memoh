@@ -13,6 +13,7 @@ option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/
 message ListConversationsRequest {
   int32 page_size = 1;
   string page_token = 2;
+  bool include_archived = 3;
 }
 
 message ConversationSummary {
@@ -25,6 +26,8 @@ message ConversationSummary {
   bool turn_open = 6;
   // Parked with unsettled wait calls and no active turn.
   bool waiting = 7;
+  string title = 8;
+  google.protobuf.Timestamp archived_at = 9;
 }
 
 message ListConversationsResponse {

@@ -212,7 +212,8 @@ func chatConfigCommand(cfg *agentsessionv1.ChatConfig) (sessionoperator.Command,
 	}
 	cmd := &sessionoperator.ConfigCommand{
 		ProviderID: id, Model: cfg.GetModel(), ReasoningEffort: llm.ReasoningEffort(cfg.GetReasoningEffort()),
-		Resume: cfg.GetResume(),
+		Resume:      cfg.GetResume(),
+		WorkspaceID: cfg.WorkspaceId, WorkingDirectory: cfg.WorkingDirectory, ClearWorkspace: cfg.GetClearWorkspace(),
 	}
 	if cfg.ServiceTier != nil {
 		cmd.ServiceTier = new(llm.ServiceTier(cfg.GetServiceTier()))
@@ -280,6 +281,118 @@ func (h *ChatHandler) GetChatWork(
 		return nil, err
 	}
 	return toChatWorkPage(page)
+}
+
+// RevertConversation truncates committed history after target_commit_index.
+func (h *ChatHandler) RevertConversation(
+	ctx context.Context,
+	req *agentsessionv1.RevertConversationRequest,
+) (*agentsessionv1.RevertConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	state, err := h.svc.RevertConversation(ctx, ac.TenantID, ac.ActorID, sessionoperator.RevertRequest{
+		ConversationID:      req.GetConversationId(),
+		ExpectedRevertClock: req.GetExpectedRevertClock(),
+		TargetCommitIndex:   req.GetTargetCommitIndex(),
+		Resume:              req.GetResume(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.RevertConversationResponse{State: toConversationState(state)}, nil
+}
+
+// ForkConversation clones committed history through target_commit_index into a new conversation.
+func (h *ChatHandler) ForkConversation(
+	ctx context.Context,
+	req *agentsessionv1.ForkConversationRequest,
+) (*agentsessionv1.ForkConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	res, err := h.svc.ForkConversation(ctx, ac.TenantID, ac.ActorID, sessionoperator.ForkRequest{
+		ConversationID:       req.GetConversationId(),
+		TargetConversationID: req.GetTargetConversationId(),
+		ExpectedRevertClock:  req.GetExpectedRevertClock(),
+		TargetCommitIndex:    req.TargetCommitIndex,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.ForkConversationResponse{
+		ConversationId: res.ConversationID,
+		State:          toConversationState(res.State),
+	}, nil
+}
+
+// CancelPendingInput withdraws one unconsumed queued user message.
+func (h *ChatHandler) CancelPendingInput(
+	ctx context.Context,
+	req *agentsessionv1.CancelPendingInputRequest,
+) (*agentsessionv1.CancelPendingInputResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	removed, err := h.svc.CancelPendingInput(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetMessageId())
+	if err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.CancelPendingInputResponse{Removed: removed}, nil
+}
+
+// RenameConversation updates the custom display title of an owned conversation.
+func (h *ChatHandler) RenameConversation(
+	ctx context.Context,
+	req *agentsessionv1.RenameConversationRequest,
+) (*agentsessionv1.RenameConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.RenameConversation(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetTitle()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.RenameConversationResponse{}, nil
+}
+
+// SetConversationArchived archives or unarchives an owned conversation.
+func (h *ChatHandler) SetConversationArchived(
+	ctx context.Context,
+	req *agentsessionv1.SetConversationArchivedRequest,
+) (*agentsessionv1.SetConversationArchivedResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.SetConversationArchived(ctx, ac.TenantID, ac.ActorID, req.GetConversationId(), req.GetArchived()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.SetConversationArchivedResponse{}, nil
+}
+
+// DeleteConversation permanently removes an idle owned conversation.
+func (h *ChatHandler) DeleteConversation(
+	ctx context.Context,
+	req *agentsessionv1.DeleteConversationRequest,
+) (*agentsessionv1.DeleteConversationResponse, error) {
+	ac, err := chatActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	setNoStore(ctx)
+	if err := h.svc.DeleteConversation(ctx, ac.TenantID, ac.ActorID, req.GetConversationId()); err != nil {
+		return nil, err
+	}
+	return &agentsessionv1.DeleteConversationResponse{}, nil
 }
 
 func fromChatPosition(pos *agentsessionv1.ChatPosition) *public.CommitPos {

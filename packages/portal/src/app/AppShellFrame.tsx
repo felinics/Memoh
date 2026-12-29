@@ -431,6 +431,7 @@ export function AppShellFrame({
             <ConversationBrowser
               conversationID={pathname === PORTAL_ROUTE_PATHS.chat ? chats.session.conversationId : ''}
               directory={chats.directory}
+              onDeleted={chats.onDeleted}
               onSelect={(id) => {
                 chats.select(id);
                 setMobileNavPath(null);

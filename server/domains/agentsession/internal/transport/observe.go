@@ -35,17 +35,22 @@ func (h *ChatHandler) ListConversations(ctx context.Context, req *v1.ListConvers
 	if err != nil {
 		return nil, err
 	}
-	page, err := o.ListConversations(ctx, req.GetPageSize(), req.GetPageToken())
+	page, err := o.ListConversationsFiltered(ctx, req.GetPageSize(), req.GetPageToken(), req.GetIncludeArchived())
 	if err != nil {
 		return nil, err
 	}
 	resp := &v1.ListConversationsResponse{NextPageToken: page.NextPageToken, PrevPageToken: page.PrevPageToken}
 	for _, row := range page.Items {
-		resp.Items = append(resp.Items, &v1.ConversationSummary{
+		summary := &v1.ConversationSummary{
 			ConversationId: row.ConversationID, Preview: row.Preview,
 			CreatedAt: timestamppb.New(row.CreatedAt), UpdatedAt: timestamppb.New(row.UpdatedAt),
 			TurnClock: row.TurnClock, TurnOpen: row.TurnOpen, Waiting: row.Waiting,
-		})
+			Title: row.Title,
+		}
+		if row.ArchivedAt != nil {
+			summary.ArchivedAt = timestamppb.New(*row.ArchivedAt)
+		}
+		resp.Items = append(resp.Items, summary)
 	}
 	return resp, nil
 }
@@ -224,6 +229,7 @@ func toObservedSettings(p sessionoperator.ObservedSettings) *v1.ObservedSettings
 		Protocol: string(p.Protocol), Model: p.Model,
 		ReasoningEffort: string(p.ReasoningEffort), ThinkingBudgetTokens: int64(p.ThinkingBudgetTokens),
 		ServiceTier: string(p.ServiceTier),
+		WorkspaceId: p.WorkspaceID, WorkingDirectory: p.WorkingDirectory,
 	}
 	if !p.ProviderID.IsZero() {
 		out.ProviderId = p.ProviderID.String()

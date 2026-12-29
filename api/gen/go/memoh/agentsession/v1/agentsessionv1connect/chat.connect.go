@@ -35,6 +35,24 @@ const (
 	// AgentChatServiceGetChatWorkProcedure is the procedure name of the AgentChatService's GetChatWork
 	// RPC.
 	AgentChatServiceGetChatWorkProcedure = "/memoh.agentsession.v1.AgentChatService/GetChatWork"
+	// AgentChatServiceRevertConversationProcedure is the procedure name of the AgentChatService's
+	// RevertConversation RPC.
+	AgentChatServiceRevertConversationProcedure = "/memoh.agentsession.v1.AgentChatService/RevertConversation"
+	// AgentChatServiceForkConversationProcedure is the procedure name of the AgentChatService's
+	// ForkConversation RPC.
+	AgentChatServiceForkConversationProcedure = "/memoh.agentsession.v1.AgentChatService/ForkConversation"
+	// AgentChatServiceCancelPendingInputProcedure is the procedure name of the AgentChatService's
+	// CancelPendingInput RPC.
+	AgentChatServiceCancelPendingInputProcedure = "/memoh.agentsession.v1.AgentChatService/CancelPendingInput"
+	// AgentChatServiceRenameConversationProcedure is the procedure name of the AgentChatService's
+	// RenameConversation RPC.
+	AgentChatServiceRenameConversationProcedure = "/memoh.agentsession.v1.AgentChatService/RenameConversation"
+	// AgentChatServiceSetConversationArchivedProcedure is the procedure name of the AgentChatService's
+	// SetConversationArchived RPC.
+	AgentChatServiceSetConversationArchivedProcedure = "/memoh.agentsession.v1.AgentChatService/SetConversationArchived"
+	// AgentChatServiceDeleteConversationProcedure is the procedure name of the AgentChatService's
+	// DeleteConversation RPC.
+	AgentChatServiceDeleteConversationProcedure = "/memoh.agentsession.v1.AgentChatService/DeleteConversation"
 )
 
 var (
@@ -68,6 +86,48 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	agentChatServiceRevertConversationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("RevertConversation"),
+			Procedure:  AgentChatServiceRevertConversationProcedure,
+		}
+	})
+	agentChatServiceForkConversationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("ForkConversation"),
+			Procedure:  AgentChatServiceForkConversationProcedure,
+		}
+	})
+	agentChatServiceCancelPendingInputSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("CancelPendingInput"),
+			Procedure:  AgentChatServiceCancelPendingInputProcedure,
+		}
+	})
+	agentChatServiceRenameConversationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("RenameConversation"),
+			Procedure:  AgentChatServiceRenameConversationProcedure,
+		}
+	})
+	agentChatServiceSetConversationArchivedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("SetConversationArchived"),
+			Procedure:  AgentChatServiceSetConversationArchivedProcedure,
+		}
+	})
+	agentChatServiceDeleteConversationSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_agentsession_v1_chat_proto.Services().ByName("AgentChatService").Methods().ByName("DeleteConversation"),
+			Procedure:  AgentChatServiceDeleteConversationProcedure,
+		}
+	})
 )
 
 // AgentChatServiceClient is a client for the memoh.agentsession.v1.AgentChatService service.
@@ -82,6 +142,18 @@ type AgentChatServiceClient interface {
 	GetConversation(context.Context, *v1.GetConversationRequest) (*v1.GetConversationResponse, error)
 	// GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
 	GetChatWork(context.Context, *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error)
+	// RevertConversation rewinds an idle conversation to target_commit_index.
+	RevertConversation(context.Context, *v1.RevertConversationRequest) (*v1.RevertConversationResponse, error)
+	// ForkConversation clones an idle conversation prefix into a new independent conversation.
+	ForkConversation(context.Context, *v1.ForkConversationRequest) (*v1.ForkConversationResponse, error)
+	// CancelPendingInput removes one queued, unconsumed user message from the active turn queue.
+	CancelPendingInput(context.Context, *v1.CancelPendingInputRequest) (*v1.CancelPendingInputResponse, error)
+	// RenameConversation sets or clears a custom title for an owned conversation.
+	RenameConversation(context.Context, *v1.RenameConversationRequest) (*v1.RenameConversationResponse, error)
+	// SetConversationArchived archives or unarchives an owned conversation.
+	SetConversationArchived(context.Context, *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error)
+	// DeleteConversation permanently deletes an idle owned conversation.
+	DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error)
 }
 
 // NewAgentChatServiceClient constructs a client for the memoh.agentsession.v1.AgentChatService
@@ -103,6 +175,18 @@ type AgentChatServiceHandler interface {
 	GetConversation(context.Context, *v1.GetConversationRequest) (*v1.GetConversationResponse, error)
 	// GetChatWork reads settled tools, progress notes, and visible reasoning on demand.
 	GetChatWork(context.Context, *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error)
+	// RevertConversation rewinds an idle conversation to target_commit_index.
+	RevertConversation(context.Context, *v1.RevertConversationRequest) (*v1.RevertConversationResponse, error)
+	// ForkConversation clones an idle conversation prefix into a new independent conversation.
+	ForkConversation(context.Context, *v1.ForkConversationRequest) (*v1.ForkConversationResponse, error)
+	// CancelPendingInput removes one queued, unconsumed user message from the active turn queue.
+	CancelPendingInput(context.Context, *v1.CancelPendingInputRequest) (*v1.CancelPendingInputResponse, error)
+	// RenameConversation sets or clears a custom title for an owned conversation.
+	RenameConversation(context.Context, *v1.RenameConversationRequest) (*v1.RenameConversationResponse, error)
+	// SetConversationArchived archives or unarchives an owned conversation.
+	SetConversationArchived(context.Context, *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error)
+	// DeleteConversation permanently deletes an idle owned conversation.
+	DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error)
 }
 
 // RegisterAgentChatServiceHandler registers svc as the memoh.agentsession.v1.AgentChatService
@@ -114,6 +198,12 @@ func RegisterAgentChatServiceHandler(server *connect.Server, svc AgentChatServic
 		connect.Method{Spec: agentChatServiceStopTurnSpec(), Handler: adapter.stopTurn},
 		connect.Method{Spec: agentChatServiceGetConversationSpec(), Handler: adapter.getConversation},
 		connect.Method{Spec: agentChatServiceGetChatWorkSpec(), Handler: adapter.getChatWork},
+		connect.Method{Spec: agentChatServiceRevertConversationSpec(), Handler: adapter.revertConversation},
+		connect.Method{Spec: agentChatServiceForkConversationSpec(), Handler: adapter.forkConversation},
+		connect.Method{Spec: agentChatServiceCancelPendingInputSpec(), Handler: adapter.cancelPendingInput},
+		connect.Method{Spec: agentChatServiceRenameConversationSpec(), Handler: adapter.renameConversation},
+		connect.Method{Spec: agentChatServiceSetConversationArchivedSpec(), Handler: adapter.setConversationArchived},
+		connect.Method{Spec: agentChatServiceDeleteConversationSpec(), Handler: adapter.deleteConversation},
 	)
 }
 
@@ -134,6 +224,30 @@ func (UnimplementedAgentChatServiceHandler) GetConversation(context.Context, *v1
 
 func (UnimplementedAgentChatServiceHandler) GetChatWork(context.Context, *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.GetChatWork is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) RevertConversation(context.Context, *v1.RevertConversationRequest) (*v1.RevertConversationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.RevertConversation is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) ForkConversation(context.Context, *v1.ForkConversationRequest) (*v1.ForkConversationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.ForkConversation is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) CancelPendingInput(context.Context, *v1.CancelPendingInputRequest) (*v1.CancelPendingInputResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.CancelPendingInput is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) RenameConversation(context.Context, *v1.RenameConversationRequest) (*v1.RenameConversationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.RenameConversation is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) SetConversationArchived(context.Context, *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.SetConversationArchived is not implemented")
+}
+
+func (UnimplementedAgentChatServiceHandler) DeleteConversation(context.Context, *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentChatService.DeleteConversation is not implemented")
 }
 
 type agentChatServiceClient struct {
@@ -167,6 +281,54 @@ func (c *agentChatServiceClient) GetConversation(ctx context.Context, req *v1.Ge
 func (c *agentChatServiceClient) GetChatWork(ctx context.Context, req *v1.GetChatWorkRequest) (*v1.GetChatWorkResponse, error) {
 	var res v1.GetChatWorkResponse
 	if err := c.client.CallUnary(ctx, agentChatServiceGetChatWorkSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) RevertConversation(ctx context.Context, req *v1.RevertConversationRequest) (*v1.RevertConversationResponse, error) {
+	var res v1.RevertConversationResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceRevertConversationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) ForkConversation(ctx context.Context, req *v1.ForkConversationRequest) (*v1.ForkConversationResponse, error) {
+	var res v1.ForkConversationResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceForkConversationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) CancelPendingInput(ctx context.Context, req *v1.CancelPendingInputRequest) (*v1.CancelPendingInputResponse, error) {
+	var res v1.CancelPendingInputResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceCancelPendingInputSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) RenameConversation(ctx context.Context, req *v1.RenameConversationRequest) (*v1.RenameConversationResponse, error) {
+	var res v1.RenameConversationResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceRenameConversationSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) SetConversationArchived(ctx context.Context, req *v1.SetConversationArchivedRequest) (*v1.SetConversationArchivedResponse, error) {
+	var res v1.SetConversationArchivedResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceSetConversationArchivedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentChatServiceClient) DeleteConversation(ctx context.Context, req *v1.DeleteConversationRequest) (*v1.DeleteConversationResponse, error) {
+	var res v1.DeleteConversationResponse
+	if err := c.client.CallUnary(ctx, agentChatServiceDeleteConversationSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -216,6 +378,78 @@ func (h agentChatServiceHandler) getChatWork(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.GetChatWork(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) revertConversation(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevertConversationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevertConversation(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) forkConversation(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ForkConversationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ForkConversation(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) cancelPendingInput(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelPendingInputRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelPendingInput(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) renameConversation(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RenameConversationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RenameConversation(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) setConversationArchived(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetConversationArchivedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetConversationArchived(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentChatServiceHandler) deleteConversation(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteConversationRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteConversation(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -2,11 +2,14 @@ package transport
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
@@ -93,4 +96,47 @@ func (h *Handler) DeleteWorkspace(ctx context.Context, req *workspacev1.DeleteWo
 		return nil, err
 	}
 	return &workspacev1.DeleteWorkspaceResponse{}, nil
+}
+
+// BrowseDirectory lists subdirectories on an online workspace with file access.
+func (h *Handler) BrowseDirectory(ctx context.Context, req *workspacev1.BrowseDirectoryRequest) (*workspacev1.BrowseDirectoryResponse, error) {
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	browser, ok := h.processes.(spi.DirectoryBrowser)
+	if !ok {
+		return nil, apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "directory browsing is unavailable")
+	}
+	listing, err := browser.BrowseDirectory(ctx, id, req.GetPath())
+	if err != nil {
+		return nil, browseError(err)
+	}
+	entries := make([]*workspacev1.DirectoryEntry, len(listing.Entries))
+	for i, entry := range listing.Entries {
+		entries[i] = &workspacev1.DirectoryEntry{
+			Name:  entry.Name,
+			Path:  entry.Path,
+			IsDir: entry.IsDir,
+		}
+	}
+	return &workspacev1.BrowseDirectoryResponse{
+		ResolvedPath: listing.ResolvedPath,
+		ParentPath:   listing.ParentPath,
+		Entries:      entries,
+		Truncated:    listing.Truncated,
+	}, nil
+}
+
+func browseError(err error) error {
+	switch {
+	case errors.Is(err, fs.ErrInvalid):
+		return apperr.FieldError(public.CodeInvalidInput, "invalid directory path", "path", apperr.ViolationInvalidFormat, "path must be valid UTF-8 without NUL")
+	case errors.Is(err, fs.ErrNotExist):
+		return apperr.New(apperr.KindNotFound, public.CodeNotFound, "directory not found")
+	case errors.Is(err, fs.ErrPermission):
+		return apperr.New(apperr.KindPermissionDenied, public.CodeAccessRevoked, "directory access denied")
+	default:
+		return rpcError(err)
+	}
 }

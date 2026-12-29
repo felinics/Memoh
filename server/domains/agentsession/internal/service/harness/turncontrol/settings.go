@@ -3,6 +3,7 @@ package turncontrol
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -12,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -150,7 +152,50 @@ func mergeConfig(cmd Command, saved, target domain.LlmSettingsSnapshotPayload, s
 	}
 	changes.ThinkingBudgetTokens = cmd.ThinkingBudgetTokens
 	changes.ServiceTier = cmd.ServiceTier
+	if cmd.ClearWorkspace || cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil {
+		cwd, err := mergeWorkspaceConfig(cmd, saved.Cwd)
+		if err != nil {
+			return changes, err
+		}
+		changes.Cwd = cwd
+	}
 	return changes, ValidateModelSettings(statemachine.MergeSettings(saved, changes), spec)
+}
+
+func mergeWorkspaceConfig(cmd Command, saved *domain.WorkspaceCwd) (*domain.WorkspaceCwd, error) {
+	if cmd.ClearWorkspace {
+		if cmd.WorkspaceID != nil || cmd.WorkingDirectory != nil {
+			return nil, Invalid("clear_workspace", apperr.ViolationConflict, "clear_workspace cannot be combined with workspace_id or working_directory")
+		}
+		return &domain.WorkspaceCwd{}, nil
+	}
+	var envID string
+	var dir string
+	if cmd.WorkspaceID != nil {
+		id, err := workspace.ParseWorkspaceID(*cmd.WorkspaceID)
+		if err != nil {
+			return nil, Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
+		}
+		envID = id.String()
+		dir = "."
+	} else {
+		if saved == nil || saved.EnvironmentID == "" {
+			return nil, Invalid("workspace_id", apperr.ViolationRequired, "working_directory requires a bound workspace")
+		}
+		envID = saved.EnvironmentID
+		dir = saved.Path
+	}
+	if cmd.WorkingDirectory != nil {
+		d := *cmd.WorkingDirectory
+		if len(d) > 4096 {
+			return nil, Invalid("working_directory", apperr.ViolationMaxLength, "working directory exceeds 4096 bytes")
+		}
+		if !utf8.ValidString(d) || strings.TrimSpace(d) == "" || strings.ContainsRune(d, 0) {
+			return nil, Invalid("working_directory", apperr.ViolationInvalidFormat, "expected a nonblank UTF-8 path without NUL")
+		}
+		dir = d
+	}
+	return &domain.WorkspaceCwd{EnvironmentID: envID, Path: dir}, nil
 }
 
 // ValidateModelSettings checks the catalog without replacing an automatic selection.

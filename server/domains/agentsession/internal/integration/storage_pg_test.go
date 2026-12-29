@@ -306,16 +306,32 @@ func TestAgentCoreMigrationChecksAndForceRLSRoleMatrix(t *testing.T) {
 		if pgErr, ok := errors.AsType[*pgconn.PgError](updErr); !ok || pgErr.Code != pgerrcode.InsufficientPrivilege {
 			t.Fatalf("%s UPDATE agent_session_commits err = %v, want PG 42501", name, updErr)
 		}
-		// Direct DELETE on public.agent_sessions must be denied (42501) under least privilege.
-		delDeniedTx, err := pool.RawPool().Begin(ctx)
+		delCheckTx, err := pool.RawPool().Begin(ctx)
 		if err != nil {
 			t.Fatalf("%s begin delete-check tx failed: %v", name, err)
 		}
-		_, _ = delDeniedTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantA.String())
-		_, delErr := delDeniedTx.Exec(ctx, `DELETE FROM public.agent_sessions WHERE id = $1`, sessionA.UUID())
-		_ = delDeniedTx.Rollback(ctx)
-		if pgErr, ok := errors.AsType[*pgconn.PgError](delErr); !ok || pgErr.Code != pgerrcode.InsufficientPrivilege {
-			t.Fatalf("%s DELETE agent_sessions err = %v, want PG 42501", name, delErr)
+		if name == "role_app_tenant" {
+			// role_app_tenant has DELETE on public.agent_sessions strictly isolated by FORCE RLS.
+			_, _ = delCheckTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantB.String())
+			crossTag, crossErr := delCheckTx.Exec(ctx, `DELETE FROM public.agent_sessions WHERE id = $1`, sessionA.UUID())
+			if crossErr != nil || crossTag.RowsAffected() != 0 {
+				_ = delCheckTx.Rollback(ctx)
+				t.Fatalf("%s cross-tenant DELETE agent_sessions rows=%d err=%v, want 0 rows", name, crossTag.RowsAffected(), crossErr)
+			}
+			_, _ = delCheckTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantA.String())
+			ownTag, ownErr := delCheckTx.Exec(ctx, `DELETE FROM public.agent_sessions WHERE id = $1`, sessionA.UUID())
+			_ = delCheckTx.Rollback(ctx)
+			if ownErr != nil || ownTag.RowsAffected() != 1 {
+				t.Fatalf("%s own-tenant DELETE agent_sessions rows=%d err=%v, want 1 row", name, ownTag.RowsAffected(), ownErr)
+			}
+		} else {
+			// role_worker must remain denied DELETE on public.agent_sessions (42501).
+			_, _ = delCheckTx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantA.String())
+			_, delErr := delCheckTx.Exec(ctx, `DELETE FROM public.agent_sessions WHERE id = $1`, sessionA.UUID())
+			_ = delCheckTx.Rollback(ctx)
+			if pgErr, ok := errors.AsType[*pgconn.PgError](delErr); !ok || pgErr.Code != pgerrcode.InsufficientPrivilege {
+				t.Fatalf("%s DELETE agent_sessions err = %v, want PG 42501", name, delErr)
+			}
 		}
 	}
 

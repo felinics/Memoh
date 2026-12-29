@@ -47,6 +47,9 @@ const (
 	// WorkspaceServiceListWorkspacesProcedure is the procedure name of the WorkspaceService's
 	// ListWorkspaces RPC.
 	WorkspaceServiceListWorkspacesProcedure = "/memoh.workspace.v1.WorkspaceService/ListWorkspaces"
+	// WorkspaceServiceBrowseDirectoryProcedure is the procedure name of the WorkspaceService's
+	// BrowseDirectory RPC.
+	WorkspaceServiceBrowseDirectoryProcedure = "/memoh.workspace.v1.WorkspaceService/BrowseDirectory"
 	// MachineCredentialServiceIssueWorkspaceCredentialProcedure is the procedure name of the
 	// MachineCredentialService's IssueWorkspaceCredential RPC.
 	MachineCredentialServiceIssueWorkspaceCredentialProcedure = "/memoh.workspace.v1.MachineCredentialService/IssueWorkspaceCredential"
@@ -110,6 +113,14 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	workspaceServiceBrowseDirectorySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("BrowseDirectory"),
+			Procedure:        WorkspaceServiceBrowseDirectoryProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // WorkspaceServiceClient is a client for the memoh.workspace.v1.WorkspaceService service.
@@ -126,6 +137,8 @@ type WorkspaceServiceClient interface {
 	GetWorkspace(context.Context, *v1.GetWorkspaceRequest) (*v1.GetWorkspaceResponse, error)
 	// ListWorkspaces lists registrations by descending ID, including offline machines.
 	ListWorkspaces(context.Context, *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error)
+	// BrowseDirectory lists subdirectories on an online workspace with file access.
+	BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error)
 }
 
 // NewWorkspaceServiceClient constructs a client for the memoh.workspace.v1.WorkspaceService
@@ -148,6 +161,8 @@ type WorkspaceServiceHandler interface {
 	GetWorkspace(context.Context, *v1.GetWorkspaceRequest) (*v1.GetWorkspaceResponse, error)
 	// ListWorkspaces lists registrations by descending ID, including offline machines.
 	ListWorkspaces(context.Context, *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error)
+	// BrowseDirectory lists subdirectories on an online workspace with file access.
+	BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error)
 }
 
 // RegisterWorkspaceServiceHandler registers svc as the memoh.workspace.v1.WorkspaceService
@@ -162,6 +177,7 @@ func RegisterWorkspaceServiceHandler(server *connect.Server, svc WorkspaceServic
 		connect.Method{Spec: workspaceServiceRegisterMachineSpec(), Handler: adapter.registerMachine},
 		connect.Method{Spec: workspaceServiceGetWorkspaceSpec(), Handler: adapter.getWorkspace},
 		connect.Method{Spec: workspaceServiceListWorkspacesSpec(), Handler: adapter.listWorkspaces},
+		connect.Method{Spec: workspaceServiceBrowseDirectorySpec(), Handler: adapter.browseDirectory},
 	)
 }
 
@@ -194,6 +210,10 @@ func (UnimplementedWorkspaceServiceHandler) GetWorkspace(context.Context, *v1.Ge
 
 func (UnimplementedWorkspaceServiceHandler) ListWorkspaces(context.Context, *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.ListWorkspaces is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.BrowseDirectory is not implemented")
 }
 
 type workspaceServiceClient struct {
@@ -251,6 +271,14 @@ func (c *workspaceServiceClient) GetWorkspace(ctx context.Context, req *v1.GetWo
 func (c *workspaceServiceClient) ListWorkspaces(ctx context.Context, req *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error) {
 	var res v1.ListWorkspacesResponse
 	if err := c.client.CallUnary(ctx, workspaceServiceListWorkspacesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) BrowseDirectory(ctx context.Context, req *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error) {
+	var res v1.BrowseDirectoryResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceBrowseDirectorySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -336,6 +364,18 @@ func (h workspaceServiceHandler) listWorkspaces(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.ListWorkspaces(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) browseDirectory(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BrowseDirectoryRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BrowseDirectory(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 import { isApiErrorCode } from '@memoh/api-sdk';
 import { Button, IconButton, Textarea, cn, composerSurfaceClass } from '@memoh/ui';
 import { useNavigate } from '@tanstack/react-router';
-import { ArrowUp, Plus, Settings2, Square, X } from 'lucide-react';
+import { ArrowUp, Minimize2, Play, Plus, Settings2, Square, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -20,8 +20,9 @@ import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { ChatAskForm } from './ChatAskForm';
-import { ControlReceipts } from './ChatControls';
+import { ControlReceipts, PendingSteerCard } from './ChatControls';
 import type { ChatSessions } from './ChatSessions';
+import { ChatStatusMetrics } from './ChatStatusMetrics';
 import { ChatTranscript } from './ChatTranscript';
 import { useChatWorkspace } from './ChatWorkspace';
 import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
@@ -92,7 +93,51 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     </Button>
   );
   const hasProviderChoice = !!fixed || !!selection || target.providerOptions.length > 0;
-  const workspace = useChatWorkspace(session, !fixed && !session.resume && hasProviderChoice && !targetInvalid);
+  const canSwitchLiveConfig =
+    !!saved?.turnOpen &&
+    !!saved.activeMessageId &&
+    !!saved.turnClock &&
+    !turn.stopping &&
+    !turn.waitingTurn &&
+    !turn.systemTurn &&
+    !turn.unknownTurn;
+  const pickerDisabled =
+    targetInvalid ||
+    !!activeReturn ||
+    restoring ||
+    turn.waitingTurn ||
+    turn.systemTurn ||
+    turn.unknownTurn ||
+    (canSwitchLiveConfig
+      ? turn.stopping || !!turn.unconfirmed || !!turn.controlErrorId
+      : turn.busy || !!live || !!saved?.turnOpen);
+  const workspace = useChatWorkspace(
+    session,
+    (!fixed ? !session.resume : !!saved?.turnClock) &&
+      hasProviderChoice &&
+      !targetInvalid &&
+      !activeReturn &&
+      !restoring,
+    fixed
+      ? {
+          boundWorkspace: saved?.workspaceId
+            ? { workspaceId: saved.workspaceId, workingDirectory: saved.workingDirectory || '.' }
+            : undefined,
+          disabled: pickerDisabled,
+          onApplyWorkspace: (action) => {
+            void turn.submitControl({
+              case: 'config',
+              value: {
+                workspaceId: action.workspaceId,
+                workingDirectory: action.workingDirectory,
+                clearWorkspace: !!action.clearWorkspace,
+                resume: canSwitchLiveConfig,
+              },
+            });
+          },
+        }
+      : undefined,
+  );
   const canSend =
     !targetInvalid &&
     !activeReturn &&
@@ -102,8 +147,6 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
     workspace.ready &&
     !turn.busy &&
     !!draft.trim();
-  const pickerDisabled =
-    targetInvalid || !!activeReturn || restoring || turn.busy || !!live || !!saved?.turnOpen || turn.waitingTurn;
   // Discard an open submenu if its original target has changed.
   const pickerKey = saved
     ? [saved.turnClock, saved.providerId, saved.model, saved.reasoningEffort, saved.serviceTier].join(':')
@@ -175,9 +218,31 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
       return;
     }
     const change = modelChange(target, next);
-    if (change) void turn.submitControl({ case: 'config', value: { ...change, resume: false } });
+    if (change) void turn.submitControl({ case: 'config', value: { ...change, resume: canSwitchLiveConfig } });
     else if (turn.controlErrorId) turn.dismissControlError();
   }
+
+  const directoryEntry = chats.directory.byId.get(session.conversationId);
+  const headerTitle = directoryEntry?.title?.trim() || directoryEntry?.preview?.trim() || m.chat_nav_label();
+  const showIdleControls =
+    !targetInvalid &&
+    !activeReturn &&
+    !replacing &&
+    !live &&
+    !turn.busy &&
+    !saved?.turnOpen &&
+    !turn.waitingTurn &&
+    (turn.canResume || turn.canCompact);
+  const canEditHistory =
+    !targetInvalid &&
+    !activeReturn &&
+    !replacing &&
+    !live &&
+    !turn.busy &&
+    !saved?.turnOpen &&
+    !turn.waitingTurn &&
+    !!saved?.turnClock;
+  const activeModelWindow = target.models?.get(target.model)?.contextWindow;
 
   // Text can precede the missing head (typing during submission) or follow it
   // (editing or restoring). Promote the same editable draft in either order.
@@ -233,7 +298,9 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   return (
     <section className="flex h-full min-h-0 flex-col bg-page text-ink">
       <header className="flex shrink-0 items-center justify-between gap-2 px-4 py-3 sm:px-6">
-        <h1 className="truncate text-[16px] font-medium tracking-[-0.02em]">{m.chat_nav_label()}</h1>
+        <h1 className="truncate text-[16px] font-medium tracking-[-0.02em]" dir="auto">
+          {headerTitle}
+        </h1>
         <Button size="sm" variant="secondary" onClick={() => select()}>
           <Plus size={15} aria-hidden="true" />
           {m.chat_turn_new()}
@@ -255,6 +322,17 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
         status={status}
         onOlder={activeReturn || hiddenTarget || replacing ? undefined : turn.onOlder}
         loadingOlder={activeReturn || hiddenTarget || replacing ? false : older.fetchStatus !== 'idle'}
+        canEditHistory={canEditHistory}
+        historyActionPending={turn.historyActionPending}
+        onRevert={turn.revertConversation}
+        onRevertAndEdit={async (targetIndex, text) => {
+          const ok = await turn.revertConversation(targetIndex, false);
+          if (ok) turn.setDraft(text);
+        }}
+        onFork={async (targetIndex) => {
+          const newId = await turn.forkConversation(targetIndex);
+          if (newId) select(newId);
+        }}
       >
         {hiddenTarget ? (
           history.isError ? (
@@ -282,9 +360,19 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
       </ChatTranscript>
       <div className="mx-auto flex max-h-[60%] w-full max-w-3xl shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-2 pb-3 sm:px-6 sm:pb-5">
         {!targetInvalid && !activeReturn && !!saved?.pending.length && (
-          <output className="px-2 text-[13px] text-ink-2">
-            {m.chat_control_pending({ count: saved.pending.length })}
-          </output>
+          <PendingSteerCard
+            pending={saved.pending}
+            cancellingId={turn.cancellingPendingId}
+            onCancel={(id) => void turn.cancelPendingInput(id)}
+          />
+        )}
+        {!targetInvalid && !activeReturn && turn.historyActionError !== null && (
+          <div role="alert" className="flex items-center justify-between gap-2 px-2 text-[13px] text-danger">
+            <span>{formatError(turn.historyActionError)}</span>
+            <IconButton size="xs" label={m.common_close()} onClick={turn.dismissHistoryActionError}>
+              <X size={14} aria-hidden="true" />
+            </IconButton>
+          </div>
         )}
         {!targetInvalid && !activeReturn && turn.observation.isError && !history.isError && (
           <InlineRefreshErrorBanner
@@ -415,8 +503,52 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
               className="max-h-[25dvh] min-h-9 w-full px-2.5 pt-1.5 text-[16px] leading-6 sm:text-[14.5px]"
             />
             {workspace.control}
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <TargetPicker key={pickerKey} target={target} disabled={pickerDisabled} onChange={chooseModel} />
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <TargetPicker key={pickerKey} target={target} disabled={pickerDisabled} onChange={chooseModel} />
+                {!targetInvalid && !activeReturn && (
+                  <ChatStatusMetrics usage={saved?.latestUsage} fallbackContextWindow={activeModelWindow} />
+                )}
+                {showIdleControls && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {turn.canResume && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={turn.busy || turn.historyActionPending}
+                        onClick={() => void turn.submitControl({ case: 'resume', value: {} })}
+                      >
+                        <Play size={12} aria-hidden="true" />
+                        {m.chat_control_resume()}
+                      </Button>
+                    )}
+                    {turn.canCompact && (
+                      <>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={turn.busy || turn.historyActionPending}
+                          onClick={() => void turn.submitControl({ case: 'compact', value: { resume: false } })}
+                        >
+                          <Minimize2 size={12} aria-hidden="true" />
+                          {m.chat_control_compact()}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={turn.busy || turn.historyActionPending}
+                          onClick={() => void turn.submitControl({ case: 'compact', value: { resume: true } })}
+                        >
+                          {m.chat_control_compactAndResume()}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-1">
                 {turn.stop && !targetInvalid && !activeReturn && (
                   <Button

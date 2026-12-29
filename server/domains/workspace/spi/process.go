@@ -92,3 +92,31 @@ type OutputHistory interface {
 	// A returned Offset greater than the requested offset explicitly reports a gap.
 	ReadOutput(context.Context, ProcessKey, int64, int64) (public.Output, error)
 }
+
+// DirectoryEntry describes one child entry returned by DirectoryBrowser.
+type DirectoryEntry struct {
+	// Name is the base name of the directory entry.
+	Name string
+	// Path is the joinable target path for navigating into the entry.
+	Path string
+	// IsDir reports whether the entry is a directory.
+	IsDir bool
+}
+
+// DirectoryListing is one bounded directory view from an online workspace.
+type DirectoryListing struct {
+	// ResolvedPath is the canonicalized or normalized path that was listed.
+	ResolvedPath string
+	// ParentPath is the parent directory path, or empty at a filesystem root.
+	ParentPath string
+	// Entries lists directory children in deterministic name order.
+	Entries []DirectoryEntry
+	// Truncated reports whether additional entries exist beyond the page bound.
+	Truncated bool
+}
+
+// DirectoryBrowser optionally lists directories on an online workspace with file access.
+type DirectoryBrowser interface {
+	// BrowseDirectory resolves and lists subdirectories under path for the authorized caller.
+	BrowseDirectory(context.Context, public.WorkspaceID, string) (DirectoryListing, error)
+}

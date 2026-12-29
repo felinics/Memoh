@@ -98,6 +98,7 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			workspacev1connect.WorkspaceServiceDisableWorkspaceProcedure,
 			workspacev1connect.WorkspaceServiceEnableWorkspaceProcedure,
 			workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure,
+			workspacev1connect.WorkspaceServiceBrowseDirectoryProcedure,
 			workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure,
 			workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure,
 			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure,

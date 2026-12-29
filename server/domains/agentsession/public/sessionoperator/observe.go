@@ -22,6 +22,10 @@ type ConversationSummary struct {
 	TurnOpen bool
 	// Waiting reports a parked conversation with unsettled wait calls and no active turn.
 	Waiting bool
+	// Title is the user-assigned conversation title, or empty to fall back to Preview.
+	Title string
+	// ArchivedAt records when the conversation was archived, or nil when active.
+	ArchivedAt *time.Time
 }
 
 // HistoryHead identifies one immutable prefix within a history revision.

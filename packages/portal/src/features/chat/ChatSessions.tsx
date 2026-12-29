@@ -10,7 +10,14 @@ import {
   type ChatReturnSnapshot,
   type ChatReturnTarget,
 } from './chatReturn';
-import { currentSession, newChatId, rememberSession, type ChatDraft } from './chatTurn';
+import {
+  currentSession,
+  newChatId,
+  readUrlConversationId,
+  rememberSession,
+  syncUrlConversationId,
+  type ChatDraft,
+} from './chatTurn';
 import type { ModelSelection } from './providerApi';
 
 interface ProvisionalChat {
@@ -80,6 +87,7 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
   const userId = useActiveTenantUserId();
   const tenantId = useActiveTenantId();
   const [state, setState] = useState(() => initialState(userId, tenantId));
+  const [includeArchived, setIncludeArchived] = useState(false);
   const committed = useRef<typeof state>(null);
   const active = state?.session.userId === userId && state.session.tenantId === tenantId ? state.session : undefined;
   const returnStore = useMemo(() => createReturnStore(enabled ? userId : null, tenantId), [enabled, userId, tenantId]);
@@ -99,13 +107,21 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
       }
     }
   }
-  const directory = useConversationDirectory(enabled ? active : undefined, visible, until, provisional);
+  const directory = useConversationDirectory(
+    enabled ? active : undefined,
+    visible,
+    until,
+    provisional,
+    includeArchived,
+    setIncludeArchived,
+  );
   const { byId, firstPageStartedAt } = directory;
   const firstSentAt = active && provisional.get(active.conversationId)?.sentAt;
   useLayoutEffect(() => {
     const previous = committed.current;
     committed.current = state;
     if (!state || !active || !currentTenant(active)) return;
+    syncUrlConversationId(active.resume ? active.conversationId : null);
     const sentAt = previous?.local.get(previous.session.conversationId)?.provisional?.sentAt;
     if (previous?.session === active && sentAt === firstSentAt) return;
     const sameEditor = previous?.drafts === state.drafts && previous.editorKey === state.editorKey;
@@ -114,6 +130,21 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
       rememberSession(previous.session, true, sentAt);
     } else rememberSession(active, !active.resume, firstSentAt);
   }, [state, active, firstSentAt]);
+
+  // Sync direct URL navigation (/chat?conversation=<id>) when already mounted.
+  useLayoutEffect(() => {
+    if (!enabled || !state || !active || !currentTenant(active)) return;
+    const urlId = readUrlConversationId();
+    if (!urlId || urlId === active.conversationId) return;
+    setState((prev) => {
+      if (!prev || prev.session.conversationId === urlId) return prev;
+      return {
+        ...prev,
+        session: { ...prev.session, conversationId: urlId, resume: true, listed: byId.has(urlId) },
+        editorKey: prev.editorKey + 1,
+      };
+    });
+  }, [enabled, state, active, byId]);
 
   if (state ? !active : userId && tenantId) {
     setState(initialState(userId, tenantId));
@@ -268,11 +299,16 @@ export function useChatSessions(enabled: boolean, visible: boolean) {
     };
   }
 
+  function onDeleted(deletedId: string) {
+    if (deletedId === conversationId) select();
+  }
+
   return {
     session,
     editorKey: state.editorKey,
     drafts,
     select,
+    onDeleted,
     selection: local.get(conversationId)?.selection,
     editDraft,
     onFirstSend,

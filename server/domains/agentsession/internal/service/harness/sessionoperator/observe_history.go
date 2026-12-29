@@ -16,10 +16,15 @@ import (
 )
 
 func observedSettings(p domain.LlmSettingsSnapshotPayload) op.ObservedSettings {
-	return op.ObservedSettings{
+	out := op.ObservedSettings{
 		ProviderID: p.ProviderID, Protocol: p.Protocol, Model: p.Model,
 		ReasoningEffort: p.ReasoningEffort, ThinkingBudgetTokens: p.ThinkingBudgetTokens, ServiceTier: p.ServiceTier,
 	}
+	if p.Cwd != nil {
+		out.WorkspaceID = p.Cwd.EnvironmentID
+		out.WorkingDirectory = p.Cwd.Path
+	}
+	return out
 }
 
 func observedUsage(p domain.ProviderRequestLogPayload) *op.ObservedUsage {

@@ -418,8 +418,21 @@ func (s *Operator) prepareExistingCommand(
 		if err != nil {
 			return err
 		}
-		_, err = turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
-		return err
+		changes, err := turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
+		if err != nil {
+			return err
+		}
+		if cmd.WorkspaceID != nil && changes.Cwd != nil && changes.Cwd.EnvironmentID != "" {
+			wsID, parseErr := workspace.ParseWorkspaceID(changes.Cwd.EnvironmentID)
+			if parseErr != nil {
+				return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
+			}
+			if s.checkBinding == nil {
+				return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
+			}
+			return s.checkBinding(ctx, wsID)
+		}
+		return nil
 	case turncontrol.CommandProgress, turncontrol.CommandCreateAsk:
 		return nil
 	default:

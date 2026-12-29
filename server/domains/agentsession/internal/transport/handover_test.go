@@ -101,6 +101,10 @@ func (o *chatObserver) ListConversations(context.Context, int32, string) (op.Con
 	return o.directory, nil
 }
 
+func (o *chatObserver) ListConversationsFiltered(context.Context, int32, string, bool) (op.ConversationPage, error) {
+	return o.directory, nil
+}
+
 func (o *chatObserver) State(context.Context, string) (op.Observation, error) {
 	return o.view, nil
 }

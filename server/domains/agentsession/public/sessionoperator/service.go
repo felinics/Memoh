@@ -28,6 +28,18 @@ type Service interface {
 	GetConversation(ctx context.Context, tenant, actor uuid.UUID, req ConversationRequest) (Conversation, error)
 	// GetChatWork expands a bounded span referenced by a visible history item.
 	GetChatWork(ctx context.Context, tenant, actor uuid.UUID, req WorkRequest) (WorkPage, error)
+	// RevertConversation truncates an idle conversation back to a previous commit group.
+	RevertConversation(ctx context.Context, tenant, actor uuid.UUID, req RevertRequest) (Observation, error)
+	// ForkConversation clones an idle conversation prefix into a new conversation.
+	ForkConversation(ctx context.Context, tenant, actor uuid.UUID, req ForkRequest) (ForkResult, error)
+	// CancelPendingInput removes one unconsumed queued user message from the active turn queue.
+	CancelPendingInput(ctx context.Context, tenant, actor uuid.UUID, conversation, message string) (bool, error)
+	// RenameConversation sets or clears a custom title for an owned conversation.
+	RenameConversation(ctx context.Context, tenant, actor uuid.UUID, conversation, title string) error
+	// SetConversationArchived archives or unarchives an owned conversation.
+	SetConversationArchived(ctx context.Context, tenant, actor uuid.UUID, conversation string, archived bool) error
+	// DeleteConversation permanently deletes an idle owned conversation.
+	DeleteConversation(ctx context.Context, tenant, actor uuid.UUID, conversation string) error
 	// Observer binds subsequent directory and history reads to the current customer.
 	Observer(ctx context.Context, tenant, actor uuid.UUID) (Observer, error)
 }
@@ -37,6 +49,8 @@ type Service interface {
 type Observer interface {
 	// ListConversations pages through this customer's conversations using an opaque token.
 	ListConversations(ctx context.Context, pageSize int32, token string) (ConversationPage, error)
+	// ListConversationsFiltered pages through this customer's conversations, optionally including archived ones.
+	ListConversationsFiltered(ctx context.Context, pageSize int32, token string, includeArchived bool) (ConversationPage, error)
 	// Observe emits replacement snapshots, starting with the current state.
 	Observe(ctx context.Context, conversation string, emit func(Observation) error) error
 	// State reads one observation without subscribing to further changes.
