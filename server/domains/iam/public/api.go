@@ -39,6 +39,14 @@ type TenantReader interface {
 	ListOwnedActiveTenants(ctx context.Context, ownerUserID UserID) ([]Tenant, error)
 }
 
+// TenantMembershipReader exposes batch membership checks for peer domains that notify or contact tenant members.
+type TenantMembershipReader interface {
+	// FilterActiveTenantMembers returns which of userIDs are active users that currently belong to an ACTIVE tenantID.
+	// Unlike TenantReader.IsTenantMember, administrative suspension does not exclude an ACTIVE tenant;
+	// PENDING_DELETION and DELETED tenants always return an empty set.
+	FilterActiveTenantMembers(ctx context.Context, tenantID TenantID, userIDs []UserID) (map[UserID]struct{}, error)
+}
+
 // DirectoryReader exposes read-only customer profile lookups by user ID for peer platform domains.
 type DirectoryReader interface {
 	// GetUserByIDGlobal fetches a customer user record by ID.

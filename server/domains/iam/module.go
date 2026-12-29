@@ -46,21 +46,22 @@ import (
 )
 
 var (
-	_ app.PublicMounter           = (*Module)(nil)
-	_ app.InternalMounter         = (*Module)(nil)
-	_ app.WorkerRegistrar         = (*Module)(nil)
-	_ app.FlagRegistrar           = (*Module)(nil)
-	_ app.FeatureProvider         = (*Module)(nil)
-	_ public.TenantReader         = (*Module)(nil)
-	_ public.DirectoryReader      = (*Module)(nil)
-	_ public.EmailDirectoryReader = (*Module)(nil)
-	_ public.LifecycleReader      = (*Module)(nil)
-	_ factor.WebAuthnProvider     = (*webauthn.Provider)(nil)
-	_ identity.AvatarStore        = (*avatar.Store)(nil)
-	_ tenant.AvatarStore          = (*avatar.Store)(nil)
-	_ transport.AvatarReader      = (*avatar.Store)(nil)
-	_ iamjobs.AvatarDeleter       = (*avatar.Store)(nil)
-	_ shared.NegativeCache        = (*store.LocalNegativeCache)(nil)
+	_ app.PublicMounter             = (*Module)(nil)
+	_ app.InternalMounter           = (*Module)(nil)
+	_ app.WorkerRegistrar           = (*Module)(nil)
+	_ app.FlagRegistrar             = (*Module)(nil)
+	_ app.FeatureProvider           = (*Module)(nil)
+	_ public.TenantReader           = (*Module)(nil)
+	_ public.TenantMembershipReader = (*Module)(nil)
+	_ public.DirectoryReader        = (*Module)(nil)
+	_ public.EmailDirectoryReader   = (*Module)(nil)
+	_ public.LifecycleReader        = (*Module)(nil)
+	_ factor.WebAuthnProvider       = (*webauthn.Provider)(nil)
+	_ identity.AvatarStore          = (*avatar.Store)(nil)
+	_ tenant.AvatarStore            = (*avatar.Store)(nil)
+	_ transport.AvatarReader        = (*avatar.Store)(nil)
+	_ iamjobs.AvatarDeleter         = (*avatar.Store)(nil)
+	_ shared.NegativeCache          = (*store.LocalNegativeCache)(nil)
 )
 
 type resolvedInfra struct {
@@ -711,6 +712,11 @@ func (m *Module) GetTenantPrimaryOwner(ctx context.Context, tenantID public.Tena
 // IsTenantMember reports whether userID is an active member of an ACTIVE tenantID.
 func (m *Module) IsTenantMember(ctx context.Context, tenantID public.TenantID, userID public.UserID) (bool, error) {
 	return m.tenantSvc.IsTenantMember(ctx, tenantID, userID)
+}
+
+// FilterActiveTenantMembers returns which of userIDs are active users that currently belong to an ACTIVE tenantID (including suspended lifeline tenants).
+func (m *Module) FilterActiveTenantMembers(ctx context.Context, tenantID public.TenantID, userIDs []public.UserID) (map[public.UserID]struct{}, error) {
+	return m.tenantSvc.FilterActiveTenantMembers(ctx, tenantID, userIDs)
 }
 
 // ListOwnedActiveTenants returns all non-deleted tenants owned by ownerUserID using actor-scoped RLS.

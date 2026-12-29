@@ -210,6 +210,23 @@ func (s *Store) GetTenantMember(ctx context.Context, r db.Reader, tenantID publi
 	return toDomainHydratedMember(row.TenantID, row.UserID, row.Role, row.JoinedAt, row.Email, row.DisplayName, row.Handle, row.AvatarObjectKey, row.UserStatus), memberError(err, "failed to query tenant member")
 }
 
+// ListActiveTenantMemberIDs returns the subset of userIDs that are active users holding a membership in an ACTIVE tenantID.
+func (s *Store) ListActiveTenantMemberIDs(ctx context.Context, r db.Reader, tenantID public.TenantID, userIDs []public.UserID) ([]public.UserID, error) {
+	ids := make([]uuid.UUID, len(userIDs))
+	for i, id := range userIDs {
+		ids[i] = id.UUID()
+	}
+	rows, err := s.q.ListActiveTenantMemberIDs(ctx, raw.UnwrapReader(r), sqlcgen.ListActiveTenantMemberIDsParams{TenantID: tenantID.UUID(), UserIds: ids})
+	if err != nil {
+		return nil, storeError(err, "failed to filter active tenant members")
+	}
+	out := make([]public.UserID, len(rows))
+	for i, id := range rows {
+		out[i] = public.UserIDFromUUID(id)
+	}
+	return out, nil
+}
+
 // CountTenantMembersByRole counts members of a role, e.g. owners before transfer or removal.
 func (s *Store) CountTenantMembersByRole(ctx context.Context, r db.Reader, tenantID public.TenantID, role public.Role) (int64, error) {
 	n, err := s.q.CountTenantMembersByRole(ctx, raw.UnwrapReader(r), sqlcgen.CountTenantMembersByRoleParams{

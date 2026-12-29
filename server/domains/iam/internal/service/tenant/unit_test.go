@@ -83,11 +83,19 @@ func TestTenantPreDBValidationAndSingleTenantGuards(t *testing.T) {
 
 	_, err = multiSvc.IsTenantMember(t.Context(), public.TenantID{}, actor.ActorID)
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, err = multiSvc.FilterActiveTenantMembers(t.Context(), public.TenantID{}, []public.UserID{actor.ActorID})
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	if got, emptyErr := multiSvc.FilterActiveTenantMembers(t.Context(), actor.TenantID, []public.UserID{{}}); emptyErr != nil || len(got) != 0 {
+		t.Fatalf("FilterActiveTenantMembers(zero-only) = (%v, %v), want (empty, nil)", got, emptyErr)
+	}
 	_, err = multiSvc.IsTenantMember(t.Context(), actor.TenantID, public.UserID{})
 	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
 
 	unconfigured := tenant.New(tenant.Deps{})
 	if _, err = unconfigured.IsTenantMember(t.Context(), actor.TenantID, actor.ActorID); err == nil {
 		t.Fatal("expected fail-closed error when transactor is nil")
+	}
+	if _, err = unconfigured.FilterActiveTenantMembers(t.Context(), actor.TenantID, []public.UserID{actor.ActorID}); err == nil {
+		t.Fatal("expected fail-closed error when transactor is nil for FilterActiveTenantMembers")
 	}
 }

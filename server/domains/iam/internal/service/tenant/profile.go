@@ -338,6 +338,35 @@ func (s *Service) IsTenantMember(ctx context.Context, tenantID public.TenantID, 
 	return isMember, nil
 }
 
+// FilterActiveTenantMembers returns which of userIDs are active users that currently belong to an ACTIVE tenantID
+// (including administratively suspended lifeline tenants, excluding PENDING_DELETION and DELETED tenants),
+// inside a single tenant-scoped FORCE RLS read.
+func (s *Service) FilterActiveTenantMembers(ctx context.Context, tenantID public.TenantID, userIDs []public.UserID) (map[public.UserID]struct{}, error) {
+	if tenantID.IsZero() {
+		return nil, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
+	}
+	deduped := shared.DedupeIDs(userIDs, public.UserID.IsZero)
+	out := make(map[public.UserID]struct{}, len(deduped))
+	if len(deduped) == 0 {
+		return out, nil
+	}
+	if s.tx == nil || s.store == nil {
+		return nil, shared.NotConfigured("tenant database transactor")
+	}
+	var ids []public.UserID
+	if err := db.SingleTenantRead(ctx, s.tx, tenantID.UUID(), func(txCtx context.Context, r db.Reader) error {
+		var listErr error
+		ids, listErr = s.store.ListActiveTenantMemberIDs(txCtx, r, tenantID, deduped)
+		return listErr
+	}); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return out, nil
+}
+
 // GetTenantLifecycleStateTx reads tenantID on a peer domain's already-scoped tenant transaction reader r
 // (for example immediately after acquiring the tenant lifecycle advisory lock) and returns its live lifecycle snapshot.
 func (s *Service) GetTenantLifecycleStateTx(ctx context.Context, r db.Reader, tenantID public.TenantID) (public.TenantLifecycleState, error) {

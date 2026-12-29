@@ -424,6 +424,43 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 	return i, err
 }
 
+const listActiveTenantMemberIDs = `-- name: ListActiveTenantMemberIDs :many
+SELECT m.user_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
+JOIN public.iam_users AS u ON u.id = m.user_id
+WHERE m.tenant_id = $1
+  AND m.user_id = ANY($2::uuid[])
+  AND t.status = 'ACTIVE'
+  AND u.status = 'ACTIVE'
+`
+
+type ListActiveTenantMemberIDsParams struct {
+	TenantID uuid.UUID
+	UserIds  []uuid.UUID
+}
+
+// migrationlint:allow-unbounded-list membership filter bounded by caller-provided ID array
+func (q *Queries) ListActiveTenantMemberIDs(ctx context.Context, db DBTX, arg ListActiveTenantMemberIDsParams) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, listActiveTenantMemberIDs, arg.TenantID, arg.UserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExpiredPendingDeletionTenantsFirst = `-- name: ListExpiredPendingDeletionTenantsFirst :many
 SELECT id, delete_after
 FROM public.iam_tenants

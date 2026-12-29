@@ -47,6 +47,7 @@ const (
 // IAMPort exposes cross-domain IAM lookup and SPI contracts safe for overlay modules constructed before IAM finishes wiring.
 type IAMPort interface {
 	iampub.TenantReader
+	iampub.TenantMembershipReader
 	iampub.DirectoryReader
 	iampub.EmailDirectoryReader
 	// TenantLifecycleTxReader returns a same-transaction read-only SPI reader inspecting live tenant lifecycle state post lifecycle lock.

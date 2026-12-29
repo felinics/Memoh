@@ -178,6 +178,17 @@ FROM public.iam_tenant_members AS m
 JOIN public.iam_users AS u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.user_id = $2;
 
+-- name: ListActiveTenantMemberIDs :many
+-- migrationlint:allow-unbounded-list membership filter bounded by caller-provided ID array
+SELECT m.user_id
+FROM public.iam_tenant_members AS m
+JOIN public.iam_tenants AS t ON t.id = m.tenant_id
+JOIN public.iam_users AS u ON u.id = m.user_id
+WHERE m.tenant_id = sqlc.arg(tenant_id)
+  AND m.user_id = ANY(sqlc.arg(user_ids)::uuid[])
+  AND t.status = 'ACTIVE'
+  AND u.status = 'ACTIVE';
+
 -- name: ListTenantMembers :many
 -- migrationlint:allow-unbounded-list internal single-tenant aggregate member hydration
 SELECT m.tenant_id, m.user_id, m.role, m.joined_at,

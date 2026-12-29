@@ -52,6 +52,13 @@ func (r *liveIAMPort) GetTenantPrimaryOwner(ctx context.Context, tenantID iampub
 	return r.mod.GetTenantPrimaryOwner(ctx, tenantID)
 }
 
+func (r *liveIAMPort) FilterActiveTenantMembers(ctx context.Context, tenantID iampub.TenantID, userIDs []iampub.UserID) (map[iampub.UserID]struct{}, error) {
+	if r.mod == nil {
+		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")
+	}
+	return r.mod.FilterActiveTenantMembers(ctx, tenantID, userIDs)
+}
+
 func (r *liveIAMPort) ListOwnedActiveTenants(ctx context.Context, ownerUserID iampub.UserID) ([]iampub.Tenant, error) {
 	if r.mod == nil {
 		return nil, errors.New("bootstrap: IAM port called before bootstrap completed")

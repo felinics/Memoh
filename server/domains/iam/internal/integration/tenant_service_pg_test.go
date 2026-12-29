@@ -576,6 +576,10 @@ func TestTenantMembershipPredicatesListsPaginationAndAutoSlugRetryPG(t *testing.
 			u.Email, u.EmailNormalized = "m-susp@example.com", "m-susp@example.com"
 			u.Status = public.UserSuspended
 		})
+		erasedUser := h.seedUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = "m-erased@example.com", "m-erased@example.com"
+			u.Status = public.UserDeletedTombstone
+		})
 		outsider := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "m-out@example.com", "m-out@example.com" })
 
 		activeT := h.seedTenant(owner.ID, func(tm *public.Tenant) { tm.Slug = "active-tm" })
@@ -598,9 +602,42 @@ func TestTenantMembershipPredicatesListsPaginationAndAutoSlugRetryPG(t *testing.
 		h.seedMember(activeT.ID, admin.ID, public.RoleAdmin, now)
 		h.seedMember(activeT.ID, member.ID, public.RoleMember, now)
 		h.seedMember(activeT.ID, suspUser.ID, public.RoleMember, now)
+		h.seedMember(activeT.ID, erasedUser.ID, public.RoleMember, now)
 		h.seedMember(suspT.ID, member.ID, public.RoleMember, now)
 		h.seedMember(pendingT.ID, owner.ID, public.RoleOwner, now)
 		h.seedMember(deletedT.ID, owner.ID, public.RoleOwner, now)
+
+		workerTenantSvc := tenant.New(tenant.Deps{Tx: h.workerPool, Store: h.store})
+		all := []public.UserID{owner.ID, member.ID, member.ID, {}, suspUser.ID, erasedUser.ID, outsider.ID}
+		for _, poolCase := range []struct {
+			role string
+			svc  *tenant.Service
+		}{
+			{"app_tenant", h.tenantSvc},
+			{"worker", workerTenantSvc},
+		} {
+			for _, tc := range []struct {
+				name     string
+				tenantID public.TenantID
+				want     []public.UserID
+			}{
+				{"active", activeT.ID, []public.UserID{owner.ID, member.ID}},
+				{"suspended", suspT.ID, []public.UserID{member.ID}},
+				{"pending_deletion", pendingT.ID, nil},
+				{"deleted", deletedT.ID, nil},
+				{"missing", missingT, nil},
+			} {
+				got, err := poolCase.svc.FilterActiveTenantMembers(t.Context(), tc.tenantID, all)
+				if err != nil || len(got) != len(tc.want) {
+					t.Errorf("FilterActiveTenantMembers(%s/%s) = (%v, %v), want %v", poolCase.role, tc.name, got, err, tc.want)
+				}
+				for _, id := range tc.want {
+					if _, ok := got[id]; !ok {
+						t.Errorf("FilterActiveTenantMembers(%s/%s) misses %s", poolCase.role, tc.name, id)
+					}
+				}
+			}
+		}
 
 		for _, tc := range []struct {
 			name        string
