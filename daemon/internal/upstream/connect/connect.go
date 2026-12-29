@@ -489,9 +489,31 @@ func (c *Conn) dispatch(msg *linkv1.ConnectResponse) bool {
 		return body != nil && c.enqueue(c.commandFromProto(body.Command))
 	case *linkv1.ConnectResponse_Heartbeat:
 		return body != nil && body.Heartbeat != nil
+	case *linkv1.ConnectResponse_ProbeExecutors:
+		return c.dispatchProbeExecutors(body)
 	default:
 		return false
 	}
+}
+
+func (c *Conn) dispatchProbeExecutors(body *linkv1.ConnectResponse_ProbeExecutors) bool {
+	if body == nil || body.ProbeExecutors == nil || body.ProbeExecutors.GetRequestId() == "" {
+		return false
+	}
+	go c.replyProbeExecutors(body.ProbeExecutors.GetRequestId())
+	return true
+}
+
+func (c *Conn) replyProbeExecutors(requestID string) {
+	names := proc.RefreshInterpreterNames()
+	_ = c.send(&linkv1.ConnectRequest{
+		Body: &linkv1.ConnectRequest_ProbeExecutorsReply{
+			ProbeExecutorsReply: &linkv1.ProbeExecutorsReply{
+				RequestId:    requestID,
+				Interpreters: names,
+			},
+		},
+	})
 }
 
 func (c *Conn) enqueue(cmd upstream.Command) bool {

@@ -331,7 +331,10 @@ type SpawnProcessRequest struct {
 	// Surrounding whitespace is trimmed. An empty label is omitted.
 	DisplayName *string `protobuf:"bytes,9,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
 	// Shell script executed inside a PTY at the fixed initial 24x80 size.
-	Script        string `protobuf:"bytes,10,opt,name=script,proto3" json:"script,omitempty"`
+	Script string `protobuf:"bytes,10,opt,name=script,proto3" json:"script,omitempty"`
+	// Optional script executor name: either a detected builtin interpreter
+	// (e.g. bash, python, node) or a workspace custom script name.
+	Executor      string `protobuf:"bytes,11,opt,name=executor,proto3" json:"executor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -404,6 +407,13 @@ func (x *SpawnProcessRequest) GetDisplayName() string {
 func (x *SpawnProcessRequest) GetScript() string {
 	if x != nil {
 		return x.Script
+	}
+	return ""
+}
+
+func (x *SpawnProcessRequest) GetExecutor() string {
+	if x != nil {
+		return x.Executor
 	}
 	return ""
 }
@@ -917,7 +927,7 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\x18output_may_be_incomplete\x18\a \x01(\bR\x15outputMayBeIncompleteB\f\n" +
 	"\n" +
 	"_exit_codeB\x10\n" +
-	"\x0e_stdout_offsetJ\x04\b\x06\x10\aR\rstderr_offset\"\xea\x02\n" +
+	"\x0e_stdout_offsetJ\x04\b\x06\x10\aR\rstderr_offset\"\x86\x03\n" +
 	"\x13SpawnProcessRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x10\n" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\x12B\n" +
@@ -925,7 +935,8 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\rtimeout_nanos\x18\x05 \x01(\x03R\ftimeoutNanos\x12&\n" +
 	"\fdisplay_name\x18\t \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12\x16\n" +
 	"\x06script\x18\n" +
-	" \x01(\tR\x06script\x1a6\n" +
+	" \x01(\tR\x06script\x12\x1a\n" +
+	"\bexecutor\x18\v \x01(\tR\bexecutor\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0f\n" +

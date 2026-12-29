@@ -231,6 +231,7 @@ func (s *Service) clientBoot(ctx context.Context, record domain.Registration, ac
 		Holder: machine.Holder, CredentialID: machine.Credential,
 		Sequence: machine.Start, Epoch: machine.Epoch,
 		SupportsPTY: machine.Environment.PTY, SupportsCLI: machine.CLI,
+		Interpreters: machine.Environment.Interpreters,
 	}, nil
 }
 

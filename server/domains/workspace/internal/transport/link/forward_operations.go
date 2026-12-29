@@ -58,6 +58,24 @@ func (s Forwarder) probe(ctx context.Context, route shared.Route, workspace publ
 	return m, nil
 }
 
+// RefreshExecutors asks the holding node to re-probe the daemon's builtin executors.
+func (s Forwarder) RefreshExecutors(ctx context.Context, route shared.Route, tenant uuid.UUID, workspace public.WorkspaceID) (shared.Machine, error) {
+	if !route.ValidForward() || s.Base == nil {
+		return shared.Machine{}, public.ErrWorkspaceOffline
+	}
+	access, err := s.Base.ForwardAccessFor(ctx, tenant, workspace)
+	if err != nil {
+		return shared.Machine{}, err
+	}
+	reply, err := s.exchange(ctx, route, workspace, holderCall{Access: access, Payload: holderRefreshExecutors{}})
+	if err != nil || reply.Environment.Availability != public.Online {
+		return shared.Machine{}, public.ErrWorkspaceOffline
+	}
+	m := route.Snapshot(access.Tenant, workspace, reply.Environment)
+	m.CLI = reply.CLI
+	return m, nil
+}
+
 func (s Forwarder) FileCall(ctx context.Context, target shared.Machine, r files.Request) (files.Result, error) {
 	route := target.Route()
 	if !route.ValidForward() || s.Base == nil {
@@ -235,6 +253,14 @@ func (c *serverConn) executeForward(ctx context.Context, t domain.Execution, cal
 	var err error
 	switch p := call.Payload.(type) {
 	case holderProbe:
+		caps := c.Capabilities()
+		reply.Environment = caps.Environment()
+		reply.CLI = caps.SupportsCLI
+	case holderRefreshExecutors:
+		if _, probeErr := c.ProbeExecutors(ctx); probeErr != nil {
+			err = probeErr
+			break
+		}
 		caps := c.Capabilities()
 		reply.Environment = caps.Environment()
 		reply.CLI = caps.SupportsCLI

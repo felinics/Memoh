@@ -32,3 +32,14 @@ type WsWorkspacePairing struct {
 	Status      string
 	WorkspaceID *uuid.UUID
 }
+
+type WsWorkspaceScript struct {
+	TenantID     uuid.UUID
+	WorkspaceID  uuid.UUID
+	Name         string
+	BaseExecutor string
+	Script       string
+	Description  string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}

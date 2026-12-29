@@ -210,7 +210,7 @@ func (w *workspaceHandle) start(ctx context.Context, spec public.CommandSpec) (T
 	}
 	in := LaunchInput{
 		Run: w.run, TenantID: w.tenant, WorkspaceID: w.id, ExecutionID: domain.NewExecutionID(),
-		Script: spec.Script, Timeout: spec.Timeout, Directories: w.directories, Dir: spec.Dir, Env: spec.Env,
+		Script: spec.Script, Interpreter: spec.Interpreter, Timeout: spec.Timeout, Directories: w.directories, Dir: spec.Dir, Env: spec.Env,
 		DisplayName: spec.DisplayName,
 	}
 	if err := in.prepare(); err != nil {

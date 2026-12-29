@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -13,9 +15,12 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+const maxCatalogWorkspaces = 64
 
 type capabilityObservation struct {
 	caps     sessionpub.WorkspaceCapabilities
@@ -124,6 +129,12 @@ func (h *Handler) observeContext(ctx context.Context, include bool, intent sessi
 	caps := capabilities(target.Environment)
 	caps.Directory, caps.Name = intent.Directory, record.Name
 	caps.Source = fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d:%s:%d:%d", record.AccessRevision, target.Credential, target.Start, target.Epoch)))
+	if names := h.availableCustomScriptNames(ctx, access.Tenant, record.ID, target.Environment.InterpreterList()); len(names) > 0 {
+		caps.CustomScripts = strings.Join(names, ",")
+	}
+	if include {
+		caps.Catalog = h.observeWorkspaceCatalog(ctx, access.Tenant, record, target, caps.CustomScriptList())
+	}
 	if !include || !target.Environment.Files {
 		return caps, nil
 	}
@@ -138,6 +149,180 @@ func (h *Handler) observeContext(ctx context.Context, include bool, intent sessi
 		caps.Project = project
 	}
 	return caps, nil
+}
+
+func (h *Handler) availableCustomScriptNames(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, builtins []string) []string {
+	if h.base == nil || h.base.Store == nil || h.base.Tx == nil {
+		return nil
+	}
+	var scripts []domain.WorkspaceScript
+	err := h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		var listErr error
+		scripts, listErr = h.base.Store.ListWorkspaceScripts(rCtx, r, tenant, ws, domain.MaxWorkspaceScripts)
+		return listErr
+	})
+	if err != nil || len(scripts) == 0 {
+		return nil
+	}
+	return filterAvailableCustomScriptNames(scripts, builtins)
+}
+
+func filterAvailableCustomScriptNames(scripts []domain.WorkspaceScript, builtins []string) []string {
+	if len(scripts) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(scripts))
+	for _, s := range scripts {
+		if len(builtins) > 0 && !slices.Contains(builtins, s.BaseExecutor) {
+			continue
+		}
+		names = append(names, s.Name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return names
+}
+
+func (h *Handler) observeWorkspaceCatalog(
+	ctx context.Context,
+	tenant uuid.UUID,
+	current domain.Registration,
+	currentTarget shared.Machine,
+	currentCustom []string,
+) *sessionpub.WorkspaceCatalog {
+	if h.base == nil || h.base.Store == nil || h.base.Tx == nil {
+		return nil
+	}
+	activeRegs, scriptsByWS, ok := h.loadWorkspaceCatalogRows(ctx, tenant)
+	if !ok || len(activeRegs) == 0 {
+		return nil
+	}
+	observeIDs := make([]public.WorkspaceID, 0, len(activeRegs))
+	for _, reg := range activeRegs {
+		if reg.ID != current.ID {
+			observeIDs = append(observeIDs, reg.ID)
+		}
+	}
+	var targets map[public.WorkspaceID]shared.Machine
+	if discovery, ok := h.files.(shared.MachineDiscovery); ok && len(observeIDs) > 0 {
+		targets = discovery.Machines(ctx, tenant, observeIDs)
+	}
+	activeRoutes := h.verifyCatalogRoutes(ctx, tenant, current.ID, activeRegs, targets)
+	entries := buildWorkspaceCatalogEntries(activeRegs, current.ID, currentTarget, currentCustom, scriptsByWS, targets, activeRoutes)
+	return &sessionpub.WorkspaceCatalog{Workspaces: entries}
+}
+
+func (h *Handler) loadWorkspaceCatalogRows(ctx context.Context, tenant uuid.UUID) ([]domain.Registration, map[public.WorkspaceID][]domain.WorkspaceScript, bool) {
+	var regs []domain.Registration
+	var allScripts []domain.WorkspaceScript
+	err := h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		var listErr error
+		regs, listErr = h.base.Store.ListWorkspaces(rCtx, r, tenant, nil, false, maxCatalogWorkspaces)
+		if listErr != nil {
+			return listErr
+		}
+		ids := make([]uuid.UUID, 0, len(regs))
+		for _, reg := range regs {
+			if reg.Lifecycle == domain.Registered {
+				ids = append(ids, reg.ID.UUID())
+			}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		allScripts, listErr = h.base.Store.ListTenantWorkspaceScripts(rCtx, r, tenant, ids, maxCatalogWorkspaces*domain.MaxWorkspaceScripts)
+		return listErr
+	})
+	if err != nil {
+		return nil, nil, false
+	}
+	activeRegs := make([]domain.Registration, 0, len(regs))
+	for _, reg := range regs {
+		if reg.Lifecycle == domain.Registered {
+			activeRegs = append(activeRegs, reg)
+		}
+	}
+	scriptsByWS := make(map[public.WorkspaceID][]domain.WorkspaceScript, len(activeRegs))
+	for _, sc := range allScripts {
+		scriptsByWS[sc.WorkspaceID] = append(scriptsByWS[sc.WorkspaceID], sc)
+	}
+	return activeRegs, scriptsByWS, true
+}
+
+func (h *Handler) verifyCatalogRoutes(
+	ctx context.Context,
+	tenant uuid.UUID,
+	currentID public.WorkspaceID,
+	activeRegs []domain.Registration,
+	targets map[public.WorkspaceID]shared.Machine,
+) map[public.WorkspaceID]store.RouteSource {
+	var verifyIDs []uuid.UUID
+	for _, reg := range activeRegs {
+		if reg.ID == currentID {
+			continue
+		}
+		if m, ok := targets[reg.ID]; ok && m.Environment.Availability == public.Online && m.Matches(reg) {
+			verifyIDs = append(verifyIDs, reg.ID.UUID())
+		}
+	}
+	if len(verifyIDs) == 0 {
+		return nil
+	}
+	var activeRoutes map[public.WorkspaceID]store.RouteSource
+	_ = h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		var routeErr error
+		activeRoutes, routeErr = h.base.Store.ActiveRoutes(rCtx, r, tenant, verifyIDs)
+		return routeErr
+	})
+	return activeRoutes
+}
+
+func buildWorkspaceCatalogEntries(
+	activeRegs []domain.Registration,
+	currentID public.WorkspaceID,
+	currentTarget shared.Machine,
+	currentCustom []string,
+	scriptsByWS map[public.WorkspaceID][]domain.WorkspaceScript,
+	targets map[public.WorkspaceID]shared.Machine,
+	activeRoutes map[public.WorkspaceID]store.RouteSource,
+) []sessionpub.WorkspaceCatalogEntry {
+	entries := make([]sessionpub.WorkspaceCatalogEntry, 0, len(activeRegs))
+	for _, reg := range activeRegs {
+		entry := sessionpub.WorkspaceCatalogEntry{
+			ID:           reg.ID.String(),
+			Name:         reg.Name,
+			Availability: string(public.Offline),
+			Current:      reg.ID == currentID,
+		}
+		if reg.ID == currentID {
+			entry.Availability = string(currentTarget.Environment.Availability)
+			entry.Executors = currentTarget.Environment.InterpreterList()
+			entry.CustomScripts = filterAvailableCustomScriptNames(scriptsByWS[reg.ID], entry.Executors)
+			if len(entry.CustomScripts) == 0 && len(currentCustom) > 0 {
+				entry.CustomScripts = slices.Clone(currentCustom)
+			}
+		} else if m, ok := targets[reg.ID]; ok {
+			if m.Environment.Availability == public.Online && m.Matches(reg) && activeRoutes[reg.ID].Matches(m.Credential, m.Start, m.Epoch) {
+				entry.Availability = string(public.Online)
+				entry.Executors = m.Environment.InterpreterList()
+				entry.CustomScripts = filterAvailableCustomScriptNames(scriptsByWS[reg.ID], entry.Executors)
+			} else if m.Environment.Availability == public.UnknownAvailability {
+				entry.Availability = string(public.UnknownAvailability)
+			}
+		}
+		entries = append(entries, entry)
+	}
+	slices.SortStableFunc(entries, func(a, b sessionpub.WorkspaceCatalogEntry) int {
+		if a.Current != b.Current {
+			if a.Current {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return entries
 }
 
 // Check membership and registration before probing any connection.

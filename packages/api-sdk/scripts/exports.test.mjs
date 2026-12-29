@@ -642,7 +642,7 @@ test("spawn, catalog, and process operations share one execution ID and single s
 
   assert.equal(spawnProcess.input.field.executionId, undefined);
   assert.deepEqual(Object.keys(spawnProcess.input.field).sort(), [
-    "dir", "displayName", "env", "script", "timeoutNanos", "workspaceId",
+    "dir", "displayName", "env", "executor", "script", "timeoutNanos", "workspaceId",
   ]);
   assert.equal(spawnProcess.input.fields.some((field) => [2, 6, 7, 8].includes(field.number)), false);
   assert.equal(spawnProcess.input.field.displayName.number, 9);
@@ -752,7 +752,7 @@ test("workspace registration is shared and independent of live capabilities", ()
   assert.equal(customerSdk.EnvironmentSchema.field.availability.enum, customerSdk.EnvironmentAvailabilitySchema);
   const { getWorkspace, listWorkspaces, registerMachine } = customerSdk.WorkspaceService.method;
   assert.deepEqual(Object.keys(customerSdk.WorkspaceService.method).sort(), [
-    "browseDirectory", "deleteWorkspace", "disableWorkspace", "enableWorkspace", "getWorkspace", "listWorkspaces", "registerMachine", "renameWorkspace",
+    "browseDirectory", "deleteWorkspace", "deleteWorkspaceScript", "disableWorkspace", "enableWorkspace", "getWorkspace", "listWorkspaceScripts", "listWorkspaces", "refreshWorkspaceExecutors", "registerMachine", "renameWorkspace", "upsertWorkspaceScript",
   ]);
   assert.deepEqual(Object.keys(registerMachine.input.field), ["name"]);
   assert.equal(getWorkspace.output.field.workspace.message, customerSdk.WorkspaceSchema);

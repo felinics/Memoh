@@ -18,8 +18,14 @@ const (
 	maxFileInputBytes = 256 << 10
 	flagEnv           = "env"
 	flagWorkspace     = "workspace"
+	flagName          = "name"
+	flagFile          = "file"
+	flagBase          = "base"
+	flagScript        = "script"
+	flagDescription   = "description"
 	descWorkspaceID   = "Workspace ID (wks_...)"
 	descWorkspaceAli  = "Alias for --env: Workspace ID (wks_...)"
+	descScriptName    = "Custom script executor name"
 )
 
 // NewCommand builds the Kodex-aligned script command group (aliased as terminal).
@@ -42,14 +48,19 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	writeAuth := clikit.Annotate(clikit.Annotations{RequiresAuth: true})
 
 	cmd := &clikit.Command{
-		Name:    "script",
+		Name:    flagScript,
 		Aliases: []string{"terminal"},
 		Short:   "Spawn and inspect PTY script executions on connected environments",
 	}
 	cmd.Add(
 		spawnCommand(rt),
+		listCommand(rt),
+		addCommand(rt),
+		updateCommand(rt),
+		removeCommand(rt),
+		refreshCommand(rt),
 		clikit.Unary("runs", "List recent executions for a workspace", execClient, workspacev1connect.ExecutionServiceClient.ListExecutions,
-			clikit.Aliases("list"), clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), readOnlyAuth),
+			clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), readOnlyAuth),
 		clikit.Unary("details", "Inspect execution and process status", procClient, workspacev1connect.ProcessControlServiceClient.GetProcess,
 			clikit.OptionalArgs("workspace_id", "execution_id"), clikit.Require("workspace_id", "execution_id"), readOnlyAuth),
 		readCommand(rt),
@@ -64,44 +75,27 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "spawn",
 		Short: "Run a shell script in a managed PTY on a workspace",
-		Args:  []clikit.ArgSpec{{Name: "script", Description: "Inline script text (or pass --file)"}},
+		Args:  []clikit.ArgSpec{{Name: flagScript, Description: "Inline script text (or pass --file)"}},
 		Flags: []clikit.FlagSpec{
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "cwd", Type: clikit.FlagString, Description: "Working directory relative to the workspace"},
-			{Name: "name", Type: clikit.FlagString, Description: "Public display label for this execution"},
+			{Name: "executor", Type: clikit.FlagString, Description: "Builtin interpreter or registered custom script name"},
+			{Name: "interpreter", Type: clikit.FlagString, Description: "Alias for --executor"},
+			{Name: "shell", Type: clikit.FlagString, Description: "Alias for --executor"},
+			{Name: flagName, Type: clikit.FlagString, Description: "Public display label for this execution"},
 			{Name: "timeout", Type: clikit.FlagInt64, Description: "Execution timeout in seconds"},
-			{Name: "file", Type: clikit.FlagString, Description: "Read script body from a local file"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read script body from a local file"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			workspaceID, err := resolveWorkspaceFlag(inv)
-			if err != nil {
-				return err
-			}
-			body, err := readScriptBody(inv)
+			req, err := buildSpawnRequest(inv)
 			if err != nil {
 				return err
 			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
-			}
-			req := &workspacev1.SpawnProcessRequest{
-				WorkspaceId: workspaceID,
-				Dir:         inv.String("cwd"),
-				Script:      body,
-			}
-			if inv.FlagSet("name") {
-				v := inv.String("name")
-				req.DisplayName = &v
-			}
-			if inv.FlagSet("timeout") {
-				secs := inv.Int64("timeout")
-				if secs < 0 {
-					return clikit.Usagef("--timeout must be non-negative")
-				}
-				req.TimeoutNanos = int64(time.Duration(secs) * time.Second)
 			}
 			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).SpawnProcess(ctx, req)
 			if err != nil {
@@ -117,6 +111,39 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			})
 		},
 	}
+}
+
+func buildSpawnRequest(inv *clikit.Invocation) (*workspacev1.SpawnProcessRequest, error) {
+	workspaceID, err := resolveWorkspaceFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readScriptBody(inv)
+	if err != nil {
+		return nil, err
+	}
+	executor, err := resolveExecutorFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	req := &workspacev1.SpawnProcessRequest{
+		WorkspaceId: workspaceID,
+		Dir:         inv.String("cwd"),
+		Script:      body,
+		Executor:    executor,
+	}
+	if inv.FlagSet(flagName) {
+		v := inv.String(flagName)
+		req.DisplayName = &v
+	}
+	if inv.FlagSet("timeout") {
+		secs := inv.Int64("timeout")
+		if secs < 0 {
+			return nil, clikit.Usagef("--timeout must be non-negative")
+		}
+		req.TimeoutNanos = int64(time.Duration(secs) * time.Second)
+	}
+	return req, nil
 }
 
 func readCommand(rt *runtime.Runtime) *clikit.Command {
@@ -166,7 +193,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
-			{Name: "file", Type: clikit.FlagString, Description: "Read input bytes from a local file"},
+			{Name: flagFile, Type: clikit.FlagString, Description: "Read input bytes from a local file"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -200,14 +227,14 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 
 func readScriptBody(inv *clikit.Invocation) (string, error) {
 	hasArg := len(inv.Args) > 0 && strings.TrimSpace(inv.Args[0]) != ""
-	hasFile := inv.FlagSet("file")
+	hasFile := inv.FlagSet(flagFile)
 	if hasArg == hasFile {
 		return "", clikit.Usagef("pass either a script argument or --file")
 	}
 	if hasArg {
 		return inv.Args[0], nil
 	}
-	data, err := os.ReadFile(inv.String("file"))
+	data, err := os.ReadFile(inv.String(flagFile))
 	if err != nil {
 		return "", clikit.Usagef("read --file: %v", err)
 	}
@@ -219,14 +246,14 @@ func readScriptBody(inv *clikit.Invocation) (string, error) {
 
 func readWriteData(inv *clikit.Invocation) ([]byte, error) {
 	hasArg := len(inv.Args) > 0 && inv.Args[0] != ""
-	hasFile := inv.FlagSet("file")
+	hasFile := inv.FlagSet(flagFile)
 	if hasArg == hasFile {
 		return nil, clikit.Usagef("pass either input characters or --file")
 	}
 	if hasArg {
 		return []byte(inv.Args[0]), nil
 	}
-	data, err := os.ReadFile(inv.String("file"))
+	data, err := os.ReadFile(inv.String(flagFile))
 	if err != nil {
 		return nil, clikit.Usagef("read --file: %v", err)
 	}

@@ -91,6 +91,8 @@ type CommandSpec struct {
 	DisplayName string
 	// Script is the shell script executed inside a PTY.
 	Script string
+	// Interpreter optionally selects a builtin executor or registered workspace custom script.
+	Interpreter string
 	// Dir selects a working directory in the target environment.
 	Dir string
 	// Env adds environment variables.

@@ -73,6 +73,9 @@ message SpawnProcessRequest {
   optional string display_name = 9;
   // Shell script executed inside a PTY at the fixed initial 24x80 size.
   string script = 10;
+  // Optional script executor name: either a detected builtin interpreter
+  // (e.g. bash, python, node) or a workspace custom script name.
+  string executor = 11;
 }
 message SpawnProcessResponse {
   Process process = 1;

@@ -48,6 +48,10 @@ type Client struct {
 	remote   Forwarder
 }
 
+type executorRefreshForwarder interface {
+	RefreshExecutors(context.Context, shared.Route, uuid.UUID, public.WorkspaceID) (shared.Machine, error)
+}
+
 type destination struct {
 	route  shared.Route
 	peer   connections.Peer
@@ -113,7 +117,35 @@ func (d *Client) CurrentBoot(ctx context.Context, tenant uuid.UUID, id public.Wo
 	return process.Boot{
 		Holder: m.Holder, CredentialID: m.Credential, Sequence: m.Start, Epoch: m.Epoch,
 		SupportsPTY: m.Environment.PTY, SupportsCLI: m.CLI,
+		Interpreters: m.Environment.Interpreters,
 	}, nil
+}
+
+// RefreshExecutors asks the connected daemon (local or forwarded) to re-probe
+// its builtin script executors and returns the updated machine snapshot.
+func (d *Client) RefreshExecutors(ctx context.Context, tenant uuid.UUID, id public.WorkspaceID) (shared.Machine, error) {
+	dest, err := d.lookup(ctx, tenant, id)
+	if err != nil {
+		if errors.Is(err, process.ErrNotConnected) {
+			return shared.Machine{}, public.ErrWorkspaceOffline
+		}
+		return shared.Machine{}, err
+	}
+	if dest.peer != nil {
+		if prober, ok := dest.peer.(connections.ExecutorProber); ok {
+			if _, probeErr := prober.ProbeExecutors(ctx); probeErr != nil {
+				return shared.Machine{}, probeErr
+			}
+		}
+		caps := dest.peer.Capabilities()
+		m := dest.route.Snapshot(tenant, id, caps.Environment())
+		m.CLI = caps.SupportsCLI
+		return m, nil
+	}
+	if refresher, ok := dest.remote.(executorRefreshForwarder); ok {
+		return refresher.RefreshExecutors(ctx, dest.route, tenant, id)
+	}
+	return dest.machine(ctx, tenant, id, nil)
 }
 
 // FileCall uses only the target checked by the file service.

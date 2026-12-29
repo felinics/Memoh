@@ -52,8 +52,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	const wsCoreVersion = 20261225204635
 	const wsPairingVersion = 20261228153800
 	const wsEnrollmentVersion = 20261229090000
+	const wsScriptsVersion = 20261229120000
 	var sources []string
-	var corePath, pairingPath, enrollmentPath string
+	var corePath, pairingPath, enrollmentPath, scriptsPath string
 	for _, src := range provider.ListSources() {
 		if strings.Contains(src.Path, "_workspace_") {
 			sources = append(sources, src.Path)
@@ -66,18 +67,22 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if src.Version == wsEnrollmentVersion {
 				enrollmentPath = src.Path
 			}
+			if src.Version == wsScriptsVersion {
+				scriptsPath = src.Path
+			}
 		}
 	}
-	if len(sources) != 3 || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
+	if len(sources) != 4 || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
 		!strings.HasSuffix(pairingPath, "_workspace_pairings.sql") ||
-		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") {
-		t.Fatalf("expected workspace core, pairing, and enrollment migrations, got %v", sources)
+		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") ||
+		!strings.HasSuffix(scriptsPath, "_workspace_scripts.sql") {
+		t.Fatalf("expected workspace core, pairing, enrollment, and scripts migrations, got %v", sources)
 	}
 
 	tenantTables := []string{
 		"ws_daemon_instances", "ws_workspace_credentials",
 		"ws_workspace_enrollments",
-		"ws_workspace_pairings", "ws_workspace_runtime", "ws_workspaces",
+		"ws_workspace_pairings", "ws_workspace_runtime", "ws_workspace_scripts", "ws_workspaces",
 	}
 	catalog := testDB.OpenMigrator(t)
 	assertWorkspaceAbsent(t, catalog)
@@ -99,6 +104,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{wsCoreVersion, corePath, true},
 		{wsPairingVersion, pairingPath, true},
 		{wsEnrollmentVersion, enrollmentPath, true},
+		{wsScriptsVersion, scriptsPath, true},
+		{wsScriptsVersion, scriptsPath, false},
+		{wsScriptsVersion, scriptsPath, true},
 	} {
 		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
@@ -120,7 +128,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if !enrollAbsent {
 				t.Fatal("ws_workspace_enrollments still exists after enrollment Down")
 			}
-		case step.version == wsEnrollmentVersion && step.up:
+		case step.version == wsScriptsVersion && !step.up:
+			var scriptsAbsent bool
+			mustSucceed(t, catalog.QueryRow(ctx, `SELECT to_regclass('public.ws_workspace_scripts') IS NULL`).Scan(&scriptsAbsent))
+			if !scriptsAbsent {
+				t.Fatal("ws_workspace_scripts still exists after scripts Down")
+			}
+		case step.version == wsScriptsVersion && step.up:
 			assertWorkspaceSchema(t, catalog, tenantTables)
 		}
 	}
@@ -282,6 +296,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			ID: pairingA, TenantID: tenantA, ProofSHA256: proofA[:], CodeSHA256: codeA[:], Environment: "live",
 		}); pairErr != nil {
 			return pairErr
+		}
+		if _, scriptErr := s.InsertWorkspaceScript(txCtx, tx, domain.WorkspaceScript{
+			TenantID: tenantA, WorkspaceID: wsA, Name: "pgsql", BaseExecutor: "python",
+			Script: "import os; print(os.environ['MEMOH_CMD'])", Description: "SQL helper",
+			CreatedAt: now, UpdatedAt: now,
+		}); scriptErr != nil {
+			return scriptErr
 		}
 		return nil
 	}))
@@ -654,6 +675,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			{`SELECT count(*) FROM public.ws_daemon_instances`, 3},
 			{`SELECT count(id) FROM public.ws_workspace_credentials`, 2},
 			{`SELECT count(id) FROM public.ws_workspace_pairings`, 2},
+			{`SELECT count(*) FROM public.ws_workspace_scripts`, 1},
 			{`SELECT count(*) FROM public.ws_installation`, 1},
 		} {
 			var count int
@@ -787,6 +809,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"idx_ws_workspaces_page",
 		"pk_ws_daemon_instances",
 		"pk_ws_workspace_runtime",
+		"pk_ws_workspace_scripts",
 		"uq_ws_daemon_instances_boot",
 		"uq_ws_workspace_credentials_active",
 		"uq_ws_workspace_credentials_token",
@@ -866,6 +889,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"fk_ws_workspace_enrollments_workspace",
 		"fk_ws_workspace_pairings_workspace",
 		"fk_ws_workspace_runtime_workspace",
+		"fk_ws_workspace_scripts_workspace",
 		"ws_daemon_instances_boot_sequence_check",
 		"ws_daemon_instances_instance_id_check",
 		"ws_installation_singleton_check",
@@ -882,6 +906,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_pairings_token_sha256_check",
 		"ws_workspace_runtime_connection_generation_check",
 		"ws_workspace_runtime_epoch_counter_check",
+		"ws_workspace_scripts_base_executor_check",
+		"ws_workspace_scripts_description_check",
+		"ws_workspace_scripts_name_check",
+		"ws_workspace_scripts_script_check",
 		"ws_workspaces_name_check",
 	}
 	if !enforced || !slices.Equal(constraints, wantConstraints) {
@@ -914,6 +942,9 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_runtime_admin_read",
 		"ws_workspace_runtime_system_read",
 		"ws_workspace_runtime_tenant_isolation",
+		"ws_workspace_scripts_admin_read",
+		"ws_workspace_scripts_system_read",
+		"ws_workspace_scripts_tenant_isolation",
 		"ws_workspaces_admin_read",
 		"ws_workspaces_system_read",
 		"ws_workspaces_tenant_isolation",

@@ -62,6 +62,7 @@ func (h *Handler) SpawnProcess(ctx context.Context, req *workspacev1.SpawnProces
 	spec := public.CommandSpec{
 		DisplayName: name,
 		Script:      req.GetScript(),
+		Interpreter: strings.TrimSpace(req.GetExecutor()),
 		Dir:         req.GetDir(),
 		Env:         req.GetEnv(),
 		Timeout:     time.Duration(req.GetTimeoutNanos()),

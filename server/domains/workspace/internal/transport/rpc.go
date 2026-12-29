@@ -3,6 +3,7 @@ package transport
 
 import (
 	"context"
+	"uuid"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -42,6 +43,10 @@ type (
 		RegisterMachine(context.Context, registry.RegisterMachineInput) (domain.WorkspaceInfo, error)
 		GetWorkspace(context.Context, registry.GetWorkspaceInput) (domain.WorkspaceInfo, error)
 		ListWorkspaces(context.Context, int32, string) (pagination.PageResult[domain.WorkspaceInfo], error)
+		ListWorkspaceScripts(context.Context, uuid.UUID, public.WorkspaceID) (registry.ScriptCatalog, error)
+		UpsertWorkspaceScript(context.Context, registry.UpsertScriptInput) (domain.WorkspaceScript, error)
+		DeleteWorkspaceScript(context.Context, uuid.UUID, public.WorkspaceID, string) error
+		RefreshWorkspaceExecutors(context.Context, uuid.UUID, public.WorkspaceID) (registry.ScriptCatalog, error)
 	}
 	executionService interface {
 		ListExecutions(context.Context, public.WorkspaceID, int32, string) (pagination.PageResult[domain.ExecutionSummary], error)

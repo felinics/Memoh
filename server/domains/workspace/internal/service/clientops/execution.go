@@ -5,11 +5,14 @@ import (
 	"maps"
 	"strings"
 	"unicode/utf8"
+	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 func (h *Handler) claimOnce(inv sessionpub.Invocation, verify func(context.Context) error) func(context.Context) error {
@@ -146,17 +149,39 @@ func (h *Handler) CheckClientStart(ctx context.Context, req sessionpub.Execution
 		return shared.Forbidden()
 	}
 	intent, verify, err := h.resolveStart(ctx, req)
-	if err != nil || !matchesClientCommand(intent, first, cmd) {
+	if err != nil || !h.matchesClientCommandOrDerived(ctx, req.TenantID, req.WorkspaceID, intent, first, cmd) {
 		return shared.Forbidden()
 	}
 	current, err := checkTarget(ctx)
 	if err != nil {
 		return err
 	}
-	if !first.SameAttempt(current) || !matchesClientCommand(intent, current, cmd) || verify(ctx) != nil {
+	if !first.SameAttempt(current) || !h.matchesClientCommandOrDerived(ctx, req.TenantID, req.WorkspaceID, intent, current, cmd) || verify(ctx) != nil {
 		return shared.Forbidden()
 	}
 	return nil
+}
+
+func (h *Handler) matchesClientCommandOrDerived(ctx context.Context, tenant uuid.UUID, ws public.WorkspaceID, intent sessionpub.StartIntent, t domain.Execution, cmd shared.SpawnCommand) bool {
+	if matchesClientCommand(intent, t, cmd) {
+		return true
+	}
+	requested := strings.TrimSpace(intent.Interpreter)
+	if requested == "" || h.base == nil || h.base.Store == nil || h.base.Tx == nil {
+		return false
+	}
+	var custom domain.WorkspaceScript
+	err := h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		var getErr error
+		custom, getErr = h.base.Store.GetWorkspaceScript(rCtx, r, tenant, ws, requested)
+		return getErr
+	})
+	if err != nil {
+		return false
+	}
+	derived := intent
+	derived.Interpreter, derived.Script, derived.Env = domain.ApplyDerivedScript(custom, intent.Script, intent.Env)
+	return matchesClientCommand(derived, t, cmd)
 }
 
 func matchesClientAttempt(req sessionpub.ExecutionRequest, t domain.Execution) bool {

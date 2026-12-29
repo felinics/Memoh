@@ -112,6 +112,29 @@ type Skill struct {
 	Path string `json:"path"`
 }
 
+// WorkspaceCatalogEntry summarizes one available workspace for ContextPrefix projection.
+// It contains only executor and custom script names, never custom script bodies.
+type WorkspaceCatalogEntry struct {
+	// ID is the public workspace TypeID (wks_...).
+	ID string `json:"id"`
+	// Name is the workspace display name.
+	Name string `json:"name"`
+	// Availability is "online", "offline", or "unknown".
+	Availability string `json:"availability"`
+	// Current marks the workspace currently bound to this session.
+	Current bool `json:"current,omitempty"`
+	// Executors lists detected builtin script executor names (default first).
+	Executors []string `json:"executors,omitempty"`
+	// CustomScripts lists registered custom script names (never script bodies).
+	CustomScripts []string `json:"custom_scripts,omitempty"`
+}
+
+// WorkspaceCatalog holds the tenant's available workspaces projected into ContextPrefix.
+type WorkspaceCatalog struct {
+	// Workspaces lists visible workspaces, current workspace first when present.
+	Workspaces []WorkspaceCatalogEntry `json:"workspaces,omitempty"`
+}
+
 // WorkspaceCapabilities describes available tools, not permission to dispatch them.
 type WorkspaceCapabilities struct {
 	// Source identifies the access revision and machine connection, not a grant.
@@ -124,6 +147,8 @@ type WorkspaceCapabilities struct {
 	Shell string
 	// Interpreters is a comma-separated list of auto-detected host interpreters, default first.
 	Interpreters string
+	// CustomScripts is a comma-separated list of registered custom script names on this workspace.
+	CustomScripts string
 	// CLI indicates terminal command discovery support. Without it, no managed commands are available.
 	CLI bool
 	// CanAsk permits conditional guidance, subject to discovery in the actual terminal.
@@ -136,6 +161,8 @@ type WorkspaceCapabilities struct {
 	CanWriteProviders bool
 	// Project is returned only when requested and available.
 	Project *WorkspaceContext
+	// Catalog is returned only when IncludeContext is requested and available.
+	Catalog *WorkspaceCatalog
 	// CanStart indicates whether a new command can be requested.
 	CanStart bool
 	// CanInspect indicates whether the worker can request execution summaries.
@@ -320,6 +347,21 @@ func (w WorkspaceCapabilities) InterpreterList() []string {
 		return nil
 	}
 	parts := strings.Split(w.Interpreters, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// CustomScriptList returns the ordered, non-empty custom script names registered on the workspace.
+func (w WorkspaceCapabilities) CustomScriptList() []string {
+	if w.CustomScripts == "" {
+		return nil
+	}
+	parts := strings.Split(w.CustomScripts, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if p = strings.TrimSpace(p); p != "" {

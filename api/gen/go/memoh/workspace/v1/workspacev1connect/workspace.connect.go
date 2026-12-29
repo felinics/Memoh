@@ -50,6 +50,18 @@ const (
 	// WorkspaceServiceBrowseDirectoryProcedure is the procedure name of the WorkspaceService's
 	// BrowseDirectory RPC.
 	WorkspaceServiceBrowseDirectoryProcedure = "/memoh.workspace.v1.WorkspaceService/BrowseDirectory"
+	// WorkspaceServiceListWorkspaceScriptsProcedure is the procedure name of the WorkspaceService's
+	// ListWorkspaceScripts RPC.
+	WorkspaceServiceListWorkspaceScriptsProcedure = "/memoh.workspace.v1.WorkspaceService/ListWorkspaceScripts"
+	// WorkspaceServiceUpsertWorkspaceScriptProcedure is the procedure name of the WorkspaceService's
+	// UpsertWorkspaceScript RPC.
+	WorkspaceServiceUpsertWorkspaceScriptProcedure = "/memoh.workspace.v1.WorkspaceService/UpsertWorkspaceScript"
+	// WorkspaceServiceDeleteWorkspaceScriptProcedure is the procedure name of the WorkspaceService's
+	// DeleteWorkspaceScript RPC.
+	WorkspaceServiceDeleteWorkspaceScriptProcedure = "/memoh.workspace.v1.WorkspaceService/DeleteWorkspaceScript"
+	// WorkspaceServiceRefreshWorkspaceExecutorsProcedure is the procedure name of the
+	// WorkspaceService's RefreshWorkspaceExecutors RPC.
+	WorkspaceServiceRefreshWorkspaceExecutorsProcedure = "/memoh.workspace.v1.WorkspaceService/RefreshWorkspaceExecutors"
 	// MachineCredentialServiceIssueWorkspaceCredentialProcedure is the procedure name of the
 	// MachineCredentialService's IssueWorkspaceCredential RPC.
 	MachineCredentialServiceIssueWorkspaceCredentialProcedure = "/memoh.workspace.v1.MachineCredentialService/IssueWorkspaceCredential"
@@ -121,6 +133,35 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	workspaceServiceListWorkspaceScriptsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("ListWorkspaceScripts"),
+			Procedure:        WorkspaceServiceListWorkspaceScriptsProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	workspaceServiceUpsertWorkspaceScriptSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("UpsertWorkspaceScript"),
+			Procedure:  WorkspaceServiceUpsertWorkspaceScriptProcedure,
+		}
+	})
+	workspaceServiceDeleteWorkspaceScriptSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("DeleteWorkspaceScript"),
+			Procedure:  WorkspaceServiceDeleteWorkspaceScriptProcedure,
+		}
+	})
+	workspaceServiceRefreshWorkspaceExecutorsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService").Methods().ByName("RefreshWorkspaceExecutors"),
+			Procedure:  WorkspaceServiceRefreshWorkspaceExecutorsProcedure,
+		}
+	})
 )
 
 // WorkspaceServiceClient is a client for the memoh.workspace.v1.WorkspaceService service.
@@ -139,6 +180,14 @@ type WorkspaceServiceClient interface {
 	ListWorkspaces(context.Context, *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error)
 	// BrowseDirectory lists subdirectories on an online workspace with file access.
 	BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error)
+	// ListWorkspaceScripts returns detected builtin executors and registered custom scripts.
+	ListWorkspaceScripts(context.Context, *v1.ListWorkspaceScriptsRequest) (*v1.ListWorkspaceScriptsResponse, error)
+	// UpsertWorkspaceScript registers or updates a derived custom script for a workspace.
+	UpsertWorkspaceScript(context.Context, *v1.UpsertWorkspaceScriptRequest) (*v1.UpsertWorkspaceScriptResponse, error)
+	// DeleteWorkspaceScript removes a derived custom script from a workspace.
+	DeleteWorkspaceScript(context.Context, *v1.DeleteWorkspaceScriptRequest) (*v1.DeleteWorkspaceScriptResponse, error)
+	// RefreshWorkspaceExecutors asks an online workspace daemon to re-probe builtin executors.
+	RefreshWorkspaceExecutors(context.Context, *v1.RefreshWorkspaceExecutorsRequest) (*v1.RefreshWorkspaceExecutorsResponse, error)
 }
 
 // NewWorkspaceServiceClient constructs a client for the memoh.workspace.v1.WorkspaceService
@@ -163,6 +212,14 @@ type WorkspaceServiceHandler interface {
 	ListWorkspaces(context.Context, *v1.ListWorkspacesRequest) (*v1.ListWorkspacesResponse, error)
 	// BrowseDirectory lists subdirectories on an online workspace with file access.
 	BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error)
+	// ListWorkspaceScripts returns detected builtin executors and registered custom scripts.
+	ListWorkspaceScripts(context.Context, *v1.ListWorkspaceScriptsRequest) (*v1.ListWorkspaceScriptsResponse, error)
+	// UpsertWorkspaceScript registers or updates a derived custom script for a workspace.
+	UpsertWorkspaceScript(context.Context, *v1.UpsertWorkspaceScriptRequest) (*v1.UpsertWorkspaceScriptResponse, error)
+	// DeleteWorkspaceScript removes a derived custom script from a workspace.
+	DeleteWorkspaceScript(context.Context, *v1.DeleteWorkspaceScriptRequest) (*v1.DeleteWorkspaceScriptResponse, error)
+	// RefreshWorkspaceExecutors asks an online workspace daemon to re-probe builtin executors.
+	RefreshWorkspaceExecutors(context.Context, *v1.RefreshWorkspaceExecutorsRequest) (*v1.RefreshWorkspaceExecutorsResponse, error)
 }
 
 // RegisterWorkspaceServiceHandler registers svc as the memoh.workspace.v1.WorkspaceService
@@ -178,6 +235,10 @@ func RegisterWorkspaceServiceHandler(server *connect.Server, svc WorkspaceServic
 		connect.Method{Spec: workspaceServiceGetWorkspaceSpec(), Handler: adapter.getWorkspace},
 		connect.Method{Spec: workspaceServiceListWorkspacesSpec(), Handler: adapter.listWorkspaces},
 		connect.Method{Spec: workspaceServiceBrowseDirectorySpec(), Handler: adapter.browseDirectory},
+		connect.Method{Spec: workspaceServiceListWorkspaceScriptsSpec(), Handler: adapter.listWorkspaceScripts},
+		connect.Method{Spec: workspaceServiceUpsertWorkspaceScriptSpec(), Handler: adapter.upsertWorkspaceScript},
+		connect.Method{Spec: workspaceServiceDeleteWorkspaceScriptSpec(), Handler: adapter.deleteWorkspaceScript},
+		connect.Method{Spec: workspaceServiceRefreshWorkspaceExecutorsSpec(), Handler: adapter.refreshWorkspaceExecutors},
 	)
 }
 
@@ -214,6 +275,22 @@ func (UnimplementedWorkspaceServiceHandler) ListWorkspaces(context.Context, *v1.
 
 func (UnimplementedWorkspaceServiceHandler) BrowseDirectory(context.Context, *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.BrowseDirectory is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) ListWorkspaceScripts(context.Context, *v1.ListWorkspaceScriptsRequest) (*v1.ListWorkspaceScriptsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.ListWorkspaceScripts is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) UpsertWorkspaceScript(context.Context, *v1.UpsertWorkspaceScriptRequest) (*v1.UpsertWorkspaceScriptResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.UpsertWorkspaceScript is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) DeleteWorkspaceScript(context.Context, *v1.DeleteWorkspaceScriptRequest) (*v1.DeleteWorkspaceScriptResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.DeleteWorkspaceScript is not implemented")
+}
+
+func (UnimplementedWorkspaceServiceHandler) RefreshWorkspaceExecutors(context.Context, *v1.RefreshWorkspaceExecutorsRequest) (*v1.RefreshWorkspaceExecutorsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceService.RefreshWorkspaceExecutors is not implemented")
 }
 
 type workspaceServiceClient struct {
@@ -279,6 +356,38 @@ func (c *workspaceServiceClient) ListWorkspaces(ctx context.Context, req *v1.Lis
 func (c *workspaceServiceClient) BrowseDirectory(ctx context.Context, req *v1.BrowseDirectoryRequest) (*v1.BrowseDirectoryResponse, error) {
 	var res v1.BrowseDirectoryResponse
 	if err := c.client.CallUnary(ctx, workspaceServiceBrowseDirectorySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) ListWorkspaceScripts(ctx context.Context, req *v1.ListWorkspaceScriptsRequest) (*v1.ListWorkspaceScriptsResponse, error) {
+	var res v1.ListWorkspaceScriptsResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceListWorkspaceScriptsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) UpsertWorkspaceScript(ctx context.Context, req *v1.UpsertWorkspaceScriptRequest) (*v1.UpsertWorkspaceScriptResponse, error) {
+	var res v1.UpsertWorkspaceScriptResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceUpsertWorkspaceScriptSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) DeleteWorkspaceScript(ctx context.Context, req *v1.DeleteWorkspaceScriptRequest) (*v1.DeleteWorkspaceScriptResponse, error) {
+	var res v1.DeleteWorkspaceScriptResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceDeleteWorkspaceScriptSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceServiceClient) RefreshWorkspaceExecutors(ctx context.Context, req *v1.RefreshWorkspaceExecutorsRequest) (*v1.RefreshWorkspaceExecutorsResponse, error) {
+	var res v1.RefreshWorkspaceExecutorsResponse
+	if err := c.client.CallUnary(ctx, workspaceServiceRefreshWorkspaceExecutorsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -376,6 +485,54 @@ func (h workspaceServiceHandler) browseDirectory(ctx context.Context, _ connect.
 		return err
 	}
 	res, err := h.svc.BrowseDirectory(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) listWorkspaceScripts(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListWorkspaceScriptsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListWorkspaceScripts(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) upsertWorkspaceScript(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpsertWorkspaceScriptRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpsertWorkspaceScript(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) deleteWorkspaceScript(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteWorkspaceScriptRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteWorkspaceScript(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceServiceHandler) refreshWorkspaceExecutors(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RefreshWorkspaceExecutorsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RefreshWorkspaceExecutors(ctx, &req)
 	if err != nil {
 		return err
 	}

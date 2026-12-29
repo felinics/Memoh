@@ -166,7 +166,7 @@ func startExecutionTool(caps public.WorkspaceCapabilities, nameProperty, maxToke
 	defaultStart := strconv.FormatInt(authority.DefaultStartYieldMS, 10)
 	maxStart := strconv.FormatInt(authority.MaxStartYieldMS, 10)
 	maxStartSec := strconv.FormatInt(authority.MaxStartTimeoutSeconds, 10)
-	description := "Starts a command or script in a PTY under the selected `interpreter` (defaulting to the workspace shell; see `<interpreters>` in `<environment_context>`) and assigns an `execution_id` (plus `exited_event_id` for async `await_event`). Waits up to `yield_time_ms` ms (default " + defaultStart + ", max " + maxStart + ", 0 returns immediately) or `timeout` seconds (0.." + maxStartSec + ") without stopping the process. When the script continues running in the background and `notify_on_exit` is true (the default), the session is automatically notified when it finishes; pass `notify_on_exit = false` for daemons or long-lived servers. Output exceeding `max_output_tokens` uses head+tail truncation so trailing errors stay visible."
+	description := "Starts a command or script in a PTY under the selected `executor` / `interpreter` (a builtin interpreter from `<interpreters>` or a derived custom script from `<custom_scripts>` in `<environment_context>`, defaulting to the workspace shell) and assigns an `execution_id` (plus `exited_event_id` for async `await_event`). Waits up to `yield_time_ms` ms (default " + defaultStart + ", max " + maxStart + ", 0 returns immediately) or `timeout` seconds (0.." + maxStartSec + ") without stopping the process. When the script continues running in the background and `notify_on_exit` is true (the default), the session is automatically notified when it finishes; pass `notify_on_exit = false` for daemons or long-lived servers. Output exceeding `max_output_tokens` uses head+tail truncation so trailing errors stay visible."
 	if caps.CLI {
 		description += " " + toolcli.ManagedHint(caps.CanAsk)
 	}
@@ -177,8 +177,9 @@ func startExecutionTool(caps public.WorkspaceCapabilities, nameProperty, maxToke
 			"type":"object",
 			"properties":{
 				"script":{"type":"string","minLength":1,"description":"Nonblank script or command text executed directly by the selected interpreter."},
-				"interpreter":{"type":"string","minLength":1,"maxLength":64,"description":"Interpreter name from <interpreters> in <environment_context> (e.g. bash, zsh, sh, python, node, pwsh, cmd). Defaults to workspace shell."},
-				"shell":{"type":"string","minLength":1,"maxLength":64,"description":"Alias for interpreter."},
+				"executor":{"type":"string","minLength":1,"maxLength":64,"description":"Executor or custom script name from <interpreters> or <custom_scripts> in <environment_context> (e.g. bash, python, node, or a custom script). Defaults to workspace shell."},
+				"interpreter":{"type":"string","minLength":1,"maxLength":64,"description":"Alias for executor."},
+				"shell":{"type":"string","minLength":1,"maxLength":64,"description":"Alias for executor."},
 				"workdir":{"type":"string","minLength":1,"maxLength":4096,"description":"Optional working directory relative to (or inside) the bound workspace directory."},
 				"env":{"type":"object","additionalProperties":{"type":"string"}},
 				"yield_time_ms":{"type":"integer","minimum":0,"maximum":` + maxStart + `,"default":` + defaultStart + `},

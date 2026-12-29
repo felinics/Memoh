@@ -129,6 +129,59 @@ message BrowseDirectoryResponse {
   bool truncated = 4;
 }
 
+// WorkspaceScript describes one custom script derived from a builtin executor.
+message WorkspaceScript {
+  string name = 1;
+  string base_executor = 2;
+  string script = 3;
+  string description = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+}
+
+message ListWorkspaceScriptsRequest {
+  string workspace_id = 1;
+}
+
+message ListWorkspaceScriptsResponse {
+  // Auto-detected builtin script executors available on the host, default first.
+  repeated string builtin_executors = 1;
+  // User-registered custom scripts for this workspace, ordered by name.
+  repeated WorkspaceScript items = 2;
+}
+
+message UpsertWorkspaceScriptRequest {
+  string workspace_id = 1;
+  string name = 2;
+  string base_executor = 3;
+  string script = 4;
+  string description = 5;
+  // When true, rejects creation if a custom script with the same name already exists.
+  bool create_only = 6;
+  // When true, rejects the request if no custom script with this name exists.
+  bool update_only = 7;
+}
+
+message UpsertWorkspaceScriptResponse {
+  WorkspaceScript script = 1;
+}
+
+message DeleteWorkspaceScriptRequest {
+  string workspace_id = 1;
+  string name = 2;
+}
+
+message DeleteWorkspaceScriptResponse {}
+
+message RefreshWorkspaceExecutorsRequest {
+  string workspace_id = 1;
+}
+
+message RefreshWorkspaceExecutorsResponse {
+  repeated string builtin_executors = 1;
+  repeated WorkspaceScript items = 2;
+}
+
 service WorkspaceService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
@@ -197,6 +250,43 @@ service WorkspaceService {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
+      permission: "workspace:use"
+    };
+  }
+  // ListWorkspaceScripts returns detected builtin executors and registered custom scripts.
+  rpc ListWorkspaceScripts(ListWorkspaceScriptsRequest) returns (ListWorkspaceScriptsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+  // UpsertWorkspaceScript registers or updates a derived custom script for a workspace.
+  rpc UpsertWorkspaceScript(UpsertWorkspaceScriptRequest) returns (UpsertWorkspaceScriptResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+  // DeleteWorkspaceScript removes a derived custom script from a workspace.
+  rpc DeleteWorkspaceScript(DeleteWorkspaceScriptRequest) returns (DeleteWorkspaceScriptResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
+  }
+  // RefreshWorkspaceExecutors asks an online workspace daemon to re-probe builtin executors.
+  rpc RefreshWorkspaceExecutors(RefreshWorkspaceExecutorsRequest) returns (RefreshWorkspaceExecutorsResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
       permission: "workspace:use"
     };
   }

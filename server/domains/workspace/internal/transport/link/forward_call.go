@@ -38,10 +38,11 @@ type holderPayload interface {
 }
 
 type (
-	holderProbe  struct{}
-	holderKill   struct{}
-	holderInput  process.WriteRequest
-	holderOutput process.ReadOutputRequest
+	holderProbe            struct{}
+	holderRefreshExecutors struct{}
+	holderKill             struct{}
+	holderInput            process.WriteRequest
+	holderOutput           process.ReadOutputRequest
 )
 
 type holderFile struct {
@@ -227,7 +228,7 @@ func (call holderCall) valid(start uint64) bool {
 		return false
 	}
 	switch p := call.Payload.(type) {
-	case holderProbe:
+	case holderProbe, holderRefreshExecutors:
 		return call.Execution.IsZero() && call.ProcessBoot == 0
 	case holderFile:
 		return call.validFile(p)

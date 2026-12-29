@@ -203,7 +203,7 @@ func TestExecutionToolSchemas(t *testing.T) {
 		required   []string
 		properties int
 	}{
-		{domain.PendingCallKindStartExecution, 0, 300000, []string{"script", "name"}, 10},
+		{domain.PendingCallKindStartExecution, 0, 300000, []string{"script", "name"}, 11},
 		{domain.PendingCallKindAwaitEvent, 1, 300000, []string{"message"}, 7},
 		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id", "name"}, 4},
 		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "data", "name"}, 3},

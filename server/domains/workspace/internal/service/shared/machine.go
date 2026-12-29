@@ -44,6 +44,12 @@ type MachineDiscovery interface {
 	Machines(context.Context, uuid.UUID, []public.WorkspaceID) map[public.WorkspaceID]Machine
 }
 
+// ExecutorRefresher is an optional discovery capability that asks an online
+// daemon to re-probe its available builtin script executors.
+type ExecutorRefresher interface {
+	RefreshExecutors(context.Context, uuid.UUID, public.WorkspaceID) (Machine, error)
+}
+
 // Snapshot binds the negotiated environment to this exact connection.
 func (r Route) Snapshot(tenant uuid.UUID, id public.WorkspaceID, env public.EnvironmentInfo) Machine {
 	return Machine{

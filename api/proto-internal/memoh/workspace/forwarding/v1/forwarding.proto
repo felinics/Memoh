@@ -98,6 +98,7 @@ message Call {
     string probe_id = 5;
     memoh.workspace.link.v1.Command command = 6;
     memoh.workspace.link.v1.FileSystemRequest file = 7;
+    string refresh_executors_id = 11;
   }
   ClientPatch client_patch = 8;
   // A connector-initiated project scan is read-only and never claims a dispatch.

@@ -32,7 +32,8 @@ const (
 )
 
 var (
-	detectedOnce         sync.Once
+	detectedMu           sync.RWMutex
+	detectedReady        bool
 	detectedInterpreters []InterpreterSpec
 )
 
@@ -72,19 +73,46 @@ func interpreterCandidates(goos string) []interpreterCandidate {
 	}
 }
 
-// DiscoverInterpreters probes the host once and returns available interpreters,
-// ordered with the host's default shell first.
+// DiscoverInterpreters returns cached available interpreters, probing the host
+// on first call and ordering the host's default shell first.
 func DiscoverInterpreters() []InterpreterSpec {
-	detectedOnce.Do(func() {
-		detectedInterpreters = discoverInterpretersFor(runtime.GOOS, os.Getenv, exec.LookPath)
-	})
-	return slices.Clone(detectedInterpreters)
+	detectedMu.RLock()
+	if detectedReady {
+		out := slices.Clone(detectedInterpreters)
+		detectedMu.RUnlock()
+		return out
+	}
+	detectedMu.RUnlock()
+	return RefreshInterpreters()
+}
+
+// RefreshInterpreters re-probes the host for available builtin interpreters,
+// updates the process cache, and returns the freshly detected list.
+func RefreshInterpreters() []InterpreterSpec {
+	found := discoverInterpretersFor(runtime.GOOS, os.Getenv, exec.LookPath)
+	detectedMu.Lock()
+	detectedInterpreters = found
+	detectedReady = true
+	out := slices.Clone(detectedInterpreters)
+	detectedMu.Unlock()
+	return out
 }
 
 // DiscoverInterpreterNames returns the canonical names of available interpreters,
 // ordered with the host's default shell first.
 func DiscoverInterpreterNames() []string {
 	specs := DiscoverInterpreters()
+	names := make([]string, len(specs))
+	for i, s := range specs {
+		names[i] = s.Name
+	}
+	return names
+}
+
+// RefreshInterpreterNames re-probes the host and returns the canonical names of
+// available builtin interpreters, default first.
+func RefreshInterpreterNames() []string {
+	specs := RefreshInterpreters()
 	names := make([]string, len(specs))
 	for i, s := range specs {
 		names[i] = s.Name

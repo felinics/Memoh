@@ -62,6 +62,11 @@ type fakeService struct {
 	issueCredential  credsvc.IssueCredentialInput
 	getCredential    credsvc.GetCredentialInput
 	revokeCredential credsvc.RevokeCredentialInput
+	scriptCatalog    registry.ScriptCatalog
+	upsertScriptIn   registry.UpsertScriptInput
+	upsertScriptOut  domain.WorkspaceScript
+	deletedScript    string
+	refreshedWS      public.WorkspaceID
 }
 
 type processCall struct {
@@ -147,6 +152,39 @@ func (f *fakeService) RevokeCredential(_ context.Context, in credsvc.RevokeCrede
 
 func (f *fakeService) ChangeWorkspace(context.Context, public.WorkspaceID, domain.Change, string) (domain.WorkspaceInfo, error) {
 	return f.workspace, nil
+}
+
+func (f *fakeService) ListWorkspaceScripts(_ context.Context, tenantID uuid.UUID, _ public.WorkspaceID) (registry.ScriptCatalog, error) {
+	f.tenantID = tenantID
+	return f.scriptCatalog, nil
+}
+
+func (f *fakeService) UpsertWorkspaceScript(_ context.Context, in registry.UpsertScriptInput) (domain.WorkspaceScript, error) {
+	f.tenantID = in.TenantID
+	f.upsertScriptIn = in
+	if f.upsertScriptOut.Name != "" {
+		return f.upsertScriptOut, nil
+	}
+	return domain.WorkspaceScript{
+		TenantID:     in.TenantID,
+		WorkspaceID:  in.WorkspaceID,
+		Name:         in.Name,
+		BaseExecutor: in.BaseExecutor,
+		Script:       in.Script,
+		Description:  in.Description,
+	}, nil
+}
+
+func (f *fakeService) DeleteWorkspaceScript(_ context.Context, tenantID uuid.UUID, _ public.WorkspaceID, name string) error {
+	f.tenantID = tenantID
+	f.deletedScript = name
+	return nil
+}
+
+func (f *fakeService) RefreshWorkspaceExecutors(_ context.Context, tenantID uuid.UUID, wsID public.WorkspaceID) (registry.ScriptCatalog, error) {
+	f.tenantID = tenantID
+	f.refreshedWS = wsID
+	return f.scriptCatalog, nil
 }
 
 func (p *processStub) SpawnProcess(ctx context.Context, id public.WorkspaceID, spec public.CommandSpec) (spi.ProcessInfo, error) {

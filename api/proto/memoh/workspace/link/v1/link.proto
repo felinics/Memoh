@@ -92,6 +92,7 @@ message ConnectRequest {
     Heartbeat heartbeat = 6;
     FileSystemReply file_reply = 8;
     AcpEvent acp_event = 10;
+    ProbeExecutorsReply probe_executors_reply = 11;
   }
 }
 
@@ -106,6 +107,7 @@ message ConnectResponse {
     FileSystemRequest file_request = 10;
     UpgradeRequired upgrade_required = 12;
     AcpRequest acp_request = 13;
+    ProbeExecutorsRequest probe_executors = 14;
   }
 }
 
@@ -352,4 +354,15 @@ message AcpEvent {
     AcpLine line = 4;
     AcpExited exited = 5;
   }
+}
+
+// ProbeExecutorsRequest asks a connected daemon to re-probe available builtin script executors.
+message ProbeExecutorsRequest {
+  string request_id = 1;
+}
+
+// ProbeExecutorsReply reports freshly probed builtin script executors, default first.
+message ProbeExecutorsReply {
+  string request_id = 1;
+  repeated string interpreters = 2;
 }

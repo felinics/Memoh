@@ -48,6 +48,21 @@ message Capabilities {
   bool can_read_providers = 15;
   bool can_write_providers = 16;
   repeated string interpreters = 17;
+  repeated string custom_scripts = 18;
+  WorkspaceCatalog catalog = 19;
+}
+
+message WorkspaceCatalog {
+  repeated WorkspaceCatalogEntry entries = 1;
+}
+
+message WorkspaceCatalogEntry {
+  string id = 1;
+  string name = 2;
+  string availability = 3;
+  bool current = 4;
+  repeated string executors = 5;
+  repeated string custom_scripts = 6;
 }
 
 message WorkspaceContext {

@@ -65,7 +65,15 @@ func TestWorkspaceOperationsCapabilities(t *testing.T) {
 		{Source: "rev-2:conn-1", Project: &sessionpub.WorkspaceContext{Cwd: "/repo", Incomplete: true}},
 		{
 			Source: "rev-2:conn-1", Directory: "app", Name: "devbox", Shell: "zsh", CLI: true,
-			CanStart: true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true,
+			Interpreters:  "zsh,python",
+			CustomScripts: "pgsql",
+			CanStart:      true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true,
+			Catalog: &sessionpub.WorkspaceCatalog{
+				Workspaces: []sessionpub.WorkspaceCatalogEntry{
+					{ID: "wks_01h455vb4pex5vsknk084sn02q", Name: "devbox", Availability: "online", Current: true, Executors: []string{"zsh", "python"}, CustomScripts: []string{"pgsql"}},
+					{ID: "wks_01h455vb4pex5vsknk084sn02r", Name: "remote", Availability: "offline"},
+				},
+			},
 			Project: &sessionpub.WorkspaceContext{
 				Cwd:          "/repo/app",
 				Instructions: []sessionpub.ProjectInstruction{{Path: "/repo/AGENTS.md", Text: largeEscaped}},

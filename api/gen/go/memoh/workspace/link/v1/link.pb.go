@@ -482,6 +482,7 @@ type ConnectRequest struct {
 	//	*ConnectRequest_Heartbeat
 	//	*ConnectRequest_FileReply
 	//	*ConnectRequest_AcpEvent
+	//	*ConnectRequest_ProbeExecutorsReply
 	Body          isConnectRequest_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -587,6 +588,15 @@ func (x *ConnectRequest) GetAcpEvent() *AcpEvent {
 	return nil
 }
 
+func (x *ConnectRequest) GetProbeExecutorsReply() *ProbeExecutorsReply {
+	if x != nil {
+		if x, ok := x.Body.(*ConnectRequest_ProbeExecutorsReply); ok {
+			return x.ProbeExecutorsReply
+		}
+	}
+	return nil
+}
+
 type isConnectRequest_Body interface {
 	isConnectRequest_Body()
 }
@@ -619,6 +629,10 @@ type ConnectRequest_AcpEvent struct {
 	AcpEvent *AcpEvent `protobuf:"bytes,10,opt,name=acp_event,json=acpEvent,proto3,oneof"`
 }
 
+type ConnectRequest_ProbeExecutorsReply struct {
+	ProbeExecutorsReply *ProbeExecutorsReply `protobuf:"bytes,11,opt,name=probe_executors_reply,json=probeExecutorsReply,proto3,oneof"`
+}
+
 func (*ConnectRequest_Handshake) isConnectRequest_Body() {}
 
 func (*ConnectRequest_Hello) isConnectRequest_Body() {}
@@ -633,6 +647,8 @@ func (*ConnectRequest_FileReply) isConnectRequest_Body() {}
 
 func (*ConnectRequest_AcpEvent) isConnectRequest_Body() {}
 
+func (*ConnectRequest_ProbeExecutorsReply) isConnectRequest_Body() {}
+
 type ConnectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Body:
@@ -644,6 +660,7 @@ type ConnectResponse struct {
 	//	*ConnectResponse_FileRequest
 	//	*ConnectResponse_UpgradeRequired
 	//	*ConnectResponse_AcpRequest
+	//	*ConnectResponse_ProbeExecutors
 	Body          isConnectResponse_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -749,6 +766,15 @@ func (x *ConnectResponse) GetAcpRequest() *AcpRequest {
 	return nil
 }
 
+func (x *ConnectResponse) GetProbeExecutors() *ProbeExecutorsRequest {
+	if x != nil {
+		if x, ok := x.Body.(*ConnectResponse_ProbeExecutors); ok {
+			return x.ProbeExecutors
+		}
+	}
+	return nil
+}
+
 type isConnectResponse_Body interface {
 	isConnectResponse_Body()
 }
@@ -781,6 +807,10 @@ type ConnectResponse_AcpRequest struct {
 	AcpRequest *AcpRequest `protobuf:"bytes,13,opt,name=acp_request,json=acpRequest,proto3,oneof"`
 }
 
+type ConnectResponse_ProbeExecutors struct {
+	ProbeExecutors *ProbeExecutorsRequest `protobuf:"bytes,14,opt,name=probe_executors,json=probeExecutors,proto3,oneof"`
+}
+
 func (*ConnectResponse_Welcome) isConnectResponse_Body() {}
 
 func (*ConnectResponse_Command) isConnectResponse_Body() {}
@@ -794,6 +824,8 @@ func (*ConnectResponse_FileRequest) isConnectResponse_Body() {}
 func (*ConnectResponse_UpgradeRequired) isConnectResponse_Body() {}
 
 func (*ConnectResponse_AcpRequest) isConnectResponse_Body() {}
+
+func (*ConnectResponse_ProbeExecutors) isConnectResponse_Body() {}
 
 // Replaces Welcome or a heartbeat reply on an outdated user machine Link.
 // The client chooses its own trusted source and only upgrades to a newer build.
@@ -2405,6 +2437,104 @@ func (*AcpEvent_Line) isAcpEvent_Body() {}
 
 func (*AcpEvent_Exited) isAcpEvent_Body() {}
 
+// ProbeExecutorsRequest asks a connected daemon to re-probe available builtin script executors.
+type ProbeExecutorsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeExecutorsRequest) Reset() {
+	*x = ProbeExecutorsRequest{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeExecutorsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeExecutorsRequest) ProtoMessage() {}
+
+func (x *ProbeExecutorsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeExecutorsRequest.ProtoReflect.Descriptor instead.
+func (*ProbeExecutorsRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ProbeExecutorsRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// ProbeExecutorsReply reports freshly probed builtin script executors, default first.
+type ProbeExecutorsReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Interpreters  []string               `protobuf:"bytes,2,rep,name=interpreters,proto3" json:"interpreters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProbeExecutorsReply) Reset() {
+	*x = ProbeExecutorsReply{}
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProbeExecutorsReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProbeExecutorsReply) ProtoMessage() {}
+
+func (x *ProbeExecutorsReply) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_link_v1_link_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProbeExecutorsReply.ProtoReflect.Descriptor instead.
+func (*ProbeExecutorsReply) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_link_v1_link_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *ProbeExecutorsReply) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *ProbeExecutorsReply) GetInterpreters() []string {
+	if x != nil {
+		return x.Interpreters
+	}
+	return nil
+}
+
 var File_memoh_workspace_link_v1_link_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
@@ -2423,7 +2553,7 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\bIdentity\x12'\n" +
 	"\x0finstallation_id\x18\x01 \x01(\tR\x0einstallationId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
-	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\x94\x04\n" +
+	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\"\xf8\x04\n" +
 	"\x0eConnectRequest\x12B\n" +
 	"\thandshake\x18\x01 \x01(\v2\".memoh.workspace.link.v1.HandshakeH\x00R\thandshake\x126\n" +
 	"\x05hello\x18\x02 \x01(\v2\x1e.memoh.workspace.link.v1.HelloH\x00R\x05hello\x12=\n" +
@@ -2433,10 +2563,11 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\n" +
 	"file_reply\x18\b \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\tfileReply\x12@\n" +
 	"\tacp_event\x18\n" +
-	" \x01(\v2!.memoh.workspace.link.v1.AcpEventH\x00R\bacpEventB\x06\n" +
+	" \x01(\v2!.memoh.workspace.link.v1.AcpEventH\x00R\bacpEvent\x12b\n" +
+	"\x15probe_executors_reply\x18\v \x01(\v2,.memoh.workspace.link.v1.ProbeExecutorsReplyH\x00R\x13probeExecutorsReplyB\x06\n" +
 	"\x04bodyJ\x04\b\x05\x10\x06J\x04\b\a\x10\bJ\x04\b\t\x10\n" +
 	"R\x06outputR\n" +
-	"unresolvedR\vcli_request\"\xf4\x04\n" +
+	"unresolvedR\vcli_request\"\xcf\x05\n" +
 	"\x0fConnectResponse\x12<\n" +
 	"\awelcome\x18\x01 \x01(\v2 .memoh.workspace.link.v1.WelcomeH\x00R\awelcome\x12<\n" +
 	"\acommand\x18\x02 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x126\n" +
@@ -2446,7 +2577,8 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	" \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\vfileRequest\x12U\n" +
 	"\x10upgrade_required\x18\f \x01(\v2(.memoh.workspace.link.v1.UpgradeRequiredH\x00R\x0fupgradeRequired\x12F\n" +
 	"\vacp_request\x18\r \x01(\v2#.memoh.workspace.link.v1.AcpRequestH\x00R\n" +
-	"acpRequestB\x06\n" +
+	"acpRequest\x12Y\n" +
+	"\x0fprobe_executors\x18\x0e \x01(\v2..memoh.workspace.link.v1.ProbeExecutorsRequestH\x00R\x0eprobeExecutorsB\x06\n" +
 	"\x04bodyJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\v\x10\fR\tevent_ackR\n" +
 	"output_ackR\fevent_rejectR\vevent_retryR\routput_rejectR\fcli_response\":\n" +
 	"\x0fUpgradeRequired\x12'\n" +
@@ -2568,7 +2700,14 @@ const file_memoh_workspace_link_v1_link_proto_rawDesc = "" +
 	"\x03ack\x18\x03 \x01(\v2\x1f.memoh.workspace.link.v1.AcpAckH\x00R\x03ack\x126\n" +
 	"\x04line\x18\x04 \x01(\v2 .memoh.workspace.link.v1.AcpLineH\x00R\x04line\x12<\n" +
 	"\x06exited\x18\x05 \x01(\v2\".memoh.workspace.link.v1.AcpExitedH\x00R\x06exitedB\x06\n" +
-	"\x04body*\xbd\x01\n" +
+	"\x04body\"6\n" +
+	"\x15ProbeExecutorsRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"X\n" +
+	"\x13ProbeExecutorsReply\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\"\n" +
+	"\finterpreters\x18\x02 \x03(\tR\finterpreters*\xbd\x01\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19PROTOCOL_VERSION_TERMINAL\x10\b\"\x04\b\x01\x10\a* PROTOCOL_VERSION_WAIT_FOR_VIEWER*\"PROTOCOL_VERSION_SINGLE_CONTROLLER*\x1dPROTOCOL_VERSION_EXECUTION_ID*\xe9\x02\n" +
@@ -2617,42 +2756,44 @@ func file_memoh_workspace_link_v1_link_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_workspace_link_v1_link_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_memoh_workspace_link_v1_link_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_memoh_workspace_link_v1_link_proto_goTypes = []any{
-	(ProtocolVersion)(0),        // 0: memoh.workspace.link.v1.ProtocolVersion
-	(ReplyStatus)(0),            // 1: memoh.workspace.link.v1.ReplyStatus
-	(ResultKind)(0),             // 2: memoh.workspace.link.v1.ResultKind
-	(CloseReason)(0),            // 3: memoh.workspace.link.v1.CloseReason
-	(*GetIdentityRequest)(nil),  // 4: memoh.workspace.link.v1.GetIdentityRequest
-	(*GetIdentityResponse)(nil), // 5: memoh.workspace.link.v1.GetIdentityResponse
-	(*Identity)(nil),            // 6: memoh.workspace.link.v1.Identity
-	(*ConnectRequest)(nil),      // 7: memoh.workspace.link.v1.ConnectRequest
-	(*ConnectResponse)(nil),     // 8: memoh.workspace.link.v1.ConnectResponse
-	(*UpgradeRequired)(nil),     // 9: memoh.workspace.link.v1.UpgradeRequired
-	(*Heartbeat)(nil),           // 10: memoh.workspace.link.v1.Heartbeat
-	(*Handshake)(nil),           // 11: memoh.workspace.link.v1.Handshake
-	(*Welcome)(nil),             // 12: memoh.workspace.link.v1.Welcome
-	(*Hello)(nil),               // 13: memoh.workspace.link.v1.Hello
-	(*Command)(nil),             // 14: memoh.workspace.link.v1.Command
-	(*SpawnSpec)(nil),           // 15: memoh.workspace.link.v1.SpawnSpec
-	(*SpawnCommand)(nil),        // 16: memoh.workspace.link.v1.SpawnCommand
-	(*KillCommand)(nil),         // 17: memoh.workspace.link.v1.KillCommand
-	(*ReadOutputCommand)(nil),   // 18: memoh.workspace.link.v1.ReadOutputCommand
-	(*WriteStdinCommand)(nil),   // 19: memoh.workspace.link.v1.WriteStdinCommand
-	(*OutputRange)(nil),         // 20: memoh.workspace.link.v1.OutputRange
-	(*CommandReply)(nil),        // 21: memoh.workspace.link.v1.CommandReply
-	(*FinalEvent)(nil),          // 22: memoh.workspace.link.v1.FinalEvent
-	(*Close)(nil),               // 23: memoh.workspace.link.v1.Close
-	(*AcpOpen)(nil),             // 24: memoh.workspace.link.v1.AcpOpen
-	(*AcpSend)(nil),             // 25: memoh.workspace.link.v1.AcpSend
-	(*AcpClose)(nil),            // 26: memoh.workspace.link.v1.AcpClose
-	(*AcpRequest)(nil),          // 27: memoh.workspace.link.v1.AcpRequest
-	(*AcpAck)(nil),              // 28: memoh.workspace.link.v1.AcpAck
-	(*AcpLine)(nil),             // 29: memoh.workspace.link.v1.AcpLine
-	(*AcpExited)(nil),           // 30: memoh.workspace.link.v1.AcpExited
-	(*AcpEvent)(nil),            // 31: memoh.workspace.link.v1.AcpEvent
-	(*FileSystemReply)(nil),     // 32: memoh.workspace.link.v1.FileSystemReply
-	(*FileSystemRequest)(nil),   // 33: memoh.workspace.link.v1.FileSystemRequest
+	(ProtocolVersion)(0),          // 0: memoh.workspace.link.v1.ProtocolVersion
+	(ReplyStatus)(0),              // 1: memoh.workspace.link.v1.ReplyStatus
+	(ResultKind)(0),               // 2: memoh.workspace.link.v1.ResultKind
+	(CloseReason)(0),              // 3: memoh.workspace.link.v1.CloseReason
+	(*GetIdentityRequest)(nil),    // 4: memoh.workspace.link.v1.GetIdentityRequest
+	(*GetIdentityResponse)(nil),   // 5: memoh.workspace.link.v1.GetIdentityResponse
+	(*Identity)(nil),              // 6: memoh.workspace.link.v1.Identity
+	(*ConnectRequest)(nil),        // 7: memoh.workspace.link.v1.ConnectRequest
+	(*ConnectResponse)(nil),       // 8: memoh.workspace.link.v1.ConnectResponse
+	(*UpgradeRequired)(nil),       // 9: memoh.workspace.link.v1.UpgradeRequired
+	(*Heartbeat)(nil),             // 10: memoh.workspace.link.v1.Heartbeat
+	(*Handshake)(nil),             // 11: memoh.workspace.link.v1.Handshake
+	(*Welcome)(nil),               // 12: memoh.workspace.link.v1.Welcome
+	(*Hello)(nil),                 // 13: memoh.workspace.link.v1.Hello
+	(*Command)(nil),               // 14: memoh.workspace.link.v1.Command
+	(*SpawnSpec)(nil),             // 15: memoh.workspace.link.v1.SpawnSpec
+	(*SpawnCommand)(nil),          // 16: memoh.workspace.link.v1.SpawnCommand
+	(*KillCommand)(nil),           // 17: memoh.workspace.link.v1.KillCommand
+	(*ReadOutputCommand)(nil),     // 18: memoh.workspace.link.v1.ReadOutputCommand
+	(*WriteStdinCommand)(nil),     // 19: memoh.workspace.link.v1.WriteStdinCommand
+	(*OutputRange)(nil),           // 20: memoh.workspace.link.v1.OutputRange
+	(*CommandReply)(nil),          // 21: memoh.workspace.link.v1.CommandReply
+	(*FinalEvent)(nil),            // 22: memoh.workspace.link.v1.FinalEvent
+	(*Close)(nil),                 // 23: memoh.workspace.link.v1.Close
+	(*AcpOpen)(nil),               // 24: memoh.workspace.link.v1.AcpOpen
+	(*AcpSend)(nil),               // 25: memoh.workspace.link.v1.AcpSend
+	(*AcpClose)(nil),              // 26: memoh.workspace.link.v1.AcpClose
+	(*AcpRequest)(nil),            // 27: memoh.workspace.link.v1.AcpRequest
+	(*AcpAck)(nil),                // 28: memoh.workspace.link.v1.AcpAck
+	(*AcpLine)(nil),               // 29: memoh.workspace.link.v1.AcpLine
+	(*AcpExited)(nil),             // 30: memoh.workspace.link.v1.AcpExited
+	(*AcpEvent)(nil),              // 31: memoh.workspace.link.v1.AcpEvent
+	(*ProbeExecutorsRequest)(nil), // 32: memoh.workspace.link.v1.ProbeExecutorsRequest
+	(*ProbeExecutorsReply)(nil),   // 33: memoh.workspace.link.v1.ProbeExecutorsReply
+	(*FileSystemReply)(nil),       // 34: memoh.workspace.link.v1.FileSystemReply
+	(*FileSystemRequest)(nil),     // 35: memoh.workspace.link.v1.FileSystemRequest
 }
 var file_memoh_workspace_link_v1_link_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.link.v1.GetIdentityRequest.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
@@ -2663,42 +2804,44 @@ var file_memoh_workspace_link_v1_link_proto_depIdxs = []int32{
 	21, // 5: memoh.workspace.link.v1.ConnectRequest.reply:type_name -> memoh.workspace.link.v1.CommandReply
 	22, // 6: memoh.workspace.link.v1.ConnectRequest.event:type_name -> memoh.workspace.link.v1.FinalEvent
 	10, // 7: memoh.workspace.link.v1.ConnectRequest.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	32, // 8: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
+	34, // 8: memoh.workspace.link.v1.ConnectRequest.file_reply:type_name -> memoh.workspace.link.v1.FileSystemReply
 	31, // 9: memoh.workspace.link.v1.ConnectRequest.acp_event:type_name -> memoh.workspace.link.v1.AcpEvent
-	12, // 10: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
-	14, // 11: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
-	23, // 12: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
-	10, // 13: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
-	33, // 14: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
-	9,  // 15: memoh.workspace.link.v1.ConnectResponse.upgrade_required:type_name -> memoh.workspace.link.v1.UpgradeRequired
-	27, // 16: memoh.workspace.link.v1.ConnectResponse.acp_request:type_name -> memoh.workspace.link.v1.AcpRequest
-	0,  // 17: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	0,  // 18: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
-	6,  // 19: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
-	16, // 20: memoh.workspace.link.v1.Command.spawn:type_name -> memoh.workspace.link.v1.SpawnCommand
-	17, // 21: memoh.workspace.link.v1.Command.kill:type_name -> memoh.workspace.link.v1.KillCommand
-	18, // 22: memoh.workspace.link.v1.Command.read_output:type_name -> memoh.workspace.link.v1.ReadOutputCommand
-	19, // 23: memoh.workspace.link.v1.Command.write_stdin:type_name -> memoh.workspace.link.v1.WriteStdinCommand
-	15, // 24: memoh.workspace.link.v1.SpawnCommand.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
-	1,  // 25: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
-	20, // 26: memoh.workspace.link.v1.CommandReply.range:type_name -> memoh.workspace.link.v1.OutputRange
-	2,  // 27: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
-	3,  // 28: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
-	24, // 29: memoh.workspace.link.v1.AcpRequest.open:type_name -> memoh.workspace.link.v1.AcpOpen
-	25, // 30: memoh.workspace.link.v1.AcpRequest.send:type_name -> memoh.workspace.link.v1.AcpSend
-	26, // 31: memoh.workspace.link.v1.AcpRequest.close:type_name -> memoh.workspace.link.v1.AcpClose
-	28, // 32: memoh.workspace.link.v1.AcpEvent.ack:type_name -> memoh.workspace.link.v1.AcpAck
-	29, // 33: memoh.workspace.link.v1.AcpEvent.line:type_name -> memoh.workspace.link.v1.AcpLine
-	30, // 34: memoh.workspace.link.v1.AcpEvent.exited:type_name -> memoh.workspace.link.v1.AcpExited
-	4,  // 35: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
-	7,  // 36: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
-	5,  // 37: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
-	8,  // 38: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
-	37, // [37:39] is the sub-list for method output_type
-	35, // [35:37] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	33, // 10: memoh.workspace.link.v1.ConnectRequest.probe_executors_reply:type_name -> memoh.workspace.link.v1.ProbeExecutorsReply
+	12, // 11: memoh.workspace.link.v1.ConnectResponse.welcome:type_name -> memoh.workspace.link.v1.Welcome
+	14, // 12: memoh.workspace.link.v1.ConnectResponse.command:type_name -> memoh.workspace.link.v1.Command
+	23, // 13: memoh.workspace.link.v1.ConnectResponse.close:type_name -> memoh.workspace.link.v1.Close
+	10, // 14: memoh.workspace.link.v1.ConnectResponse.heartbeat:type_name -> memoh.workspace.link.v1.Heartbeat
+	35, // 15: memoh.workspace.link.v1.ConnectResponse.file_request:type_name -> memoh.workspace.link.v1.FileSystemRequest
+	9,  // 16: memoh.workspace.link.v1.ConnectResponse.upgrade_required:type_name -> memoh.workspace.link.v1.UpgradeRequired
+	27, // 17: memoh.workspace.link.v1.ConnectResponse.acp_request:type_name -> memoh.workspace.link.v1.AcpRequest
+	32, // 18: memoh.workspace.link.v1.ConnectResponse.probe_executors:type_name -> memoh.workspace.link.v1.ProbeExecutorsRequest
+	0,  // 19: memoh.workspace.link.v1.Handshake.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	0,  // 20: memoh.workspace.link.v1.Welcome.protocol_version:type_name -> memoh.workspace.link.v1.ProtocolVersion
+	6,  // 21: memoh.workspace.link.v1.Welcome.identity:type_name -> memoh.workspace.link.v1.Identity
+	16, // 22: memoh.workspace.link.v1.Command.spawn:type_name -> memoh.workspace.link.v1.SpawnCommand
+	17, // 23: memoh.workspace.link.v1.Command.kill:type_name -> memoh.workspace.link.v1.KillCommand
+	18, // 24: memoh.workspace.link.v1.Command.read_output:type_name -> memoh.workspace.link.v1.ReadOutputCommand
+	19, // 25: memoh.workspace.link.v1.Command.write_stdin:type_name -> memoh.workspace.link.v1.WriteStdinCommand
+	15, // 26: memoh.workspace.link.v1.SpawnCommand.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
+	1,  // 27: memoh.workspace.link.v1.CommandReply.status:type_name -> memoh.workspace.link.v1.ReplyStatus
+	20, // 28: memoh.workspace.link.v1.CommandReply.range:type_name -> memoh.workspace.link.v1.OutputRange
+	2,  // 29: memoh.workspace.link.v1.FinalEvent.result:type_name -> memoh.workspace.link.v1.ResultKind
+	3,  // 30: memoh.workspace.link.v1.Close.reason:type_name -> memoh.workspace.link.v1.CloseReason
+	24, // 31: memoh.workspace.link.v1.AcpRequest.open:type_name -> memoh.workspace.link.v1.AcpOpen
+	25, // 32: memoh.workspace.link.v1.AcpRequest.send:type_name -> memoh.workspace.link.v1.AcpSend
+	26, // 33: memoh.workspace.link.v1.AcpRequest.close:type_name -> memoh.workspace.link.v1.AcpClose
+	28, // 34: memoh.workspace.link.v1.AcpEvent.ack:type_name -> memoh.workspace.link.v1.AcpAck
+	29, // 35: memoh.workspace.link.v1.AcpEvent.line:type_name -> memoh.workspace.link.v1.AcpLine
+	30, // 36: memoh.workspace.link.v1.AcpEvent.exited:type_name -> memoh.workspace.link.v1.AcpExited
+	4,  // 37: memoh.workspace.link.v1.LinkService.GetIdentity:input_type -> memoh.workspace.link.v1.GetIdentityRequest
+	7,  // 38: memoh.workspace.link.v1.LinkService.Connect:input_type -> memoh.workspace.link.v1.ConnectRequest
+	5,  // 39: memoh.workspace.link.v1.LinkService.GetIdentity:output_type -> memoh.workspace.link.v1.GetIdentityResponse
+	8,  // 40: memoh.workspace.link.v1.LinkService.Connect:output_type -> memoh.workspace.link.v1.ConnectResponse
+	39, // [39:41] is the sub-list for method output_type
+	37, // [37:39] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_link_v1_link_proto_init() }
@@ -2715,6 +2858,7 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*ConnectRequest_Heartbeat)(nil),
 		(*ConnectRequest_FileReply)(nil),
 		(*ConnectRequest_AcpEvent)(nil),
+		(*ConnectRequest_ProbeExecutorsReply)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[4].OneofWrappers = []any{
 		(*ConnectResponse_Welcome)(nil),
@@ -2724,6 +2868,7 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 		(*ConnectResponse_FileRequest)(nil),
 		(*ConnectResponse_UpgradeRequired)(nil),
 		(*ConnectResponse_AcpRequest)(nil),
+		(*ConnectResponse_ProbeExecutors)(nil),
 	}
 	file_memoh_workspace_link_v1_link_proto_msgTypes[10].OneofWrappers = []any{
 		(*Command_Spawn)(nil),
@@ -2753,7 +2898,7 @@ func file_memoh_workspace_link_v1_link_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_link_v1_link_proto_rawDesc), len(file_memoh_workspace_link_v1_link_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   28,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

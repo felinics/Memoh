@@ -14,11 +14,12 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-func (holderProbe) replyScope() string  { return "probe" }
-func (holderKill) replyScope() string   { return "kill" }
-func (holderInput) replyScope() string  { return "input" }
-func (holderOutput) replyScope() string { return "read_output" }
-func (p holderFile) replyScope() string { return "file:" + string(p.Request.Action) }
+func (holderProbe) replyScope() string            { return "probe" }
+func (holderRefreshExecutors) replyScope() string { return "refresh_executors" }
+func (holderKill) replyScope() string             { return "kill" }
+func (holderInput) replyScope() string            { return "input" }
+func (holderOutput) replyScope() string           { return "read_output" }
+func (p holderFile) replyScope() string           { return "file:" + string(p.Request.Action) }
 
 func (call holderCall) replyBinding(binding string) string {
 	a := call.Access
@@ -57,7 +58,7 @@ func sealReply(keys *crypto.Keyring, call holderCall, reply holderReply, binding
 func (call holderCall) successReply(reply holderReply) (*forwardingv1.Reply, error) {
 	var body forwardingv1.Reply
 	switch p := call.Payload.(type) {
-	case holderProbe:
+	case holderProbe, holderRefreshExecutors:
 		e := reply.Environment
 		if e.Availability != public.Online {
 			return nil, process.ErrCommandUnreadable
@@ -140,7 +141,9 @@ func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error
 		reply.Status = result.Failure
 	case *forwardingv1.Reply_Environment:
 		e := result.Environment
-		if _, ok := call.Payload.(holderProbe); !ok || e.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
+		_, isProbe := call.Payload.(holderProbe)
+		_, isRefresh := call.Payload.(holderRefreshExecutors)
+		if (!isProbe && !isRefresh) || e.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
 			return holderReply{}, process.ErrCommandUnreadable
 		}
 		reply.Environment = public.EnvironmentInfo{

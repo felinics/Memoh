@@ -18,6 +18,7 @@ import (
 var (
 	documentText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	fieldText    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", "&#10;", "\r", "&#13;")
+	attrText     = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "\n", "&#10;", "\r", "&#13;")
 )
 
 // All HTTP providers consume the same text through their native system field.
@@ -38,7 +39,7 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
 	if view.Cwd.EnvironmentID == "" {
-		s.writeEnvironmentContext(&b, "", "", nil, false, view.SessionName, false)
+		s.writeEnvironmentContext(&b, "", "", nil, nil, nil, false, view.SessionName, false)
 		return b.String()
 	}
 	label := fieldText.Replace(w.Name)
@@ -55,11 +56,19 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 			writeInstructions(&b, label, p.Instructions)
 		}
 	}
-	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
+	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
 	return b.String()
 }
 
-func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd string, interpreters []string, canRun bool, sessionName string, incomplete bool) {
+func (s *step) writeEnvironmentContext(
+	b *strings.Builder,
+	label, cwd string,
+	interpreters, customScripts []string,
+	catalog *public.WorkspaceCatalog,
+	canRun bool,
+	sessionName string,
+	incomplete bool,
+) {
 	b.WriteString("\n\n<environment_context>\n")
 	if label != "" {
 		fmt.Fprintf(b, "  <cwd>%s:%s</cwd>\n", label, fieldText.Replace(cwd))
@@ -71,6 +80,16 @@ func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd string, in
 		}
 		b.WriteString("  </interpreters>\n")
 	}
+	if canRun && len(customScripts) > 0 {
+		b.WriteString("  <custom_scripts>\n")
+		for _, name := range customScripts {
+			fmt.Fprintf(b, "    <script>%s</script>\n", fieldText.Replace(name))
+		}
+		b.WriteString("  </custom_scripts>\n")
+	}
+	if canRun && catalog != nil && len(catalog.Workspaces) > 0 {
+		writeWorkspaceCatalog(b, catalog.Workspaces)
+	}
 	now := s.currentTime()
 	fmt.Fprintf(b, "  <current_date>%s</current_date>\n", now.Format(time.DateOnly))
 	fmt.Fprintf(b, "  <timezone>%s</timezone>\n", fieldText.Replace(timezoneName(now)))
@@ -81,6 +100,41 @@ func (s *step) writeEnvironmentContext(b *strings.Builder, label, cwd string, in
 		b.WriteString("  <notice>Project context is incomplete. Missing entries do not imply that files are absent.</notice>\n")
 	}
 	b.WriteString("</environment_context>")
+}
+
+func writeWorkspaceCatalog(b *strings.Builder, workspaces []public.WorkspaceCatalogEntry) {
+	b.WriteString("  <available_workspaces>\n")
+	for _, ws := range workspaces {
+		name := attrText.Replace(ws.Name)
+		if name == "" {
+			name = "Unknown"
+		}
+		avail := attrText.Replace(ws.Availability)
+		if avail == "" {
+			avail = "unknown"
+		}
+		if ws.Current {
+			fmt.Fprintf(b, "    <workspace id=\"%s\" name=\"%s\" status=\"%s\" current=\"true\">\n", attrText.Replace(ws.ID), name, avail)
+		} else {
+			fmt.Fprintf(b, "    <workspace id=\"%s\" name=\"%s\" status=\"%s\">\n", attrText.Replace(ws.ID), name, avail)
+		}
+		if len(ws.Executors) > 0 {
+			execs := make([]string, len(ws.Executors))
+			for i, ex := range ws.Executors {
+				execs[i] = fieldText.Replace(ex)
+			}
+			fmt.Fprintf(b, "      <executors>%s</executors>\n", strings.Join(execs, ", "))
+		}
+		if len(ws.CustomScripts) > 0 {
+			customs := make([]string, len(ws.CustomScripts))
+			for i, cs := range ws.CustomScripts {
+				customs[i] = fieldText.Replace(cs)
+			}
+			fmt.Fprintf(b, "      <custom_scripts>%s</custom_scripts>\n", strings.Join(customs, ", "))
+		}
+		b.WriteString("    </workspace>\n")
+	}
+	b.WriteString("  </available_workspaces>\n")
 }
 
 func (s *step) currentTime() time.Time {

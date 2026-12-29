@@ -24,6 +24,8 @@ func sealCall(keys *crypto.Keyring, call holderCall, workspace public.WorkspaceI
 	switch p := call.Payload.(type) {
 	case holderProbe:
 		body.Operation = &forwardingv1.Call_ProbeId{ProbeId: call.ID.String()}
+	case holderRefreshExecutors:
+		body.Operation = &forwardingv1.Call_RefreshExecutorsId{RefreshExecutorsId: call.ID.String()}
 	case holderFile:
 		file, err := encodeFileRequest(p.Request)
 		if err != nil {
@@ -83,29 +85,40 @@ func openCall(keys *crypto.Keyring, sealed *forwardingv1.Sealed, workspace publi
 	if (body.GetClientPatch() != nil || body.GetToolRead() || body.GetContextRead()) && body.GetFile() == nil {
 		return holderCall{}, process.ErrCommandUnreadable
 	}
-	var id string
-	switch op := body.GetOperation().(type) {
-	case *forwardingv1.Call_ProbeId:
-		id, call.Payload = op.ProbeId, holderProbe{}
-	case *forwardingv1.Call_File:
-		id = op.File.GetId()
-		call.Payload = decodeHolderFile(&body, access, workspace)
-	case *forwardingv1.Call_Command:
-		id = op.Command.GetId()
-		call.Execution, err = public.ParseExecutionID(op.Command.GetExecutionId())
-		if err != nil {
-			return holderCall{}, process.ErrCommandUnreadable
-		}
-		call.ProcessBoot = op.Command.GetStartSequence()
-		call.Payload = decodeHolderCommand(op.Command)
-	default:
-		return holderCall{}, process.ErrCommandUnreadable
+	id, err := decodeCallOperation(&body, access, workspace, &call)
+	if err != nil {
+		return holderCall{}, err
 	}
 	call.ID, err = uuid.Parse(id)
 	if err != nil || call.ID == uuid.Nil() || !call.valid(call.ProcessBoot) {
 		return holderCall{}, process.ErrCommandUnreadable
 	}
 	return call, nil
+}
+
+func decodeCallOperation(body *forwardingv1.Call, access shared.ForwardAccess, workspace public.WorkspaceID, call *holderCall) (string, error) {
+	switch op := body.GetOperation().(type) {
+	case *forwardingv1.Call_ProbeId:
+		call.Payload = holderProbe{}
+		return op.ProbeId, nil
+	case *forwardingv1.Call_RefreshExecutorsId:
+		call.Payload = holderRefreshExecutors{}
+		return op.RefreshExecutorsId, nil
+	case *forwardingv1.Call_File:
+		call.Payload = decodeHolderFile(body, access, workspace)
+		return op.File.GetId(), nil
+	case *forwardingv1.Call_Command:
+		execID, err := public.ParseExecutionID(op.Command.GetExecutionId())
+		if err != nil {
+			return "", process.ErrCommandUnreadable
+		}
+		call.Execution = execID
+		call.ProcessBoot = op.Command.GetStartSequence()
+		call.Payload = decodeHolderCommand(op.Command)
+		return op.Command.GetId(), nil
+	default:
+		return "", process.ErrCommandUnreadable
+	}
 }
 
 func decodeCallAccess(body *forwardingv1.Call) (shared.ForwardAccess, error) {

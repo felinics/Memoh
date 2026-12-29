@@ -71,6 +71,7 @@ type outputRequest struct {
 type rawStartArgs struct {
 	Script          string              `json:"script"`
 	Interpreter     *string             `json:"interpreter"`
+	Executor        *string             `json:"executor"`
 	Shell           *string             `json:"shell"`
 	Workdir         *string             `json:"workdir"`
 	Env             *map[string]*string `json:"env"`
@@ -100,7 +101,7 @@ func ParseStart(raw jsontext.Value) (StartArgs, error) {
 	if err != nil {
 		return StartArgs{}, errors.New("invalid spawn_script arguments")
 	}
-	interpreter, err := resolveStartInterpreter(*args.Interpreter, *args.Shell)
+	interpreter, err := resolveStartInterpreter(*args.Interpreter, *args.Executor, *args.Shell)
 	if err != nil {
 		return StartArgs{}, err
 	}
@@ -131,6 +132,7 @@ func decodeRawStartArgs(raw jsontext.Value) (rawStartArgs, error) {
 	var defaultEnv map[string]*string
 	args := rawStartArgs{
 		Interpreter:     new(string),
+		Executor:        new(string),
 		Shell:           new(string),
 		Workdir:         new(string),
 		Env:             &defaultEnv,
@@ -148,6 +150,7 @@ func decodeRawStartArgs(raw jsontext.Value) (rawStartArgs, error) {
 func validRawStartStrings(args rawStartArgs) bool {
 	return strings.TrimSpace(args.Script) != "" && !strings.ContainsRune(args.Script, 0) &&
 		validOptionalString(args.Interpreter, 64) &&
+		validOptionalString(args.Executor, 64) &&
 		validOptionalString(args.Shell, 64) &&
 		validOptionalString(args.Workdir, 4096) &&
 		validOptionalString(args.Name, 0) &&
@@ -168,16 +171,19 @@ func validRawStartNumbers(args rawStartArgs) bool {
 		args.MaxOutputTokens != nil && *args.MaxOutputTokens >= 1
 }
 
-func resolveStartInterpreter(rawInterpreter, rawShell string) (string, error) {
-	interpreter := strings.TrimSpace(rawInterpreter)
-	shell := strings.TrimSpace(rawShell)
-	if interpreter != "" && shell != "" && interpreter != shell {
-		return "", errors.New("spawn_script cannot specify conflicting interpreter and shell values")
+func resolveStartInterpreter(rawInterpreter, rawExecutor, rawShell string) (string, error) {
+	var selected string
+	for _, raw := range []string{rawInterpreter, rawExecutor, rawShell} {
+		val := strings.TrimSpace(raw)
+		if val == "" {
+			continue
+		}
+		if selected != "" && selected != val {
+			return "", errors.New("spawn_script cannot specify conflicting interpreter, executor, and shell values")
+		}
+		selected = val
 	}
-	if interpreter == "" {
-		return shell, nil
-	}
-	return interpreter, nil
+	return selected, nil
 }
 
 func resolveStartYieldMS(hasTimeout bool, timeoutSec, yieldMS int64) (int64, error) {

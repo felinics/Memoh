@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/workspace.proto.
  */
 export const file_memoh_workspace_v1_workspace: GenFile = /*@__PURE__*/
-  fileDesc("CiJtZW1vaC93b3Jrc3BhY2UvdjEvd29ya3NwYWNlLnByb3RvEhJtZW1vaC53b3Jrc3BhY2UudjEi5AEKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKCWxpZmVjeWNsZRgGIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VMaWZlY3ljbGUSNAoLZW52aXJvbm1lbnQYByABKAsyHy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnRKBAgEEAVKBAgFEAZKBAgIEAlKBAgJEApSBGtpbmQi9gEKC0Vudmlyb25tZW50EkEKDGF2YWlsYWJpbGl0eRgBIAEoDjIrLm1lbW9oLndvcmtzcGFjZS52MS5FbnZpcm9ubWVudEF2YWlsYWJpbGl0eRIKCgJvcxgCIAEoCRIMCgRhcmNoGAMgASgJEg0KBWZpbGVzGAQgASgIEg8KB3Byb2Nlc3MYBSABKAgSCwoDcHR5GAYgASgIEhoKEnByb2Nlc3NfaW5zcGVjdGlvbhgHIAEoCBIWCg5vdXRwdXRfaGlzdG9yeRgIIAEoCBITCgtwdHlfdmlld2VycxgJIAEoCBIUCgxpbnRlcnByZXRlcnMYCiADKAkiLAoWUmVnaXN0ZXJNYWNoaW5lUmVxdWVzdBIMCgRuYW1lGAEgASgJSgQIAhADIksKF1JlZ2lzdGVyTWFjaGluZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiKwoTR2V0V29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiSAoUR2V0V29ya3NwYWNlUmVzcG9uc2USMAoJd29ya3NwYWNlGAEgASgLMh0ubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZSI+ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkieAoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIsCgVpdGVtcxgBIAMoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSLBAQoTV29ya3NwYWNlQ3JlZGVudGlhbBIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSFAoMdG9rZW5fcHJlZml4GAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKCnJldm9rZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQFCDQoLX3Jldm9rZWRfYXQiNwofSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkibgogSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsEg0KBXRva2VuGAIgASgJIjUKHUdldFdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJdCh5HZXRXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsIjkKIFJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhUKDWNyZWRlbnRpYWxfaWQYASABKAkiYAohUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlEjsKCmNyZWRlbnRpYWwYASABKAsyJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlQ3JlZGVudGlhbCI8ChZSZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJIksKF1JlbmFtZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLwoXRGlzYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIkwKGERpc2FibGVXb3Jrc3BhY2VSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIi4KFkVuYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIksKF0VuYWJsZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLgoWRGVsZXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiGQoXRGVsZXRlV29ya3NwYWNlUmVzcG9uc2UiPAoORGlyZWN0b3J5RW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEg4KBmlzX2RpchgDIAEoCCI8ChZCcm93c2VEaXJlY3RvcnlSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRwYXRoGAIgASgJIo0BChdCcm93c2VEaXJlY3RvcnlSZXNwb25zZRIVCg1yZXNvbHZlZF9wYXRoGAEgASgJEhMKC3BhcmVudF9wYXRoGAIgASgJEjMKB2VudHJpZXMYAyADKAsyIi5tZW1vaC53b3Jrc3BhY2UudjEuRGlyZWN0b3J5RW50cnkSEQoJdHJ1bmNhdGVkGAQgASgIMs8IChBXb3Jrc3BhY2VTZXJ2aWNlEoMBCg9SZW5hbWVXb3Jrc3BhY2USKi5tZW1vaC53b3Jrc3BhY2UudjEuUmVuYW1lV29ya3NwYWNlUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5SZW5hbWVXb3Jrc3BhY2VSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UShgEKEERpc2FibGVXb3Jrc3BhY2USKy5tZW1vaC53b3Jrc3BhY2UudjEuRGlzYWJsZVdvcmtzcGFjZVJlcXVlc3QaLC5tZW1vaC53b3Jrc3BhY2UudjEuRGlzYWJsZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKDAQoPRW5hYmxlV29ya3NwYWNlEioubWVtb2gud29ya3NwYWNlLnYxLkVuYWJsZVdvcmtzcGFjZVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuRW5hYmxlV29ya3NwYWNlUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEoMBCg9EZWxldGVXb3Jrc3BhY2USKi5tZW1vaC53b3Jrc3BhY2UudjEuRGVsZXRlV29ya3NwYWNlUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UShQEKD1JlZ2lzdGVyTWFjaGluZRIqLm1lbW9oLndvcmtzcGFjZS52MS5SZWdpc3Rlck1hY2hpbmVSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLlJlZ2lzdGVyTWFjaGluZVJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEn8KDEdldFdvcmtzcGFjZRInLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VSZXF1ZXN0GigubWVtb2gud29ya3NwYWNlLnYxLkdldFdvcmtzcGFjZVJlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEoUBCg5MaXN0V29ya3NwYWNlcxIpLm1lbW9oLndvcmtzcGFjZS52MS5MaXN0V29ya3NwYWNlc1JlcXVlc3QaKi5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKGAQoPQnJvd3NlRGlyZWN0b3J5EioubWVtb2gud29ya3NwYWNlLnYxLkJyb3dzZURpcmVjdG9yeVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuQnJvd3NlRGlyZWN0b3J5UmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlGgaKtRgCCAEyhQQKGE1hY2hpbmVDcmVkZW50aWFsU2VydmljZRKeAQoYSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsEjMubWVtb2gud29ya3NwYWNlLnYxLklzc3VlV29ya3NwYWNlQ3JlZGVudGlhbFJlcXVlc3QaNC5tZW1vaC53b3Jrc3BhY2UudjEuSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEpsBChZHZXRXb3Jrc3BhY2VDcmVkZW50aWFsEjEubWVtb2gud29ya3NwYWNlLnYxLkdldFdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0GjIubWVtb2gud29ya3NwYWNlLnYxLkdldFdvcmtzcGFjZUNyZWRlbnRpYWxSZXNwb25zZSIakAIBirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USoQEKGVJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWwSNC5tZW1vaC53b3Jrc3BhY2UudjEuUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbFJlcXVlc3QaNS5tZW1vaC53b3Jrc3BhY2UudjEuUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
+  fileDesc("CiJtZW1vaC93b3Jrc3BhY2UvdjEvd29ya3NwYWNlLnByb3RvEhJtZW1vaC53b3Jrc3BhY2UudjEi5AEKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKCWxpZmVjeWNsZRgGIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VMaWZlY3ljbGUSNAoLZW52aXJvbm1lbnQYByABKAsyHy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnRKBAgEEAVKBAgFEAZKBAgIEAlKBAgJEApSBGtpbmQi9gEKC0Vudmlyb25tZW50EkEKDGF2YWlsYWJpbGl0eRgBIAEoDjIrLm1lbW9oLndvcmtzcGFjZS52MS5FbnZpcm9ubWVudEF2YWlsYWJpbGl0eRIKCgJvcxgCIAEoCRIMCgRhcmNoGAMgASgJEg0KBWZpbGVzGAQgASgIEg8KB3Byb2Nlc3MYBSABKAgSCwoDcHR5GAYgASgIEhoKEnByb2Nlc3NfaW5zcGVjdGlvbhgHIAEoCBIWCg5vdXRwdXRfaGlzdG9yeRgIIAEoCBITCgtwdHlfdmlld2VycxgJIAEoCBIUCgxpbnRlcnByZXRlcnMYCiADKAkiLAoWUmVnaXN0ZXJNYWNoaW5lUmVxdWVzdBIMCgRuYW1lGAEgASgJSgQIAhADIksKF1JlZ2lzdGVyTWFjaGluZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiKwoTR2V0V29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiSAoUR2V0V29ya3NwYWNlUmVzcG9uc2USMAoJd29ya3NwYWNlGAEgASgLMh0ubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZSI+ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkieAoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIsCgVpdGVtcxgBIAMoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSLBAQoTV29ya3NwYWNlQ3JlZGVudGlhbBIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSFAoMdG9rZW5fcHJlZml4GAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKCnJldm9rZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQFCDQoLX3Jldm9rZWRfYXQiNwofSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkibgogSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsEg0KBXRva2VuGAIgASgJIjUKHUdldFdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJdCh5HZXRXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsIjkKIFJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhUKDWNyZWRlbnRpYWxfaWQYASABKAkiYAohUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlEjsKCmNyZWRlbnRpYWwYASABKAsyJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlQ3JlZGVudGlhbCI8ChZSZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJIksKF1JlbmFtZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLwoXRGlzYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIkwKGERpc2FibGVXb3Jrc3BhY2VSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIi4KFkVuYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIksKF0VuYWJsZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLgoWRGVsZXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiGQoXRGVsZXRlV29ya3NwYWNlUmVzcG9uc2UiPAoORGlyZWN0b3J5RW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEg4KBmlzX2RpchgDIAEoCCI8ChZCcm93c2VEaXJlY3RvcnlSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRwYXRoGAIgASgJIo0BChdCcm93c2VEaXJlY3RvcnlSZXNwb25zZRIVCg1yZXNvbHZlZF9wYXRoGAEgASgJEhMKC3BhcmVudF9wYXRoGAIgASgJEjMKB2VudHJpZXMYAyADKAsyIi5tZW1vaC53b3Jrc3BhY2UudjEuRGlyZWN0b3J5RW50cnkSEQoJdHJ1bmNhdGVkGAQgASgIIrsBCg9Xb3Jrc3BhY2VTY3JpcHQSDAoEbmFtZRgBIAEoCRIVCg1iYXNlX2V4ZWN1dG9yGAIgASgJEg4KBnNjcmlwdBgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIzChtMaXN0V29ya3NwYWNlU2NyaXB0c1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIm0KHExpc3RXb3Jrc3BhY2VTY3JpcHRzUmVzcG9uc2USGQoRYnVpbHRpbl9leGVjdXRvcnMYASADKAkSMgoFaXRlbXMYAiADKAsyIy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlU2NyaXB0IqgBChxVcHNlcnRXb3Jrc3BhY2VTY3JpcHRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEhUKDWJhc2VfZXhlY3V0b3IYAyABKAkSDgoGc2NyaXB0GAQgASgJEhMKC2Rlc2NyaXB0aW9uGAUgASgJEhMKC2NyZWF0ZV9vbmx5GAYgASgIEhMKC3VwZGF0ZV9vbmx5GAcgASgIIlQKHVVwc2VydFdvcmtzcGFjZVNjcmlwdFJlc3BvbnNlEjMKBnNjcmlwdBgBIAEoCzIjLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VTY3JpcHQiQgocRGVsZXRlV29ya3NwYWNlU2NyaXB0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCSIfCh1EZWxldGVXb3Jrc3BhY2VTY3JpcHRSZXNwb25zZSI4CiBSZWZyZXNoV29ya3NwYWNlRXhlY3V0b3JzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkicgohUmVmcmVzaFdvcmtzcGFjZUV4ZWN1dG9yc1Jlc3BvbnNlEhkKEWJ1aWx0aW5fZXhlY3V0b3JzGAEgAygJEjIKBWl0ZW1zGAIgAygLMiMubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVNjcmlwdDLDDQoQV29ya3NwYWNlU2VydmljZRKDAQoPUmVuYW1lV29ya3NwYWNlEioubWVtb2gud29ya3NwYWNlLnYxLlJlbmFtZVdvcmtzcGFjZVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuUmVuYW1lV29ya3NwYWNlUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEoYBChBEaXNhYmxlV29ya3NwYWNlEisubWVtb2gud29ya3NwYWNlLnYxLkRpc2FibGVXb3Jrc3BhY2VSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkRpc2FibGVXb3Jrc3BhY2VSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USgwEKD0VuYWJsZVdvcmtzcGFjZRIqLm1lbW9oLndvcmtzcGFjZS52MS5FbmFibGVXb3Jrc3BhY2VSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLkVuYWJsZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKDAQoPRGVsZXRlV29ya3NwYWNlEioubWVtb2gud29ya3NwYWNlLnYxLkRlbGV0ZVdvcmtzcGFjZVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuRGVsZXRlV29ya3NwYWNlUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEoUBCg9SZWdpc3Rlck1hY2hpbmUSKi5tZW1vaC53b3Jrc3BhY2UudjEuUmVnaXN0ZXJNYWNoaW5lUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5SZWdpc3Rlck1hY2hpbmVSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ/CgxHZXRXb3Jrc3BhY2USJy5tZW1vaC53b3Jrc3BhY2UudjEuR2V0V29ya3NwYWNlUmVxdWVzdBooLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKFAQoOTGlzdFdvcmtzcGFjZXMSKS5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZXNSZXF1ZXN0GioubWVtb2gud29ya3NwYWNlLnYxLkxpc3RXb3Jrc3BhY2VzUmVzcG9uc2UiHJACAYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UShgEKD0Jyb3dzZURpcmVjdG9yeRIqLm1lbW9oLndvcmtzcGFjZS52MS5Ccm93c2VEaXJlY3RvcnlSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLkJyb3dzZURpcmVjdG9yeVJlc3BvbnNlIhqQAgGKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKXAQoUTGlzdFdvcmtzcGFjZVNjcmlwdHMSLy5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZVNjcmlwdHNSZXF1ZXN0GjAubWVtb2gud29ya3NwYWNlLnYxLkxpc3RXb3Jrc3BhY2VTY3JpcHRzUmVzcG9uc2UiHJACAYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USlwEKFVVwc2VydFdvcmtzcGFjZVNjcmlwdBIwLm1lbW9oLndvcmtzcGFjZS52MS5VcHNlcnRXb3Jrc3BhY2VTY3JpcHRSZXF1ZXN0GjEubWVtb2gud29ya3NwYWNlLnYxLlVwc2VydFdvcmtzcGFjZVNjcmlwdFJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEpcBChVEZWxldGVXb3Jrc3BhY2VTY3JpcHQSMC5tZW1vaC53b3Jrc3BhY2UudjEuRGVsZXRlV29ya3NwYWNlU2NyaXB0UmVxdWVzdBoxLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VTY3JpcHRSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKjAQoZUmVmcmVzaFdvcmtzcGFjZUV4ZWN1dG9ycxI0Lm1lbW9oLndvcmtzcGFjZS52MS5SZWZyZXNoV29ya3NwYWNlRXhlY3V0b3JzUmVxdWVzdBo1Lm1lbW9oLndvcmtzcGFjZS52MS5SZWZyZXNoV29ya3NwYWNlRXhlY3V0b3JzUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UaBoq1GAIIATKFBAoYTWFjaGluZUNyZWRlbnRpYWxTZXJ2aWNlEp4BChhJc3N1ZVdvcmtzcGFjZUNyZWRlbnRpYWwSMy5tZW1vaC53b3Jrc3BhY2UudjEuSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBo0Lm1lbW9oLndvcmtzcGFjZS52MS5Jc3N1ZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USmwEKFkdldFdvcmtzcGFjZUNyZWRlbnRpYWwSMS5tZW1vaC53b3Jrc3BhY2UudjEuR2V0V29ya3NwYWNlQ3JlZGVudGlhbFJlcXVlc3QaMi5tZW1vaC53b3Jrc3BhY2UudjEuR2V0V29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlIhqQAgGKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKhAQoZUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbBI0Lm1lbW9oLndvcmtzcGFjZS52MS5SZXZva2VXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBo1Lm1lbW9oLndvcmtzcGFjZS52MS5SZXZva2VXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlGgaKtRgCCAFCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
  * All active members of the tenant share this workspace.
@@ -612,6 +612,235 @@ export const BrowseDirectoryResponseSchema: GenMessage<BrowseDirectoryResponse> 
   messageDesc(file_memoh_workspace_v1_workspace, 25);
 
 /**
+ * WorkspaceScript describes one custom script derived from a builtin executor.
+ *
+ * @generated from message memoh.workspace.v1.WorkspaceScript
+ */
+export type WorkspaceScript = Message<"memoh.workspace.v1.WorkspaceScript"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string base_executor = 2;
+   */
+  baseExecutor: string;
+
+  /**
+   * @generated from field: string script = 3;
+   */
+  script: string;
+
+  /**
+   * @generated from field: string description = 4;
+   */
+  description: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp updated_at = 6;
+   */
+  updatedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.WorkspaceScript.
+ * Use `create(WorkspaceScriptSchema)` to create a new message.
+ */
+export const WorkspaceScriptSchema: GenMessage<WorkspaceScript> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 26);
+
+/**
+ * @generated from message memoh.workspace.v1.ListWorkspaceScriptsRequest
+ */
+export type ListWorkspaceScriptsRequest = Message<"memoh.workspace.v1.ListWorkspaceScriptsRequest"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.ListWorkspaceScriptsRequest.
+ * Use `create(ListWorkspaceScriptsRequestSchema)` to create a new message.
+ */
+export const ListWorkspaceScriptsRequestSchema: GenMessage<ListWorkspaceScriptsRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 27);
+
+/**
+ * @generated from message memoh.workspace.v1.ListWorkspaceScriptsResponse
+ */
+export type ListWorkspaceScriptsResponse = Message<"memoh.workspace.v1.ListWorkspaceScriptsResponse"> & {
+  /**
+   * Auto-detected builtin script executors available on the host, default first.
+   *
+   * @generated from field: repeated string builtin_executors = 1;
+   */
+  builtinExecutors: string[];
+
+  /**
+   * User-registered custom scripts for this workspace, ordered by name.
+   *
+   * @generated from field: repeated memoh.workspace.v1.WorkspaceScript items = 2;
+   */
+  items: WorkspaceScript[];
+};
+
+/**
+ * Describes the message memoh.workspace.v1.ListWorkspaceScriptsResponse.
+ * Use `create(ListWorkspaceScriptsResponseSchema)` to create a new message.
+ */
+export const ListWorkspaceScriptsResponseSchema: GenMessage<ListWorkspaceScriptsResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 28);
+
+/**
+ * @generated from message memoh.workspace.v1.UpsertWorkspaceScriptRequest
+ */
+export type UpsertWorkspaceScriptRequest = Message<"memoh.workspace.v1.UpsertWorkspaceScriptRequest"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string base_executor = 3;
+   */
+  baseExecutor: string;
+
+  /**
+   * @generated from field: string script = 4;
+   */
+  script: string;
+
+  /**
+   * @generated from field: string description = 5;
+   */
+  description: string;
+
+  /**
+   * When true, rejects creation if a custom script with the same name already exists.
+   *
+   * @generated from field: bool create_only = 6;
+   */
+  createOnly: boolean;
+
+  /**
+   * When true, rejects the request if no custom script with this name exists.
+   *
+   * @generated from field: bool update_only = 7;
+   */
+  updateOnly: boolean;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.UpsertWorkspaceScriptRequest.
+ * Use `create(UpsertWorkspaceScriptRequestSchema)` to create a new message.
+ */
+export const UpsertWorkspaceScriptRequestSchema: GenMessage<UpsertWorkspaceScriptRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 29);
+
+/**
+ * @generated from message memoh.workspace.v1.UpsertWorkspaceScriptResponse
+ */
+export type UpsertWorkspaceScriptResponse = Message<"memoh.workspace.v1.UpsertWorkspaceScriptResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceScript script = 1;
+   */
+  script?: WorkspaceScript | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.UpsertWorkspaceScriptResponse.
+ * Use `create(UpsertWorkspaceScriptResponseSchema)` to create a new message.
+ */
+export const UpsertWorkspaceScriptResponseSchema: GenMessage<UpsertWorkspaceScriptResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 30);
+
+/**
+ * @generated from message memoh.workspace.v1.DeleteWorkspaceScriptRequest
+ */
+export type DeleteWorkspaceScriptRequest = Message<"memoh.workspace.v1.DeleteWorkspaceScriptRequest"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.DeleteWorkspaceScriptRequest.
+ * Use `create(DeleteWorkspaceScriptRequestSchema)` to create a new message.
+ */
+export const DeleteWorkspaceScriptRequestSchema: GenMessage<DeleteWorkspaceScriptRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 31);
+
+/**
+ * @generated from message memoh.workspace.v1.DeleteWorkspaceScriptResponse
+ */
+export type DeleteWorkspaceScriptResponse = Message<"memoh.workspace.v1.DeleteWorkspaceScriptResponse"> & {
+};
+
+/**
+ * Describes the message memoh.workspace.v1.DeleteWorkspaceScriptResponse.
+ * Use `create(DeleteWorkspaceScriptResponseSchema)` to create a new message.
+ */
+export const DeleteWorkspaceScriptResponseSchema: GenMessage<DeleteWorkspaceScriptResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 32);
+
+/**
+ * @generated from message memoh.workspace.v1.RefreshWorkspaceExecutorsRequest
+ */
+export type RefreshWorkspaceExecutorsRequest = Message<"memoh.workspace.v1.RefreshWorkspaceExecutorsRequest"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RefreshWorkspaceExecutorsRequest.
+ * Use `create(RefreshWorkspaceExecutorsRequestSchema)` to create a new message.
+ */
+export const RefreshWorkspaceExecutorsRequestSchema: GenMessage<RefreshWorkspaceExecutorsRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 33);
+
+/**
+ * @generated from message memoh.workspace.v1.RefreshWorkspaceExecutorsResponse
+ */
+export type RefreshWorkspaceExecutorsResponse = Message<"memoh.workspace.v1.RefreshWorkspaceExecutorsResponse"> & {
+  /**
+   * @generated from field: repeated string builtin_executors = 1;
+   */
+  builtinExecutors: string[];
+
+  /**
+   * @generated from field: repeated memoh.workspace.v1.WorkspaceScript items = 2;
+   */
+  items: WorkspaceScript[];
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RefreshWorkspaceExecutorsResponse.
+ * Use `create(RefreshWorkspaceExecutorsResponseSchema)` to create a new message.
+ */
+export const RefreshWorkspaceExecutorsResponseSchema: GenMessage<RefreshWorkspaceExecutorsResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_workspace, 34);
+
+/**
  * @generated from service memoh.workspace.v1.WorkspaceService
  */
 export const WorkspaceService: GenService<{
@@ -690,6 +919,46 @@ export const WorkspaceService: GenService<{
     methodKind: "unary";
     input: typeof BrowseDirectoryRequestSchema;
     output: typeof BrowseDirectoryResponseSchema;
+  },
+  /**
+   * ListWorkspaceScripts returns detected builtin executors and registered custom scripts.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspaceService.ListWorkspaceScripts
+   */
+  listWorkspaceScripts: {
+    methodKind: "unary";
+    input: typeof ListWorkspaceScriptsRequestSchema;
+    output: typeof ListWorkspaceScriptsResponseSchema;
+  },
+  /**
+   * UpsertWorkspaceScript registers or updates a derived custom script for a workspace.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspaceService.UpsertWorkspaceScript
+   */
+  upsertWorkspaceScript: {
+    methodKind: "unary";
+    input: typeof UpsertWorkspaceScriptRequestSchema;
+    output: typeof UpsertWorkspaceScriptResponseSchema;
+  },
+  /**
+   * DeleteWorkspaceScript removes a derived custom script from a workspace.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspaceService.DeleteWorkspaceScript
+   */
+  deleteWorkspaceScript: {
+    methodKind: "unary";
+    input: typeof DeleteWorkspaceScriptRequestSchema;
+    output: typeof DeleteWorkspaceScriptResponseSchema;
+  },
+  /**
+   * RefreshWorkspaceExecutors asks an online workspace daemon to re-probe builtin executors.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspaceService.RefreshWorkspaceExecutors
+   */
+  refreshWorkspaceExecutors: {
+    methodKind: "unary";
+    input: typeof RefreshWorkspaceExecutorsRequestSchema;
+    output: typeof RefreshWorkspaceExecutorsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_workspace_v1_workspace, 0);

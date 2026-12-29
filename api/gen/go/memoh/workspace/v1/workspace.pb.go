@@ -1391,6 +1391,511 @@ func (x *BrowseDirectoryResponse) GetTruncated() bool {
 	return false
 }
 
+// WorkspaceScript describes one custom script derived from a builtin executor.
+type WorkspaceScript struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	BaseExecutor  string                 `protobuf:"bytes,2,opt,name=base_executor,json=baseExecutor,proto3" json:"base_executor,omitempty"`
+	Script        string                 `protobuf:"bytes,3,opt,name=script,proto3" json:"script,omitempty"`
+	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkspaceScript) Reset() {
+	*x = WorkspaceScript{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkspaceScript) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkspaceScript) ProtoMessage() {}
+
+func (x *WorkspaceScript) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkspaceScript.ProtoReflect.Descriptor instead.
+func (*WorkspaceScript) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *WorkspaceScript) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WorkspaceScript) GetBaseExecutor() string {
+	if x != nil {
+		return x.BaseExecutor
+	}
+	return ""
+}
+
+func (x *WorkspaceScript) GetScript() string {
+	if x != nil {
+		return x.Script
+	}
+	return ""
+}
+
+func (x *WorkspaceScript) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *WorkspaceScript) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *WorkspaceScript) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+type ListWorkspaceScriptsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkspaceScriptsRequest) Reset() {
+	*x = ListWorkspaceScriptsRequest{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkspaceScriptsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkspaceScriptsRequest) ProtoMessage() {}
+
+func (x *ListWorkspaceScriptsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkspaceScriptsRequest.ProtoReflect.Descriptor instead.
+func (*ListWorkspaceScriptsRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListWorkspaceScriptsRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+type ListWorkspaceScriptsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Auto-detected builtin script executors available on the host, default first.
+	BuiltinExecutors []string `protobuf:"bytes,1,rep,name=builtin_executors,json=builtinExecutors,proto3" json:"builtin_executors,omitempty"`
+	// User-registered custom scripts for this workspace, ordered by name.
+	Items         []*WorkspaceScript `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorkspaceScriptsResponse) Reset() {
+	*x = ListWorkspaceScriptsResponse{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorkspaceScriptsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorkspaceScriptsResponse) ProtoMessage() {}
+
+func (x *ListWorkspaceScriptsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorkspaceScriptsResponse.ProtoReflect.Descriptor instead.
+func (*ListWorkspaceScriptsResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListWorkspaceScriptsResponse) GetBuiltinExecutors() []string {
+	if x != nil {
+		return x.BuiltinExecutors
+	}
+	return nil
+}
+
+func (x *ListWorkspaceScriptsResponse) GetItems() []*WorkspaceScript {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type UpsertWorkspaceScriptRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId  string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name         string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	BaseExecutor string                 `protobuf:"bytes,3,opt,name=base_executor,json=baseExecutor,proto3" json:"base_executor,omitempty"`
+	Script       string                 `protobuf:"bytes,4,opt,name=script,proto3" json:"script,omitempty"`
+	Description  string                 `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// When true, rejects creation if a custom script with the same name already exists.
+	CreateOnly bool `protobuf:"varint,6,opt,name=create_only,json=createOnly,proto3" json:"create_only,omitempty"`
+	// When true, rejects the request if no custom script with this name exists.
+	UpdateOnly    bool `protobuf:"varint,7,opt,name=update_only,json=updateOnly,proto3" json:"update_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpsertWorkspaceScriptRequest) Reset() {
+	*x = UpsertWorkspaceScriptRequest{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpsertWorkspaceScriptRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpsertWorkspaceScriptRequest) ProtoMessage() {}
+
+func (x *UpsertWorkspaceScriptRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpsertWorkspaceScriptRequest.ProtoReflect.Descriptor instead.
+func (*UpsertWorkspaceScriptRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetBaseExecutor() string {
+	if x != nil {
+		return x.BaseExecutor
+	}
+	return ""
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetScript() string {
+	if x != nil {
+		return x.Script
+	}
+	return ""
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetCreateOnly() bool {
+	if x != nil {
+		return x.CreateOnly
+	}
+	return false
+}
+
+func (x *UpsertWorkspaceScriptRequest) GetUpdateOnly() bool {
+	if x != nil {
+		return x.UpdateOnly
+	}
+	return false
+}
+
+type UpsertWorkspaceScriptResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Script        *WorkspaceScript       `protobuf:"bytes,1,opt,name=script,proto3" json:"script,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpsertWorkspaceScriptResponse) Reset() {
+	*x = UpsertWorkspaceScriptResponse{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpsertWorkspaceScriptResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpsertWorkspaceScriptResponse) ProtoMessage() {}
+
+func (x *UpsertWorkspaceScriptResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpsertWorkspaceScriptResponse.ProtoReflect.Descriptor instead.
+func (*UpsertWorkspaceScriptResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *UpsertWorkspaceScriptResponse) GetScript() *WorkspaceScript {
+	if x != nil {
+		return x.Script
+	}
+	return nil
+}
+
+type DeleteWorkspaceScriptRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteWorkspaceScriptRequest) Reset() {
+	*x = DeleteWorkspaceScriptRequest{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWorkspaceScriptRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWorkspaceScriptRequest) ProtoMessage() {}
+
+func (x *DeleteWorkspaceScriptRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWorkspaceScriptRequest.ProtoReflect.Descriptor instead.
+func (*DeleteWorkspaceScriptRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *DeleteWorkspaceScriptRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *DeleteWorkspaceScriptRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type DeleteWorkspaceScriptResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteWorkspaceScriptResponse) Reset() {
+	*x = DeleteWorkspaceScriptResponse{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteWorkspaceScriptResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteWorkspaceScriptResponse) ProtoMessage() {}
+
+func (x *DeleteWorkspaceScriptResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteWorkspaceScriptResponse.ProtoReflect.Descriptor instead.
+func (*DeleteWorkspaceScriptResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{32}
+}
+
+type RefreshWorkspaceExecutorsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefreshWorkspaceExecutorsRequest) Reset() {
+	*x = RefreshWorkspaceExecutorsRequest{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshWorkspaceExecutorsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshWorkspaceExecutorsRequest) ProtoMessage() {}
+
+func (x *RefreshWorkspaceExecutorsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshWorkspaceExecutorsRequest.ProtoReflect.Descriptor instead.
+func (*RefreshWorkspaceExecutorsRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RefreshWorkspaceExecutorsRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+type RefreshWorkspaceExecutorsResponse struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	BuiltinExecutors []string               `protobuf:"bytes,1,rep,name=builtin_executors,json=builtinExecutors,proto3" json:"builtin_executors,omitempty"`
+	Items            []*WorkspaceScript     `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *RefreshWorkspaceExecutorsResponse) Reset() {
+	*x = RefreshWorkspaceExecutorsResponse{}
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefreshWorkspaceExecutorsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefreshWorkspaceExecutorsResponse) ProtoMessage() {}
+
+func (x *RefreshWorkspaceExecutorsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_workspace_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefreshWorkspaceExecutorsResponse.ProtoReflect.Descriptor instead.
+func (*RefreshWorkspaceExecutorsResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_workspace_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *RefreshWorkspaceExecutorsResponse) GetBuiltinExecutors() []string {
+	if x != nil {
+		return x.BuiltinExecutors
+	}
+	return nil
+}
+
+func (x *RefreshWorkspaceExecutorsResponse) GetItems() []*WorkspaceScript {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_memoh_workspace_v1_workspace_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
@@ -1489,7 +1994,42 @@ const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"\vparent_path\x18\x02 \x01(\tR\n" +
 	"parentPath\x12<\n" +
 	"\aentries\x18\x03 \x03(\v2\".memoh.workspace.v1.DirectoryEntryR\aentries\x12\x1c\n" +
-	"\ttruncated\x18\x04 \x01(\bR\ttruncated2\xcf\b\n" +
+	"\ttruncated\x18\x04 \x01(\bR\ttruncated\"\xfa\x01\n" +
+	"\x0fWorkspaceScript\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
+	"\rbase_executor\x18\x02 \x01(\tR\fbaseExecutor\x12\x16\n" +
+	"\x06script\x18\x03 \x01(\tR\x06script\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x129\n" +
+	"\n" +
+	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"@\n" +
+	"\x1bListWorkspaceScriptsRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\x86\x01\n" +
+	"\x1cListWorkspaceScriptsResponse\x12+\n" +
+	"\x11builtin_executors\x18\x01 \x03(\tR\x10builtinExecutors\x129\n" +
+	"\x05items\x18\x02 \x03(\v2#.memoh.workspace.v1.WorkspaceScriptR\x05items\"\xf6\x01\n" +
+	"\x1cUpsertWorkspaceScriptRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
+	"\rbase_executor\x18\x03 \x01(\tR\fbaseExecutor\x12\x16\n" +
+	"\x06script\x18\x04 \x01(\tR\x06script\x12 \n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1f\n" +
+	"\vcreate_only\x18\x06 \x01(\bR\n" +
+	"createOnly\x12\x1f\n" +
+	"\vupdate_only\x18\a \x01(\bR\n" +
+	"updateOnly\"\\\n" +
+	"\x1dUpsertWorkspaceScriptResponse\x12;\n" +
+	"\x06script\x18\x01 \x01(\v2#.memoh.workspace.v1.WorkspaceScriptR\x06script\"U\n" +
+	"\x1cDeleteWorkspaceScriptRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\x1f\n" +
+	"\x1dDeleteWorkspaceScriptResponse\"E\n" +
+	" RefreshWorkspaceExecutorsRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\x8b\x01\n" +
+	"!RefreshWorkspaceExecutorsResponse\x12+\n" +
+	"\x11builtin_executors\x18\x01 \x03(\tR\x10builtinExecutors\x129\n" +
+	"\x05items\x18\x02 \x03(\v2#.memoh.workspace.v1.WorkspaceScriptR\x05items2\xc3\r\n" +
 	"\x10WorkspaceService\x12\x83\x01\n" +
 	"\x0fRenameWorkspace\x12*.memoh.workspace.v1.RenameWorkspaceRequest\x1a+.memoh.workspace.v1.RenameWorkspaceResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x86\x01\n" +
 	"\x10DisableWorkspace\x12+.memoh.workspace.v1.DisableWorkspaceRequest\x1a,.memoh.workspace.v1.DisableWorkspaceResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x83\x01\n" +
@@ -1498,7 +2038,11 @@ const file_memoh_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x0fRegisterMachine\x12*.memoh.workspace.v1.RegisterMachineRequest\x1a+.memoh.workspace.v1.RegisterMachineResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\x7f\n" +
 	"\fGetWorkspace\x12'.memoh.workspace.v1.GetWorkspaceRequest\x1a(.memoh.workspace.v1.GetWorkspaceResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12\x85\x01\n" +
 	"\x0eListWorkspaces\x12).memoh.workspace.v1.ListWorkspacesRequest\x1a*.memoh.workspace.v1.ListWorkspacesResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12\x86\x01\n" +
-	"\x0fBrowseDirectory\x12*.memoh.workspace.v1.BrowseDirectoryRequest\x1a+.memoh.workspace.v1.BrowseDirectoryResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x012\x85\x04\n" +
+	"\x0fBrowseDirectory\x12*.memoh.workspace.v1.BrowseDirectoryRequest\x1a+.memoh.workspace.v1.BrowseDirectoryResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x12\x97\x01\n" +
+	"\x14ListWorkspaceScripts\x12/.memoh.workspace.v1.ListWorkspaceScriptsRequest\x1a0.memoh.workspace.v1.ListWorkspaceScriptsResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12\x97\x01\n" +
+	"\x15UpsertWorkspaceScript\x120.memoh.workspace.v1.UpsertWorkspaceScriptRequest\x1a1.memoh.workspace.v1.UpsertWorkspaceScriptResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\x97\x01\n" +
+	"\x15DeleteWorkspaceScript\x120.memoh.workspace.v1.DeleteWorkspaceScriptRequest\x1a1.memoh.workspace.v1.DeleteWorkspaceScriptResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\xa3\x01\n" +
+	"\x19RefreshWorkspaceExecutors\x124.memoh.workspace.v1.RefreshWorkspaceExecutorsRequest\x1a5.memoh.workspace.v1.RefreshWorkspaceExecutorsResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x1a\x06\x8a\xb5\x18\x02\b\x012\x85\x04\n" +
 	"\x18MachineCredentialService\x12\x9e\x01\n" +
 	"\x18IssueWorkspaceCredential\x123.memoh.workspace.v1.IssueWorkspaceCredentialRequest\x1a4.memoh.workspace.v1.IssueWorkspaceCredentialResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x9b\x01\n" +
 	"\x16GetWorkspaceCredential\x121.memoh.workspace.v1.GetWorkspaceCredentialRequest\x1a2.memoh.workspace.v1.GetWorkspaceCredentialResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x12\xa1\x01\n" +
@@ -1516,7 +2060,7 @@ func file_memoh_workspace_v1_workspace_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_v1_workspace_proto_rawDescData
 }
 
-var file_memoh_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_memoh_workspace_v1_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_memoh_workspace_v1_workspace_proto_goTypes = []any{
 	(*Workspace)(nil),                         // 0: memoh.workspace.v1.Workspace
 	(*Environment)(nil),                       // 1: memoh.workspace.v1.Environment
@@ -1544,20 +2088,29 @@ var file_memoh_workspace_v1_workspace_proto_goTypes = []any{
 	(*DirectoryEntry)(nil),                    // 23: memoh.workspace.v1.DirectoryEntry
 	(*BrowseDirectoryRequest)(nil),            // 24: memoh.workspace.v1.BrowseDirectoryRequest
 	(*BrowseDirectoryResponse)(nil),           // 25: memoh.workspace.v1.BrowseDirectoryResponse
-	(*timestamppb.Timestamp)(nil),             // 26: google.protobuf.Timestamp
-	(WorkspaceLifecycle)(0),                   // 27: memoh.workspace.v1.WorkspaceLifecycle
-	(EnvironmentAvailability)(0),              // 28: memoh.workspace.v1.EnvironmentAvailability
+	(*WorkspaceScript)(nil),                   // 26: memoh.workspace.v1.WorkspaceScript
+	(*ListWorkspaceScriptsRequest)(nil),       // 27: memoh.workspace.v1.ListWorkspaceScriptsRequest
+	(*ListWorkspaceScriptsResponse)(nil),      // 28: memoh.workspace.v1.ListWorkspaceScriptsResponse
+	(*UpsertWorkspaceScriptRequest)(nil),      // 29: memoh.workspace.v1.UpsertWorkspaceScriptRequest
+	(*UpsertWorkspaceScriptResponse)(nil),     // 30: memoh.workspace.v1.UpsertWorkspaceScriptResponse
+	(*DeleteWorkspaceScriptRequest)(nil),      // 31: memoh.workspace.v1.DeleteWorkspaceScriptRequest
+	(*DeleteWorkspaceScriptResponse)(nil),     // 32: memoh.workspace.v1.DeleteWorkspaceScriptResponse
+	(*RefreshWorkspaceExecutorsRequest)(nil),  // 33: memoh.workspace.v1.RefreshWorkspaceExecutorsRequest
+	(*RefreshWorkspaceExecutorsResponse)(nil), // 34: memoh.workspace.v1.RefreshWorkspaceExecutorsResponse
+	(*timestamppb.Timestamp)(nil),             // 35: google.protobuf.Timestamp
+	(WorkspaceLifecycle)(0),                   // 36: memoh.workspace.v1.WorkspaceLifecycle
+	(EnvironmentAvailability)(0),              // 37: memoh.workspace.v1.EnvironmentAvailability
 }
 var file_memoh_workspace_v1_workspace_proto_depIdxs = []int32{
-	26, // 0: memoh.workspace.v1.Workspace.created_at:type_name -> google.protobuf.Timestamp
-	27, // 1: memoh.workspace.v1.Workspace.lifecycle:type_name -> memoh.workspace.v1.WorkspaceLifecycle
+	35, // 0: memoh.workspace.v1.Workspace.created_at:type_name -> google.protobuf.Timestamp
+	36, // 1: memoh.workspace.v1.Workspace.lifecycle:type_name -> memoh.workspace.v1.WorkspaceLifecycle
 	1,  // 2: memoh.workspace.v1.Workspace.environment:type_name -> memoh.workspace.v1.Environment
-	28, // 3: memoh.workspace.v1.Environment.availability:type_name -> memoh.workspace.v1.EnvironmentAvailability
+	37, // 3: memoh.workspace.v1.Environment.availability:type_name -> memoh.workspace.v1.EnvironmentAvailability
 	0,  // 4: memoh.workspace.v1.RegisterMachineResponse.workspace:type_name -> memoh.workspace.v1.Workspace
 	0,  // 5: memoh.workspace.v1.GetWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
 	0,  // 6: memoh.workspace.v1.ListWorkspacesResponse.items:type_name -> memoh.workspace.v1.Workspace
-	26, // 7: memoh.workspace.v1.WorkspaceCredential.created_at:type_name -> google.protobuf.Timestamp
-	26, // 8: memoh.workspace.v1.WorkspaceCredential.revoked_at:type_name -> google.protobuf.Timestamp
+	35, // 7: memoh.workspace.v1.WorkspaceCredential.created_at:type_name -> google.protobuf.Timestamp
+	35, // 8: memoh.workspace.v1.WorkspaceCredential.revoked_at:type_name -> google.protobuf.Timestamp
 	8,  // 9: memoh.workspace.v1.IssueWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
 	8,  // 10: memoh.workspace.v1.GetWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
 	8,  // 11: memoh.workspace.v1.RevokeWorkspaceCredentialResponse.credential:type_name -> memoh.workspace.v1.WorkspaceCredential
@@ -1565,33 +2118,46 @@ var file_memoh_workspace_v1_workspace_proto_depIdxs = []int32{
 	0,  // 13: memoh.workspace.v1.DisableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
 	0,  // 14: memoh.workspace.v1.EnableWorkspaceResponse.workspace:type_name -> memoh.workspace.v1.Workspace
 	23, // 15: memoh.workspace.v1.BrowseDirectoryResponse.entries:type_name -> memoh.workspace.v1.DirectoryEntry
-	15, // 16: memoh.workspace.v1.WorkspaceService.RenameWorkspace:input_type -> memoh.workspace.v1.RenameWorkspaceRequest
-	17, // 17: memoh.workspace.v1.WorkspaceService.DisableWorkspace:input_type -> memoh.workspace.v1.DisableWorkspaceRequest
-	19, // 18: memoh.workspace.v1.WorkspaceService.EnableWorkspace:input_type -> memoh.workspace.v1.EnableWorkspaceRequest
-	21, // 19: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> memoh.workspace.v1.DeleteWorkspaceRequest
-	2,  // 20: memoh.workspace.v1.WorkspaceService.RegisterMachine:input_type -> memoh.workspace.v1.RegisterMachineRequest
-	4,  // 21: memoh.workspace.v1.WorkspaceService.GetWorkspace:input_type -> memoh.workspace.v1.GetWorkspaceRequest
-	6,  // 22: memoh.workspace.v1.WorkspaceService.ListWorkspaces:input_type -> memoh.workspace.v1.ListWorkspacesRequest
-	24, // 23: memoh.workspace.v1.WorkspaceService.BrowseDirectory:input_type -> memoh.workspace.v1.BrowseDirectoryRequest
-	9,  // 24: memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential:input_type -> memoh.workspace.v1.IssueWorkspaceCredentialRequest
-	11, // 25: memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential:input_type -> memoh.workspace.v1.GetWorkspaceCredentialRequest
-	13, // 26: memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential:input_type -> memoh.workspace.v1.RevokeWorkspaceCredentialRequest
-	16, // 27: memoh.workspace.v1.WorkspaceService.RenameWorkspace:output_type -> memoh.workspace.v1.RenameWorkspaceResponse
-	18, // 28: memoh.workspace.v1.WorkspaceService.DisableWorkspace:output_type -> memoh.workspace.v1.DisableWorkspaceResponse
-	20, // 29: memoh.workspace.v1.WorkspaceService.EnableWorkspace:output_type -> memoh.workspace.v1.EnableWorkspaceResponse
-	22, // 30: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> memoh.workspace.v1.DeleteWorkspaceResponse
-	3,  // 31: memoh.workspace.v1.WorkspaceService.RegisterMachine:output_type -> memoh.workspace.v1.RegisterMachineResponse
-	5,  // 32: memoh.workspace.v1.WorkspaceService.GetWorkspace:output_type -> memoh.workspace.v1.GetWorkspaceResponse
-	7,  // 33: memoh.workspace.v1.WorkspaceService.ListWorkspaces:output_type -> memoh.workspace.v1.ListWorkspacesResponse
-	25, // 34: memoh.workspace.v1.WorkspaceService.BrowseDirectory:output_type -> memoh.workspace.v1.BrowseDirectoryResponse
-	10, // 35: memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential:output_type -> memoh.workspace.v1.IssueWorkspaceCredentialResponse
-	12, // 36: memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential:output_type -> memoh.workspace.v1.GetWorkspaceCredentialResponse
-	14, // 37: memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential:output_type -> memoh.workspace.v1.RevokeWorkspaceCredentialResponse
-	27, // [27:38] is the sub-list for method output_type
-	16, // [16:27] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	35, // 16: memoh.workspace.v1.WorkspaceScript.created_at:type_name -> google.protobuf.Timestamp
+	35, // 17: memoh.workspace.v1.WorkspaceScript.updated_at:type_name -> google.protobuf.Timestamp
+	26, // 18: memoh.workspace.v1.ListWorkspaceScriptsResponse.items:type_name -> memoh.workspace.v1.WorkspaceScript
+	26, // 19: memoh.workspace.v1.UpsertWorkspaceScriptResponse.script:type_name -> memoh.workspace.v1.WorkspaceScript
+	26, // 20: memoh.workspace.v1.RefreshWorkspaceExecutorsResponse.items:type_name -> memoh.workspace.v1.WorkspaceScript
+	15, // 21: memoh.workspace.v1.WorkspaceService.RenameWorkspace:input_type -> memoh.workspace.v1.RenameWorkspaceRequest
+	17, // 22: memoh.workspace.v1.WorkspaceService.DisableWorkspace:input_type -> memoh.workspace.v1.DisableWorkspaceRequest
+	19, // 23: memoh.workspace.v1.WorkspaceService.EnableWorkspace:input_type -> memoh.workspace.v1.EnableWorkspaceRequest
+	21, // 24: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:input_type -> memoh.workspace.v1.DeleteWorkspaceRequest
+	2,  // 25: memoh.workspace.v1.WorkspaceService.RegisterMachine:input_type -> memoh.workspace.v1.RegisterMachineRequest
+	4,  // 26: memoh.workspace.v1.WorkspaceService.GetWorkspace:input_type -> memoh.workspace.v1.GetWorkspaceRequest
+	6,  // 27: memoh.workspace.v1.WorkspaceService.ListWorkspaces:input_type -> memoh.workspace.v1.ListWorkspacesRequest
+	24, // 28: memoh.workspace.v1.WorkspaceService.BrowseDirectory:input_type -> memoh.workspace.v1.BrowseDirectoryRequest
+	27, // 29: memoh.workspace.v1.WorkspaceService.ListWorkspaceScripts:input_type -> memoh.workspace.v1.ListWorkspaceScriptsRequest
+	29, // 30: memoh.workspace.v1.WorkspaceService.UpsertWorkspaceScript:input_type -> memoh.workspace.v1.UpsertWorkspaceScriptRequest
+	31, // 31: memoh.workspace.v1.WorkspaceService.DeleteWorkspaceScript:input_type -> memoh.workspace.v1.DeleteWorkspaceScriptRequest
+	33, // 32: memoh.workspace.v1.WorkspaceService.RefreshWorkspaceExecutors:input_type -> memoh.workspace.v1.RefreshWorkspaceExecutorsRequest
+	9,  // 33: memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential:input_type -> memoh.workspace.v1.IssueWorkspaceCredentialRequest
+	11, // 34: memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential:input_type -> memoh.workspace.v1.GetWorkspaceCredentialRequest
+	13, // 35: memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential:input_type -> memoh.workspace.v1.RevokeWorkspaceCredentialRequest
+	16, // 36: memoh.workspace.v1.WorkspaceService.RenameWorkspace:output_type -> memoh.workspace.v1.RenameWorkspaceResponse
+	18, // 37: memoh.workspace.v1.WorkspaceService.DisableWorkspace:output_type -> memoh.workspace.v1.DisableWorkspaceResponse
+	20, // 38: memoh.workspace.v1.WorkspaceService.EnableWorkspace:output_type -> memoh.workspace.v1.EnableWorkspaceResponse
+	22, // 39: memoh.workspace.v1.WorkspaceService.DeleteWorkspace:output_type -> memoh.workspace.v1.DeleteWorkspaceResponse
+	3,  // 40: memoh.workspace.v1.WorkspaceService.RegisterMachine:output_type -> memoh.workspace.v1.RegisterMachineResponse
+	5,  // 41: memoh.workspace.v1.WorkspaceService.GetWorkspace:output_type -> memoh.workspace.v1.GetWorkspaceResponse
+	7,  // 42: memoh.workspace.v1.WorkspaceService.ListWorkspaces:output_type -> memoh.workspace.v1.ListWorkspacesResponse
+	25, // 43: memoh.workspace.v1.WorkspaceService.BrowseDirectory:output_type -> memoh.workspace.v1.BrowseDirectoryResponse
+	28, // 44: memoh.workspace.v1.WorkspaceService.ListWorkspaceScripts:output_type -> memoh.workspace.v1.ListWorkspaceScriptsResponse
+	30, // 45: memoh.workspace.v1.WorkspaceService.UpsertWorkspaceScript:output_type -> memoh.workspace.v1.UpsertWorkspaceScriptResponse
+	32, // 46: memoh.workspace.v1.WorkspaceService.DeleteWorkspaceScript:output_type -> memoh.workspace.v1.DeleteWorkspaceScriptResponse
+	34, // 47: memoh.workspace.v1.WorkspaceService.RefreshWorkspaceExecutors:output_type -> memoh.workspace.v1.RefreshWorkspaceExecutorsResponse
+	10, // 48: memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential:output_type -> memoh.workspace.v1.IssueWorkspaceCredentialResponse
+	12, // 49: memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential:output_type -> memoh.workspace.v1.GetWorkspaceCredentialResponse
+	14, // 50: memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential:output_type -> memoh.workspace.v1.RevokeWorkspaceCredentialResponse
+	36, // [36:51] is the sub-list for method output_type
+	21, // [21:36] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_workspace_proto_init() }
@@ -1607,7 +2173,7 @@ func file_memoh_workspace_v1_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_workspace_proto_rawDesc), len(file_memoh_workspace_v1_workspace_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

@@ -46,8 +46,9 @@ func TestOSSProtoPaginationAndAuthContracts(t *testing.T) {
 
 	opts := policy.PaginationContractOptions{
 		BoundedListProcedures: map[string]bool{
-			"/memoh.iam.v1.AccountService/ListPasskeys":        true,
-			"/memoh.iam.v1.AccountService/ListOAuthIdentities": true,
+			"/memoh.iam.v1.AccountService/ListPasskeys":                 true,
+			"/memoh.iam.v1.AccountService/ListOAuthIdentities":          true,
+			"/memoh.workspace.v1.WorkspaceService/ListWorkspaceScripts": true,
 		},
 		RequireAllAllowlistedPresent: true,
 	}

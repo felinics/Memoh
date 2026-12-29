@@ -507,6 +507,12 @@ func assertWorkspaceDictionary(t *testing.T, doc string) {
 			"`fk_ws_workspace_enrollments_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
 			"`ws_workspace_enrollments_read` (FOR SELECT TO `role_app_tenant`)",
 		},
+		"ws_workspace_scripts": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`pk_ws_workspace_scripts`: PRIMARY KEY (`tenant_id`, `workspace_id`, `name`)",
+			"`fk_ws_workspace_scripts_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`) ON DELETE CASCADE",
+			"`ws_workspace_scripts_tenant_isolation` (FOR ALL TO `PUBLIC`): " + isolation,
+		},
 		"ws_installation": {
 			"- **Row-Level Security:** `ENABLED, FORCED`",
 			"`ws_installation_pkey`: PRIMARY KEY (`singleton`)",

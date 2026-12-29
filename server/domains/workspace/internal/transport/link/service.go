@@ -83,6 +83,7 @@ type serverConn struct {
 	stream        linkv1connect.LinkServiceConnectServerStream
 	service       *Service
 	entry         *connections.Entry
+	capsMu        sync.RWMutex
 	caps          connections.Capabilities
 	clientRelease uint64
 
@@ -101,14 +102,16 @@ type serverConn struct {
 	checkOnClose   bool
 	reason         atomic.Int32
 
-	fileSlots   chan struct{}
-	forwarded   callWindow
-	filePending map[string]chan *linkv1.FileSystemReply
-	pendingMu   sync.Mutex
-	pending     map[string]chan *linkv1.CommandReply
-	acpMu       sync.Mutex
-	acpPending  map[string]chan *linkv1.AcpAck
-	acpBridges  map[string]*acpStreamBridge
+	fileSlots    chan struct{}
+	forwarded    callWindow
+	filePending  map[string]chan *linkv1.FileSystemReply
+	pendingMu    sync.Mutex
+	pending      map[string]chan *linkv1.CommandReply
+	probeMu      sync.Mutex
+	probePending map[string]chan []string
+	acpMu        sync.Mutex
+	acpPending   map[string]chan *linkv1.AcpAck
+	acpBridges   map[string]*acpStreamBridge
 }
 
 // NewService returns a daemon link transport service backed by registry.
@@ -253,13 +256,14 @@ func closeReasonToProto(reason connections.CloseReason) linkv1.CloseReason {
 
 func newServerConn(stream linkv1connect.LinkServiceConnectServerStream, service *Service, tenantID uuid.UUID, credentialID domain.CredentialID) *serverConn {
 	c := &serverConn{
-		stream:      stream,
-		service:     service,
-		done:        make(chan struct{}),
-		pending:     make(map[string]chan *linkv1.CommandReply),
-		filePending: make(map[string]chan *linkv1.FileSystemReply),
-		fileSlots:   make(chan struct{}, 8),
-		calling:     make(chan struct{}, 1),
+		stream:       stream,
+		service:      service,
+		done:         make(chan struct{}),
+		pending:      make(map[string]chan *linkv1.CommandReply),
+		filePending:  make(map[string]chan *linkv1.FileSystemReply),
+		probePending: make(map[string]chan []string),
+		fileSlots:    make(chan struct{}, 8),
+		calling:      make(chan struct{}, 1),
 	}
 	c.authorize = c.checkOperation
 	c.entry = &connections.Entry{Peer: c, TenantID: tenantID, CredentialID: credentialID}
@@ -267,7 +271,69 @@ func newServerConn(stream linkv1connect.LinkServiceConnectServerStream, service 
 	return c
 }
 
-func (c *serverConn) Capabilities() connections.Capabilities { return c.caps }
+func (c *serverConn) Capabilities() connections.Capabilities {
+	c.capsMu.RLock()
+	caps := c.caps
+	caps.Interpreters = slices.Clone(c.caps.Interpreters)
+	c.capsMu.RUnlock()
+	return caps
+}
+
+// ProbeExecutors asks the connected daemon to re-probe its builtin script executors
+// and updates the connection's advertised interpreter catalog.
+func (c *serverConn) ProbeExecutors(ctx context.Context) ([]string, error) {
+	if c.Closed() {
+		return nil, public.ErrWorkspaceOffline
+	}
+	reqID := uuid.NewV7().String()
+	replyCh := make(chan []string, 1)
+	c.probeMu.Lock()
+	if c.probePending == nil {
+		c.probePending = make(map[string]chan []string)
+	}
+	c.probePending[reqID] = replyCh
+	c.probeMu.Unlock()
+	defer func() {
+		c.probeMu.Lock()
+		delete(c.probePending, reqID)
+		c.probeMu.Unlock()
+	}()
+	msg := &linkv1.ConnectResponse{
+		Body: &linkv1.ConnectResponse_ProbeExecutors{
+			ProbeExecutors: &linkv1.ProbeExecutorsRequest{RequestId: reqID},
+		},
+	}
+	if err := c.send(ctx, msg); err != nil {
+		return nil, err
+	}
+	callCtx := ctx
+	var cancel context.CancelFunc
+	if _, has := ctx.Deadline(); !has {
+		callCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	select {
+	case names, ok := <-replyCh:
+		if !ok {
+			return nil, public.ErrWorkspaceOffline
+		}
+		clean := sanitizeInterpreters(names)
+		c.capsMu.Lock()
+		c.caps.Interpreters = clean
+		c.capsMu.Unlock()
+		if c.service != nil && c.service.Routes != nil && c.entry != nil {
+			caps := c.Capabilities()
+			m := c.forwardRoute(c.service.Holder).Snapshot(c.entry.TenantID, c.entry.WorkspaceID, caps.Environment())
+			m.CLI = caps.SupportsCLI
+			_ = c.service.Routes.Advertise(callCtx, m)
+		}
+		return slices.Clone(clean), nil
+	case <-c.done:
+		return nil, public.ErrWorkspaceOffline
+	case <-callCtx.Done():
+		return nil, callCtx.Err()
+	}
+}
 
 func (c *serverConn) Close(reason connections.CloseReason) {
 	if reason != connections.CloseUnspecified {
@@ -275,6 +341,7 @@ func (c *serverConn) Close(reason connections.CloseReason) {
 	}
 	c.once.Do(func() {
 		close(c.done)
+		c.closeProbePending()
 		c.closeAllACPBridges()
 	})
 }
@@ -285,6 +352,32 @@ func (c *serverConn) Closed() bool {
 		return true
 	default:
 		return c.finished.Load()
+	}
+}
+
+func (c *serverConn) handleProbeExecutorsReply(reply *linkv1.ProbeExecutorsReply) {
+	if reply == nil || reply.GetRequestId() == "" {
+		return
+	}
+	c.probeMu.Lock()
+	ch := c.probePending[reply.GetRequestId()]
+	delete(c.probePending, reply.GetRequestId())
+	c.probeMu.Unlock()
+	if ch != nil {
+		ch <- slices.Clone(reply.GetInterpreters())
+	}
+}
+
+func (c *serverConn) closeProbePending() {
+	c.probeMu.Lock()
+	pending := make([]chan []string, 0, len(c.probePending))
+	for id, ch := range c.probePending {
+		pending = append(pending, ch)
+		delete(c.probePending, id)
+	}
+	c.probeMu.Unlock()
+	for _, ch := range pending {
+		close(ch)
 	}
 }
 
@@ -440,6 +533,9 @@ func (c *serverConn) receive(ctx context.Context, msg *linkv1.ConnectRequest) er
 		return nil
 	case *linkv1.ConnectRequest_AcpEvent:
 		c.handleACPEvent(body.AcpEvent)
+		return nil
+	case *linkv1.ConnectRequest_ProbeExecutorsReply:
+		c.handleProbeExecutorsReply(body.ProbeExecutorsReply)
 		return nil
 	case *linkv1.ConnectRequest_Reply:
 		if body == nil || body.Reply.GetCommandId() == "" {

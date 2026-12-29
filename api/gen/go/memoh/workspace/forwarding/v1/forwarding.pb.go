@@ -437,6 +437,7 @@ type Call struct {
 	//	*Call_ProbeId
 	//	*Call_Command
 	//	*Call_File
+	//	*Call_RefreshExecutorsId
 	Operation   isCall_Operation  `protobuf_oneof:"operation"`
 	ClientPatch *Call_ClientPatch `protobuf:"bytes,8,opt,name=client_patch,json=clientPatch,proto3" json:"client_patch,omitempty"`
 	// A connector-initiated project scan is read-only and never claims a dispatch.
@@ -532,6 +533,15 @@ func (x *Call) GetFile() *v1.FileSystemRequest {
 	return nil
 }
 
+func (x *Call) GetRefreshExecutorsId() string {
+	if x != nil {
+		if x, ok := x.Operation.(*Call_RefreshExecutorsId); ok {
+			return x.RefreshExecutorsId
+		}
+	}
+	return ""
+}
+
 func (x *Call) GetClientPatch() *Call_ClientPatch {
 	if x != nil {
 		return x.ClientPatch
@@ -569,11 +579,17 @@ type Call_File struct {
 	File *v1.FileSystemRequest `protobuf:"bytes,7,opt,name=file,proto3,oneof"`
 }
 
+type Call_RefreshExecutorsId struct {
+	RefreshExecutorsId string `protobuf:"bytes,11,opt,name=refresh_executors_id,json=refreshExecutorsId,proto3,oneof"`
+}
+
 func (*Call_ProbeId) isCall_Operation() {}
 
 func (*Call_Command) isCall_Operation() {}
 
 func (*Call_File) isCall_Operation() {}
+
+func (*Call_RefreshExecutorsId) isCall_Operation() {}
 
 // Failures carry only stable classifications, never diagnostic text.
 type Reply struct {
@@ -978,14 +994,15 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\x13expires_unix_millis\x18\x04 \x01(\x03R\x11expiresUnixMillis\x12L\n" +
 	"\x0esealed_command\x18\x06 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\rsealedCommandJ\x04\b\x05\x10\x06R\bpty_size\"`\n" +
 	"\x14ForwardSpawnResponse\x12H\n" +
-	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\xea\x04\n" +
+	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\x9e\x05\n" +
 	"\x04Call\x12.\n" +
 	"\x13expires_unix_millis\x18\x01 \x01(\x03R\x11expiresUnixMillis\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
 	"\x06access\x18\x03 \x01(\v2%.memoh.workspace.forwarding.v1.AccessR\x06access\x12\x1b\n" +
 	"\bprobe_id\x18\x05 \x01(\tH\x00R\aprobeId\x12<\n" +
 	"\acommand\x18\x06 \x01(\v2 .memoh.workspace.link.v1.CommandH\x00R\acommand\x12@\n" +
-	"\x04file\x18\a \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\x04file\x12R\n" +
+	"\x04file\x18\a \x01(\v2*.memoh.workspace.link.v1.FileSystemRequestH\x00R\x04file\x122\n" +
+	"\x14refresh_executors_id\x18\v \x01(\tH\x00R\x12refreshExecutorsId\x12R\n" +
 	"\fclient_patch\x18\b \x01(\v2/.memoh.workspace.forwarding.v1.Call.ClientPatchR\vclientPatch\x12!\n" +
 	"\fcontext_read\x18\t \x01(\bR\vcontextRead\x12\x1b\n" +
 	"\ttool_read\x18\n" +
@@ -1086,6 +1103,7 @@ func file_memoh_workspace_forwarding_v1_forwarding_proto_init() {
 		(*Call_ProbeId)(nil),
 		(*Call_Command)(nil),
 		(*Call_File)(nil),
+		(*Call_RefreshExecutorsId)(nil),
 	}
 	file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[7].OneofWrappers = []any{
 		(*Reply_Environment)(nil),

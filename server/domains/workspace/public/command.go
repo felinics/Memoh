@@ -28,6 +28,8 @@ type Command struct {
 	DisplayName string
 	// Script is the shell script executed inside a PTY.
 	Script string
+	// Interpreter optionally selects a builtin executor or registered workspace custom script.
+	Interpreter string
 	// Dir requests a working directory in the workspace.
 	Dir string
 	// Env supplies environment variables for this command.
@@ -219,6 +221,7 @@ func (c *Command) spawn(ctx context.Context) (Process, error) {
 	p, err := c.executor.Spawn(ctx, CommandSpec{
 		DisplayName: c.DisplayName,
 		Script:      c.Script,
+		Interpreter: c.Interpreter,
 		Dir:         c.Dir,
 		Env:         maps.Clone(c.Env),
 		Timeout:     c.Timeout,

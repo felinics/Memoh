@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"errors"
+	"strings"
 	"uuid"
 
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -94,10 +95,12 @@ type clientGrant[T comparable] struct {
 
 // Boot identifies the daemon run behind the current route.
 type Boot struct {
-	Holder       uuid.UUID
-	Epoch        uint64
-	SupportsPTY  bool
-	SupportsCLI  bool
+	Holder      uuid.UUID
+	Epoch       uint64
+	SupportsPTY bool
+	SupportsCLI bool
+	// Interpreters is a comma-separated list of detected builtin executors (kept comparable for value-type Boot).
+	Interpreters string
 	Sequence     uint64
 	CredentialID domain.CredentialID
 }
@@ -118,6 +121,21 @@ type Daemon interface {
 // Route identifies the connection selected before execution registration.
 func (b Boot) Route() shared.Route {
 	return shared.Route{Holder: b.Holder, Credential: b.CredentialID, Start: b.Sequence, Epoch: b.Epoch}
+}
+
+// InterpreterList returns the ordered, non-empty builtin executor names advertised on this boot.
+func (b Boot) InterpreterList() []string {
+	if b.Interpreters == "" {
+		return nil
+	}
+	parts := strings.Split(b.Interpreters, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (g *clientGrant[T]) check(req T, tenant uuid.UUID) (shared.ForwardAccess, bool) {

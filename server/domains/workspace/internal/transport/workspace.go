@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
@@ -139,4 +141,110 @@ func browseError(err error) error {
 	default:
 		return rpcError(err)
 	}
+}
+
+// ListWorkspaceScripts returns detected builtin executors and registered custom scripts.
+func (h *Handler) ListWorkspaceScripts(ctx context.Context, req *workspacev1.ListWorkspaceScriptsRequest) (*workspacev1.ListWorkspaceScriptsResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	cat, err := h.svc.ListWorkspaceScripts(ctx, ac.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.ListWorkspaceScriptsResponse{
+		BuiltinExecutors: cat.BuiltinExecutors,
+		Items:            toProtoWorkspaceScripts(cat.CustomScripts),
+	}, nil
+}
+
+// UpsertWorkspaceScript registers or updates a derived custom script for a workspace.
+func (h *Handler) UpsertWorkspaceScript(ctx context.Context, req *workspacev1.UpsertWorkspaceScriptRequest) (*workspacev1.UpsertWorkspaceScriptResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	saved, err := h.svc.UpsertWorkspaceScript(ctx, registry.UpsertScriptInput{
+		TenantID:     ac.TenantID,
+		WorkspaceID:  id,
+		Name:         req.GetName(),
+		BaseExecutor: req.GetBaseExecutor(),
+		Script:       req.GetScript(),
+		Description:  req.GetDescription(),
+		CreateOnly:   req.GetCreateOnly(),
+		UpdateOnly:   req.GetUpdateOnly(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.UpsertWorkspaceScriptResponse{
+		Script: toProtoWorkspaceScript(saved),
+	}, nil
+}
+
+// DeleteWorkspaceScript removes a derived custom script from a workspace.
+func (h *Handler) DeleteWorkspaceScript(ctx context.Context, req *workspacev1.DeleteWorkspaceScriptRequest) (*workspacev1.DeleteWorkspaceScriptResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	if err := h.svc.DeleteWorkspaceScript(ctx, ac.TenantID, id, req.GetName()); err != nil {
+		return nil, err
+	}
+	return &workspacev1.DeleteWorkspaceScriptResponse{}, nil
+}
+
+// RefreshWorkspaceExecutors asks an online workspace daemon to re-probe builtin executors.
+func (h *Handler) RefreshWorkspaceExecutors(ctx context.Context, req *workspacev1.RefreshWorkspaceExecutorsRequest) (*workspacev1.RefreshWorkspaceExecutorsResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := public.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, invalidID("workspace_id")
+	}
+	cat, err := h.svc.RefreshWorkspaceExecutors(ctx, ac.TenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.RefreshWorkspaceExecutorsResponse{
+		BuiltinExecutors: cat.BuiltinExecutors,
+		Items:            toProtoWorkspaceScripts(cat.CustomScripts),
+	}, nil
+}
+
+func toProtoWorkspaceScript(s domain.WorkspaceScript) *workspacev1.WorkspaceScript {
+	return &workspacev1.WorkspaceScript{
+		Name:         s.Name,
+		BaseExecutor: s.BaseExecutor,
+		Script:       s.Script,
+		Description:  s.Description,
+		CreatedAt:    timestamppb.New(s.CreatedAt),
+		UpdatedAt:    timestamppb.New(s.UpdatedAt),
+	}
+}
+
+func toProtoWorkspaceScripts(list []domain.WorkspaceScript) []*workspacev1.WorkspaceScript {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]*workspacev1.WorkspaceScript, len(list))
+	for i, s := range list {
+		out[i] = toProtoWorkspaceScript(s)
+	}
+	return out
 }

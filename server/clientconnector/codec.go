@@ -48,10 +48,14 @@ func decodeBinding(b *operationsv1.Binding) (sessionpub.BindingRequest, bool) {
 }
 
 func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bool) *operationsv1.Capabilities {
-	if !includeContext && caps.Project != nil {
+	if !includeContext && (caps.Project != nil || caps.Catalog != nil) {
 		return nil
 	}
 	project, ok := encodeProject(caps.Project)
+	if !ok {
+		return nil
+	}
+	catalog, ok := encodeCatalog(caps.Catalog)
 	if !ok {
 		return nil
 	}
@@ -67,6 +71,8 @@ func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bo
 		Name:              caps.Name,
 		Shell:             caps.Shell,
 		Interpreters:      splitCSV(caps.Interpreters),
+		CustomScripts:     splitCSV(caps.CustomScripts),
+		Catalog:           catalog,
 		Cli:               caps.CLI,
 		CanAsk:            caps.CLI && caps.CanAsk,
 		CanAgent:          caps.CLI && caps.CanAgent,
@@ -77,10 +83,14 @@ func encodeCapabilities(caps sessionpub.WorkspaceCapabilities, includeContext bo
 }
 
 func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (sessionpub.WorkspaceCapabilities, bool) {
-	if !clean(caps) || (!includeContext && caps.GetProject() != nil) {
+	if !clean(caps) || (!includeContext && (caps.GetProject() != nil || caps.GetCatalog() != nil)) {
 		return sessionpub.WorkspaceCapabilities{}, false
 	}
 	project, ok := decodeProject(caps.GetProject())
+	if !ok {
+		return sessionpub.WorkspaceCapabilities{}, false
+	}
+	catalog, ok := decodeCatalog(caps.GetCatalog())
 	if !ok {
 		return sessionpub.WorkspaceCapabilities{}, false
 	}
@@ -90,6 +100,8 @@ func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (s
 		Name:              caps.GetName(),
 		Shell:             caps.GetShell(),
 		Interpreters:      strings.Join(caps.GetInterpreters(), ","),
+		CustomScripts:     strings.Join(caps.GetCustomScripts(), ","),
+		Catalog:           catalog,
 		CLI:               caps.GetCli(),
 		CanAsk:            caps.GetCli() && caps.GetCanAsk(),
 		CanAgent:          caps.GetCli() && caps.GetCanAgent(),
@@ -103,6 +115,55 @@ func decodeCapabilities(caps *operationsv1.Capabilities, includeContext bool) (s
 		CanWriteStdin:     caps.GetCanWriteStdin(),
 		CanPatch:          caps.GetCanPatch(),
 	}, true
+}
+
+func encodeCatalog(c *sessionpub.WorkspaceCatalog) (*operationsv1.WorkspaceCatalog, bool) {
+	if c == nil {
+		return nil, true
+	}
+	wire := &operationsv1.WorkspaceCatalog{
+		Entries: make([]*operationsv1.WorkspaceCatalogEntry, len(c.Workspaces)),
+	}
+	for i, w := range c.Workspaces {
+		if w.ID == "" {
+			return nil, false
+		}
+		wire.Entries[i] = &operationsv1.WorkspaceCatalogEntry{
+			Id:            w.ID,
+			Name:          w.Name,
+			Availability:  w.Availability,
+			Current:       w.Current,
+			Executors:     w.Executors,
+			CustomScripts: w.CustomScripts,
+		}
+	}
+	return wire, true
+}
+
+func decodeCatalog(c *operationsv1.WorkspaceCatalog) (*sessionpub.WorkspaceCatalog, bool) {
+	if c == nil {
+		return nil, true
+	}
+	if !clean(c) {
+		return nil, false
+	}
+	out := &sessionpub.WorkspaceCatalog{
+		Workspaces: make([]sessionpub.WorkspaceCatalogEntry, 0, len(c.GetEntries())),
+	}
+	for _, entry := range c.GetEntries() {
+		if !clean(entry) || entry.GetId() == "" {
+			return nil, false
+		}
+		out.Workspaces = append(out.Workspaces, sessionpub.WorkspaceCatalogEntry{
+			ID:            entry.GetId(),
+			Name:          entry.GetName(),
+			Availability:  entry.GetAvailability(),
+			Current:       entry.GetCurrent(),
+			Executors:     entry.GetExecutors(),
+			CustomScripts: entry.GetCustomScripts(),
+		})
+	}
+	return out, true
 }
 
 func splitCSV(raw string) []string {

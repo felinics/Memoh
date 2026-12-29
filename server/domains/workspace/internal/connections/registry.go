@@ -59,6 +59,12 @@ type Peer interface {
 	FileCall(ctx context.Context, req files.Request) (files.Result, error)
 }
 
+// ExecutorProber is an optional Peer capability that asks a connected daemon to
+// re-probe its available builtin script executors.
+type ExecutorProber interface {
+	ProbeExecutors(ctx context.Context) ([]string, error)
+}
+
 // Entry binds a live Peer to its tenant, credential, and assigned workspace route.
 type Entry struct {
 	Peer         Peer

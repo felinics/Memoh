@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -437,6 +438,9 @@ func (s *Service) authorizeLaunchTx(
 		return err
 	}
 	command.AccessRevision = record.AccessRevision
+	if err := s.expandCustomScriptTx(txCtx, tx, record, boot, command); err != nil {
+		return err
+	}
 	if err := s.CheckDispatch(txCtx, tx, record, *command); err != nil {
 		return err
 	}
@@ -455,6 +459,37 @@ func (s *Service) authorizeLaunchTx(
 		candidate.ToolOrigin.WorkingDir = command.Dir
 	}
 	candidate.CreatedAt = s.Now().Truncate(time.Microsecond)
+	return nil
+}
+
+// expandCustomScriptTx resolves a workspace custom script name into its base builtin
+// executor and wrapper script, injecting the original invocation script into MEMOH_CMD.
+func (s *Service) expandCustomScriptTx(
+	txCtx context.Context,
+	tx db.Tx,
+	record domain.Registration,
+	boot Boot,
+	command *shared.SpawnCommand,
+) error {
+	requested := strings.TrimSpace(command.Interpreter)
+	if requested == "" {
+		return nil
+	}
+	custom, err := s.Store.GetWorkspaceScript(txCtx, tx, record.TenantID, record.ID, requested)
+	if err != nil {
+		if hasCode(err, public.CodeNotFound) {
+			return nil
+		}
+		return err
+	}
+	if builtins := boot.InterpreterList(); len(builtins) > 0 && !slices.Contains(builtins, custom.BaseExecutor) {
+		return apperr.New(
+			apperr.KindPrecondition,
+			public.CodeStartFailed,
+			fmt.Sprintf("custom script %q requires unavailable builtin executor %q", custom.Name, custom.BaseExecutor),
+		)
+	}
+	command.Interpreter, command.Script, command.Env = domain.ApplyDerivedScript(custom, command.Script, command.Env)
 	return nil
 }
 
