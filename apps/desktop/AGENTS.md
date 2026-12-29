@@ -44,6 +44,7 @@ apps/desktop/
 │   └── renderer/
 │       ├── src/main.ts            # Vue renderer bootstrap
 │       ├── src/chat/App.vue       # persistent shell root
+│       ├── src/connect/           # server connection (`/connect`) page
 │       └── types/                 # local stubs for reused web/ui exports
 ├── resources/
 │   ├── icon.png
@@ -98,7 +99,7 @@ source aliases just to silence type errors.
 - tray creation and dock/menu focus behavior
 - native menu accelerators
 - external URL handling
-- cache invalidation broadcast
+- attention notifications, dock/taskbar badge count, and tray bot list
 - renderer `/api` proxy target via `MEMOH_DESKTOP_BASE_URL`
 - encrypted Remote Runtime configuration and `RuntimeSession` lifecycle
 
@@ -109,18 +110,26 @@ behavior. Keep it small and typed in both `src/preload/index.ts` and
 Current Desktop IPC includes:
 
 - `desktop:server-status`
+- `desktop:probe-server`
+- `desktop:connect-server`
 - `desktop:runtime-state`
+- `desktop:runtime-state-changed` (main → renderer event)
 - `desktop:configure-runtime`
 - `desktop:set-runtime-paused`
 - `desktop:updates:get-info`
 - `desktop:updates:get-state`
 - `desktop:updates:check`
-- `desktop:updates:download`
+- `desktop:updates:set-auto-update`
 - `desktop:updates:install`
 - `desktop:updates:state-changed`
 - `desktop:set-menu-accelerators`
 - `desktop:open-external-url`
-- `desktop:broadcast-invalidate`
+- `desktop:load-remote-icon`
+- `desktop:notify`
+- `desktop:set-badge-count`
+- `desktop:set-tray-bots`
+- `desktop:is-fullscreen`
+- `desktop:fullscreen-changed` (main → renderer event)
 - `window:close-self`
 - `window:ignore-menu-shortcuts`
 
