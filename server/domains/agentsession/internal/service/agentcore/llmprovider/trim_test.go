@@ -81,6 +81,29 @@ func TestTrimCandidateAllowlist(t *testing.T) {
 	}
 }
 
+func TestTrimClosedPlainSchedule(t *testing.T) {
+	t.Parallel()
+	src := &domain.ReplaySourcePos{CommitIndex: 3, Kind: domain.PayloadTypeSchedule}
+	want := domain.TrimHistoryItem{Kind: domain.PayloadTypeSchedule, Text: "wake", SourcePos: src}
+	got, ok := trimClosed(domain.RetainedItem{
+		SourcePos: src,
+		Item:      llm.MessageItem{Role: llm.RoleUser, Text: "wake"},
+	}, false)
+	if !ok || !reflect.DeepEqual(got, want) || got.Validate() != nil {
+		t.Fatalf("plain schedule = %+v, ok=%t, err=%v", got, ok, got.Validate())
+	}
+	for _, ref := range []domain.RetainedItem{
+		{SourcePos: src, Item: llm.MessageItem{Role: llm.RoleUser, Text: "  \t\n "}},
+		{SourcePos: src, Item: llm.MessageItem{Role: llm.RoleUser, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeText, Text: "wake"}}}},
+		{SourcePos: src, Item: llm.MessageItem{Role: llm.RoleUser, Text: "wake", Parts: []llm.ContentPart{{Type: llm.ContentPartTypeText, Text: "extra"}}}},
+		{SourcePos: src, Item: llm.MessageItem{Role: llm.RoleUser, Text: "wake"}, StorageKeys: map[int]string{0: "key"}},
+	} {
+		if h, allowed := trimClosed(ref, false); allowed {
+			t.Fatalf("invalid plain schedule accepted: ref=%+v got=%+v", ref, h)
+		}
+	}
+}
+
 func TestTrimLegacyAndClosedMessages(t *testing.T) {
 	msg := llm.MessageItem{Role: llm.RoleUser, Text: "same"}
 	legacy, ok := trimRetained(msg, nil, false)

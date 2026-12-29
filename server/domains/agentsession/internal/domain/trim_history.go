@@ -385,15 +385,20 @@ func (b *ReplayBoundary) validateItem(i int, ref RetainedItem, note, trim bool) 
 	return nil
 }
 
-// ValidQuestion reports whether ref is a non-blank user message or answer
+// ValidQuestion reports whether ref is a non-blank input
 // eligible as a replay question. When trim is true, transport metadata must be empty.
 func (ref RetainedItem) ValidQuestion(trim bool) bool {
 	msg, ok := ref.Item.(llm.MessageItem)
 	if !ok || msg.Role != llm.RoleUser || ref.PortableTool {
 		return false
 	}
-	if src := ref.SourcePos; src != nil && src.Kind != PayloadTypeUserMessage && src.Kind != PayloadTypeAskUserAnswered {
-		return false
+	if src := ref.SourcePos; src != nil {
+		switch src.Kind {
+		case PayloadTypeUserMessage, PayloadTypeAskUserAnswered, PayloadTypeSchedule,
+			PayloadTypeExecutionUpdated, PayloadTypeDynamicEventObserved:
+		default:
+			return false
+		}
 	}
 	if strings.TrimSpace(msg.Text) == "" && !slices.ContainsFunc(msg.Parts, func(part llm.ContentPart) bool {
 		return part.Type != llm.ContentPartTypeText || strings.TrimSpace(part.Text) != ""

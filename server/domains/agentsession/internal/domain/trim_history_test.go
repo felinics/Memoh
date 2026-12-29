@@ -142,6 +142,65 @@ func TestBoundaryIsAnOrderedPartition(t *testing.T) {
 	}
 }
 
+func TestValidQuestionScheduleAndWorkEvents(t *testing.T) {
+	t.Parallel()
+	lead := trimRaw(t, domain.RetainedItem{Item: llm.MessageItem{Role: llm.RoleUser, Text: "lead"}})
+	for _, kind := range []string{
+		domain.PayloadTypeSchedule,
+		domain.PayloadTypeExecutionUpdated,
+		domain.PayloadTypeDynamicEventObserved,
+	} {
+		src := &domain.ReplaySourcePos{CommitIndex: 2, Kind: kind}
+		valid := domain.RetainedItem{
+			Item:      llm.MessageItem{Role: llm.RoleUser, Text: "input"},
+			SourcePos: src,
+		}
+		if !valid.ValidQuestion(false) || !valid.ValidQuestion(true) {
+			t.Fatalf("%s valid input rejected", kind)
+		}
+		okCheckpoint := domain.CompactionHandoffPayload{
+			ThroughCommitIndex: 1,
+			Prefix:             &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}},
+			RetainedItems:      []jsontext.Value{trimRaw(t, valid)},
+			PendingItems:       1,
+			ReplayBoundary:     &domain.ReplayBoundary{Questions: []int{0}},
+		}
+		if err := okCheckpoint.Validate(); err != nil {
+			t.Fatalf("%s valid checkpoint rejected: %v", kind, err)
+		}
+		for _, bad := range []domain.RetainedItem{
+			{Item: llm.MessageItem{Role: llm.RoleUser, Text: " \t\n"}, SourcePos: src},
+			{Item: llm.MessageItem{Role: llm.RoleDeveloper, Text: "input"}, SourcePos: src},
+			{Item: llm.MessageItem{Role: llm.RoleAssistant, Text: "input"}, SourcePos: src},
+		} {
+			if bad.ValidQuestion(false) || bad.ValidQuestion(true) {
+				t.Errorf("%s invalid question accepted: %+v", kind, bad)
+			}
+		}
+		for _, meta := range []domain.RetainedItem{
+			{Item: llm.MessageItem{Role: llm.RoleUser, ID: "id", Text: "input"}, SourcePos: src},
+			{Item: llm.MessageItem{Role: llm.RoleUser, Signature: "sig", Text: "input"}, SourcePos: src},
+			{Item: llm.MessageItem{Role: llm.RoleUser, Phase: llm.MessagePhaseFinal, Text: "input"}, SourcePos: src},
+			{Item: llm.MessageItem{Role: llm.RoleUser, Text: "input"}, Origin: "origin", SourcePos: src},
+		} {
+			if !meta.ValidQuestion(false) || meta.ValidQuestion(true) {
+				t.Errorf("%s transport metadata check failed: %+v", kind, meta)
+			}
+		}
+		asProgress := domain.CompactionHandoffPayload{
+			ThroughCommitIndex: 1,
+			Prefix:             &domain.TrimCompactionPrefix{Items: []domain.TrimHistoryItem{}},
+			RetainedItems:      []jsontext.Value{lead, trimRaw(t, valid)},
+			PendingItems:       1,
+			ProgressOffsets:    []int{1},
+			ReplayBoundary:     &domain.ReplayBoundary{Questions: []int{1}},
+		}
+		if err := asProgress.Validate(); err == nil || !strings.Contains(err.Error(), "invalid replay question") {
+			t.Fatalf("%s progress offset accepted as question: %v", kind, err)
+		}
+	}
+}
+
 func TestHistoryIsAnInertRoundTrip(t *testing.T) {
 	t.Parallel()
 	items := []domain.TrimHistoryItem{

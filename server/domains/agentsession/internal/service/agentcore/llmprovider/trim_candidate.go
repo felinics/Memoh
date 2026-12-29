@@ -141,7 +141,9 @@ func trimClosed(item domain.RetainedItem, progress bool) (domain.TrimHistoryItem
 		return trimIntent(src, src.ToolName, src.ToolTitle)
 	case domain.PayloadTypeUserMessage, string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal):
 		return trimMessage(item.Item, item.StorageKeys, src.Kind, src)
-	case domain.PayloadTypeProgressNote, domain.PayloadTypeSubagentCreated, domain.PayloadTypeSubagentAsk, domain.PayloadTypeSubagentCompleted, domain.PayloadTypeAskUserAnswered, domain.PayloadTypeSchedule:
+	case domain.PayloadTypeSchedule:
+		return trimClosedSchedule(item, src)
+	case domain.PayloadTypeProgressNote, domain.PayloadTypeSubagentCreated, domain.PayloadTypeSubagentAsk, domain.PayloadTypeSubagentCompleted, domain.PayloadTypeAskUserAnswered:
 		msg, ok := item.Item.(llm.MessageItem)
 		if !ok {
 			return domain.TrimHistoryItem{}, false
@@ -160,6 +162,22 @@ func trimClosed(item domain.RetainedItem, progress bool) (domain.TrimHistoryItem
 	default:
 		return domain.TrimHistoryItem{}, false
 	}
+}
+
+func trimClosedSchedule(item domain.RetainedItem, src *domain.ReplaySourcePos) (domain.TrimHistoryItem, bool) {
+	msg, ok := item.Item.(llm.MessageItem)
+	if !ok {
+		return domain.TrimHistoryItem{}, false
+	}
+	if p, err := domain.UnmarshalCommitPayload(domain.CommitTypeIndexEventSteer, []byte(msg.Text)); err == nil && p.PayloadType() == src.Kind {
+		h, ok := trimRecord(domain.CommitRecord{CommitIndex: src.CommitIndex, PartIndex: src.PartIndex, Payload: p})
+		h.SourcePos = src
+		return h, ok
+	}
+	if len(msg.Parts) == 0 && len(item.StorageKeys) == 0 && strings.TrimSpace(msg.Text) != "" {
+		return domain.TrimHistoryItem{Kind: domain.PayloadTypeSchedule, Text: msg.Text, SourcePos: src}, true
+	}
+	return domain.TrimHistoryItem{}, false
 }
 
 // A user role in a legacy checkpoint does not prove a real user occurrence.
