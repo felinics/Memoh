@@ -84,9 +84,11 @@ type Started struct {
 // Service manages one-time workspace device pairing lifecycles.
 type Service struct {
 	*shared.Base
-	tenants     spi.TenantReader
-	environment string
-	limiter     redis.RateLimiter
+	tenants       spi.TenantReader
+	environment   string
+	limiter       redis.RateLimiter
+	globalRead    db.GlobalReadRunner
+	publicBaseURL string
 }
 
 // New constructs a pairing service using the shared workspace base, tenant reader,
@@ -98,6 +100,16 @@ func New(base *shared.Base, tenants spi.TenantReader, environment string, limite
 		environment: environment,
 		limiter:     limiter,
 	}
+}
+
+// SetConnectOptions configures global token lookup and the default public server origin
+// used when issuing one-line enrollment commands.
+func (s *Service) SetConnectOptions(globalRead db.GlobalReadRunner, publicBaseURL string) {
+	if s == nil {
+		return
+	}
+	s.globalRead = globalRead
+	s.publicBaseURL = strings.TrimSpace(publicBaseURL)
 }
 
 // Start creates a pending pairing request bound to a device proof SHA-256 digest.

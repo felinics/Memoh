@@ -53,6 +53,7 @@ var (
 		"app.iam_erasure_email",
 		"app.invite_token_sha256",
 		"app.workspace_credential_sha256",
+		"app.workspace_enrollment_sha256",
 	}
 )
 

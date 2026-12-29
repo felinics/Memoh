@@ -49,6 +49,10 @@ type (
 
 	connectOptions struct {
 		server   string
+		token    string
+		name     string
+		workdir  string
+		noFiles  bool
 		tenantID string
 	}
 
@@ -60,9 +64,11 @@ type (
 		lookupEnv    func(string) (string, bool)
 		toolAlias    func() bool
 		launcher     func() string
+		directEntry  func() bool
 		pinLauncher  func(string) *service.Executable
 		configDir    func() (string, error)
 		getwd        func() (string, error)
+		hostname     func() (string, error)
 		currentUser  func() string
 		isTTY        func(any) bool
 		transport    func(string) http.RoundTripper
@@ -95,9 +101,11 @@ func defaultConnectDeps(lookupEnv func(string) (string, bool)) connectDeps {
 		lookupEnv:    lookupEnv,
 		toolAlias:    toolAlias,
 		launcher:     installedLauncher,
+		directEntry:  directEntry,
 		pinLauncher:  service.PinLauncher,
 		configDir:    os.UserConfigDir,
 		getwd:        os.Getwd,
+		hostname:     os.Hostname,
 		currentUser:  describeCurrentUser,
 		isTTY:        clikit.IsTerminal,
 		transport:    newTransport,
@@ -134,37 +142,72 @@ func runConnectWithDeps(args []string, stdin io.Reader, stdout, stderr io.Writer
 			_ = os.Remove(stateDir)
 		}
 	}()
-	if !disjointFromDirs(stateDir, workdir, filepath.Dir(filepath.Dir(launcher))) {
+	if !disjointFromDirs(stateDir, workdir, launcherInstallRoot(launcher)) {
 		return daemonFailure(stderr, clikit.ConfigWithHint(
-			"pairing state directory overlaps the working directory or memoh-client installation",
-			"choose a working directory and user config directory that do not contain each other or the installation",
+			"daemon state directory overlaps the working directory or memoh-client installation",
+			"run from or pass --workdir for a project directory outside your config and installation directories",
 		))
 	}
 	ctx, stop := deps.ctx()
 	defer stop()
 
-	client := newPairingClient(opts.server, deps.transport)
-	workspaceID, token, err := performPairing(ctx, client, opts, stdout, deps)
+	workspaceID, workspaceName, token, err := executeConnectFlow(ctx, opts, stdout, deps)
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Pairing approved for workspace %s. Starting daemon...\n", workspaceID)
+	printConnectStarted(stdout, workspaceID, workspaceName)
 	keepStateDir = true
+	canonicalArgs, cfg := buildConnectDaemonConfig(opts, workspaceID, workdir, stateDir, profilePath, token)
+	return deps.handoff(launcher, pinned, canonicalArgs, cfg, stderr)
+}
+
+func launcherInstallRoot(launcher string) string {
+	if launcher == "" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(launcher))
+}
+
+func executeConnectFlow(ctx context.Context, opts connectOptions, stdout io.Writer, deps connectDeps) (string, string, string, error) {
+	client := newPairingClient(opts.server, deps.transport)
+	if opts.token != "" {
+		return performTokenEnrollment(ctx, client, opts, deps)
+	}
+	wsID, token, err := performPairing(ctx, client, opts, stdout, deps)
+	return wsID, "", token, err
+}
+
+func printConnectStarted(stdout io.Writer, workspaceID, workspaceName string) {
+	if workspaceName != "" {
+		_, _ = fmt.Fprintf(stdout, "Connected workspace %q (%s). Starting daemon...\n", workspaceName, workspaceID)
+		return
+	}
+	_, _ = fmt.Fprintf(stdout, "Pairing approved for workspace %s. Starting daemon...\n", workspaceID)
+}
+
+func buildConnectDaemonConfig(opts connectOptions, workspaceID, workdir, stateDir, profilePath, token string) ([]string, config) {
+	fileRoot := workdir
+	if opts.noFiles {
+		fileRoot = ""
+	}
 	canonicalArgs := []string{
 		"--server", opts.server,
 		"--workspace", workspaceID,
 		"--state-dir", stateDir,
 		"--workdir", workdir,
 	}
-	cfg := config{
+	if fileRoot != "" {
+		canonicalArgs = append(canonicalArgs, "--file-root", fileRoot)
+	}
+	return canonicalArgs, config{
 		server:      opts.server,
 		workspaceID: workspaceID,
 		workdir:     workdir,
+		fileRoot:    fileRoot,
 		stateDir:    stateDir,
 		profilePath: profilePath,
 		token:       token,
 	}
-	return deps.handoff(launcher, pinned, canonicalArgs, cfg, stderr)
 }
 
 func prepareConnect(
@@ -176,7 +219,11 @@ func prepareConnect(
 	if err := checkConnectEnvironment(deps); err != nil {
 		return "", nil, connectOptions{}, "", "", false, err
 	}
-	launcher, pinned, err := requireConnectLauncher(deps)
+	opts, err := connectFlags(args, stderr)
+	if err != nil {
+		return "", nil, connectOptions{}, "", "", false, err
+	}
+	launcher, pinned, err := resolveConnectLauncher(deps, opts.token != "")
 	if err != nil {
 		return "", nil, connectOptions{}, "", "", false, err
 	}
@@ -186,13 +233,17 @@ func prepareConnect(
 			pinned.Close()
 		}
 	}()
-	opts, err := connectFlags(args, stderr)
-	if err != nil {
-		return "", nil, connectOptions{}, "", "", false, err
-	}
 	profilePath, err := checkConnectProfiles(deps.lookupEnv)
 	if err != nil {
 		return "", nil, connectOptions{}, "", "", false, err
+	}
+	if opts.token != "" {
+		workdir, wdErr := resolveConnectWorkdir(opts.workdir, launcher, deps)
+		if wdErr != nil {
+			return "", nil, connectOptions{}, "", "", false, wdErr
+		}
+		cleanupPinned = false
+		return launcher, pinned, opts, profilePath, workdir, true, nil
 	}
 	if !deps.isTTY(stdin) || !deps.isTTY(stdout) {
 		return "", nil, connectOptions{}, "", "", false, clikit.ConfigWithHint(
@@ -235,9 +286,12 @@ func checkConnectEnvironment(deps connectDeps) error {
 	return nil
 }
 
-func requireConnectLauncher(deps connectDeps) (string, *service.Executable, error) {
+func resolveConnectLauncher(deps connectDeps, allowDirect bool) (string, *service.Executable, error) {
 	launcher := deps.launcher()
 	if launcher == "" {
+		if allowDirect && deps.directEntry != nil && deps.directEntry() {
+			return "", nil, nil
+		}
 		return "", nil, clikit.ConfigWithHint(
 			"use the launcher in a trusted installation",
 			"run memoh-client update manually or reinstall from a trusted bundle",
@@ -272,13 +326,17 @@ func connectFlags(args []string, stderr io.Writer) (connectOptions, error) {
 	var opts connectOptions
 	fs := flag.NewFlagSet("memoh-client daemon connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&opts.server, "server", "", "trusted HTTPS or loopback HTTP server origin (required)")
-	fs.StringVar(&opts.tenantID, "team", "", "team tenant ID (tnt_...) (required)")
+	fs.StringVar(&opts.server, "server", "", "server origin (http:// or https://, required)")
+	fs.StringVar(&opts.token, "token", "", "one-time enrollment token for direct connection")
+	fs.StringVar(&opts.name, "name", "", "optional display name for this workspace")
+	fs.StringVar(&opts.workdir, "workdir", "", "working directory for commands and file access (defaults to current directory)")
+	fs.BoolVar(&opts.noFiles, "no-files", false, "disable file access (file access is enabled by default)")
+	fs.StringVar(&opts.tenantID, "team", "", "team tenant ID (tnt_...) for interactive pairing")
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		_, _ = fmt.Fprintln(stderr, "Usage of memoh-client daemon connect:")
 		fs.SetOutput(stderr)
 		fs.PrintDefaults()
-		_, _ = fmt.Fprintln(stderr, "Interactively pairs this device with a team workspace and starts the daemon in the foreground.")
+		_, _ = fmt.Fprintln(stderr, "Connects this device to a team workspace with a one-time enrollment token (or interactive --team pairing) and starts the daemon.")
 		return connectOptions{}, err
 	} else if err != nil {
 		return connectOptions{}, clikit.Usagef("invalid connect option; see memoh-client daemon connect --help")
@@ -286,15 +344,95 @@ func connectFlags(args []string, stderr io.Writer) (connectOptions, error) {
 	if fs.NArg() > 0 {
 		return connectOptions{}, clikit.Usagef("unexpected positional argument")
 	}
+	return validateConnectOptions(opts)
+}
+
+func validateConnectOptions(opts connectOptions) (connectOptions, error) {
 	server, err := clikit.ParseWorkspaceOrigin(opts.server)
 	if err != nil {
 		return connectOptions{}, err
+	}
+	opts.server = server
+	opts.token = strings.TrimSpace(opts.token)
+	opts.name = strings.TrimSpace(opts.name)
+	opts.workdir = strings.TrimSpace(opts.workdir)
+	if opts.token != "" {
+		if opts.tenantID != "" {
+			return connectOptions{}, clikit.UsageWithHint(
+				"cannot combine --token and --team",
+				"pass either --token <enrollment-token> or --team <tnt_id>",
+			)
+		}
+		if prefix, ok := crypto.VerifyStructuredTokenCRC32(opts.token); !ok || !strings.HasPrefix(prefix, "mc_enr_") {
+			return connectOptions{}, clikit.UsageWithHint(
+				"invalid --token value",
+				"generate a new one-line connect command from /settings/workspaces or memohctl workspace connect",
+			)
+		}
+		return opts, nil
 	}
 	tenantID, err := clikit.ParseWorkspaceTeam(opts.tenantID)
 	if err != nil {
 		return connectOptions{}, err
 	}
-	return connectOptions{server: server, tenantID: tenantID}, nil
+	opts.tenantID = tenantID
+	return opts, nil
+}
+
+func resolveConnectWorkdir(raw, launcher string, deps connectDeps) (string, error) {
+	selected := raw
+	if selected == "" {
+		cwd, err := deps.getwd()
+		if err != nil || !filepath.IsAbs(cwd) {
+			return "", clikit.Configf("cannot determine the current working directory")
+		}
+		selected = cwd
+	} else if !filepath.IsAbs(selected) {
+		abs, err := filepath.Abs(selected)
+		if err != nil {
+			return "", clikit.UsageWithHint(
+				"working directory must be a valid directory path",
+				"pass an existing directory path via --workdir",
+			)
+		}
+		selected = abs
+	}
+	return validateConnectWorkdir(selected, launcher)
+}
+
+func performTokenEnrollment(
+	ctx context.Context,
+	client workspacev1connect.WorkspacePairingServiceClient,
+	opts connectOptions,
+	deps connectDeps,
+) (string, string, string, error) {
+	deviceName := opts.name
+	if deviceName == "" && deps.hostname != nil {
+		if host, err := deps.hostname(); err == nil {
+			deviceName = strings.TrimSpace(host)
+		}
+	}
+	redeemCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	resp, err := client.RedeemConnectToken(redeemCtx, &workspacev1.RedeemConnectTokenRequest{
+		Token: opts.token,
+		Name:  deviceName,
+	})
+	if err != nil {
+		return "", "", "", formatPairingRPCError("connect device", err)
+	}
+	if resp == nil {
+		return "", "", "", errors.New("server returned an empty connect response")
+	}
+	wsID, err := wspub.ParseWorkspaceID(resp.GetWorkspaceId())
+	if err != nil || wsID.String() != resp.GetWorkspaceId() {
+		return "", "", "", errors.New("server returned an invalid workspace ID")
+	}
+	cred := resp.GetCredentialToken()
+	if prefix, ok := crypto.VerifyStructuredTokenCRC32(cred); !ok || !strings.HasPrefix(prefix, "mc_wk_") || len(cred) > maxCredentialBytes {
+		return "", "", "", errors.New("server returned an invalid machine credential")
+	}
+	return wsID.String(), resp.GetWorkspaceName(), cred, nil
 }
 
 func describeCurrentUser() string {
@@ -317,13 +455,11 @@ func promptConnectConfirmation(
 		return "", false, clikit.Configf("cannot determine the current working directory")
 	}
 	account := deps.currentUser()
-	_, _ = fmt.Fprintf(stdout, "Connecting this device to a team workspace:\n")
-	_, _ = fmt.Fprintf(stdout, "  Server:      %s\n", opts.server)
-	_, _ = fmt.Fprintf(stdout, "  Team:        %s\n", opts.tenantID)
-	_, _ = fmt.Fprintf(stdout, "  OS account:  %s\n", account)
-	_, _ = fmt.Fprintln(stdout, "  File access: disabled")
-	_, _ = fmt.Fprintln(stdout, "Warning: commands run directly as this OS account and are not sandboxed.")
-	_, _ = fmt.Fprintln(stdout, "All active members of the team share access to the connected workspace.")
+	fileAccessStatus := "enabled"
+	if opts.noFiles {
+		fileAccessStatus = "disabled"
+	}
+	printConnectOverview(stdout, opts, account, fileAccessStatus)
 
 	input, err := clikit.Prompt(stdin, stdout, fmt.Sprintf("Working directory [%s]: ", defaultDir))
 	if err != nil {
@@ -343,13 +479,23 @@ func promptConnectConfirmation(
 	_, _ = fmt.Fprintf(stdout, "  Team:              %s\n", opts.tenantID)
 	_, _ = fmt.Fprintf(stdout, "  OS account:        %s\n", account)
 	_, _ = fmt.Fprintf(stdout, "  Working directory: %s\n", workdir)
-	_, _ = fmt.Fprintln(stdout, "  File access:       disabled")
+	_, _ = fmt.Fprintf(stdout, "  File access:       %s\n", fileAccessStatus)
 
 	answer, err := clikit.Prompt(stdin, stdout, `Type "yes" to start pairing: `)
 	if err != nil {
 		return "", false, err
 	}
 	return workdir, strings.EqualFold(answer, "yes"), nil
+}
+
+func printConnectOverview(stdout io.Writer, opts connectOptions, account, fileAccessStatus string) {
+	_, _ = fmt.Fprintf(stdout, "Connecting this device to a team workspace:\n")
+	_, _ = fmt.Fprintf(stdout, "  Server:      %s\n", opts.server)
+	_, _ = fmt.Fprintf(stdout, "  Team:        %s\n", opts.tenantID)
+	_, _ = fmt.Fprintf(stdout, "  OS account:  %s\n", account)
+	_, _ = fmt.Fprintf(stdout, "  File access: %s\n", fileAccessStatus)
+	_, _ = fmt.Fprintln(stdout, "Warning: commands run directly as this OS account and are not sandboxed.")
+	_, _ = fmt.Fprintln(stdout, "All active members of the team share access to the connected workspace.")
 }
 
 func validateConnectWorkdir(raw, launcher string) (string, error) {
@@ -366,7 +512,7 @@ func validateConnectWorkdir(raw, launcher string) (string, error) {
 			"enter an existing absolute directory path",
 		)
 	}
-	if !service.OutsideProject(launcher, resolved, "") {
+	if launcher != "" && !service.OutsideProject(launcher, resolved, resolved) {
 		return "", clikit.ConfigWithHint(
 			"working directory must not contain the memoh-client installation",
 			"choose a project directory outside the memoh-client installation directory",

@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -481,15 +482,20 @@ func assembleOSSAgentComponents(
 		return nil, nil, nil
 	}
 	pool := deps.effectiveAgentWorkerPool()
+	var connectIssuer sessionpub.WorkspaceConnectIssuer
+	if asm.Workspace != nil && asm.Workspace.CanIssueConnect() {
+		connectIssuer = asm.Workspace.IssueAgentConnectCommand
+	}
 	agentAsm, err := bootstrap.AssembleAgentWorker(cfg.ToAgentWorkerConfig(), bootstrap.AgentWorkerDeps{
-		WorkspaceOperations: asm.WorkspaceOperations,
-		Pool:                pool,
-		ScanTimersAsOwner:   deps.ownerTimers,
-		AgentEventsPool:     deps.agentEventsPool,
-		Redis:               deps.redisClient,
-		Logger:              logger,
-		MeterProvider:       deps.mp,
-		TracerProvider:      deps.tp,
+		WorkspaceOperations:    asm.WorkspaceOperations,
+		WorkspaceConnectIssuer: connectIssuer,
+		Pool:                   pool,
+		ScanTimersAsOwner:      deps.ownerTimers,
+		AgentEventsPool:        deps.agentEventsPool,
+		Redis:                  deps.redisClient,
+		Logger:                 logger,
+		MeterProvider:          deps.mp,
+		TracerProvider:         deps.tp,
 	})
 	if err != nil {
 		return nil, nil, err

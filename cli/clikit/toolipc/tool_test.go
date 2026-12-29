@@ -43,6 +43,8 @@ func TestGrantValidation(t *testing.T) {
 		"http://127.0.0.1:18080",
 		"http://localhost:18080",
 		"http://[::1]:18080",
+		"http://192.168.1.50:18080",
+		"http://api.memoh.example",
 	} {
 		g := good
 		g.BaseURL = baseURL
@@ -51,7 +53,8 @@ func TestGrantValidation(t *testing.T) {
 		}
 	}
 	for _, bad := range []Grant{
-		{BaseURL: "http://api.memoh.example", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},
+		{BaseURL: "http://0.0.0.0:18080", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},
+		{BaseURL: "ftp://api.memoh.example", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},
 		{BaseURL: "https://user:pass@api.memoh.example", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},
 		{BaseURL: "https://api.memoh.example/path", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},
 		{BaseURL: "https://api.memoh.example?a=b", Credential: good.Credential, ExecutionID: good.ExecutionID, WorkspaceID: good.WorkspaceID, TenantID: good.TenantID},

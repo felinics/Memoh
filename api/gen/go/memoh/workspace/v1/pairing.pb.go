@@ -82,6 +82,59 @@ func (PairingStatus) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{0}
 }
 
+// ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
+type ConnectTokenStatus int32
+
+const (
+	ConnectTokenStatus_CONNECT_TOKEN_STATUS_UNSPECIFIED ConnectTokenStatus = 0
+	ConnectTokenStatus_CONNECT_TOKEN_STATUS_PENDING     ConnectTokenStatus = 1
+	ConnectTokenStatus_CONNECT_TOKEN_STATUS_REDEEMED    ConnectTokenStatus = 2
+	ConnectTokenStatus_CONNECT_TOKEN_STATUS_EXPIRED     ConnectTokenStatus = 3
+)
+
+// Enum value maps for ConnectTokenStatus.
+var (
+	ConnectTokenStatus_name = map[int32]string{
+		0: "CONNECT_TOKEN_STATUS_UNSPECIFIED",
+		1: "CONNECT_TOKEN_STATUS_PENDING",
+		2: "CONNECT_TOKEN_STATUS_REDEEMED",
+		3: "CONNECT_TOKEN_STATUS_EXPIRED",
+	}
+	ConnectTokenStatus_value = map[string]int32{
+		"CONNECT_TOKEN_STATUS_UNSPECIFIED": 0,
+		"CONNECT_TOKEN_STATUS_PENDING":     1,
+		"CONNECT_TOKEN_STATUS_REDEEMED":    2,
+		"CONNECT_TOKEN_STATUS_EXPIRED":     3,
+	}
+)
+
+func (x ConnectTokenStatus) Enum() *ConnectTokenStatus {
+	p := new(ConnectTokenStatus)
+	*p = x
+	return p
+}
+
+func (x ConnectTokenStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ConnectTokenStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_pairing_proto_enumTypes[1].Descriptor()
+}
+
+func (ConnectTokenStatus) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_pairing_proto_enumTypes[1]
+}
+
+func (x ConnectTokenStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ConnectTokenStatus.Descriptor instead.
+func (ConnectTokenStatus) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{1}
+}
+
 // WorkspacePairing summarizes a pairing request without exposing proofs, user codes, or tokens.
 type WorkspacePairing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -798,6 +851,408 @@ func (x *DenyPairingResponse) GetPairing() *WorkspacePairing {
 	return nil
 }
 
+// CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+type CreateConnectTokenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Optional display name for the connected workspace.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Optional initial working directory on the target machine.
+	Workdir string `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	// Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
+	ServerOrigin  string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateConnectTokenRequest) Reset() {
+	*x = CreateConnectTokenRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateConnectTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateConnectTokenRequest) ProtoMessage() {}
+
+func (x *CreateConnectTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateConnectTokenRequest.ProtoReflect.Descriptor instead.
+func (*CreateConnectTokenRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *CreateConnectTokenRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenRequest) GetWorkdir() string {
+	if x != nil {
+		return x.Workdir
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenRequest) GetServerOrigin() string {
+	if x != nil {
+		return x.ServerOrigin
+	}
+	return ""
+}
+
+// CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+type CreateConnectTokenResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Enrollment TypeID (wen_<base32>).
+	EnrollmentId string `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	// One-time enrollment token (returned only once).
+	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	// Normalized server origin embedded in command.
+	ServerOrigin string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	// Ready-to-run single-line command for the target machine.
+	Command   string                 `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Optional display name bound at issuance.
+	Name          string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateConnectTokenResponse) Reset() {
+	*x = CreateConnectTokenResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateConnectTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateConnectTokenResponse) ProtoMessage() {}
+
+func (x *CreateConnectTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateConnectTokenResponse.ProtoReflect.Descriptor instead.
+func (*CreateConnectTokenResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CreateConnectTokenResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenResponse) GetServerOrigin() string {
+	if x != nil {
+		return x.ServerOrigin
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenResponse) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *CreateConnectTokenResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *CreateConnectTokenResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// GetConnectStatusRequest queries the status of a previously issued enrollment token.
+type GetConnectStatusRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId  string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetConnectStatusRequest) Reset() {
+	*x = GetConnectStatusRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetConnectStatusRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetConnectStatusRequest) ProtoMessage() {}
+
+func (x *GetConnectStatusRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetConnectStatusRequest.ProtoReflect.Descriptor instead.
+func (*GetConnectStatusRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetConnectStatusRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+// GetConnectStatusResponse reports whether the enrollment token is pending, redeemed, or expired.
+type GetConnectStatusResponse struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	Status       ConnectTokenStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=memoh.workspace.v1.ConnectTokenStatus" json:"status,omitempty"`
+	ExpiresAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Populated when status is CONNECT_TOKEN_STATUS_REDEEMED.
+	WorkspaceId   string `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspaceName string `protobuf:"bytes,5,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetConnectStatusResponse) Reset() {
+	*x = GetConnectStatusResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetConnectStatusResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetConnectStatusResponse) ProtoMessage() {}
+
+func (x *GetConnectStatusResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetConnectStatusResponse.ProtoReflect.Descriptor instead.
+func (*GetConnectStatusResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetConnectStatusResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *GetConnectStatusResponse) GetStatus() ConnectTokenStatus {
+	if x != nil {
+		return x.Status
+	}
+	return ConnectTokenStatus_CONNECT_TOKEN_STATUS_UNSPECIFIED
+}
+
+func (x *GetConnectStatusResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *GetConnectStatusResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetConnectStatusResponse) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+// RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
+type RedeemConnectTokenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One-time enrollment token issued by CreateConnectToken.
+	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// Optional display name or hostname used when no name was preset at issuance.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RedeemConnectTokenRequest) Reset() {
+	*x = RedeemConnectTokenRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemConnectTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemConnectTokenRequest) ProtoMessage() {}
+
+func (x *RedeemConnectTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemConnectTokenRequest.ProtoReflect.Descriptor instead.
+func (*RedeemConnectTokenRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RedeemConnectTokenRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *RedeemConnectTokenRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
+type RedeemConnectTokenResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspaceName string                 `protobuf:"bytes,2,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	TenantId      string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Machine credential token (mc_wk_<env>_...) returned once to the daemon.
+	CredentialToken string `protobuf:"bytes,4,opt,name=credential_token,json=credentialToken,proto3" json:"credential_token,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RedeemConnectTokenResponse) Reset() {
+	*x = RedeemConnectTokenResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemConnectTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemConnectTokenResponse) ProtoMessage() {}
+
+func (x *RedeemConnectTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemConnectTokenResponse.ProtoReflect.Descriptor instead.
+func (*RedeemConnectTokenResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RedeemConnectTokenResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *RedeemConnectTokenResponse) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+func (x *RedeemConnectTokenResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *RedeemConnectTokenResponse) GetCredentialToken() string {
+	if x != nil {
+		return x.CredentialToken
+	}
+	return ""
+}
+
 var File_memoh_workspace_v1_pairing_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
@@ -852,21 +1307,58 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\n" +
 	"pairing_id\x18\x02 \x01(\tR\tpairingId\"U\n" +
 	"\x13DenyPairingResponse\x12>\n" +
-	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing*\xbd\x01\n" +
+	"\apairing\x18\x01 \x01(\v2$.memoh.workspace.v1.WorkspacePairingR\apairing\"n\n" +
+	"\x19CreateConnectTokenRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\aworkdir\x18\x02 \x01(\tR\aworkdir\x12#\n" +
+	"\rserver_origin\x18\x03 \x01(\tR\fserverOrigin\"\xe5\x01\n" +
+	"\x1aCreateConnectTokenResponse\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12#\n" +
+	"\rserver_origin\x18\x03 \x01(\tR\fserverOrigin\x12\x18\n" +
+	"\acommand\x18\x04 \x01(\tR\acommand\x129\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\">\n" +
+	"\x17GetConnectStatusRequest\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\"\x84\x02\n" +
+	"\x18GetConnectStatusResponse\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12>\n" +
+	"\x06status\x18\x02 \x01(\x0e2&.memoh.workspace.v1.ConnectTokenStatusR\x06status\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
+	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12%\n" +
+	"\x0eworkspace_name\x18\x05 \x01(\tR\rworkspaceName\"E\n" +
+	"\x19RedeemConnectTokenRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xae\x01\n" +
+	"\x1aRedeemConnectTokenResponse\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
+	"\x0eworkspace_name\x18\x02 \x01(\tR\rworkspaceName\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12)\n" +
+	"\x10credential_token\x18\x04 \x01(\tR\x0fcredentialToken*\xbd\x01\n" +
 	"\rPairingStatus\x12\x1e\n" +
 	"\x1aPAIRING_STATUS_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PAIRING_STATUS_PENDING\x10\x01\x12\x1b\n" +
 	"\x17PAIRING_STATUS_APPROVED\x10\x02\x12\x19\n" +
 	"\x15PAIRING_STATUS_DENIED\x10\x03\x12\x1c\n" +
 	"\x18PAIRING_STATUS_CANCELLED\x10\x04\x12\x1a\n" +
-	"\x16PAIRING_STATUS_EXPIRED\x10\x052\xe1\x05\n" +
+	"\x16PAIRING_STATUS_EXPIRED\x10\x05*\xa1\x01\n" +
+	"\x12ConnectTokenStatus\x12$\n" +
+	" CONNECT_TOKEN_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cCONNECT_TOKEN_STATUS_PENDING\x10\x01\x12!\n" +
+	"\x1dCONNECT_TOKEN_STATUS_REDEEMED\x10\x02\x12 \n" +
+	"\x1cCONNECT_TOKEN_STATUS_EXPIRED\x10\x032\xfd\b\n" +
 	"\x17WorkspacePairingService\x12i\n" +
 	"\fStartPairing\x12'.memoh.workspace.v1.StartPairingRequest\x1a(.memoh.workspace.v1.StartPairingResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12f\n" +
 	"\vPollPairing\x12&.memoh.workspace.v1.PollPairingRequest\x1a'.memoh.workspace.v1.PollPairingResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12l\n" +
 	"\rCancelPairing\x12(.memoh.workspace.v1.CancelPairingRequest\x1a).memoh.workspace.v1.CancelPairingResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x80\x01\n" +
 	"\x0eInspectPairing\x12).memoh.workspace.v1.InspectPairingRequest\x1a*.memoh.workspace.v1.InspectPairingResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x80\x01\n" +
 	"\x0eApprovePairing\x12).memoh.workspace.v1.ApprovePairingRequest\x1a*.memoh.workspace.v1.ApprovePairingResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12w\n" +
-	"\vDenyPairing\x12&.memoh.workspace.v1.DenyPairingRequest\x1a'.memoh.workspace.v1.DenyPairingResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x1a\x06\x8a\xb5\x18\x02\b\x01BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
+	"\vDenyPairing\x12&.memoh.workspace.v1.DenyPairingRequest\x1a'.memoh.workspace.v1.DenyPairingResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x8e\x01\n" +
+	"\x12CreateConnectToken\x12-.memoh.workspace.v1.CreateConnectTokenRequest\x1a..memoh.workspace.v1.CreateConnectTokenResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\x8b\x01\n" +
+	"\x10GetConnectStatus\x12+.memoh.workspace.v1.GetConnectStatusRequest\x1a,.memoh.workspace.v1.GetConnectStatusResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12{\n" +
+	"\x12RedeemConnectToken\x12-.memoh.workspace.v1.RedeemConnectTokenRequest\x1a..memoh.workspace.v1.RedeemConnectTokenResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x01BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
 
 var (
 	file_memoh_workspace_v1_pairing_proto_rawDescOnce sync.Once
@@ -880,51 +1372,67 @@ func file_memoh_workspace_v1_pairing_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_v1_pairing_proto_rawDescData
 }
 
-var file_memoh_workspace_v1_pairing_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_memoh_workspace_v1_pairing_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_memoh_workspace_v1_pairing_proto_goTypes = []any{
-	(PairingStatus)(0),             // 0: memoh.workspace.v1.PairingStatus
-	(*WorkspacePairing)(nil),       // 1: memoh.workspace.v1.WorkspacePairing
-	(*StartPairingRequest)(nil),    // 2: memoh.workspace.v1.StartPairingRequest
-	(*StartPairingResponse)(nil),   // 3: memoh.workspace.v1.StartPairingResponse
-	(*PollPairingRequest)(nil),     // 4: memoh.workspace.v1.PollPairingRequest
-	(*PollPairingResponse)(nil),    // 5: memoh.workspace.v1.PollPairingResponse
-	(*CancelPairingRequest)(nil),   // 6: memoh.workspace.v1.CancelPairingRequest
-	(*CancelPairingResponse)(nil),  // 7: memoh.workspace.v1.CancelPairingResponse
-	(*InspectPairingRequest)(nil),  // 8: memoh.workspace.v1.InspectPairingRequest
-	(*InspectPairingResponse)(nil), // 9: memoh.workspace.v1.InspectPairingResponse
-	(*ApprovePairingRequest)(nil),  // 10: memoh.workspace.v1.ApprovePairingRequest
-	(*ApprovePairingResponse)(nil), // 11: memoh.workspace.v1.ApprovePairingResponse
-	(*DenyPairingRequest)(nil),     // 12: memoh.workspace.v1.DenyPairingRequest
-	(*DenyPairingResponse)(nil),    // 13: memoh.workspace.v1.DenyPairingResponse
-	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
+	(PairingStatus)(0),                 // 0: memoh.workspace.v1.PairingStatus
+	(ConnectTokenStatus)(0),            // 1: memoh.workspace.v1.ConnectTokenStatus
+	(*WorkspacePairing)(nil),           // 2: memoh.workspace.v1.WorkspacePairing
+	(*StartPairingRequest)(nil),        // 3: memoh.workspace.v1.StartPairingRequest
+	(*StartPairingResponse)(nil),       // 4: memoh.workspace.v1.StartPairingResponse
+	(*PollPairingRequest)(nil),         // 5: memoh.workspace.v1.PollPairingRequest
+	(*PollPairingResponse)(nil),        // 6: memoh.workspace.v1.PollPairingResponse
+	(*CancelPairingRequest)(nil),       // 7: memoh.workspace.v1.CancelPairingRequest
+	(*CancelPairingResponse)(nil),      // 8: memoh.workspace.v1.CancelPairingResponse
+	(*InspectPairingRequest)(nil),      // 9: memoh.workspace.v1.InspectPairingRequest
+	(*InspectPairingResponse)(nil),     // 10: memoh.workspace.v1.InspectPairingResponse
+	(*ApprovePairingRequest)(nil),      // 11: memoh.workspace.v1.ApprovePairingRequest
+	(*ApprovePairingResponse)(nil),     // 12: memoh.workspace.v1.ApprovePairingResponse
+	(*DenyPairingRequest)(nil),         // 13: memoh.workspace.v1.DenyPairingRequest
+	(*DenyPairingResponse)(nil),        // 14: memoh.workspace.v1.DenyPairingResponse
+	(*CreateConnectTokenRequest)(nil),  // 15: memoh.workspace.v1.CreateConnectTokenRequest
+	(*CreateConnectTokenResponse)(nil), // 16: memoh.workspace.v1.CreateConnectTokenResponse
+	(*GetConnectStatusRequest)(nil),    // 17: memoh.workspace.v1.GetConnectStatusRequest
+	(*GetConnectStatusResponse)(nil),   // 18: memoh.workspace.v1.GetConnectStatusResponse
+	(*RedeemConnectTokenRequest)(nil),  // 19: memoh.workspace.v1.RedeemConnectTokenRequest
+	(*RedeemConnectTokenResponse)(nil), // 20: memoh.workspace.v1.RedeemConnectTokenResponse
+	(*timestamppb.Timestamp)(nil),      // 21: google.protobuf.Timestamp
 }
 var file_memoh_workspace_v1_pairing_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.v1.WorkspacePairing.status:type_name -> memoh.workspace.v1.PairingStatus
-	14, // 1: memoh.workspace.v1.WorkspacePairing.expires_at:type_name -> google.protobuf.Timestamp
-	14, // 2: memoh.workspace.v1.StartPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
-	1,  // 3: memoh.workspace.v1.PollPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	1,  // 4: memoh.workspace.v1.CancelPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	1,  // 5: memoh.workspace.v1.InspectPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	1,  // 6: memoh.workspace.v1.ApprovePairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	1,  // 7: memoh.workspace.v1.DenyPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
-	2,  // 8: memoh.workspace.v1.WorkspacePairingService.StartPairing:input_type -> memoh.workspace.v1.StartPairingRequest
-	4,  // 9: memoh.workspace.v1.WorkspacePairingService.PollPairing:input_type -> memoh.workspace.v1.PollPairingRequest
-	6,  // 10: memoh.workspace.v1.WorkspacePairingService.CancelPairing:input_type -> memoh.workspace.v1.CancelPairingRequest
-	8,  // 11: memoh.workspace.v1.WorkspacePairingService.InspectPairing:input_type -> memoh.workspace.v1.InspectPairingRequest
-	10, // 12: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:input_type -> memoh.workspace.v1.ApprovePairingRequest
-	12, // 13: memoh.workspace.v1.WorkspacePairingService.DenyPairing:input_type -> memoh.workspace.v1.DenyPairingRequest
-	3,  // 14: memoh.workspace.v1.WorkspacePairingService.StartPairing:output_type -> memoh.workspace.v1.StartPairingResponse
-	5,  // 15: memoh.workspace.v1.WorkspacePairingService.PollPairing:output_type -> memoh.workspace.v1.PollPairingResponse
-	7,  // 16: memoh.workspace.v1.WorkspacePairingService.CancelPairing:output_type -> memoh.workspace.v1.CancelPairingResponse
-	9,  // 17: memoh.workspace.v1.WorkspacePairingService.InspectPairing:output_type -> memoh.workspace.v1.InspectPairingResponse
-	11, // 18: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:output_type -> memoh.workspace.v1.ApprovePairingResponse
-	13, // 19: memoh.workspace.v1.WorkspacePairingService.DenyPairing:output_type -> memoh.workspace.v1.DenyPairingResponse
-	14, // [14:20] is the sub-list for method output_type
-	8,  // [8:14] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	21, // 1: memoh.workspace.v1.WorkspacePairing.expires_at:type_name -> google.protobuf.Timestamp
+	21, // 2: memoh.workspace.v1.StartPairingResponse.expires_at:type_name -> google.protobuf.Timestamp
+	2,  // 3: memoh.workspace.v1.PollPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 4: memoh.workspace.v1.CancelPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 5: memoh.workspace.v1.InspectPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 6: memoh.workspace.v1.ApprovePairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	2,  // 7: memoh.workspace.v1.DenyPairingResponse.pairing:type_name -> memoh.workspace.v1.WorkspacePairing
+	21, // 8: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 9: memoh.workspace.v1.GetConnectStatusResponse.status:type_name -> memoh.workspace.v1.ConnectTokenStatus
+	21, // 10: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	3,  // 11: memoh.workspace.v1.WorkspacePairingService.StartPairing:input_type -> memoh.workspace.v1.StartPairingRequest
+	5,  // 12: memoh.workspace.v1.WorkspacePairingService.PollPairing:input_type -> memoh.workspace.v1.PollPairingRequest
+	7,  // 13: memoh.workspace.v1.WorkspacePairingService.CancelPairing:input_type -> memoh.workspace.v1.CancelPairingRequest
+	9,  // 14: memoh.workspace.v1.WorkspacePairingService.InspectPairing:input_type -> memoh.workspace.v1.InspectPairingRequest
+	11, // 15: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:input_type -> memoh.workspace.v1.ApprovePairingRequest
+	13, // 16: memoh.workspace.v1.WorkspacePairingService.DenyPairing:input_type -> memoh.workspace.v1.DenyPairingRequest
+	15, // 17: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
+	17, // 18: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
+	19, // 19: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:input_type -> memoh.workspace.v1.RedeemConnectTokenRequest
+	4,  // 20: memoh.workspace.v1.WorkspacePairingService.StartPairing:output_type -> memoh.workspace.v1.StartPairingResponse
+	6,  // 21: memoh.workspace.v1.WorkspacePairingService.PollPairing:output_type -> memoh.workspace.v1.PollPairingResponse
+	8,  // 22: memoh.workspace.v1.WorkspacePairingService.CancelPairing:output_type -> memoh.workspace.v1.CancelPairingResponse
+	10, // 23: memoh.workspace.v1.WorkspacePairingService.InspectPairing:output_type -> memoh.workspace.v1.InspectPairingResponse
+	12, // 24: memoh.workspace.v1.WorkspacePairingService.ApprovePairing:output_type -> memoh.workspace.v1.ApprovePairingResponse
+	14, // 25: memoh.workspace.v1.WorkspacePairingService.DenyPairing:output_type -> memoh.workspace.v1.DenyPairingResponse
+	16, // 26: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
+	18, // 27: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
+	20, // 28: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:output_type -> memoh.workspace.v1.RedeemConnectTokenResponse
+	20, // [20:29] is the sub-list for method output_type
+	11, // [11:20] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_pairing_proto_init() }
@@ -937,8 +1445,8 @@ func file_memoh_workspace_v1_pairing_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_pairing_proto_rawDesc), len(file_memoh_workspace_v1_pairing_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   13,
+			NumEnums:      2,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

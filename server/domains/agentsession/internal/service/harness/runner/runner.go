@@ -53,37 +53,38 @@ type leaseReleaseContext struct{ context.Context }
 
 // Runner owns executions independently of River job contexts and RPC streams.
 type Runner struct {
-	pool                db.TenantTransactor
-	store               *store.Store
-	models              llm.ModelResolver
-	retryDelay          func(context.Context, time.Duration) error
-	workspaceOperations public.WorkspaceOperations
-	turns               *store.TurnStore
-	enqueue             domain.WakeupHandler
-	events              *eventbus.AgentEventBus
-	timeouts            AwaitTimeoutScheduler
-	authorizeAwait      AwaitAuthorizer
-	now                 func() time.Time
-	eventsOpTimeout     time.Duration
-	logger              *slog.Logger
-	metrics             *metrics.Recorder
-	handoffTimeout      time.Duration
-	slots               chan struct{}
-	draining            atomic.Bool
-	mu                  sync.Mutex
-	acceptCtx           context.Context
-	acceptCancel        context.CancelFunc
-	turnCtx             context.Context
-	turnCancel          context.CancelFunc
-	stopDeadline        time.Time
-	cleanupCtx          context.Context
-	expireCleanup       context.CancelFunc
-	cleanupTimer        *time.Timer
-	drainErrs           []error
-	handedOff           bool
-	launch              func(store.TurnLease, *domain.PendingToolCall)
-	wg                  sync.WaitGroup
-	nudgeWG             sync.WaitGroup
+	pool                   db.TenantTransactor
+	store                  *store.Store
+	models                 llm.ModelResolver
+	retryDelay             func(context.Context, time.Duration) error
+	workspaceOperations    public.WorkspaceOperations
+	workspaceConnectIssuer public.WorkspaceConnectIssuer
+	turns                  *store.TurnStore
+	enqueue                domain.WakeupHandler
+	events                 *eventbus.AgentEventBus
+	timeouts               AwaitTimeoutScheduler
+	authorizeAwait         AwaitAuthorizer
+	now                    func() time.Time
+	eventsOpTimeout        time.Duration
+	logger                 *slog.Logger
+	metrics                *metrics.Recorder
+	handoffTimeout         time.Duration
+	slots                  chan struct{}
+	draining               atomic.Bool
+	mu                     sync.Mutex
+	acceptCtx              context.Context
+	acceptCancel           context.CancelFunc
+	turnCtx                context.Context
+	turnCancel             context.CancelFunc
+	stopDeadline           time.Time
+	cleanupCtx             context.Context
+	expireCleanup          context.CancelFunc
+	cleanupTimer           *time.Timer
+	drainErrs              []error
+	handedOff              bool
+	launch                 func(store.TurnLease, *domain.PendingToolCall)
+	wg                     sync.WaitGroup
+	nudgeWG                sync.WaitGroup
 }
 
 type openBaseline struct {
@@ -96,21 +97,23 @@ type openBaseline struct {
 // A turn has two cancellation scopes. Losing the lease aborts all work,
 // while a user stop interrupts execution but leaves authority for StopTx.
 type turn struct {
-	prefix              prefix.Cache
-	pool                db.TenantTransactor
-	models              llm.ModelResolver
-	retryDelay          func(context.Context, time.Duration) error
-	workspaceOperations public.WorkspaceOperations
-	turns               *store.TurnStore
-	wakePending         func(context.Context, store.TurnKey)
-	events              *eventbus.AgentEventBus
-	timeouts            AwaitTimeoutScheduler
-	authorizeAwait      AwaitAuthorizer
-	now                 func() time.Time
-	eventsOpTimeout     time.Duration
-	logger              *slog.Logger
-	lease               store.TurnLease
-	expectedWait        *domain.PendingToolCall
+	prefix                 prefix.Cache
+	pool                   db.TenantTransactor
+	models                 llm.ModelResolver
+	retryDelay             func(context.Context, time.Duration) error
+	workspaceOperations    public.WorkspaceOperations
+	workspaceConnectIssuer public.WorkspaceConnectIssuer
+	sessionActorOverride   uuid.UUID
+	turns                  *store.TurnStore
+	wakePending            func(context.Context, store.TurnKey)
+	events                 *eventbus.AgentEventBus
+	timeouts               AwaitTimeoutScheduler
+	authorizeAwait         AwaitAuthorizer
+	now                    func() time.Time
+	eventsOpTimeout        time.Duration
+	logger                 *slog.Logger
+	lease                  store.TurnLease
+	expectedWait           *domain.PendingToolCall
 	// Opening and settlement share the lease but allow a pending user stop.
 	store                  *store.Store
 	session                domain.Session
@@ -178,6 +181,11 @@ func WithWorkspaceOperations(operations public.WorkspaceOperations) Option {
 // WithRetryDelay overrides the sleep function used during transient LLM retry backoff (for tests).
 func WithRetryDelay(fn func(context.Context, time.Duration) error) Option {
 	return func(r *Runner) { r.retryDelay = fn }
+}
+
+// WithWorkspaceConnectIssuer configures single-use connect command issuance for workspace_connect.
+func WithWorkspaceConnectIssuer(issuer public.WorkspaceConnectIssuer) Option {
+	return func(r *Runner) { r.workspaceConnectIssuer = issuer }
 }
 
 // WithMetrics attaches a worker metrics Recorder and registers live slot and drain gauges.
@@ -465,20 +473,21 @@ func (r *Runner) runTurn(ctx context.Context, lease store.TurnLease, expected *d
 	started := time.Now()
 	session := slog.String("session_id", lease.SessionID.String())
 	t := &turn{
-		pool:                r.pool,
-		turns:               r.turns,
-		wakePending:         r.wakePending,
-		models:              r.models,
-		retryDelay:          r.retryDelay,
-		workspaceOperations: r.workspaceOperations,
-		events:              r.events,
-		timeouts:            r.timeouts,
-		authorizeAwait:      r.authorizeAwait,
-		now:                 r.now,
-		eventsOpTimeout:     r.eventsOpTimeout,
-		logger:              r.logger,
-		lease:               lease,
-		expectedWait:        expected,
+		pool:                   r.pool,
+		turns:                  r.turns,
+		wakePending:            r.wakePending,
+		models:                 r.models,
+		retryDelay:             r.retryDelay,
+		workspaceOperations:    r.workspaceOperations,
+		workspaceConnectIssuer: r.workspaceConnectIssuer,
+		events:                 r.events,
+		timeouts:               r.timeouts,
+		authorizeAwait:         r.authorizeAwait,
+		now:                    r.now,
+		eventsOpTimeout:        r.eventsOpTimeout,
+		logger:                 r.logger,
+		lease:                  lease,
+		expectedWait:           expected,
 	}
 	outcome := metrics.TurnOutcomeHandoff
 	var err error

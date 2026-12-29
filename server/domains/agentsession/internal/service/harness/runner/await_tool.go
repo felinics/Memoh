@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"uuid"
 
@@ -29,15 +30,20 @@ func eventAwaitTool() llm.ToolDefinition {
 	}
 }
 
-func ordinaryToolResult(tenantID uuid.UUID, call domain.PendingToolCall) domain.ToolResult {
+func (t *turn) ordinaryToolResult(ctx context.Context, call domain.PendingToolCall) domain.ToolResult {
 	switch call.Name {
 	case domain.AwaitEventToolName:
 		return awaitToolFallbackResult(call)
 	case workspaceConnectToolName:
-		return workspaceConnectToolResult(tenantID, call)
+		return t.workspaceConnectToolResult(ctx, call)
 	default:
 		return unsupportedTool()
 	}
+}
+
+func ordinaryToolResult(tenantID uuid.UUID, call domain.PendingToolCall) domain.ToolResult {
+	t := &turn{session: domain.Session{TenantID: tenantID}}
+	return t.ordinaryToolResult(context.Background(), call)
 }
 
 func awaitToolFallbackResult(call domain.PendingToolCall) domain.ToolResult {

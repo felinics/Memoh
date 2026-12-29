@@ -475,35 +475,22 @@ Use `memoh` inside a [managed terminal](#check-tools-inside-a-workspace-command)
 
 ### Register and run memohd
 
-For a human-attended machine, start interactive pairing from a private terminal outside any workspace shell.
-Use an explicit HTTPS or loopback HTTP origin and the full `tnt_` tenant ID.
-The command rejects managed workspace environments, tool aliases, `MEMOHD_TOKEN`, and automatic confirmation flags.
+Open `/settings/workspaces` and click **Connect device** (or run `memohctl workspace connect`, or ask an Agent to run `workspace_connect`) to generate a 15-minute single-use one-line connect command.
+Both `http://` (local development and self-hosted LAN) and `https://` server origins are supported.
 
 ```sh
-./bin/memoh-client daemon connect --server "$server_origin" --team "$tenant_id"
+./bin/memoh-client daemon connect --server "$server_origin" --token "$enrollment_token"
 ```
 
-1. Confirm the operating system account, the non-sandbox sharing warning, and an absolute working directory.
-   The prompt defaults to the current directory. File access stays off by default, and no system service is installed.
-2. Wait for the 12-character pairing code.
-   The launcher pins its binary and creates a private state subdirectory before calling `StartPairing`.
-   It shows the code only after `PollPairing` binds the locally generated credential digest.
-3. Sign in to `/settings/workspaces` in a trusted browser and enter the code manually.
-   The page never puts the code in URLs, caches, or telemetry, and never shows it to an agent.
-4. Match the server origin, tenant ID, and `wpr_` request ID on both screens.
-   Confirm the workspace name and tenant-sharing risk before approving.
-5. Check the outcome if a reply is lost.
-   Requests expire after 10 minutes by the database clock, and receipts remain readable for 24 hours.
-   Inspect the original code or proof instead of retrying or assuming the machine is online.
-6. After approval, the daemon runs with canonical `daemon run` flags and keeps the credential in memory only.
-   If the in-memory credential is lost, verify revocation before pairing again in a new state directory.
+1. Run the one-line command on the target machine (outside any managed workspace shell).
+   You can optionally pass `--name <display-name>`, `--workdir <directory>` (defaults to the current directory), or `--no-files` to opt out of file access.
+2. File access (`--file-root`) is enabled by default for the chosen working directory so `apply_patch` and project `AGENTS.md`/`skills` discovery work immediately.
+3. The daemon exchanges the single-use token via `RedeemConnectToken`, creates a private state subdirectory outside the working directory and installation, and hands off to canonical `daemon run` with the issued machine credential passed only through an anonymous pipe.
+4. `/settings/workspaces` automatically detects when the device connects and refreshes the workspace list.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
 Reopen it later from execution history by `execution_id`.
-The settings page can also display the secret-free command above.
-`memohctl workspace connect` and `workspace_connect` only generate that command and cannot approve pairings.
-The owner must sign in to `/settings/workspaces` in a trusted browser to approve a pairing.
 
 To run `memohd` manually with an external credential provider instead:
 

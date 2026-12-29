@@ -61,7 +61,7 @@ func daemonCommand(args []string, stdout, stderr io.Writer) int {
 		switch args[0] {
 		case daemonRunCmd:
 			return runDaemon(args[1:], os.Stdin, stderr, os.LookupEnv)
-		case "connect":
+		case "connect", "enroll":
 			return runConnect(args[1:], os.Stdin, stdout, stderr, os.LookupEnv)
 		case "register", "unregister", "status", "__service-run":
 			launcher := installedLauncher()
@@ -73,7 +73,7 @@ func daemonCommand(args []string, stdout, stderr io.Writer) int {
 			return service.Run(ctx, launcher, args[0], args[1:], stdout, stderr)
 		}
 	}
-	_, _ = fmt.Fprintln(stderr, "Usage: memoh-client daemon run|connect|register|unregister|status")
+	_, _ = fmt.Fprintln(stderr, "Usage: memoh-client daemon run|connect|enroll|register|unregister|status")
 	return clikit.ExitUsage
 }
 

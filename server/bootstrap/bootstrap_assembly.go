@@ -504,11 +504,15 @@ func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.Tena
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap: build workspace forwarding keyring: %w", err)
 	}
+	publicBaseURL := strings.TrimSpace(cfgs.iam.PublicBaseURL)
+	if publicBaseURL == "" {
+		publicBaseURL = iam.DefaultConfig().PublicBaseURL
+	}
 	return workspace.New(cfgs.workspace, workspace.Dependencies{
 		Role:       cfgs.role,
 		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
 		Pool: deps.Pool, Tenants: tenants,
-		CredentialEnvironment: cfgs.iam.CredentialEnvironment, Events: publisher,
+		CredentialEnvironment: cfgs.iam.CredentialEnvironment, PublicBaseURL: publicBaseURL, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Flags: flagEval, Logger: deps.Logger, Now: deps.Now,
 	})
 }

@@ -23,6 +23,12 @@ func TestParseWorkspaceOriginValid(t *testing.T) {
 		"https://[::1]:8443":             "https://[::1]:8443",
 		"https://[::1]:443/":             "https://[::1]",
 		"https://[2001:0DB8::1]":         "https://[2001:db8::1]",
+		"http://localhost:3029":          "http://localhost:3029",
+		"HTTP://LOCALHOST:80/":           "http://localhost",
+		"http://127.0.0.1:18080/":        "http://127.0.0.1:18080",
+		"http://192.168.1.50:18080":      "http://192.168.1.50:18080",
+		"http://memoh.example.com":       "http://memoh.example.com",
+		"http://memoh.example.com:80/":   "http://memoh.example.com",
 	}
 	for raw, want := range cases {
 		t.Run(raw, func(t *testing.T) {
@@ -43,10 +49,6 @@ func TestParseWorkspaceOriginRejectsUnsafeInputs(t *testing.T) {
 		"   ",
 		" https://memoh.example.com",
 		"https://memoh.example.com ",
-		"http://memoh.example.com",
-		"http://127.0.0.1.example:18080",
-		"http://localhost.example:18080",
-		"http://[::2]:18080",
 		"ws://memoh.example.com",
 		"ftp://memoh.example.com",
 		"javascript:alert(1)",

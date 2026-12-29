@@ -12,10 +12,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/daemon"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	wsjobs "github.com/felinics/memoh/v2/server/domains/workspace/internal/jobs"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/revocation"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/routing"
@@ -80,7 +82,9 @@ type Dependencies struct {
 	Tenants wsspi.TenantReader
 	// CredentialEnvironment is stamped into issued Workspace credentials; credentials of other environments are rejected.
 	CredentialEnvironment string
-	Events                events.Publisher
+	// PublicBaseURL is the default server origin embedded in one-line connect commands when no override is supplied.
+	PublicBaseURL string
+	Events        events.Publisher
 	// Keyring seals requests and replies only when forwarding between nodes.
 	Keyring *crypto.Keyring
 	// CursorSealer scopes registration and execution list cursors to the requesting tenant.
@@ -104,6 +108,7 @@ type Module struct {
 	toolAuth         CredentialAuthenticator
 	handler          *transport.Handler
 	pairing          *transport.PairingHandler
+	pairingSvc       *pairing.Service
 	link             *linktransport.Service
 	processes        *process.Service
 	watchdogStore    *wiring.TerminalStoreAdapter
@@ -253,6 +258,29 @@ func (m *Module) CheckWorkspaceBinding(ctx context.Context, id public.WorkspaceI
 	return m.registry.CheckWorkspaceBinding(ctx, id)
 }
 
+// CanIssueConnect reports whether this host can mint one-line device connect commands.
+func (m *Module) CanIssueConnect() bool {
+	return m != nil && m.pairingSvc != nil
+}
+
+// IssueAgentConnectCommand mints a short-lived one-line connect command for an agent session owner.
+func (m *Module) IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+	if m == nil || m.pairingSvc == nil {
+		return sessionpub.WorkspaceConnectCommand{}, errors.New("workspace connect issuer is not configured")
+	}
+	issued, err := m.pairingSvc.IssueConnectTokenForAgent(ctx, req.TenantID, req.ActorID, req.Name, req.Workdir)
+	if err != nil {
+		return sessionpub.WorkspaceConnectCommand{}, err
+	}
+	return sessionpub.WorkspaceConnectCommand{
+		EnrollmentID: domain.EnrollmentIDFromUUID(issued.ID).String(),
+		Command:      issued.Command,
+		ServerOrigin: issued.ServerOrigin,
+		ExpiresAt:    issued.ExpiresAt,
+		Name:         issued.Name,
+	}, nil
+}
+
 // CredentialAuthenticator resolves daemon tokens on connection hosts only.
 func (m *Module) CredentialAuthenticator() CredentialAuthenticator { return m.credentials }
 
@@ -380,8 +408,7 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
 	m.handler.SetToolAuthorizer(m.processes)
 	if m.business {
-		pairings := pairing.New(base, deps.Tenants, env, redis.NewRateLimiter(deps.Redis))
-		m.pairing = transport.NewPairingHandler(pairings)
+		m.assemblePairing(deps, base, globalRead, env)
 	}
 	if sockets != nil {
 		m.files = client
@@ -391,6 +418,13 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 			m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}
 		}
 	}
+}
+
+func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner, env string) {
+	pairings := pairing.New(base, deps.Tenants, env, redis.NewRateLimiter(deps.Redis))
+	pairings.SetConnectOptions(globalRead, deps.PublicBaseURL)
+	m.pairingSvc = pairings
+	m.pairing = transport.NewPairingHandler(pairings)
 }
 
 func (m *Module) newProcessService(

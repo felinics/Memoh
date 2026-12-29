@@ -77,6 +77,8 @@ type Dependencies struct {
 	Worker bool
 	// WorkspaceOperations connects the worker to the selected workspace.
 	WorkspaceOperations public.WorkspaceOperations
+	// WorkspaceConnectIssuer mints single-use one-line device connect commands during turns.
+	WorkspaceConnectIssuer public.WorkspaceConnectIssuer
 	// CheckWorkspaceBinding checks tenant membership and registration on first input.
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 	// Role selects the customer RPCs to mount on a non-worker host.
@@ -470,6 +472,7 @@ func (m *Module) initWorker(
 		deps.TenantTx, workerStore, client.WorkerModels(clientSvc), turns, enqueue, deps.Logger, wakeupConfig.MaxActiveTurns,
 		runner.WithMetrics(m.metrics),
 		runner.WithWorkspaceOperations(deps.WorkspaceOperations),
+		runner.WithWorkspaceConnectIssuer(deps.WorkspaceConnectIssuer),
 		runner.WithHandoffTimeout(wakeupConfig.TurnHandoffTimeout),
 		runner.WithAwaitSupport(m.eventBus, timeoutEnq, deps.Now),
 	)

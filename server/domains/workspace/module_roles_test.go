@@ -79,7 +79,8 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 		seen[method.Procedure] = true
 		if method.Procedure == workspacev1connect.WorkspacePairingServiceStartPairingProcedure ||
 			method.Procedure == workspacev1connect.WorkspacePairingServicePollPairingProcedure ||
-			method.Procedure == workspacev1connect.WorkspacePairingServiceCancelPairingProcedure {
+			method.Procedure == workspacev1connect.WorkspacePairingServiceCancelPairingProcedure ||
+			method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure {
 			if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
 				method.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
 				method.Permission != "" || method.AllowMachine || method.SkipSessionRenewal {

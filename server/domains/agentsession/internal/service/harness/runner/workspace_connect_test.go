@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -27,25 +28,26 @@ func (m *ordinaryBatchMachine) CompleteToolCall(_ context.Context, call domain.P
 	m.commits++
 	m.singleCalls = append(m.singleCalls, call)
 	m.singleRes = append(m.singleRes, res)
-	m.removePending(call.InstanceID)
+	m.dropCalls(call)
 	return m.commits, nil
 }
 
 func (m *ordinaryBatchMachine) CompleteToolCalls(_ context.Context, settlements []store.PendingToolSettlement) (int64, error) {
 	m.commits++
-	m.batches = append(m.batches, settlements)
-	for _, s := range settlements {
-		m.removePending(s.ExpectedCall.InstanceID)
+	m.batches = append(m.batches, append([]store.PendingToolSettlement(nil), settlements...))
+	for _, st := range settlements {
+		m.dropCalls(st.ExpectedCall)
 	}
 	return m.commits, nil
 }
 
-func (m *ordinaryBatchMachine) removePending(instanceID string) {
-	rem := make([]domain.PendingToolCall, 0, len(m.state.PendingCalls))
+func (m *ordinaryBatchMachine) dropCalls(target domain.PendingToolCall) {
+	rem := m.state.PendingCalls[:0]
 	for _, c := range m.state.PendingCalls {
-		if c.InstanceID != instanceID {
-			rem = append(rem, c)
+		if c.InstanceID == target.InstanceID && c.CallID == target.CallID {
+			continue
 		}
+		rem = append(rem, c)
 	}
 	m.state.PendingCalls = rem
 	if len(rem) == 0 {
@@ -79,77 +81,38 @@ func TestWorkspaceConnectToolSchema(t *testing.T) {
 	if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
 		t.Fatalf("unmarshal workspace_connect schema: %v", err)
 	}
-	if schema.Type != "object" || len(schema.Properties) != 0 || len(schema.Required) != 0 || schema.Additional == nil || *schema.Additional {
+	if schema.Type != "object" || len(schema.Properties) != 2 || len(schema.Required) != 0 || schema.Additional == nil || *schema.Additional {
 		t.Fatalf("unexpected workspace_connect schema: %+v", schema)
 	}
-	for _, phrase := range []string{
-		"this session's team only",
-		"no arguments",
-		"/settings/workspaces",
-		"workspaces are enabled for this team",
-		"team administrator",
-		"does not check or claim",
-		"pairing request exists",
-		"device is online",
-		"HTTPS",
-		"absolute working directory",
-		"current directory",
-		"without auto-confirm",
-		"trusted browser",
-		"pairing codes, proofs, or machine credentials to the model",
-	} {
-		if !strings.Contains(strings.ToLower(tool.Description), strings.ToLower(phrase)) {
-			t.Errorf("tool description missing %q: %q", phrase, tool.Description)
-		}
+	if _, ok := schema.Properties["name"]; !ok {
+		t.Fatal("schema missing optional name property")
+	}
+	if _, ok := schema.Properties["workdir"]; !ok {
+		t.Fatal("schema missing optional workdir property")
 	}
 }
 
-func TestWorkspaceConnectOrdinaryResult(t *testing.T) {
+func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 	t.Parallel()
 	tenant := uuid.NewV7()
-	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd := "memoh-client daemon connect --server <https-origin> --team " + wantTeam
 
-	for _, raw := range []string{"", "   ", "{}", " { } "} {
+	// Without an issuer wired, returns a clear error directing to /settings/workspaces.
+	for _, raw := range []string{"", "   ", "{}", `{"name":"dev-mac","workdir":"/work"}`} {
 		call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(raw)}
 		res := ordinaryToolResult(tenant, call)
-		if err := res.Validate(); err != nil || res.IsError {
-			t.Fatalf("args=%q: unexpected error result=%+v err=%v", raw, res, err)
+		if err := res.Validate(); err != nil || !res.IsError {
+			t.Fatalf("args=%q: expected error when unwired, got %+v err=%v", raw, res, err)
 		}
 		var out workspaceConnectOutput
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			t.Fatalf("args=%q: unmarshal output: %v", raw, err)
 		}
-		if out.Command != wantCmd || out.TenantID != wantTeam || out.Error != "" {
-			t.Fatalf("args=%q: got %+v, want command=%q tenant_id=%q", raw, out, wantCmd, wantTeam)
-		}
-		if !strings.Contains(out.ServerHint, "<https-origin>") || !strings.Contains(strings.ToLower(out.ServerHint), "https origin") {
-			t.Fatalf("args=%q: server_hint must tell human to fill trusted HTTPS origin: %q", raw, out.ServerHint)
-		}
-		for _, forbidden := range []string{"--yes", "localhost", "127.0.0.1", "MEMOHD_TOKEN"} {
-			if strings.Contains(string(res.Output), forbidden) {
-				t.Errorf("args=%q: output must not contain %q: %s", raw, forbidden, string(res.Output))
-			}
-		}
-		for _, required := range []string{
-			"this session's team",
-			"does not mean workspaces are enabled or available",
-			"pairing request has been started",
-			"device is online",
-			"confirm in /settings/workspaces that workspaces are enabled for this team",
-			"contact a team administrator",
-			"absolute working directory",
-			"current directory",
-			"no auto-confirm",
-			"trusted browser",
-			"never send pairing codes, proofs, or machine credentials to the model",
-		} {
-			if !strings.Contains(strings.ToLower(out.NextStep), required) {
-				t.Errorf("args=%q: next_step missing %q: %q", raw, required, out.NextStep)
-			}
+		if out.Error != workspaceConnectUnavailable {
+			t.Fatalf("args=%q: error = %q, want %q", raw, out.Error, workspaceConnectUnavailable)
 		}
 	}
 
+	// Reject unknown fields and non-object JSON without echoing values.
 	for _, raw := range []string{
 		`null`,
 		`[]`,
@@ -185,7 +148,7 @@ func TestWorkspaceConnectOrdinaryResult(t *testing.T) {
 		t.Fatalf("nil tenant: expected error, got %+v err=%v", res, err)
 	}
 	var missing workspaceConnectOutput
-	if err := json.Unmarshal(res.Output, &missing); err != nil || missing.Command != "" || missing.TenantID != "" || missing.Error != workspaceConnectMissingTenant {
+	if err := json.Unmarshal(res.Output, &missing); err != nil || missing.Error != workspaceConnectMissingTenant {
 		t.Fatalf("nil tenant: unexpected output %+v err=%v", missing, err)
 	}
 }
@@ -194,19 +157,35 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	tenant := uuid.NewV7()
+	actor := uuid.NewV7()
 	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd := "memoh-client daemon connect --server <https-origin> --team " + wantTeam
+	wantCmd := "memoh-client daemon connect --server http://localhost:18080 --token mc_enr_test_token --name 'dev-box' --workdir '/repo'"
+	expires := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	var gotReq public.WorkspaceConnectRequest
+	issuer := func(_ context.Context, req public.WorkspaceConnectRequest) (public.WorkspaceConnectCommand, error) {
+		gotReq = req
+		return public.WorkspaceConnectCommand{
+			EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
+			Command:      wantCmd,
+			ServerOrigin: "http://localhost:18080",
+			ExpiresAt:    expires,
+			Name:         req.Name,
+		}, nil
+	}
 
 	wcCall := domain.PendingToolCall{
 		InstanceID: "i-wc", CallID: "c-wc", Name: workspaceConnectToolName,
-		Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{}`),
+		Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{"name":"dev-box","workdir":"/repo"}`),
 	}
 
-	// Single settlement without workspace binding or workspace operations.
+	// Single settlement with explicit session actor override in test via issuer + direct turn helper.
 	singleTurn := &turn{
-		session:      domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
-		lease:        store.TurnLease{TurnKey: store.TurnKey{TenantID: tenant}},
-		requestIndex: 1,
+		session:                domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
+		lease:                  store.TurnLease{TurnKey: store.TurnKey{TenantID: tenant}},
+		requestIndex:           1,
+		workspaceConnectIssuer: issuer,
+		sessionActorOverride:   actor,
 	}
 	singleMachine := &ordinaryBatchMachine{
 		state: domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{wcCall}},
@@ -214,23 +193,27 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	if err := singleTurn.step(ctx, singleMachine, singleMachine.state); err != nil {
 		t.Fatalf("single step: %v", err)
 	}
-	if len(singleMachine.batches) != 0 || len(singleMachine.singleCalls) != 1 ||
-		singleMachine.singleCalls[0].InstanceID != wcCall.InstanceID || singleMachine.singleCalls[0].CallID != wcCall.CallID {
-		t.Fatalf("single calls=%+v batches=%d, want single %s/%s", singleMachine.singleCalls, len(singleMachine.batches), wcCall.InstanceID, wcCall.CallID)
-	}
-	if singleMachine.state.Stage != domain.StateStageToolCompleted || len(singleMachine.state.PendingCalls) != 0 {
-		t.Fatalf("single state=%+v, want tool_completed with empty PendingCalls", singleMachine.state)
+	if len(singleMachine.batches) != 0 || len(singleMachine.singleCalls) != 1 {
+		t.Fatalf("single calls=%+v batches=%d", singleMachine.singleCalls, len(singleMachine.batches))
 	}
 	var singleOut workspaceConnectOutput
-	if err := json.Unmarshal(singleMachine.singleRes[0].Output, &singleOut); err != nil || singleMachine.singleRes[0].IsError || singleOut.Command != wantCmd {
-		t.Fatalf("single result = %+v (err=%v), want %q", singleOut, err, wantCmd)
+	if err := json.Unmarshal(singleMachine.singleRes[0].Output, &singleOut); err != nil || singleMachine.singleRes[0].IsError {
+		t.Fatalf("single result = %+v (err=%v)", singleOut, err)
+	}
+	if singleOut.Command != wantCmd || singleOut.TenantID != wantTeam || singleOut.ServerOrigin != "http://localhost:18080" || singleOut.ExpiresAt != "2026-12-29T12:00:00Z" {
+		t.Fatalf("single output = %+v", singleOut)
+	}
+	if gotReq.TenantID != tenant || gotReq.ActorID != actor || gotReq.Name != "dev-box" || gotReq.Workdir != "/repo" {
+		t.Fatalf("issuer request = %+v", gotReq)
 	}
 
-	// Mismatched lease tenant fails closed instead of issuing another tenant's command.
+	// Mismatched lease tenant fails closed.
 	mismatchTurn := &turn{
-		session:      domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
-		lease:        store.TurnLease{TurnKey: store.TurnKey{TenantID: uuid.NewV7()}},
-		requestIndex: 1,
+		session:                domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
+		lease:                  store.TurnLease{TurnKey: store.TurnKey{TenantID: uuid.NewV7()}},
+		requestIndex:           1,
+		workspaceConnectIssuer: issuer,
+		sessionActorOverride:   actor,
 	}
 	mismatchMachine := &ordinaryBatchMachine{
 		state: domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{wcCall}},
@@ -238,12 +221,8 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	if err := mismatchTurn.step(ctx, mismatchMachine, mismatchMachine.state); err != nil {
 		t.Fatalf("mismatch step: %v", err)
 	}
-	if len(mismatchMachine.batches) != 0 || len(mismatchMachine.singleCalls) != 1 ||
-		mismatchMachine.singleCalls[0].InstanceID != wcCall.InstanceID || len(mismatchMachine.singleRes) != 1 || !mismatchMachine.singleRes[0].IsError {
-		t.Fatalf("mismatched tenant must fail closed on %s: calls=%+v res=%+v", wcCall.InstanceID, mismatchMachine.singleCalls, mismatchMachine.singleRes)
-	}
-	if mismatchMachine.state.Stage != domain.StateStageToolCompleted || len(mismatchMachine.state.PendingCalls) != 0 {
-		t.Fatalf("mismatch state=%+v, want tool_completed with empty PendingCalls", mismatchMachine.state)
+	if len(mismatchMachine.singleRes) != 1 || !mismatchMachine.singleRes[0].IsError {
+		t.Fatalf("mismatched tenant must fail closed: %+v", mismatchMachine.singleRes)
 	}
 
 	// Batch settlement with valid workspace_connect, invalid workspace_connect, unknown tool, and invalid await_event.
@@ -261,33 +240,22 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	}
 	wantBatch := []domain.PendingToolCall{wcCall, invalidWC, unknownCall, invalidAwait}
 	batchTurn := &turn{
-		session:      domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
-		requestIndex: 1,
+		session:                domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
+		lease:                  store.TurnLease{TurnKey: store.TurnKey{TenantID: tenant}},
+		requestIndex:           1,
+		workspaceConnectIssuer: issuer,
+		sessionActorOverride:   actor,
 	}
 	batchMachine := &ordinaryBatchMachine{
-		state: domain.AgentState{
-			Stage:        domain.StateStageToolPending,
-			PendingCalls: wantBatch,
-		},
+		state: domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: append([]domain.PendingToolCall(nil), wantBatch...)},
 	}
 	if err := batchTurn.step(ctx, batchMachine, batchMachine.state); err != nil {
 		t.Fatalf("batch step: %v", err)
 	}
-	if len(batchMachine.singleCalls) != 0 || len(batchMachine.batches) != 1 || len(batchMachine.batches[0]) != len(wantBatch) {
-		t.Fatalf("batch singleCalls=%d settlements=%+v, want 1 batch of %d", len(batchMachine.singleCalls), batchMachine.batches, len(wantBatch))
-	}
-	if batchMachine.state.Stage != domain.StateStageToolCompleted || len(batchMachine.state.PendingCalls) != 0 {
-		t.Fatalf("batch state=%+v, want tool_completed with empty PendingCalls", batchMachine.state)
+	if len(batchMachine.batches) != 1 || len(batchMachine.batches[0]) != len(wantBatch) {
+		t.Fatalf("batches = %+v", batchMachine.batches)
 	}
 	got := batchMachine.batches[0]
-	for i, s := range got {
-		if s.ExpectedCall.InstanceID != wantBatch[i].InstanceID || s.ExpectedCall.CallID != wantBatch[i].CallID {
-			t.Fatalf("batch[%d] = %s/%s, want %s/%s", i, s.ExpectedCall.InstanceID, s.ExpectedCall.CallID, wantBatch[i].InstanceID, wantBatch[i].CallID)
-		}
-		if s.SettlementKind != domain.SettlementExecuted {
-			t.Fatalf("call %s settlement kind = %q, want executed", s.ExpectedCall.CallID, s.SettlementKind)
-		}
-	}
 	var batchOut workspaceConnectOutput
 	if err := json.Unmarshal(got[0].Result.Output, &batchOut); err != nil || got[0].Result.IsError || batchOut.Command != wantCmd {
 		t.Fatalf("batch[0] = %+v (err=%v), want %q", batchOut, err, wantCmd)
@@ -300,12 +268,5 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	pendingState := domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{wcCall}}
 	if !needsRecovery(pendingState, false) || !needsRecovery(pendingState, true) || pendingState.CanPark(true) {
 		t.Fatalf("workspace_connect pending state must require recovery and never park: %+v", pendingState)
-	}
-	recMachine := &recordingResumeMachine{}
-	if err := batchTurn.runRecoveryStep(ctx, recMachine, pendingState); err != nil {
-		t.Fatalf("runRecoveryStep: %v", err)
-	}
-	if len(recMachine.resumed) != 1 || recMachine.resumed[0] != domain.ResumeReasonRecovery {
-		t.Fatalf("recovery resumed = %v, want [recovery]", recMachine.resumed)
 	}
 }

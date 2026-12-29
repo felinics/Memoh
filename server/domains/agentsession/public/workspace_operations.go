@@ -3,6 +3,7 @@ package public
 import (
 	"context"
 	"crypto/sha256"
+	"time"
 	"uuid"
 
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -18,6 +19,36 @@ const (
 	InputOutcomeFailed  = "failed"
 	InputOutcomeUnknown = "unknown"
 )
+
+// WorkspaceConnectRequest asks the host to mint a single-use one-line device connect command
+// for the verified tenant member owning an agent session.
+type WorkspaceConnectRequest struct {
+	// TenantID scopes the enrollment token to the session's owning tenant.
+	TenantID uuid.UUID
+	// ActorID identifies the verified tenant member owning the session.
+	ActorID uuid.UUID
+	// Name is the optional display name preset for the connected workspace.
+	Name string
+	// Workdir is the optional initial working directory embedded in the connect command.
+	Workdir string
+}
+
+// WorkspaceConnectCommand carries a ready-to-run single-line device connect command.
+type WorkspaceConnectCommand struct {
+	// EnrollmentID is the TypeID (wen_<base32>) of the issued enrollment token.
+	EnrollmentID string
+	// Command is the copy-ready single-line memoh-client command for the target machine.
+	Command string
+	// ServerOrigin is the normalized http:// or https:// origin embedded in Command.
+	ServerOrigin string
+	// ExpiresAt is the UTC expiration timestamp of the single-use enrollment token.
+	ExpiresAt time.Time
+	// Name is the optional display name bound to the enrollment token.
+	Name string
+}
+
+// WorkspaceConnectIssuer mints a short-lived one-line connect command for an agent turn.
+type WorkspaceConnectIssuer func(context.Context, WorkspaceConnectRequest) (WorkspaceConnectCommand, error)
 
 // BindingRequest identifies the workspace bound to the session under the current worker lease.
 // Tool discovery does not require or create a pending invocation.

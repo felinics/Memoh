@@ -2,39 +2,54 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 const (
-	workspaceConnectToolName          = "workspace_connect"
-	workspaceConnectServerPlaceholder = "<https-origin>"
-	workspaceConnectInvalidArgs       = "workspace_connect accepts no arguments."
-	workspaceConnectMissingTenant     = "Session tenant is unavailable."
+	workspaceConnectToolName      = "workspace_connect"
+	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Supported optional fields: name, workdir."
+	workspaceConnectMissingTenant = "Session tenant is unavailable."
+	workspaceConnectUnavailable   = "Direct connect command issuance is unavailable on this worker. Open /settings/workspaces and click Connect device to copy a one-line connect command."
 )
 
+type workspaceConnectArgs struct {
+	Name    string `json:"name,omitzero"`
+	Workdir string `json:"workdir,omitzero"`
+}
+
 type workspaceConnectOutput struct {
-	Command    string `json:"command,omitzero"`
-	TenantID   string `json:"tenant_id,omitzero"`
-	ServerHint string `json:"server_hint,omitzero"`
-	NextStep   string `json:"next_step,omitzero"`
-	Error      string `json:"error,omitzero"`
+	EnrollmentID string `json:"enrollment_id,omitzero"`
+	Command      string `json:"command,omitzero"`
+	ServerOrigin string `json:"server_origin,omitzero"`
+	ExpiresAt    string `json:"expires_at,omitzero"`
+	TenantID     string `json:"tenant_id,omitzero"`
+	NextStep     string `json:"next_step,omitzero"`
+	Error        string `json:"error,omitzero"`
 }
 
 func workspaceConnectTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        workspaceConnectToolName,
-		Description: "Return a secret-free command template and instructions for this session's team only. Takes no arguments. This tool does not check or claim that workspaces are enabled or available, that a pairing request exists, or that any device is online. Tell the human to confirm in /settings/workspaces that workspaces are enabled for this team (if disabled, contact a team administrator), fill in the trusted HTTPS server origin, and run the command interactively on the target device outside any workspace shell; the owner selects an absolute working directory (defaulting to the current directory, without auto-confirm) and approves pairing in /settings/workspaces from a trusted browser. Never ask for or send pairing codes, proofs, or machine credentials to the model.",
+		Description: "Generate a single-use one-line command to enroll and connect a device to this session's team workspace. Optional arguments: name (workspace display name) and workdir (initial project directory on the target machine). Running the returned command on the target machine automatically registers the device, enables file access for the working directory, and connects the daemon without manual pairing codes.",
 		Parameters: jsontext.Value(`{
 			"type":"object",
-			"properties":{},
+			"properties":{
+				"name":{"type":"string","description":"Optional display name for the connected device."},
+				"workdir":{"type":"string","description":"Optional working directory on the target machine."}
+			},
 			"additionalProperties":false
 		}`),
 	}
@@ -50,35 +65,94 @@ func (t *turn) sessionTenantID() uuid.UUID {
 	return t.session.TenantID
 }
 
-func workspaceConnectToolResult(tenantID uuid.UUID, call domain.PendingToolCall) domain.ToolResult {
-	if err := parseWorkspaceConnectArgs(call.Arguments); err != nil {
+func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.PendingToolCall) domain.ToolResult {
+	args, err := parseWorkspaceConnectArgs(call.Arguments)
+	if err != nil {
 		return workspaceConnectOutput{Error: workspaceConnectInvalidArgs}.toolResult()
 	}
+	tenantID := t.sessionTenantID()
 	teamID := iampub.FormatTenantID(tenantID)
 	if teamID == "" || !strings.HasPrefix(teamID, "tnt_") {
 		return workspaceConnectOutput{Error: workspaceConnectMissingTenant}.toolResult()
 	}
+	if t == nil || t.workspaceConnectIssuer == nil {
+		return workspaceConnectOutput{Error: workspaceConnectUnavailable}.toolResult()
+	}
+	actorID, err := t.resolveSessionActorID(ctx, tenantID)
+	if err != nil || actorID == uuid.Nil() {
+		return workspaceConnectOutput{Error: "Unable to verify session member for workspace connection."}.toolResult()
+	}
+	issued, err := t.workspaceConnectIssuer(ctx, public.WorkspaceConnectRequest{
+		TenantID: tenantID,
+		ActorID:  actorID,
+		Name:     strings.TrimSpace(args.Name),
+		Workdir:  strings.TrimSpace(args.Workdir),
+	})
+	if err != nil {
+		return workspaceConnectOutput{Error: formatWorkspaceConnectError(err)}.toolResult()
+	}
+	expiresAt := ""
+	if !issued.ExpiresAt.IsZero() {
+		expiresAt = issued.ExpiresAt.UTC().Format(time.RFC3339)
+	}
 	return workspaceConnectOutput{
-		Command:    "memoh-client daemon connect --server " + workspaceConnectServerPlaceholder + " --team " + teamID,
-		TenantID:   teamID,
-		ServerHint: "Replace " + workspaceConnectServerPlaceholder + " with the trusted HTTPS origin of this Memoh server; do not supply an internal address or credentials.",
-		NextStep:   "This only provides instructions for this session's team and does not mean workspaces are enabled or available, that a pairing request has been started, or that any device is online. First confirm in /settings/workspaces that workspaces are enabled for this team; if disabled, contact a team administrator. Then ask the machine owner to run this command in a private interactive terminal outside any workspace shell, choose an absolute working directory (defaulting to the current directory; no auto-confirm flags), and approve the pairing request in /settings/workspaces from a trusted browser. Never send pairing codes, proofs, or machine credentials to the model.",
+		EnrollmentID: issued.EnrollmentID,
+		Command:      issued.Command,
+		ServerOrigin: issued.ServerOrigin,
+		ExpiresAt:    expiresAt,
+		TenantID:     teamID,
+		NextStep:     "Run this single-line command on the target machine to enroll and start the daemon immediately with file access enabled. The token is single-use and expires at expires_at.",
 	}.toolResult()
 }
 
-func parseWorkspaceConnectArgs(raw jsontext.Value) error {
+func (t *turn) resolveSessionActorID(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {
+	if t != nil && t.sessionActorOverride != uuid.Nil() {
+		return t.sessionActorOverride, nil
+	}
+	if t == nil || t.pool == nil || t.store == nil || t.session.ID.IsZero() {
+		return uuid.Nil(), errors.New("session owner store unavailable")
+	}
+	var actorID uuid.UUID
+	err := db.SingleTenantRead(ctx, t.pool, tenantID, func(rCtx context.Context, r db.Reader) error {
+		ownerID, _, readErr := t.store.ManagedAskOwner(rCtx, r, t.session)
+		if readErr != nil {
+			return readErr
+		}
+		actorID = ownerID
+		return nil
+	})
+	return actorID, err
+}
+
+func formatWorkspaceConnectError(err error) string {
+	if ae, ok := errors.AsType[*apperr.Error](err); ok {
+		switch ae.Kind {
+		case apperr.KindPermissionDenied:
+			return "Workspaces are disabled or you do not have permission to connect a device in this team."
+		case apperr.KindInvalidInput:
+			return ae.Message
+		case apperr.KindResourceExhausted, apperr.KindRateLimited:
+			return "Too many active connect tokens. Wait briefly or reuse an existing command."
+		default:
+			return "Failed to generate workspace connect command."
+		}
+	}
+	return "Failed to generate workspace connect command."
+}
+
+func parseWorkspaceConnectArgs(raw jsontext.Value) (workspaceConnectArgs, error) {
 	trimmed := jsontext.Value(bytes.TrimSpace(raw))
 	if len(trimmed) == 0 {
-		return nil
+		return workspaceConnectArgs{}, nil
 	}
 	if !trimmed.IsValid() || trimmed.Kind() != '{' {
-		return errors.New("invalid arguments")
+		return workspaceConnectArgs{}, errors.New("invalid arguments")
 	}
-	var args struct{}
+	var args workspaceConnectArgs
 	if err := json.Unmarshal(trimmed, &args, json.RejectUnknownMembers(true)); err != nil {
-		return errors.New("invalid arguments")
+		return workspaceConnectArgs{}, errors.New("invalid arguments")
 	}
-	return nil
+	return args, nil
 }
 
 func (o workspaceConnectOutput) toolResult() domain.ToolResult {

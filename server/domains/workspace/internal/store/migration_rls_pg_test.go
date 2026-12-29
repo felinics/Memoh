@@ -51,8 +51,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 
 	const wsCoreVersion = 20261225204635
 	const wsPairingVersion = 20261228153800
+	const wsEnrollmentVersion = 20261229090000
 	var sources []string
-	var corePath, pairingPath string
+	var corePath, pairingPath, enrollmentPath string
 	for _, src := range provider.ListSources() {
 		if strings.Contains(src.Path, "_workspace_") {
 			sources = append(sources, src.Path)
@@ -62,14 +63,20 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if src.Version == wsPairingVersion {
 				pairingPath = src.Path
 			}
+			if src.Version == wsEnrollmentVersion {
+				enrollmentPath = src.Path
+			}
 		}
 	}
-	if len(sources) != 2 || !strings.HasSuffix(corePath, "_workspace_core.sql") || !strings.HasSuffix(pairingPath, "_workspace_pairings.sql") {
-		t.Fatalf("expected workspace core and pairing migrations, got %v", sources)
+	if len(sources) != 3 || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
+		!strings.HasSuffix(pairingPath, "_workspace_pairings.sql") ||
+		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") {
+		t.Fatalf("expected workspace core, pairing, and enrollment migrations, got %v", sources)
 	}
 
 	tenantTables := []string{
 		"ws_daemon_instances", "ws_workspace_credentials",
+		"ws_workspace_enrollments",
 		"ws_workspace_pairings", "ws_workspace_runtime", "ws_workspaces",
 	}
 	catalog := testDB.OpenMigrator(t)
@@ -84,9 +91,14 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{wsCoreVersion, corePath, true},
 		{wsPairingVersion, pairingPath, true},
 		{wsPairingVersion, pairingPath, false},
+		{wsPairingVersion, pairingPath, true},
+		{wsEnrollmentVersion, enrollmentPath, true},
+		{wsEnrollmentVersion, enrollmentPath, false},
+		{wsPairingVersion, pairingPath, false},
 		{wsCoreVersion, corePath, false},
 		{wsCoreVersion, corePath, true},
 		{wsPairingVersion, pairingPath, true},
+		{wsEnrollmentVersion, enrollmentPath, true},
 	} {
 		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
@@ -102,7 +114,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if !pairingAbsent {
 				t.Fatal("ws_workspace_pairings still exists after pairing Down")
 			}
-		case step.version == wsPairingVersion && step.up:
+		case step.version == wsEnrollmentVersion && !step.up:
+			var enrollAbsent bool
+			mustSucceed(t, catalog.QueryRow(ctx, `SELECT to_regclass('public.ws_workspace_enrollments') IS NULL`).Scan(&enrollAbsent))
+			if !enrollAbsent {
+				t.Fatal("ws_workspace_enrollments still exists after enrollment Down")
+			}
+		case step.version == wsEnrollmentVersion && step.up:
 			assertWorkspaceSchema(t, catalog, tenantTables)
 		}
 	}
@@ -668,6 +686,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			"role_admin_ro reading ws_workspace_pairings."+col,
 		)
 	}
+	var enrollAdminSecret []byte
+	requirePGInsufficientPrivilege(
+		t,
+		raw.UnwrapGlobalReader(pools.AdminRO).QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_enrollments LIMIT 1`).Scan(&enrollAdminSecret),
+		"role_admin_ro reading ws_workspace_enrollments.token_sha256",
+	)
 	for _, tbl := range allTables {
 		var writable bool
 		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
@@ -698,6 +722,11 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		})
 		requirePGInsufficientPrivilege(t, pairingSecretErr, "role_system_ro reading ws_workspace_pairings."+col)
 	}
+	enrollSysSecretErr := pools.Worker.WithinSystemRead(ctx, func(sysCtx context.Context, r db.GlobalReader) error {
+		var secret []byte
+		return raw.UnwrapGlobalReader(r).QueryRow(sysCtx, `SELECT token_sha256 FROM public.ws_workspace_enrollments LIMIT 1`).Scan(&secret)
+	})
+	requirePGInsufficientPrivilege(t, enrollSysSecretErr, "role_system_ro reading ws_workspace_enrollments.token_sha256")
 }
 
 func assertWorkspaceAbsent(t *testing.T, conn *pgx.Conn) {
@@ -751,6 +780,8 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		JOIN pg_class t ON t.oid = x.indrelid
 		WHERE t.relnamespace = 'public'::regnamespace AND t.relname = ANY($1::text[])`, tables).Scan(&indexes, &allValid))
 	wantIndexes := []string{
+		"idx_ws_workspace_enrollments_pending",
+		"idx_ws_workspace_enrollments_redeemed",
 		"idx_ws_workspace_pairings_pending",
 		"idx_ws_workspace_pairings_resolved",
 		"idx_ws_workspaces_page",
@@ -759,12 +790,14 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"uq_ws_daemon_instances_boot",
 		"uq_ws_workspace_credentials_active",
 		"uq_ws_workspace_credentials_token",
+		"uq_ws_workspace_enrollments_token",
 		"uq_ws_workspace_pairings_code",
 		"uq_ws_workspace_pairings_proof",
 		"uq_ws_workspace_pairings_token",
 		"uq_ws_workspaces_tenant_id",
 		"ws_installation_pkey",
 		"ws_workspace_credentials_pkey",
+		"ws_workspace_enrollments_pkey",
 		"ws_workspace_pairings_pkey",
 		"ws_workspaces_pkey",
 	}
@@ -817,6 +850,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		AND c.contype IN ('c', 'f')`, tables).Scan(&constraints, &enforced))
 	wantConstraints := []string{
 		"chk_ws_workspace_credentials_id",
+		"chk_ws_workspace_enrollments_actor",
+		"chk_ws_workspace_enrollments_id",
+		"chk_ws_workspace_enrollments_redemption",
+		"chk_ws_workspace_enrollments_workspace_id",
 		"chk_ws_workspace_pairings_id",
 		"chk_ws_workspace_pairings_resolution",
 		"chk_ws_workspace_pairings_status",
@@ -826,6 +863,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"chk_ws_workspaces_lifecycle",
 		"fk_ws_daemon_instances_workspace",
 		"fk_ws_workspace_credentials_workspace",
+		"fk_ws_workspace_enrollments_workspace",
 		"fk_ws_workspace_pairings_workspace",
 		"fk_ws_workspace_runtime_workspace",
 		"ws_daemon_instances_boot_sequence_check",
@@ -834,6 +872,10 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_credentials_environment_check",
 		"ws_workspace_credentials_token_prefix_check",
 		"ws_workspace_credentials_token_sha256_check",
+		"ws_workspace_enrollments_display_name_check",
+		"ws_workspace_enrollments_environment_check",
+		"ws_workspace_enrollments_token_prefix_check",
+		"ws_workspace_enrollments_token_sha256_check",
 		"ws_workspace_pairings_code_sha256_check",
 		"ws_workspace_pairings_environment_check",
 		"ws_workspace_pairings_proof_sha256_check",
@@ -860,6 +902,12 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_credentials_read",
 		"ws_workspace_credentials_system_read",
 		"ws_workspace_credentials_update",
+		"ws_workspace_enrollments_admin_read",
+		"ws_workspace_enrollments_delete",
+		"ws_workspace_enrollments_insert",
+		"ws_workspace_enrollments_read",
+		"ws_workspace_enrollments_system_read",
+		"ws_workspace_enrollments_update",
 		"ws_workspace_pairings_admin_read",
 		"ws_workspace_pairings_system_read",
 		"ws_workspace_pairings_tenant_isolation",

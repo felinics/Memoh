@@ -167,7 +167,7 @@ func retryGroupCount(group []domain.CommitRecord) (int32, bool) {
 			return 0, true
 		default:
 			if r.CommitType.IsIndexEventSteer() || r.CommitType.IsWorkEvent() {
-				return false, true
+				return 0, true
 			}
 			continue
 		}

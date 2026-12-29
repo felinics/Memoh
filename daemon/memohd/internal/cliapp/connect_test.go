@@ -51,7 +51,31 @@ type fakePairingServer struct {
 	onStart      func(context.Context, *workspacev1.StartPairingRequest) (*workspacev1.StartPairingResponse, error)
 	onPoll       func(int, *workspacev1.PollPairingRequest) (*workspacev1.PollPairingResponse, error)
 	onCancel     func(*workspacev1.CancelPairingRequest) (*workspacev1.CancelPairingResponse, error)
+	onRedeem     func(*workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error)
 	userCodeSeen atomic.Bool
+}
+
+func (f *fakePairingServer) RedeemConnectToken(_ context.Context, req *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+	f.mu.Lock()
+	fn := f.onRedeem
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	cred, _, _, err := crypto.GenerateStructuredToken("mc_wk_"+testPairEnv, 0)
+	if err != nil {
+		return nil, err
+	}
+	name := req.GetName()
+	if name == "" {
+		name = "enrolled-box"
+	}
+	return &workspacev1.RedeemConnectTokenResponse{
+		WorkspaceId:     testWorkspace,
+		WorkspaceName:   name,
+		TenantId:        testTeamID,
+		CredentialToken: cred,
+	}, nil
 }
 
 func (f *fakePairingServer) StartPairing(ctx context.Context, req *workspacev1.StartPairingRequest) (*workspacev1.StartPairingResponse, error) {
@@ -198,9 +222,21 @@ func TestConnectFlagsNormalizeHTTPSOriginAndRejectUnsafeValues(t *testing.T) {
 	if err != nil || opts.server != "https://memoh.example.com" || opts.tenantID != testTeamID {
 		t.Fatalf("connectFlags = (%+v, %v), want normalized HTTPS origin and team", opts, err)
 	}
+	httpOpts, err := connectFlags([]string{"--server", "HTTP://LOCALHOST:3029/", "--team", testTeamID}, io.Discard)
+	if err != nil || httpOpts.server != "http://localhost:3029" || httpOpts.tenantID != testTeamID {
+		t.Fatalf("connectFlags(http) = (%+v, %v), want normalized HTTP origin and team", httpOpts, err)
+	}
+	enrToken, _, _, err := crypto.GenerateStructuredToken("mc_enr_"+testPairEnv, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokOpts, err := connectFlags([]string{"--server", "http://127.0.0.1:18080/", "--token", enrToken, "--name", "dev-mac", "--workdir", "/tmp"}, io.Discard)
+	if err != nil || tokOpts.server != "http://127.0.0.1:18080" || tokOpts.token != enrToken || tokOpts.name != "dev-mac" || tokOpts.workdir != "/tmp" || tokOpts.noFiles {
+		t.Fatalf("connectFlags(token) = (%+v, %v), want normalized token enroll options", tokOpts, err)
+	}
 	for _, bad := range []string{
-		"http://memoh.example.com",
-		"http://192.0.2.1:18080",
+		"ftp://memoh.example.com",
+		"http://0.0.0.0:18080",
 		"https://user:secret@memoh.example.com",
 		"https://memoh.example.com/api",
 		"https://memoh.example.com?team=1",
@@ -228,8 +264,8 @@ func TestConnectFlagsRejectForbiddenAndAutoConfirmFlags(t *testing.T) {
 		{"--server", "https://example.com", "--team", testTeamID, "--state-dir", "/tmp"},
 		{"--server", "https://example.com", "--team", testTeamID, "--workspace", testWorkspace},
 		{"--server", "https://example.com", "--team", testTeamID, "--profile", "default"},
-		{"--server", "https://example.com", "--team", testTeamID, "--workdir", "/tmp"},
 		{"--server", "https://example.com", "--team", testTeamID, "--token", privateDetail},
+		{"--server", "https://example.com", "--token", privateDetail},
 		{"--server", "https://example.com", "--team", testTeamID, "extra"},
 	} {
 		_, err := connectFlags(args, io.Discard)
@@ -247,11 +283,11 @@ func TestConnectRefusesUnsafeEnvironments(t *testing.T) {
 	srv := newTLSPairingServer(t, svc)
 	args := []string{"--server", srv.URL, "--team", testTeamID}
 
-	t.Run("standalone core refuses help", func(t *testing.T) {
+	t.Run("standalone core prints help", func(t *testing.T) {
 		deps, _, _, _ := newTestConnectFixture(t, srv)
 		deps.launcher = func() string { return "" }
-		if code := runConnectWithDeps([]string{"--help"}, strings.NewReader(""), io.Discard, io.Discard, deps); code != clikit.ExitConfig {
-			t.Fatalf("exit = %d, want ExitConfig", code)
+		if code := runConnectWithDeps([]string{"--help"}, strings.NewReader(""), io.Discard, io.Discard, deps); code != clikit.ExitOK {
+			t.Fatalf("exit = %d, want ExitOK", code)
 		}
 	})
 	t.Run("tool alias", func(t *testing.T) {
@@ -452,12 +488,12 @@ func TestConnectPairingHappyPathAndNoSecretLeak(t *testing.T) {
 	if gotLauncher != launcher {
 		t.Fatalf("handoff launcher = %q, want %q", gotLauncher, launcher)
 	}
-	wantArgs := []string{"--server", srv.URL, "--workspace", testWorkspace, "--state-dir", gotCfg.stateDir, "--workdir", project}
+	wantArgs := []string{"--server", srv.URL, "--workspace", testWorkspace, "--state-dir", gotCfg.stateDir, "--workdir", project, "--file-root", project}
 	if !slices.Equal(gotArgs, wantArgs) {
 		t.Fatalf("canonical args = %q, want %q", gotArgs, wantArgs)
 	}
-	if gotCfg.fileRoot != "" {
-		t.Fatalf("file access must stay disabled by default, got %q", gotCfg.fileRoot)
+	if gotCfg.fileRoot != project {
+		t.Fatalf("file access must be enabled by default for project, got %q want %q", gotCfg.fileRoot, project)
 	}
 	if !strings.HasPrefix(gotCfg.stateDir, filepath.Join(cfgDir, appName)+string(filepath.Separator)) {
 		t.Fatalf("stateDir %q not inside private config dir %q", gotCfg.stateDir, cfgDir)
@@ -891,5 +927,90 @@ func TestConnectWaitLimitReconcilesWithCancel(t *testing.T) {
 				t.Fatalf("empty state dir was not removed: entries=%v err=%v", entries, err)
 			}
 		})
+	}
+}
+
+func TestConnectOneLineTokenEnrollNonInteractiveAndEnablesFileAccess(t *testing.T) {
+	enrToken, _, _, err := crypto.GenerateStructuredToken("mc_enr_"+testPairEnv, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotReq *workspacev1.RedeemConnectTokenRequest
+	svc := &fakePairingServer{
+		onRedeem: func(req *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+			gotReq = req
+			cred, _, _, genErr := crypto.GenerateStructuredToken("mc_wk_"+testPairEnv, 0)
+			if genErr != nil {
+				return nil, genErr
+			}
+			return &workspacev1.RedeemConnectTokenResponse{
+				WorkspaceId:     testWorkspace,
+				WorkspaceName:   req.GetName(),
+				TenantId:        testTeamID,
+				CredentialToken: cred,
+			}, nil
+		},
+	}
+	rpc := connectrpc.NewServer()
+	workspacev1connect.RegisterWorkspacePairingServiceHandler(rpc, svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	httpSrv := httptest.NewServer(mux)
+	t.Cleanup(httpSrv.Close)
+
+	deps, launcher, project, cfgDir := newTestConnectFixture(t, httpSrv)
+	deps.transport = func(string) http.RoundTripper { return httpSrv.Client().Transport }
+	deps.isTTY = func(any) bool { return false }
+	deps.hostname = func() (string, error) { return "my-dev-mac", nil }
+	var gotLauncher string
+	var gotArgs []string
+	var gotCfg config
+	deps.handoff = func(l string, _ *service.Executable, args []string, cfg config, _ io.Writer) int {
+		gotLauncher, gotArgs, gotCfg = l, slices.Clone(args), cfg
+		return clikit.ExitOK
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runConnectWithDeps(
+		[]string{"--server", httpSrv.URL, "--token", enrToken},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+		deps,
+	)
+	if code != clikit.ExitOK {
+		t.Fatalf("one-line enroll exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if gotReq == nil || gotReq.GetToken() != enrToken || gotReq.GetName() != "my-dev-mac" {
+		t.Fatalf("unexpected redeem request: %+v", gotReq)
+	}
+	if gotLauncher != launcher || gotCfg.workspaceID != testWorkspace || gotCfg.workdir != project || gotCfg.fileRoot != project {
+		t.Fatalf("handoff mismatch: launcher=%q cfg=%+v want project=%q", gotLauncher, gotCfg, project)
+	}
+	wantArgs := []string{"--server", httpSrv.URL, "--workspace", testWorkspace, "--state-dir", gotCfg.stateDir, "--workdir", project, "--file-root", project}
+	if !slices.Equal(gotArgs, wantArgs) {
+		t.Fatalf("canonical args = %q, want %q", gotArgs, wantArgs)
+	}
+	if !strings.HasPrefix(gotCfg.stateDir, filepath.Join(cfgDir, appName)+string(filepath.Separator)) {
+		t.Fatalf("stateDir %q not inside config dir %q", gotCfg.stateDir, cfgDir)
+	}
+	if strings.Contains(stdout.String(), gotCfg.token) || strings.Contains(stderr.String(), gotCfg.token) {
+		t.Fatal("machine credential leaked to output")
+	}
+
+	// Verify --no-files opt-out disables fileRoot cleanly.
+	gotArgs = nil
+	gotCfg = config{}
+	stdout.Reset()
+	stderr.Reset()
+	code = runConnectWithDeps(
+		[]string{"--server", httpSrv.URL, "--token", enrToken, "--name", "custom-box", "--no-files"},
+		strings.NewReader(""),
+		&stdout,
+		&stderr,
+		deps,
+	)
+	if code != clikit.ExitOK || gotCfg.fileRoot != "" || slices.Contains(gotArgs, "--file-root") {
+		t.Fatalf("--no-files opt-out failed: code=%d cfg=%+v args=%q stderr=%q", code, gotCfg, gotArgs, stderr.String())
 	}
 }

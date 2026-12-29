@@ -156,7 +156,10 @@ func verifyExclusivePrivateDir(dir string) bool {
 }
 
 func handoffPairedDaemon(launcher string, pinned *service.Executable, canonicalArgs []string, cfg config, stderr io.Writer) int {
-	if pinned == nil || installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, "") {
+	if launcher == "" {
+		return serveWithRestart("", nil, canonicalArgs, cfg, stderr)
+	}
+	if pinned == nil || installedLauncher() != launcher || !service.OutsideProject(launcher, cfg.workdir, cfg.fileRoot) {
 		return refuseLauncher(stderr)
 	}
 	stdin, err := restartPipe(cfg.token)

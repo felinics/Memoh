@@ -1,24 +1,25 @@
 import { create, toBinary, toJson, type MessageInitShape } from '@bufbuild/protobuf';
 import { base64Encode } from '@bufbuild/protobuf/wire';
 import {
+  ConnectTokenStatus,
+  CreateConnectTokenResponseSchema,
   EnvironmentAvailability,
   ErrorDetailSchema,
   ExecutionExitKind,
   ExecutionPhase,
   ExecutionTerminationReason,
+  GetConnectStatusResponseSchema,
   GetCurrentTenantResponseSchema,
   GetExecutionResponseSchema,
   GetProcessResponseSchema,
   GetSiteMetaResponseSchema,
   GetWorkspaceCredentialResponseSchema,
-  InspectPairingResponseSchema,
   KillProcessResponseSchema,
   ListExecutionsResponseSchema,
   ListMyTenantsResponseSchema,
   ListWorkspacesResponseSchema,
   MemohApiError,
   OperationOutcome,
-  PairingStatus,
   ProcessOutcomeKind,
   ReadOutputResponseSchema,
   RenameWorkspaceResponseSchema,
@@ -26,16 +27,13 @@ import {
   SendInputResponseSchema,
   SpawnProcessResponseSchema,
   WorkspaceLifecycle,
-  ApprovePairingResponseSchema,
   DeleteWorkspaceResponseSchema,
-  DenyPairingResponseSchema,
   DisableWorkspaceResponseSchema,
   EnableWorkspaceResponseSchema,
   type GetCurrentTenantResponse,
 } from '@memoh/api-sdk';
 import type { QueryClient } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacesSection } from '#app/RoutePrimitives';
@@ -48,12 +46,10 @@ import { getMessages, setActiveLocale } from '#shared/i18n';
 import { getActiveTenantId, setActiveTenantId } from '#shared/session/tenantStore';
 import { WorkspacePage } from './WorkspacePage';
 import {
-  buildConnectCommand,
-  formatPairingCode,
   isTenantTypeId,
-  isValidPairingCode,
-  normalizePairingCode,
-  trustedHttpsOrigin,
+  normalizeServerOrigin,
+  validateOptionalWorkdir,
+  validateOptionalWorkspaceName,
   validateWorkspaceName,
 } from './helpers';
 import {
@@ -1334,24 +1330,28 @@ describe('Workspace helpers', () => {
     expect(validateWorkspaceName('bad\nname').invalid).toBe(true);
   });
 
-  it('normalizes and formats 12-character base32 pairing codes', () => {
-    expect(normalizePairingCode(' abcd-2345 efgh ')).toBe('ABCD2345EFGH');
-    expect(isValidPairingCode('abcd 2345-efgh')).toBe(true);
-    expect(formatPairingCode('abcd2345efgh')).toBe('ABCD-2345-EFGH');
-    for (const bad of ['ABCD1234', 'ABCD-2345-0189', 'ABCD-2345-EFGH-J']) {
-      expect(isValidPairingCode(bad)).toBe(false);
-    }
+  it('validates optional connect display names and workdirs', () => {
+    expect(validateOptionalWorkspaceName('')).toEqual({ value: '', invalid: false });
+    expect(validateOptionalWorkspaceName('  Lab Mac  ')).toEqual({ value: 'Lab Mac', invalid: false });
+    expect(validateOptionalWorkspaceName('bad\nname').invalid).toBe(true);
+    expect(validateOptionalWorkdir('')).toEqual({ value: '', invalid: false });
+    expect(validateOptionalWorkdir('/work/repo')).toEqual({ value: '/work/repo', invalid: false });
+    expect(validateOptionalWorkdir('bad\x00path').invalid).toBe(true);
   });
 
-  it('builds connect commands only for trusted HTTPS origins and tnt_ TypeIDs', () => {
-    expect(trustedHttpsOrigin('https://memoh.example.com')).toBe('https://memoh.example.com');
-    expect(trustedHttpsOrigin('https://MEMOH.EXAMPLE.COM:443/')).toBe('https://memoh.example.com');
-    expect(trustedHttpsOrigin('https://127.0.0.1:8443')).toBe('https://127.0.0.1:8443');
-    expect(trustedHttpsOrigin('https://[::1]:8443')).toBe('https://[::1]:8443');
-    expect(trustedHttpsOrigin('https://[2001:db8::1]:443')).toBe('https://[2001:db8::1]');
-    expect(trustedHttpsOrigin('http://memoh.example.com')).toBeNull();
-    expect(trustedHttpsOrigin('https://user:pass@memoh.example.com')).toBeNull();
-    expect(trustedHttpsOrigin('https://memoh.example.com/path')).toBeNull();
+  it('normalizes both HTTP and HTTPS server origins and rejects unsafe origins', () => {
+    expect(normalizeServerOrigin('https://memoh.example.com')).toBe('https://memoh.example.com');
+    expect(normalizeServerOrigin('https://MEMOH.EXAMPLE.COM:443/')).toBe('https://memoh.example.com');
+    expect(normalizeServerOrigin('https://127.0.0.1:8443')).toBe('https://127.0.0.1:8443');
+    expect(normalizeServerOrigin('https://[::1]:8443')).toBe('https://[::1]:8443');
+    expect(normalizeServerOrigin('https://[2001:db8::1]:443')).toBe('https://[2001:db8::1]');
+    expect(normalizeServerOrigin('http://localhost:3029')).toBe('http://localhost:3029');
+    expect(normalizeServerOrigin('HTTP://LOCALHOST:80/')).toBe('http://localhost');
+    expect(normalizeServerOrigin('http://127.0.0.1:18080/')).toBe('http://127.0.0.1:18080');
+    expect(normalizeServerOrigin('http://192.168.1.50:3029')).toBe('http://192.168.1.50:3029');
+    expect(normalizeServerOrigin('http://memoh.example.com')).toBe('http://memoh.example.com');
+    expect(normalizeServerOrigin('https://user:pass@memoh.example.com')).toBeNull();
+    expect(normalizeServerOrigin('https://memoh.example.com/path')).toBeNull();
     for (const bad of [
       'https://memoh.example.com;id',
       'https://$(whoami).example.com',
@@ -1373,29 +1373,22 @@ describe('Workspace helpers', () => {
       'https://[0:0:0:0:0:ffff:0.0.0.0]',
       'https://[fe80::1%25eth0]',
       'https://café.example.com',
+      'ftp://memoh.example.com',
     ]) {
-      expect(trustedHttpsOrigin(bad)).toBeNull();
+      expect(normalizeServerOrigin(bad)).toBeNull();
     }
     expect(isTenantTypeId(validTenantId)).toBe(true);
     expect(isTenantTypeId('team-a')).toBe(false);
-    expect(buildConnectCommand('https://memoh.example.com', validTenantId)).toBe(
-      `memoh-client daemon connect --server https://memoh.example.com --team ${validTenantId}`,
-    );
-    expect(buildConnectCommand('https://[::1]:8443', validTenantId)).toBe(
-      `memoh-client daemon connect --server 'https://[::1]:8443' --team ${validTenantId}`,
-    );
-    expect(buildConnectCommand('http://memoh.example.com', validTenantId)).toBeNull();
-    expect(buildConnectCommand('https://memoh.example.com', 'team-a')).toBeNull();
   });
 });
 
 describe('Workspace management and pairing', () => {
   const validTenantId = 'tnt_01h455vb4pex5vsknk084sn02q';
   const managedIdentity = { tenantId: validTenantId, userId: 'user-a' };
-  const pairingId = 'wpr_01h455vb4pex5vsknk084sn02q';
+  const enrollmentId = 'wen_01h455vb4pex5vsknk084sn02q';
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
-  const pairingCode = 'abcd-2345-efgh';
-  const normalizedCode = 'ABCD2345EFGH';
+  const oneLineCommand =
+    'memoh-client daemon connect --server http://localhost:3000 --token mc_enr_live_one_line_token';
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
     ...machine,
@@ -1442,32 +1435,20 @@ describe('Workspace management and pairing', () => {
         credential: { ...activeCredential, revokedAt: { seconds: 1_700_000_100n } },
       }),
     );
-    vi.spyOn(pairingClient, 'inspectPairing').mockResolvedValue(
-      create(InspectPairingResponseSchema, {
-        pairing: {
-          pairingId,
-          status: PairingStatus.PENDING,
-          expiresAt: { seconds: 1_700_000_600n },
-        },
+    vi.spyOn(pairingClient, 'createConnectToken').mockResolvedValue(
+      create(CreateConnectTokenResponseSchema, {
+        enrollmentId,
+        token: 'mc_enr_live_one_line_token',
+        serverOrigin: 'http://localhost:3000',
+        command: oneLineCommand,
+        expiresAt: { seconds: 1_700_000_600n },
       }),
     );
-    vi.spyOn(pairingClient, 'approvePairing').mockResolvedValue(
-      create(ApprovePairingResponseSchema, {
-        pairing: {
-          pairingId,
-          status: PairingStatus.APPROVED,
-          workspaceId: managedMachine.id,
-          expiresAt: { seconds: 1_700_000_600n },
-        },
-      }),
-    );
-    vi.spyOn(pairingClient, 'denyPairing').mockResolvedValue(
-      create(DenyPairingResponseSchema, {
-        pairing: {
-          pairingId,
-          status: PairingStatus.DENIED,
-          expiresAt: { seconds: 1_700_000_600n },
-        },
+    vi.spyOn(pairingClient, 'getConnectStatus').mockResolvedValue(
+      create(GetConnectStatusResponseSchema, {
+        enrollmentId,
+        status: ConnectTokenStatus.PENDING,
+        expiresAt: { seconds: 1_700_000_600n },
       }),
     );
   });
@@ -1615,178 +1596,114 @@ describe('Workspace management and pairing', () => {
     expect(screen.queryByText(m.workspace_cap_unavailable(), { exact: false })).toBeNull();
   });
 
-  it('switches to check-result and reset actions on approve or deny conflict/expiry without auto-retrying', async () => {
-    stubHttpsOrigin();
-    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
-    await screen.findByRole('button', { name: m.workspace_manage() });
-
-    click(m.workspace_connect_button());
-    fireEvent.change(await screen.findByRole('textbox', { name: m.workspace_pair_code_label() }), {
-      target: { value: pairingCode },
-    });
-    click(m.workspace_pair_inspect());
-    await screen.findByText(pairingId);
-
-    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_pair_name_label() }), {
-      target: { value: 'Lab Mac' },
-    });
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('checkbox'));
-    vi.mocked(pairingClient.approvePairing).mockRejectedValueOnce(apiError('workspace.conflict', 'conflict'));
-    click(m.workspace_pair_approve());
-
-    await screen.findByRole('button', { name: m.workspace_pair_check_result() });
-    expect(screen.getByRole('button', { name: m.workspace_pair_reset() })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
-    expect(pairingClient.approvePairing).toHaveBeenCalledTimes(1);
-
-    vi.mocked(pairingClient.inspectPairing).mockResolvedValueOnce(
-      create(InspectPairingResponseSchema, {
-        pairing: { pairingId, status: PairingStatus.EXPIRED, expiresAt: { seconds: 1_700_000_600n } },
-      }),
-    );
-    click(m.workspace_pair_check_result());
-    await screen.findByText(m.workspace_pair_status_expired());
-    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
-    expect(screen.getByRole('button', { name: m.workspace_pair_reset() })).toBeTruthy();
-  });
-
-  it('blocks pairing code entry and dispatches no pairing RPC on HTTP origin or invalid team ID', async () => {
+  it('issues a one-line connect command immediately on HTTP localhost without requiring HTTPS or pairing codes', async () => {
     renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
     await screen.findByRole('button', { name: m.workspace_manage() });
 
     click(m.workspace_connect_button());
     await screen.findByRole('dialog');
-    expect(screen.getByText(m.workspace_connect_insecure_origin())).toBeTruthy();
-    expect(screen.getByText(m.workspace_pair_no_cache_hint())).toBeTruthy();
-    const httpInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
-    const httpInspect = screen.getByRole('button', { name: m.workspace_pair_inspect() });
-    expect(httpInput.hasAttribute('disabled')).toBe(true);
-    expect(httpInspect.hasAttribute('disabled')).toBe(true);
-    fireEvent.change(httpInput, { target: { value: pairingCode } });
-    const httpForm = httpInput.closest('form');
-    if (!httpForm) throw new Error('Expected pairing form');
-    fireEvent.submit(httpForm);
-    expect(pairingClient.inspectPairing).not.toHaveBeenCalled();
-    expect(pairingClient.approvePairing).not.toHaveBeenCalled();
-    expect(pairingClient.denyPairing).not.toHaveBeenCalled();
 
-    await act(async () => cleanup());
-    stubHttpsOrigin();
-    const invalidIdentity = { tenantId: 'team-a', userId: 'user-a' };
-    setActiveTenantId(invalidIdentity.tenantId, { userId: invalidIdentity.userId });
-    renderWithPortalProviders(<WorkspacePage {...invalidIdentity} />);
-    await screen.findByRole('button', { name: m.workspace_manage() });
-
-    click(m.workspace_connect_button());
-    await screen.findByRole('dialog');
-    expect(screen.getByText(m.workspace_connect_invalid_team())).toBeTruthy();
-    const teamInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
-    const teamInspect = screen.getByRole('button', { name: m.workspace_pair_inspect() });
-    expect(teamInput.hasAttribute('disabled')).toBe(true);
-    expect(teamInspect.hasAttribute('disabled')).toBe(true);
-    fireEvent.change(teamInput, { target: { value: pairingCode } });
-    const teamForm = teamInput.closest('form');
-    if (!teamForm) throw new Error('Expected pairing form');
-    fireEvent.submit(teamForm);
-    expect(pairingClient.inspectPairing).not.toHaveBeenCalled();
-    expect(pairingClient.approvePairing).not.toHaveBeenCalled();
-    expect(pairingClient.denyPairing).not.toHaveBeenCalled();
-  });
-
-  it('runs the owner pairing flow without putting the code in URL or query cache and handles uncertain approval', async () => {
-    stubHttpsOrigin();
-    const { queryClient } = renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
-    await screen.findByRole('button', { name: m.workspace_manage() });
-
-    click(m.workspace_connect_button());
-    await screen.findByRole('dialog');
-    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(
-      `memoh-client daemon connect --server https://memoh.example.com --team ${validTenantId}`,
-    );
-    expect(screen.getByLabelText(m.workspace_connect_command_label()).className).toContain('break-all');
-    expect(screen.getByLabelText(m.workspace_connect_command_label()).className).toContain('whitespace-pre-wrap');
-    expect(screen.getByText(m.workspace_connect_step1_hint())).toBeTruthy();
-    expect(screen.getByText(m.workspace_pair_no_cache_hint())).toBeTruthy();
-
-    const codeInput = screen.getByRole('textbox', { name: m.workspace_pair_code_label() });
-    fireEvent.change(codeInput, { target: { value: pairingCode } });
-    click(m.workspace_pair_inspect());
-
-    await screen.findByText(pairingId);
-    expect(pairingClient.inspectPairing).toHaveBeenCalledWith({ userCode: normalizedCode }, expectedCall);
-    expect(window.location.search).toBe('');
-    expect(
-      JSON.stringify(
-        queryClient
-          .getQueryCache()
-          .getAll()
-          .map((q) => q.queryKey),
-      ),
-    ).not.toContain(normalizedCode);
-
-    const approveButton = screen.getByRole('button', { name: m.workspace_pair_approve() });
-    expect(approveButton.hasAttribute('disabled')).toBe(true);
-
-    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_pair_name_label() }), {
-      target: { value: 'Lab Mac' },
-    });
-    expect(approveButton.hasAttribute('disabled')).toBe(true);
-
-    const user = userEvent.setup();
-    const riskCheckbox = screen.getByRole('checkbox');
-    await user.click(riskCheckbox);
-    await waitFor(() => expect(riskCheckbox.getAttribute('aria-checked')).toBe('true'));
-    await waitFor(() => expect(approveButton.hasAttribute('disabled')).toBe(false));
-
-    vi.mocked(pairingClient.approvePairing).mockRejectedValueOnce(new TypeError('lost reply'));
-    click(m.workspace_pair_approve());
-    await screen.findByText(m.workspace_pair_reply_uncertain());
-    expect(pairingClient.approvePairing).toHaveBeenCalledTimes(1);
-    expect(pairingClient.approvePairing).toHaveBeenCalledWith(
-      { userCode: normalizedCode, pairingId, name: 'Lab Mac' },
-      expectedCall,
-    );
-    expect(screen.queryByRole('button', { name: m.workspace_pair_approve() })).toBeNull();
-
-    vi.mocked(pairingClient.inspectPairing).mockResolvedValueOnce(
-      create(InspectPairingResponseSchema, {
-        pairing: {
-          pairingId,
-          status: PairingStatus.APPROVED,
-          workspaceId: managedMachine.id,
-          expiresAt: { seconds: 1_700_000_600n },
+    await waitFor(() => {
+      expect(pairingClient.createConnectToken).toHaveBeenCalledWith(
+        {
+          name: '',
+          workdir: '',
+          serverOrigin: normalizeServerOrigin(window.location.origin) ?? '',
         },
-      }),
-    );
-    click(m.workspace_pair_check_result());
-    await screen.findByText(m.workspace_pair_status_approved());
-    expect(within(screen.getByRole('dialog')).getByText(managedMachine.id)).toBeTruthy();
+        expectedCall,
+      );
+    });
+    const cmdEl = await screen.findByLabelText(m.workspace_connect_command_label());
+    expect(cmdEl.textContent).toBe(oneLineCommand);
+    expect(cmdEl.className).toContain('break-all');
+    expect(screen.getByText(m.workspace_connect_status_waiting())).toBeTruthy();
   });
 
-  it('denies a pending pairing request after explicit confirmation and clears code on close', async () => {
+  it('regenerates the one-line connect command with optional name and workdir on HTTPS', async () => {
     stubHttpsOrigin();
+    const customCmd =
+      "memoh-client daemon connect --server https://memoh.example.com --token mc_enr_live_second --name 'Lab Mac' --workdir '/work/app'";
+    vi.mocked(pairingClient.createConnectToken)
+      .mockResolvedValueOnce(
+        create(CreateConnectTokenResponseSchema, {
+          enrollmentId,
+          token: 'mc_enr_live_first',
+          serverOrigin: 'https://memoh.example.com',
+          command: 'memoh-client daemon connect --server https://memoh.example.com --token mc_enr_live_first',
+          expiresAt: { seconds: 1_700_000_600n },
+        }),
+      )
+      .mockResolvedValueOnce(
+        create(CreateConnectTokenResponseSchema, {
+          enrollmentId: 'wen_01h455vb4pex5vsknk084sn02r',
+          token: 'mc_enr_live_second',
+          serverOrigin: 'https://memoh.example.com',
+          command: customCmd,
+          expiresAt: { seconds: 1_700_001_200n },
+          name: 'Lab Mac',
+        }),
+      );
+
     renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
     await screen.findByRole('button', { name: m.workspace_manage() });
 
     click(m.workspace_connect_button());
-    fireEvent.change(await screen.findByRole('textbox', { name: m.workspace_pair_code_label() }), {
-      target: { value: pairingCode },
+    await screen.findByLabelText(m.workspace_connect_command_label());
+
+    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_connect_name_label() }), {
+      target: { value: 'Lab Mac' },
     });
-    click(m.workspace_pair_inspect());
-    await screen.findByText(pairingId);
+    fireEvent.change(screen.getByRole('textbox', { name: m.workspace_connect_workdir_label() }), {
+      target: { value: '/work/app' },
+    });
+    click(m.workspace_connect_regenerate());
 
-    click(m.workspace_pair_deny());
-    await screen.findByRole('alertdialog');
-    click(m.workspace_pair_deny_confirm());
-    await screen.findByText(m.workspace_pair_status_denied());
-    expect(pairingClient.denyPairing).toHaveBeenCalledWith({ userCode: normalizedCode, pairingId }, expectedCall);
+    await waitFor(() => {
+      expect(pairingClient.createConnectToken).toHaveBeenLastCalledWith(
+        {
+          name: 'Lab Mac',
+          workdir: '/work/app',
+          serverOrigin: 'https://memoh.example.com',
+        },
+        expectedCall,
+      );
+    });
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(customCmd);
+  });
 
-    fireEvent.click(screen.getAllByRole('button', { name: m.common_close() }).at(-1)!);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    click(m.workspace_connect_button());
-    const reopenedInput = await screen.findByRole('textbox', { name: m.workspace_pair_code_label() });
-    if (!(reopenedInput instanceof HTMLInputElement)) throw new Error('Expected input');
-    expect(reopenedInput.value).toBe('');
+  it('detects when the target device redeems the token and refreshes the workspace list', async () => {
+    vi.mocked(pairingClient.getConnectStatus).mockResolvedValueOnce(
+      create(GetConnectStatusResponseSchema, {
+        enrollmentId,
+        status: ConnectTokenStatus.REDEEMED,
+        expiresAt: { seconds: 1_700_000_600n },
+        workspaceId: managedMachine.id,
+        workspaceName: 'Lab Mac',
+      }),
+    );
+
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_connect_button() });
+
+    const listCallsBefore = vi.mocked(workspaceClient.listWorkspaces).mock.calls.length;
+    vi.useFakeTimers();
+    try {
+      click(m.workspace_connect_button());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(oneLineCommand);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+
+      expect(pairingClient.getConnectStatus).toHaveBeenCalledWith({ enrollmentId }, expectedCall);
+      expect(screen.getByText(m.workspace_connect_status_connected())).toBeTruthy();
+      expect(screen.getByText(m.workspace_connect_connected_named({ name: 'Lab Mac' }))).toBeTruthy();
+      expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBeGreaterThan(listCallsBefore);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -186,6 +186,90 @@ func (h *PairingHandler) DenyPairing(ctx context.Context, req *workspacev1.DenyP
 	return &workspacev1.DenyPairingResponse{Pairing: protoPairing}, nil
 }
 
+func (h *PairingHandler) CreateConnectToken(ctx context.Context, req *workspacev1.CreateConnectTokenRequest) (*workspacev1.CreateConnectTokenResponse, error) {
+	setNoStoreHeader(ctx)
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = h.requireConfigured(); err != nil {
+		return nil, err
+	}
+	issued, err := h.svc.CreateConnectToken(ctx, ac.TenantID, req.GetName(), req.GetWorkdir(), req.GetServerOrigin())
+	if err != nil {
+		return nil, err
+	}
+	if issued.ID == uuid.Nil() {
+		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "connect token missing identifier")
+	}
+	out := &workspacev1.CreateConnectTokenResponse{
+		EnrollmentId: domain.EnrollmentIDFromUUID(issued.ID).String(),
+		Token:        issued.Token,
+		ServerOrigin: issued.ServerOrigin,
+		Command:      issued.Command,
+		Name:         issued.Name,
+	}
+	if !issued.ExpiresAt.IsZero() {
+		out.ExpiresAt = timestamppb.New(issued.ExpiresAt)
+	}
+	return out, nil
+}
+
+func (h *PairingHandler) GetConnectStatus(ctx context.Context, req *workspacev1.GetConnectStatusRequest) (*workspacev1.GetConnectStatusResponse, error) {
+	setNoStoreHeader(ctx)
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = h.requireConfigured(); err != nil {
+		return nil, err
+	}
+	enrollmentID, err := domain.ParseEnrollmentID(req.GetEnrollmentId())
+	if err != nil {
+		return nil, invalidID("enrollment_id")
+	}
+	status, err := h.svc.GetConnectStatus(ctx, ac.TenantID, enrollmentID.UUID())
+	if err != nil {
+		return nil, err
+	}
+	protoStatus, ok := toProtoConnectStatus(status.Status)
+	if !ok {
+		return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid connect token status")
+	}
+	out := &workspacev1.GetConnectStatusResponse{
+		EnrollmentId: domain.EnrollmentIDFromUUID(status.ID).String(),
+		Status:       protoStatus,
+	}
+	if !status.ExpiresAt.IsZero() {
+		out.ExpiresAt = timestamppb.New(status.ExpiresAt)
+	}
+	if protoStatus == workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_REDEEMED && status.WorkspaceID != uuid.Nil() {
+		out.WorkspaceId = public.WorkspaceIDFromUUID(status.WorkspaceID).String()
+		out.WorkspaceName = status.WorkspaceName
+	}
+	return out, nil
+}
+
+func (h *PairingHandler) RedeemConnectToken(ctx context.Context, req *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+	setNoStoreHeader(ctx)
+	if err := requireAnonymousPairing(ctx); err != nil {
+		return nil, err
+	}
+	if err := h.requireConfigured(); err != nil {
+		return nil, err
+	}
+	redeemed, err := h.svc.RedeemConnectToken(ctx, req.GetToken(), req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.RedeemConnectTokenResponse{
+		WorkspaceId:     redeemed.WorkspaceID.String(),
+		WorkspaceName:   redeemed.WorkspaceName,
+		TenantId:        iampub.TenantIDFromUUID(redeemed.TenantID).String(),
+		CredentialToken: redeemed.CredentialToken,
+	}, nil
+}
+
 func (h *PairingHandler) requireConfigured() error {
 	if h == nil || h.svc == nil {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "pairing service is not configured")
@@ -267,5 +351,18 @@ func toProtoPairingStatus(raw string) (workspacev1.PairingStatus, bool) {
 		return workspacev1.PairingStatus_PAIRING_STATUS_EXPIRED, true
 	default:
 		return workspacev1.PairingStatus_PAIRING_STATUS_UNSPECIFIED, false
+	}
+}
+
+func toProtoConnectStatus(raw string) (workspacev1.ConnectTokenStatus, bool) {
+	switch raw {
+	case pairing.ConnectStatusPending:
+		return workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_PENDING, true
+	case pairing.ConnectStatusRedeemed:
+		return workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_REDEEMED, true
+	case pairing.ConnectStatusExpired:
+		return workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_EXPIRED, true
+	default:
+		return workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_UNSPECIFIED, false
 	}
 }

@@ -302,6 +302,8 @@ func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.Servic
 		workspacev1connect.WorkspacePairingServiceInspectPairingProcedure:             false,
 		workspacev1connect.WorkspacePairingServiceApprovePairingProcedure:             false,
 		workspacev1connect.WorkspacePairingServiceDenyPairingProcedure:                false,
+		workspacev1connect.WorkspacePairingServiceCreateConnectTokenProcedure:         true,
+		workspacev1connect.WorkspacePairingServiceGetConnectStatusProcedure:           true,
 		workspacev1connect.ExecutionServiceListExecutionsProcedure:                    true,
 		workspacev1connect.ExecutionServiceGetExecutionProcedure:                      true,
 		workspacev1connect.ProcessControlServiceSpawnProcessProcedure:                 true,
@@ -320,6 +322,7 @@ func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.Servic
 		workspacev1connect.WorkspacePairingServiceStartPairingProcedure,
 		workspacev1connect.WorkspacePairingServicePollPairingProcedure,
 		workspacev1connect.WorkspacePairingServiceCancelPairingProcedure,
+		workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure,
 	} {
 		rule, ok := registrar.RuleForProcedure(procedure)
 		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||

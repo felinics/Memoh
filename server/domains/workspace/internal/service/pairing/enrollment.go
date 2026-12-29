@@ -1,0 +1,490 @@
+package pairing
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+	"uuid"
+
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+
+const (
+	// ConnectStatusPending indicates an unredeemed, unexpired connect token.
+	ConnectStatusPending = store.EnrollmentStatusPending
+	// ConnectStatusRedeemed indicates a connect token exchanged for a workspace credential.
+	ConnectStatusRedeemed = store.EnrollmentStatusRedeemed
+	// ConnectStatusExpired indicates an expired connect token.
+	ConnectStatusExpired = store.EnrollmentStatusExpired
+
+	enrollmentTokenPrefix = "mc_enr_"
+	maxConnectNameRunes   = 120
+	maxConnectWorkdirLen  = 4096
+	maxConnectOriginLen   = 2048
+
+	issueConnectIPLimit       int64 = 30
+	issueConnectTenantLimit   int64 = 60
+	issueConnectWindow              = 10 * time.Minute
+	redeemConnectIPLimit      int64 = 30
+	redeemConnectTenantLimit  int64 = 60
+	redeemConnectWindow             = 10 * time.Minute
+	bucketIssueConnectIP            = "ws_connect_issue_ip"
+	bucketIssueConnectTenant        = "ws_connect_issue_tenant"
+	bucketRedeemConnectIP           = "ws_connect_redeem_ip"
+	bucketRedeemConnectTenant       = "ws_connect_redeem_tenant"
+)
+
+// IssuedConnectToken carries a newly issued one-time enrollment token and ready-to-run command.
+type IssuedConnectToken struct {
+	ID           uuid.UUID
+	Token        string
+	ServerOrigin string
+	Command      string
+	ExpiresAt    time.Time
+	Name         string
+}
+
+// ConnectStatus summarizes the lifecycle state of an enrollment token.
+type ConnectStatus struct {
+	ID            uuid.UUID
+	Status        string
+	ExpiresAt     time.Time
+	WorkspaceID   uuid.UUID
+	WorkspaceName string
+}
+
+// RedeemedConnectToken carries the newly registered workspace and one-time machine credential.
+type RedeemedConnectToken struct {
+	WorkspaceID     public.WorkspaceID
+	WorkspaceName   string
+	TenantID        uuid.UUID
+	CredentialToken string
+}
+
+// CreateConnectToken issues a short-lived single-use enrollment token and copy-ready
+// single-line connect command for an authenticated tenant caller.
+func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawName, rawWorkdir, rawOrigin string) (IssuedConnectToken, error) {
+	caller, err := shared.Caller(ctx, tenant)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	return s.issueConnectToken(ctx, tenant, caller, rawName, rawWorkdir, rawOrigin, true)
+}
+
+// IssueConnectTokenForAgent issues a short-lived single-use enrollment token on behalf of
+// a verified session owner inside an agent turn.
+func (s *Service) IssueConnectTokenForAgent(ctx context.Context, tenant, actorID uuid.UUID, rawName, rawWorkdir string) (IssuedConnectToken, error) {
+	if tenant == uuid.Nil() || actorID == uuid.Nil() {
+		return IssuedConnectToken{}, shared.Forbidden()
+	}
+	caller := domain.Caller{MemberID: actorID, Session: true}
+	return s.issueConnectToken(ctx, tenant, caller, rawName, rawWorkdir, "", false)
+}
+
+func (s *Service) issueConnectToken(
+	ctx context.Context,
+	tenant uuid.UUID,
+	caller domain.Caller,
+	rawName, rawWorkdir, rawOrigin string,
+	rateLimit bool,
+) (IssuedConnectToken, error) {
+	if err := s.Enabled(ctx, tenant); err != nil {
+		return IssuedConnectToken{}, err
+	}
+	if !iampub.ValidEnvironment(s.environment) {
+		return IssuedConnectToken{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
+	}
+	name, err := normalizeOptionalWorkspaceName(rawName)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	origin, err := s.resolveConnectOrigin(rawOrigin)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	if rateLimit {
+		if limitErr := s.limitPair(ctx, bucketIssueConnectIP, bucketIssueConnectTenant, tenant, issueConnectIPLimit, issueConnectTenantLimit, issueConnectWindow); limitErr != nil {
+			return IssuedConnectToken{}, limitErr
+		}
+	}
+	token, prefix, digest, err := crypto.GenerateStructuredToken(enrollmentTokenPrefix+s.environment, 0)
+	if err != nil {
+		return IssuedConnectToken{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate connect token")
+	}
+	candidate := store.Enrollment{
+		ID:               domain.NewEnrollmentID().UUID(),
+		TenantID:         tenant,
+		TokenPrefix:      prefix,
+		Environment:      s.environment,
+		DisplayName:      name,
+		CreatedByActorID: caller.MemberID,
+	}
+	var created store.Enrollment
+	err = s.MemberTx(ctx, tenant, caller, func(txCtx context.Context, tx db.Tx) error {
+		var createErr error
+		created, createErr = s.Store.CreateEnrollment(txCtx, tx, candidate, digest[:])
+		return createErr
+	})
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	return IssuedConnectToken{
+		ID:           created.ID,
+		Token:        token,
+		ServerOrigin: origin,
+		Command:      FormatOneLineConnectCommand(origin, token, name, workdir),
+		ExpiresAt:    created.ExpiresAt,
+		Name:         created.DisplayName,
+	}, nil
+}
+
+// GetConnectStatus returns the live status of an enrollment token for a tenant member.
+func (s *Service) GetConnectStatus(ctx context.Context, tenant, enrollmentID uuid.UUID) (ConnectStatus, error) {
+	caller, err := shared.Caller(ctx, tenant)
+	if err != nil {
+		return ConnectStatus{}, err
+	}
+	if err = s.Enabled(ctx, tenant); err != nil {
+		return ConnectStatus{}, err
+	}
+	if enrollmentID == uuid.Nil() {
+		return ConnectStatus{}, fieldInvalid("enrollment_id", apperr.ViolationRequired, "enrollment_id is required")
+	}
+	var record store.Enrollment
+	err = s.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+		if memberErr := s.CheckMember(rCtx, r, tenant, caller); memberErr != nil {
+			return memberErr
+		}
+		var getErr error
+		record, getErr = s.Store.GetEnrollment(rCtx, r, tenant, enrollmentID)
+		return getErr
+	})
+	if err != nil {
+		return ConnectStatus{}, err
+	}
+	return ConnectStatus{
+		ID:            record.ID,
+		Status:        record.Status,
+		ExpiresAt:     record.ExpiresAt,
+		WorkspaceID:   record.WorkspaceID,
+		WorkspaceName: record.WorkspaceName,
+	}, nil
+}
+
+// RedeemConnectToken exchanges a single-use enrollment token for a newly registered
+// workspace and one-time machine credential token.
+func (s *Service) RedeemConnectToken(ctx context.Context, rawToken, rawName string) (RedeemedConnectToken, error) {
+	found, err := s.lookupPendingEnrollment(ctx, rawToken)
+	if err != nil {
+		return RedeemedConnectToken{}, err
+	}
+	return s.commitEnrollmentRedemption(ctx, found, sanitizeFallbackName(rawName))
+}
+
+func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) (store.Enrollment, error) {
+	if err := rejectIdentified(ctx); err != nil {
+		return store.Enrollment{}, err
+	}
+	if !iampub.ValidEnvironment(s.environment) {
+		return store.Enrollment{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
+	}
+	ip := iampub.RateIPKey(authctx.ClientMetaFromContext(ctx).ClientIP)
+	if err := s.allowRate(ctx, bucketRedeemConnectIP, ip, redeemConnectIPLimit, redeemConnectWindow); err != nil {
+		return store.Enrollment{}, err
+	}
+	token := strings.TrimSpace(rawToken)
+	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
+	if !ok || prefix != enrollmentTokenPrefix+s.environment {
+		return store.Enrollment{}, invalidConnectToken()
+	}
+	if s.globalRead == nil || s.Store == nil {
+		return store.Enrollment{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect lookup is not configured")
+	}
+	digest := crypto.SHA256Sum(token)
+	var found store.Enrollment
+	err := s.globalRead.WithinGlobalRead(ctx, nil, func(readCtx context.Context, r db.GlobalReader) error {
+		var findErr error
+		found, findErr = s.Store.FindEnrollmentByDigest(readCtx, r, digest[:])
+		return findErr
+	})
+	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindNotFound {
+			return store.Enrollment{}, invalidConnectToken()
+		}
+		return store.Enrollment{}, apperr.Wrap(err, apperr.KindDependency, public.CodeStoreFailed, "workspace connect lookup unavailable").WithRetryable(true)
+	}
+	if rateErr := s.allowRate(ctx, bucketRedeemConnectTenant, found.TenantID.String(), redeemConnectTenantLimit, redeemConnectWindow); rateErr != nil {
+		return store.Enrollment{}, rateErr
+	}
+	if tenantErr := s.checkPublicTenant(ctx, found.TenantID); tenantErr != nil {
+		return store.Enrollment{}, invalidConnectToken()
+	}
+	if found.Status != store.EnrollmentStatusPending || found.Environment != s.environment {
+		return store.Enrollment{}, invalidConnectToken()
+	}
+	return found, nil
+}
+
+func (s *Service) commitEnrollmentRedemption(ctx context.Context, found store.Enrollment, fallbackName string) (RedeemedConnectToken, error) {
+	credToken, credPrefix, credDigest, err := crypto.GenerateStructuredToken(credentialTokenPrefix+s.environment, 0)
+	if err != nil {
+		return RedeemedConnectToken{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate machine credential")
+	}
+	now := s.Now().UTC()
+	var result RedeemedConnectToken
+	err = s.WriteTx(ctx, found.TenantID, func(txCtx context.Context, tx db.Tx) error {
+		locked, lockErr := s.Store.LockEnrollmentForRedeem(txCtx, tx, found.TenantID, found.ID)
+		if lockErr != nil {
+			return invalidConnectToken()
+		}
+		if locked.Status != store.EnrollmentStatusPending || locked.Environment != s.environment {
+			return invalidConnectToken()
+		}
+		displayName := resolveRedeemDisplayName(locked, fallbackName)
+		candidate, regErr := domain.NewRegistration(locked.TenantID, displayName, now)
+		if regErr != nil {
+			return regErr
+		}
+		ws, wsErr := s.Store.InsertWorkspace(txCtx, tx, candidate)
+		if wsErr != nil {
+			return wsErr
+		}
+		cred := domain.WorkspaceCredential{
+			ID:          domain.NewCredentialID(),
+			TenantID:    locked.TenantID,
+			WorkspaceID: ws.ID,
+			TokenPrefix: credPrefix,
+			Environment: s.environment,
+			CreatedBy:   locked.CreatedByActorID,
+			CreatedAt:   now,
+		}
+		if _, credErr := s.Store.InsertCredential(txCtx, tx, cred, credDigest[:]); credErr != nil {
+			return credErr
+		}
+		if _, redeemErr := s.Store.RedeemEnrollment(txCtx, tx, locked.TenantID, locked.ID, ws.ID.UUID()); redeemErr != nil {
+			return invalidConnectToken()
+		}
+		result = RedeemedConnectToken{
+			WorkspaceID:     ws.ID,
+			WorkspaceName:   ws.Name,
+			TenantID:        locked.TenantID,
+			CredentialToken: credToken,
+		}
+		return nil
+	})
+	if err != nil {
+		return RedeemedConnectToken{}, err
+	}
+	return result, nil
+}
+
+func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) string {
+	if locked.DisplayName != "" {
+		return locked.DisplayName
+	}
+	if fallbackName != "" {
+		return fallbackName
+	}
+	return "workspace-" + locked.ID.String()[:8]
+}
+
+// FormatOneLineConnectCommand builds a POSIX-safe single-line command for connecting a device.
+func FormatOneLineConnectCommand(serverOrigin, token, name, workdir string) string {
+	var b strings.Builder
+	b.WriteString("memoh-client daemon connect --server ")
+	b.WriteString(shellQuoteIfNeeded(serverOrigin))
+	b.WriteString(" --token ")
+	b.WriteString(token)
+	if name != "" {
+		b.WriteString(" --name ")
+		b.WriteString(posixSingleQuote(name))
+	}
+	if workdir != "" {
+		b.WriteString(" --workdir ")
+		b.WriteString(posixSingleQuote(workdir))
+	}
+	return b.String()
+}
+
+func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {
+	candidate := strings.TrimSpace(rawOrigin)
+	if candidate == "" {
+		candidate = strings.TrimSpace(s.publicBaseURL)
+	}
+	if candidate == "" {
+		return "", fieldInvalid("server_origin", apperr.ViolationRequired, "server_origin is required")
+	}
+	normalized, ok := normalizeConnectOrigin(candidate)
+	if !ok {
+		return "", fieldInvalid("server_origin", apperr.ViolationInvalidFormat, "server_origin must be an http:// or https:// origin")
+	}
+	return normalized, nil
+}
+
+func normalizeConnectOrigin(raw string) (string, bool) {
+	if raw == "" || len(raw) > maxConnectOriginLen || !isSafeOriginString(raw) {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !validOriginURLShape(u) {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if !validOriginPort(port) {
+		return "", false
+	}
+	host, ok := normalizeOriginHost(u.Host, u.Hostname(), port)
+	if !ok {
+		return "", false
+	}
+	defaultPort := "443"
+	if scheme == "http" {
+		defaultPort = "80"
+	}
+	out := scheme + "://" + host
+	if port != "" && port != defaultPort {
+		out += ":" + port
+	}
+	return out, true
+}
+
+func isSafeOriginString(raw string) bool {
+	for i := range len(raw) {
+		c := raw[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && strings.IndexByte(".-:/[]", c) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func validOriginURLShape(u *url.URL) bool {
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Opaque != "" || u.User != nil {
+		return false
+	}
+	if u.Host == "" || strings.HasSuffix(u.Host, ":") || strings.Contains(u.Host, "][") {
+		return false
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawPath != "" {
+		return false
+	}
+	return !u.ForceQuery && u.RawQuery == "" && u.Fragment == "" && u.RawFragment == ""
+}
+
+func validOriginPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	if port[0] == '0' {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func normalizeOriginHost(rawHost, hostname, port string) (string, bool) {
+	bracketed := strings.HasPrefix(rawHost, "[")
+	if bracketed && port == "" && !strings.HasSuffix(rawHost, "]") {
+		return "", false
+	}
+	host := strings.ToLower(hostname)
+	if host == "" {
+		return "", false
+	}
+	if bracketed {
+		addr, addrErr := netip.ParseAddr(host)
+		if addrErr != nil || !addr.Is6() || addr.Zone() != "" || addr.Unmap().IsUnspecified() {
+			return "", false
+		}
+		return "[" + addr.String() + "]", true
+	}
+	if addr, addrErr := netip.ParseAddr(host); addrErr == nil {
+		if !addr.Is4() || addr.IsUnspecified() {
+			return "", false
+		}
+		return addr.String(), true
+	}
+	return host, true
+}
+
+func normalizeOptionalWorkspaceName(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(trimmed) > maxConnectNameRunes || hasDisallowedControl(trimmed) {
+		return "", fieldInvalid("name", apperr.ViolationInvalidFormat, "workspace name is invalid")
+	}
+	return trimmed, nil
+}
+
+func normalizeOptionalWorkdir(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > maxConnectWorkdirLen || hasDisallowedControl(trimmed) {
+		return "", fieldInvalid("workdir", apperr.ViolationInvalidFormat, "workdir is invalid")
+	}
+	return trimmed, nil
+}
+
+func sanitizeFallbackName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || hasDisallowedControl(trimmed) {
+		return ""
+	}
+	if utf8.RuneCountInString(trimmed) <= maxConnectNameRunes {
+		return trimmed
+	}
+	runes := []rune(trimmed)
+	return string(runes[:maxConnectNameRunes])
+}
+
+func hasDisallowedControl(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return true
+		}
+	}
+	return false
+}
+
+func shellQuoteIfNeeded(s string) string {
+	if strings.ContainsAny(s, "[]'\"\\ \t\n") {
+		return posixSingleQuote(s)
+	}
+	return s
+}
+
+func posixSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func invalidConnectToken() error {
+	return apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired connect token")
+}

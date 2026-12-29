@@ -79,7 +79,7 @@ func TestReadReplyRejectsUnsafeFrames(t *testing.T) {
 		`{"denied":false}`,
 		`{"denied":true,"base_url":"https://api.memoh.example"}`,
 		`{"base_url":"https://api.memoh.example","credential":"` + good.Credential + `","execution_id":"exec_1","workspace_id":"wrk_1","tenant_id":"tnt_1","extra":1}`,
-		`{"base_url":"http://api.memoh.example","credential":"` + good.Credential + `","execution_id":"exec_1","workspace_id":"wrk_1","tenant_id":"tnt_1"}`,
+		`{"base_url":"ftp://api.memoh.example","credential":"` + good.Credential + `","execution_id":"exec_1","workspace_id":"wrk_1","tenant_id":"tnt_1"}`,
 		`{"denied":true,"denied":true}`,
 		`{"denied":true} `,
 		string(rawGood) + string(rawGood),

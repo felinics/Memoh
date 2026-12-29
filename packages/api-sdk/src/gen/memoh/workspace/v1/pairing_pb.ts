@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/pairing.proto.
  */
 export const file_memoh_workspace_v1_pairing: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIp8BChBXb3Jrc3BhY2VQYWlyaW5nEhIKCnBhaXJpbmdfaWQYASABKAkSMQoGc3RhdHVzGAIgASgOMiEubWVtb2gud29ya3NwYWNlLnYxLlBhaXJpbmdTdGF0dXMSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAQgASgJIj4KE1N0YXJ0UGFpcmluZ1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJEhQKDHByb29mX3NoYTI1NhgCIAEoDCKCAQoUU3RhcnRQYWlyaW5nUmVzcG9uc2USEgoKcGFpcmluZ19pZBgBIAEoCRIRCgl1c2VyX2NvZGUYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSLgoKZXhwaXJlc19hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAidgoSUG9sbFBhaXJpbmdSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRISCgpwYWlyaW5nX2lkGAIgASgJEg0KBXByb29mGAMgASgMEhQKDHRva2VuX3NoYTI1NhgEIAEoDBIUCgx0b2tlbl9wcmVmaXgYBSABKAkiTAoTUG9sbFBhaXJpbmdSZXNwb25zZRI1CgdwYWlyaW5nGAEgASgLMiQubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVBhaXJpbmciTAoUQ2FuY2VsUGFpcmluZ1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJEhIKCnBhaXJpbmdfaWQYAiABKAkSDQoFcHJvb2YYAyABKAwiTgoVQ2FuY2VsUGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyIqChVJbnNwZWN0UGFpcmluZ1JlcXVlc3QSEQoJdXNlcl9jb2RlGAEgASgJIk8KFkluc3BlY3RQYWlyaW5nUmVzcG9uc2USNQoHcGFpcmluZxgBIAEoCzIkLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VQYWlyaW5nIkwKFUFwcHJvdmVQYWlyaW5nUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkSEgoKcGFpcmluZ19pZBgCIAEoCRIMCgRuYW1lGAMgASgJIk8KFkFwcHJvdmVQYWlyaW5nUmVzcG9uc2USNQoHcGFpcmluZxgBIAEoCzIkLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VQYWlyaW5nIjsKEkRlbnlQYWlyaW5nUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkSEgoKcGFpcmluZ19pZBgCIAEoCSJMChNEZW55UGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyq9AQoNUGFpcmluZ1N0YXR1cxIeChpQQUlSSU5HX1NUQVRVU19VTlNQRUNJRklFRBAAEhoKFlBBSVJJTkdfU1RBVFVTX1BFTkRJTkcQARIbChdQQUlSSU5HX1NUQVRVU19BUFBST1ZFRBACEhkKFVBBSVJJTkdfU1RBVFVTX0RFTklFRBADEhwKGFBBSVJJTkdfU1RBVFVTX0NBTkNFTExFRBAEEhoKFlBBSVJJTkdfU1RBVFVTX0VYUElSRUQQBTLhBQoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USaQoMU3RhcnRQYWlyaW5nEicubWVtb2gud29ya3NwYWNlLnYxLlN0YXJ0UGFpcmluZ1JlcXVlc3QaKC5tZW1vaC53b3Jrc3BhY2UudjEuU3RhcnRQYWlyaW5nUmVzcG9uc2UiBoq1GAIIARJmCgtQb2xsUGFpcmluZxImLm1lbW9oLndvcmtzcGFjZS52MS5Qb2xsUGFpcmluZ1JlcXVlc3QaJy5tZW1vaC53b3Jrc3BhY2UudjEuUG9sbFBhaXJpbmdSZXNwb25zZSIGirUYAggBEmwKDUNhbmNlbFBhaXJpbmcSKC5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUGFpcmluZ1JlcXVlc3QaKS5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUGFpcmluZ1Jlc3BvbnNlIgaKtRgCCAESgAEKDkluc3BlY3RQYWlyaW5nEikubWVtb2gud29ya3NwYWNlLnYxLkluc3BlY3RQYWlyaW5nUmVxdWVzdBoqLm1lbW9oLndvcmtzcGFjZS52MS5JbnNwZWN0UGFpcmluZ1Jlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKAAQoOQXBwcm92ZVBhaXJpbmcSKS5tZW1vaC53b3Jrc3BhY2UudjEuQXBwcm92ZVBhaXJpbmdSZXF1ZXN0GioubWVtb2gud29ya3NwYWNlLnYxLkFwcHJvdmVQYWlyaW5nUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEncKC0RlbnlQYWlyaW5nEiYubWVtb2gud29ya3NwYWNlLnYxLkRlbnlQYWlyaW5nUmVxdWVzdBonLm1lbW9oLndvcmtzcGFjZS52MS5EZW55UGFpcmluZ1Jlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIp8BChBXb3Jrc3BhY2VQYWlyaW5nEhIKCnBhaXJpbmdfaWQYASABKAkSMQoGc3RhdHVzGAIgASgOMiEubWVtb2gud29ya3NwYWNlLnYxLlBhaXJpbmdTdGF0dXMSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAQgASgJIj4KE1N0YXJ0UGFpcmluZ1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJEhQKDHByb29mX3NoYTI1NhgCIAEoDCKCAQoUU3RhcnRQYWlyaW5nUmVzcG9uc2USEgoKcGFpcmluZ19pZBgBIAEoCRIRCgl1c2VyX2NvZGUYAiABKAkSEwoLZW52aXJvbm1lbnQYAyABKAkSLgoKZXhwaXJlc19hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAidgoSUG9sbFBhaXJpbmdSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRISCgpwYWlyaW5nX2lkGAIgASgJEg0KBXByb29mGAMgASgMEhQKDHRva2VuX3NoYTI1NhgEIAEoDBIUCgx0b2tlbl9wcmVmaXgYBSABKAkiTAoTUG9sbFBhaXJpbmdSZXNwb25zZRI1CgdwYWlyaW5nGAEgASgLMiQubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVBhaXJpbmciTAoUQ2FuY2VsUGFpcmluZ1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJEhIKCnBhaXJpbmdfaWQYAiABKAkSDQoFcHJvb2YYAyABKAwiTgoVQ2FuY2VsUGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyIqChVJbnNwZWN0UGFpcmluZ1JlcXVlc3QSEQoJdXNlcl9jb2RlGAEgASgJIk8KFkluc3BlY3RQYWlyaW5nUmVzcG9uc2USNQoHcGFpcmluZxgBIAEoCzIkLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VQYWlyaW5nIkwKFUFwcHJvdmVQYWlyaW5nUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkSEgoKcGFpcmluZ19pZBgCIAEoCRIMCgRuYW1lGAMgASgJIk8KFkFwcHJvdmVQYWlyaW5nUmVzcG9uc2USNQoHcGFpcmluZxgBIAEoCzIkLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VQYWlyaW5nIjsKEkRlbnlQYWlyaW5nUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkSEgoKcGFpcmluZ19pZBgCIAEoCSJMChNEZW55UGFpcmluZ1Jlc3BvbnNlEjUKB3BhaXJpbmcYASABKAsyJC5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlUGFpcmluZyJRChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJIqgBChpDcmVhdGVDb25uZWN0VG9rZW5SZXNwb25zZRIVCg1lbnJvbGxtZW50X2lkGAEgASgJEg0KBXRva2VuGAIgASgJEhUKDXNlcnZlcl9vcmlnaW4YAyABKAkSDwoHY29tbWFuZBgEIAEoCRIuCgpleHBpcmVzX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIMCgRuYW1lGAYgASgJIjAKF0dldENvbm5lY3RTdGF0dXNSZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkixwEKGEdldENvbm5lY3RTdGF0dXNSZXNwb25zZRIVCg1lbnJvbGxtZW50X2lkGAEgASgJEjYKBnN0YXR1cxgCIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Db25uZWN0VG9rZW5TdGF0dXMSLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAQgASgJEhYKDndvcmtzcGFjZV9uYW1lGAUgASgJIjgKGVJlZGVlbUNvbm5lY3RUb2tlblJlcXVlc3QSDQoFdG9rZW4YASABKAkSDAoEbmFtZRgCIAEoCSJ3ChpSZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZRIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOd29ya3NwYWNlX25hbWUYAiABKAkSEQoJdGVuYW50X2lkGAMgASgJEhgKEGNyZWRlbnRpYWxfdG9rZW4YBCABKAkqvQEKDVBhaXJpbmdTdGF0dXMSHgoaUEFJUklOR19TVEFUVVNfVU5TUEVDSUZJRUQQABIaChZQQUlSSU5HX1NUQVRVU19QRU5ESU5HEAESGwoXUEFJUklOR19TVEFUVVNfQVBQUk9WRUQQAhIZChVQQUlSSU5HX1NUQVRVU19ERU5JRUQQAxIcChhQQUlSSU5HX1NUQVRVU19DQU5DRUxMRUQQBBIaChZQQUlSSU5HX1NUQVRVU19FWFBJUkVEEAUqoQEKEkNvbm5lY3RUb2tlblN0YXR1cxIkCiBDT05ORUNUX1RPS0VOX1NUQVRVU19VTlNQRUNJRklFRBAAEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX1BFTkRJTkcQARIhCh1DT05ORUNUX1RPS0VOX1NUQVRVU19SRURFRU1FRBACEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX0VYUElSRUQQAzL9CAoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USaQoMU3RhcnRQYWlyaW5nEicubWVtb2gud29ya3NwYWNlLnYxLlN0YXJ0UGFpcmluZ1JlcXVlc3QaKC5tZW1vaC53b3Jrc3BhY2UudjEuU3RhcnRQYWlyaW5nUmVzcG9uc2UiBoq1GAIIARJmCgtQb2xsUGFpcmluZxImLm1lbW9oLndvcmtzcGFjZS52MS5Qb2xsUGFpcmluZ1JlcXVlc3QaJy5tZW1vaC53b3Jrc3BhY2UudjEuUG9sbFBhaXJpbmdSZXNwb25zZSIGirUYAggBEmwKDUNhbmNlbFBhaXJpbmcSKC5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUGFpcmluZ1JlcXVlc3QaKS5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUGFpcmluZ1Jlc3BvbnNlIgaKtRgCCAESgAEKDkluc3BlY3RQYWlyaW5nEikubWVtb2gud29ya3NwYWNlLnYxLkluc3BlY3RQYWlyaW5nUmVxdWVzdBoqLm1lbW9oLndvcmtzcGFjZS52MS5JbnNwZWN0UGFpcmluZ1Jlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKAAQoOQXBwcm92ZVBhaXJpbmcSKS5tZW1vaC53b3Jrc3BhY2UudjEuQXBwcm92ZVBhaXJpbmdSZXF1ZXN0GioubWVtb2gud29ya3NwYWNlLnYxLkFwcHJvdmVQYWlyaW5nUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEncKC0RlbnlQYWlyaW5nEiYubWVtb2gud29ya3NwYWNlLnYxLkRlbnlQYWlyaW5nUmVxdWVzdBonLm1lbW9oLndvcmtzcGFjZS52MS5EZW55UGFpcmluZ1Jlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKOAQoSQ3JlYXRlQ29ubmVjdFRva2VuEi0ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlcXVlc3QaLi5tZW1vaC53b3Jrc3BhY2UudjEuQ3JlYXRlQ29ubmVjdFRva2VuUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USiwEKEEdldENvbm5lY3RTdGF0dXMSKy5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QaLC5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEnsKElJlZGVlbUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLlJlZGVlbUNvbm5lY3RUb2tlblJlc3BvbnNlIgaKtRgCCAEaBoq1GAIIAUJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
  * WorkspacePairing summarizes a pairing request without exposing proofs, user codes, or tokens.
@@ -348,6 +348,219 @@ export const DenyPairingResponseSchema: GenMessage<DenyPairingResponse> = /*@__P
   messageDesc(file_memoh_workspace_v1_pairing, 12);
 
 /**
+ * CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+ *
+ * @generated from message memoh.workspace.v1.CreateConnectTokenRequest
+ */
+export type CreateConnectTokenRequest = Message<"memoh.workspace.v1.CreateConnectTokenRequest"> & {
+  /**
+   * Optional display name for the connected workspace.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * Optional initial working directory on the target machine.
+   *
+   * @generated from field: string workdir = 2;
+   */
+  workdir: string;
+
+  /**
+   * Optional server origin override (http:// or https://). Defaults to the backend's configured public base URL.
+   *
+   * @generated from field: string server_origin = 3;
+   */
+  serverOrigin: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CreateConnectTokenRequest.
+ * Use `create(CreateConnectTokenRequestSchema)` to create a new message.
+ */
+export const CreateConnectTokenRequestSchema: GenMessage<CreateConnectTokenRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 13);
+
+/**
+ * CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+ *
+ * @generated from message memoh.workspace.v1.CreateConnectTokenResponse
+ */
+export type CreateConnectTokenResponse = Message<"memoh.workspace.v1.CreateConnectTokenResponse"> & {
+  /**
+   * Enrollment TypeID (wen_<base32>).
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * One-time enrollment token (returned only once).
+   *
+   * @generated from field: string token = 2;
+   */
+  token: string;
+
+  /**
+   * Normalized server origin embedded in command.
+   *
+   * @generated from field: string server_origin = 3;
+   */
+  serverOrigin: string;
+
+  /**
+   * Ready-to-run single-line command for the target machine.
+   *
+   * @generated from field: string command = 4;
+   */
+  command: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 5;
+   */
+  expiresAt?: Timestamp | undefined;
+
+  /**
+   * Optional display name bound at issuance.
+   *
+   * @generated from field: string name = 6;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CreateConnectTokenResponse.
+ * Use `create(CreateConnectTokenResponseSchema)` to create a new message.
+ */
+export const CreateConnectTokenResponseSchema: GenMessage<CreateConnectTokenResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 14);
+
+/**
+ * GetConnectStatusRequest queries the status of a previously issued enrollment token.
+ *
+ * @generated from message memoh.workspace.v1.GetConnectStatusRequest
+ */
+export type GetConnectStatusRequest = Message<"memoh.workspace.v1.GetConnectStatusRequest"> & {
+  /**
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetConnectStatusRequest.
+ * Use `create(GetConnectStatusRequestSchema)` to create a new message.
+ */
+export const GetConnectStatusRequestSchema: GenMessage<GetConnectStatusRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 15);
+
+/**
+ * GetConnectStatusResponse reports whether the enrollment token is pending, redeemed, or expired.
+ *
+ * @generated from message memoh.workspace.v1.GetConnectStatusResponse
+ */
+export type GetConnectStatusResponse = Message<"memoh.workspace.v1.GetConnectStatusResponse"> & {
+  /**
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.ConnectTokenStatus status = 2;
+   */
+  status: ConnectTokenStatus;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 3;
+   */
+  expiresAt?: Timestamp | undefined;
+
+  /**
+   * Populated when status is CONNECT_TOKEN_STATUS_REDEEMED.
+   *
+   * @generated from field: string workspace_id = 4;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string workspace_name = 5;
+   */
+  workspaceName: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetConnectStatusResponse.
+ * Use `create(GetConnectStatusResponseSchema)` to create a new message.
+ */
+export const GetConnectStatusResponseSchema: GenMessage<GetConnectStatusResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 16);
+
+/**
+ * RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
+ *
+ * @generated from message memoh.workspace.v1.RedeemConnectTokenRequest
+ */
+export type RedeemConnectTokenRequest = Message<"memoh.workspace.v1.RedeemConnectTokenRequest"> & {
+  /**
+   * One-time enrollment token issued by CreateConnectToken.
+   *
+   * @generated from field: string token = 1;
+   */
+  token: string;
+
+  /**
+   * Optional display name or hostname used when no name was preset at issuance.
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RedeemConnectTokenRequest.
+ * Use `create(RedeemConnectTokenRequestSchema)` to create a new message.
+ */
+export const RedeemConnectTokenRequestSchema: GenMessage<RedeemConnectTokenRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 17);
+
+/**
+ * RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
+ *
+ * @generated from message memoh.workspace.v1.RedeemConnectTokenResponse
+ */
+export type RedeemConnectTokenResponse = Message<"memoh.workspace.v1.RedeemConnectTokenResponse"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string workspace_name = 2;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: string tenant_id = 3;
+   */
+  tenantId: string;
+
+  /**
+   * Machine credential token (mc_wk_<env>_...) returned once to the daemon.
+   *
+   * @generated from field: string credential_token = 4;
+   */
+  credentialToken: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RedeemConnectTokenResponse.
+ * Use `create(RedeemConnectTokenResponseSchema)` to create a new message.
+ */
+export const RedeemConnectTokenResponseSchema: GenMessage<RedeemConnectTokenResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 18);
+
+/**
  * PairingStatus represents the lifecycle state of a one-time workspace pairing request.
  *
  * @generated from enum memoh.workspace.v1.PairingStatus
@@ -391,10 +604,42 @@ export const PairingStatusSchema: GenEnum<PairingStatus> = /*@__PURE__*/
   enumDesc(file_memoh_workspace_v1_pairing, 0);
 
 /**
+ * ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
+ *
+ * @generated from enum memoh.workspace.v1.ConnectTokenStatus
+ */
+export enum ConnectTokenStatus {
+  /**
+   * @generated from enum value: CONNECT_TOKEN_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CONNECT_TOKEN_STATUS_PENDING = 1;
+   */
+  PENDING = 1,
+
+  /**
+   * @generated from enum value: CONNECT_TOKEN_STATUS_REDEEMED = 2;
+   */
+  REDEEMED = 2,
+
+  /**
+   * @generated from enum value: CONNECT_TOKEN_STATUS_EXPIRED = 3;
+   */
+  EXPIRED = 3,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.ConnectTokenStatus.
+ */
+export const ConnectTokenStatusSchema: GenEnum<ConnectTokenStatus> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_pairing, 1);
+
+/**
  * WorkspacePairingService coordinates one-time, device-initiated workspace enrollment.
- * Start, Poll, and Cancel are public endpoints mounted on the business API that reject
- * already-authenticated non-anonymous callers. Inspect, Approve, and Deny require a
- * login session with tenant-scoped workspace:use permission.
+ * CreateConnectToken and GetConnectStatus issue and track short-lived one-line enrollment
+ * commands; RedeemConnectToken exchanges the one-time token for a workspace credential.
  *
  * @generated from service memoh.workspace.v1.WorkspacePairingService
  */
@@ -458,6 +703,36 @@ export const WorkspacePairingService: GenService<{
     methodKind: "unary";
     input: typeof DenyPairingRequestSchema;
     output: typeof DenyPairingResponseSchema;
+  },
+  /**
+   * Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CreateConnectToken
+   */
+  createConnectToken: {
+    methodKind: "unary";
+    input: typeof CreateConnectTokenRequestSchema;
+    output: typeof CreateConnectTokenResponseSchema;
+  },
+  /**
+   * Check whether an issued enrollment token is pending, redeemed, or expired.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.GetConnectStatus
+   */
+  getConnectStatus: {
+    methodKind: "unary";
+    input: typeof GetConnectStatusRequestSchema;
+    output: typeof GetConnectStatusResponseSchema;
+  },
+  /**
+   * Exchange a single-use enrollment token for a registered workspace and machine credential.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken
+   */
+  redeemConnectToken: {
+    methodKind: "unary";
+    input: typeof RedeemConnectTokenRequestSchema;
+    output: typeof RedeemConnectTokenResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_workspace_v1_pairing, 0);

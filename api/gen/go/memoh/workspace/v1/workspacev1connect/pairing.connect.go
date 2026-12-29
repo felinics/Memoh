@@ -42,6 +42,15 @@ const (
 	// WorkspacePairingServiceDenyPairingProcedure is the procedure name of the
 	// WorkspacePairingService's DenyPairing RPC.
 	WorkspacePairingServiceDenyPairingProcedure = "/memoh.workspace.v1.WorkspacePairingService/DenyPairing"
+	// WorkspacePairingServiceCreateConnectTokenProcedure is the procedure name of the
+	// WorkspacePairingService's CreateConnectToken RPC.
+	WorkspacePairingServiceCreateConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/CreateConnectToken"
+	// WorkspacePairingServiceGetConnectStatusProcedure is the procedure name of the
+	// WorkspacePairingService's GetConnectStatus RPC.
+	WorkspacePairingServiceGetConnectStatusProcedure = "/memoh.workspace.v1.WorkspacePairingService/GetConnectStatus"
+	// WorkspacePairingServiceRedeemConnectTokenProcedure is the procedure name of the
+	// WorkspacePairingService's RedeemConnectToken RPC.
+	WorkspacePairingServiceRedeemConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken"
 )
 
 var (
@@ -87,6 +96,28 @@ var (
 			Procedure:  WorkspacePairingServiceDenyPairingProcedure,
 		}
 	})
+	workspacePairingServiceCreateConnectTokenSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("CreateConnectToken"),
+			Procedure:  WorkspacePairingServiceCreateConnectTokenProcedure,
+		}
+	})
+	workspacePairingServiceGetConnectStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("GetConnectStatus"),
+			Procedure:        WorkspacePairingServiceGetConnectStatusProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	workspacePairingServiceRedeemConnectTokenSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("RedeemConnectToken"),
+			Procedure:  WorkspacePairingServiceRedeemConnectTokenProcedure,
+		}
+	})
 )
 
 // WorkspacePairingServiceClient is a client for the memoh.workspace.v1.WorkspacePairingService
@@ -104,6 +135,12 @@ type WorkspacePairingServiceClient interface {
 	ApprovePairing(context.Context, *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error)
 	// Deny a pending pairing request without creating a workspace or credential.
 	DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error)
+	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
+	// Check whether an issued enrollment token is pending, redeemed, or expired.
+	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)
+	// Exchange a single-use enrollment token for a registered workspace and machine credential.
+	RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error)
 }
 
 // NewWorkspacePairingServiceClient constructs a client for the
@@ -128,6 +165,12 @@ type WorkspacePairingServiceHandler interface {
 	ApprovePairing(context.Context, *v1.ApprovePairingRequest) (*v1.ApprovePairingResponse, error)
 	// Deny a pending pairing request without creating a workspace or credential.
 	DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error)
+	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
+	// Check whether an issued enrollment token is pending, redeemed, or expired.
+	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)
+	// Exchange a single-use enrollment token for a registered workspace and machine credential.
+	RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error)
 }
 
 // RegisterWorkspacePairingServiceHandler registers svc as the
@@ -141,6 +184,9 @@ func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc Workspac
 		connect.Method{Spec: workspacePairingServiceInspectPairingSpec(), Handler: adapter.inspectPairing},
 		connect.Method{Spec: workspacePairingServiceApprovePairingSpec(), Handler: adapter.approvePairing},
 		connect.Method{Spec: workspacePairingServiceDenyPairingSpec(), Handler: adapter.denyPairing},
+		connect.Method{Spec: workspacePairingServiceCreateConnectTokenSpec(), Handler: adapter.createConnectToken},
+		connect.Method{Spec: workspacePairingServiceGetConnectStatusSpec(), Handler: adapter.getConnectStatus},
+		connect.Method{Spec: workspacePairingServiceRedeemConnectTokenSpec(), Handler: adapter.redeemConnectToken},
 	)
 }
 
@@ -169,6 +215,18 @@ func (UnimplementedWorkspacePairingServiceHandler) ApprovePairing(context.Contex
 
 func (UnimplementedWorkspacePairingServiceHandler) DenyPairing(context.Context, *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.DenyPairing is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CreateConnectToken is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.GetConnectStatus is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken is not implemented")
 }
 
 type workspacePairingServiceClient struct {
@@ -218,6 +276,30 @@ func (c *workspacePairingServiceClient) ApprovePairing(ctx context.Context, req 
 func (c *workspacePairingServiceClient) DenyPairing(ctx context.Context, req *v1.DenyPairingRequest) (*v1.DenyPairingResponse, error) {
 	var res v1.DenyPairingResponse
 	if err := c.client.CallUnary(ctx, workspacePairingServiceDenyPairingSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) CreateConnectToken(ctx context.Context, req *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
+	var res v1.CreateConnectTokenResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceCreateConnectTokenSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) GetConnectStatus(ctx context.Context, req *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error) {
+	var res v1.GetConnectStatusResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceGetConnectStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) RedeemConnectToken(ctx context.Context, req *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error) {
+	var res v1.RedeemConnectTokenResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceRedeemConnectTokenSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -293,6 +375,42 @@ func (h workspacePairingServiceHandler) denyPairing(ctx context.Context, _ conne
 		return err
 	}
 	res, err := h.svc.DenyPairing(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) createConnectToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateConnectTokenRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateConnectToken(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) getConnectStatus(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetConnectStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetConnectStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) redeemConnectToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RedeemConnectTokenRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RedeemConnectToken(ctx, &req)
 	if err != nil {
 		return err
 	}

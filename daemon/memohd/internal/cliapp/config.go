@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,36 +169,15 @@ func loadProfile(name string, file *clikit.Store) (*clikit.Profile, error) {
 	return profile, nil
 }
 
-// checkServer returns the origin of the server. The credential is sent with
-// every request, so only a server on this machine may be reached without TLS.
+// checkServer validates and normalizes an http:// or https:// server origin.
 func checkServer(raw string) (string, error) {
 	if raw == "" {
 		return "", clikit.ConfigWithHint("no server configured", "set --server or "+serverEnv)
 	}
 	// The URL is left out of the errors: it may contain a password.
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return "", clikit.Configf("the server must be a full https:// URL")
+	origin, err := clikit.ParseWorkspaceOrigin(raw)
+	if err != nil {
+		return "", clikit.Configf("the server must be a valid http:// or https:// origin without credentials, path, query, or fragment")
 	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-		return "", clikit.Configf("the server URL must have only a scheme, a host, and a port")
-	}
-	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		return "", clikit.Configf("the server %s is not on this machine and requires https", u.Hostname())
-	}
-	host := strings.ToLower(u.Host)
-	if u.Scheme == "https" {
-		host = strings.TrimSuffix(host, ":443")
-	} else {
-		host = strings.TrimSuffix(host, ":80")
-	}
-	return u.Scheme + "://" + host, nil
-}
-
-func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.Unmap().IsLoopback()
+	return origin, nil
 }

@@ -112,7 +112,7 @@ func ValidSocketPath(path string) bool {
 	return err == nil && ok
 }
 
-// ValidBaseURL reports whether raw is an HTTPS origin or a loopback HTTP origin
+// ValidBaseURL reports whether raw is an HTTPS or HTTP origin
 // with no credentials, path, query, or fragment.
 func ValidBaseURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -122,7 +122,10 @@ func ValidBaseURL(raw string) bool {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || strings.ContainsAny(raw, "?#'\"\\ \t\r\n") {
 		return false
 	}
-	return u.Scheme == "https" || isLoopback(u.Hostname())
+	if addr, addrErr := netip.ParseAddr(u.Hostname()); addrErr == nil && addr.Unmap().IsUnspecified() {
+		return false
+	}
+	return true
 }
 
 // ValidCredential reports whether raw is a non-zero 32-byte tool credential.
@@ -227,12 +230,4 @@ func validID(id string) bool {
 		}
 	}
 	return true
-}
-
-func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.Unmap().IsLoopback()
 }

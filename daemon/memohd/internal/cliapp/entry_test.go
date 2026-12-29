@@ -27,10 +27,13 @@ func TestClientCoreCommands(t *testing.T) {
 			t.Fatal("both daemon entries must use the same startup options")
 		}
 	}
-	for _, action := range []string{"connect", "register", "unregister", "status", "__service-run"} {
+	for _, action := range []string{"register", "unregister", "status", "__service-run"} {
 		if code := Run([]string{"daemon", action}, io.Discard, io.Discard); code != clikit.ExitConfig {
 			t.Fatalf("standalone core did not refuse service action %s", action)
 		}
+	}
+	if code := Run([]string{"daemon", "connect"}, io.Discard, io.Discard); code != clikit.ExitUsage {
+		t.Fatalf("daemon connect without required flags returned %d, want ExitUsage", code)
 	}
 	for _, args := range [][]string{{"unknown"}, {"daemon", "run", "unknown"}, {"session", "list"}, {"agent", "read"}, {"provider", "list"}, {"schedule", "list"}, {"auth", "login"}} {
 		diag.Reset()

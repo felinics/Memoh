@@ -1,10 +1,9 @@
 import { EnvironmentAvailability, parseApiError, type MemohApiError, type Workspace } from '@memoh/api-sdk';
 
 const TENANT_ID_RE = /^tnt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/;
-const PAIRING_CODE_RE = /^[A-Z2-7]{12}$/;
 const CONTROL_CHAR_RE = /[\p{Cc}\p{Cs}\u2028\u2029]/u;
 const SAFE_ORIGIN_CHARS_RE = /^[A-Za-z0-9.\-:/[\]]+$/;
-const HTTPS_ORIGIN_PARTS_RE = /^https:\/\/([^/]+)\/?$/i;
+const ORIGIN_PARTS_RE = /^(https?):\/\/([^/]+)\/?$/i;
 const IPV6_AUTHORITY_RE = /^\[([^\]]+)\](?::([0-9]+))?$/;
 const IPV4_LITERAL_RE = /^[0-9.]+$/;
 const CANONICAL_OCTET_RE = /^(?:0|[1-9][0-9]{0,2})$/;
@@ -13,9 +12,11 @@ const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_WORKSPACE_ORIGIN_LENGTH = 2048;
 const MAX_TCP_PORT = 65535;
 const MAX_DNS_NAME_LENGTH = 253;
+const DEFAULT_HTTP_PORT = '80';
 const DEFAULT_HTTPS_PORT = '443';
 
 export const MAX_WORKSPACE_NAME_LENGTH = 120;
+export const MAX_WORKSPACE_WORKDIR_LENGTH = 4096;
 
 /**
  * Validates a workspace display name using the same length and control-character rules
@@ -30,20 +31,27 @@ export function validateWorkspaceName(raw: string): { value: string; invalid: bo
 }
 
 /**
- * Strips whitespace and hyphens and uppercases user input before pairing RPC submission.
+ * Validates an optional workspace display name (blank is allowed; non-blank follows registration rules).
  */
-export function normalizePairingCode(raw: string): string {
-  return raw.replaceAll(/[\s-]+/g, '').toUpperCase();
+export function validateOptionalWorkspaceName(raw: string): { value: string; invalid: boolean } {
+  const value = raw.trim();
+  if (!value) return { value: '', invalid: false };
+  if (Array.from(value).length > MAX_WORKSPACE_NAME_LENGTH || CONTROL_CHAR_RE.test(value)) {
+    return { value, invalid: true };
+  }
+  return { value, invalid: false };
 }
 
-export function isValidPairingCode(raw: string): boolean {
-  return PAIRING_CODE_RE.test(normalizePairingCode(raw));
-}
-
-export function formatPairingCode(raw: string): string {
-  const code = normalizePairingCode(raw);
-  if (!PAIRING_CODE_RE.test(code)) return code;
-  return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8, 12)}`;
+/**
+ * Validates an optional initial working directory (blank is allowed).
+ */
+export function validateOptionalWorkdir(raw: string): { value: string; invalid: boolean } {
+  const value = raw.trim();
+  if (!value) return { value: '', invalid: false };
+  if (value.length > MAX_WORKSPACE_WORKDIR_LENGTH || CONTROL_CHAR_RE.test(value)) {
+    return { value, invalid: true };
+  }
+  return { value, invalid: false };
 }
 
 function isValidOriginPort(raw: string): boolean {
@@ -101,18 +109,19 @@ function isUnspecifiedIPv6(hostname: string): boolean {
 }
 
 /**
- * Validates and normalizes a trusted HTTPS origin ("https://host[:port]") with an
- * optional single trailing slash. Rejects credentials, non-root paths, queries,
- * fragments, non-ASCII or shell metacharacters, unspecified IP addresses,
- * non-canonical IPv4 forms, and invalid ports.
+ * Validates and normalizes an http:// or https:// server origin ("http[s]://host[:port]")
+ * with an optional single trailing slash. Supports localhost, loopback, LAN/self-hosted HTTP,
+ * and HTTPS origins while rejecting credentials, paths, queries, fragments, control/shell
+ * metacharacters, unspecified IPs, and invalid ports.
  */
-export function trustedHttpsOrigin(raw: string): string | null {
+export function normalizeServerOrigin(raw: string): string | null {
   if (!raw || raw.length > MAX_WORKSPACE_ORIGIN_LENGTH || !SAFE_ORIGIN_CHARS_RE.test(raw)) {
     return null;
   }
-  const match = HTTPS_ORIGIN_PARTS_RE.exec(raw);
+  const match = ORIGIN_PARTS_RE.exec(raw);
   if (!match) return null;
-  const authority = match[1] ?? '';
+  const scheme = (match[1] ?? '').toLowerCase();
+  const authority = match[2] ?? '';
   if (!authority || authority.endsWith(':') || authority.includes('][')) {
     return null;
   }
@@ -126,8 +135,8 @@ export function trustedHttpsOrigin(raw: string): string | null {
     port = ipv6Match[2] ?? '';
     if (!isValidOriginPort(port) || addr.includes('%')) return null;
     try {
-      const parsed = new URL(`https://[${addr}]`);
-      if (parsed.protocol !== 'https:' || !parsed.hostname.startsWith('[') || isUnspecifiedIPv6(parsed.hostname)) {
+      const parsed = new URL(`${scheme}://[${addr}]`);
+      if (parsed.protocol !== `${scheme}:` || !parsed.hostname.startsWith('[') || isUnspecifiedIPv6(parsed.hostname)) {
         return null;
       }
       host = parsed.hostname.toLowerCase();
@@ -152,12 +161,13 @@ export function trustedHttpsOrigin(raw: string): string | null {
     }
   }
 
-  const normalized = `https://${host}${port && port !== DEFAULT_HTTPS_PORT ? `:${port}` : ''}`;
+  const defaultPort = scheme === 'http' ? DEFAULT_HTTP_PORT : DEFAULT_HTTPS_PORT;
+  const normalized = `${scheme}://${host}${port && port !== defaultPort ? `:${port}` : ''}`;
   if (!SAFE_ORIGIN_CHARS_RE.test(normalized)) return null;
   try {
     const parsed = new URL(normalized);
     if (
-      parsed.protocol !== 'https:' ||
+      parsed.protocol !== `${scheme}:` ||
       parsed.username ||
       parsed.password ||
       parsed.pathname !== '/' ||
@@ -176,14 +186,6 @@ export function isTenantTypeId(raw: string): boolean {
   return TENANT_ID_RE.test(raw);
 }
 
-export function buildConnectCommand(origin: string | null, tenantId: string): string | null {
-  if (!origin) return null;
-  const safeOrigin = trustedHttpsOrigin(origin);
-  if (!safeOrigin || !isTenantTypeId(tenantId)) return null;
-  const serverArg = /[[\]]/.test(safeOrigin) ? `'${safeOrigin}'` : safeOrigin;
-  return `memoh-client daemon connect --server ${serverArg} --team ${tenantId}`;
-}
-
 export type ConnectionState = 'online' | 'offline' | 'unknown';
 
 export function workspaceConnectionState(workspace: Workspace): ConnectionState {
@@ -191,14 +193,6 @@ export function workspaceConnectionState(workspace: Workspace): ConnectionState 
   if (availability === EnvironmentAvailability.ONLINE) return 'online';
   if (availability === EnvironmentAvailability.OFFLINE) return 'offline';
   return 'unknown';
-}
-
-/**
- * Identifies pairing RPC errors indicating a conflict, expiry, precondition failure,
- * or missing pending request where retrying approval must be blocked until inspected.
- */
-export function isPairingTerminalOrConflictError(api: MemohApiError): boolean {
-  return api.kind === 'conflict' || api.kind === 'failed_precondition' || api.kind === 'not_found';
 }
 
 /**

@@ -304,8 +304,16 @@ func TestCredentialIsNotAcceptedAsAnArgument(t *testing.T) {
 	}
 }
 
-func TestServerRequiresTLSUnlessItIsLocal(t *testing.T) {
-	for _, raw := range []string{"https://example.com", "https://example.com:8443", "http://localhost:18080", "http://127.0.0.1:1", "http://[::1]:1"} {
+func TestServerNormalizesHTTPAndHTTPSOrigins(t *testing.T) {
+	for _, raw := range []string{
+		"https://example.com",
+		"https://example.com:8443",
+		"http://localhost:18080",
+		"http://127.0.0.1:1",
+		"http://[::1]:1",
+		"http://192.168.1.10",
+		"http://example.com",
+	} {
 		if got, err := checkServer(raw); err != nil || got != raw {
 			t.Errorf("checkServer(%q) = (%q, %v), want it accepted", raw, got, err)
 		}
@@ -314,8 +322,8 @@ func TestServerRequiresTLSUnlessItIsLocal(t *testing.T) {
 		t.Errorf("checkServer in mixed case = (%q, %v), want lowercase", got, err)
 	}
 	for _, raw := range []string{
-		"", "example.com", "ws://example.com", "http://example.com", "http://192.168.1.10", "http://0.0.0.0",
-		"http://localhost.example.com", "http://127.0.0.1.example.com", "http://localhost@example.com",
+		"", "example.com", "ws://example.com", "ftp://example.com", "http://0.0.0.0",
+		"http://[::]:18080", "http://localhost@example.com",
 		"https://user:hunter2@example.com", "https://example.com/path", "https://example.com?q=1",
 	} {
 		_, err := checkServer(raw)

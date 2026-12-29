@@ -3,98 +3,95 @@ package workspace
 import (
 	"context"
 	"strings"
+	"time"
 
+	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
-const connectExampleTeam = "tnt_01j00000000000000000000000"
+const (
+	flagName    = "name"
+	flagWorkdir = "workdir"
+)
 
 type connectResult struct {
-	Server   string `json:"server"`
-	TenantID string `json:"tenant_id"`
-	Command  string `json:"command"`
+	EnrollmentID string `json:"enrollment_id"`
+	Server       string `json:"server"`
+	Command      string `json:"command"`
+	ExpiresAt    string `json:"expires_at,omitempty"`
+	Name         string `json:"name,omitempty"`
 }
 
 // NewCommand builds the workspace command group.
-func NewCommand() *clikit.Command {
+func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
 		Name:  "workspace",
 		Short: "Generate commands to connect devices to a team workspace",
 	}
-	cmd.Add(connectCommand())
+	cmd.Add(connectCommand(rt))
 	return cmd
 }
 
-func connectCommand() *clikit.Command {
+func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
-		Short: "Print a secret-free command to connect a new device",
-		Long: "Prints the memoh-client daemon connect command for a trusted HTTPS or loopback HTTP origin\n" +
-			"and team tenant ID (tnt_...). This command runs offline without signing in,\n" +
-			"reading saved profiles, or contacting the server.\n\n" +
-			"Both --server and --team must be passed explicitly on the command line;\n" +
-			runtime.EnvServer + ", " + runtime.EnvTeam + ", --" + runtime.FlagToken + ", and --" + runtime.FlagProfile + " are not accepted.\n\n" +
-			"Run the printed command on the target device. The owner interactively selects\n" +
-			"an absolute working directory (defaulting to the current directory, without\n" +
-			"auto-confirm) and approves the pairing request in a trusted browser.",
-		Examples: []string{
-			runtime.AppName + " workspace connect --server https://memoh.example.com --team " + connectExampleTeam,
-			runtime.AppName + " workspace connect --server https://memoh.example.com --team " + connectExampleTeam + " --json",
+		Short: "Issue a one-line command to connect a new device",
+		Long: "Issues a short-lived single-use enrollment token for the active team and prints\n" +
+			"a ready-to-run single-line memoh-client daemon connect command.\n\n" +
+			"Run the printed command on the target machine to register the workspace,\n" +
+			"enable file access for the working directory, and start the daemon immediately.",
+		Flags: []clikit.FlagSpec{
+			{Name: flagName, Type: clikit.FlagString, Description: "Optional display name for the connected device"},
+			{Name: flagWorkdir, Type: clikit.FlagString, Description: "Optional initial working directory on the target machine"},
 		},
-		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
-		Run:         runConnect,
+		Examples: []string{
+			runtime.AppName + " workspace connect",
+			runtime.AppName + " workspace connect --name my-laptop --workdir /path/to/repo",
+			runtime.AppName + " workspace connect --json",
+		},
+		Annotations: clikit.Annotations{RequiresAuth: true},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return runConnect(ctx, rt, inv)
+		},
 	}
 }
 
-func runConnect(_ context.Context, inv *clikit.Invocation) error {
-	if inv.FlagSet(runtime.FlagToken) {
-		return clikit.UsageWithHint(
-			"--"+runtime.FlagToken+" is not accepted by workspace connect",
-			"remove --"+runtime.FlagToken+"; this command runs offline without credentials",
-		)
-	}
-	if inv.FlagSet(runtime.FlagProfile) {
-		return clikit.UsageWithHint(
-			"--"+runtime.FlagProfile+" is not accepted by workspace connect",
-			"remove --"+runtime.FlagProfile+"; this command does not read saved profiles",
-		)
-	}
-	if !inv.FlagSet(runtime.FlagServer) {
-		return clikit.UsageWithHint(
-			"required flag --"+runtime.FlagServer+" not provided",
-			"pass --"+runtime.FlagServer+" https://host[:port]",
-		)
-	}
-	if !inv.FlagSet(runtime.FlagTeam) {
-		return clikit.UsageWithHint(
-			"required flag --"+runtime.FlagTeam+" not provided",
-			"pass --"+runtime.FlagTeam+" tnt_<id>",
-		)
-	}
-	server, err := clikit.ParseWorkspaceOrigin(inv.String(runtime.FlagServer))
+func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
 		return err
 	}
-	tenantID, err := clikit.ParseWorkspaceTeam(inv.String(runtime.FlagTeam))
+	serverOrigin := ""
+	if inv.FlagSet(runtime.FlagServer) {
+		parsed, parseErr := clikit.ParseWorkspaceOrigin(inv.String(runtime.FlagServer))
+		if parseErr != nil {
+			return parseErr
+		}
+		serverOrigin = parsed
+	}
+	client := workspacev1connect.NewWorkspacePairingServiceClient(rpc.Conn())
+	resp, err := client.CreateConnectToken(ctx, &workspacev1.CreateConnectTokenRequest{
+		Name:         strings.TrimSpace(inv.String(flagName)),
+		Workdir:      strings.TrimSpace(inv.String(flagWorkdir)),
+		ServerOrigin: serverOrigin,
+	})
 	if err != nil {
 		return err
 	}
-	command := formatConnectCommand(server, tenantID)
+	expiresAt := ""
+	if ts := resp.GetExpiresAt(); ts != nil && ts.IsValid() {
+		expiresAt = ts.AsTime().UTC().Format(time.RFC3339)
+	}
 	return inv.Print(clikit.Result{
 		Data: connectResult{
-			Server:   server,
-			TenantID: tenantID,
-			Command:  command,
+			EnrollmentID: resp.GetEnrollmentId(),
+			Server:       resp.GetServerOrigin(),
+			Command:      resp.GetCommand(),
+			ExpiresAt:    expiresAt,
+			Name:         resp.GetName(),
 		},
-		View: clikit.Message(command),
+		View: clikit.Message(resp.GetCommand()),
 	})
-}
-
-func formatConnectCommand(server, tenantID string) string {
-	arg := server
-	if strings.ContainsAny(server, "[]") {
-		arg = "'" + server + "'"
-	}
-	return "memoh-client daemon connect --server " + arg + " --team " + tenantID
 }

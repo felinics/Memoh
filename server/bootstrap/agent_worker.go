@@ -79,10 +79,11 @@ type AgentWorkerConfig struct {
 
 // AgentWorkerDeps carries live runtime handles injected by dedicated agent-worker or all-in-one entrypoints.
 type AgentWorkerDeps struct {
-	WorkspaceOperations sessionpub.WorkspaceOperations
-	Pool                *db.Pool
-	AgentEventsPool     *db.Pool
-	ScanTimersAsOwner   bool
+	WorkspaceOperations    sessionpub.WorkspaceOperations
+	WorkspaceConnectIssuer sessionpub.WorkspaceConnectIssuer
+	Pool                   *db.Pool
+	AgentEventsPool        *db.Pool
+	ScanTimersAsOwner      bool
 	// AuthorizeSchedule optionally overrides background membership verification for due schedules.
 	// When nil and Pool is configured, AssembleAgentWorker verifies active tenant membership via IAM.
 	AuthorizeSchedule func(ctx context.Context, tenant, owner, conversation uuid.UUID) error
@@ -284,15 +285,8 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 	}
 	logDerivedSecurityKeys(deps.Logger, "agent_worker", derivedKeys)
 
-	if deps.Pool != nil {
-		if gucErr := deps.Pool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
-			return nil, fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent worker pool: %w", gucErr)
-		}
-	}
-	if deps.AgentEventsPool != nil {
-		if gucErr := deps.AgentEventsPool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
-			return nil, fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent events pool: %w", gucErr)
-		}
+	if gucErr := registerAgentWorkerPoolGUCs(deps); gucErr != nil {
+		return nil, gucErr
 	}
 
 	if deps.WorkspaceOperations == nil {
@@ -313,18 +307,19 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		authorizeSchedule = defaultScheduleAuthorizer(deps.Pool, deps.Logger, deps.Now)
 	}
 	sessionMod, err := assembleAgentSession(resolvedCfg.LLMRequests, agentsession.Dependencies{
-		WorkspaceOperations:   deps.WorkspaceOperations,
-		Pool:                  deps.Pool,
-		AgentEventsPool:       agentEventsPool,
-		ScanTimersAsOwner:     deps.ScanTimersAsOwner,
-		AuthorizeSchedule:     authorizeSchedule,
-		AcceptNewDynamicWaits: resolvedCfg.AgentEvents.AcceptNewDynamicWaits,
-		Redis:                 deps.Redis,
-		MeterProvider:         deps.MeterProvider,
-		TracerProvider:        deps.TracerProvider,
-		Logger:                deps.Logger,
-		Now:                   deps.Now,
-		Extension:             deps.Extension,
+		WorkspaceOperations:    deps.WorkspaceOperations,
+		WorkspaceConnectIssuer: deps.WorkspaceConnectIssuer,
+		Pool:                   deps.Pool,
+		AgentEventsPool:        agentEventsPool,
+		ScanTimersAsOwner:      deps.ScanTimersAsOwner,
+		AuthorizeSchedule:      authorizeSchedule,
+		AcceptNewDynamicWaits:  resolvedCfg.AgentEvents.AcceptNewDynamicWaits,
+		Redis:                  deps.Redis,
+		MeterProvider:          deps.MeterProvider,
+		TracerProvider:         deps.TracerProvider,
+		Logger:                 deps.Logger,
+		Now:                    deps.Now,
+		Extension:              deps.Extension,
 	}, &resolvedCfg.AgentWorker, false)
 	if err != nil {
 		return nil, err
@@ -338,6 +333,20 @@ func AssembleAgentWorker(cfg AgentWorkerConfig, deps AgentWorkerDeps) (*AgentWor
 		workerCfg:    resolvedCfg.AgentWorker.ToBaseWorkerConfig(deps.Logger, deps.MeterProvider, deps.TracerProvider),
 		container:    container,
 	}, nil
+}
+
+func registerAgentWorkerPoolGUCs(deps AgentWorkerDeps) error {
+	if deps.Pool != nil {
+		if gucErr := deps.Pool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
+			return fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent worker pool: %w", gucErr)
+		}
+	}
+	if deps.AgentEventsPool != nil {
+		if gucErr := deps.AgentEventsPool.RegisterExtraResetGUCs(DefaultExtraResetGUCs()...); gucErr != nil {
+			return fmt.Errorf("bootstrap: register OSS extra reset GUCs on agent events pool: %w", gucErr)
+		}
+	}
+	return nil
 }
 
 func defaultScheduleAuthorizer(pool *db.Pool, logger *slog.Logger, now func() time.Time) func(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {

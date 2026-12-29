@@ -80,7 +80,7 @@ func NewApp(opts ...Option) *clikit.App {
 		credential.NewTokenCommand(rt),
 		credential.NewTeamKeyCommand(rt),
 		inbox.NewCommand(rt),
-		workspace.NewCommand(),
+		workspace.NewCommand(rt),
 		site.NewSiteCommand(rt),
 		site.NewVersionCommand(rt),
 	)
