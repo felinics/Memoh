@@ -1,4 +1,4 @@
-// Package process manages single-script PTY terminal executions over Redis and the daemon link.
+// Package process manages command executions over Redis and the daemon link.
 package process
 
 import (
@@ -47,9 +47,13 @@ type LaunchInput struct {
 	DisplayName string
 	// Timeout bounds the lifetime after release. Zero disables the limit.
 	Timeout time.Duration
-	// Script is the shell script executed inside a PTY at the fixed initial 24x80 size.
+	// Script is the script text passed to the executor.
 	Script string
-	// Interpreter optionally selects a host interpreter (e.g. bash, zsh, sh, python, node).
+	// TTY runs the command inside a PTY at the fixed initial 24x80 size instead
+	// of separate standard streams.
+	TTY bool
+	// Interpreter optionally selects a host interpreter (e.g. bash, python, node) or a
+	// custom script registered for the workspace.
 	Interpreter string
 	// Directories lists the working directory bindings, in order, for the target to resolve.
 	Directories []string
@@ -284,7 +288,7 @@ func (s *Service) refreshToolIndexes(ctx context.Context, tenant uuid.UUID, ws p
 	}
 }
 
-// launch registers and dispatches a prepared PTY script on its selected connection.
+// launch registers and dispatches a prepared command on its selected connection.
 // claimClient (agent starts only) runs once after registration/route checks and
 // immediately before registering and sending.
 func (s *Service) launch(
@@ -299,7 +303,7 @@ func (s *Service) launch(
 	command := shared.SpawnCommand{
 		Initiator: initiator.ActorID, InitiatorType: initiator.ActorType,
 		TimeoutNanos: int64(in.Timeout), Scope: scope,
-		Script: in.Script, Interpreter: in.Interpreter, Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env),
+		Script: in.Script, Interpreter: in.Interpreter, TTY: in.TTY, Dir: in.Dir, Directories: slices.Clone(in.Directories), Env: maps.Clone(in.Env),
 	}
 	created, err := s.registerExecution(ctx, in, boot, &command, start, claimClient)
 	if err != nil {
@@ -346,7 +350,7 @@ func (s *Service) sendKill(ctx context.Context, req KillRequest, access *shared.
 	return s.daemon.Kill(sendCtx, req)
 }
 
-// connectedBoot returns the daemon run for a new terminal execution.
+// connectedBoot returns the daemon run for a new execution.
 func (s *Service) connectedBoot(ctx context.Context, in LaunchInput) (Boot, error) {
 	if s.daemon == nil {
 		return Boot{}, apperr.New(apperr.KindInternal, public.CodeDaemonFailed, "daemon port is not configured")
@@ -358,21 +362,26 @@ func (s *Service) connectedBoot(ctx context.Context, in LaunchInput) (Boot, erro
 	if err != nil {
 		return Boot{}, apperr.Wrap(err, apperr.KindPrecondition, public.CodeDaemonFailed, "failed to resolve the current daemon boot")
 	}
-	if err := checkBoot(boot); err != nil {
+	if err := checkBoot(boot, in.TTY); err != nil {
 		return Boot{}, err
 	}
 	return boot, nil
 }
 
-func checkBoot(boot Boot) error {
+// checkBoot refuses a daemon that cannot run the requested mode.
+func checkBoot(boot Boot, tty bool) error {
 	if boot.Epoch == 0 || boot.Sequence == 0 || boot.Sequence > domain.MaxBootSequence {
 		return apperr.New(apperr.KindDependency, public.CodeDaemonFailed, "daemon returned an invalid boot sequence")
 	}
 	if !boot.Route().Valid() {
 		return public.ErrWorkspaceOffline
 	}
-	if !boot.SupportsPTY {
-		return apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, "the connected daemon does not support PTY terminals")
+	if !boot.supportsMode(tty) {
+		message := "the connected daemon does not support command execution"
+		if boot.SupportsExec {
+			message = "the connected daemon does not support PTY execution"
+		}
+		return apperr.New(apperr.KindPrecondition, public.CodeProtocolUnsupported, message)
 	}
 	return nil
 }

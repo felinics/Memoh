@@ -49,6 +49,8 @@ type observedProcess struct {
 	waitErr           error
 	inputErr          error
 	killErr           error
+	closeErr          error
+	closed            atomic.Int32
 	inputStarted      chan struct{}
 	killStarted       chan struct{}
 	sendUntilCanceled bool
@@ -132,7 +134,7 @@ func child(t *testing.T, action string) *public.Command {
 
 func (w *childWriter) Write(b []byte) (int, error) {
 	select {
-	case w.p.out <- public.Output{Offset: w.offset, Data: slices.Clone(b)}:
+	case w.p.out <- public.Output{Offset: w.offset, Data: slices.Clone(b), Segments: segment(len(b))}:
 		w.offset += int64(len(b))
 		return len(b), nil
 	case <-w.ctx.Done():
@@ -171,7 +173,18 @@ func (p *localProcess) SendInput(_ context.Context, data []byte) error {
 	_, err := p.in.Write(data)
 	return err
 }
+
+func (p *localProcess) CloseInput(context.Context) error {
+	if p.in == nil {
+		return io.ErrClosedPipe
+	}
+	return p.in.Close()
+}
 func (p *localProcess) Detach() {}
+
+func segment(n int) []public.OutputSegment {
+	return []public.OutputSegment{{Stream: public.StreamStdout, Length: n}}
+}
 
 func TestCommandRunsExternalScriptAndDrainsOutput(t *testing.T) {
 	t.Parallel()
@@ -204,7 +217,7 @@ func TestSynchronousResultAuthorizationHonorsCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	p := &observedProcess{id: public.NewExecutionID(), state: &public.ProcessState{TerminationReason: "exited"}, stream: func(yield func(public.Output, error) bool) {
-		yield(public.Output{Data: []byte("done")}, nil)
+		yield(public.Output{Data: []byte("done"), Segments: segment(4)}, nil)
 	}}
 	cmd := public.NewCommand(resultExecutor{
 		executorFunc: func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil },
@@ -226,7 +239,7 @@ func TestSynchronousResultAuthorizationHonorsCancel(t *testing.T) {
 
 func TestCommandDeniesCapturedOutputAtDelivery(t *testing.T) {
 	p := &observedProcess{id: public.NewExecutionID(), state: &public.ProcessState{TerminationReason: "exited", ExitCode: 17}, stream: func(yield func(public.Output, error) bool) {
-		yield(public.Output{Data: []byte("firstsecond")}, nil)
+		yield(public.Output{Data: []byte("firstsecond"), Segments: segment(11)}, nil)
 	}}
 	cmd := public.NewCommand(resultExecutor{
 		executorFunc: func(context.Context, public.CommandSpec) (public.Process, error) { return p, nil },
@@ -315,6 +328,11 @@ func (p *observedProcess) SendInput(ctx context.Context, _ []byte) error {
 	return p.inputErr
 }
 
+func (p *observedProcess) CloseInput(context.Context) error {
+	p.closed.Add(1)
+	return p.closeErr
+}
+
 func (p *observedProcess) Kill(context.Context) error {
 	p.killed.Add(1)
 	if p.killStarted != nil {
@@ -348,7 +366,7 @@ func TestCommandReportsOutputLossWithoutKillingTheProcess(t *testing.T) {
 			t.Parallel()
 			p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited", OutputIncomplete: tc.incomplete}}
 			p.stream = func(yield func(public.Output, error) bool) {
-				if !yield(public.Output{Data: []byte("kept"), Lost: tc.lost}, nil) {
+				if !yield(public.Output{Data: []byte("kept"), Segments: segment(4), Lost: tc.lost}, nil) {
 					return
 				}
 				if tc.report != nil {
@@ -373,7 +391,7 @@ func TestCommandMustDrainOutputBeforeWaiting(t *testing.T) {
 		close(ready)
 		<-resume
 		if p.waiting.Load() == 0 {
-			yield(public.Output{Data: []byte("tail"), Offset: 0}, nil)
+			yield(public.Output{Data: []byte("tail"), Segments: segment(4), Offset: 0}, nil)
 		}
 	}
 	cmd := commandFor(p)
@@ -524,8 +542,8 @@ func TestCommandDetectsSingleStreamGaps(t *testing.T) {
 	t.Parallel()
 	p := &observedProcess{state: &public.ProcessState{TerminationReason: "exited"}}
 	p.stream = func(yield func(public.Output, error) bool) {
-		if yield(public.Output{Data: []byte("prefix")}, nil) {
-			yield(public.Output{Offset: 10, Data: []byte("tail")}, nil)
+		if yield(public.Output{Data: []byte("prefix"), Segments: segment(6)}, nil) {
+			yield(public.Output{Offset: 10, Data: []byte("tail"), Segments: segment(4)}, nil)
 		}
 	}
 	out, err := commandFor(p).Output(t.Context())
@@ -538,8 +556,8 @@ func TestRunReturnsWriterOwnershipOnlyAfterLastWrite(t *testing.T) {
 	t.Parallel()
 	p := &observedProcess{killStarted: make(chan struct{})}
 	p.stream = func(yield func(public.Output, error) bool) {
-		if yield(public.Output{Data: []byte("before")}, nil) {
-			yield(public.Output{Offset: 6, Data: []byte("after")}, nil)
+		if yield(public.Output{Data: []byte("before"), Segments: segment(6)}, nil) {
+			yield(public.Output{Offset: 6, Data: []byte("after"), Segments: segment(5)}, nil)
 		}
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -583,7 +601,7 @@ func TestCanceledCommandReportsUnconfirmedStopWithoutOutput(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			p := &observedProcess{killErr: tc.killErr, stream: func(yield func(public.Output, error) bool) {
-				yield(public.Output{Data: []byte("prefix")}, nil)
+				yield(public.Output{Data: []byte("prefix"), Segments: segment(6)}, nil)
 				cancel()
 			}}
 			cmd := commandFor(p)
@@ -680,5 +698,64 @@ func TestRejectedCommandIOConsumesAttempt(t *testing.T) {
 				t.Fatalf("rejected command reached executor %d times: %v", calls, err)
 			}
 		})
+	}
+}
+
+func TestCommandSeparatesStreamsAndClosesInput(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		tty   bool
+		input io.Reader
+		want  int32
+	}{
+		{"no input", false, nil, 1},
+		{"input ends", false, strings.NewReader("data"), 1},
+		{"PTY without input", true, nil, 0},
+		{"PTY input ends", true, strings.NewReader("data"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &observedProcess{id: public.NewExecutionID(), state: &public.ProcessState{TerminationReason: "exited"}, inputStarted: make(chan struct{})}
+			first, second := public.StreamStdout, public.StreamStderr
+			if tc.tty {
+				first, second = public.StreamTerminal, public.StreamTerminal
+			}
+			p.stream = func(yield func(public.Output, error) bool) {
+				if tc.input != nil {
+					<-p.inputStarted
+				}
+				for p.closed.Load() != tc.want {
+					time.Sleep(time.Millisecond)
+				}
+				yield(public.Output{Data: []byte("outerr"), Segments: []public.OutputSegment{{Stream: first, Length: 3}, {Stream: second, Length: 3}}}, nil)
+			}
+			cmd := public.NewCommand(executorFunc(func(_ context.Context, spec public.CommandSpec) (public.Process, error) {
+				if spec.TTY != tc.tty {
+					t.Errorf("TTY = %t", spec.TTY)
+				}
+				return p, nil
+			}), "program")
+			var stdout, stderr bytes.Buffer
+			cmd.TTY, cmd.Stdin, cmd.Stdout = tc.tty, tc.input, &stdout
+			wantOut, wantErr := "outerr", ""
+			if !tc.tty {
+				cmd.Stderr, wantOut, wantErr = &stderr, "out", "err"
+			}
+			if err := cmd.Run(t.Context()); err != nil || stdout.String() != wantOut || stderr.String() != wantErr || p.closed.Load() != tc.want {
+				t.Fatalf("run = %v, stdout %q, stderr %q, closes %d", err, stdout.String(), stderr.String(), p.closed.Load())
+			}
+		})
+	}
+}
+
+func TestCommandRejectsSeparateStderrOnPTYBeforeStarting(t *testing.T) {
+	t.Parallel()
+	cmd := public.NewCommand(executorFunc(func(context.Context, public.CommandSpec) (public.Process, error) {
+		t.Error("started a command whose output cannot be separated")
+		return nil, public.ErrStartFailed
+	}), "program")
+	cmd.TTY, cmd.Stderr = true, io.Discard
+	if err := cmd.Run(t.Context()); err == nil {
+		t.Fatal("accepted separate stderr on a PTY")
 	}
 }

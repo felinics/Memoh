@@ -52,7 +52,7 @@ func TestWorkspaceOperationStartHealsWhenOfflineBeforeDispatch(t *testing.T) {
 	peerReady := make(chan *linkPeer, 1)
 	go func() {
 		time.Sleep(80 * time.Millisecond)
-		peer, _ := connectOperationPeer(t, srv, machine, "reconnect-start", linkDefaultReply, "pty")
+		peer, _ := connectOperationPeer(t, srv, machine, "reconnect-start", linkDefaultReply, "pty", "exec_v1")
 		peerReady <- peer
 	}()
 
@@ -103,7 +103,7 @@ func TestWorkspaceOperationPatchHealsWhenOfflineBeforeDispatch(t *testing.T) {
 
 	// Connect a fresh daemon generation shortly after ApplyPatch starts.
 	time.Sleep(80 * time.Millisecond)
-	peer, _ := connectOperationPeer(t, srv, machine, "reconnect-patch", nil, "pty", "files_v3")
+	peer, _ := connectOperationPeer(t, srv, machine, "reconnect-patch", nil, "pty", "exec_v1", "files_v3")
 	select {
 	case frame := <-peer.received:
 		req := frame.GetFileRequest()
@@ -139,7 +139,7 @@ func TestWorkspaceOperationPatchNeverReplaysAfterDisconnectMidFlight(t *testing.
 	operations.ReconnectWait = 3 * time.Second
 	srv.links.SetClientChecks(operations)
 
-	peer1, _ := connectOperationPeer(t, srv, machine, "drop-midflight-1", nil, "pty", "files_v3")
+	peer1, _ := connectOperationPeer(t, srv, machine, "drop-midflight-1", nil, "pty", "exec_v1", "files_v3")
 	r := reservePatch(srv.TenantID, ws.ID, actor.ActorID)
 	h.publish(r)
 
@@ -154,7 +154,7 @@ func TestWorkspaceOperationPatchNeverReplaysAfterDisconnectMidFlight(t *testing.
 		t.Fatalf("expected apply_patch on gen1, got %T", frame.GetBody())
 	}
 	_ = peer1.stream.Close()
-	peer2, _ := connectOperationPeer(t, srv, machine, "drop-midflight-2", nil, "pty", "files_v3")
+	peer2, _ := connectOperationPeer(t, srv, machine, "drop-midflight-2", nil, "pty", "exec_v1", "files_v3")
 
 	reply := <-done
 	if !errors.Is(reply.err, public.ErrOutcomeUnknown) || reply.result != nil {

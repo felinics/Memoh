@@ -89,6 +89,7 @@ func TestWorkspaceMembershipAndCredentialScopes(t *testing.T) {
 	req := &pb.SpawnProcessRequest{
 		WorkspaceId:  f.workspaceID,
 		Script:       `stty -echo; memoh tool list --json; IFS= read -r line; printf '%s\n' "$line"`,
+		Tty:          true,
 		TimeoutNanos: int64(30 * time.Second),
 	}
 	for _, denied := range []context.Context{unscoped, noWorkspaceKey} {

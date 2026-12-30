@@ -39,7 +39,7 @@ func rpcError(err error) error {
 	case errors.Is(err, public.ErrOutputLost):
 		return apperr.New(apperr.KindPrecondition, public.CodeOutputLost, "output unavailable")
 	case errors.Is(err, fs.ErrInvalid):
-		return apperr.FieldError(public.CodeInvalidInput, "invalid output range", "byte_offset", apperr.ViolationInvalidFormat, "offset must be within the merged output stream")
+		return apperr.FieldError(public.CodeInvalidInput, "invalid output range", "byte_offset", apperr.ViolationInvalidFormat, "offset must be within the available output")
 	case errors.Is(err, public.ErrStartFailed):
 		if _, ok := errors.AsType[*apperr.Error](err); ok {
 			return err
@@ -62,6 +62,7 @@ func (h *Handler) SpawnProcess(ctx context.Context, req *workspacev1.SpawnProces
 	spec := public.CommandSpec{
 		DisplayName: name,
 		Script:      req.GetScript(),
+		TTY:         req.GetTty(),
 		Interpreter: strings.TrimSpace(req.GetExecutor()),
 		Dir:         req.GetDir(),
 		Env:         req.GetEnv(),
@@ -173,10 +174,16 @@ func outputRange(out public.Output, err error, offset, limit int64) (*workspacev
 	} else if err != nil {
 		return nil, rpcError(err)
 	}
-	if out.Offset < offset || int64(len(out.Data)) > limit || (out.Lost > 0 && out.Offset == offset) {
+	if out.Offset < offset || int64(len(out.Data)) > limit || (out.Lost > 0 && out.Offset == offset) ||
+		!public.ValidSegments(out.Segments, len(out.Data)) {
 		return nil, rpcError(public.ErrOutputLost)
 	}
+	segments := make([]*workspacev1.OutputSegment, len(out.Segments))
+	for i, s := range out.Segments {
+		segments[i] = &workspacev1.OutputSegment{Stream: workspacev1.OutputStream(s.Stream), Length: int32(s.Length)} //nolint:gosec // G115: a segment never exceeds the int32 read limit.
+	}
 	return &workspacev1.ReadOutputResponse{
+		Segments:       segments,
 		Data:           out.Data,
 		ByteOffset:     out.Offset,
 		NextByteOffset: out.Offset + int64(len(out.Data)),
@@ -185,14 +192,14 @@ func outputRange(out public.Output, err error, offset, limit int64) (*workspacev
 }
 
 func (h *Handler) SendInput(ctx context.Context, req *workspacev1.SendInputRequest) (*workspacev1.SendInputResponse, error) {
-	if len(req.GetData()) == 0 || len(req.GetData()) > domain.MaxWriteBytes {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid process input", "data", apperr.ViolationInvalidFormat, "expected 1 to 65536 bytes")
+	if (len(req.GetData()) == 0 && !req.GetCloseStdin()) || len(req.GetData()) > domain.MaxWriteBytes {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "invalid process input", "data", apperr.ViolationInvalidFormat, "expected 1 to 65536 bytes, or close_stdin with at most 65536 bytes")
 	}
 	key, err := processKey(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	out, err := inputOutcome(h.processes.SendInput(ctx, key, req.GetData()))
+	out, err := inputOutcome(h.processes.SendInput(ctx, key, req.GetData(), req.GetCloseStdin()))
 	if err != nil {
 		return nil, rpcError(err)
 	}

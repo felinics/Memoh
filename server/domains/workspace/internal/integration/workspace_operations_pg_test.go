@@ -126,7 +126,7 @@ func (m *operationMachine) ClientMachine(ctx context.Context, id public.Workspac
 
 func startClientLink(t *testing.T) (*linkServer, *process.Service, *linkPeer) {
 	t.Helper()
-	return startAnsweringClientLink(t, linkDefaultReply, "pty")
+	return startAnsweringClientLink(t, linkDefaultReply, "pty", "exec_v1")
 }
 
 func startAnsweringClientLink(t *testing.T, answer func(*linkv1.Command) *linkv1.CommandReply, capabilities ...string) (*linkServer, *process.Service, *linkPeer) {
@@ -182,7 +182,7 @@ func connectOperationPeer(t *testing.T, srv *linkServer, w linkWorkspace, instan
 
 func TestWorkspaceOperationUsesTheSelectedLinkWithoutALogin(t *testing.T) {
 	t.Parallel()
-	srv, remote, peer := startAnsweringClientLink(t, linkDefaultReply, "pty", "cli_v3")
+	srv, remote, peer := startAnsweringClientLink(t, linkDefaultReply, "pty", "exec_v1", "cli_v3")
 	ctx := t.Context()
 	authority := newStartAuthority(startReservation{})
 	local := holderOperations(srv.links, srv.executions, authority)

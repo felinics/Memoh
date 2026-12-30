@@ -142,8 +142,12 @@ func linkStatusReply(status linkv1.ReplyStatus) *linkv1.CommandReply {
 }
 
 func linkOutputReply(data []byte, offset int64, eof bool) *linkv1.CommandReply {
+	var segments []*linkv1.OutputSegment
+	if len(data) > 0 {
+		segments = []*linkv1.OutputSegment{{Stream: linkv1.OutputStream_OUTPUT_STREAM_STDOUT, Length: int32(len(data))}}
+	}
 	return &linkv1.CommandReply{Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
-		Data: data, Offset: offset, Eof: eof,
+		Data: data, Offset: offset, Eof: eof, Segments: segments,
 	}}}
 }
 
@@ -562,7 +566,7 @@ func (p *linkPeer) tryHandshake(workspaceID public.WorkspaceID, instanceID strin
 func connectLinkDaemon(t *testing.T, srv *linkServer, w linkWorkspace) *linkPeer {
 	t.Helper()
 	p := openLinkPeer(t, srv, w)
-	p.capabilities = []string{"pty", "files_v3", "cli_v3"}
+	p.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 	p.handshake(t, w.WorkspaceID, "instance")
 	welcome := p.next(t).GetWelcome()
 	p.welcome = welcome
@@ -574,7 +578,7 @@ func connectLinkDaemon(t *testing.T, srv *linkServer, w linkWorkspace) *linkPeer
 func connectLinkAnswering(t *testing.T, srv *linkServer, instanceID string, answer func(*linkv1.Command) *linkv1.CommandReply) {
 	t.Helper()
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	p.answer = answer
 	p.handshake(t, srv.WorkspaceID, instanceID)
 	welcome := p.next(t).GetWelcome()

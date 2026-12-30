@@ -51,7 +51,7 @@ func (d *processLink) ReadOutput(_ context.Context, r process.ReadOutputRequest)
 		return domain.OutputChunk{Offset: start, NextOffset: start, EOF: d.eof}, nil
 	}
 	end := min(start+2, int64(len(d.data)))
-	return domain.OutputChunk{Data: []byte(d.data[start:end]), Offset: start, NextOffset: end, EOF: end == int64(len(d.data))}, nil
+	return domain.OutputChunk{Data: []byte(d.data[start:end]), Segments: stdoutSegment(int(end - start)), Offset: start, NextOffset: end, EOF: end == int64(len(d.data))}, nil
 }
 
 func newProcessCase(t *testing.T, _ bool) *processCase {

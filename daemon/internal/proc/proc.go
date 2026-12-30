@@ -62,7 +62,7 @@ var ErrNotFound = errors.New("proc: process not found")
 // After release, a timeout does not prove that the command never ran.
 var ErrStartTimeout = errors.New("proc: command start not confirmed in time")
 
-// DefaultPTYSize is the fixed initial terminal size for script executions.
+// DefaultPTYSize is the fixed initial terminal size for executions that request one.
 var DefaultPTYSize = Size{Rows: 24, Cols: 80}
 
 var (
@@ -157,6 +157,17 @@ func (r StartReason) String() string {
 	default:
 		return "other"
 	}
+}
+
+// A PTY supplies its own input; pipes need an explicit writable one.
+func withStreams(spec Spec, tty bool) Spec {
+	if tty {
+		size := DefaultPTYSize
+		spec.TTY = &size
+	} else {
+		spec.Stdin = true
+	}
+	return spec
 }
 
 // Environment returns the daemon's inherited environment adjusted for dir,

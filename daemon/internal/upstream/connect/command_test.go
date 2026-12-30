@@ -14,7 +14,7 @@ const testExecutionID = "exec_01h455vb4pex5vsknk084sn02q"
 
 func TestCommandsRequireCanonicalExecutionID(t *testing.T) {
 	t.Parallel()
-	conn := Conn{capabilities: []string{capabilityPTY}}
+	conn := Conn{capabilities: []string{capabilityExec}}
 	msg := &linkv1.Command{
 		Id: "command", ExecutionId: testExecutionID, StartSequence: 7,
 		Operation: &linkv1.Command_Spawn{Spawn: &linkv1.SpawnCommand{Spec: &linkv1.SpawnSpec{Script: "true"}}},
@@ -56,11 +56,59 @@ func TestIncompleteCommandsCannotRun(t *testing.T) {
 		{Operation: &linkv1.Command_WriteStdin{WriteStdin: &linkv1.WriteStdinCommand{WriteId: uuid.NewV7().String()}}},
 	} {
 		msg.Id, msg.ExecutionId, msg.StartSequence = "command", testExecutionID, 7
-		conn := Conn{capabilities: []string{capabilityPTY}}
+		conn := Conn{capabilities: []string{capabilityExec}}
 		cmd := conn.commandFromProto(msg)
 		if cmd.ID != msg.GetId() || cmd.Kind != 0 || cmd.File != nil {
 			t.Fatalf("invalid %T was not rejected: %+v", msg.GetOperation(), cmd)
 		}
+	}
+}
+
+func TestExecutionModesRequireTheirNegotiatedCapabilities(t *testing.T) {
+	t.Parallel()
+	spawn := func(tty bool) *linkv1.Command {
+		return &linkv1.Command{
+			Id: "command", ExecutionId: testExecutionID, StartSequence: 7,
+			Operation: &linkv1.Command_Spawn{Spawn: &linkv1.SpawnCommand{Spec: &linkv1.SpawnSpec{Script: "true", Tty: tty}}},
+		}
+	}
+	closeInput := &linkv1.Command{
+		Id: "command", ExecutionId: testExecutionID, StartSequence: 7,
+		Operation: &linkv1.Command_WriteStdin{WriteStdin: &linkv1.WriteStdinCommand{WriteId: uuid.NewV7().String(), CloseStdin: true}},
+	}
+	for _, tc := range []struct {
+		name         string
+		capabilities []string
+		msg          *linkv1.Command
+		accepted     bool
+	}{
+		{"pipe", []string{capabilityExec}, spawn(false), true},
+		{"terminal", []string{capabilityExec, capabilityPTY}, spawn(true), true},
+		{"terminal without pty", []string{capabilityExec}, spawn(true), false},
+		{"pipe without modes", []string{capabilityPTY}, spawn(false), false},
+		{"terminal without modes", []string{capabilityPTY}, spawn(true), false},
+		{"close input", []string{capabilityExec}, closeInput, true},
+	} {
+		conn := Conn{capabilities: tc.capabilities}
+		cmd := conn.commandFromProto(tc.msg)
+		if (cmd.Kind != 0) != tc.accepted {
+			t.Errorf("%s: accepted = %t, want %t", tc.name, cmd.Kind != 0, tc.accepted)
+		}
+		if tc.accepted && (cmd.Spawn.TTY != tc.msg.GetSpawn().GetSpec().GetTty() || cmd.Write.CloseStdin != tc.msg.GetWriteStdin().GetCloseStdin()) {
+			t.Errorf("%s: mode was lost: %+v", tc.name, cmd)
+		}
+	}
+}
+
+func TestOutputSegmentsKeepTheirStreams(t *testing.T) {
+	t.Parallel()
+	r := upstream.Reply{CommandID: "read", Status: upstream.ReplyOK, OutputRange: &upstream.OutputRange{
+		Data:     []byte("outerr"),
+		Segments: []upstream.OutputSegment{{Stream: upstream.StreamStdout, Length: 3}, {Stream: upstream.StreamStderr, Length: 3}},
+	}}
+	got := commandReply(upstream.CommandReadOutput, r).GetRange().GetSegments()
+	if len(got) != 2 || got[0].GetStream() != linkv1.OutputStream_OUTPUT_STREAM_STDOUT || got[1].GetStream() != linkv1.OutputStream_OUTPUT_STREAM_STDERR || got[1].GetLength() != 3 {
+		t.Fatalf("segments = %v", got)
 	}
 }
 

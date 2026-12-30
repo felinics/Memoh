@@ -766,7 +766,7 @@ func (x *ExecutionSummary) GetSignal() string {
 	return ""
 }
 
-// Merged terminal output range, even when empty or unavailable.
+// Output range across every stream, even when empty or unavailable.
 type ClientOutput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Stdout        *ClientOutputRange     `protobuf:"bytes,1,opt,name=stdout,proto3" json:"stdout,omitempty"`
@@ -813,14 +813,16 @@ func (x *ClientOutput) GetStdout() *ClientOutputRange {
 
 // At most one status is set. Only returned bytes advance the cursor.
 type ClientOutputRange struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
-	Offset        int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
-	NextOffset    int64                  `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
-	Eof           bool                   `protobuf:"varint,4,opt,name=eof,proto3" json:"eof,omitempty"`
-	Truncated     bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	Lost          bool                   `protobuf:"varint,6,opt,name=lost,proto3" json:"lost,omitempty"`
-	Unavailable   bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Data        []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Offset      int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	NextOffset  int64                  `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	Eof         bool                   `protobuf:"varint,4,opt,name=eof,proto3" json:"eof,omitempty"`
+	Truncated   bool                   `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Lost        bool                   `protobuf:"varint,6,opt,name=lost,proto3" json:"lost,omitempty"`
+	Unavailable bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	// Splits data into consecutive runs by source. Lengths sum to the length of data.
+	Segments      []*v1.OutputSegment `protobuf:"bytes,8,rep,name=segments,proto3" json:"segments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -902,6 +904,13 @@ func (x *ClientOutputRange) GetUnavailable() bool {
 		return x.Unavailable
 	}
 	return false
+}
+
+func (x *ClientOutputRange) GetSegments() []*v1.OutputSegment {
+	if x != nil {
+		return x.Segments
+	}
+	return nil
 }
 
 // Echo the complete target. Distinct field numbers and names prevent binary
@@ -1764,7 +1773,7 @@ var File_memoh_workspace_operations_v1_workspace_operations_proto protoreflect.F
 
 const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = "" +
 	"\n" +
-	"8memoh/workspace/operations/v1/workspace_operations.proto\x12\x1dmemoh.workspace.operations.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\x1a\"memoh/workspace/v1/execution.proto\"\x8b\x01\n" +
+	"8memoh/workspace/operations/v1/workspace_operations.proto\x12\x1dmemoh.workspace.operations.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a(memoh/workspace/link/v1/filesystem.proto\x1a\"memoh/workspace/v1/execution.proto\x1a memoh/workspace/v1/process.proto\"\x8b\x01\n" +
 	"\aBinding\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
@@ -1835,7 +1844,7 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\n" +
 	"_exit_codeJ\x04\b\x04\x10\x05R\x0ekill_requested\"f\n" +
 	"\fClientOutput\x12H\n" +
-	"\x06stdout\x18\x01 \x01(\v20.memoh.workspace.operations.v1.ClientOutputRangeR\x06stdoutJ\x04\b\x02\x10\x03R\x06stderr\"\xc6\x01\n" +
+	"\x06stdout\x18\x01 \x01(\v20.memoh.workspace.operations.v1.ClientOutputRangeR\x06stdoutJ\x04\b\x02\x10\x03R\x06stderr\"\x85\x02\n" +
 	"\x11ClientOutputRange\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x1f\n" +
@@ -1844,7 +1853,8 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\x03eof\x18\x04 \x01(\bR\x03eof\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x12\n" +
 	"\x04lost\x18\x06 \x01(\bR\x04lost\x12 \n" +
-	"\vunavailable\x18\a \x01(\bR\vunavailable\"\x89\x01\n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\x12=\n" +
+	"\bsegments\x18\b \x03(\v2!.memoh.workspace.v1.OutputSegmentR\bsegments\"\x89\x01\n" +
 	"\x1cWorkspaceCapabilitiesRequest\x12@\n" +
 	"\abinding\x18\x01 \x01(\v2&.memoh.workspace.operations.v1.BindingR\abinding\x12'\n" +
 	"\x0finclude_context\x18\x02 \x01(\bR\x0eincludeContext\"\xb2\x01\n" +
@@ -1955,8 +1965,9 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []an
 	(*IssueConnectCommandRequest)(nil),    // 26: memoh.workspace.operations.v1.IssueConnectCommandRequest
 	(*IssueConnectCommandResponse)(nil),   // 27: memoh.workspace.operations.v1.IssueConnectCommandResponse
 	(v1.ExecutionPhase)(0),                // 28: memoh.workspace.v1.ExecutionPhase
-	(*v11.FilePatchResult)(nil),           // 29: memoh.workspace.link.v1.FilePatchResult
-	(*timestamppb.Timestamp)(nil),         // 30: google.protobuf.Timestamp
+	(*v1.OutputSegment)(nil),              // 29: memoh.workspace.v1.OutputSegment
+	(*v11.FilePatchResult)(nil),           // 30: memoh.workspace.link.v1.FilePatchResult
+	(*timestamppb.Timestamp)(nil),         // 31: google.protobuf.Timestamp
 }
 var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.operations.v1.Invocation.binding:type_name -> memoh.workspace.operations.v1.Binding
@@ -1968,50 +1979,51 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []in
 	8,  // 6: memoh.workspace.operations.v1.WorkspaceContext.skills:type_name -> memoh.workspace.operations.v1.Skill
 	28, // 7: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
 	11, // 8: memoh.workspace.operations.v1.ClientOutput.stdout:type_name -> memoh.workspace.operations.v1.ClientOutputRange
-	0,  // 9: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
-	0,  // 10: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
-	3,  // 11: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.capabilities:type_name -> memoh.workspace.operations.v1.Capabilities
-	2,  // 12: memoh.workspace.operations.v1.StartExecutionRequest.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 13: memoh.workspace.operations.v1.StartExecutionResponse.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	9,  // 14: memoh.workspace.operations.v1.StartExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 15: memoh.workspace.operations.v1.InspectExecutionRequest.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 16: memoh.workspace.operations.v1.InspectExecutionResponse.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	9,  // 17: memoh.workspace.operations.v1.InspectExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 18: memoh.workspace.operations.v1.StopExecutionRequest.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 19: memoh.workspace.operations.v1.StopExecutionResponse.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	9,  // 20: memoh.workspace.operations.v1.StopExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	2,  // 21: memoh.workspace.operations.v1.ReadOutputRequest.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 22: memoh.workspace.operations.v1.ReadOutputResponse.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	9,  // 23: memoh.workspace.operations.v1.ReadOutputResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
-	10, // 24: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
-	1,  // 25: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	1,  // 26: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	29, // 27: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
-	2,  // 28: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	2,  // 29: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
-	26, // 30: memoh.workspace.operations.v1.IssueConnectCommandResponse.target:type_name -> memoh.workspace.operations.v1.IssueConnectCommandRequest
-	30, // 31: memoh.workspace.operations.v1.IssueConnectCommandResponse.expires_at:type_name -> google.protobuf.Timestamp
-	26, // 32: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:input_type -> memoh.workspace.operations.v1.IssueConnectCommandRequest
-	12, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
-	14, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
-	16, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
-	18, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
-	20, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
-	22, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
-	24, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
-	27, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:output_type -> memoh.workspace.operations.v1.IssueConnectCommandResponse
-	13, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
-	15, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
-	17, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
-	19, // 44: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
-	21, // 45: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
-	23, // 46: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
-	25, // 47: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
-	40, // [40:48] is the sub-list for method output_type
-	32, // [32:40] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	29, // 9: memoh.workspace.operations.v1.ClientOutputRange.segments:type_name -> memoh.workspace.v1.OutputSegment
+	0,  // 10: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
+	0,  // 11: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
+	3,  // 12: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.capabilities:type_name -> memoh.workspace.operations.v1.Capabilities
+	2,  // 13: memoh.workspace.operations.v1.StartExecutionRequest.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 14: memoh.workspace.operations.v1.StartExecutionResponse.start:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	9,  // 15: memoh.workspace.operations.v1.StartExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 16: memoh.workspace.operations.v1.InspectExecutionRequest.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 17: memoh.workspace.operations.v1.InspectExecutionResponse.inspect:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	9,  // 18: memoh.workspace.operations.v1.InspectExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 19: memoh.workspace.operations.v1.StopExecutionRequest.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 20: memoh.workspace.operations.v1.StopExecutionResponse.stop:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	9,  // 21: memoh.workspace.operations.v1.StopExecutionResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	2,  // 22: memoh.workspace.operations.v1.ReadOutputRequest.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 23: memoh.workspace.operations.v1.ReadOutputResponse.read:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	9,  // 24: memoh.workspace.operations.v1.ReadOutputResponse.execution:type_name -> memoh.workspace.operations.v1.ExecutionSummary
+	10, // 25: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
+	1,  // 26: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
+	1,  // 27: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
+	30, // 28: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
+	2,  // 29: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	2,  // 30: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
+	26, // 31: memoh.workspace.operations.v1.IssueConnectCommandResponse.target:type_name -> memoh.workspace.operations.v1.IssueConnectCommandRequest
+	31, // 32: memoh.workspace.operations.v1.IssueConnectCommandResponse.expires_at:type_name -> google.protobuf.Timestamp
+	26, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:input_type -> memoh.workspace.operations.v1.IssueConnectCommandRequest
+	12, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
+	14, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
+	16, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
+	18, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
+	20, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
+	22, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
+	24, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
+	27, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:output_type -> memoh.workspace.operations.v1.IssueConnectCommandResponse
+	13, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
+	15, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
+	17, // 44: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
+	19, // 45: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
+	21, // 46: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
+	23, // 47: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
+	25, // 48: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
+	41, // [41:49] is the sub-list for method output_type
+	33, // [33:41] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_operations_v1_workspace_operations_proto_init() }

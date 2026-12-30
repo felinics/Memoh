@@ -124,8 +124,10 @@ type Environment struct {
 	Os           string                  `protobuf:"bytes,2,opt,name=os,proto3" json:"os,omitempty"`
 	Arch         string                  `protobuf:"bytes,3,opt,name=arch,proto3" json:"arch,omitempty"`
 	Files        bool                    `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
-	Process      bool                    `protobuf:"varint,5,opt,name=process,proto3" json:"process,omitempty"`
-	Pty          bool                    `protobuf:"varint,6,opt,name=pty,proto3" json:"pty,omitempty"`
+	// Runs commands with separate standard streams.
+	Process bool `protobuf:"varint,5,opt,name=process,proto3" json:"process,omitempty"`
+	// Also runs commands inside a PTY when explicitly requested.
+	Pty bool `protobuf:"varint,6,opt,name=pty,proto3" json:"pty,omitempty"`
 	// Independent capabilities; neither execution nor PTY support implies these.
 	ProcessInspection bool `protobuf:"varint,7,opt,name=process_inspection,json=processInspection,proto3" json:"process_inspection,omitempty"`
 	OutputHistory     bool `protobuf:"varint,8,opt,name=output_history,json=outputHistory,proto3" json:"output_history,omitempty"`

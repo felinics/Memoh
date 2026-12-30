@@ -30,6 +30,7 @@ func SealSpawn(keys *crypto.Keyring, route shared.Route, workspace public.Worksp
 	}
 	spec := &linkv1.SpawnSpec{
 		Script:         c.Script,
+		Tty:            c.TTY,
 		Interpreter:    c.Interpreter,
 		Dir:            c.Dir,
 		Directories:    c.Directories,
@@ -93,7 +94,7 @@ func openSpawn(keys *crypto.Keyring, route shared.Route, workspace public.Worksp
 	}
 	job.Command = shared.SpawnCommand{
 		Initiator: access.Principal, InitiatorType: actorType, Scope: access.Scope, AccessRevision: access.Revision,
-		Script: spec.GetScript(), Interpreter: spec.GetInterpreter(), Directories: spec.GetDirectories(), Dir: spec.GetDir(), TimeoutNanos: spec.GetTimeoutNanos(),
+		Script: spec.GetScript(), Interpreter: spec.GetInterpreter(), TTY: spec.GetTty(), Directories: spec.GetDirectories(), Dir: spec.GetDir(), TimeoutNanos: spec.GetTimeoutNanos(),
 		Env: env, ToolProof: spec.GetToolCredential(),
 	}
 	return decodeClientStart(body.GetClientStart(), workspace, job)

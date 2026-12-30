@@ -644,7 +644,7 @@ test("spawn, catalog, and process operations share one execution ID and single s
 
   assert.equal(spawnProcess.input.field.executionId, undefined);
   assert.deepEqual(Object.keys(spawnProcess.input.field).sort(), [
-    "dir", "displayName", "env", "executor", "script", "timeoutNanos", "workspaceId",
+    "dir", "displayName", "env", "executor", "script", "timeoutNanos", "tty", "workspaceId",
   ]);
   assert.equal(spawnProcess.input.fields.some((field) => [2, 6, 7, 8].includes(field.number)), false);
   assert.equal(spawnProcess.input.field.displayName.number, 9);
@@ -652,6 +652,13 @@ test("spawn, catalog, and process operations share one execution ID and single s
   const spawnReq = roundTrip(spawnProcess.input, { script: "echo hi", displayName: "Build" });
   assert.equal(spawnReq.displayName, "Build");
   assert.equal(spawnReq.script, "echo hi");
+  assert.equal(spawnReq.tty, false);
+  assert.equal(roundTrip(spawnProcess.input, { script: "top", tty: true }).tty, true);
+  assert.equal(roundTrip(sendInput.input, { closeStdin: true }).closeStdin, true);
+  const { STDOUT, STDERR, TERMINAL } = customerSdk.OutputStream;
+  assert.deepEqual([STDOUT, STDERR, TERMINAL], [1, 2, 3]);
+  const segments = [{ stream: STDOUT, length: 3 }, { stream: STDERR, length: 2 }];
+  assert.partialDeepStrictEqual(roundTrip(readOutput.output, { segments }), { segments });
   assert.equal(roundTrip(spawnProcess.input, {}).displayName, undefined);
   const spawn = roundTrip(spawnProcess.output, { process: executionKey, outcome: customerSdk.OperationOutcome.UNKNOWN });
   assert.equal(spawn.outcome, customerSdk.OperationOutcome.UNKNOWN);

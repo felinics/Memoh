@@ -63,6 +63,7 @@ func toolReq(id string) Request {
 	return Request{
 		ExecutionID:    id,
 		StartSeq:       1,
+		TTY:            true,
 		Script:         "exit 0",
 		ToolCredential: bytes.Repeat([]byte{0x2a}, upstream.ToolCredentialSize),
 		ServerURL:      "https://api.memoh.example",
@@ -376,7 +377,9 @@ func TestWorkspaceToolTimeoutStartsAtRelease(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		running := m.track(ctx, req, p, newOutputRing())
+		ring := newOutputRing()
+		ring.startDrain(outputFeeds(p, outputPipes{}))
+		running := m.track(ctx, req, p, ring)
 		if res, err := m.release(ctx, running); err != nil || res.Status != SpawnStarted || !child.released {
 			t.Fatalf("slow preparation prevented release: %+v, %v", res, err)
 		}

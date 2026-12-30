@@ -95,11 +95,15 @@ export type Environment = Message<"memoh.workspace.v1.Environment"> & {
   files: boolean;
 
   /**
+   * Runs commands with separate standard streams.
+   *
    * @generated from field: bool process = 5;
    */
   process: boolean;
 
   /**
+   * Also runs commands inside a PTY when explicitly requested.
+   *
    * @generated from field: bool pty = 6;
    */
   pty: boolean;

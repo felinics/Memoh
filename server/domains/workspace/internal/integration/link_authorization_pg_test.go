@@ -58,7 +58,7 @@ func TestQueuedForwardedInputLosesMembership(t *testing.T) {
 	t.Parallel()
 	var writes atomic.Int32
 	srv, caller, peer := remoteOperations(t, func(p *linkPeer) {
-		p.capabilities = []string{"pty"}
+		p.capabilities = []string{"pty", "exec_v1"}
 		p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 			if cmd.GetWriteStdin() != nil {
 				writes.Add(1)
@@ -90,7 +90,7 @@ func TestQueuedForwardedInputLosesMembership(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(gate.release) })
 	defer resume()
 	first := make(chan error, 1)
-	go func() { first <- srv.executions.SendInput(owner, other.ProcessKey, []byte("first")) }()
+	go func() { first <- srv.executions.SendInput(owner, other.ProcessKey, []byte("first"), false) }()
 	select {
 	case <-gate.occupied:
 	case e := <-first:
@@ -100,7 +100,7 @@ func TestQueuedForwardedInputLosesMembership(t *testing.T) {
 	}
 	calls := peer.calls
 	queued := make(chan error, 1)
-	go func() { queued <- caller.SendInput(ctx, info.ProcessKey, []byte("second")) }()
+	go func() { queued <- caller.SendInput(ctx, info.ProcessKey, []byte("second"), false) }()
 	select {
 	case <-ready:
 	case e := <-queued:
@@ -127,7 +127,7 @@ func TestQueuedLocalInputLosesMembershipPreservesForbidden(t *testing.T) {
 	t.Parallel()
 	var writes atomic.Int32
 	srv, _, _ := remoteOperations(t, func(p *linkPeer) {
-		p.capabilities = []string{"pty"}
+		p.capabilities = []string{"pty", "exec_v1"}
 		p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 			if cmd.GetWriteStdin() != nil {
 				writes.Add(1)
@@ -175,7 +175,7 @@ func TestQueuedLocalInputLosesMembershipPreservesForbidden(t *testing.T) {
 	resume := sync.OnceFunc(func() { close(gate.release) })
 	defer resume()
 	first := make(chan error, 1)
-	go func() { first <- srv.executions.SendInput(owner, other.ProcessKey, []byte("first")) }()
+	go func() { first <- srv.executions.SendInput(owner, other.ProcessKey, []byte("first"), false) }()
 	select {
 	case <-gate.occupied:
 	case e := <-first:
@@ -185,7 +185,7 @@ func TestQueuedLocalInputLosesMembershipPreservesForbidden(t *testing.T) {
 	}
 	armed.Store(true)
 	queued := make(chan error, 1)
-	go func() { queued <- srv.executions.SendInput(ctx, info.ProcessKey, []byte("second")) }()
+	go func() { queued <- srv.executions.SendInput(ctx, info.ProcessKey, []byte("second"), false) }()
 	select {
 	case <-ready:
 	case e := <-queued:
@@ -252,7 +252,7 @@ func TestMachineHolderDropsRevokedStartReply(t *testing.T) {
 				dispatched, resume := make(chan struct{}), make(chan struct{})
 				var sends atomic.Int32
 				srv, caller, peer := remoteOperations(t, func(p *linkPeer) {
-					p.capabilities = []string{"pty"}
+					p.capabilities = []string{"pty", "exec_v1"}
 					p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 						if cmd.GetSpawn() == nil {
 							return linkDefaultReply(cmd)

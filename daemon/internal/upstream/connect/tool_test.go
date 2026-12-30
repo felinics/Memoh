@@ -66,7 +66,7 @@ func TestToolCredentialRequiresCliV3ValidBytesAndCurrentBoot(t *testing.T) {
 	validCred := bytes.Repeat([]byte{0x7e}, upstream.ToolCredentialSize)
 
 	// Without cli_v3 negotiated, tool_credential must be rejected cleanly.
-	plainConn, plainLink := openCLILink(t, "pty")
+	plainConn, plainLink := openCLILink(t, "pty", "exec_v1")
 	if cmd := sendSpawnWithCred(t, plainConn, plainLink, ptyBoot, validCred); cmd.Kind != 0 || cmd.Spawn.ToolCredential != nil {
 		t.Fatalf("accepted tool_credential without cli_v3: %+v", cmd)
 	}
@@ -75,7 +75,7 @@ func TestToolCredentialRequiresCliV3ValidBytesAndCurrentBoot(t *testing.T) {
 	}
 
 	// With cli_v3 negotiated, only non-zero 32-byte credentials on the matching boot pass.
-	cliConn, cliLink := openCLILink(t, "pty", "cli_v3")
+	cliConn, cliLink := openCLILink(t, "pty", "exec_v1", "cli_v3")
 	for _, bad := range [][]byte{
 		make([]byte, upstream.ToolCredentialSize),
 		bytes.Repeat([]byte{1}, upstream.ToolCredentialSize-1),

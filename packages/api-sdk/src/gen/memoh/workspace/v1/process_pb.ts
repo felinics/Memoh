@@ -13,10 +13,10 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/process.proto.
  */
 export const file_memoh_workspace_v1_process: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcHJvY2Vzcy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIvgCCgdQcm9jZXNzEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI1ChFhY2Nlc3NfcmV2b2tlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoHb3V0Y29tZRgOIAEoCzIiLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZRIUCgxleGVjdXRpb25faWQYDyABKAkSEQoJY2FuX2lucHV0GBAgASgISgQIARACSgQIBBAFSgQIBRANUgNyZWZSDmtpbGxfcmVxdWVzdGVkUgZyZXN1bHRSCWV4aXRfY29kZVIGc2lnbmFsUg5mYWlsdXJlX3JlYXNvblINc3Rkb3V0X29mZnNldFINc3RkZXJyX29mZnNldFIYb3V0cHV0X21heV9iZV9pbmNvbXBsZXRlUghwdHlfc2l6ZSL5AQoOUHJvY2Vzc091dGNvbWUSNAoEa2luZBgBIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZUtpbmQSFgoJZXhpdF9jb2RlGAIgASgFSACIAQESDgoGc2lnbmFsGAMgASgJEhYKDmZhaWx1cmVfcmVhc29uGAQgASgJEhoKDXN0ZG91dF9vZmZzZXQYBSABKANIAYgBARIgChhvdXRwdXRfbWF5X2JlX2luY29tcGxldGUYByABKAhCDAoKX2V4aXRfY29kZUIQCg5fc3Rkb3V0X29mZnNldEoECAYQB1INc3RkZXJyX29mZnNldCK2AgoTU3Bhd25Qcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSCwoDZGlyGAMgASgJEj0KA2VudhgEIAMoCzIwLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXF1ZXN0LkVudkVudHJ5EhUKDXRpbWVvdXRfbmFub3MYBSABKAMSGQoMZGlzcGxheV9uYW1lGAkgASgJSACIAQESDgoGc2NyaXB0GAogASgJEhAKCGV4ZWN1dG9yGAsgASgJGioKCEVudkVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAFCDwoNX2Rpc3BsYXlfbmFtZUoECAIQA0oECAYQB0oECAcQCEoECAgQCVIEYXJndlIEcGlwZVIIcHR5X3NpemUiowEKFFNwYXduUHJvY2Vzc1Jlc3BvbnNlEiwKB3Byb2Nlc3MYASABKAsyGy5tZW1vaC53b3Jrc3BhY2UudjEuUHJvY2VzcxI1CgdvdXRjb21lGAMgASgOMiQubWVtb2gud29ya3NwYWNlLnYxLk9wZXJhdGlvbk91dGNvbWVKBAgCEANSD291dGNvbWVfdW5rbm93blIPc3RhcnRfdW5jZXJ0YWluIlIKEUdldFByb2Nlc3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIUCgxleGVjdXRpb25faWQYAyABKAlKBAgCEANSC3Byb2Nlc3NfcmVmIkIKEkdldFByb2Nlc3NSZXNwb25zZRIsCgdwcm9jZXNzGAEgASgLMhsubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3MiUwoSS2lsbFByb2Nlc3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIUCgxleGVjdXRpb25faWQYAyABKAlKBAgCEANSC3Byb2Nlc3NfcmVmIkMKE0tpbGxQcm9jZXNzUmVzcG9uc2USLAoHcHJvY2VzcxgBIAEoCzIbLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzIl8KEFNlbmRJbnB1dFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBGRhdGEYAyABKAwSFAoMZXhlY3V0aW9uX2lkGAQgASgJSgQIAhADUgtwcm9jZXNzX3JlZiJQChFTZW5kSW5wdXRSZXNwb25zZRI1CgdvdXRjb21lGAIgASgOMiQubWVtb2gud29ya3NwYWNlLnYxLk9wZXJhdGlvbk91dGNvbWVKBAgBEAIijwEKEVJlYWRPdXRwdXRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRITCgtieXRlX29mZnNldBgEIAEoAxIRCgltYXhfYnl0ZXMYBSABKAUSFAoMZXhlY3V0aW9uX2lkGAYgASgJSgQIAhADSgQIAxAESgQIBxAIUgtwcm9jZXNzX3JlZlIHY2hhbm5lbCJeChJSZWFkT3V0cHV0UmVzcG9uc2USDAoEZGF0YRgBIAEoDBIYChBuZXh0X2J5dGVfb2Zmc2V0GAIgASgDEgsKA2VvZhgDIAEoCBITCgtieXRlX29mZnNldBgEIAEoAyqgAwoSUHJvY2Vzc091dGNvbWVLaW5kEiQKIFBST0NFU1NfT1VUQ09NRV9LSU5EX1VOU1BFQ0lGSUVEEAASHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfRVhJVEVEEAESJQohUFJPQ0VTU19PVVRDT01FX0tJTkRfU1RBUlRfRkFJTEVEEAISHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfS0lMTEVEEAMSIAocUFJPQ0VTU19PVVRDT01FX0tJTkRfVElNRU9VVBAEEh0KGVBST0NFU1NfT1VUQ09NRV9LSU5EX0RJRUQQBRIdChlQUk9DRVNTX09VVENPTUVfS0lORF9MT1NUEAYSIQodUFJPQ0VTU19PVVRDT01FX0tJTkRfQ0FOQ0VMRUQQBxIhCh1QUk9DRVNTX09VVENPTUVfS0lORF9TSUdOQUxFRBAIIgQICRAJIgQIChAKKiJQUk9DRVNTX09VVENPTUVfS0lORF9PVVRfT0ZfTUVNT1JZKiVQUk9DRVNTX09VVENPTUVfS0lORF9NRU1PUllfU0FUVVJBVEVEKowBChBPcGVyYXRpb25PdXRjb21lEiEKHU9QRVJBVElPTl9PVVRDT01FX1VOU1BFQ0lGSUVEEAASGAoUT1BFUkFUSU9OX09VVENPTUVfT0sQARIcChhPUEVSQVRJT05fT1VUQ09NRV9GQUlMRUQQAhIdChlPUEVSQVRJT05fT1VUQ09NRV9VTktOT1dOEAMygwUKFVByb2Nlc3NDb250cm9sU2VydmljZRJ8CgxTcGF3blByb2Nlc3MSJy5tZW1vaC53b3Jrc3BhY2UudjEuU3Bhd25Qcm9jZXNzUmVxdWVzdBooLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgpHZXRQcm9jZXNzEiUubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXF1ZXN0GiYubWVtb2gud29ya3NwYWNlLnYxLkdldFByb2Nlc3NSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgtLaWxsUHJvY2VzcxImLm1lbW9oLndvcmtzcGFjZS52MS5LaWxsUHJvY2Vzc1JlcXVlc3QaJy5tZW1vaC53b3Jrc3BhY2UudjEuS2lsbFByb2Nlc3NSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ5CgpSZWFkT3V0cHV0EiUubWVtb2gud29ya3NwYWNlLnYxLlJlYWRPdXRwdXRSZXF1ZXN0GiYubWVtb2gud29ya3NwYWNlLnYxLlJlYWRPdXRwdXRSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJzCglTZW5kSW5wdXQSJC5tZW1vaC53b3Jrc3BhY2UudjEuU2VuZElucHV0UmVxdWVzdBolLm1lbW9oLndvcmtzcGFjZS52MS5TZW5kSW5wdXRSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcHJvY2Vzcy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIvgCCgdQcm9jZXNzEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIuCgpjcmVhdGVkX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI1ChFhY2Nlc3NfcmV2b2tlZF9hdBgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMwoHb3V0Y29tZRgOIAEoCzIiLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZRIUCgxleGVjdXRpb25faWQYDyABKAkSEQoJY2FuX2lucHV0GBAgASgISgQIARACSgQIBBAFSgQIBRANUgNyZWZSDmtpbGxfcmVxdWVzdGVkUgZyZXN1bHRSCWV4aXRfY29kZVIGc2lnbmFsUg5mYWlsdXJlX3JlYXNvblINc3Rkb3V0X29mZnNldFINc3RkZXJyX29mZnNldFIYb3V0cHV0X21heV9iZV9pbmNvbXBsZXRlUghwdHlfc2l6ZSL5AQoOUHJvY2Vzc091dGNvbWUSNAoEa2luZBgBIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzT3V0Y29tZUtpbmQSFgoJZXhpdF9jb2RlGAIgASgFSACIAQESDgoGc2lnbmFsGAMgASgJEhYKDmZhaWx1cmVfcmVhc29uGAQgASgJEhoKDXN0ZG91dF9vZmZzZXQYBSABKANIAYgBARIgChhvdXRwdXRfbWF5X2JlX2luY29tcGxldGUYByABKAhCDAoKX2V4aXRfY29kZUIQCg5fc3Rkb3V0X29mZnNldEoECAYQB1INc3RkZXJyX29mZnNldCLDAgoTU3Bhd25Qcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSCwoDZGlyGAMgASgJEj0KA2VudhgEIAMoCzIwLm1lbW9oLndvcmtzcGFjZS52MS5TcGF3blByb2Nlc3NSZXF1ZXN0LkVudkVudHJ5EhUKDXRpbWVvdXRfbmFub3MYBSABKAMSGQoMZGlzcGxheV9uYW1lGAkgASgJSACIAQESDgoGc2NyaXB0GAogASgJEhAKCGV4ZWN1dG9yGAsgASgJEgsKA3R0eRgMIAEoCBoqCghFbnZFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQg8KDV9kaXNwbGF5X25hbWVKBAgCEANKBAgGEAdKBAgHEAhKBAgIEAlSBGFyZ3ZSBHBpcGVSCHB0eV9zaXplIqMBChRTcGF3blByb2Nlc3NSZXNwb25zZRIsCgdwcm9jZXNzGAEgASgLMhsubWVtb2gud29ya3NwYWNlLnYxLlByb2Nlc3MSNQoHb3V0Y29tZRgDIAEoDjIkLm1lbW9oLndvcmtzcGFjZS52MS5PcGVyYXRpb25PdXRjb21lSgQIAhADUg9vdXRjb21lX3Vua25vd25SD3N0YXJ0X3VuY2VydGFpbiJSChFHZXRQcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFAoMZXhlY3V0aW9uX2lkGAMgASgJSgQIAhADUgtwcm9jZXNzX3JlZiJCChJHZXRQcm9jZXNzUmVzcG9uc2USLAoHcHJvY2VzcxgBIAEoCzIbLm1lbW9oLndvcmtzcGFjZS52MS5Qcm9jZXNzIlMKEktpbGxQcm9jZXNzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFAoMZXhlY3V0aW9uX2lkGAMgASgJSgQIAhADUgtwcm9jZXNzX3JlZiJDChNLaWxsUHJvY2Vzc1Jlc3BvbnNlEiwKB3Byb2Nlc3MYASABKAsyGy5tZW1vaC53b3Jrc3BhY2UudjEuUHJvY2VzcyJ0ChBTZW5kSW5wdXRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRkYXRhGAMgASgMEhQKDGV4ZWN1dGlvbl9pZBgEIAEoCRITCgtjbG9zZV9zdGRpbhgFIAEoCEoECAIQA1ILcHJvY2Vzc19yZWYiUAoRU2VuZElucHV0UmVzcG9uc2USNQoHb3V0Y29tZRgCIAEoDjIkLm1lbW9oLndvcmtzcGFjZS52MS5PcGVyYXRpb25PdXRjb21lSgQIARACIo8BChFSZWFkT3V0cHV0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSEwoLYnl0ZV9vZmZzZXQYBCABKAMSEQoJbWF4X2J5dGVzGAUgASgFEhQKDGV4ZWN1dGlvbl9pZBgGIAEoCUoECAIQA0oECAMQBEoECAcQCFILcHJvY2Vzc19yZWZSB2NoYW5uZWwiUQoNT3V0cHV0U2VnbWVudBIwCgZzdHJlYW0YASABKA4yIC5tZW1vaC53b3Jrc3BhY2UudjEuT3V0cHV0U3RyZWFtEg4KBmxlbmd0aBgCIAEoBSKTAQoSUmVhZE91dHB1dFJlc3BvbnNlEgwKBGRhdGEYASABKAwSGAoQbmV4dF9ieXRlX29mZnNldBgCIAEoAxILCgNlb2YYAyABKAgSEwoLYnl0ZV9vZmZzZXQYBCABKAMSMwoIc2VnbWVudHMYBSADKAsyIS5tZW1vaC53b3Jrc3BhY2UudjEuT3V0cHV0U2VnbWVudCqgAwoSUHJvY2Vzc091dGNvbWVLaW5kEiQKIFBST0NFU1NfT1VUQ09NRV9LSU5EX1VOU1BFQ0lGSUVEEAASHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfRVhJVEVEEAESJQohUFJPQ0VTU19PVVRDT01FX0tJTkRfU1RBUlRfRkFJTEVEEAISHwobUFJPQ0VTU19PVVRDT01FX0tJTkRfS0lMTEVEEAMSIAocUFJPQ0VTU19PVVRDT01FX0tJTkRfVElNRU9VVBAEEh0KGVBST0NFU1NfT1VUQ09NRV9LSU5EX0RJRUQQBRIdChlQUk9DRVNTX09VVENPTUVfS0lORF9MT1NUEAYSIQodUFJPQ0VTU19PVVRDT01FX0tJTkRfQ0FOQ0VMRUQQBxIhCh1QUk9DRVNTX09VVENPTUVfS0lORF9TSUdOQUxFRBAIIgQICRAJIgQIChAKKiJQUk9DRVNTX09VVENPTUVfS0lORF9PVVRfT0ZfTUVNT1JZKiVQUk9DRVNTX09VVENPTUVfS0lORF9NRU1PUllfU0FUVVJBVEVEKowBChBPcGVyYXRpb25PdXRjb21lEiEKHU9QRVJBVElPTl9PVVRDT01FX1VOU1BFQ0lGSUVEEAASGAoUT1BFUkFUSU9OX09VVENPTUVfT0sQARIcChhPUEVSQVRJT05fT1VUQ09NRV9GQUlMRUQQAhIdChlPUEVSQVRJT05fT1VUQ09NRV9VTktOT1dOEAMqfQoMT3V0cHV0U3RyZWFtEh0KGU9VVFBVVF9TVFJFQU1fVU5TUEVDSUZJRUQQABIYChRPVVRQVVRfU1RSRUFNX1NURE9VVBABEhgKFE9VVFBVVF9TVFJFQU1fU1RERVJSEAISGgoWT1VUUFVUX1NUUkVBTV9URVJNSU5BTBADMoMFChVQcm9jZXNzQ29udHJvbFNlcnZpY2USfAoMU3Bhd25Qcm9jZXNzEicubWVtb2gud29ya3NwYWNlLnYxLlNwYXduUHJvY2Vzc1JlcXVlc3QaKC5tZW1vaC53b3Jrc3BhY2UudjEuU3Bhd25Qcm9jZXNzUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USeQoKR2V0UHJvY2VzcxIlLm1lbW9oLndvcmtzcGFjZS52MS5HZXRQcm9jZXNzUmVxdWVzdBomLm1lbW9oLndvcmtzcGFjZS52MS5HZXRQcm9jZXNzUmVzcG9uc2UiHJACAYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USeQoLS2lsbFByb2Nlc3MSJi5tZW1vaC53b3Jrc3BhY2UudjEuS2lsbFByb2Nlc3NSZXF1ZXN0GicubWVtb2gud29ya3NwYWNlLnYxLktpbGxQcm9jZXNzUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USeQoKUmVhZE91dHB1dBIlLm1lbW9oLndvcmtzcGFjZS52MS5SZWFkT3V0cHV0UmVxdWVzdBomLm1lbW9oLndvcmtzcGFjZS52MS5SZWFkT3V0cHV0UmVzcG9uc2UiHJACAYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UScwoJU2VuZElucHV0EiQubWVtb2gud29ya3NwYWNlLnYxLlNlbmRJbnB1dFJlcXVlc3QaJS5tZW1vaC53b3Jrc3BhY2UudjEuU2VuZElucHV0UmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UaBoq1GAIIAUJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options]);
 
 /**
- * A terminal process runs a single script inside a PTY.
+ * A process runs a single script, either with separate standard streams or inside a PTY.
  *
  * @generated from message memoh.workspace.v1.Process
  */
@@ -53,7 +53,7 @@ export type Process = Message<"memoh.workspace.v1.Process"> & {
   executionId: string;
 
   /**
-   * True only when the terminal is active and writable by the original initiator.
+   * True only when the execution is active and writable by the original initiator.
    *
    * @generated from field: bool can_input = 16;
    */
@@ -92,7 +92,7 @@ export type ProcessOutcome = Message<"memoh.workspace.v1.ProcessOutcome"> & {
   failureReason: string;
 
   /**
-   * Optional final byte length of the merged terminal output stream.
+   * Optional final byte length of the whole output, across every stream.
    *
    * @generated from field: optional int64 stdout_offset = 5;
    */
@@ -145,7 +145,7 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
   displayName?: string | undefined;
 
   /**
-   * Shell script executed inside a PTY at the fixed initial 24x80 size.
+   * Script passed to the executor. Required.
    *
    * @generated from field: string script = 10;
    */
@@ -158,6 +158,15 @@ export type SpawnProcessRequest = Message<"memoh.workspace.v1.SpawnProcessReques
    * @generated from field: string executor = 11;
    */
   executor: string;
+
+  /**
+   * False runs with separate stdin, stdout and stderr pipes. True runs inside a
+   * PTY at the fixed initial 24x80 size, which merges both output streams.
+   * An environment without the requested mode rejects the start.
+   *
+   * @generated from field: bool tty = 12;
+   */
+  tty: boolean;
 };
 
 /**
@@ -279,6 +288,8 @@ export type SendInputRequest = Message<"memoh.workspace.v1.SendInputRequest"> & 
   workspaceId: string;
 
   /**
+   * May be empty only when close_stdin is set.
+   *
    * @generated from field: bytes data = 3;
    */
   data: Uint8Array;
@@ -287,6 +298,14 @@ export type SendInputRequest = Message<"memoh.workspace.v1.SendInputRequest"> & 
    * @generated from field: string execution_id = 4;
    */
   executionId: string;
+
+  /**
+   * Close standard input after data, so the program reads end of file.
+   * Rejected without effect for a PTY execution, whose input cannot be closed.
+   *
+   * @generated from field: bool close_stdin = 5;
+   */
+  closeStdin: boolean;
 };
 
 /**
@@ -346,6 +365,30 @@ export const ReadOutputRequestSchema: GenMessage<ReadOutputRequest> = /*@__PURE_
   messageDesc(file_memoh_workspace_v1_process, 10);
 
 /**
+ * @generated from message memoh.workspace.v1.OutputSegment
+ */
+export type OutputSegment = Message<"memoh.workspace.v1.OutputSegment"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.OutputStream stream = 1;
+   */
+  stream: OutputStream;
+
+  /**
+   * Positive byte length.
+   *
+   * @generated from field: int32 length = 2;
+   */
+  length: number;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.OutputSegment.
+ * Use `create(OutputSegmentSchema)` to create a new message.
+ */
+export const OutputSegmentSchema: GenMessage<OutputSegment> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_process, 11);
+
+/**
  * @generated from message memoh.workspace.v1.ReadOutputResponse
  */
 export type ReadOutputResponse = Message<"memoh.workspace.v1.ReadOutputResponse"> & {
@@ -371,6 +414,14 @@ export type ReadOutputResponse = Message<"memoh.workspace.v1.ReadOutputResponse"
    * @generated from field: int64 byte_offset = 4;
    */
   byteOffset: bigint;
+
+  /**
+   * Splits data into consecutive runs by source. Lengths always sum to the
+   * length of data. Both streams share one offset, in arrival order.
+   *
+   * @generated from field: repeated memoh.workspace.v1.OutputSegment segments = 5;
+   */
+  segments: OutputSegment[];
 };
 
 /**
@@ -378,7 +429,7 @@ export type ReadOutputResponse = Message<"memoh.workspace.v1.ReadOutputResponse"
  * Use `create(ReadOutputResponseSchema)` to create a new message.
  */
 export const ReadOutputResponseSchema: GenMessage<ReadOutputResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_process, 11);
+  messageDesc(file_memoh_workspace_v1_process, 12);
 
 /**
  * @generated from enum memoh.workspace.v1.ProcessOutcomeKind
@@ -474,6 +525,41 @@ export enum OperationOutcome {
  */
 export const OperationOutcomeSchema: GenEnum<OperationOutcome> = /*@__PURE__*/
   enumDesc(file_memoh_workspace_v1_process, 1);
+
+/**
+ * Source of one run of output bytes.
+ *
+ * @generated from enum memoh.workspace.v1.OutputStream
+ */
+export enum OutputStream {
+  /**
+   * @generated from enum value: OUTPUT_STREAM_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: OUTPUT_STREAM_STDOUT = 1;
+   */
+  STDOUT = 1,
+
+  /**
+   * @generated from enum value: OUTPUT_STREAM_STDERR = 2;
+   */
+  STDERR = 2,
+
+  /**
+   * Merged PTY output, which has no separate error stream.
+   *
+   * @generated from enum value: OUTPUT_STREAM_TERMINAL = 3;
+   */
+  TERMINAL = 3,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.OutputStream.
+ */
+export const OutputStreamSchema: GenEnum<OutputStream> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_process, 2);
 
 /**
  * @generated from service memoh.workspace.v1.ProcessControlService

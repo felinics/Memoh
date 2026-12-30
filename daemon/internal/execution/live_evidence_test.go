@@ -32,6 +32,7 @@ func TestLiveConfirmedRequiresReleasedProcessAndExcludesEnded(t *testing.T) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      "exec sleep 60",
 	})
 	if err != nil || res.Status != execution.SpawnStarted {

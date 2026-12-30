@@ -83,7 +83,7 @@ func TestRevocationClosesConnectionsOnAnotherHolder(t *testing.T) {
 	other := srv.NewWorkspace(t)
 	connectLinkDaemon(t, srv, other)
 	routed := openLinkPeer(t, srv, srv.linkWorkspace)
-	routed.capabilities = []string{"pty"}
+	routed.capabilities = []string{"pty", "exec_v1"}
 	routed.handshake(t, srv.WorkspaceID, "instance")
 	welcome := routed.next(t).GetWelcome()
 	routed.hello(t, welcome.GetStartSequence())

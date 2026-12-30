@@ -479,6 +479,7 @@ func spawnCommand(id, script string, spec *linkv1.SpawnSpec) *linkv1.Command {
 	} else {
 		spec = proto.CloneOf(spec)
 	}
+	spec.Tty = true
 	if script != "" {
 		spec.Script = script
 	}

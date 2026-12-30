@@ -329,8 +329,12 @@ func encodeOutput(output sessionpub.ClientOutput) *operationsv1.ClientOutput {
 }
 
 func encodeRange(r sessionpub.ClientOutputRange) *operationsv1.ClientOutputRange {
+	segments := make([]*workspacev1.OutputSegment, len(r.Segments))
+	for i, s := range r.Segments {
+		segments[i] = &workspacev1.OutputSegment{Stream: workspacev1.OutputStream(s.Stream), Length: int32(s.Length)} //nolint:gosec // G115: a segment never exceeds the client output limit.
+	}
 	return &operationsv1.ClientOutputRange{
-		Data: r.Data, Offset: r.Offset, NextOffset: r.NextOffset,
+		Data: r.Data, Segments: segments, Offset: r.Offset, NextOffset: r.NextOffset,
 		Eof: r.EOF, Truncated: r.Truncated, Lost: r.Lost, Unavailable: r.Unavailable,
 	}
 }
@@ -345,8 +349,15 @@ func decodeOutput(output *operationsv1.ClientOutput) (sessionpub.ClientOutput, b
 }
 
 func decodeRange(r *operationsv1.ClientOutputRange) sessionpub.ClientOutputRange {
+	var segments []workspacepub.OutputSegment
+	if wire := r.GetSegments(); len(wire) > 0 {
+		segments = make([]workspacepub.OutputSegment, len(wire))
+		for i, s := range wire {
+			segments[i] = workspacepub.OutputSegment{Stream: workspacepub.OutputStream(s.GetStream()), Length: int(s.GetLength())}
+		}
+	}
 	return sessionpub.ClientOutputRange{
-		Data: r.GetData(), Offset: r.GetOffset(), NextOffset: r.GetNextOffset(),
+		Data: r.GetData(), Segments: segments, Offset: r.GetOffset(), NextOffset: r.GetNextOffset(),
 		EOF: r.GetEof(), Truncated: r.GetTruncated(), Lost: r.GetLost(), Unavailable: r.GetUnavailable(),
 	}
 }

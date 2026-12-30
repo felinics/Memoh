@@ -24,7 +24,7 @@ func validToolProofSize(proof []byte) bool {
 	return len(proof) == 0 || len(proof) == sha256.Size
 }
 
-// Spawn writes one single-script PTY start command on the selected peer.
+// Spawn writes one start command on the selected peer.
 func (c *serverConn) Spawn(ctx context.Context, req process.SpawnRequest) error {
 	if req.ClientStart == nil {
 		return c.spawn(ctx, req, c.operation(ctx, req.AccessRevision))
@@ -36,7 +36,7 @@ func (c *serverConn) Spawn(ctx context.Context, req process.SpawnRequest) error 
 }
 
 func (c *serverConn) spawn(ctx context.Context, req process.SpawnRequest, op *operation) error {
-	if !c.caps.SupportsPTY || req.Script == "" {
+	if !c.supportsMode(req.TTY) || req.Script == "" {
 		return process.ErrNotSent
 	}
 	if req.ClientStart != nil {
@@ -46,6 +46,7 @@ func (c *serverConn) spawn(ctx context.Context, req process.SpawnRequest, op *op
 	}
 	spec := &linkv1.SpawnSpec{
 		Script:       req.Script,
+		Tty:          req.TTY,
 		Interpreter:  req.Interpreter,
 		Dir:          req.Dir,
 		Directories:  slices.Clone(req.Directories),
@@ -69,6 +70,11 @@ func (c *serverConn) spawn(ctx context.Context, req process.SpawnRequest, op *op
 	req.Directories = spec.GetDirectories()
 	op.execution, op.boot, op.spawn = req.ExecutionID, req.BootSequence, &req
 	return spawnResult(c.callOperation(ctx, cmd, op))
+}
+
+// supportsMode never treats one execution mode as a replacement for the other.
+func (c *serverConn) supportsMode(tty bool) bool {
+	return c.caps.SupportsExec && (!tty || c.caps.SupportsPTY)
 }
 
 func (op *operation) validSpawn(cmd *linkv1.Command) bool {
@@ -149,12 +155,36 @@ func (c *serverConn) ReadOutput(ctx context.Context, req process.ReadOutputReque
 	if offset < req.Offset || int64(len(data)) > int64(req.Limit) || offset > math.MaxInt64-int64(len(data)) {
 		return domain.OutputChunk{}, errors.New("workspace link: invalid output range reply")
 	}
+	segments := decodeSegments(rng.Range.GetSegments())
+	if !public.ValidSegments(segments, len(data)) {
+		return domain.OutputChunk{}, errors.New("workspace link: invalid output segments")
+	}
 	return domain.OutputChunk{
 		Data:       data,
+		Segments:   segments,
 		Offset:     offset,
 		NextOffset: offset + int64(len(data)),
 		EOF:        rng.Range.GetEof(),
 	}, nil
+}
+
+func decodeSegments(wire []*linkv1.OutputSegment) []public.OutputSegment {
+	if len(wire) == 0 {
+		return nil
+	}
+	segments := make([]public.OutputSegment, len(wire))
+	for i, s := range wire {
+		segments[i] = public.OutputSegment{Stream: public.OutputStream(s.GetStream()), Length: int(s.GetLength())}
+	}
+	return segments
+}
+
+func encodeSegments(segments []public.OutputSegment) []*linkv1.OutputSegment {
+	wire := make([]*linkv1.OutputSegment, len(segments))
+	for i, s := range segments {
+		wire[i] = &linkv1.OutputSegment{Stream: linkv1.OutputStream(s.Stream), Length: int32(s.Length)} //nolint:gosec // G115: a segment never exceeds the int32 read limit.
+	}
+	return wire
 }
 
 // WriteStdin writes input once on this connection without retrying.
@@ -178,8 +208,9 @@ func (c *serverConn) writeStdin(ctx context.Context, req process.WriteRequest, o
 		ExecutionId:   req.ExecutionID.String(),
 		StartSequence: req.BootSequence,
 		Operation: &linkv1.Command_WriteStdin{WriteStdin: &linkv1.WriteStdinCommand{
-			WriteId: req.WriteID.String(),
-			Data:    slices.Clone(req.Data),
+			WriteId:    req.WriteID.String(),
+			Data:       slices.Clone(req.Data),
+			CloseStdin: req.CloseStdin,
 		}},
 	}
 	op.execution, op.boot, op.write = req.ExecutionID, req.BootSequence, &req

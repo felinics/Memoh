@@ -40,22 +40,22 @@ func TestWorkspaceOperationsReadBoundedOutput(t *testing.T) {
 		output sessionpub.ClientOutput
 	}{
 		{"full binary range", sessionpub.ClientOutput{
-			Stdout: sessionpub.ClientOutputRange{Data: bytes.Repeat([]byte{0xff, 0}, 4096), Offset: 12, NextOffset: 8204, Truncated: true},
+			Stdout: sessionpub.ClientOutputRange{Data: bytes.Repeat([]byte{0xff, 0}, 4096), Segments: []workspacepub.OutputSegment{{Stream: workspacepub.StreamStdout, Length: 8000}, {Stream: workspacepub.StreamStderr, Length: 192}}, Offset: 12, NextOffset: 8204, Truncated: true},
 		}},
 		{"max offset", sessionpub.ClientOutput{
-			Stdout: sessionpub.ClientOutputRange{Data: bytes.Repeat([]byte{1}, 8192), Offset: math.MaxInt64 - 8192, NextOffset: math.MaxInt64, EOF: true},
+			Stdout: sessionpub.ClientOutputRange{Data: bytes.Repeat([]byte{1}, 8192), Segments: stdoutSegment(8192), Offset: math.MaxInt64 - 8192, NextOffset: math.MaxInt64, EOF: true},
 		}},
 		{"unavailable range", sessionpub.ClientOutput{
 			Stdout: sessionpub.ClientOutputRange{Offset: 45, NextOffset: 45, Unavailable: true},
 		}},
 		{"lost range", sessionpub.ClientOutput{
-			Stdout: sessionpub.ClientOutputRange{Offset: 3, NextOffset: 4, Data: []byte{0x80}, Lost: true},
+			Stdout: sessionpub.ClientOutputRange{Offset: 3, NextOffset: 4, Data: []byte{0x80}, Segments: stdoutSegment(1), Lost: true},
 		}},
 		{"gap before last byte", sessionpub.ClientOutput{
-			Stdout: sessionpub.ClientOutputRange{Offset: 11, NextOffset: 12, Data: []byte{1}, Lost: true, EOF: true},
+			Stdout: sessionpub.ClientOutputRange{Offset: 11, NextOffset: 12, Data: []byte{1}, Segments: stdoutSegment(1), Lost: true, EOF: true},
 		}},
 		{"gap before limited range", sessionpub.ClientOutput{
-			Stdout: sessionpub.ClientOutputRange{Offset: 13, NextOffset: 14, Data: []byte{2}, Lost: true, Truncated: true},
+			Stdout: sessionpub.ClientOutputRange{Offset: 13, NextOffset: 14, Data: []byte{2}, Segments: stdoutSegment(1), Lost: true, Truncated: true},
 		}},
 		{"empty without EOF", sessionpub.ClientOutput{}},
 	} {
@@ -84,8 +84,10 @@ func TestWorkspaceOperationsRejectInvalidOutputOnBothSides(t *testing.T) {
 		{"negative cursor", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Offset: -1, NextOffset: -1}}},
 		{"overflow", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Offset: math.MaxInt64, NextOffset: math.MinInt64, Data: []byte{1}}}},
 		{"skipped byte", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{NextOffset: 1}}},
-		{"too large", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: make([]byte, sessionpub.MaxClientOutputBytes+1), NextOffset: sessionpub.MaxClientOutputBytes + 1}}},
-		{"unavailable data", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: []byte{1}, NextOffset: 1, Unavailable: true}}},
+		{"too large", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: make([]byte, sessionpub.MaxClientOutputBytes+1), Segments: stdoutSegment(sessionpub.MaxClientOutputBytes + 1), NextOffset: sessionpub.MaxClientOutputBytes + 1}}},
+		{"unavailable data", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: []byte{1}, Segments: stdoutSegment(1), NextOffset: 1, Unavailable: true}}},
+		{"unlabeled data", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: []byte{1}, NextOffset: 1}}},
+		{"unlabeled tail", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Data: []byte{1, 2}, Segments: stdoutSegment(1), NextOffset: 2}}},
 		{"conflicting end", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{EOF: true, Truncated: true}}},
 		{"conflicting gaps", sessionpub.ClientOutput{Stdout: sessionpub.ClientOutputRange{Unavailable: true, Lost: true}}},
 	} {
@@ -103,6 +105,10 @@ func TestWorkspaceOperationsRejectInvalidOutputOnBothSides(t *testing.T) {
 			rejectOutput(t, operation, reply)
 		})
 	}
+}
+
+func stdoutSegment(n int) []workspacepub.OutputSegment {
+	return []workspacepub.OutputSegment{{Stream: workspacepub.StreamStdout, Length: n}}
 }
 
 func rejectOutput(t *testing.T, operation sessionpub.ExecutionRequest, reply proto.Message) {
@@ -166,7 +172,7 @@ func TestWorkspaceOperationsRejectUnboundOutputReplies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			reply := &operationsv1.ReadOutputResponse{
 				Read: proto.CloneOf(target), Execution: &operationsv1.ExecutionSummary{Phase: workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING},
-				Output: &operationsv1.ClientOutput{Stdout: &operationsv1.ClientOutputRange{Data: []byte{1}, NextOffset: 1}},
+				Output: &operationsv1.ClientOutput{Stdout: &operationsv1.ClientOutputRange{Data: []byte{1}, Segments: []*workspacev1.OutputSegment{{Stream: workspacev1.OutputStream_OUTPUT_STREAM_STDOUT, Length: 1}}, NextOffset: 1}},
 			}
 			change(reply)
 			rejectOutput(t, operation, reply)
@@ -175,7 +181,7 @@ func TestWorkspaceOperationsRejectUnboundOutputReplies(t *testing.T) {
 	summary := &operationsv1.ExecutionSummary{Phase: workspacev1.ExecutionPhase_EXECUTION_PHASE_RUNNING}
 	rejectOutput(t, operation, &operationsv1.InspectExecutionResponse{Inspect: target, Execution: summary})
 	inspect := &operationsv1.InspectExecutionResponse{Inspect: target, Execution: summary}
-	addFields(t, inspect, &operationsv1.ReadOutputResponse{Output: &operationsv1.ClientOutput{Stdout: &operationsv1.ClientOutputRange{Data: []byte{1}, NextOffset: 1}}})
+	addFields(t, inspect, &operationsv1.ReadOutputResponse{Output: &operationsv1.ClientOutput{Stdout: &operationsv1.ClientOutputRange{Data: []byte{1}, Segments: []*workspacev1.OutputSegment{{Stream: workspacev1.OutputStream_OUTPUT_STREAM_STDOUT, Length: 1}}, NextOffset: 1}}})
 	c := deliverOnce(t, operationsv1connect.WorkspaceOperationsServiceInspectExecutionProcedure, operationReply(t, inspect))
 	if got, err := c.InspectExecution(t.Context(), operation); err == nil || got != (sessionpub.ExecutionResult{}) {
 		t.Fatal("inspection returned output")

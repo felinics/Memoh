@@ -5,11 +5,11 @@ import { isRecord } from '#shared/lib/browser';
 export type ToolTone = 'neutral' | 'running' | 'warning' | 'danger' | 'muted';
 
 export interface OutputRangeModel {
-  data: string;
+  data?: string;
   offset?: number;
   nextOffset?: number;
   eof: boolean;
-  truncated: boolean;
+  hasMore?: boolean;
   lost: boolean;
   unavailable: boolean;
   encoding?: string;
@@ -110,22 +110,41 @@ export function formatExecutionStatus(report: Record<string, unknown>, m: Portal
   }
 }
 
-export function parseOutputRange(value: unknown): OutputRangeModel | null {
-  if (!isRecord(value)) return null;
-  const data = typeof value.data === 'string' ? value.data : '';
-  const offset = typeof value.offset === 'number' && Number.isFinite(value.offset) ? value.offset : undefined;
-  const nextOffset =
-    typeof value.next_offset === 'number' && Number.isFinite(value.next_offset) ? value.next_offset : undefined;
-  return {
-    data,
-    offset,
+/** Reads both streams of a command result. */
+export function parseExecutionOutput(
+  report: Record<string, unknown> | null | undefined,
+  requestedOffset: unknown,
+): { stdout: OutputRangeModel | null; stderr: OutputRangeModel | null } {
+  const nextOffset = finiteNumber(report?.next_offset);
+  if (!report || nextOffset === undefined) {
+    return { stdout: null, stderr: null };
+  }
+  // The streams share one cursor, so only the first block shows it.
+  const stdout: OutputRangeModel = {
+    data: typeof report.stdout === 'string' ? report.stdout : undefined,
+    offset: finiteNumber(report.offset) ?? finiteNumber(requestedOffset) ?? 0,
     nextOffset,
-    eof: value.eof === true,
-    truncated: value.truncated === true,
-    lost: value.lost === true,
-    unavailable: value.unavailable === true,
-    encoding: nonBlankString(value.encoding),
+    eof: report.eof === true,
+    hasMore: report.has_more === true,
+    lost: report.lost === true,
+    unavailable: report.unavailable === true,
+    encoding: nonBlankString(report.stdout_encoding),
   };
+  const stderr: OutputRangeModel | null =
+    typeof report.stderr === 'string' && report.stderr !== ''
+      ? {
+          data: report.stderr,
+          eof: false,
+          lost: false,
+          unavailable: false,
+          encoding: nonBlankString(report.stderr_encoding),
+        }
+      : null;
+  return { stdout, stderr };
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 export function parsePatchChanges(value: unknown): PatchChangeModel[] {

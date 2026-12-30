@@ -13,13 +13,14 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 )
 
-// SendInput writes bytes once to an active terminal owned by the original initiator.
-func (s *Service) SendInput(ctx context.Context, key spi.ProcessKey, data []byte) error {
+// SendInput writes bytes once to an active execution owned by the original
+// initiator, and optionally closes its input after them.
+func (s *Service) SendInput(ctx context.Context, key spi.ProcessKey, data []byte, closeInput bool) error {
 	w, rec, err := s.lookupProcess(ctx, key)
 	if err != nil {
 		return err
 	}
-	return w.sendInput(ctx, rec, data, uuid.NewV7())
+	return w.sendInput(ctx, rec, data, closeInput, uuid.NewV7())
 }
 
 func (w *workspaceHandle) inputRequest(t domain.Execution) WriteRequest {
@@ -54,18 +55,18 @@ func isInitiator(ctx context.Context, t domain.Execution) bool {
 }
 
 // sendInput sends once with no retries after an uncertain reply.
-func (w *workspaceHandle) sendInput(ctx context.Context, rec TerminalRecord, data []byte, writeID uuid.UUID) error {
+func (w *workspaceHandle) sendInput(ctx context.Context, rec TerminalRecord, data []byte, closeInput bool, writeID uuid.UUID) error {
 	if err := w.checkInput(ctx, rec); err != nil {
 		return err
 	}
 	if len(data) > domain.MaxWriteBytes {
 		return public.ErrUnsupported
 	}
-	if len(data) == 0 {
+	if len(data) == 0 && !closeInput {
 		return nil
 	}
 	req := w.inputRequest(rec.Execution)
-	req.WriteID, req.Data = writeID, data
+	req.WriteID, req.Data, req.CloseStdin = writeID, data, closeInput
 	outcome, err := w.service.writeOnce(ctx, req)
 	if err == nil && (outcome == domain.WriteOK || outcome == domain.WriteFailed) {
 		if check := w.authorizeSource(ctx, rec.CredentialID); check != nil {

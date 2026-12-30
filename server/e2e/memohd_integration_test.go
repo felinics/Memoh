@@ -117,7 +117,7 @@ func TestMemohdReadOutputReportsGapAfterRingWrap(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
 	// Exceed the daemon's 1 MiB active circular buffer before reading.
-	process := f.runToEnd(t, daemon, `stty raw -echo; printf prefix; dd if=/dev/zero bs=65536 count=20 2>/dev/null; printf tail; exit 17`)
+	process := f.runToEnd(t, daemon, `printf prefix; dd if=/dev/zero bs=65536 count=20 2>/dev/null; printf tail; exit 17`)
 	requireProcessExit(t, process, 17)
 	outcome := process.GetOutcome()
 	if outcome.StdoutOffset == nil || outcome.GetStdoutOffset() <= 1<<20 {

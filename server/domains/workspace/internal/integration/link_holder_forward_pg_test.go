@@ -61,7 +61,7 @@ func remoteOperationLink(t *testing.T, setup func(*linkPeer)) (*linkServer, *dae
 	t.Helper()
 	cfg, srv, routes := startSpawnHolder(t, "operations")
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	setup(p)
 	p.handshake(t, srv.WorkspaceID, "run")
 	welcome := p.next(t).GetWelcome()
@@ -94,7 +94,7 @@ func TestHolderReadsOriginalOutputAfterDaemonRestart(t *testing.T) {
 	var reads atomic.Int32
 	var readBoot atomic.Uint64
 	next := openLinkPeer(t, srv, srv.linkWorkspace)
-	next.capabilities = []string{"pty"}
+	next.capabilities = []string{"pty", "exec_v1"}
 	next.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 		read := cmd.GetReadOutput()
 		if read == nil || cmd.GetExecutionId() != record.ID.String() ||
@@ -123,11 +123,11 @@ func TestHolderReadsOriginalOutputAfterDaemonRestart(t *testing.T) {
 	if !errors.Is(err, public.ErrWorkspaceRestarted) || len(out.Data) != 0 || reads.Load() != 0 || remote.calls != 0 || readBoot.Load() != 0 {
 		t.Fatalf("history after restart: %+v, reads=%d, calls=%d, boot=%d, err=%v", out, reads.Load(), remote.calls, readBoot.Load(), err)
 	}
-	if err = caller.SendInput(ctx, key, []byte("input")); !errors.Is(err, io.ErrClosedPipe) || remote.calls != 0 {
+	if err = caller.SendInput(ctx, key, []byte("input"), false); !errors.Is(err, io.ErrClosedPipe) || remote.calls != 0 {
 		t.Fatalf("finished input after restart: calls=%d, err=%v", remote.calls, err)
 	}
 	unfinishedKey := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: unfinished.ID}
-	if err = caller.SendInput(ctx, unfinishedKey, []byte("input")); !errors.Is(err, public.ErrWorkspaceRestarted) || remote.calls != 0 {
+	if err = caller.SendInput(ctx, unfinishedKey, []byte("input"), false); !errors.Is(err, public.ErrWorkspaceRestarted) || remote.calls != 0 {
 		t.Fatalf("unfinished input after restart: calls=%d, err=%v", remote.calls, err)
 	}
 
@@ -168,7 +168,7 @@ func TestHolderRejectsRepeatedMutations(t *testing.T) {
 			data, path := rand.Text(), rand.Text()
 			var effects atomic.Int32
 			srv, caller, peer := remoteOperations(t, func(p *linkPeer) {
-				p.capabilities = []string{"pty", "files_v3"}
+				p.capabilities = []string{"pty", "exec_v1", "files_v3"}
 				p.fileReply = func(file *linkv1.FileSystemRequest) *linkv1.FileSystemReply {
 					if write := file.GetWrite(); operation != "file" || write == nil || write.GetPath() != path || string(write.GetData()) != data {
 						t.Error("file request changed")
@@ -246,11 +246,11 @@ func TestHolderRejectsStaleInputBeforeTheFirstSend(t *testing.T) {
 			}
 			before := peer.calls
 			denied := authctx.WithContext(t.Context(), authctxtest.Customer(uuid.NewV7(), srv.TenantID))
-			if err = caller.SendInput(denied, info.ProcessKey, []byte("no")); err == nil || peer.calls != before {
+			if err = caller.SendInput(denied, info.ProcessKey, []byte("no"), false); err == nil || peer.calls != before {
 				t.Fatal("ingress skipped execute authorization")
 			}
 			peer.capture = true
-			if err = caller.SendInput(ctx, info.ProcessKey, []byte("yes")); !errors.Is(err, public.ErrOutcomeUnknown) || peer.calls != before+1 {
+			if err = caller.SendInput(ctx, info.ProcessKey, []byte("yes"), false); !errors.Is(err, public.ErrOutcomeUnknown) || peer.calls != before+1 {
 				t.Fatal("expected a single intercepted input", err)
 			}
 			req := proto.CloneOf(peer.last)

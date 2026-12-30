@@ -27,6 +27,7 @@ import (
 func (f *memohdFixture) startPTY(t *testing.T, script string) *workspacev1.Process {
 	t.Helper()
 	return f.createWhenOnline(t, f.start(t), &workspacev1.SpawnProcessRequest{
+		Tty:          true,
 		WorkspaceId:  f.workspaceID,
 		Script:       script,
 		TimeoutNanos: int64(time.Minute),

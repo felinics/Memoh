@@ -84,7 +84,7 @@ exec memoh tool list 2>denied`
 		`["acp","agent","ask","event","help","list","mcp","provider","schedule","session"]` + "\n"
 	model := &workspaceOperationModel{
 		t: t, toolCLI: true, answer: "The original command lost tool access.",
-		startArgs: fmt.Sprintf(`{"script":%q,"name":"check","yield_time_ms":0}`, script),
+		startArgs: fmt.Sprintf(`{"script":%q,"name":"check","tty":true,"yield_time_ms":0}`, script),
 		steps: []workspaceOperationStep{
 			{name: "spawn_script"},
 			{name: "await_event", yieldMS: 1, timedOut: true},

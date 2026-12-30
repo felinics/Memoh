@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) writeOnce(ctx context.Context, req WriteRequest) (domain.WriteOutcome, error) {
-	if err := validateWrite(req.WriteID, req.Data); err != nil {
+	if err := validateWrite(req.WriteID, req.Data, req.CloseStdin); err != nil {
 		return "", err
 	}
 	if err := context.Cause(ctx); err != nil {
@@ -24,11 +24,11 @@ func (s *Service) writeOnce(ctx context.Context, req WriteRequest) (domain.Write
 	return s.daemon.WriteStdin(sendCtx, req)
 }
 
-func validateWrite(id uuid.UUID, data []byte) error {
+func validateWrite(id uuid.UUID, data []byte, closeStdin bool) error {
 	if id == uuid.Nil() {
 		return apperr.FieldError(public.CodeInvalidInput, "write ID is required", "write_id", apperr.ViolationRequired, "write_id is required")
 	}
-	if len(data) == 0 {
+	if len(data) == 0 && !closeStdin {
 		return apperr.FieldError(public.CodeInvalidInput, "data is required", "data", apperr.ViolationRequired, "data is required")
 	}
 	if len(data) > domain.MaxWriteBytes {

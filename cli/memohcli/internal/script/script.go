@@ -22,6 +22,7 @@ const (
 	flagBase          = "base"
 	flagScript        = "script"
 	flagDescription   = "description"
+	flagCloseStdin    = "close-stdin"
 	descWorkspaceID   = "Workspace ID (wks_...)"
 	descWorkspaceAli  = "Alias for --env: Workspace ID (wks_...)"
 	descScriptName    = "Custom script executor name"
@@ -49,7 +50,7 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
 		Name:    flagScript,
 		Aliases: []string{"terminal"},
-		Short:   "Spawn and inspect PTY script executions on connected environments",
+		Short:   "Spawn and inspect script executions on connected environments",
 	}
 	cmd.Add(
 		spawnCommand(rt),
@@ -73,7 +74,7 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "spawn",
-		Short: "Run a shell script in a managed PTY on a workspace",
+		Short: "Run a shell script on a workspace",
 		Args:  []clikit.ArgSpec{{Name: flagScript, Description: "Inline script text (or pass --file)"}},
 		Flags: []clikit.FlagSpec{
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
@@ -82,6 +83,7 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "executor", Type: clikit.FlagString, Description: "Builtin interpreter or registered custom script name"},
 			{Name: "interpreter", Type: clikit.FlagString, Description: "Alias for --executor"},
 			{Name: "shell", Type: clikit.FlagString, Description: "Alias for --executor"},
+			{Name: "tty", Type: clikit.FlagBool, Description: "Run inside a 24x80 PTY with merged output instead of separate standard streams"},
 			{Name: flagName, Type: clikit.FlagString, Description: "Public display label for this execution"},
 			{Name: flagTimeout, Type: clikit.FlagInt64, Default: "10", Description: "Seconds to wait for initial output (0 returns immediately). No longer kills the process; use script kill"},
 			{Name: flagTokens, Type: clikit.FlagInt64, Default: "10000", Description: "Initial output cap in approximate tokens (4 bytes each, up to 1 MiB)"},
@@ -123,6 +125,7 @@ func buildSpawnRequest(inv *clikit.Invocation) (*workspacev1.SpawnProcessRequest
 		WorkspaceId: workspaceID,
 		Dir:         inv.String("cwd"),
 		Script:      body,
+		Tty:         inv.Bool("tty"),
 		Executor:    executor,
 	}
 	if inv.FlagSet(flagName) {
@@ -182,14 +185,15 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 func writeCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "write",
-		Short: "Send input bytes to a running execution",
+		Short: "Send input bytes to a running execution or close its input",
 		Args:  []clikit.ArgSpec{{Name: "chars", Description: "Input text (or pass --file)"}},
 		Flags: []clikit.FlagSpec{
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
 			{Name: flagFile, Type: clikit.FlagString, Description: "Read input bytes from a local file"},
-			{Name: flagEOF, Type: clikit.FlagBool, Description: "Send terminal EOF (Ctrl-D) after optional input; interpretation depends on terminal mode"},
+			{Name: flagEOF, Type: clikit.FlagBool, Description: "Send terminal EOF (Ctrl-D) after optional input; for a PTY only, interpretation depends on terminal mode"},
+			{Name: flagCloseStdin, Type: clikit.FlagBool, Description: "Close standard input after optional input so the program reads end of file; not available for a PTY"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -209,6 +213,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 				WorkspaceId: workspaceID,
 				ExecutionId: strings.TrimSpace(inv.String("run")),
 				Data:        data,
+				CloseStdin:  inv.Bool(flagCloseStdin),
 			})
 			if err != nil {
 				return err
@@ -241,6 +246,9 @@ func readScriptBody(inv *clikit.Invocation) (string, error) {
 }
 
 func readWriteData(inv *clikit.Invocation) ([]byte, error) {
+	if inv.Bool(flagEOF) && inv.Bool(flagCloseStdin) {
+		return nil, clikit.Usagef("pass either --eof for a PTY or --close-stdin for pipes, not both")
+	}
 	data, err := writePayload(inv)
 	if err != nil {
 		return nil, err
@@ -262,7 +270,7 @@ func readWriteData(inv *clikit.Invocation) ([]byte, error) {
 func writePayload(inv *clikit.Invocation) ([]byte, error) {
 	hasArg := len(inv.Args) > 0 && inv.Args[0] != ""
 	hasFile := inv.FlagSet(flagFile)
-	if !hasArg && !hasFile && inv.Bool(flagEOF) {
+	if !hasArg && !hasFile && (inv.Bool(flagEOF) || inv.Bool(flagCloseStdin)) {
 		return nil, nil
 	}
 	if hasArg == hasFile {

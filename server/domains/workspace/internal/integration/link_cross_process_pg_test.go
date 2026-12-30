@@ -74,7 +74,7 @@ func TestSpawnAcrossProcesses(t *testing.T) {
 			cfg, srv, routes := startSpawnHolder(t, mode)
 			var sends atomic.Int32
 			p := openLinkPeer(t, srv, srv.linkWorkspace)
-			p.capabilities = []string{"pty"}
+			p.capabilities = []string{"pty", "exec_v1"}
 			p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 				if spawn := cmd.GetSpawn(); spawn != nil {
 					sends.Add(1)
@@ -291,7 +291,7 @@ func checkRemoteProject(ctx context.Context, t *testing.T, svc *process.Service,
 		t.Fatal(err)
 	}
 	defer p.Detach()
-	if err = svc.SendInput(ctx, info.ProcessKey, []byte("-tail\n")); err != nil {
+	if err = svc.SendInput(ctx, info.ProcessKey, []byte("-tail\n"), false); err != nil {
 		t.Fatal(err)
 	}
 	result, err := p.Wait(ctx)

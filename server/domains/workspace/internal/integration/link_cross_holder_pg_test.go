@@ -88,7 +88,7 @@ func connectSpawnNetwork(t *testing.T, mode string) (*spawnNetwork, process.Laun
 	script := "echo " + rand.Text()
 	dir, value := "/tmp/"+rand.Text(), rand.Text()
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	p.answer = func(command *linkv1.Command) *linkv1.CommandReply {
 		if spawn := command.GetSpawn(); spawn != nil {
 			n.sends.Add(1)

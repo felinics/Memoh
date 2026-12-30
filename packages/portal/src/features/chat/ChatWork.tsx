@@ -32,7 +32,7 @@ import {
   nonBlankString,
   parseExecutionId,
   parseJsonSafe,
-  parseOutputRange,
+  parseExecutionOutput,
   parsePatchChanges,
   parsePatchText,
   singleLinePreview,
@@ -277,7 +277,7 @@ function OutputRangeBlock({ output, label, m }: { output: OutputRangeModel; labe
     flags.push(m.chat_turn_toolOutputOffset({ offset: String(output.offset), nextOffset: String(output.nextOffset) }));
   }
   if (output.eof) flags.push(m.chat_turn_toolOutputEof());
-  if (output.truncated) flags.push(m.chat_turn_toolOutputTruncated());
+  if (output.hasMore) flags.push(m.chat_turn_toolOutputMore());
   if (output.lost) flags.push(m.chat_turn_toolOutputLost());
   if (output.unavailable) flags.push(m.chat_turn_toolOutputUnavailable());
   if (output.encoding === 'base64') flags.push(m.chat_turn_toolOutputBase64());
@@ -285,7 +285,7 @@ function OutputRangeBlock({ output, label, m }: { output: OutputRangeModel; labe
     <CodeBlock
       label={label ?? m.chat_turn_toolOutput()}
       meta={flags.join(' · ') || undefined}
-      value={output.data}
+      value={output.data ?? ''}
       emptyLabel={m.chat_turn_toolOutputEmpty()}
     />
   );
@@ -504,8 +504,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
 
     const tone = executionStatusTone(hasResult, cancelled, failed, report);
     const isRunning = !cancelled && !failed && (!hasResult || report?.phase === 'running');
-    const outputRange = parseOutputRange(report?.stdout);
-    const stderrRange = parseOutputRange(report?.stderr);
+    const { stdout: outputRange, stderr: stderrRange } = parseExecutionOutput(report, args?.offset);
     const legacyOutput = !outputRange && typeof report?.output === 'string' ? report.output : undefined;
     const errorText =
       nonBlankString(report?.error) ?? (tool.isError && typeof result === 'string' && !cancelled ? result : undefined);
@@ -514,6 +513,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
       ['execution_id', execId],
       ['cwd', workdir],
       ['interpreter', shell],
+      ['tty', args?.tty === true ? 'true' : undefined],
       ['yield_time_ms', typeof args?.yield_time_ms === 'number' ? String(args.yield_time_ms) : undefined],
       ['timeout', typeof args?.timeout === 'number' ? `${args.timeout}s` : undefined],
       ['phase', nonBlankString(report?.phase)],
@@ -648,8 +648,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
 
       const tone = executionStatusTone(hasResult, cancelled, failed, report);
       const isRunning = !cancelled && !failed && (!hasResult || report?.phase === 'running');
-      const outputRange = parseOutputRange(report?.stdout);
-      const stderrRange = parseOutputRange(report?.stderr);
+      const { stdout: outputRange, stderr: stderrRange } = parseExecutionOutput(report, args?.offset);
       const errorText = nonBlankString(report?.error);
       const metaLine = compactMetadataLine('await_event', [
         ['execution_id', execId],
@@ -857,8 +856,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
             : undefined;
     const tone = executionStatusTone(hasResult, cancelled, failed, report);
     const isRunning = !cancelled && !failed && !hasResult;
-    const outputRange = parseOutputRange(report?.stdout);
-    const stderrRange = parseOutputRange(report?.stderr);
+    const { stdout: outputRange, stderr: stderrRange } = parseExecutionOutput(report, args?.offset);
     const errorText = nonBlankString(report?.error);
     const metaLine = compactMetadataLine('read_output', [
       ['execution_id', execId],
@@ -914,7 +912,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
             ? 'running'
             : 'neutral';
     const data = typeof args?.data === 'string' ? args.data : undefined;
-    const eof = args?.eof === true;
+    const eof = args?.close_stdin === true;
     const isRunning = !cancelled && !failed && !hasResult;
     const errorText = nonBlankString(report?.error);
 
@@ -935,11 +933,11 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
                 ['outcome', outcome],
               ])}
             />
-            {data !== undefined && (
+            {(data !== undefined || eof) && (
               <CodeBlock
                 label={m.chat_turn_toolInput()}
                 meta={eof ? m.chat_turn_toolInputEof() : undefined}
-                value={data}
+                value={data ?? ''}
                 emptyLabel={m.chat_turn_toolInputEmpty()}
               />
             )}

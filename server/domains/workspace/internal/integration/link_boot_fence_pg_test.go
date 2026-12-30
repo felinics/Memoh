@@ -18,7 +18,7 @@ func TestMachineInputBetweenAllocationAndHello(t *testing.T) {
 			var effects atomic.Int32
 			srv, caller, rpc := remoteOperations(t, func(p *linkPeer) {
 				original = p
-				p.capabilities = []string{"pty"}
+				p.capabilities = []string{"pty", "exec_v1"}
 				p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 					if cmd.GetWriteStdin() != nil {
 						effects.Add(1)
@@ -42,7 +42,7 @@ func TestMachineInputBetweenAllocationAndHello(t *testing.T) {
 			if _, boot := linkNewRun(t, srv, "run"); boot != term.BootSequence {
 				t.Fatalf("reconnect changed boot from %d to %d", term.BootSequence, boot)
 			}
-			if err = caller.SendInput(ctx, key, []byte("first")); err != nil || effects.Load() != 1 {
+			if err = caller.SendInput(ctx, key, []byte("first"), false); err != nil || effects.Load() != 1 {
 				t.Fatalf("unfinished reconnect displaced input: effects=%d err=%v", effects.Load(), err)
 			}
 
@@ -56,7 +56,7 @@ func TestMachineInputBetweenAllocationAndHello(t *testing.T) {
 				t.Fatal("a different instance did not receive a later boot")
 			}
 			before := rpc.calls
-			writeErr := caller.SendInput(ctx, key, []byte("late"))
+			writeErr := caller.SendInput(ctx, key, []byte("late"), false)
 			if !errors.Is(writeErr, public.ErrOutcomeUnknown) {
 				t.Errorf("expected unknown input outcome: write=%v", writeErr)
 			}

@@ -64,7 +64,7 @@ func TestCommandCapabilitiesRequireRegistrationLiveMemberAndUsableTerminal(t *te
 	check(true, true, false, false, false, false)
 }
 
-func TestCapabilitiesRequireProcessAndPTYForExecution(t *testing.T) {
+func TestCapabilitiesRequireProcessSupport(t *testing.T) {
 	t.Parallel()
 	env := public.EnvironmentInfo{Availability: public.Online, Files: true, Process: true, PTY: true, ProcessInspection: true, OutputHistory: true}
 	want := sessionpub.WorkspaceCapabilities{CanStart: true, CanInspect: true, CanReadOutput: true, CanStop: true, CanWriteStdin: true, CanPatch: true}
@@ -76,10 +76,8 @@ func TestCapabilitiesRequireProcessAndPTYForExecution(t *testing.T) {
 		}
 	}
 	env.PTY = false
-	want.Shell = ""
-	want.CanStart, want.CanWriteStdin = false, false
 	if got := capabilities(env); got != want {
-		t.Fatalf("no-PTY machine: got %+v, want %+v", got, want)
+		t.Fatalf("pipe-only machine: got %+v, want %+v", got, want)
 	}
 	env.Process = false
 	if got := capabilities(env); got != (sessionpub.WorkspaceCapabilities{CanPatch: true}) {

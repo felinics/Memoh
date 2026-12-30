@@ -140,7 +140,7 @@ func (c *orphanConnector) replyAtDeadline(ctx context.Context, t *testing.T, che
 	read.reply <- public.OutputResult{
 		Execution: result,
 		Output: public.ClientOutput{
-			Stdout: public.ClientOutputRange{Data: []byte("partial"), NextOffset: 7, Truncated: true},
+			Stdout: public.ClientOutputRange{Data: []byte("partial"), Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 7}}, NextOffset: 7, Truncated: true},
 		},
 	}
 }
@@ -927,7 +927,7 @@ func TestExecutionWaitSystemRedisLoss(t *testing.T) {
 					}
 					return public.OutputResult{
 						Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: phase, ExitCode: new(int32)},
-						Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("output-from-script"), NextOffset: 18, EOF: scriptFinished.Load()}},
+						Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("output-from-script"), Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 18}}, NextOffset: 18, EOF: scriptFinished.Load()}},
 					}, nil
 				},
 			}

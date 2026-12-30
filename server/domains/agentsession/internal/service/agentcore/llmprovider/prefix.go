@@ -204,7 +204,7 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 	}
 	b.WriteString("<built_in_session_runtime_instructions>\n")
 	if canRun {
-		b.WriteString("- Use `spawn_script` to run regular workspace shell commands or scripts in a PTY, combining related operations in one call. If a process is still running, keep its `execution_id` instead of restarting it.\n")
+		b.WriteString("- Use `spawn_script` to run regular workspace shell commands or scripts, combining related operations in one call. It uses pipes with separate stdout and stderr; set `tty: true` only for programs that need a terminal. If a process is still running, keep its `execution_id` instead of restarting it.\n")
 		if canWait && s.offers(string(domain.PendingCallKindReadOutput)) {
 			b.WriteString("- Use `read_output` to read available output or `await_event(execution_id)` to wait for a running execution, continuing from `next_offset`.\n")
 		}

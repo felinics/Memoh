@@ -52,7 +52,7 @@ func TestCustomerProcessRecoversAnEarlyExitAfterALostReply(t *testing.T) {
 	if err != nil || got.ProcessKey != info.ProcessKey || got.Initiator != info.Initiator || !got.CreatedAt.Equal(info.CreatedAt) || r == nil || r.Kind != spi.Exited || r.ExitCode == nil || *r.ExitCode != 23 || r.StdoutOffset == nil || *r.StdoutOffset != 2 {
 		t.Fatalf("early result: %+v, %v", r, err)
 	}
-	p.daemon.output = domain.OutputChunk{Data: []byte("ok"), Offset: 0, NextOffset: 2, EOF: true}
+	p.daemon.output = domain.OutputChunk{Data: []byte("ok"), Segments: []public.OutputSegment{{Stream: public.StreamStdout, Length: 2}}, Offset: 0, NextOffset: 2, EOF: true}
 	out, err := svc.ReadOutput(ctx, info.ProcessKey, 0, 2)
 	if err != nil || !out.EOF || string(out.Data) != "ok" || len(p.daemon.spawns) != 1 || len(p.daemon.reads) != 1 {
 		t.Fatalf("independent history: %+v, %v", out, err)
@@ -111,7 +111,7 @@ func TestCustomerProcessKeyCannotSelectAnotherExecution(t *testing.T) {
 		if got != (spi.ProcessInfo{}) || killed != (spi.ProcessInfo{}) || len(out.Data) != 0 {
 			t.Fatal("invalid process key returned evidence")
 		}
-		for _, denied := range []error{getErr, killErr, readErr, svc.SendInput(ctx, key, []byte("x"))} {
+		for _, denied := range []error{getErr, killErr, readErr, svc.SendInput(ctx, key, []byte("x"), false)} {
 			if !errors.Is(denied, public.ErrProcessNotFound) {
 				t.Fatalf("foreign or invalid process key: %v", denied)
 			}
@@ -121,10 +121,10 @@ func TestCustomerProcessKeyCannotSelectAnotherExecution(t *testing.T) {
 		t.Fatal("rejected request reached the execution")
 	}
 	p.daemon.writeReplies = []writeReply{{outcome: domain.WriteFailed}, {outcome: domain.WriteUnknown}}
-	if err = svc.SendInput(ctx, info.ProcessKey, []byte("a")); !errors.Is(err, io.ErrClosedPipe) {
+	if err = svc.SendInput(ctx, info.ProcessKey, []byte("a"), false); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
 	}
-	if err = svc.SendInput(ctx, info.ProcessKey, []byte("b")); !errors.Is(err, public.ErrOutcomeUnknown) {
+	if err = svc.SendInput(ctx, info.ProcessKey, []byte("b"), false); !errors.Is(err, public.ErrOutcomeUnknown) {
 		t.Fatal(err)
 	}
 	for _, req := range p.daemon.writes {
@@ -153,7 +153,7 @@ func TestTerminalInputDistinguishesActorsWithTheSameID(t *testing.T) {
 	if err != nil || info.CanInput {
 		t.Fatalf("machine principal inherited initiator CanInput: %+v, %v", info, err)
 	}
-	_ = apperrtest.RequireCode(t, p.svc.SendInput(ctx, key, []byte("x")), authctx.CodeForbidden)
+	_ = apperrtest.RequireCode(t, p.svc.SendInput(ctx, key, []byte("x"), false), authctx.CodeForbidden)
 	handle := attachProcess(ctx, t, p.svc, p.execution, 0)
 	defer handle.Detach()
 	_ = apperrtest.RequireCode(t, handle.SendInput(ctx, []byte("x")), authctx.CodeForbidden)

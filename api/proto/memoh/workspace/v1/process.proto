@@ -7,7 +7,7 @@ import "memoh/common/v1/options.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1";
 
-// A terminal process runs a single script inside a PTY.
+// A process runs a single script, either with separate standard streams or inside a PTY.
 message Process {
   reserved 1, 4, 5 to 12;
   reserved "ref", "kill_requested", "result", "exit_code", "signal", "failure_reason", "stdout_offset", "stderr_offset", "output_may_be_incomplete", "pty_size";
@@ -19,7 +19,7 @@ message Process {
   ProcessOutcome outcome = 14;
   // Execution TypeID (exec_<base32>). It grants no access and is never a retry key.
   string execution_id = 15;
-  // True only when the terminal is active and writable by the original initiator.
+  // True only when the execution is active and writable by the original initiator.
   bool can_input = 16;
 }
 
@@ -30,7 +30,7 @@ message ProcessOutcome {
   optional int32 exit_code = 2;
   string signal = 3;
   string failure_reason = 4;
-  // Optional final byte length of the merged terminal output stream.
+  // Optional final byte length of the whole output, across every stream.
   optional int64 stdout_offset = 5;
   bool output_may_be_incomplete = 7;
 }
@@ -71,11 +71,15 @@ message SpawnProcessRequest {
   // At most 120 Unicode code points, without control characters or line separators.
   // Surrounding whitespace is trimmed. An empty label is omitted.
   optional string display_name = 9;
-  // Shell script executed inside a PTY at the fixed initial 24x80 size.
+  // Script passed to the executor. Required.
   string script = 10;
   // Optional script executor name: either a detected builtin interpreter
   // (e.g. bash, python, node) or a workspace custom script name.
   string executor = 11;
+  // False runs with separate stdin, stdout and stderr pipes. True runs inside a
+  // PTY at the fixed initial 24x80 size, which merges both output streams.
+  // An environment without the requested mode rejects the start.
+  bool tty = 12;
 }
 message SpawnProcessResponse {
   Process process = 1;
@@ -106,8 +110,12 @@ message SendInputRequest {
   string workspace_id = 1;
   reserved 2;
   reserved "process_ref";
+  // May be empty only when close_stdin is set.
   bytes data = 3;
   string execution_id = 4;
+  // Close standard input after data, so the program reads end of file.
+  // Rejected without effect for a PTY execution, whose input cannot be closed.
+  bool close_stdin = 5;
 }
 message SendInputResponse {
   reserved 1;
@@ -121,6 +129,19 @@ message ReadOutputRequest {
   int32 max_bytes = 5;
   string execution_id = 6;
 }
+// Source of one run of output bytes.
+enum OutputStream {
+  OUTPUT_STREAM_UNSPECIFIED = 0;
+  OUTPUT_STREAM_STDOUT = 1;
+  OUTPUT_STREAM_STDERR = 2;
+  // Merged PTY output, which has no separate error stream.
+  OUTPUT_STREAM_TERMINAL = 3;
+}
+message OutputSegment {
+  OutputStream stream = 1;
+  // Positive byte length.
+  int32 length = 2;
+}
 message ReadOutputResponse {
   bytes data = 1;
   int64 next_byte_offset = 2;
@@ -128,6 +149,9 @@ message ReadOutputResponse {
   // Actual starting byte offset of data. A value greater than the requested
   // byte_offset reports a gap that must not be treated as contiguous output.
   int64 byte_offset = 4;
+  // Splits data into consecutive runs by source. Lengths always sum to the
+  // length of data. Both streams share one offset, in arrival order.
+  repeated OutputSegment segments = 5;
 }
 
 service ProcessControlService {

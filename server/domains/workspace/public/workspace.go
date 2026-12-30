@@ -33,7 +33,7 @@ type Workspace interface {
 	WithDir(context.Context, string) (Workspace, error)
 	// Files returns operations on the target machine, never the caller's disk.
 	Files() FileSystem
-	// Command prepares a single-use PTY script command. It has no effect until started.
+	// Command prepares a single-use command. It has no effect until started.
 	Command(script string) *Command
 	// Attach resumes observation at byte offset without executing a new command.
 	// A failed attachment does not mean it is safe to repeat the command.
@@ -62,9 +62,9 @@ type EnvironmentInfo struct {
 	Arch string
 	// Files means the machine explicitly offers a file root.
 	Files bool
-	// Process means the target supports terminal execution.
+	// Process means the target runs commands with separate standard streams.
 	Process bool
-	// PTY means the target supports PTY script execution.
+	// PTY means the target also runs commands inside a PTY on request.
 	PTY bool
 	// ProcessInspection permits independent outcome queries without acquiring a reader.
 	ProcessInspection bool

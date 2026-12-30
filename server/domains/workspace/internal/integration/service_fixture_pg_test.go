@@ -111,7 +111,7 @@ func (f *fakeDaemon) CurrentBoot(_ context.Context, _ uuid.UUID, id public.Works
 	if f.bootErr != nil {
 		return service.Boot{}, f.bootErr
 	}
-	boot := service.Boot{Epoch: f.epoch, SupportsPTY: f.pty, SupportsCLI: f.cli, Sequence: f.bootSequence, CredentialID: f.credentials[id]}
+	boot := service.Boot{Epoch: f.epoch, SupportsExec: f.pty, SupportsPTY: f.pty, SupportsCLI: f.cli, Sequence: f.bootSequence, CredentialID: f.credentials[id]}
 	if f.onBoot != nil {
 		f.onBoot()
 	}
@@ -142,7 +142,15 @@ func (f *fakeDaemon) Kill(_ context.Context, req service.KillRequest) error {
 
 func (f *fakeDaemon) ReadOutput(_ context.Context, req service.ReadOutputRequest) (domain.OutputChunk, error) {
 	f.reads = append(f.reads, req)
-	return f.output, nil
+	out := f.output
+	if len(out.Data) > 0 && out.Segments == nil {
+		out.Segments = stdoutSegment(len(out.Data))
+	}
+	return out, nil
+}
+
+func stdoutSegment(n int) []public.OutputSegment {
+	return []public.OutputSegment{{Stream: public.StreamStdout, Length: n}}
 }
 
 func (f *fakeDaemon) routeLookup(_ context.Context, _ uuid.UUID, id public.WorkspaceID) (shared.Route, bool, error) {
@@ -359,7 +367,7 @@ func TestSpawnAndReadOutputUseDaemonPort(t *testing.T) {
 	if spawn.ExecutionID != execution.ID || spawn.WorkspaceID != w.ID || spawn.BootSequence != f.daemon.bootSequence || spawn.Script != "go test ./..." {
 		t.Fatalf("unexpected spawn: %+v", spawn)
 	}
-	f.daemon.output = domain.OutputChunk{Data: []byte("world"), Offset: 5, NextOffset: 10}
+	f.daemon.output = domain.OutputChunk{Data: []byte("world"), Segments: []public.OutputSegment{{Stream: public.StreamStdout, Length: 5}}, Offset: 5, NextOffset: 10}
 	out, err := f.svc.ReadOutput(tenantMember(t.Context(), tenantID), spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: execution.ID}, 5, 1024)
 	if err != nil || string(out.Data) != "world" || out.Offset != 5 || out.Lost != 0 {
 		t.Fatalf("ReadOutput = (%+v, %v)", out, err)

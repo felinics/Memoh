@@ -19,15 +19,17 @@ const commandCleanupTimeout = 2 * time.Second
 // It does not imply that the target lost output or that the command failed.
 var ErrOutputTruncated = errors.New("workspace: captured output truncated")
 
-// Command describes one PTY script execution. Configure it before starting and
+// Command describes one command execution. Configure it before starting and
 // do not copy it or change its fields while it runs. A failed start consumes it too.
 type Command struct {
 	// DisplayName is an optional public label in execution projections. Do not
 	// include secrets. Use at most 120 Unicode code points and no controls
 	// or line separators. Surrounding whitespace is trimmed.
 	DisplayName string
-	// Script is the shell script executed inside a PTY.
+	// Script is the script text passed to the executor.
 	Script string
+	// TTY runs the command inside a PTY with merged output. See CommandSpec.TTY.
+	TTY bool
 	// Interpreter optionally selects a builtin executor or registered workspace custom script.
 	Interpreter string
 	// Dir requests a working directory in the workspace.
@@ -37,10 +39,15 @@ type Command struct {
 	// Timeout is a process limit requested from the executor.
 	Timeout time.Duration
 	// Stdin supplies input. A reader blocked in Read must be released by its owner.
+	// Without a PTY, the command reads end of file after the reader ends, or at
+	// once when Stdin is nil.
 	Stdin io.Reader
-	// Stdout receives the merged terminal output stream. Nil discards it.
+	// Stdout receives standard output, or all output of a PTY. Nil discards it.
 	// Writers must eventually return from Write, even after cancellation.
 	Stdout io.Writer
+	// Stderr receives standard error. Nil discards it. A PTY has no separate
+	// error stream and does not accept this writer.
+	Stderr io.Writer
 	// MaxCaptureBytes limits the prefix returned by Output.
 	// Zero collects all bytes. Excess bytes are drained, not treated as a write failure.
 	MaxCaptureBytes int64
@@ -76,6 +83,8 @@ type commandIO struct {
 	writing sync.Mutex
 	stdin   io.Reader
 	stdout  io.Writer
+	stderr  io.Writer
+	tty     bool
 }
 
 type streamResult struct {
@@ -114,18 +123,18 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("workspace: process %s with exit code %d", e.TerminationReason, e.ExitCode)
 }
 
-// NewCommand prepares a PTY script execution without contacting the workspace.
+// NewCommand prepares a command without contacting the workspace.
 func NewCommand(exec Executor, script string) *Command {
 	return &Command{executor: exec, Script: script}
 }
 
 // Spawn returns the process directly. The caller owns output, input and
-// waiting. Do not supply Stdin or Stdout here.
+// waiting. Do not supply Stdin, Stdout or Stderr here.
 func (c *Command) Spawn(ctx context.Context) (Process, error) {
 	if err := c.claim(); err != nil {
 		return nil, err
 	}
-	if c.Stdin != nil || c.Stdout != nil {
+	if c.Stdin != nil || c.Stdout != nil || c.Stderr != nil {
 		return nil, errors.New("workspace: Spawn cannot use command I/O")
 	}
 	return c.spawn(ctx)
@@ -143,7 +152,7 @@ func (c *Command) Run(ctx context.Context) error {
 	return c.result.err
 }
 
-// Output collects the merged terminal output stream.
+// Output collects standard output, or all output of a PTY.
 func (c *Command) Output(ctx context.Context) ([]byte, error) {
 	if err := c.claim(); err != nil {
 		return nil, err
@@ -215,13 +224,14 @@ func (c *Command) spawn(ctx context.Context) (Process, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.executor == nil || strings.TrimSpace(c.Script) == "" || c.Timeout < 0 || c.MaxCaptureBytes < 0 {
+	if c.executor == nil || strings.TrimSpace(c.Script) == "" || c.Timeout < 0 || c.MaxCaptureBytes < 0 || (c.TTY && c.Stderr != nil) {
 		return nil, fmt.Errorf("%w: invalid command specification", ErrStartFailed)
 	}
 	p, err := c.executor.Spawn(ctx, CommandSpec{
 		DisplayName: c.DisplayName,
 		Script:      c.Script,
 		Interpreter: c.Interpreter,
+		TTY:         c.TTY,
 		Dir:         c.Dir,
 		Env:         maps.Clone(c.Env),
 		Timeout:     c.Timeout,
@@ -263,7 +273,7 @@ func (c *Command) start(ctx, lifetime context.Context, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	streams := commandIO{stdin: c.Stdin, stdout: stdout}
+	streams := commandIO{stdin: c.Stdin, stdout: stdout, stderr: c.Stderr, tty: c.TTY}
 	c.done = make(chan struct{})
 	go func() {
 		defer close(c.done)
@@ -284,13 +294,11 @@ func (s *commandIO) follow(ctx context.Context, p Process) commandResult {
 	defer func() {
 		stop()
 		s.writing.Lock()
-		s.stdout = nil
+		s.stdout, s.stderr = nil, nil
 		s.writing.Unlock()
 	}()
 	input, output := make(chan streamResult, 1), make(chan streamResult, 1)
-	if s.stdin != nil {
-		go func() { input <- s.copyInput(work, p) }()
-	}
+	go func() { input <- s.copyInput(work, p) }()
 	go func() { output <- s.copyOutput(work, p) }()
 	exit := make(chan commandResult, 1)
 	var outputErr error
@@ -396,17 +404,39 @@ func (s *commandIO) write(ctx context.Context, chunk Output) streamResult {
 	if ctx.Err() != nil {
 		return streamResult{err: ctx.Err()}
 	}
-	if s.stdout == nil || len(chunk.Data) == 0 {
-		return streamResult{}
+	if !ValidSegments(chunk.Segments, len(chunk.Data)) {
+		return streamResult{err: ErrOutputLost}
 	}
-	n, err := s.stdout.Write(chunk.Data)
-	if err == nil && n != len(chunk.Data) {
-		err = io.ErrShortWrite
+	data := chunk.Data
+	for _, segment := range chunk.Segments {
+		part := data[:segment.Length]
+		data = data[segment.Length:]
+		target := s.stdout
+		if segment.Stream == StreamStderr {
+			target = s.stderr
+		}
+		if target == nil {
+			continue
+		}
+		n, err := target.Write(part)
+		if err == nil && n != len(part) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			return streamResult{err: err, local: true}
+		}
 	}
-	return streamResult{err: err, local: err != nil}
+	return streamResult{}
 }
 
 func (s *commandIO) copyInput(ctx context.Context, p Process) streamResult {
+	if s.stdin == nil {
+		if !s.tty {
+			// Nothing had to be delivered. The process outcome stands on its own.
+			_ = p.CloseInput(ctx)
+		}
+		return streamResult{}
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := s.stdin.Read(buf)
@@ -419,10 +449,21 @@ func (s *commandIO) copyInput(ctx context.Context, p Process) streamResult {
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return streamResult{}
+			return s.closeInput(ctx, p)
 		}
 		if err != nil {
 			return streamResult{err: err, local: true}
 		}
 	}
+}
+
+// A command that ended or closed its input first needs no end of file.
+func (s *commandIO) closeInput(ctx context.Context, p Process) streamResult {
+	if s.tty {
+		return streamResult{}
+	}
+	if err := p.CloseInput(ctx); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		return streamResult{err: err}
+	}
+	return streamResult{}
 }

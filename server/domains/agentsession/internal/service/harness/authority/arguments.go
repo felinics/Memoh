@@ -31,6 +31,7 @@ const (
 type StartArgs struct {
 	Script          string
 	Interpreter     string
+	TTY             bool
 	Workdir         string
 	Env             map[string]string
 	Name            string
@@ -73,6 +74,7 @@ type rawStartArgs struct {
 	Interpreter     *string             `json:"interpreter"`
 	Executor        *string             `json:"executor"`
 	Shell           *string             `json:"shell"`
+	TTY             *bool               `json:"tty"`
 	Workdir         *string             `json:"workdir"`
 	Env             *map[string]*string `json:"env"`
 	Name            *string             `json:"name"`
@@ -119,6 +121,7 @@ func ParseStart(raw jsontext.Value) (StartArgs, error) {
 	return StartArgs{
 		Script:          args.Script,
 		Interpreter:     interpreter,
+		TTY:             *args.TTY,
 		Workdir:         strings.TrimSpace(*args.Workdir),
 		Env:             env,
 		Name:            name,
@@ -134,6 +137,7 @@ func decodeRawStartArgs(raw jsontext.Value) (rawStartArgs, error) {
 		Interpreter:     new(string),
 		Executor:        new(string),
 		Shell:           new(string),
+		TTY:             new(bool),
 		Workdir:         new(string),
 		Env:             &defaultEnv,
 		YieldTimeMS:     new(DefaultStartYieldMS),
@@ -165,7 +169,7 @@ func validOptionalString(ptr *string, maxLen int) bool {
 }
 
 func validRawStartNumbers(args rawStartArgs) bool {
-	return args.YieldTimeMS != nil && *args.YieldTimeMS >= 0 &&
+	return args.TTY != nil && args.YieldTimeMS != nil && *args.YieldTimeMS >= 0 &&
 		args.Timeout != nil && *args.Timeout >= 0 &&
 		args.NotifyOnExit != nil &&
 		args.MaxOutputTokens != nil && *args.MaxOutputTokens >= 1

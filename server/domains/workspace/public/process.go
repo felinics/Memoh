@@ -10,6 +10,20 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/public/fileops"
 )
 
+// Sources of output bytes.
+const (
+	// StreamStdout is the separate standard output of a command without a PTY.
+	StreamStdout OutputStream = iota + 1
+	// StreamStderr is the separate standard error of a command without a PTY.
+	StreamStderr
+	// StreamTerminal is merged PTY output.
+	StreamTerminal
+)
+
+// MaxOutputSegments bounds the segments of one Output. A slice that reaches it
+// may end before the available output does.
+const MaxOutputSegments = 1024
+
 var (
 	// ErrWorkspaceOffline means a connection is required but unavailable.
 	ErrWorkspaceOffline = errors.New("workspace: offline")
@@ -33,10 +47,23 @@ var (
 	ErrStartFailed = errors.New("workspace: failed to start")
 )
 
-// Output is one slice of the merged terminal output stream in delivery order.
+// OutputStream identifies the source of output bytes.
+type OutputStream int32
+
+// OutputSegment is a run of consecutive bytes from one source.
+type OutputSegment struct {
+	// Stream is the source of the bytes.
+	Stream OutputStream
+	// Length is a positive byte count.
+	Length int
+}
+
+// Output is one slice of output in arrival order. All streams share one offset.
 type Output struct {
-	// Data holds bytes from the merged terminal output stream.
+	// Data holds output bytes from every stream.
 	Data []byte
+	// Segments split Data by source. Their lengths sum to len(Data).
+	Segments []OutputSegment
 	// Offset identifies the actual starting byte offset of Data.
 	Offset int64
 	// Lost counts missing bytes before this slice when known.
@@ -81,16 +108,22 @@ type Process interface {
 type ProcessControl interface {
 	// SendInput sends bytes once without asserting what the receiving program did.
 	SendInput(context.Context, []byte) error
+	// CloseInput closes standard input once, so the program reads end of file.
+	// A PTY keeps its input open and returns io.ErrClosedPipe.
+	CloseInput(context.Context) error
 	// Kill requests termination. Wait for evidence of the outcome separately.
 	Kill(context.Context) error
 }
 
-// CommandSpec is the captured configuration for one PTY script execution.
+// CommandSpec is the captured configuration for one command execution.
 type CommandSpec struct {
 	// DisplayName is public to history readers. See Command.DisplayName.
 	DisplayName string
-	// Script is the shell script executed inside a PTY.
+	// Script is the script text passed to the executor.
 	Script string
+	// TTY runs the command inside a PTY, which merges its output streams. The
+	// default keeps separate standard streams. Neither mode replaces the other.
+	TTY bool
 	// Interpreter optionally selects a builtin executor or registered workspace custom script.
 	Interpreter string
 	// Dir selects a working directory in the target environment.
@@ -114,6 +147,22 @@ type Executor interface {
 type StartUncertainError struct {
 	// ExecutionID identifies the registered attempt, without conferring permissions.
 	ExecutionID ExecutionID
+}
+
+// ValidSegments reports whether segments split n output bytes completely, with
+// known sources that never mix PTY output with separate streams.
+func ValidSegments(segments []OutputSegment, n int) bool {
+	if len(segments) > MaxOutputSegments {
+		return false
+	}
+	for _, s := range segments {
+		if s.Stream < StreamStdout || s.Stream > StreamTerminal || s.Length <= 0 || s.Length > n ||
+			(s.Stream == StreamTerminal) != (segments[0].Stream == StreamTerminal) {
+			return false
+		}
+		n -= s.Length
+	}
+	return n == 0
 }
 
 // Success reports a known normal exit with status zero.

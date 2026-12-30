@@ -1283,7 +1283,7 @@
   "chat_turn_toolInputEmpty": "（空输入）",
   "chat_turn_toolInputEof": "EOF",
   "chat_turn_toolOutputEof": "已结束",
-  "chat_turn_toolOutputTruncated": "已截断",
+  "chat_turn_toolOutputMore": "还有更多输出",
   "chat_turn_toolOutputLost": "输出已丢失",
   "chat_turn_toolOutputUnavailable": "输出不可用",
   "chat_turn_toolOutputBase64": "Base64",

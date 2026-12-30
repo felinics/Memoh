@@ -163,8 +163,9 @@ func TestHolderPreservesCommandsAndResults(t *testing.T) {
 	}{
 		{holderCall{Payload: holderProbe{}}, holderReply{CLI: true, Environment: public.EnvironmentInfo{Availability: public.Online, OS: "linux", Arch: "arm64", Files: true, Process: true, PTY: true, ProcessInspection: true, OutputHistory: true}}},
 		{holderCall{ActorType: "customer", Payload: holderInput{WriteID: uuid.NewV7(), Data: data}}, holderReply{Outcome: domain.WriteFailed}},
+		{holderCall{ActorType: "customer", Payload: holderInput{WriteID: uuid.NewV7(), CloseStdin: true}}, holderReply{Outcome: domain.WriteOK}},
 		{holderCall{Payload: holderKill{}}, holderReply{}},
-		{holderCall{Payload: holderOutput{Offset: 45, Limit: 6}}, holderReply{Output: domain.OutputChunk{Data: data, Offset: 45, NextOffset: 48, EOF: true}}},
+		{holderCall{Payload: holderOutput{Offset: 45, Limit: 6}}, holderReply{Output: domain.OutputChunk{Data: data, Segments: []public.OutputSegment{{Stream: public.StreamStdout, Length: 1}, {Stream: public.StreamStderr, Length: 2}}, Offset: 45, NextOffset: 48, EOF: true}}},
 	} {
 		t.Run(tc.call.Payload.replyScope(), func(t *testing.T) {
 			tc.call.Access = access
@@ -465,6 +466,9 @@ func TestHolderRequiresMatchingReplyEvenForEmptyOutput(t *testing.T) {
 		{Result: &forwardingv1.Reply_Command{Command: &linkv1.CommandReply{CommandId: call.ID.String()}}},
 		{Result: &forwardingv1.Reply_Command{Command: &linkv1.CommandReply{CommandId: call.ID.String(), Result: &linkv1.CommandReply_Status{Status: linkv1.ReplyStatus_REPLY_STATUS_OK}}}},
 		{Result: &forwardingv1.Reply_Command{Command: &linkv1.CommandReply{CommandId: call.ID.String(), Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{Offset: 7, Data: []byte{1, 2}}}}}},
+		{Result: &forwardingv1.Reply_Command{Command: &linkv1.CommandReply{CommandId: call.ID.String(), Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
+			Offset: 7, Data: []byte{1}, Segments: []*linkv1.OutputSegment{{Stream: linkv1.OutputStream_OUTPUT_STREAM_STDOUT, Length: 2}},
+		}}}}},
 		{Result: &forwardingv1.Reply_Command{Command: &linkv1.CommandReply{CommandId: uuid.NewV7().String(), Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{Offset: 7}}}}},
 		{Result: &forwardingv1.Reply_File{File: &linkv1.FileSystemReply{Id: call.ID.String(), Status: linkv1.FileStatus_FILE_STATUS_OK}}},
 	} {

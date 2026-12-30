@@ -84,7 +84,8 @@ func TestLinkV8CapabilityNegotiation(t *testing.T) {
 		{true, []string{"PTY", "files_v3 ", "other"}, nil},
 		{true, []string{"files_v2", "pty", "cli_v2"}, []string{"pty"}},
 		{true, []string{"files_v3", "pty", "cli_v3"}, []string{"pty", "files_v3", "cli_v3"}},
-		{false, []string{"files_v3", "pty", "cli_v3"}, []string{"files_v3"}},
+		{true, []string{"files_v3", "exec_v1", "pty", "cli_v3"}, []string{"pty", "exec_v1", "files_v3", "cli_v3"}},
+		{false, []string{"files_v3", "exec_v1", "pty", "cli_v3"}, []string{"files_v3"}},
 	} {
 		s := &Service{TerminalsEnabled: tc.terminals}
 		version, got, err := s.negotiateProtocol(uint32(protocolVersion), protocolVersion, tc.offer)
@@ -101,7 +102,7 @@ func TestLinkV8CapabilityNegotiation(t *testing.T) {
 	}
 }
 
-func TestMissingOperationsAndUnnegotiatedPTYNeverReachTheWire(t *testing.T) {
+func TestMissingOperationsAndUnnegotiatedModesNeverReachTheWire(t *testing.T) {
 	t.Parallel()
 	withCommandPeer(t, func(t *testing.T, c *serverConn, commands <-chan *linkv1.Command) {
 		t.Helper()
@@ -115,10 +116,16 @@ func TestMissingOperationsAndUnnegotiatedPTYNeverReachTheWire(t *testing.T) {
 			}
 		}
 		c.caps.SupportsPTY = false
-		if err := c.Spawn(t.Context(), process.SpawnRequest{Script: "echo hi"}); !errors.Is(err, process.ErrNotSent) || len(commands) != 0 {
+		if err := c.Spawn(t.Context(), process.SpawnRequest{Script: "echo hi", TTY: true}); !errors.Is(err, process.ErrNotSent) || len(commands) != 0 {
 			t.Fatal("PTY spawn without negotiated capability reached transport")
 		}
-		c.caps.SupportsPTY = true
+		c.caps.SupportsExec, c.caps.SupportsPTY = false, true
+		for _, tty := range []bool{false, true} {
+			if err := c.Spawn(t.Context(), process.SpawnRequest{Script: "echo hi", TTY: tty}); !errors.Is(err, process.ErrNotSent) || len(commands) != 0 {
+				t.Fatalf("spawn without negotiated modes reached transport with tty=%t", tty)
+			}
+		}
+		c.caps.SupportsExec = true
 		if err := c.Spawn(t.Context(), process.SpawnRequest{}); !errors.Is(err, process.ErrNotSent) || len(commands) != 0 {
 			t.Fatal("empty script reached transport")
 		}
@@ -146,7 +153,7 @@ func TestOnlyExplicitSpawnOKConfirmsStartup(t *testing.T) {
 				cred[0] = 7
 				req := process.SpawnRequest{
 					ExecutionID: domain.NewExecutionID(), BootSequence: 7,
-					Script: "echo hi", Dir: "src", Directories: []string{"a", "b"},
+					Script: "echo hi", TTY: tc.cli, Dir: "src", Directories: []string{"a", "b"},
 					Env: map[string]string{"Z": "1", "A": ""}, TimeoutNanos: 123, ToolProof: cred,
 				}
 				cmd, err := answerCommand(t, c, commands, statusReply(tc.status), func() error { return c.Spawn(t.Context(), req) })
@@ -159,7 +166,7 @@ func TestOnlyExplicitSpawnOKConfirmsStartup(t *testing.T) {
 					wantCred = make([]byte, sha256.Size)
 					wantCred[0] = 7
 				}
-				if !proto.Equal(spec, &linkv1.SpawnSpec{Script: "echo hi", Dir: req.Dir, Directories: req.Directories, Env: []string{"A=", "Z=1"}, TimeoutNanos: 123, ToolCredential: wantCred}) {
+				if !proto.Equal(spec, &linkv1.SpawnSpec{Script: "echo hi", Tty: tc.cli, Dir: req.Dir, Directories: req.Directories, Env: []string{"A=", "Z=1"}, TimeoutNanos: 123, ToolCredential: wantCred}) {
 					t.Fatalf("spawn specification changed: %v", spec)
 				}
 			})
@@ -325,7 +332,9 @@ func TestReadOutputRangeAndExplicitGap(t *testing.T) {
 	withCommandPeer(t, func(t *testing.T, c *serverConn, commands <-chan *linkv1.Command) {
 		t.Helper()
 		req := process.ReadOutputRequest{CredentialID: c.entry.CredentialID, ExecutionID: domain.NewExecutionID(), BootSequence: 7, Offset: 10, Limit: 20}
-		reply := &linkv1.CommandReply{Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{Offset: 15, Data: []byte("tail"), Eof: true}}}
+		reply := &linkv1.CommandReply{Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{Offset: 15, Data: []byte("tail"), Eof: true, Segments: []*linkv1.OutputSegment{
+			{Stream: linkv1.OutputStream_OUTPUT_STREAM_STDERR, Length: 1}, {Stream: linkv1.OutputStream_OUTPUT_STREAM_STDOUT, Length: 3},
+		}}}}
 		var got domain.OutputChunk
 		cmd, err := answerCommand(t, c, commands, reply, func() error {
 			var readErr error
@@ -335,13 +344,49 @@ func TestReadOutputRangeAndExplicitGap(t *testing.T) {
 		if err != nil || cmd.GetReadOutput().GetOffset() != 10 || cmd.GetReadOutput().GetLimit() != 20 {
 			t.Fatalf("read output = (%+v, %v)", got, err)
 		}
-		if got.Offset != 15 || string(got.Data) != "tail" || got.NextOffset != 19 || !got.EOF {
+		if got.Offset != 15 || string(got.Data) != "tail" || got.NextOffset != 19 || !got.EOF ||
+			!slices.Equal(got.Segments, []public.OutputSegment{{Stream: public.StreamStderr, Length: 1}, {Stream: public.StreamStdout, Length: 3}}) {
 			t.Fatalf("unexpected range chunk: %+v", got)
 		}
 		// Reject mismatched boot sequence without touching the wire.
 		req.BootSequence = 6
 		if _, err = c.ReadOutput(t.Context(), req); !errors.Is(err, process.ErrBootChanged) || len(commands) != 0 {
 			t.Fatalf("stale boot read = %v, commands=%d", err, len(commands))
+		}
+	})
+}
+
+func TestReadOutputRequiresCompleteSegments(t *testing.T) {
+	t.Parallel()
+	withCommandPeer(t, func(t *testing.T, c *serverConn, commands <-chan *linkv1.Command) {
+		t.Helper()
+		req := process.ReadOutputRequest{CredentialID: c.entry.CredentialID, ExecutionID: domain.NewExecutionID(), BootSequence: 7, Limit: 20}
+		read := func(segments ...*linkv1.OutputSegment) (domain.OutputChunk, error) {
+			var got domain.OutputChunk
+			reply := &linkv1.CommandReply{Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{Data: []byte("tail"), Segments: segments}}}
+			_, err := answerCommand(t, c, commands, reply, func() error {
+				var readErr error
+				got, readErr = c.ReadOutput(t.Context(), req)
+				return readErr
+			})
+			return got, err
+		}
+		stdout, terminal := linkv1.OutputStream_OUTPUT_STREAM_STDOUT, linkv1.OutputStream_OUTPUT_STREAM_TERMINAL
+		for name, segments := range map[string][]*linkv1.OutputSegment{
+			"missing":  nil,
+			"short":    {{Stream: stdout, Length: 3}},
+			"long":     {{Stream: stdout, Length: 5}},
+			"negative": {{Stream: stdout, Length: 5}, {Stream: stdout, Length: -1}},
+			"unknown":  {{Stream: 9, Length: 4}},
+			"mixed":    {{Stream: stdout, Length: 2}, {Stream: terminal, Length: 2}},
+		} {
+			if got, err := read(segments...); err == nil {
+				t.Errorf("%s segments were accepted: %+v", name, got)
+			}
+		}
+		got, err := read(&linkv1.OutputSegment{Stream: terminal, Length: 4})
+		if err != nil || !slices.Equal(got.Segments, []public.OutputSegment{{Stream: public.StreamTerminal, Length: 4}}) {
+			t.Fatalf("terminal output = %+v, %v", got, err)
 		}
 	})
 }

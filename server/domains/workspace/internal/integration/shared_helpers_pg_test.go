@@ -86,12 +86,12 @@ func spawnMachine(target shared.Route, tenant uuid.UUID, workspace public.Worksp
 	return shared.Machine{
 		Tenant: tenant, Workspace: workspace, Holder: target.Holder,
 		Credential: target.Credential, Start: target.Start, Epoch: target.Epoch,
-		Environment: public.EnvironmentInfo{Availability: public.Online, Process: true, ProcessInspection: true, PTY: pty},
+		Environment: public.EnvironmentInfo{Availability: public.Online, Process: pty, ProcessInspection: true, PTY: pty},
 	}
 }
 
 func (f spawnPeer) ForwardSpawn(ctx context.Context, target shared.Route, workspace public.WorkspaceID, job shared.ForwardedSpawn) (bool, error) {
-	req, err := f.p.svc.PrepareForwardedSpawn(ctx, job, workspace, target, f.p.daemon.pty)
+	req, err := f.p.svc.PrepareForwardedSpawn(ctx, job, workspace, target, process.Boot{SupportsExec: f.p.daemon.pty, SupportsPTY: f.p.daemon.pty})
 	if err != nil {
 		return false, err
 	}
@@ -193,7 +193,7 @@ func linkNewRun(t *testing.T, srv *linkServer, instanceID string) (*linkPeer, ui
 func linkNewRunAnswering(t *testing.T, srv *linkServer, instanceID string, answer func(*linkv1.Command) *linkv1.CommandReply) (*linkPeer, uint64) {
 	t.Helper()
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty", "files_v3", "cli_v3"}
+	p.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 	p.answer = answer
 	p.handshake(t, srv.WorkspaceID, instanceID)
 	welcome := p.next(t).GetWelcome()

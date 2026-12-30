@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"time"
 	"uuid"
@@ -26,19 +27,21 @@ const (
 // WriteStatus is the outcome of Write.
 type WriteStatus int
 
-// Write delivers raw bytes to a live terminal PTY at most once per writeID
-// within this daemon boot.
-func (m *Manager) Write(_ context.Context, executionID string, writeID uuid.UUID, data []byte) (WriteStatus, error) {
+// Write delivers raw bytes to a live execution's input at most once per writeID
+// within this daemon boot. closeInput then closes the input pipe so that the
+// program reads end of file; a PTY has no closable input and refuses the whole
+// write.
+func (m *Manager) Write(_ context.Context, executionID string, writeID uuid.UUID, data []byte, closeInput bool) (WriteStatus, error) {
 	if err := ValidateID(executionID); err != nil {
 		return 0, err
 	}
-	if writeID == uuid.Nil() || len(data) == 0 {
+	if writeID == uuid.Nil() || (len(data) == 0 && !closeInput) {
 		return WriteNotApplied, nil
 	}
 	unlock := m.lock(executionID)
 	m.mu.Lock()
 	t := m.running[executionID]
-	input := t.input()
+	input := t.input(closeInput)
 	m.mu.Unlock()
 	if input == nil {
 		defer unlock()
@@ -56,8 +59,7 @@ func (m *Manager) Write(_ context.Context, executionID string, writeID uuid.UUID
 		if status != 0 {
 			return
 		}
-		n, writeErr := input.Write(data)
-		m.finishWrite(t, writeID, writeErr == nil && n == len(data))
+		m.finishWrite(t, writeID, deliver(input, data, closeInput), closeInput)
 	}()
 	<-started
 	unlock()
@@ -67,13 +69,34 @@ func (m *Manager) Write(_ context.Context, executionID string, writeID uuid.UUID
 	return m.awaitWrite(executionID, writeID, done), nil
 }
 
-func (m *Manager) finishWrite(t *trackedExecution, writeID uuid.UUID, complete bool) {
+// deliver writes all of data and then optionally closes the input. A pipe that
+// accepted no byte before failing has no reader left, so nothing was applied.
+func deliver(input io.WriteCloser, data []byte, closeInput bool) WriteStatus {
+	if len(data) != 0 {
+		n, err := input.Write(data)
+		if _, pipe := input.(*os.File); err != nil && n == 0 && pipe {
+			return WriteNotApplied
+		}
+		if err != nil || n != len(data) {
+			return WriteUnknown
+		}
+	}
+	if closeInput {
+		// The descriptor is released even when Close reports an error. An exited
+		// process may already have closed it.
+		_ = input.Close()
+	}
+	return WriteApplied
+}
+
+func (m *Manager) finishWrite(t *trackedExecution, writeID uuid.UUID, status WriteStatus, closeInput bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t.writing = false
-	if complete {
-		m.writes[t.id][writeID] = WriteApplied
+	if closeInput && status == WriteApplied {
+		t.inputClosed = true
 	}
+	m.writes[t.id][writeID] = status
 }
 
 func (m *Manager) awaitWrite(executionID string, writeID uuid.UUID, done <-chan struct{}) WriteStatus {
@@ -114,9 +137,18 @@ func (m *Manager) admit(executionID string, writeID uuid.UUID, available bool) W
 	return 0
 }
 
-func (t *trackedExecution) input() io.Writer {
-	if t == nil || t.writing || t.p.PTY() == nil {
+func (t *trackedExecution) input(closeInput bool) io.WriteCloser {
+	if t == nil || t.writing || t.inputClosed {
 		return nil
 	}
-	return t.p.PTY()
+	if pty := t.p.PTY(); pty != nil {
+		if closeInput {
+			return nil
+		}
+		return pty
+	}
+	if stdin := t.p.Stdin(); stdin != nil {
+		return stdin
+	}
+	return nil
 }

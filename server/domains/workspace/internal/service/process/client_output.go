@@ -13,8 +13,8 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
-// ReadClientOutput checks the original source before reading the single merged
-// terminal output stream and again before delivering the summary and range together.
+// ReadClientOutput checks the original source before reading the output
+// shared by all streams and again before delivering the summary and range together.
 func (s *Service) ReadClientOutput(ctx context.Context, req sessionpub.ExecutionRequest, intent sessionpub.OutputIntent, verify func(context.Context) error) (sessionpub.OutputResult, error) {
 	var empty sessionpub.OutputResult
 	if intent.Offset < 0 {
@@ -72,10 +72,11 @@ func mapClientRange(ctx context.Context, r sessionpub.ClientOutputRange, chunk p
 	if err == nil {
 		r.Offset = chunk.Offset
 		r.Data = chunk.Data
+		r.Segments = chunk.Segments
 		r.NextOffset = chunk.Offset + int64(len(chunk.Data))
 		r.Lost = chunk.Lost > 0
 		r.EOF = chunk.EOF
-		r.Truncated = !chunk.EOF && int64(len(chunk.Data)) == limit
+		r.Truncated = !chunk.EOF && (int64(len(chunk.Data)) == limit || len(chunk.Segments) == public.MaxOutputSegments)
 		return r, nil
 	}
 	if clientOutputDenied(err) {

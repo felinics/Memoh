@@ -12,8 +12,8 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
-// WriteClientStdin sends verbatim input bytes once to an active execution after
-// consuming the session dispatch claim exactly once before writing.
+// WriteClientStdin sends verbatim input bytes, an end of file, or both once to
+// an active execution after consuming the session dispatch claim exactly once.
 func (s *Service) WriteClientStdin(
 	ctx context.Context,
 	req sessionpub.ExecutionRequest,
@@ -60,6 +60,7 @@ func (s *Service) WriteClientStdin(
 		BootSequence:   rec.BootSequence,
 		WriteID:        writeID,
 		Data:           intent.Data,
+		CloseStdin:     intent.CloseStdin,
 	}
 	writeCtx, cancel := context.WithCancel(ctx)
 	outcome, sendErr := s.writeOnce(writeCtx, writeReq.WithClientAccess(writeCtx, execution.access))

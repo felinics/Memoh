@@ -27,7 +27,9 @@ message Environment {
   string os = 2;
   string arch = 3;
   bool files = 4;
+  // Runs commands with separate standard streams.
   bool process = 5;
+  // Also runs commands inside a PTY when explicitly requested.
   bool pty = 6;
   // Independent capabilities; neither execution nor PTY support implies these.
   bool process_inspection = 7;

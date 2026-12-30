@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -203,10 +204,10 @@ func TestExecutionToolSchemas(t *testing.T) {
 		required   []string
 		properties int
 	}{
-		{domain.PendingCallKindStartExecution, 0, 300000, []string{"script", "name"}, 11},
+		{domain.PendingCallKindStartExecution, 0, 300000, []string{"script", "name"}, 12},
 		{domain.PendingCallKindAwaitEvent, 1, 300000, []string{"message"}, 7},
 		{domain.PendingCallKindReadOutput, 0, 0, []string{"execution_id", "name"}, 4},
-		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "data", "name"}, 3},
+		{domain.PendingCallKindWriteStdin, 0, 0, []string{"execution_id", "name"}, 4},
 		{domain.PendingCallKindStopExecution, 0, 0, []string{"execution_id", "name"}, 2},
 	} {
 		var schema struct {
@@ -236,7 +237,7 @@ func TestExecutionToolSchemas(t *testing.T) {
 			t.Fatalf("%s yield_time_ms schema: %+v", tc.kind, schema)
 		}
 		if tc.kind == domain.PendingCallKindStartExecution {
-			if limit.Default != float64(10000) || schema.Properties["script"].Type != "string" || schema.Properties["env"].Type != "object" ||
+			if limit.Default != float64(10000) || schema.Properties["script"].Type != "string" || schema.Properties["tty"].Type != "boolean" || schema.Properties["tty"].Default != false || schema.Properties["env"].Type != "object" ||
 				schema.Properties["name"].Type != "string" || schema.Properties["name"].MinLength != 1 ||
 				schema.Properties["notify_on_exit"].Type != "boolean" || schema.Properties["notify_on_exit"].Default != true {
 				t.Fatalf("start schema: %+v", schema)
@@ -263,7 +264,7 @@ func TestExecutionToolSchemas(t *testing.T) {
 			continue
 		}
 		if tc.kind == domain.PendingCallKindWriteStdin {
-			if d := schema.Properties["data"]; d.Type != "string" || d.MinLength != 1 || schema.Properties["name"].Type != "string" {
+			if d := schema.Properties["data"]; d.Type != "string" || schema.Properties["close_stdin"].Type != "boolean" || schema.Properties["close_stdin"].Default != false || schema.Properties["name"].Type != "string" {
 				t.Fatalf("write_stdin data schema: %+v", schema)
 			}
 			continue
@@ -413,22 +414,22 @@ func TestExecutionOutputSettlement(t *testing.T) {
 		}
 		// Return a gap (offset+2 > offset) to confirm explicit gap reporting without rejecting it.
 		output := public.ClientOutput{
-			Stdout: public.ClientOutputRange{Data: []byte("é"), Offset: offset + 2, NextOffset: offset + 4, Truncated: true},
+			Stdout: public.ClientOutputRange{Data: []byte("é"), Segments: outputSegment(2), Offset: offset + 2, NextOffset: offset + 4, Truncated: true},
 		}
 		out := prior.withOutput(call, id, public.OutputResult{Execution: result, Output: output}, nil)
 		var report executionReport
 		if json.Unmarshal(out.Output, &report) != nil || out.Validate() != nil || out.IsError != tc.isError || report.TimedOut != tc.timedOut || report.Phase != tc.phase || report.ExecutionID != id || (report.ExitCode == nil) != (tc.exit == nil) || tc.exit != nil && *report.ExitCode != *tc.exit {
 			t.Fatalf("%s: output changed the command verdict", tc.kind)
 		}
-		if report.Stdout == nil || *report.Stdout != (outputRange{Data: "é", Offset: offset + 2, NextOffset: offset + 4, Truncated: true, OriginalTokenCount: 1}) {
-			t.Fatalf("%s: wrong byte offsets or encoding: %+v", tc.kind, report.Stdout)
+		if !reflect.DeepEqual(report.outputReport, outputReport{Stdout: new("é"), Offset: new(offset + 2), NextOffset: new(offset + 4), Lost: true, HasMore: true}) {
+			t.Fatalf("%s: wrong byte offsets or encoding: %+v", tc.kind, report.outputReport)
 		}
 		output = public.ClientOutput{
 			Stdout: public.ClientOutputRange{Offset: offset, NextOffset: offset, Lost: true},
 		}
 		out = prior.withOutput(call, id, public.OutputResult{Execution: result, Output: output}, nil)
 		var missing executionReport
-		if json.Unmarshal(out.Output, &missing) != nil || out.IsError != tc.isError || missing.Error != report.Error || missing.Phase != tc.phase || (missing.ExitCode == nil) != (tc.exit == nil) || tc.exit != nil && *missing.ExitCode != *tc.exit || missing.Stdout == nil || !missing.Stdout.Lost {
+		if json.Unmarshal(out.Output, &missing) != nil || out.IsError != tc.isError || missing.Error != report.Error || missing.Phase != tc.phase || (missing.ExitCode == nil) != (tc.exit == nil) || tc.exit != nil && *missing.ExitCode != *tc.exit || !reflect.DeepEqual(missing.outputReport, outputReport{NextOffset: &offset, Lost: true}) {
 			t.Fatalf("%s: missing range changed the verdict", tc.kind)
 		}
 	}
@@ -440,15 +441,54 @@ func TestExecutionOutputWithNUL(t *testing.T) {
 	call := pendingExecution(domain.PendingCallKindReadOutput, fmt.Sprintf(`{"execution_id":%q,"name":"Read binary output","offset":5}`, id))
 	call.ExecutionID = id.String()
 	result := public.OutputResult{Execution: public.ExecutionResult{ExecutionID: id, Phase: workspace.ExecutionPhaseRunning}, Output: public.ClientOutput{
-		Stdout: public.ClientOutputRange{Data: []byte("a\x00b"), Offset: 5, NextOffset: 8, Truncated: true},
+		Stdout: public.ClientOutputRange{Data: []byte("a\x00b"), Segments: outputSegment(3), Offset: 5, NextOffset: 8, Truncated: true},
 	}}
 	out := executionReport{}.withOutput(call, id, result, nil)
 	var report executionReport
 	if out.IsError || out.Validate() != nil || json.Unmarshal(out.Output, &report) != nil {
 		t.Fatal("could not read output containing a NUL byte")
 	}
-	if report.Stdout == nil || *report.Stdout != (outputRange{Data: "YQBi", Encoding: "base64", Offset: 5, NextOffset: 8, Truncated: true, OriginalTokenCount: 1}) {
+	if !reflect.DeepEqual(report.outputReport, outputReport{Stdout: new("YQBi"), StdoutEncoding: "base64", NextOffset: new(int64(8)), HasMore: true}) {
 		t.Fatal("NUL must be encoded without shifting the raw byte cursor")
+	}
+}
+
+func outputSegment(n int) []workspace.OutputSegment {
+	return []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: n}}
+}
+
+func TestModelOutputSeparatesStreamsUnderOneCursor(t *testing.T) {
+	t.Parallel()
+	mixed := public.ClientOutputRange{
+		Data: []byte("a\xe4\xbdE1\xa0bE2"), Offset: 5, NextOffset: 14, EOF: true,
+		Segments: []workspace.OutputSegment{
+			{Stream: workspace.StreamStdout, Length: 3},
+			{Stream: workspace.StreamStderr, Length: 2},
+			{Stream: workspace.StreamStdout, Length: 2},
+			{Stream: workspace.StreamStderr, Length: 2},
+		},
+	}
+	out, err := json.Marshal(modelOutput(mixed, 5, 100))
+	if want := `{"next_offset":14,"eof":true,"stdout":"a你b","stderr":"E1E2"}`; err != nil || string(out) != want {
+		t.Fatalf("mixed output = %s, %v, want %s", out, err, want)
+	}
+	merged := public.ClientOutputRange{Data: []byte("pty"), NextOffset: 3, Segments: []workspace.OutputSegment{{Stream: workspace.StreamTerminal, Length: 3}}}
+	if got := modelOutput(merged, 0, 100); !reflect.DeepEqual(got, outputReport{Stdout: new("pty"), NextOffset: new(int64(3))}) {
+		t.Fatalf("PTY output = %+v", got)
+	}
+	if got := modelOutput(public.ClientOutputRange{Offset: 3, NextOffset: 3, EOF: true}, 3, 100); !reflect.DeepEqual(got, outputReport{Stdout: new(""), NextOffset: new(int64(3)), EOF: true}) {
+		t.Fatalf("empty output = %+v", got)
+	}
+	binary := public.ClientOutputRange{Data: []byte("a\xff"), NextOffset: 2, Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 1}, {Stream: workspace.StreamStderr, Length: 1}}}
+	if got := modelOutput(binary, 0, 100); *got.Stdout != "a" || got.StdoutEncoding != "" || got.Stderr != "/w==" || got.StderrEncoding != "base64" {
+		t.Fatalf("binary stderr = %+v", got)
+	}
+
+	noisy := public.ClientOutputRange{Data: []byte(strings.Repeat("o", 4000) + "fatal: boom"), NextOffset: 4011, Segments: []workspace.OutputSegment{
+		{Stream: workspace.StreamStdout, Length: 4000}, {Stream: workspace.StreamStderr, Length: 11},
+	}}
+	if got := modelOutput(noisy, 0, 100); !strings.Contains(*got.Stdout, "tokens truncated...") || got.Stderr != "fatal: boom" || got.HasMore {
+		t.Fatalf("a noisy stdout hid stderr or reported unread output: %+v", got)
 	}
 }
 
@@ -459,13 +499,9 @@ func TestTruncateOutputToTokenBudgetPreservesHeadTailAndUTF8(t *testing.T) {
 	tail := strings.Repeat("界", 100) + "_TAIL_ERROR_LINE"
 	raw := []byte(head + middle + tail)
 
-	out, origTokens, truncated := truncateOutputToTokenBudget(raw, 40) // 160-byte budget
-	if !truncated {
+	out := truncateOutputToTokenBudget(raw, 40) // 160-byte budget
+	if len(out) >= len(raw) {
 		t.Fatal("expected output exceeding token budget to be truncated")
-	}
-	wantOrigTokens := (int64(len(raw)) + 3) / 4
-	if origTokens != wantOrigTokens {
-		t.Fatalf("origTokens = %d, want %d", origTokens, wantOrigTokens)
 	}
 	if !strings.HasPrefix(out, "HEAD_START_") {
 		t.Fatalf("expected head preserved, got %q", out)
@@ -480,9 +516,8 @@ func TestTruncateOutputToTokenBudgetPreservesHeadTailAndUTF8(t *testing.T) {
 		t.Fatalf("truncated output broke UTF-8 boundary: %q", out)
 	}
 
-	exact, exactTokens, exactTrunc := truncateOutputToTokenBudget([]byte("hello world"), 100)
-	if exactTrunc || exact != "hello world" || exactTokens != 3 {
-		t.Fatalf("unexpected within-budget result: %q, %d, %v", exact, exactTokens, exactTrunc)
+	if exact := truncateOutputToTokenBudget([]byte("hello world"), 100); exact != "hello world" {
+		t.Fatalf("unexpected within-budget result: %q", exact)
 	}
 }
 
@@ -511,7 +546,7 @@ func TestExecutionOutputRejectsInvalidEvidence(t *testing.T) {
 	prior := executionReport{ExecutionID: id, Phase: workspace.ExecutionPhaseRunning, TimedOut: true}
 	late := public.OutputResult{
 		Execution: public.ExecutionResult{ExecutionID: id, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32)},
-		Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("private"), NextOffset: 7}},
+		Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("private"), Segments: outputSegment(7), NextOffset: 7}},
 	}
 	if out := prior.withOutput(call, id, late, errors.New("revoked")); !out.IsError || !slices.Equal(out.Output, unavailableExecution().toolResult().Output) {
 		t.Fatal("a failed read disclosed a late result or the earlier observation")
@@ -552,7 +587,7 @@ func TestExecutionReadRejectsUnverifiedOutput(t *testing.T) {
 	if _, again := reserveExecution(call, time.Now()); again {
 		t.Fatal("reserved read accepted twice")
 	}
-	stdout := public.ClientOutputRange{Data: []byte("private"), Offset: 4, NextOffset: 11}
+	stdout := public.ClientOutputRange{Data: []byte("private"), Segments: outputSegment(7), Offset: 4, NextOffset: 11}
 	page := public.ClientOutput{Stdout: stdout}
 	large := make([]byte, public.MaxClientOutputBytes+1)
 	for _, tc := range []struct {
@@ -565,7 +600,7 @@ func TestExecutionReadRejectsUnverifiedOutput(t *testing.T) {
 		{"wrong attempt", workspace.NewExecutionID(), page, nil},
 		{"missing range", id, public.ClientOutput{}, nil},
 		{"rewound offset", id, public.ClientOutput{Stdout: public.ClientOutputRange{Offset: 3, NextOffset: 3}}, nil},
-		{"oversized", id, public.ClientOutput{Stdout: public.ClientOutputRange{Offset: 4, NextOffset: 4 + int64(len(large)), Data: large}}, nil},
+		{"oversized", id, public.ClientOutput{Stdout: public.ClientOutputRange{Offset: 4, NextOffset: 4 + int64(len(large)), Data: large, Segments: outputSegment(len(large))}}, nil},
 	} {
 		result := public.OutputResult{
 			Execution: public.ExecutionResult{ExecutionID: tc.execution, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32)},

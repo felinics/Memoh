@@ -50,7 +50,7 @@ type KillRequest struct {
 	BootSequence uint64
 }
 
-// WriteRequest is one attempt to write UTF-8 or raw bytes to terminal input.
+// WriteRequest is one attempt to write UTF-8 or raw bytes to an execution's input.
 type WriteRequest struct {
 	client         *clientGrant[writeBinding]
 	AccessRevision int64
@@ -61,6 +61,8 @@ type WriteRequest struct {
 	BootSequence   uint64
 	WriteID        uuid.UUID
 	Data           []byte
+	// CloseStdin closes the input pipe after Data. A PTY rejects the request.
+	CloseStdin bool
 }
 
 // The grant snapshots the bytes as well as the destination and dispatch ID.
@@ -71,9 +73,10 @@ type writeBinding struct {
 	boot       uint64
 	writeID    uuid.UUID
 	data       string
+	closeStdin bool
 }
 
-// ReadOutputRequest addresses bytes in the merged terminal output stream.
+// ReadOutputRequest addresses bytes in the output shared by all streams.
 type ReadOutputRequest struct {
 	client       *clientGrant[ReadOutputRequest]
 	BootSequence uint64
@@ -95,10 +98,12 @@ type clientGrant[T comparable] struct {
 
 // Boot identifies the daemon run behind the current route.
 type Boot struct {
-	Holder      uuid.UUID
-	Epoch       uint64
-	SupportsPTY bool
-	SupportsCLI bool
+	Holder uuid.UUID
+	Epoch  uint64
+	// SupportsExec means the daemon runs commands in an explicitly selected mode.
+	SupportsExec bool
+	SupportsPTY  bool
+	SupportsCLI  bool
 	// Interpreters is a comma-separated list of detected builtin executors (kept comparable for value-type Boot).
 	Interpreters string
 	Sequence     uint64
@@ -106,7 +111,7 @@ type Boot struct {
 }
 
 // Daemon resolves the current daemon boot, dispatches commands, and reads
-// daemon-held terminal output slices over the daemon link.
+// daemon-held output slices over the daemon link.
 type Daemon interface {
 	Forwarding() bool
 	CurrentBoot(context.Context, uuid.UUID, public.WorkspaceID) (Boot, error)
@@ -136,6 +141,11 @@ func (b Boot) InterpreterList() []string {
 		}
 	}
 	return out
+}
+
+// supportsMode reports whether the daemon runs commands in the requested mode.
+func (b Boot) supportsMode(tty bool) bool {
+	return b.SupportsExec && (!tty || b.SupportsPTY)
 }
 
 func (g *clientGrant[T]) check(req T, tenant uuid.UUID) (shared.ForwardAccess, bool) {
@@ -171,7 +181,7 @@ func (r WriteRequest) ClientAccess() (shared.ForwardAccess, bool) {
 }
 
 func (r WriteRequest) binding() writeBinding {
-	return writeBinding{r.CredentialID, r.WorkspaceID, r.ExecutionID, r.BootSequence, r.WriteID, string(r.Data)}
+	return writeBinding{r.CredentialID, r.WorkspaceID, r.ExecutionID, r.BootSequence, r.WriteID, string(r.Data), r.CloseStdin}
 }
 
 // WithClientAccess binds a committed stop to the lifetime of its notice.

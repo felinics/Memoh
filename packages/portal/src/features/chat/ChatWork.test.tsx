@@ -290,7 +290,8 @@ it.each([
       phase,
       exit_code: 0,
       signal: 'SIGTERM',
-      stdout: { data: 'captured stdout', offset: 0, next_offset: 15, eof: false },
+      stdout: 'captured stdout',
+      next_offset: 15,
     }),
     isError: phase === 'outcome_unknown',
   });
@@ -607,14 +608,17 @@ it('falls back to command preview when spawn_script omits name/title and expands
       env: { CI: '1' },
       workdir: '/repo/app',
       shell: 'zsh',
+      tty: false,
       yield_time_ms: 5000,
     }),
     resultJson: JSON.stringify({
       execution_id: executionId,
       phase: 'finished',
       exit_code: 0,
-      stdout: { data: 'all tests passed\n', offset: 0, next_offset: 17, eof: true },
-      stderr: { data: 'warn: cache miss\n', offset: 0, next_offset: 16, eof: true },
+      stdout: 'all tests passed\n',
+      stderr: 'warn: cache miss\n',
+      next_offset: 34,
+      eof: true,
     }),
   });
   render(<ToolRow tool={tool} />);
@@ -629,8 +633,37 @@ it('falls back to command preview when spawn_script omits name/title and expands
   expect(screen.getByText('CI=1')).toBeTruthy();
   expect(screen.getByText(/all tests passed/)).toBeTruthy();
   expect(screen.getByText(/warn: cache miss/)).toBeTruthy();
-  expect(screen.getByText(/Offset 0 → 17 · EOF/)).toBeTruthy();
-  expect(screen.getByText(/Offset 0 → 16 · EOF/)).toBeTruthy();
+  expect(screen.getByText(/Offset 0 → 34 · EOF/)).toBeTruthy();
+});
+
+it('shows where a continued read starts and why output is missing', () => {
+  const read = (report: object) =>
+    create(ChatToolSchema, {
+      name: 'read_output',
+      argumentsJson: JSON.stringify({ execution_id: executionId, offset: 12 }),
+      resultJson: JSON.stringify({ execution_id: executionId, phase: 'running', ...report }),
+    });
+  const { rerender } = render(<ToolRow tool={read({ stdout: 'chunk-2', next_offset: 19, has_more: true })} />);
+  fireEvent.click(screen.getByRole('button', { name: /Read output/ }));
+  expect(screen.getByText('chunk-2')).toBeTruthy();
+  expect(screen.getByText('Offset 12 → 19 · More output available')).toBeTruthy();
+  rerender(
+    <ToolRow tool={read({ stdout: '/w==', stdout_encoding: 'base64', offset: 40, next_offset: 41, lost: true })} />,
+  );
+  expect(screen.getByText('Offset 40 → 41 · Output lost · Base64')).toBeTruthy();
+  rerender(<ToolRow tool={read({ next_offset: 12, unavailable: true })} />);
+  expect(screen.getByText('Offset 12 → 12 · Output unavailable')).toBeTruthy();
+});
+
+it('shows a write_stdin call that only ends the input', () => {
+  const tool = create(ChatToolSchema, {
+    name: 'write_stdin',
+    argumentsJson: JSON.stringify({ execution_id: executionId, name: 'Finish input', close_stdin: true }),
+    resultJson: JSON.stringify({ execution_id: executionId, outcome: 'ok' }),
+  });
+  render(<ToolRow tool={tool} />);
+  fireEvent.click(screen.getByRole('button', { name: /Finish input/ }));
+  expect(screen.getByText(/eof=true/)).toBeTruthy();
 });
 
 it('renders apply_patch summary with file name, diff stats, expandable patch lines, and respects streaming HistoryOnlyArguments', () => {
@@ -678,13 +711,15 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
     resultJson: JSON.stringify({
       execution_id: executionId,
       phase: 'running',
-      stdout: { data: 'chunk-2', offset: 12, next_offset: 19, truncated: true },
+      stdout: 'chunk-2',
+      next_offset: 19,
+      has_more: true,
     }),
   });
   const { unmount } = render(<ToolRow tool={readTool} />);
   fireEvent.click(screen.getByRole('button', { name: /Read output/ }));
   expect(screen.getByText('chunk-2')).toBeTruthy();
-  expect(screen.getByText(/Offset 12 → 19 · Truncated/)).toBeTruthy();
+  expect(screen.getByText(/Offset 12 → 19 · More output available/)).toBeTruthy();
   unmount();
 
   const writeTool = create(ChatToolSchema, {

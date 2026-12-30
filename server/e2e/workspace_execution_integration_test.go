@@ -47,7 +47,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 	f.runToEnd(t, daemon, "true")
 	ctx, ws := f.openExecutionWorkspace(t, 30*time.Second)
 	t.Run("bounded capture preserves exit and history", func(t *testing.T) {
-		cmd := ws.Command("stty raw -echo; printf prefix; head -c 180000 /dev/zero; printf end; exit 9")
+		cmd := ws.Command("printf prefix; head -c 180000 /dev/zero; printf end; exit 9")
 		cmd.MaxCaptureBytes = 6
 		data, runErr := cmd.Output(ctx)
 		exit, ok := errors.AsType[*workspace.ExitError](runErr)
@@ -60,7 +60,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 		}
 	})
 	t.Run("target execution timeout", func(t *testing.T) {
-		cmd := ws.Command("stty -opost; printf ready; exec sleep 15")
+		cmd := ws.Command("printf ready; exec sleep 15")
 		cmd.Timeout = 500 * time.Millisecond
 		data, runErr := cmd.Output(ctx)
 		exit, ok := errors.AsType[*workspace.ExitError](runErr)
@@ -128,12 +128,15 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 	})
 	t.Run("pty input modes and history", func(t *testing.T) {
 		cmd := ws.Command(`stty -echo; IFS= read -r line; printf '%s' "$line"`)
+		cmd.TTY = true
 		cmd.Stdin = strings.NewReader("from reader\n")
 		copied, runErr := cmd.Output(ctx)
 		if runErr != nil || string(copied) != "from reader" {
 			t.Fatalf("copied input %q: %v", copied, runErr)
 		}
-		p, startErr := ws.Command(`stty -echo -opost; printf 'R'; IFS= read -r a; IFS= read -r b; printf '%s-%s' "$a" "$b"; printf done >&2; exit 5`).Spawn(ctx)
+		cmd = ws.Command(`stty -echo -opost; printf 'R'; IFS= read -r a; IFS= read -r b; printf '%s-%s' "$a" "$b"; printf done >&2; exit 5`)
+		cmd.TTY = true
+		p, startErr := cmd.Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
 		}
@@ -176,15 +179,25 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 			}
 		}
 	})
-	t.Run("nonzero exit and merged output", func(t *testing.T) {
-		out, runErr := ws.Command("stty -opost; printf abc; printf xyz >&2; exit 17").Output(ctx)
+	t.Run("pipes separate streams and end input by default", func(t *testing.T) {
+		cmd := ws.Command(`if test -t 0 || test -t 1 || test -t 2; then exit 90; fi; cat; printf err >&2`)
+		var stdout, stderr strings.Builder
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader("until EOF"), &stdout, &stderr
+		if runErr := cmd.Run(ctx); runErr != nil || stdout.String() != "until EOF" || stderr.String() != "err" {
+			t.Fatalf("stdout %q, stderr %q, %v", stdout.String(), stderr.String(), runErr)
+		}
+	})
+	t.Run("nonzero exit and merged PTY output", func(t *testing.T) {
+		cmd := ws.Command("stty -opost; printf abc; printf xyz >&2; exit 17")
+		cmd.TTY = true
+		out, runErr := cmd.Output(ctx)
 		exit, ok := errors.AsType[*workspace.ExitError](runErr)
 		if !ok || exit.ExitCode != 17 || len(out) != 6 || !strings.Contains(string(out), "abc") || !strings.Contains(string(out), "xyz") {
 			t.Fatalf("merged output %q, exit %v", out, runErr)
 		}
 	})
 	t.Run("resume after canceled wait", func(t *testing.T) {
-		p, startErr := ws.Command("stty -opost; printf first; sleep 0.3; printf second; exit 9").Spawn(ctx)
+		p, startErr := ws.Command("printf first; sleep 0.3; printf second; exit 9").Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
 		}
@@ -221,6 +234,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 	})
 	t.Run("fixed 24x80 interactive input", func(t *testing.T) {
 		cmd := ws.Command(`stty -echo -opost; printf 'ready'; IFS= read -r reply; printf '%s ' "$reply"; stty size`)
+		cmd.TTY = true
 		p, startErr := cmd.Spawn(ctx)
 		if startErr != nil {
 			t.Fatal(startErr)
@@ -478,6 +492,7 @@ func TestMemohdExecutionIDAcrossRPCAndWorkspaceAPI(t *testing.T) {
 	d := f.startAt(t, f.app.Public.URL, "--workdir", dir)
 	started := f.createWhenOnline(t, d, &workspacev1.SpawnProcessRequest{
 		WorkspaceId: f.workspaceID,
+		Tty:         true,
 		Script:      `stty -echo -opost; printf x >> starts; printf '%s' "$PREFIX"; IFS= read -r line; printf '%s' "$line"; exit 13`,
 		Env:         map[string]string{"PREFIX": "out:"},
 	})
@@ -590,6 +605,7 @@ func checkProcessResume(t *testing.T, f *memohdFixture, hints <-chan workspace.P
 	d := f.startAt(t, f.app.Public.URL, "--workdir", dir)
 	started := f.createWhenOnline(t, d, &workspacev1.SpawnProcessRequest{
 		WorkspaceId: f.workspaceID,
+		Tty:         true,
 		Script:      `stty -echo -opost; printf x >> starts; printf first; IFS= read -r _; printf second; printf tail >&2; exit 17`,
 	})
 	executionID := requireExecutionID(t, started.GetExecutionId())

@@ -29,7 +29,7 @@ func newRevisionLink(t *testing.T, path string) *revisionLink {
 	}
 	if path == "forwarded" {
 		f.server, f.caller, _ = remoteOperations(t, func(p *linkPeer) {
-			p.capabilities, p.answer = []string{"pty"}, answer
+			p.capabilities, p.answer = []string{"pty", "exec_v1"}, answer
 		})
 	} else {
 		srv := newLinkServer(t)
@@ -81,7 +81,7 @@ func TestTerminalInputKeepsOpeningRevision(t *testing.T) {
 			if err = old.SendInput(ctx, []byte("still old")); !errors.Is(err, public.ErrWorkspaceRestarted) {
 				t.Fatal("a rejected handle acquired the new revision", err)
 			}
-			f.rejectAfterReenable(t, "unary input", func() error { return f.caller.SendInput(ctx, key, []byte("old")) })
+			f.rejectAfterReenable(t, "unary input", func() error { return f.caller.SendInput(ctx, key, []byte("old"), false) })
 			fresh := attachProcess(ctx, t, f.caller, record, 0)
 			if err = fresh.SendInput(ctx, []byte("new")); err != nil || f.sent.Load() != 1 {
 				t.Fatal("reopened terminal did not write exactly once", err)

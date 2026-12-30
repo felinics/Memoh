@@ -311,6 +311,8 @@ export class TerminalSession {
         {
           workspaceId: this.workspaceId,
           script: input.script,
+          // This view renders one interactive terminal.
+          tty: true,
           ...(input.dir ? { dir: input.dir } : {}),
           ...(input.env ? { env: input.env } : {}),
           ...(input.displayName ? { displayName: input.displayName } : {}),

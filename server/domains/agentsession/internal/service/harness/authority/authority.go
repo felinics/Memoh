@@ -463,6 +463,7 @@ func (v verifiedInvocation) start() (public.StartIntent, error) {
 		ActorID:     v.owner.ActorID,
 		Script:      args.Script,
 		Interpreter: args.Interpreter,
+		TTY:         args.TTY,
 		Env:         args.Env,
 		Directory:   dir,
 		DisplayName: args.Name,
@@ -477,7 +478,7 @@ func (v verifiedInvocation) input() (public.InputIntent, error) {
 	if err != nil || args.ExecutionID != v.call.ExecutionID {
 		return public.InputIntent{}, denied()
 	}
-	return public.InputIntent{ActorID: v.owner.ActorID, Data: []byte(args.Data)}, nil
+	return public.InputIntent{ActorID: v.owner.ActorID, Data: []byte(args.Data), CloseStdin: args.CloseStdin}, nil
 }
 
 func (v verifiedInvocation) inspect() (uuid.UUID, error) {

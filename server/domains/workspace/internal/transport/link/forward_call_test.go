@@ -147,7 +147,7 @@ func TestHolderRejectsInputOutsideOriginalInitiator(t *testing.T) {
 		ActorType: execution.InitiatorType,
 		Execution: execution.ID, ProcessBoot: 1,
 	}
-	c := &serverConn{caps: connections.Capabilities{SupportsPTY: true}}
+	c := &serverConn{caps: connections.Capabilities{SupportsExec: true, SupportsPTY: true}}
 	for name, target := range map[string]domain.Execution{
 		"another member": {ID: execution.ID, BootSequence: 1, Initiator: uuid.NewV7(), InitiatorType: execution.InitiatorType},
 		"wrong type":     {ID: execution.ID, BootSequence: 1, Initiator: execution.Initiator, InitiatorType: "machine"},

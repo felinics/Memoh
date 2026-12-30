@@ -243,7 +243,7 @@ func testHolderDropsReply(t *testing.T, wait *deliveryMemberWait) {
 	}
 	forward := f.terminalForwarder(routes)
 	holder, peer, _ := startTerminalHolder(t, f, ws, routes, forward)
-	guest := holder.connect(t, "shell", []string{"pty", "files_v3"})
+	guest := holder.connect(t, "shell", []string{"pty", "exec_v1", "files_v3"})
 	execution, _ := linkCommand(t, guest, func() (domain.Execution, error) {
 		return holder.Launch(ctx, process.LaunchInput{
 			TenantID: tenant, WorkspaceID: id, ExecutionID: domain.NewExecutionID(), Script: "cat",

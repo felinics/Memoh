@@ -140,6 +140,7 @@ func TestSpawnReadWriteExitAndSingleFinalEvent(t *testing.T) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      `echo x >> "` + marker + `"; stty -echo; printf 'ready\n'; read -r name; printf 'hi:%s' "$name"; exit 7`,
 	}
 	res, err := m.Spawn(t.Context(), req)
@@ -157,7 +158,7 @@ func TestSpawnReadWriteExitAndSingleFinalEvent(t *testing.T) {
 	}) {
 		t.Fatal("script did not disable echo before input")
 	}
-	status, err := m.Write(t.Context(), req.ExecutionID, uuid.NewV7(), []byte("Ada\n"))
+	status, err := m.Write(t.Context(), req.ExecutionID, uuid.NewV7(), []byte("Ada\n"), false)
 	if err != nil || status != execution.WriteApplied {
 		t.Fatalf("Write = (%v, %v)", status, err)
 	}
@@ -203,7 +204,7 @@ func TestKillUnstartedEmitsCanceledOnceOnlyForCurrentBoot(t *testing.T) {
 	if events.count("exec_cancel") != 1 {
 		t.Fatal("repeated kill emitted a second canceled event")
 	}
-	res, err := m.Spawn(t.Context(), execution.Request{ExecutionID: "exec_cancel", StartSeq: 1, Script: "exit 0"})
+	res, err := m.Spawn(t.Context(), execution.Request{ExecutionID: "exec_cancel", StartSeq: 1, TTY: true, Script: "exit 0"})
 	if err != nil || res.Status != execution.SpawnFinal {
 		t.Fatalf("spawn after kill = (%+v, %v), want SpawnFinal", res, err)
 	}
@@ -216,6 +217,7 @@ func TestStartFailureFencesExecutionAndEmitsOnce(t *testing.T) {
 		ExecutionID:      "exec_bad_dir",
 		StartSeq:         1,
 		InvalidDirectory: true,
+		TTY:              true,
 		Script:           "exit 0",
 	}
 	res, err := m.Spawn(t.Context(), req)
@@ -257,7 +259,7 @@ func TestSpawnReservesLastSlotUntilStartFails(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.Spawn(ctx, execution.Request{ExecutionID: "exec_last", StartSeq: 1, Script: "exit 0"})
+		_, err := m.Spawn(ctx, execution.Request{ExecutionID: "exec_last", StartSeq: 1, TTY: true, Script: "exit 0"})
 		done <- err
 	}()
 	select {
@@ -267,7 +269,7 @@ func TestSpawnReservesLastSlotUntilStartFails(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	req := execution.Request{ExecutionID: "exec_extra", StartSeq: 1, Script: "exit 0"}
+	req := execution.Request{ExecutionID: "exec_extra", StartSeq: 1, TTY: true, Script: "exit 0"}
 	_, overflow := m.Spawn(ctx, req)
 	close(release)
 	if err := <-done; err != nil || overflow == nil || starts.Load() != 1 {
@@ -295,7 +297,7 @@ func TestLiveCapAndFinishedRetentionEviction(t *testing.T) {
 		dummy[i] = fmt.Sprintf("exec_cap_%03d", i)
 	}
 	execution.SeedRunningForCap(m, dummy)
-	if _, err := m.Spawn(t.Context(), execution.Request{ExecutionID: "exec_cap_overflow", StartSeq: 1, Script: "exit 0"}); err == nil {
+	if _, err := m.Spawn(t.Context(), execution.Request{ExecutionID: "exec_cap_overflow", StartSeq: 1, TTY: true, Script: "exit 0"}); err == nil {
 		t.Fatal("accepted 513th concurrent live execution")
 	}
 	execution.ClearSeeded(m, dummy)
@@ -352,6 +354,7 @@ func TestTimeoutAndDrainLifecycle(t *testing.T) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      "exec sleep 60",
 		Timeout:     250 * time.Millisecond,
 	})
@@ -383,6 +386,7 @@ func TestTimeoutAndDrainLifecycle(t *testing.T) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      "sleep 0.2; printf ok",
 	}); err != nil {
 		t.Fatal(err)

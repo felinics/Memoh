@@ -6,6 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 import "memoh/workspace/link/v1/filesystem.proto";
 import "memoh/workspace/v1/execution.proto";
+import "memoh/workspace/v1/process.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1;operationsv1";
 
@@ -93,7 +94,7 @@ message ExecutionSummary {
   string signal = 3;
 }
 
-// Merged terminal output range, even when empty or unavailable.
+// Output range across every stream, even when empty or unavailable.
 message ClientOutput {
   reserved 2;
   reserved "stderr";
@@ -109,6 +110,8 @@ message ClientOutputRange {
   bool truncated = 5;
   bool lost = 6;
   bool unavailable = 7;
+  // Splits data into consecutive runs by source. Lengths sum to the length of data.
+  repeated memoh.workspace.v1.OutputSegment segments = 8;
 }
 
 // Echo the complete target. Distinct field numbers and names prevent binary

@@ -849,6 +849,7 @@ describe('Workspace terminal', () => {
         {
           workspaceId: machine.id,
           script: 'echo ok',
+          tty: true,
           dir: 'src/app',
           env: { FOO: 'bar=baz', EMPTY: '' },
           ...(name.trim() ? { displayName: name.trim() } : {}),

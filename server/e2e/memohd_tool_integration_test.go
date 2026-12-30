@@ -114,7 +114,8 @@ rc=0
 MEMOHD_TOOL_SOCKET= memoh tool list || rc=$?
 test "$rc" -eq 69
 exec memoh ask list`)
-	cmd.Env = env
+	// The diagnostic goes to stderr. A PTY merges it into the captured output.
+	cmd.Env, cmd.TTY = env, true
 	out, err := cmd.Output(ctx)
 	exit, ok := errors.AsType[*ws.ExitError](err)
 	if !ok || exit.ExitCode != clikit.ExitUnavailable || len(out) == 0 {
@@ -137,6 +138,7 @@ func (f *memohdFixture) checkToolTerminal(t *testing.T, daemon *workspaceTestPro
 	memberProcs := workspacev1connect.NewProcessControlServiceClient(rpckit.NewClient(peer.Client, f.app.Public.URL))
 	asMember := harness.BrowserTenantContext(t.Context(), peer, f.tenant)
 	pty := f.createWhenOnline(t, daemon, &pb.SpawnProcessRequest{
+		Tty:         true,
 		WorkspaceId: f.workspaceID, Env: env, TimeoutNanos: int64(memohdTimeout),
 		Script: `stty -echo; memoh tool list --json; IFS= read -r arg; exec memoh tool "$arg"`,
 	})
@@ -227,7 +229,7 @@ memoh tool "$command" --json
 read -r revoked <&3
 exec memoh tool list`
 	started, err := control.SpawnProcess(ctx, &pb.SpawnProcessRequest{
-		WorkspaceId: f.workspaceID, Script: script, TimeoutNanos: int64(memohdTimeout),
+		WorkspaceId: f.workspaceID, Script: script, Tty: true, TimeoutNanos: int64(memohdTimeout),
 	})
 	id := harness.Must(t, started, err).GetProcess().GetExecutionId()
 	if started.GetOutcome() != pb.OperationOutcome_OPERATION_OUTCOME_OK || id == "" || !started.GetProcess().GetCanInput() {

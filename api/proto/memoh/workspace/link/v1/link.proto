@@ -43,13 +43,15 @@ service LinkService {
 
 // Identity lookup and handshake must both select version 8. Reject missing
 // or inverted bounds and ranges that exclude it before Hello or event delivery.
-// Replies select only optional capabilities supported by both peers ("pty",
-// "files_v3", "cli_v3"). An empty list enables no optional capabilities.
+// Replies select only optional capabilities supported by both peers ("exec_v1",
+// "pty", "files_v3", "cli_v3"). An empty list enables no optional capabilities.
+// Every spawn requires "exec_v1": explicit pipe or PTY mode, output segments by
+// stream, and closing standard input. A PTY spawn also requires "pty".
 enum ProtocolVersion {
   PROTOCOL_VERSION_UNSPECIFIED = 0;
   reserved 1 to 7;
   reserved "PROTOCOL_VERSION_WAIT_FOR_VIEWER", "PROTOCOL_VERSION_SINGLE_CONTROLLER", "PROTOCOL_VERSION_EXECUTION_ID";
-  // Single-script PTY terminals with bounded in-memory output slices, single-shot
+  // Single-script executions with bounded in-memory output slices, single-shot
   // final events, and daemon-held restricted tool credentials.
   PROTOCOL_VERSION_TERMINAL = 8;
 }
@@ -191,13 +193,16 @@ message SpawnSpec {
   repeated string directories = 4;
   // Relative to process release, independent of the link lifetime. Zero disables.
   int64 timeout_nanos = 5;
-  // Shell script executed inside a PTY at the fixed initial 24x80 size.
+  // Script passed to the interpreter. Required.
   string script = 7;
-  // Optional server-generated restricted tool credential for this terminal.
+  // Optional server-generated restricted tool credential for this execution.
   // Keep in daemon memory only; supported only with the negotiated "cli_v3" capability.
   bytes tool_credential = 8;
   // Optional interpreter name (e.g. bash, zsh, sh, python, node, pwsh, cmd).
   string interpreter = 9;
+  // False runs with separate stdin, stdout and stderr pipes. True runs inside a
+  // PTY at the fixed initial 24x80 size. Never substitute one mode for the other.
+  bool tty = 10;
 }
 
 message SpawnCommand {
@@ -220,7 +225,11 @@ message WriteStdinCommand {
   reserved "controller_id";
   // A daemon run applies a write UUID at most once.
   string write_id = 1;
+  // May be empty only when close_stdin is set.
   bytes data = 2;
+  // Close standard input after data. A PTY execution rejects the whole write
+  // as not applied.
+  bool close_stdin = 4;
 }
 
 enum ReplyStatus {
@@ -239,12 +248,31 @@ enum ReplyStatus {
   reserved "REPLY_STATUS_SNAPSHOT_REQUIRED", "REPLY_STATUS_INVALID_CURSOR", "REPLY_STATUS_VIEW_ONLY";
 }
 
-// OutputRange carries one slice of merged terminal output. An offset greater
-// than the requested offset explicitly reports a gap.
+// Source of one run of output bytes.
+enum OutputStream {
+  OUTPUT_STREAM_UNSPECIFIED = 0;
+  OUTPUT_STREAM_STDOUT = 1;
+  OUTPUT_STREAM_STDERR = 2;
+  // Merged PTY output, which has no separate error stream.
+  OUTPUT_STREAM_TERMINAL = 3;
+}
+
+message OutputSegment {
+  OutputStream stream = 1;
+  // Positive byte length.
+  int32 length = 2;
+}
+
+// OutputRange carries one slice of output in arrival order. All streams share
+// one offset. An offset greater than the requested offset explicitly reports a gap.
 message OutputRange {
   bytes data = 1;
   int64 offset = 2;
   bool eof = 3;
+  // Splits data into consecutive runs by source. Lengths sum to the length of
+  // data. A range holds at most 1024 segments and one that reaches the limit
+  // may end before the available output does.
+  repeated OutputSegment segments = 4;
 }
 
 // Require one result matching the command. Reject missing results and

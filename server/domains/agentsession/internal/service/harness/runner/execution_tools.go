@@ -33,7 +33,7 @@ type executionReport struct {
 	TimedOut      bool                     `json:"timed_out,omitzero"`
 	ExitedEventID string                   `json:"exited_event_id,omitzero"`
 	Error         string                   `json:"error,omitzero"`
-	Stdout        *outputRange             `json:"stdout,omitzero"`
+	outputReport
 }
 
 type inputReport struct {
@@ -42,51 +42,96 @@ type inputReport struct {
 	Error       string                `json:"error,omitzero"`
 }
 
-type outputRange struct {
-	Data               string `json:"data"`
-	Offset             int64  `json:"offset"`
-	NextOffset         int64  `json:"next_offset"`
-	EOF                bool   `json:"eof"`
-	Truncated          bool   `json:"truncated"`
-	Lost               bool   `json:"lost"`
-	Unavailable        bool   `json:"unavailable"`
-	Encoding           string `json:"encoding,omitzero"`
-	OriginalTokenCount int64  `json:"original_token_count,omitzero"`
+// outputReport describes one read. Both streams share the cursor, so next_offset
+// can advance by more than the length of either text.
+type outputReport struct {
+	// Offset is set only when bytes before it are missing from the requested range.
+	Offset     *int64 `json:"offset,omitzero"`
+	NextOffset *int64 `json:"next_offset,omitzero"`
+	EOF        bool   `json:"eof,omitzero"`
+	// HasMore means the read stopped at its size limit. The token budget leaves
+	// a marker in the text instead.
+	HasMore        bool    `json:"has_more,omitzero"`
+	Lost           bool    `json:"lost,omitzero"`
+	Unavailable    bool    `json:"unavailable,omitzero"`
+	Stdout         *string `json:"stdout,omitzero"`
+	StdoutEncoding string  `json:"stdout_encoding,omitzero"`
+	Stderr         string  `json:"stderr,omitzero"`
+	StderrEncoding string  `json:"stderr_encoding,omitzero"`
 }
 
-func modelRangeWithBudget(r public.ClientOutputRange, maxOutputTokens int64) *outputRange {
-	out := &outputRange{Offset: r.Offset, NextOffset: r.NextOffset, EOF: r.EOF, Truncated: r.Truncated, Lost: r.Lost, Unavailable: r.Unavailable}
-	// JSONB cannot store NUL, even in otherwise valid UTF-8.
-	if utf8.Valid(r.Data) && !bytes.ContainsRune(r.Data, 0) {
-		text, origTokens, budgetTruncated := truncateOutputToTokenBudget(r.Data, maxOutputTokens)
-		out.Data = text
-		out.OriginalTokenCount = origTokens
-		out.Truncated = out.Truncated || budgetTruncated
-	} else {
-		out.Data, out.Encoding = base64.StdEncoding.EncodeToString(r.Data), "base64"
-		if len(r.Data) > 0 {
-			out.OriginalTokenCount = (int64(len(r.Data)) + 3) / 4
-		}
+func modelOutput(r public.ClientOutputRange, requested, maxOutputTokens int64) outputReport {
+	out := outputReport{NextOffset: &r.NextOffset, EOF: r.EOF, HasMore: r.Truncated, Lost: r.Lost, Unavailable: r.Unavailable}
+	if r.Offset > requested {
+		out.Offset, out.Lost = &r.Offset, true
 	}
+	if len(r.Data) == 0 && (r.Lost || r.Unavailable) {
+		return out
+	}
+	stdout, stderr := splitStreams(r)
+	outBudget, errBudget := splitTokenBudget(len(stdout), len(stderr), maxOutputTokens)
+	text, encoding := modelText(stdout, outBudget)
+	out.Stdout, out.StdoutEncoding = &text, encoding
+	out.Stderr, out.StderrEncoding = modelText(stderr, errBudget)
 	return out
+}
+
+// modelText returns the text and its encoding, which is empty for UTF-8.
+func modelText(data []byte, maxOutputTokens int64) (string, string) {
+	// JSONB cannot store NUL, even in otherwise valid UTF-8.
+	if utf8.Valid(data) && !bytes.ContainsRune(data, 0) {
+		return truncateOutputToTokenBudget(data, maxOutputTokens), ""
+	}
+	return base64.StdEncoding.EncodeToString(data), "base64"
+}
+
+// splitStreams returns stdout and stderr. PTY output is already merged and stays
+// whole in the first result.
+func splitStreams(r public.ClientOutputRange) ([]byte, []byte) {
+	var stdout, stderr []byte
+	data := r.Data
+	for _, segment := range r.Segments {
+		if segment.Stream == workspace.StreamStderr {
+			stderr = append(stderr, data[:segment.Length]...)
+		} else {
+			stdout = append(stdout, data[:segment.Length]...)
+		}
+		data = data[segment.Length:]
+	}
+	return stdout, stderr
+}
+
+// splitTokenBudget reserves up to half for each stream and gives the unused
+// part to the other, so a noisy stream cannot hide the other one. It returns the
+// stdout budget first.
+func splitTokenBudget(stdout, stderr int, maxOutputTokens int64) (int64, int64) {
+	if maxOutputTokens <= 0 {
+		maxOutputTokens = public.DefaultMaxOutputTokens
+	}
+	total := min(maxOutputTokens, public.MaxOutputTokensLimit)
+	if stderr == 0 {
+		return total, 0
+	}
+	outTokens, errTokens := (int64(stdout)+3)/4, (int64(stderr)+3)/4
+	errBudget := min(errTokens, max(total/2, total-outTokens, 1))
+	return max(total-errBudget, 1), errBudget
 }
 
 // truncateOutputToTokenBudget implements Kodex's head+tail UTF-8 token-budget
 // truncation (4 bytes/token, capped at MaxClientOutputBytes) while preserving
 // UTF-8 rune boundaries so trailing build/test errors remain visible.
-func truncateOutputToTokenBudget(data []byte, maxOutputTokens int64) (string, int64, bool) {
+func truncateOutputToTokenBudget(data []byte, maxOutputTokens int64) string {
 	origBytes := len(data)
 	if origBytes == 0 {
-		return "", 0, false
+		return ""
 	}
-	origTokens := (int64(origBytes) + 3) / 4
 	if maxOutputTokens <= 0 {
 		maxOutputTokens = public.DefaultMaxOutputTokens
 	}
 	cappedTokens := min(maxOutputTokens, public.MaxOutputTokensLimit)
 	byteBudget := int(min(cappedTokens*4, int64(public.MaxClientOutputBytes)))
 	if origBytes <= byteBudget {
-		return string(data), origTokens, false
+		return string(data)
 	}
 	headBudget := byteBudget / 2
 	tailBudget := byteBudget - headBudget
@@ -102,7 +147,7 @@ func truncateOutputToTokenBudget(data []byte, maxOutputTokens int64) (string, in
 		tailStart = headEnd
 	}
 	omittedTokens := (int64(origBytes-byteBudget) + 3) / 4
-	return fmt.Sprintf("%s...%d tokens truncated...%s", string(data[:headEnd]), omittedTokens, string(data[tailStart:])), origTokens, true
+	return fmt.Sprintf("%s...%d tokens truncated...%s", string(data[:headEnd]), omittedTokens, string(data[tailStart:]))
 }
 
 func outputTokenBudget(call domain.PendingToolCall) int64 {
@@ -152,7 +197,7 @@ func executionTools(caps public.WorkspaceCapabilities) []llm.ToolDefinition {
 	if caps.CanReadOutput {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindReadOutput),
-			Description: "Read available PTY output immediately for an `execution_id` started in this session. Pass `next_offset` as `offset` to continue; a returned `offset` larger than requested indicates a gap. `data` is UTF-8 unless `encoding` is `base64`.",
+			Description: "Read available output immediately for an `execution_id` started in this session. Pass `next_offset` as `offset` to continue; one offset covers both streams. `has_more` means more output is ready to read. A returned `offset` with `lost` means earlier output is gone. Text marked `tokens truncated` was read but shortened; `next_offset` is past it, so pass an earlier `offset` or raise `max_output_tokens` to see it. `stdout` and `stderr` are UTF-8 unless `stdout_encoding` or `stderr_encoding` is `base64`. A PTY merges both into `stdout`.",
 			Parameters: jsontext.Value(`{
 				"type":"object","properties":{` + readProperties + `,` + nameProperty + `},
 				"required":["execution_id","name"],"additionalProperties":false
@@ -166,7 +211,7 @@ func startExecutionTool(caps public.WorkspaceCapabilities, nameProperty, maxToke
 	defaultStart := strconv.FormatInt(authority.DefaultStartYieldMS, 10)
 	maxStart := strconv.FormatInt(authority.MaxStartYieldMS, 10)
 	maxStartSec := strconv.FormatInt(authority.MaxStartTimeoutSeconds, 10)
-	description := "Starts a command or script in a PTY under the selected `executor` / `interpreter` (a builtin interpreter from `<interpreters>` or a derived custom script from `<custom_scripts>` in `<environment_context>`, defaulting to the workspace shell) and assigns an `execution_id` (plus `exited_event_id` for async `await_event`). Waits up to `yield_time_ms` ms (default " + defaultStart + ", max " + maxStart + ", 0 returns immediately) or `timeout` seconds (0.." + maxStartSec + ") without stopping the process. When the script continues running in the background and `notify_on_exit` is true (the default), the session is automatically notified when it finishes; pass `notify_on_exit = false` for daemons or long-lived servers. Output exceeding `max_output_tokens` uses head+tail truncation so trailing errors stay visible."
+	description := "Starts a command or script under the selected `executor` / `interpreter` (a builtin interpreter from `<interpreters>` or a derived custom script from `<custom_scripts>` in `<environment_context>`, defaulting to the workspace shell) with separate stdout and stderr pipes, or in a PTY when `tty` is true, and assigns an `execution_id` (plus `exited_event_id` for async `await_event`). Waits up to `yield_time_ms` ms (default " + defaultStart + ", max " + maxStart + ", 0 returns immediately) or `timeout` seconds (0.." + maxStartSec + ") without stopping the process. When the command continues running in the background and `notify_on_exit` is true (the default), the session is automatically notified when it finishes; pass `notify_on_exit = false` for daemons or long-lived servers. Output exceeding `max_output_tokens` uses head+tail truncation so trailing errors stay visible."
 	if caps.CLI {
 		description += " " + toolcli.ManagedHint(caps.CanAsk)
 	}
@@ -180,6 +225,7 @@ func startExecutionTool(caps public.WorkspaceCapabilities, nameProperty, maxToke
 				"executor":{"type":"string","minLength":1,"maxLength":64,"description":"Executor or custom script name from <interpreters> or <custom_scripts> in <environment_context> (e.g. bash, python, node, or a custom script). Defaults to workspace shell."},
 				"interpreter":{"type":"string","minLength":1,"maxLength":64,"description":"Alias for executor."},
 				"shell":{"type":"string","minLength":1,"maxLength":64,"description":"Alias for executor."},
+				"tty":{"type":"boolean","default":false,"description":"Run in a PTY, which merges stdout and stderr. Set true only for programs that need a terminal, such as interactive prompts or full-screen tools."},
 				"workdir":{"type":"string","minLength":1,"maxLength":4096,"description":"Optional working directory relative to (or inside) the bound workspace directory."},
 				"env":{"type":"object","additionalProperties":{"type":"string"}},
 				"yield_time_ms":{"type":"integer","minimum":0,"maximum":` + maxStart + `,"default":` + defaultStart + `},
@@ -219,10 +265,10 @@ func executionControlTools(caps public.WorkspaceCapabilities, executionProperty,
 	if caps.CanWriteStdin {
 		tools = append(tools, llm.ToolDefinition{
 			Name:        string(domain.PendingCallKindWriteStdin),
-			Description: "Write verbatim UTF-8 input to a running `execution_id` started in this session without appending a newline.",
+			Description: "Write verbatim UTF-8 `data` to a running `execution_id` started in this session without appending a newline. Set `close_stdin` to true to send end of file after `data`, or alone. A PTY rejects `close_stdin`; write its end-of-file character (Ctrl-D, `\\u0004`) instead.",
 			Parameters: jsontext.Value(`{
-				"type":"object","properties":{` + executionProperty + `,"data":{"type":"string","minLength":1},` + nameProperty + `},
-				"required":["execution_id","data","name"],"additionalProperties":false
+				"type":"object","properties":{` + executionProperty + `,"data":{"type":"string"},"close_stdin":{"type":"boolean","default":false},` + nameProperty + `},
+				"required":["execution_id","name"],"additionalProperties":false
 			}`),
 		})
 	}
@@ -302,32 +348,21 @@ func (report executionReport) toolResult() domain.ToolResult {
 	return domain.ToolResult{Output: output, IsError: report.Error != ""}
 }
 
-// A read must not rewind below the cursor persisted in the invocation.
-// A returned offset strictly greater than requested explicitly marks a gap.
-func matchesOutput(call domain.PendingToolCall, output public.ClientOutput) bool {
-	if !output.Valid() {
-		return false
-	}
-	var wantOffset int64
+// requestedOffset returns the cursor persisted in the invocation. A read must
+// not start before it, and a greater returned offset explicitly marks a gap.
+func requestedOffset(call domain.PendingToolCall) (int64, bool) {
 	switch call.Kind {
 	case domain.PendingCallKindStartExecution, domain.PendingCallKindAwaitExecution:
-		wantOffset = 0
+		return 0, true
 	case domain.PendingCallKindAwaitEvent:
 		args, err := authority.ParseAwait(call.Arguments)
-		if err != nil || args.ExecutionID != call.ExecutionID {
-			return false
-		}
-		wantOffset = args.Offset
+		return args.Offset, err == nil && args.ExecutionID == call.ExecutionID
 	case domain.PendingCallKindReadOutput:
 		args, err := authority.ParseReadOutput(call.Arguments)
-		if err != nil || args.ExecutionID != call.ExecutionID {
-			return false
-		}
-		wantOffset = args.Offset
+		return args.Offset, err == nil && args.ExecutionID == call.ExecutionID
 	default:
-		return false
+		return 0, false
 	}
-	return output.Stdout.Offset >= wantOffset
 }
 
 // Discard even a matching partial reply when the connector returns an error.
@@ -396,7 +431,8 @@ func executionError(kind domain.PendingCallKind, result public.ExecutionResult) 
 
 func (report executionReport) withOutput(call domain.PendingToolCall, id workspace.ExecutionID, result public.OutputResult, err error) domain.ToolResult {
 	current, err := executionSummary(call.Kind, id, result.Execution, err)
-	if err != nil || !matchesOutput(call, result.Output) {
+	requested, ok := requestedOffset(call)
+	if err != nil || !ok || !result.Output.Valid() || result.Output.Stdout.Offset < requested {
 		return unavailableExecution().toolResult()
 	}
 	switch {
@@ -409,7 +445,7 @@ func (report executionReport) withOutput(call domain.PendingToolCall, id workspa
 		report.Phase, report.Error = current.Phase, current.Error
 		report.ExitCode, report.Signal = current.ExitCode, current.Signal
 	}
-	report.Stdout = modelRangeWithBudget(result.Output.Stdout, outputTokenBudget(call))
+	report.outputReport = modelOutput(result.Output.Stdout, requested, outputTokenBudget(call))
 	return report.toolResult()
 }
 

@@ -92,6 +92,18 @@ func (p *processHandle) Kill(ctx context.Context) error {
 }
 
 func (p *processHandle) SendInput(ctx context.Context, data []byte) error {
+	return p.sendInput(ctx, data, false)
+}
+
+func (p *processHandle) CloseInput(ctx context.Context) error {
+	return p.sendInput(ctx, nil, true)
+}
+
+func (p *processHandle) Detach() {
+	p.stop(public.ErrDetached)
+}
+
+func (p *processHandle) sendInput(ctx context.Context, data []byte, closeInput bool) error {
 	ctx, cancel := p.operation(ctx)
 	defer cancel()
 	if err := context.Cause(ctx); err != nil {
@@ -101,11 +113,7 @@ func (p *processHandle) SendInput(ctx context.Context, data []byte) error {
 	if err != nil {
 		return processError(ctx, err)
 	}
-	return p.workspace.sendInput(ctx, rec, data, uuid.NewV7())
-}
-
-func (p *processHandle) Detach() {
-	p.stop(public.ErrDetached)
+	return p.workspace.sendInput(ctx, rec, data, closeInput, uuid.NewV7())
 }
 
 func (p *processHandle) commitOffset(ctx context.Context, offset int64) error {

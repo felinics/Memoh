@@ -52,7 +52,7 @@ func TestOfflineAttachPinsTheOriginalCredentialEvenOnTheSameBoot(t *testing.T) {
 		t.Errorf("attached process after revocation: %v", err)
 	}
 	key := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: record.ID}
-	if err = srv.API.SendInput(initiator, key, []byte("private")); err == nil {
+	if err = srv.API.SendInput(initiator, key, []byte("private"), false); err == nil {
 		t.Errorf("stale attempt accepted input after revocation")
 	}
 	if leaked.Load() != 0 {

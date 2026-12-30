@@ -60,9 +60,9 @@ type ExecutionResult struct {
 	Signal string
 	// FailureReason explains start_failed and may describe other outcomes.
 	FailureReason string
-	// StdoutOffset is the final merged terminal output offset when available.
+	// StdoutOffset is the final output offset across streams when available.
 	StdoutOffset *int64
-	// OutputMayBeIncomplete indicates that the daemon may have missed terminal output.
+	// OutputMayBeIncomplete indicates that the daemon may have missed output.
 	OutputMayBeIncomplete bool
 	// FinishedAt records confirmation of termination or non-start, never loss.
 	FinishedAt time.Time
@@ -83,7 +83,7 @@ type ToolOrigin struct {
 	WorkingDir     string
 }
 
-// Execution tracks one terminal execution attempt, even if no process starts.
+// Execution tracks one execution attempt, even if no process starts.
 type Execution struct {
 	// AccessRevokedAt ends observation without implying exit or a successful kill.
 	AccessRevokedAt *time.Time
@@ -117,16 +117,18 @@ type Execution struct {
 	FinalEventID string
 }
 
-// OutputChunk contains one slice of merged terminal output.
+// OutputChunk contains one slice of output across streams.
 // An Offset greater than the requested offset explicitly reports a gap.
 type OutputChunk struct {
 	// Data contains output bytes beginning at Offset.
 	Data []byte
+	// Segments split Data by source.
+	Segments []public.OutputSegment
 	// Offset is the actual starting byte offset of Data.
 	Offset int64
 	// NextOffset is the offset immediately after Data.
 	NextOffset int64
-	// EOF reports whether the slice reached the end of the finished terminal output.
+	// EOF reports whether the slice reached the end of the finished output.
 	EOF bool
 }
 

@@ -123,7 +123,7 @@ func TestRevocationBetweenActivationAndLocalAdoption(t *testing.T) {
 func adoptShared(t *testing.T, srv *linkServer, observed routing.Table, instance string) (*linkPeer, shared.Route) {
 	t.Helper()
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	p.handshake(t, srv.WorkspaceID, instance)
 	welcome := p.next(t).GetWelcome()
 	p.hello(t, welcome.GetStartSequence())

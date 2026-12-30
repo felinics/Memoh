@@ -46,7 +46,7 @@ func TestWorkspaceOperationAppliesPatch(t *testing.T) {
 	merged := after + diagnostic
 	model := &workspaceOperationModel{
 		t: t, answer: "Project check passed.",
-		startArgs: `{"script":"stty -opost; printf x >> starts; sh check.sh","name":"check"}`,
+		startArgs: `{"script":"stty -opost; printf x >> starts; sh check.sh","name":"check","tty":true}`,
 		steps: []workspaceOperationStep{
 			{
 				name: "apply_patch", patch: rejected, isError: true,

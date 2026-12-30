@@ -45,7 +45,7 @@ func TestWriteReachesTheDaemonWithItsBoundBoot(t *testing.T) {
 			})
 			ctx, execution := linkLaunchPTY(t, srv)
 			key := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: execution.ID}
-			err := srv.API.SendInput(ctx, key, []byte("yes\n"))
+			err := srv.API.SendInput(ctx, key, []byte("yes\n"), false)
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("SendInput = %v, want nil", err)
@@ -73,7 +73,7 @@ func TestWriteWhileOfflineOrToALaterRunIsRejected(t *testing.T) {
 	ctx, execution := linkLaunchPTY(t, srv)
 	key := spi.ProcessKey{WorkspaceID: srv.WorkspaceID, ExecutionID: execution.ID}
 	srv.Restart(t)
-	if err := srv.API.SendInput(ctx, key, []byte("yes\n")); !errors.Is(err, public.ErrWorkspaceOffline) {
+	if err := srv.API.SendInput(ctx, key, []byte("yes\n"), false); !errors.Is(err, public.ErrWorkspaceOffline) {
 		t.Fatalf("offline SendInput = %v, want ErrWorkspaceOffline", err)
 	}
 	connectLinkAnswering(t, srv, "restarted", func(command *linkv1.Command) *linkv1.CommandReply {
@@ -82,7 +82,7 @@ func TestWriteWhileOfflineOrToALaterRunIsRejected(t *testing.T) {
 		}
 		return linkDefaultReply(command)
 	})
-	if err := srv.API.SendInput(ctx, key, []byte("yes\n")); !errors.Is(err, public.ErrWorkspaceRestarted) {
+	if err := srv.API.SendInput(ctx, key, []byte("yes\n"), false); !errors.Is(err, public.ErrWorkspaceRestarted) {
 		t.Fatalf("SendInput after restart = %v, want ErrWorkspaceRestarted", err)
 	}
 }

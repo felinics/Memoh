@@ -41,7 +41,7 @@ func (r HolderReceiver) ForwardSpawn(ctx context.Context, target shared.Route, w
 	}
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
-	req, err := r.Executions.PrepareForwardedSpawn(ctx, job, workspaceID, target, c.caps.SupportsPTY)
+	req, err := r.Executions.PrepareForwardedSpawn(ctx, job, workspaceID, target, process.Boot{SupportsExec: c.caps.SupportsExec, SupportsPTY: c.caps.SupportsPTY})
 	if err != nil {
 		return err
 	}

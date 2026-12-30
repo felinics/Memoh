@@ -114,7 +114,7 @@ func outputRequest(t domain.Execution, offset int64, limit int32) ReadOutputRequ
 	}
 }
 
-// readRange fetches one single-stream slice from the daemon ring buffer and
+// readRange fetches one slice across all streams from the daemon ring buffer and
 // preserves any explicit gap where the returned Offset exceeds the requested offset.
 func (s *Service) readRange(ctx context.Context, t domain.Execution, offset, limit int64, access *shared.ForwardAccess) (public.Output, error) {
 	if limit < 1 || limit > 1<<20 {
@@ -137,16 +137,18 @@ func (s *Service) readRange(ctx context.Context, t domain.Execution, offset, lim
 		return public.Output{}, processError(ctx, err)
 	}
 	n := int64(len(chunk.Data))
-	if n > limit || chunk.Offset < offset || chunk.Offset > math.MaxInt64-n || chunk.NextOffset != chunk.Offset+n {
+	if n > limit || chunk.Offset < offset || chunk.Offset > math.MaxInt64-n || chunk.NextOffset != chunk.Offset+n ||
+		!public.ValidSegments(chunk.Segments, len(chunk.Data)) {
 		if req.HasClientAccess() {
 			return public.Output{}, ErrCommandUnreadable
 		}
 		return public.Output{}, public.ErrOutputLost
 	}
 	return public.Output{
-		Data:   chunk.Data,
-		Offset: chunk.Offset,
-		Lost:   chunk.Offset - offset,
-		EOF:    chunk.EOF,
+		Data:     chunk.Data,
+		Segments: chunk.Segments,
+		Offset:   chunk.Offset,
+		Lost:     chunk.Offset - offset,
+		EOF:      chunk.EOF,
 	}, nil
 }

@@ -102,11 +102,11 @@ func (call holderCall) commandReply(reply holderReply) (*linkv1.CommandReply, er
 		}
 	case holderOutput:
 		out := reply.Output
-		if !p.validRange(out.Offset, out.Data) || out.NextOffset != out.Offset+int64(len(out.Data)) {
+		if !p.validRange(out.Offset, out.Data) || out.NextOffset != out.Offset+int64(len(out.Data)) || !public.ValidSegments(out.Segments, len(out.Data)) {
 			return nil, process.ErrCommandUnreadable
 		}
 		cmd.Result = &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
-			Data: out.Data, Offset: out.Offset, Eof: out.EOF,
+			Data: out.Data, Offset: out.Offset, Eof: out.EOF, Segments: encodeSegments(out.Segments),
 		}}
 		return cmd, nil
 	case holderKill:
@@ -185,8 +185,12 @@ func (reply *holderReply) decodeCommand(call holderCall, cmd *linkv1.CommandRepl
 		}
 		data := rng.Range.GetData()
 		offset := rng.Range.GetOffset()
+		segments := decodeSegments(rng.Range.GetSegments())
+		if !public.ValidSegments(segments, len(data)) {
+			return false
+		}
 		reply.Output = domain.OutputChunk{
-			Data: data, Offset: offset, NextOffset: offset + int64(len(data)), EOF: rng.Range.GetEof(),
+			Data: data, Segments: segments, Offset: offset, NextOffset: offset + int64(len(data)), EOF: rng.Range.GetEof(),
 		}
 	default:
 		return false

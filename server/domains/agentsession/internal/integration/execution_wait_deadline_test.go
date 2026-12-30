@@ -150,7 +150,7 @@ func (c *claimingExecutionConnector) ReadOutput(ctx context.Context, req public.
 	}
 	return public.OutputResult{
 		Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseRunning},
-		Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("still running"), NextOffset: 13}},
+		Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("still running"), Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 13}}, NextOffset: 13}},
 	}, nil
 }
 
@@ -557,7 +557,7 @@ func TestExecutionWaitDeadlineAtomicCommit(t *testing.T) {
 			onRead: func(_ context.Context, req public.ExecutionRequest) (public.OutputResult, error) {
 				return public.OutputResult{
 					Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32)},
-					Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("ok"), NextOffset: 2, EOF: true}},
+					Output:    public.ClientOutput{Stdout: public.ClientOutputRange{Data: []byte("ok"), Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 2}}, NextOffset: 2, EOF: true}},
 				}, nil
 			},
 		}

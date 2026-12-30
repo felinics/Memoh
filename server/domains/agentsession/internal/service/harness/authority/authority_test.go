@@ -26,7 +26,7 @@ const (
 )
 
 func startIntentEqual(a, b public.StartIntent) bool {
-	return a.ActorID == b.ActorID && a.Script == b.Script && a.Directory == b.Directory &&
+	return a.ActorID == b.ActorID && a.Script == b.Script && a.Interpreter == b.Interpreter && a.TTY == b.TTY && a.Directory == b.Directory &&
 		a.DisplayName == b.DisplayName && maps.Equal(a.Env, b.Env)
 }
 
@@ -39,7 +39,7 @@ func TestExecutionToolArguments(t *testing.T) {
 		`{"script":"pwd","name":"Long wait","yield_time_ms":300000}`:                                            {Script: "pwd", Name: "Long wait", YieldTimeMS: 300_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"pwd","name":"Timeout wait","timeout":120}`:                                                  {Script: "pwd", Name: "Timeout wait", YieldTimeMS: 120_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"print(1)","name":"Run py","interpreter":"python","workdir":"sub","max_output_tokens":2000}`: {Script: "print(1)", Interpreter: "python", Workdir: "sub", Name: "Run py", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: 2000},
-		`{"script":"echo hi","name":"Run bash","shell":"bash"}`:                                                 {Script: "echo hi", Interpreter: "bash", Name: "Run bash", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
+		`{"script":"echo hi","name":"Run bash","shell":"bash","tty":true}`:                                      {Script: "echo hi", Interpreter: "bash", TTY: true, Name: "Run bash", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"SELECT 1;","name":"Run SQL","executor":"pgsql"}`:                                            {Script: "SELECT 1;", Interpreter: "pgsql", Name: "Run SQL", YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"env","name":"Inspect env","env":{"FOO":"bar","EMPTY":""}}`:                                  {Script: "env", Name: "Inspect env", Env: map[string]string{"FOO": "bar", "EMPTY": ""}, YieldTimeMS: 10_000, NotifyOnExit: true, MaxOutputTokens: public.DefaultMaxOutputTokens},
 		`{"script":"env","name":"Check memoh env","env":{"MEMOH_SERVER":"https://example.org","MEMOH_TENANT":"selected","MEMOH_TEAM":"team"}}`: {
@@ -63,7 +63,8 @@ func TestExecutionToolArguments(t *testing.T) {
 		`{"script":"x","name":"x","env":{"memoh_profile":"x"}}`, `{"script":"x","name":"x","env":{"memoh_NO_PROFILE":"0"}}`,
 		`{"script":"x","name":"x","timeout":null}`, `{"script":"x","name":"x","timeout":-1}`, `{"script":"x","name":"x","timeout":0.5}`,
 		`{"script":"x","name":"x","timeout":301}`, `{"script":"x","name":"x","timeout":1,"yield_time_ms":1000}`,
-		`{"script":"x","name":"x","interpreter":"bash","shell":"zsh"}`, `{"script":"x","name":"x","max_output_tokens":0}`,
+		`{"script":"x","name":"x","interpreter":"bash","shell":"zsh"}`, `{"command":"x","name":"x"}`, `{"script":"x","command":"x","name":"x"}`,
+		`{"script":"x","name":"x","tty":null}`, `{"script":"x","name":"x","tty":"true"}`, `{"script":"x","name":"x","max_output_tokens":0}`,
 		`{"script":"x","name":"x","executor":"pgsql","interpreter":"bash"}`,
 		`{"script":"x","name":"x","wait_seconds":1}`, `{"script":"x","name":"x","offset":0}`,
 		`{"script":"x","name":"x","stdout_offset":0}`, `{"script":"x","name":"x","stderr_offset":0}`,

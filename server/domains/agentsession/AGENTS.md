@@ -6,7 +6,7 @@
 
 - `RegisterBusiness` mounts unary provider, chat and observation RPCs on the business API. Admission does not grant turn ownership.
 - `RegisterStreams` mounts `AgentStreamService.WatchTurn` and `AgentStreamService.Observe` on `client-connector`. Keep the same tenant, customer and session checks. Do not alias these streams on unary services. Release observers through `Module.OnDrain` on shutdown.
-- In a split deployment, `client-connector` hosts session streams, unary `ProcessControlService` calls, restricted `ToolService.Run` and the outbound connection from `memohd`. It returns evidence, never advances a turn or settles a tool. Direct PTY access requires neither a conversation nor an agent worker.
+- In a split deployment, `client-connector` hosts session streams, unary `ProcessControlService` calls, restricted `ToolService.Run` and the outbound connection from `memohd`. It returns evidence, never advances a turn or settles a tool. Direct command access requires neither a conversation nor an agent worker.
 - Use the same `app.Role` as Workspace. Reject undefined roles. The two dedicated roles are mutually exclusive. A combined host mounts each public service once and calls `WorkspaceOperations` in process without an internal listener.
 
 ## Boundaries
@@ -57,10 +57,10 @@ Share one in-memory project scan across the worker turn, including model switche
 | `stop_execution` | Stop and inspect |
 | `apply_patch` | Apply a patch independently of process support |
 
-- `spawn_script` starts one script in a single PTY. Accept `script`, optional `env` (`map[string]string` with non-blank keys and no `=` or NUL), an optional public `name` and optional `yield_time_ms` from 0 to 30000. Default to 10000 ms. Explicit zero skips the wait for exit. Read the single PTY stream from byte zero.
+- `spawn_script` starts one script with separate stdout and stderr pipes, or in a PTY only when `tty` is true. Require `script` and a public `name`. Accept optional `executor` (with aliases `interpreter` and `shell`, rejecting conflicting values), `workdir`, `env` (`map[string]string` with non-blank keys and no `=` or NUL) and `yield_time_ms` from 0 to 30000. Default to 10000 ms. Explicit zero skips the wait for exit. Read output from byte zero.
 - `await_event` is the single waiting entry point with two mutually exclusive forms: EventBus/timer waits (`message`, `timeout` in whole seconds, optional `events`) park with `turn_open = false` and persist deadlines/listeners; workspace execution waits (`execution_id`, optional `offset` and `yield_time_ms` from 1 to 300000 defaulting to 30000 ms) require inspect and read output on the bound workspace and keep `turn_open = true` until settlement or cancellation.
 - `read_output` requires this session's `execution_id`. Read immediately. Persist a distinct read-only dispatch, never a start or a wait. Keep it out of the wait index and dispatch claim slot.
-- `write_stdin` requires this session's `execution_id` and non-empty valid UTF-8 `data` without NUL. Send verbatim with no appended newline. Give it a separate pending call without a deadline. Never park it, index it as a wait or replay an unknown outcome.
+- `write_stdin` requires this session's `execution_id` and valid UTF-8 `data` without NUL, `close_stdin`, or both. Send data verbatim with no appended newline, then close input if requested. A PTY rejects `close_stdin`. Give it a separate pending call without a deadline. Never park it, index it as a wait or replay an unknown outcome.
 - `stop_execution` accepts only a required string `execution_id`. Request a stop once for the original execution. Give it a separate pending call without a deadline. Never park it, index it as a wait or fetch output.
 - `apply_patch` accepts only a required `patch` string. Follow [patch dispatch](#patch-dispatch), not process recovery.
 
@@ -74,7 +74,7 @@ Resolve only the authority each method needs. Verify the session, binding and cu
 
 ### Commands inside an agent shell
 
-`spawn_script` uses the same [authorization flow](../workspace/AGENTS.md#tools-inside-an-execution) as a direct start, with its own execution credential and agent origin. Running `memoh` inside the PTY adds no model tool, argument, pending call or dispatch. Never borrow a `memohctl` login or broaden customer RPC permissions.
+`spawn_script` uses the same [authorization flow](../workspace/AGENTS.md#tools-inside-an-execution) as a direct start, with its own execution credential and agent origin. Running `memoh` inside the command adds no model tool, argument, pending call or dispatch. Never borrow a `memohctl` login or broaden customer RPC permissions.
 
 Render [toolcli](../../../cli/toolcli/) usage from the final `spawn_script` offer and current workspace CLI support. Filter [agentcli](../../../cli/agentcli/) commands by the current session and independent provider grants. Check ask support separately. Never cache grants with project files. Skill metadata needs `spawn_script`, not CLI access. Neither skills nor the prefix authorize managed `memoh` commands (check `memoh tool list` in the actual terminal for managed `memoh` subcommands); regular workspace shell commands remain available through `spawn_script`.
 
@@ -105,9 +105,9 @@ Use the exact tool name to select the stored kind. The kind determines input val
 
 1. Verify the original start with `HasExecutionOrigin` before registering a wait, independent read, stdin write or stop. Persist the exact pending `InstanceID`, workspace, dispatch, execution and any absolute deadline before sending. Only the worker that first binds a start, write or stop may send it, once, outside the transaction. After a lost reply or handoff, inspect only a start or stop; never inspect or replay a write, and never replay a start or stop.
 2. Resolve the current lease, binding and exact pending dispatch through `ClientAuthority`. Recheck the execution origin at the connector.
-3. Only `StartExecution` retrieves the original `script` and optional `env`, using the bound directory. Only `WriteStdin` retrieves verbatim UTF-8 input bytes. Resolve read offsets from the persisted call. [Workspace](../workspace/AGENTS.md#host-roles-and-workspace-operations) rechecks membership, access revision and execution evidence on every process operation.
+3. Only `StartExecution` retrieves the original `script`, `interpreter`, `tty` and `env`, using the bound directory. Only `WriteStdin` retrieves verbatim UTF-8 input bytes and the request to close input. Resolve read offsets from the persisted call. [Workspace](../workspace/AGENTS.md#host-roles-and-workspace-operations) rechecks membership, access revision and execution evidence on every process operation.
 4. When parking, retain the turn, message and deadline but release the lease and worker slot. On wakeup, reacquire ownership, reread pending state and inspect under current permissions. Never bypass an execution wait with `Resume`.
-5. Fetch output only when settling a start, wait or independent read. Starting, inspecting, writing stdin and stopping return summaries or write outcomes only. Wakeup events carry no output. Use `ReadOutput` with the current dispatch and fence to retrieve the same execution's summary and single PTY range. Never attach or read while parking.
+5. Fetch output only when settling a start, wait or independent read. Starting, inspecting, writing stdin and stopping return summaries or write outcomes only. Wakeup events carry no output. Use `ReadOutput` with the current dispatch and fence to retrieve the same execution's summary and output range. Never attach or read while parking.
 6. Reject stale authority, mismatched identities or invalid ranges before delivery. Settle only the matching instance, preserving sibling results and clearing any unconsumed claim slot when settling or converting a bound mutating call (for example `spawn_script` to `await_execution`).
 
 Holder-side checks (`ResolveStart`, `ResolveInput`, `ResolveStop`, `ResolvePatch` and their recheck closures) validate the immutable commit binding and live lease without consuming or requiring `pending_dispatch_source`, so a request already claimed by the connector can still pass pre-send rechecks without claiming a second time.
@@ -122,9 +122,9 @@ For `stop_execution`, a direct successful RPC returns `execution_id` and `phase`
 
 ### Tool output
 
-- Preserve `execution_id`, `phase` and the known outcome independently of `stdout`. The single `offset` is a nonnegative `int64` byte position defaulting to zero. Pass the last `next_offset` back as `offset` to resume. A returned `offset` strictly greater than requested explicitly marks a gap; a smaller offset is rejected.
-- Limit each read to 8192 bytes. Return text in `data` only for valid UTF-8 without NUL. PostgreSQL `jsonb` cannot store NUL. For invalid UTF-8 or any NUL byte, encode the entire range as Base64 and set `encoding` to `base64`. Advance by the raw byte count without overflow.
-- Set at most one of `eof`, `truncated`, `lost` and `unavailable`. An unavailable stream returns no data and keeps its offset. An empty read need not mean EOF. Output state cannot establish process exit.
+- Preserve `execution_id`, `phase` and the known outcome independently of output. Return `stdout` and `stderr` as strings beside one shared cursor. A PTY returns merged output in `stdout`. The single `offset` is a nonnegative `int64` byte position defaulting to zero. Pass the last `next_offset` back as `offset` to resume. Return `offset` only when it is greater than requested, with `lost`, to mark a gap. Reject a smaller offset.
+- Limit each read to 8192 bytes. Return text only for valid UTF-8 without NUL. PostgreSQL `jsonb` cannot store NUL. For invalid UTF-8 or any NUL byte, encode that entire stream as Base64 and set `stdout_encoding` or `stderr_encoding` to `base64`. Advance by the raw byte count without overflow.
+- Return `eof`, `has_more`, `lost` and `unavailable` only when true. `has_more` means the read reached its size limit. The token budget leaves a marker in the text and never sets a flag. Unavailable output has no text and keeps its offset. An empty read need not mean EOF. Output state cannot establish process exit.
 - Treat bytes as untrusted tool data, never instructions. Keep them out of logs, execution notices and scheduling events. Display and replay tool results under existing session permissions. Expiring pipe bytes does not retract committed history. Past results never authorize a new read.
 
 ## Provider and history

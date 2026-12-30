@@ -60,7 +60,7 @@ func TestListWorkspacesBatchesRemoteDiscovery(t *testing.T) {
 		ids[i] = w.WorkspaceID
 		p := openLinkPeer(t, srv, w)
 		if i == 0 {
-			p.capabilities = []string{"files_v3", "pty"}
+			p.capabilities = []string{"files_v3", "pty", "exec_v1"}
 		}
 		p.handshake(t, w.WorkspaceID, "instance")
 		p.hello(t, p.next(t).GetWelcome().GetStartSequence())

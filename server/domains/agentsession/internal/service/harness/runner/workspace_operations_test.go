@@ -181,7 +181,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		return public.OutputResult{
 			Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32)},
 			Output: public.ClientOutput{
-				Stdout: public.ClientOutputRange{Data: []byte("proj"), NextOffset: 4, Truncated: true},
+				Stdout: public.ClientOutputRange{Data: []byte("proj"), Segments: outputSegment(4), NextOffset: 4, Truncated: true},
 			},
 		}, nil
 	}
@@ -257,7 +257,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		if !found || !ok || completion.Call.InstanceID != call.InstanceID || completion.Result.IsError || json.Unmarshal(completion.Result.Output, &report) != nil || report.ExecutionID != sent.ExecutionID || report.ExitCode == nil || *report.ExitCode != 0 {
 			t.Fatal("wrong execution settlement")
 		}
-		if report.Stdout == nil || report.Stdout.Data != "proj" || !report.Stdout.Truncated || report.Stdout.NextOffset != 4 {
+		if report.Stdout == nil || *report.Stdout != "proj" || !report.HasMore || *report.NextOffset != 4 {
 			t.Fatal("missing output at settlement")
 		}
 		return nil
@@ -293,7 +293,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		return public.OutputResult{
 			Execution: public.ExecutionResult{ExecutionID: req.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: new(int32)},
 			Output: public.ClientOutput{
-				Stdout: public.ClientOutputRange{Data: []byte(directory[4:]), Offset: 4, NextOffset: 7, EOF: true},
+				Stdout: public.ClientOutputRange{Data: []byte(directory[4:]), Segments: outputSegment(3), Offset: 4, NextOffset: 7, EOF: true},
 			},
 		}, nil
 	}
@@ -317,7 +317,7 @@ func TestExecutionHandoffInspectsOriginal(t *testing.T) {
 		rec, found, readErr := st.GetLatestCommitByType(c, r, store.GetLatestCommitByTypeParams{TenantID: tenant, SessionID: session, CommitType: domain.CommitTypeWorkCompletedTool})
 		completion, ok := rec.Payload.(domain.CompletedToolPayload)
 		var report executionReport
-		if readErr != nil || !found || !ok || completion.Call.InstanceID != read.InstanceID || completion.Result.IsError || json.Unmarshal(completion.Result.Output, &report) != nil || report.Stdout == nil || report.Stdout.Offset != 4 || "proj"+report.Stdout.Data != directory || report.Stdout.NextOffset != 7 || !report.Stdout.EOF {
+		if readErr != nil || !found || !ok || completion.Call.InstanceID != read.InstanceID || completion.Result.IsError || json.Unmarshal(completion.Result.Output, &report) != nil || report.Stdout == nil || report.Offset != nil || "proj"+*report.Stdout != directory || *report.NextOffset != 7 || !report.EOF {
 			t.Fatal("read did not resume at the committed byte cursor")
 		}
 		return nil

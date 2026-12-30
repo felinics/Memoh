@@ -61,7 +61,7 @@ func withLinkPeer(t *testing.T, fn func(*testing.T, *serverConn, *linkPeer)) {
 			c := newServerConn(stream, svc, uuid.NewV7(), domain.NewCredentialID())
 			defer c.silence.Stop()
 			defer c.Close(connections.CloseUnspecified)
-			c.caps = connections.Capabilities{SupportsPTY: true, SupportsFiles: true, SupportsCLI: true}
+			c.caps = connections.Capabilities{SupportsExec: true, SupportsPTY: true, SupportsFiles: true, SupportsCLI: true}
 			c.authorize = func(context.Context, *operation, bool) error { return nil }
 			svc.registry.Track(c.entry)
 			defer svc.registry.Remove(c.entry)

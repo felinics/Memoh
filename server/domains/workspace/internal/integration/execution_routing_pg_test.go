@@ -48,7 +48,7 @@ func TestWorkspaceRoutingAuthorizesBothEntrypoints(t *testing.T) {
 	id := ws.WorkspaceID
 	peer := openLinkPeer(t, srv, ws)
 	peer.manual = true
-	peer.capabilities = []string{"pty", "files_v3", "cli_v3"}
+	peer.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 	peer.handshake(t, id, "first")
 	peer.welcome = peer.next(t).GetWelcome()
 	peer.epoch = peer.welcome.GetEpoch()

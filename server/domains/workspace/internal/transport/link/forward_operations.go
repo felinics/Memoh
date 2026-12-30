@@ -159,7 +159,7 @@ func (s Forwarder) Kill(ctx context.Context, route shared.Route, req process.Kil
 func (s Forwarder) WriteStdin(ctx context.Context, route shared.Route, req process.WriteRequest) (domain.WriteOutcome, error) {
 	call := holderCall{
 		ProcessBoot: req.BootSequence,
-		Execution:   req.ExecutionID, Payload: holderInput{WriteID: req.WriteID, Data: req.Data},
+		Execution:   req.ExecutionID, Payload: holderInput{WriteID: req.WriteID, Data: req.Data, CloseStdin: req.CloseStdin},
 	}
 	var reply holderReply
 	var sendErr error

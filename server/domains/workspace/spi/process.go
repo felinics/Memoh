@@ -65,7 +65,7 @@ type ProcessOutcome struct {
 	Signal string
 	// FailureReason is safe to disclose to the caller.
 	FailureReason string
-	// StdoutOffset is the optional final byte length of the merged terminal output stream.
+	// StdoutOffset is the optional final byte length of the whole output across streams.
 	StdoutOffset *int64
 	// OutputMayBeIncomplete reports possible output loss.
 	OutputMayBeIncomplete bool
@@ -82,11 +82,12 @@ type Processes interface {
 	GetProcess(context.Context, ProcessKey) (ProcessInfo, error)
 	// RequestKill requests termination of the original execution only.
 	RequestKill(context.Context, ProcessKey) (ProcessInfo, error)
-	// SendInput writes once and never retries an unconfirmed write.
-	SendInput(context.Context, ProcessKey, []byte) error
+	// SendInput writes once, optionally closes standard input after the bytes,
+	// and never retries an unconfirmed write.
+	SendInput(ctx context.Context, key ProcessKey, data []byte, closeInput bool) error
 }
 
-// OutputHistory optionally supplies non-consuming reads of retained terminal output.
+// OutputHistory optionally supplies non-consuming reads of retained output.
 type OutputHistory interface {
 	// ReadOutput reads one byte range without taking over a live reader.
 	// A returned Offset greater than the requested offset explicitly reports a gap.

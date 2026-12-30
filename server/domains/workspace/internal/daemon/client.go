@@ -116,7 +116,7 @@ func (d *Client) CurrentBoot(ctx context.Context, tenant uuid.UUID, id public.Wo
 	}
 	return process.Boot{
 		Holder: m.Holder, CredentialID: m.Credential, Sequence: m.Start, Epoch: m.Epoch,
-		SupportsPTY: m.Environment.PTY, SupportsCLI: m.CLI,
+		SupportsExec: m.Environment.Process, SupportsPTY: m.Environment.PTY, SupportsCLI: m.CLI,
 		Interpreters: m.Environment.Interpreters,
 	}, nil
 }

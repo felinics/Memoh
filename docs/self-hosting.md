@@ -427,7 +427,7 @@ Incompatible peers disconnect before `Hello`. Upgrade both ends together.
 
 ### Configure workspace access
 
-Workspace access is enabled by default for active tenant members with `workspace:use`. Configure `redis.addrs` to enable PTY terminal operations alongside file operations.
+Workspace access is enabled by default for active tenant members with `workspace:use`. Configure `redis.addrs` to enable command execution alongside file operations.
 
 Do not assume an existing deployment with older workspace tables or daemon state directories can switch in place. Stop and isolate older deployments before running this release.
 
@@ -573,10 +573,11 @@ Run `mise run workspace:dev` manually to build unsigned offline native client ar
 The list shows a snapshot. Check `GetWorkspace` for the current connection and `environment.files` before using file tools.
 File access requires `files_v3` on Link v8, with no fallback.
 
-Every terminal runs a single `script` inside a PTY at the fixed initial 24x80 size.
-Each active terminal keeps a 1 MiB circular output tail buffer in `memohd` memory.
+Every start runs a single `script` with separate stdout and stderr pipes. Set `tty: true` to use a PTY at the fixed initial 24x80 size, which merges both streams.
+Commands require `exec_v1` support in `memohd`, and a PTY also requires `pty`. The server rejects unsupported starts without switching modes.
+Each active command keeps a 1 MiB circular output tail buffer in `memohd` memory.
 After output draining ends, `memohd` keeps finished output in memory for 10 minutes, up to 10,000,000 bytes and 1,024 entries total.
-Oldest finished entries are evicted first, and daemon restarts discard all terminal output.
+Oldest finished entries are evicted first, and daemon restarts discard all command output.
 
 Call `ProcessControlService.SpawnProcess` once. Keep the returned `execution_id` with its `workspace_id`.
 Use these IDs for follow-up requests, never a system PID or command name. The server checks access on every operation.
@@ -756,9 +757,9 @@ An offline machine is not a disabled registration.
 | Observation | Action |
 | --- | --- |
 | Registered but offline | Check the server URL, workspace ID, matching server and daemon versions, Link v8 support, and WebSocket support. Offline commands are not queued. |
-| Chat offers file edits but no command start | Check the target OS and capabilities (`pty`, `cli_v3`). Agent starts require Linux or macOS and process support. |
+| Chat offers file edits but no command start | Check the target OS and capabilities (`exec_v1`, plus `pty` for terminals). Agent starts require Linux or macOS and process support. |
 | Chat offers commands but no file edits | Check the file root, `environment.files` and `files_v3` support on both peers. |
-| `workspace.start_failed` RPC error | The program did not start. Check the script and working directory. |
+| `workspace.start_failed` RPC error | The program did not start. Check the script, executor and working directory. |
 | `UNKNOWN`, `workspace.outcome_unknown` or no startup reply | Do not retry the start. Check the original execution if you have its ID. Otherwise, verify the command's effects on the machine. |
 | Partial or unknown `apply_patch` result | Inspect the files in the selected directory. A move can succeed before an edit fails. Do not send the patch again. Revoking access cannot undo a request already sent. |
 | Output missing or gap reported | Check `ExecutionService.GetExecution` separately. If `ReadOutputResponse.byte_offset` exceeds your requested offset, earlier bytes were evicted or truncated. |
@@ -773,7 +774,7 @@ Clients operate terminals with unary `ProcessControlService` calls (`SpawnProces
 There is no WebSocket terminal stream or polling viewer API.
 
 1. Sign in with an active tenant member session or an allowed machine credential with `workspace:use`.
-2. Check connectivity and `pty` support for the selected workspace.
+2. Check connectivity and `exec_v1` support for the selected workspace.
 3. Call `SpawnProcess` once with a single `script`. Treat `workspace.start_failed` as a launch failure and a missing reply as unknown. Never repeat the start.
 4. Check `can_input` before calling `SendInput`, and read output with `ReadOutput` using `byte_offset` and `max_bytes`.
 5. Stop checking once you read a confirmed outcome or decide to detach. Detaching does not stop the process.

@@ -190,11 +190,11 @@ func TestRemoteOnlyDispatchKeepsOriginalHolder(t *testing.T) {
 	h := &holder{machine: shared.Machine{
 		Tenant: tenant, Workspace: id, Holder: uuid.NewV7(), Start: 1, Epoch: 2,
 		Credential:  domain.NewCredentialID(),
-		Environment: public.EnvironmentInfo{Availability: public.Online, PTY: true},
+		Environment: public.EnvironmentInfo{Availability: public.Online, Process: true, PTY: true},
 	}}
 	caller := port.WithForwarder(h, h)
 	boot, err := caller.CurrentBoot(ctx, tenant, id)
-	if err != nil || boot.Route() != h.machine.Route() || !boot.SupportsPTY {
+	if err != nil || boot.Route() != h.machine.Route() || !boot.SupportsExec || !boot.SupportsPTY {
 		t.Fatal("missing holder or source binding", err)
 	}
 	h.machine.Holder, h.machine.Epoch = uuid.NewV7(), 3
@@ -312,7 +312,7 @@ func TestNewLocalSocketDoesNotTakeOverSelectedOperations(t *testing.T) {
 	id, tenant := public.NewWorkspaceID(), uuid.NewV7()
 	h := &holder{machine: shared.Machine{
 		Tenant: tenant, Workspace: id, Holder: uuid.NewV7(), Credential: domain.NewCredentialID(), Start: 1, Epoch: 2,
-		Environment: public.EnvironmentInfo{Availability: public.Online, Files: true, PTY: true},
+		Environment: public.EnvironmentInfo{Availability: public.Online, Files: true, Process: true, PTY: true},
 	}}
 	registry := connections.NewRegistry()
 	local := daemon.NewClient(registry)
@@ -320,7 +320,7 @@ func TestNewLocalSocketDoesNotTakeOverSelectedOperations(t *testing.T) {
 	boot, err := caller.CurrentBoot(ctx, tenant, id)
 	wantBoot := process.Boot{
 		Holder: h.machine.Holder, CredentialID: h.machine.Credential, Sequence: h.machine.Start,
-		Epoch: h.machine.Epoch, SupportsPTY: true,
+		Epoch: h.machine.Epoch, SupportsExec: true, SupportsPTY: true,
 	}
 	if err != nil || boot != wantBoot {
 		t.Fatal("wrong remote boot or capabilities", err)

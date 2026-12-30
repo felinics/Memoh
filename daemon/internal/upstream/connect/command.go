@@ -58,7 +58,10 @@ func (c *Conn) decodeOperation(msg *linkv1.Command, cmd upstream.Command) upstre
 }
 
 func (c *Conn) spawnFromProto(cmd upstream.Command, spec *linkv1.SpawnSpec) upstream.Command {
-	if !slices.Contains(c.capabilities, capabilityPTY) || !knownMessage(spec) || spec.GetScript() == "" || spec.GetTimeoutNanos() < 0 {
+	if !slices.Contains(c.capabilities, capabilityExec) || !knownMessage(spec) || spec.GetScript() == "" || spec.GetTimeoutNanos() < 0 {
+		return cmd
+	}
+	if spec.GetTty() && !slices.Contains(c.capabilities, capabilityPTY) {
 		return cmd
 	}
 	cred := spec.GetToolCredential()
@@ -75,6 +78,7 @@ func (c *Conn) spawnFromProto(cmd upstream.Command, spec *linkv1.SpawnSpec) upst
 		ToolCredential: slices.Clone(cred),
 		Timeout:        time.Duration(spec.GetTimeoutNanos()),
 		Script:         spec.GetScript(),
+		TTY:            spec.GetTty(),
 		Interpreter:    spec.GetInterpreter(),
 		Env:            spec.GetEnv(),
 		Dir:            spec.GetDir(),
@@ -94,11 +98,11 @@ func readFromProto(cmd upstream.Command, read *linkv1.ReadOutputCommand) upstrea
 
 func writeFromProto(cmd upstream.Command, write *linkv1.WriteStdinCommand) upstream.Command {
 	id, err := uuid.Parse(write.GetWriteId())
-	if err != nil || id == uuid.Nil() || !knownMessage(write) || len(write.GetData()) == 0 {
+	if err != nil || id == uuid.Nil() || !knownMessage(write) || (len(write.GetData()) == 0 && !write.GetCloseStdin()) {
 		return cmd
 	}
 	cmd.Kind = upstream.CommandWriteStdin
-	cmd.Write = upstream.WriteRequest{ID: id, Data: write.GetData()}
+	cmd.Write = upstream.WriteRequest{ID: id, Data: write.GetData(), CloseStdin: write.GetCloseStdin()}
 	return cmd
 }
 
@@ -111,11 +115,15 @@ func commandReply(kind upstream.CommandKind, r upstream.Reply) *linkv1.CommandRe
 		if kind != upstream.CommandReadOutput || r.Status != upstream.ReplyOK || r.OutputRange.Offset < 0 {
 			return nil
 		}
-		msg.Result = &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
+		out := &linkv1.OutputRange{
 			Data:   r.OutputRange.Data,
 			Offset: r.OutputRange.Offset,
 			Eof:    r.OutputRange.EOF,
-		}}
+		}
+		for _, s := range r.OutputRange.Segments {
+			out.Segments = append(out.Segments, &linkv1.OutputSegment{Stream: outputStream(s.Stream), Length: int32(s.Length)}) //nolint:gosec // G115: a segment never exceeds one bounded read.
+		}
+		msg.Result = &linkv1.CommandReply_Range{Range: out}
 		return msg
 	}
 	status := replyStatus(kind, r.Status)
@@ -124,6 +132,19 @@ func commandReply(kind upstream.CommandKind, r upstream.Reply) *linkv1.CommandRe
 	}
 	msg.Result = &linkv1.CommandReply_Status{Status: status}
 	return msg
+}
+
+func outputStream(s upstream.OutputStream) linkv1.OutputStream {
+	switch s {
+	case upstream.StreamStdout:
+		return linkv1.OutputStream_OUTPUT_STREAM_STDOUT
+	case upstream.StreamStderr:
+		return linkv1.OutputStream_OUTPUT_STREAM_STDERR
+	case upstream.StreamTerminal:
+		return linkv1.OutputStream_OUTPUT_STREAM_TERMINAL
+	default:
+		return linkv1.OutputStream_OUTPUT_STREAM_UNSPECIFIED
+	}
 }
 
 func replyStatus(kind upstream.CommandKind, status upstream.ReplyStatus) linkv1.ReplyStatus {

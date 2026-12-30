@@ -406,7 +406,9 @@ describe('ChatPage Ask integration & 3-level transcript nesting', () => {
                 resultJson: JSON.stringify({
                   phase: 'finished',
                   exit_code: 0,
-                  stdout: { data: 'README.md\n', offset: 0, next_offset: 10, eof: true },
+                  stdout: 'README.md\n',
+                  next_offset: 10,
+                  eof: true,
                 }),
               },
             },

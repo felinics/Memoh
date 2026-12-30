@@ -1,14 +1,14 @@
 # Workspace Domain (`server/domains/workspace`)
 
-Memoh tracks one `Execution` per single-script PTY terminal attempt in Redis when terminals are enabled, even when no process starts. PostgreSQL stores only durable registrations, machine credentials, runtime fencing, daemon instances, and the installation ID. The connected `memohd` supervises the actual `Process`. File operations never create executions.
+Memoh tracks one `Execution` per command attempt in Redis when terminals are enabled, even when no process starts. PostgreSQL stores only durable registrations, machine credentials, runtime fencing, daemon instances, and the installation ID. The connected `memohd` supervises the actual `Process`. File operations never create executions.
 
 Only trusted server code allocates an `ExecutionID` (`exec_<base32>`). Never reuse it within its anti-collision window. Use the same public type and parser across AgentSession, Workspace, forwarding, Link, and `memohd`. Reject other prefixes and bare UUIDs on the wire. Match live reports, results, input, and output by `execution_id`. Do not introduce a second identifier.
 
-User machines use `memohd` and [Link v8](../../../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for single-script PTY commands and project files. Never run user commands or access project files through the server's filesystem.
+User machines use `memohd` and [Link v8](../../../api/proto/memoh/workspace/link/v1/) (`PROTOCOL_VERSION_TERMINAL`) for commands and project files. Never run user commands or access project files through the server's filesystem.
 
 ## Package boundaries
 
-- `public/`: Open a workspace through `Module.API().Open`. Use `Workspace.Command(script)` with optional directory, environment, timeout, and display name. `Process` exposes `SendInput`, `Kill`, `Wait`, `Output`, `ExecutionID`, `Detach`, and a single `Offset() int64`. Resume with `Attach(ctx, id, offset)` or inspect with `ProcessResult(ctx, id)` through `ProcessResultReader`. Failures never permit replay.
+- `public/`: Open a workspace through `Module.API().Open`. Use `Workspace.Command(script)` with optional interpreter, TTY, directory, environment, streams, timeout, and display name. `Process` exposes `SendInput`, `CloseInput`, `Kill`, `Wait`, `Output`, `ExecutionID`, `Detach`, and a single `Offset() int64`. Resume with `Attach(ctx, id, offset)` or inspect with `ProcessResult(ctx, id)` through `ProcessResultReader`. Failures never permit replay.
 - `public/filesystem.go`: Require a nonempty `FileRange.Revision` only for successful range reads. Never combine ranges with different revisions. Keep directory cursors and workspace access checks independent. Reject conditional mutations instead of ignoring their conditions.
 - `public/patch/`: Use one Go engine for [whole patches](#whole-patches). Check declared capabilities before reading files. Preflight the entire patch and recheck contents and permissions before each change, including edits after a move. This is not atomic compare-and-swap. Identical replacements can pass. Use exclusive creates and moves, delete nonrecursively, and report partial results without retrying.
 - `spi/`: Host connections, forwarding, and narrow process interfaces. Use `TenantReader` to check current membership in the caller's transaction. Never expose a database transaction from the domain root.
@@ -36,7 +36,7 @@ User machines use `memohd` and [Link v8](../../../api/proto/memoh/workspace/link
 - Map the typed Go methods (`InspectWorkspace`, `StartExecution`, `InspectExecution`, `ReadOutput`, `WriteStdin`, `StopExecution`, `ApplyPatch`) to the private [WorkspaceOperationsService](../../../api/proto-internal/memoh/workspace/operations/v1/). Accept only identifiers and `WorkerFence`. Resolve the authenticated actor, binding, and lease through AgentSession. Recheck membership and the original lease before delivery.
 - Discover capabilities from the current binding without a pending call. Check membership and registration, then evaluate file writes and execution independently against the target. Never take authority from a page snapshot or require a new start to inspect an existing execution.
 - Match the stored kind, instance, and dispatch to the method. Process operations require the matching execution. Patches require file support and no execution. Never accept caller-supplied tool arguments.
-- `StartExecution` reads the original script, env, display name, and bound directory. `ReadOutput` reads a single `offset` from the persisted call and returns merged stdout bytes with actual `Offset`/`NextOffset` and loss semantics. `WriteStdin` resolves raw UTF-8 `data`, consumes a one-time write ticket via `authority.ClaimDispatch`, and rechecks before write and delivery. Returns `outcome` in `ok` / `failed` / `unknown`.
+- `StartExecution` reads the original script, interpreter, TTY choice, env, display name, and bound directory. `ReadOutput` reads a single `offset` from the persisted call and returns bytes in arrival order with stream segments, actual `Offset`/`NextOffset` and loss semantics. `WriteStdin` resolves raw UTF-8 `data` and `close_stdin`, consumes a one-time write ticket via `authority.ClaimDispatch`, and rechecks before write and delivery. Returns `outcome` in `ok` / `failed` / `unknown`.
 - `StopExecution` attempts one stop for the original execution after verifying the original initiator and consuming its one-time eligibility. Never retry on a lost reply or treat a stop as proof of exit. Never compete with `apply_patch` for a single shared dispatch slot.
 - Never call AgentSession or Redis inside a PostgreSQL transaction. Never hold database locks across network calls. Release preflight locks before rechecking `WorkerFence`. Recheck session, lease, source, and access before delivery. Lease loss blocks delivery but cannot undo a committed request.
 
@@ -77,12 +77,13 @@ Resolve context reads from the session binding, never a worker-supplied path. Ke
 - Lock membership, registration (`FOR NO KEY UPDATE`), credential (`LockDaemon` / `LockSource`), and runtime in that order. `Allocate` resolves the credential's workspace, locks the registration `FOR NO KEY UPDATE`, then locks the credential via `LockDaemon`. Read dependencies again after waiting.
 - Bind the caller and access revision at open. `Open()` and online observations verify `(credential, boot, accepted_epoch)` against `connection_generation`. A new connection on the same run can serve new requests, never redirect in-flight work.
 - Require the original initiator to write stdin (`Process.can_input` / `Capabilities.can_write_stdin`). Other authorized members can read output and request a stop without gaining input control.
-- Start every execution with a single `script` inside a fixed 24x80 PTY (POSIX `/bin/sh -c`, Windows native `cmd.exe /D /S /C` or explicit rejection). No argv concatenation, `Stdin bool`, dynamic resize, controller leases, dual output streams, or `CloseStdin`.
+- Start every execution with a single `script` and an optional executor. Default to POSIX `/bin/sh -c` or Windows native `cmd.exe /D /S /C`, or reject explicitly. No argv concatenation, dynamic resize, or controller leases.
+- Use separate pipes by default and a fixed 24x80 PTY only for `tty: true`. Never switch modes on failure. Pipes label stdout and stderr and accept an explicit end of input. A PTY merges output and rejects closing input.
 
 ## Connection identity
 
 - `memohd` connects outbound. Only a valid `mc_wk_` credential can open Link v8 for its tenant and workspace. Never grant `workspace:connect` to a role.
-- Enforce authorization before WebSocket upgrade. Require Link v8 (`PROTOCOL_VERSION_TERMINAL`) for both `GetIdentity` and handshake. Reject incompatible peers before `Hello`. Negotiate only shared capabilities (`pty`, `files_v3`, `cli_v3`).
+- Enforce authorization before WebSocket upgrade. Require Link v8 (`PROTOCOL_VERSION_TERMINAL`) for both `GetIdentity` and handshake. Reject incompatible peers before `Hello`. Negotiate only shared capabilities (`exec_v1`, `pty`, `files_v3`, `cli_v3`). Require `exec_v1` for every start and also `pty` for a TTY. Reject before the claim when either is missing.
 - Authenticate incoming reports with `LockDaemon`, which locks the original credential. `LockSource` checks outgoing operations, not daemon identity.
 - Never reactivate a superseded instance. Accept only newer boot and epoch pairs.
 - Use the Workspace AEAD keyring only for cross-node forwarding with `v3` sealing. Bind each request to its target and each reply to its request. Forward only to a configured, authenticated holder. Never forward a second time or retry an uncertain mutation.
@@ -101,8 +102,8 @@ Resolve context reads from the session binding, never a worker-supplied path. Ke
 
 ## Daemon memory and output
 
-- Keep a 1 MiB circular byte tail buffer per active terminal addressed by absolute byte offset.
-- Start a 10-minute retention timer when PTY drain finishes, capped at 10,000,000 bytes and 1024 finished entries total. Evict oldest finished entries first without blocking PTY reads.
+- Keep a 1 MiB circular byte tail buffer per active execution addressed by absolute byte offset. Pipe streams share that offset in arrival order. Segment lengths must add up to the returned data.
+- Start a 10-minute retention timer when output drain finishes, capped at 10,000,000 bytes and 1024 finished entries total. Evict oldest finished entries first without blocking process output.
 - Send `FinalEvent` at most once after exit and tail drain finish. Do not keep an event queue, retry rejected events, or persist executions, output, quarantined events, or replay records across daemon restarts.
 - Keep process supervision, identity, the exclusive state directory lock and authenticated installation binding. Refuse to adopt an unbound directory containing data other than the daemon lock and profile. Tell the operator to preserve it and use a fresh directory. Never clear or migrate it automatically.
 - `ReadOutput` uses `byte_offset` and `max_bytes`. Return the actual slice start in `byte_offset`; a value greater than requested signals an explicit gap.

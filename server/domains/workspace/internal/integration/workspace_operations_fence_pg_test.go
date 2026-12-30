@@ -273,7 +273,7 @@ func blockClientLink(ctx context.Context, t *testing.T, srv *linkServer, peer *l
 	resume := sync.OnceFunc(func() { close(gate.release) })
 	t.Cleanup(resume)
 	first := make(chan error, 1)
-	go func() { first <- srv.executions.SendInput(user, info.ProcessKey, []byte("first")) }()
+	go func() { first <- srv.executions.SendInput(user, info.ProcessKey, []byte("first"), false) }()
 	select {
 	case <-gate.occupied:
 	case err = <-first:

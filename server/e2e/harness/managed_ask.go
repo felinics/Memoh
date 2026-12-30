@@ -104,7 +104,7 @@ func (model *managedAskModel) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			fail("missing start tool or unexpected private input")
 			return
 		}
-		args := fmt.Sprintf(`{"script":%q,"name":"ask","yield_time_ms":30000,"notify_on_exit":false}`, model.script)
+		args := fmt.Sprintf(`{"script":%q,"name":"ask","tty":true,"yield_time_ms":30000,"notify_on_exit":false}`, model.script)
 		_, _ = fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"ask_start","type":"function","function":{"name":"spawn_script","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n", args)
 	case 2:
 		if !model.checkAnswer(data) {

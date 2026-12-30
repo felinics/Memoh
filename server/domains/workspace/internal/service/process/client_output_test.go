@@ -24,7 +24,7 @@ func (d clientRangeReader) ReadOutput(ctx context.Context, req ReadOutputRequest
 func TestClientOutputPreservesGapWithEndOrLimit(t *testing.T) {
 	t.Parallel()
 	for _, eof := range []bool{true, false} {
-		chunk := public.Output{Offset: 42, Data: []byte("ab"), Lost: 42, EOF: eof}
+		chunk := public.Output{Offset: 42, Data: []byte("ab"), Segments: []public.OutputSegment{{Stream: public.StreamStdout, Length: 1}, {Stream: public.StreamStderr, Length: 1}}, Lost: 42, EOF: eof}
 		r, err := mapClientRange(t.Context(), sessionpub.ClientOutputRange{}, chunk, 2, nil)
 		if err != nil || !r.Lost || r.EOF != eof || r.Truncated == eof || r.Offset != 42 || r.NextOffset != 44 ||
 			!(sessionpub.ClientOutput{Stdout: r}).Valid() {
@@ -75,14 +75,14 @@ func TestClientOutputGrantsOnlyTheRequestedRange(t *testing.T) {
 		if req.Offset != 6 || req.Limit <= 0 {
 			t.Fatalf("unexpected range request: offset=%d limit=%d", req.Offset, req.Limit)
 		}
-		return domain.OutputChunk{Data: []byte("ok"), Offset: 6, NextOffset: 8, EOF: true}, nil
+		return domain.OutputChunk{Data: []byte("ok"), Segments: []public.OutputSegment{{Stream: public.StreamStderr, Length: 2}}, Offset: 6, NextOffset: 8, EOF: true}, nil
 	}}
 	s := New(Dependencies{Daemon: d})
 	out, err := s.readClientOutput(t.Context(), attempt, access, intent)
 	if _, active := previous.ClientAccess(); active {
 		t.Fatal("range grant survived delivery")
 	}
-	if err != nil || reads != 1 || !out.Valid() || !out.Stdout.EOF || string(out.Stdout.Data) != "ok" || out.Stdout.NextOffset != 8 {
+	if err != nil || reads != 1 || !out.Valid() || !out.Stdout.EOF || string(out.Stdout.Data) != "ok" || out.Stdout.NextOffset != 8 || out.Stdout.Segments[0].Stream != public.StreamStderr {
 		t.Fatalf("unexpected client output: reads=%d out=%+v err=%v", reads, out, err)
 	}
 }

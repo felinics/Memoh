@@ -174,6 +174,8 @@ func TestTerminalEOF(t *testing.T) {
 		{[]string{"--eof"}, "\x04"},
 		{[]string{"--eof", "line\n"}, "line\n\x04"},
 		{[]string{"--eof", "partial"}, "partial\x04\x04"},
+		{[]string{"--close-stdin"}, ""},
+		{[]string{"--close-stdin", "partial"}, "partial"},
 		{[]string{"verbatim"}, "verbatim"},
 	} {
 		var data []byte
@@ -185,6 +187,17 @@ func TestTerminalEOF(t *testing.T) {
 		if err != nil || string(data) != tc.want {
 			t.Fatalf("data=%q want=%q error=%v", data, tc.want, err)
 		}
+	}
+}
+
+func TestTerminalEOFExcludesClosingInput(t *testing.T) {
+	t.Parallel()
+	err := parseCommand(t, func(_ context.Context, inv *clikit.Invocation) error {
+		_, err := readWriteData(inv)
+		return err
+	}, "script", "write", "--env", "wks_here", "--run", "exec_run", "--eof", "--close-stdin")
+	if err == nil {
+		t.Fatal("a write sent a terminal character and closed the input")
 	}
 }
 

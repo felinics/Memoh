@@ -19,6 +19,7 @@ type SpawnCommand struct {
 	TimeoutNanos int64
 	Script       string
 	Interpreter  string
+	TTY          bool
 	Dir          string
 	Directories  []string
 	Env          map[string]string

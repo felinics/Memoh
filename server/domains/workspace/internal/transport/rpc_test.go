@@ -80,6 +80,7 @@ type processStub struct {
 	startErr, getErr, inputErr         error
 	spec                               public.CommandSpec
 	data                               []byte
+	closed                             bool
 	starts, inspections, kills, writes int
 }
 
@@ -213,9 +214,9 @@ func (p *processStub) RequestKill(ctx context.Context, key spi.ProcessKey) (spi.
 	return p.info, p.record(ctx, key)
 }
 
-func (p *processStub) SendInput(ctx context.Context, key spi.ProcessKey, data []byte) error {
+func (p *processStub) SendInput(ctx context.Context, key spi.ProcessKey, data []byte, closeInput bool) error {
 	p.writes++
-	p.data = data
+	p.data, p.closed = data, closeInput
 	if err := p.record(ctx, key); err != nil {
 		return err
 	}
@@ -279,7 +280,7 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 		Environment:  public.EnvironmentInfo{Availability: public.Online, Process: true, PTY: true, ProcessInspection: true},
 	}}
 	key := testProcessKey(t, workspaceID)
-	p := &withHistory{output: public.Output{Data: []byte("output!!"), Offset: 6}}
+	p := &withHistory{output: public.Output{Data: []byte("output!!"), Offset: 6, Segments: []public.OutputSegment{{Stream: public.StreamStdout, Length: 6}, {Stream: public.StreamStderr, Length: 2}}}}
 	p.info = spi.ProcessInfo{ProcessKey: key, CanInput: true, CreatedAt: createdAt, Outcome: &spi.ProcessOutcome{Kind: spi.Exited, ExitCode: new(int32(0)), StdoutOffset: new(int64(14))}}
 	srv := customerClient(t, transport.NewHandler(svc, p),
 		rpckittest.HeaderAuth(httpkit.HeaderAuthorization, map[string]authctx.AuthContext{"Bearer customer": authctxtest.Customer(actorID, tenantID, public.PermUse)}))
@@ -315,12 +316,17 @@ func TestCustomerRPCTenantScopeAndMappings(t *testing.T) {
 		t.Fatalf("SpawnProcess = (%v, %v)", start, err)
 	}
 	if p.starts != 1 || p.last != (processCall{tenant: tenantID, principal: actorID, key: spi.ProcessKey{WorkspaceID: workspaceID}}) ||
-		p.spec.Script != "go test" || p.spec.Dir != "src" || p.spec.Env["MODE"] != "test" || p.spec.Timeout != time.Minute {
+		p.spec.Script != "go test" || p.spec.Dir != "src" || p.spec.Env["MODE"] != "test" || p.spec.Timeout != time.Minute || p.spec.TTY {
 		t.Fatalf("unexpected process input: %+v %+v", p.last, p.spec)
+	}
+	if _, err = proc.SpawnProcess(ctx, &workspacev1.SpawnProcessRequest{WorkspaceId: workspaceID.String(), Script: "top", Tty: true}); err != nil || !p.spec.TTY {
+		t.Fatalf("explicit PTY start = %+v, %v", p.spec, err)
 	}
 	read := &workspacev1.ReadOutputRequest{WorkspaceId: workspaceID.String(), ExecutionId: testExecutionID, ByteOffset: 6, MaxBytes: 1024}
 	output, err := proc.ReadOutput(ctx, read)
-	if err != nil || string(output.GetData()) != "output!!" || output.GetByteOffset() != 6 || output.GetNextByteOffset() != 14 || output.GetEof() {
+	if err != nil || string(output.GetData()) != "output!!" || output.GetByteOffset() != 6 || output.GetNextByteOffset() != 14 || output.GetEof() ||
+		len(output.GetSegments()) != 2 || output.GetSegments()[0].GetStream() != workspacev1.OutputStream_OUTPUT_STREAM_STDOUT || output.GetSegments()[0].GetLength() != 6 ||
+		output.GetSegments()[1].GetStream() != workspacev1.OutputStream_OUTPUT_STREAM_STDERR || output.GetSegments()[1].GetLength() != 2 {
 		t.Fatalf("ReadOutput = (%v, %v)", output, err)
 	}
 	if p.last != (processCall{tenant: tenantID, principal: actorID, key: key}) || p.offset != 6 || p.limit != 1024 || p.inspections != 0 {
@@ -540,11 +546,30 @@ func TestInputRPCReportsOnlyConfirmedEffects(t *testing.T) {
 	}
 }
 
+func TestInputRPCClosesStdinWithOrWithoutData(t *testing.T) {
+	t.Parallel()
+	key := testProcessKey(t, public.NewWorkspaceID())
+	p := &processStub{}
+	client := workspacev1connect.NewProcessControlServiceClient(processClient(t, p))
+	for _, data := range []string{"", "last"} {
+		res, err := client.SendInput(t.Context(), &workspacev1.SendInputRequest{
+			WorkspaceId: key.WorkspaceID.String(), ExecutionId: testExecutionID, Data: []byte(data), CloseStdin: true,
+		})
+		if err != nil || res.GetOutcome() != operationOK || !p.closed || string(p.data) != data {
+			t.Fatalf("close after %q: %v, %v, %+v", data, res, err, p)
+		}
+	}
+}
+
+func stdoutSegment(n int) []public.OutputSegment {
+	return []public.OutputSegment{{Stream: public.StreamStdout, Length: n}}
+}
+
 func TestReadOutputReportsExplicitGapAndTailLoss(t *testing.T) {
 	t.Parallel()
 	key := testProcessKey(t, public.NewWorkspaceID())
 	p := &withHistory{
-		output:  public.Output{Offset: 9, Data: []byte("tail"), EOF: true},
+		output:  public.Output{Offset: 9, Data: []byte("tail"), Segments: stdoutSegment(4), EOF: true},
 		readErr: public.ErrOutputLost,
 	}
 	client := workspacev1connect.NewProcessControlServiceClient(processClient(t, p))
@@ -560,9 +585,11 @@ func TestReadOutputReportsExplicitGapAndTailLoss(t *testing.T) {
 
 	// Reject backward offsets, oversized chunks, and unreported loss at the requested offset.
 	for _, bad := range []public.Output{
-		{Offset: 3, Data: []byte("bad")},
-		{Offset: 13, Data: []byte("123456789")},
-		{Offset: 13, Lost: 2, Data: []byte("tail")},
+		{Offset: 3, Data: []byte("bad"), Segments: stdoutSegment(3)},
+		{Offset: 13, Data: []byte("123456789"), Segments: stdoutSegment(9)},
+		{Offset: 13, Lost: 2, Data: []byte("tail"), Segments: stdoutSegment(4)},
+		{Offset: 13, Data: []byte("tail")},
+		{Offset: 13, Data: []byte("tail"), Segments: stdoutSegment(3)},
 	} {
 		p.output = bad
 		p.readErr = nil

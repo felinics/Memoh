@@ -13,10 +13,10 @@ import (
 
 func TestScriptSpecRejectsEmptyAndNUL(t *testing.T) {
 	t.Parallel()
-	if _, err := proc.ScriptSpec("", nil, nil, ""); err == nil {
+	if _, err := proc.ScriptSpecWithInterpreter("", "", false, nil, nil, ""); err == nil {
 		t.Fatal("accepted empty script")
 	}
-	if _, err := proc.ScriptSpec("echo hi\x00bye", nil, nil, ""); err == nil {
+	if _, err := proc.ScriptSpecWithInterpreter("echo hi\x00bye", "", false, nil, nil, ""); err == nil {
 		t.Fatal("accepted script containing NUL")
 	}
 }
@@ -24,7 +24,7 @@ func TestScriptSpecRejectsEmptyAndNUL(t *testing.T) {
 func TestScriptSpecRunsVerbatimScriptInFixedPTY(t *testing.T) {
 	t.Parallel()
 	script := "printf 'size='; stty size\nprintf 'q=%s\\n' \"hello 'world'\"\nread -r name\nprintf 'hi=%s\\n' \"$name\"\n"
-	spec, err := proc.ScriptSpec(script, proc.Environment(t.TempDir()), nil, t.TempDir())
+	spec, err := proc.ScriptSpecWithInterpreter(script, "", true, proc.Environment(t.TempDir()), nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

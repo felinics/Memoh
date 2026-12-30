@@ -236,7 +236,7 @@ func TestWorkspaceOperationOutputAcrossHolders(t *testing.T) {
 		default:
 			return linkStatusReply(linkv1.ReplyStatus_REPLY_STATUS_ERROR)
 		}
-	}, "pty")
+	}, "pty", "exec_v1")
 	starts := newStartAuthority(startReservation{})
 	local := holderOperations(srv.links, srv.executions, starts)
 	for _, caller := range []*process.Service{srv.executions, remote} {

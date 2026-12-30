@@ -25,13 +25,14 @@ func TestKillTerminatesInteractiveShellAndItsBackgroundChildren(t *testing.T) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      script,
 	})
 	if err != nil || res.Status != execution.SpawnStarted {
 		t.Fatalf("Spawn = (%+v, %v)", res, err)
 	}
 	bgPID := proctest.WaitForPID(t, bgFile, settleTimeout)
-	if status, err := m.Write(t.Context(), "exec_shell", uuid.NewV7(), []byte("ignored\n")); err != nil || status != execution.WriteApplied {
+	if status, err := m.Write(t.Context(), "exec_shell", uuid.NewV7(), []byte("ignored\n"), false); err != nil || status != execution.WriteApplied {
 		t.Fatalf("Write = (%v, %v)", status, err)
 	}
 	if err := m.Kill(t.Context(), "exec_shell", true); err != nil {

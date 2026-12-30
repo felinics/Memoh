@@ -79,7 +79,7 @@ Set `displayName` only for a short, public label. Everyone on the team can see i
 
 The server records an initiator for every execution. Summaries include `initiatorId` for commands started from a user session, but omit it for personal access tokens and tenant API keys. Never substitute the token owner or key issuer.
 
-Each `SpawnProcessRequest` runs a single `script` inside a PTY at the fixed initial 24x80 size. Disable retries and keep `OperationOutcome` separate from `ProcessOutcomeKind` and `ExecutionPhase`.
+Each `SpawnProcessRequest` runs a single `script`. By default it gets separate standard input, output and error pipes. Set `tty: true` to run it inside a PTY at the fixed initial 24x80 size, which merges stdout and stderr. A daemon without support for the requested mode rejects the start with `workspace.protocol_unsupported`; the server never switches modes. Disable retries and keep `OperationOutcome` separate from `ProcessOutcomeKind` and `ExecutionPhase`.
 
 | Start response or error | Client action |
 | --- | --- |
@@ -89,9 +89,11 @@ Each `SpawnProcessRequest` runs a single `script` inside a PTY at the fixed init
 
 `ProcessOutcomeKind.LOST` means the result is unknown, not that the process exited. A verified late result from the original run can correct it.
 
-`Process.canInput` is true only while the terminal is active and writable by the original initiator. Reading output or requesting a stop does not grant input access. `ProcessOutcome.stdoutOffset` is the optional final byte length of the merged output stream.
+`Process.canInput` is true only while the execution is active and writable by the original initiator. Reading output or requesting a stop does not grant input access. `ProcessOutcome.stdoutOffset` is the optional final byte length of the output across all streams.
 
-Read merged terminal output with `ReadOutput` using `byteOffset` and `maxBytes`. `ReadOutputResponse.byteOffset` reports the actual starting offset of `data`; a value greater than the requested `byteOffset` indicates a gap and must not be treated as contiguous output.
+`SendInput` writes `data` once. Set `closeStdin: true` to send end of file after `data`, or without data. A PTY keeps its input open and reports `OperationOutcome.FAILED`; send its end-of-file character instead. Never resend input or a close after an unknown outcome.
+
+Read output with `ReadOutput` using `byteOffset` and `maxBytes`. `ReadOutputResponse.byteOffset` reports the actual starting offset of `data`; a value greater than the requested `byteOffset` indicates a gap and must not be treated as contiguous output. All streams share this offset in arrival order. `segments` split `data` into runs with a `stream` (`OutputStream.STDOUT`, `STDERR` or `TERMINAL` for PTY output) and a `length`; the lengths sum to the size of `data`. Copy each run to its stream and continue from `nextByteOffset`.
 
 `ToolService.Run` (`POST /memoh.workspace.v1.ToolService/Run`) is a restricted connector and combined-host endpoint invoked directly by running terminals with `Bearer wt_<rawURLBase64>`. Disable redirects and automatic retries. Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
 

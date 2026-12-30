@@ -407,7 +407,7 @@ func settleOriginRead(ctx context.Context, t *testing.T, resolver *authority.Res
 	read.reply <- public.OutputResult{
 		Execution: public.ExecutionResult{ExecutionID: read.request.ExecutionID, Phase: workspace.ExecutionPhaseFinished, ExitCode: &exit},
 		Output: public.ClientOutput{
-			Stdout: public.ClientOutputRange{Offset: 3, Data: []byte("OK"), NextOffset: 5, EOF: true},
+			Stdout: public.ClientOutputRange{Offset: 3, Data: []byte("OK"), Segments: []workspace.OutputSegment{{Stream: workspace.StreamStdout, Length: 2}}, NextOffset: 5, EOF: true},
 		},
 	}
 }
@@ -415,7 +415,7 @@ func settleOriginRead(ctx context.Context, t *testing.T, resolver *authority.Res
 func assertOriginOutput(t *testing.T, result domain.ToolResult, exit int32) {
 	t.Helper()
 	want := `{"execution_id":"` + waitExecution + `","phase":"finished","exit_code":` + strconv.Itoa(int(exit)) + `,
-		"stdout":{"data":"OK","offset":3,"next_offset":5,"eof":true,"truncated":false,"lost":false,"unavailable":false,"original_token_count":1}}`
+		"stdout":"OK","next_offset":5,"eof":true}`
 	if result.IsError || !domain.JSONValuesEqualLossless(result.Output, []byte(want)) {
 		t.Fatal("read did not preserve the command outcome and output range")
 	}

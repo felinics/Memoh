@@ -28,6 +28,7 @@ func startShellTerminal(t *testing.T, m *execution.Manager, id, dir string) {
 		StartSeq:    1,
 		Dir:         dir,
 		Env:         proc.Environment(dir),
+		TTY:         true,
 		Script:      "exec /bin/sh",
 	})
 	if err != nil || res.Status != execution.SpawnStarted {
@@ -37,7 +38,7 @@ func startShellTerminal(t *testing.T, m *execution.Manager, id, dir string) {
 
 func requireWrite(t *testing.T, m *execution.Manager, id string, writeID uuid.UUID, data string, want execution.WriteStatus) {
 	t.Helper()
-	got, err := m.Write(t.Context(), id, writeID, []byte(data))
+	got, err := m.Write(t.Context(), id, writeID, []byte(data), false)
 	if err != nil || got != want {
 		t.Fatalf("Write(%s, %s) = (%v, %v), want (%v, nil)", id, writeID, got, err, want)
 	}
@@ -119,7 +120,7 @@ func TestRefusedWriteStaysRefusedAfterInputDrains(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !proctest.Eventually(settleTimeout, func() bool {
-				status, err := m.Write(t.Context(), tc.id, blocked, []byte(data))
+				status, err := m.Write(t.Context(), tc.id, blocked, []byte(data), false)
 				return err == nil && status == execution.WriteApplied
 			}) {
 				t.Fatal("original input never finished")

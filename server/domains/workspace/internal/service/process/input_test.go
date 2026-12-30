@@ -45,7 +45,7 @@ func TestTerminalInputRequiresActiveStateAndOriginalBinding(t *testing.T) {
 	} {
 		rec := base
 		rec.State = state
-		if err := w.sendInput(ctx, rec, []byte("x"), uuid.NewV7()); !errors.Is(err, io.ErrClosedPipe) {
+		if err := w.sendInput(ctx, rec, []byte("x"), false, uuid.NewV7()); !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("%s input = %v, want io.ErrClosedPipe", name, err)
 		}
 	}
@@ -53,11 +53,17 @@ func TestTerminalInputRequiresActiveStateAndOriginalBinding(t *testing.T) {
 		t.Fatal("inactive terminal sent stdin")
 	}
 	writeID := uuid.NewV7()
-	if err := w.sendInput(ctx, base, []byte("x"), writeID); !errors.Is(err, public.ErrOutcomeUnknown) {
+	if err := w.sendInput(ctx, base, []byte("x"), false, writeID); !errors.Is(err, public.ErrOutcomeUnknown) {
 		t.Fatalf("unconfirmed write = %v, want ErrOutcomeUnknown", err)
 	}
 	if len(d.writes) != 1 || string(d.writes[0].Data) != "x" || d.writes[0].WriteID != writeID {
 		t.Fatalf("unexpected writes: %+v", d.writes)
+	}
+	if err := w.sendInput(ctx, base, nil, true, uuid.NewV7()); !errors.Is(err, public.ErrOutcomeUnknown) {
+		t.Fatalf("unconfirmed end of input = %v, want ErrOutcomeUnknown", err)
+	}
+	if len(d.writes) != 2 || len(d.writes[1].Data) != 0 || !d.writes[1].CloseStdin || d.writes[0].CloseStdin {
+		t.Fatalf("end of input was dropped or sent again: %+v", d.writes)
 	}
 	req := d.writes[0]
 	if req.TenantID != w.tenant || req.WorkspaceID != w.id || req.AccessRevision != w.revision ||
@@ -84,8 +90,8 @@ func TestTerminalInputBelongsToInitiatingCredential(t *testing.T) {
 	} {
 		ac.TenantID = w.tenant
 		ctx := authctx.WithContext(t.Context(), ac)
-		if !hasCode(w.sendInput(ctx, rec, []byte("x"), uuid.NewV7()), authctx.CodeForbidden) ||
-			!hasCode(w.sendInput(ctx, rec, nil, uuid.NewV7()), authctx.CodeForbidden) {
+		if !hasCode(w.sendInput(ctx, rec, []byte("x"), false, uuid.NewV7()), authctx.CodeForbidden) ||
+			!hasCode(w.sendInput(ctx, rec, nil, false, uuid.NewV7()), authctx.CodeForbidden) {
 			t.Fatal("another principal could write terminal stdin")
 		}
 	}
@@ -95,7 +101,7 @@ func TestTerminalInputBelongsToInitiatingCredential(t *testing.T) {
 	ctx := authctx.WithContext(t.Context(), authctx.AuthContext{
 		TenantID: w.tenant, Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialPAT, ActorID: owner, CredentialID: pat.String(),
 	})
-	if !errors.Is(w.sendInput(ctx, rec, []byte("x"), uuid.NewV7()), public.ErrOutcomeUnknown) || len(d.writes) != 1 {
+	if !errors.Is(w.sendInput(ctx, rec, []byte("x"), false, uuid.NewV7()), public.ErrOutcomeUnknown) || len(d.writes) != 1 {
 		t.Fatal("initiating credential lost stdin control")
 	}
 }

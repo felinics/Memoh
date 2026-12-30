@@ -91,7 +91,7 @@ func TestProcessCLIProofIsPrivateAndPerExecution(t *testing.T) {
 		t.Helper()
 		p := openLinkPeer(t, srv, srv.linkWorkspace)
 		p.manual = true
-		p.capabilities = []string{"pty", "files_v3", "cli_v3"}
+		p.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 		p.handshake(t, w, instance)
 		p.welcome = p.next(t).GetWelcome()
 		p.epoch = p.welcome.GetEpoch()
@@ -159,7 +159,7 @@ func TestHandleBindsCLIToTheOriginalSession(t *testing.T) {
 			ctx := authctx.WithContext(t.Context(), ac)
 			peer := openLinkPeer(t, srv, srv.linkWorkspace)
 			peer.manual = true
-			peer.capabilities = []string{"pty", "files_v3", "cli_v3"}
+			peer.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 			peer.handshake(t, id, "shared")
 			peer.welcome = peer.next(t).GetWelcome()
 			peer.epoch = peer.welcome.GetEpoch()
@@ -233,7 +233,7 @@ func TestProcessCLIRequiresTheOriginalMachinePrincipal(t *testing.T) {
 		t.Run(string(kind), func(t *testing.T) {
 			t.Parallel()
 			srv := newLinkServer(t)
-			peer, _ := connectOperationPeer(t, srv, srv.linkWorkspace, "machine", linkDefaultReply, "pty", "cli_v3")
+			peer, _ := connectOperationPeer(t, srv, srv.linkWorkspace, "machine", linkDefaultReply, "pty", "exec_v1", "cli_v3")
 			member, principal := uuid.NewV7(), uuid.NewV7()
 			ac := authctxtest.Machine(member, srv.TenantID, kind, public.PermUse)
 			ac.CredentialID = iampub.FormatPersonalAccessTokenID(principal)
@@ -282,7 +282,7 @@ func TestProcessCLIRechecksDeliveryWithoutReplaying(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
 			srv := newLinkServer(t)
-			peer, old := connectOperationPeer(t, srv, srv.linkWorkspace, "original", linkDefaultReply, "pty", "cli_v3")
+			peer, old := connectOperationPeer(t, srv, srv.linkWorkspace, "original", linkDefaultReply, "pty", "exec_v1", "cli_v3")
 			ac := srv.tenants.toolSession(srv.TenantID, uuid.NewV7())
 			ctx := authctx.WithContext(t.Context(), ac)
 			info, err := srv.executions.SpawnProcess(ctx, srv.WorkspaceID, public.CommandSpec{Script: "sh"})

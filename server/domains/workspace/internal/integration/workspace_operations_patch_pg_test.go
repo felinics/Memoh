@@ -131,7 +131,7 @@ func TestWorkspaceOperationWorkerCapabilities(t *testing.T) {
 	routes := terminalRouteTable(t)
 	forward := f.terminalForwarder(routes)
 	holder, peer, _ := startTerminalHolder(t, f, ws, routes, forward)
-	guest := holder.connect(t, "discovery", []string{"pty", "files_v3", "cli_v3"})
+	guest := holder.connect(t, "discovery", []string{"pty", "exec_v1", "files_v3", "cli_v3"})
 	client := remoteDaemon(routes, forward)
 	members := &discoveryMembers{fakeTenants: f.tenants, chat: tenantActor(tenant, f.memberID)}
 	base := *f.svc.processService.Base
@@ -214,7 +214,7 @@ func TestWorkspaceOperationPatchHolder(t *testing.T) {
 	routes := terminalRouteTable(t)
 	forward := f.terminalForwarder(routes)
 	holder, peer, _ := startTerminalHolder(t, f, ws, routes, forward)
-	guest := holder.connect(t, "editor", []string{"pty", "files_v3"})
+	guest := holder.connect(t, "editor", []string{"pty", "exec_v1", "files_v3"})
 	client := remoteDaemon(routes, forward)
 	caller := process.New(process.Dependencies{Base: base, Daemon: client, Events: f.events})
 	authority := patchAuthority{clientLease: new(clientLease[patchReservation])}

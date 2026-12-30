@@ -146,7 +146,61 @@ func (OperationOutcome) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_process_proto_rawDescGZIP(), []int{1}
 }
 
-// A terminal process runs a single script inside a PTY.
+// Source of one run of output bytes.
+type OutputStream int32
+
+const (
+	OutputStream_OUTPUT_STREAM_UNSPECIFIED OutputStream = 0
+	OutputStream_OUTPUT_STREAM_STDOUT      OutputStream = 1
+	OutputStream_OUTPUT_STREAM_STDERR      OutputStream = 2
+	// Merged PTY output, which has no separate error stream.
+	OutputStream_OUTPUT_STREAM_TERMINAL OutputStream = 3
+)
+
+// Enum value maps for OutputStream.
+var (
+	OutputStream_name = map[int32]string{
+		0: "OUTPUT_STREAM_UNSPECIFIED",
+		1: "OUTPUT_STREAM_STDOUT",
+		2: "OUTPUT_STREAM_STDERR",
+		3: "OUTPUT_STREAM_TERMINAL",
+	}
+	OutputStream_value = map[string]int32{
+		"OUTPUT_STREAM_UNSPECIFIED": 0,
+		"OUTPUT_STREAM_STDOUT":      1,
+		"OUTPUT_STREAM_STDERR":      2,
+		"OUTPUT_STREAM_TERMINAL":    3,
+	}
+)
+
+func (x OutputStream) Enum() *OutputStream {
+	p := new(OutputStream)
+	*p = x
+	return p
+}
+
+func (x OutputStream) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OutputStream) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_process_proto_enumTypes[2].Descriptor()
+}
+
+func (OutputStream) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_process_proto_enumTypes[2]
+}
+
+func (x OutputStream) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OutputStream.Descriptor instead.
+func (OutputStream) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_process_proto_rawDescGZIP(), []int{2}
+}
+
+// A process runs a single script, either with separate standard streams or inside a PTY.
 type Process struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -157,7 +211,7 @@ type Process struct {
 	Outcome *ProcessOutcome `protobuf:"bytes,14,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	// Execution TypeID (exec_<base32>). It grants no access and is never a retry key.
 	ExecutionId string `protobuf:"bytes,15,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
-	// True only when the terminal is active and writable by the original initiator.
+	// True only when the execution is active and writable by the original initiator.
 	CanInput      bool `protobuf:"varint,16,opt,name=can_input,json=canInput,proto3" json:"can_input,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -241,7 +295,7 @@ type ProcessOutcome struct {
 	ExitCode      *int32                 `protobuf:"varint,2,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
 	Signal        string                 `protobuf:"bytes,3,opt,name=signal,proto3" json:"signal,omitempty"`
 	FailureReason string                 `protobuf:"bytes,4,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
-	// Optional final byte length of the merged terminal output stream.
+	// Optional final byte length of the whole output, across every stream.
 	StdoutOffset          *int64 `protobuf:"varint,5,opt,name=stdout_offset,json=stdoutOffset,proto3,oneof" json:"stdout_offset,omitempty"`
 	OutputMayBeIncomplete bool   `protobuf:"varint,7,opt,name=output_may_be_incomplete,json=outputMayBeIncomplete,proto3" json:"output_may_be_incomplete,omitempty"`
 	unknownFields         protoimpl.UnknownFields
@@ -330,11 +384,15 @@ type SpawnProcessRequest struct {
 	// At most 120 Unicode code points, without control characters or line separators.
 	// Surrounding whitespace is trimmed. An empty label is omitted.
 	DisplayName *string `protobuf:"bytes,9,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
-	// Shell script executed inside a PTY at the fixed initial 24x80 size.
+	// Script passed to the executor. Required.
 	Script string `protobuf:"bytes,10,opt,name=script,proto3" json:"script,omitempty"`
 	// Optional script executor name: either a detected builtin interpreter
 	// (e.g. bash, python, node) or a workspace custom script name.
-	Executor      string `protobuf:"bytes,11,opt,name=executor,proto3" json:"executor,omitempty"`
+	Executor string `protobuf:"bytes,11,opt,name=executor,proto3" json:"executor,omitempty"`
+	// False runs with separate stdin, stdout and stderr pipes. True runs inside a
+	// PTY at the fixed initial 24x80 size, which merges both output streams.
+	// An environment without the requested mode rejects the start.
+	Tty           bool `protobuf:"varint,12,opt,name=tty,proto3" json:"tty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -416,6 +474,13 @@ func (x *SpawnProcessRequest) GetExecutor() string {
 		return x.Executor
 	}
 	return ""
+}
+
+func (x *SpawnProcessRequest) GetTty() bool {
+	if x != nil {
+		return x.Tty
+	}
+	return false
 }
 
 type SpawnProcessResponse struct {
@@ -664,10 +729,14 @@ func (x *KillProcessResponse) GetProcess() *Process {
 }
 
 type SendInputRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	ExecutionId   string                 `protobuf:"bytes,4,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// May be empty only when close_stdin is set.
+	Data        []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	ExecutionId string `protobuf:"bytes,4,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	// Close standard input after data, so the program reads end of file.
+	// Rejected without effect for a PTY execution, whose input cannot be closed.
+	CloseStdin    bool `protobuf:"varint,5,opt,name=close_stdin,json=closeStdin,proto3" json:"close_stdin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -721,6 +790,13 @@ func (x *SendInputRequest) GetExecutionId() string {
 		return x.ExecutionId
 	}
 	return ""
+}
+
+func (x *SendInputRequest) GetCloseStdin() bool {
+	if x != nil {
+		return x.CloseStdin
+	}
+	return false
 }
 
 type SendInputResponse struct {
@@ -835,6 +911,59 @@ func (x *ReadOutputRequest) GetExecutionId() string {
 	return ""
 }
 
+type OutputSegment struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Stream OutputStream           `protobuf:"varint,1,opt,name=stream,proto3,enum=memoh.workspace.v1.OutputStream" json:"stream,omitempty"`
+	// Positive byte length.
+	Length        int32 `protobuf:"varint,2,opt,name=length,proto3" json:"length,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutputSegment) Reset() {
+	*x = OutputSegment{}
+	mi := &file_memoh_workspace_v1_process_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutputSegment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutputSegment) ProtoMessage() {}
+
+func (x *OutputSegment) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_process_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutputSegment.ProtoReflect.Descriptor instead.
+func (*OutputSegment) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_process_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *OutputSegment) GetStream() OutputStream {
+	if x != nil {
+		return x.Stream
+	}
+	return OutputStream_OUTPUT_STREAM_UNSPECIFIED
+}
+
+func (x *OutputSegment) GetLength() int32 {
+	if x != nil {
+		return x.Length
+	}
+	return 0
+}
+
 type ReadOutputResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Data           []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -842,14 +971,17 @@ type ReadOutputResponse struct {
 	Eof            bool                   `protobuf:"varint,3,opt,name=eof,proto3" json:"eof,omitempty"`
 	// Actual starting byte offset of data. A value greater than the requested
 	// byte_offset reports a gap that must not be treated as contiguous output.
-	ByteOffset    int64 `protobuf:"varint,4,opt,name=byte_offset,json=byteOffset,proto3" json:"byte_offset,omitempty"`
+	ByteOffset int64 `protobuf:"varint,4,opt,name=byte_offset,json=byteOffset,proto3" json:"byte_offset,omitempty"`
+	// Splits data into consecutive runs by source. Lengths always sum to the
+	// length of data. Both streams share one offset, in arrival order.
+	Segments      []*OutputSegment `protobuf:"bytes,5,rep,name=segments,proto3" json:"segments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReadOutputResponse) Reset() {
 	*x = ReadOutputResponse{}
-	mi := &file_memoh_workspace_v1_process_proto_msgTypes[11]
+	mi := &file_memoh_workspace_v1_process_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -861,7 +993,7 @@ func (x *ReadOutputResponse) String() string {
 func (*ReadOutputResponse) ProtoMessage() {}
 
 func (x *ReadOutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_v1_process_proto_msgTypes[11]
+	mi := &file_memoh_workspace_v1_process_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -874,7 +1006,7 @@ func (x *ReadOutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadOutputResponse.ProtoReflect.Descriptor instead.
 func (*ReadOutputResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_v1_process_proto_rawDescGZIP(), []int{11}
+	return file_memoh_workspace_v1_process_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ReadOutputResponse) GetData() []byte {
@@ -905,6 +1037,13 @@ func (x *ReadOutputResponse) GetByteOffset() int64 {
 	return 0
 }
 
+func (x *ReadOutputResponse) GetSegments() []*OutputSegment {
+	if x != nil {
+		return x.Segments
+	}
+	return nil
+}
+
 var File_memoh_workspace_v1_process_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_process_proto_rawDesc = "" +
@@ -927,7 +1066,7 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\x18output_may_be_incomplete\x18\a \x01(\bR\x15outputMayBeIncompleteB\f\n" +
 	"\n" +
 	"_exit_codeB\x10\n" +
-	"\x0e_stdout_offsetJ\x04\b\x06\x10\aR\rstderr_offset\"\x86\x03\n" +
+	"\x0e_stdout_offsetJ\x04\b\x06\x10\aR\rstderr_offset\"\x98\x03\n" +
 	"\x13SpawnProcessRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x10\n" +
 	"\x03dir\x18\x03 \x01(\tR\x03dir\x12B\n" +
@@ -936,7 +1075,8 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\fdisplay_name\x18\t \x01(\tH\x00R\vdisplayName\x88\x01\x01\x12\x16\n" +
 	"\x06script\x18\n" +
 	" \x01(\tR\x06script\x12\x1a\n" +
-	"\bexecutor\x18\v \x01(\tR\bexecutor\x1a6\n" +
+	"\bexecutor\x18\v \x01(\tR\bexecutor\x12\x10\n" +
+	"\x03tty\x18\f \x01(\bR\x03tty\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0f\n" +
@@ -953,11 +1093,13 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12!\n" +
 	"\fexecution_id\x18\x03 \x01(\tR\vexecutionIdJ\x04\b\x02\x10\x03R\vprocess_ref\"L\n" +
 	"\x13KillProcessResponse\x125\n" +
-	"\aprocess\x18\x01 \x01(\v2\x1b.memoh.workspace.v1.ProcessR\aprocess\"\x7f\n" +
+	"\aprocess\x18\x01 \x01(\v2\x1b.memoh.workspace.v1.ProcessR\aprocess\"\xa0\x01\n" +
 	"\x10SendInputRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12!\n" +
-	"\fexecution_id\x18\x04 \x01(\tR\vexecutionIdJ\x04\b\x02\x10\x03R\vprocess_ref\"Y\n" +
+	"\fexecution_id\x18\x04 \x01(\tR\vexecutionId\x12\x1f\n" +
+	"\vclose_stdin\x18\x05 \x01(\bR\n" +
+	"closeStdinJ\x04\b\x02\x10\x03R\vprocess_ref\"Y\n" +
 	"\x11SendInputResponse\x12>\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2$.memoh.workspace.v1.OperationOutcomeR\aoutcomeJ\x04\b\x01\x10\x02\"\xbf\x01\n" +
 	"\x11ReadOutputRequest\x12!\n" +
@@ -965,13 +1107,17 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\vbyte_offset\x18\x04 \x01(\x03R\n" +
 	"byteOffset\x12\x1b\n" +
 	"\tmax_bytes\x18\x05 \x01(\x05R\bmaxBytes\x12!\n" +
-	"\fexecution_id\x18\x06 \x01(\tR\vexecutionIdJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\a\x10\bR\vprocess_refR\achannel\"\x85\x01\n" +
+	"\fexecution_id\x18\x06 \x01(\tR\vexecutionIdJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\a\x10\bR\vprocess_refR\achannel\"a\n" +
+	"\rOutputSegment\x128\n" +
+	"\x06stream\x18\x01 \x01(\x0e2 .memoh.workspace.v1.OutputStreamR\x06stream\x12\x16\n" +
+	"\x06length\x18\x02 \x01(\x05R\x06length\"\xc4\x01\n" +
 	"\x12ReadOutputResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12(\n" +
 	"\x10next_byte_offset\x18\x02 \x01(\x03R\x0enextByteOffset\x12\x10\n" +
 	"\x03eof\x18\x03 \x01(\bR\x03eof\x12\x1f\n" +
 	"\vbyte_offset\x18\x04 \x01(\x03R\n" +
-	"byteOffset*\xa0\x03\n" +
+	"byteOffset\x12=\n" +
+	"\bsegments\x18\x05 \x03(\v2!.memoh.workspace.v1.OutputSegmentR\bsegments*\xa0\x03\n" +
 	"\x12ProcessOutcomeKind\x12$\n" +
 	" PROCESS_OUTCOME_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bPROCESS_OUTCOME_KIND_EXITED\x10\x01\x12%\n" +
@@ -988,7 +1134,12 @@ const file_memoh_workspace_v1_process_proto_rawDesc = "" +
 	"\x1dOPERATION_OUTCOME_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14OPERATION_OUTCOME_OK\x10\x01\x12\x1c\n" +
 	"\x18OPERATION_OUTCOME_FAILED\x10\x02\x12\x1d\n" +
-	"\x19OPERATION_OUTCOME_UNKNOWN\x10\x032\x83\x05\n" +
+	"\x19OPERATION_OUTCOME_UNKNOWN\x10\x03*}\n" +
+	"\fOutputStream\x12\x1d\n" +
+	"\x19OUTPUT_STREAM_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14OUTPUT_STREAM_STDOUT\x10\x01\x12\x18\n" +
+	"\x14OUTPUT_STREAM_STDERR\x10\x02\x12\x1a\n" +
+	"\x16OUTPUT_STREAM_TERMINAL\x10\x032\x83\x05\n" +
 	"\x15ProcessControlService\x12|\n" +
 	"\fSpawnProcess\x12'.memoh.workspace.v1.SpawnProcessRequest\x1a(.memoh.workspace.v1.SpawnProcessResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12y\n" +
 	"\n" +
@@ -1010,52 +1161,56 @@ func file_memoh_workspace_v1_process_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_v1_process_proto_rawDescData
 }
 
-var file_memoh_workspace_v1_process_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_memoh_workspace_v1_process_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_memoh_workspace_v1_process_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_memoh_workspace_v1_process_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_memoh_workspace_v1_process_proto_goTypes = []any{
 	(ProcessOutcomeKind)(0),       // 0: memoh.workspace.v1.ProcessOutcomeKind
 	(OperationOutcome)(0),         // 1: memoh.workspace.v1.OperationOutcome
-	(*Process)(nil),               // 2: memoh.workspace.v1.Process
-	(*ProcessOutcome)(nil),        // 3: memoh.workspace.v1.ProcessOutcome
-	(*SpawnProcessRequest)(nil),   // 4: memoh.workspace.v1.SpawnProcessRequest
-	(*SpawnProcessResponse)(nil),  // 5: memoh.workspace.v1.SpawnProcessResponse
-	(*GetProcessRequest)(nil),     // 6: memoh.workspace.v1.GetProcessRequest
-	(*GetProcessResponse)(nil),    // 7: memoh.workspace.v1.GetProcessResponse
-	(*KillProcessRequest)(nil),    // 8: memoh.workspace.v1.KillProcessRequest
-	(*KillProcessResponse)(nil),   // 9: memoh.workspace.v1.KillProcessResponse
-	(*SendInputRequest)(nil),      // 10: memoh.workspace.v1.SendInputRequest
-	(*SendInputResponse)(nil),     // 11: memoh.workspace.v1.SendInputResponse
-	(*ReadOutputRequest)(nil),     // 12: memoh.workspace.v1.ReadOutputRequest
-	(*ReadOutputResponse)(nil),    // 13: memoh.workspace.v1.ReadOutputResponse
-	nil,                           // 14: memoh.workspace.v1.SpawnProcessRequest.EnvEntry
-	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(OutputStream)(0),             // 2: memoh.workspace.v1.OutputStream
+	(*Process)(nil),               // 3: memoh.workspace.v1.Process
+	(*ProcessOutcome)(nil),        // 4: memoh.workspace.v1.ProcessOutcome
+	(*SpawnProcessRequest)(nil),   // 5: memoh.workspace.v1.SpawnProcessRequest
+	(*SpawnProcessResponse)(nil),  // 6: memoh.workspace.v1.SpawnProcessResponse
+	(*GetProcessRequest)(nil),     // 7: memoh.workspace.v1.GetProcessRequest
+	(*GetProcessResponse)(nil),    // 8: memoh.workspace.v1.GetProcessResponse
+	(*KillProcessRequest)(nil),    // 9: memoh.workspace.v1.KillProcessRequest
+	(*KillProcessResponse)(nil),   // 10: memoh.workspace.v1.KillProcessResponse
+	(*SendInputRequest)(nil),      // 11: memoh.workspace.v1.SendInputRequest
+	(*SendInputResponse)(nil),     // 12: memoh.workspace.v1.SendInputResponse
+	(*ReadOutputRequest)(nil),     // 13: memoh.workspace.v1.ReadOutputRequest
+	(*OutputSegment)(nil),         // 14: memoh.workspace.v1.OutputSegment
+	(*ReadOutputResponse)(nil),    // 15: memoh.workspace.v1.ReadOutputResponse
+	nil,                           // 16: memoh.workspace.v1.SpawnProcessRequest.EnvEntry
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
 }
 var file_memoh_workspace_v1_process_proto_depIdxs = []int32{
-	15, // 0: memoh.workspace.v1.Process.created_at:type_name -> google.protobuf.Timestamp
-	15, // 1: memoh.workspace.v1.Process.access_revoked_at:type_name -> google.protobuf.Timestamp
-	3,  // 2: memoh.workspace.v1.Process.outcome:type_name -> memoh.workspace.v1.ProcessOutcome
+	17, // 0: memoh.workspace.v1.Process.created_at:type_name -> google.protobuf.Timestamp
+	17, // 1: memoh.workspace.v1.Process.access_revoked_at:type_name -> google.protobuf.Timestamp
+	4,  // 2: memoh.workspace.v1.Process.outcome:type_name -> memoh.workspace.v1.ProcessOutcome
 	0,  // 3: memoh.workspace.v1.ProcessOutcome.kind:type_name -> memoh.workspace.v1.ProcessOutcomeKind
-	14, // 4: memoh.workspace.v1.SpawnProcessRequest.env:type_name -> memoh.workspace.v1.SpawnProcessRequest.EnvEntry
-	2,  // 5: memoh.workspace.v1.SpawnProcessResponse.process:type_name -> memoh.workspace.v1.Process
+	16, // 4: memoh.workspace.v1.SpawnProcessRequest.env:type_name -> memoh.workspace.v1.SpawnProcessRequest.EnvEntry
+	3,  // 5: memoh.workspace.v1.SpawnProcessResponse.process:type_name -> memoh.workspace.v1.Process
 	1,  // 6: memoh.workspace.v1.SpawnProcessResponse.outcome:type_name -> memoh.workspace.v1.OperationOutcome
-	2,  // 7: memoh.workspace.v1.GetProcessResponse.process:type_name -> memoh.workspace.v1.Process
-	2,  // 8: memoh.workspace.v1.KillProcessResponse.process:type_name -> memoh.workspace.v1.Process
+	3,  // 7: memoh.workspace.v1.GetProcessResponse.process:type_name -> memoh.workspace.v1.Process
+	3,  // 8: memoh.workspace.v1.KillProcessResponse.process:type_name -> memoh.workspace.v1.Process
 	1,  // 9: memoh.workspace.v1.SendInputResponse.outcome:type_name -> memoh.workspace.v1.OperationOutcome
-	4,  // 10: memoh.workspace.v1.ProcessControlService.SpawnProcess:input_type -> memoh.workspace.v1.SpawnProcessRequest
-	6,  // 11: memoh.workspace.v1.ProcessControlService.GetProcess:input_type -> memoh.workspace.v1.GetProcessRequest
-	8,  // 12: memoh.workspace.v1.ProcessControlService.KillProcess:input_type -> memoh.workspace.v1.KillProcessRequest
-	12, // 13: memoh.workspace.v1.ProcessControlService.ReadOutput:input_type -> memoh.workspace.v1.ReadOutputRequest
-	10, // 14: memoh.workspace.v1.ProcessControlService.SendInput:input_type -> memoh.workspace.v1.SendInputRequest
-	5,  // 15: memoh.workspace.v1.ProcessControlService.SpawnProcess:output_type -> memoh.workspace.v1.SpawnProcessResponse
-	7,  // 16: memoh.workspace.v1.ProcessControlService.GetProcess:output_type -> memoh.workspace.v1.GetProcessResponse
-	9,  // 17: memoh.workspace.v1.ProcessControlService.KillProcess:output_type -> memoh.workspace.v1.KillProcessResponse
-	13, // 18: memoh.workspace.v1.ProcessControlService.ReadOutput:output_type -> memoh.workspace.v1.ReadOutputResponse
-	11, // 19: memoh.workspace.v1.ProcessControlService.SendInput:output_type -> memoh.workspace.v1.SendInputResponse
-	15, // [15:20] is the sub-list for method output_type
-	10, // [10:15] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	2,  // 10: memoh.workspace.v1.OutputSegment.stream:type_name -> memoh.workspace.v1.OutputStream
+	14, // 11: memoh.workspace.v1.ReadOutputResponse.segments:type_name -> memoh.workspace.v1.OutputSegment
+	5,  // 12: memoh.workspace.v1.ProcessControlService.SpawnProcess:input_type -> memoh.workspace.v1.SpawnProcessRequest
+	7,  // 13: memoh.workspace.v1.ProcessControlService.GetProcess:input_type -> memoh.workspace.v1.GetProcessRequest
+	9,  // 14: memoh.workspace.v1.ProcessControlService.KillProcess:input_type -> memoh.workspace.v1.KillProcessRequest
+	13, // 15: memoh.workspace.v1.ProcessControlService.ReadOutput:input_type -> memoh.workspace.v1.ReadOutputRequest
+	11, // 16: memoh.workspace.v1.ProcessControlService.SendInput:input_type -> memoh.workspace.v1.SendInputRequest
+	6,  // 17: memoh.workspace.v1.ProcessControlService.SpawnProcess:output_type -> memoh.workspace.v1.SpawnProcessResponse
+	8,  // 18: memoh.workspace.v1.ProcessControlService.GetProcess:output_type -> memoh.workspace.v1.GetProcessResponse
+	10, // 19: memoh.workspace.v1.ProcessControlService.KillProcess:output_type -> memoh.workspace.v1.KillProcessResponse
+	15, // 20: memoh.workspace.v1.ProcessControlService.ReadOutput:output_type -> memoh.workspace.v1.ReadOutputResponse
+	12, // 21: memoh.workspace.v1.ProcessControlService.SendInput:output_type -> memoh.workspace.v1.SendInputResponse
+	17, // [17:22] is the sub-list for method output_type
+	12, // [12:17] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_process_proto_init() }
@@ -1070,8 +1225,8 @@ func file_memoh_workspace_v1_process_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_process_proto_rawDesc), len(file_memoh_workspace_v1_process_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   13,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -135,3 +135,23 @@ func TestInterruptedAndCancelledExecutionResultsPreserveExecutionID(t *testing.T
 		t.Fatalf("unexpected cancelled payload: %+v", cancelOut)
 	}
 }
+
+func TestWriteStdinCanCloseWithOrWithoutData(t *testing.T) {
+	t.Parallel()
+	const id = `"execution_id":"exec_01h2xcejqtf2nbrexx3vqjhp42","name":"Finish input"`
+	for raw, want := range map[string]WriteStdinArgs{
+		`{` + id + `,"close_stdin":true}`:            {CloseStdin: true},
+		`{` + id + `,"data":"x","close_stdin":true}`: {Data: "x", CloseStdin: true},
+		`{` + id + `,"data":"x"}`:                    {Data: "x"},
+	} {
+		want.ExecutionID, want.Name = "exec_01h2xcejqtf2nbrexx3vqjhp42", "Finish input"
+		if got, err := ParseWriteStdinArguments(jsontext.Value(raw)); err != nil || got != want {
+			t.Errorf("%s = %+v, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{`{` + id + `}`, `{` + id + `,"data":""}`, `{` + id + `,"close_stdin":false}`, `{` + id + `,"close_stdin":null}`, `{` + id + `,"data":null,"close_stdin":true}`} {
+		if _, err := ParseWriteStdinArguments(jsontext.Value(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

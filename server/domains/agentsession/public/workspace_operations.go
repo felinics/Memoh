@@ -12,7 +12,7 @@ import (
 )
 
 // MaxClientOutputBytes bounds the stdout range in a single read (128 KiB).
-// Kept well below the daemon's 1 MiB PTY ring buffer so multi-chunk drains
+// Kept well below the daemon's 1 MiB output ring buffer so multi-chunk drains
 // never suffer premature ring eviction while giving 16x more budget than 8 KiB.
 const MaxClientOutputBytes = 128 << 10
 
@@ -22,7 +22,7 @@ const DefaultMaxOutputTokens int64 = 10_000
 // MaxOutputTokensLimit caps explicit max_output_tokens requests at MaxClientOutputBytes / 4.
 const MaxOutputTokensLimit int64 = MaxClientOutputBytes / 4
 
-// Terminal input outcomes returned by WriteStdin.
+// Input outcomes returned by WriteStdin.
 const (
 	InputOutcomeOK      = "ok"
 	InputOutcomeFailed  = "failed"
@@ -239,17 +239,20 @@ type OutputResult struct {
 	Output ClientOutput
 }
 
-// ClientOutput contains the single PTY output range from an execution.
+// ClientOutput contains one output range from an execution.
 type ClientOutput struct {
-	// Stdout is the returned byte range of terminal output.
+	// Stdout is the returned byte range. Its segments separate stdout, stderr and
+	// merged PTY output, which all share one offset.
 	Stdout ClientOutputRange
 }
 
-// ClientOutputRange describes one terminal read. A gap before the range is
+// ClientOutputRange describes one output read. A gap before the range is
 // independent of whether the returned bytes reached EOF or a read limit.
 type ClientOutputRange struct {
 	// Data holds untrusted bytes, not necessarily UTF-8.
 	Data []byte
+	// Segments split Data by source, with lengths that sum to len(Data).
+	Segments []workspace.OutputSegment
 	// Offset is the starting byte position resolved from the pending call.
 	Offset int64
 	// NextOffset advances by exactly the number of bytes returned.
@@ -290,8 +293,10 @@ type StartIntent struct {
 	ActorID uuid.UUID
 	// Script is the original pending script, never supplied by the transport.
 	Script string
-	// Interpreter optionally selects a host interpreter (e.g. bash, zsh, sh, python, node).
+	// Interpreter optionally selects a host interpreter or a registered custom script.
 	Interpreter string
+	// TTY requests a PTY instead of separate standard streams.
+	TTY bool
 	// Env holds optional environment overrides from the pending start call.
 	Env map[string]string
 	// Directory is the directory bound by the user for this session.
@@ -306,13 +311,15 @@ type InputIntent struct {
 	ActorID uuid.UUID
 	// Data holds the verbatim UTF-8 input bytes from the pending write call.
 	Data []byte
+	// CloseStdin sends end of file after Data. A PTY rejects the request.
+	CloseStdin bool
 }
 
 // OutputIntent contains the authenticated actor and committed byte offset.
 type OutputIntent struct {
 	// ActorID identifies the authenticated session owner.
 	ActorID uuid.UUID
-	// Offset is the recorded starting byte position in terminal output.
+	// Offset is the recorded starting byte position in the output.
 	Offset int64
 }
 
@@ -336,7 +343,7 @@ type ClientAuthority interface {
 	ResolveInspect(context.Context, ExecutionRequest) (uuid.UUID, func(context.Context) error, error)
 	// ResolveStop also requires the lease that first bound this stop dispatch.
 	ResolveStop(context.Context, ExecutionRequest) (uuid.UUID, func(context.Context) error, error)
-	// ResolveInput verifies the original write dispatch and returns the verbatim input bytes.
+	// ResolveInput verifies the original write dispatch and returns the original input.
 	ResolveInput(context.Context, ExecutionRequest) (InputIntent, func(context.Context) error, error)
 	// ResolveOutput retrieves the authorized offset from the persisted call.
 	ResolveOutput(context.Context, ExecutionRequest) (OutputIntent, func(context.Context) error, error)
@@ -474,7 +481,8 @@ func (o ClientOutput) Valid() bool {
 }
 
 func (r ClientOutputRange) valid() bool {
-	if len(r.Data) > MaxClientOutputBytes || r.Offset < 0 || r.NextOffset < r.Offset || r.NextOffset-r.Offset != int64(len(r.Data)) {
+	if len(r.Data) > MaxClientOutputBytes || r.Offset < 0 || r.NextOffset < r.Offset || r.NextOffset-r.Offset != int64(len(r.Data)) ||
+		!workspace.ValidSegments(r.Segments, len(r.Data)) {
 		return false
 	}
 	if r.Unavailable {

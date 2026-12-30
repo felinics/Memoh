@@ -54,7 +54,7 @@ func TestForwardedSpawnRequiresTheExactConnection(t *testing.T) {
 		return linkDefaultReply(cmd)
 	}
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	p.answer = answer
 	p.handshake(t, srv.WorkspaceID, "run")
 	welcome := p.next(t).GetWelcome()
@@ -91,7 +91,7 @@ func TestForwardedSpawnRequiresTheExactConnection(t *testing.T) {
 	srv.StartAnotherHolder(t)
 	srv.InterceptSpawn(func(func() error) error { return context.DeadlineExceeded })
 	next := openLinkPeer(t, srv, srv.linkWorkspace)
-	next.capabilities = []string{"pty"}
+	next.capabilities = []string{"pty", "exec_v1"}
 	next.answer = answer
 	next.handshake(t, srv.WorkspaceID, "run")
 	newer := next.next(t).GetWelcome()
@@ -108,7 +108,7 @@ func TestForwardedSpawnRequiresTheExactConnection(t *testing.T) {
 	}
 	target.Holder, target.Epoch = srv.Receiver.Holder, newer.GetEpoch()
 	last := openLinkPeer(t, srv, srv.linkWorkspace)
-	last.capabilities = []string{"pty"}
+	last.capabilities = []string{"pty", "exec_v1"}
 	last.answer = answer
 	last.handshake(t, srv.WorkspaceID, "run")
 	latest := last.next(t).GetWelcome()
@@ -147,7 +147,7 @@ func TestForwardedSpawnRequiresAnUnusedAttempt(t *testing.T) {
 			defer cancel()
 			var sends atomic.Int32
 			p := openLinkPeer(t, srv, srv.linkWorkspace)
-			p.capabilities = []string{"pty"}
+			p.capabilities = []string{"pty", "exec_v1"}
 			p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 				if cmd.GetSpawn() != nil {
 					sends.Add(1)
@@ -202,7 +202,7 @@ func TestForwardedSpawnRequiresAnUnusedAttempt(t *testing.T) {
 				}
 			case "later boot":
 				next := openLinkPeer(t, srv, srv.linkWorkspace)
-				next.capabilities = []string{"pty"}
+				next.capabilities = []string{"pty", "exec_v1"}
 				next.answer = p.answer
 				next.handshake(t, srv.WorkspaceID, "another-run")
 				welcome := next.next(t).GetWelcome()

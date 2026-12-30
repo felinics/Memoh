@@ -2,7 +2,11 @@
 
 package execution
 
-import "time"
+import (
+	"time"
+
+	"github.com/felinics/memoh/v2/daemon/internal/upstream"
+)
 
 // History limits for black-box tests exercising production bounds.
 const (
@@ -40,9 +44,10 @@ func ClearSeeded(m *Manager, ids []string) {
 func AppendFinishedForTest(m *Manager, id string, size int, finishedAt time.Time) {
 	r := newOutputRing()
 	if size > 0 {
-		r.append(make([]byte, size))
+		r.append(upstream.StreamTerminal, make([]byte, size))
 	}
-	r.markFinalWithoutPTY()
+	r.startDrain(nil)
+	r.awaitDrain(time.Minute)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.appendFinishedLocked(finishedEntry{

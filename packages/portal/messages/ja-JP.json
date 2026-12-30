@@ -1283,7 +1283,7 @@
   "chat_turn_toolInputEmpty": "（空の入力）",
   "chat_turn_toolInputEof": "EOF",
   "chat_turn_toolOutputEof": "EOF",
-  "chat_turn_toolOutputTruncated": "切り捨て",
+  "chat_turn_toolOutputMore": "続きの出力があります",
   "chat_turn_toolOutputLost": "出力が失われました",
   "chat_turn_toolOutputUnavailable": "出力を利用できません",
   "chat_turn_toolOutputBase64": "Base64",

@@ -507,6 +507,7 @@ func (d *Daemon) spawn(ctx context.Context, cmd upstream.Command) upstream.Reply
 		ExecutionID:      cmd.ExecutionID,
 		StartSeq:         cmd.StartSeq,
 		Script:           cmd.Spawn.Script,
+		TTY:              cmd.Spawn.TTY,
 		Interpreter:      cmd.Spawn.Interpreter,
 		Env:              env,
 		Overrides:        overrides,
@@ -535,7 +536,7 @@ func (d *Daemon) writeStdin(ctx context.Context, cmd upstream.Command) upstream.
 	if cmd.StartSeq != d.seq() {
 		return upstream.Reply{Status: upstream.ReplyStaleBoot}
 	}
-	status, err := d.mgr.Write(ctx, cmd.ExecutionID, cmd.Write.ID, cmd.Write.Data)
+	status, err := d.mgr.Write(ctx, cmd.ExecutionID, cmd.Write.ID, cmd.Write.Data, cmd.Write.CloseStdin)
 	if err != nil {
 		return errorReply(err)
 	}
@@ -565,9 +566,10 @@ func (d *Daemon) readOutput(cmd upstream.Command) upstream.Reply {
 	return upstream.Reply{
 		Status: upstream.ReplyOK,
 		OutputRange: &upstream.OutputRange{
-			Data:   r.Data,
-			Offset: r.Offset,
-			EOF:    r.EOF,
+			Data:     r.Data,
+			Offset:   r.Offset,
+			EOF:      r.EOF,
+			Segments: r.Segments,
 		},
 	}
 }

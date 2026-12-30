@@ -1283,7 +1283,7 @@
   "chat_turn_toolInputEmpty": "(empty input)",
   "chat_turn_toolInputEof": "EOF",
   "chat_turn_toolOutputEof": "EOF",
-  "chat_turn_toolOutputTruncated": "Truncated",
+  "chat_turn_toolOutputMore": "More output available",
   "chat_turn_toolOutputLost": "Output lost",
   "chat_turn_toolOutputUnavailable": "Output unavailable",
   "chat_turn_toolOutputBase64": "Base64",

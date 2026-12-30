@@ -3,6 +3,7 @@ package runner
 import (
 	"encoding/json/v2"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -36,7 +37,7 @@ func TestExecutionOutputSummaryMerge(t *testing.T) {
 		{"progress cannot correct loss", domain.PendingCallKindAwaitEvent, unknown, running, unknown, false, loss},
 		{"stale running after finish", domain.PendingCallKindAwaitEvent, finished, running, finished, false, ""},
 	}
-	checkExecutionMerges(t, cases, public.ClientOutputRange{Lost: true}, outputRange{Lost: true})
+	checkExecutionMerges(t, cases, public.ClientOutputRange{Lost: true}, outputReport{NextOffset: new(int64), Lost: true})
 }
 
 func TestExecutionOutputFinalEvidence(t *testing.T) {
@@ -60,10 +61,10 @@ func TestExecutionOutputFinalEvidence(t *testing.T) {
 		{"stale loss", domain.PendingCallKindStartExecution, success, unknown, success, false, ""},
 		{"conflicting finish", domain.PendingCallKindAwaitExecution, signaled, success, signaled, false, failed},
 	}
-	checkExecutionMerges(t, cases, public.ClientOutputRange{Unavailable: true}, outputRange{Unavailable: true})
+	checkExecutionMerges(t, cases, public.ClientOutputRange{Unavailable: true}, outputReport{NextOffset: new(int64), Unavailable: true})
 }
 
-func checkExecutionMerges(t *testing.T, cases []executionMergeCase, tail public.ClientOutputRange, wantTail outputRange) {
+func checkExecutionMerges(t *testing.T, cases []executionMergeCase, tail public.ClientOutputRange, want outputReport) {
 	t.Helper()
 	now := time.Now().UTC()
 	for _, tc := range cases {
@@ -94,13 +95,7 @@ func checkExecutionMerges(t *testing.T, cases []executionMergeCase, tail public.
 			if !ready || prior.TimedOut != tc.timedOut {
 				t.Fatal("unexpected wait state before reading output")
 			}
-			stdout := tail
-			wantOut := wantTail
-			if !stdout.Lost && !stdout.Unavailable {
-				stdout = public.ClientOutputRange{Data: []byte("ok"), NextOffset: 2, EOF: true}
-				wantOut = outputRange{Data: "ok", NextOffset: 2, EOF: true}
-			}
-			out := prior.withOutput(call, id, public.OutputResult{Execution: read, Output: public.ClientOutput{Stdout: stdout}}, nil)
+			out := prior.withOutput(call, id, public.OutputResult{Execution: read, Output: public.ClientOutput{Stdout: tail}}, nil)
 			var got executionReport
 			if out.Validate() != nil || json.Unmarshal(out.Output, &got) != nil || got.ExecutionID != id {
 				t.Fatal("invalid tool result or execution identity")
@@ -112,8 +107,8 @@ func checkExecutionMerges(t *testing.T, cases []executionMergeCase, tail public.
 				(got.ExitCode == nil) != (tc.want.ExitCode == nil) || got.ExitCode != nil && *got.ExitCode != *tc.want.ExitCode {
 				t.Fatal("incorrect command verdict or retry guidance")
 			}
-			if got.Stdout == nil || *got.Stdout != wantOut {
-				t.Fatalf("lost output evidence during settlement: got=%+v want=%+v", got.Stdout, wantOut)
+			if !reflect.DeepEqual(got.outputReport, want) {
+				t.Fatalf("lost output evidence during settlement: got=%+v want=%+v", got.outputReport, want)
 			}
 		})
 	}

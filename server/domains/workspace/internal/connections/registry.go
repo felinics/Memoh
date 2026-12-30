@@ -38,6 +38,9 @@ type CloseReason int
 
 // Capabilities describes the feature set negotiated during a daemon handshake.
 type Capabilities struct {
+	// SupportsExec means commands run in an explicitly selected mode with output
+	// split by stream and closable input. SupportsPTY adds the PTY mode.
+	SupportsExec  bool
 	SupportsPTY   bool
 	SupportsFiles bool
 	SupportsCLI   bool
@@ -102,11 +105,11 @@ func (e *Entry) Route() shared.Route {
 func (c Capabilities) Environment() public.EnvironmentInfo {
 	return public.EnvironmentInfo{
 		Availability:      public.Online,
-		Process:           c.SupportsPTY,
-		ProcessInspection: c.SupportsPTY,
-		OutputHistory:     c.SupportsPTY,
+		Process:           c.SupportsExec,
+		ProcessInspection: c.SupportsExec,
+		OutputHistory:     c.SupportsExec,
 		Files:             c.SupportsFiles,
-		PTY:               c.SupportsPTY,
+		PTY:               c.SupportsExec && c.SupportsPTY,
 		OS:                c.OS,
 		Arch:              c.Arch,
 		Interpreters:      strings.Join(c.Interpreters, ","),

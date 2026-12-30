@@ -19,7 +19,7 @@ func TestProcessEnvStripsDaemonConfigAndStateXDGVars(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", stateDir)
 	t.Setenv("UNRELATED_VAR", "keep-me")
 
-	env, _, _, err := processEnv(upstream.SpawnSpec{Script: "env"}, root, profilePath, stateDir)
+	env, _, _, err := processEnv(upstream.SpawnSpec{TTY: true, Script: "env"}, root, profilePath, stateDir)
 	if err != nil {
 		t.Fatalf("processEnv: %v", err)
 	}

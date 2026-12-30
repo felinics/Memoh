@@ -15,15 +15,12 @@ import (
 
 const maxWindowsCmdLine = 32767
 
-// ScriptSpec builds a fixed-size ConPTY Spec that passes script natively to
-// the system cmd.exe via /D /S /C without falling back to stdin piping.
-func ScriptSpec(script string, env, overrides []string, dir string) (Spec, error) {
-	return ScriptSpecWithInterpreter(script, "cmd", env, overrides, dir)
-}
-
-// ScriptSpecWithInterpreter builds a fixed-size ConPTY Spec for the requested
-// interpreter (or the host default interpreter when empty).
-func ScriptSpecWithInterpreter(script, interpreter string, env, overrides []string, dir string) (Spec, error) {
+// ScriptSpecWithInterpreter builds a Spec that runs script through the requested
+// interpreter (or the host default interpreter when empty). The system cmd.exe
+// receives script natively via /D /S /C, never through standard input. With
+// tty it uses a fixed-size ConPTY; otherwise it has a writable input pipe and
+// the caller supplies the output files.
+func ScriptSpecWithInterpreter(script, interpreter string, tty bool, env, overrides []string, dir string) (Spec, error) {
 	if script == "" {
 		return Spec{}, errEmptyCommand
 	}
@@ -51,28 +48,19 @@ func ScriptSpecWithInterpreter(script, interpreter string, env, overrides []stri
 		if err != nil {
 			return Spec{}, err
 		}
-		size := DefaultPTYSize
-		return Spec{
+		return withStreams(Spec{
 			Args:       []string{cmdExe, "/D", "/S", "/C", script},
 			RawCmdLine: rawCmdLine,
 			Env:        env,
 			Overrides:  overrides,
 			Dir:        dir,
-			TTY:        &size,
-		}, nil
+		}, tty), nil
 	}
 	args := make([]string, 0, len(resolved.Args)+2)
 	args = append(args, resolved.Executable)
 	args = append(args, resolved.Args...)
 	args = append(args, script)
-	size := DefaultPTYSize
-	return Spec{
-		Args:      args,
-		Env:       env,
-		Overrides: overrides,
-		Dir:       dir,
-		TTY:       &size,
-	}, nil
+	return withStreams(Spec{Args: args, Env: env, Overrides: overrides, Dir: dir}, tty), nil
 }
 
 // /S makes cmd.exe strip only the outer quotes and run the inner text verbatim.

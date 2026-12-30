@@ -101,7 +101,7 @@ func TestRevocationDoesNotWaitForAStalledDaemon(t *testing.T) {
 	srv := newLinkServer(t)
 	stalled := openLinkPeer(t, srv, srv.linkWorkspace)
 	if err := stalled.trySend(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
-		WorkspaceId: srv.WorkspaceID.String(), InstanceId: "instance", Capabilities: []string{"pty"},
+		WorkspaceId: srv.WorkspaceID.String(), InstanceId: "instance", Capabilities: []string{"pty", "exec_v1"},
 		MinProtocolVersion: uint32(linkVersion), ProtocolVersion: linkVersion,
 	}}}); err != nil {
 		t.Fatalf("send handshake: %v", err)

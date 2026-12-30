@@ -46,7 +46,7 @@ func TestExitCodeIsVisibleBeforeTheSpawnReply(t *testing.T) {
 	t.Parallel()
 	srv := newLinkServer(t)
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	in := srv.Attempt("false")
 	id := in.ExecutionID
 	spawn := make(chan *linkv1.Command, 1)
@@ -253,10 +253,10 @@ func TestOverlappingProtocolRangesSelectTheSameVersionAndCapabilities(t *testing
 		{"v7 and v8", 7, linkVersion, unknown, nil},
 		{"newer maximum", uint32(linkVersion), 99, unknown, nil},
 		{"both", 5, 99, unknown, nil},
-		{"pty only", 5, linkVersion, []string{"pty", "Files_v2", "cli_v2"}, []string{"pty"}},
+		{"pty only", 5, linkVersion, []string{"pty", "exec_v1", "Files_v2", "cli_v2"}, []string{"exec_v1", "pty"}},
 		{"unversioned files", 6, linkVersion, []string{"files"}, nil},
 		{"files only", 6, 99, []string{"PTY", "files_v3"}, []string{"files_v3"}},
-		{"intersection", 5, 99, []string{"files_v3", "pty", "cli_v3", "unknown", "files_v3"}, []string{"cli_v3", "files_v3", "pty"}},
+		{"intersection", 5, 99, []string{"files_v3", "pty", "exec_v1", "cli_v3", "unknown", "files_v3"}, []string{"cli_v3", "exec_v1", "files_v3", "pty"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, err := client.GetIdentity(t.Context(), &linkv1.GetIdentityRequest{
@@ -291,7 +291,7 @@ func TestUnversionedFileCapabilityNeverDispatchesFiles(t *testing.T) {
 	t.Parallel()
 	srv := newLinkServer(t)
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"files", "pty"}
+	p.capabilities = []string{"files", "pty", "exec_v1"}
 	var starts atomic.Int32
 	p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 		if cmd.GetSpawn() != nil {
@@ -301,8 +301,8 @@ func TestUnversionedFileCapabilityNeverDispatchesFiles(t *testing.T) {
 	}
 	p.handshake(t, srv.WorkspaceID, "instance")
 	welcome := p.next(t).GetWelcome()
-	if !slices.Equal(welcome.GetCapabilities(), []string{"pty"}) {
-		t.Fatalf("negotiated %q, want only pty", welcome.GetCapabilities())
+	if !slices.Equal(welcome.GetCapabilities(), []string{"pty", "exec_v1"}) {
+		t.Fatalf("negotiated %q, want only pty and exec_v1", welcome.GetCapabilities())
 	}
 	p.hello(t, welcome.GetStartSequence())
 	waitForConnectionRoute(t, srv, srv.WorkspaceID)
@@ -404,7 +404,7 @@ func TestOutputRangeReplyReportsDataGapEOFAndOffline(t *testing.T) {
 	t.Parallel()
 	srv := newLinkServer(t)
 	p := openLinkPeer(t, srv, srv.linkWorkspace)
-	p.capabilities = []string{"pty"}
+	p.capabilities = []string{"pty", "exec_v1"}
 	p.answer = func(cmd *linkv1.Command) *linkv1.CommandReply {
 		if read := cmd.GetReadOutput(); read != nil {
 			switch read.GetOffset() {

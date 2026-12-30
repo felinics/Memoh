@@ -78,29 +78,35 @@ type workspaceOperationStep struct {
 }
 
 type workspaceOperationRange struct {
-	Data        string `json:"data"`
-	Encoding    string `json:"encoding"`
-	Offset      int64  `json:"offset"`
-	NextOffset  int64  `json:"next_offset"`
-	EOF         bool   `json:"eof"`
-	Truncated   bool   `json:"truncated"`
-	Lost        bool   `json:"lost"`
-	Unavailable bool   `json:"unavailable"`
+	Data       string
+	Encoding   string
+	Offset     int64
+	NextOffset int64
+	EOF        bool
+	HasMore    bool
 }
 
 type workspaceOperationReport struct {
-	ExecutionID string                   `json:"execution_id"`
-	Phase       string                   `json:"phase"`
-	ExitCode    *int32                   `json:"exit_code"`
-	Signal      string                   `json:"signal"`
-	TimedOut    bool                     `json:"timed_out"`
-	Outcome     string                   `json:"outcome"`
-	Error       string                   `json:"error"`
-	Stdout      *workspaceOperationRange `json:"stdout"`
+	ExecutionID string  `json:"execution_id"`
+	Phase       string  `json:"phase"`
+	ExitCode    *int32  `json:"exit_code"`
+	Signal      string  `json:"signal"`
+	TimedOut    bool    `json:"timed_out"`
+	Outcome     string  `json:"outcome"`
+	Error       string  `json:"error"`
+	Stdout      *string `json:"stdout"`
+	Encoding    string  `json:"stdout_encoding"`
+	Stderr      string  `json:"stderr"`
+	Offset      *int64  `json:"offset"`
+	NextOffset  int64   `json:"next_offset"`
+	EOF         bool    `json:"eof"`
+	HasMore     bool    `json:"has_more"`
+	Lost        bool    `json:"lost"`
+	Unavailable bool    `json:"unavailable"`
 }
 
 func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
-	const checkArgs = `{"script":"stty -opost; printf x >> starts; cat result; cat diagnostic >&2","name":"check"}`
+	const checkArgs = `{"script":"stty -opost; printf x >> starts; cat result; cat diagnostic >&2","name":"check","tty":true}`
 	t.Run("default yield returns the finished command", func(t *testing.T) {
 		out, diagnostic := "ok: "+rand.Text()+"\n", "\xff"+rand.Text()
 		merged := out + diagnostic
@@ -126,7 +132,7 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 			steps: []workspaceOperationStep{
 				{
 					name: "spawn_script", exitCode: new(int32(0)),
-					stdout: workspaceOperationRange{Data: base64.StdEncoding.EncodeToString([]byte(merged[:limit])), Encoding: "base64", NextOffset: limit, Truncated: true},
+					stdout: workspaceOperationRange{Data: base64.StdEncoding.EncodeToString([]byte(merged[:limit])), Encoding: "base64", NextOffset: limit, HasMore: true},
 				},
 				{
 					name: "read_output", exitCode: new(int32(0)),
@@ -143,17 +149,17 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 		merged := out + diagnostic
 		model := &workspaceOperationModel{
 			t: t, answer: "Check exited with 23.",
-			startArgs: `{"script":"stty -opost; printf x >> starts; n=0; until test -f release; do n=$((n+1)); test $n -lt 1200 || exit 99; sleep 0.05; done; cat result; cat diagnostic >&2; exit 23","name":"check","yield_time_ms":0}`,
+			startArgs: `{"script":"stty -opost; printf x >> starts; n=0; until test -f release; do n=$((n+1)); test $n -lt 1200 || exit 99; sleep 0.05; done; cat result; cat diagnostic >&2; exit 23","name":"check","tty":true,"yield_time_ms":0}`,
 			steps: []workspaceOperationStep{
 				{name: "spawn_script"},
 				{name: "await_event", yieldMS: 1, timedOut: true},
 				{
 					name: "await_event", yieldMS: 300_000, exitCode: new(int32(23)), isError: true,
-					stdout: workspaceOperationRange{Data: merged[:limit], NextOffset: limit, Truncated: true},
+					stdout: workspaceOperationRange{Data: merged[:limit], NextOffset: limit, HasMore: true},
 				},
 				{
 					name: "read_output", exitCode: new(int32(23)),
-					stdout: workspaceOperationRange{Data: merged[limit : 2*limit], Offset: limit, NextOffset: 2 * limit, Truncated: true},
+					stdout: workspaceOperationRange{Data: merged[limit : 2*limit], Offset: limit, NextOffset: 2 * limit, HasMore: true},
 				},
 				{
 					name: "read_output", exitCode: new(int32(23)),
@@ -172,7 +178,7 @@ func TestWorkspaceOperationResumesAgentTurn(t *testing.T) {
 func TestWorkspaceOperationWritesStdin(t *testing.T) {
 	model := &workspaceOperationModel{
 		t: t, answer: "Input delivered.", writeReady: make(chan struct{}),
-		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","yield_time_ms":0}`,
+		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","tty":true,"yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
 			{name: "spawn_script"},
 			{name: "write_stdin", data: "Ada", inputOutcome: agentsession.InputOutcomeOK},
@@ -189,7 +195,7 @@ func TestWorkspaceOperationWritesStdin(t *testing.T) {
 func TestWorkspaceOperationLosesWriteStdinReply(t *testing.T) {
 	model := &workspaceOperationModel{
 		t: t, answer: "Input outcome unknown.", writeReady: make(chan struct{}), loseWriteStdinReply: true,
-		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","yield_time_ms":0}`,
+		startArgs: `{"script":"stty -echo -opost; printf x >> starts; : > ready; IFS= read -r line; printf 'got:%s' \"$line\"","name":"check","tty":true,"yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
 			{name: "spawn_script"},
 			{name: "write_stdin", data: "Ada\n", inputOutcome: agentsession.InputOutcomeUnknown, isError: true},
@@ -234,17 +240,17 @@ func TestWorkspaceOperationStopsExecution(t *testing.T) {
 	merged := out + diagnostic
 	model := &workspaceOperationModel{
 		t: t, answer: "Check stopped.", stopReady: make(chan struct{}),
-		startArgs: `{"script":"stty -opost; exec 3<gate || exit 96; printf x >> starts; read -r go <&3 || exit 98; cat result && cat diagnostic >&2 || exit 97; echo $$ > ready; read -r done <&3; exit 99","name":"check","yield_time_ms":0}`,
+		startArgs: `{"script":"stty -opost; exec 3<gate || exit 96; printf x >> starts; read -r go <&3 || exit 98; cat result && cat diagnostic >&2 || exit 97; echo $$ > ready; read -r done <&3; exit 99","name":"check","tty":true,"yield_time_ms":0}`,
 		steps: []workspaceOperationStep{
 			{name: "spawn_script"},
 			{name: "stop_execution"},
 			{
 				name: "await_event", isError: true,
-				stdout: workspaceOperationRange{Data: merged[:limit], NextOffset: limit, Truncated: true},
+				stdout: workspaceOperationRange{Data: merged[:limit], NextOffset: limit, HasMore: true},
 			},
 			{
 				name:   "read_output",
-				stdout: workspaceOperationRange{Data: merged[limit : 2*limit], Offset: limit, NextOffset: 2 * limit, Truncated: true},
+				stdout: workspaceOperationRange{Data: merged[limit : 2*limit], Offset: limit, NextOffset: 2 * limit, HasMore: true},
 			},
 			{
 				name:   "read_output",
@@ -683,7 +689,11 @@ func (r workspaceOperationReport) check(id string, want workspaceOperationStep) 
 	case r.Phase != "finished" || r.ExitCode == nil || *r.ExitCode != *want.exitCode:
 		return "wrong terminal phase or exit code"
 	}
-	if r.Stdout == nil || *r.Stdout != want.stdout {
+	if r.Stdout == nil || r.Stderr != "" || r.Offset != nil || r.Lost || r.Unavailable {
+		return "expected complete merged output without a gap"
+	}
+	// An omitted offset means that the range starts where the call asked.
+	if (workspaceOperationRange{Data: *r.Stdout, Encoding: r.Encoding, Offset: want.stdout.Offset, NextOffset: r.NextOffset, EOF: r.EOF, HasMore: r.HasMore}) != want.stdout {
 		return "wrong stdout bytes, encoding, offset, cursor or status"
 	}
 	return ""
@@ -858,7 +868,7 @@ func (m *workspaceOperationModel) arguments(reports []workspaceOperationReport) 
 	var offset int64
 	for _, r := range slices.Backward(reports) {
 		if r.Stdout != nil {
-			offset = r.Stdout.NextOffset
+			offset = r.NextOffset
 			break
 		}
 	}

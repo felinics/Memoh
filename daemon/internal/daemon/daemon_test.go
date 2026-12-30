@@ -135,7 +135,7 @@ func spawnCmd(id, script string) upstream.Command {
 		Kind:        upstream.CommandSpawn,
 		ExecutionID: id,
 		StartSeq:    firstSeq,
-		Spawn:       upstream.SpawnSpec{Script: script},
+		Spawn:       upstream.SpawnSpec{TTY: true, Script: script},
 	}
 }
 

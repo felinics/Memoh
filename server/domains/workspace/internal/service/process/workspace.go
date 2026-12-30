@@ -207,7 +207,7 @@ func (w *workspaceHandle) start(ctx context.Context, spec public.CommandSpec) (T
 	}
 	in := LaunchInput{
 		Run: w.run, TenantID: w.tenant, WorkspaceID: w.id, ExecutionID: domain.NewExecutionID(),
-		Script: spec.Script, Interpreter: spec.Interpreter, Timeout: spec.Timeout, Directories: w.directories, Dir: spec.Dir, Env: spec.Env,
+		Script: spec.Script, Interpreter: spec.Interpreter, TTY: spec.TTY, Timeout: spec.Timeout, Directories: w.directories, Dir: spec.Dir, Env: spec.Env,
 		DisplayName: spec.DisplayName,
 	}
 	if err := in.prepare(); err != nil {
@@ -338,6 +338,13 @@ func (p *authorizedProcess) SendInput(ctx context.Context, data []byte) error {
 		return err
 	}
 	return p.Process.SendInput(ctx, data)
+}
+
+func (p *authorizedProcess) CloseInput(ctx context.Context) error {
+	if err := p.workspace.authorize(ctx); err != nil {
+		return err
+	}
+	return p.Process.CloseInput(ctx)
 }
 
 func startError(err error) error {

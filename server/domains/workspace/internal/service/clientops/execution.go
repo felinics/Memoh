@@ -127,7 +127,7 @@ func (h *Handler) resolveInput(ctx context.Context, req sessionpub.ExecutionRequ
 	if err != nil {
 		return sessionpub.InputIntent{}, nil, err
 	}
-	if len(intent.Data) == 0 || len(intent.Data) > domain.MaxWriteBytes || !utf8.Valid(intent.Data) {
+	if (len(intent.Data) == 0 && !intent.CloseStdin) || len(intent.Data) > domain.MaxWriteBytes || !utf8.Valid(intent.Data) {
 		return sessionpub.InputIntent{}, nil, shared.Forbidden()
 	}
 	return intent, verify, nil
@@ -198,5 +198,5 @@ func matchesClientCommand(intent sessionpub.StartIntent, t domain.Execution, cmd
 		cmd.TimeoutNanos == 0 && len(cmd.Directories) == 0 &&
 		maps.Equal(cmd.Env, intent.Env) &&
 		cmd.Dir == intent.Directory && cmd.Script == intent.Script &&
-		cmd.Interpreter == intent.Interpreter
+		cmd.Interpreter == intent.Interpreter && cmd.TTY == intent.TTY
 }

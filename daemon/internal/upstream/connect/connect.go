@@ -48,6 +48,7 @@ const (
 	capabilityFiles = "files_v3"
 	capabilityCLI   = "cli_v3"
 	capabilityACP   = "acp_v1"
+	capabilityExec  = "exec_v1"
 )
 
 var (
@@ -149,7 +150,7 @@ func (d *Dialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 }
 
 func (d *Dialer) capabilities() []string {
-	offered := []string{capabilityPTY, capabilityACP}
+	offered := []string{capabilityPTY, capabilityExec, capabilityACP}
 	if d.SupportsFiles {
 		offered = append(offered, capabilityFiles)
 	}

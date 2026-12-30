@@ -62,7 +62,7 @@ func TestWorkspaceOperationForwardedCLI(t *testing.T) {
 			ws := f.registerWorkspace(t, tenant)
 			workspace := ws.ID
 			manager := tenantMember(t.Context(), tenant)
-			caps := []string{"pty", "files_v3", "cli_v3"}
+			caps := []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 			routes := terminalRouteTable(t)
 			forward := f.terminalForwarder(routes)
 			holder, rpc, stop := startTerminalHolder(t, f, ws, routes, forward)
@@ -177,9 +177,9 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			machine := srv.issueFor(registrar, t, ws.ID)
-			capabilities := []string{"pty", "cli_v3"}
+			capabilities := []string{"pty", "exec_v1", "cli_v3"}
 			if change == "unsupported" {
-				capabilities = []string{"pty"}
+				capabilities = []string{"pty", "exec_v1"}
 			}
 			peer, welcome := connectOperationPeer(t, srv, machine, "original", linkDefaultReply, capabilities...)
 			id := public.NewExecutionID()
@@ -257,7 +257,7 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 				}
 				requireToolDenied(t, srv.executions, run.proof)
 				replacement := srv.issueFor(registrar, t, ws.ID)
-				_, w := connectOperationPeer(t, srv, replacement, "original", linkDefaultReply, "pty", "cli_v3")
+				_, w := connectOperationPeer(t, srv, replacement, "original", linkDefaultReply, "pty", "exec_v1", "cli_v3")
 				if replacement.CredentialID == machine.CredentialID || w.GetStartSequence() != welcome.GetStartSequence() || w.GetEpoch() <= welcome.GetEpoch() {
 					t.Fatal("expected another credential on the original boot")
 				}
@@ -266,7 +266,7 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 				if change == "new boot" {
 					instance, reason = "replacement", linkv1.CloseReason_CLOSE_REASON_SUPERSEDED
 				}
-				_, w := connectOperationPeer(t, srv, machine, instance, linkDefaultReply, "pty", "cli_v3")
+				_, w := connectOperationPeer(t, srv, machine, instance, linkDefaultReply, "pty", "exec_v1", "cli_v3")
 				peer.requireClosedAs(t, reason)
 				if (w.GetStartSequence() == welcome.GetStartSequence()) != (change == "reconnect") || (change == "reconnect" && w.GetEpoch() <= welcome.GetEpoch()) {
 					t.Fatal("unexpected replacement connection")

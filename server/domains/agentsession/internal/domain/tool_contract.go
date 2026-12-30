@@ -25,10 +25,11 @@ var defaultNamedToolTitles = map[string]string{
 	"workspace_connect":                   "Connect workspace",
 }
 
-// WriteStdinArgs carries the target execution ID and verbatim UTF-8 input.
+// WriteStdinArgs carries the target execution ID, verbatim UTF-8 input and an optional end of file.
 type WriteStdinArgs struct {
 	ExecutionID string `json:"execution_id"`
 	Data        string `json:"data"`
+	CloseStdin  bool   `json:"close_stdin"`
 	Name        string `json:"name"`
 }
 
@@ -193,21 +194,23 @@ func ParsePatchArguments(raw jsontext.Value) (string, error) {
 	return args.Patch, nil
 }
 
-// ParseWriteStdinArguments validates the execution TypeID and preserves non-empty
-// UTF-8 input verbatim without appending a newline.
+// ParseWriteStdinArguments validates the execution TypeID and preserves UTF-8
+// input verbatim without appending a newline. Input may be empty only to close stdin.
 func ParseWriteStdinArguments(raw jsontext.Value) (WriteStdinArgs, error) {
 	var args struct {
 		ExecutionID string  `json:"execution_id"`
-		Data        string  `json:"data"`
+		Data        *string `json:"data"`
+		CloseStdin  *bool   `json:"close_stdin"`
 		Name        *string `json:"name"`
 	}
-	if json.Unmarshal(raw, &args, json.RejectUnknownMembers(true)) != nil {
+	args.Data, args.CloseStdin = new(string), new(bool)
+	if json.Unmarshal(raw, &args, json.RejectUnknownMembers(true)) != nil || args.Data == nil || args.CloseStdin == nil {
 		return WriteStdinArgs{}, errors.New("invalid write_stdin arguments")
 	}
 	if _, err := workspace.ParseExecutionID(args.ExecutionID); err != nil {
 		return WriteStdinArgs{}, errors.New("invalid write_stdin arguments")
 	}
-	if args.Data == "" || !utf8.ValidString(args.Data) || strings.ContainsRune(args.Data, 0) {
+	if (*args.Data == "" && !*args.CloseStdin) || !utf8.ValidString(*args.Data) || strings.ContainsRune(*args.Data, 0) {
 		return WriteStdinArgs{}, errors.New("invalid write_stdin arguments")
 	}
 	if args.Name == nil {
@@ -217,5 +220,5 @@ func ParseWriteStdinArguments(raw jsontext.Value) (WriteStdinArgs, error) {
 	if err != nil {
 		return WriteStdinArgs{}, errors.New("invalid write_stdin arguments")
 	}
-	return WriteStdinArgs{ExecutionID: args.ExecutionID, Data: args.Data, Name: title}, nil
+	return WriteStdinArgs{ExecutionID: args.ExecutionID, Data: *args.Data, CloseStdin: *args.CloseStdin, Name: title}, nil
 }

@@ -136,7 +136,7 @@ func (s *Service) startClient(
 	if err != nil {
 		return shared.Route{}, isClientOfflineBeforeClaim(err), err
 	}
-	if err = verifyClientBoot(ctx, boot, verify); err != nil {
+	if err = verifyClientBoot(ctx, boot, in.TTY, verify); err != nil {
 		return boot.Route(), false, err
 	}
 	actor := authctx.TenantAuditActor{ActorID: intent.ActorID, ActorType: string(authctx.PlaneCustomer)}
@@ -170,7 +170,7 @@ func (s *Service) prepareClientLaunch(ctx context.Context, execution *clientExec
 	}
 	in := LaunchInput{
 		TenantID: execution.access.Tenant, WorkspaceID: execution.workspace, ExecutionID: execution.id,
-		Script: intent.Script, Interpreter: intent.Interpreter, Env: intent.Env, Dir: intent.Directory, DisplayName: intent.DisplayName, Run: &domain.Run{},
+		Script: intent.Script, Interpreter: intent.Interpreter, TTY: intent.TTY, Env: intent.Env, Dir: intent.Directory, DisplayName: intent.DisplayName, Run: &domain.Run{},
 	}
 	if err := in.prepare(); err != nil {
 		return LaunchInput{}, empty, err
@@ -190,8 +190,8 @@ func (s *Service) prepareClientLaunch(ctx context.Context, execution *clientExec
 	return in, record, nil
 }
 
-func verifyClientBoot(ctx context.Context, boot Boot, verify func(context.Context) error) error {
-	if err := checkBoot(boot); err != nil {
+func verifyClientBoot(ctx context.Context, boot Boot, tty bool, verify func(context.Context) error) error {
+	if err := checkBoot(boot, tty); err != nil {
 		return err
 	}
 	if err := verify(ctx); err != nil {
@@ -204,9 +204,9 @@ func isClientOfflineBeforeClaim(err error) bool {
 	return errors.Is(err, public.ErrWorkspaceOffline) || errors.Is(err, ErrNotConnected) || errors.Is(err, ErrNotSent)
 }
 
-// SupportsAgentShell reports whether the daemon supports single-script PTY execution.
+// SupportsAgentShell reports whether the daemon runs commands in an explicit mode.
 func SupportsAgentShell(env public.EnvironmentInfo) bool {
-	return env.Process && env.PTY
+	return env.Process
 }
 
 func (s *Service) clientBoot(ctx context.Context, record domain.Registration, access shared.ForwardAccess) (Boot, error) {
@@ -227,7 +227,7 @@ func (s *Service) clientBoot(ctx context.Context, record domain.Registration, ac
 	return Boot{
 		Holder: machine.Holder, CredentialID: machine.Credential,
 		Sequence: machine.Start, Epoch: machine.Epoch,
-		SupportsPTY: machine.Environment.PTY, SupportsCLI: machine.CLI,
+		SupportsExec: machine.Environment.Process, SupportsPTY: machine.Environment.PTY, SupportsCLI: machine.CLI,
 		Interpreters: machine.Environment.Interpreters,
 	}, nil
 }

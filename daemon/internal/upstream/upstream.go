@@ -20,7 +20,7 @@ import (
 // SupportsCLI requires both peer credentials and process session checks.
 const SupportsCLI = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 
-// ToolCredentialSize is the length of a terminal's in-memory tool credential.
+// ToolCredentialSize is the length of an execution's in-memory tool credential.
 const ToolCredentialSize = 32
 
 const (
@@ -36,15 +36,25 @@ const (
 // Hello or Heartbeat without truncation.
 const MaxLiveExecutions = 512
 
+// Output sources.
+const (
+	// StreamStdout is standard output from its own pipe.
+	StreamStdout OutputStream = iota + 1
+	// StreamStderr is standard error from its own pipe.
+	StreamStderr
+	// StreamTerminal is merged PTY output.
+	StreamTerminal
+)
+
 // Command kinds.
 const (
-	// CommandSpawn starts a single-script PTY terminal.
+	// CommandSpawn starts a single command.
 	CommandSpawn CommandKind = iota + 1
-	// CommandKill requests a stop for a terminal execution.
+	// CommandKill requests a stop for an execution.
 	CommandKill
-	// CommandReadOutput reads a slice of merged terminal output by absolute offset.
+	// CommandReadOutput reads a slice of output by absolute offset.
 	CommandReadOutput
-	// CommandWriteStdin writes raw bytes to a terminal's PTY input.
+	// CommandWriteStdin writes raw bytes to an execution's input, closes it, or both.
 	CommandWriteStdin
 )
 
@@ -57,9 +67,9 @@ const (
 	ReplyStaleBoot
 	// ReplyFinal means an execution cannot be started again.
 	ReplyFinal
-	// ReplyStartFailed means the shell did not start; the script did not run.
+	// ReplyStartFailed means the command did not run.
 	ReplyStartFailed
-	// ReplyNotFound means the requested terminal output is unavailable or evicted.
+	// ReplyNotFound means the requested output is unavailable or evicted.
 	ReplyNotFound
 	// ReplyNotApplied means that a write was not and will not be applied.
 	ReplyNotApplied
@@ -75,7 +85,7 @@ const (
 	// ResultExit means the process ended by itself. ExitCode is set, and
 	// Signal too when an external signal terminated it.
 	ResultExit ResultKind = "exit"
-	// ResultStartFailed means the shell did not start and the script did not run.
+	// ResultStartFailed means the command did not run.
 	ResultStartFailed ResultKind = "start_failed"
 	// ResultKill means this system terminated the process on a kill request.
 	ResultKill ResultKind = "kill"
@@ -159,6 +169,9 @@ type Hello struct {
 	Live []string
 }
 
+// OutputStream identifies the source of output bytes.
+type OutputStream int
+
 // CommandKind identifies a command.
 type CommandKind int
 
@@ -212,7 +225,7 @@ type Command struct {
 	ExecutionID string
 	// StartSeq is the start sequence bound to this command.
 	StartSeq int64
-	// Spawn describes the script terminal to start.
+	// Spawn describes the execution to start.
 	Spawn SpawnSpec
 	// Read selects the output slice to read.
 	Read ReadRequest
@@ -220,15 +233,17 @@ type Command struct {
 	Write WriteRequest
 }
 
-// SpawnSpec describes a single-script PTY terminal.
+// SpawnSpec describes a single script to run.
 type SpawnSpec struct {
 	// ToolCredential is held in daemon memory only and never enters the child
 	// environment, logs, or disk.
 	ToolCredential []byte
 	// Timeout applies to the released process, including while disconnected.
 	Timeout time.Duration
-	// Script is executed verbatim inside a fixed 24x80 PTY.
+	// Script is passed verbatim to the interpreter.
 	Script string
+	// TTY runs the command inside a fixed 24x80 PTY instead of separate pipes.
+	TTY bool
 	// Interpreter optionally selects an auto-detected interpreter (e.g. bash, zsh, sh, python, node).
 	Interpreter string
 	// Env contains KEY=value overrides for the inherited environment.
@@ -239,25 +254,35 @@ type SpawnSpec struct {
 	Dir string
 }
 
-// ReadRequest selects merged terminal output to read.
+// ReadRequest selects output to read.
 type ReadRequest struct {
 	Offset int64
 	// Limit caps the number of bytes returned; zero uses the daemon default.
 	Limit int
 }
 
-// WriteRequest carries PTY input. The daemon applies an ID once per boot.
+// WriteRequest carries input. The daemon applies an ID once per boot.
 type WriteRequest struct {
 	ID   uuid.UUID
 	Data []byte
+	// CloseStdin closes the input pipe after Data. A PTY rejects the request.
+	CloseStdin bool
 }
 
-// OutputRange carries one slice of merged terminal output. Offset greater than
-// the requested offset explicitly reports a gap.
+// OutputSegment is a run of consecutive bytes from one source.
+type OutputSegment struct {
+	Stream OutputStream
+	Length int
+}
+
+// OutputRange carries one slice of output. All streams share one offset, in
+// arrival order. Offset greater than the requested offset explicitly reports a gap.
 type OutputRange struct {
 	Data   []byte
 	Offset int64
 	EOF    bool
+	// Segments split Data by source; their lengths sum to len(Data).
+	Segments []OutputSegment
 }
 
 // ReplyStatus is the outcome of a command.
@@ -302,7 +327,7 @@ type StartFailure struct {
 	Message string
 }
 
-// OutputEnd gives the optional final length of the merged terminal output.
+// OutputEnd gives the optional final length of the whole output across streams.
 type OutputEnd struct {
 	Stdout     int64
 	Incomplete bool

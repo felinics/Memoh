@@ -60,7 +60,7 @@ func (call holderCall) command() (*linkv1.Command, error) {
 		cmd.Operation = &linkv1.Command_Kill{Kill: &linkv1.KillCommand{}}
 	case holderInput:
 		cmd.Operation = &linkv1.Command_WriteStdin{WriteStdin: &linkv1.WriteStdinCommand{
-			WriteId: p.WriteID.String(), Data: p.Data,
+			WriteId: p.WriteID.String(), Data: p.Data, CloseStdin: p.CloseStdin,
 		}}
 	case holderOutput:
 		cmd.Operation = &linkv1.Command_ReadOutput{ReadOutput: &linkv1.ReadOutputCommand{
@@ -169,7 +169,7 @@ func decodeHolderCommand(cmd *linkv1.Command) holderPayload {
 		if err != nil {
 			return nil
 		}
-		return holderInput{WriteID: id, Data: write.GetData()}
+		return holderInput{WriteID: id, Data: write.GetData(), CloseStdin: write.GetCloseStdin()}
 	case *linkv1.Command_ReadOutput:
 		return holderOutput{Offset: op.ReadOutput.GetOffset(), Limit: op.ReadOutput.GetLimit()}
 	}

@@ -46,7 +46,7 @@ func TestWriteSendsOnceWithoutRetrying(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.daemon.writeReplies = []writeReply{tc.reply}
-			err = f.svc.SendInput(ctx, spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: exec.ID}, []byte("yes\n"))
+			err = f.svc.SendInput(ctx, spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: exec.ID}, []byte("yes\n"), false)
 			switch {
 			case tc.wantCode != "":
 				_ = apperrtest.RequireCode(t, err, tc.wantCode)
@@ -80,13 +80,13 @@ func TestWriteRejectsInvalidInputOtherInitiatorsAndOtherTenants(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := spi.ProcessKey{WorkspaceID: w.ID, ExecutionID: id}
-	if err := f.svc.SendInput(ctx, key, nil); err != nil {
+	if err := f.svc.SendInput(ctx, key, nil, false); err != nil {
 		t.Fatalf("empty input should be a no-op: %v", err)
 	}
-	if err := f.svc.SendInput(ctx, key, make([]byte, domain.MaxWriteBytes+1)); !errors.Is(err, public.ErrUnsupported) {
+	if err := f.svc.SendInput(ctx, key, make([]byte, domain.MaxWriteBytes+1), false); !errors.Is(err, public.ErrUnsupported) {
 		t.Fatalf("oversized input err = %v, want ErrUnsupported", err)
 	}
-	err := f.svc.SendInput(tenantMember(t.Context(), tenantID), key, []byte("x"))
+	err := f.svc.SendInput(tenantMember(t.Context(), tenantID), key, []byte("x"), false)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = f.svc.GetExecutionRecord(t.Context(), service.GetExecutionRecordInput{
 		TenantID: uuid.NewV7(), WorkspaceID: w.ID, ExecutionID: id,

@@ -68,7 +68,7 @@ func (s *Service) forward(ctx context.Context, rec TerminalRecord, target shared
 
 // PrepareForwardedSpawn checks PostgreSQL authority outside Redis, then consumes
 // the single Redis spawn claim on the holder before sending to the daemon.
-func (s *Service) PrepareForwardedSpawn(ctx context.Context, job shared.ForwardedSpawn, workspace public.WorkspaceID, target shared.Route, supportsPTY bool) (SpawnRequest, error) {
+func (s *Service) PrepareForwardedSpawn(ctx context.Context, job shared.ForwardedSpawn, workspace public.WorkspaceID, target shared.Route, holder Boot) (SpawnRequest, error) {
 	if !s.TerminalsEnabled() {
 		return SpawnRequest{}, ErrNotConnected
 	}
@@ -78,7 +78,7 @@ func (s *Service) PrepareForwardedSpawn(ctx context.Context, job shared.Forwarde
 		return SpawnRequest{}, forwardedSpawnError(err)
 	}
 	expires := time.UnixMilli(job.ExpiresAt)
-	if !availableForForward(initial, workspace, target) || !supportsPTY || !expires.After(s.Now()) {
+	if !availableForForward(initial, workspace, target) || !holder.supportsMode(job.Command.TTY) || !expires.After(s.Now()) {
 		return SpawnRequest{}, ErrNotConnected
 	}
 	command := job.Command

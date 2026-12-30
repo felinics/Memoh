@@ -39,6 +39,7 @@ const (
 	capabilityFiles = "files_v3"
 	capabilityCLI   = "cli_v3"
 	capabilityACP   = "acp_v1"
+	capabilityExec  = "exec_v1"
 )
 
 var (
@@ -222,7 +223,7 @@ func (s *Service) negotiateProtocol(low uint32, high linkv1.ProtocolVersion, off
 	}
 	var allowed []string
 	if s.TerminalsEnabled {
-		allowed = []string{capabilityPTY, capabilityFiles, capabilityCLI, capabilityACP}
+		allowed = []string{capabilityPTY, capabilityExec, capabilityFiles, capabilityCLI, capabilityACP}
 	} else {
 		allowed = []string{capabilityFiles, capabilityACP}
 	}
@@ -386,6 +387,7 @@ func (c *serverConn) closeReason() linkv1.CloseReason {
 }
 
 func (c *serverConn) setCapabilities(selected []string) {
+	c.caps.SupportsExec = slices.Contains(selected, capabilityExec)
 	c.caps.SupportsPTY = slices.Contains(selected, capabilityPTY)
 	c.caps.SupportsFiles = slices.Contains(selected, capabilityFiles)
 	c.caps.SupportsCLI = slices.Contains(selected, capabilityCLI)
@@ -663,13 +665,13 @@ func (c *serverConn) callOperation(ctx context.Context, command *linkv1.Command,
 func (c *serverConn) validOperation(cmd *linkv1.Command, call *operation) bool {
 	switch op := cmd.GetOperation().(type) {
 	case *linkv1.Command_Spawn:
-		return c.caps.SupportsPTY && op != nil && call.validSpawn(cmd)
+		return op != nil && c.supportsMode(op.Spawn.GetSpec().GetTty()) && call.validSpawn(cmd)
 	case *linkv1.Command_Kill:
 		return op != nil && op.Kill != nil
 	case *linkv1.Command_ReadOutput:
 		return op != nil && op.ReadOutput != nil && op.ReadOutput.GetOffset() >= 0 && op.ReadOutput.GetLimit() > 0
 	case *linkv1.Command_WriteStdin:
-		return op != nil && op.WriteStdin != nil && len(op.WriteStdin.GetData()) > 0
+		return op != nil && (op.WriteStdin.GetCloseStdin() || len(op.WriteStdin.GetData()) > 0)
 	default:
 		return false
 	}

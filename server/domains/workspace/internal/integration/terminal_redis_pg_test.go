@@ -125,7 +125,7 @@ func TestTerminalSameBootCrossNodeReconnectRenewsLeaseAndBlocksOldEpoch(t *testi
 	srv.StartRoutedHolder(t, routesA)
 
 	peer1 := openLinkPeer(t, srv, srv.linkWorkspace)
-	peer1.capabilities = []string{"pty", "files_v3", "cli_v3"}
+	peer1.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 	peer1.handshake(t, srv.WorkspaceID, "same-boot-inst")
 	w1 := peer1.next(t).GetWelcome()
 	peer1.welcome = w1
@@ -146,7 +146,7 @@ func TestTerminalSameBootCrossNodeReconnectRenewsLeaseAndBlocksOldEpoch(t *testi
 	srv.StartRoutedHolder(t, routesB)
 	peer2 := openLinkPeer(t, srv, srv.linkWorkspace)
 	peer2.manual = true
-	peer2.capabilities = []string{"pty", "files_v3", "cli_v3"}
+	peer2.capabilities = []string{"pty", "exec_v1", "files_v3", "cli_v3"}
 	peer2.handshake(t, srv.WorkspaceID, "same-boot-inst")
 	w2 := peer2.next(t).GetWelcome()
 	peer2.welcome = w2
@@ -192,6 +192,7 @@ func TestTerminalSameBootCrossNodeReconnectRenewsLeaseAndBlocksOldEpoch(t *testi
 		CommandId: cmd.GetId(),
 		Result: &linkv1.CommandReply_Range{Range: &linkv1.OutputRange{
 			Data: []byte("tail"), Offset: 10, Eof: true,
+			Segments: []*linkv1.OutputSegment{{Stream: linkv1.OutputStream_OUTPUT_STREAM_TERMINAL, Length: 4}},
 		}},
 	}}})
 	<-done

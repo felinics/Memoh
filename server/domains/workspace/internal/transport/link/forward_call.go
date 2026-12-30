@@ -244,5 +244,5 @@ func (call holderCall) valid(start uint64) bool {
 }
 
 func (p holderInput) valid() bool {
-	return len(p.Data) > 0 && len(p.Data) <= domain.MaxWriteBytes && p.WriteID != uuid.Nil()
+	return (len(p.Data) > 0 || p.CloseStdin) && len(p.Data) <= domain.MaxWriteBytes && p.WriteID != uuid.Nil()
 }

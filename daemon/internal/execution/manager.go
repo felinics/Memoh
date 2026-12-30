@@ -1,5 +1,6 @@
-// Package execution supervises in-memory single-script PTY terminals for one
-// daemon boot. Output and deduplication records live strictly in memory.
+// Package execution supervises in-memory executions for one daemon boot. Each
+// runs a single script, either with separate standard streams or in a PTY. Output
+// and deduplication records live strictly in memory.
 package execution
 
 import (
@@ -29,7 +30,7 @@ const (
 	// MaxFinishedExecutions caps the number of retained finished terminals.
 	MaxFinishedExecutions = 4096
 	// FinishedRetention expires finished terminal output 6 hours after
-	// the PTY finishes draining.
+	// its output finishes draining.
 	FinishedRetention = 6 * time.Hour
 
 	maxIDLength       = 128
@@ -55,11 +56,14 @@ var (
 	ErrInvalidID = errors.New("execution: invalid execution ID")
 )
 
-// Process is the Manager's view of a held or running PTY process.
+// Process is the Manager's view of a held or running process.
 type Process interface {
 	Identity() proc.Identity
 	Release() error
+	// PTY is nil unless the spec requested a terminal.
 	PTY() *proc.PTY
+	// Stdin is the writable input pipe, or nil for a PTY.
+	Stdin() *os.File
 	Kill() error
 	Done() <-chan struct{}
 	Wait() error
@@ -69,20 +73,22 @@ type Process interface {
 // StartFunc creates a held process for spec.
 type StartFunc func(ctx context.Context, spec proc.Spec) (Process, error)
 
-// Request describes one script execution to launch in a fixed 24x80 PTY.
+// Request describes one script execution to launch.
 type Request struct {
 	InvalidDirectory bool
 	ExecutionID      string
 	StartSeq         int64
 	Script           string
-	Interpreter      string
-	Env              []string
-	Overrides        []string
-	Dir              string
-	ToolCredential   []byte
-	ServerURL        string
-	Identity         upstream.Identity
-	Timeout          time.Duration
+	// TTY selects a fixed 24x80 PTY instead of separate standard streams.
+	TTY            bool
+	Interpreter    string
+	Env            []string
+	Overrides      []string
+	Dir            string
+	ToolCredential []byte
+	ServerURL      string
+	Identity       upstream.Identity
+	Timeout        time.Duration
 }
 
 // SpawnStatus is the outcome of Spawn.
@@ -120,7 +126,9 @@ type trackedExecution struct {
 	releaseErr error
 	released   chan struct{}
 	ended      chan struct{}
-	writing    bool
+	// writing and inputClosed are guarded by Manager.mu.
+	writing     bool
+	inputClosed bool
 
 	mu    sync.Mutex
 	cause upstream.ResultKind
@@ -298,7 +306,7 @@ func (m *Manager) LiveConfirmed() []string {
 	return ids
 }
 
-// ReadOutput reads up to limit bytes of merged terminal output starting at offset.
+// ReadOutput reads up to limit bytes of output starting at offset.
 func (m *Manager) ReadOutput(executionID string, offset int64, limit int) (OutputRange, error) {
 	if err := ValidateID(executionID); err != nil {
 		return OutputRange{}, err
@@ -352,22 +360,33 @@ func (m *Manager) startReserved(ctx context.Context, req Request) (SpawnResult, 
 		m.finishStartFailure(req.ExecutionID, failure)
 		return SpawnResult{Status: SpawnStartFailed, StartFailure: failureOf(failure)}, nil
 	}
-	spec, err := proc.ScriptSpecWithInterpreter(req.Script, req.Interpreter, req.Env, req.Overrides, req.Dir)
+	spec, err := proc.ScriptSpecWithInterpreter(req.Script, req.Interpreter, req.TTY, req.Env, req.Overrides, req.Dir)
 	if err != nil {
 		failure := asStartError(err)
 		m.finishStartFailure(req.ExecutionID, failure)
 		return SpawnResult{Status: SpawnStartFailed, StartFailure: failureOf(failure)}, nil
 	}
 	ring := newOutputRing()
+	var pipes outputPipes
+	if !req.TTY {
+		pipes, err = newOutputPipes()
+		if err != nil {
+			failure := asStartError(err)
+			m.finishStartFailure(req.ExecutionID, failure)
+			return SpawnResult{Status: SpawnStartFailed, StartFailure: failureOf(failure)}, nil
+		}
+		spec.Stdout, spec.Stderr = pipes.stdoutW, pipes.stderrW
+	}
 	p, err := m.startHeld(ctx, req, spec)
+	// Only the child keeps the write ends, so its exit ends the output.
+	pipes.closeWriters()
 	if err != nil {
+		pipes.closeReaders()
 		failure := asStartError(err)
 		m.finishStartFailure(req.ExecutionID, failure)
 		return SpawnResult{Status: SpawnStartFailed, StartFailure: failureOf(failure)}, nil
 	}
-	if pty := p.PTY(); pty != nil {
-		ring.startDrain(pty)
-	}
+	ring.startDrain(outputFeeds(p, pipes))
 	t := m.track(context.WithoutCancel(ctx), req, p, ring)
 	if t == nil {
 		return m.abortBeforeTrack(req.ExecutionID, p, ring)
@@ -377,11 +396,7 @@ func (m *Manager) startReserved(ctx context.Context, req Request) (SpawnResult, 
 
 func (m *Manager) abortBeforeTrack(id string, p Process, ring *outputRing) (SpawnResult, error) {
 	killErr := abandon(p)
-	if p.PTY() != nil {
-		_, _ = ring.awaitDrain(drainWaitLimit)
-	} else {
-		_, _ = ring.markFinalWithoutPTY()
-	}
+	_, _ = ring.awaitDrain(drainWaitLimit)
 	m.finishStartFailure(id, &proc.StartError{Reason: proc.ReasonOther, Err: errManagerClosed})
 	return SpawnResult{}, errors.Join(errManagerClosed, killErr)
 }
@@ -504,14 +519,7 @@ func (m *Manager) finish(_ context.Context, t *trackedExecution) error {
 	_ = t.p.Wait()
 	<-t.released
 
-	var total int64
-	var incomplete bool
-	if t.p.PTY() != nil {
-		total, incomplete = t.ring.awaitDrain(drainWaitLimit)
-		_ = t.p.PTY().Close()
-	} else {
-		total, incomplete = t.ring.markFinalWithoutPTY()
-	}
+	total, incomplete := t.ring.awaitDrain(drainWaitLimit)
 
 	if rejected, ok := errors.AsType[*proc.StartError](t.releaseErr); ok {
 		m.mu.Lock()
