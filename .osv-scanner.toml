@@ -1,10 +1,15 @@
 # OSV-Scanner vulnerability exception policy for Memoh OSS.
 # Keep this file empty whenever possible. Any temporary waiver for an
 # unreachable transitive advisory (verified via `govulncheck`) MUST include
-# a short `ignoreUntil` expiration date (<= 30 days) and a clear `reason`.
+# a short `effectiveUntil` expiration date (<= 30 days) and a clear `reason`.
 #
 # Example:
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
-# ignoreUntil = 2026-12-31
+# effectiveUntil = 2026-12-31
 # reason = "Unreachable per govulncheck; waiting on upstream patch release."
+
+[[IgnoredVulns]]
+id = "GHSA-fjhj-hvgg-j937"
+effectiveUntil = 2027-01-12
+reason = "False positive on go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0: the retry-budget bug was fixed in v1.48.0 and historically affected the base otlptrace module only through v1.2.0, but the upstream OSV record omitted its upper bound (verified clean via govulncheck)."
