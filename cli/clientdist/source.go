@@ -3,6 +3,7 @@
 package clientdist
 
 import (
+	"cmp"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -129,16 +130,87 @@ func ReleaseURL(baseURL, version, relPath string) (string, error) {
 	return base + "/" + flatFile, nil
 }
 
-// ChannelURL validates channel and returns the flat latest.json manifest URL under baseURL.
-func ChannelURL(baseURL, channel string) (string, error) {
+// LatestURL returns the canonical flat latest.json manifest URL under baseURL.
+func LatestURL(baseURL string) (string, error) {
 	base, err := NormalizeBaseURL(baseURL)
 	if err != nil {
 		return "", err
 	}
-	if channel != ChannelStable && channel != ChannelSnapshot {
-		return "", errInvalidChannel
-	}
 	return base + "/" + latestFileName, nil
+}
+
+// CompareVersions compares two canonical SemVer versions using SemVer 2.0.0
+// precedence. It returns -1 if a < b, 0 if a == b, and 1 if a > b.
+func CompareVersions(a, b string) (int, error) {
+	if _, _, err := ValidateVersion(a); err != nil {
+		return 0, err
+	}
+	if _, _, err := ValidateVersion(b); err != nil {
+		return 0, err
+	}
+	coreA, preA, hasPreA := strings.Cut(a, "-")
+	coreB, preB, hasPreB := strings.Cut(b, "-")
+	relA, _ := encodeCoreVersion(coreA)
+	relB, _ := encodeCoreVersion(coreB)
+	if relA != relB {
+		return cmp.Compare(relA, relB), nil
+	}
+	if !hasPreA || !hasPreB {
+		return compareReleasePresence(hasPreA, hasPreB), nil
+	}
+	return comparePrerelease(preA, preB), nil
+}
+
+func compareReleasePresence(hasPreA, hasPreB bool) int {
+	if hasPreA == hasPreB {
+		return 0
+	}
+	if hasPreA {
+		return -1
+	}
+	return 1
+}
+
+func comparePrerelease(preA, preB string) int {
+	partsA := strings.Split(preA, ".")
+	partsB := strings.Split(preB, ".")
+	limit := min(len(partsA), len(partsB))
+	for i := range limit {
+		if c := comparePrereleaseID(partsA[i], partsB[i]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(partsA), len(partsB))
+}
+
+func comparePrereleaseID(a, b string) int {
+	if a == b {
+		return 0
+	}
+	numA := isAllASCIIDigits(a)
+	numB := isAllASCIIDigits(b)
+	if numA && numB {
+		if len(a) != len(b) {
+			return cmp.Compare(len(a), len(b))
+		}
+		return cmp.Compare(a, b)
+	}
+	if numA != numB {
+		if numA {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(a, b)
+}
+
+func isAllASCIIDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // NewHTTPClient returns an HTTPS client with the shared TLS policy and redirects disabled.

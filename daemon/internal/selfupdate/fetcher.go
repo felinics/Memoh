@@ -49,7 +49,7 @@ func DefaultFetcher(client *http.Client) Fetcher {
 	return func(ctx context.Context, inst Installation) (clientdist.ResolvedRelease, error) {
 		qctx, cancel := context.WithTimeout(ctx, CheckTimeout)
 		defer cancel()
-		return clientdist.FetchRelease(qctx, client, inst.BaseURL, inst.Channel)
+		return clientdist.FetchRelease(qctx, client, inst.BaseURL)
 	}
 }
 
@@ -64,6 +64,9 @@ func DefaultDownloader(client *http.Client) Downloader {
 // DefaultVerifier checks that binaryPath is a trusted executable whose `version --json`
 // output matches the expected product, SemVer, and encoded client release.
 func DefaultVerifier(ctx context.Context, binaryPath, expectedVersion string, expectedRelease uint64) error {
+	if _, wantRel, err := clientdist.ValidateVersion(expectedVersion); err != nil || wantRel != expectedRelease {
+		return errors.New(ErrCodeValidationFailed)
+	}
 	if !trustedpath.TrustedFile(binaryPath, true) {
 		return errors.New(ErrCodeValidationFailed)
 	}
@@ -84,7 +87,8 @@ func DefaultVerifier(ctx context.Context, binaryPath, expectedVersion string, ex
 	return nil
 }
 
-// ResolveLatest fetches the active release for inst and validates channel and version consistency.
+// ResolveLatest fetches the active release from inst.BaseURL and validates
+// manifest metadata, version/channel/client_release consistency, and origin.
 func ResolveLatest(ctx context.Context, inst Installation, fetch Fetcher) (clientdist.ResolvedRelease, uint64, error) {
 	if inst.BaseURL == "" || fetch == nil {
 		return clientdist.ResolvedRelease{}, 0, errors.New(ErrCodeCheckFailed)
@@ -93,8 +97,11 @@ func ResolveLatest(ctx context.Context, inst Installation, fetch Fetcher) (clien
 	if err != nil {
 		return clientdist.ResolvedRelease{}, 0, fmt.Errorf("%s: %w", ErrCodeCheckFailed, err)
 	}
+	if rel.Manifest.Schema != clientdist.SchemaVersion || rel.Manifest.Product != clientdist.ProductName {
+		return clientdist.ResolvedRelease{}, 0, errors.New(ErrCodeCheckFailed)
+	}
 	channel, releaseNum, err := clientdist.ValidateVersion(rel.Manifest.Version)
-	if err != nil || channel != inst.Channel || rel.Manifest.Channel != inst.Channel || releaseNum == 0 {
+	if err != nil || rel.Manifest.Channel != channel || rel.Manifest.ClientRelease != strconv.FormatUint(releaseNum, 10) {
 		return clientdist.ResolvedRelease{}, 0, errors.New(ErrCodeCheckFailed)
 	}
 	if rel.BaseURL != "" {

@@ -457,7 +457,8 @@ Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `Send
 
 Install the unified native `memoh` client directly from the trusted HTTPS release host (no Node.js or npm required).
 Releases ship a single native executable (`memoh` on Linux and macOS, `memoh.exe` on Windows) for six targets: Linux, macOS, and Windows on `amd64` and `arm64`.
-Each release publishes eight flat immutable versioned files (`memoh-<version>-<platform>` with `.exe` appended only on Windows, `install-<version>.sh`, and `install-<version>.ps1`) alongside a single mutable `latest.json` manifest directly under the release base URL (no nested release or channel subdirectories).
+Each release publishes eight flat immutable versioned files (`memoh-<version>-<platform>` with `.exe` appended only on Windows, `install-<version>.sh`, and `install-<version>.ps1`) alongside a single mutable `latest.json` manifest directly under the configured release base URL (no nested release or channel subdirectories).
+Each deployment environment maintains one anonymous HTTPS release source; clients use the valid `latest.json` returned by that source without switching environments by version suffix or listing arbitrary directories.
 Installed locally, the executable is still named `memoh` (or `memoh.exe` on Windows).
 
 Default install paths are:
@@ -538,14 +539,16 @@ Neither command revokes the credential on the server or deletes workspace data. 
 
 ### Update the workspace client
 
-The registered user service fetches `latest.json` directly under the configured release base URL over HTTPS with redirects disabled and cross-checks its `channel`, `version`, `client_release`, and flat file basenames.
+The registered user service fetches `latest.json` directly from the configured trusted release base URL over HTTPS with redirects disabled (without credentials or directory listing).
+It treats `channel` inside `latest.json` as version-consistency metadata rather than a download routing switch, cross-checks `version`, `client_release`, and flat file basenames, and accepts any valid stable or prerelease release returned by that trusted source.
 It records the trusted release base URL, channel, platform, and native binary path in `installation.json` inside the private service directory.
 If an older `npm-installation.json` file exists, `memoh setup` and `memoh daemon register` ignore it and replace it with `installation.json`.
-Development builds, prerelease builds (`client_release` equal to `0`), temporary CLI runs, standalone manual daemons, and managed terminal tools never run background updates.
+Development builds, temporary CLI runs, standalone manual daemons, and managed terminal tools never run background updates.
+A prerelease or snapshot release keeps `client_release` equal to `0` and never satisfies a positive `minimum_client_release` requirement, but updates normally when the trusted `latest.json` advances strictly forward by full SemVer.
 
 | Trigger | Behavior |
 | --- | --- |
-| Periodic check | Fetches `latest.json` and verifies `channel`, `version`, `client_release`, flat file basenames, size, and SHA-256 digests before scheduling an idle update. |
+| Periodic check | Fetches `latest.json`, verifies `channel` and version consistency, `client_release`, flat file basenames, size, and SHA-256 digests, and schedules an idle update only when the full SemVer is strictly newer (rejecting untrusted content and downgrades). |
 | Server minimum release | When Link reports `minimum_release > current`, stops accepting new work, drains running tasks without force-killing, and schedules an update. |
 | Manual upgrade | Run the latest verified native install command from `/settings/workspaces` outside managed shells. |
 

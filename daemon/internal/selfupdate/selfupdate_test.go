@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/clientdist"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 )
 
 type fakeDriver struct {
@@ -130,12 +131,54 @@ func TestBackoffAndSchedulerPolicies(t *testing.T) {
 	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 	sched := NewScheduler(State{Schema: 1, State: StateIdle}, func() time.Time { return now }, func() float64 { return 0 })
 
-	// Prerelease / dev builds never run background auto-update.
-	if _, ran := sched.Check(t.Context(), inst, "0.0.1-SNAPSHOT.1", 0, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
-		t.Fatal("prerelease check must not fetch")
-		return clientdist.ResolvedRelease{}, nil
-	}); ran {
-		t.Fatal("prerelease build ran background update check")
+	// Dev, invalid, or mismatched version/release-number builds never fetch manifests.
+	for _, tc := range []struct {
+		version string
+		release uint64
+	}{
+		{"dev", 0},
+		{"0.0.0", 0},
+		{"0.0.1-SNAPSHOT.1", 1},
+	} {
+		if _, ran := sched.Check(t.Context(), inst, tc.version, tc.release, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+			t.Fatalf("invalid build (%q, %d) must not fetch", tc.version, tc.release)
+			return clientdist.ResolvedRelease{}, nil
+		}); ran {
+			t.Fatalf("invalid build (%q, %d) ran background update check", tc.version, tc.release)
+		}
+	}
+
+	// Valid snapshots update monotonically and accept cross-type upgrades from the same origin.
+	snapInst := inst
+	snapInst.Channel = clientdist.ChannelSnapshot
+	relSnap1 := makeRelease(t, inst.BaseURL, "1.0.0-SNAPSHOT.1", []byte("snap1"), platform)
+	relSnap2 := makeRelease(t, inst.BaseURL, "1.0.0-SNAPSHOT.2", []byte("snap2"), platform)
+	relStable100 := makeRelease(t, inst.BaseURL, "1.0.0", []byte("rel100"), platform)
+	relNextSnap := makeRelease(t, inst.BaseURL, "1.1.0-SNAPSHOT.1", []byte("nextsnap"), platform)
+	relStable110 := makeRelease(t, inst.BaseURL, "1.1.0", []byte("rel110"), platform)
+	for _, tc := range []struct {
+		name       string
+		inst       Installation
+		curVer     string
+		curRel     uint64
+		latest     clientdist.ResolvedRelease
+		wantUpdate bool
+	}{
+		{"snapshot forward", snapInst, "1.0.0-SNAPSHOT.1", 0, relSnap2, true},
+		{"snapshot equal", snapInst, "1.0.0-SNAPSHOT.2", 0, relSnap2, false},
+		{"snapshot downgrade", snapInst, "1.0.0-SNAPSHOT.2", 0, relSnap1, false},
+		{"snapshot to stable", snapInst, "1.0.0-SNAPSHOT.1", 0, relStable100, true},
+		{"stable to higher snapshot", inst, "1.0.0", 1_000_000_000_000, relNextSnap, true},
+		{"stable ignores older snapshot", inst, "1.1.0", 1_000_001_000_000, relNextSnap, false},
+		{"historical channel does not gate snapshot", inst, "1.0.0-SNAPSHOT.1", 0, relSnap2, true},
+		{"historical channel does not gate stable", snapInst, "1.0.0", 1_000_000_000_000, relStable110, true},
+	} {
+		dec, ran := sched.Check(t.Context(), tc.inst, tc.curVer, tc.curRel, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+			return tc.latest, nil
+		})
+		if !ran || (dec.Plan != nil) != tc.wantUpdate {
+			t.Fatalf("%s: ran=%t plan=%+v, wantUpdate=%t", tc.name, ran, dec.Plan, tc.wantUpdate)
+		}
 	}
 
 	rel200 := makeRelease(t, inst.BaseURL, "2.0.0", []byte("bin200"), platform)
@@ -192,6 +235,49 @@ func TestBackoffAndSchedulerPolicies(t *testing.T) {
 	if !ran || dec.Plan == nil || !dec.Plan.Mandatory || dec.Plan.TargetVersion != "2.0.5" {
 		t.Fatalf("expected mandatory plan for 2.0.5, got %+v", dec)
 	}
+
+	// Positive minimum_client_release cannot be satisfied by prerelease release=0 and never auto-downgrades.
+	now = now.Add(5 * time.Minute)
+	relHigherSnap := makeRelease(t, inst.BaseURL, "2.1.0-SNAPSHOT.1", []byte("snap210"), platform)
+	dec, ran = sched.Check(t.Context(), snapInst, "1.0.0-SNAPSHOT.1", 0, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+		return relHigherSnap, nil
+	})
+	if !ran || dec.Plan != nil || dec.State.ErrorCode != ErrCodeMinimumNotPublished {
+		t.Fatalf("prerelease release=0 must not satisfy positive minimum: %+v", dec)
+	}
+	if st := sched.RecordSuccess("2.1.0-SNAPSHOT.1"); st.RequiredRelease != "2000000000005" {
+		t.Fatalf("RecordSuccess for prerelease cleared required floor: %+v", st)
+	}
+	now = now.Add(5 * time.Minute)
+	dec, ran = sched.Check(t.Context(), snapInst, "2.1.0-SNAPSHOT.1", 0, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+		return rel205, nil
+	})
+	if !ran || dec.Plan != nil || dec.State.ErrorCode != ErrCodeMinimumNotPublished {
+		t.Fatalf("mandatory minimum must not auto-downgrade higher prerelease: %+v", dec)
+	}
+	now = now.Add(5 * time.Minute)
+	dec, ran = sched.Check(t.Context(), snapInst, "1.0.0-SNAPSHOT.1", 0, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+		return rel205, nil
+	})
+	if !ran || dec.Plan == nil || !dec.Plan.Mandatory || dec.Plan.TargetVersion != "2.0.5" {
+		t.Fatalf("expected mandatory upgrade from lower snapshot to 2.0.5, got %+v", dec)
+	}
+
+	// ResolveLatest rejects inconsistent channel or client_release metadata.
+	badMeta := relSnap2
+	badMeta.Manifest.Channel = clientdist.ChannelStable
+	if _, _, err := ResolveLatest(t.Context(), inst, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+		return badMeta, nil
+	}); err == nil {
+		t.Fatal("ResolveLatest accepted snapshot version with stable channel metadata")
+	}
+	badRelNum := relSnap2
+	badRelNum.Manifest.ClientRelease = "1"
+	if _, _, err := ResolveLatest(t.Context(), inst, func(context.Context, Installation) (clientdist.ResolvedRelease, error) {
+		return badRelNum, nil
+	}); err == nil {
+		t.Fatal("ResolveLatest accepted snapshot version with nonzero client_release")
+	}
 }
 
 func TestAutoUpdateDisabledPolicy(t *testing.T) {
@@ -199,14 +285,40 @@ func TestAutoUpdateDisabledPolicy(t *testing.T) {
 	if AutoUpdateEnabled(Installation{AutoUpdate: false, Channel: clientdist.ChannelStable, BaseURL: base.BaseURL}, nil) {
 		t.Fatal("persisted auto_update=false must disable updates")
 	}
-	if AutoUpdateEnabled(Installation{AutoUpdate: true, Channel: clientdist.ChannelSnapshot, BaseURL: base.BaseURL}, nil) {
-		t.Fatal("snapshot channel must disable background updates")
+	if !AutoUpdateEnabled(Installation{AutoUpdate: true, Channel: clientdist.ChannelSnapshot, BaseURL: base.BaseURL}, nil) {
+		t.Fatal("historical snapshot channel must not disable background updates")
+	}
+	if AutoUpdateEnabled(Installation{AutoUpdate: true, Channel: clientdist.ChannelStable, BaseURL: ""}, nil) {
+		t.Fatal("empty base URL must disable background updates")
 	}
 	if AutoUpdateEnabled(base, func(k string) (string, bool) { return "1", k == NoAutoUpdateEnv }) {
 		t.Fatal("MEMOH_NO_AUTO_UPDATE=1 must disable updates")
 	}
 	if !AutoUpdateEnabled(base, func(string) (string, bool) { return "", false }) {
 		t.Fatal("expected updates enabled for stable release with base URL")
+	}
+
+	prevBuild := clientversion.Build
+	t.Cleanup(func() { clientversion.Build = prevBuild })
+	for _, tc := range []struct {
+		build      string
+		baseURL    string
+		autoUpdate bool
+		wantCh     string
+		wantOn     bool
+	}{
+		{"2.3.4", base.BaseURL, true, clientdist.ChannelStable, true},
+		{"0.0.1-SNAPSHOT.1", base.BaseURL, true, clientdist.ChannelSnapshot, true},
+		{"0.0.1-SNAPSHOT.1", base.BaseURL, false, clientdist.ChannelSnapshot, false},
+		{"0.0.1-SNAPSHOT.1", "", true, clientdist.ChannelSnapshot, false},
+		{"dev", base.BaseURL, true, clientdist.ChannelStable, false},
+		{"0.0.0", base.BaseURL, true, clientdist.ChannelStable, false},
+	} {
+		clientversion.Build = tc.build
+		ch, on := resolveChannelAndPolicy(tc.baseURL, tc.autoUpdate)
+		if ch != tc.wantCh || on != tc.wantOn {
+			t.Errorf("resolveChannelAndPolicy(%q, %q, %t) = (%q, %t), want (%q, %t)", tc.build, tc.baseURL, tc.autoUpdate, ch, on, tc.wantCh, tc.wantOn)
+		}
 	}
 }
 
@@ -531,5 +643,105 @@ func TestRestorePreservesTargetOnBackupMismatchAndSaveFailureReturned(t *testing
 	}}
 	if rcErr := restartAndConfirm(t.Context(), serviceRoot, txDir, &tx, driver); rcErr == nil {
 		t.Fatal("restartAndConfirm ignored Save failure")
+	}
+}
+
+func TestSnapshotTransactionAndVerifier(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceDir := filepath.Join(base, "service")
+	binDir := filepath.Join(base, "bin")
+	for _, d := range []string{serviceDir, binDir} {
+		if err = os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	platform, binName, _ := PlatformID(runtime.GOOS, runtime.GOARCH)
+	native := filepath.Join(binDir, binName)
+	if err = writeTestExecutable(native, []byte("snap1")); err != nil {
+		t.Fatal(err)
+	}
+	serviceRoot, err := os.OpenRoot(serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = serviceRoot.Close() }()
+
+	snapBytes := []byte("snap2")
+	relSnap2 := makeRelease(t, "https://cdn.example.com/cli", "0.0.1-SNAPSHOT.2", snapBytes, platform)
+	rawSnap2, err := json.Marshal(relSnap2.Manifest, json.Deterministic(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/latest.json" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(rawSnap2)
+	}))
+	t.Cleanup(srv.Close)
+
+	// DefaultFetcher ignores historical Channel and trusts valid latest.json from BaseURL.
+	inst := Installation{
+		Schema:     1,
+		Source:     SourceOSSHTTPS,
+		BaseURL:    srv.URL,
+		Channel:    clientdist.ChannelStable,
+		Platform:   platform,
+		Native:     native,
+		AutoUpdate: true,
+	}
+	fetched, err := DefaultFetcher(nil)(t.Context(), inst)
+	if err != nil || fetched.Manifest.Version != "0.0.1-SNAPSHOT.2" || fetched.Manifest.Channel != clientdist.ChannelSnapshot {
+		t.Fatalf("DefaultFetcher failed to accept valid snapshot latest.json: %+v (%v)", fetched, err)
+	}
+
+	if _, _, err = CreateTransaction(serviceRoot, inst, "dev", Plan{TargetVersion: "0.0.1-SNAPSHOT.2", TargetRelease: 0, Release: fetched}, 0, ""); err == nil {
+		t.Fatal("CreateTransaction accepted dev source version")
+	}
+	if _, _, err = CreateTransaction(serviceRoot, inst, "0.0.1-SNAPSHOT.2", Plan{TargetVersion: "0.0.1-SNAPSHOT.1", TargetRelease: 0, Release: fetched}, 0, ""); err == nil {
+		t.Fatal("CreateTransaction accepted snapshot downgrade")
+	}
+	if _, _, err = CreateTransaction(serviceRoot, inst, "0.0.1-SNAPSHOT.1", Plan{TargetVersion: "0.0.1-SNAPSHOT.2", TargetRelease: 0, RequiredRelease: 1, Release: fetched}, 0, ""); err == nil {
+		t.Fatal("CreateTransaction accepted prerelease below positive required release")
+	}
+
+	dlSnap := func(_ context.Context, _ clientdist.ResolvedRelease, _, dstPath string) (int64, string, error) {
+		if wErr := writeTestExecutable(dstPath, snapBytes); wErr != nil {
+			return 0, "", wErr
+		}
+		sum := sha256.Sum256(snapBytes)
+		return int64(len(snapBytes)), hex.EncodeToString(sum[:]), nil
+	}
+	verifyOK := func(_ context.Context, _, ver string, rel uint64) error {
+		if ver != "0.0.1-SNAPSHOT.2" || rel != 0 {
+			return errors.New("unexpected verify target")
+		}
+		return nil
+	}
+	tx, txDir, err := CreateTransaction(serviceRoot, inst, "0.0.1-SNAPSHOT.1", Plan{TargetVersion: "0.0.1-SNAPSHOT.2", TargetRelease: 0, Release: fetched}, 0, "")
+	if err != nil {
+		t.Fatalf("CreateTransaction for snapshot failed: %v", err)
+	}
+	if _, err = Stage(t.Context(), txDir, &tx, fetched, dlSnap, verifyOK); err != nil {
+		t.Fatalf("Stage for snapshot failed: %v", err)
+	}
+	if err = VerifyStagedBeforeSwap(t.Context(), &tx, verifyOK); err != nil {
+		t.Fatalf("VerifyStagedBeforeSwap for snapshot failed: %v", err)
+	}
+	if err = WriteHealthReceipt(serviceDir, tx.ID, "0.0.1-SNAPSHOT.2"); err != nil {
+		t.Fatalf("WriteHealthReceipt for snapshot failed: %v", err)
+	}
+	if !VerifyHealthReceipt(txDir, tx.ID, "0.0.1-SNAPSHOT.2") {
+		t.Fatal("VerifyHealthReceipt rejected valid snapshot receipt")
+	}
+	if err = DefaultVerifier(t.Context(), native, "dev", 0); err == nil {
+		t.Fatal("DefaultVerifier accepted dev version")
+	}
+	if err = DefaultVerifier(t.Context(), native, "0.0.1-SNAPSHOT.2", 1); err == nil {
+		t.Fatal("DefaultVerifier accepted mismatched release number for snapshot")
 	}
 }

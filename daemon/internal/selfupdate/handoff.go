@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 )
 
@@ -169,7 +168,7 @@ func swapAndVerifyNative(ctx context.Context, txDir string, tx *Transaction, ver
 	if saveErr := SaveTransaction(txDir, *tx); saveErr != nil {
 		return errors.New(ErrCodeValidationFailed)
 	}
-	wantRel, err := clientversion.Encode(tx.TargetVersion)
+	_, wantRel, err := validateTransactionTarget(tx)
 	if err != nil {
 		return errors.New(ErrCodeValidationFailed)
 	}

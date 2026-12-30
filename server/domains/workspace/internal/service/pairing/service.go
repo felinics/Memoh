@@ -121,7 +121,7 @@ func (s *Service) fetchDefaultInstallTarget(ctx context.Context) (clientdist.Ins
 			client = clientdist.NewHTTPClient()
 		}
 	}
-	resolved, err := clientdist.FetchRelease(ctx, client, baseURL, clientdist.ChannelStable)
+	resolved, err := clientdist.FetchRelease(ctx, client, baseURL)
 	if err != nil {
 		return clientdist.InstallTarget{}, apperr.Wrap(err, apperr.KindDependency, public.CodeStoreFailed, "client release metadata unavailable").WithRetryable(true)
 	}

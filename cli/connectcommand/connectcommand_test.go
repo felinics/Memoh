@@ -214,3 +214,48 @@ func TestRejectsSecretsControlsRetiredPathsAndTamperedCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestPrereleaseSnapshotCommandsRoundTripAndRejectTampering(t *testing.T) {
+	t.Parallel()
+	snapshot := clientdist.InstallTarget{
+		BaseURL:          testBaseURL,
+		Version:          "2.3.4-SNAPSHOT.20261230.1",
+		POSIXScriptSHA:   testPOSIXSHA,
+		WindowsScriptSHA: testWinSHA,
+	}
+	stable := testTarget()
+	posix, err := connectcommand.FormatPOSIX(snapshot, "https://example.com", "/work/repo", true)
+	if err != nil {
+		t.Fatalf("FormatPOSIX snapshot: %v", err)
+	}
+	ps, err := connectcommand.FormatPowerShell(snapshot, "https://example.com", "/work/repo", true)
+	if err != nil {
+		t.Fatalf("FormatPowerShell snapshot: %v", err)
+	}
+	if !connectcommand.VerifyExact(snapshot, "https://example.com", posix, true) ||
+		!connectcommand.VerifyCanonicalForIntent(testBaseURL, "https://example.com", "/work/repo", true, false, posix) {
+		t.Fatalf("snapshot POSIX command failed verification: %q", posix)
+	}
+	if !connectcommand.VerifyExact(snapshot, "https://example.com", ps, true) ||
+		!connectcommand.VerifyCanonicalForIntent(testBaseURL, "https://example.com", "/work/repo", true, true, ps) {
+		t.Fatalf("snapshot PowerShell command failed verification: %q", ps)
+	}
+	if connectcommand.VerifyExact(stable, "https://example.com", posix, true) ||
+		connectcommand.VerifyExact(stable, "https://example.com", ps, true) {
+		t.Fatal("VerifyExact accepted snapshot command for stable target")
+	}
+	for _, badVer := range []string{"2.3.4-", "2.3.4-SNAPSHOT.01", "2.3.4-SNAPSHOT/evil", "2.3.4-SNAPSHOT;id", "2.3.4-SNAPSHOT?a=1"} {
+		bad := snapshot
+		bad.Version = badVer
+		if _, err := connectcommand.FormatPOSIX(bad, "https://example.com", "", false); err == nil {
+			t.Errorf("FormatPOSIX accepted invalid prerelease %q", badVer)
+		}
+		if _, err := connectcommand.FormatPowerShell(bad, "https://example.com", "", false); err == nil {
+			t.Errorf("FormatPowerShell accepted invalid prerelease %q", badVer)
+		}
+	}
+	tampered := strings.Replace(posix, "install-"+snapshot.Version+".sh", "install-2.3.4-SNAPSHOT.01.sh", 1)
+	if connectcommand.VerifyCanonical(testBaseURL, "https://example.com", tampered, true) {
+		t.Fatalf("VerifyCanonical accepted invalid prerelease URL: %q", tampered)
+	}
+}

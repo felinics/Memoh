@@ -7,14 +7,14 @@ import (
 )
 
 // FetchRelease downloads the flat latest.json manifest without following
-// redirects and enforces strict JSON parsing, channel match, version, size,
-// SHA-256 format, and flat artifact basename validation.
-func FetchRelease(ctx context.Context, client *http.Client, baseURL, channel string) (ResolvedRelease, error) {
+// redirects and enforces strict JSON parsing, version and channel consistency,
+// size, SHA-256 format, and flat artifact basename validation.
+func FetchRelease(ctx context.Context, client *http.Client, baseURL string) (ResolvedRelease, error) {
 	base, err := NormalizeBaseURL(baseURL)
 	if err != nil {
 		return ResolvedRelease{}, err
 	}
-	manifestURL, err := ChannelURL(base, channel)
+	manifestURL, err := LatestURL(base)
 	if err != nil {
 		return ResolvedRelease{}, err
 	}
@@ -26,9 +26,6 @@ func FetchRelease(ctx context.Context, client *http.Client, baseURL, channel str
 	manifest, err := ParseManifest(rawManifest)
 	if err != nil {
 		return ResolvedRelease{}, err
-	}
-	if manifest.Channel != channel {
-		return ResolvedRelease{}, errChannelMismatch
 	}
 	return ResolvedRelease{
 		BaseURL:  base,

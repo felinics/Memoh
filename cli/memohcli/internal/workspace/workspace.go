@@ -249,7 +249,7 @@ func resolveClientInstallTarget(ctx context.Context) (clientdist.InstallTarget, 
 	if strings.HasPrefix(baseURL, "https://") {
 		client = clientdist.NewHTTPClient()
 	}
-	resolved, err := clientdist.FetchRelease(ctx, client, baseURL, clientdist.ChannelStable)
+	resolved, err := clientdist.FetchRelease(ctx, client, baseURL)
 	if err != nil {
 		return clientdist.InstallTarget{}, clikit.Configf("unable to fetch client release metadata")
 	}

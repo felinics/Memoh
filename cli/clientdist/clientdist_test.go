@@ -117,14 +117,12 @@ func TestNormalizeBaseURLAndURLs(t *testing.T) {
 			t.Errorf("ReleaseURL accepted unsafe path %q", bad)
 		}
 	}
-	for _, ch := range []string{ChannelStable, ChannelSnapshot} {
-		got, err := ChannelURL("https://example.com/cli/", ch)
-		if err != nil || got != "https://example.com/cli/latest.json" {
-			t.Errorf("ChannelURL(%q) = (%q, %v), want latest.json URL", ch, got, err)
-		}
+	got, err := LatestURL("https://example.com/cli/")
+	if err != nil || got != "https://example.com/cli/latest.json" {
+		t.Errorf("LatestURL() = (%q, %v), want latest.json URL", got, err)
 	}
-	if _, err := ChannelURL("https://example.com/cli", "nightly"); err == nil {
-		t.Fatal("ChannelURL accepted invalid channel")
+	if _, err := LatestURL("http://example.com/cli"); err == nil {
+		t.Fatal("LatestURL accepted non-loopback HTTP base URL")
 	}
 }
 
@@ -149,6 +147,45 @@ func TestValidateVersionAndPlatforms(t *testing.T) {
 	}
 	if IsValidPlatform("freebsd-amd64") {
 		t.Fatal("unexpected valid platform")
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"2.3.4", "2.3.4", 0},
+		{"0.0.1-SNAPSHOT.2", "0.0.1-SNAPSHOT.2", 0},
+		{"0.0.1", "0.1.0", -1},
+		{"2.3.4", "2.10.0", -1},
+		{"2.10.0", "2.3.4", 1},
+		{"0.0.1-SNAPSHOT", "0.0.1", -1},
+		{"0.0.1", "0.0.1-SNAPSHOT", 1},
+		{"0.0.1-SNAPSHOT", "0.0.1-SNAPSHOT.1", -1},
+		{"0.0.1-SNAPSHOT.2", "0.0.1-SNAPSHOT.10", -1},
+		{"0.0.1-SNAPSHOT.10", "0.0.1-SNAPSHOT.2", 1},
+		{"1.0.0-99999999999999999999999999999999", "1.0.0-100000000000000000000000000000000", -1},
+		{"1.0.0-99999999999999999999999999999999", "1.0.0-alpha", -1},
+		{"1.0.0-1", "1.0.0-0a", -1},
+		{"1.0.0-BETA", "1.0.0-alpha", -1},
+		{"1.0.0-alpha", "1.0.0-alpha.1", -1},
+		{"1.0.0-alpha.1", "1.0.0-alpha", 1},
+		{"0.0.2-SNAPSHOT", "0.0.1", 1},
+	}
+	for _, tc := range cases {
+		got, err := CompareVersions(tc.a, tc.b)
+		if err != nil || got != tc.want {
+			t.Errorf("CompareVersions(%q, %q) = (%d, %v), want (%d, nil)", tc.a, tc.b, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"dev", "", "0.0.0", "v1.2.3", "1.2.3+build.1", "1.2.3-01", "1.2.3-"} {
+		if _, err := CompareVersions(bad, "1.0.0"); err == nil {
+			t.Errorf("CompareVersions(%q, 1.0.0) accepted invalid version", bad)
+		}
+		if _, err := CompareVersions("1.0.0", bad); err == nil {
+			t.Errorf("CompareVersions(1.0.0, %q) accepted invalid version", bad)
+		}
 	}
 }
 
@@ -222,6 +259,11 @@ func TestFetchReleaseSingleManifestAndNoRedirects(t *testing.T) {
 				_, _ = w.Write(snapFx.manifest)
 				return
 			}
+		case "mismatch":
+			if r.URL.Path == "/latest.json" {
+				_, _ = w.Write([]byte(strings.Replace(string(fx.manifest), `"channel":"stable"`, `"channel":"snapshot"`, 1)))
+				return
+			}
 		}
 		if r.URL.Path == "/latest.json" {
 			_, _ = w.Write(fx.manifest)
@@ -231,7 +273,7 @@ func TestFetchReleaseSingleManifestAndNoRedirects(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	rel, err := FetchRelease(t.Context(), nil, srv.URL, ChannelStable)
+	rel, err := FetchRelease(t.Context(), nil, srv.URL)
 	if err != nil || hits.Load() != 1 {
 		t.Fatalf("FetchRelease failed or made unexpected request count=%d: %v", hits.Load(), err)
 	}
@@ -240,31 +282,33 @@ func TestFetchReleaseSingleManifestAndNoRedirects(t *testing.T) {
 		t.Fatalf("unexpected InstallTarget: %+v", target)
 	}
 
-	if _, err := FetchRelease(t.Context(), nil, srv.URL, ChannelSnapshot); err == nil {
-		t.Fatal("accepted stable manifest when requesting snapshot channel")
+	mode = "snapshot"
+	if sRel, sErr := FetchRelease(t.Context(), nil, srv.URL); sErr != nil || sRel.Manifest.Version != "0.0.1-SNAPSHOT.1" || sRel.Manifest.Channel != ChannelSnapshot || hits.Load() != 2 {
+		t.Fatalf("snapshot FetchRelease failed (hits=%d): %+v (%v)", hits.Load(), sRel, sErr)
+	}
+	mode = "ok"
+	if rRel, rErr := FetchRelease(t.Context(), nil, srv.URL); rErr != nil || rRel.Manifest.Version != "2.3.4" || rRel.Manifest.Channel != ChannelStable || hits.Load() != 3 {
+		t.Fatalf("stable switch FetchRelease failed (hits=%d): %+v (%v)", hits.Load(), rRel, rErr)
 	}
 
-	mode = "snapshot"
-	if sRel, sErr := FetchRelease(t.Context(), nil, srv.URL, ChannelSnapshot); sErr != nil || sRel.Manifest.Version != "0.0.1-SNAPSHOT.1" {
-		t.Fatalf("snapshot FetchRelease failed: %+v (%v)", sRel, sErr)
-	}
-	if _, err := FetchRelease(t.Context(), nil, srv.URL, ChannelStable); err == nil {
-		t.Fatal("accepted snapshot manifest when requesting stable channel")
+	mode = "mismatch"
+	if _, err := FetchRelease(t.Context(), nil, srv.URL); err == nil {
+		t.Fatal("accepted manifest with mismatched channel and version")
 	}
 
 	mode = "legacy-only"
-	if _, err := FetchRelease(t.Context(), nil, srv.URL, ChannelStable); err == nil {
+	if _, err := FetchRelease(t.Context(), nil, srv.URL); err == nil {
 		t.Fatal("FetchRelease fell back to legacy nested paths")
 	}
 
 	mode = "oversized"
-	if _, err := FetchRelease(t.Context(), nil, srv.URL, ChannelStable); err == nil {
+	if _, err := FetchRelease(t.Context(), nil, srv.URL); err == nil {
 		t.Fatal("accepted oversized latest.json body")
 	}
 
 	mode = "redirect"
 	custom := &http.Client{}
-	if _, err := FetchRelease(t.Context(), custom, srv.URL, ChannelStable); err == nil || redirectHit.Load() {
+	if _, err := FetchRelease(t.Context(), custom, srv.URL); err == nil || redirectHit.Load() {
 		t.Fatal("FetchRelease followed an HTTP redirect")
 	}
 }

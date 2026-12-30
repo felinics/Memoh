@@ -179,9 +179,11 @@ func (s *Scheduler) WaitUntilAllowed() (bool, time.Time) {
 	return false, next
 }
 
-// Check fetches the active release if single-flight, stable-channel, and backoff rules permit.
+// Check fetches the active release if the running build version is valid and
+// single-flight and backoff rules permit.
 func (s *Scheduler) Check(ctx context.Context, inst Installation, currentVersion string, currentRelease uint64, fetch Fetcher) (Decision, bool) {
-	if currentRelease == 0 || inst.Channel != clientdist.ChannelStable {
+	_, encCurrent, err := clientdist.ValidateVersion(currentVersion)
+	if err != nil || encCurrent != currentRelease {
 		return Decision{State: s.State()}, false
 	}
 	if !s.beginCheck(currentVersion) {
@@ -221,17 +223,22 @@ func (s *Scheduler) endCheck() {
 }
 
 func (s *Scheduler) decide(currentVersion string, currentRelease uint64, rel clientdist.ResolvedRelease, latestRelease uint64) Decision {
+	latestVersion := rel.Manifest.Version
+	cmp, cmpErr := clientdist.CompareVersions(latestVersion, currentVersion)
+	if cmpErr != nil {
+		return Decision{State: s.RecordFailure("", ErrCodeCheckFailed)}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	req := s.requiredRelease
 	mandatory := req > currentRelease
-	latestVersion := rel.Manifest.Version
 
-	if !mandatory && latestRelease <= currentRelease {
+	if !mandatory && cmp <= 0 {
 		s.resetIdleLocked(currentVersion)
 		return Decision{State: s.state}
 	}
-	if mandatory && latestRelease < req {
+	if mandatory && (latestRelease < req || cmp <= 0) {
 		s.recordMinNotPublishedLocked(latestVersion)
 		return Decision{State: s.state}
 	}

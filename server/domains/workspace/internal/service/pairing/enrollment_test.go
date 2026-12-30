@@ -13,6 +13,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/cli/clientdist"
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -180,17 +181,14 @@ func TestCreateConnectTokenFailsBeforeEnrollmentWhenReleaseUnavailable(t *testin
 	}
 }
 
-func TestDefaultReleaseResolverFetchesAndCachesRelease(t *testing.T) {
-	t.Parallel()
-	const version = "2.3.4"
-	posixSHA := strings.Repeat("a", 64)
-	winSHA := strings.Repeat("b", 64)
+func newTestManifestJSON(t *testing.T, channel, version, clientRelease, posixSHA, winSHA string) []byte {
+	t.Helper()
 	manifest := clientdist.Manifest{
 		Schema:        clientdist.SchemaVersion,
 		Product:       clientdist.ProductName,
-		Channel:       clientdist.ChannelStable,
+		Channel:       channel,
 		Version:       version,
-		ClientRelease: "2000003000004",
+		ClientRelease: clientRelease,
 		Commit:        strings.Repeat("1", 40),
 		Artifacts: map[string]clientdist.Artifact{
 			"darwin-amd64":  {File: "memoh-" + version + "-darwin-amd64", Size: 100, SHA256: strings.Repeat("2", 64)},
@@ -209,39 +207,102 @@ func TestDefaultReleaseResolverFetchesAndCachesRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rawManifest
+}
 
-	var channelHits atomic.Int32
+func startTestLatestServer(t *testing.T, status int, body []byte) (string, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/cli/latest.json":
-			channelHits.Add(1)
-			_, _ = w.Write(rawManifest)
-		default:
+		hits.Add(1)
+		if r.URL.Path != "/cli/latest.json" {
 			http.NotFound(w, r)
+			return
 		}
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write(body)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv.URL + "/cli", &hits
+}
 
-	baseURL := srv.URL + "/cli"
+func TestDefaultReleaseResolverFetchesAndCachesRelease(t *testing.T) {
+	t.Parallel()
+	posixSHA := strings.Repeat("a", 64)
+	winSHA := strings.Repeat("b", 64)
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	svc := New(Dependencies{
-		Base:                  shared.New(shared.Deps{Now: func() time.Time { return now }}),
-		Environment:           iampub.EnvTest,
-		ClientDownloadBaseURL: baseURL,
-	})
-	first, err := svc.resolveInstallTarget(t.Context())
-	if err != nil {
-		t.Fatalf("first resolveInstallTarget: %v", err)
+	for _, tc := range []struct {
+		name          string
+		channel       string
+		version       string
+		clientRelease string
+	}{
+		{name: "stable", channel: clientdist.ChannelStable, version: "2.3.4", clientRelease: "2000003000004"},
+		{name: "snapshot", channel: clientdist.ChannelSnapshot, version: "2.3.4-SNAPSHOT.20261230.1", clientRelease: "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawManifest := newTestManifestJSON(t, tc.channel, tc.version, tc.clientRelease, posixSHA, winSHA)
+			baseURL, hits := startTestLatestServer(t, http.StatusOK, rawManifest)
+			svc := New(Dependencies{
+				Base:                  shared.New(shared.Deps{Now: func() time.Time { return now }}),
+				Environment:           iampub.EnvTest,
+				ClientDownloadBaseURL: baseURL,
+			})
+			first, err := svc.resolveInstallTarget(t.Context())
+			if err != nil {
+				t.Fatalf("first resolveInstallTarget: %v", err)
+			}
+			second, err := svc.resolveInstallTarget(t.Context())
+			if err != nil {
+				t.Fatalf("second resolveInstallTarget: %v", err)
+			}
+			if first != second || first.BaseURL != baseURL || first.Version != tc.version || first.POSIXScriptSHA != posixSHA || first.WindowsScriptSHA != winSHA {
+				t.Fatalf("unexpected resolved targets: first=%+v second=%+v", first, second)
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("expected single cached latest fetch, got %d", hits.Load())
+			}
+			posix, err := FormatOneLineConnectCommand(first, "https://example.org", "/work/repo", domain.OwnerScopeUser)
+			if err != nil || !connectcommand.VerifyExact(first, "https://example.org", posix, false) {
+				t.Fatalf("invalid POSIX command: %q err=%v", posix, err)
+			}
+			win, err := powerShellCommand(first, "https://example.org", "/work/repo", domain.OwnerScopeTenant)
+			if err != nil || !connectcommand.VerifyExact(first, "https://example.org", win, true) {
+				t.Fatalf("invalid PowerShell command: %q err=%v", win, err)
+			}
+		})
 	}
-	second, err := svc.resolveInstallTarget(t.Context())
-	if err != nil {
-		t.Fatalf("second resolveInstallTarget: %v", err)
-	}
-	if first != second || first.BaseURL != baseURL || first.Version != version || first.POSIXScriptSHA != posixSHA || first.WindowsScriptSHA != winSHA {
-		t.Fatalf("unexpected resolved targets: first=%+v second=%+v", first, second)
-	}
-	if channelHits.Load() != 1 {
-		t.Fatalf("expected cached release target to hit channel once, got %d", channelHits.Load())
+}
+
+func TestDefaultReleaseResolverNoFallbackOnInvalidLatest(t *testing.T) {
+	t.Parallel()
+	posixSHA := strings.Repeat("a", 64)
+	winSHA := strings.Repeat("b", 64)
+	mismatched := newTestManifestJSON(t, clientdist.ChannelStable, "2.3.4-SNAPSHOT.1", "0", posixSHA, winSHA)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   []byte
+	}{
+		{name: "http_error", status: http.StatusInternalServerError},
+		{name: "channel_version_mismatch", status: http.StatusOK, body: mismatched},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseURL, hits := startTestLatestServer(t, tc.status, tc.body)
+			svc := New(Dependencies{
+				Base:                  shared.New(shared.Deps{}),
+				Environment:           iampub.EnvTest,
+				ClientDownloadBaseURL: baseURL,
+			})
+			if _, err := svc.resolveInstallTarget(t.Context()); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("expected single request without fallback, got %d", hits.Load())
+			}
+		})
 	}
 }
 

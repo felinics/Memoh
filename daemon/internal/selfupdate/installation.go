@@ -95,7 +95,7 @@ func DefaultInstallPath() (string, error) {
 
 // AutoUpdateEnabled reports whether automatic background updates are enabled for inst.
 func AutoUpdateEnabled(inst Installation, lookupEnv func(string) (string, bool)) bool {
-	if !inst.AutoUpdate || inst.Channel != clientdist.ChannelStable || inst.BaseURL == "" {
+	if !inst.AutoUpdate || inst.BaseURL == "" {
 		return false
 	}
 	if lookupEnv != nil {
@@ -108,7 +108,7 @@ func AutoUpdateEnabled(inst Installation, lookupEnv func(string) (string, bool))
 
 // Discover verifies selfExe and builds the persisted Installation record.
 // When baseURL is empty, clientdist.DefaultPublicBaseURL is used; if no base URL
-// is configured or the build is a dev/prerelease build, auto-update is disabled.
+// is configured or the build version is not a valid release/prerelease, auto-update is disabled.
 func Discover(baseURL, selfExe string, autoUpdate bool) (Installation, error) {
 	platform, binName, ok := PlatformID(runtime.GOOS, runtime.GOARCH)
 	if !ok {
@@ -250,14 +250,14 @@ func resolveBaseURL(baseURL string) (string, error) {
 
 func resolveChannelAndPolicy(baseURL string, autoUpdate bool) (string, bool) {
 	channel := clientdist.ChannelStable
-	release := uint64(0)
+	validBuild := false
 	if clientversion.ValidateBuildVersion(clientversion.Build) == nil {
-		if ch, rel, err := clientdist.ValidateVersion(clientversion.Build); err == nil {
+		if ch, _, err := clientdist.ValidateVersion(clientversion.Build); err == nil {
 			channel = ch
-			release = rel
+			validBuild = true
 		}
 	}
-	enabled := autoUpdate && baseURL != "" && channel == clientdist.ChannelStable && release > 0
+	enabled := autoUpdate && baseURL != "" && validBuild
 	return channel, enabled
 }
 

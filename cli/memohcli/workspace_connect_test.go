@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	connectrpc "connectrpc.com/connect/v2"
@@ -41,15 +42,20 @@ func (f *fakeConnectService) CreateConnectToken(_ context.Context, req *workspac
 
 func startReleaseTestServer(t *testing.T) clientdist.InstallTarget {
 	t.Helper()
-	const version = "2.3.4"
+	target, _ := startReleaseTestServerFor(t, clientdist.ChannelStable, "2.3.4", "2000003000004")
+	return target
+}
+
+func startReleaseTestServerFor(t *testing.T, channel, version, clientRelease string) (clientdist.InstallTarget, *atomic.Int32) {
+	t.Helper()
 	posixSHA := strings.Repeat("a", 64)
 	winSHA := strings.Repeat("b", 64)
 	manifest := clientdist.Manifest{
 		Schema:        clientdist.SchemaVersion,
 		Product:       clientdist.ProductName,
-		Channel:       clientdist.ChannelStable,
+		Channel:       channel,
 		Version:       version,
-		ClientRelease: "2000003000004",
+		ClientRelease: clientRelease,
 		Commit:        strings.Repeat("1", 40),
 		Artifacts: map[string]clientdist.Artifact{
 			"darwin-amd64":  {File: "memoh-" + version + "-darwin-amd64", Size: 100, SHA256: strings.Repeat("2", 64)},
@@ -68,7 +74,9 @@ func startReleaseTestServer(t *testing.T) clientdist.InstallTarget {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
 		switch r.URL.Path {
 		case "/cli/latest.json":
 			_, _ = w.Write(rawManifest)
@@ -89,6 +97,55 @@ func startReleaseTestServer(t *testing.T) clientdist.InstallTarget {
 		Version:          version,
 		POSIXScriptSHA:   posixSHA,
 		WindowsScriptSHA: winSHA,
+	}, &hits
+}
+
+func TestWorkspaceConnectGuideAcceptsSnapshotRelease(t *testing.T) {
+	target, hits := startReleaseTestServerFor(t, clientdist.ChannelSnapshot, "2.3.4-SNAPSHOT.20261230.1", "0")
+	svc := &fakeConnectService{}
+	rpc := connectrpc.NewServer()
+	workspacev1connect.RegisterWorkspacePairingServiceHandler(rpc, svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	tenantID := iampub.NewTenantID().String()
+	for _, tc := range []struct {
+		name       string
+		extra      []string
+		workdir    string
+		tenant     bool
+		powerShell bool
+	}{
+		{name: "posix", extra: []string{"--workdir", "/work/repo"}, workdir: "/work/repo"},
+		{name: "powershell", extra: []string{"--scope", "tenant", "--powershell"}, tenant: true, powerShell: true},
+	} {
+		var stdout, stderr bytes.Buffer
+		app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+		app.Stdout, app.Stderr = &stdout, &stderr
+		app.Getenv = func(string) string { return "" }
+		args := slices.Concat([]string{"workspace", "connect", "--server", srv.URL, "--team", tenantID, "--token", "mc_pat_test_token", "--json"}, tc.extra)
+		if code := app.Run(t.Context(), args); code != clikit.ExitOK || svc.lastReq != nil {
+			t.Fatalf("%s exit=%d req=%+v stderr=%q", tc.name, code, svc.lastReq, stderr.String())
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+			t.Fatalf("%s unmarshal: %v", tc.name, err)
+		}
+		cmd, _ := parsed["command"].(string)
+		if !connectcommand.VerifyExact(target, srv.URL, cmd, tc.tenant) ||
+			!connectcommand.VerifyCanonicalForIntent(target.BaseURL, srv.URL, tc.workdir, tc.tenant, tc.powerShell, cmd) {
+			t.Fatalf("%s unexpected command: %q", tc.name, cmd)
+		}
+		for _, forbidden := range []string{"token", "enrollment_id", "expires_at"} {
+			if _, exists := parsed[forbidden]; exists {
+				t.Fatalf("%s json guide leaked %q", tc.name, forbidden)
+			}
+		}
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected one latest.json fetch per command without fallback, got %d", hits.Load())
 	}
 }
 

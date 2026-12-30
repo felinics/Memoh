@@ -130,7 +130,7 @@ func (i *installation) statusJSON(ctx context.Context, native string, stdout, st
 }
 
 func openDaemonUpdater(native string, fromPipe bool, lookupEnv func(string) (string, bool)) *daemonUpdater {
-	if fromPipe || native == "" || clientversion.Number() == 0 {
+	if fromPipe || native == "" || clientversion.ValidateBuildVersion(clientversion.Build) != nil {
 		return nil
 	}
 	serviceDir, err := defaultServiceDir()

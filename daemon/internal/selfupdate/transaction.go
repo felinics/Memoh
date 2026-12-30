@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/cli/clientdist"
-	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
@@ -113,6 +112,22 @@ func BackupBinaryPath(nativePath, txID string) string {
 // CreateTransaction initializes a private transaction directory and persists transaction.json.
 func CreateTransaction(serviceRoot *os.Root, inst Installation, fromVersion string, plan Plan, oldPID int, serviceDefPath string) (Transaction, string, error) {
 	txID := NewTransactionID()
+	tx := Transaction{
+		Schema:          txSchema,
+		ID:              txID,
+		Phase:           PhaseStaging,
+		FromVersion:     fromVersion,
+		TargetVersion:   plan.TargetVersion,
+		TargetRelease:   strconv.FormatUint(plan.TargetRelease, 10),
+		RequiredRelease: strconv.FormatUint(plan.RequiredRelease, 10),
+		OldPID:          oldPID,
+		Installation:    inst,
+		ServiceDefPath:  serviceDefPath,
+		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	if _, _, err := validateTransactionTarget(&tx); err != nil {
+		return Transaction{}, "", err
+	}
 	updateRoot, err := ensureSubdir(serviceRoot, UpdateDir)
 	if err != nil {
 		return Transaction{}, "", err
@@ -125,22 +140,9 @@ func CreateTransaction(serviceRoot *os.Root, inst Installation, fromVersion stri
 	if err != nil {
 		return Transaction{}, "", err
 	}
+	tx.OldNativeDigest = digest
 	if mkErr := updateRoot.Mkdir(txID, 0o700); mkErr != nil {
 		return Transaction{}, "", mkErr
-	}
-	tx := Transaction{
-		Schema:          txSchema,
-		ID:              txID,
-		Phase:           PhaseStaging,
-		FromVersion:     fromVersion,
-		TargetVersion:   plan.TargetVersion,
-		TargetRelease:   strconv.FormatUint(plan.TargetRelease, 10),
-		RequiredRelease: strconv.FormatUint(plan.RequiredRelease, 10),
-		OldPID:          oldPID,
-		Installation:    inst,
-		OldNativeDigest: digest,
-		ServiceDefPath:  serviceDefPath,
-		CreatedAt:       time.Now().UTC().Format(time.RFC3339),
 	}
 	txDir := TxDir(serviceRoot.Name(), txID)
 	if saveErr := SaveTransaction(txDir, tx); saveErr != nil {
@@ -199,9 +201,11 @@ func Stage(ctx context.Context, txDir string, tx *Transaction, rel clientdist.Re
 	if download == nil || verify == nil || rel.Manifest.Version != tx.TargetVersion {
 		return "", errors.New(ErrCodeStageFailed)
 	}
-	wantRel, err := clientversion.Encode(tx.TargetVersion)
-	reqRel, _ := strconv.ParseUint(tx.RequiredRelease, 10, 64)
-	if err != nil || wantRel < reqRel {
+	wantChannel, wantRel, err := validateTransactionTarget(tx)
+	if err != nil {
+		return "", errors.New(ErrCodeStageFailed)
+	}
+	if !matchesStageRelease(tx, rel, wantChannel, wantRel) {
 		return "", errors.New(ErrCodeStageFailed)
 	}
 	stagedPath := StagedBinaryPath(tx.Installation.Native, tx.ID)
@@ -223,6 +227,23 @@ func Stage(ctx context.Context, txDir string, tx *Transaction, rel clientdist.Re
 		return "", errors.New(ErrCodeStageFailed)
 	}
 	return stagedPath, nil
+}
+
+func matchesStageRelease(tx *Transaction, rel clientdist.ResolvedRelease, wantChannel string, wantRel uint64) bool {
+	if rel.Manifest.Schema != clientdist.SchemaVersion ||
+		rel.Manifest.Product != clientdist.ProductName ||
+		rel.Manifest.Channel != wantChannel ||
+		rel.Manifest.ClientRelease != strconv.FormatUint(wantRel, 10) {
+		return false
+	}
+	if rel.BaseURL != "" {
+		wantBase, bErr := clientdist.NormalizeBaseURL(tx.Installation.BaseURL)
+		gotBase, gErr := clientdist.NormalizeBaseURL(rel.BaseURL)
+		if bErr != nil || gErr != nil || gotBase != wantBase {
+			return false
+		}
+	}
+	return true
 }
 
 // Backup copies the verified existing native executable to a sibling .old file
@@ -256,9 +277,8 @@ func VerifyStagedBeforeSwap(ctx context.Context, tx *Transaction, verify Verifie
 	if verify == nil || tx.StagedPath == "" || tx.StagedPath != StagedBinaryPath(tx.Installation.Native, tx.ID) {
 		return errors.New(ErrCodeValidationFailed)
 	}
-	wantRel, err := clientversion.Encode(tx.TargetVersion)
-	reqRel, _ := strconv.ParseUint(tx.RequiredRelease, 10, 64)
-	if err != nil || wantRel < reqRel || !clientdist.ValidateSHA256Hex(tx.NewNativeDigest) || tx.NewNativeSize <= 0 {
+	_, wantRel, err := validateTransactionTarget(tx)
+	if err != nil || !clientdist.ValidateSHA256Hex(tx.NewNativeDigest) || tx.NewNativeSize <= 0 {
 		return errors.New(ErrCodeValidationFailed)
 	}
 	return verifyStagedFile(ctx, tx.StagedPath, tx.NewNativeDigest, tx.NewNativeSize, tx.TargetVersion, wantRel, verify)
@@ -291,7 +311,7 @@ func WriteHealthReceipt(serviceDir, txID, version string) error {
 	if !ValidTransactionID(txID) {
 		return errors.New("invalid transaction id")
 	}
-	rel, err := clientversion.Encode(version)
+	_, rel, err := clientdist.ValidateVersion(version)
 	if err != nil {
 		return err
 	}
@@ -330,7 +350,7 @@ func VerifyHealthReceipt(txDir, txID, expectedVersion string) bool {
 	if unmarshalErr := json.Unmarshal(raw, &receipt, json.RejectUnknownMembers(true)); unmarshalErr != nil {
 		return false
 	}
-	wantRel, err := clientversion.Encode(expectedVersion)
+	_, wantRel, err := clientdist.ValidateVersion(expectedVersion)
 	if err != nil {
 		return false
 	}
@@ -398,6 +418,34 @@ func CleanupStaleArtifacts(nativePath string) {
 		}
 		_ = os.Remove(filepath.Join(dir, entry.Name()))
 	}
+}
+
+func validateTransactionTarget(tx *Transaction) (string, uint64, error) {
+	if _, _, err := clientdist.ValidateVersion(tx.FromVersion); err != nil {
+		return "", 0, err
+	}
+	channel, wantRel, err := clientdist.ValidateVersion(tx.TargetVersion)
+	if err != nil {
+		return "", 0, err
+	}
+	if tx.TargetRelease != strconv.FormatUint(wantRel, 10) {
+		return "", 0, errors.New("target release does not match target version")
+	}
+	var reqRel uint64
+	if tx.RequiredRelease != "" {
+		reqRel, err = strconv.ParseUint(tx.RequiredRelease, 10, 64)
+		if err != nil {
+			return "", 0, err
+		}
+	}
+	if wantRel < reqRel {
+		return "", 0, errors.New("target release is below required minimum")
+	}
+	cmp, err := clientdist.CompareVersions(tx.TargetVersion, tx.FromVersion)
+	if err != nil || cmp <= 0 {
+		return "", 0, errors.New("target version must be greater than current version")
+	}
+	return channel, wantRel, nil
 }
 
 func verifyStagedFile(ctx context.Context, path, wantDigest string, wantSize int64, wantVersion string, wantRel uint64, verify Verifier) error {

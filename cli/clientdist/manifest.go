@@ -14,12 +14,10 @@ const (
 
 var (
 	errInvalidBaseURL  = errors.New("clientdist: invalid distribution base URL")
-	errInvalidChannel  = errors.New("clientdist: invalid release channel")
 	errInvalidVersion  = errors.New("clientdist: invalid client version")
 	errInvalidPath     = errors.New("clientdist: invalid release object path")
 	errInvalidManifest = errors.New("clientdist: invalid release manifest")
 	errFetchFailed     = errors.New("clientdist: failed to fetch release metadata")
-	errChannelMismatch = errors.New("clientdist: manifest channel does not match requested channel")
 )
 
 // Artifact describes one immutable release binary or installer script.
