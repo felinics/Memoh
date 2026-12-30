@@ -47,7 +47,8 @@ func (s *TurnStore) PushWakeupNudge(ctx context.Context, key TurnKey) error {
 	return pushWakeupNudge.Exec(ctx, rc, []string{listKey}, []string{val, sigCh}).Error()
 }
 
-// PopWakeupNudges pops up to count pending wakeup hints from the bounded nudge list.
+// PopWakeupNudges pops up to count pending wakeup hints from the bounded nudge list, oldest first,
+// so sessions that waited for a free slot are not overtaken by newer ones.
 // Each popped item is delivered to at most one worker replica, avoiding thundering herds.
 func (s *TurnStore) PopWakeupNudges(ctx context.Context, count int) ([]TurnKey, error) {
 	if s == nil || s.client == nil || count <= 0 {
@@ -58,7 +59,7 @@ func (s *TurnStore) PopWakeupNudges(ctx context.Context, count int) ([]TurnKey, 
 		return nil, mapTurnErr(err)
 	}
 	listKey := s.prefix + wakeupNudgeListSuffix
-	raw, err := rc.Do(ctx, rc.B().Lpop().Key(listKey).Count(int64(count)).Build()).AsStrSlice()
+	raw, err := rc.Do(ctx, rc.B().Rpop().Key(listKey).Count(int64(count)).Build()).AsStrSlice()
 	if err != nil {
 		if errors.Is(err, rueidis.Nil) {
 			return nil, nil
