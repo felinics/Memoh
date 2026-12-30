@@ -1,4 +1,4 @@
-import { projectSessionList } from '@memohai/core/sidebar'
+import { buildLayoutSessionKey, projectSessionList } from '@memohai/core/sidebar'
 import {
   ActionSheet,
   Collapse,
@@ -12,9 +12,14 @@ import {
   useIsMobileViewport,
 } from '@memohai/ui'
 import { NewSessionButton } from './NewSessionButton'
-import { Folder, MessageCircle, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
+import { Folder, ListChecks, MessageCircle, Pencil, Pin, PinOff, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import {
+  useContext,
+  useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
@@ -29,11 +34,18 @@ import {
   DEFAULT_SESSIONS_PAGE_LIMIT,
   useTeamWorkdirsQuery,
 } from '@/data'
+import { FileEditGuard } from '@/embeds/file-preview/file-edit'
 import { useMessages } from '@/infra/i18n'
+import {
+  activeKeyboardDialog,
+  focusIsInTextInput,
+  isImeComposingEvent,
+} from '@/infra/keyboard-context'
+import { hasOpenTransientOverlay, useMobileBackHandler } from '@/infra/mobile-back-stack'
 import { BotAvatar } from '@/shared'
 import { canReadBotWorkspace } from '@/modules/bots/shared/permissions'
 import { useRetainedValue } from '@/shared/dialog/useRetainedValue'
-import { toastApiError } from '@/shared/feedback/toast-error'
+import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import {
   SidebarDragDashedSlot,
   SidebarDragOverlay,
@@ -50,6 +62,12 @@ import { canSelectMain, useMainSession } from '../session/useMainSession'
 import { SessionListFooter } from './SessionListFooter'
 import { SessionListMenu } from './SessionListMenu'
 import { SessionRow } from './SessionRow'
+import {
+  SessionBatchDeleteDialog,
+  SessionSelectionBar,
+  type BatchDeleteDialogSnapshot,
+} from './SessionSelectionBar'
+import { runBatchSessionDelete, toggleSessionSelectionKey } from './session-selection-model'
 import {
   buildSidebarSessionViews,
   computeSessionDragShifts,
@@ -172,14 +190,26 @@ export function SessionList({
   const m = useMessages()
   const isMobile = useIsMobileViewport()
   const instanceId = useId()
+  const { hasChanges } = useContext(FileEditGuard)
   const { teamId: activeTeamId } = useCurrentTeamId()
   const effectiveTeamId = teamId ?? activeTeamId
+
+  const listRootRef = useRef<HTMLDivElement | null>(null)
+  const onSessionDeletedRef = useRef(onSessionDeleted)
+  useLayoutEffect(() => {
+    onSessionDeletedRef.current = onSessionDeleted
+  })
 
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [deletingSession, setDeletingSession] = useState<SidebarSessionView | null>(null)
   const [mobileSheetSessionId, setMobileSheetSessionId] = useState<string | null>(null)
   const [mobileRenamingSession, setMobileRenamingSession] = useState<SidebarSessionView | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const [batchDeleteSnapshot, setBatchDeleteSnapshot] = useState<BatchDeleteDialogSnapshot | null>(null)
+  const [isBatchDeleting, setIsBatchDeleting] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<{ completed: number; total: number } | null>(null)
   const [pendingTitleById, setPendingTitleById] = useState<Record<string, string>>({})
   const menu = useSidebarContextMenu()
   const {
@@ -189,7 +219,7 @@ export function SessionList({
     startDrag,
     handleClickCapture,
   } = useSidebarListDrag<SidebarSessionView, SessionDragSnapshot, LiveSessionDropTarget>({
-    disabled: isMobile || editingSessionId !== null || menu.isOpen,
+    disabled: isMobile || editingSessionId !== null || menu.isOpen || selectedKeys.size > 0,
     ignoreSelector: '[data-session-row-actions], input, textarea',
     resolveTarget: resolveNextSessionDropTarget,
   })
@@ -273,6 +303,156 @@ export function SessionList({
   const activeMobileSheetItem = retainedSheetId
     ? (sessionViews.find((view) => view.id === retainedSheetId) ?? null)
     : null
+
+  const filterResetKey = `${viewPrefs.groupBy}|${viewPrefs.sortBy}|${viewPrefs.unreadOnly}|${viewPrefs.hideScheduledRuns}|${viewPrefs.filterBotId ?? ''}`
+  const [appliedFilterResetKey, setAppliedFilterResetKey] = useState(filterResetKey)
+  if (appliedFilterResetKey !== filterResetKey) {
+    setAppliedFilterResetKey(filterResetKey)
+    if (!isBatchDeleting) {
+      setBatchDeleteOpen(false)
+      setSelectedKeys(new Set())
+    }
+  }
+
+  const projectedItems = [...projection.pinned, ...visibleUnpinnedItems]
+  const selectedItems = projectedItems.filter(item =>
+    selectedKeys.has(buildLayoutSessionKey(item.botId, item.id)),
+  )
+  if (!isBatchDeleting && selectedKeys.size > 0 && selectedItems.length < selectedKeys.size) {
+    setSelectedKeys(new Set(selectedItems.map(item => buildLayoutSessionKey(item.botId, item.id))))
+    if (selectedItems.length === 0) setBatchDeleteOpen(false)
+  }
+
+  const isMultiSelectMode = isBatchDeleting ? selectedKeys.size > 0 : selectedItems.length > 0
+
+  function startSelection(item: SidebarSessionView | null) {
+    if (!item) return
+    setEditingSessionId(null)
+    setBatchDeleteOpen(false)
+    setSelectedKeys(new Set([buildLayoutSessionKey(item.botId, item.id)]))
+  }
+
+  function toggleSessionChecked(item: SidebarSessionView) {
+    setSelectedKeys(prev => toggleSessionSelectionKey(prev, buildLayoutSessionKey(item.botId, item.id)))
+  }
+
+  function clearSelection() {
+    if (isBatchDeleting) return
+    setBatchDeleteOpen(false)
+    setSelectedKeys(new Set())
+  }
+
+  function handleOpenBatchDelete() {
+    if (isBatchDeleting || selectedItems.length === 0) return
+    setBatchDeleteSnapshot({
+      targets: selectedItems.map(item => ({ botId: item.botId, id: item.id })),
+      titles: selectedItems.map(item => item.title),
+      dirty: selectedItems.some(item => hasChanges(buildLayoutSessionKey(item.botId, item.id))),
+    })
+    setBatchDeleteOpen(true)
+  }
+
+  useMobileBackHandler(
+    () => {
+      const listRoot = listRootRef.current
+      if (!listRoot || listRoot.closest('[inert], [aria-hidden="true"]')) return false
+      if (isBatchDeleting) return true
+      clearSelection()
+      return true
+    },
+    isMobile && isMultiSelectMode && !batchDeleteOpen,
+    15,
+  )
+
+  useEffect(() => {
+    if (!isMultiSelectMode || batchDeleteOpen || editingSessionId) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape'
+        || event.defaultPrevented
+        || event.repeat
+        || event.metaKey
+        || event.ctrlKey
+        || event.altKey
+        || event.shiftKey
+        || isImeComposingEvent(event)
+      ) {
+        return
+      }
+      const listRoot = listRootRef.current
+      if (!listRoot || listRoot.closest('[inert], [aria-hidden="true"]')) return
+      const dialog = activeKeyboardDialog()
+      if (
+        hasOpenTransientOverlay()
+        || (dialog && !dialog.contains(listRoot))
+        || focusIsInTextInput(document)
+      ) {
+        return
+      }
+      event.preventDefault()
+      setBatchDeleteOpen(false)
+      setSelectedKeys(new Set())
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [isMultiSelectMode, batchDeleteOpen, editingSessionId])
+
+  function handleConfirmBatchDelete() {
+    if (isBatchDeleting || !batchDeleteSnapshot || batchDeleteSnapshot.targets.length === 0) return
+    const targets = batchDeleteSnapshot.targets
+    const version = getAuthRequestVersion()
+    const scope = currentWorkspaceSessionKey(effectiveTeamId)
+    const isCurrentScope = () =>
+      version === getAuthRequestVersion() && scope === currentWorkspaceSessionKey()
+    if (!scope || !isCurrentScope()) return
+
+    setIsBatchDeleting(true)
+    setBatchProgress({ completed: 0, total: targets.length })
+    void (async () => {
+      try {
+        const result = await runBatchSessionDelete({
+          items: targets,
+          activeBotId,
+          activeSessionId,
+          isCurrentScope,
+          concurrency: 3,
+          onProgress: (completed, total) => {
+            if (isCurrentScope()) setBatchProgress({ completed, total })
+          },
+          deleteOne: async (target) => {
+            await deleteSessionMutation.mutateAsync({
+              botId: target.botId,
+              sessionId: target.id,
+              teamId: effectiveTeamId,
+            })
+            if (!isCurrentScope()) return
+            const transcript = getChatRuntimeHost().engine.getTranscript(target.botId, target.id)
+            if (transcript) forgetMessageEdits(transcript)
+          },
+        })
+        if (result.aborted || !isCurrentScope()) {
+          setBatchDeleteOpen(false)
+          return
+        }
+        setBatchDeleteOpen(false)
+        setSelectedKeys(new Set(result.failed.map(item => buildLayoutSessionKey(item.botId, item.id))))
+        for (const item of result.deleted) {
+          if (editingSessionId === item.id) setEditingSessionId(null)
+          onSessionDeletedRef.current?.(item.botId, item.id)
+        }
+        if (result.failed.length > 0) {
+          toast.error(m.chat_deleteSessionsFailed({ count: result.failed.length }), {
+            description: result.firstError
+              ? formatLocalizedApiError(result.firstError, m.common_deleteFailed(), { m }).message
+              : m.common_deleteFailed(),
+          })
+        }
+      } finally {
+        setIsBatchDeleting(false)
+        setBatchProgress(null)
+      }
+    })()
+  }
 
   function isSessionSelected(item: SidebarSessionView): boolean {
     if (!activeSessionId || activeSessionId !== item.id) return false
@@ -559,6 +739,9 @@ export function SessionList({
         sectionKey={sectionKey}
         groupBy={viewPrefs.groupBy}
         isSelected={isSessionSelected(item)}
+        isMultiSelectMode={isMultiSelectMode}
+        isChecked={selectedKeys.has(buildLayoutSessionKey(item.botId, item.id))}
+        onToggleChecked={toggleSessionChecked}
         isEditing={editingSessionId === item.id}
         isDragging={isDraggedItem}
         showDashedSlot={isDraggedItem && Boolean(dragShifts?.showSourceDashedSlot)}
@@ -579,12 +762,25 @@ export function SessionList({
     )
   }
 
+  function setListRoot(node: HTMLDivElement | null) {
+    listRootRef.current = node
+    attachListRoot(node)
+  }
+
   return (
     <div
-      ref={attachListRoot}
+      ref={setListRoot}
       onClickCapture={handleClickCapture}
       className={cn('flex w-full min-w-0 flex-col', className)}
     >
+      {isMultiSelectMode && (
+        <SessionSelectionBar
+          count={isBatchDeleting ? (batchProgress?.total ?? batchDeleteSnapshot?.targets.length ?? selectedItems.length) : selectedItems.length}
+          isPending={isBatchDeleting}
+          onCancel={clearSelection}
+          onRequestDelete={handleOpenBatchDelete}
+        />
+      )}
       {hasPinned && (
         <section data-section="pinned" aria-label={m.v15_sessions_pinned()} className="min-w-0">
           <CollapsibleSectionHeader
@@ -850,6 +1046,15 @@ export function SessionList({
             >
               {m.common_rename()}
             </MenuItem>
+            <MenuItem
+              icon={<ListChecks size={15} strokeWidth={1.65} />}
+              onClick={() => {
+                menu.close({ skipFocusRestore: true })
+                startSelection(activeMenuItem)
+              }}
+            >
+              {m.chat_selectSessions()}
+            </MenuItem>
             <MenuSeparator />
             <MenuItem
               danger
@@ -872,6 +1077,17 @@ export function SessionList({
           if (!nextOpen) setDeletingSession(null)
         }}
         onConfirm={handleConfirmDelete}
+      />
+
+      <SessionBatchDeleteDialog
+        open={batchDeleteOpen}
+        snapshot={batchDeleteSnapshot}
+        isPending={isBatchDeleting}
+        progress={batchProgress}
+        onOpenChange={(nextOpen) => {
+          if (!isBatchDeleting) setBatchDeleteOpen(nextOpen)
+        }}
+        onConfirm={handleConfirmBatchDelete}
       />
 
       {isMobile && (
@@ -901,6 +1117,12 @@ export function SessionList({
                   label: m.common_rename(),
                   icon: <Pencil size={19} strokeWidth={1.7} />,
                   onSelect: () => setMobileRenamingSession(activeMobileSheetItem),
+                },
+                {
+                  id: 'select',
+                  label: m.chat_selectSessions(),
+                  icon: <ListChecks size={19} strokeWidth={1.7} />,
+                  onSelect: () => startSelection(activeMobileSheetItem),
                 },
                 {
                   id: 'delete',

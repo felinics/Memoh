@@ -1,5 +1,5 @@
 import type { SessionGroupBy } from '@memohai/core/sidebar'
-import { touchFeedback, IconButton, InlineInput, cn, useIsMobileViewport, useLongPress } from '@memohai/ui'
+import { touchFeedback, Checkbox, IconButton, InlineInput, cn, useIsMobileViewport, useLongPress } from '@memohai/ui'
 import { Ellipsis, Folder, Pin, PinOff } from 'lucide-react'
 import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
 import { useLocale, useMessages } from '@/infra/i18n'
@@ -13,6 +13,9 @@ export interface SessionRowProps {
   readonly sectionKey?: string
   readonly groupBy: SessionGroupBy
   readonly isSelected: boolean
+  readonly isMultiSelectMode?: boolean
+  readonly isChecked?: boolean
+  readonly onToggleChecked?: (item: SidebarSessionView) => void
   readonly isEditing: boolean
   readonly isDragging: boolean
   readonly showDashedSlot?: boolean
@@ -48,6 +51,9 @@ export function SessionRow({
   sectionKey = zone,
   groupBy,
   isSelected,
+  isMultiSelectMode = false,
+  isChecked = false,
+  onToggleChecked,
   isEditing,
   isDragging,
   showDashedSlot = false,
@@ -71,7 +77,7 @@ export function SessionRow({
   const isMobile = useIsMobileViewport()
   const rowButtonRef = useRef<HTMLButtonElement>(null)
   const { pressing, handlers: longPressHandlers } = useLongPress({
-    enabled: isMobile && !isEditing && !isOverlay,
+    enabled: isMobile && !isEditing && !isOverlay && !isMultiSelectMode,
     onLongPress: () => onLongPress?.(item),
   })
 
@@ -90,6 +96,10 @@ export function SessionRow({
 
   function handleContextMenu(event: MouseEvent<HTMLDivElement>) {
     if (isOverlay) return
+    if (isMultiSelectMode) {
+      event.preventDefault()
+      return
+    }
     if (isMobile) {
       longPressHandlers.onContextMenu(event)
       event.preventDefault()
@@ -101,7 +111,7 @@ export function SessionRow({
   }
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (isOverlay) return
+    if (isOverlay || isMultiSelectMode) return
     if (isMobile) {
       longPressHandlers.onPointerDown(event)
       return
@@ -127,7 +137,7 @@ export function SessionRow({
           ? 'pointer-events-none'
           : isDragging
             ? 'pointer-events-none'
-            : isSelected
+            : (isMultiSelectMode ? isChecked : isSelected)
               ? 'bg-rail-selected ring-1 ring-inset ring-rail-selected-ring'
               : actionsVisible || isEditing
                 ? 'bg-rail-hover'
@@ -158,19 +168,36 @@ export function SessionRow({
         </div>
       ) : (
         <>
+          {isMultiSelectMode && (
+            <span
+              aria-hidden="true"
+              onClick={() => {
+                if (!isOverlay && !isDragging) onToggleChecked?.(item)
+              }}
+              className="flex shrink-0 cursor-pointer items-center self-stretch pl-2.5"
+            >
+              <Checkbox
+                checked={isChecked}
+                tabIndex={-1}
+                className={isChecked ? 'pointer-events-none' : 'pointer-events-none group-hover/row:border-ink-3'}
+              />
+            </span>
+          )}
           <button
             {...touchFeedback}
             ref={rowButtonRef}
             type="button"
+            role={isMultiSelectMode ? 'checkbox' : undefined}
             tabIndex={isOverlay || isDragging ? -1 : undefined}
             onClick={() => {
-              if (!isOverlay && !isDragging) {
-                onSelect(item.botId, item.id)
-              }
+              if (isOverlay || isDragging) return
+              if (isMultiSelectMode) onToggleChecked?.(item)
+              else onSelect(item.botId, item.id)
             }}
-            aria-current={isSelected && !isOverlay ? 'page' : undefined}
+            aria-current={isSelected && !isMultiSelectMode && !isOverlay ? 'page' : undefined}
+            aria-checked={isMultiSelectMode ? isChecked : undefined}
             className={cn(
-              'min-w-0 flex-1 overflow-hidden pl-2.5 text-left outline-none',
+              isMultiSelectMode ? 'min-w-0 flex-1 overflow-hidden pl-1.5 text-left outline-none' : 'min-w-0 flex-1 overflow-hidden pl-2.5 text-left outline-none',
               compactList ? 'py-[7px] max-md:py-2' : 'py-2 max-md:py-2.5',
               isDragging && 'opacity-0',
             )}
@@ -202,7 +229,7 @@ export function SessionRow({
             )}
           </button>
 
-          {(showRunningLabel || showUnreadDot) && (
+          {!isMultiSelectMode && (showRunningLabel || showUnreadDot) && (
             <span
               className={cn(
                 'shrink-0 items-center gap-1.5',
@@ -227,7 +254,7 @@ export function SessionRow({
             </span>
           )}
 
-          {!isMobile && !isOverlay && (
+          {!isMobile && !isOverlay && !isMultiSelectMode && (
             <div
               data-session-row-actions=""
               className={cn(
