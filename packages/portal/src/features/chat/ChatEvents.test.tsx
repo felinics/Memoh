@@ -3,6 +3,7 @@ import {
   AnsweredAskSchema,
   AskOptionSchema,
   AskQuestionSchema,
+  ChatAttachmentSchema,
   ChatExternalEventSchema,
   ChatItemSchema,
   ChatPositionSchema,
@@ -246,4 +247,57 @@ it('renders schedule, answered ask, external, subagent, compaction rejected, and
   expect(
     screen.getByText(`${m.chat_event_awaitTimedOutFor({ ids: 'terminal:1:exited' })}: waiting for tests`),
   ).toBeTruthy();
+});
+
+it('renders external event attachments with and without text', () => {
+  const m = getMessages();
+  renderTranscript(
+    savedRows([
+      create(ChatItemSchema, {
+        pos: pos(1n),
+        content: {
+          case: 'externalEvent',
+          value: create(ChatExternalEventSchema, {
+            source: 'execution',
+            eventId: 'exec_01ARZ3NDEKTSV4RRFFQ69G5FAV',
+            text: 'inspect attachments',
+            attachments: [
+              create(ChatAttachmentSchema, {
+                kind: 'file',
+                mimeType: 'application/pdf',
+                name: 'report.pdf',
+                sizeBytes: 1024n,
+              }),
+            ],
+          }),
+        },
+      }),
+      create(ChatItemSchema, {
+        pos: pos(2n),
+        content: {
+          case: 'externalEvent',
+          value: create(ChatExternalEventSchema, {
+            source: 'execution',
+            eventId: 'exec_01ARZ3NDEKTSV4RRFFQ69G5FAB',
+            attachments: [
+              create(ChatAttachmentSchema, { kind: 'file', mimeType: 'text/plain', name: 'log.txt', sizeBytes: 64n }),
+              create(ChatAttachmentSchema, {
+                kind: 'image',
+                mimeType: 'image/png',
+                name: 'shot.png',
+                url: 'data:image/png;base64,iVBORw0KGgo=',
+                sizeBytes: 256n,
+              }),
+            ],
+          }),
+        },
+      }),
+    ]),
+  );
+  expect(screen.queryByText(m.chat_turn_you())).toBeNull();
+  expect(screen.getByText('inspect attachments')).toBeTruthy();
+  expect(screen.getByText('report.pdf')).toBeTruthy();
+  expect(screen.getByText('log.txt')).toBeTruthy();
+  expect(screen.getByAltText('shot.png')).toBeTruthy();
+  expect(screen.getAllByTestId('history-external-event')).toHaveLength(2);
 });

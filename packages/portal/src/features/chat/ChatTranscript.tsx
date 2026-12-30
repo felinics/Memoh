@@ -135,10 +135,15 @@ const ExternalEventRow = memo(function ExternalEventRow({ event }: { event: Chat
         <p className="text-[14px] font-bold text-ink">{title}</p>
         {event.eventId.trim() && <code className="text-[12px] text-ink-3">{event.eventId.trim()}</code>}
       </div>
-      {event.text.trim() && (
-        <p dir="auto" className="text-[14px] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-          {event.text}
-        </p>
+      {(event.text.trim() || event.attachments.length > 0) && (
+        <div className="flex flex-col gap-2">
+          {event.text.trim() && (
+            <p dir="auto" className="text-[14px] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
+              {event.text}
+            </p>
+          )}
+          {event.attachments.length > 0 && <ChatAttachmentList attachments={event.attachments} />}
+        </div>
       )}
     </div>
   );
