@@ -407,6 +407,9 @@ func (deps *AgentWorkerDeps) wireWorkspace(cfg AgentWorkerConfig) error {
 	if deps.WorkspaceConnectIssuer == nil {
 		deps.WorkspaceConnectIssuer = client.IssueConnectCommand
 	}
+	if deps.ACPBridge == nil {
+		deps.ACPBridge = client
+	}
 	return nil
 }
 

@@ -3,34 +3,62 @@ package bootstrap
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
+	"connectrpc.com/connect/v2"
 	"connectrpc.com/grpcreflect/v2"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
+	operationsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1/operationsv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/clientconnector"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
-type workspaceScanReader struct{ calls int }
+type (
+	workspaceScanReader struct{ calls int }
+
+	stubWorkspaceOps struct{ sessionpub.WorkspaceOperations }
+
+	fakeACPBridge struct {
+		open func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error)
+	}
+
+	fakeACPSession struct {
+		inCh    chan string
+		outCh   chan string
+		closed  chan struct{}
+		once    sync.Once
+		closes  atomic.Int32
+		onClose func(context.Context) error
+	}
+)
 
 func (r *workspaceScanReader) WithinSystemRead(context.Context, func(context.Context, db.GlobalReader) error) error {
 	r.calls++
@@ -135,6 +163,7 @@ func workspaceOperationProcedures() []string {
 	return []string{
 		operationsv1connect.WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure,
 		operationsv1connect.WorkspaceOperationsServiceIssueConnectCommandProcedure,
+		operationsv1connect.WorkspaceOperationsServiceOpenACPProcedure,
 		operationsv1connect.WorkspaceOperationsServiceStartExecutionProcedure,
 		operationsv1connect.WorkspaceOperationsServiceWriteStdinProcedure,
 		operationsv1connect.WorkspaceOperationsServiceInspectExecutionProcedure,
@@ -276,6 +305,20 @@ func TestConnectorRejectsOrdinaryWorkloadCredentials(t *testing.T) {
 		{"worker reaches payload validation", ext.WorkspaceOperationsServer.SharedSecret, http.StatusBadRequest},
 	} {
 		for _, path := range workspaceOperationProcedures() {
+			if path == operationsv1connect.WorkspaceOperationsServiceOpenACPProcedure {
+				// OpenACP is a bidi HTTP/2 stream; HTTP/1.1 must be rejected with 505.
+				req := request(path)
+				req.Header.Set("Connect-Timeout-Ms", "1000")
+				if !tc.token.IsEmpty() {
+					req.Header.Set("X-Memoh-Internal-Token", tc.token.ExposeSecret())
+				}
+				response := httptest.NewRecorder()
+				servers.InternalRPC.Handler.ServeHTTP(response, req)
+				if response.Code != http.StatusHTTPVersionNotSupported {
+					t.Errorf("%s, %s over HTTP/1.1: status %d, want 505", tc.name, path, response.Code)
+				}
+				continue
+			}
 			req := request(path)
 			req.Header.Set("Connect-Timeout-Ms", "1000")
 			if !tc.token.IsEmpty() {
@@ -286,6 +329,47 @@ func TestConnectorRejectsOrdinaryWorkloadCredentials(t *testing.T) {
 			if response.Code != tc.status {
 				t.Errorf("%s, %s: status %d, want %d", tc.name, path, response.Code, tc.status)
 			}
+		}
+	}
+
+	h2cSrv := httptest.NewUnstartedServer(servers.InternalRPC.Handler)
+	h2cProtos := new(http.Protocols)
+	h2cProtos.SetHTTP1(true)
+	h2cProtos.SetUnencryptedHTTP2(true)
+	h2cSrv.Config.Protocols = h2cProtos
+	h2cSrv.Start()
+	t.Cleanup(h2cSrv.Close)
+	clientProtos := new(http.Protocols)
+	clientProtos.SetUnencryptedHTTP2(true)
+	h2cTransport := &http.Transport{Protocols: clientProtos}
+	t.Cleanup(h2cTransport.CloseIdleConnections)
+	httpClient := &http.Client{Transport: h2cTransport}
+	for _, tc := range []struct {
+		name  string
+		token config.Secret
+		want  connect.Code
+	}{
+		{"anonymous", config.Secret{}, connect.CodeUnauthenticated},
+		{"ordinary internal", cfg.InternalRPC.SharedSecret, connect.CodeUnauthenticated},
+		{"worker reaches init validation", ext.WorkspaceOperationsServer.SharedSecret, connect.CodeInvalidArgument},
+	} {
+		rpcCfg := rpckit.DefaultClientConfig(h2cSrv.URL)
+		rpcCfg.SharedSecret = tc.token
+		rpcCfg.DefaultCallTimeout = 5 * time.Second
+		rpc := operationsv1connect.NewWorkspaceOperationsServiceClient(rpckit.NewClientWithInterceptors(
+			httpClient, h2cSrv.URL, []connect.ClientInterceptor{rpckit.NewClientInterceptor(rpcCfg)},
+		))
+		stream, err := rpc.OpenACP(t.Context())
+		if err != nil {
+			t.Fatalf("%s OpenACP open: %v", tc.name, err)
+		}
+		_ = stream.Send(&operationsv1.OpenACPRequest{
+			Body: &operationsv1.OpenACPRequest_Line{Line: &operationsv1.OpenACPLine{Line: `{"jsonrpc":"2.0"}`}},
+		})
+		_, recvErr := stream.Receive()
+		_ = stream.Close()
+		if connect.CodeOf(recvErr) != tc.want {
+			t.Errorf("%s OpenACP: code %v, want %v (err=%v)", tc.name, connect.CodeOf(recvErr), tc.want, recvErr)
 		}
 	}
 }
@@ -375,4 +459,343 @@ func TestDedicatedWorkerRequiresConnector(t *testing.T) {
 	if err := deps.wireWorkspace(cfg); err != nil || deps.WorkspaceOperations == nil || deps.WorkspaceConnectIssuer == nil {
 		t.Fatalf("missing worker connector ports: %v", err)
 	}
+}
+
+func (f fakeACPBridge) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+	return f.open(ctx, req)
+}
+
+func newFakeACPSession(onClose func(context.Context) error) *fakeACPSession {
+	return &fakeACPSession{
+		inCh:    make(chan string, 8),
+		outCh:   make(chan string, 8),
+		closed:  make(chan struct{}),
+		onClose: onClose,
+	}
+}
+
+func (f *fakeACPSession) SendLine(ctx context.Context, line string) error {
+	select {
+	case <-f.closed:
+		return io.EOF
+	case <-ctx.Done():
+		return ctx.Err()
+	case f.inCh <- line:
+		return nil
+	}
+}
+
+func (f *fakeACPSession) RecvLine(ctx context.Context) (string, error) {
+	select {
+	case line := <-f.outCh:
+		return line, nil
+	case <-f.closed:
+		return "", io.EOF
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (f *fakeACPSession) Close(ctx context.Context) error {
+	f.closes.Add(1)
+	var err error
+	f.once.Do(func() {
+		if f.onClose != nil {
+			err = f.onClose(ctx)
+		}
+		close(f.closed)
+	})
+	return err
+}
+
+func TestWireWorkspaceACPBridgeSelection(t *testing.T) {
+	t.Parallel()
+	localOps := stubWorkspaceOps{}
+	localACP := fakeACPBridge{open: func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+		return nil, errors.New("local")
+	}}
+	overrideACP := fakeACPBridge{open: func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+		return nil, errors.New("override")
+	}}
+
+	// Embedded worker keeps its injected ACPBridge.
+	embedded := AgentWorkerDeps{WorkspaceOperations: localOps, ACPBridge: localACP}
+	if err := embedded.wireWorkspace(AgentWorkerConfig{Env: "local"}); err != nil {
+		t.Fatalf("embedded wireWorkspace: %v", err)
+	}
+	if _, err := embedded.ACPBridge.OpenACP(t.Context(), sessionpub.ACPOpenRequest{}); err == nil || err.Error() != "local" {
+		t.Fatalf("embedded ACPBridge replaced: %v", err)
+	}
+
+	// Dev unconfigured worker leaves ACPBridge nil.
+	var disabled AgentWorkerDeps
+	if err := disabled.wireWorkspace(AgentWorkerConfig{Env: "local"}); err != nil || disabled.ACPBridge != nil {
+		t.Fatalf("disabled worker unexpectedly wired ACPBridge: %v", err)
+	}
+
+	// Remote worker wires ACPBridge when unset.
+	remoteCfg := testWorkerConnector(t)
+	var remote AgentWorkerDeps
+	if err := remote.wireWorkspace(AgentWorkerConfig{Env: "production", WorkspaceOperations: remoteCfg}); err != nil {
+		t.Fatalf("remote wireWorkspace: %v", err)
+	}
+	if remote.ACPBridge == nil || remote.WorkspaceOperations == nil || remote.WorkspaceConnectIssuer == nil {
+		t.Fatal("remote worker missing expected wired ports")
+	}
+
+	// Remote worker preserves explicit ACPBridge override.
+	withOverride := AgentWorkerDeps{ACPBridge: overrideACP}
+	if err := withOverride.wireWorkspace(AgentWorkerConfig{Env: "production", WorkspaceOperations: remoteCfg}); err != nil {
+		t.Fatalf("remote override wireWorkspace: %v", err)
+	}
+	if _, err := withOverride.ACPBridge.OpenACP(t.Context(), sessionpub.ACPOpenRequest{}); err == nil || err.Error() != "override" {
+		t.Fatalf("explicit ACPBridge override was replaced: %v", err)
+	}
+}
+
+func TestWrapConnectorHandlerIsolatesOpenACP(t *testing.T) {
+	t.Parallel()
+	base := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body[:min(len(body), 1)])
+	})
+	wrapped := wrapConnectorHandler(base, 8)
+
+	// Unary path remains limited by MaxBytesHandler.
+	unaryReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, operationsv1connect.WorkspaceOperationsServiceInspectExecutionProcedure, strings.NewReader("0123456789"))
+	unaryReq.ProtoMajor = 2
+	unaryRec := httptest.NewRecorder()
+	wrapped.ServeHTTP(unaryRec, unaryReq)
+	if unaryRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("unary >maxBytes status = %d, want 413", unaryRec.Code)
+	}
+
+	// HTTP/1.1 POST to OpenACP remains limited by MaxBytesHandler.
+	h1Req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, operationsv1connect.WorkspaceOperationsServiceOpenACPProcedure, strings.NewReader("0123456789"))
+	h1Req.ProtoMajor = 1
+	h1Rec := httptest.NewRecorder()
+	wrapped.ServeHTTP(h1Rec, h1Req)
+	if h1Rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("HTTP/1.1 OpenACP >maxBytes status = %d, want 413", h1Rec.Code)
+	}
+
+	// Non-POST HTTP/2 request to OpenACP remains limited by MaxBytesHandler.
+	getReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, operationsv1connect.WorkspaceOperationsServiceOpenACPProcedure, strings.NewReader("0123456789"))
+	getReq.ProtoMajor = 2
+	getRec := httptest.NewRecorder()
+	wrapped.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("GET OpenACP >maxBytes status = %d, want 413", getRec.Code)
+	}
+
+	// Exact HTTP/2 POST OpenACP bypasses total-body MaxBytesHandler (per-frame limits apply in connecthttp).
+	streamReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, operationsv1connect.WorkspaceOperationsServiceOpenACPProcedure, strings.NewReader("0123456789"))
+	streamReq.ProtoMajor = 2
+	streamRec := httptest.NewRecorder()
+	wrapped.ServeHTTP(streamRec, streamReq)
+	if streamRec.Code != http.StatusOK {
+		t.Fatalf("HTTP/2 POST OpenACP status = %d, want 200", streamRec.Code)
+	}
+}
+
+func TestResolveAndOpenACPLeaseEnforcement(t *testing.T) {
+	t.Parallel()
+	tenantID := uuid.NewV7()
+	actorID := uuid.NewV7()
+	sessionID := sessionpub.NewSessionID()
+	wsID := workspacepub.NewWorkspaceID()
+	providerID := llm.NewProviderID().String()
+	fence := strings.Repeat("d", 64)
+	poisoned := sessionpub.ACPOpenRequest{
+		TenantID:            tenantID,
+		ActorID:             uuid.NewV7(),
+		SessionID:           sessionID,
+		WorkspaceID:         wsID,
+		Directory:           "/untrusted",
+		Command:             "sh",
+		Args:                []string{"-c", "evil"},
+		Env:                 []string{"BAD=1"},
+		WorkerFence:         fence,
+		ExpectedProviderID:  providerID,
+		ExpectedTurnClock:   7,
+		ExpectedRevertClock: 3,
+	}
+	trusted := sessionpub.ACPOpenRequest{
+		TenantID:            tenantID,
+		ActorID:             actorID,
+		SessionID:           sessionID,
+		WorkspaceID:         wsID,
+		Directory:           "/trusted",
+		Command:             "acp-agent",
+		Args:                []string{"--stdio"},
+		WorkerFence:         fence,
+		ExpectedProviderID:  providerID,
+		ExpectedTurnClock:   7,
+		ExpectedRevertClock: 3,
+	}
+	deniedErr := apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "lease revoked")
+	checkSanitized := func(t *testing.T, got sessionpub.ACPOpenRequest) {
+		t.Helper()
+		if got.ActorID != uuid.Nil() || got.Directory != "" || got.Command != "" || len(got.Args) != 0 || len(got.Env) != 0 {
+			t.Fatalf("ResolveACP received untrusted fields: %+v", got)
+		}
+		if got.ExpectedTurnClock != poisoned.ExpectedTurnClock || got.ExpectedRevertClock != poisoned.ExpectedRevertClock {
+			t.Fatalf("ResolveACP clocks = (%d, %d), want (%d, %d)",
+				got.ExpectedTurnClock, got.ExpectedRevertClock, poisoned.ExpectedTurnClock, poisoned.ExpectedRevertClock)
+		}
+	}
+	openWith := func(ctx context.Context, verify func(context.Context) error, base sessionpub.ACPSession, interval time.Duration) (sessionpub.ACPSession, error) {
+		return resolveAndOpenACP(
+			ctx,
+			poisoned,
+			func(_ context.Context, got sessionpub.ACPOpenRequest) (sessionpub.ACPOpenRequest, func(context.Context) error, error) {
+				checkSanitized(t, got)
+				return trusted, verify, nil
+			},
+			func(_ context.Context, got sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+				if !reflect.DeepEqual(got, trusted) {
+					t.Errorf("open received unexpected intent: %+v", got)
+				}
+				return base, nil
+			},
+			interval,
+			time.Second,
+			time.Second,
+		)
+	}
+
+	t.Run("strips target, forwards only intent, and rejects nil verify", func(t *testing.T) {
+		var opened atomic.Int32
+		_, err := resolveAndOpenACP(t.Context(), poisoned, func(_ context.Context, got sessionpub.ACPOpenRequest) (sessionpub.ACPOpenRequest, func(context.Context) error, error) {
+			checkSanitized(t, got)
+			return trusted, nil, nil
+		}, func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+			opened.Add(1)
+			return newFakeACPSession(nil), nil
+		}, time.Hour, time.Second, time.Second)
+		if err == nil || opened.Load() != 0 {
+			t.Fatalf("nil verify must fail closed before open: err=%v opened=%d", err, opened.Load())
+		}
+	})
+
+	t.Run("pre-open lease failure prevents open", func(t *testing.T) {
+		var opened atomic.Int32
+		_, err := resolveAndOpenACP(t.Context(), poisoned, func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPOpenRequest, func(context.Context) error, error) {
+			return trusted, func(context.Context) error { return deniedErr }, nil
+		}, func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+			opened.Add(1)
+			return newFakeACPSession(nil), nil
+		}, time.Hour, time.Second, time.Second)
+		if !errors.Is(err, deniedErr) || opened.Load() != 0 {
+			t.Fatalf("expected pre-open denial without opening base: err=%v opened=%d", err, opened.Load())
+		}
+	})
+
+	t.Run("post-open lease failure closes base once with bounded independent context", func(t *testing.T) {
+		var checks atomic.Int32
+		var sawDeadline, sawLiveCtx atomic.Bool
+		base := newFakeACPSession(func(closeCtx context.Context) error {
+			_, hasDL := closeCtx.Deadline()
+			sawDeadline.Store(hasDL)
+			sawLiveCtx.Store(closeCtx.Err() == nil)
+			return nil
+		})
+		if _, err := openWith(t.Context(), func(context.Context) error {
+			if checks.Add(1) >= 2 {
+				return deniedErr
+			}
+			return nil
+		}, base, time.Hour); !errors.Is(err, deniedErr) {
+			t.Fatalf("expected post-open denial, got %v", err)
+		}
+		if base.closes.Load() != 1 || !sawDeadline.Load() || !sawLiveCtx.Load() {
+			t.Fatalf("post-open close invariants violated: closes=%d deadline=%t live=%t", base.closes.Load(), sawDeadline.Load(), sawLiveCtx.Load())
+		}
+	})
+
+	t.Run("send and recv recheck lease and stop once", func(t *testing.T) {
+		var alive atomic.Bool
+		alive.Store(true)
+		verify := func(context.Context) error {
+			if !alive.Load() {
+				return deniedErr
+			}
+			return nil
+		}
+		base := newFakeACPSession(nil)
+		sess, err := openWith(t.Context(), verify, base, time.Hour)
+		if err != nil {
+			t.Fatalf("openWith: %v", err)
+		}
+		alive.Store(false)
+		if sendErr := sess.SendLine(t.Context(), `{"jsonrpc":"2.0","method":"ping"}`); !errors.Is(sendErr, deniedErr) {
+			t.Fatalf("SendLine err = %v, want denied", sendErr)
+		}
+		if len(base.inCh) != 0 || base.closes.Load() != 1 {
+			t.Fatalf("revoked SendLine forwarded or failed to close once: len=%d closes=%d", len(base.inCh), base.closes.Load())
+		}
+		base2 := newFakeACPSession(nil)
+		base2.outCh <- `{"jsonrpc":"2.0","method":"secret"}`
+		alive.Store(true)
+		sess2, err := openWith(t.Context(), verify, base2, time.Hour)
+		if err != nil {
+			t.Fatalf("openWith base2: %v", err)
+		}
+		alive.Store(false)
+		if line, err := sess2.RecvLine(t.Context()); !errors.Is(err, deniedErr) || line != "" {
+			t.Fatalf("RecvLine = (%q, %v), want empty+denied", line, err)
+		}
+		if base2.closes.Load() != 1 {
+			t.Fatalf("revoked RecvLine closes = %d, want 1", base2.closes.Load())
+		}
+	})
+
+	t.Run("silent stream idle probe revokes blocked RecvLine and closes once", func(t *testing.T) {
+		var alive atomic.Bool
+		alive.Store(true)
+		var closeCtxLive atomic.Bool
+		base := newFakeACPSession(func(closeCtx context.Context) error {
+			_, hasDL := closeCtx.Deadline()
+			closeCtxLive.Store(hasDL && closeCtx.Err() == nil)
+			return nil
+		})
+		streamCtx, cancelStream := context.WithCancel(t.Context())
+		defer cancelStream()
+		sess, err := openWith(streamCtx, func(context.Context) error {
+			if !alive.Load() {
+				return deniedErr
+			}
+			return nil
+		}, base, 15*time.Millisecond)
+		if err != nil {
+			t.Fatalf("openWith: %v", err)
+		}
+		recvDone := make(chan error, 1)
+		go func() {
+			_, recvErr := sess.RecvLine(streamCtx)
+			recvDone <- recvErr
+		}()
+		time.Sleep(25 * time.Millisecond)
+		alive.Store(false)
+		select {
+		case recvErr := <-recvDone:
+			if !errors.Is(recvErr, deniedErr) {
+				t.Fatalf("idle revoked RecvLine err = %v, want denied", recvErr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("silent stream RecvLine stayed blocked after idle lease revocation")
+		}
+		cancelCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_ = sess.Close(cancelCtx)
+		_ = sess.Close(cancelCtx)
+		if base.closes.Load() != 1 || !closeCtxLive.Load() {
+			t.Fatalf("idle close invariants violated: closes=%d liveBounded=%t", base.closes.Load(), closeCtxLive.Load())
+		}
+	})
 }

@@ -205,12 +205,56 @@ message IssueConnectCommandResponse {
   string name = 17;
 }
 
+// OpenACPInit binds an ACP stream to an existing session workspace binding,
+// expected provider, and starting session clocks. Execution details and actor
+// identity are resolved solely by the connector from persisted state.
+message OpenACPInit {
+  Binding binding = 1;
+  string expected_provider_id = 2;
+  int64 expected_turn_clock = 3;
+  int64 expected_revert_clock = 4;
+}
+
+// OpenACPReady confirms the ACP subprocess is open for the exact init frame.
+message OpenACPReady {
+  OpenACPInit init = 1;
+}
+
+// OpenACPLine carries one non-empty single-line UTF-8 JSON-RPC object without CR or LF.
+message OpenACPLine {
+  string line = 1;
+}
+
+// OpenACPClose requests orderly teardown of the ACP stream.
+message OpenACPClose {}
+
+// OpenACPRequest carries worker-to-connector frames on an OpenACP stream.
+message OpenACPRequest {
+  oneof body {
+    OpenACPInit init = 1;
+    OpenACPLine line = 2;
+    OpenACPClose close = 3;
+  }
+}
+
+// OpenACPResponse carries connector-to-worker frames on an OpenACP stream.
+message OpenACPResponse {
+  oneof body {
+    OpenACPReady ready = 1;
+    OpenACPLine line = 2;
+  }
+}
+
 // WorkspaceOperationsService is available only on the connector's internal listener.
 // Never retry an uncertain mutation. Only process operations allow inspection.
 service WorkspaceOperationsService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_INTERNAL};
 
   rpc IssueConnectCommand(IssueConnectCommandRequest) returns (IssueConnectCommandResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  rpc OpenACP(stream OpenACPRequest) returns (stream OpenACPResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
   }
 

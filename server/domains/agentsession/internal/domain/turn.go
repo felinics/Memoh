@@ -68,6 +68,8 @@ type ProviderTurn struct {
 	SessionID public.SessionID
 	// Fence is the ownership proof returned by BeginTurn.
 	Fence SessionFence
+	// WorkerFence carries the active worker lease digest for split-deployment ACP authorization.
+	WorkerFence string
 	// Tools are the functions independent of the workspace binding.
 	Tools []llm.ToolDefinition
 	// AwaitTool supplies the default event/timer await_event definition when workspace

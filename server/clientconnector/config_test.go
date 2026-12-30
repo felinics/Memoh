@@ -375,3 +375,42 @@ func operationIdentity(t *testing.T, usage x509.ExtKeyUsage) (string, string) {
 	}
 	return write("CERTIFICATE", der), write("PRIVATE KEY", private)
 }
+
+func TestStreamTransportFromSeparatesProtocols(t *testing.T) {
+	t.Parallel()
+	clientCert, clientKey := operationIdentity(t, x509.ExtKeyUsageClientAuth)
+	serverCert, _ := operationIdentity(t, x509.ExtKeyUsageServerAuth)
+	remoteCfg := clientconnector.ClientConfig{
+		BaseURL: "https://10.0.0.12:19092", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
+		CAFile: serverCert, CertFile: clientCert, KeyFile: clientKey,
+	}
+	unaryTr, err := remoteCfg.ClientTransport(false)
+	if err != nil || unaryTr == nil {
+		t.Fatalf("unary ClientTransport: %v", err)
+	}
+	if unaryTr.Proxy != nil || !unaryTr.DisableKeepAlives || !unaryTr.Protocols.HTTP1() || unaryTr.Protocols.HTTP2() {
+		t.Fatal("unary transport must remain proxy-free single-use HTTP/1.1")
+	}
+	streamTr := clientconnector.StreamTransportFrom(unaryTr, true)
+	if streamTr.Proxy != nil || streamTr.DisableKeepAlives || streamTr.IdleConnTimeout != clientconnector.StreamIdleConnTimeout ||
+		streamTr.Protocols.HTTP1() || !streamTr.Protocols.HTTP2() || streamTr.Protocols.UnencryptedHTTP2() {
+		t.Fatal("mTLS stream transport must be proxy-free pooled HTTP/2 with IdleConnTimeout")
+	}
+	if streamTr.TLSClientConfig == nil || streamTr.TLSClientConfig == unaryTr.TLSClientConfig ||
+		!reflect.DeepEqual(streamTr.TLSClientConfig.NextProtos, []string{"h2"}) || len(unaryTr.TLSClientConfig.NextProtos) != 0 {
+		t.Fatalf("stream transport must clone TLS config without mutating unary NextProtos: stream=%v unary=%v",
+			streamTr.TLSClientConfig, unaryTr.TLSClientConfig)
+	}
+	devCfg := clientconnector.ClientConfig{
+		BaseURL: "http://127.0.0.1:19092", SharedSecret: config.NewSecret(rand.Text() + rand.Text()),
+	}
+	devUnaryTr, err := devCfg.ClientTransport(true)
+	if err != nil || devUnaryTr == nil {
+		t.Fatalf("dev unary ClientTransport: %v", err)
+	}
+	devStreamTr := clientconnector.StreamTransportFrom(devUnaryTr, false)
+	if devStreamTr.Proxy != nil || devStreamTr.DisableKeepAlives || devStreamTr.IdleConnTimeout != clientconnector.StreamIdleConnTimeout ||
+		!devStreamTr.Protocols.UnencryptedHTTP2() || devStreamTr.Protocols.HTTP1() || devStreamTr.TLSClientConfig != nil {
+		t.Fatal("dev loopback stream transport must be proxy-free pooled h2c with IdleConnTimeout")
+	}
+}

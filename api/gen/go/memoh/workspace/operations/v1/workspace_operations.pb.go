@@ -1769,6 +1769,386 @@ func (x *IssueConnectCommandResponse) GetName() string {
 	return ""
 }
 
+// OpenACPInit binds an ACP stream to an existing session workspace binding,
+// expected provider, and starting session clocks. Execution details and actor
+// identity are resolved solely by the connector from persisted state.
+type OpenACPInit struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Binding             *Binding               `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
+	ExpectedProviderId  string                 `protobuf:"bytes,2,opt,name=expected_provider_id,json=expectedProviderId,proto3" json:"expected_provider_id,omitempty"`
+	ExpectedTurnClock   int64                  `protobuf:"varint,3,opt,name=expected_turn_clock,json=expectedTurnClock,proto3" json:"expected_turn_clock,omitempty"`
+	ExpectedRevertClock int64                  `protobuf:"varint,4,opt,name=expected_revert_clock,json=expectedRevertClock,proto3" json:"expected_revert_clock,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *OpenACPInit) Reset() {
+	*x = OpenACPInit{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPInit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPInit) ProtoMessage() {}
+
+func (x *OpenACPInit) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPInit.ProtoReflect.Descriptor instead.
+func (*OpenACPInit) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *OpenACPInit) GetBinding() *Binding {
+	if x != nil {
+		return x.Binding
+	}
+	return nil
+}
+
+func (x *OpenACPInit) GetExpectedProviderId() string {
+	if x != nil {
+		return x.ExpectedProviderId
+	}
+	return ""
+}
+
+func (x *OpenACPInit) GetExpectedTurnClock() int64 {
+	if x != nil {
+		return x.ExpectedTurnClock
+	}
+	return 0
+}
+
+func (x *OpenACPInit) GetExpectedRevertClock() int64 {
+	if x != nil {
+		return x.ExpectedRevertClock
+	}
+	return 0
+}
+
+// OpenACPReady confirms the ACP subprocess is open for the exact init frame.
+type OpenACPReady struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Init          *OpenACPInit           `protobuf:"bytes,1,opt,name=init,proto3" json:"init,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenACPReady) Reset() {
+	*x = OpenACPReady{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPReady) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPReady) ProtoMessage() {}
+
+func (x *OpenACPReady) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPReady.ProtoReflect.Descriptor instead.
+func (*OpenACPReady) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *OpenACPReady) GetInit() *OpenACPInit {
+	if x != nil {
+		return x.Init
+	}
+	return nil
+}
+
+// OpenACPLine carries one non-empty single-line UTF-8 JSON-RPC object without CR or LF.
+type OpenACPLine struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Line          string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenACPLine) Reset() {
+	*x = OpenACPLine{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPLine) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPLine) ProtoMessage() {}
+
+func (x *OpenACPLine) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPLine.ProtoReflect.Descriptor instead.
+func (*OpenACPLine) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *OpenACPLine) GetLine() string {
+	if x != nil {
+		return x.Line
+	}
+	return ""
+}
+
+// OpenACPClose requests orderly teardown of the ACP stream.
+type OpenACPClose struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenACPClose) Reset() {
+	*x = OpenACPClose{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPClose) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPClose) ProtoMessage() {}
+
+func (x *OpenACPClose) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPClose.ProtoReflect.Descriptor instead.
+func (*OpenACPClose) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{31}
+}
+
+// OpenACPRequest carries worker-to-connector frames on an OpenACP stream.
+type OpenACPRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*OpenACPRequest_Init
+	//	*OpenACPRequest_Line
+	//	*OpenACPRequest_Close
+	Body          isOpenACPRequest_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenACPRequest) Reset() {
+	*x = OpenACPRequest{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPRequest) ProtoMessage() {}
+
+func (x *OpenACPRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPRequest.ProtoReflect.Descriptor instead.
+func (*OpenACPRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *OpenACPRequest) GetBody() isOpenACPRequest_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *OpenACPRequest) GetInit() *OpenACPInit {
+	if x != nil {
+		if x, ok := x.Body.(*OpenACPRequest_Init); ok {
+			return x.Init
+		}
+	}
+	return nil
+}
+
+func (x *OpenACPRequest) GetLine() *OpenACPLine {
+	if x != nil {
+		if x, ok := x.Body.(*OpenACPRequest_Line); ok {
+			return x.Line
+		}
+	}
+	return nil
+}
+
+func (x *OpenACPRequest) GetClose() *OpenACPClose {
+	if x != nil {
+		if x, ok := x.Body.(*OpenACPRequest_Close); ok {
+			return x.Close
+		}
+	}
+	return nil
+}
+
+type isOpenACPRequest_Body interface {
+	isOpenACPRequest_Body()
+}
+
+type OpenACPRequest_Init struct {
+	Init *OpenACPInit `protobuf:"bytes,1,opt,name=init,proto3,oneof"`
+}
+
+type OpenACPRequest_Line struct {
+	Line *OpenACPLine `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
+}
+
+type OpenACPRequest_Close struct {
+	Close *OpenACPClose `protobuf:"bytes,3,opt,name=close,proto3,oneof"`
+}
+
+func (*OpenACPRequest_Init) isOpenACPRequest_Body() {}
+
+func (*OpenACPRequest_Line) isOpenACPRequest_Body() {}
+
+func (*OpenACPRequest_Close) isOpenACPRequest_Body() {}
+
+// OpenACPResponse carries connector-to-worker frames on an OpenACP stream.
+type OpenACPResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*OpenACPResponse_Ready
+	//	*OpenACPResponse_Line
+	Body          isOpenACPResponse_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenACPResponse) Reset() {
+	*x = OpenACPResponse{}
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenACPResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenACPResponse) ProtoMessage() {}
+
+func (x *OpenACPResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenACPResponse.ProtoReflect.Descriptor instead.
+func (*OpenACPResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *OpenACPResponse) GetBody() isOpenACPResponse_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *OpenACPResponse) GetReady() *OpenACPReady {
+	if x != nil {
+		if x, ok := x.Body.(*OpenACPResponse_Ready); ok {
+			return x.Ready
+		}
+	}
+	return nil
+}
+
+func (x *OpenACPResponse) GetLine() *OpenACPLine {
+	if x != nil {
+		if x, ok := x.Body.(*OpenACPResponse_Line); ok {
+			return x.Line
+		}
+	}
+	return nil
+}
+
+type isOpenACPResponse_Body interface {
+	isOpenACPResponse_Body()
+}
+
+type OpenACPResponse_Ready struct {
+	Ready *OpenACPReady `protobuf:"bytes,1,opt,name=ready,proto3,oneof"`
+}
+
+type OpenACPResponse_Line struct {
+	Line *OpenACPLine `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
+}
+
+func (*OpenACPResponse_Ready) isOpenACPResponse_Body() {}
+
+func (*OpenACPResponse_Line) isOpenACPResponse_Body() {}
+
 var File_memoh_workspace_operations_v1_workspace_operations_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = "" +
@@ -1908,9 +2288,29 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"\rserver_origin\x18\x0f \x01(\tR\fserverOrigin\x12=\n" +
 	"\n" +
 	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampB\x02\x18\x01R\texpiresAt\x12\x12\n" +
-	"\x04name\x18\x11 \x01(\tR\x04name2\xe4\b\n" +
+	"\x04name\x18\x11 \x01(\tR\x04name\"\xe5\x01\n" +
+	"\vOpenACPInit\x12@\n" +
+	"\abinding\x18\x01 \x01(\v2&.memoh.workspace.operations.v1.BindingR\abinding\x120\n" +
+	"\x14expected_provider_id\x18\x02 \x01(\tR\x12expectedProviderId\x12.\n" +
+	"\x13expected_turn_clock\x18\x03 \x01(\x03R\x11expectedTurnClock\x122\n" +
+	"\x15expected_revert_clock\x18\x04 \x01(\x03R\x13expectedRevertClock\"N\n" +
+	"\fOpenACPReady\x12>\n" +
+	"\x04init\x18\x01 \x01(\v2*.memoh.workspace.operations.v1.OpenACPInitR\x04init\"!\n" +
+	"\vOpenACPLine\x12\x12\n" +
+	"\x04line\x18\x01 \x01(\tR\x04line\"\x0e\n" +
+	"\fOpenACPClose\"\xe1\x01\n" +
+	"\x0eOpenACPRequest\x12@\n" +
+	"\x04init\x18\x01 \x01(\v2*.memoh.workspace.operations.v1.OpenACPInitH\x00R\x04init\x12@\n" +
+	"\x04line\x18\x02 \x01(\v2*.memoh.workspace.operations.v1.OpenACPLineH\x00R\x04line\x12C\n" +
+	"\x05close\x18\x03 \x01(\v2+.memoh.workspace.operations.v1.OpenACPCloseH\x00R\x05closeB\x06\n" +
+	"\x04body\"\xa0\x01\n" +
+	"\x0fOpenACPResponse\x12C\n" +
+	"\x05ready\x18\x01 \x01(\v2+.memoh.workspace.operations.v1.OpenACPReadyH\x00R\x05ready\x12@\n" +
+	"\x04line\x18\x02 \x01(\v2*.memoh.workspace.operations.v1.OpenACPLineH\x00R\x04lineB\x06\n" +
+	"\x04body2\xda\t\n" +
 	"\x1aWorkspaceOperationsService\x12\x94\x01\n" +
-	"\x13IssueConnectCommand\x129.memoh.workspace.operations.v1.IssueConnectCommandRequest\x1a:.memoh.workspace.operations.v1.IssueConnectCommandResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x9a\x01\n" +
+	"\x13IssueConnectCommand\x129.memoh.workspace.operations.v1.IssueConnectCommandRequest\x1a:.memoh.workspace.operations.v1.IssueConnectCommandResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12t\n" +
+	"\aOpenACP\x12-.memoh.workspace.operations.v1.OpenACPRequest\x1a..memoh.workspace.operations.v1.OpenACPResponse\"\x06\x8a\xb5\x18\x02\b\x02(\x010\x01\x12\x9a\x01\n" +
 	"\x15WorkspaceCapabilities\x12;.memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest\x1a<.memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x85\x01\n" +
 	"\x0eStartExecution\x124.memoh.workspace.operations.v1.StartExecutionRequest\x1a5.memoh.workspace.operations.v1.StartExecutionResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x8b\x01\n" +
 	"\x10InspectExecution\x126.memoh.workspace.operations.v1.InspectExecutionRequest\x1a7.memoh.workspace.operations.v1.InspectExecutionResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x82\x01\n" +
@@ -1934,7 +2334,7 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescGZIP()
 	return file_memoh_workspace_operations_v1_workspace_operations_proto_rawDescData
 }
 
-var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []any{
 	(*Binding)(nil),                       // 0: memoh.workspace.operations.v1.Binding
 	(*Invocation)(nil),                    // 1: memoh.workspace.operations.v1.Invocation
@@ -1964,10 +2364,16 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_goTypes = []an
 	(*WriteStdinResponse)(nil),            // 25: memoh.workspace.operations.v1.WriteStdinResponse
 	(*IssueConnectCommandRequest)(nil),    // 26: memoh.workspace.operations.v1.IssueConnectCommandRequest
 	(*IssueConnectCommandResponse)(nil),   // 27: memoh.workspace.operations.v1.IssueConnectCommandResponse
-	(v1.ExecutionPhase)(0),                // 28: memoh.workspace.v1.ExecutionPhase
-	(*v1.OutputSegment)(nil),              // 29: memoh.workspace.v1.OutputSegment
-	(*v11.FilePatchResult)(nil),           // 30: memoh.workspace.link.v1.FilePatchResult
-	(*timestamppb.Timestamp)(nil),         // 31: google.protobuf.Timestamp
+	(*OpenACPInit)(nil),                   // 28: memoh.workspace.operations.v1.OpenACPInit
+	(*OpenACPReady)(nil),                  // 29: memoh.workspace.operations.v1.OpenACPReady
+	(*OpenACPLine)(nil),                   // 30: memoh.workspace.operations.v1.OpenACPLine
+	(*OpenACPClose)(nil),                  // 31: memoh.workspace.operations.v1.OpenACPClose
+	(*OpenACPRequest)(nil),                // 32: memoh.workspace.operations.v1.OpenACPRequest
+	(*OpenACPResponse)(nil),               // 33: memoh.workspace.operations.v1.OpenACPResponse
+	(v1.ExecutionPhase)(0),                // 34: memoh.workspace.v1.ExecutionPhase
+	(*v1.OutputSegment)(nil),              // 35: memoh.workspace.v1.OutputSegment
+	(*v11.FilePatchResult)(nil),           // 36: memoh.workspace.link.v1.FilePatchResult
+	(*timestamppb.Timestamp)(nil),         // 37: google.protobuf.Timestamp
 }
 var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []int32{
 	0,  // 0: memoh.workspace.operations.v1.Invocation.binding:type_name -> memoh.workspace.operations.v1.Binding
@@ -1977,9 +2383,9 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []in
 	5,  // 4: memoh.workspace.operations.v1.WorkspaceCatalog.entries:type_name -> memoh.workspace.operations.v1.WorkspaceCatalogEntry
 	7,  // 5: memoh.workspace.operations.v1.WorkspaceContext.instructions:type_name -> memoh.workspace.operations.v1.ProjectInstruction
 	8,  // 6: memoh.workspace.operations.v1.WorkspaceContext.skills:type_name -> memoh.workspace.operations.v1.Skill
-	28, // 7: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
+	34, // 7: memoh.workspace.operations.v1.ExecutionSummary.phase:type_name -> memoh.workspace.v1.ExecutionPhase
 	11, // 8: memoh.workspace.operations.v1.ClientOutput.stdout:type_name -> memoh.workspace.operations.v1.ClientOutputRange
-	29, // 9: memoh.workspace.operations.v1.ClientOutputRange.segments:type_name -> memoh.workspace.v1.OutputSegment
+	35, // 9: memoh.workspace.operations.v1.ClientOutputRange.segments:type_name -> memoh.workspace.v1.OutputSegment
 	0,  // 10: memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest.binding:type_name -> memoh.workspace.operations.v1.Binding
 	0,  // 11: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.binding:type_name -> memoh.workspace.operations.v1.Binding
 	3,  // 12: memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse.capabilities:type_name -> memoh.workspace.operations.v1.Capabilities
@@ -1998,32 +2404,41 @@ var file_memoh_workspace_operations_v1_workspace_operations_proto_depIdxs = []in
 	10, // 25: memoh.workspace.operations.v1.ReadOutputResponse.output:type_name -> memoh.workspace.operations.v1.ClientOutput
 	1,  // 26: memoh.workspace.operations.v1.ApplyPatchRequest.apply:type_name -> memoh.workspace.operations.v1.Invocation
 	1,  // 27: memoh.workspace.operations.v1.ApplyPatchResponse.apply:type_name -> memoh.workspace.operations.v1.Invocation
-	30, // 28: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
+	36, // 28: memoh.workspace.operations.v1.ApplyPatchResponse.patch:type_name -> memoh.workspace.link.v1.FilePatchResult
 	2,  // 29: memoh.workspace.operations.v1.WriteStdinRequest.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
 	2,  // 30: memoh.workspace.operations.v1.WriteStdinResponse.write:type_name -> memoh.workspace.operations.v1.ExecutionTarget
 	26, // 31: memoh.workspace.operations.v1.IssueConnectCommandResponse.target:type_name -> memoh.workspace.operations.v1.IssueConnectCommandRequest
-	31, // 32: memoh.workspace.operations.v1.IssueConnectCommandResponse.expires_at:type_name -> google.protobuf.Timestamp
-	26, // 33: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:input_type -> memoh.workspace.operations.v1.IssueConnectCommandRequest
-	12, // 34: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
-	14, // 35: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
-	16, // 36: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
-	18, // 37: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
-	20, // 38: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
-	22, // 39: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
-	24, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
-	27, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:output_type -> memoh.workspace.operations.v1.IssueConnectCommandResponse
-	13, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
-	15, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
-	17, // 44: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
-	19, // 45: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
-	21, // 46: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
-	23, // 47: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
-	25, // 48: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
-	41, // [41:49] is the sub-list for method output_type
-	33, // [33:41] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	37, // 32: memoh.workspace.operations.v1.IssueConnectCommandResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 33: memoh.workspace.operations.v1.OpenACPInit.binding:type_name -> memoh.workspace.operations.v1.Binding
+	28, // 34: memoh.workspace.operations.v1.OpenACPReady.init:type_name -> memoh.workspace.operations.v1.OpenACPInit
+	28, // 35: memoh.workspace.operations.v1.OpenACPRequest.init:type_name -> memoh.workspace.operations.v1.OpenACPInit
+	30, // 36: memoh.workspace.operations.v1.OpenACPRequest.line:type_name -> memoh.workspace.operations.v1.OpenACPLine
+	31, // 37: memoh.workspace.operations.v1.OpenACPRequest.close:type_name -> memoh.workspace.operations.v1.OpenACPClose
+	29, // 38: memoh.workspace.operations.v1.OpenACPResponse.ready:type_name -> memoh.workspace.operations.v1.OpenACPReady
+	30, // 39: memoh.workspace.operations.v1.OpenACPResponse.line:type_name -> memoh.workspace.operations.v1.OpenACPLine
+	26, // 40: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:input_type -> memoh.workspace.operations.v1.IssueConnectCommandRequest
+	32, // 41: memoh.workspace.operations.v1.WorkspaceOperationsService.OpenACP:input_type -> memoh.workspace.operations.v1.OpenACPRequest
+	12, // 42: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:input_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesRequest
+	14, // 43: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:input_type -> memoh.workspace.operations.v1.StartExecutionRequest
+	16, // 44: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:input_type -> memoh.workspace.operations.v1.InspectExecutionRequest
+	18, // 45: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:input_type -> memoh.workspace.operations.v1.StopExecutionRequest
+	20, // 46: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:input_type -> memoh.workspace.operations.v1.ReadOutputRequest
+	22, // 47: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:input_type -> memoh.workspace.operations.v1.ApplyPatchRequest
+	24, // 48: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:input_type -> memoh.workspace.operations.v1.WriteStdinRequest
+	27, // 49: memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand:output_type -> memoh.workspace.operations.v1.IssueConnectCommandResponse
+	33, // 50: memoh.workspace.operations.v1.WorkspaceOperationsService.OpenACP:output_type -> memoh.workspace.operations.v1.OpenACPResponse
+	13, // 51: memoh.workspace.operations.v1.WorkspaceOperationsService.WorkspaceCapabilities:output_type -> memoh.workspace.operations.v1.WorkspaceCapabilitiesResponse
+	15, // 52: memoh.workspace.operations.v1.WorkspaceOperationsService.StartExecution:output_type -> memoh.workspace.operations.v1.StartExecutionResponse
+	17, // 53: memoh.workspace.operations.v1.WorkspaceOperationsService.InspectExecution:output_type -> memoh.workspace.operations.v1.InspectExecutionResponse
+	19, // 54: memoh.workspace.operations.v1.WorkspaceOperationsService.StopExecution:output_type -> memoh.workspace.operations.v1.StopExecutionResponse
+	21, // 55: memoh.workspace.operations.v1.WorkspaceOperationsService.ReadOutput:output_type -> memoh.workspace.operations.v1.ReadOutputResponse
+	23, // 56: memoh.workspace.operations.v1.WorkspaceOperationsService.ApplyPatch:output_type -> memoh.workspace.operations.v1.ApplyPatchResponse
+	25, // 57: memoh.workspace.operations.v1.WorkspaceOperationsService.WriteStdin:output_type -> memoh.workspace.operations.v1.WriteStdinResponse
+	49, // [49:58] is the sub-list for method output_type
+	40, // [40:49] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_operations_v1_workspace_operations_proto_init() }
@@ -2032,13 +2447,22 @@ func file_memoh_workspace_operations_v1_workspace_operations_proto_init() {
 		return
 	}
 	file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[9].OneofWrappers = []any{}
+	file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[32].OneofWrappers = []any{
+		(*OpenACPRequest_Init)(nil),
+		(*OpenACPRequest_Line)(nil),
+		(*OpenACPRequest_Close)(nil),
+	}
+	file_memoh_workspace_operations_v1_workspace_operations_proto_msgTypes[33].OneofWrappers = []any{
+		(*OpenACPResponse_Ready)(nil),
+		(*OpenACPResponse_Line)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc), len(file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   28,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

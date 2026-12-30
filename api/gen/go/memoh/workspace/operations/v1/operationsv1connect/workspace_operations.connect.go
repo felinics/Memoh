@@ -28,6 +28,9 @@ const (
 	// WorkspaceOperationsServiceIssueConnectCommandProcedure is the procedure name of the
 	// WorkspaceOperationsService's IssueConnectCommand RPC.
 	WorkspaceOperationsServiceIssueConnectCommandProcedure = "/memoh.workspace.operations.v1.WorkspaceOperationsService/IssueConnectCommand"
+	// WorkspaceOperationsServiceOpenACPProcedure is the procedure name of the
+	// WorkspaceOperationsService's OpenACP RPC.
+	WorkspaceOperationsServiceOpenACPProcedure = "/memoh.workspace.operations.v1.WorkspaceOperationsService/OpenACP"
 	// WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure is the procedure name of the
 	// WorkspaceOperationsService's WorkspaceCapabilities RPC.
 	WorkspaceOperationsServiceWorkspaceCapabilitiesProcedure = "/memoh.workspace.operations.v1.WorkspaceOperationsService/WorkspaceCapabilities"
@@ -57,6 +60,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_memoh_workspace_operations_v1_workspace_operations_proto.Services().ByName("WorkspaceOperationsService").Methods().ByName("IssueConnectCommand"),
 			Procedure:  WorkspaceOperationsServiceIssueConnectCommandProcedure,
+		}
+	})
+	workspaceOperationsServiceOpenACPSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_memoh_workspace_operations_v1_workspace_operations_proto.Services().ByName("WorkspaceOperationsService").Methods().ByName("OpenACP"),
+			Procedure:  WorkspaceOperationsServiceOpenACPProcedure,
 		}
 	})
 	workspaceOperationsServiceWorkspaceCapabilitiesSpec = sync.OnceValue(func() connect.Spec {
@@ -114,6 +124,7 @@ var (
 // memoh.workspace.operations.v1.WorkspaceOperationsService service.
 type WorkspaceOperationsServiceClient interface {
 	IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error)
+	OpenACP(context.Context) (WorkspaceOperationsServiceOpenACPClientStream, error)
 	WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error)
 	StartExecution(context.Context, *v1.StartExecutionRequest) (*v1.StartExecutionResponse, error)
 	InspectExecution(context.Context, *v1.InspectExecutionRequest) (*v1.InspectExecutionResponse, error)
@@ -130,10 +141,48 @@ func NewWorkspaceOperationsServiceClient(client *connect.Client) WorkspaceOperat
 	return &workspaceOperationsServiceClient{client: client}
 }
 
+// WorkspaceOperationsServiceOpenACPClientStream is the client stream for the
+// WorkspaceOperationsService's OpenACP RPC.
+type WorkspaceOperationsServiceOpenACPClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s WorkspaceOperationsServiceOpenACPClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s WorkspaceOperationsServiceOpenACPClientStream) Send(req *v1.OpenACPRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s WorkspaceOperationsServiceOpenACPClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s WorkspaceOperationsServiceOpenACPClientStream) Receive() (*v1.OpenACPResponse, error) {
+	var res v1.OpenACPResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WorkspaceOperationsServiceOpenACPClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // WorkspaceOperationsServiceHandler is an implementation of the
 // memoh.workspace.operations.v1.WorkspaceOperationsService service.
 type WorkspaceOperationsServiceHandler interface {
 	IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error)
+	OpenACP(context.Context, WorkspaceOperationsServiceOpenACPServerStream) error
 	WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error)
 	StartExecution(context.Context, *v1.StartExecutionRequest) (*v1.StartExecutionResponse, error)
 	InspectExecution(context.Context, *v1.InspectExecutionRequest) (*v1.InspectExecutionResponse, error)
@@ -149,6 +198,7 @@ func RegisterWorkspaceOperationsServiceHandler(server *connect.Server, svc Works
 	adapter := workspaceOperationsServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: workspaceOperationsServiceIssueConnectCommandSpec(), Handler: adapter.issueConnectCommand},
+		connect.Method{Spec: workspaceOperationsServiceOpenACPSpec(), Handler: adapter.openACP},
 		connect.Method{Spec: workspaceOperationsServiceWorkspaceCapabilitiesSpec(), Handler: adapter.workspaceCapabilities},
 		connect.Method{Spec: workspaceOperationsServiceStartExecutionSpec(), Handler: adapter.startExecution},
 		connect.Method{Spec: workspaceOperationsServiceInspectExecutionSpec(), Handler: adapter.inspectExecution},
@@ -159,11 +209,40 @@ func RegisterWorkspaceOperationsServiceHandler(server *connect.Server, svc Works
 	)
 }
 
+// WorkspaceOperationsServiceOpenACPServerStream is the server stream for the
+// WorkspaceOperationsService's OpenACP RPC.
+type WorkspaceOperationsServiceOpenACPServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s WorkspaceOperationsServiceOpenACPServerStream) Receive() (*v1.OpenACPRequest, error) {
+	var req v1.OpenACPRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WorkspaceOperationsServiceOpenACPServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WorkspaceOperationsServiceOpenACPServerStream) Send(res *v1.OpenACPResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedWorkspaceOperationsServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkspaceOperationsServiceHandler struct{}
 
 func (UnimplementedWorkspaceOperationsServiceHandler) IssueConnectCommand(context.Context, *v1.IssueConnectCommandRequest) (*v1.IssueConnectCommandResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.operations.v1.WorkspaceOperationsService.IssueConnectCommand is not implemented")
+}
+
+func (UnimplementedWorkspaceOperationsServiceHandler) OpenACP(context.Context, WorkspaceOperationsServiceOpenACPServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "memoh.workspace.operations.v1.WorkspaceOperationsService.OpenACP is not implemented")
 }
 
 func (UnimplementedWorkspaceOperationsServiceHandler) WorkspaceCapabilities(context.Context, *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error) {
@@ -204,6 +283,14 @@ func (c *workspaceOperationsServiceClient) IssueConnectCommand(ctx context.Conte
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *workspaceOperationsServiceClient) OpenACP(ctx context.Context) (WorkspaceOperationsServiceOpenACPClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, workspaceOperationsServiceOpenACPSpec())
+	if err != nil {
+		return WorkspaceOperationsServiceOpenACPClientStream{}, err
+	}
+	return WorkspaceOperationsServiceOpenACPClientStream{stream: stream}, nil
 }
 
 func (c *workspaceOperationsServiceClient) WorkspaceCapabilities(ctx context.Context, req *v1.WorkspaceCapabilitiesRequest) (*v1.WorkspaceCapabilitiesResponse, error) {
@@ -276,6 +363,10 @@ func (h workspaceOperationsServiceHandler) issueConnectCommand(ctx context.Conte
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h workspaceOperationsServiceHandler) openACP(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.OpenACP(ctx, WorkspaceOperationsServiceOpenACPServerStream{stream: stream})
 }
 
 func (h workspaceOperationsServiceHandler) workspaceCapabilities(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

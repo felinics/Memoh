@@ -27,6 +27,11 @@ func (m *Module) ResolveBinding(ctx context.Context, req public.BindingRequest) 
 	return m.clientAuthority().ResolveBinding(ctx, req)
 }
 
+// ResolveACP verifies the live ACP provider binding and lease without trusting caller arguments.
+func (m *Module) ResolveACP(ctx context.Context, target public.ACPOpenRequest) (public.ACPOpenRequest, func(context.Context) error, error) {
+	return m.clientAuthority().ResolveACP(ctx, target)
+}
+
 // ResolveStart returns the command reserved by the current invocation.
 func (m *Module) ResolveStart(ctx context.Context, req public.ExecutionRequest) (public.StartIntent, func(context.Context) error, error) {
 	return m.clientAuthority().ResolveStart(ctx, req)

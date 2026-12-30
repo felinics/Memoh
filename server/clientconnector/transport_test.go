@@ -385,10 +385,18 @@ func testOperationDelivery(t *testing.T, stop bool) {
 	})
 	for name, interrupted := range map[string]bool{"interrupted body": true, "malformed body": false} {
 		t.Run(name, func(t *testing.T) {
-			reject(t, func(w http.ResponseWriter, _ *http.Request) {
+			reject(t, func(w http.ResponseWriter, r *http.Request) {
+				// Finish the upload before closing the single-use connection.
+				// Only the response length should distinguish these two cases.
+				if _, readErr := io.Copy(io.Discard, r.Body); readErr != nil {
+					t.Errorf("read operation request: %v", readErr)
+					return
+				}
 				w.Header().Set(httpkit.HeaderContentType, "application/proto")
 				if interrupted {
 					w.Header().Set("Content-Length", "2")
+				} else {
+					w.Header().Set("Content-Length", "1")
 				}
 				_, _ = w.Write([]byte{0x0a})
 			}, interrupted)

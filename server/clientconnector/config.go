@@ -21,6 +21,9 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
+// StreamIdleConnTimeout bounds idle HTTP/2 stream connections reused by OpenACP.
+const StreamIdleConnTimeout = 90 * time.Second
+
 // ClientConfig binds a dedicated agent worker to one connector's internal operations listener.
 type ClientConfig struct {
 	BaseURL      string        `json:"base_url,omitzero" doc:"Connector origin with a literal private IP and port; plain HTTP requires development loopback"`
@@ -64,7 +67,29 @@ func (c ClientConfig) Open(isDev bool) (Client, error) {
 	if err != nil || transport == nil {
 		return nil, err
 	}
-	return NewClient(c.BaseURL, c.SharedSecret, transport), nil
+	streamTransport := StreamTransportFrom(transport, c.CAFile != "")
+	return NewClient(c.BaseURL, c.SharedSecret, transport, WithStreamTransport(streamTransport)), nil
+}
+
+// StreamTransportFrom clones a validated unary transport for proxy-free pooled
+// HTTP/2 (with mTLS) or unencrypted HTTP/2 (for explicit development loopback) OpenACP streams.
+func StreamTransportFrom(unary *http.Transport, useTLS bool) *http.Transport {
+	// Clone reuses the already-loaded TLSClientConfig (with a distinct copy) without reloading certs.
+	stream := unary.Clone()
+	stream.DisableKeepAlives = false
+	stream.IdleConnTimeout = StreamIdleConnTimeout
+	protocols := new(http.Protocols)
+	if useTLS {
+		protocols.SetHTTP2(true)
+		if stream.TLSClientConfig != nil {
+			stream.TLSClientConfig.NextProtos = []string{"h2"}
+		}
+	} else {
+		// Validate restricts plaintext origins strictly to explicit development loopback.
+		protocols.SetUnencryptedHTTP2(true)
+	}
+	stream.Protocols = protocols
+	return stream
 }
 
 // ClientTransport validates c and builds a single-use, proxy-free HTTP/1 transport with optional mTLS.

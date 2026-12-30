@@ -18,12 +18,12 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/acp"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -286,13 +286,17 @@ func (r *Provider) openACPClient(ctx context.Context, current *agentcore.Snapsho
 		dir = current.Settings.Cwd.Path
 	}
 	sess, err := r.Spec.ACPBridge.OpenACP(ctx, public.ACPOpenRequest{
-		TenantID:    current.Session.TenantID,
-		ActorID:     actorID,
-		SessionID:   current.Session.ID,
-		WorkspaceID: wsID,
-		Directory:   dir,
-		Command:     acpCfg.Command,
-		Args:        acpCfg.Args,
+		TenantID:            current.Session.TenantID,
+		ActorID:             actorID,
+		SessionID:           current.Session.ID,
+		WorkspaceID:         wsID,
+		Directory:           dir,
+		Command:             acpCfg.Command,
+		Args:                acpCfg.Args,
+		WorkerFence:         r.Spec.WorkerFence,
+		ExpectedProviderID:  current.Settings.ProviderID.String(),
+		ExpectedTurnClock:   current.Session.TurnClock,
+		ExpectedRevertClock: current.Session.RevertClock,
 	})
 	if err != nil {
 		return nil, llm.ACPConfig{}, "", apperr.Wrap(err, apperr.KindDependency, llm.CodeUpstreamFailed, "failed to open ACP bridge")
@@ -470,19 +474,9 @@ func (r *Provider) loadACPTarget(ctx context.Context, current *agentcore.Snapsho
 	if err != nil {
 		return llm.ACPConfig{}, uuid.Nil(), err
 	}
-	if !view.Enabled {
-		return llm.ACPConfig{}, uuid.Nil(), apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "ACP provider is disabled")
-	}
-	if view.OwnerScope == llm.OwnerScopeUser && (view.OwnerUserID == nil || *view.OwnerUserID != actorID) {
-		return llm.ACPConfig{}, uuid.Nil(), apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "ACP provider is not accessible to the session owner")
-	}
-	cfg, err := domain.UnmarshalProtocolConfig(view.Protocol, view.ConfigJSON)
+	acpCfg, err := shared.ResolveACPProviderConfig(view, actorID)
 	if err != nil {
 		return llm.ACPConfig{}, uuid.Nil(), err
-	}
-	acpCfg, ok := cfg.(llm.ACPConfig)
-	if !ok {
-		return llm.ACPConfig{}, uuid.Nil(), apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "selected provider is not an ACP provider")
 	}
 	return acpCfg, actorID, nil
 }

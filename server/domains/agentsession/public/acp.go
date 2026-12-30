@@ -25,6 +25,18 @@ type ACPOpenRequest struct {
 	Args []string
 	// Env optionally passes additional KEY=value environment variables.
 	Env []string
+	// WorkerFence carries the active worker lease digest for split-deployment authorization.
+	// Empty for in-process callers such as probes and MCP stdio launches.
+	WorkerFence string
+	// ExpectedProviderID identifies the committed ACP provider expected by a worker turn.
+	// Empty for in-process callers such as probes and MCP stdio launches.
+	ExpectedProviderID string
+	// ExpectedTurnClock identifies the session turn_clock expected by a worker turn.
+	// Zero for in-process callers such as probes and MCP stdio launches.
+	ExpectedTurnClock int64
+	// ExpectedRevertClock identifies the session revert_clock expected by a worker turn.
+	// Zero for in-process callers such as probes and MCP stdio launches.
+	ExpectedRevertClock int64
 }
 
 // ACPSession represents one live newline-delimited JSON-RPC stdio bridge to a remote ACP subprocess.

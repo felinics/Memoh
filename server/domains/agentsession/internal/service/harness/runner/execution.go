@@ -1533,6 +1533,9 @@ func (t *turn) machine(control string) (domain.AgentStateMachine, error) {
 		t.initialCommits = nil
 	}
 	if t.turns != nil {
+		if t.lease.TenantID == spec.TenantID && t.lease.SessionID == spec.SessionID {
+			spec.WorkerFence = t.lease.WorkerFence()
+		}
 		tx = fencedTransactor{TenantTransactor: t.pool, verify: t.verifyRunningLease}
 		if control == "" {
 			spec.BeforeModelDispatch = t.checkDispatchControls
