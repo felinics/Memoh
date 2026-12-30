@@ -5,7 +5,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
@@ -84,12 +83,13 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "interpreter", Type: clikit.FlagString, Description: "Alias for --executor"},
 			{Name: "shell", Type: clikit.FlagString, Description: "Alias for --executor"},
 			{Name: flagName, Type: clikit.FlagString, Description: "Public display label for this execution"},
-			{Name: "timeout", Type: clikit.FlagInt64, Description: "Execution timeout in seconds"},
+			{Name: flagTimeout, Type: clikit.FlagInt64, Default: "10", Description: "Seconds to wait for initial output (0 returns immediately). No longer kills the process; use script kill"},
+			{Name: flagTokens, Type: clikit.FlagInt64, Default: "10000", Description: "Initial output cap in approximate tokens (4 bytes each, up to 1 MiB)"},
 			{Name: flagFile, Type: clikit.FlagString, Description: "Read script body from a local file"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			req, err := buildSpawnRequest(inv)
+			opts, err := spawnOptions(inv)
 			if err != nil {
 				return err
 			}
@@ -97,18 +97,11 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
-			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).SpawnProcess(ctx, req)
+			res, err := spawn(ctx, workspacev1connect.NewProcessControlServiceClient(rpc.Conn()), opts)
 			if err != nil {
 				return err
 			}
-			return inv.Print(clikit.Result{
-				Data: res,
-				View: clikit.Fields{
-					{Key: "execution_id", Value: res.GetProcess().GetExecutionId()},
-					{Key: "workspace_id", Value: res.GetProcess().GetWorkspaceId()},
-					{Key: "outcome", Value: res.GetOutcome().String()},
-				},
-			})
+			return res.print(inv)
 		},
 	}
 }
@@ -136,13 +129,6 @@ func buildSpawnRequest(inv *clikit.Invocation) (*workspacev1.SpawnProcessRequest
 		v := inv.String(flagName)
 		req.DisplayName = &v
 	}
-	if inv.FlagSet("timeout") {
-		secs := inv.Int64("timeout")
-		if secs < 0 {
-			return nil, clikit.Usagef("--timeout must be non-negative")
-		}
-		req.TimeoutNanos = int64(time.Duration(secs) * time.Second)
-	}
 	return req, nil
 }
 
@@ -156,6 +142,7 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
 			{Name: "offset", Type: clikit.FlagInt64, Description: "Starting byte offset"},
 			{Name: "limit", Type: clikit.FlagInt32, Default: strconv.Itoa(defaultReadLimit), Description: "Maximum bytes to read"},
+			{Name: flagFollow, Short: "f", Type: clikit.FlagBool, Description: "Stream JSON lines with byte offsets until exit and output drain; excludes --limit"},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -163,16 +150,24 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
+			if inv.Bool(flagFollow) && inv.FlagSet("limit") {
+				return clikit.Usagef("--follow and --limit are mutually exclusive")
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
 			}
-			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).ReadOutput(ctx, &workspacev1.ReadOutputRequest{
+			client := workspacev1connect.NewProcessControlServiceClient(rpc.Conn())
+			req := &workspacev1.ReadOutputRequest{
 				WorkspaceId: workspaceID,
 				ExecutionId: strings.TrimSpace(inv.String("run")),
 				ByteOffset:  inv.Int64("offset"),
 				MaxBytes:    inv.Int32("limit"),
-			})
+			}
+			if inv.Bool(flagFollow) {
+				return follow(ctx, client, req, inv.Stdout)
+			}
+			res, err := client.ReadOutput(ctx, req)
 			if err != nil {
 				return err
 			}
@@ -194,6 +189,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
 			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
 			{Name: flagFile, Type: clikit.FlagString, Description: "Read input bytes from a local file"},
+			{Name: flagEOF, Type: clikit.FlagBool, Description: "Send terminal EOF (Ctrl-D) after optional input; interpretation depends on terminal mode"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -245,8 +241,30 @@ func readScriptBody(inv *clikit.Invocation) (string, error) {
 }
 
 func readWriteData(inv *clikit.Invocation) ([]byte, error) {
+	data, err := writePayload(inv)
+	if err != nil {
+		return nil, err
+	}
+	if inv.Bool(flagEOF) {
+		// In canonical mode the first Ctrl-D flushes a partial line. Send
+		// both in one authorized write so a lost reply never triggers replay.
+		if len(data) != 0 && data[len(data)-1] != '\n' && data[len(data)-1] != '\r' {
+			data = append(data, 4)
+		}
+		data = append(data, 4)
+	}
+	if len(data) > 64<<10 {
+		return nil, clikit.Usagef("terminal input including EOF must not exceed 65536 bytes")
+	}
+	return data, nil
+}
+
+func writePayload(inv *clikit.Invocation) ([]byte, error) {
 	hasArg := len(inv.Args) > 0 && inv.Args[0] != ""
 	hasFile := inv.FlagSet(flagFile)
+	if !hasArg && !hasFile && inv.Bool(flagEOF) {
+		return nil, nil
+	}
 	if hasArg == hasFile {
 		return nil, clikit.Usagef("pass either input characters or --file")
 	}
