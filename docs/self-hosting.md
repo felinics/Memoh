@@ -544,7 +544,9 @@ Fix the release source or installation, run the explicit update and start the da
 
 `launcher clean` skips active daemon releases and preserves the installed floor. A new terminal after restart uses the new core.
 
-For local development, `mise run up` builds and signs a bundle for the host platform. Run `mise run workspace:dev` to rebuild it without restarting the server. Each checkout uses a separate development key under `~/.memoh-dev`. Never deploy this key or these bundles to production.
+For local development, `mise run up` builds and signs a bundle for the host platform. Run `mise run workspace:dev` to rebuild it without restarting the server. Never deploy the development key or these bundles to production.
+
+The first build generates an Ed25519 signing key for the checkout. Subsequent builds reuse it. The key and per-platform release records live under `$XDG_STATE_HOME/memoh/dev/workspace/<checkout-hash>/`. An unset, empty or relative `XDG_STATE_HOME` defaults to `~/.local/state`. Keep signing state outside the checkout and the download directory.
 
 To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish only the versioned binary tree and bundle, then `manifest.json`, in a separate directory per platform. Serve the files directly without redirects. Keep the private key off the web host.
 

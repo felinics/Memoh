@@ -1,15 +1,15 @@
 // Local development only. Use the same offline packager and verification step as a release.
 import { execFileSync } from 'node:child_process';
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createPublicKey, sign } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { checkPrivate, workspaceState } from './workspace-state.mjs';
 
 process.umask(0o077);
 const moduleDir = resolve(import.meta.dirname, '../..');
 const assets = resolve('tmp/workspace-client');
 const hash = (data) => createHash('sha256').update(data).digest('hex');
-const state = join(homedir(), '.memoh-dev', hash(process.cwd()));
 const port = process.env.DEV_PUBLIC_PORT || '18080';
 if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) throw new Error('Invalid DEV_PUBLIC_PORT');
 const tunnel = process.env.DEV_WEB_TUNNEL_HOST;
@@ -21,32 +21,7 @@ for (const target of targets) {
   if (!/^(darwin|linux|windows)-(amd64|arm64)$/.test(target)) throw new Error(`Unsupported client target: ${target}`);
 }
 
-function checkPrivate(path, directory) {
-  const info = lstatSync(path);
-  const valid = directory ? info.isDirectory() : info.isFile() && info.nlink === 1;
-  if (!valid || (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))) {
-    throw new Error(`Unsafe development signing path: ${path}`);
-  }
-}
-
-// Keep one trust anchor per checkout across Air restarts. Never import a release signing key.
-function signingKey() {
-  for (const dir of [join(homedir(), '.memoh-dev'), state]) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    checkPrivate(dir, true);
-  }
-  const file = join(state, 'client.pem');
-  if (!lstatSync(file, { throwIfNoEntry: false })) {
-    const { privateKey } = generateKeyPairSync('ed25519');
-    writeFileSync(file, privateKey.export({ format: 'pem', type: 'pkcs8' }), { flag: 'wx', mode: 0o600 });
-  }
-  checkPrivate(file, false);
-  const key = createPrivateKey(readFileSync(file));
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 development key');
-  return key;
-}
-
-const key = signingKey();
+const { state, key } = workspaceState(homedir(), process.env.XDG_STATE_HOME, process.cwd(), assets);
 const pub = Buffer.from(createPublicKey(key).export({ format: 'jwk' }).x, 'base64url').toString('base64');
 const dist = (...args) =>
   execFileSync('bash', ['.mise/tasks/workspace/dist.sh', ...args], { cwd: moduleDir, stdio: 'inherit' });
@@ -95,7 +70,7 @@ function build(target, stage) {
   }
   const release = last.fingerprint === fingerprint ? last.release : Math.max(Date.now(), (last.release || 0) + 1);
   const dir = join(stage, target);
-  console.error(`Building signed development client ${target} (${release})`);
+  process.stderr.write(`Building signed development client ${target} (${release})\n`);
   dist('prepare', String(release), os, arch, source, pub, dir);
   const signature = join(dir, 'signature');
   writeFileSync(signature, sign(null, readFileSync(join(dir, 'payload.json')), key), { flag: 'wx' });
