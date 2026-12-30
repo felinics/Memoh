@@ -10,6 +10,16 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
+// An idle maintenance command has no new business outcome. Its transparent
+// checkpoint keeps the existing answer or failure as the notification source.
+func compactionPayloads(state domain.AgentState, point, decision domain.CommitPayload) []domain.CommitPayload {
+	if _, stop := decision.(domain.CompletedSuccessPayload); stop &&
+		(state.Stage == domain.StateStageCompletedSuccess || state.Stage == domain.StateStageCompletedFailure) {
+		return []domain.CommitPayload{point}
+	}
+	return []domain.CommitPayload{point, decision}
+}
+
 // Recompute from the last committed generation. A failed append never ages a
 // candidate, and a later progress group can change the physical predecessor.
 func (s *step) commitCompaction(ctx context.Context, history *windowHistory, decision domain.CommitPayload, rule replaceRule) (int64, error) {
@@ -34,7 +44,11 @@ func (s *step) commitCompaction(ctx context.Context, history *windowHistory, dec
 			point.NativeCompaction = native
 		}
 		head := s.Session.HeadCommitIndex
-		index, err := s.appendGroup(ctx, []domain.CommitPayload{point, decision}, &head)
+		payloads := []domain.CommitPayload{point, decision}
+		if s.Session.ParentSessionID != nil {
+			payloads = compactionPayloads(s.State, point, decision)
+		}
+		index, err := s.appendGroup(ctx, payloads, &head)
 		if !errors.Is(err, store.ErrRetentionChanged) {
 			return index, err
 		}

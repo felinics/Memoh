@@ -371,7 +371,7 @@ func (s *Operator) appendChildAsks(ctx context.Context, r db.Reader, caller op.M
 				entry.DeliveryMode != domain.AskUserDeliverySteerTurn {
 				continue
 			}
-			item := projectManagedAskItem(child.ID, entry)
+			item := projectManagedAskItem(child.ID, child.RevertClock, entry)
 			item.ConversationID = child.ConversationID.String()
 			item.SessionID = child.ID.String()
 			item.ChildName = child.Title
@@ -391,7 +391,7 @@ func managedAskPage(sessionID public.SessionID, entries []domain.AskUserEntry, r
 			entry.Status != domain.AskUserStatusPending && entry.Status != domain.AskUserStatusAnswered {
 			continue
 		}
-		item := projectManagedAskItem(sessionID, entry)
+		item := projectManagedAskItem(sessionID, revision, entry)
 		if id != 0 {
 			out.Items = []op.ManagedAskItem{item}
 			return out, nil
@@ -412,9 +412,13 @@ func managedAskPage(sessionID public.SessionID, entries []domain.AskUserEntry, r
 	return out, nil
 }
 
-func projectManagedAskItem(sessionID public.SessionID, entry *domain.AskUserEntry) op.ManagedAskItem {
+func projectManagedAskItem(sessionID public.SessionID, revertClock int64, entry *domain.AskUserEntry) op.ManagedAskItem {
+	eventRevision := revertClock
+	if entry.Status == domain.AskUserStatusAnswered && entry.Answer != nil {
+		eventRevision = entry.Answer.ResolvedEpoch
+	}
 	var resolvedEventID string
-	if ev, err := eventbuspub.AskAnswered(sessionID, entry.AskID); err == nil {
+	if ev, err := eventbuspub.AskAnsweredAt(sessionID, eventRevision, entry.AskID); err == nil {
 		resolvedEventID = ev.String()
 	}
 	item := op.ManagedAskItem{

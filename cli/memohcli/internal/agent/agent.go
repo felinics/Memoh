@@ -655,15 +655,15 @@ func revertCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Rewind an idle conversation to a commit index",
 		Flags: []clikit.FlagSpec{
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
-			{Name: "until-exclusive", Type: clikit.FlagInt64, Required: true, Description: "Keep commits strictly before this index (1-based)"},
+			{Name: "until-exclusive", Type: clikit.FlagInt64, Required: true, Description: "Keep commits strictly before this index (1-based, >= 2)"},
 			{Name: "expected-revert-clock", Type: clikit.FlagInt64, Description: "Expected revert clock (auto-fetched when omitted)"},
 			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after reverting (true|false)"},
 		},
 		Annotations: clikit.Annotations{Destructive: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
 			untilExcl := inv.Int64("until-exclusive")
-			if untilExcl < 1 {
-				return clikit.Usagef("--until-exclusive must be >= 1")
+			if untilExcl < 2 {
+				return clikit.Usagef("--until-exclusive must be >= 2 to preserve initialization")
 			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {

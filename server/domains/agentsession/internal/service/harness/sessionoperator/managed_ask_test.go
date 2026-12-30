@@ -44,13 +44,13 @@ func TestManagedAskStatusWindow(t *testing.T) {
 		t.Fatalf("first page or snapshot order: %+v, %v", first, err)
 	}
 	for i, item := range first.Items {
-		wantEv, _ := eventbuspub.AskAnswered(sessionID, int64(i+1))
+		wantEv, _ := eventbuspub.AskAnsweredAt(sessionID, 7, int64(i+1))
 		if item.AskID != int64(i+1) || item.Status != "pending" || item.ResolvedEventID != wantEv.String() {
 			t.Fatalf("item %d: %+v", i, item)
 		}
 	}
 	last, err := managedAskPage(sessionID, entries, 7, 0, first.NextAfter)
-	wantEv35, _ := eventbuspub.AskAnswered(sessionID, 35)
+	wantEv35, _ := eventbuspub.AskAnsweredAt(sessionID, 7, 35)
 	want := []op.ManagedAskItem{{AskID: 35, Status: "answered", ResolvedEventID: wantEv35.String()}}
 	if err != nil || last.NextAfter != 0 || !slices.Equal(last.Items, want) {
 		t.Fatalf("last page: %+v, %v", last, err)
@@ -86,12 +86,16 @@ func TestManagedAskProjectsFormAndRedactsSecretAnswers(t *testing.T) {
 		AskID: 1, Status: domain.AskUserStatusAnswered,
 		Source: domain.AskUserSourceBuiltin, DeliveryMode: domain.AskUserDeliverySteerTurn,
 		Questions: qRaw,
-		Answer:    &domain.AskUserAnswer{Response: aRaw, AnsweredAt: time.Now().UTC()},
+		Answer:    &domain.AskUserAnswer{Response: aRaw, AnsweredAt: time.Now().UTC(), ResolvedEpoch: 0},
 	}}
 	sessionID := public.NewSessionID()
 	got, err := managedAskPage(sessionID, entries, 2, 1, 0)
 	if err != nil || len(got.Items) != 1 || got.Items[0].Form == nil || got.Items[0].Response == nil {
 		t.Fatalf("expected projected form and response: %+v, %v", got, err)
+	}
+	wantAnsweredEv, _ := eventbuspub.AskAnsweredAt(sessionID, 0, 1)
+	if got.Items[0].ResolvedEventID != wantAnsweredEv.String() {
+		t.Fatalf("answered item resolved_event_id = %q, want %q (resolved epoch 0)", got.Items[0].ResolvedEventID, wantAnsweredEv.String())
 	}
 	resp := got.Items[0].Response.Answers
 	if resp["pub"].UserNote == nil || *resp["pub"].UserNote != "visible-answer" {

@@ -1,13 +1,11 @@
 package runner
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"slices"
 	"time"
-	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/eventbus"
@@ -42,18 +40,16 @@ type pendingWait struct {
 	call  domain.PendingToolCall
 	meta  domain.AwaitMeta
 	event *domain.DynamicEvent
+	// A target without a safe registration cutoff cannot prove a timeout.
+	deferred bool
 }
 
 // Choose the outcome at inspection time, but stamp it only under the session lock.
 type waitDecision struct {
 	call                domain.PendingToolCall
+	event               *domain.DynamicEvent
 	resultAt            func(time.Time) domain.ToolResult
 	skipListenerCleanup bool
-}
-
-type completionTarget struct {
-	eventID   string
-	sessionID public.SessionID
 }
 
 func (e eventsReadError) Unwrap() error { return e.error }
@@ -104,30 +100,17 @@ func (t *turn) resolveSystemAwaits(ctx context.Context, state domain.AgentState,
 // A nil control arms a new or recovered batch. System controls can only inspect
 // existing listeners; they never authorize a new subscription.
 func (t *turn) resolveAwaits(ctx context.Context, calls []domain.PendingToolCall, ctrl *turncontrol.SystemControl, targetIndex int) ([]waitDecision, error) {
-	waits := make([]pendingWait, len(calls))
-	var dynamic []*pendingWait
-	for i, call := range calls {
-		meta, err := t.waitMeta(ctx, call, ctrl == nil)
-		if err != nil {
-			if ctrl != nil || !isAwaitToolError(err) {
-				return nil, err
-			}
-			decisions := singleWait(call, domain.AwaitValidationErrorResult(err))
-			// A previous owner may have registered listeners before authorization changed.
-			decisions[0].skipListenerCleanup = len(meta.EventIDs) == 0
-			return decisions, nil
-		}
-		waits[i] = pendingWait{call: call, meta: meta}
-		if len(meta.EventIDs) != 0 {
-			dynamic = append(dynamic, &waits[i])
-		}
+	waits, dynamic, early, err := t.preparePendingWaits(ctx, calls, ctrl)
+	if err != nil || len(early) > 0 {
+		return early, err
 	}
 	// Never declare a timeout from an inspection that started before its deadline.
 	now, clockErr := t.awaitTime(ctx)
 	if clockErr != nil {
 		return nil, clockErr
 	}
-	if err := t.readWaitEvents(ctx, dynamic, ctrl); err != nil {
+	marks, err := t.readWaitEvents(ctx, dynamic, ctrl)
+	if err != nil {
 		if ctrl == nil && errors.Is(err, eventbus.ErrDynamicEventsDisabled) {
 			return singleWait(dynamic[0].call, dynamicEventsDisabledResult()), nil
 		}
@@ -136,7 +119,48 @@ func (t *turn) resolveAwaits(ctx context.Context, calls []domain.PendingToolCall
 	if ctrl != nil && ctrl.EventReady != nil && waits[targetIndex].event == nil {
 		return nil, nil
 	}
-	return resolveWaitResults(waits, targetIndex, now), nil
+	decisions := resolveWaitResults(waits, targetIndex, now)
+	if len(decisions) == 0 && (hasDeferredWait(waits) || !marks.Ready()) {
+		return nil, t.reconcileDeferredWaits(ctx, marks)
+	}
+	return decisions, nil
+}
+
+func (t *turn) preparePendingWaits(ctx context.Context, calls []domain.PendingToolCall, ctrl *turncontrol.SystemControl) ([]pendingWait, []*pendingWait, []waitDecision, error) {
+	waits := make([]pendingWait, len(calls))
+	var dynamic []*pendingWait
+	for i, call := range calls {
+		meta, err := t.waitMeta(ctx, call, ctrl == nil)
+		if err != nil {
+			if ctrl != nil || !isAwaitToolError(err) {
+				return nil, nil, nil, err
+			}
+			decisions := singleWait(call, domain.AwaitValidationErrorResult(err))
+			// A previous owner may have registered listeners before authorization changed.
+			decisions[0].skipListenerCleanup = len(meta.EventIDs) == 0
+			return nil, nil, decisions, nil
+		}
+		waits[i] = pendingWait{call: call, meta: meta}
+		if len(meta.EventIDs) != 0 {
+			dynamic = append(dynamic, &waits[i])
+		}
+	}
+	return waits, dynamic, nil, nil
+}
+
+func hasDeferredWait(waits []pendingWait) bool {
+	return slices.ContainsFunc(waits, func(w pendingWait) bool { return w.deferred })
+}
+
+func (t *turn) reconcileDeferredWaits(ctx context.Context, marks eventbus.CompletionWatermarks) error {
+	// Never park an incompletely registered batch, and classify projection lag
+	// as an events read error so retryable system controls defer cleanly.
+	if !marks.Ready() {
+		if err := eventbus.ReconcileCompletionWatermarks(ctx, t.pool, t.store, t.session.TenantID, marks); err != nil && !errors.Is(err, store.ErrProjectionBehind) {
+			return err
+		}
+	}
+	return eventsReadError{store.ErrProjectionBehind}
 }
 
 func (t *turn) awaitTime(ctx context.Context) (time.Time, error) {
@@ -190,21 +214,26 @@ func resolveWaitResults(waits []pendingWait, targetIndex int, inspectedAt time.T
 	hit := slices.ContainsFunc(waits, func(w pendingWait) bool { return w.event != nil })
 	decisions := make([]waitDecision, 0, len(waits))
 	for i := range waits {
-		w := &waits[i]
-		var resultAt func(time.Time) domain.ToolResult
+		w := waits[i]
+		var (
+			resultAt func(time.Time) domain.ToolResult
+			ev       *domain.DynamicEvent
+		)
 		switch {
 		case w.event != nil:
-			resultAt = func(at time.Time) domain.ToolResult { return domain.AwaitEventOccurredResult(w.meta, *w.event, at) }
-		case !hit && targetIndex >= 0 && targetIndex != i:
+			evCopy := *w.event
+			ev = w.event
+			resultAt = func(at time.Time) domain.ToolResult { return domain.AwaitEventOccurredResult(w.meta, evCopy, at) }
+		case !hit && (w.deferred || targetIndex >= 0 && targetIndex != i):
 			continue
-		case w.call.TimeoutAt != nil && !inspectedAt.Before(*w.call.TimeoutAt):
+		case !w.deferred && w.call.TimeoutAt != nil && !inspectedAt.Before(*w.call.TimeoutAt):
 			resultAt = func(at time.Time) domain.ToolResult { return domain.AwaitTimedOutResult(w.meta, at) }
 		case hit:
 			resultAt = func(at time.Time) domain.ToolResult { return domain.AwaitInterruptedBySiblingResult(w.meta, at) }
 		default:
 			continue
 		}
-		decisions = append(decisions, waitDecision{call: w.call, resultAt: resultAt})
+		decisions = append(decisions, waitDecision{call: w.call, event: ev, resultAt: resultAt})
 	}
 	return decisions
 }
@@ -235,126 +264,54 @@ func extractTypedEventsForAuth(call domain.PendingToolCall, fallbackIDs []string
 	return out, nil
 }
 
-// loadCompletionMinSeq reads the primary-committed completion_seq watermarks for any watched
-// session completion addresses and releases the primary PostgreSQL reader BEFORE callers enter
-// the dedicated events database. If any target session changed completion state while the
-// events database was disabled (completion_reset_pending=true), it atomically materializes the
-// reconciling Reset (and optional Complete) intents, triggers relay, and returns
-// store.ErrProjectionBehind so the caller retries once the events database catches up.
-func loadCompletionMinSeq(
-	ctx context.Context,
-	pool db.TenantTransactor,
-	st *store.Store,
-	tenantID uuid.UUID,
-	eventIDs []string,
-) (map[string]int64, error) {
-	targets := collectCompletionTargets(eventIDs)
-	if len(targets) == 0 || pool == nil || st == nil {
-		return map[string]int64{}, nil
-	}
-	minSeq := make(map[string]int64, len(targets))
-	var resetPending []public.SessionID
-	err := pool.WithinTenantRead(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
-		for _, tgt := range targets {
-			baseline, readErr := st.GetSessionBaseline(rCtx, r, tenantID, tgt.sessionID)
-			if readErr != nil {
-				return readErr
-			}
-			if !baseline.Exists {
-				continue
-			}
-			if baseline.CompletionResetPending {
-				resetPending = append(resetPending, tgt.sessionID)
-			} else if baseline.CompletionSeq > 0 {
-				minSeq[tgt.eventID] = baseline.CompletionSeq
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(resetPending) == 0 {
-		return minSeq, nil
-	}
-	if err := reconcilePendingCompletionResets(ctx, pool, st, tenantID, resetPending); err != nil {
-		return nil, err
-	}
-	return nil, store.ErrProjectionBehind
-}
-
-func collectCompletionTargets(eventIDs []string) []completionTarget {
-	var targets []completionTarget
-	seen := make(map[string]bool)
-	for _, raw := range eventIDs {
-		ev, err := eventbuspub.ParseDynamicEventID(raw)
-		if err != nil || !ev.IsCompletion() || seen[raw] {
-			continue
-		}
-		if sid, ok := ev.SessionID(); ok {
-			seen[raw] = true
-			targets = append(targets, completionTarget{eventID: raw, sessionID: sid})
-		}
-	}
-	return targets
-}
-
-func reconcilePendingCompletionResets(
-	ctx context.Context,
-	pool db.TenantTransactor,
-	st *store.Store,
-	tenantID uuid.UUID,
-	resetPending []public.SessionID,
-) error {
-	slices.SortFunc(resetPending, func(a, b public.SessionID) int {
-		return cmp.Compare(a.String(), b.String())
-	})
-	return pool.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		now := time.Now().UTC()
-		for _, sid := range resetPending {
-			if _, _, recErr := st.ReconcilePendingCompletionReset(txCtx, tx, tenantID, sid, now); recErr != nil {
-				return recErr
-			}
-		}
-		return nil
-	})
-}
-
-func (t *turn) readWaitEvents(ctx context.Context, waits []*pendingWait, ctrl *turncontrol.SystemControl) error {
+func (t *turn) readWaitEvents(ctx context.Context, waits []*pendingWait, ctrl *turncontrol.SystemControl) (eventbus.CompletionWatermarks, error) {
+	var marks eventbus.CompletionWatermarks
 	if len(waits) == 0 {
-		return nil
+		return marks, nil
 	}
 	// Admission is already durable: drain mode still serves existing waits.
 	if !t.events.DynamicEnabled() {
-		return eventsReadError{eventbus.ErrDynamicEventsDisabled}
+		return marks, eventsReadError{eventbus.ErrDynamicEventsDisabled}
 	}
-	var ids []string
-	for _, w := range waits {
-		ids = append(ids, w.meta.EventIDs...)
-	}
-	seq, err := loadCompletionMinSeq(ctx, t.pool, t.store, t.session.TenantID, ids)
+	marks, err := t.waitWatermarks(ctx, waits, ctrl == nil)
 	if errors.Is(err, store.ErrProjectionBehind) {
-		return eventsReadError{err}
+		return marks, eventsReadError{err}
 	}
 	if err != nil {
-		return err
+		return marks, err
 	}
 	evCtx, cancel := context.WithTimeout(ctx, positiveOr(t.eventsOpTimeout, defaultEventsOpTimeout))
 	defer cancel()
 	if ctrl != nil && ctrl.EventReady != nil {
 		valid, verifyErr := t.matchesDelivery(evCtx, *ctrl.EventReady)
 		if verifyErr != nil || !valid {
-			return verifyErr
+			return marks, verifyErr
 		}
 	}
-	results, err := t.readWaitBatch(evCtx, waits, seq, ctrl == nil)
+	results, err := t.readWaitBatch(evCtx, waits, marks, ctrl == nil)
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return marks, ctx.Err()
 	}
 	if err != nil {
-		return eventsReadError{err}
+		return marks, eventsReadError{err}
 	}
-	return bindWaitEvents(waits, results)
+	return marks, bindWaitEvents(waits, results)
+}
+
+func (t *turn) waitWatermarks(ctx context.Context, waits []*pendingWait, register bool) (eventbus.CompletionWatermarks, error) {
+	var ids []string
+	for _, w := range waits {
+		ids = append(ids, w.meta.EventIDs...)
+	}
+	var queues map[string]store.TurnSnapshot
+	if register {
+		var err error
+		queues, err = eventbus.InspectCompletionQueues(ctx, t.turns, t.session.TenantID, ids)
+		if err != nil {
+			return eventbus.CompletionWatermarks{}, err
+		}
+	}
+	return eventbus.ReadCompletionWatermarks(ctx, t.pool, t.store, t.session.TenantID, ids, queues)
 }
 
 // Validate the exact delivery, not the winner: another target may have higher
@@ -369,13 +326,15 @@ func (t *turn) matchesDelivery(ctx context.Context, ready turncontrol.EventReady
 	return found && ev.Occurred() && ev.EventID == ready.EventID && ev.CompletionSourceID == ready.CompletionSourceID, nil
 }
 
-func (t *turn) readWaitBatch(ctx context.Context, waits []*pendingWait, seq map[string]int64, register bool) ([]domain.EventResolution, error) {
+func (t *turn) readWaitBatch(ctx context.Context, waits []*pendingWait, marks eventbus.CompletionWatermarks, register bool) ([]domain.EventResolution, error) {
+	deferred := marks.Deferred()
 	if register {
 		requests := make([]eventbus.RegisterAndReadRequest, len(waits))
 		for i, w := range waits {
 			requests[i] = eventbus.RegisterAndReadRequest{
 				Wait: t.waitKey(w.call.InstanceID), EventIDs: w.meta.EventIDs,
-				TimeoutAt: w.call.TimeoutAt.UTC(), CompletionMinSeq: seq,
+				AllowPartial: true, DeferredCompletions: deferred,
+				TimeoutAt: w.call.TimeoutAt.UTC(), CompletionMinSeq: marks.MinSeq, CompletionAfterSeq: marks.AfterSeq,
 			}
 		}
 		return t.events.RegisterAndReadBatch(ctx, requests)
@@ -384,7 +343,8 @@ func (t *turn) readWaitBatch(ctx context.Context, waits []*pendingWait, seq map[
 	for i, w := range waits {
 		requests[i] = eventbus.InspectForTimeoutRequest{
 			Wait: t.waitKey(w.call.InstanceID), EventIDs: w.meta.EventIDs,
-			RequireListeners: true, CompletionMinSeq: seq,
+			AllowPartial: true, DeferredCompletions: deferred,
+			RequireListeners: true, CompletionMinSeq: marks.MinSeq, CompletionAfterSeq: marks.AfterSeq,
 		}
 	}
 	return t.events.InspectForTimeoutBatch(ctx, requests)
@@ -395,6 +355,7 @@ func bindWaitEvents(waits []*pendingWait, results []domain.EventResolution) erro
 		return eventsReadError{errors.New("chat: incomplete wait inspection")}
 	}
 	for i, res := range results {
+		waits[i].deferred = res.Unconfirmed
 		if res.Occurred {
 			if res.Event == nil || !res.Event.Occurred() || !slices.Contains(waits[i].meta.EventIDs, res.Event.EventID) {
 				return eventsReadError{errors.New("chat: invalid wait occurrence")}
@@ -439,7 +400,157 @@ func (t *turn) settleActiveAwaits(ctx context.Context, expected []domain.Pending
 	return nil
 }
 
+func collectCompletionSources(decisions []waitDecision) []string {
+	var sources []string
+	seen := make(map[string]bool)
+	for _, d := range decisions {
+		if d.event == nil || !domain.IsCompletionEventID(d.event.EventID) || d.event.CompletionSourceID == "" {
+			continue
+		}
+		if seen[d.event.CompletionSourceID] {
+			continue
+		}
+		seen[d.event.CompletionSourceID] = true
+		sources = append(sources, d.event.CompletionSourceID)
+	}
+	return sources
+}
+
+func prepareCompletionNotificationsTx(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	parent domain.Session,
+	decisions []waitDecision,
+) ([]store.CommitInput, []string, error) {
+	sources := collectCompletionSources(decisions)
+	if len(sources) == 0 {
+		return nil, nil, nil
+	}
+	var (
+		trailing []store.CommitInput
+		consumed []string
+	)
+	for _, srcID := range sources {
+		commit, consumedID, err := loadValidatedCompletionNotificationTx(ctx, tx, st, parent, srcID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if consumedID != "" {
+			consumed = append(consumed, consumedID)
+		}
+		if commit != nil {
+			trailing = append(trailing, *commit)
+		}
+	}
+	return trailing, consumed, nil
+}
+
+func loadValidatedCompletionNotificationTx(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	parent domain.Session,
+	srcID string,
+) (*store.CommitInput, string, error) {
+	childID, _, _, ok := store.ParseCompletionSourceID(srcID)
+	if !ok {
+		return nil, "", nil
+	}
+	notifID, ok := store.SubagentNotificationSourceIDFromCompletion(srcID)
+	if !ok {
+		return nil, "", nil
+	}
+	notif, found, err := st.GetSubagentNotification(ctx, tx, parent.TenantID, parent.ID, notifID)
+	if err != nil || !found || !isMatchingCompletionNotif(parent, childID, notif) {
+		return nil, "", err
+	}
+	owned, err := childBelongsToParentTx(ctx, tx, st, parent, childID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !owned {
+		return nil, notif.SourceEventID, nil
+	}
+	return resolveCompletionCommitForParentTx(ctx, tx, st, parent, notif, childID, srcID)
+}
+
+func isMatchingCompletionNotif(parent domain.Session, childID public.SessionID, notif domain.SubagentNotification) bool {
+	return notif.TenantID == parent.TenantID &&
+		notif.ParentSessionID == parent.ID &&
+		notif.ChildSessionID == childID &&
+		notif.Kind == domain.SubagentNotificationKindCompleted
+}
+
+func childBelongsToParentTx(ctx context.Context, tx db.Tx, st *store.Store, parent domain.Session, childID public.SessionID) (bool, error) {
+	child, err := st.GetSession(ctx, tx, parent.TenantID, childID)
+	if turncontrol.MissingSession(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return child.ParentSessionID != nil && *child.ParentSessionID == parent.ID, nil
+}
+
+func decodeActionableCompletionCommit(notif domain.SubagentNotification) (store.CommitInput, bool) {
+	commit, steer, err := decodeSubagentNotificationCommit(notif)
+	if err != nil || !steer {
+		return store.CommitInput{}, false
+	}
+	return commit, true
+}
+
+func resolveCompletionCommitForParentTx(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	parent domain.Session,
+	notif domain.SubagentNotification,
+	childID public.SessionID,
+	srcID string,
+) (*store.CommitInput, string, error) {
+	commit, ok := decodeActionableCompletionCommit(notif)
+	if !ok {
+		return nil, notif.SourceEventID, nil
+	}
+	if !completionPayloadMatchesSource(commit, notif.SourceEventID, childID, srcID) {
+		return nil, "", nil
+	}
+	_, committed, err := st.FindInput(ctx, tx, parent.TenantID, parent.ID, commit.SourceEventID)
+	if err != nil {
+		return nil, "", err
+	}
+	if committed {
+		return nil, notif.SourceEventID, nil
+	}
+	return &commit, notif.SourceEventID, nil
+}
+
+func completionPayloadMatchesSource(commit store.CommitInput, notifSourceID string, childID public.SessionID, srcID string) bool {
+	comp, ok := commit.Payload.(domain.SubagentCompletedPayload)
+	if !ok || comp.SubagentID != childID {
+		return false
+	}
+	if meta, hasMeta := comp.ParseCompletionOccurrenceMeta(); hasMeta {
+		return meta.CompletionSourceID == srcID
+	}
+	derived, valid := store.CompletionSourceIDFromSubagentNotification(notifSourceID)
+	return valid && derived == srcID
+}
+
 func (t *turn) settleAwaitsTx(ctx context.Context, tx db.Tx, st *store.Store, current domain.Session, decisions []waitDecision) (int64, []store.PendingToolSettlement, error) {
+	return t.settleAwaitsWithNotificationTx(ctx, tx, st, current, decisions, "")
+}
+
+func (t *turn) settleAwaitsWithNotificationTx(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	current domain.Session,
+	decisions []waitDecision,
+	extraNotifSourceID string,
+) (int64, []store.PendingToolSettlement, error) {
 	settledAt, err := awaitClock(ctx, st, tx, t.now)
 	if err != nil {
 		return 0, nil, err
@@ -448,11 +559,67 @@ func (t *turn) settleAwaitsTx(ctx context.Context, tx db.Tx, st *store.Store, cu
 	for i, d := range decisions {
 		settlements[i] = store.PendingToolSettlement{ExpectedCall: d.call, Result: d.resultAt(settledAt), SettlementKind: domain.SettlementExecuted}
 	}
+	trailing, consumed, err := prepareCompletionNotificationsTx(ctx, tx, st, current, decisions)
+	if err != nil {
+		return 0, nil, err
+	}
+	extraCommit, consumed, err := t.prepareExtraSubagentNotificationTx(ctx, tx, st, current, extraNotifSourceID, consumed)
+	if err != nil {
+		return 0, nil, err
+	}
+	if extraCommit != nil {
+		trailing = append(trailing, *extraCommit)
+	}
 	group, err := st.SettlePendingTools(ctx, tx, store.SettlePendingToolsParams{
 		TenantID: current.TenantID, SessionID: current.ID, Fence: current.Fence(),
-		ExpectedMainTrackIndex: &current.MainTrackCommitIndex, Settlements: settlements, Now: settledAt,
+		ExpectedMainTrackIndex: &current.MainTrackCommitIndex, Settlements: settlements,
+		TrailingCommits: trailing, Now: settledAt,
 	})
-	return group.CommitIndex, settlements, err
+	if err != nil {
+		return 0, nil, err
+	}
+	for _, notifID := range consumed {
+		if delErr := st.DeleteSubagentNotification(ctx, tx, current.TenantID, current.ID, notifID); delErr != nil {
+			return 0, nil, delErr
+		}
+	}
+	return group.CommitIndex, settlements, nil
+}
+
+func (t *turn) prepareExtraSubagentNotificationTx(
+	ctx context.Context,
+	tx db.Tx,
+	st *store.Store,
+	current domain.Session,
+	extraNotifSourceID string,
+	consumed []string,
+) (*store.CommitInput, []string, error) {
+	if extraNotifSourceID == "" || slices.Contains(consumed, extraNotifSourceID) {
+		return nil, consumed, nil
+	}
+	notif, found, err := st.GetSubagentNotification(ctx, tx, current.TenantID, current.ID, extraNotifSourceID)
+	if err != nil || !found {
+		return nil, consumed, err
+	}
+	consumed = append(consumed, extraNotifSourceID)
+	_, committed, err := st.FindInput(ctx, tx, current.TenantID, current.ID, extraNotifSourceID)
+	if err != nil || committed {
+		return nil, consumed, err
+	}
+	commit, ok := decodeSubagentSteerCommit(notif)
+	if !ok {
+		return nil, consumed, nil
+	}
+	actionable, err := t.isSubagentNotificationStillActionable(ctx, tx, current, commit)
+	if err != nil || !actionable {
+		return nil, consumed, err
+	}
+	return &commit, consumed, nil
+}
+
+func decodeSubagentSteerCommit(notif domain.SubagentNotification) (store.CommitInput, bool) {
+	commit, steer, err := decodeSubagentNotificationCommit(notif)
+	return commit, err == nil && steer
 }
 
 func (t *turn) finishAwaits(ctx context.Context, decisions []waitDecision) {

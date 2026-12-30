@@ -58,11 +58,14 @@ type Config struct {
 
 // RegisterAndReadRequest registers a dynamic wait against one or more dynamic event identifiers.
 type RegisterAndReadRequest struct {
-	Wait             domain.EventWaitKey
-	EventIDs         []string
-	CompletionMinSeq map[string]int64
-	TimeoutAt        time.Time
-	EventDeadline    time.Time
+	Wait                domain.EventWaitKey
+	EventIDs            []string
+	CompletionMinSeq    map[string]int64
+	CompletionAfterSeq  map[string]int64
+	TimeoutAt           time.Time
+	EventDeadline       time.Time
+	AllowPartial        bool
+	DeferredCompletions map[string]bool
 }
 
 // OccurRequest records one external one-shot dynamic event occurrence and triggers bounded
@@ -119,10 +122,13 @@ type ResolveWaitEventRequest struct {
 
 // InspectForTimeoutRequest performs a locked current-state check before settling a wait timeout.
 type InspectForTimeoutRequest struct {
-	Wait             domain.EventWaitKey
-	EventIDs         []string
-	CompletionMinSeq map[string]int64
-	RequireListeners bool
+	Wait                domain.EventWaitKey
+	EventIDs            []string
+	CompletionMinSeq    map[string]int64
+	CompletionAfterSeq  map[string]int64
+	RequireListeners    bool
+	AllowPartial        bool
+	DeferredCompletions map[string]bool
 }
 
 // AgentEventBus coordinates dynamic event waits, external occurrences, and internal completion
@@ -211,8 +217,10 @@ func (b *AgentEventBus) RegisterAndReadBatch(ctx context.Context, requests []Reg
 	waits := make([]store.EventWaitParams, len(requests))
 	for i, req := range requests {
 		waits[i] = store.EventWaitParams{
-			Wait: req.Wait, EventIDs: req.EventIDs, CompletionMinSeq: req.CompletionMinSeq,
+			Wait: req.Wait, EventIDs: req.EventIDs,
+			CompletionMinSeq: req.CompletionMinSeq, CompletionAfterSeq: req.CompletionAfterSeq,
 			TimeoutAt: req.TimeoutAt, EventDeadline: b.resolveRegisterDeadline(req.EventDeadline, req.TimeoutAt),
+			AllowPartial: req.AllowPartial, DeferredCompletions: req.DeferredCompletions,
 		}
 	}
 	return b.resolveBatch(ctx, waits, true)
@@ -339,7 +347,9 @@ func (b *AgentEventBus) InspectForTimeoutBatch(ctx context.Context, requests []I
 	waits := make([]store.EventWaitParams, len(requests))
 	for i, req := range requests {
 		waits[i] = store.EventWaitParams{
-			Wait: req.Wait, EventIDs: req.EventIDs, CompletionMinSeq: req.CompletionMinSeq, RequireListeners: req.RequireListeners,
+			Wait: req.Wait, EventIDs: req.EventIDs, RequireListeners: req.RequireListeners,
+			CompletionMinSeq: req.CompletionMinSeq, CompletionAfterSeq: req.CompletionAfterSeq,
+			AllowPartial: req.AllowPartial, DeferredCompletions: req.DeferredCompletions,
 		}
 	}
 	return b.resolveBatch(ctx, waits, false)

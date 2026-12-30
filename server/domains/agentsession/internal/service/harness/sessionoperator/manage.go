@@ -2,6 +2,7 @@ package sessionoperator
 
 import (
 	"context"
+	"errors"
 	"time"
 	"uuid"
 
@@ -14,27 +15,65 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+const statusAdmitted = "admitted"
+
 // RevertConversation rewinds an idle owned conversation to TargetCommitIndex.
 func (s *Operator) RevertConversation(ctx context.Context, tenant, actor uuid.UUID, req op.RevertRequest) (op.Observation, error) {
-	id, err := authorizedSessionID(ctx, tenant, actor, req.ConversationID)
+	id, err := s.validateRevertRequest(ctx, tenant, actor, req)
 	if err != nil {
-		return op.Observation{}, err
-	}
-	if req.ExpectedRevertClock < 0 {
-		return op.Observation{}, turncontrol.Invalid("expected_revert_clock", apperr.ViolationMinValue, "revert clock must be non-negative")
-	}
-	if req.TargetCommitIndex <= 0 {
-		return op.Observation{}, turncontrol.Invalid("target_commit_index", apperr.ViolationMinValue, "target commit index must be positive")
-	}
-	if err = s.requireStorage(); err != nil {
 		return op.Observation{}, err
 	}
 	key := store.TurnKey{TenantID: tenant, SessionID: id}
 	if err = s.ensureQueueIdle(ctx, key); err != nil {
 		return op.Observation{}, err
 	}
+	updated, err := s.commitRevertTx(ctx, tenant, id, req)
+	if err != nil {
+		return op.Observation{}, controlError(err)
+	}
+	var resumeMsgID, resumeOutcome string
+	if req.Resume {
+		resumeMsgID = uuid.NewV7().String()
+		if resumeErr := s.resumeAfterRevert(ctx, key, actor, req.ConversationID, resumeMsgID, updated); resumeErr != nil {
+			return op.Observation{}, resumeErr
+		}
+		resumeOutcome = statusAdmitted
+	}
+	o := observer{svc: s, tenant: tenant, actor: actor}
+	snap, err := o.snapshot(ctx, key, req.ConversationID)
+	if err != nil {
+		msg := "conversation reverted, but post-revert state could not be read"
+		if resumeOutcome == statusAdmitted {
+			msg = "conversation reverted and resume admitted, but post-revert state could not be read"
+		}
+		return op.Observation{}, revertPostCommitError(err, updated.RevertClock, resumeMsgID, resumeOutcome, apperr.KindDependency, public.CodeStoreFailed, msg)
+	}
+	return snap, nil
+}
+
+func (s *Operator) validateRevertRequest(ctx context.Context, tenant, actor uuid.UUID, req op.RevertRequest) (public.SessionID, error) {
+	id, err := authorizedSessionID(ctx, tenant, actor, req.ConversationID)
+	if err != nil {
+		return public.SessionID{}, err
+	}
+	if req.ExpectedRevertClock < 0 {
+		return public.SessionID{}, turncontrol.Invalid("expected_revert_clock", apperr.ViolationMinValue, "revert clock must be non-negative")
+	}
+	if req.TargetCommitIndex <= 0 {
+		return public.SessionID{}, turncontrol.Invalid("target_commit_index", apperr.ViolationMinValue, "target commit index must be positive")
+	}
+	if err = s.requireStorage(); err != nil {
+		return public.SessionID{}, err
+	}
+	if req.Resume && (s.turns == nil || s.enqueue == nil) {
+		return public.SessionID{}, coordinationUnavailable()
+	}
+	return id, nil
+}
+
+func (s *Operator) commitRevertTx(ctx context.Context, tenant uuid.UUID, id public.SessionID, req op.RevertRequest) (domain.Session, error) {
 	var updated domain.Session
-	err = s.pool.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
+	err := s.pool.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 		current, readErr := s.store.GetSession(txCtx, tx, tenant, id)
 		if readErr != nil {
 			return readErr
@@ -56,21 +95,84 @@ func (s *Operator) RevertConversation(ctx context.Context, tenant, actor uuid.UU
 		})
 		return revErr
 	})
+	return updated, err
+}
+
+func (s *Operator) resumeAfterRevert(
+	ctx context.Context,
+	key store.TurnKey,
+	actor uuid.UUID,
+	conversation string,
+	resumeMsgID string,
+	updated domain.Session,
+) error {
+	cmd, err := newSubmission(resumeMsgID, updated.TurnClock, &op.ResumeCommand{})
 	if err != nil {
-		return op.Observation{}, controlError(err)
+		return revertPostCommitError(err, updated.RevertClock, resumeMsgID, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
 	}
-	if req.Resume && s.turns != nil && s.enqueue != nil {
-		_, _ = s.SubmitControl(ctx, op.Submission{
-			TenantID:          tenant,
-			ActorID:           actor,
-			ConversationID:    req.ConversationID,
-			MessageID:         uuid.NewV7().String(),
-			ExpectedTurnClock: updated.TurnClock,
-			Action:            &op.ResumeCommand{},
-		})
+	revision := updated.RevertClock
+	cmd.managedRevertClock = &revision
+	if err = cmd.encodeInput(turncontrol.Input{Command: cmd.command}); err != nil {
+		return revertPostCommitError(err, updated.RevertClock, resumeMsgID, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
 	}
-	o := observer{svc: s, tenant: tenant, actor: actor}
-	return o.snapshot(ctx, key, req.ConversationID)
+	convUUID, _ := uuid.Parse(conversation)
+	wake, err := s.admit(ctx, key, actor, convUUID, cmd)
+	if err != nil {
+		mapped := controlError(err)
+		if isDefiniteRejection(mapped) {
+			return revertPostCommitError(mapped, updated.RevertClock, resumeMsgID, "rejected", apperr.KindConflict, public.CodeClockConflict, "conversation reverted, but resume was rejected")
+		}
+		return revertPostCommitError(mapped, updated.RevertClock, resumeMsgID, "unknown", apperr.KindDependency, public.CodeStoreFailed, "conversation reverted, but resume outcome is unknown")
+	}
+	if wake {
+		if wakeErr := turncontrol.Wake(ctx, s.enqueue, key, cmd.reason); wakeErr != nil {
+			return revertPostCommitError(wakeErr, updated.RevertClock, resumeMsgID, "unknown", apperr.KindDependency, public.CodeWakeupEnqueueFailed, "conversation reverted, but resume wake failed")
+		}
+	}
+	return nil
+}
+
+func isDefiniteRejection(err error) bool {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	if !ok {
+		return false
+	}
+	switch ae.Kind {
+	case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied,
+		apperr.KindPrecondition, apperr.KindResourceExhausted, apperr.KindNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+func revertPostCommitError(
+	err error,
+	revertClock int64,
+	resumeMsgID string,
+	resumeOutcome string,
+	fallbackKind apperr.Kind,
+	fallbackCode string,
+	msg string,
+) error {
+	var base *apperr.Error
+	if ae, ok := errors.AsType[*apperr.Error](err); ok {
+		cp := *ae
+		cp.Message = msg
+		cp.Retryable = false
+		cp.RetryAfter = 0
+		base = &cp
+	} else {
+		base = apperr.Wrap(err, fallbackKind, fallbackCode, msg).WithRetryable(false)
+	}
+	out := base.WithField("revert_committed", true).WithField("revert_clock", revertClock)
+	if resumeMsgID != "" {
+		out = out.WithField("resume_message_id", resumeMsgID)
+	}
+	if resumeOutcome != "" {
+		out = out.WithField("resume_outcome", resumeOutcome)
+	}
+	return out
 }
 
 // ForkConversation clones an idle owned conversation prefix into a new independent conversation.

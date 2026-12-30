@@ -226,3 +226,42 @@ func TestWaitBatchResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockedRegistrationKeepsReadyTargetsAndIndependentTimers(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	ids := []string{"blocked", "ready", "lagging"}
+	waits := []pendingWait{
+		{call: domain.PendingToolCall{InstanceID: "dynamic", TimeoutAt: &now}, meta: domain.AwaitMeta{EventIDs: ids}},
+		{call: domain.PendingToolCall{InstanceID: "timer", TimeoutAt: &now}},
+	}
+	if err := bindWaitEvents([]*pendingWait{&waits[0]}, []domain.EventResolution{{Unconfirmed: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if !waits[0].deferred {
+		t.Fatal("unconfirmed resolution did not mark wait as deferred")
+	}
+	if got := resolveWaitResults(waits, -1, now); len(got) != 1 || got[0].call.InstanceID != "timer" {
+		t.Fatalf("only the independent timer can time out: %+v", got)
+	}
+	sibling := pendingWait{
+		call:  domain.PendingToolCall{InstanceID: "sibling", TimeoutAt: &now},
+		meta:  domain.AwaitMeta{EventIDs: []string{"ready"}},
+		event: &domain.DynamicEvent{EventID: "ready", OccurredAt: &now, Payload: []byte(`{}`)},
+	}
+	withHit := []pendingWait{waits[0], sibling}
+	got := resolveWaitResults(withHit, -1, now.Add(time.Minute))
+	if len(got) != 2 {
+		t.Fatalf("expected both waits settled when sibling hits: %+v", got)
+	}
+	var out struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(got[0].resultAt(now.Add(time.Minute)).Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != "interrupted" || out.Reason != "sibling_event_triggered" {
+		t.Fatalf("deferred wait past deadline must be interrupted by sibling, got %+v", out)
+	}
+}

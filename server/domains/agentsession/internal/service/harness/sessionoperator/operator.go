@@ -39,6 +39,7 @@ type Operator struct {
 	providers          managedProviderService
 	mcp                mcppub.Service
 	events             *eventbus.AgentEventBus
+	completionStore    *store.Store
 	authorizeAwait     func(context.Context, uuid.UUID, public.SessionID, []eventbuspub.DynamicEventID) error
 	now                func() time.Time
 	checkBinding       func(context.Context, workspace.WorkspaceID) error
@@ -84,6 +85,13 @@ func (s *Operator) WithEventAwait(
 	s.events = events
 	s.authorizeAwait = authorize
 	s.now = now
+	return s
+}
+
+// WithCompletionReadStore attaches a store clone enabled for completion watermark
+// reconciliation without granting worker turn execution authority to Operator.
+func (s *Operator) WithCompletionReadStore(st *store.Store) *Operator {
+	s.completionStore = st
 	return s
 }
 
@@ -271,8 +279,7 @@ func (s *Operator) checkStopParkedTurnTarget(ctx context.Context, r db.Reader, c
 	if err != nil {
 		return store.TurnCancelAuth{}, err
 	}
-	safe := state.AtSafePoint()
-	if safe.Stage != domain.StateStageAwaitPending || len(safe.PendingCalls) == 0 {
+	if !turncontrol.HasParkedAwait(state) {
 		return store.TurnCancelAuth{}, turncontrol.Conflict()
 	}
 	return store.TurnCancelAuth{

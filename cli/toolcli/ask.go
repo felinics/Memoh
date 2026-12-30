@@ -31,14 +31,15 @@ const (
 		"       memoh ask wait <id>\n" +
 		"       memoh ask get (<id> | <child>:<id>)\n" +
 		"       memoh ask list [--agent <child>] [--after <id>]\n" +
-		"       memoh ask answer <child>:<id> (--json <AskResponse> | --file <PATH>) [--expected-revert-clock <N>]\n"
+		"       memoh ask answer <child>:<id> [--message-id <UUID>] (--json <AskResponse> | --file <PATH>) [--expected-revert-clock <N>]\n"
 	askHelp = askUsage +
 		"AskForm fields: {\"questions\":[{\"id\":\"q1\",\"header\":\"Topic\",\"question\":\"Continue?\"," +
 		"\"options\":[{\"label\":\"Yes\",\"description\":\"Proceed\"}],\"isMultiSelect\":false,\"isSecret\":false}]}\n" +
 		"Snake-case aliases `is_multi_select` and `is_secret` are also accepted.\n" +
 		`Example AskForm: {"questions":[{"id":"q1","question":"Continue?"}]}` + "\n" +
 		`Example AskResponse: {"answers":{"q1":{"answers":["Yes"],"user_note":"Proceed"}}}` + "\n" +
-		"Omit --message-id to auto-generate a UUIDv7, or reuse the original UUID and form to reconcile an uncertain outcome.\n" +
+		"Omit --message-id to auto-generate a UUIDv7, or reuse the original UUID and payload to reconcile an uncertain outcome.\n" +
+		"ask answer returns an admission receipt (`status: \"admitted\"`) once queued, not proof that the child has committed it; run `memoh ask get <child>:<id>` to confirm `answered` status.\n" +
 		"Pass --wait on create, run `memoh ask wait <id>`, or pass the returned `resolved_event_id` to `await_event` to wait until the user answers. Secret answers are redacted.\n"
 )
 
@@ -490,6 +491,9 @@ func positiveID(raw string) int64 {
 // Project only validated receipt fields. In particular, never serialize a
 // domain response or treat an arbitrary status string as safe terminal text.
 func askOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bool) {
+	if req.Action == askAnswer {
+		return askAnswerOutput(req, result)
+	}
 	if result.RevertClock < 0 || len(result.Items) > 32 {
 		return nil, false
 	}
@@ -514,31 +518,33 @@ func askOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bo
 			AnsweredAt:      item.AnsweredAt,
 		})
 	}
-	if req.Action == askAnswer {
-		if len(items) != 1 || result.ConversationID == "" {
-			return nil, false
-		}
-		b, err := json.Marshal(struct {
-			Status          string `json:"status"`
-			ConversationID  string `json:"conversation_id"`
-			AskID           string `json:"ask_id"`
-			MessageID       string `json:"message_id,omitzero"`
-			ResolvedEventID string `json:"resolved_event_id,omitzero"`
-			RevertClock     int64  `json:"revert_clock"`
-		}{
-			Status:          "admitted",
-			ConversationID:  result.ConversationID,
-			AskID:           items[0].AskID,
-			MessageID:       result.AnsweredMessageID,
-			ResolvedEventID: items[0].ResolvedEventID,
-			RevertClock:     result.RevertClock,
-		})
-		return b, err == nil && len(b) < toolipc.MaxStream
-	}
 	if req.Action != list {
 		return askSingleOutput(req, result, items, last)
 	}
 	return askPage(result, items, last)
+}
+
+func askAnswerOutput(req op.ManagedAskRequest, result op.ManagedAskResult) ([]byte, bool) {
+	adm := result.Admission
+	if adm == nil || adm.ConversationID == "" || adm.AskID != req.AskID || adm.RevertClock < 0 || len(result.Items) != 0 {
+		return nil, false
+	}
+	b, err := json.Marshal(struct {
+		Status          string `json:"status"`
+		ConversationID  string `json:"conversation_id"`
+		AskID           string `json:"ask_id"`
+		MessageID       string `json:"message_id,omitzero"`
+		ResolvedEventID string `json:"resolved_event_id,omitzero"`
+		RevertClock     int64  `json:"revert_clock"`
+	}{
+		Status:          "admitted",
+		ConversationID:  adm.ConversationID,
+		AskID:           strconv.FormatInt(adm.AskID, 10),
+		MessageID:       adm.MessageID,
+		ResolvedEventID: adm.ResolvedEventID,
+		RevertClock:     adm.RevertClock,
+	})
+	return b, err == nil && len(b) < toolipc.MaxStream
 }
 
 func askSingleOutput(req op.ManagedAskRequest, result op.ManagedAskResult, items []askItem, last int64) ([]byte, bool) {

@@ -251,35 +251,15 @@ func deliverAwaitTimeoutOrEvent(
 	}
 	isDynamic := len(meta.EventIDs) > 0
 	if isDynamic {
-		if !events.DynamicEnabled() {
-			return eventbus.ErrDynamicEventsDisabled
+		ev, occurred, err := inspectDynamicAwaitForTimeout(ctx, pool, st, events, req, call, meta.EventIDs)
+		if err != nil {
+			return err
 		}
-		completionMinSeq, seqErr := loadCompletionMinSeq(ctx, pool, st, req.TenantID, meta.EventIDs)
-		if seqErr != nil {
-			return seqErr
-		}
-		evCtx, cancel := context.WithTimeout(ctx, DefaultAwaitScannerOpTimeout)
-		res, inspErr := events.InspectForTimeout(evCtx, eventbus.InspectForTimeoutRequest{
-			Wait: domain.EventWaitKey{
-				TenantID:   req.TenantID,
-				SessionID:  req.SessionID,
-				InstanceID: call.InstanceID,
-			},
-			EventIDs:         meta.EventIDs,
-			CompletionMinSeq: completionMinSeq,
-			RequireListeners: true,
-		})
-		cancel()
-		if inspErr != nil {
-			// Fail-closed in River without inserting a stuck Redis control so
-			// StopTurn and new user messages on the same session remain unblocked.
-			return inspErr
-		}
-		if res.Occurred && res.Event != nil {
+		if occurred {
 			return delivery.DeliverEventReady(ctx, key, turncontrol.EventReadyControl{
 				InstanceID:         call.InstanceID,
-				EventID:            res.Event.EventID,
-				CompletionSourceID: res.Event.CompletionSourceID,
+				EventID:            ev.EventID,
+				CompletionSourceID: ev.CompletionSourceID,
 			})
 		}
 	}
@@ -287,6 +267,55 @@ func deliverAwaitTimeoutOrEvent(
 		InstanceID: call.InstanceID,
 		Dynamic:    isDynamic,
 	})
+}
+
+func inspectDynamicAwaitForTimeout(
+	ctx context.Context,
+	pool db.TenantTransactor,
+	st *store.Store,
+	events *eventbus.AgentEventBus,
+	req domain.AwaitTimeoutRequest,
+	call domain.PendingToolCall,
+	eventIDs []string,
+) (domain.DynamicEvent, bool, error) {
+	if !events.DynamicEnabled() {
+		return domain.DynamicEvent{}, false, eventbus.ErrDynamicEventsDisabled
+	}
+	marks, err := eventbus.ReadCompletionWatermarks(ctx, pool, st, req.TenantID, eventIDs, nil)
+	if err != nil {
+		return domain.DynamicEvent{}, false, err
+	}
+	evCtx, cancel := context.WithTimeout(ctx, DefaultAwaitScannerOpTimeout)
+	res, inspErr := events.InspectForTimeout(evCtx, eventbus.InspectForTimeoutRequest{
+		Wait: domain.EventWaitKey{
+			TenantID:   req.TenantID,
+			SessionID:  req.SessionID,
+			InstanceID: call.InstanceID,
+		},
+		EventIDs:            eventIDs,
+		AllowPartial:        true,
+		DeferredCompletions: marks.Deferred(),
+		CompletionMinSeq:    marks.MinSeq,
+		RequireListeners:    true,
+	})
+	cancel()
+	if inspErr != nil {
+		// Fail-closed in River without inserting a stuck Redis control so
+		// StopTurn and new user messages on the same session remain unblocked.
+		return domain.DynamicEvent{}, false, inspErr
+	}
+	if res.Occurred && res.Event != nil {
+		return *res.Event, true, nil
+	}
+	if !res.Unconfirmed && marks.Ready() {
+		return domain.DynamicEvent{}, false, nil
+	}
+	if !marks.Ready() {
+		if recErr := eventbus.ReconcileCompletionWatermarks(ctx, pool, st, req.TenantID, marks); recErr != nil && !errors.Is(recErr, store.ErrProjectionBehind) {
+			return domain.DynamicEvent{}, false, recErr
+		}
+	}
+	return domain.DynamicEvent{}, false, store.ErrProjectionBehind
 }
 
 // NewAwaitTimeoutScanner constructs the primary-PG overdue await fallback scanner.

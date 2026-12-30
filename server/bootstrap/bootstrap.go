@@ -86,11 +86,14 @@ type InfraDeps struct {
 	Notifications      *notifications.Config
 	Workspace          *workspace.Config
 	AgentWakeup        *agentsession.WakeupConfig
-	AgentEventsPool    *db.Pool
 	DisableAgentWakeup bool
 	MeterProvider      metric.MeterProvider
 	TracerProvider     trace.TracerProvider
 	Now                func() time.Time
+
+	// The combined host shares the agent worker's preflighted pool and wait policy.
+	AgentEventsPool       *db.Pool
+	AcceptNewDynamicWaits *bool
 }
 
 // CoreRuntime exposes constructed OSS core modules and infrastructure ports to overlay extensions.

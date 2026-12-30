@@ -4426,7 +4426,6 @@ SET completion_reset_pending = true,
     updated_at = $1
 WHERE tenant_id = $2
   AND id = $3
-  AND completion_seq > 0
   AND NOT completion_reset_pending
 `
 

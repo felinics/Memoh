@@ -144,6 +144,24 @@ func isParkableAwaitState(state domain.AgentState) bool {
 
 func (t *turn) advanceAwaitPending(ctx context.Context, calls []domain.PendingToolCall) error {
 	decisions, err := t.resolveAwaits(ctx, calls, nil, -1)
+	if errors.Is(err, store.ErrProjectionBehind) {
+		// The target may be finishing its preceding turn. Give its owner a
+		// chance to commit before spending the one recovery handoff. Never
+		// hold a database connection or mask a stop during the retry.
+		retry, cancel := context.WithTimeout(ctx, busySnoozeDelay)
+		waitErr := t.waitForSteer(retry)
+		cancel()
+		if errors.Is(waitErr, domain.ErrDispatchYielded) {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.Is(waitErr, context.DeadlineExceeded) {
+			return waitErr
+		}
+		decisions, err = t.resolveAwaits(ctx, calls, nil, -1)
+	}
 	if err != nil {
 		return handoff{err}
 	}
@@ -170,6 +188,9 @@ func (t *turn) driveControlOrRecovery(
 	if !eligible && !t.recovering {
 		return false, nil
 	}
+	if eligible && t.closeChildBeforeMaintenance(view, state, view.Pending[idx]) {
+		return false, nil
+	}
 	// A separate control machine or a recovery resume can change the head.
 	t.completedSuccessAt = 0
 	if inv, ok := machine.(cacheInvalidator); ok {
@@ -186,6 +207,17 @@ func (t *turn) driveControlOrRecovery(
 	}
 	t.recovering = false
 	return true, nil
+}
+
+// Close a child before independent maintenance can move the notification
+// source. A root keeps its owner so a concurrent stop can still bind to it.
+func (t *turn) closeChildBeforeMaintenance(view store.TurnSnapshot, state domain.AgentState, control store.TurnControl) bool {
+	if t.session.ParentSessionID == nil || view.MessageID == "" || !turncontrol.Completed(state) {
+		return false
+	}
+	in, _, err := turncontrol.DecodeTurnControl(control)
+	return err == nil && in.Command != nil && !joinsTurn(*in.Command) &&
+		(in.Command.Kind == turncontrol.CommandConfig || in.Command.Kind == turncontrol.CommandCompact)
 }
 
 func (t *turn) driveStep(

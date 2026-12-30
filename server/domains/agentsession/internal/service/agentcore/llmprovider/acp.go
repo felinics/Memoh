@@ -111,15 +111,12 @@ func (r *Provider) compactACP(ctx context.Context, current *agentcore.Snapshot, 
 	if cont.LastDispatchedCommitIndex != nil && *cont.LastDispatchedCommitIndex > dispatched {
 		dispatched = *cont.LastDispatchedCommitIndex
 	}
-	payloads := []domain.CommitPayload{
-		domain.ContinuationACPPayload{
-			ProviderID:                current.Settings.ProviderID,
-			ExternalSessionID:         extSessionID,
-			Cwd:                       current.Settings.Cwd,
-			LastDispatchedCommitIndex: &dispatched,
-		},
-		decision,
-	}
+	payloads := compactionPayloads(current.State, domain.ContinuationACPPayload{
+		ProviderID:                current.Settings.ProviderID,
+		ExternalSessionID:         extSessionID,
+		Cwd:                       current.Settings.Cwd,
+		LastDispatchedCommitIndex: &dispatched,
+	}, decision)
 	r.InvalidateCache()
 	return current.Append(ctx, commitInputs(payloads), nil)
 }

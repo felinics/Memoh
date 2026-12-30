@@ -2742,18 +2742,19 @@ func TestPrimarySystemOriginTurnClockAndCompletionIntentsPostgres18(t *testing.T
 		t.Fatalf("system_origin_turn_clock matrix failed: %v", err)
 	}
 
-	// The sequence is the length of the completion/reset prefix. Recovery and
-	// duplicate source IDs contribute no operation to that prefix.
+	// The sequence is the length of the completion/reset prefix. Recovery,
+	// open-turn terminals before close, and duplicate source IDs contribute no
+	// operation to that prefix.
 	if err := pools.Worker.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
 		sess, readErr := st.GetSession(txCtx, tx, tenantA, sessionID)
 		if readErr != nil {
 			return readErr
 		}
 		var seq int64
-		commit := func(source string, payload domain.CommitPayload, op domain.CompletionOperation, duplicate bool) {
+		commit := func(source string, payload domain.CommitPayload, op domain.CompletionOperation, duplicate, closeTurn bool) {
 			t.Helper()
 			r, err := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
-				TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), Now: now,
+				TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), CloseTurn: closeTurn, Now: now,
 				Commits: []store.CommitInput{{SourceEventID: source, Payload: payload}},
 			})
 			if err != nil || r.AlreadyCommitted != duplicate {
@@ -2769,16 +2770,32 @@ func TestPrimarySystemOriginTurnClockAndCompletionIntentsPostgres18(t *testing.T
 			}
 			if s, err := st.GetSession(txCtx, tx, tenantA, sessionID); err != nil || s.CompletionSeq != seq {
 				t.Fatalf("%q: watermark=%d, want %d, err=%v", source, s.CompletionSeq, seq, err)
+			} else {
+				sess = s
 			}
 		}
 		recovery := domain.ResumePayload{Reason: domain.ResumeReasonRecovery}
-		commit("", domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}, "", false)
-		commit("u-1", domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "hello"}}}, "", false)
-		commit("rec-before-complete", recovery, "", false)
-		commit("done-1", domain.CompletedSuccessPayload{}, domain.CompletionOpComplete, false)
-		commit("done-1", domain.CompletedSuccessPayload{}, "", true)
-		commit("resume-user-1", domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}, domain.CompletionOpReset, false)
-		commit("rec-in-cycle-2", recovery, "", false)
+		commit("", domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}, "", false, false)
+		commit("u-1", domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "hello"}}}, "", false, false)
+		commit("rec-before-complete", recovery, "", false, false)
+		commit("done-1", domain.CompletedSuccessPayload{}, "", false, false)
+		commit("done-1", domain.CompletedSuccessPayload{}, "", true, false)
+		if !sess.CompletionResetPending {
+			t.Fatal("open-turn terminal must defer completion publication until turn close")
+		}
+		stopped, err := st.StopTurnLocked(txCtx, tx, sess, now)
+		if err != nil || stopped.CompletionSeq != 1 || stopped.CompletionResetPending {
+			t.Fatalf("StopTurnLocked after deferred terminal = (%+v, %v), want seq=1 reset_pending=false", stopped, err)
+		}
+		seq = 1
+		sess, err = st.BeginTurn(txCtx, tx, store.BeginTurnParams{
+			TenantID: tenantA, SessionID: sessionID, TurnOpenMode: store.TurnOpenModeUser, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		commit("resume-user-1", domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}, domain.CompletionOpReset, false, false)
+		commit("rec-in-cycle-2", recovery, "", false, false)
 		i1, ok1, err := st.GetEarliestCompletionIntent(txCtx, tx, tenantA, sessionID)
 		if err != nil || !ok1 || i1.Seq != 1 || i1.Operation != domain.CompletionOpComplete || i1.SourceEventID == "" {
 			t.Fatalf("earliest intent = (%+v, %t, %v), want seq=1 complete", i1, ok1, err)
@@ -2792,9 +2809,9 @@ func TestPrimarySystemOriginTurnClockAndCompletionIntentsPostgres18(t *testing.T
 			t.Fatalf("second intent = (%+v, %t, %v), want seq=2 reset", i2, ok2, err)
 		}
 
-		commit("done-2", domain.CompletedSuccessPayload{}, domain.CompletionOpComplete, false)
+		commit("done-2", domain.CompletedSuccessPayload{}, domain.CompletionOpComplete, false, true)
 		revSess, err := st.RevertTo(txCtx, tx, store.RevertToParams{
-			TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), TargetCommitIndex: 1, Now: now,
+			TenantID: tenantA, SessionID: sessionID, Fence: sess.Fence(), TargetCommitIndex: 1, AllowClosedTurn: true, Now: now,
 		})
 		if err != nil || revSess.CompletionSeq != 4 || revSess.SystemOriginTurnClock != nil {
 			t.Fatalf("RevertTo(1) = (seq=%d origin=%v err=%v), want seq=4 origin=nil", revSess.CompletionSeq, revSess.SystemOriginTurnClock, err)
@@ -2961,14 +2978,18 @@ func TestCompletionIntentsDisabledByDefaultAndTransparentCompactionPostgres18(t 
 		}
 		resDone, err := enabledStore.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID: tenantComp, SessionID: sessComp, Fence: turn.Fence(),
-			Commits: []store.CommitInput{{SourceEventID: "done-comp-1", Payload: domain.CompletedSuccessPayload{}}},
-			Now:     now,
+			CloseTurn: true,
+			Commits:   []store.CommitInput{{SourceEventID: "done-comp-1", Payload: domain.CompletedSuccessPayload{}}},
+			Now:       now,
 		})
 		if err != nil || len(resDone.CompletionIntents) != 1 || resDone.CompletionIntents[0].Seq != 1 || resDone.CompletionIntents[0].Operation != domain.CompletionOpComplete {
 			t.Fatalf("initial Completed.Success = (%+v, %v), want seq=1 complete", resDone.CompletionIntents, err)
 		}
 		if _, ackErr := enabledStore.AckCompletionIntent(txCtx, tx, tenantComp, sessComp, 1); ackErr != nil {
 			return ackErr
+		}
+		if turn, err = enabledStore.BeginTurn(txCtx, tx, store.BeginTurnParams{TenantID: tenantComp, SessionID: sessComp, Now: now}); err != nil {
+			return err
 		}
 
 		// Configure(resume=false) writing a transparent CompactionSwitchRepairPayload (CommitTypeCompactionPoint) MUST NOT emit Reset.

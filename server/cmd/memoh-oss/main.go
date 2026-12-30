@@ -420,7 +420,7 @@ func serveOSSRuntime(ctx context.Context, stopSignals func(), cfg bootstrap.Stan
 	cfg.Worker.MeterProvider = deps.mp
 	cfg.Worker.TracerProvider = deps.tp
 	apiCfg := cfg.ToAPIConfig()
-	asm, err := assembleOSSAPIAssembly(cfg, logger, deps)
+	asm, err := bootstrap.AssembleStandalone(cfg, buildOSSAPIInfraDeps(cfg, logger, deps))
 	if err != nil {
 		return err
 	}
@@ -572,32 +572,32 @@ func runOSSServers(
 	return errors.Join(httpErr, workerStopErr)
 }
 
-func assembleOSSAPIAssembly(
+func buildOSSAPIInfraDeps(
 	cfg bootstrap.StandaloneConfig,
 	logger *slog.Logger,
 	deps *ossRuntimeDeps,
-) (*bootstrap.Assembly, error) {
+) bootstrap.InfraDeps {
 	wakeup := cfg.AgentWorker.WakeupConfig()
-	return bootstrap.AssembleStandalone(
-		cfg,
-		bootstrap.InfraDeps{
-			Pool:               deps.pool,
-			WorkerPool:         deps.workerPool,
-			SystemReader:       deps.systemReader(),
-			Redis:              deps.redisClient,
-			Enqueuer:           deps.enqueuer,
-			Logger:             logger,
-			ReadyChecks:        deps.readyChecks,
-			Env:                cfg.Env,
-			Security:           &cfg.Security,
-			Worker:             &cfg.Worker,
-			AgentWakeup:        &wakeup,
-			DisableAgentWakeup: !cfg.AgentWorker.Enabled,
-			Events:             &cfg.Events,
-			MeterProvider:      deps.mp,
-			TracerProvider:     deps.tp,
-		},
-	)
+	return bootstrap.InfraDeps{
+		Pool:               deps.pool,
+		WorkerPool:         deps.workerPool,
+		SystemReader:       deps.systemReader(),
+		Redis:              deps.redisClient,
+		Enqueuer:           deps.enqueuer,
+		Logger:             logger,
+		ReadyChecks:        deps.readyChecks,
+		Env:                cfg.Env,
+		Security:           &cfg.Security,
+		Worker:             &cfg.Worker,
+		AgentWakeup:        &wakeup,
+		DisableAgentWakeup: !cfg.AgentWorker.Enabled,
+		Events:             &cfg.Events,
+		MeterProvider:      deps.mp,
+		TracerProvider:     deps.tp,
+
+		AgentEventsPool:       deps.agentEventsPool,
+		AcceptNewDynamicWaits: cfg.AgentEvents.AcceptNewDynamicWaits,
+	}
 }
 
 func buildOSSWorkerInfraDeps(

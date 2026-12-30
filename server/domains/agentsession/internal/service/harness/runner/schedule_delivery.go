@@ -43,27 +43,9 @@ func hasOrdinaryPendingTool(calls []domain.PendingToolCall) bool {
 	})
 }
 
-func (t *turn) startScheduleDelivery(ctx context.Context, head store.TurnControl, ctrl turncontrol.ScheduleDeliveryControl) (bool, error) {
-	baseline, sess, _, err := t.loadSystemControlBaseline(ctx)
-	if err != nil {
+func (t *turn) startScheduleDelivery(ctx context.Context, head store.TurnControl, ctrl turncontrol.ScheduleDeliveryControl, baseline store.SessionBaseline) (bool, error) {
+	if running, err := t.verifySystemStart(ctx); !running {
 		return false, err
-	}
-	if !baseline.Exists {
-		return false, t.retireSystemHead(ctx, baseline, head, false, false)
-	}
-	// Redis may have lost the current message while a customer turn is still
-	// open in PostgreSQL. Yield the head for redelivery, not immediate handoff.
-	if customerTurnOpen(sess) {
-		return false, t.retireSystemHead(ctx, baseline, head, true, false)
-	}
-	t.session = sess
-	if t.turns != nil {
-		if err = t.turns.VerifyRunning(ctx, t.lease); errors.Is(err, context.Canceled) {
-			return false, t.resumeParkedCancel(ctx)
-		}
-		if err != nil {
-			return false, err
-		}
 	}
 	settledWaits, err := t.commitScheduleDeliveryStartTx(ctx, baseline, ctrl)
 	if errors.Is(err, errScheduleDeferred) {
@@ -84,11 +66,10 @@ func (t *turn) commitScheduleDeliveryStartTx(
 	key := t.lease.TurnKey
 	var settledWaits []domain.PendingToolCall
 	err := t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		locked, lockErr := t.store.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+		locked, lockErr := t.lockOpeningSession(txCtx, tx, baseline)
 		if lockErr != nil {
 			return lockErr
 		}
-		t.recordBaseline(locked.Session)
 		var applyErr error
 		settledWaits, applyErr = t.commitScheduleDeliveryLocked(txCtx, tx, locked, baseline, ctrl)
 		return applyErr

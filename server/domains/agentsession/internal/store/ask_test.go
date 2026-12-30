@@ -58,7 +58,7 @@ func TestNewAskBudgetCountsAnsweredFormsButAllowsAnswersAndRetries(t *testing.T)
 	_, err = encodeNewAsk(snap, form)
 	_ = apperrtest.RequireError(t, err, apperr.KindResourceExhausted, public.CodeToolLimit)
 	if !matchesAnswerSource(&domain.CommitRecord{CommitIndex: 201, Payload: event},
-		&domain.CommitRecord{CommitIndex: 201, Payload: snap}, &cmd) {
+		&domain.CommitRecord{CommitIndex: 201, Payload: snap}, &cmd, true) {
 		t.Fatal("a full snapshot must still identify the accepted answer")
 	}
 }
@@ -89,8 +89,13 @@ func TestAnswerSourceRequiresPairedSnapshotAndOriginalClocks(t *testing.T) {
 	}
 	input := &domain.CommitRecord{CommitIndex: 8, PartIndex: 1, Payload: event}
 	snapshot := &domain.CommitRecord{CommitIndex: 8, Payload: stored}
-	if !matchesAnswerSource(input, snapshot, &cmd) {
+	if !matchesAnswerSource(input, snapshot, &cmd, true) {
 		t.Fatal("original answer did not match its snapshot")
+	}
+	laterClock := cmd
+	laterClock.ExpectedTurnClock++
+	if !matchesAnswerSource(input, snapshot, &laterClock, false) {
+		t.Fatal("implicit-clock retry did not match its committed snapshot")
 	}
 	for _, change := range []func(*op.AnswerCommand){
 		func(c *op.AnswerCommand) { c.ExpectedTurnClock++ },
@@ -100,12 +105,23 @@ func TestAnswerSourceRequiresPairedSnapshotAndOriginalClocks(t *testing.T) {
 	} {
 		other := cmd
 		change(&other)
-		if matchesAnswerSource(input, snapshot, &other) {
+		if matchesAnswerSource(input, snapshot, &other, true) {
 			t.Fatalf("changed submission matched: %+v", other)
 		}
 	}
+	for _, change := range []func(*op.AnswerCommand){
+		func(c *op.AnswerCommand) { c.ExpectedRevertClock++ },
+		func(c *op.AnswerCommand) { c.AskID++ },
+		func(c *op.AnswerCommand) { c.Response = op.AskResponse{} },
+	} {
+		other := laterClock
+		change(&other)
+		if matchesAnswerSource(input, snapshot, &other, false) {
+			t.Fatalf("changed implicit-clock retry matched: %+v", other)
+		}
+	}
 	snapshot.CommitIndex++
-	if matchesAnswerSource(input, snapshot, &cmd) {
+	if matchesAnswerSource(input, snapshot, &cmd, true) || matchesAnswerSource(input, snapshot, &laterClock, false) {
 		t.Fatal("a later snapshot cannot prove the original answer's identity")
 	}
 }

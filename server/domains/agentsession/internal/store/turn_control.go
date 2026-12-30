@@ -694,6 +694,10 @@ type deferrableSystemPayload struct {
 		ScheduleID string `json:"schedule_id"`
 		FireSeq    int64  `json:"fire_seq"`
 	} `json:"schedule_delivery"`
+	SubagentNotification *struct {
+		SourceEventID string `json:"source_event_id"`
+		Kind          string `json:"kind"`
+	} `json:"subagent_notification"`
 }
 
 func (c TurnControl) identity() (string, string) {
@@ -1189,6 +1193,8 @@ func isDeferrableSystemControl(c TurnControl, retryTimer bool) bool {
 		return isDeferrableAwaitTimeout(c.MessageID, env.System, retryTimer)
 	case "schedule_delivery":
 		return isDeferrableScheduleDelivery(c.MessageID, env.System)
+	case "subagent_notification":
+		return isDeferrableSubagentNotification(c.MessageID, env.System)
 	default:
 		return false
 	}
@@ -1198,7 +1204,7 @@ func isDeferrableEventReady(id string, sys *deferrableSystemPayload) bool {
 	if !strings.HasPrefix(id, internalEventIDPrefix) || len(id) <= len(internalEventIDPrefix) {
 		return false
 	}
-	if sys.EventReady == nil || sys.AwaitTimeout != nil || sys.ScheduleDelivery != nil {
+	if sys.EventReady == nil || sys.AwaitTimeout != nil || sys.ScheduleDelivery != nil || sys.SubagentNotification != nil {
 		return false
 	}
 	return isNonBlankControlToken(sys.EventReady.InstanceID) && isNonBlankControlToken(sys.EventReady.EventID)
@@ -1208,7 +1214,7 @@ func isDeferrableAwaitTimeout(id string, sys *deferrableSystemPayload, retryTime
 	if !strings.HasPrefix(id, internalTimeoutIDPrefix) || len(id) <= len(internalTimeoutIDPrefix) {
 		return false
 	}
-	if sys.AwaitTimeout == nil || sys.EventReady != nil || sys.ScheduleDelivery != nil {
+	if sys.AwaitTimeout == nil || sys.EventReady != nil || sys.ScheduleDelivery != nil || sys.SubagentNotification != nil {
 		return false
 	}
 	return (retryTimer || sys.AwaitTimeout.Dynamic) && isNonBlankControlToken(sys.AwaitTimeout.InstanceID)
@@ -1218,11 +1224,22 @@ func isDeferrableScheduleDelivery(id string, sys *deferrableSystemPayload) bool 
 	if !strings.HasPrefix(id, internalScheduleIDPrefix) || len(id) <= len(internalScheduleIDPrefix) {
 		return false
 	}
-	if sys.ScheduleDelivery == nil || sys.EventReady != nil || sys.AwaitTimeout != nil {
+	if sys.ScheduleDelivery == nil || sys.EventReady != nil || sys.AwaitTimeout != nil || sys.SubagentNotification != nil {
 		return false
 	}
 	parsed, err := uuid.Parse(sys.ScheduleDelivery.ScheduleID)
 	return err == nil && parsed != uuid.Nil() && sys.ScheduleDelivery.FireSeq > 0
+}
+
+func isDeferrableSubagentNotification(id string, sys *deferrableSystemPayload) bool {
+	if !strings.HasPrefix(id, internalSubagentIDPrefix) || len(id) <= len(internalSubagentIDPrefix) {
+		return false
+	}
+	if sys.SubagentNotification == nil || sys.EventReady != nil || sys.AwaitTimeout != nil || sys.ScheduleDelivery != nil {
+		return false
+	}
+	return isNonBlankControlToken(sys.SubagentNotification.SourceEventID) &&
+		domain.SubagentNotificationKind(sys.SubagentNotification.Kind).IsValid()
 }
 
 func isNonBlankControlToken(value string) bool {

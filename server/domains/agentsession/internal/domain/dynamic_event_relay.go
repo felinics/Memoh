@@ -31,7 +31,8 @@ type DynamicEventRelayRequest struct {
 type DynamicEventRelayHandler func(ctx context.Context, req DynamicEventRelayRequest) error
 
 // AskAnsweredEventPayload is the sanitized public payload published to pending_events
-// for canonical ask:<session_id>:<ask_id>:answered dynamic events.
+// for canonical ask:<session_id>:<ask_id>:answered (revision 0) and
+// ask:<session_id>:<revert_clock>:<ask_id>:answered (positive revision) dynamic events.
 type AskAnsweredEventPayload struct {
 	SessionID   public.SessionID `json:"session_id"`
 	AskID       int64            `json:"ask_id"`

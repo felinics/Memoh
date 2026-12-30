@@ -298,7 +298,7 @@ func marshalChildSpawn(name string, resp op.SpawnSubagentResponse) ([]byte, erro
 		Name              string `json:"name"`
 		CompletionEventID string `json:"completion_event_id"`
 	}{
-		Status:            "admitted",
+		Status:            statusAdmitted,
 		MessageID:         resp.MessageID,
 		AgentID:           resp.ConversationID,
 		ConversationID:    resp.ConversationID,
@@ -563,6 +563,8 @@ func (s *Operator) answerChildAsk(
 		return op.ManagedAskResult{}, err
 	}
 	cmd.managedParentAnswer = true
+	cmd.managedRevertClock = &revertClock
+	cmd.managedImplicitClock = true
 	childKey := store.TurnKey{TenantID: caller.TenantID, SessionID: child.ID}
 	wake, err := s.admit(ctx, childKey, caller.ActorID, childConv, cmd)
 	if err != nil {
@@ -573,7 +575,7 @@ func (s *Operator) answerChildAsk(
 			return op.ManagedAskResult{}, managedAskUnknown()
 		}
 	}
-	return childAnswerReceipt(child, childConv, msgID, req.AskID), nil
+	return childAnswerReceipt(child, childConv, revertClock, msgID, req.AskID), nil
 }
 
 func (s *Operator) createChild(ctx context.Context, tenant, actor uuid.UUID, parent domain.Session, childConv uuid.UUID, childSessionID, rootSessionID public.SessionID, settings domain.LlmSettingsSnapshotPayload, req op.SpawnSubagentRequest) error {
@@ -688,24 +690,21 @@ func (s *Operator) childProvider(ctx context.Context, tenant uuid.UUID, parent d
 	return parentSettings, targetProvider, nil
 }
 
-func childAnswerReceipt(child domain.Session, childConv uuid.UUID, msgID string, askID int64) op.ManagedAskResult {
-	revertClock := child.RevertClock
+func childAnswerReceipt(child domain.Session, childConv uuid.UUID, revertClock int64, msgID string, askID int64) op.ManagedAskResult {
 	var resolvedEventID string
-	if ev, evErr := eventbuspub.AskAnswered(child.ID, askID); evErr == nil {
+	if ev, evErr := eventbuspub.AskAnsweredAt(child.ID, revertClock, askID); evErr == nil {
 		resolvedEventID = ev.String()
 	}
 	return op.ManagedAskResult{
 		RevertClock:       revertClock,
 		ConversationID:    childConv.String(),
 		AnsweredMessageID: msgID,
-		Items: []op.ManagedAskItem{{
-			AskID:           askID,
-			Status:          "answered",
-			ResolvedEventID: resolvedEventID,
+		Admission: &op.ManagedAskAdmission{
+			MessageID:       msgID,
 			ConversationID:  childConv.String(),
-			SessionID:       child.ID.String(),
-			ChildName:       child.Title,
-			RevertClock:     new(revertClock),
-		}},
+			AskID:           askID,
+			RevertClock:     revertClock,
+			ResolvedEventID: resolvedEventID,
+		},
 	}
 }

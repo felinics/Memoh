@@ -25,6 +25,8 @@ const (
 	CompletionOpReset CompletionOperation = "reset"
 	// CompletionOpComplete records one immutable session completion occurrence for a stable completion address.
 	CompletionOpComplete CompletionOperation = "complete"
+
+	managedAwaitInstancePrefix = "cli_await_"
 )
 
 var (
@@ -72,6 +74,7 @@ type EventListener struct {
 	ListenerSessionID  public.SessionID
 	InstanceID         string
 	EventCreatedAt     time.Time
+	TimeoutAt          time.Time
 	Completion         bool
 	OccurredAt         *time.Time
 	CompletionSourceID string
@@ -79,9 +82,11 @@ type EventListener struct {
 
 // EventResolution captures the locked current-state verdict across a watched set of dynamic events.
 // Existing listener facts take precedence; ties follow the caller's event order.
+// Unconfirmed is true in partial mode when at least one deferred or lagging target prevents proving absence.
 type EventResolution struct {
-	Occurred bool
-	Event    *DynamicEvent
+	Occurred    bool
+	Event       *DynamicEvent
+	Unconfirmed bool
 }
 
 // CompletionIntent represents one ordered primary-DB lifecycle publication intent awaiting
@@ -177,6 +182,22 @@ func (l EventListener) Occurred() bool {
 func IsCompletionEventID(raw string) bool {
 	parsed, err := eventbuspub.ParseDynamicEventID(raw)
 	return err == nil && parsed.IsCompletion()
+}
+
+// NewManagedAwaitInstanceID returns a unique listener instance ID for a polling CLI wait.
+func NewManagedAwaitInstanceID() string {
+	return managedAwaitInstancePrefix + uuid.NewV7().String()
+}
+
+// IsManagedAwaitInstanceID reports whether id belongs to a polling CLI wait
+// rather than a durable primary-database tool call.
+func IsManagedAwaitInstanceID(id string) bool {
+	raw, ok := strings.CutPrefix(id, managedAwaitInstancePrefix)
+	if !ok {
+		return false
+	}
+	parsed, err := uuid.Parse(raw)
+	return err == nil && parsed != uuid.Nil() && parsed.String() == raw
 }
 
 // NormalizeEventID trims outer whitespace and enforces non-empty, bounded length, and no control characters.

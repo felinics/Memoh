@@ -3,6 +3,7 @@ package toolcli
 import (
 	"context"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"uuid"
 
@@ -52,11 +53,13 @@ func TestManagedAskParentChildWorkflow(t *testing.T) {
 				RevertClock:       2,
 				ConversationID:    childConv,
 				AnsweredMessageID: req.MessageID,
-				Items: []op.ManagedAskItem{{
+				Admission: &op.ManagedAskAdmission{
+					MessageID:       req.MessageID,
+					ConversationID:  childConv,
 					AskID:           req.AskID,
-					Status:          "answered",
-					ResolvedEventID: "ask:asess_01jqq5keq0f00b72qj1z9ar44e:7:answered",
-				}},
+					RevertClock:     2,
+					ResolvedEventID: "ask:asess_01jqq5keq0f00b72qj1z9ar44e:2:7:answered",
+				},
 			}, nil
 		default:
 			t.Fatalf("unexpected action %q", req.Action)
@@ -81,15 +84,45 @@ func TestManagedAskParentChildWorkflow(t *testing.T) {
 	}
 
 	ansJSON := `{"answers":{"q1":{"answers":["Yes"],"user_note":"ship it"}}}`
-	res = RunWithAsk(t.Context(), caller, []string{"ask", "answer", childConv + ":7", "--json", ansJSON, "--expected-revert-clock", "2"}, nil, invoke)
+	msgID := uuid.NewV7().String()
+	res = RunWithAsk(t.Context(), caller, []string{"ask", "answer", childConv + ":7", "--message-id", msgID, "--json", ansJSON, "--expected-revert-clock", "2"}, nil, invoke)
 	if res.ExitCode != 0 {
 		t.Fatalf("ask answer failed: code=%d stderr=%q", res.ExitCode, res.Stderr)
 	}
+	var ansOut struct {
+		Status          string `json:"status"`
+		ConversationID  string `json:"conversation_id"`
+		AskID           string `json:"ask_id"`
+		MessageID       string `json:"message_id"`
+		ResolvedEventID string `json:"resolved_event_id"`
+		RevertClock     int64  `json:"revert_clock"`
+	}
+	if err := json.Unmarshal(res.Stdout, &ansOut); err != nil {
+		t.Fatalf("unmarshal ask answer output: %s (%v)", res.Stdout, err)
+	}
+	if ansOut.Status != "admitted" || ansOut.ConversationID != childConv || ansOut.AskID != "7" ||
+		ansOut.MessageID != msgID || ansOut.RevertClock != 2 ||
+		ansOut.ResolvedEventID != "ask:asess_01jqq5keq0f00b72qj1z9ar44e:2:7:answered" {
+		t.Fatalf("unexpected ask answer output: %+v", ansOut)
+	}
 	last := seen[len(seen)-1]
-	if last.Action != "answer" || last.Target != childConv || last.AskID != 7 || last.ExpectedRevertClock == nil || *last.ExpectedRevertClock != 2 {
+	if last.Action != "answer" || last.Target != childConv || last.AskID != 7 || last.MessageID != msgID || last.ExpectedRevertClock == nil || *last.ExpectedRevertClock != 2 {
 		t.Fatalf("unexpected answer request: %+v", last)
 	}
 	if last.Response == nil || len(last.Response.Answers["q1"].Answers) != 1 || last.Response.Answers["q1"].Answers[0] != "Yes" {
 		t.Fatalf("unexpected parsed response: %+v", last.Response)
+	}
+
+	// Reject a forged answered item without an admission receipt.
+	forged := RunWithAsk(t.Context(), caller, []string{"ask", "answer", childConv + ":7", "--json", ansJSON}, nil, func(_ context.Context, req op.ManagedAskRequest) (op.ManagedAskResult, error) {
+		return op.ManagedAskResult{
+			RevertClock:       2,
+			ConversationID:    childConv,
+			AnsweredMessageID: req.MessageID,
+			Items:             []op.ManagedAskItem{{AskID: 7, Status: "answered"}},
+		}, nil
+	})
+	if forged.ExitCode != exitUnavailable || !strings.Contains(string(forged.Stderr), "Ask outcome unknown.") || len(forged.Stdout) != 0 {
+		t.Fatalf("forged answer receipt should fail closed: %+v", forged)
 	}
 }

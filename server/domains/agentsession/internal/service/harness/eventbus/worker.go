@@ -19,6 +19,9 @@ import (
 )
 
 const (
+	// managedAwaitSweepGrace keeps polling CLI listeners slightly past their deadline
+	// so late binding checks can observe frozen payloads before reclamation.
+	managedAwaitSweepGrace = 5 * time.Second
 	// MaintenanceWorkers lets GC progress while delivery is blocked.
 	MaintenanceWorkers = 2
 	// DefaultScanBatchSize bounds how many listeners are processed per keyset page.
@@ -232,13 +235,13 @@ func (w *DeliveryWorker) SweepListeners(ctx context.Context, cursor *sweep.Curso
 	// lookup or reuse the snapshot across job attempts.
 	checked := make(map[domain.EventWaitKey]WaitStatus)
 	stats, err := w.listeners.Resume(ctx, cursor, w.cfg.Now, w.cfg.MaxPagesPerSweep, w.cfg.SweepBudget, w.cfg.CheckTimeout,
-		func(c context.Context, _ time.Time, page []domain.EventListener, firstPage bool) *store.EventListenerCursor {
+		func(c context.Context, cutoff time.Time, page []domain.EventListener, firstPage bool) *store.EventListenerCursor {
 			var last *store.EventListenerCursor
 			for _, l := range page {
 				if c.Err() != nil {
 					break
 				}
-				w.reconcile(c, l, checked, &rep)
+				w.reconcile(c, l, cutoff, checked, &rep)
 				if !sweep.CanAdvance(c, firstPage && last == nil) {
 					break
 				}
@@ -322,7 +325,15 @@ func deliverReady(ctx context.Context, delivery turncontrol.SystemDelivery, l do
 	})
 }
 
-func (w *DeliveryWorker) reconcile(ctx context.Context, l domain.EventListener, checked map[domain.EventWaitKey]WaitStatus, rep *DeliverySweepReport) {
+func (w *DeliveryWorker) reconcile(ctx context.Context, l domain.EventListener, cutoff time.Time, checked map[domain.EventWaitKey]WaitStatus, rep *DeliverySweepReport) {
+	// The CLI polls its own listeners. No pending tool in the primary
+	// database represents that wait, even after a result has been frozen.
+	if domain.IsManagedAwaitInstanceID(l.InstanceID) {
+		if cutoff.After(l.TimeoutAt.Add(managedAwaitSweepGrace)) {
+			w.deleteResolved(ctx, l, rep)
+		}
+		return
+	}
 	key := l.WaitKey()
 	status, ok := checked[key]
 	if !ok {

@@ -270,11 +270,12 @@ func (s *Store) recordAskAnsweredIntentsTx(
 		if !ok {
 			continue
 		}
-		evID, err := eventbuspub.AskAnswered(sessionID, answered.AskID)
+		evID, err := eventbuspub.AskAnsweredAt(sessionID, revertClock, answered.AskID)
 		if err != nil {
 			return err
 		}
-		payloadJSON, err := domain.BuildAskAnsweredEventPayload(sessionID, revertClock, ts, answered)
+		answeredAt := askAnsweredTimestamp(commits, revertClock, answered.AskID, ts)
+		payloadJSON, err := domain.BuildAskAnsweredEventPayload(sessionID, revertClock, answeredAt, answered)
 		if err != nil {
 			return wrapStoreErr(ctx, err, "failed to encode ask_answered dynamic event payload")
 		}
@@ -299,6 +300,22 @@ func (s *Store) recordAskAnsweredIntentsTx(
 		}
 	}
 	return nil
+}
+
+func askAnsweredTimestamp(commits []CommitInput, revertClock, askID int64, fallback time.Time) time.Time {
+	for _, item := range commits {
+		snap, ok := item.Payload.(domain.AskUserSnapshotPayload)
+		if !ok {
+			continue
+		}
+		for _, entry := range snap.Entries {
+			if entry.AskID == askID && entry.Status == domain.AskUserStatusAnswered &&
+				entry.Answer != nil && entry.Answer.ResolvedEpoch == revertClock && !entry.Answer.AnsweredAt.IsZero() {
+				return entry.Answer.AnsweredAt.UTC()
+			}
+		}
+	}
+	return fallback
 }
 
 func pendingDynamicIntentPage[R sqlcgen.ListPendingDynamicEventIntentsFirstRow | sqlcgen.ListPendingDynamicEventIntentsAfterRow](

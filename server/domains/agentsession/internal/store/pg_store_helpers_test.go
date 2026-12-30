@@ -48,6 +48,7 @@ func TestSettingsControlReceipt(t *testing.T) {
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "next",
 	}}
 	invalid := CommitInput{Payload: domain.ContinuationInvalidPayload{Reason: "configuration changed"}}
+	compact := CommitInput{Payload: domain.ContinuationACPPayload{ProviderID: llm.NewProviderID(), ExternalSessionID: "external"}}
 	resume := CommitInput{Payload: domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}}
 	initial := settings
 	initial.SourceEventID = "settings:first"
@@ -62,6 +63,7 @@ func TestSettingsControlReceipt(t *testing.T) {
 		inputs []CommitInput
 		want   []string
 	}{
+		{"idle ACP compaction", control, []CommitInput{compact}, []string{source}},
 		{"settings only", control, []CommitInput{settings}, []string{source}},
 		{"invalidate continuation", control, []CommitInput{settings, invalid}, []string{source, source + ":1"}},
 		{"resume", control, []CommitInput{settings, resume}, []string{source, source + ":1"}},

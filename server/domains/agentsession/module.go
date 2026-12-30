@@ -293,7 +293,10 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 	}
 	// Managed calls must retain their own deadline, not a shared batch's.
 	wake := wakeupProducer(deps.WakeupEnqueuer, m.wakeupConfig.WakeupMaxAttempts, turns).WithoutBatching()
-	var managedEvents *eventbus.AgentEventBus
+	var (
+		managedEvents   *eventbus.AgentEventBus
+		completionStore *store.Store
+	)
 	if deps.AgentEventsPool != nil {
 		managedDelivery := turncontrol.NewSystemDeliverer(turns, wake.Dispatch)
 		managedEvents = eventbus.New(deps.AgentEventsPool, store.NewEventStore(), managedDelivery, eventbus.Config{
@@ -302,6 +305,8 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 			Now:                   deps.Now,
 			AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
 		})
+		completionRelayEnq := agentjobs.NewCompletionRelayEnqueuer(deps.WakeupEnqueuer)
+		completionStore = configureCompletionStore(st, true, completionRelayEnq)
 	}
 	managed := operator.New(deps.TenantTx, st, turns, wake.Dispatch, deps.Logger).
 		WithCursorSealer(deps.CursorSealer).
@@ -309,7 +314,8 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 		WithMemberWorkspaceBindingCheck(deps.CheckMemberWorkspaceBinding).
 		WithManagedProviders(m.providerSvc).
 		WithManagedMCP(m.mcpSvc).
-		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now)
+		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now).
+		WithCompletionReadStore(completionStore)
 	m.managedAsks = managedAskPort{ManagedAsks: managed, ManagedCommands: managed, ManagedMCPDirectory: managed}
 	drainCustomer, drainManaged := m.drainObservers, managed.BindObservationDrain()
 	m.drainObservers = func() {
@@ -718,25 +724,34 @@ func resolveTimerReader(deps Dependencies) db.SystemReadRunner {
 	return deps.Pool
 }
 
+func configureCompletionStore(
+	st *store.Store,
+	eventsEnabled bool,
+	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
+) *store.Store {
+	if !eventsEnabled {
+		return st
+	}
+	out := st.WithCompletionIntentsEnabled(true)
+	if completionRelayEnq != nil {
+		out = out.WithCompletionRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID) error {
+			_, err := completionRelayEnq.EnqueueTx(ctx, tx, domain.CompletionRelayRequest{
+				TenantID:  tenantID,
+				SessionID: sessionID,
+			})
+			return err
+		})
+	}
+	return out
+}
+
 func configureWorkerStore(
 	st *store.Store,
 	eventsEnabled bool,
 	completionRelayEnq *agentjobs.CompletionRelayEnqueuer,
 	dynamicRelayEnq *agentjobs.DynamicEventRelayEnqueuer,
 ) *store.Store {
-	workerStore := st
-	if eventsEnabled {
-		workerStore = st.WithCompletionIntentsEnabled(true)
-		if completionRelayEnq != nil {
-			workerStore = workerStore.WithCompletionRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, sessionID public.SessionID) error {
-				_, err := completionRelayEnq.EnqueueTx(ctx, tx, domain.CompletionRelayRequest{
-					TenantID:  tenantID,
-					SessionID: sessionID,
-				})
-				return err
-			})
-		}
-	}
+	workerStore := configureCompletionStore(st, eventsEnabled, completionRelayEnq)
 	if dynamicRelayEnq != nil {
 		workerStore = workerStore.WithDynamicEventRelayTrigger(func(ctx context.Context, tx db.WriteTx, tenantID uuid.UUID, eventID string) error {
 			_, err := dynamicRelayEnq.EnqueueTx(ctx, tx, domain.DynamicEventRelayRequest{

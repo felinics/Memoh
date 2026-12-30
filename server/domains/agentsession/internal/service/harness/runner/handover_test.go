@@ -100,6 +100,53 @@ func (b *beforeWriteTx) WithinTenantTx(
 	return b.TenantTransactor.WithinTenantTx(ctx, tenantID, opts, fn)
 }
 
+func TestDeferredAnswerBeforeOpening(t *testing.T) {
+	t.Parallel()
+	baseline := store.SessionBaseline{TurnOpen: true, TurnClock: 3, RevertClock: 1, CompletionResetPending: true}
+	resume := turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandResume}}
+	for _, tc := range []struct {
+		name  string
+		input turncontrol.Input
+		clock int64
+		next  bool
+	}{
+		{"fresh input", turncontrol.Input{Text: "next"}, 3, true},
+		{"follow-up", turncontrol.Input{Text: "same", Predecessor: "owner"}, 3, false},
+		{"old revision", turncontrol.Input{Text: "stale", ManagedRevertClock: new(int64)}, 3, false},
+		{"queued command", resume, 3, true},
+		{"opened command", resume, 2, false},
+		{"revision-bound form", turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandCreateAsk}}, 2, true},
+		{"recovery", turncontrol.Input{System: &turncontrol.SystemControl{RecoveryResume: &turncontrol.RecoveryResumeControl{}}}, 3, false},
+	} {
+		view := store.TurnSnapshot{Pending: []store.TurnControl{{ExpectedTurnClock: tc.clock}}}
+		if got := opensNextTurn(tc.input, view, baseline); got != tc.next {
+			t.Errorf("%s opens next turn = %t, want %t", tc.name, got, tc.next)
+		}
+	}
+}
+
+func TestOnlyHeadFollowUpContinuesAnsweredTurn(t *testing.T) {
+	t.Parallel()
+	worker := turn{session: domain.Session{TurnOpen: true, TurnClock: 3, RevertClock: 1, CompletionResetPending: true}}
+	state := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
+	follow := store.TurnControl{Payload: `{"text":"follow-up","predecessor":"owner","managed_revert_clock":1}`}
+	command := store.TurnControl{Payload: `{"command":{"kind":"resume"}}`}
+	stale := store.TurnControl{Payload: `{"text":"stale","predecessor":"owner","managed_revert_clock":0}`}
+	for _, tc := range []struct {
+		pending []store.TurnControl
+		close   bool
+	}{
+		{[]store.TurnControl{follow, command}, false},
+		{[]store.TurnControl{command, follow}, true},
+		{[]store.TurnControl{stale}, true},
+	} {
+		view := store.TurnSnapshot{MessageID: "owner", Pending: tc.pending}
+		if got := worker.canReconcileParked(turncontrol.Input{}, view, state, turncontrol.ProjectPhase(state)); got != tc.close {
+			t.Errorf("close with queue %+v = %t, want %t", tc.pending, got, tc.close)
+		}
+	}
+}
+
 func TestStandaloneControlClock(t *testing.T) {
 	first := turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandConfig, Model: "next", Resume: new(false)}}
 	view := store.TurnSnapshot{Pending: []store.TurnControl{{MessageID: "switch", ExpectedTurnClock: 3}}}

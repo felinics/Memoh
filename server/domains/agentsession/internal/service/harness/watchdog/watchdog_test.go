@@ -149,6 +149,31 @@ func TestDecideRecoveryFiveBranchesAndFences(t *testing.T) {
 			t.Fatalf("zero-deadline wait with existing work must only wake: %+v, %v", got, err)
 		}
 	}
+	// Neither an execution deadline nor a closed turn waits for a runner to close it.
+	deferred := executionWait
+	deferred.Session.CompletionResetPending = true
+	if got, err := decideRecovery(store.RecoveryClaim{}, deferred); err != nil || got.Action != store.RecoveryActionRemove || got.EnqueueControl != nil {
+		t.Fatalf("execution wait owing a reset must keep its own recovery: %+v, %v", got, err)
+	}
+	for _, stage := range []domain.StateStage{domain.StateStageCompletedSuccess, domain.StateStageCompletedFailure} {
+		owed := RecoverySnapshot{Exists: true, State: domain.AgentState{Stage: stage}, Session: domain.Session{RevertClock: 1, TurnClock: 2, MainTrackCommitIndex: 7, CompletionResetPending: true}}
+		if got, err := decideRecovery(store.RecoveryClaim{}, owed); err != nil || got.Action != store.RecoveryActionRemove {
+			t.Fatalf("closed %s: %+v, %v", stage, got, err)
+		}
+		owed.Session.TurnOpen = true
+		got, err := decideRecovery(store.RecoveryClaim{}, owed)
+		if err != nil || got.Action != store.RecoveryActionWake || got.EnqueueControl == nil {
+			t.Fatalf("open %s owing a completion must enqueue recovery resume: %+v, %v", stage, got, err)
+		}
+		in, _, err := turncontrol.DecodeTurnControl(*got.EnqueueControl)
+		want := turncontrol.RecoveryResumeControl{RevertClock: 1, InterruptedTurnClock: 2, MainTrackCommitIndex: 7}
+		if err != nil || in.System == nil || in.System.RecoveryResume == nil || *in.System.RecoveryResume != want {
+			t.Fatalf("unexpected recovery frontier: %+v, %v", in, err)
+		}
+		if got, err = decideRecovery(store.RecoveryClaim{Pending: []store.TurnControl{steer}}, owed); err != nil || got.Action != store.RecoveryActionWake || got.EnqueueControl != nil {
+			t.Fatalf("open %s with queued input must only wake: %+v, %v", stage, got, err)
+		}
+	}
 	for _, stage := range []domain.StateStage{domain.StateStageCompletedSuccess, domain.StateStageCompletedFailure, domain.StateStageAwaitPending} {
 		for _, open := range []bool{false, true} {
 			snap := RecoverySnapshot{Exists: true, State: domain.AgentState{Stage: stage}, Session: domain.Session{TurnOpen: open}}

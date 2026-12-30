@@ -21,6 +21,7 @@ const (
 	maxAwaitEvents         = 64
 	maxAwaitEventBytes     = 256
 	maxAwaitMessageRunes   = 120
+	eventAskPrefix         = "ask"
 )
 
 var errInvalid = errors.New("invalid command arguments")
@@ -397,11 +398,21 @@ func validCanonicalEventParts(parts []string) bool {
 			return parts[1] != ""
 		}
 		return parts[0] == "session" && parts[2] == "complete" && isAgentSessionID(parts[1])
-	case 4:
-		return parts[0] == "ask" && parts[3] == "answered" && isAgentSessionID(parts[1]) && isCanonicalPositiveInt(parts[2])
+	case 4, 5:
+		return validAskEventParts(parts)
 	default:
 		return false
 	}
+}
+
+func validAskEventParts(parts []string) bool {
+	if parts[0] != eventAskPrefix || parts[len(parts)-1] != "answered" || !isAgentSessionID(parts[1]) {
+		return false
+	}
+	if len(parts) == 4 {
+		return isCanonicalPositiveInt(parts[2])
+	}
+	return isCanonicalPositiveInt(parts[2]) && isCanonicalPositiveInt(parts[3])
 }
 
 func isPrintableASCII(s string) bool {

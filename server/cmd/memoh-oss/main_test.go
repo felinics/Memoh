@@ -309,6 +309,26 @@ func TestWorkerInfraDepsDoesNotPromoteTenantPoolToSystemReader(t *testing.T) {
 	}
 }
 
+func TestOSSManagedWaitDependencies(t *testing.T) {
+	t.Parallel()
+	cfg := defaultOSSConfig()
+	cfg.AgentWorker.Enabled = true
+	deps := &ossRuntimeDeps{pool: new(db.Pool), workerPool: new(db.Pool), agentWorkerPool: new(db.Pool)}
+	if got := buildOSSAPIInfraDeps(cfg, nil, deps); got.AgentEventsPool != nil {
+		t.Fatal("disabled events must not reuse a primary database pool")
+	}
+	cfg.AgentEvents.Enabled = true
+	deps.agentEventsPool = new(db.Pool)
+	for mode, accept := range map[string]*bool{"inherited": nil, "enabled": new(true), "draining": new(false)} {
+		cfg.AgentEvents.AcceptNewDynamicWaits = accept
+		worker := cfg.ToAgentWorkerConfig()
+		got := buildOSSAPIInfraDeps(cfg, nil, deps)
+		if got.AgentEventsPool != deps.agentEventsPool || got.AcceptNewDynamicWaits != worker.AgentEvents.AcceptNewDynamicWaits {
+			t.Errorf("%s: managed waits must share the preflighted pool and worker admission", mode)
+		}
+	}
+}
+
 func TestOSSReadinessDuringEventStoreOutage(t *testing.T) {
 	dbtest.RequirePostgres(t)
 	dbtest.RequireAgentEventsPostgres(t)
@@ -388,7 +408,7 @@ func TestWorkersNeverRunTerminalJobs(t *testing.T) {
 	const retention = "workspace.execution.retention"
 	assemble := func() *bootstrap.WorkerAssembly {
 		t.Helper()
-		api, err := assembleOSSAPIAssembly(cfg, nil, deps)
+		api, err := bootstrap.AssembleStandalone(cfg, buildOSSAPIInfraDeps(cfg, nil, deps))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -593,9 +613,10 @@ func TestOSSDisabledAgentWorkerAllowsLegacyAttemptMismatch(t *testing.T) {
 		t.Fatalf("memoh-oss disabled agent_worker must load legacy 5 + env 3: %v", err)
 	}
 	cfg.IAM.AvatarStorage.Local.Dir = t.TempDir()
-	asm, err := assembleOSSAPIAssembly(cfg, slog.New(slog.DiscardHandler), &ossRuntimeDeps{})
+	deps := buildOSSAPIInfraDeps(cfg, slog.New(slog.DiscardHandler), &ossRuntimeDeps{})
+	asm, err := bootstrap.AssembleStandalone(cfg, deps)
 	if err != nil {
-		t.Fatalf("assembleOSSAPIAssembly(disabled agent_worker) failed: %v", err)
+		t.Fatalf("AssembleStandalone(disabled agent_worker) failed: %v", err)
 	}
 	t.Cleanup(func() { _ = asm.Close() })
 

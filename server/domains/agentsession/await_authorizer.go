@@ -143,7 +143,7 @@ func awaitAuthDenied(field, message string) error {
 }
 
 // defaultAwaitAuthorizer enforces per-kind ownership boundaries for dynamic event waits:
-//   - KindAskAnswered: calling session only.
+//   - KindAskAnswered: calling session only (for both revision-0 and revision-bound addresses).
 //   - KindTerminalExited: executions originated by the calling session on its current revert clock.
 //   - KindSessionCompleted: calling session or another session owned by the same actor in the same tenant.
 func defaultAwaitAuthorizer(pool db.TenantTransactor, st *store.Store) runner.AwaitAuthorizer {

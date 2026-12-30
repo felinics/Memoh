@@ -18,6 +18,10 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
+// CompletionOccurrenceMetaVersion identifies the current correlation metadata schema
+// attached to internal SubagentCompleted payloads.
+const CompletionOccurrenceMetaVersion = 1
+
 const (
 	// NoticeUnset omits system_notice on the wire and only excludes exact LegacyRevertNoticeText from trim history.
 	NoticeUnset NoticeState = iota
@@ -429,8 +433,9 @@ type Session struct {
 	SystemOriginTurnClock *int64
 	// CompletionSeq is the monotonic primary lifecycle sequence watermark for session completion intents.
 	CompletionSeq int64
-	// CompletionResetPending records that this session changed completion state while the dedicated
-	// events database was disabled and must emit a reconciling Reset before any new completion read or write.
+	// CompletionResetPending marks an unpublished change. The runner publishes an open
+	// terminal head on close. Readers can reconcile a closed result or a reset owed
+	// after an outage, including a first completion at sequence zero.
 	CompletionResetPending bool
 	// CommitSeq is the monotonic per-session commit-mutation sequence stored on agent_sessions.
 	CommitSeq int64
@@ -619,6 +624,15 @@ type ImEventPayload struct {
 	Parts []MessagePart `json:"parts"`
 	// Metadata optionally preserves source-specific structured metadata.
 	Metadata jsontext.Value `json:"metadata,omitzero"`
+}
+
+// CompletionOccurrenceMeta carries internal correlation metadata linking a
+// parent SubagentCompleted notification to its canonical completion occurrence.
+type CompletionOccurrenceMeta struct {
+	Version             int    `json:"version"`
+	CompletionSourceID  string `json:"completion_source_id"`
+	RevertClock         int64  `json:"revert_clock"`
+	TerminalCommitIndex int64  `json:"terminal_commit_index"`
 }
 
 // SubagentCompletedPayload holds an IndexEvent.Steer.SubagentCompleted payload.
@@ -1397,6 +1411,35 @@ func (p AskUserAnsweredPayload) Validate() error {
 	return validateRequiredJSON("ask_user_answered.answer", p.Answer)
 }
 func (AskUserAnsweredPayload) sealedCommitPayload() {}
+
+// MarshalCompletionOccurrenceMeta encodes correlation metadata for internal notification storage.
+func MarshalCompletionOccurrenceMeta(meta CompletionOccurrenceMeta) (jsontext.Value, error) {
+	meta.Version = CompletionOccurrenceMetaVersion
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
+	return jsontext.Value(raw), nil
+}
+
+// ParseCompletionOccurrenceMeta decodes versioned internal completion correlation metadata
+// when present and structurally valid.
+func (p SubagentCompletedPayload) ParseCompletionOccurrenceMeta() (CompletionOccurrenceMeta, bool) {
+	if len(p.Metadata) == 0 {
+		return CompletionOccurrenceMeta{}, false
+	}
+	var meta CompletionOccurrenceMeta
+	if err := json.Unmarshal(p.Metadata, &meta); err != nil {
+		return CompletionOccurrenceMeta{}, false
+	}
+	if meta.Version != CompletionOccurrenceMetaVersion ||
+		strings.TrimSpace(meta.CompletionSourceID) == "" ||
+		meta.RevertClock < 0 ||
+		meta.TerminalCommitIndex <= 0 {
+		return CompletionOccurrenceMeta{}, false
+	}
+	return meta, true
+}
 
 // CommitType returns CommitTypeIndexEventSteerSchedule.
 func (SchedulePayload) CommitType() CommitType { return CommitTypeIndexEventSteerSchedule }

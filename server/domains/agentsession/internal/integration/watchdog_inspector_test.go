@@ -173,21 +173,21 @@ func TestWatchdogRecoversIndexedTurnsWithoutSessionKeys(t *testing.T) {
 	for _, k := range []store.TurnKey{empty, completed, needsResume, resuming} {
 		makeRecoveryEntryDueNow(ctx, t, client, turns, k, now)
 	}
-	if got, err := wd.Sweep(ctx); err != nil || got != (watchdog.SweepReport{Scanned: 4, Removed: 2, Woken: 2}) {
+	if got, err := wd.Sweep(ctx); err != nil || got != (watchdog.SweepReport{Scanned: 4, Removed: 1, Woken: 3}) {
 		t.Fatalf("due entries: %+v, %v", got, err)
 	}
 	// Each claim needs one baseline, one lock, one post-lock head and one projection.
-	// The two parked turns need only the closing update after that.
-	want := map[string]int{"GetSessionBaseline": 4, "LockSessionForWrite": 4, "GetHeadCommitIndices": 4, "GetStateSnapshot": 4, "StopTurn": 2}
+	// The empty turn needs only the closing update after that. The answered one
+	// still owes a completion, which only a runner can publish.
+	want := map[string]int{"GetSessionBaseline": 4, "LockSessionForWrite": 4, "GetHeadCommitIndices": 4, "GetStateSnapshot": 4, "StopTurn": 1}
 	if !maps.Equal(trace.calls, want) {
 		t.Fatalf("recovery queries: got %v, want %v", trace.calls, want)
 	}
 	checkRecoveryHead(t, pools.Worker, st, empty, 1, 0, false)
-	checkRecoveryHead(t, pools.Worker, st, completed, 1, 1, false)
 	if got, err := wd.Sweep(ctx); err != nil || got != (watchdog.SweepReport{}) {
 		t.Fatalf("must respect retry delay: %+v, %v", got, err)
 	}
-	for _, k := range []store.TurnKey{needsResume, resuming} {
+	for _, k := range []store.TurnKey{completed, needsResume, resuming} {
 		head, reason := int64(1), domain.ResumeReasonRecovery
 		if k == resuming {
 			head, reason = 2, domain.ResumeReasonUserRequest
@@ -204,6 +204,13 @@ func TestWatchdogRecoversIndexedTurnsWithoutSessionKeys(t *testing.T) {
 		model := &wdScriptedModel{profile: defaultTestProfile()}
 		var handoffs []domain.WakeupRequest
 		runSingleTurnSync(ctx, t, pools.Worker, st, model, turns, k, &handoffs)
+		if k == completed {
+			if model.calls != 0 || len(handoffs) != 0 {
+				t.Fatalf("answered turn: calls=%d handoffs=%+v, want only a close", model.calls, handoffs)
+			}
+			checkRecoveryHead(t, pools.Worker, st, k, 1, 1, false)
+			continue
+		}
 		if model.calls != 1 || len(handoffs) != 0 {
 			t.Fatalf("recovery for %s: calls=%d handoffs=%+v", reason, model.calls, handoffs)
 		}

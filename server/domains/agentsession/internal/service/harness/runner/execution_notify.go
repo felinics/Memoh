@@ -20,19 +20,14 @@ import (
 
 var errExecutionNoticeRetryable = errors.New("chat: background execution inspection retryable")
 
-func (t *turn) startExecutionUpdated(ctx context.Context, head store.TurnControl, ctrl turncontrol.ExecutionUpdatedControl) (bool, error) {
-	baseline, sess, state, err := t.loadSystemControlBaseline(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !baseline.Exists {
-		return false, t.retireSystemHead(ctx, baseline, head, false, false)
-	}
-	if customerTurnOpen(sess) {
-		return false, t.retireSystemHead(ctx, baseline, head, true, false)
-	}
-	t.session = sess
-	origin, actionable, err := t.checkExecutionNoticeActionable(ctx, sess, state, ctrl)
+func (t *turn) startExecutionUpdated(
+	ctx context.Context,
+	head store.TurnControl,
+	ctrl turncontrol.ExecutionUpdatedControl,
+	baseline store.SessionBaseline,
+	state domain.AgentState,
+) (bool, error) {
+	origin, actionable, err := t.checkExecutionNoticeActionable(ctx, t.session, state, ctrl)
 	if err != nil {
 		return false, err
 	}
@@ -49,13 +44,8 @@ func (t *turn) startExecutionUpdated(ctx context.Context, head store.TurnControl
 	if !ready {
 		return t.retireOrRecoverSystemTurn(ctx, baseline, state.PendingCalls, head)
 	}
-	if t.turns != nil {
-		if err = t.turns.VerifyRunning(ctx, t.lease); errors.Is(err, context.Canceled) {
-			return false, t.resumeParkedCancel(ctx)
-		}
-		if err != nil {
-			return false, err
-		}
+	if running, verifyErr := t.verifySystemStart(ctx); !running {
+		return false, verifyErr
 	}
 	settledAwaits, err := t.commitExecutionUpdatedStartTx(ctx, baseline, origin, payload)
 	if err != nil {
@@ -257,11 +247,10 @@ func isTerminalExecutionEvidence(result public.ExecutionResult, execID workspace
 func (t *turn) recoverSystemTurnTx(ctx context.Context, baseline store.SessionBaseline, expected []domain.PendingToolCall) error {
 	key := t.lease.TurnKey
 	return t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		locked, lockErr := t.store.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+		locked, lockErr := t.lockOpeningSession(txCtx, tx, baseline)
 		if lockErr != nil {
 			return lockErr
 		}
-		t.recordBaseline(locked.Session)
 		latest, err := turncontrol.StateAtHeadLocked(txCtx, t.store, tx, locked.Session)
 		if err != nil {
 			return err
@@ -297,11 +286,10 @@ func (t *turn) commitExecutionUpdatedStartTx(
 	key := t.lease.TurnKey
 	var settledAwaits []domain.PendingToolCall
 	err := t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		locked, lockErr := t.store.WithLease("").LockSessionStateMatchingBaseline(txCtx, tx, key.TenantID, key.SessionID, baseline)
+		locked, lockErr := t.lockOpeningSession(txCtx, tx, baseline)
 		if lockErr != nil {
 			return lockErr
 		}
-		t.recordBaseline(locked.Session)
 		var txErr error
 		settledAwaits, txErr = t.commitExecutionUpdatedLocked(txCtx, tx, locked, baseline, origin, payload)
 		return txErr

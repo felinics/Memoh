@@ -584,12 +584,19 @@ func TestBackgroundExecutionNotifyResetsCompletionOnce(t *testing.T) {
 		domain.CompletedSuccessPayload{},
 	}
 	for _, tc := range []struct {
-		name           string
-		parked         bool
-		before, notice []domain.CompletionOperation
+		name                     string
+		parked                   bool
+		before, notice, reopened []domain.CompletionOperation
 	}{
-		{name: "completed", before: []domain.CompletionOperation{complete}, notice: []domain.CompletionOperation{reset}},
-		{name: "parked after completion", parked: true, before: []domain.CompletionOperation{complete, reset}},
+		{
+			name:   "completed",
+			before: []domain.CompletionOperation{complete},
+			notice: []domain.CompletionOperation{reset},
+			// Closing a turn after a deferred terminal on an existing watermark emits a reset before complete.
+			reopened: []domain.CompletionOperation{reset, complete},
+		},
+		// An open-turn terminal superseded by a subsequent user message before turn close emits neither complete nor reset.
+		{name: "parked after completion", parked: true, reopened: []domain.CompletionOperation{complete}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newWorkspaceSession(t)
@@ -723,7 +730,7 @@ func TestBackgroundExecutionNotifyResetsCompletionOnce(t *testing.T) {
 			requireOps("after the notice", tc.notice...)
 			commit(second, final...)
 			finish(second)
-			requireOps("after the reopened turn", complete)
+			requireOps("after the reopened turn", tc.reopened...)
 
 			closed := snapshot().Session
 			if _, ready = notify(); ready {

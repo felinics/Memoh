@@ -162,14 +162,17 @@ func seedStoppedTurn(
 			return err
 		}
 		openSess.HeadCommitIndex = res1.CommitIndex
+		// A final answer closes its own turn, as the worker does with an empty queue.
+		_, answered := reply[len(reply)-1].Payload.(domain.CompletedSuccessPayload)
 		res, err = st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:  tenantID,
 			SessionID: sessionID,
 			Fence:     openSess.Fence(),
+			CloseTurn: answered,
 			Commits:   reply,
 			Now:       now,
 		})
-		if err != nil {
+		if err != nil || answered {
 			return err
 		}
 		openSess.HeadCommitIndex = res.CommitIndex

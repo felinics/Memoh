@@ -11,6 +11,25 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
 
+func TestACPCompactionPreservesClosedResult(t *testing.T) {
+	t.Parallel()
+	continuation := domain.ContinuationACPPayload{ProviderID: llm.NewProviderID(), ExternalSessionID: "remote"}
+	resume := domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
+	done := domain.CompletedSuccessPayload{}
+	for _, stage := range []domain.StateStage{domain.StateStageCompletedSuccess, domain.StateStageCompletedFailure} {
+		state := domain.AgentState{Stage: stage}
+		if got := compactionPayloads(state, continuation, done); len(got) != 1 || got[0] != continuation {
+			t.Fatalf("maintenance from %s must preserve the previous result: %+v", stage, got)
+		}
+		if got := compactionPayloads(state, continuation, resume); len(got) != 2 || got[1] != resume {
+			t.Fatalf("explicit resume from %s: %+v", stage, got)
+		}
+	}
+	if got := compactionPayloads(domain.AgentState{Stage: domain.StateStageUserMessage}, continuation, done); len(got) != 2 || got[1] != done {
+		t.Fatalf("stopping active work must still complete it: %+v", got)
+	}
+}
+
 func TestACPBuildPayloadsTerminationSemantics(t *testing.T) {
 	t.Parallel()
 	snap := &agentcore.Snapshot{

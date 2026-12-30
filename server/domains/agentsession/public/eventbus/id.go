@@ -19,7 +19,9 @@ const (
 
 	// KindTerminalExited identifies a background terminal process exit event ("terminal:<id>:exited").
 	KindTerminalExited Kind = "terminal_exited"
-	// KindAskAnswered identifies a user answer event for a session ask form ("ask:<session_id>:<ask_id>:answered").
+	// KindAskAnswered identifies a user answer event for a session ask form
+	// ("ask:<session_id>:<ask_id>:answered" for revision 0, or
+	// "ask:<session_id>:<revert_clock>:<ask_id>:answered" for positive revisions).
 	KindAskAnswered Kind = "ask_answered"
 	// KindSessionCompleted identifies a session lifecycle completion event ("session:<session_id>:complete").
 	KindSessionCompleted Kind = "session_completed"
@@ -41,10 +43,11 @@ type Kind string
 // DynamicEventID is an immutable, strongly typed dynamic event address with a unique
 // canonical string representation and strict round-trip bijection under ParseDynamicEventID.
 type DynamicEventID struct {
-	kind       Kind
-	sessionID  public.SessionID
-	terminalID string
-	askID      int64
+	kind        Kind
+	sessionID   public.SessionID
+	terminalID  string
+	revertClock int64
+	askID       int64
 }
 
 // TerminalExited constructs a canonical terminal exit event identifier ("terminal:<id>:exited").
@@ -63,19 +66,31 @@ func TerminalExited(id string) (DynamicEventID, error) {
 	return ev, nil
 }
 
-// AskAnswered constructs a canonical ask-answered event identifier ("ask:<session_id>:<ask_id>:answered").
+// AskAnswered constructs a canonical revision-0 ask-answered event identifier
+// ("ask:<session_id>:<ask_id>:answered").
 // The session identifier must be non-zero and askID must be a positive integer.
 func AskAnswered(session public.SessionID, askID int64) (DynamicEventID, error) {
+	return AskAnsweredAt(session, 0, askID)
+}
+
+// AskAnsweredAt constructs a canonical revision-bound ask-answered event identifier.
+// Revision 0 preserves the legacy form "ask:<session_id>:<ask_id>:answered"; positive
+// revisions encode as "ask:<session_id>:<revert_clock>:<ask_id>:answered".
+func AskAnsweredAt(session public.SessionID, revertClock, askID int64) (DynamicEventID, error) {
 	if session.IsZero() {
 		return DynamicEventID{}, fmt.Errorf("%w: ask session_id must not be zero", ErrInvalidEventID)
+	}
+	if revertClock < 0 {
+		return DynamicEventID{}, fmt.Errorf("%w: revert_clock must not be negative", ErrInvalidEventID)
 	}
 	if askID <= 0 {
 		return DynamicEventID{}, fmt.Errorf("%w: ask_id must be positive", ErrInvalidEventID)
 	}
 	ev := DynamicEventID{
-		kind:      KindAskAnswered,
-		sessionID: session,
-		askID:     askID,
+		kind:        KindAskAnswered,
+		sessionID:   session,
+		revertClock: revertClock,
+		askID:       askID,
 	}
 	if len(ev.String()) > MaxDynamicEventIDBytes {
 		return DynamicEventID{}, fmt.Errorf("%w: length %d exceeds maximum %d bytes", ErrInvalidEventID, len(ev.String()), MaxDynamicEventIDBytes)
@@ -135,10 +150,20 @@ func parseDynamicEventParts(parts []string) (DynamicEventID, error) {
 		}
 		return TerminalExited(parts[1])
 	case askPrefix:
-		if len(parts) != 4 || parts[3] != askAction {
-			return DynamicEventID{}, fmt.Errorf("%w: expected ask:<session_id>:<ask_id>:answered", ErrInvalidEventID)
+		switch len(parts) {
+		case 4:
+			if parts[3] != askAction {
+				return DynamicEventID{}, fmt.Errorf("%w: expected ask:<session_id>:<ask_id>:answered", ErrInvalidEventID)
+			}
+			return parseAskAnsweredParts(parts[1], parts[2])
+		case 5:
+			if parts[4] != askAction {
+				return DynamicEventID{}, fmt.Errorf("%w: expected ask:<session_id>:<revert_clock>:<ask_id>:answered", ErrInvalidEventID)
+			}
+			return parseAskAnsweredAtParts(parts[1], parts[2], parts[3])
+		default:
+			return DynamicEventID{}, fmt.Errorf("%w: expected ask:<session_id>:[<revert_clock>:]<ask_id>:answered", ErrInvalidEventID)
 		}
-		return parseAskAnsweredParts(parts[1], parts[2])
 	case sessionPrefix:
 		return parseSessionCompletedParts(parts)
 	default:
@@ -188,6 +213,15 @@ func (id DynamicEventID) TerminalID() (string, bool) {
 	return "", false
 }
 
+// RevertClock returns the history revision for KindAskAnswered events.
+// Revision-0 legacy addresses return (0, true).
+func (id DynamicEventID) RevertClock() (int64, bool) {
+	if id.kind == KindAskAnswered && id.revertClock >= 0 && id.askID > 0 {
+		return id.revertClock, true
+	}
+	return 0, false
+}
+
 // AskID returns the positive ask form identifier for KindAskAnswered events.
 func (id DynamicEventID) AskID() (int64, bool) {
 	if id.kind == KindAskAnswered && id.askID > 0 {
@@ -205,10 +239,13 @@ func (id DynamicEventID) String() string {
 		}
 		return terminalPrefix + ":" + id.terminalID + ":" + terminalAction
 	case KindAskAnswered:
-		if id.sessionID.IsZero() || id.askID <= 0 {
+		if id.sessionID.IsZero() || id.askID <= 0 || id.revertClock < 0 {
 			return ""
 		}
-		return askPrefix + ":" + id.sessionID.String() + ":" + strconv.FormatInt(id.askID, 10) + ":" + askAction
+		if id.revertClock == 0 {
+			return askPrefix + ":" + id.sessionID.String() + ":" + strconv.FormatInt(id.askID, 10) + ":" + askAction
+		}
+		return askPrefix + ":" + id.sessionID.String() + ":" + strconv.FormatInt(id.revertClock, 10) + ":" + strconv.FormatInt(id.askID, 10) + ":" + askAction
 	case KindSessionCompleted:
 		if id.sessionID.IsZero() {
 			return ""
@@ -229,6 +266,9 @@ func (id DynamicEventID) Validate() error {
 	case KindAskAnswered:
 		if id.sessionID.IsZero() {
 			return fmt.Errorf("%w: ask session_id must not be zero", ErrInvalidEventID)
+		}
+		if id.revertClock < 0 {
+			return fmt.Errorf("%w: revert_clock must not be negative", ErrInvalidEventID)
 		}
 		if id.askID <= 0 {
 			return fmt.Errorf("%w: ask_id must be positive", ErrInvalidEventID)
@@ -285,17 +325,41 @@ func parseAskAnsweredParts(rawSession, rawAskID string) (DynamicEventID, error) 
 	if err != nil {
 		return DynamicEventID{}, fmt.Errorf("%w: invalid session_id: %w", ErrInvalidEventID, err)
 	}
-	if rawAskID == "" || rawAskID[0] < '1' || rawAskID[0] > '9' {
-		return DynamicEventID{}, fmt.Errorf("%w: ask_id must be a positive base-10 integer without leading zeros", ErrInvalidEventID)
-	}
-	for i := 1; i < len(rawAskID); i++ {
-		if rawAskID[i] < '0' || rawAskID[i] > '9' {
-			return DynamicEventID{}, fmt.Errorf("%w: ask_id must contain only ASCII digits", ErrInvalidEventID)
-		}
-	}
-	askID, err := strconv.ParseInt(rawAskID, 10, 64)
-	if err != nil || askID <= 0 {
-		return DynamicEventID{}, fmt.Errorf("%w: ask_id out of range", ErrInvalidEventID)
+	askID, err := parseCanonicalPositiveInt(rawAskID, "ask_id")
+	if err != nil {
+		return DynamicEventID{}, err
 	}
 	return AskAnswered(sess, askID)
+}
+
+func parseAskAnsweredAtParts(rawSession, rawRevertClock, rawAskID string) (DynamicEventID, error) {
+	sess, err := public.ParseSessionID(rawSession)
+	if err != nil {
+		return DynamicEventID{}, fmt.Errorf("%w: invalid session_id: %w", ErrInvalidEventID, err)
+	}
+	revertClock, err := parseCanonicalPositiveInt(rawRevertClock, "revert_clock")
+	if err != nil {
+		return DynamicEventID{}, err
+	}
+	askID, err := parseCanonicalPositiveInt(rawAskID, "ask_id")
+	if err != nil {
+		return DynamicEventID{}, err
+	}
+	return AskAnsweredAt(sess, revertClock, askID)
+}
+
+func parseCanonicalPositiveInt(raw, field string) (int64, error) {
+	if raw == "" || raw[0] < '1' || raw[0] > '9' {
+		return 0, fmt.Errorf("%w: %s must be a positive base-10 integer without leading zeros", ErrInvalidEventID, field)
+	}
+	for i := 1; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, fmt.Errorf("%w: %s must contain only ASCII digits", ErrInvalidEventID, field)
+		}
+	}
+	val, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || val <= 0 {
+		return 0, fmt.Errorf("%w: %s out of range", ErrInvalidEventID, field)
+	}
+	return val, nil
 }

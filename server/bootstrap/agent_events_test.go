@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/server/clientconnector"
+	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -79,6 +81,24 @@ func TestWorkerEventPreflightBudget(t *testing.T) {
 	loaded, err := config.Load(cfg, nil, "TESTAE_")
 	if err != nil || loaded.AgentWorker.EventPreflightTimeout != 875*time.Millisecond {
 		t.Fatalf("budget override: %v, %v", loaded.AgentWorker.EventPreflightTimeout, err)
+	}
+}
+
+func TestManagedWaitPoolByHostRole(t *testing.T) {
+	t.Parallel()
+	deps := InfraDeps{Pool: new(db.Pool), AgentEventsPool: new(db.Pool), AcceptNewDynamicWaits: new(false)}
+	combined := agentsession.Dependencies{Role: app.RoleCombined}
+	deps.bindOperatorDatabases(&combined)
+	if combined.Pool != deps.Pool || combined.AgentEventsPool != deps.AgentEventsPool ||
+		combined.AcceptNewDynamicWaits != deps.AcceptNewDynamicWaits || combined.Worker {
+		t.Fatal("the combined operator must keep draining events without becoming a worker")
+	}
+	for _, role := range []app.Role{app.RoleBusinessAPI, app.RoleClientConnector} {
+		got := agentsession.Dependencies{Role: role}
+		deps.bindOperatorDatabases(&got)
+		if got.Pool != deps.Pool || got.AgentEventsPool != nil || got.AcceptNewDynamicWaits != nil {
+			t.Errorf("role %v must use only the tenant database", role)
+		}
 	}
 }
 

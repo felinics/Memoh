@@ -77,6 +77,8 @@ func (p unavailableTenant) WithinTenantTx(ctx context.Context, tenant uuid.UUID,
 	return errors.New("tenant write unavailable")
 }
 
+// seedEventTurn returns an open turn. A terminal input closes its own turn to
+// publish the completion, so the session reopens for the caller to continue.
 func seedEventTurn(ctx context.Context, t *testing.T, env dualTestEnv, tenant uuid.UUID, id public.SessionID, now time.Time, last store.CommitInput) (domain.Session, store.AppendCommitGroupResult) {
 	t.Helper()
 	var turn domain.Session
@@ -91,16 +93,21 @@ func seedEventTurn(ctx context.Context, t *testing.T, env dualTestEnv, tenant uu
 			return err
 		}
 		settings := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-test"}
-		for _, input := range []store.CommitInput{{Payload: settings}, last} {
+		_, terminal := last.Payload.(domain.CompletedSuccessPayload)
+		for i, input := range []store.CommitInput{{Payload: settings}, last} {
 			result, err = env.Store.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{
 				TenantID: tenant, SessionID: id, Fence: turn.Fence(), Now: now, Commits: []store.CommitInput{input},
+				CloseTurn: terminal && i == 1,
 			})
 			if err != nil {
 				return err
 			}
 			turn.HeadCommitIndex = result.CommitIndex
 		}
-		return nil
+		if terminal {
+			turn, err = env.Store.BeginTurn(c, tx, store.BeginTurnParams{TenantID: tenant, SessionID: id, Now: now})
+		}
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

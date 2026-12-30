@@ -49,6 +49,18 @@ func (s *Store) CheckAskSource(ctx context.Context, r db.Reader, current domain.
 		askID, err := s.CreatedAskID(ctx, r, current, id, create)
 		return askID != 0, err
 	}
+	return s.checkAnswerSource(ctx, r, current, id, action, true)
+}
+
+// CheckManagedAnswerSource verifies a committed answer retry for a managed caller
+// that never supplied an expected turn clock. It matches the original message ID,
+// revision, ask ID, form snapshot, and response payload while requiring a positive
+// committed turn clock on the paired snapshot.
+func (s *Store) CheckManagedAnswerSource(ctx context.Context, r db.Reader, current domain.Session, id string, cmd *op.AnswerCommand) (bool, error) {
+	return s.checkAnswerSource(ctx, r, current, id, cmd, false)
+}
+
+func (s *Store) checkAnswerSource(ctx context.Context, r db.Reader, current domain.Session, id string, action op.Command, matchTurnClock bool) (bool, error) {
 	cmd, ok := action.(*op.AnswerCommand)
 	if !ok || cmd == nil || current.RevertClock != cmd.ExpectedRevertClock {
 		return false, askConflict()
@@ -61,7 +73,7 @@ func (s *Store) CheckAskSource(ctx context.Context, r db.Reader, current domain.
 	if err != nil {
 		return false, err
 	}
-	if !exists || !matchesAnswerSource(record, snapshot, cmd) {
+	if !exists || !matchesAnswerSource(record, snapshot, cmd, matchTurnClock) {
 		return false, askConflict()
 	}
 	return true, nil
@@ -94,7 +106,7 @@ func createdAskID(record *domain.CommitRecord, cmd *op.CreateAskCommand) (int64,
 
 // Only the snapshot paired with this input preserves the submission clocks.
 // A later snapshot can contain the same answer in a different revision.
-func matchesAnswerSource(input, snapshot *domain.CommitRecord, cmd *op.AnswerCommand) bool {
+func matchesAnswerSource(input, snapshot *domain.CommitRecord, cmd *op.AnswerCommand, matchTurnClock bool) bool {
 	event, ok := input.Payload.(domain.AskUserAnsweredPayload)
 	if !ok || event.AskID != cmd.AskID || input.CommitIndex != snapshot.CommitIndex || !sameAskJSON(event.Answer, cmd.Response) {
 		return false
@@ -105,8 +117,12 @@ func matchesAnswerSource(input, snapshot *domain.CommitRecord, cmd *op.AnswerCom
 	}
 	for _, entry := range snap.Entries {
 		if entry.AskID == cmd.AskID {
-			return entry.Status == domain.AskUserStatusAnswered && entry.Answer != nil &&
-				entry.Answer.ResolvedEpoch == cmd.ExpectedRevertClock && entry.Answer.ExpectedTurnClock == cmd.ExpectedTurnClock &&
+			clockOK := entry.Answer != nil && entry.Answer.ExpectedTurnClock > 0
+			if matchTurnClock {
+				clockOK = entry.Answer != nil && entry.Answer.ExpectedTurnClock == cmd.ExpectedTurnClock
+			}
+			return entry.Status == domain.AskUserStatusAnswered && clockOK &&
+				entry.Answer.ResolvedEpoch == cmd.ExpectedRevertClock &&
 				sameAskJSON(entry.Questions, event.Questions) && sameAskJSON(entry.Answer.Response, cmd.Response)
 		}
 	}

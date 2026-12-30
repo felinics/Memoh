@@ -139,8 +139,10 @@ func (s *Store) controlInputs(inputs []CommitInput) []CommitInput {
 			return inputs
 		}
 		kind := payload.CommitType()
-		// An idle configuration change can commit settings without a lifecycle transition.
-		if kind == domain.CommitTypeSnapshotLlmSettings || kind == domain.CommitTypeCompactionPoint || kind.IsLifecycleDecision() {
+		// Idle settings changes and ACP compaction commit their receipt
+		// without starting another inference or completing the session again.
+		if kind == domain.CommitTypeSnapshotLlmSettings || kind == domain.CommitTypeCompactionPoint ||
+			payload.PayloadType() == domain.PayloadTypeContinuationACP || kind.IsLifecycleDecision() {
 			decision = true
 		}
 	}
@@ -238,12 +240,12 @@ func (s *Store) appendOrdinaryGroupLocked(
 	conn raw.DBTX,
 	params AppendCommitGroupParams,
 	locked domain.Session,
-) (AppendCommitGroupResult, error) {
+) (AppendCommitGroupResult, *effectiveCompletion, bool, error) {
 	tenantID, sessionID, inputs := locked.TenantID, locked.ID, params.Commits
 	headCommitIndex := locked.HeadCommitIndex
 	payloads, err := canonicalizeCommitPayloads(inputs)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
 	needReset, err := domain.ValidateAndNormalizeCommitBatch(payloads, func() ([]domain.PendingToolCall, error) {
 		snap, loadErr := s.loadLatestPendingTools(ctx, conn, tenantID, sessionID)
@@ -253,11 +255,11 @@ func (s *Store) appendOrdinaryGroupLocked(
 		return snap.Calls, nil
 	})
 	if err != nil {
-		return AppendCommitGroupResult{}, mapBatchValidationError(err)
+		return AppendCommitGroupResult{}, nil, false, mapBatchValidationError(err)
 	}
 	if headCommitIndex > 0 {
 		if histErr := s.rejectExistingToolInstanceIDs(ctx, conn, tenantID, sessionID, collectToolInstanceIDs(payloads)); histErr != nil {
-			return AppendCommitGroupResult{}, histErr
+			return AppendCommitGroupResult{}, nil, false, histErr
 		}
 	}
 	if needReset {
@@ -268,17 +270,17 @@ func (s *Store) appendOrdinaryGroupLocked(
 	}
 	priorCompleted, err := s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
 	encoded, err := encodeCommitInputs(inputs)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
 	res, err := s.insertEncodedGroupLocked(ctx, conn, locked, headCommitIndex+1, encoded, params.Now, params.CloseTurn, resolveNextAwaitTimeoutUpdate(payloads))
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
-	return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, params.Now)
+	return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, params.Now, params.CloseTurn)
 }
 
 func (s *Store) preparePriorCompletedForBatchLocked(
@@ -294,6 +296,13 @@ func (s *Store) preparePriorCompletedForBatchLocked(
 	return prior != nil, err
 }
 
+func (s *Store) isMaintenanceCompaction(terminal *domain.CommitRecord, priorCompleted bool, session *domain.Session, restart, compaction bool) bool {
+	if terminal == nil || restart || !compaction || terminal.CommitType != domain.CommitTypeCompletedSuccess {
+		return false
+	}
+	return (priorCompleted && !session.CompletionResetPending) || (!s.completionIntentsEnabled && session.CompletionSeq == 0)
+}
+
 func (s *Store) attachBatchCompletionIntentsLocked(
 	ctx context.Context,
 	conn raw.DBTX,
@@ -301,27 +310,72 @@ func (s *Store) attachBatchCompletionIntentsLocked(
 	priorCompleted bool,
 	res AppendCommitGroupResult,
 	now time.Time,
-) (AppendCommitGroupResult, error) {
+	closeTurn bool,
+) (AppendCommitGroupResult, *effectiveCompletion, bool, error) {
 	session := &locked
-	if !s.tracksCompletion(session) {
-		return res, nil
-	}
+	resolvedNow := resolveTimestamp(now)
 	terminal, restart, compaction := classifyBatchCompletionTransition(res.Records)
-	reset := priorCompleted || session.CompletionResetPending
-	if terminal == nil && (!reset || !restart) {
-		return res, nil
+	// Maintenance compaction on a completed session keeps original completion
+	// semantics without marking pending or emitting a new parent notification.
+	if s.isMaintenanceCompaction(terminal, priorCompleted, session, restart, compaction) {
+		return res, nil, false, nil
 	}
-	// Maintenance compaction on a completed session does not start a new
-	// business cycle unless a disabled-period reset is still pending.
-	if terminal != nil && priorCompleted && !session.CompletionResetPending && !restart && compaction && terminal.CommitType == domain.CommitTypeCompletedSuccess {
-		return res, nil
+	if terminal == nil {
+		return s.attachNonTerminalCompletionIntentsLocked(ctx, conn, session, priorCompleted, restart, closeTurn, res, resolvedNow)
 	}
-	intents, err := s.writeCompletionLocked(ctx, conn, session, reset, terminal, resolveTimestamp(now))
+	deferred, err := s.deferOpenTerminalCompletionLocked(ctx, conn, session, true, closeTurn, resolvedNow)
+	if err != nil || deferred {
+		return res, nil, false, err
+	}
+	reset := priorCompleted || (session.CompletionResetPending && session.CompletionSeq > 0)
+	intents, err := s.writeCompletionLocked(ctx, conn, session, reset, terminal, resolvedNow)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
 	res.CompletionIntents = intents
-	return res, nil
+	return res, buildEffectiveCompletion(*session, *terminal), false, nil
+}
+
+func buildEffectiveCompletion(session domain.Session, terminal domain.CommitRecord) *effectiveCompletion {
+	outcome, _, ok := classifySubagentTerminalOutcome(terminal.Payload)
+	if !ok {
+		return nil
+	}
+	return &effectiveCompletion{
+		Terminal: terminal,
+		SourceID: formatCompletionSourceID(session.ID, session.RevertClock, terminal.ID),
+		Outcome:  outcome,
+	}
+}
+
+func (s *Store) attachNonTerminalCompletionIntentsLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	session *domain.Session,
+	priorCompleted bool,
+	restart bool,
+	closeTurn bool,
+	res AppendCommitGroupResult,
+	resolvedNow time.Time,
+) (AppendCommitGroupResult, *effectiveCompletion, bool, error) {
+	if !restart {
+		return res, nil, closeTurn && session.CompletionResetPending, nil
+	}
+	if session.CompletionResetPending && session.CompletionSeq == 0 {
+		if err := s.clearCompletionResetPendingLocked(ctx, conn, session, resolvedNow); err != nil {
+			return AppendCommitGroupResult{}, nil, false, err
+		}
+		return res, nil, false, nil
+	}
+	if !s.tracksCompletion(session) || (!priorCompleted && !session.CompletionResetPending) {
+		return res, nil, false, nil
+	}
+	intents, err := s.writeCompletionLocked(ctx, conn, session, true, nil, resolvedNow)
+	if err != nil {
+		return AppendCommitGroupResult{}, nil, false, err
+	}
+	res.CompletionIntents = intents
+	return res, nil, false, nil
 }
 
 func (s *Store) insertTrustedGroupLocked(
@@ -333,32 +387,47 @@ func (s *Store) insertTrustedGroupLocked(
 	rawNow time.Time,
 	emitCompletionIntents bool,
 ) (AppendCommitGroupResult, error) {
+	res, _, err := s.insertTrustedGroupWithCompletionLocked(ctx, conn, locked, commitIndex, inputs, rawNow, emitCompletionIntents)
+	return res, err
+}
+
+func (s *Store) insertTrustedGroupWithCompletionLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	locked domain.Session,
+	commitIndex int64,
+	inputs []CommitInput,
+	rawNow time.Time,
+	emitCompletionIntents bool,
+) (AppendCommitGroupResult, *effectiveCompletion, error) {
 	payloads, err := canonicalizeCommitPayloads(inputs)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, err
 	}
 	if err = domain.ValidateCommitGroup(payloads); err != nil {
-		return AppendCommitGroupResult{}, mapBatchValidationError(err)
+		return AppendCommitGroupResult{}, nil, mapBatchValidationError(err)
 	}
 	var priorCompleted bool
 	if emitCompletionIntents {
 		priorCompleted, err = s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
 		if err != nil {
-			return AppendCommitGroupResult{}, err
+			return AppendCommitGroupResult{}, nil, err
 		}
 	}
 	encoded, err := encodeCommitInputs(inputs)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, err
 	}
 	res, err := s.insertEncodedGroupLocked(ctx, conn, locked, commitIndex, encoded, rawNow, false, resolveNextAwaitTimeoutUpdate(payloads))
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, err
 	}
 	if emitCompletionIntents {
-		return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, rawNow)
+		var eff *effectiveCompletion
+		res, eff, _, err = s.attachBatchCompletionIntentsLocked(ctx, conn, locked, priorCompleted, res, rawNow, false)
+		return res, eff, err
 	}
-	return res, nil
+	return res, nil, nil
 }
 
 func canonicalizeCommitPayloads(inputs []CommitInput) ([]domain.CommitPayload, error) {
@@ -528,20 +597,25 @@ func (s *Store) tryAppendCommitGroupFenced(
 	ctx context.Context,
 	conn raw.DBTX,
 	params AppendCommitGroupParams,
-) (AppendCommitGroupResult, bool, error) {
+) (AppendCommitGroupResult, *effectiveCompletion, bool, error) {
 	if !s.canAppendCommitGroupFenced(params) {
-		return AppendCommitGroupResult{}, false, nil
+		return AppendCommitGroupResult{}, nil, false, nil
 	}
 	prep, eligible, err := prepareFencedAppend(params)
 	if err != nil || !eligible {
-		return AppendCommitGroupResult{}, false, err
+		return AppendCommitGroupResult{}, nil, false, err
+	}
+	transition := batchMayTransitionCompletion(prep.payloads)
+	if params.CloseTurn && !transition {
+		// Fall back to the full locked path so closing a turn with a deferred
+		// open terminal has exact post-insert heads and hierarchy metadata.
+		return AppendCommitGroupResult{}, nil, false, nil
 	}
 	nextIndex := *params.ExpectedHeadIndex + 1
 	now := resolveTimestamp(params.Now)
 	projection := resolveNextAwaitTimeoutUpdate(prep.payloads)
-	transition := batchMayTransitionCompletion(prep.payloads)
 	rows, err := s.q.AppendCommitGroupFenced(ctx, conn, sqlcgen.AppendCommitGroupFencedParams{
-		RequireInitialCompletion: transition && !s.completionIntentsEnabled,
+		RequireInitialCompletion: false,
 		UpdateNextAwaitTimeout:   projection.update,
 		NextAwaitTimeoutAt:       projection.deadline,
 		CommitIndex:              nextIndex,
@@ -563,45 +637,46 @@ func (s *Store) tryAppendCommitGroupFenced(
 	})
 	if err != nil {
 		if isPGCode(err, pgerrcode.UniqueViolation, pgerrcode.SerializationFailure) {
-			return AppendCommitGroupResult{}, false, apperr.Wrap(err, apperr.KindConflict, public.CodeClockConflict, "agent session commit conflict")
+			return AppendCommitGroupResult{}, nil, false, apperr.Wrap(err, apperr.KindConflict, public.CodeClockConflict, "agent session commit conflict")
 		}
-		return AppendCommitGroupResult{}, false, wrapStoreErr(ctx, err, "failed to append commit group")
+		return AppendCommitGroupResult{}, nil, false, wrapStoreErr(ctx, err, "failed to append commit group")
 	}
 	if rows != int64(len(prep.encoded.ids)) {
-		return AppendCommitGroupResult{}, false, nil
+		return AppendCommitGroupResult{}, nil, false, nil
 	}
 	records, err := buildCommittedRecords(params.TenantID, params.SessionID, nextIndex, prep.encoded, now)
 	if err != nil {
-		return AppendCommitGroupResult{}, false, err
+		return AppendCommitGroupResult{}, nil, false, err
 	}
 	res := AppendCommitGroupResult{CommitIndex: nextIndex, Records: records}
-	if !transition || !s.completionIntentsEnabled {
-		return res, true, nil
+	if !transition {
+		return res, nil, true, nil
 	}
-	res, err = s.attachFencedCompletionIntents(ctx, conn, params, prep.payloads, res, now)
-	return res, true, err
+	res, eff, err := s.attachFencedCompletionIntents(ctx, conn, params, prep.payloads, res, now)
+	return res, eff, true, err
 }
 
 func (s *Store) attachFencedCompletionIntents(
 	ctx context.Context, conn raw.DBTX, params AppendCommitGroupParams,
 	payloads []domain.CommitPayload, res AppendCommitGroupResult, now time.Time,
-) (AppendCommitGroupResult, error) {
+) (AppendCommitGroupResult, *effectiveCompletion, error) {
 	// The fenced UPDATE owns the row until commit. Read completion metadata
 	// under that lock, projecting the prior state only through the old head.
 	row, err := s.q.GetSessionBaseline(ctx, conn, sqlcgen.GetSessionBaselineParams{TenantID: params.TenantID, ID: params.SessionID.UUID()})
 	if err != nil {
-		return AppendCommitGroupResult{}, wrapStoreErr(ctx, err, "failed to load completion watermark")
+		return AppendCommitGroupResult{}, nil, wrapStoreErr(ctx, err, "failed to load completion watermark")
 	}
 	locked := domain.Session{
 		TenantID: params.TenantID, ID: params.SessionID, RevertClock: row.RevertClock,
-		CompletionSeq: row.CompletionSeq, CompletionResetPending: row.CompletionResetPending,
+		TurnOpen: row.TurnOpen, CompletionSeq: row.CompletionSeq, CompletionResetPending: row.CompletionResetPending,
 		HeadCommitIndex: *params.ExpectedHeadIndex,
 	}
 	prior, err := s.preparePriorCompletedForBatchLocked(ctx, conn, locked, payloads)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, err
 	}
-	return s.attachBatchCompletionIntentsLocked(ctx, conn, locked, prior, res, now)
+	res, eff, _, err := s.attachBatchCompletionIntentsLocked(ctx, conn, locked, prior, res, now, params.CloseTurn)
+	return res, eff, err
 }
 
 func prepareFencedAppend(params AppendCommitGroupParams) (fencedAppendPrep, bool, error) {

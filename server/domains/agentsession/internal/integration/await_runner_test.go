@@ -2037,13 +2037,13 @@ func TestCompletionWatermarkToggleDisableReenablePostgres18(t *testing.T) {
 				open, err = st.BeginTurn(c, tx, store.BeginTurnParams{TenantID: tenant, SessionID: producer})
 				return err
 			})
-			appendGroup := func(writer *store.Store, payload domain.CommitPayload) store.AppendCommitGroupResult {
+			appendGroup := func(writer *store.Store, payload domain.CommitPayload, closeTurn bool) store.AppendCommitGroupResult {
 				t.Helper()
 				var result store.AppendCommitGroupResult
 				tx(func(c context.Context, tx db.Tx) error {
 					var err error
 					result, err = writer.AppendCommitGroup(c, tx, store.AppendCommitGroupParams{
-						TenantID: tenant, SessionID: producer, Fence: open.Fence(),
+						TenantID: tenant, SessionID: producer, Fence: open.Fence(), CloseTurn: closeTurn,
 						Commits: []store.CommitInput{{SourceEventID: uuid.NewV7().String(), Payload: payload}},
 					})
 					return err
@@ -2066,9 +2066,9 @@ func TestCompletionWatermarkToggleDisableReenablePostgres18(t *testing.T) {
 				if path == "online_watcher" {
 					writer = st
 				}
-				appendGroup(writer, domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "B"}}})
+				appendGroup(writer, domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "B"}}}, false)
 				if path == "offline_completion" {
-					b = appendGroup(disabled, domain.CompletedSuccessPayload{}).CommitIndex
+					b = appendGroup(disabled, domain.CompletedSuccessPayload{}, false).CommitIndex
 				}
 			}
 			if path != "online_watcher" && !check(1, true, 0) {
@@ -2090,7 +2090,7 @@ func TestCompletionWatermarkToggleDisableReenablePostgres18(t *testing.T) {
 				}
 				parked, state := h.waitClosed(conv, "fresh listener", domain.StateStageAwaitPending)
 				h.waitRedisIdle(conv, "fresh listener")
-				result := appendGroup(st, domain.CompletedSuccessPayload{})
+				result := appendGroup(st, domain.CompletedSuccessPayload{}, true)
 				if intents := result.CompletionIntents; len(intents) != 1 || intents[0].Seq != 3 || intents[0].Operation != domain.CompletionOpComplete {
 					t.Fatalf("expected Complete(3): %+v", intents)
 				}
@@ -2107,13 +2107,28 @@ func TestCompletionWatermarkToggleDisableReenablePostgres18(t *testing.T) {
 				requireCompletionResult(t, got.Payload, result.CommitIndex)
 				return
 			case "direct_completion":
-				result := appendGroup(st, domain.CompletedSuccessPayload{})
+				result := appendGroup(st, domain.CompletedSuccessPayload{}, true)
 				b = result.CommitIndex
 				if intents := result.CompletionIntents; len(intents) != 2 || intents[0].Seq != 2 || intents[0].Operation != domain.CompletionOpReset ||
 					intents[1].Seq != 3 || intents[1].Operation != domain.CompletionOpComplete {
 					t.Fatalf("expected Reset(2), Complete(3): %+v", intents)
 				}
 			case "offline_completion", "revert":
+				if path == "offline_completion" {
+					// The open turn still owns B. A reader must wait for its close,
+					// even one that cannot publish.
+					err := pool.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
+						_, _, err := st.ReconcilePendingCompletionReset(c, tx, tenant, producer, time.Now().UTC())
+						return err
+					})
+					if !errors.Is(err, store.ErrProjectionBehind) || !check(1, true, 0) {
+						t.Fatalf("reconcile an open terminal turn: %v", err)
+					}
+					tx(func(c context.Context, tx db.Tx) error {
+						_, err := disabled.StopTurn(c, tx, store.StopTurnParams{TenantID: tenant, SessionID: producer, Fence: open.Fence()})
+						return err
+					})
+				}
 				for _, changed := range []bool{true, false} {
 					tx(func(c context.Context, tx db.Tx) error {
 						seq, reconciled, err := st.ReconcilePendingCompletionReset(c, tx, tenant, producer, time.Now().UTC())

@@ -303,18 +303,17 @@ func resolveOptionalCursorSealer(cfgs coreConfigs, deps InfraDeps) (*pagination.
 // runs managed commands for members who are not logged in to it.
 func agentSessionDependencies(cfgs coreConfigs, deps InfraDeps, cursorSealer *pagination.Sealer, ext sessionspi.Extension, workspaceMod *workspace.Module) agentsession.Dependencies {
 	sessionDeps := agentsession.Dependencies{
-		Role:            cfgs.role,
-		Pool:            deps.Pool,
-		AgentEventsPool: deps.AgentEventsPool,
-		CursorSealer:    cursorSealer,
-		MeterProvider:   deps.MeterProvider,
-		TracerProvider:  deps.TracerProvider,
-		Logger:          deps.Logger,
-		Now:             deps.Now,
-		Redis:           deps.Redis,
-		MediaStorage:    deps.AgentMediaStorage,
-		Extension:       ext,
+		Role:           cfgs.role,
+		CursorSealer:   cursorSealer,
+		MeterProvider:  deps.MeterProvider,
+		TracerProvider: deps.TracerProvider,
+		Logger:         deps.Logger,
+		Now:            deps.Now,
+		Redis:          deps.Redis,
+		MediaStorage:   deps.AgentMediaStorage,
+		Extension:      ext,
 	}
+	deps.bindOperatorDatabases(&sessionDeps)
 	if workspaceMod != nil {
 		sessionDeps.ACPBridge = workspaceMod
 		sessionDeps.ACPEnvDirectory = workspaceMod
@@ -337,6 +336,15 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 		workspaceMod.SetManagedAsks(asks)
 	}
 	return mod, nil
+}
+
+// Only the combined host opens the event database for managed waits.
+func (deps InfraDeps) bindOperatorDatabases(session *agentsession.Dependencies) {
+	session.Pool = deps.Pool
+	if session.Role == app.RoleCombined {
+		session.AgentEventsPool = deps.AgentEventsPool
+		session.AcceptNewDynamicWaits = deps.AcceptNewDynamicWaits
+	}
 }
 
 // wakeupConfigForValidation fills omitted zero defaults while preserving negative

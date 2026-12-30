@@ -1054,7 +1054,7 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 	}
 
 	// A second crash after ACK and SealForClose must not cost the next input a turn.
-	sealAndSweep := func(key store.TurnKey, clock int64, follow store.TurnControl, wantOpen bool) {
+	sealAndSweep := func(key store.TurnKey, clock int64, follow store.TurnControl) {
 		t.Helper()
 		owner := wdRecoveryControl(t, clock, 2)
 		lease := wdAcquireAndAckContext(ctx, t, turns, key, owner)
@@ -1079,7 +1079,8 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 		if view.MessageID != owner.MessageID || view.Scope != store.ScopeSystem {
 			t.Fatalf("unexpected owner after sweep: %+v", view)
 		}
-		checkRecoveryHeadContext(ctx, t, pools.Worker, st, key, clock, 2, wantOpen)
+		// Only the runner closes an answered turn or a wait.
+		checkRecoveryHeadContext(ctx, t, pools.Worker, st, key, clock, 2, true)
 		var handoffs []domain.WakeupRequest
 		model := &wdScriptedModel{profile: defaultTestProfile()}
 		runSingleTurnSync(ctx, t, pools.Worker, st, model, turns, key, &handoffs, runner.WithAwaitSupport(nil, scheduler, nil))
@@ -1116,7 +1117,7 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		sealAndSweep(key, 2, store.TurnControl{MessageID: tc.id, ExpectedTurnClock: tc.clock, Payload: `{"command":{"kind":"resume"}}`}, false)
+		sealAndSweep(key, 2, store.TurnControl{MessageID: tc.id, ExpectedTurnClock: tc.clock, Payload: `{"command":{"kind":"resume"}}`})
 		checkRecoveryHead(t, pools.Worker, st, key, 2, 2, false)
 		model := &wdScriptedModel{profile: defaultTestProfile()}
 		var handoffs []domain.WakeupRequest
@@ -1157,7 +1158,7 @@ func TestWatchdogEdgeRecoveryQueueFullClosingAndCrashBeforeAck(t *testing.T) {
 	)
 	sealAndSweep(kAwait, 1, store.TurnControl{
 		MessageID: "cust-steer-aw", ExpectedTurnClock: 1, Payload: `{"text":"interrupt after sealing"}`,
-	}, true)
+	})
 	requireParkedTimeout(t, testDB, kAwait, "co-aw", awaitDL)
 	if err = pools.Worker.WithinTenantRead(ctx, kAwait.TenantID, func(rCtx context.Context, r db.Reader) error {
 		sess, getErr := st.GetSession(rCtx, r, kAwait.TenantID, kAwait.SessionID)

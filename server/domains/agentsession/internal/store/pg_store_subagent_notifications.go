@@ -195,34 +195,71 @@ func (s *Store) triggerSubagentNotificationTx(ctx context.Context, tx db.Tx, ten
 	return s.subagentNotificationTrigger(ctx, tx, tenantID, parentSessionID, sourceEventID)
 }
 
-func (s *Store) recordSubagentCompletedTx(
+func (s *Store) finalizeClosedCompletionTx(
 	ctx context.Context,
 	tx db.Tx,
-	tenantID uuid.UUID,
-	sessionID public.SessionID,
-	loaded *domain.Session,
-	records []domain.CommitRecord,
+	session domain.Session,
+	terminal domain.CommitRecord,
+	batchRecords []domain.CommitRecord,
+	loadedHierarchy bool,
 	now time.Time,
 ) error {
+	if loadedHierarchy && (session.ParentSessionID == nil || session.ParentSessionID.IsZero()) {
+		return nil
+	}
+	if !loadedHierarchy {
+		var err error
+		session, err = s.GetSession(ctx, tx, session.TenantID, session.ID)
+		if err != nil || session.ParentSessionID == nil || session.ParentSessionID.IsZero() {
+			return err
+		}
+	}
+	records := batchRecords
 	if len(records) == 0 {
-		return nil
+		var err error
+		records, err = s.GetCommitExact(ctx, tx, GetCommitExactParams{
+			TenantID:    session.TenantID,
+			SessionID:   session.ID,
+			CommitIndex: terminal.CommitIndex,
+		})
+		if err != nil {
+			return err
+		}
 	}
-	termRec, _, hasCompaction := classifyBatchCompletionTransition(records)
-	if termRec == nil || hasCompaction {
-		return nil
-	}
-	session, err := s.resolveSessionForNotificationTx(ctx, tx, tenantID, sessionID, loaded)
-	if err != nil || session.ParentSessionID == nil || session.ParentSessionID.IsZero() {
+	notif, ok, err := buildSubagentCompletedNotification(session, terminal, records, now)
+	if err != nil || !ok {
 		return err
 	}
-	outcome, failureMsg, ok := classifySubagentTerminalOutcome(termRec.Payload)
+	_, err = s.InsertSubagentNotification(ctx, tx, notif)
+	return err
+}
+
+func buildSubagentCompletedNotification(
+	session domain.Session,
+	terminal domain.CommitRecord,
+	records []domain.CommitRecord,
+	now time.Time,
+) (domain.SubagentNotification, bool, error) {
+	outcome, failureMsg, ok := classifySubagentTerminalOutcome(terminal.Payload)
 	if !ok {
-		return nil
+		return domain.SubagentNotification{}, false, nil
 	}
-	summary := extractSubagentCompletionSummary(records, outcome, failureMsg)
 	var completionEventID string
 	if ev, evErr := eventbuspub.SessionCompleted(session.ID); evErr == nil {
 		completionEventID = ev.String()
+	}
+	completionSourceID := formatCompletionSourceID(session.ID, session.RevertClock, terminal.ID)
+	notifSourceID, ok := SubagentNotificationSourceIDFromCompletion(completionSourceID)
+	if !ok {
+		return domain.SubagentNotification{}, false, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "invalid completion source identity")
+	}
+	meta, err := domain.MarshalCompletionOccurrenceMeta(domain.CompletionOccurrenceMeta{
+		CompletionSourceID:  completionSourceID,
+		RevertClock:         session.RevertClock,
+		TerminalCommitIndex: terminal.CommitIndex,
+	})
+	if err != nil {
+		return domain.SubagentNotification{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "marshal subagent completion metadata")
 	}
 	payload := domain.SubagentCompletedPayload{
 		SubagentID:          session.ID,
@@ -230,23 +267,22 @@ func (s *Store) recordSubagentCompletedTx(
 		ChildName:           session.Title,
 		Outcome:             outcome,
 		CompletionEventID:   completionEventID,
-		Summary:             summary,
+		Summary:             extractSubagentCompletionSummary(records, outcome, failureMsg),
+		Metadata:            meta,
 	}
 	_, rawPayload, err := domain.MarshalCommitPayload(payload)
 	if err != nil {
-		return apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "marshal subagent completed notification")
+		return domain.SubagentNotification{}, false, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "marshal subagent completed notification")
 	}
-	sourceID := fmt.Sprintf("subagent_completed:%s:%d:%s", session.ID.String(), session.RevertClock, termRec.ID.String())
-	_, err = s.InsertSubagentNotification(ctx, tx, domain.SubagentNotification{
+	return domain.SubagentNotification{
 		TenantID:        session.TenantID,
 		ParentSessionID: *session.ParentSessionID,
 		ChildSessionID:  session.ID,
-		SourceEventID:   sourceID,
+		SourceEventID:   notifSourceID,
 		Kind:            domain.SubagentNotificationKindCompleted,
 		Payload:         rawPayload,
 		CreatedAt:       now,
-	})
-	return err
+	}, true, nil
 }
 
 func (s *Store) recordSubagentAskTx(
@@ -285,17 +321,27 @@ func (s *Store) recordSubagentAskTx(
 	return err
 }
 
-func (s *Store) resolveSessionForNotificationTx(
-	ctx context.Context,
-	tx db.Tx,
-	tenantID uuid.UUID,
-	sessionID public.SessionID,
-	loaded *domain.Session,
-) (domain.Session, error) {
-	if loaded != nil {
-		return *loaded, nil
+// requeuePendingSubagentAsksTx re-emits parent ask notifications bound to the
+// post-revert revision for surviving pending built-in steer-turn asks.
+func (s *Store) requeuePendingSubagentAsksTx(ctx context.Context, tx db.Tx, session domain.Session, now time.Time) error {
+	if session.ParentSessionID == nil || session.ParentSessionID.IsZero() {
+		return nil
 	}
-	return s.GetSession(ctx, tx, tenantID, sessionID)
+	snap, err := s.AskSnapshot(ctx, tx, session)
+	if err != nil {
+		return err
+	}
+	for _, entry := range snap.Entries {
+		if entry.Status != domain.AskUserStatusPending ||
+			entry.Source != domain.AskUserSourceBuiltin ||
+			entry.DeliveryMode != domain.AskUserDeliverySteerTurn {
+			continue
+		}
+		if err := s.recordSubagentAskTx(ctx, tx, session, entry.AskID, entry.Questions, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func classifySubagentTerminalOutcome(payload domain.CommitPayload) (domain.CompletionOutcome, string, bool) {

@@ -2104,7 +2104,6 @@ SET completion_reset_pending = true,
     updated_at = sqlc.arg(now)
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
-  AND completion_seq > 0
   AND NOT completion_reset_pending;
 
 -- name: ClearSessionCompletionResetPending :exec

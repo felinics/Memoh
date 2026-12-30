@@ -410,7 +410,16 @@ func (s *Operator) checkAsk(ctx context.Context, r db.Reader, current domain.Ses
 	if !cmd.managedParentAnswer && head.ParentSessionID != nil {
 		return false, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "only the direct parent agent may answer a subagent ask")
 	}
-	if done, checkErr := s.store.CheckAskSource(ctx, r, head, cmd.control.MessageID, cmd.answer); checkErr != nil || done {
+	var (
+		done     bool
+		checkErr error
+	)
+	if cmd.managedParentAnswer && cmd.managedImplicitClock {
+		done, checkErr = s.store.CheckManagedAnswerSource(ctx, r, head, cmd.control.MessageID, cmd.answer)
+	} else {
+		done, checkErr = s.store.CheckAskSource(ctx, r, head, cmd.control.MessageID, cmd.answer)
+	}
+	if checkErr != nil || done {
 		return done, checkErr
 	}
 	_, err = s.store.AnswerCommits(ctx, r, head, cmd.control.MessageID, cmd.answer)

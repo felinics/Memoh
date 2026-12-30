@@ -240,6 +240,8 @@ Workers lock the event row when registering listeners, publishing results or rem
 
 Dynamic event support is disabled by default (`agent_events.enabled: false`). Enabling it requires Redis, a dedicated PostgreSQL 18 events database, and enabled agent workers (`agent_worker.enabled: true`).
 
+In an all-in-one deployment, managed `memoh event await` commands use the same events database and admission policy as the embedded worker. A new wait for a session completion excludes answers that precede queued work. Polling managed wait listeners do not enqueue control notifications into Redis queues and are retained through their original deadline plus a short grace period before sweeping. If the database cannot confirm the result by the deadline, the command reports a dependency error. A timer-only wait needs no events database.
+
 Each enabled worker uses `agent_worker.event_preflight_timeout` for the entire startup check, including all pages, even when checking that events are safe to disable. The trial default is 60 seconds. Before production, measure with representative data and allow for other startup work in your probe budget. A timeout or cancellation prevents startup. Check `agent_events_preflight` logs for the stage and elapsed time.
 
 **Do not mix enabled and disabled workers on the same AgentCore River instance.** All replicas participate in leader election. A leader with `agent_events.enabled: false` cannot schedule delivery or cleanup. Before first enabling or re-enabling events, stop all old workers, including embedded workers. Start all replacements with `agent_events.enabled: true`.
@@ -304,7 +306,7 @@ Publication attempts an immediate wakeup after commit. The elected AgentCore Riv
 
 Include two additional worker slots while the events pool is enabled, even while draining. With the default concurrency, allow at least 34 connections on a single non-dev `db` pool, 26 on a shared `worker_db`, or 11 on a dedicated `agent_worker_db`.
 
-The delivery job checks outstanding listeners against the primary session snapshot. It retries missed notifications with the same control ID and removes settled listeners even if their event never occurred. Failed checks leave the listener intact. Check worker logs and restore database and Redis connectivity; do not edit listener JSON to force a retry.
+The delivery job checks outstanding listeners against the primary session snapshot. It retries missed notifications with the same control ID and removes settled listeners even if their event never occurred. Polling managed CLI listeners are excluded from push delivery notifications and immediate delivery limits, and are swept only after their original deadline plus a short grace period. Do not mix older publishers or maintenance workers that do not recognize managed wait listener lifecycles. Failed checks leave the listener intact. Check worker logs and restore database and Redis connectivity; do not edit listener JSON to force a retry.
 
 If the events database is unreachable, the worker cannot decide whether an event arrived before timeout. It retries the check with up to 5 seconds of backoff. Users can still send a message or stop the turn.
 
@@ -326,7 +328,7 @@ The drain and disable checks reject incomplete visibility into primary sessions 
 
 Follow these four steps before disabling the dedicated events database:
 
-1. Roll out only `agent_events.accept_new_dynamic_waits: false`. Keep `agent_events.enabled: true` on every replica. New dynamic `await_event` calls return `dynamic_events_disabled`, while timer-only waits and existing dynamic waits still settle.
+1. Roll out only `agent_events.accept_new_dynamic_waits: false`. Keep `agent_events.enabled: true` on every replica. New dynamic `await_event` calls return `dynamic_events_disabled`, while timer-only waits and existing dynamic waits still settle. Do not mix older publishers or maintenance workers that do not recognize managed polling wait lifecycles while draining or upgrading.
 2. Let workers finish outstanding waits and remove orphan listeners. Then gracefully stop all agent workers. Maintenance jobs yield their completed prefix to River before the worker stops. Shutdown drains turn dispatch, waits for in-flight turns, stops fallback scans and runs a final bounded completion relay pass before closing pools.
 3. Run the standalone zero-producer drain command to flush any crash-leftover completion intents and verify zero active dynamic state across both databases:
 

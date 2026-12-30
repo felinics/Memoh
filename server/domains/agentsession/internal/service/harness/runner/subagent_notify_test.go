@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,52 +13,111 @@ import (
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 )
 
-func TestSubagentCompletionWakesMatchingBatch(t *testing.T) {
+func TestResolveWaitResultsRetainsEventAndDedupesCompletionSources(t *testing.T) {
 	t.Parallel()
 	child := public.NewSessionID()
-	event, err := eventbuspub.SessionCompleted(child)
+	eventID, err := eventbuspub.SessionCompleted(child)
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, err := domain.EncodeAwaitMeta(domain.AwaitMeta{EventIDs: []string{event.String()}})
+	meta, err := domain.EncodeAwaitMeta(domain.AwaitMeta{EventIDs: []string{eventID.String()}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(100, 0).UTC()
+	occurredAt := now.Add(-5 * time.Second)
 	later := now.Add(time.Minute)
-	safe := domain.AgentState{Stage: domain.StateStageAwaitPending, PendingCalls: []domain.PendingToolCall{
-		{InstanceID: "timer", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &later},
-		{InstanceID: "first", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &now, AwaitMeta: meta},
-		{InstanceID: "due", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &now},
-		{InstanceID: "second", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &later, AwaitMeta: meta},
-	}}
-	comp := domain.SubagentCompletedPayload{
-		SubagentID: child, CompletionEventID: event.String(), Outcome: domain.CompletionOutcomeFailure,
+	srcA := "completion:" + child.String() + ":0:" + domain.NewCommitID().String()
+	srcB := "completion:" + child.String() + ":1:" + domain.NewCommitID().String()
+	evA := &domain.DynamicEvent{
+		EventID:            eventID.String(),
+		OccurredAt:         &occurredAt,
+		CompletionSourceID: srcA,
+		Payload:            []byte(`{"outcome":"failure","commit_index":9}`),
 	}
-	waits := subagentCompletionWaits(safe, comp)
-	got := subagentCompletionSettlements(waits, now)
-	want := []string{"interrupted", "event_occurred", "timed_out", "event_occurred"}
-	if len(got) != len(want) {
-		t.Fatalf("got %d settlements, want %d", len(got), len(want))
+	evB := &domain.DynamicEvent{
+		EventID:            eventID.String(),
+		OccurredAt:         &occurredAt,
+		CompletionSourceID: srcB,
+		Payload:            []byte(`{"outcome":"success","commit_index":12}`),
 	}
-	for i, st := range got {
-		var result struct {
-			Status  string `json:"status"`
-			EventID string `json:"event_id"`
-		}
-		if err := json.Unmarshal(st.Result.Output, &result); err != nil {
-			t.Fatal(err)
-		}
-		if st.ExpectedCall.InstanceID != safe.PendingCalls[i].InstanceID || result.Status != want[i] {
-			t.Fatalf("settlement %d: %s = %s", i, st.ExpectedCall.InstanceID, st.Result.Output)
-		}
-		if want[i] == "event_occurred" && result.EventID != event.String() {
-			t.Fatalf("wait %d received the wrong event: %s", i, st.Result.Output)
-		}
+	waits := []pendingWait{
+		{call: domain.PendingToolCall{InstanceID: "timer", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &later}},
+		{call: domain.PendingToolCall{InstanceID: "first", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &now, AwaitMeta: meta}, meta: domain.AwaitMeta{EventIDs: []string{eventID.String()}}, event: evA},
+		{call: domain.PendingToolCall{InstanceID: "dup", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &later, AwaitMeta: meta}, meta: domain.AwaitMeta{EventIDs: []string{eventID.String()}}, event: evA},
+		{call: domain.PendingToolCall{InstanceID: "second", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &later, AwaitMeta: meta}, meta: domain.AwaitMeta{EventIDs: []string{eventID.String()}}, event: evB},
 	}
-	comp.CompletionEventID = "unrelated"
-	if subagentCompletionWaits(safe, comp) != nil || subagentCompletionWaits(safe, domain.SubagentAskPayload{}) != nil {
-		t.Fatal("unmatched input should use normal steering, not a completion result")
+
+	decisions := resolveWaitResults(waits, -1, now)
+	if len(decisions) != 4 {
+		t.Fatalf("got %d decisions, want 4", len(decisions))
+	}
+	if decisions[0].event != nil {
+		t.Fatalf("timer wait should not attach an event: %+v", decisions[0].event)
+	}
+	if decisions[1].event != evA || decisions[2].event != evA || decisions[3].event != evB {
+		t.Fatal("decisions did not retain exact bound DynamicEvent pointers")
+	}
+	var out struct {
+		Status     string    `json:"status"`
+		EventID    string    `json:"event_id"`
+		OccurredAt time.Time `json:"occurred_at"`
+		Payload    struct {
+			Outcome     string `json:"outcome"`
+			CommitIndex int64  `json:"commit_index"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(decisions[1].resultAt(now).Output, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != "event_occurred" || out.EventID != eventID.String() || !out.OccurredAt.Equal(occurredAt) ||
+		out.Payload.Outcome != "failure" || out.Payload.CommitIndex != 9 {
+		t.Fatalf("unexpected resolved event payload: %+v", out)
+	}
+	gotSources := collectCompletionSources(decisions)
+	wantSources := []string{srcA, srcB}
+	if !slices.Equal(gotSources, wantSources) {
+		t.Fatalf("collectCompletionSources = %v, want %v", gotSources, wantSources)
+	}
+}
+
+func TestPrepareSubagentCompletionWaitLegacyAndDisabled(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	child := public.NewSessionID()
+	evID, err := eventbuspub.SessionCompleted(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := domain.EncodeAwaitMeta(domain.AwaitMeta{EventIDs: []string{evID.String()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(time.Minute)
+	safe := domain.AgentState{
+		Stage: domain.StateStageAwaitPending,
+		PendingCalls: []domain.PendingToolCall{{
+			InstanceID: "w1", Kind: domain.PendingCallKindAwaitEvent, TimeoutAt: &now, AwaitMeta: meta,
+		}},
+	}
+	if got := matchingCompletionWaitIndices(safe, evID.String()); !slices.Equal(got, []int{0}) {
+		t.Fatalf("matchingCompletionWaitIndices = %v, want [0]", got)
+	}
+	var tr turn
+	// Unparseable legacy source IDs must never synthesize EventBus wait settlements.
+	prep, err := tr.prepareSubagentCompletionWait(ctx, domain.Session{}, safe, turncontrol.SubagentNotificationControl{
+		Kind: string(domain.SubagentNotificationKindCompleted), SourceEventID: "legacy:invalid",
+	})
+	if err != nil || prep.kind != subagentWaitNone || len(prep.decisions) != 0 {
+		t.Fatalf("legacy source prep = (%+v, %v), want none", prep, err)
+	}
+	// When the events database is disabled, completion notifications stay ordinary steers.
+	validNotif := "subagent_completed:" + child.String() + ":0:" + domain.NewCommitID().String()
+	prep, err = tr.prepareSubagentCompletionWait(ctx, domain.Session{}, safe, turncontrol.SubagentNotificationControl{
+		Kind: string(domain.SubagentNotificationKindCompleted), SourceEventID: validNotif,
+	})
+	if err != nil || prep.kind != subagentWaitNone || len(prep.decisions) != 0 {
+		t.Fatalf("disabled events prep = (%+v, %v), want none", prep, err)
 	}
 }
 

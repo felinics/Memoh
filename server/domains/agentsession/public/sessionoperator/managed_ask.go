@@ -52,7 +52,9 @@ type ManagedAskItem struct {
 	AskID int64
 	// Status is pending or answered.
 	Status string
-	// ResolvedEventID is the canonical dynamic event ID (ask:<session_id>:<ask_id>:answered)
+	// ResolvedEventID is the canonical revision-bound dynamic event ID
+	// (ask:<session_id>:<ask_id>:answered for revision 0, or
+	// ask:<session_id>:<revert_clock>:<ask_id>:answered for positive revisions)
 	// that can be passed to await_event.
 	ResolvedEventID string
 	// ConversationID identifies the child conversation when projecting a child subagent ask.
@@ -73,7 +75,23 @@ type ManagedAskItem struct {
 	AnsweredAt time.Time
 }
 
-// ManagedAskResult reports durable state at one history revision.
+// ManagedAskAdmission reports that a parent answer submission was admitted to
+// the child conversation queue; durable answered status requires reading the
+// child's committed snapshot via get or list.
+type ManagedAskAdmission struct {
+	// MessageID identifies the admitted answer submission.
+	MessageID string
+	// ConversationID identifies the target child conversation.
+	ConversationID string
+	// AskID identifies the target form within the child session.
+	AskID int64
+	// RevertClock records the child history revision bound to this admission.
+	RevertClock int64
+	// ResolvedEventID is the canonical revision-bound dynamic event ID for this answer.
+	ResolvedEventID string
+}
+
+// ManagedAskResult reports durable state at one history revision or an answer admission receipt.
 type ManagedAskResult struct {
 	// RevertClock identifies the observed revision.
 	RevertClock int64
@@ -83,6 +101,8 @@ type ManagedAskResult struct {
 	ChildAsks []ManagedAskItem
 	// NextAfter is the next exclusive list cursor, or zero on the last page.
 	NextAfter int64
+	// Admission holds the queue admission receipt for answer actions without forging an answered item.
+	Admission *ManagedAskAdmission
 	// ConversationID identifies the target conversation on answer receipts.
 	ConversationID string
 	// AnsweredMessageID identifies the admitted answer submission on answer receipts.

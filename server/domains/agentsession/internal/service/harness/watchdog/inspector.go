@@ -85,11 +85,7 @@ func (i *pgSessionInspector) inspectLocked(ctx context.Context, tx db.Tx, claim 
 	if err != nil {
 		return RecoverySnapshot{}, err
 	}
-	// Only the runner may commit a pending cancellation or an opening command.
-	// Open workspace execution waits keep turn_open until settlement or cancellation.
-	if session.TurnOpen && (claim.Cancel == nil || stopped) &&
-		turncontrol.ProjectPhase(state) == turncontrol.PhaseParked && !hasOpeningCommand(claim) &&
-		!turncontrol.HasExecutionWait(state) && !needsWaitHandoff(session, state) {
+	if i.shouldStopParkedTurn(claim, session, state, stopped) {
 		session, err = i.store.StopTurnWithPendingLocked(ctx, tx, session, state.PendingCalls, time.Time{})
 	} else if retiringIdleWait(claim, session, state) {
 		// A worker may have verified a delivery before losing its lease and
@@ -103,6 +99,15 @@ func (i *pgSessionInspector) inspectLocked(ctx context.Context, tx db.Tx, claim 
 		Exists: true, Session: session, State: state.AtSafePoint(),
 		StopPersisted: stopped && !session.TurnOpen,
 	}, nil
+}
+
+// Only the runner may commit a pending cancellation, an opening command,
+// or a turn with a deferred completion awaiting publication.
+// Open workspace execution waits keep turn_open until settlement or cancellation.
+func (i *pgSessionInspector) shouldStopParkedTurn(claim store.RecoveryClaim, session domain.Session, state domain.AgentState, stopped bool) bool {
+	return session.TurnOpen && (claim.Cancel == nil || stopped) &&
+		turncontrol.ProjectPhase(state) == turncontrol.PhaseParked && !hasOpeningCommand(claim) &&
+		!turncontrol.HasExecutionWait(state) && !needsRunnerClose(session, state)
 }
 
 func retiringIdleWait(claim store.RecoveryClaim, session domain.Session, state domain.AgentState) bool {

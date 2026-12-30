@@ -594,16 +594,27 @@ func (s *Store) StopTurnLocked(ctx context.Context, tx db.Tx, locked domain.Sess
 // StopTurnWithPendingLocked reuses the pending calls projected at the locked
 // head in this transaction. No commits may intervene before the closing update.
 func (s *Store) StopTurnWithPendingLocked(ctx context.Context, tx db.Tx, locked domain.Session, pending []domain.PendingToolCall, now time.Time) (domain.Session, error) {
-	row, err := s.q.StopTurn(ctx, raw.UnwrapTx(tx), sqlcgen.StopTurnParams{
+	conn := raw.UnwrapTx(tx)
+	resolvedNow := resolveTimestamp(now)
+	row, err := s.q.StopTurn(ctx, conn, sqlcgen.StopTurnParams{
 		NextAwaitTimeoutAt: domain.EarliestAwaitTimeout(pending),
 		TenantID:           locked.TenantID,
 		ID:                 locked.ID.UUID(),
-		Now:                resolveTimestamp(now),
+		Now:                resolvedNow,
 	})
 	if err != nil {
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to stop agent turn")
 	}
-	return sessionFromModel(row, locked.HeadCommitIndex, locked.MainTrackCommitIndex), nil
+	stopped := sessionFromModel(row, locked.HeadCommitIndex, locked.MainTrackCommitIndex)
+	// Read CompletionResetPending from RETURNING so terminals appended after locking
+	// inside the same transaction are never missed.
+	if !locked.TurnOpen || !s.ResetsCompletion(stopped) {
+		return stopped, nil
+	}
+	if err := s.settleClosedCompletionLocked(ctx, tx, &stopped, resolvedNow); err != nil {
+		return domain.Session{}, err
+	}
+	return stopped, nil
 }
 
 // AppendCommitGroup atomically appends one or more commit parts under a single commit_index after
@@ -618,25 +629,22 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 		return AppendCommitGroupResult{}, invalidField("close_turn", apperr.ViolationConflict, "close_turn requires an open turn")
 	}
 	conn := raw.UnwrapTx(tx)
-	res, applied, err := s.tryAppendCommitGroupFenced(ctx, conn, params)
+	var (
+		eff             *effectiveCompletion
+		needCloseSettle bool
+		sessionForNotif domain.Session
+		loadedHierarchy bool
+	)
+	res, eff, applied, err := s.tryAppendCommitGroupFenced(ctx, conn, params)
 	if !applied && err == nil {
-		res, err = s.appendCommitGroupWithLock(ctx, conn, params)
+		res, eff, needCloseSettle, sessionForNotif, err = s.appendCommitGroupWithLock(ctx, conn, params)
+		loadedHierarchy = true
 	}
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	if len(res.CompletionIntents) > 0 {
-		if err := s.triggerCompletionRelayTx(ctx, tx, params.TenantID, params.SessionID); err != nil {
-			return AppendCommitGroupResult{}, err
-		}
-	}
-	if !res.AlreadyCommitted && len(params.Commits) > 0 {
-		if err := s.recordAskAnsweredIntentsTx(ctx, tx, params.TenantID, params.SessionID, params.Fence.RevertClock, params.Commits, params.Now); err != nil {
-			return AppendCommitGroupResult{}, err
-		}
-		if err := s.recordSubagentCompletedTx(ctx, tx, params.TenantID, params.SessionID, nil, res.Records, params.Now); err != nil {
-			return AppendCommitGroupResult{}, err
-		}
+	if err := s.finalizeAppendedGroupTx(ctx, tx, params, res, eff, needCloseSettle, sessionForNotif, loadedHierarchy); err != nil {
+		return AppendCommitGroupResult{}, err
 	}
 	return res, nil
 }
@@ -673,14 +681,14 @@ func (s *Store) SettlePendingTools(ctx context.Context, tx db.Tx, params SettleP
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	res, err := s.insertTrustedGroupLocked(ctx, conn, locked.Session, locked.Session.HeadCommitIndex+1, commits, params.Now, true)
+	res, eff, err := s.insertTrustedGroupWithCompletionLocked(ctx, conn, locked.Session, locked.Session.HeadCommitIndex+1, commits, params.Now, true)
 	if err != nil {
 		return AppendCommitGroupResult{}, err
 	}
 	if err := s.clearClaimedSettlementsLocked(ctx, conn, locked, params.Settlements); err != nil {
 		return AppendCommitGroupResult{}, err
 	}
-	return res, s.finalizeSettledBatchTx(ctx, tx, params, locked.Session, res)
+	return res, s.finalizeSettledBatchTx(ctx, tx, params, locked.Session, res, eff)
 }
 
 // CompleteToolCall atomically settles one exact-matched PendingToolCall record via SettlePendingTools.
@@ -1095,34 +1103,84 @@ func (s *Store) ListTopLevelIndex(ctx context.Context, r db.Reader, params ListT
 	})
 }
 
-func (s *Store) finalizeSettledBatchTx(ctx context.Context, tx db.Tx, params SettlePendingToolsParams, session domain.Session, res AppendCommitGroupResult) error {
-	if err := s.finalizeBatchIntentsTx(ctx, tx, params.TenantID, params.SessionID, session.RevertClock, res, params.TrailingCommits, params.Now); err != nil {
-		return err
+func (s *Store) finalizeAppendedGroupTx(
+	ctx context.Context,
+	tx db.Tx,
+	params AppendCommitGroupParams,
+	res AppendCommitGroupResult,
+	eff *effectiveCompletion,
+	needCloseSettle bool,
+	sessionForNotif domain.Session,
+	loadedHierarchy bool,
+) error {
+	if len(res.CompletionIntents) > 0 {
+		if err := s.triggerCompletionRelayTx(ctx, tx, params.TenantID, params.SessionID); err != nil {
+			return err
+		}
 	}
 	if res.AlreadyCommitted {
 		return nil
 	}
-	return s.recordSubagentCompletedTx(ctx, tx, params.TenantID, params.SessionID, &session, res.Records, params.Now)
+	if len(params.Commits) > 0 {
+		if err := s.recordAskAnsweredIntentsTx(ctx, tx, params.TenantID, params.SessionID, params.Fence.RevertClock, params.Commits, params.Now); err != nil {
+			return err
+		}
+	}
+	resolvedNow := resolveTimestamp(params.Now)
+	if eff != nil {
+		if !loadedHierarchy {
+			sessionForNotif = domain.Session{TenantID: params.TenantID, ID: params.SessionID, RevertClock: params.Fence.RevertClock}
+		}
+		return s.finalizeClosedCompletionTx(ctx, tx, sessionForNotif, eff.Terminal, res.Records, loadedHierarchy, resolvedNow)
+	}
+	if !needCloseSettle {
+		return nil
+	}
+	sessionForNotif.HeadCommitIndex = res.CommitIndex
+	if hasMainTrackCommitRecords(res.Records) {
+		sessionForNotif.MainTrackCommitIndex = res.CommitIndex
+	}
+	return s.settleClosedCompletionLocked(ctx, tx, &sessionForNotif, resolvedNow)
 }
 
-func (s *Store) appendCommitGroupWithLock(ctx context.Context, conn raw.DBTX, params AppendCommitGroupParams) (AppendCommitGroupResult, error) {
+func (s *Store) finalizeSettledBatchTx(ctx context.Context, tx db.Tx, params SettlePendingToolsParams, session domain.Session, res AppendCommitGroupResult, eff *effectiveCompletion) error {
+	if err := s.finalizeBatchIntentsTx(ctx, tx, params.TenantID, params.SessionID, session.RevertClock, res, params.TrailingCommits, params.Now); err != nil {
+		return err
+	}
+	if res.AlreadyCommitted || eff == nil {
+		return nil
+	}
+	return s.finalizeClosedCompletionTx(ctx, tx, session, eff.Terminal, res.Records, true, resolveTimestamp(params.Now))
+}
+
+func hasMainTrackCommitRecords(records []domain.CommitRecord) bool {
+	for _, rec := range records {
+		if !rec.CommitType.IsNonMainTrack() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) appendCommitGroupWithLock(ctx context.Context, conn raw.DBTX, params AppendCommitGroupParams) (AppendCommitGroupResult, *effectiveCompletion, bool, domain.Session, error) {
 	locked, err := s.lockAndCheckFence(ctx, conn, params.TenantID, params.SessionID, params.Fence, params.AllowClosedTurn)
 	if err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, domain.Session{}, err
 	}
 	if res, handled, idempErr := s.checkSourceEventIdempotency(ctx, conn, params.TenantID, params.SessionID, params.Commits); idempErr != nil || handled {
-		return res, idempErr
+		return res, nil, false, locked.Session, idempErr
 	}
 	if params.ExpectedMainTrackIndex != nil && locked.Session.MainTrackCommitIndex != *params.ExpectedMainTrackIndex {
-		return AppendCommitGroupResult{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session main-track head index conflict")
+		return AppendCommitGroupResult{}, nil, false, domain.Session{}, apperr.New(apperr.KindConflict, public.CodeClockConflict, "agent session main-track head index conflict")
 	}
 	if err = s.checkRetentionLocked(ctx, conn, params, locked.Session.HeadCommitIndex); err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, domain.Session{}, err
 	}
 	if err = s.anchorAwaitDeadlines(ctx, conn, &params); err != nil {
-		return AppendCommitGroupResult{}, err
+		return AppendCommitGroupResult{}, nil, false, domain.Session{}, err
 	}
-	return s.appendOrdinaryGroupLocked(ctx, conn, params, locked.Session)
+	res, eff, needCloseSettle, err := s.appendOrdinaryGroupLocked(ctx, conn, params, locked.Session)
+	return res, eff, needCloseSettle, locked.Session, err
 }
 
 func (s *Store) advanceTurnLocked(
@@ -1268,6 +1326,9 @@ func (s *Store) executeRevertLocked(ctx context.Context, tx db.Tx, conn raw.DBTX
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to read post-revert head indices")
 	}
 	if err = s.syncCompletionLocked(ctx, tx, &session, prior, now); err != nil {
+		return domain.Session{}, err
+	}
+	if err = s.requeuePendingSubagentAsksTx(ctx, tx, session, now); err != nil {
 		return domain.Session{}, err
 	}
 	return session, nil

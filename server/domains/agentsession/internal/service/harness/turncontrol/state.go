@@ -46,6 +46,12 @@ func HasExecutionWait(state domain.AgentState) bool {
 		slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.IsExecutionAwait)
 }
 
+// HasParkedAwait reports whether state is parked on at least one pending await call.
+func HasParkedAwait(state domain.AgentState) bool {
+	safe := state.AtSafePoint()
+	return safe.Stage == domain.StateStageAwaitPending && len(safe.PendingCalls) > 0
+}
+
 // ProjectPhase classifies the committed head independently of the turn fence.
 func ProjectPhase(state domain.AgentState) WatchdogAgentPhase {
 	state = state.AtSafePoint()
@@ -75,4 +81,37 @@ func HasRunnableInput(pending []store.TurnControl, session domain.Session) bool 
 		}
 	}
 	return false
+}
+
+// TurnStarterSource returns the source ID that a queued control records in history when it opens or
+// continues a turn. It reports false for controls that never do.
+func TurnStarterSource(c store.TurnControl, revertClock int64) (string, bool) {
+	in, _, err := DecodeTurnControl(c)
+	if err != nil || !in.MatchesManagedRevision(revertClock) {
+		return "", false
+	}
+	sys := in.System
+	switch {
+	case in.IsInput():
+		return c.MessageID, true
+	case in.Command != nil && in.Command.ExplicitlyRequestsResume():
+		return domain.ControlSourceID(c.MessageID), true
+	case sys == nil:
+		return "", false
+	case sys.ScheduleDelivery != nil:
+		d := sys.ScheduleDelivery
+		return store.ScheduleDelivery{ID: d.ScheduleID, Sequence: d.FireSeq}.SourceID(), true
+	case sys.ExecutionUpdated != nil:
+		return domain.ExecutionExitSourceID(sys.ExecutionUpdated.ExecutionID), true
+	case sys.SubagentNotification != nil && sys.SubagentNotification.Kind != string(domain.SubagentNotificationKindCreated):
+		return sys.SubagentNotification.SourceEventID, true
+	default:
+		return "", false
+	}
+}
+
+// ExplicitlyRequestsResume describes queued intent. Only the committed group
+// determines whether a processed control actually resumed inference.
+func (cmd Command) ExplicitlyRequestsResume() bool {
+	return cmd.Kind == CommandResume || cmd.Resume != nil && *cmd.Resume
 }

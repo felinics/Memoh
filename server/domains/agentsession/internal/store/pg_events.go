@@ -45,12 +45,17 @@ var (
 type CompletionApplyStatus string
 
 type EventWaitParams struct {
-	Wait             domain.EventWaitKey
-	EventIDs         []string
+	Wait     domain.EventWaitKey
+	EventIDs []string
+	// CompletionMinSeq is the primary watermark that each completion event must have reached.
 	CompletionMinSeq map[string]int64
-	TimeoutAt        time.Time
-	EventDeadline    time.Time
-	RequireListeners bool
+	// CompletionAfterSeq excludes completions at or below a sequence. Only a later one satisfies the wait.
+	CompletionAfterSeq  map[string]int64
+	TimeoutAt           time.Time
+	EventDeadline       time.Time
+	RequireListeners    bool
+	AllowPartial        bool
+	DeferredCompletions map[string]bool
 }
 
 type OccurEventParams struct {
@@ -64,8 +69,9 @@ type OccurEventParams struct {
 }
 
 type OccurEventResult struct {
-	Event               domain.DynamicEvent
-	AlreadyOccurred     bool
+	Event           domain.DynamicEvent
+	AlreadyOccurred bool
+	// NotifiedCount counts bound listeners that require push notification.
 	NotifiedCount       int64
 	ImmediateCandidates []domain.EventListener
 }
@@ -107,9 +113,10 @@ type OccurCompletionParams struct {
 }
 
 type OccurCompletionResult struct {
-	Status              CompletionApplyStatus
-	AppliedSeq          int64
-	Event               *domain.DynamicEvent
+	Status     CompletionApplyStatus
+	AppliedSeq int64
+	Event      *domain.DynamicEvent
+	// NotifiedCount counts bound listeners that require push notification.
 	NotifiedCount       int64
 	ImmediateCandidates []domain.EventListener
 }
@@ -187,7 +194,7 @@ func (l *listener) candidate(tenant uuid.UUID, id, key string) (domain.EventList
 	}
 	return domain.EventListener{
 		TenantID: tenant, EventID: id, ListenerSessionID: public.SessionIDFromUUID(sid), InstanceID: instance,
-		OccurredAt: l.OccurredAt, Completion: l.CompletionSeq > 0,
+		TimeoutAt: l.TimeoutAt.UTC(), OccurredAt: l.OccurredAt, Completion: l.CompletionSeq > 0,
 	}, nil
 }
 
@@ -293,10 +300,43 @@ func checkWatermarks(events map[string]*lockedEvent, minSeqs map[string]int64) e
 }
 
 func resolveWait(wait EventWaitParams, events map[string]*lockedEvent, now time.Time) (domain.EventResolution, error) {
+	key := listenerKey(wait.Wait.SessionID, wait.Wait.InstanceID)
+	if wait.AllowPartial {
+		return resolvePartialWait(wait, events, key, now)
+	}
 	if err := checkWatermarks(events, wait.CompletionMinSeq); err != nil {
 		return domain.EventResolution{}, err
 	}
-	key := listenerKey(wait.Wait.SessionID, wait.Wait.InstanceID)
+	bound, err := findBoundWaitEvent(wait, events, key)
+	if err != nil {
+		return domain.EventResolution{}, err
+	}
+	if bound == nil {
+		bound = firstVisibleEvent(wait.EventIDs, events, now, key, wait.CompletionAfterSeq)
+	}
+	return domain.EventResolution{Occurred: bound != nil, Event: bound}, nil
+}
+
+func resolvePartialWait(wait EventWaitParams, events map[string]*lockedEvent, key string, now time.Time) (domain.EventResolution, error) {
+	bound, err := findBoundWaitEvent(wait, events, key)
+	if err != nil || bound != nil {
+		return domain.EventResolution{Occurred: bound != nil, Event: bound}, err
+	}
+	unconfirmed := false
+	for _, id := range wait.EventIDs {
+		e := events[id]
+		if wait.DeferredCompletions[id] || eventBehindMinSeq(e, wait.CompletionMinSeq[id]) {
+			unconfirmed = true
+			continue
+		}
+		if isVisibleEvent(e, now, key, wait.CompletionAfterSeq[id]) {
+			return domain.EventResolution{Occurred: true, Event: new(dynamicEventFromModel(e.PendingEvent))}, nil
+		}
+	}
+	return domain.EventResolution{Unconfirmed: unconfirmed}, nil
+}
+
+func findBoundWaitEvent(wait EventWaitParams, events map[string]*lockedEvent, key string) (*domain.DynamicEvent, error) {
 	registered := 0
 	var bound *domain.DynamicEvent
 	for _, id := range wait.EventIDs {
@@ -309,28 +349,45 @@ func resolveWait(wait EventWaitParams, events map[string]*lockedEvent, now time.
 			var err error
 			bound, err = e.boundEvent(e.listeners[key])
 			if err != nil {
-				return domain.EventResolution{}, err
+				return nil, err
 			}
 		}
 	}
 	// An immediate hit pins only its winner. A visible event alone is not
 	// evidence that this particular wait ever registered.
 	if wait.RequireListeners && registered != len(wait.EventIDs) && (registered != 1 || bound == nil) {
-		return domain.EventResolution{}, apperr.Wrap(ErrWaitListenersMissing, apperr.KindDependency, public.CodeStoreFailed, "missing registered event listener")
+		return nil, apperr.Wrap(ErrWaitListenersMissing, apperr.KindDependency, public.CodeStoreFailed, "missing registered event listener")
 	}
-	if bound == nil {
-		bound = firstVisibleEvent(wait.EventIDs, events, now)
-	}
-	return domain.EventResolution{Occurred: bound != nil, Event: bound}, nil
+	return bound, nil
 }
 
-func firstVisibleEvent(ids []string, events map[string]*lockedEvent, now time.Time) *domain.DynamicEvent {
+func eventBehindMinSeq(e *lockedEvent, minSeq int64) bool {
+	return minSeq > 0 && (e == nil || e.CompletionSeq == nil || *e.CompletionSeq < minSeq)
+}
+
+// Publishing a completion binds every registered listener. A listener that is still unbound next to a
+// visible completion was registered to wait for a later one, so later reads must skip it too.
+func firstVisibleEvent(ids []string, events map[string]*lockedEvent, now time.Time, key string, after map[string]int64) *domain.DynamicEvent {
 	for _, id := range ids {
-		if e := events[id]; e != nil && e.OccurredAt != nil && e.Deadline.After(now) {
+		e := events[id]
+		if isVisibleEvent(e, now, key, after[id]) {
 			return new(dynamicEventFromModel(e.PendingEvent))
 		}
 	}
 	return nil
+}
+
+func isVisibleEvent(e *lockedEvent, now time.Time, key string, after int64) bool {
+	if e == nil || e.OccurredAt == nil || !e.Deadline.After(now) {
+		return false
+	}
+	if e.CompletionSeq != nil {
+		l := e.listeners[key]
+		if l != nil && l.OccurredAt == nil || *e.CompletionSeq <= after {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *lockedEvent) boundEvent(l *listener) (*domain.DynamicEvent, error) {
@@ -781,11 +838,18 @@ func (s *EventStore) eventTime(ctx context.Context, conn raw.DBTX, explicit time
 }
 
 func (s *EventStore) registerWaits(ctx context.Context, conn raw.DBTX, waits []EventWaitParams, results []domain.EventResolution, events map[string]*lockedEvent, now time.Time) error {
+	anyHit := slices.ContainsFunc(results, func(r domain.EventResolution) bool { return r.Occurred })
+	anyUnconfirmed := slices.ContainsFunc(results, func(r domain.EventResolution) bool { return r.Unconfirmed })
+	if !anyHit && anyUnconfirmed {
+		return nil
+	}
 	changes := make(map[string]listenerChange)
 	for i, wait := range waits {
 		ids := wait.EventIDs
 		if results[i].Occurred {
 			ids = []string{results[i].Event.EventID}
+		} else if wait.AllowPartial && (anyHit || results[i].Unconfirmed) {
+			continue
 		}
 		for _, id := range ids {
 			e := events[id]
@@ -875,6 +939,10 @@ func (s *EventStore) publish(ctx context.Context, conn raw.DBTX, e *lockedEvent,
 			continue
 		}
 		l.bind(args.Now, args.CompletionSeq)
+		_, instanceID, _ := strings.Cut(key, ":")
+		if domain.IsManagedAwaitInstanceID(instanceID) {
+			continue
+		}
 		result.NotifiedCount++
 		if len(result.ImmediateCandidates) < int(limit) {
 			candidate, err := l.candidate(e.TenantID, e.EventID, key)

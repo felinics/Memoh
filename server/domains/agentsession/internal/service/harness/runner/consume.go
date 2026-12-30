@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
-	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -136,7 +134,7 @@ func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ct
 		return t.consumeExecutionUpdated(ctx, c, *ctrl.ExecutionUpdated, state)
 	}
 	if ctrl.SubagentNotification != nil {
-		return t.consumeSubagentNotification(ctx, c, *ctrl.SubagentNotification)
+		return t.consumeSubagentNotification(ctx, c, *ctrl.SubagentNotification, state)
 	}
 	decisions, err := t.resolveSystemAwaits(ctx, state, ctrl)
 	if err != nil {
@@ -289,9 +287,6 @@ func (t *turn) appendInput(ctx context.Context, id string, in turncontrol.Input)
 	if err != nil {
 		return controlOutcome{}, err
 	}
-	if in.Answer != nil {
-		t.publishAskAnswered(ctx, in.Answer.AskID)
-	}
 	t.deleteWaitListeners(ctx, settledAwaits...)
 	if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
 		return controlOutcome{}, handoff{err}
@@ -427,31 +422,4 @@ func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncon
 	}
 	_, err = t.applyModelControl(ctx, machine, cmd)
 	return err
-}
-
-func (t *turn) publishAskAnswered(ctx context.Context, askID int64) {
-	if t.events == nil || !t.events.DynamicEnabled() || askID <= 0 || t.session.ID.IsZero() {
-		return
-	}
-	evID, err := eventbuspub.AskAnswered(t.session.ID, askID)
-	if err != nil {
-		return
-	}
-	payload, err := json.Marshal(struct {
-		SessionID string `json:"session_id"`
-		AskID     int64  `json:"ask_id"`
-	}{
-		SessionID: t.session.ID.String(),
-		AskID:     askID,
-	})
-	if err != nil {
-		return
-	}
-	pubCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.eventsTimeout())
-	defer cancel()
-	_, _ = t.events.Publisher().Occur(pubCtx, eventbuspub.OccurRequest{
-		TenantID: t.session.TenantID,
-		EventID:  evID,
-		Payload:  payload,
-	})
 }

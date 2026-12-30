@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -20,7 +22,17 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-const completionSnapshotError = "failed to load completion state snapshot"
+const (
+	completionSnapshotError        = "failed to load completion state snapshot"
+	completionSourcePrefix         = "completion:"
+	subagentCompletionSourcePrefix = "subagent_completed:"
+)
+
+type effectiveCompletion struct {
+	Terminal domain.CommitRecord
+	SourceID string
+	Outcome  domain.CompletionOutcome
+}
 
 // CompletionIntentCursor identifies a strict keyset position on idx_agent_session_completion_intents_created.
 type CompletionIntentCursor struct {
@@ -59,6 +71,101 @@ type AppliedCompletionWatermark struct {
 	TenantID   uuid.UUID
 	SessionID  public.SessionID
 	AppliedSeq int64
+}
+
+// formatCompletionSourceID builds the canonical occurrence identity shared by
+// completion intents and parent subagent completion notifications.
+func formatCompletionSourceID(sessionID public.SessionID, revertClock int64, terminalRecordID domain.CommitID) string {
+	return fmt.Sprintf("%s%s:%d:%s", completionSourcePrefix, sessionID.String(), revertClock, terminalRecordID.String())
+}
+
+// SubagentNotificationSourceIDFromCompletion derives the durable parent notification
+// key from a canonical completion occurrence source ID.
+func SubagentNotificationSourceIDFromCompletion(completionSourceID string) (string, bool) {
+	sessionID, revertClock, termID, ok := ParseCompletionSourceID(completionSourceID)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s%s:%d:%s", subagentCompletionSourcePrefix, sessionID.String(), revertClock, termID.String()), true
+}
+
+// CompletionSourceIDFromSubagentNotification maps a parent notification key back to
+// its canonical completion occurrence source ID after strict structure validation.
+func CompletionSourceIDFromSubagentNotification(notifSourceID string) (string, bool) {
+	rest, ok := strings.CutPrefix(notifSourceID, subagentCompletionSourcePrefix)
+	if !ok || rest == "" {
+		return "", false
+	}
+	candidate := completionSourcePrefix + rest
+	if _, _, _, valid := ParseCompletionSourceID(candidate); !valid {
+		return "", false
+	}
+	return candidate, true
+}
+
+// ParseCompletionSourceID strictly parses "completion:<session_id>:<revert_clock>:<terminal_record_id>".
+func ParseCompletionSourceID(sourceID string) (public.SessionID, int64, domain.CommitID, bool) {
+	rest, ok := strings.CutPrefix(sourceID, completionSourcePrefix)
+	if !ok || rest == "" {
+		return public.SessionID{}, 0, domain.CommitID{}, false
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 3 {
+		return public.SessionID{}, 0, domain.CommitID{}, false
+	}
+	sid, err := public.ParseSessionID(parts[0])
+	if err != nil {
+		return public.SessionID{}, 0, domain.CommitID{}, false
+	}
+	clock, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || clock < 0 || strconv.FormatInt(clock, 10) != parts[1] {
+		return public.SessionID{}, 0, domain.CommitID{}, false
+	}
+	termID, err := domain.ParseCommitID(parts[2])
+	if err != nil {
+		return public.SessionID{}, 0, domain.CommitID{}, false
+	}
+	return sid, clock, termID, true
+}
+
+// ResetsCompletion reports whether session carries an unpublished completion transition
+// awaiting turn close or reconciliation.
+func (s *Store) ResetsCompletion(session domain.Session) bool {
+	return session.CompletionResetPending
+}
+
+// OwesOpenCompletion reports whether an open session baseline holds a deferred
+// terminal commit waiting for turn close settlement.
+func (s *Store) OwesOpenCompletion(b SessionBaseline) bool {
+	return b.TurnOpen && b.CompletionResetPending
+}
+
+// IsEffectiveCompletion checks whether (revertClock, termID) is still the child
+// session's active effective terminal commit. It returns reverted=true when the
+// session is missing or has moved to a different revert clock.
+func (s *Store) IsEffectiveCompletion(
+	ctx context.Context,
+	r db.Reader,
+	tenantID uuid.UUID,
+	sessionID public.SessionID,
+	revertClock int64,
+	termID domain.CommitID,
+) (bool, bool, error) {
+	child, err := s.GetSession(ctx, r, tenantID, sessionID)
+	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeSessionNotFound {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	if child.RevertClock != revertClock {
+		return false, true, nil
+	}
+	_, termRow, err := s.loadLockedProjection(ctx, raw.UnwrapReader(r), tenantID, sessionID, child.HeadCommitIndex, completionSnapshotError)
+	if err != nil {
+		return false, false, err
+	}
+	return termRow != nil && domain.CommitIDFromUUID(termRow.ID) == termID, false, nil
 }
 
 func (s *Store) triggerCompletionRelayTx(ctx context.Context, tx db.Tx, tenantID uuid.UUID, sessionID public.SessionID) error {
@@ -140,10 +247,28 @@ func (s *Store) ScanAckedCompletionWatermarks(
 	)
 }
 
-// ReconcilePendingCompletionReset atomically materializes reconciling completion intents for a
-// session whose completion state changed while the dedicated events database was disabled.
-// Under FOR UPDATE it emits Reset(seq+1) (and Complete(seq+2) if the session is currently terminal),
-// clears completion_reset_pending, and triggers the transactional completion relay job.
+// RecordedControlSources checks steering inputs and control receipts together
+// without loading message bodies, tool results or attachments.
+func (s *Store) RecordedControlSources(ctx context.Context, r db.Reader, tenantID uuid.UUID, sessionID public.SessionID, sources []string) (map[string]bool, error) {
+	if err := validateTenantAndSession(tenantID, sessionID); err != nil {
+		return nil, err
+	}
+	rows, err := s.q.GetCommitsBySourceEventIDs(ctx, raw.UnwrapReader(r), sqlcgen.GetCommitsBySourceEventIDsParams{
+		TenantID: tenantID, AgentSessionID: sessionID.UUID(), SourceEventIds: sources,
+	})
+	if err != nil {
+		return nil, wrapStoreErr(ctx, err, "failed to check admitted control sources")
+	}
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		seen[*row.SourceEventID] = true
+	}
+	return seen, nil
+}
+
+// ReconcilePendingCompletionReset repairs the watermark after an events outage.
+// An open terminal head can still be superseded. Only its closing transaction
+// may publish it and notify the parent.
 func (s *Store) ReconcilePendingCompletionReset(
 	ctx context.Context,
 	tx db.Tx,
@@ -166,21 +291,14 @@ func (s *Store) ReconcilePendingCompletionReset(
 	if !locked.Session.CompletionResetPending {
 		return locked.Session.CompletionSeq, false, nil
 	}
-	if locked.Session.CompletionSeq == 0 {
-		if clrErr := s.q.ClearSessionCompletionResetPending(ctx, conn, sqlcgen.ClearSessionCompletionResetPendingParams{
-			Now:      resolvedNow,
-			TenantID: tenantID,
-			ID:       sessionID.UUID(),
-		}); clrErr != nil {
-			return 0, false, wrapStoreErr(ctx, clrErr, "failed to clear stale completion_reset_pending flag")
-		}
-		return 0, false, nil
-	}
-
+	prevSeq := locked.Session.CompletionSeq
 	if err = s.syncCompletionLocked(ctx, tx, &locked.Session, nil, resolvedNow); err != nil {
 		return 0, false, err
 	}
-	return locked.Session.CompletionSeq, true, nil
+	if locked.Session.CompletionResetPending {
+		return locked.Session.CompletionSeq, false, ErrProjectionBehind
+	}
+	return locked.Session.CompletionSeq, locked.Session.CompletionSeq > prevSeq, nil
 }
 
 // GetEarliestCompletionIntent loads the lowest-seq unacknowledged lifecycle intent for one session.
@@ -342,6 +460,103 @@ func (s *Store) tracksCompletion(session *domain.Session) bool {
 	return s.completionIntentsEnabled || (session.CompletionSeq > 0 && !session.CompletionResetPending)
 }
 
+func (s *Store) markCompletionResetPendingLocked(ctx context.Context, conn raw.DBTX, session *domain.Session, now time.Time) error {
+	if session.CompletionResetPending {
+		return nil
+	}
+	if err := s.q.MarkSessionCompletionResetPending(ctx, conn, sqlcgen.MarkSessionCompletionResetPendingParams{
+		Now:      now,
+		TenantID: session.TenantID,
+		ID:       session.ID.UUID(),
+	}); err != nil {
+		return wrapStoreErr(ctx, err, "failed to mark session completion_reset_pending")
+	}
+	session.CompletionResetPending = true
+	return nil
+}
+
+func (s *Store) clearCompletionResetPendingLocked(ctx context.Context, conn raw.DBTX, session *domain.Session, now time.Time) error {
+	if !session.CompletionResetPending {
+		return nil
+	}
+	if err := s.q.ClearSessionCompletionResetPending(ctx, conn, sqlcgen.ClearSessionCompletionResetPendingParams{
+		Now:      now,
+		TenantID: session.TenantID,
+		ID:       session.ID.UUID(),
+	}); err != nil {
+		return wrapStoreErr(ctx, err, "failed to clear session completion_reset_pending")
+	}
+	session.CompletionResetPending = false
+	return nil
+}
+
+// deferOpenTerminalCompletionLocked marks an open turn's terminal commit as pending
+// publication until turn close resolves whether that terminal remains authoritative.
+func (s *Store) deferOpenTerminalCompletionLocked(
+	ctx context.Context,
+	conn raw.DBTX,
+	session *domain.Session,
+	terminal bool,
+	closeTurn bool,
+	now time.Time,
+) (bool, error) {
+	if !terminal || closeTurn || !session.TurnOpen {
+		return false, nil
+	}
+	if err := s.markCompletionResetPendingLocked(ctx, conn, session, now); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// settleClosedCompletionLocked settles a deferred completion when an open turn closes.
+// It publishes completion intents when the events database is enabled and records the
+// parent subagent notification whenever the closing turn's terminal remains authoritative.
+func (s *Store) settleClosedCompletionLocked(
+	ctx context.Context,
+	tx db.Tx,
+	session *domain.Session,
+	now time.Time,
+) error {
+	conn := raw.UnwrapTx(tx)
+	_, termRow, err := s.loadLockedProjection(ctx, conn, session.TenantID, session.ID, session.HeadCommitIndex, completionSnapshotError)
+	if err != nil {
+		return err
+	}
+	if termRow == nil {
+		if session.CompletionSeq == 0 {
+			return s.clearCompletionResetPendingLocked(ctx, conn, session, now)
+		}
+		if !s.completionIntentsEnabled {
+			return nil
+		}
+		intents, writeErr := s.writeCompletionLocked(ctx, conn, session, true, nil, now)
+		if writeErr != nil || len(intents) == 0 {
+			return writeErr
+		}
+		return s.triggerCompletionRelayTx(ctx, tx, session.TenantID, session.ID)
+	}
+	termRec, err := s.decodeTerminalSnapshotRow(*session, *termRow)
+	if err != nil {
+		return err
+	}
+	if s.completionIntentsEnabled {
+		intents, writeErr := s.writeCompletionLocked(ctx, conn, session, session.CompletionSeq > 0, &termRec, now)
+		if writeErr != nil {
+			return writeErr
+		}
+		if len(intents) > 0 {
+			if err := s.triggerCompletionRelayTx(ctx, tx, session.TenantID, session.ID); err != nil {
+				return err
+			}
+		}
+	}
+	if termRec.CommitIndex != session.MainTrackCommitIndex {
+		return nil
+	}
+	return s.finalizeClosedCompletionTx(ctx, tx, *session, termRec, nil, session.ParentSessionID != nil, now)
+}
+
 // Append, revert and re-enable all make the same transition: an optional
 // reset followed by an optional terminal result, in the session transaction.
 func (s *Store) writeCompletionLocked(
@@ -353,14 +568,9 @@ func (s *Store) writeCompletionLocked(
 	now time.Time,
 ) ([]domain.CompletionIntent, error) {
 	if !s.completionIntentsEnabled {
-		if err := s.q.MarkSessionCompletionResetPending(ctx, conn, sqlcgen.MarkSessionCompletionResetPendingParams{
-			Now:      now,
-			TenantID: session.TenantID,
-			ID:       session.ID.UUID(),
-		}); err != nil {
-			return nil, wrapStoreErr(ctx, err, "failed to mark session completion_reset_pending")
+		if err := s.markCompletionResetPendingLocked(ctx, conn, session, now); err != nil {
+			return nil, err
 		}
-		session.CompletionResetPending = true
 		return nil, nil
 	}
 	var intents []domain.CompletionIntent
@@ -416,6 +626,14 @@ func classifyBatchCompletionTransition(records []domain.CommitRecord) (*domain.C
 	return termRec, restartsCycle, hasCompaction
 }
 
+func (s *Store) decodeTerminalSnapshotRow(session domain.Session, row sqlcgen.GetStateSnapshotRow) (domain.CommitRecord, error) {
+	return decodeCommitRow(sqlcgen.AgentSessionCommit{
+		ID: row.ID, TenantID: session.TenantID, AgentSessionID: session.ID.UUID(),
+		CommitIndex: row.CommitIndex, PartIndex: row.PartIndex,
+		CommitType: row.CommitType, Payload: row.Payload,
+	})
+}
+
 func (s *Store) syncCompletionLocked(
 	ctx context.Context,
 	tx db.Tx,
@@ -423,31 +641,44 @@ func (s *Store) syncCompletionLocked(
 	prior *sqlcgen.GetStateSnapshotRow,
 	now time.Time,
 ) error {
-	if !s.tracksCompletion(session) {
-		return nil
-	}
 	conn := raw.UnwrapTx(tx)
 	_, current, err := s.loadLockedProjection(ctx, conn, session.TenantID, session.ID, session.HeadCommitIndex, completionSnapshotError)
 	if err != nil {
 		return err
 	}
-	same := prior == current || (prior != nil && current != nil && prior.ID == current.ID)
-	if same && !session.CompletionResetPending {
+	if !s.tracksCompletion(session) && current == nil {
 		return nil
 	}
+	if !session.CompletionResetPending && (prior == current || (prior != nil && current != nil && prior.ID == current.ID)) {
+		return nil
+	}
+	if current != nil && session.TurnOpen {
+		return s.markCompletionResetPendingLocked(ctx, conn, session, now)
+	}
+	if current == nil && session.CompletionSeq == 0 {
+		return s.clearCompletionResetPendingLocked(ctx, conn, session, now)
+	}
+	return s.emitSyncedCompletionLocked(ctx, tx, session, prior != nil, current, now)
+}
+
+func (s *Store) emitSyncedCompletionLocked(
+	ctx context.Context,
+	tx db.Tx,
+	session *domain.Session,
+	hadPrior bool,
+	current *sqlcgen.GetStateSnapshotRow,
+	now time.Time,
+) error {
 	var terminal *domain.CommitRecord
-	if current != nil && s.completionIntentsEnabled {
-		rec, decodeErr := decodeCommitRow(sqlcgen.AgentSessionCommit{
-			ID: current.ID, TenantID: session.TenantID, AgentSessionID: session.ID.UUID(),
-			CommitIndex: current.CommitIndex, PartIndex: current.PartIndex,
-			CommitType: current.CommitType, Payload: current.Payload,
-		})
-		if decodeErr != nil {
-			return decodeErr
+	if s.completionIntentsEnabled && current != nil {
+		rec, err := s.decodeTerminalSnapshotRow(*session, *current)
+		if err != nil {
+			return err
 		}
 		terminal = &rec
 	}
-	intents, err := s.writeCompletionLocked(ctx, conn, session, prior != nil || session.CompletionResetPending, terminal, now)
+	reset := hadPrior || (session.CompletionResetPending && session.CompletionSeq > 0)
+	intents, err := s.writeCompletionLocked(ctx, raw.UnwrapTx(tx), session, reset, terminal, now)
 	if err != nil || len(intents) == 0 {
 		return err
 	}
@@ -511,7 +742,7 @@ func buildCompletionPayloadFromRecord(
 	revertClock int64,
 	rec domain.CommitRecord,
 ) (string, jsontext.Value, error) {
-	srcID := fmt.Sprintf("completion:%s:%d:%s", sessionID.String(), revertClock, rec.ID.String())
+	srcID := formatCompletionSourceID(sessionID, revertClock, rec.ID)
 	res := domain.CompletionImmutableResult{
 		RevertClock: revertClock,
 		CommitIndex: rec.CommitIndex,

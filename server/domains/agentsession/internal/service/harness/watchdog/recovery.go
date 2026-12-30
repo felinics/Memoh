@@ -99,11 +99,16 @@ func (w *Watchdog) apply(ctx context.Context, claim store.RecoveryClaim, decisio
 	return res, err
 }
 
-// Neither a pending snapshot nor a Redis close seal proves parking committed.
-// The runner registers listeners and schedules every deadline before closing.
-func needsWaitHandoff(session domain.Session, state domain.AgentState) bool {
-	return session.TurnOpen && state.Stage == domain.StateStageAwaitPending &&
-		len(state.PendingCalls) != 0 && !slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.HasExecutionDeadline)
+// Only the runner can publish a deferred completion, or register listeners and
+// schedule every deadline before parking. Neither a pending snapshot nor a Redis
+// close seal proves that it did. An execution wait with its own deadline needs no
+// close: its notice or timer resumes the open turn.
+func needsRunnerClose(session domain.Session, state domain.AgentState) bool {
+	if !session.TurnOpen || slices.ContainsFunc(state.PendingCalls, domain.PendingToolCall.HasExecutionDeadline) {
+		return false
+	}
+	return session.CompletionResetPending ||
+		state.Stage == domain.StateStageAwaitPending && len(state.PendingCalls) != 0
 }
 
 func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.RecoveryDecision, error) {
@@ -114,7 +119,7 @@ func decideRecovery(claim store.RecoveryClaim, snap RecoverySnapshot) (store.Rec
 	if phase != turncontrol.PhaseParked {
 		return wakeContinuation(claim, snap.Session, phase)
 	}
-	if !needsWaitHandoff(snap.Session, snap.State) {
+	if !needsRunnerClose(snap.Session, snap.State) {
 		return decideSettlement(claim, snap), nil
 	}
 	// An existing delivery is sufficient to acquire the lease, including
