@@ -116,8 +116,8 @@ SELECT s.id, COALESCE((
     END, 160)
     FROM public.agent_session_commits AS c
     WHERE c.tenant_id = s.tenant_id AND c.agent_session_id = s.id
-      AND c.commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule')
-      AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule')
+      AND c.commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule', 'IndexEvent.Steer.ImEvent')
+      AND c.payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.Schedule', 'IndexEvent.Steer.ImEvent')
     ORDER BY c.commit_index, c.part_index
     LIMIT 1
 ), '')::text AS preview

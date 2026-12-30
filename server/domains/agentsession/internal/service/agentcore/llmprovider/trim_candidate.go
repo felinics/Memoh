@@ -19,8 +19,8 @@ func trimRecord(r domain.CommitRecord) (domain.TrimHistoryItem, bool) {
 	source := &domain.ReplaySourcePos{CommitIndex: r.CommitIndex, PartIndex: r.PartIndex, Kind: r.Payload.PayloadType()}
 	h := domain.TrimHistoryItem{Kind: source.Kind, SourcePos: source}
 	switch p := r.Payload.(type) {
-	case domain.UserMessagePayload:
-		return trimParts(h, p.Parts)
+	case domain.UserMessagePayload, domain.ImEventPayload:
+		return trimParts(h, messageParts(p))
 	case domain.AssistantCommentaryPayload:
 		return trimAssistant(h, p.Parts, p.ProviderItem)
 	case domain.AssistantFinalPayload:
@@ -139,7 +139,7 @@ func trimClosed(item domain.RetainedItem, progress bool) (domain.TrimHistoryItem
 	switch src.Kind {
 	case string(domain.CommitTypeWorkCompletedTool):
 		return trimIntent(src, src.ToolName, src.ToolTitle)
-	case domain.PayloadTypeUserMessage, string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal):
+	case domain.PayloadTypeUserMessage, domain.PayloadTypeImEvent, string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal):
 		return trimMessage(item.Item, item.StorageKeys, src.Kind, src)
 	case domain.PayloadTypeSchedule:
 		return trimClosedSchedule(item, src)

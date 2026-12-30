@@ -198,6 +198,9 @@ func TestManagedControlFencesAreNotCustomerOrSpawnSettings(t *testing.T) {
 	if err != nil || cmd.managedRevertClock != nil || cmd.input == nil || cmd.input.WorkspaceID != nil || cmd.input.WorkingDirectory != nil {
 		t.Fatalf("spawn inherited parent authority: %v", err)
 	}
+	if cmd.executionID != caller.ExecutionID {
+		t.Fatalf("spawn input lost its execution ID: %q", cmd.executionID)
+	}
 }
 
 func TestManagedAdmissionRetryAfterTurnAdvance(t *testing.T) {

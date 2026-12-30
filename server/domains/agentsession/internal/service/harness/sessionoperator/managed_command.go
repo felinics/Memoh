@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"path"
@@ -49,6 +51,10 @@ const (
 )
 
 var _ op.ManagedCommands = (*Operator)(nil)
+
+type managedUploadError struct{ error }
+
+func (e managedUploadError) Unwrap() error { return e.error }
 
 // ManagedCommand accepts only the credential for the originating execution.
 // ToolService checks the member's live permissions before use and delivery.
@@ -241,11 +247,7 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 }
 
 func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, key store.TurnKey, conversation uuid.UUID, clock int64, req op.ManagedRequest) ([]byte, error) {
-	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
-	if err != nil {
-		return nil, err
-	}
-	cmd, err := managedSubmission(caller, prepared, attachments, clock, view.session.RevertClock)
+	cmd, err := s.prepareManagedSubmit(caller, req, clock, view.session.RevertClock)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +255,7 @@ func (s *Operator) managedSubmitWrite(ctx context.Context, caller op.ManagedAskC
 	if err != nil {
 		return nil, managedWriteError(err)
 	}
-	return s.managedAdmission(ctx, key, cmd.reason, wake, prepared)
+	return s.managedAdmission(ctx, key, cmd.reason, wake, req)
 }
 
 func (s *Operator) managedStopActive(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
@@ -307,11 +309,7 @@ func (s *Operator) managedStopTurnTarget(ctx context.Context, key store.TurnKey,
 
 func (s *Operator) recoverManagedAdmission(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	key := store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}
-	prepared, attachments, err := s.prepareManagedSubmit(ctx, caller, req)
-	if err != nil {
-		return nil, err
-	}
-	cmd, err := managedSubmission(caller, prepared, attachments, *req.Clock, view.session.RevertClock)
+	cmd, err := s.prepareManagedSubmit(caller, req, *req.Clock, view.session.RevertClock)
 	if err != nil {
 		return nil, err
 	}
@@ -365,6 +363,9 @@ func managedSubmission(caller op.ManagedAskCaller, req op.ManagedRequest, attach
 	cmd, err := newSubmission(req.MessageID, clock, action)
 	if err != nil {
 		return submission{}, err
+	}
+	if cmd.input != nil {
+		cmd.executionID = caller.ExecutionID
 	}
 	cmd.control.Intent = "tool:" + caller.ExecutionID + ":" + strconv.FormatInt(revision, 10) + ":" +
 		cmp.Or(cmd.control.Intent, cmd.control.Payload)
@@ -432,6 +433,10 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 }
 
 func managedWriteError(err error) error {
+	// Uploads fail before enqueue. A coordination failure can follow acceptance.
+	if upload, ok := errors.AsType[managedUploadError](err); ok {
+		return upload.error
+	}
 	if failure, ok := errors.AsType[*apperr.Error](controlError(err)); ok {
 		switch failure.Kind {
 		case apperr.KindConflict, apperr.KindInvalidInput, apperr.KindPermissionDenied, apperr.KindPrecondition, apperr.KindResourceExhausted, apperr.KindNotFound:
@@ -459,87 +464,77 @@ func managedReceipt(status string, req op.ManagedRequest, sessionID public.Sessi
 	}{status, req.MessageID, conversation, completionEventID})
 }
 
-func (s *Operator) prepareManagedSubmit(ctx context.Context, caller op.ManagedAskCaller, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
-	if req.Path != managedSessionSubmit && req.Path != managedSubmit {
-		return req, nil, nil
+func (s *Operator) prepareManagedSubmit(caller op.ManagedAskCaller, req op.ManagedRequest, clock, revision int64) (submission, error) {
+	if (req.Path != managedSessionSubmit && req.Path != managedSubmit) || (req.File == "" && len(req.FileData) == 0) {
+		return managedSubmission(caller, req, nil, clock, revision)
 	}
-	if req.File == "" && len(req.FileData) == 0 {
-		return req, nil, nil
+	attachment, data, err := prepareManagedFile(&req)
+	if err != nil {
+		return submission{}, err
 	}
+	if len(data) == 0 {
+		return managedSubmission(caller, req, nil, clock, revision)
+	}
+	if s.mediaStore == nil {
+		if len(data) > media.MaxInlineDataURLBytes {
+			return submission{}, apperr.FieldError("workspace.invalid_file", "media exceeds inline size limit", "file", apperr.ViolationMaxValue, "media exceeds inline size limit")
+		}
+		attachment.URL = media.FormatDataURL(attachment.MIMEType, data)
+	}
+	cmd, err := managedSubmission(caller, req, []op.Attachment{attachment}, clock, revision)
+	if err == nil && s.mediaStore != nil {
+		// The intent already includes the text and normalized metadata. Bind the
+		// validated bytes now and allocate the random object key only on admission.
+		digest := sha256.Sum256(data)
+		cmd.control.Intent += ":sha256:" + hex.EncodeToString(digest[:])
+		cmd.managedUpload = data
+	}
+	return cmd, err
+}
+
+// A short text file without a message supplies the message itself.
+func prepareManagedFile(req *op.ManagedRequest) (op.Attachment, []byte, error) {
 	if len(req.FileData) == 0 {
-		return req, nil, apperr.FieldError("workspace.invalid_file", "file payload is empty", "file", apperr.ViolationRequired, "file payload must not be empty")
+		return op.Attachment{}, nil, apperr.FieldError("workspace.invalid_file", "file payload is empty", "file", apperr.ViolationRequired, "file payload must not be empty")
 	}
 	name := media.SanitizeFilename(cmp.Or(req.FileName, path.Base(strings.ReplaceAll(req.File, "\\", "/"))))
 	if media.DetectImageMIME(req.FileData) != "" {
-		att, err := s.storeManagedImage(ctx, caller.TenantID, name, req.Detail, req.FileData)
+		processed, err := media.ValidateAndProcessImage(req.FileData, req.Detail)
 		if err != nil {
-			return req, nil, err
+			return op.Attachment{}, nil, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid image file", "file", apperr.ViolationInvalidFormat, "invalid image file")
 		}
-		return req, []op.Attachment{att}, nil
+		return op.Attachment{
+			Kind: media.KindImage, MIMEType: processed.MIMEType, Name: name, Detail: processed.Detail, SizeBytes: processed.SizeBytes,
+		}, processed.Data, nil
 	}
 	if req.Detail != "" {
-		return req, nil, apperr.FieldError("workspace.invalid_file", "--detail is only supported for image files", "detail", apperr.ViolationNotAllowed, "detail is only supported for image files")
+		return op.Attachment{}, nil, apperr.FieldError("workspace.invalid_file", "--detail is only supported for image files", "detail", apperr.ViolationNotAllowed, "detail is only supported for image files")
 	}
-	return s.prepareManagedNonImageSubmit(ctx, caller.TenantID, name, req)
-}
-
-func (s *Operator) prepareManagedNonImageSubmit(ctx context.Context, tenantID uuid.UUID, name string, req op.ManagedRequest) (op.ManagedRequest, []op.Attachment, error) {
-	if bytes.HasPrefix(req.FileData, []byte("%PDF-")) {
-		att, err := s.storeManagedFile(ctx, tenantID, name, "application/pdf", req.FileData)
-		if err != nil {
-			return req, nil, err
-		}
-		return req, []op.Attachment{att}, nil
+	contentType := "text/plain"
+	switch {
+	case bytes.HasPrefix(req.FileData, []byte("%PDF-")):
+		contentType = "application/pdf"
+	case !utf8.Valid(req.FileData) || bytes.ContainsRune(req.FileData, 0):
+		return op.Attachment{}, nil, apperr.FieldError("workspace.invalid_file", "unsupported file type", "file", apperr.ViolationNotAllowed, "unsupported file type")
+	case req.Message == "" && len(req.FileData) <= toolipc.MaxStream && strings.TrimSpace(string(req.FileData)) != "":
+		req.Message = string(req.FileData)
+		return op.Attachment{}, nil, nil
 	}
-	if utf8.Valid(req.FileData) && !bytes.ContainsRune(req.FileData, 0) {
-		if req.Message == "" && len(req.FileData) <= toolipc.MaxStream && strings.TrimSpace(string(req.FileData)) != "" {
-			req.Message = string(req.FileData)
-			return req, nil, nil
-		}
-		att, err := s.storeManagedFile(ctx, tenantID, name, "text/plain", req.FileData)
-		if err != nil {
-			return req, nil, err
-		}
-		return req, []op.Attachment{att}, nil
-	}
-	return req, nil, apperr.FieldError("workspace.invalid_file", "unsupported file type", "file", apperr.ViolationNotAllowed, "unsupported file type")
-}
-
-func (s *Operator) storeManagedImage(ctx context.Context, tenantID uuid.UUID, name, detail string, raw []byte) (op.Attachment, error) {
-	processed, err := media.ValidateAndProcessImage(raw, detail)
+	validated, err := media.ValidateAttachmentBytes(name, contentType, req.FileData)
 	if err != nil {
-		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid image file", "file", apperr.ViolationInvalidFormat, "invalid image file")
+		return op.Attachment{}, nil, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid attachment file", "file", apperr.ViolationInvalidFormat, "invalid attachment file")
 	}
-	return s.persistManagedAttachment(ctx, tenantID, media.KindImage, processed.MIMEType, name, processed.Detail, processed.Data)
+	return op.Attachment{
+		Kind: validated.Kind, MIMEType: validated.MIMEType, Name: validated.Name, SizeBytes: validated.SizeBytes,
+	}, validated.Data, nil
 }
 
-func (s *Operator) storeManagedFile(ctx context.Context, tenantID uuid.UUID, name, contentType string, raw []byte) (op.Attachment, error) {
-	validated, err := media.ValidateAttachmentBytes(name, contentType, raw)
+func (s *Operator) persistManagedAttachment(ctx context.Context, tenantID uuid.UUID, cmd *submission) error {
+	attachment := &cmd.input.Attachments[0]
+	key, err := s.mediaStore.Put(ctx, tenantID, media.ScopeMedia, attachment.MIMEType, cmd.managedUpload)
 	if err != nil {
-		return op.Attachment{}, apperr.WrapFieldError(err, "workspace.invalid_file", "invalid attachment file", "file", apperr.ViolationInvalidFormat, "invalid attachment file")
+		return managedUploadError{err}
 	}
-	return s.persistManagedAttachment(ctx, tenantID, validated.Kind, validated.MIMEType, validated.Name, "", validated.Data)
-}
-
-func (s *Operator) persistManagedAttachment(ctx context.Context, tenantID uuid.UUID, kind, mimeType, name, detail string, data []byte) (op.Attachment, error) {
-	out := op.Attachment{
-		Kind:      kind,
-		MIMEType:  mimeType,
-		Name:      name,
-		SizeBytes: int64(len(data)),
-		Detail:    detail,
-	}
-	if s != nil && s.mediaStore != nil {
-		key, err := s.mediaStore.Put(ctx, tenantID, media.ScopeMedia, mimeType, data)
-		if err != nil {
-			return op.Attachment{}, err
-		}
-		out.StorageKey = key
-		return out, nil
-	}
-	if len(data) > media.MaxInlineDataURLBytes {
-		return op.Attachment{}, apperr.FieldError("workspace.invalid_file", "media exceeds inline size limit", "file", apperr.ViolationMaxValue, "media exceeds inline size limit")
-	}
-	out.URL = media.FormatDataURL(mimeType, data)
-	return out, nil
+	attachment.StorageKey = key
+	return nil
 }

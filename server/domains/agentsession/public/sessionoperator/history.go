@@ -40,7 +40,7 @@ const (
 type ConversationRequest struct {
 	// ConversationID is the caller's conversation UUID scoped to the current tenant and actor.
 	ConversationID string
-	// CheckMessageIDs lists canonical user message UUIDs to check across history. Empty skips the check.
+	// CheckMessageIDs lists canonical input message UUIDs to check across history. Empty skips the check.
 	CheckMessageIDs []string
 	// Before excludes this anchor and newer ones. Nil selects the latest window.
 	Before *public.CommitPos
@@ -62,7 +62,7 @@ type Conversation struct {
 	Items []Item
 	// NextBefore is the exclusive anchor for the next older window, or nil if none is returned.
 	NextBefore *public.CommitPos
-	// RecordedMessageIDs lists the checked user message IDs found at the same
+	// RecordedMessageIDs lists the checked input message IDs found at the same
 	// history head, including outside this window and on unchanged reads.
 	RecordedMessageIDs []string
 	// Unchanged means to reuse only the previous rows and paging boundary.
@@ -120,14 +120,16 @@ type ScheduleEvent struct {
 	Message string
 }
 
-// ExternalEvent projects an external IM or webhook steer event.
+// ExternalEvent projects an IM, webhook or execution steer event.
 type ExternalEvent struct {
-	// Source identifies the external messaging or webhook integration source.
+	// Source identifies the messaging or webhook integration, or is "execution" for a process.
 	Source string
-	// EventID optionally identifies the external source event.
+	// EventID optionally identifies the source event, or the submitting execution.
 	EventID string
 	// Text contains the visible text delivered by the external event.
 	Text string
+	// Attachments contains visible image or file attachments delivered by the event.
+	Attachments []Attachment
 }
 
 // SubagentEventKind classifies one child-session lifecycle notification.

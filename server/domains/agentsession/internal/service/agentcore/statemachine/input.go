@@ -3,6 +3,7 @@ package statemachine
 import (
 	"context"
 	"encoding/json/v2"
+	"slices"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -12,13 +13,11 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-// UserMessageCommits constructs the commit inputs for an opening or follow-up user message.
-func UserMessageCommits(id, text string, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
-	return UserMessageCommitsWithAttachments(id, text, nil, settings)
-}
+const executionSource = "execution"
 
-// UserMessageCommitsWithAttachments constructs commit inputs for a user message with optional attachments.
-func UserMessageCommitsWithAttachments(id, text string, attachments []op.Attachment, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
+// InputCommits constructs the commit inputs for an opening or follow-up input.
+// Input from a process is an external event that carries its execution ID.
+func InputCommits(id, text, executionID string, attachments []op.Attachment, settings *domain.LlmSettingsSnapshotPayload) []store.CommitInput {
 	var commits []store.CommitInput
 	if settings != nil {
 		commits = append(commits, store.CommitInput{SourceEventID: "settings:" + id, Payload: *settings})
@@ -48,9 +47,11 @@ func UserMessageCommitsWithAttachments(id, text string, attachments []op.Attachm
 			Metadata:   meta,
 		})
 	}
-	return append(commits, store.CommitInput{SourceEventID: id, Payload: domain.UserMessagePayload{
-		Parts: parts,
-	}})
+	var payload domain.CommitPayload = domain.UserMessagePayload{Parts: parts}
+	if executionID != "" {
+		payload = domain.ImEventPayload{Source: executionSource, EventID: executionID, Parts: parts}
+	}
+	return append(commits, store.CommitInput{SourceEventID: id, Payload: payload})
 }
 
 // AppendUserTx keeps the first settings snapshot and message in the opening
@@ -65,13 +66,13 @@ func AppendUserTx(
 	id, text string,
 	settings *domain.LlmSettingsSnapshotPayload,
 ) ([]domain.PendingToolCall, int64, error) {
-	return AppendInputTx(ctx, tx, st, current, UserMessageCommits(id, text, settings))
+	return AppendInputTx(ctx, tx, st, current, InputCommits(id, text, "", nil, settings))
 }
 
 // AppendInputTx keeps the input, its snapshots and interrupted waits in one group.
 func AppendInputTx(ctx context.Context, tx db.Tx, st *store.Store, current domain.Session, commits []store.CommitInput) ([]domain.PendingToolCall, int64, error) {
 	if current.HeadCommitIndex > 0 {
-		settled, idx, handled, err := settleAwaitOnUserTx(ctx, tx, st, current, commits)
+		settled, idx, handled, err := settleAwaitOnInputTx(ctx, tx, st, current, commits)
 		if err != nil || handled {
 			return settled, idx, err
 		}
@@ -86,7 +87,7 @@ func AppendInputTx(ctx context.Context, tx db.Tx, st *store.Store, current domai
 	return nil, res.CommitIndex, nil
 }
 
-func settleAwaitOnUserTx(
+func settleAwaitOnInputTx(
 	ctx context.Context,
 	tx db.Tx,
 	st *store.Store,
@@ -115,17 +116,15 @@ func settleAwaitOnUserTx(
 	if err != nil {
 		return nil, 0, false, err
 	}
+	fromExecution := slices.ContainsFunc(commits, func(commit store.CommitInput) bool {
+		event, ok := commit.Payload.(domain.ImEventPayload)
+		return ok && event.Source == executionSource
+	})
 	settlements := make([]store.PendingToolSettlement, len(waits))
 	for i, call := range waits {
-		// Invalid metadata must not block user input.
-		meta, _ := domain.ExtractAwaitMeta(call)
-		result := domain.AwaitInterruptedByUserResult(meta, settledAt)
-		if call.IsExecutionAwait() && call.ExecutionID != "" {
-			result = domain.ExecutionAwaitInterruptedByUserResult(call.ExecutionID, settledAt)
-		}
 		settlements[i] = store.PendingToolSettlement{
 			ExpectedCall:   call,
-			Result:         result,
+			Result:         domain.AwaitInterruptedByInputResult(call, fromExecution, settledAt),
 			SettlementKind: domain.SettlementInterrupted,
 		}
 	}

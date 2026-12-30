@@ -403,7 +403,7 @@ func (s *step) appendRecord(w *replayWindow, record domain.CommitRecord, opts re
 
 func (w *replayWindow) markRecord(payload domain.CommitPayload, before, end int) {
 	switch payload.(type) {
-	case domain.UserMessagePayload, domain.AskUserAnsweredPayload, domain.SchedulePayload:
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload, domain.SchedulePayload, domain.ImEventPayload:
 		w.markInput(end)
 	case domain.ExecutionUpdatedPayload, domain.DynamicEventObservedPayload:
 		w.markInput(end)
@@ -424,17 +424,10 @@ func replayErr(record domain.CommitRecord, err error) error {
 
 func (s *step) appendHistory(items []llm.InputItem, payload domain.CommitPayload, compacting, matched bool) ([]llm.InputItem, error) {
 	switch p := payload.(type) {
-	case domain.UserMessagePayload:
-		return appendMessage(items, llm.MessageItem{Role: llm.RoleUser}, p.Parts)
+	case domain.UserMessagePayload, domain.ImEventPayload:
+		return appendMessage(items, llm.MessageItem{Role: llm.RoleUser}, messageParts(p))
 	case domain.SchedulePayload:
 		return append(items, llm.MessageItem{Role: llm.RoleUser, Text: p.Message}), nil
-	case domain.ImEventPayload:
-		header := fmt.Sprintf("%s source=%q event_id=%q", p.PayloadType(), p.Source, p.EventID)
-		if len(p.Metadata) != 0 {
-			header += " metadata=" + string(p.Metadata)
-		}
-		msg := llm.MessageItem{Role: llm.RoleUser, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeText, Text: header + "\n"}}}
-		return appendMessage(items, msg, p.Parts)
 	case domain.AssistantCommentaryPayload:
 		return appendAssistantHistory(items, llm.MessagePhaseCommentary, p.ItemID, p.Signature, p.Parts, p.ProviderItem, matched)
 	case domain.AssistantFinalPayload:

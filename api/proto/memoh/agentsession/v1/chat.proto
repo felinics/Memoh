@@ -246,7 +246,7 @@ message GetConversationRequest {
   optional int64 expected_revert_clock = 3;
   // Only for refreshing the latest window in the same history revision.
   optional int64 known_head_commit_index = 4;
-  // Check these user message IDs against the same snapshot, independently of paging.
+  // Check these input message IDs against the same snapshot, independently of paging.
   repeated string check_message_ids = 5;
   // Include the latest visible segments of the open work group on a fresh head.
   bool include_open_work = 6;
@@ -382,11 +382,13 @@ message ChatScheduleEvent {
   string message = 3;
 }
 
-// ChatExternalEvent represents an external IM or webhook event steered into the session.
+// ChatExternalEvent represents an IM, webhook or execution event steered into the session.
+// Input submitted by a process has source "execution" and its execution ID as event_id.
 message ChatExternalEvent {
   string source = 1;
   string event_id = 2;
   string text = 3;
+  repeated ChatAttachment attachments = 4;
 }
 
 // ChatSubagentEventKind classifies one child-session lifecycle notification.

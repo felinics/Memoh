@@ -614,7 +614,7 @@ func TestRunnerColdRejectionPreservesConcurrentFirstCommit(t *testing.T) {
 		return pools.Worker.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
 			_, _, createErr := st.WithLease("previous").CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
 				ID: key.SessionID, TenantID: key.TenantID, ActorID: &first.Actor, ConversationID: &first.Conversation,
-			}, statemachine.UserMessageCommits("first", first.Text, first.Settings))
+			}, statemachine.InputCommits("first", first.Text, "", nil, first.Settings))
 			return createErr
 		})
 	}}

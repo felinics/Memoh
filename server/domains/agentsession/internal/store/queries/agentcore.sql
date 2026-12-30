@@ -378,14 +378,14 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND agent_session_id = sqlc.arg(agent_session_id)
   AND source_event_id = ANY(sqlc.arg(source_event_ids)::text[]);
 
--- name: GetRecordedUserMessageIDs :many
+-- name: GetRecordedInputIDs :many
 SELECT source_event_id::text AS message_id
 FROM public.agent_session_commits
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND agent_session_id = sqlc.arg(agent_session_id)
   AND source_event_id = ANY(sqlc.arg(source_event_ids)::text[])
-  AND commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage')
-  AND payload ->> 'type' = 'IndexEvent.Steer.UserMessage';
+  AND commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.ImEvent')
+  AND payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.ImEvent');
 
 -- name: HasToolInstanceIDs :one
 SELECT EXISTS (

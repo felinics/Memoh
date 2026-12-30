@@ -823,8 +823,8 @@ func acpResumePromptText(reason domain.ResumeReason) string {
 
 func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bool) {
 	switch p := payload.(type) {
-	case domain.UserMessagePayload:
-		text := acpPromptText(p.Parts)
+	case domain.UserMessagePayload, domain.ImEventPayload:
+		text := acpPromptText(messageParts(p))
 		return text, text != ""
 	case domain.SchedulePayload:
 		return p.Message, strings.TrimSpace(p.Message) != ""

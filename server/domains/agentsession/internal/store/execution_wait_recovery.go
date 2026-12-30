@@ -134,7 +134,7 @@ func (o ExecutionWaitOwner) validate() error {
 }
 
 // ExecutionWaitAnchor records the acknowledged input, not the last follow-up
-// or any argument supplied by the model. Only customer message IDs qualify.
+// or any argument supplied by the model. Only canonical message IDs qualify.
 func ExecutionWaitAnchor(messageID string) []byte {
 	id, err := uuid.Parse(messageID)
 	if err != nil || id == uuid.Nil() || id.String() != messageID {
@@ -168,7 +168,7 @@ func (s *Store) ExecutionWaitMessage(ctx context.Context, tx db.Tx, session doma
 		return "", nil
 	}
 	switch input.Payload.(type) {
-	case domain.UserMessagePayload, domain.AskUserAnsweredPayload:
+	case domain.UserMessagePayload, domain.AskUserAnsweredPayload, domain.ImEventPayload:
 		return messageID, nil
 	default:
 		return "", nil

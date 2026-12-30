@@ -1195,24 +1195,24 @@ func (q *Queries) GetManagedAskOwner(ctx context.Context, db DBTX, arg GetManage
 	return i, err
 }
 
-const getRecordedUserMessageIDs = `-- name: GetRecordedUserMessageIDs :many
+const getRecordedInputIDs = `-- name: GetRecordedInputIDs :many
 SELECT source_event_id::text AS message_id
 FROM public.agent_session_commits
 WHERE tenant_id = $1
   AND agent_session_id = $2
   AND source_event_id = ANY($3::text[])
-  AND commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage')
-  AND payload ->> 'type' = 'IndexEvent.Steer.UserMessage'
+  AND commit_type IN ('IndexEvent.Steer', 'IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.ImEvent')
+  AND payload ->> 'type' IN ('IndexEvent.Steer.UserMessage', 'IndexEvent.Steer.ImEvent')
 `
 
-type GetRecordedUserMessageIDsParams struct {
+type GetRecordedInputIDsParams struct {
 	TenantID       uuid.UUID
 	AgentSessionID uuid.UUID
 	SourceEventIds []string
 }
 
-func (q *Queries) GetRecordedUserMessageIDs(ctx context.Context, db DBTX, arg GetRecordedUserMessageIDsParams) ([]string, error) {
-	rows, err := db.Query(ctx, getRecordedUserMessageIDs, arg.TenantID, arg.AgentSessionID, arg.SourceEventIds)
+func (q *Queries) GetRecordedInputIDs(ctx context.Context, db DBTX, arg GetRecordedInputIDsParams) ([]string, error) {
+	rows, err := db.Query(ctx, getRecordedInputIDs, arg.TenantID, arg.AgentSessionID, arg.SourceEventIds)
 	if err != nil {
 		return nil, err
 	}

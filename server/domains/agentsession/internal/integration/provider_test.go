@@ -416,7 +416,7 @@ func TestProviderReloadsSupersededCacheBeforeDispatch(t *testing.T) {
 	if err := sess.pool.WithinTenantTx(ctx, sess.tenantID, nil, func(ctx context.Context, tx db.Tx) error {
 		_, appendErr := sess.store.AppendCommitGroup(ctx, tx, store.AppendCommitGroupParams{
 			TenantID: sess.tenantID, SessionID: sess.sessionID, Fence: sess.fence,
-			Commits: statemachine.UserMessageCommits("new-input", "follow-up", nil),
+			Commits: statemachine.InputCommits("new-input", "follow-up", "", nil, nil),
 		})
 		return appendErr
 	}); err != nil {

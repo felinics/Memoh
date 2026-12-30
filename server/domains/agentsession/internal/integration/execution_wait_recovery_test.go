@@ -187,12 +187,15 @@ func orphanSnapshot(ctx context.Context, t *testing.T, pool *db.Pool, key store.
 
 func TestExecutionWaitRecoversOriginalAfterRedisLoss(t *testing.T) {
 	t.Run("user message", func(t *testing.T) {
-		testExecutionWaitRecovery(t, nil)
+		testExecutionWaitRecovery(t, nil, false)
 	})
 	t.Run("ask answer", func(t *testing.T) {
 		testExecutionWaitRecovery(t, &op.AnswerCommand{
 			AskID: 1, Response: op.AskResponse{Answers: map[string]op.QuestionAnswer{"q": {UserNote: new("same text")}}},
-		})
+		}, false)
+	})
+	t.Run("execution input", func(t *testing.T) {
+		testExecutionWaitRecovery(t, nil, true)
 	})
 }
 
@@ -229,7 +232,7 @@ func openWaitAnswer(ctx context.Context, tx db.Tx, st *store.Store, current doma
 
 // Let the runner convert a reserved start to a parked wait. A fresh Redis
 // namespace then models the loss of all controls, receipts and streams.
-func testExecutionWaitRecovery(t *testing.T, answer *op.AnswerCommand) {
+func testExecutionWaitRecovery(t *testing.T, answer *op.AnswerCommand, executionInput bool) {
 	t.Helper()
 	_, pools, st := openTestEnv(t)
 	server := redistest.Connect(t)
@@ -270,10 +273,14 @@ func testExecutionWaitRecovery(t *testing.T, answer *op.AnswerCommand) {
 		Cwd: &domain.WorkspaceCwd{EnvironmentID: call.WorkspaceID, Path: "project"},
 	}
 	owned := st.WithLease(lease.Token)
+	openingExecution := ""
+	if executionInput {
+		openingExecution = call.ExecutionID
+	}
 	if err = pools.Worker.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		current, _, createErr := owned.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
 			TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conversation,
-		}, statemachine.UserMessageCommits(firstMessage, "same text", &settings))
+		}, statemachine.InputCommits(firstMessage, "same text", openingExecution, nil, &settings))
 		if createErr != nil {
 			return createErr
 		}
@@ -457,7 +464,7 @@ func TestExecutionWaitDeadlineSurvivesLostOwner(t *testing.T) {
 	if err = pools.Worker.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		current, _, createErr := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
 			TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conversation,
-		}, statemachine.UserMessageCommits(opening, "run", &settings))
+		}, statemachine.InputCommits(opening, "run", "", nil, &settings))
 		if createErr != nil {
 			return createErr
 		}
@@ -584,7 +591,7 @@ func TestExecutionWaitFailsOnlyUnprovableInstance(t *testing.T) {
 	if err = pools.Worker.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
 		current, _, createErr := st.CreateSessionAndOpenTurn(ctx, tx, store.CreateSessionParams{
 			TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conversation,
-		}, statemachine.UserMessageCommits(uuid.NewV7().String(), "not the referenced message", &settings))
+		}, statemachine.InputCommits(uuid.NewV7().String(), "not the referenced message", "", nil, &settings))
 		if createErr != nil {
 			return createErr
 		}
@@ -824,7 +831,7 @@ func TestExecutionWaitSystemRedisLoss(t *testing.T) {
 			if err = env.PrimaryPools.Worker.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 				cur, _, createErr := env.Store.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 					TenantID: tenantID, ID: sessionID, ActorID: &actorID, ConversationID: &conversationID,
-				}, statemachine.UserMessageCommits(uuid.NewV7().String(), "seed workspace", &settings))
+				}, statemachine.InputCommits(uuid.NewV7().String(), "seed workspace", "", nil, &settings))
 				if createErr != nil {
 					return createErr
 				}
@@ -1198,7 +1205,7 @@ func TestExecutionWaitRepairFences(t *testing.T) {
 				owned := st.WithLease(oldToken)
 				cur, _, cErr := owned.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 					TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-				}, statemachine.UserMessageCommits(opening, "run", nil))
+				}, statemachine.InputCommits(opening, "run", "", nil, nil))
 				if cErr != nil {
 					return cErr
 				}
@@ -1297,7 +1304,7 @@ func TestExecutionWaitRepairFences(t *testing.T) {
 			owned := st.WithLease(oldToken)
 			cur, _, cErr := owned.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-			}, statemachine.UserMessageCommits(opening, "run", nil))
+			}, statemachine.InputCommits(opening, "run", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}
@@ -1362,7 +1369,7 @@ func TestExecutionWaitRepairFences(t *testing.T) {
 		if err := pools2.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st2.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-			}, statemachine.UserMessageCommits(opening, "run", nil))
+			}, statemachine.InputCommits(opening, "run", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}
@@ -1424,7 +1431,7 @@ func TestExecutionWaitRepairFences(t *testing.T) {
 		if err := pools.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-			}, statemachine.UserMessageCommits(opening, "run", nil))
+			}, statemachine.InputCommits(opening, "run", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}
@@ -1485,7 +1492,7 @@ func TestExecutionWaitRepairFences(t *testing.T) {
 		if err := pools.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-			}, statemachine.UserMessageCommits(opening, "run", &domain.LlmSettingsSnapshotPayload{
+			}, statemachine.InputCommits(opening, "run", "", nil, &domain.LlmSettingsSnapshotPayload{
 				ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "local",
 			}))
 			if cErr != nil {
@@ -1561,7 +1568,7 @@ func TestExecutionWaitRepairContention(t *testing.T) {
 	if err := pools.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 		cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 			TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-		}, statemachine.UserMessageCommits(opening, "run", nil))
+		}, statemachine.InputCommits(opening, "run", "", nil, nil))
 		if cErr != nil {
 			return cErr
 		}
@@ -1649,7 +1656,7 @@ func TestExecutionWaitRepairContention(t *testing.T) {
 		if err := pools.Worker.WithinTenantTx(ctx, tn, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tn, ID: sd, ActorID: &ac, ConversationID: &cv,
-			}, statemachine.UserMessageCommits(op2, "run", nil))
+			}, statemachine.InputCommits(op2, "run", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}
@@ -1720,7 +1727,7 @@ func TestExecutionWaitRepairContention(t *testing.T) {
 		if err := pools.Worker.WithinTenantTx(ctx, tn, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tn, ID: sd, ActorID: &ac, ConversationID: &cv,
-			}, statemachine.UserMessageCommits(op3, "run", nil))
+			}, statemachine.InputCommits(op3, "run", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}
@@ -1856,7 +1863,7 @@ func TestExecutionWaitPartialFailureHandoff(t *testing.T) {
 			if err := pools.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 				cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 					TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-				}, statemachine.UserMessageCommits(uuid.NewV7().String(), "other message", nil))
+				}, statemachine.InputCommits(uuid.NewV7().String(), "other message", "", nil, nil))
 				if cErr != nil {
 					return cErr
 				}
@@ -1973,7 +1980,7 @@ func TestExecutionWaitPartialFailureHandoff(t *testing.T) {
 		if err := pools.Worker.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 			cur, _, cErr := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{
 				TenantID: tenant, ID: session, ActorID: &actor, ConversationID: &conv,
-			}, statemachine.UserMessageCommits(uuid.NewV7().String(), "other message", nil))
+			}, statemachine.InputCommits(uuid.NewV7().String(), "other message", "", nil, nil))
 			if cErr != nil {
 				return cErr
 			}

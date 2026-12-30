@@ -721,9 +721,10 @@ func toChatScheduleEvent(ev sessionoperator.ScheduleEvent) *agentsessionv1.ChatS
 
 func toChatExternalEvent(ev sessionoperator.ExternalEvent) *agentsessionv1.ChatExternalEvent {
 	return &agentsessionv1.ChatExternalEvent{
-		Source:  ev.Source,
-		EventId: ev.EventID,
-		Text:    ev.Text,
+		Source:      ev.Source,
+		EventId:     ev.EventID,
+		Text:        ev.Text,
+		Attachments: toChatAttachments(ev.Attachments),
 	}
 }
 

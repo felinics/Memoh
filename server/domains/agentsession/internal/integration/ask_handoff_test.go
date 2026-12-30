@@ -306,7 +306,7 @@ func seedAskHandoff(
 		st = st.WithLease(lease.Token)
 	}
 	if seedErr := pool.WithinTenantTx(ctx, key.TenantID, nil, func(txCtx context.Context, tx db.Tx) error {
-		commits := statemachine.UserMessageCommits(opening, "start", &domain.LlmSettingsSnapshotPayload{
+		commits := statemachine.InputCommits(opening, "start", "", nil, &domain.LlmSettingsSnapshotPayload{
 			ProviderID: provider, Protocol: llm.ProtocolResponses, Model: "local",
 		})
 		session, _, err := st.CreateSessionAndOpenTurn(txCtx, tx, store.CreateSessionParams{

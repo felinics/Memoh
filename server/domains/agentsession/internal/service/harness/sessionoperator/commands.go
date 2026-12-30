@@ -27,6 +27,8 @@ type submission struct {
 	answer               *op.AnswerCommand
 	workspaceID          workspace.WorkspaceID
 	command              *turncontrol.Command
+	executionID          string
+	managedUpload        []byte
 	managedRevertClock   *int64
 	managedImplicitClock bool
 	managedParentAnswer  bool
@@ -461,6 +463,11 @@ func (s *Operator) prepareExistingFromAdmission(
 	if cmd.answer != nil {
 		return cmd.encodeInput(turncontrol.Input{Answer: cmd.answer, Predecessor: owner})
 	}
+	if len(cmd.managedUpload) != 0 {
+		if err = s.persistManagedAttachment(ctx, tenantID, cmd); err != nil {
+			return err
+		}
+	}
 	return cmd.encodeInput(turncontrol.Input{Text: cmd.input.Text, Attachments: cmd.input.Attachments, Predecessor: owner})
 }
 
@@ -539,6 +546,9 @@ func operatorActorID(ctx context.Context) uuid.UUID {
 }
 
 func (cmd *submission) encodeInput(in turncontrol.Input) error {
+	if in.Text != "" || len(in.Attachments) != 0 {
+		in.ExecutionID = cmd.executionID
+	}
 	in.ManagedRevertClock = cmd.managedRevertClock
 	payload, err := json.Marshal(in)
 	if err != nil {

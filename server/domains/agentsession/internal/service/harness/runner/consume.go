@@ -269,7 +269,7 @@ func (t *turn) inputCommits(ctx context.Context, tx db.Tx, current domain.Sessio
 		commits, err := t.store.AnswerCommits(ctx, tx, current, id, in.Answer)
 		return commits, askWriteError(err)
 	}
-	return statemachine.UserMessageCommitsWithAttachments(id, in.Text, in.Attachments, in.Settings), nil
+	return statemachine.InputCommits(id, in.Text, in.ExecutionID, in.Attachments, in.Settings), nil
 }
 
 // Check the delivery in the same transaction as the input, progress note or
@@ -306,7 +306,7 @@ func (t *turn) appendInput(ctx context.Context, id string, in turncontrol.Input)
 		return controlOutcome{}, err
 	}
 	t.deleteWaitListeners(ctx, settledAwaits...)
-	if err := t.emitInterruptedAwaits(ctx, settledAwaits, commitIndex); err != nil {
+	if err := t.emitInputInterruptedAwaits(ctx, settledAwaits, commitIndex, in.ExecutionID != ""); err != nil {
 		return controlOutcome{}, handoff{err}
 	}
 	return controlOutcome{join: true, clearsRecovery: true}, nil
@@ -335,17 +335,21 @@ func settlesIndependently(code string, join bool) bool {
 	return code != "" || !join
 }
 
-// The client stream marks interruption as an error. Model replay uses the
-// structured user_input outcome from the atomic settlement instead.
 func (t *turn) emitInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64) error {
+	return t.emitInputInterruptedAwaits(ctx, calls, commitIndex, false)
+}
+
+// Preserve the plain user interruption on the client stream. Execution
+// inputs and script waits carry their structured outcome.
+func (t *turn) emitInputInterruptedAwaits(ctx context.Context, calls []domain.PendingToolCall, commitIndex int64, fromExecution bool) error {
 	for _, call := range calls {
-		res := domain.ToolResult{
-			IsError: true, Output: []byte(`"Await interrupted by new user message."`),
+		var res domain.ToolResult
+		if fromExecution || call.IsExecutionAwait() {
+			res = domain.AwaitInterruptedByInputResult(call, fromExecution, time.Now())
+		} else {
+			res.Output = []byte(`"Await interrupted by new user message."`)
 		}
-		if call.IsExecutionAwait() && call.ExecutionID != "" {
-			res = domain.ExecutionAwaitInterruptedByUserResult(call.ExecutionID, time.Now().UTC())
-			res.IsError = true
-		}
+		res.IsError = true
 		visible := turnview.VisibleSettledCall(call, res)
 		if err := t.emit(ctx, op.Event{RequestIndex: t.toolRequestIndex(), CommitIndex: commitIndex, Content: visible}); err != nil {
 			return err

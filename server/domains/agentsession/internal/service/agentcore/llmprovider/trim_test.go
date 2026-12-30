@@ -70,7 +70,6 @@ func TestTrimCandidateAllowlist(t *testing.T) {
 		domain.ProgressNotePayload{SystemNotice: domain.NoticeSystem, Message: "notice"},
 		domain.ProgressNotePayload{Message: domain.LegacyRevertNoticeText},
 		domain.TurnAbortedPayload{},
-		domain.ImEventPayload{},
 		domain.WorkUnknownPayload{},
 		domain.ReasoningPayload{},
 		domain.CompletedToolPayload{Call: domain.ToolCall{Name: "unregistered"}},

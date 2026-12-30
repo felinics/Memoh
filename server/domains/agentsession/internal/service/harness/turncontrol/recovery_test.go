@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"reflect"
+	"strings"
 	"testing"
 	"uuid"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
@@ -429,5 +431,53 @@ func TestResolveStopRecordRejectsUnrelatedHistoricalFailure(t *testing.T) {
 		if err != nil || found != tc.want {
 			t.Fatalf("bound stop %+v: evidence=%+v err=%v", tc, ev, err)
 		}
+	}
+}
+
+func TestExecutionOriginEnvelope(t *testing.T) {
+	t.Parallel()
+	execution := workspace.NewExecutionID().String()
+	origin := `"execution_id":"` + execution + `"`
+	file := op.Attachment{Kind: "file", MIMEType: "text/plain", Name: "note.txt", StorageKey: "chat/note"}
+	for _, tc := range []struct {
+		wire string
+		want Input
+	}{
+		{`{"text":"report",` + origin + `}`, Input{Text: "report", ExecutionID: execution}},
+		{`{"text":"report",` + origin + `,"predecessor":"owner"}`, Input{Text: "report", ExecutionID: execution, Predecessor: "owner"}},
+		{`{"text":"report"}`, Input{Text: "report"}},
+	} {
+		in, system, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: tc.wire})
+		if err != nil || system || !reflect.DeepEqual(in, tc.want) {
+			t.Fatalf("DecodeTurnControl(%s) = (%+v, %t, %v)", tc.wire, in, system, err)
+		}
+		if raw, err := json.Marshal(in); err != nil || strings.Contains(string(raw), "execution_id") != (tc.want.ExecutionID != "") {
+			t.Fatalf("encoded origin = %s, %v", raw, err)
+		}
+	}
+	want := Input{Attachments: []op.Attachment{file}, ExecutionID: execution}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, _, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: string(raw)}); err != nil || !reflect.DeepEqual(in, want) {
+		t.Fatalf("attachment-only process input = %+v, %v", in, err)
+	}
+	for _, wire := range []string{
+		`{` + origin + `}`,
+		`{"text":"report","execution_id":"` + strings.ToUpper(execution) + `"}`,
+		`{"text":"report","execution_id":"exec_123"}`,
+		`{"answer":{"ask_id":1,"expected_turn_clock":4,"response":{"answers":{"q":{"skipped":true}}}},` + origin + `}`,
+		`{"command":{"kind":"resume"},` + origin + `}`,
+	} {
+		if _, system, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 4, Payload: wire}); err == nil || system {
+			t.Errorf("accepted invalid execution origin %s", wire)
+		}
+	}
+	if _, system, err := DecodeTurnControl(store.TurnControl{
+		Scope:   store.ScopeSystem,
+		Payload: `{"system":{"kind":"recovery_resume","recovery_resume":{"revert_clock":0,"interrupted_turn_clock":1,"main_track_commit_index":1}},` + origin + `}`,
+	}); err == nil || !system {
+		t.Errorf("system control accepted an execution origin: %v", err)
 	}
 }

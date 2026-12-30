@@ -97,17 +97,27 @@ func TestParseSpawnScriptMeta(t *testing.T) {
 func TestInterruptedAndCancelledExecutionResultsPreserveExecutionID(t *testing.T) {
 	t.Parallel()
 	const execID = "exec_01h2xcejqtf2nbrexx3vqjhp42"
-	interrupted := ExecutionAwaitInterruptedByUserResult(execID, time.Unix(1700000000, 0).UTC())
-	var parsed struct {
-		Status      string `json:"status"`
-		ExecutionID string `json:"execution_id"`
-		Reason      string `json:"reason"`
+	call := PendingToolCall{
+		Kind: PendingCallKindAwaitExecution, ExecutionID: execID,
+		WorkspaceID: "workspace", DispatchID: NewToolInstanceID(),
 	}
-	if err := json.Unmarshal(interrupted.Output, &parsed); err != nil {
-		t.Fatalf("unmarshal interrupted: %v", err)
-	}
-	if parsed.Status != "interrupted" || parsed.ExecutionID != execID || parsed.Reason != "user_input" {
-		t.Fatalf("unexpected interrupted payload: %+v", parsed)
+	for _, tc := range []struct {
+		fromExecution bool
+		reason        string
+		message       string
+	}{
+		{false, "user_input", "Wait interrupted by new user message."},
+		{true, "execution_input", "Wait interrupted by new input from an execution."},
+	} {
+		interrupted := AwaitInterruptedByInputResult(call, tc.fromExecution, time.Unix(1700000000, 0).UTC())
+		var parsed awaitResult
+		if err := json.Unmarshal(interrupted.Output, &parsed); err != nil {
+			t.Fatalf("unmarshal interrupted: %v", err)
+		}
+		if parsed.Status != "interrupted" || parsed.ExecutionID != execID || parsed.Reason != tc.reason ||
+			parsed.Message != tc.message+" The script may still be running in the background." {
+			t.Fatalf("unexpected interrupted payload: %+v", parsed)
+		}
 	}
 
 	cancelled := CancelledExecutionResult(execID)

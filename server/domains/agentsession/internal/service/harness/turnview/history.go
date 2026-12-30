@@ -67,9 +67,10 @@ func anchorEventContent(record domain.CommitRecord) op.ItemContent {
 		}
 	case domain.ImEventPayload:
 		return op.ExternalEvent{
-			Source:  p.Source,
-			EventID: p.EventID,
-			Text:    messageText(p.Parts),
+			Source:      p.Source,
+			EventID:     p.EventID,
+			Text:        messageText(p.Parts),
+			Attachments: MessageAttachments(p.Parts),
 		}
 	case domain.SubagentCreatedPayload:
 		return op.SubagentEvent{

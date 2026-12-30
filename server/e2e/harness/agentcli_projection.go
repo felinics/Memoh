@@ -227,21 +227,7 @@ func (sh *agentCLIShell) checkAccess() {
 	if siblingCommit.Status != "admitted" || siblingCommit.MessageID == "" {
 		t.Fatalf("same-member cross-session commit failed: %+v", siblingCommit)
 	}
-	spawnedRead := RequireCompactJSON[struct {
-		Items []struct {
-			Message string `json:"message_id"`
-			Text    string `json:"text"`
-		} `json:"items"`
-	}](t, sh.output("other-target"))
-	foundSpawned := false
-	for _, item := range spawnedRead.Items {
-		if item.Message == sh.first && item.Text == cliPrivateInput {
-			foundSpawned = true
-		}
-	}
-	if !foundSpawned {
-		t.Fatal("same-member cross-session agent read did not return spawned conversation text")
-	}
+	sh.checkExecutionEventRead("other-target", cliPrivateInput)
 	sh.checkSessions()
 	if sh.output("commit") != fmt.Sprintf(`{"status":"admitted","message_id":%q}`+"\n", sh.noteID) {
 		t.Fatal("a progress receipt must identify the original write without claiming completion")
@@ -266,4 +252,37 @@ func (sh *agentCLIShell) checkSessions() {
 	if len(page.Items) != 2 || page.Next != "" || !active || !finished {
 		t.Fatal("session list must show exactly the caller's current and independent conversations")
 	}
+}
+
+func (sh *agentCLIShell) checkExecutionEventRead(name, text string) {
+	t := sh.t
+	t.Helper()
+	page := RequireCompactJSON[struct {
+		Items []struct {
+			Event *struct {
+				Kind    string `json:"kind"`
+				Source  string `json:"source"`
+				EventID string `json:"event_id"`
+				Message string `json:"message"`
+			} `json:"event"`
+		} `json:"items"`
+	}](t, sh.output(name))
+	found := false
+	for _, item := range page.Items {
+		if item.Event != nil && item.Event.Kind == "im_event" && item.Event.Source == cliExecutionSource &&
+			item.Event.EventID == sh.executionID && item.Event.Message == text {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("agent read %s did not return execution event %q for %s", name, text, sh.executionID)
+	}
+}
+
+func (sh *agentCLIShell) checkSubmittedRead() {
+	sh.t.Helper()
+	if sh.output("submit") != fmt.Sprintf(`{"status":"admitted","message_id":%q}`+"\n", sh.submitted) {
+		sh.t.Fatal("unexpected execution submit receipt")
+	}
+	sh.checkExecutionEventRead("submit-read", cliSubmittedInput)
 }

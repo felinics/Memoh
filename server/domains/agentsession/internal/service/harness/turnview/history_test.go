@@ -51,7 +51,28 @@ func TestAnchorContentDistinctEventModeling(t *testing.T) {
 			t.Fatalf("external event was misprojected as UserMessage: %#v", got)
 		}
 		want := op.ExternalEvent{Source: "slack", EventID: "evt-42", Text: "deploy finished"}
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("AnchorContent(ImEventPayload) = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("external event keeps attachments", func(t *testing.T) {
+		t.Parallel()
+		got := AnchorContent(domain.CommitRecord{
+			Payload: domain.ImEventPayload{
+				Source:  "execution",
+				EventID: "exec_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+				Parts: []domain.MessagePart{
+					{Type: domain.MessagePartTypeText, Text: "inspect"},
+					{Type: domain.MessagePartTypeImage, MIMEType: "image/png", Name: "shot.png", StorageKey: "chat/shot.png", Metadata: jsontext.Value(`{"size_bytes":42,"detail":"high"}`)},
+				},
+			},
+		})
+		want := op.ExternalEvent{
+			Source: "execution", EventID: "exec_01ARZ3NDEKTSV4RRFFQ69G5FAV", Text: "inspect",
+			Attachments: []op.Attachment{{Kind: "image", MIMEType: "image/png", Name: "shot.png", StorageKey: "chat/shot.png", SizeBytes: 42, Detail: "high"}},
+		}
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("AnchorContent(ImEventPayload) = %#v, want %#v", got, want)
 		}
 	})

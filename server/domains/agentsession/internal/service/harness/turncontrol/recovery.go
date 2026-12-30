@@ -9,6 +9,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
@@ -96,6 +97,9 @@ func (in Input) validate(system bool) error {
 	if system != (in.System != nil) {
 		return invalidControl()
 	}
+	if err := in.validateExecutionOrigin(system); err != nil {
+		return err
+	}
 	hasOwner := in.Actor != uuid.Nil() || in.Conversation != uuid.Nil()
 	if !system && in.Command == nil {
 		return in.validateMessage(hasOwner)
@@ -113,6 +117,20 @@ func (in Input) validate(system bool) error {
 		return invalidControl()
 	}
 	return in.Command.validateQueued()
+}
+
+// validateExecutionOrigin accepts an execution ID only on a client message.
+func (in Input) validateExecutionOrigin(system bool) error {
+	if in.ExecutionID == "" {
+		return nil
+	}
+	if system || in.Answer != nil || in.Command != nil {
+		return invalidControl()
+	}
+	if _, err := workspace.ParseExecutionID(in.ExecutionID); err != nil {
+		return invalidControl()
+	}
+	return nil
 }
 
 func (in Input) hasContent() bool {

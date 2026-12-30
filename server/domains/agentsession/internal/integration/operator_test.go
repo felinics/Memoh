@@ -553,7 +553,7 @@ func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
 	ctx := authctxtest.WithCustomer(t.Context(), actor, tenant, public.PermChatUse, workspace.PermUse)
 	pat := authctxtest.WithMachine(t.Context(), actor, tenant, authctx.CredentialPAT, workspace.PermUse)
 	if err = pools.App.WithinTenantTx(ctx, tenant, nil, func(ctx context.Context, tx db.Tx) error {
-		commits := statemachine.UserMessageCommits(uuid.NewV7().String(), "start", &domain.LlmSettingsSnapshotPayload{
+		commits := statemachine.InputCommits(uuid.NewV7().String(), "start", "", nil, &domain.LlmSettingsSnapshotPayload{
 			ProviderID: llm.NewProviderID(), Model: "local", Protocol: llm.ProtocolResponses,
 			Cwd: &domain.WorkspaceCwd{EnvironmentID: workspace.NewWorkspaceID().String(), Path: "."},
 		})

@@ -662,9 +662,13 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 | Command | Scope | Shared result |
 | --- | --- | --- |
 | `memoh agent` | Inspect or control the original conversation or another one owned by the same user in this team, including progress, configuration, and compaction. | Positions, types, identifiers, text, event sources and IDs, metadata, and receipts. |
+| `memoh agent submit` | Submit text or files to an existing conversation. A child cannot submit to its ancestors. | Admission receipt with the message ID. |
+| `memoh agent spawn` | Delegate a task to a direct child of the original conversation. | Admission receipt with the child, parent and root IDs. |
+| `memoh agent spawn --root` | Start an independent root conversation. | Admission receipt with the new conversation and message IDs. |
 | `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
+| `memoh session submit` | Submit text or files under the same rules as `agent submit`. | Admission receipt with the message ID. |
 | `memoh session sql` | Persisted conversations owned by the original user in this team, including archived ones. | `--schema` describes the public views. Pass one read-only `--query` or a local UTF-8 `--file`. Results may include titles and message previews. |
-| `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent or inherited workspace. |
+| `memoh session spawn` | Start an independent root conversation for the same user with a new `--agent` UUID and first message. The execution stays bound to the original conversation. | Admission receipt with the new conversation and message IDs. No child agent or inherited workspace. |
 | `memoh session rename` | Your conversations in this team, excluding ancestors of the caller. Child names require one nonblank line. | Conversation ID and saved name. |
 | `memoh session archive` | Your root conversations without schedules, excluding ancestors of the caller. A running turn continues. | Conversation ID and archive state, or a prompt to remove schedules. |
 | `memoh session unarchive` | Your conversations in this team, excluding ancestors of the caller. Schedules do not block restoration. | Conversation ID and archive state. |
@@ -679,7 +683,24 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 
 If an operation accepts `--agent`, omit it to use the original conversation, except when creating a conversation. Conversations owned by other users or teams are rejected.
 `admitted` confirms acceptance, not persistence or completion. Neither `cancel_requested` nor `failure_requested` confirms that the turn stopped.
-Use `memoh agent status --check-message-id` to check submitted text, not control results. Pass `--agent` to check another conversation.
+Use `memoh agent status --check-message-id` to check submitted input, not control results. Pass `--agent` to check another conversation.
+
+Text and files submitted by a process appear as external events. This includes the first message when a process starts an independent root conversation.
+The server sets the source to `execution` and takes the event ID from the verified execution credential.
+Use the message ID to check each submission, even when one execution submits several messages.
+
+A child's opening task comes from its parent. The child receives the parent conversation ID in its model context.
+Later submissions to that child still carry the submitting execution's ID.
+
+`memoh agent read` shows the source, event ID and text. The same fields appear in `memoh agent index`.
+Both commands truncate long text and omit attachments.
+
+**Warning:** Older versions reject this input and cannot read compacted history that keeps these events. Upgrade every reader before the first upgraded host accepts these commands:
+
+- In a split deployment, upgrade all API and agent worker replicas first. Then stop every old connector before you start the new ones.
+- In a combined deployment, stop every old replica before you start the new ones.
+
+After the new version writes such history, do not roll back any reader. Stop the hosts that accept these commands and upgrade to a fixed release.
 
 `memoh provider models list` shows capabilities and default flags for HTTP models. For ACP, it reports model option availability and choice count.
 

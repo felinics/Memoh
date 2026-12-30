@@ -57,7 +57,7 @@ func openWorkspaceSession(ctx context.Context, t *testing.T, pool *db.Pool, turn
 	}
 	owned := store.New().WithLease(lease.Token)
 	params := store.CreateSessionParams{TenantID: tenant, ID: id, ActorID: &actor, ConversationID: &conversation}
-	commits := statemachine.UserMessageCommits(input.MessageID, task, &domain.LlmSettingsSnapshotPayload{
+	commits := statemachine.InputCommits(input.MessageID, task, "", nil, &domain.LlmSettingsSnapshotPayload{
 		ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "local",
 		Cwd: &domain.WorkspaceCwd{EnvironmentID: waitWorkspace, Path: "project"},
 	})

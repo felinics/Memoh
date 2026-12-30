@@ -3,6 +3,7 @@ package integration_test
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,6 +73,8 @@ type localStdioACPBridge struct {
 	allowedTenant uuid.UUID
 	allowedWS     workspace.WorkspaceID
 	onResume      func()
+	mu            sync.Mutex
+	promptLines   []string
 }
 
 type localStdioSession struct {
@@ -78,6 +82,7 @@ type localStdioSession struct {
 	stdin    io.WriteCloser
 	scanner  *bufio.Scanner
 	onResume func()
+	onPrompt func(string)
 	mu       sync.Mutex
 }
 
@@ -103,12 +108,28 @@ func (b *localStdioACPBridge) OpenACP(ctx context.Context, req public.ACPOpenReq
 		stdin:    stdin,
 		scanner:  bufio.NewScanner(stdout),
 		onResume: b.onResume,
+		onPrompt: b.recordPrompt,
 	}, nil
+}
+
+func (b *localStdioACPBridge) recordPrompt(line string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.promptLines = append(b.promptLines, line)
+}
+
+func (b *localStdioACPBridge) prompts() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.promptLines)
 }
 
 func (s *localStdioSession) SendLine(_ context.Context, line string) error {
 	if s.onResume != nil && strings.Contains(line, `"method":"session/resume"`) {
 		s.onResume()
+	}
+	if s.onPrompt != nil && strings.Contains(line, `"method":"session/prompt"`) {
+		s.onPrompt(line)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,7 +231,7 @@ func TestACPProviderEndToEndPG(t *testing.T) {
 		t.Fatalf("GetModelCatalog(ACP) = (%+v, %v)", catResp, err)
 	}
 
-	// 3. Execute two AgentSession turns over ACP and verify streaming deltas, commits, and continuation resume.
+	// 3. Execute AgentSession turns over ACP and verify streaming deltas, commits, resume, and prompt content.
 	st := store.New()
 	sessID := public.NewSessionID()
 	provID, err := llm.ParseProviderID(provIDStr)
@@ -303,8 +324,47 @@ func TestACPProviderEndToEndPG(t *testing.T) {
 	if !ok || cont.ExternalSessionID != "acp_ext_42" || cont.ProviderID != provID {
 		t.Fatalf("expected persisted ContinuationACPPayload(acp_ext_42), got %+v", snap.Continuation.Payload)
 	}
+	lastPrompt := func(wantCount int) []string {
+		t.Helper()
+		lines := bridge.prompts()
+		if len(lines) != wantCount {
+			t.Fatalf("ACP prompt count = %d, want %d", len(lines), wantCount)
+		}
+		return decodeACPPromptParts(t, lines[wantCount-1])
+	}
+	// A fresh external session receives its instructions before the message.
+	if got := lastPrompt(1); got[len(got)-1] != "Hello ACP" {
+		t.Fatalf("first ACP prompt = %q, want it to end with %q", got, "Hello ACP")
+	}
 
-	// Append a follow-up user message and run a second turn to verify session/resume reuse.
+	// Append a process input and run a resumed turn to verify its text and origin reach the agent.
+	const processExecutionID = "exec_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	if txErr := rolePools.App.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
+		_, appErr := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
+			TenantID:  tenantID,
+			SessionID: sessID,
+			Fence:     fence,
+			Commits: []store.CommitInput{
+				{Payload: domain.ImEventPayload{
+					Source: "execution", EventID: processExecutionID,
+					Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Process report"}},
+				}},
+			},
+		})
+		return appErr
+	}); txErr != nil {
+		t.Fatalf("append process input: %v", txErr)
+	}
+	turn.InvalidateCache()
+	if _, turn2Err := provExec.RequestLLM(ctx, nil); turn2Err != nil {
+		t.Fatalf("RequestLLM(ACP turn 2): %v", turn2Err)
+	}
+	wantProcess := `IndexEvent.Steer.ImEvent source="execution" event_id="` + processExecutionID + "\"\n\nProcess report"
+	if got := lastPrompt(2); !slices.Equal(got, []string{wantProcess}) {
+		t.Fatalf("process ACP prompt = %q, want %q", got, wantProcess)
+	}
+
+	// Append an attachment-only user message and verify the agent is told about the omitted file.
 	if txErr := rolePools.App.WithinTenantTx(ctx, tenantID, nil, func(txCtx context.Context, tx db.Tx) error {
 		_, appErr := st.AppendCommitGroup(txCtx, tx, store.AppendCommitGroupParams{
 			TenantID:  tenantID,
@@ -312,21 +372,51 @@ func TestACPProviderEndToEndPG(t *testing.T) {
 			Fence:     fence,
 			Commits: []store.CommitInput{
 				{Payload: domain.UserMessagePayload{
-					Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Follow up"}},
+					Parts: []domain.MessagePart{{
+						Type: domain.MessagePartTypeFile, Name: "task.txt", MIMEType: "text/plain",
+						URL: "data:text/plain;base64,SGVsbG8=",
+					}},
 				}},
 			},
 		})
 		return appErr
 	}); txErr != nil {
-		t.Fatalf("append follow-up: %v", txErr)
+		t.Fatalf("append file-only message: %v", txErr)
 	}
 	turn.InvalidateCache()
-	if _, turn2Err := provExec.RequestLLM(ctx, nil); turn2Err != nil {
-		t.Fatalf("RequestLLM(ACP turn 2): %v", turn2Err)
+	if _, turn3Err := provExec.RequestLLM(ctx, nil); turn3Err != nil {
+		t.Fatalf("RequestLLM(ACP turn 3): %v", turn3Err)
 	}
-	if resumedCount.Load() < 1 {
-		t.Fatalf("expected second ACP turn to invoke session/resume, got resumedCount=%d", resumedCount.Load())
+	if got := lastPrompt(3); !slices.Equal(got, []string{`[Omitted unsupported attachment "task.txt"]`}) {
+		t.Fatalf("file-only ACP prompt = %q", got)
 	}
+	if resumedCount.Load() != 2 {
+		t.Fatalf("expected two resumed ACP turns, got resumedCount=%d", resumedCount.Load())
+	}
+}
+
+func decodeACPPromptParts(t *testing.T, line string) []string {
+	t.Helper()
+	var msg struct {
+		Method string `json:"method"`
+		Params struct {
+			Prompt []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"prompt"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(line), &msg); err != nil {
+		t.Fatalf("decode ACP prompt line: %v", err)
+	}
+	if msg.Method != "session/prompt" || len(msg.Params.Prompt) == 0 {
+		t.Fatalf("unexpected ACP prompt line: %s", line)
+	}
+	parts := make([]string, len(msg.Params.Prompt))
+	for i, part := range msg.Params.Prompt {
+		parts[i] = part.Text
+	}
+	return parts
 }
 
 func withTestTenantAndActorHeader(ctx context.Context, tenantID, actorID uuid.UUID) context.Context {

@@ -173,6 +173,10 @@ func TestACPHandoffPrefixProjectsTrimHistoryAndGuidance(t *testing.T) {
 // Exact prompts also prove that no URL, storage key or media text reaches the agent.
 func TestACPPromptNamesOmittedAttachments(t *testing.T) {
 	t.Parallel()
+	const (
+		execution = "exec_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+		header    = `IndexEvent.Steer.ImEvent source="execution" event_id="` + execution + "\"\n\n"
+	)
 	image := domain.MessagePart{Type: domain.MessagePartTypeImage, Name: "shot.png", MIMEType: "image/png", StorageKey: "chat/secret-key"}
 	file := domain.MessagePart{Type: domain.MessagePartTypeFile, Name: "a \"b\"\nc.txt", URL: "https://files.example/secret?sig=1"}
 	unnamed := domain.MessagePart{Type: domain.MessagePartTypeImage, Text: "the chart", URL: "data:image/png;base64,c2VjcmV0"}
@@ -189,6 +193,10 @@ func TestACPPromptNamesOmittedAttachments(t *testing.T) {
 		for _, resumed := range []bool{false, true} {
 			if got, ok := promptTextForCommit(domain.UserMessagePayload{Parts: tc.parts}, resumed); !ok || got != tc.want {
 				t.Errorf("%s, resumed=%t: prompt = %q, %t; want %q", tc.name, resumed, got, ok, tc.want)
+			}
+			event := domain.ImEventPayload{Source: "execution", EventID: execution, Parts: tc.parts}
+			if got, ok := promptTextForCommit(event, resumed); !ok || got != header+tc.want {
+				t.Errorf("%s, resumed=%t: process prompt = %q, %t; want %q", tc.name, resumed, got, ok, header+tc.want)
 			}
 		}
 		// A new external session needs earlier replies; a resumed one has them.

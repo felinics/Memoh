@@ -31,9 +31,11 @@ import (
 )
 
 const (
-	cliPrivateModel = "private-model-name"
-	cliPrivateInput = "private-input"
-	cliUnknown      = "Command outcome unknown.\n"
+	cliPrivateModel    = "private-model-name"
+	cliPrivateInput    = "private-input"
+	cliSubmittedInput  = "private-submit"
+	cliExecutionSource = "execution"
+	cliUnknown         = "Command outcome unknown.\n"
 )
 
 // Wait until the model actually receives the probe before interrupting it.
@@ -78,6 +80,10 @@ run sessions 0 memoh session list
 	run other-target-write 0 memoh agent commit --agent "$spawned" --message sibling-note
 	run commit 0 ./memoh agent commit --message-id "$note" --message "$text"
 barrier m
+	run submit 0 ./memoh agent submit --agent "$spawned" --message-id "$submitted" --message private-submit
+barrier s
+	run submit-read 0 memoh agent read --agent "$spawned"
+barrier r
 run lost 69 memoh agent commit --agent "$current" --message-id "$lost" --message "$second"
 barrier u
 trap - EXIT
@@ -114,11 +120,12 @@ type AgentCLILink struct {
 
 type agentCLIShell struct {
 	*managedAskModel
-	root                                                   *os.Root
-	conv, opening, foreign, spawned, first, noteID, lostID string
-	provider, healthy, failing                             string
-	private                                                []string
-	stub                                                   *AgentCLIStubLLM
+	root                                                              *os.Root
+	conv, opening, foreign, spawned, first, submitted, noteID, lostID string
+	provider, healthy, failing                                        string
+	executionID                                                       string
+	private                                                           []string
+	stub                                                              *AgentCLIStubLLM
 }
 
 // NewAgentCLILink serves the production connector on the machine's loopback route.
@@ -157,12 +164,27 @@ func newAgentCLIShell(t *testing.T, project, bins string) *agentCLIShell {
 			t: t, script: "exec /bin/sh checks", question: id(), note: id(),
 			gate: managedAskPipe(t, root, "gate"), ready: managedAskPipe(t, root, "ready"),
 		},
-		root: root, conv: id(), opening: id(), foreign: id(), spawned: id(), first: id(), noteID: id(), lostID: id(),
+		root: root, conv: id(), opening: id(), foreign: id(), spawned: id(), first: id(), submitted: id(), noteID: id(), lostID: id(),
 	}
 	if err = os.Symlink(filepath.Join(bins, cliUnified), filepath.Join(project, cliUnified)); err != nil {
 		t.Fatal(err)
 	}
 	return sh
+}
+
+func (sh *agentCLIShell) waitExecutionID(ctx context.Context, admin Browser, tenant, target string) string {
+	sh.t.Helper()
+	history := workspacev1connect.NewExecutionServiceClient(rpckit.NewClient(admin.Client, admin.Origin.String()))
+	var id string
+	Eventually(sh.t, "managed script execution starts", func() bool {
+		page, err := history.ListExecutions(BrowserTenantContext(ctx, admin, tenant), &ws.ListExecutionsRequest{WorkspaceId: target})
+		if err != nil || len(page.GetItems()) != 1 || page.GetNextPageToken() != "" {
+			return false
+		}
+		id = page.GetItems()[0].GetExecutionId()
+		return id != ""
+	})
+	return id
 }
 
 // CheckManagedAgentCLI runs the same model-initiated PTY on split and combined hosts.
@@ -183,8 +205,11 @@ func (link *AgentCLILink) CheckManagedAgentCLI(t *testing.T, admin, member Brows
 	sh.private = append(sh.private, user, tenant, target)
 	sh.writeScript()
 	other := sh.open(ctx, admin, tenant, sh.foreign, uuid.NewV7().String(), sh.healthy, "")
-	sh.waitForConversation(ctx, admin, tenant, sh.foreign, other)
+	sh.waitForConversation(ctx, admin, tenant, sh.foreign, other, func(item *agent.ChatItem) bool {
+		return item.GetUser().GetMessageId() == other
+	})
 	sh.open(ctx, member, tenant, sh.conv, sh.opening, sh.provider, target)
+	sh.executionID = sh.waitExecutionID(ctx, admin, tenant, target)
 	browser := NewBrowser(t, connector)
 	browser.Client.Jar, browser.Client.Timeout = member.Cookies, 0
 	link.runTerminal(ctx, sh, browser, member, tenant, setRole)
@@ -217,7 +242,9 @@ func (link *AgentCLILink) checkShell(ctx context.Context, sh *agentCLIShell, par
 	}
 	sh.step(ctx, 'a')
 	sh.checkQueries(parked)
-	sh.waitForConversation(ctx, member, tenant, sh.spawned, sh.first)
+	sh.waitForConversation(ctx, member, tenant, sh.spawned, sh.first, func(item *agent.ChatItem) bool {
+		return sh.isExecutionInput(item, cliPrivateInput)
+	})
 	sh.interruptProbe(ctx)
 	sh.step(ctx, 'p')
 	if sh.output("closed.err") != "" {
@@ -226,6 +253,11 @@ func (link *AgentCLILink) checkShell(ctx context.Context, sh *agentCLIShell, par
 	setRole(string(iampub.RoleMember))
 	sh.step(ctx, 'm')
 	sh.checkAccess()
+	sh.waitSpawnedIdle(ctx, member, tenant)
+	sh.step(ctx, 's')
+	sh.waitSubmittedConversation(ctx, member, tenant)
+	sh.step(ctx, 'r')
+	sh.checkSubmittedRead()
 	before := link.requests.Load()
 	link.loseNext.Store(true)
 	sh.step(ctx, 'u')
@@ -331,13 +363,44 @@ func (sh *agentCLIShell) open(ctx context.Context, b Browser, tenant, conv, msg,
 	return msg
 }
 
-func (sh *agentCLIShell) waitForConversation(ctx context.Context, b Browser, tenant, conv, msg string) {
+func (sh *agentCLIShell) isExecutionInput(item *agent.ChatItem, text string) bool {
+	event := item.GetExternalEvent()
+	return event.GetSource() == cliExecutionSource && event.GetEventId() == sh.executionID && event.GetText() == text
+}
+
+func (sh *agentCLIShell) waitForConversation(ctx context.Context, b Browser, tenant, conv, msg string, opening func(*agent.ChatItem) bool) {
 	sh.t.Helper()
 	chat := cliChat(b)
 	Eventually(sh.t, "independent conversation completes", func() bool {
-		page, err := chat.GetConversation(BrowserTenantContext(ctx, b, tenant), &agent.GetConversationRequest{ConversationId: conv})
+		page, err := chat.GetConversation(BrowserTenantContext(ctx, b, tenant), &agent.GetConversationRequest{
+			ConversationId: conv, CheckMessageIds: []string{msg},
+		})
 		return err == nil && page.GetState().GetOutcome() == agent.ChatOutcome_CHAT_OUTCOME_SUCCESS &&
-			page.GetState().GetTurnClock() == 1 && len(page.GetItems()) == 3 && page.GetItems()[0].GetUser().GetMessageId() == msg
+			page.GetState().GetTurnClock() == 1 && slices.Equal(page.GetRecordedMessageIds(), []string{msg}) &&
+			len(page.GetItems()) == 3 && opening(page.GetItems()[0])
+	})
+}
+
+// Let the worker finish the sibling note first. A submission that meets its
+// brief ownership of the closed turn is correctly rejected as a conflict.
+func (sh *agentCLIShell) waitSpawnedIdle(ctx context.Context, member Browser, tenant string) {
+	sh.t.Helper()
+	chat := cliChat(member)
+	Eventually(sh.t, "sibling progress settles", func() bool {
+		page, err := chat.GetConversation(BrowserTenantContext(ctx, member, tenant), &agent.GetConversationRequest{ConversationId: sh.spawned})
+		return err == nil && !page.GetState().GetTurnOpen()
+	})
+}
+
+func (sh *agentCLIShell) waitSubmittedConversation(ctx context.Context, member Browser, tenant string) {
+	sh.t.Helper()
+	chat := cliChat(member)
+	Eventually(sh.t, "submitted conversation completes", func() bool {
+		page, err := chat.GetConversation(BrowserTenantContext(ctx, member, tenant), &agent.GetConversationRequest{
+			ConversationId: sh.spawned, CheckMessageIds: []string{sh.submitted},
+		})
+		return err == nil && page.GetState().GetOutcome() == agent.ChatOutcome_CHAT_OUTCOME_SUCCESS &&
+			page.GetState().GetTurnClock() == 2 && slices.Equal(page.GetRecordedMessageIds(), []string{sh.submitted})
 	})
 }
 
@@ -345,8 +408,14 @@ func (sh *agentCLIShell) checkSpawnedProgress(ctx context.Context, member Browse
 	t := sh.t
 	page, err := cliChat(member).GetConversation(BrowserTenantContext(ctx, member, tenant), &agent.GetConversationRequest{ConversationId: sh.spawned})
 	items := Must(t, page, err).GetItems()
-	if len(items) < 3 || items[0].GetUser().GetMessageId() != sh.first || items[0].GetUser().GetText() != cliPrivateInput {
-		t.Fatal("spawned conversation lost opening message")
+	if len(items) < 3 || !sh.isExecutionInput(items[0], cliPrivateInput) {
+		t.Fatal("spawned conversation lost its opening input or origin")
+	}
+	if !slices.ContainsFunc(items, func(item *agent.ChatItem) bool { return sh.isExecutionInput(item, cliSubmittedInput) }) {
+		t.Fatal("spawned conversation lost the submitted input or origin")
+	}
+	if slices.ContainsFunc(items, func(item *agent.ChatItem) bool { return item.GetUser() != nil }) {
+		t.Fatal("execution input was projected as a user message")
 	}
 }
 
@@ -410,6 +479,7 @@ opening=%s
 foreign=%s
 spawned=%s
 first=%s
+submitted=%s
 note=%s
 lost=%s
 text=%s
@@ -438,7 +508,7 @@ run login 64 ./memoh auth login
 run management 64 ./memoh config login
 barrier v
 `, noLogin.URL, sh.provider, sh.healthy, sh.failing, sh.conv, sh.opening, sh.foreign, sh.spawned,
-		sh.first, sh.noteID, sh.lostID, sh.question, sh.note)
+		sh.first, sh.submitted, sh.noteID, sh.lostID, sh.question, sh.note)
 	script += cliAdminScript + cliProbeScript + cliClosedPipeScript + cliMemberScript
 	if err := sh.root.WriteFile("checks", []byte(script), 0o600); err != nil {
 		t.Fatal(err)
@@ -496,11 +566,12 @@ func (sh *agentCLIShell) checkTerminalOutput(ctx context.Context, admin Browser,
 	sh.output("shell.err")
 	history := workspacev1connect.NewExecutionServiceClient(rpckit.NewClient(admin.Client, admin.Origin.String()))
 	page, err := history.ListExecutions(BrowserTenantContext(ctx, admin, tenant), &ws.ListExecutionsRequest{WorkspaceId: target})
-	if len(Must(t, page, err).GetItems()) != 1 || page.GetNextPageToken() != "" {
+	if len(Must(t, page, err).GetItems()) != 1 || page.GetNextPageToken() != "" ||
+		page.GetItems()[0].GetExecutionId() != sh.executionID {
 		t.Fatal("expected one execution on the selected machine")
 	}
 	viewer := NewBrowser(t, connector)
 	viewer.Client.Jar = admin.Cookies
 	processes := workspacev1connect.NewProcessControlServiceClient(rpckit.NewClient(viewer.Client, connector.URL))
-	checkManagedAskOutput(BrowserTenantContext(ctx, viewer, tenant), t, processes, target, page.GetItems()[0].GetExecutionId(), "cli-finished\n")
+	checkManagedAskOutput(BrowserTenantContext(ctx, viewer, tenant), t, processes, target, sh.executionID, "cli-finished\n")
 }

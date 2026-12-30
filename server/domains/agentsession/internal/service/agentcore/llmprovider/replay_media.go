@@ -49,7 +49,7 @@ func messageParts(payload domain.CommitPayload) []domain.MessagePart {
 	case domain.UserMessagePayload:
 		return p.Parts
 	case domain.ImEventPayload:
-		return p.Parts
+		return imEventParts(p)
 	case domain.CompletedToolPayload:
 		return p.Result.Parts
 	case domain.AssistantCommentaryPayload:
@@ -61,16 +61,23 @@ func messageParts(payload domain.CommitPayload) []domain.MessagePart {
 	}
 }
 
+// imEventParts renders the external event header once before its content.
+func imEventParts(p domain.ImEventPayload) []domain.MessagePart {
+	header := fmt.Sprintf("%s source=%q event_id=%q", p.PayloadType(), p.Source, p.EventID)
+	if len(p.Metadata) != 0 {
+		header += " metadata=" + string(p.Metadata)
+	}
+	parts := make([]domain.MessagePart, 0, len(p.Parts)+1)
+	parts = append(parts, domain.MessagePart{Type: domain.MessagePartTypeText, Text: header + "\n"})
+	return append(parts, p.Parts...)
+}
+
 func messageMediaKeys(payload domain.CommitPayload) map[int]string {
 	parts := messageParts(payload)
 	if len(parts) == 0 {
 		return nil
 	}
 	partIdx := 0
-	if _, isIM := payload.(domain.ImEventPayload); isIM {
-		// IM events prepend a synthesized header text part at index 0.
-		partIdx = 1
-	}
 	var keys map[int]string
 	for i := range parts {
 		part := &parts[i]

@@ -1022,7 +1022,7 @@ func (t *turn) createFirstTurn(ctx context.Context, first turncontrol.Input, vie
 		ActorID:        &first.Actor,
 		ConversationID: &first.Conversation,
 	}
-	commits := statemachine.UserMessageCommitsWithAttachments(t.messageID, first.Text, first.Attachments, first.Settings)
+	commits := statemachine.InputCommits(t.messageID, first.Text, first.ExecutionID, first.Attachments, first.Settings)
 	return t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
 		if err := t.store.LockSessionCreation(ctx, tx, key.SessionID); err != nil {
 			return err

@@ -142,11 +142,12 @@ func TestBoundaryIsAnOrderedPartition(t *testing.T) {
 	}
 }
 
-func TestValidQuestionScheduleAndWorkEvents(t *testing.T) {
+func TestValidQuestionEventInputs(t *testing.T) {
 	t.Parallel()
 	lead := trimRaw(t, domain.RetainedItem{Item: llm.MessageItem{Role: llm.RoleUser, Text: "lead"}})
 	for _, kind := range []string{
 		domain.PayloadTypeSchedule,
+		domain.PayloadTypeImEvent,
 		domain.PayloadTypeExecutionUpdated,
 		domain.PayloadTypeDynamicEventObserved,
 	} {
@@ -213,6 +214,15 @@ func TestHistoryIsAnInertRoundTrip(t *testing.T) {
 			StorageKeys: map[int]string{1: "key"},
 			SourcePos:   &domain.ReplaySourcePos{CommitIndex: 1, Kind: domain.PayloadTypeUserMessage},
 		},
+		{
+			Kind: domain.PayloadTypeImEvent,
+			Parts: []llm.ContentPart{
+				{Type: llm.ContentPartTypeText, Text: "origin"},
+				{Type: llm.ContentPartTypeFile},
+			},
+			StorageKeys: map[int]string{1: "event-key"},
+			SourcePos:   &domain.ReplaySourcePos{CommitIndex: 2, Kind: domain.PayloadTypeImEvent},
+		},
 		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "apply_patch"},
 		{Kind: string(domain.CommitTypeWorkCompletedTool), ToolName: "spawn_script", ToolTitle: "Run unit tests"},
 		{Kind: domain.PayloadTypeSubagentCompleted, Outcome: domain.CompletionOutcomeFailure},
@@ -249,6 +259,8 @@ func TestHistoryIsAnInertRoundTrip(t *testing.T) {
 		{Kind: domain.PayloadTypeProgressNote, Text: "note", ToolTitle: "unexpected"},
 		{Kind: domain.PayloadTypeSubagentCompleted, Text: "missing outcome"},
 		{Kind: domain.PayloadTypeTurnAborted, Text: "control"},
+		{Kind: domain.PayloadTypeImEvent},
+		{Kind: domain.PayloadTypeImEvent, Text: "event", ToolTitle: "unexpected"},
 		{Kind: domain.PayloadTypeUserMessage, Parts: items[0].Parts, StorageKeys: map[int]string{-1: "key"}},
 		{Kind: domain.PayloadTypeUserMessage, Parts: items[0].Parts, StorageKeys: map[int]string{0: "key"}},
 		{Kind: domain.PayloadTypeUserMessage, Parts: []llm.ContentPart{{Type: llm.ContentPartTypeFile, URL: "temporary"}}, StorageKeys: map[int]string{0: "key"}},

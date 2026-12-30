@@ -393,24 +393,26 @@ func AwaitTimedOutResult(meta AwaitMeta, now time.Time) ToolResult {
 	return awaitResult{Status: "timed_out", Timestamp: now.UTC(), Events: meta.EventIDs, Message: meta.Message}.toolResult()
 }
 
-// AwaitInterruptedByUserResult reports a wait displaced by a new message.
-func AwaitInterruptedByUserResult(meta AwaitMeta, now time.Time) ToolResult {
-	return awaitResult{
-		Status: string(SettlementInterrupted), Timestamp: now.UTC(), Events: meta.EventIDs,
+// AwaitInterruptedByInputResult identifies the input source while keeping
+// execution_id bound to the script the model was waiting for.
+func AwaitInterruptedByInputResult(call PendingToolCall, fromExecution bool, now time.Time) ToolResult {
+	result := awaitResult{
+		Status: string(SettlementInterrupted), Timestamp: now.UTC(),
 		Reason: "user_input", Message: "Wait interrupted by new user message.",
-	}.toolResult()
-}
-
-// ExecutionAwaitInterruptedByUserResult reports an execution wait displaced by a new user message
-// while preserving the allocated execution_id so the running script is never orphaned.
-func ExecutionAwaitInterruptedByUserResult(executionID string, now time.Time) ToolResult {
-	return awaitResult{
-		Status:      string(SettlementInterrupted),
-		ExecutionID: executionID,
-		Timestamp:   now.UTC(),
-		Reason:      "user_input",
-		Message:     "Wait interrupted by new user message. The script may still be running in the background.",
-	}.toolResult()
+	}
+	if fromExecution {
+		result.Reason = "execution_input"
+		result.Message = "Wait interrupted by new input from an execution."
+	}
+	if call.IsExecutionAwait() {
+		result.ExecutionID = call.ExecutionID
+		result.Message += " The script may still be running in the background."
+	} else {
+		// Invalid metadata must not block new input.
+		meta, _ := ExtractAwaitMeta(call)
+		result.Events = meta.EventIDs
+	}
+	return result.toolResult()
 }
 
 // CancelledExecutionResult records a cancelled execution start or wait while preserving

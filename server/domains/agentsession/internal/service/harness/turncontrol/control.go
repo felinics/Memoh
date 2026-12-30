@@ -28,6 +28,7 @@ type Input struct {
 	Answer       *op.AnswerCommand                  `json:"answer,omitzero"`
 	Text         string                             `json:"text,omitzero"`
 	Attachments  []op.Attachment                    `json:"attachments,omitzero"`
+	ExecutionID  string                             `json:"execution_id,omitzero"`
 	Command      *Command                           `json:"command,omitzero"`
 	System       *SystemControl                     `json:"system,omitzero"`
 	Actor        uuid.UUID                          `json:"actor,omitzero"`

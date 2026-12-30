@@ -38,7 +38,7 @@ type trimSelectionPlan struct {
 
 func trimTier(kind string) int {
 	switch kind {
-	case domain.PayloadTypeUserMessage, domain.PayloadTypeAskUserAnswered, domain.PayloadTypeSchedule:
+	case domain.PayloadTypeUserMessage, domain.PayloadTypeAskUserAnswered, domain.PayloadTypeSchedule, domain.PayloadTypeImEvent:
 		return 4
 	case string(domain.CommitTypeAssistantMessageCommentary), string(domain.CommitTypeAssistantMessageFinal):
 		return 3

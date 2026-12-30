@@ -305,7 +305,7 @@ func (h TrimHistoryItem) validateTool() error {
 
 func (h TrimHistoryItem) validateContent() error {
 	switch h.Kind {
-	case PayloadTypeUserMessage, string(CommitTypeAssistantMessageCommentary), string(CommitTypeAssistantMessageFinal), TrimHistoryLegacy:
+	case PayloadTypeUserMessage, PayloadTypeImEvent, string(CommitTypeAssistantMessageCommentary), string(CommitTypeAssistantMessageFinal), TrimHistoryLegacy:
 		return h.validateMessage()
 	case PayloadTypeSubagentCompleted:
 		if h.Outcome != CompletionOutcomeSuccess && h.Outcome != CompletionOutcomeFailure {
@@ -394,7 +394,7 @@ func (ref RetainedItem) ValidQuestion(trim bool) bool {
 	}
 	if src := ref.SourcePos; src != nil {
 		switch src.Kind {
-		case PayloadTypeUserMessage, PayloadTypeAskUserAnswered, PayloadTypeSchedule,
+		case PayloadTypeUserMessage, PayloadTypeAskUserAnswered, PayloadTypeSchedule, PayloadTypeImEvent,
 			PayloadTypeExecutionUpdated, PayloadTypeDynamicEventObserved:
 		default:
 			return false

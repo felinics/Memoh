@@ -446,6 +446,8 @@ func applyItemContent(item *managedRecord, content op.ItemContent) {
 		item.AskID = strconv.FormatInt(c.AskID, 10)
 		item.AskForm = &c.Form
 		item.AskResponse = &c.Response
+	case op.ExternalEvent:
+		item.Event = &managedEvent{Kind: "im_event", Source: c.Source, EventID: c.EventID, Message: truncateUTF8(c.Text)}
 	case op.Commentary:
 		item.Role = "assistant"
 		item.Text = truncateUTF8(string(c))
@@ -542,8 +544,6 @@ func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
 		enrichPendingTools(item, p.Calls)
 	case domain.SchedulePayload:
 		item.Event = &managedEvent{Kind: "schedule", ScheduleID: p.ScheduleID, Message: truncateUTF8(p.Message)}
-	case domain.ImEventPayload:
-		item.Event = &managedEvent{Kind: "im_event", Source: p.Source, EventID: p.EventID}
 	case domain.TurnAbortedPayload:
 		item.Event = &managedEvent{Kind: "turn_aborted", Reason: string(p.AbortReason), Message: truncateUTF8(p.Message)}
 	case domain.CompactionRejectedPayload:

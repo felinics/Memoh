@@ -15,7 +15,10 @@ func TestToChatItemDistinctEvents(t *testing.T) {
 
 	items, err := toChatItems([]op.Item{
 		{Pos: pos, Content: op.ScheduleEvent{ScheduleID: "sched-1", Description: "Daily", Message: "Run report"}},
-		{Pos: pos, Content: op.ExternalEvent{Source: "slack", EventID: "ev-1", Text: "Build done"}},
+		{Pos: pos, Content: op.ExternalEvent{
+			Source: "slack", EventID: "ev-1", Text: "Build done",
+			Attachments: []op.Attachment{{Kind: "file", MIMEType: "application/pdf", Name: "build.pdf", SizeBytes: 12, StorageKey: "chat/file.pdf"}},
+		}},
 		{Pos: pos, Content: op.SubagentEvent{Kind: op.SubagentEventCreated, SubagentID: "child-1", ChildName: "worker", Role: "review"}},
 		{Pos: pos, Content: op.SubagentEvent{Kind: op.SubagentEventCompleted, SubagentID: "child-1", Summary: "ok"}},
 		{Pos: pos, Content: op.SubagentEvent{Kind: op.SubagentEventFailed, SubagentID: "child-1", Summary: "boom"}},
@@ -37,7 +40,10 @@ func TestToChatItemDistinctEvents(t *testing.T) {
 	if s := items[0].GetSchedule(); s == nil || s.GetScheduleId() != "sched-1" || s.GetDescription() != "Daily" || s.GetMessage() != "Run report" {
 		t.Fatalf("schedule item = %+v", s)
 	}
-	if e := items[1].GetExternalEvent(); e == nil || e.GetSource() != "slack" || e.GetEventId() != "ev-1" || e.GetText() != "Build done" {
+	if e := items[1].GetExternalEvent(); e == nil || e.GetSource() != "slack" || e.GetEventId() != "ev-1" || e.GetText() != "Build done" ||
+		len(e.GetAttachments()) != 1 || e.GetAttachments()[0].GetKind() != "file" || e.GetAttachments()[0].GetName() != "build.pdf" ||
+		e.GetAttachments()[0].GetMimeType() != "application/pdf" || e.GetAttachments()[0].GetSizeBytes() != 12 ||
+		e.GetAttachments()[0].GetStorageKey() != "chat/file.pdf" {
 		t.Fatalf("external event item = %+v", e)
 	}
 	if sa := items[2].GetSubagentEvent(); sa == nil || sa.GetKind() != agentsessionv1.ChatSubagentEventKind_CHAT_SUBAGENT_EVENT_KIND_CREATED || sa.GetChildName() != "worker" || sa.GetRole() != "review" {

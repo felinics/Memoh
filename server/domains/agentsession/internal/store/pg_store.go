@@ -465,7 +465,7 @@ func (s *Store) FindInput(ctx context.Context, r db.Reader, tenant uuid.UUID, id
 	return &record, true, nil
 }
 
-// RecordedSourceIDs returns only persisted user messages, not answers or controls.
+// RecordedSourceIDs returns only persisted user or execution inputs, not answers or controls.
 func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.UUID, id public.SessionID, ids []string) ([]string, error) {
 	if err := validateTenantAndSession(tenant, id); err != nil {
 		return nil, err
@@ -473,7 +473,7 @@ func (s *Store) RecordedSourceIDs(ctx context.Context, r db.Reader, tenant uuid.
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	found, err := s.q.GetRecordedUserMessageIDs(ctx, raw.UnwrapReader(r), sqlcgen.GetRecordedUserMessageIDsParams{
+	found, err := s.q.GetRecordedInputIDs(ctx, raw.UnwrapReader(r), sqlcgen.GetRecordedInputIDsParams{
 		TenantID: tenant, AgentSessionID: id.UUID(), SourceEventIds: ids,
 	})
 	if err != nil {
