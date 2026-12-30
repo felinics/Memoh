@@ -33,6 +33,8 @@ const (
 	AskOutcomeUnknown = "Ask outcome unknown.\n"
 	// ProviderModelRequired marks a probe missing a default or explicit model.
 	ProviderModelRequired = "Provider has no default model; pass --model <MODEL>.\n"
+	// SessionHasSchedules marks an archive refused until the session's schedules are deleted.
+	SessionHasSchedules = "Session has schedules; delete them before archiving.\n"
 	// CredentialPrefix prefixes raw URL-safe base64 tool credentials.
 	CredentialPrefix = "wt_"
 	// CredentialSize is the raw byte length of a restricted tool credential.

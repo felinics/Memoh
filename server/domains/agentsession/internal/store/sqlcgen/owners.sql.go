@@ -618,7 +618,6 @@ WITH RECURSIVE ancestors AS (
     FROM public.agent_sessions AS s0
     WHERE s0.tenant_id = $2::uuid
       AND s0.id = $3::uuid
-      AND s0.parent_session_id IS NOT NULL
     UNION
     SELECT s.parent_session_id
     FROM public.agent_sessions AS s
@@ -632,6 +631,7 @@ SELECT EXISTS (
     FROM ancestors
     WHERE parent_session_id = $1::uuid
 ) AS is_ancestor
+WHERE EXISTS (SELECT 1 FROM ancestors)
 `
 
 type IsSessionAncestorParams struct {
@@ -640,6 +640,7 @@ type IsSessionAncestorParams struct {
 	DescendantID        uuid.UUID
 }
 
+// A root has one NULL parent row. A missing origin has no rows at all.
 func (q *Queries) IsSessionAncestor(ctx context.Context, db DBTX, arg IsSessionAncestorParams) (bool, error) {
 	row := db.QueryRow(ctx, isSessionAncestor, arg.CandidateAncestorID, arg.TenantID, arg.DescendantID)
 	var is_ancestor bool
@@ -1013,7 +1014,7 @@ func (q *Queries) ListOwnedConversationsOlder(ctx context.Context, db DBTX, arg 
 const renameOwnedConversation = `-- name: RenameOwnedConversation :execrows
 UPDATE public.agent_sessions
 SET title = $1::text,
-    updated_at = $2::timestamptz
+    updated_at = CASE WHEN title = $1::text THEN updated_at ELSE $2::timestamptz END
 WHERE tenant_id = $3
   AND id = $4
   AND actor_id = $5::uuid
@@ -1029,6 +1030,7 @@ type RenameOwnedConversationParams struct {
 	ConversationID uuid.UUID
 }
 
+// A repeated name still matches the row but keeps its place in the directory.
 func (q *Queries) RenameOwnedConversation(ctx context.Context, db DBTX, arg RenameOwnedConversationParams) (int64, error) {
 	result, err := db.Exec(ctx, renameOwnedConversation,
 		arg.Title,
@@ -1046,8 +1048,8 @@ func (q *Queries) RenameOwnedConversation(ctx context.Context, db DBTX, arg Rena
 
 const setConversationArchived = `-- name: SetConversationArchived :execrows
 UPDATE public.agent_sessions
-SET archived_at = $1::timestamptz,
-    updated_at = $2::timestamptz
+SET archived_at = CASE WHEN $1::bool THEN COALESCE(archived_at, $2::timestamptz) END,
+    updated_at = CASE WHEN (archived_at IS NOT NULL) = $1::bool THEN updated_at ELSE $2::timestamptz END
 WHERE tenant_id = $3
   AND id = $4
   AND actor_id = $5::uuid
@@ -1055,7 +1057,7 @@ WHERE tenant_id = $3
 `
 
 type SetConversationArchivedParams struct {
-	ArchivedAt     *time.Time
+	Archived       bool
 	Now            time.Time
 	TenantID       uuid.UUID
 	ID             uuid.UUID
@@ -1063,9 +1065,10 @@ type SetConversationArchivedParams struct {
 	ConversationID uuid.UUID
 }
 
+// A repeated state still matches the row but keeps the original times.
 func (q *Queries) SetConversationArchived(ctx context.Context, db DBTX, arg SetConversationArchivedParams) (int64, error) {
 	result, err := db.Exec(ctx, setConversationArchived,
-		arg.ArchivedAt,
+		arg.Archived,
 		arg.Now,
 		arg.TenantID,
 		arg.ID,

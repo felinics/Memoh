@@ -3,6 +3,7 @@ package sessionoperator
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +23,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
-
-const maxSubagentNameRunes = 200
 
 // SpawnSubagent creates a direct child subagent under an owned parent conversation and admits its opening task.
 func (s *Operator) SpawnSubagent(ctx context.Context, tenant, actor uuid.UUID, req op.SpawnSubagentRequest) (op.SpawnSubagentResponse, error) {
@@ -125,13 +124,11 @@ func (s *Operator) admitChild(ctx context.Context, tenant, actor, parentConv, ro
 }
 
 func validateSubagentSpawnRequest(req *op.SpawnSubagentRequest, parentConv uuid.UUID) error {
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" || !utf8.ValidString(req.Name) || strings.ContainsAny(req.Name, "\r\n\x00") {
-		return turncontrol.Invalid("name", apperr.ViolationRequired, "subagent name must be nonblank single-line UTF-8")
+	name, err := domain.NormalizeSubagentName(req.Name)
+	if err != nil {
+		return err
 	}
-	if utf8.RuneCountInString(req.Name) > maxSubagentNameRunes {
-		return turncontrol.Invalid("name", apperr.ViolationMaxLength, "subagent name exceeds 200 characters")
-	}
+	req.Name = name
 	if strings.TrimSpace(req.Text) == "" || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
 		return turncontrol.Invalid("text", apperr.ViolationRequired, "subagent task message is required")
 	}
@@ -445,19 +442,25 @@ func (s *Operator) managedStopTurnTargetWithReason(
 	}{status, target.RevertClock, target.TurnClock})
 }
 
+func needsAncestorCheck(origin, target managedAskView) bool {
+	return origin.session.ID != target.session.ID &&
+		(origin.session.ParentSessionID != nil || origin.session.SessionType == domain.SessionTypeSubagent)
+}
+
 func (s *Operator) checkNotAncestorControl(ctx context.Context, caller op.ManagedAskCaller, origin, target managedAskView) error {
-	if origin.session.ID == target.session.ID {
+	if !needsAncestorCheck(origin, target) {
 		return nil
 	}
-	if origin.session.ParentSessionID == nil && origin.session.SessionType != domain.SessionTypeSubagent {
-		return nil
-	}
-	var isAnc bool
-	err := db.SingleTenantRead(ctx, s.pool, caller.TenantID, func(rCtx context.Context, r db.Reader) error {
-		var checkErr error
-		isAnc, checkErr = s.store.IsSessionAncestor(rCtx, r, caller.TenantID, origin.session.ID, target.session.ID)
-		return checkErr
+	return db.SingleTenantRead(ctx, s.pool, caller.TenantID, func(ctx context.Context, r db.Reader) error {
+		return s.rejectAncestor(ctx, r, origin, target)
 	})
+}
+
+func (s *Operator) rejectAncestor(ctx context.Context, r db.Reader, origin, target managedAskView) error {
+	isAnc, err := s.store.IsSessionAncestor(ctx, r, origin.session.TenantID, origin.session.ID, target.session.ID)
+	if errors.Is(err, store.ErrTurnConflict) {
+		return managedAskDenied()
+	}
 	if err != nil {
 		return err
 	}

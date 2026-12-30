@@ -123,7 +123,7 @@ type ManagedRequest struct {
 	Parent string
 	// Root selects independent root session creation on `agent spawn --root`.
 	Root bool
-	// Name sets the child subagent display name (or optional title on root spawn).
+	// Name sets the child subagent display name, the optional title of a root spawn, or a session rename.
 	Name string
 	// Role optionally records a short role label on `agent spawn`.
 	Role string

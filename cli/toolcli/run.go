@@ -14,6 +14,7 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/agentcli"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
@@ -192,14 +193,27 @@ func runCommand(ctx context.Context, args []string, stdin []byte, access agentcl
 	}
 	data, err := invoke(ctx, toManagedRequest(req))
 	if ctx.Err() != nil || err != nil {
-		if req.Path == agentcli.ProviderTest {
-			if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindInvalidInput {
-				return Result{Stderr: []byte(toolipc.ProviderModelRequired), ExitCode: exitData}
-			}
+		if reason := rejection(req.Path, err); reason != "" {
+			return Result{Stderr: []byte(reason), ExitCode: exitData}
 		}
 		return commandFailure(ctx, err, unconfirmed(&req))
 	}
 	return commandReceipt(&req, data)
+}
+
+// rejection returns the fixed text for a refusal the caller can resolve.
+func rejection(path string, err error) string {
+	ae, ok := errors.AsType[*apperr.Error](err)
+	switch {
+	case !ok:
+		return ""
+	case path == agentcli.ProviderTest && ae.Kind == apperr.KindInvalidInput:
+		return toolipc.ProviderModelRequired
+	case path == agentcli.SessionArchive && ae.Code == public.CodeScheduleArchiveConflict:
+		return toolipc.SessionHasSchedules
+	default:
+		return ""
+	}
 }
 
 func toManagedRequest(req agentcli.Request) op.ManagedRequest {

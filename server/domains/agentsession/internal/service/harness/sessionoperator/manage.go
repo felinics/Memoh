@@ -261,7 +261,8 @@ func (s *Operator) RenameConversation(ctx context.Context, tenant, actor uuid.UU
 	}
 	convUUID, _ := uuid.Parse(conversation)
 	return s.pool.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
-		return s.store.RenameOwnedConversation(txCtx, tx, tenant, actor, convUUID, id, title, time.Now().UTC())
+		_, err := s.store.RenameOwnedConversation(txCtx, tx, tenant, actor, convUUID, id, title, time.Now().UTC())
+		return err
 	})
 }
 

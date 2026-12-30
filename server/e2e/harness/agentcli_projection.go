@@ -129,7 +129,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	want := []string{
 		"session sql",
 		"agent list", "agent spawn", "agent throw",
-		"session list", "session spawn", "session submit", "session commit", "agent status", "agent read", "agent index", "agent usage", "agent config get",
+		"session list", "session spawn", "session submit", "session commit", "session rename", "session archive", "session unarchive", "agent status", "agent read", "agent index", "agent usage", "agent config get",
 		"agent config set", "agent submit", "agent commit", "agent resume", "agent compact", "agent stop", "event await",
 		"session new", "session note", "session fail", "session stop",
 		"provider list", "provider get", "provider models list", "acp envs", "acp client list", "acp client usage", "schedule create", "schedule list", "schedule update", "schedule delete",
@@ -149,6 +149,7 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		cmd, _, _ = strings.Cut(cmd, " (")
 		cmd = strings.TrimSuffix(cmd, " UUID|SESSION_ID|self")
 		cmd = strings.TrimSuffix(cmd, " ID")
+		cmd = strings.TrimSuffix(cmd, " UUID|self")
 		found = append(found, strings.TrimSuffix(cmd, " SERVER"))
 	}
 	slices.Sort(want)

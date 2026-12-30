@@ -44,6 +44,7 @@ const (
 	secondsValue    = "SECONDS"
 	workspacePrefix = "wks"
 	workspaceValue  = "WORKSPACE_ID"
+	nameValue       = "NAME"
 	dirValue        = "DIR"
 
 	sessionNew  = "session new"
@@ -225,7 +226,7 @@ func catalog() []command {
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
-	}, subagentCatalog(session, agent, id, provider, model, effort, tier, message, file, limit, page), []command{
+	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, effort, tier, message, file, limit, page), []command{
 		{"agent read", session, []clikit.FlagSpec{
 			agent, revision, from, to,
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
@@ -273,7 +274,7 @@ func subagentCatalog(
 		}},
 		{agentSpawn, session, []clikit.FlagSpec{
 			{Name: rootFlag, Type: clikit.FlagBool},
-			{Name: nameFlag, ValueName: "NAME"},
+			{Name: nameFlag, ValueName: nameValue},
 			{Name: roleFlag, ValueName: "ROLE"},
 			message, file, agent, id, provider,
 			{Name: acpClientFlag, ValueName: "ID"},
@@ -317,7 +318,7 @@ func providerCatalog(
 	read, write func(Access) bool,
 	provider, model, enabled, limit, page clikit.FlagSpec,
 ) []command {
-	name := clikit.FlagSpec{Name: nameFlag, ValueName: "NAME"}
+	name := clikit.FlagSpec{Name: nameFlag, ValueName: nameValue}
 	env := clikit.FlagSpec{Name: envFlag, ValueName: workspaceValue}
 	cmdFlag := clikit.FlagSpec{Name: commandFlag, ValueName: "CMD"}
 	arg := clikit.FlagSpec{Name: argFlag, Type: clikit.FlagStringList, ValueName: "ARG"}
@@ -392,6 +393,8 @@ func Help(args []string, access Access) string {
 				out.WriteString(" ID")
 			case c.takesServer():
 				out.WriteString(" SERVER")
+			case isSessionDirectory(c.path):
+				out.WriteString(" " + uuidValue + "|" + self)
 			}
 			c.writeFlags(&out)
 			out.WriteByte('\n')

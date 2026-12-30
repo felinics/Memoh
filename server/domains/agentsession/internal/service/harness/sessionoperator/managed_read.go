@@ -184,19 +184,20 @@ func (o *observer) managedDirectory(ctx context.Context, req op.ManagedRequest) 
 
 func marshalManagedAgents(page op.ConversationPage) ([]byte, error) {
 	type summary struct {
-		AgentID              string `json:"agent_id"`
-		ConversationID       string `json:"conversation_id"`
-		Title                string `json:"title,omitzero"`
-		SessionType          string `json:"session_type"`
-		ParentConversationID string `json:"parent_conversation_id,omitzero"`
-		RootConversationID   string `json:"root_conversation_id,omitzero"`
-		TurnClock            int64  `json:"turn_clock"`
-		TurnOpen             bool   `json:"turn_open"`
-		Waiting              bool   `json:"waiting"`
-		ChildCount           int32  `json:"child_count,omitzero"`
-		ActiveChildCount     int32  `json:"active_child_count,omitzero"`
-		LatestOutcome        string `json:"latest_outcome,omitzero"`
-		HasPendingAsk        bool   `json:"has_pending_ask,omitzero"`
+		AgentID              string     `json:"agent_id"`
+		ConversationID       string     `json:"conversation_id"`
+		Title                string     `json:"title,omitzero"`
+		ArchivedAt           *time.Time `json:"archived_at,omitzero"`
+		SessionType          string     `json:"session_type"`
+		ParentConversationID string     `json:"parent_conversation_id,omitzero"`
+		RootConversationID   string     `json:"root_conversation_id,omitzero"`
+		TurnClock            int64      `json:"turn_clock"`
+		TurnOpen             bool       `json:"turn_open"`
+		Waiting              bool       `json:"waiting"`
+		ChildCount           int32      `json:"child_count,omitzero"`
+		ActiveChildCount     int32      `json:"active_child_count,omitzero"`
+		LatestOutcome        string     `json:"latest_outcome,omitzero"`
+		HasPendingAsk        bool       `json:"has_pending_ask,omitzero"`
 	}
 	items := make([]summary, len(page.Items))
 	for i, row := range page.Items {
@@ -204,6 +205,7 @@ func marshalManagedAgents(page op.ConversationPage) ([]byte, error) {
 			AgentID:              row.ConversationID,
 			ConversationID:       row.ConversationID,
 			Title:                row.Title,
+			ArchivedAt:           row.ArchivedAt,
 			SessionType:          row.SessionType,
 			ParentConversationID: row.ParentConversationID,
 			RootConversationID:   row.RootConversationID,

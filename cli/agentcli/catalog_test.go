@@ -27,7 +27,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 	}
 	sessions := []string{
 		"session sql",
-		"session list", "session spawn", "session submit", "session commit",
+		"session list", "session spawn", "session submit", "session commit", "session rename", "session archive", "session unarchive",
 		"agent list", "agent spawn", "agent read", "agent status", "agent index", "agent usage",
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent throw", "agent compact",
 		"session new", "session note", "session fail", "session stop",

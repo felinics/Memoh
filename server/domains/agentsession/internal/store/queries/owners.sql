@@ -143,18 +143,20 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND commit_index <= sqlc.arg(up_to_commit_index);
 
 -- name: RenameOwnedConversation :execrows
+-- A repeated name still matches the row but keeps its place in the directory.
 UPDATE public.agent_sessions
 SET title = sqlc.arg(title)::text,
-    updated_at = sqlc.arg(now)::timestamptz
+    updated_at = CASE WHEN title = sqlc.arg(title)::text THEN updated_at ELSE sqlc.arg(now)::timestamptz END
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
   AND actor_id = sqlc.arg(owner_id)::uuid
   AND conversation_id = sqlc.arg(conversation_id)::uuid;
 
 -- name: SetConversationArchived :execrows
+-- A repeated state still matches the row but keeps the original times.
 UPDATE public.agent_sessions
-SET archived_at = sqlc.narg(archived_at)::timestamptz,
-    updated_at = sqlc.arg(now)::timestamptz
+SET archived_at = CASE WHEN sqlc.arg(archived)::bool THEN COALESCE(archived_at, sqlc.arg(now)::timestamptz) END,
+    updated_at = CASE WHEN (archived_at IS NOT NULL) = sqlc.arg(archived)::bool THEN updated_at ELSE sqlc.arg(now)::timestamptz END
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND id = sqlc.arg(id)
   AND actor_id = sqlc.arg(owner_id)::uuid
@@ -321,7 +323,6 @@ WITH RECURSIVE ancestors AS (
     FROM public.agent_sessions AS s0
     WHERE s0.tenant_id = sqlc.arg(tenant_id)::uuid
       AND s0.id = sqlc.arg(descendant_id)::uuid
-      AND s0.parent_session_id IS NOT NULL
     UNION
     SELECT s.parent_session_id
     FROM public.agent_sessions AS s
@@ -334,7 +335,9 @@ SELECT EXISTS (
     SELECT 1
     FROM ancestors
     WHERE parent_session_id = sqlc.arg(candidate_ancestor_id)::uuid
-) AS is_ancestor;
+) AS is_ancestor
+-- A root has one NULL parent row. A missing origin has no rows at all.
+WHERE EXISTS (SELECT 1 FROM ancestors);
 
 -- name: CreateSubagentSessionWithSettings :one
 WITH created AS (

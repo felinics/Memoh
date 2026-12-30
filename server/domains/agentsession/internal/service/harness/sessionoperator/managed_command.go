@@ -107,6 +107,8 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 			}
 		}
 		return s.managedWrite(ctx, caller, view, req)
+	case managedRename, managedArchive, managedUnarchive:
+		return s.managedDirectoryWrite(ctx, caller, origin, view, req)
 	default:
 		return nil, managedAskDenied()
 	}
@@ -123,7 +125,8 @@ func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskC
 	switch req.Path {
 	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
 		managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
-		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
+		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete,
+		managedRename, managedArchive, managedUnarchive:
 		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
 	default:
 		return managedAskView{}, managedAskDenied()

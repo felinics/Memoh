@@ -665,6 +665,9 @@ Agent commands require `agentsession:chat:use` and a verified execution in the o
 | `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
 | `memoh session sql` | Persisted conversations owned by the original user in this team, including archived ones. | `--schema` describes the public views. Pass one read-only `--query` or a local UTF-8 `--file`. Results may include titles and message previews. |
 | `memoh session spawn` | Start an independent conversation for the same user with a new `--agent` UUID and first message. | Admission receipt. No child agent or inherited workspace. |
+| `memoh session rename` | Your conversations in this team, excluding ancestors of the caller. Child names require one nonblank line. | Conversation ID and saved name. |
+| `memoh session archive` | Your root conversations without schedules, excluding ancestors of the caller. A running turn continues. | Conversation ID and archive state, or a prompt to remove schedules. |
+| `memoh session unarchive` | Your conversations in this team, excluding ancestors of the caller. Schedules do not block restoration. | Conversation ID and archive state. |
 | `memoh provider` | Listing providers, inspecting one, or checking saved models requires `llmrequests:providers:read`. | Provider IDs, protocol, enabled state, or model capability summaries. No credentials, endpoints, or model IDs. |
 | `memoh acp` | Inspect environments or manage ACP clients with the required provider permissions. | Environment and client summaries, usage, or operation receipts. |
 | `memoh event await` | Wait for authorized events in the original session or for a timeout. | An event or wait result. A timeout does not confirm a process exit. |

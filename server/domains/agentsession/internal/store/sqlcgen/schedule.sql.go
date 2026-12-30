@@ -293,7 +293,7 @@ func (q *Queries) ListScheduleContent(ctx context.Context, db DBTX, arg ListSche
 }
 
 const lockScheduleTarget = `-- name: LockScheduleTarget :one
-SELECT revert_clock, archived_at FROM public.agent_sessions
+SELECT revert_clock, archived_at, session_type FROM public.agent_sessions
 WHERE tenant_id = $1 AND id = $2
   AND actor_id = $3::uuid AND conversation_id = $4::uuid
 FOR UPDATE
@@ -309,6 +309,7 @@ type LockScheduleTargetParams struct {
 type LockScheduleTargetRow struct {
 	RevertClock int64
 	ArchivedAt  *time.Time
+	SessionType string
 }
 
 func (q *Queries) LockScheduleTarget(ctx context.Context, db DBTX, arg LockScheduleTargetParams) (LockScheduleTargetRow, error) {
@@ -319,7 +320,7 @@ func (q *Queries) LockScheduleTarget(ctx context.Context, db DBTX, arg LockSched
 		arg.Conversation,
 	)
 	var i LockScheduleTargetRow
-	err := row.Scan(&i.RevertClock, &i.ArchivedAt)
+	err := row.Scan(&i.RevertClock, &i.ArchivedAt, &i.SessionType)
 	return i, err
 }
 

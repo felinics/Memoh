@@ -1,5 +1,5 @@
 -- name: LockScheduleTarget :one
-SELECT revert_clock, archived_at FROM public.agent_sessions
+SELECT revert_clock, archived_at, session_type FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(agent_session_id)
   AND actor_id = sqlc.arg(owner_id)::uuid AND conversation_id = sqlc.arg(conversation)::uuid
 FOR UPDATE;

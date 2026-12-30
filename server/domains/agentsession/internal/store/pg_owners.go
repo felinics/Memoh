@@ -18,10 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
 )
 
-const (
-	maxConversationTitleRunes = 200
-	forkInterruptedToolNotice = "Interrupted by history fork; the forked session does not continue this call, and any external side effects were not undone and may have unknown outcome."
-)
+const forkInterruptedToolNotice = "Interrupted by history fork; the forked session does not continue this call, and any external side effects were not undone and may have unknown outcome."
 
 // OwnedConversation is a directory entry, not a grant to read the session.
 type OwnedConversation struct {
@@ -305,7 +302,36 @@ func (s *Store) GetConversationStatusSummaries(ctx context.Context, r db.Reader,
 	return out, nil
 }
 
+// LockManagedDirectory holds the authorized sessions through the directory write.
+// Lock in ID order so two sessions can update each other without a lock cycle.
+func (s *Store) LockManagedDirectory(ctx context.Context, tx db.Tx, origin, target domain.Session) error {
+	sessions := []*domain.Session{&origin}
+	if origin.ID != target.ID {
+		sessions = append(sessions, &target)
+		if origin.ID.UUID().Compare(target.ID.UUID()) > 0 {
+			sessions[0], sessions[1] = sessions[1], sessions[0]
+		}
+	}
+	for _, session := range sessions {
+		row, err := s.q.LockSessionForWrite(ctx, raw.UnwrapTx(tx), sqlcgen.LockSessionForWriteParams{
+			TenantID: session.TenantID, ID: session.ID.UUID(),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTurnConflict
+		}
+		if err != nil {
+			return wrapStoreErr(ctx, err, "failed to lock session for directory update")
+		}
+		// A deleted conversation can be recreated with the same derived ID.
+		if !row.CreatedAt.Equal(session.CreatedAt) || row.RevertClock != session.RevertClock {
+			return ErrTurnConflict
+		}
+	}
+	return nil
+}
+
 // IsSessionAncestor reports whether candidateAncestor is a direct parent or higher ancestor of descendant.
+// A missing descendant invalidates the caller's authorization.
 func (s *Store) IsSessionAncestor(ctx context.Context, r db.Reader, tenant uuid.UUID, descendant, candidateAncestor public.SessionID) (bool, error) {
 	if err := validateTenantAndSession(tenant, descendant); err != nil {
 		return false, err
@@ -321,6 +347,9 @@ func (s *Store) IsSessionAncestor(ctx context.Context, r db.Reader, tenant uuid.
 		DescendantID:        descendant.UUID(),
 		CandidateAncestorID: candidateAncestor.UUID(),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrTurnConflict
+	}
 	if err != nil {
 		return false, wrapStoreErr(ctx, err, "failed to check session ancestry")
 	}
@@ -440,12 +469,9 @@ func validateCreateSubagentParams(params CreateSubagentSessionParams) (string, p
 	if params.ParentSessionID == params.ChildSessionID {
 		return "", public.SessionID{}, invalidField("conversation_id", apperr.ViolationConflict, "subagent must differ from parent")
 	}
-	title := strings.TrimSpace(params.ChildName)
-	if !utf8.ValidString(title) || strings.ContainsRune(title, 0) || title == "" {
-		return "", public.SessionID{}, invalidField("name", apperr.ViolationRequired, "subagent name is required")
-	}
-	if utf8.RuneCountInString(title) > maxConversationTitleRunes {
-		return "", public.SessionID{}, invalidField("name", apperr.ViolationMaxLength, "subagent name must not exceed 200 characters")
+	title, err := domain.NormalizeSubagentName(params.ChildName)
+	if err != nil {
+		return "", public.SessionID{}, err
 	}
 	rootID := params.RootSessionID
 	if rootID.IsZero() {
@@ -490,32 +516,47 @@ func (s *Store) SumConversationUsage(ctx context.Context, r db.Reader, tenant uu
 	}, nil
 }
 
-// RenameOwnedConversation sets or clears the custom title of an owned conversation.
-func (s *Store) RenameOwnedConversation(ctx context.Context, tx db.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID, title string, now time.Time) error {
-	if err := validateTenantAndSession(tenant, id); err != nil {
-		return err
-	}
-	if actor == uuid.Nil() || conversation == uuid.Nil() {
-		return invalidField("conversation_id", apperr.ViolationRequired, "conversation and owner are required")
+func normalizeConversationTitle(kind domain.SessionType, title string) (string, error) {
+	if kind == domain.SessionTypeSubagent {
+		return domain.NormalizeSubagentName(title)
 	}
 	normalized := strings.TrimSpace(title)
 	if !utf8.ValidString(normalized) || strings.ContainsRune(normalized, 0) {
-		return invalidField("title", apperr.ViolationInvalidFormat, "title must be valid UTF-8 without NUL")
+		return "", invalidField("title", apperr.ViolationInvalidFormat, "title must be valid UTF-8 without NUL")
 	}
-	if utf8.RuneCountInString(normalized) > maxConversationTitleRunes {
-		return invalidField("title", apperr.ViolationMaxLength, "title must not exceed 200 characters")
+	if utf8.RuneCountInString(normalized) > domain.MaxConversationTitleRunes {
+		return "", invalidField("title", apperr.ViolationMaxLength, "title must not exceed 200 characters")
+	}
+	return normalized, nil
+}
+
+// RenameOwnedConversation returns the title saved on the owned conversation.
+func (s *Store) RenameOwnedConversation(ctx context.Context, tx db.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID, title string, now time.Time) (string, error) {
+	if err := validateTenantAndSession(tenant, id); err != nil {
+		return "", err
+	}
+	if actor == uuid.Nil() || conversation == uuid.Nil() {
+		return "", invalidField("conversation_id", apperr.ViolationRequired, "conversation and owner are required")
+	}
+	kind, err := s.lockConversationType(ctx, raw.UnwrapTx(tx), tenant, actor, conversation, id)
+	if err != nil {
+		return "", err
+	}
+	normalized, err := normalizeConversationTitle(kind, title)
+	if err != nil {
+		return "", err
 	}
 	n, err := s.q.RenameOwnedConversation(ctx, raw.UnwrapTx(tx), sqlcgen.RenameOwnedConversationParams{
 		TenantID: tenant, ID: id.UUID(), OwnerID: actor, ConversationID: conversation,
 		Title: normalized, Now: resolveTimestamp(now),
 	})
 	if err != nil {
-		return wrapStoreErr(ctx, err, "failed to rename conversation")
+		return "", wrapStoreErr(ctx, err, "failed to rename conversation")
 	}
 	if n == 0 {
-		return apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
+		return "", apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
 	}
-	return nil
+	return normalized, nil
 }
 
 // SetConversationArchived archives or unarchives an owned conversation.
@@ -532,14 +573,9 @@ func (s *Store) SetConversationArchived(ctx context.Context, tx db.Tx, tenant, a
 			return err
 		}
 	}
-	ts := resolveTimestamp(now)
-	var archivedAt *time.Time
-	if archived {
-		archivedAt = &ts
-	}
 	n, err := s.q.SetConversationArchived(ctx, conn, sqlcgen.SetConversationArchivedParams{
 		TenantID: tenant, ID: id.UUID(), OwnerID: actor, ConversationID: conversation,
-		ArchivedAt: archivedAt, Now: ts,
+		Archived: archived, Now: resolveTimestamp(now),
 	})
 	if err != nil {
 		return wrapStoreErr(ctx, err, "failed to update conversation archive status")
@@ -550,14 +586,26 @@ func (s *Store) SetConversationArchived(ctx context.Context, tx db.Tx, tenant, a
 	return nil
 }
 
-func (s *Store) ensureConversationArchivable(ctx context.Context, conn pgx.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID) error {
-	if _, err := s.q.LockScheduleTarget(ctx, conn, sqlcgen.LockScheduleTargetParams{
+func (s *Store) lockConversationType(ctx context.Context, conn pgx.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID) (domain.SessionType, error) {
+	target, err := s.q.LockScheduleTarget(ctx, conn, sqlcgen.LockScheduleTargetParams{
 		TenantID: tenant, AgentSessionID: id.UUID(), OwnerID: actor, Conversation: conversation,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
+			return "", apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "conversation not found")
 		}
-		return wrapStoreErr(ctx, err, "failed to lock conversation for archiving")
+		return "", wrapStoreErr(ctx, err, "failed to lock conversation")
+	}
+	return domain.SessionType(target.SessionType), nil
+}
+
+func (s *Store) ensureConversationArchivable(ctx context.Context, conn pgx.Tx, tenant, actor, conversation uuid.UUID, id public.SessionID) error {
+	kind, err := s.lockConversationType(ctx, conn, tenant, actor, conversation, id)
+	if err != nil {
+		return err
+	}
+	if kind == domain.SessionTypeSubagent {
+		return apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "only a root conversation can be archived")
 	}
 	hasSchedules, err := s.q.HasSessionSchedules(ctx, conn, sqlcgen.HasSessionSchedulesParams{
 		TenantID: tenant, AgentSessionID: id.UUID(),
@@ -776,9 +824,9 @@ func buildForkTitle(source string) string {
 	}
 	const prefix = "[fork] "
 	if strings.HasPrefix(trimmed, prefix) {
-		return truncateRunes(trimmed, maxConversationTitleRunes)
+		return truncateRunes(trimmed, domain.MaxConversationTitleRunes)
 	}
-	return truncateRunes(prefix+trimmed, maxConversationTitleRunes)
+	return truncateRunes(prefix+trimmed, domain.MaxConversationTitleRunes)
 }
 
 func truncateRunes(s string, maxRunes int) string {

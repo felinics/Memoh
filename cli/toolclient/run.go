@@ -60,6 +60,7 @@ type invocation struct {
 	args       []string
 	path       string
 	unknown    string
+	rejected   string
 	filePath   string
 	wait       bool
 	mcpNetwork bool
@@ -150,7 +151,7 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 	if err != nil {
 		return invocation{}, err
 	}
-	call.path = req.Path
+	call.path, call.rejected = req.Path, rejection(req.Path)
 	call.wait = agentcli.IsEventAwait(req.Path)
 	call.mcpNetwork = agentcli.IsMCPNetworkPath(req.Path)
 	if req.File != "" {
@@ -166,6 +167,18 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 		call.unknown = toolipc.CommandOutcomeUnknown
 	}
 	return call, nil
+}
+
+// rejection returns the specific refusal the server may report for path.
+func rejection(path string) string {
+	switch path {
+	case agentcli.ProviderTest:
+		return toolipc.ProviderModelRequired
+	case agentcli.SessionArchive:
+		return toolipc.SessionHasSchedules
+	default:
+		return ""
+	}
 }
 
 // On validated managed commands accepting --file or --media, every flag takes
@@ -417,8 +430,8 @@ func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Wri
 	case exitUsage:
 		return writeErr(stderr, usageMsg, exitUsage)
 	case exitData:
-		if call.path == agentcli.ProviderTest && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == toolipc.ProviderModelRequired {
-			return writeErr(stderr, toolipc.ProviderModelRequired, exitData)
+		if call.rejected != "" && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == call.rejected {
+			return writeErr(stderr, call.rejected, exitData)
 		}
 		return writeErr(stderr, "memoh tool: invalid input\n", exitData)
 	case exitUnavailable:

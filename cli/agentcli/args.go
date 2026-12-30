@@ -135,10 +135,14 @@ func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
 			node = next
 		}
 		node.Flags, node.Run = c.flags, run
-		if c.takesID() {
+		switch {
+		case c.takesID():
 			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
-		} else if c.takesServer() {
+		case c.takesServer():
 			node.Args = []clikit.ArgSpec{{Name: "server", Required: true}}
+		case isSessionDirectory(c.path):
+			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
+			node.ValidateArgs = validateSessionTarget
 		}
 	}
 	return app
@@ -204,9 +208,7 @@ func bind(inv *clikit.Invocation) Request {
 		return req
 	}
 	req.bindACPClient(inv)
-	if len(inv.Args) != 0 {
-		req.ScheduleID = inv.Args[0]
-	}
+	req.bindArgs(inv.Args)
 	if inv.FlagSet(afterFlag) {
 		req.PageToken = inv.String(afterFlag)
 	}
@@ -479,7 +481,7 @@ func (r *Request) validateSubmitFlags(inv *clikit.Invocation) error {
 }
 
 func isWritePath(path string) bool {
-	return autoMessageID(path) || path == stop || path == agentThrow
+	return autoMessageID(path) || path == stop || path == agentThrow || isSessionDirectory(path)
 }
 
 func autoMessageID(path string) bool {

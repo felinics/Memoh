@@ -130,6 +130,7 @@ func TestManagedCommandsKeepExecutionIdentityAndOneGrant(t *testing.T) {
 	}{
 		{[]string{"agent", "status"}, public.PermTool},
 		{[]string{"schedule", "list"}, public.PermTool},
+		{[]string{"session", "archive", "self"}, public.PermTool},
 		{[]string{"provider", "list"}, sessionpub.PermProvidersRead},
 		{[]string{"provider", "test", "--provider", provider}, sessionpub.PermProvidersWrite},
 	} {
