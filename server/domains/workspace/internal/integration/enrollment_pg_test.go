@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
@@ -36,6 +38,14 @@ func enrollmentFixture(t *testing.T) (fixture, *pairing.Service) {
 		Base:    shared.New(shared.Deps{Members: f.tenants, TenantTx: f.pools.App, Store: f.store}),
 		Tenants: f.tenants, Environment: iampub.EnvTest, Limiter: redis.NewMemoryRateLimiter(),
 		GlobalRead: f.pools.App, PublicBaseURL: "http://localhost:18080",
+		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
+			return clientdist.InstallTarget{
+				BaseURL:          "https://releases.example.test/cli",
+				Version:          "2.3.4",
+				POSIXScriptSHA:   strings.Repeat("a", 64),
+				WindowsScriptSHA: strings.Repeat("b", 64),
+			}, nil
+		},
 	})
 }
 
@@ -55,18 +65,26 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	if issued.ID == uuid.Nil() || issued.ServerOrigin != "http://localhost:3029" || issued.Name != "Mac Studio" {
 		t.Fatal("unexpected issued metadata")
 	}
-	if !strings.Contains(issued.Command, "@felinics/memoh@latest") ||
-		!strings.Contains(issued.Command, "memoh setup --server 'http://localhost:3029'") ||
+	if !strings.Contains(issued.Command, "https://releases.example.test/cli/install-2.3.4.sh") ||
+		!strings.Contains(issued.Command, strings.Repeat("a", 64)) ||
+		!strings.Contains(issued.Command, "--server 'http://localhost:3029'") ||
 		!strings.Contains(issued.Command, "--workdir '/work/app'") ||
 		strings.Contains(issued.Command, issued.Token) ||
+		strings.Contains(issued.Command, "npm") ||
+		strings.Contains(issued.Command, "@felinics/memoh") ||
 		strings.Contains(issued.Command, "/connect.sh") ||
+		strings.Contains(issued.Command, "/downloads/") ||
 		strings.Contains(issued.Command, "--token") ||
 		strings.Contains(issued.Command, "--name") ||
-		!strings.Contains(issued.PowerShellCommand, "@felinics/memoh@latest") ||
-		!strings.Contains(issued.PowerShellCommand, "memoh.cmd setup --server 'http://localhost:3029'") ||
+		!strings.Contains(issued.PowerShellCommand, "https://releases.example.test/cli/install-2.3.4.ps1") ||
+		!strings.Contains(issued.PowerShellCommand, strings.Repeat("b", 64)) ||
+		!strings.Contains(issued.PowerShellCommand, "-Server 'http://localhost:3029'") ||
 		strings.Contains(issued.PowerShellCommand, issued.Token) ||
-		strings.Contains(issued.PowerShellCommand, "/connect.ps1") {
-		t.Fatalf("issued commands must be secret-free npm setup commands: posix=%q ps=%q", issued.Command, issued.PowerShellCommand)
+		strings.Contains(issued.PowerShellCommand, "npm") ||
+		strings.Contains(issued.PowerShellCommand, "@felinics/memoh") ||
+		strings.Contains(issued.PowerShellCommand, "/connect.ps1") ||
+		strings.Contains(issued.PowerShellCommand, "/downloads/") {
+		t.Fatalf("issued commands must be secret-free verified native installer commands: posix=%q ps=%q", issued.Command, issued.PowerShellCommand)
 	}
 
 	// Pending status before redemption.
@@ -132,8 +150,12 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	if guide.ServerOrigin != "http://localhost:18080" || guide.Name != "Laptop" {
 		t.Fatalf("unexpected agent guide: %+v", guide)
 	}
-	if !strings.Contains(guide.Command, "@felinics/memoh@latest") || !strings.Contains(guide.Command, "--workdir '/work/repo'") ||
-		strings.Contains(guide.Command, "mc_enr_") || strings.Contains(guide.PowerShellCommand, "mc_enr_") {
+	if !strings.Contains(guide.Command, "https://releases.example.test/cli/install-2.3.4.sh") ||
+		!strings.Contains(guide.Command, "--workdir '/work/repo'") ||
+		strings.Contains(guide.Command, "npm") ||
+		strings.Contains(guide.Command, "@felinics/memoh") ||
+		strings.Contains(guide.Command, "mc_enr_") ||
+		strings.Contains(guide.PowerShellCommand, "mc_enr_") {
 		t.Fatalf("agent guide commands must be secret-free: %+v", guide)
 	}
 	if err = env.db.OpenSuperuser(t).QueryRow(ctx, `SELECT count(*) FROM public.ws_workspace_enrollments WHERE tenant_id = $1`, tenantID).Scan(&afterCount); err != nil {

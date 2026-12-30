@@ -8,7 +8,7 @@ import (
 )
 
 func TestEncodeOneShotPlistOmitsKeepAlive(t *testing.T) {
-	text, err := encodeOneShotPlist("ai.memoh.client.update.0123456789abcdef", []string{"/tmp/upd/memoh", "__npm-update", "--transaction", "0123456789abcdef"})
+	text, err := encodeOneShotPlist("ai.memoh.client.update.0123456789abcdef", []string{"/tmp/upd/memoh", "__self-update", "--transaction", "0123456789abcdef"})
 	if err != nil {
 		t.Fatal(err)
 	}

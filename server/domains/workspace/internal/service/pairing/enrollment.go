@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
@@ -45,7 +46,7 @@ const (
 )
 
 // IssuedConnectToken carries a newly issued one-time enrollment token alongside
-// secret-free npm install-and-setup commands.
+// secret-free native installer and setup commands.
 type IssuedConnectToken struct {
 	ID                uuid.UUID
 	Token             string
@@ -92,7 +93,7 @@ type RedeemedConnectToken struct {
 }
 
 // CreateConnectToken issues a short-lived single-use enrollment token alongside
-// secret-free npm install-and-setup commands for an authenticated tenant caller.
+// secret-free native installer and setup commands for an authenticated tenant caller.
 func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawName, rawWorkdir, rawOrigin string, scope domain.OwnerScope) (IssuedConnectToken, error) {
 	caller, err := shared.Caller(ctx, tenant)
 	if err != nil {
@@ -109,7 +110,7 @@ func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawN
 }
 
 // BuildAgentConnectGuide verifies live tenant membership and workspace:use permission
-// and returns secret-free npm install-and-setup commands without creating an enrollment.
+// and returns secret-free native installer and setup commands without creating an enrollment.
 func (s *Service) BuildAgentConnectGuide(ctx context.Context, tenant, actorID uuid.UUID, rawName, rawWorkdir string) (AgentConnectGuide, error) {
 	if tenant == uuid.Nil() || actorID == uuid.Nil() {
 		return AgentConnectGuide{}, shared.Forbidden()
@@ -126,18 +127,22 @@ func (s *Service) BuildAgentConnectGuide(ctx context.Context, tenant, actorID uu
 	if err != nil {
 		return AgentConnectGuide{}, err
 	}
-	command, err := FormatOneLineConnectCommand(origin, workdir, domain.OwnerScopeUser)
-	if err != nil {
-		return AgentConnectGuide{}, err
-	}
-	windows, err := powerShellCommand(origin, workdir, domain.OwnerScopeUser)
-	if err != nil {
-		return AgentConnectGuide{}, err
-	}
 	caller := domain.Caller{MemberID: actorID, Session: true}
 	err = s.AccessTx(ctx, tenant, func(rCtx context.Context, r db.Tx) error {
 		return s.CheckMember(rCtx, r, tenant, caller)
 	})
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	target, err := s.resolveInstallTarget(ctx)
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	command, err := FormatOneLineConnectCommand(target, origin, workdir, domain.OwnerScopeUser)
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	windows, err := powerShellCommand(target, origin, workdir, domain.OwnerScopeUser)
 	if err != nil {
 		return AgentConnectGuide{}, err
 	}
@@ -161,7 +166,15 @@ func (s *Service) issueConnectToken(
 	if !iampub.ValidEnvironment(s.environment) {
 		return IssuedConnectToken{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
 	}
-	prepared, err := s.prepareConnectCommand(rawName, rawWorkdir, rawOrigin, scope)
+	name, err := normalizeOptionalWorkspaceName(rawName)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	origin, err := s.resolveConnectOrigin(rawOrigin)
 	if err != nil {
 		return IssuedConnectToken{}, err
 	}
@@ -170,19 +183,20 @@ func (s *Service) issueConnectToken(
 			return IssuedConnectToken{}, limitErr
 		}
 	}
+	// Resolve and verify installer metadata before minting a one-time enrollment token.
+	target, err := s.resolveInstallTarget(ctx)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
+	prepared, err := formatConnectCommands(target, name, origin, workdir, scope)
+	if err != nil {
+		return IssuedConnectToken{}, err
+	}
 	token, prefix, digest, err := crypto.GenerateStructuredToken(enrollmentTokenPrefix+s.environment, 0)
 	if err != nil {
 		return IssuedConnectToken{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate connect token")
 	}
-	candidate := store.Enrollment{
-		ID:               domain.NewEnrollmentID().UUID(),
-		TenantID:         tenant,
-		TokenPrefix:      prefix,
-		Environment:      s.environment,
-		DisplayName:      prepared.name,
-		OwnerScope:       scope,
-		CreatedByActorID: caller.MemberID,
-	}
+	candidate := s.newEnrollmentCandidate(tenant, caller.MemberID, scope, prefix, prepared.name)
 	var created store.Enrollment
 	err = s.MemberPermissionTx(ctx, tenant, caller, requiredPerm, func(txCtx context.Context, tx db.Tx) error {
 		var createErr error
@@ -192,6 +206,22 @@ func (s *Service) issueConnectToken(
 	if err != nil {
 		return IssuedConnectToken{}, err
 	}
+	return newIssuedConnectToken(created, token, prepared), nil
+}
+
+func (s *Service) newEnrollmentCandidate(tenant, actorID uuid.UUID, scope domain.OwnerScope, prefix, displayName string) store.Enrollment {
+	return store.Enrollment{
+		ID:               domain.NewEnrollmentID().UUID(),
+		TenantID:         tenant,
+		TokenPrefix:      prefix,
+		Environment:      s.environment,
+		DisplayName:      displayName,
+		OwnerScope:       scope,
+		CreatedByActorID: actorID,
+	}
+}
+
+func newIssuedConnectToken(created store.Enrollment, token string, prepared preparedConnectCommand) IssuedConnectToken {
 	return IssuedConnectToken{
 		ID:                created.ID,
 		Token:             token,
@@ -201,27 +231,15 @@ func (s *Service) issueConnectToken(
 		ExpiresAt:         created.ExpiresAt,
 		Name:              created.DisplayName,
 		OwnerScope:        created.OwnerScope,
-	}, nil
+	}
 }
 
-func (s *Service) prepareConnectCommand(rawName, rawWorkdir, rawOrigin string, scope domain.OwnerScope) (preparedConnectCommand, error) {
-	name, err := normalizeOptionalWorkspaceName(rawName)
+func formatConnectCommands(target clientdist.InstallTarget, name, origin, workdir string, scope domain.OwnerScope) (preparedConnectCommand, error) {
+	command, err := FormatOneLineConnectCommand(target, origin, workdir, scope)
 	if err != nil {
 		return preparedConnectCommand{}, err
 	}
-	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
-	if err != nil {
-		return preparedConnectCommand{}, err
-	}
-	origin, err := s.resolveConnectOrigin(rawOrigin)
-	if err != nil {
-		return preparedConnectCommand{}, err
-	}
-	command, err := FormatOneLineConnectCommand(origin, workdir, scope)
-	if err != nil {
-		return preparedConnectCommand{}, err
-	}
-	windows, err := powerShellCommand(origin, workdir, scope)
+	windows, err := powerShellCommand(target, origin, workdir, scope)
 	if err != nil {
 		return preparedConnectCommand{}, err
 	}
@@ -395,14 +413,14 @@ func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) stri
 	return "workspace-" + locked.ID.String()[:8]
 }
 
-// FormatOneLineConnectCommand builds the secret-free POSIX npm install-and-setup command.
+// FormatOneLineConnectCommand builds the secret-free POSIX native installer and setup command.
 // The one-time enrollment code is never accepted by or embedded in this command.
-func FormatOneLineConnectCommand(origin, workdir string, scope domain.OwnerScope) (string, error) {
-	return connectcommand.FormatPOSIX(origin, workdir, scope == domain.OwnerScopeTenant)
+func FormatOneLineConnectCommand(target clientdist.InstallTarget, origin, workdir string, scope domain.OwnerScope) (string, error) {
+	return connectcommand.FormatPOSIX(target, origin, workdir, scope == domain.OwnerScopeTenant)
 }
 
-func powerShellCommand(origin, workdir string, scope domain.OwnerScope) (string, error) {
-	return connectcommand.FormatPowerShell(origin, workdir, scope == domain.OwnerScopeTenant)
+func powerShellCommand(target clientdist.InstallTarget, origin, workdir string, scope domain.OwnerScope) (string, error) {
+	return connectcommand.FormatPowerShell(target, origin, workdir, scope == domain.OwnerScopeTenant)
 }
 
 func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {

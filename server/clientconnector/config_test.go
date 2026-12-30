@@ -23,6 +23,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/server/clientconnector"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -178,7 +179,13 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	target := sessionpub.WorkspaceConnectRequest{
 		TenantID: start.TenantID, SessionID: start.SessionID, InstanceID: start.InstanceID, WorkerFence: start.WorkerFence,
 	}
-	psCmd, err := connectcommand.FormatPowerShell("https://api.example.com", "", false)
+	installTarget := clientdist.InstallTarget{
+		BaseURL:          "https://releases.example.test/cli",
+		Version:          "2.3.4",
+		POSIXScriptSHA:   strings.Repeat("a", 64),
+		WindowsScriptSHA: strings.Repeat("b", 64),
+	}
+	psCmd, err := connectcommand.FormatPowerShell(installTarget, "https://api.example.com", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +287,13 @@ func TestNewConnectIssuerRechecksLeaseAfterMint(t *testing.T) {
 	}
 
 	var order []string
-	posixCmd, err := connectcommand.FormatPOSIX("https://api.example.com", "/repo", false)
+	target := clientdist.InstallTarget{
+		BaseURL:          "https://releases.example.test/cli",
+		Version:          "2.3.4",
+		POSIXScriptSHA:   strings.Repeat("a", 64),
+		WindowsScriptSHA: strings.Repeat("b", 64),
+	}
+	posixCmd, err := connectcommand.FormatPOSIX(target, "https://api.example.com", "/repo", false)
 	if err != nil {
 		t.Fatal(err)
 	}

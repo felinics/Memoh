@@ -54,7 +54,7 @@ description = "Stop local dev, observability, and containerized app services"
 run = "docker compose -f deploy/dev/compose.yaml --profile obs --profile app down"
 
 [tasks."workspace:dev"]
-description = "Build and pack offline npm Workspace client packages (DEV_WORKSPACE_TARGETS defaults to the host platform)"
+description = "Build offline native Workspace client artifacts for local trial installation without signing (DEV_WORKSPACE_TARGETS defaults to the host platform)"
 run = "node .mise/lib/workspace-client.mjs"
 
 [tasks."up:all"]

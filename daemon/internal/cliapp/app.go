@@ -23,7 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
@@ -77,32 +77,38 @@ func serveWithUpdates(native string, fromPipe bool, cfg config, stderr io.Writer
 	defer updater.close()
 	updater.startPeriodic(ctx)
 
-	err := serve(ctx, cfg, slog.New(slog.NewTextHandler(stderr, nil)), updater)
-	if err == nil {
-		return clikit.ExitOK
-	}
-	if errors.Is(err, daemon.ErrLocalUpdateDrain) && updater != nil {
-		select {
-		case plan := <-updater.planReady:
-			if handoffErr := updater.handoff(ctx, plan); handoffErr != nil {
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	for {
+		err := serve(ctx, cfg, logger, updater)
+		if err == nil {
+			return clikit.ExitOK
+		}
+		if errors.Is(err, daemon.ErrLocalUpdateDrain) && updater != nil {
+			if ctx.Err() != nil {
+				return clikit.ExitOK
+			}
+			if plan, ok := updater.takePlan(); ok {
+				handoffErr := updater.handoff(ctx, plan)
+				if handoffErr == nil {
+					return clikit.ExitOK
+				}
 				_, _ = fmt.Fprintf(stderr, "memohd: scheduled update deferred (%s)\n", handoffErr)
 			}
-			return clikit.ExitOK
-		default:
-			return clikit.ExitOK
+			updater.resetDrain()
+			continue
 		}
+		if required, ok := errors.AsType[*clientversion.RequiredError](err); ok && required != nil {
+			if ctx.Err() != nil {
+				return clikit.ExitOK
+			}
+			if updater == nil {
+				_, _ = fmt.Fprintln(stderr, "memoh: server requires a newer client; download and run the official installer for your platform")
+				return clikit.ExitUnavailable
+			}
+			return updater.handleMandatory(ctx, required.Minimum, stderr)
+		}
+		return daemonFailure(stderr, err)
 	}
-	if required, ok := errors.AsType[*clientversion.RequiredError](err); ok && required != nil {
-		if ctx.Err() != nil {
-			return clikit.ExitOK
-		}
-		if updater == nil {
-			_, _ = fmt.Fprintln(stderr, "memoh: server requires a newer client; run npm install -g --include=optional --ignore-scripts @felinics/memoh@latest")
-			return clikit.ExitUnavailable
-		}
-		return updater.handleMandatory(ctx, required.Minimum, stderr)
-	}
-	return daemonFailure(stderr, err)
 }
 
 func daemonFailure(stderr io.Writer, err error) int {
@@ -133,9 +139,6 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemon
 	defer func() {
 		result = afterClose(result, lock.Release())
 	}()
-	if updater != nil {
-		updater.recordStartupReceipt()
-	}
 	st, err := store.Open(cfg.stateDir, cfg.profilePath)
 	if err != nil {
 		return err
@@ -147,7 +150,8 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemon
 	dialer.SupportsFiles = cfg.fileRoot != ""
 	var drainSignal <-chan struct{}
 	if updater != nil {
-		drainSignal = updater.drainSignal
+		updater.recordStartupReceipt()
+		drainSignal = updater.drainChan()
 	}
 	err = daemon.New(daemon.Config{
 		WorkDir:     cfg.workdir,
@@ -211,8 +215,8 @@ func hintOf(err error) string {
 	if errors.Is(err, store.ErrNotEmpty) {
 		return "back up the existing data and choose an empty directory with --state-dir"
 	}
-	if errors.Is(err, npmupdate.ErrInstallationInvalid) {
-		return "reinstall via npm install -g --include=optional --ignore-scripts @felinics/memoh@latest and run memoh daemon register"
+	if errors.Is(err, selfupdate.ErrInstallationInvalid) {
+		return "reinstall memoh using the official installer and run memoh daemon register"
 	}
 	if e, ok := errors.AsType[*clikit.ConfigError](err); ok {
 		return e.Hint

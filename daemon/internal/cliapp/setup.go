@@ -14,7 +14,7 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
@@ -151,25 +151,25 @@ func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.
 	}
 	ctx, stop := daemonContext()
 	defer stop()
-	var npmInst *npmupdate.Installation
+	var installMeta *selfupdate.Installation
 	if action == setupCommand {
-		autoUpdate := os.Getenv(npmupdate.NoAutoUpdateEnv) != "1"
-		discovered, discErr := discoverNpmFunc(ctx, os.LookupEnv, native, autoUpdate)
+		autoUpdate := os.Getenv(selfupdate.NoAutoUpdateEnv) != "1"
+		discovered, discErr := discoverInstallationFunc("", native, autoUpdate)
 		if discErr != nil {
 			return daemonFailure(stderr, discErr)
 		}
-		npmInst = &discovered
+		installMeta = &discovered
 	}
-	return p.run(ctx, action, native, npmInst, stdin, stdout, stderr)
+	return p.run(ctx, action, native, installMeta, stdin, stdout, stderr)
 }
 
-func (p pairing) run(ctx context.Context, action, native string, npmInst *npmupdate.Installation, stdin *os.File, stdout, stderr io.Writer) int {
+func (p pairing) run(ctx context.Context, action, native string, installMeta *selfupdate.Installation, stdin *os.File, stdout, stderr io.Writer) int {
 	i, err := localInstallation(native)
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
 	defer i.close()
-	i.npmInst = npmInst
+	i.installMeta = installMeta
 	if action == unpairCommand {
 		err = i.unpair(ctx, p)
 	} else {
@@ -284,9 +284,9 @@ func (i *installation) enroll(ctx context.Context, plan service.Command, r regis
 	if err != nil || i.save(target, ctx, credential) != nil {
 		return clikit.Configf("credential storage not confirmed; check and revoke the issued credential before unpairing")
 	}
-	if i.npmInst != nil {
-		if err = i.writeNpm(*i.npmInst); err != nil {
-			return clikit.Configf("cannot save npm installation metadata")
+	if i.installMeta != nil {
+		if err = i.writeInstallation(*i.installMeta); err != nil {
+			return clikit.Configf("cannot save installation metadata")
 		}
 	}
 	_, _ = fmt.Fprintln(out, "Credentials saved.")

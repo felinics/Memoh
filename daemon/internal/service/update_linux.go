@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 )
 
 const (
@@ -28,7 +28,7 @@ type linuxUpdateDriver struct {
 }
 
 // UpdateDriver returns the systemd --user one-shot updater driver.
-func UpdateDriver(_ string) npmupdate.HandoffDriver {
+func UpdateDriver(_ string) selfupdate.HandoffDriver {
 	config, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(config) {
 		return nil
@@ -55,8 +55,8 @@ func ServiceDefPath() string {
 	return filepath.Join(config, "systemd/user", unitName)
 }
 
-func (d linuxUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Transaction, updaterExe string) error {
-	if !npmupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
+func (d linuxUpdateDriver) StartUpdater(ctx context.Context, tx selfupdate.Transaction, updaterExe string) error {
+	if !selfupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
 		return errInvalid
 	}
 	unit := updateUnitPref + tx.ID
@@ -68,23 +68,23 @@ func (d linuxUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Transa
 		"--property=UMask=0077",
 		"--property=LimitCORE=0",
 		updaterExe,
-		"__npm-update",
+		"__self-update",
 		"--transaction",
 		tx.ID,
 	}
 	cmd := exec.CommandContext(ctx, d.systemdRun, argv...) //nolint:gosec // G204: fixed systemd-run absolute path and validated transaction ID.
 	cmd.Env = d.env
 	if err := cmd.Run(); err != nil {
-		return errors.New(npmupdate.ErrCodeHandoffFailed)
+		return errors.New(selfupdate.ErrCodeHandoffFailed)
 	}
 	return nil
 }
 
 func (d linuxUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error {
-	return npmupdate.DefaultWaitOldExit(ctx, oldPID)
+	return selfupdate.DefaultWaitOldExit(ctx, oldPID)
 }
 
-func (d linuxUpdateDriver) ActivateService(ctx context.Context, _ npmupdate.Installation, oldNative, newNative string) error {
+func (d linuxUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
 	m := manager{launcher: oldNative, unit: d.unit, systemctl: d.systemctl, env: d.env}
 	if newNative != oldNative {
 		if err := m.replaceExecutable(ctx, newNative); err != nil {
@@ -100,13 +100,13 @@ func (d linuxUpdateDriver) ActivateService(ctx context.Context, _ npmupdate.Inst
 	}
 	state, err := m.loaded(ctx)
 	if err != nil || state[activeState] != systemdActive || state["MainPID"] == "0" {
-		return errors.New(npmupdate.ErrCodeRestartFailed)
+		return errors.New(selfupdate.ErrCodeRestartFailed)
 	}
 	return nil
 }
 
 func (d linuxUpdateDriver) CleanupUpdater(ctx context.Context, txID string) error {
-	if !npmupdate.ValidTransactionID(txID) {
+	if !selfupdate.ValidTransactionID(txID) {
 		return nil
 	}
 	unit := updateUnitPref + txID + ".service"

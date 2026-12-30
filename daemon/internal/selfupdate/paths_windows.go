@@ -1,4 +1,6 @@
-package npmupdate
+//go:build windows
+
+package selfupdate
 
 import (
 	"context"
@@ -43,51 +45,6 @@ func (l *updateLock) Release() error {
 	return err
 }
 
-func locateNpmCLI(nodePath string, _ func(string) (string, bool)) (string, error) {
-	nodeDir := filepath.Dir(nodePath)
-	candidates := []string{
-		filepath.Join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
-		filepath.Join(filepath.Dir(nodeDir), "node_modules", "npm", "bin", "npm-cli.js"),
-	}
-	for _, cand := range candidates {
-		resolved, err := resolveRealPath(cand)
-		if err != nil {
-			continue
-		}
-		if filepath.Base(resolved) == "npm-cli.js" {
-			return resolved, nil
-		}
-	}
-	return "", ErrInstallationInvalid
-}
-
-func isolatedBaseEnv(nodePath, npmrcPath string, lookupEnv func(string) (string, bool)) []string {
-	allow := []string{"SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemDrive", "PATHEXT", "COMSPEC"}
-	env := make([]string, 0, len(allow)+8)
-	sysRoot := `C:\Windows`
-	for _, key := range allow {
-		if val, ok := lookupEnv(key); ok && val != "" {
-			if strings.EqualFold(key, "SystemRoot") {
-				sysRoot = val
-			}
-			env = append(env, key+"="+val)
-		}
-	}
-	pathVal := filepath.Dir(nodePath) + ";" + filepath.Join(sysRoot, "System32")
-	env = append(env,
-		"PATH="+pathVal,
-		"NPM_CONFIG_USERCONFIG="+npmrcPath,
-		"NPM_CONFIG_GLOBALCONFIG="+npmrcPath,
-		"NPM_CONFIG_REGISTRY="+DefaultRegistry,
-		"NPM_CONFIG_IGNORE_SCRIPTS=true",
-		"NPM_CONFIG_AUDIT=false",
-		"NPM_CONFIG_FUND=false",
-		"NPM_CONFIG_UPDATE_NOTIFIER=false",
-		"NPM_CONFIG_STRICT_SSL=true",
-	)
-	return env
-}
-
 func verifySameVolume(a, b string) bool {
 	volA := strings.ToLower(filepath.VolumeName(a))
 	volB := strings.ToLower(filepath.VolumeName(b))
@@ -103,7 +60,7 @@ func checkBinaryWritable(path string) error {
 	h, err := syscall.CreateFile(name, syscall.GENERIC_READ|syscall.GENERIC_WRITE, 0, nil,
 		syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		if errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
+		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, syscall.ERROR_ACCESS_DENIED) {
 			return ErrBinaryBusy
 		}
 		if errors.Is(err, syscall.ERROR_FILE_NOT_FOUND) {
@@ -140,6 +97,10 @@ func waitProcessExit(ctx context.Context, pid int) error {
 		return nil
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
+	return waitHandleSignaled(ctx, h)
+}
+
+func waitHandleSignaled(ctx context.Context, h windows.Handle) error {
 	for {
 		event, waitErr := windows.WaitForSingleObject(h, 200)
 		if waitErr != nil || event == windows.WAIT_OBJECT_0 {
@@ -161,3 +122,5 @@ func runNativeVersionJSON(ctx context.Context, binary string) ([]byte, error) {
 }
 
 func setExecMode(_ *os.File) error { return nil }
+
+func syncParentDir(_ string) {}

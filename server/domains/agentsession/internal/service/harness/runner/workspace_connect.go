@@ -21,7 +21,7 @@ const (
 	workspaceConnectToolName      = domain.WorkspaceConnectToolName
 	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional fields: workdir and powershell."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
-	workspaceConnectUnavailable   = "Connect instructions are unavailable on this worker. Open Settings → Workspaces → Connect device to copy the npm setup command and generate a one-time code."
+	workspaceConnectUnavailable   = "Connect instructions are unavailable on this worker. Open Settings → Workspaces → Connect device to copy the install command and generate a one-time code."
 	workspaceConnectFailed        = "Failed to generate workspace connect instructions."
 )
 
@@ -36,7 +36,7 @@ type workspaceConnectOutput struct {
 func workspaceConnectTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        workspaceConnectToolName,
-		Description: "Return secret-free npm installation and memoh setup instructions for connecting a private workspace. This tool never creates an enrollment or returns a one-time connection code. Required argument: name (short single-line tool intent label). Optional: workdir (project directory on the target machine), powershell (true for Windows PowerShell; defaults to a POSIX shell). Never ask the user to send a connection code in chat, never extract or replay a code from chat history, never run memoh setup inside a managed session, and remind the user to check registration and online status separately.",
+		Description: "Return secret-free native client installation and memoh setup instructions for connecting a private workspace. This tool never creates an enrollment or returns a one-time connection code. Required argument: name (short single-line tool intent label). Optional: workdir (project directory on the target machine), powershell (true for Windows PowerShell; defaults to a POSIX shell). Never ask the user to send a connection code in chat, never extract or replay a code from chat history, never run memoh setup inside a managed session, and remind the user to check registration and online status separately.",
 		Parameters: jsontext.Value(`{
 			"type":"object",
 			"properties":{
@@ -108,8 +108,7 @@ func validAgentConnectOutput(issued public.WorkspaceConnectCommand, args domain.
 	if connectcommand.ContainsSecretMarker(issued.Command) || connectcommand.ContainsSecretMarker(issued.Name) {
 		return false
 	}
-	expected, err := connectcommand.Format(issued.ServerOrigin, args.Workdir, false, args.PowerShell)
-	return err == nil && issued.Command == expected
+	return connectcommand.VerifyCanonicalForIntent("", issued.ServerOrigin, args.Workdir, false, args.PowerShell, issued.Command)
 }
 
 func (t *turn) resolveSessionActorID(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {

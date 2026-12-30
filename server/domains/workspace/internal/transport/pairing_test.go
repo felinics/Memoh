@@ -13,6 +13,7 @@ import (
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
@@ -33,6 +34,14 @@ func newPairingEdgeClient(t *testing.T, auth httpkit.Authenticator) workspacev1c
 	t.Helper()
 	svc := pairing.New(pairing.Dependencies{
 		Base: shared.New(shared.Deps{}), Environment: "test", Limiter: redistest.NewFakeRateLimiter(true),
+		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
+			return clientdist.InstallTarget{
+				BaseURL:          "https://releases.example.test/cli",
+				Version:          "2.3.4",
+				POSIXScriptSHA:   strings.Repeat("a", 64),
+				WindowsScriptSHA: strings.Repeat("b", 64),
+			}, nil
+		},
 	})
 	handler := transport.NewPairingHandler(svc)
 	srv := rpckittest.NewEdgeServer(t, handler.RegisterBusiness, rpckittest.WithAuthenticator(auth))

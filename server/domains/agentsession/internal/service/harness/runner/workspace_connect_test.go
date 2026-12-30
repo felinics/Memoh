@@ -8,6 +8,7 @@ import (
 	"testing"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -186,7 +187,13 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	tenant := uuid.NewV7()
 	actor := uuid.NewV7()
 	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd, err := connectcommand.FormatPowerShell("http://localhost:18080", "/repo", false)
+	wantTarget := clientdist.InstallTarget{
+		BaseURL:          "https://releases.example.test/cli",
+		Version:          "2.3.4",
+		POSIXScriptSHA:   strings.Repeat("a", 64),
+		WindowsScriptSHA: strings.Repeat("b", 64),
+	}
+	wantCmd, err := connectcommand.FormatPowerShell(wantTarget, "http://localhost:18080", "/repo", false)
 	if err != nil {
 		t.Fatal(err)
 	}

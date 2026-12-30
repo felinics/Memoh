@@ -1,11 +1,10 @@
-package npmupdate
+package selfupdate
 
 import (
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
@@ -67,14 +66,13 @@ func DefaultWaitOldExit(ctx context.Context, oldPID int) error {
 	return waitProcessExit(wctx, oldPID)
 }
 
-// RunUpdaterTransaction executes the detached one-shot __npm-update flow.
+// RunUpdaterTransaction executes the detached one-shot __self-update flow.
 // It never touches registration.json or machine credentials.
 func RunUpdaterTransaction(
 	ctx context.Context,
 	serviceDir string,
 	txID string,
 	driver HandoffDriver,
-	run Runner,
 	verify Verifier,
 ) error {
 	if !ValidTransactionID(txID) {
@@ -105,7 +103,7 @@ func RunUpdaterTransaction(
 	if tx.IsExpired(time.Now().UTC()) || (tx.Phase != PhaseHandingOff && tx.Phase != PhaseBackedUp) {
 		return errors.New("transaction is expired or already consumed")
 	}
-	return executeLockedTransaction(ctx, serviceRoot, txDir, &tx, driver, run, verify)
+	return executeLockedTransaction(ctx, serviceRoot, txDir, &tx, driver, verify)
 }
 
 func executeLockedTransaction(
@@ -114,56 +112,71 @@ func executeLockedTransaction(
 	txDir string,
 	tx *Transaction,
 	driver HandoffDriver,
-	run Runner,
 	verify Verifier,
 ) error {
+	waiter := prepareOldProcessWait(tx.OldPID)
+	defer waiter.close()
 	if err := WriteReady(txDir, tx.ID); err != nil {
 		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed)
 	}
-	if err := driver.WaitOldExit(ctx, tx.OldPID); err != nil {
+	if err := waitForOldDaemonExit(ctx, waiter, driver, tx.OldPID); err != nil {
 		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed)
 	}
 	if err := checkBinaryWritable(tx.Installation.Native); err != nil {
 		if errors.Is(err, ErrBinaryBusy) {
 			return failAndRestartOld(ctx, serviceRoot, txDir, tx, driver, ErrCodeBinaryBusy)
 		}
-		return failAndRestartOld(ctx, serviceRoot, txDir, tx, driver, ErrCodeNpmInstallFailed)
+		return failAndRestartOld(ctx, serviceRoot, txDir, tx, driver, ErrCodeStageFailed)
 	}
-	newNative, err := installAndVerifyGlobal(ctx, txDir, tx, run, verify)
-	if err != nil {
+	if err := swapAndVerifyNative(ctx, txDir, tx, verify); err != nil {
+		if errors.Is(err, ErrBinaryBusy) {
+			return failAndRestartOld(ctx, serviceRoot, txDir, tx, driver, ErrCodeBinaryBusy)
+		}
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, err.Error())
 	}
-	return restartAndConfirm(ctx, serviceRoot, txDir, tx, driver, newNative)
+	return restartAndConfirm(ctx, serviceRoot, txDir, tx, driver)
 }
 
-func installAndVerifyGlobal(ctx context.Context, txDir string, tx *Transaction, run Runner, verify Verifier) (string, error) {
+func waitForOldDaemonExit(ctx context.Context, waiter oldProcessWaiter, driver HandoffDriver, oldPID int) error {
+	if waiter.hasHandle() {
+		wctx, cancel := context.WithTimeout(ctx, exitWaitTimeout)
+		defer cancel()
+		if err := waiter.wait(wctx); err != nil {
+			return err
+		}
+	}
+	if driver != nil {
+		return driver.WaitOldExit(ctx, oldPID)
+	}
+	return nil
+}
+
+func swapAndVerifyNative(ctx context.Context, txDir string, tx *Transaction, verify Verifier) error {
+	if err := VerifyStagedBeforeSwap(ctx, tx, verify); err != nil {
+		return errors.New(ErrCodeValidationFailed)
+	}
 	tx.Phase = PhaseInstalling
 	if err := SaveTransaction(txDir, *tx); err != nil {
-		return "", errors.New(ErrCodeNpmInstallFailed)
+		return errors.New(ErrCodeStageFailed)
 	}
-	args, err := InstallArgs(tx.Installation.Prefix, tx.TargetVersion)
-	if err != nil {
-		return "", errors.New(ErrCodeNpmInstallFailed)
-	}
-	ictx, cancel := context.WithTimeout(ctx, InstallTimeout)
-	defer cancel()
-	if _, runErr := run(ictx, tx.Installation, txDir, args...); runErr != nil {
-		return "", errors.New(ErrCodeNpmInstallFailed)
+	if err := replaceBinaryAtomic(tx.Installation.Native, tx.StagedPath, tx.BackupPath, tx.ID); err != nil {
+		if errors.Is(err, ErrBinaryBusy) {
+			return ErrBinaryBusy
+		}
+		return errors.New(ErrCodeStageFailed)
 	}
 	tx.Phase = PhaseValidating
 	if saveErr := SaveTransaction(txDir, *tx); saveErr != nil {
-		return "", errors.New(ErrCodeValidationFailed)
+		return errors.New(ErrCodeValidationFailed)
 	}
-	reqRelease, _ := strconv.ParseUint(tx.RequiredRelease, 10, 64)
-	nativePath, gotRel, err := verify(ictx, tx.Installation.Prefix, tx.Installation.GlobalRoot, tx.Installation.Platform, tx.TargetVersion, reqRelease)
+	wantRel, err := clientversion.Encode(tx.TargetVersion)
 	if err != nil {
-		return "", errors.New(ErrCodeValidationFailed)
+		return errors.New(ErrCodeValidationFailed)
 	}
-	wantRel, _ := clientversion.Encode(tx.TargetVersion)
-	if gotRel != wantRel || gotRel < reqRelease {
-		return "", errors.New(ErrCodeValidationFailed)
+	if err := verify(ctx, tx.Installation.Native, tx.TargetVersion, wantRel); err != nil {
+		return errors.New(ErrCodeValidationFailed)
 	}
-	return nativePath, nil
+	return nil
 }
 
 func restartAndConfirm(
@@ -172,25 +185,29 @@ func restartAndConfirm(
 	txDir string,
 	tx *Transaction,
 	driver HandoffDriver,
-	newNative string,
 ) error {
 	tx.Phase = PhaseRestarting
 	if err := SaveTransaction(txDir, *tx); err != nil {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
-	if err := driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, newNative); err != nil {
+	if err := driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native); err != nil {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
 	if !waitHealthReceipt(ctx, txDir, tx.ID, tx.TargetVersion, receiptWaitTimeout) {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
 	tx.Phase = PhaseHealthy
-	_ = SaveTransaction(txDir, *tx)
-	updatedInst := tx.Installation
-	updatedInst.Native = newNative
-	_ = Save(serviceRoot, updatedInst)
+	if saveErr := SaveTransaction(txDir, *tx); saveErr != nil {
+		return saveErr
+	}
+	if saveErr := Save(serviceRoot, tx.Installation); saveErr != nil {
+		return saveErr
+	}
 	sched := newStateFromRoot(serviceRoot)
-	_ = SaveState(serviceRoot, sched.RecordSuccess(tx.TargetVersion))
+	if saveErr := SaveState(serviceRoot, sched.RecordSuccess(tx.TargetVersion)); saveErr != nil {
+		return saveErr
+	}
+	CleanupStaleArtifacts(tx.Installation.Native)
 	return nil
 }
 
@@ -199,11 +216,14 @@ func failWithBackoff(serviceRoot *os.Root, txDir string, tx *Transaction, code s
 	_ = SaveTransaction(txDir, *tx)
 	sched := newStateFromRoot(serviceRoot)
 	_ = SaveState(serviceRoot, sched.RecordFailure(tx.TargetVersion, code))
+	CleanupStaleArtifacts(tx.Installation.Native)
 	return errors.New(code)
 }
 
 func failAndRestartOld(ctx context.Context, serviceRoot *os.Root, txDir string, tx *Transaction, driver HandoffDriver, code string) error {
-	_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+	if driver != nil {
+		_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+	}
 	return failWithBackoff(serviceRoot, txDir, tx, code)
 }
 
@@ -215,7 +235,9 @@ func rollbackAndReport(
 	driver HandoffDriver,
 	cause string,
 ) error {
-	if err := Restore(tx); err != nil {
+	binErr := restoreBinaryAtomic(tx.Installation.Native, tx.BackupPath, tx.OldNativeDigest)
+	svcErr := restoreServiceDef(tx.ServiceDefPath, tx.ServiceBackup)
+	if binErr != nil || svcErr != nil {
 		tx.Phase = PhaseRollbackRequired
 		_ = SaveTransaction(txDir, *tx)
 		st, _ := LoadState(serviceRoot)
@@ -226,7 +248,9 @@ func rollbackAndReport(
 		_ = SaveState(serviceRoot, st)
 		return errors.New(ErrCodeRollbackRequired)
 	}
-	_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+	if driver != nil {
+		_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+	}
 	return failWithBackoff(serviceRoot, txDir, tx, cause)
 }
 

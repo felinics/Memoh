@@ -17,7 +17,7 @@ type ConnectResolver interface {
 	ResolveConnect(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error)
 }
 
-// ConnectMinter builds secret-free npm install-and-setup instructions for an authorized agent connect intent.
+// ConnectMinter builds secret-free native installer instructions for an authorized agent connect intent.
 type ConnectMinter interface {
 	IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error)
 }
@@ -115,8 +115,7 @@ func validIntentCommand(cmd sessionpub.WorkspaceConnectCommand, intent sessionpu
 	if !validCommand(cmd) {
 		return false
 	}
-	expected, err := connectcommand.Format(cmd.ServerOrigin, intent.Workdir, false, intent.PowerShell)
-	return err == nil && cmd.Command == expected
+	return connectcommand.VerifyCanonicalForIntent("", cmd.ServerOrigin, intent.Workdir, false, intent.PowerShell, cmd.Command)
 }
 
 func validCommand(cmd sessionpub.WorkspaceConnectCommand) bool {
@@ -126,5 +125,5 @@ func validCommand(cmd sessionpub.WorkspaceConnectCommand) bool {
 	if connectcommand.HasDisallowedControl(cmd.Name) || connectcommand.ContainsSecretMarker(cmd.Name) {
 		return false
 	}
-	return connectcommand.VerifyExact(cmd.ServerOrigin, cmd.Command, false)
+	return connectcommand.VerifyCanonical("", cmd.ServerOrigin, cmd.Command, false)
 }

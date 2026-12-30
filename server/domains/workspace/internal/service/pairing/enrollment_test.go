@@ -1,10 +1,18 @@
 package pairing
 
 import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -14,6 +22,15 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 )
+
+func testInstallTarget() clientdist.InstallTarget {
+	return clientdist.InstallTarget{
+		BaseURL:          "https://releases.example.test/cli",
+		Version:          "2.3.4",
+		POSIXScriptSHA:   strings.Repeat("a", 64),
+		WindowsScriptSHA: strings.Repeat("b", 64),
+	}
+}
 
 func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
 	t.Parallel()
@@ -48,15 +65,19 @@ func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
 		}
 	}
 
-	cmd, err := FormatOneLineConnectCommand("http://localhost:3029", "/work/my repo", domain.OwnerScopeUser)
+	target := testInstallTarget()
+	cmd, err := FormatOneLineConnectCommand(target, "http://localhost:3029", "/work/my repo", domain.OwnerScopeUser)
 	if err != nil {
 		t.Fatalf("FormatOneLineConnectCommand: %v", err)
 	}
-	want := `npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'http://localhost:3029' --workdir '/work/my repo'`
-	if cmd != want {
-		t.Fatalf("FormatOneLineConnectCommand = %q, want %q", cmd, want)
+	if !strings.Contains(cmd, target.BaseURL+"/install-2.3.4.sh") ||
+		!strings.Contains(cmd, target.POSIXScriptSHA) ||
+		!strings.Contains(cmd, "--server 'http://localhost:3029' --workdir '/work/my repo'") ||
+		strings.Contains(cmd, "npm") ||
+		strings.Contains(cmd, "@felinics/memoh") {
+		t.Fatalf("FormatOneLineConnectCommand = %q", cmd)
 	}
-	ipv6Cmd, err := FormatOneLineConnectCommand("http://[::1]:18080", "", domain.OwnerScopeUser)
+	ipv6Cmd, err := FormatOneLineConnectCommand(target, "http://[::1]:18080", "", domain.OwnerScopeUser)
 	if err != nil {
 		t.Fatalf("FormatOneLineConnectCommand IPv6: %v", err)
 	}
@@ -71,7 +92,15 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	userID := uuid.NewV7()
 	base := shared.New(shared.Deps{})
 	limiter := &recordingLimiter{allowed: true}
-	svc := New(Dependencies{Base: base, Environment: iampub.EnvLive, Limiter: limiter, PublicBaseURL: "http://localhost:18080"})
+	svc := New(Dependencies{
+		Base:          base,
+		Environment:   iampub.EnvLive,
+		Limiter:       limiter,
+		PublicBaseURL: "http://localhost:18080",
+		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
+			return testInstallTarget(), nil
+		},
+	})
 
 	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(userID, tenantID, public.PermUse))
 	for _, badName := range []string{"bad\nname", "mc_enr_live_secret", "prefix mc_wk_live_secret"} {
@@ -125,18 +154,110 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	}
 }
 
+func TestCreateConnectTokenFailsBeforeEnrollmentWhenReleaseUnavailable(t *testing.T) {
+	t.Parallel()
+	tenantID := uuid.NewV7()
+	userID := uuid.NewV7()
+	sentinel := errors.New("release metadata unavailable")
+	var called atomic.Int32
+	svc := New(Dependencies{
+		Base:          shared.New(shared.Deps{}),
+		Environment:   iampub.EnvLive,
+		Limiter:       &recordingLimiter{allowed: true},
+		PublicBaseURL: "https://example.org",
+		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
+			called.Add(1)
+			return clientdist.InstallTarget{}, sentinel
+		},
+	})
+	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(userID, tenantID, public.PermUse))
+	_, err := svc.CreateConnectToken(ctx, tenantID, "box", "", "", domain.OwnerScopeUser)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("CreateConnectToken err = %v, want %v", err, sentinel)
+	}
+	if called.Load() != 1 {
+		t.Fatalf("expected 1 resolver call before enrollment creation, got %d", called.Load())
+	}
+}
+
+func TestDefaultReleaseResolverFetchesAndCachesRelease(t *testing.T) {
+	t.Parallel()
+	const version = "2.3.4"
+	posixSHA := strings.Repeat("a", 64)
+	winSHA := strings.Repeat("b", 64)
+	manifest := clientdist.Manifest{
+		Schema:        clientdist.SchemaVersion,
+		Product:       clientdist.ProductName,
+		Channel:       clientdist.ChannelStable,
+		Version:       version,
+		ClientRelease: "2000003000004",
+		Commit:        strings.Repeat("1", 40),
+		Artifacts: map[string]clientdist.Artifact{
+			"darwin-amd64":  {File: "memoh-" + version + "-darwin-amd64", Size: 100, SHA256: strings.Repeat("2", 64)},
+			"darwin-arm64":  {File: "memoh-" + version + "-darwin-arm64", Size: 100, SHA256: strings.Repeat("3", 64)},
+			"linux-amd64":   {File: "memoh-" + version + "-linux-amd64", Size: 100, SHA256: strings.Repeat("4", 64)},
+			"linux-arm64":   {File: "memoh-" + version + "-linux-arm64", Size: 100, SHA256: strings.Repeat("5", 64)},
+			"windows-amd64": {File: "memoh-" + version + "-windows-amd64.exe", Size: 100, SHA256: strings.Repeat("6", 64)},
+			"windows-arm64": {File: "memoh-" + version + "-windows-arm64.exe", Size: 100, SHA256: strings.Repeat("7", 64)},
+		},
+		Installers: clientdist.Installers{
+			POSIX:      clientdist.Artifact{File: "install-" + version + ".sh", Size: 20, SHA256: posixSHA},
+			PowerShell: clientdist.Artifact{File: "install-" + version + ".ps1", Size: 20, SHA256: winSHA},
+		},
+	}
+	rawManifest, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var channelHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cli/latest.json":
+			channelHits.Add(1)
+			_, _ = w.Write(rawManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	baseURL := srv.URL + "/cli"
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	svc := New(Dependencies{
+		Base:                  shared.New(shared.Deps{Now: func() time.Time { return now }}),
+		Environment:           iampub.EnvTest,
+		ClientDownloadBaseURL: baseURL,
+	})
+	first, err := svc.resolveInstallTarget(t.Context())
+	if err != nil {
+		t.Fatalf("first resolveInstallTarget: %v", err)
+	}
+	second, err := svc.resolveInstallTarget(t.Context())
+	if err != nil {
+		t.Fatalf("second resolveInstallTarget: %v", err)
+	}
+	if first != second || first.BaseURL != baseURL || first.Version != version || first.POSIXScriptSHA != posixSHA || first.WindowsScriptSHA != winSHA {
+		t.Fatalf("unexpected resolved targets: first=%+v second=%+v", first, second)
+	}
+	if channelHits.Load() != 1 {
+		t.Fatalf("expected cached release target to hit channel once, got %d", channelHits.Load())
+	}
+}
+
 func TestTeamSetupCommandsAssertTokenScope(t *testing.T) {
 	t.Parallel()
 	const host = "https://example.org"
-	posix, err := FormatOneLineConnectCommand(host, "", domain.OwnerScopeTenant)
+	target := testInstallTarget()
+	posix, err := FormatOneLineConnectCommand(target, host, "", domain.OwnerScopeTenant)
 	if err != nil {
 		t.Fatalf("FormatOneLineConnectCommand: %v", err)
 	}
-	windows, err := powerShellCommand(host, "", domain.OwnerScopeTenant)
+	windows, err := powerShellCommand(target, host, "", domain.OwnerScopeTenant)
 	if err != nil {
 		t.Fatalf("powerShellCommand: %v", err)
 	}
-	if !strings.HasSuffix(posix, " --scope tenant") || !strings.HasSuffix(windows, " --scope tenant }") {
+	if !strings.HasSuffix(posix, " --scope tenant)") || !strings.Contains(windows, " -Scope 'tenant' } finally") {
 		t.Fatalf("team scope was lost during command generation: posix=%q windows=%q", posix, windows)
 	}
 }

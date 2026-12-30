@@ -5,13 +5,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 )
 
 func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 	t.Parallel()
 
-	cmd, err := connectcommand.FormatPOSIX("https://example.com", "/work/repo", false)
+	target := clientdist.InstallTarget{
+		BaseURL:          "https://releases.example.test/cli",
+		Version:          "2.3.4",
+		POSIXScriptSHA:   strings.Repeat("a", 64),
+		WindowsScriptSHA: strings.Repeat("b", 64),
+	}
+	cmd, err := connectcommand.FormatPOSIX(target, "https://example.com", "/work/repo", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +39,11 @@ func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 	if out != want {
 		t.Fatalf("interactive output = %q, want %q", out, want)
 	}
+	if strings.Contains(cmd, "npm") || strings.Contains(cmd, "@felinics/memoh") {
+		t.Fatalf("command must not use npm: %q", cmd)
+	}
 	for line := range strings.Lines(out) {
-		if strings.Contains(line, "npm install") && strings.Contains(line, code) {
+		if strings.Contains(line, "install.sh") && strings.Contains(line, code) {
 			t.Fatalf("command and code must never share a line: %q", line)
 		}
 	}

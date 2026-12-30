@@ -12,7 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
@@ -32,14 +32,14 @@ type registration struct {
 }
 
 type installation struct {
-	root     *os.Root
-	lock     *statelock.Lock
-	launcher string
-	npmInst  *npmupdate.Installation
-	check    func(context.Context) error
-	save     func(vault.Target, context.Context, string) error
-	load     func(vault.Target, context.Context) (string, error)
-	manage   func(service.Command, context.Context, string, io.Writer) error
+	root        *os.Root
+	lock        *statelock.Lock
+	launcher    string
+	installMeta *selfupdate.Installation
+	check       func(context.Context) error
+	save        func(vault.Target, context.Context, string) error
+	load        func(vault.Target, context.Context) (string, error)
+	manage      func(service.Command, context.Context, string, io.Writer) error
 }
 
 func localInstallation(launcher string) (*installation, error) {
@@ -54,7 +54,7 @@ func openInstallation(launcher, dir string) (*installation, error) {
 	if err := ensurePrivateBaseDir(dir); err != nil {
 		return nil, err
 	}
-	if !verifyExclusivePrivateDir(dir) || !disjointFromDirs(dir, filepath.Dir(filepath.Dir(launcher))) {
+	if !verifyExclusivePrivateDir(dir) || !disjointFromDirs(dir, filepath.Dir(launcher)) {
 		return nil, clikit.Configf("unsafe registration directory")
 	}
 	root, err := os.OpenRoot(dir)
@@ -147,7 +147,7 @@ func projectDir(raw string) (string, error) {
 
 func (i *installation) prepare(r registration) (service.Command, error) {
 	dir, err := projectDir(r.Workdir)
-	if err != nil || dir != r.Workdir || !disjointFromDirs(dir, i.root.Name(), filepath.Dir(filepath.Dir(i.launcher))) {
+	if err != nil || dir != r.Workdir || !disjointFromDirs(dir, i.root.Name(), filepath.Dir(i.launcher)) {
 		return service.Command{}, clikit.Configf("choose a project separate from the installation and private state")
 	}
 	if !r.NoFiles && filesystem.CheckCredentialBoundary(dir) != nil {

@@ -18,6 +18,7 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/cli/memohcli"
@@ -38,8 +39,61 @@ func (f *fakeConnectService) CreateConnectToken(_ context.Context, req *workspac
 	return f.response, nil
 }
 
+func startReleaseTestServer(t *testing.T) clientdist.InstallTarget {
+	t.Helper()
+	const version = "2.3.4"
+	posixSHA := strings.Repeat("a", 64)
+	winSHA := strings.Repeat("b", 64)
+	manifest := clientdist.Manifest{
+		Schema:        clientdist.SchemaVersion,
+		Product:       clientdist.ProductName,
+		Channel:       clientdist.ChannelStable,
+		Version:       version,
+		ClientRelease: "2000003000004",
+		Commit:        strings.Repeat("1", 40),
+		Artifacts: map[string]clientdist.Artifact{
+			"darwin-amd64":  {File: "memoh-" + version + "-darwin-amd64", Size: 100, SHA256: strings.Repeat("2", 64)},
+			"darwin-arm64":  {File: "memoh-" + version + "-darwin-arm64", Size: 100, SHA256: strings.Repeat("3", 64)},
+			"linux-amd64":   {File: "memoh-" + version + "-linux-amd64", Size: 100, SHA256: strings.Repeat("4", 64)},
+			"linux-arm64":   {File: "memoh-" + version + "-linux-arm64", Size: 100, SHA256: strings.Repeat("5", 64)},
+			"windows-amd64": {File: "memoh-" + version + "-windows-amd64.exe", Size: 100, SHA256: strings.Repeat("6", 64)},
+			"windows-arm64": {File: "memoh-" + version + "-windows-arm64.exe", Size: 100, SHA256: strings.Repeat("7", 64)},
+		},
+		Installers: clientdist.Installers{
+			POSIX:      clientdist.Artifact{File: "install-" + version + ".sh", Size: 20, SHA256: posixSHA},
+			PowerShell: clientdist.Artifact{File: "install-" + version + ".ps1", Size: 20, SHA256: winSHA},
+		},
+	}
+	rawManifest, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cli/latest.json":
+			_, _ = w.Write(rawManifest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	baseURL := srv.URL + "/cli"
+	prevBase := clientdist.DefaultPublicBaseURL
+	clientdist.DefaultPublicBaseURL = baseURL
+	t.Cleanup(func() {
+		clientdist.DefaultPublicBaseURL = prevBase
+	})
+	return clientdist.InstallTarget{
+		BaseURL:          baseURL,
+		Version:          version,
+		POSIXScriptSHA:   posixSHA,
+		WindowsScriptSHA: winSHA,
+	}
+}
+
 func TestWorkspaceConnectGuideSkipsTokenIssuanceForJSONAndRedirect(t *testing.T) {
-	t.Parallel()
+	target := startReleaseTestServer(t)
 
 	tenantID := iampub.NewTenantID().String()
 	svc := &fakeConnectService{
@@ -58,11 +112,11 @@ func TestWorkspaceConnectGuideSkipsTokenIssuanceForJSONAndRedirect(t *testing.T)
 	}))
 	t.Cleanup(srv.Close)
 
-	wantPOSIX, err := connectcommand.FormatPOSIX(srv.URL, "/work/repo", false)
+	wantPOSIX, err := connectcommand.FormatPOSIX(target, srv.URL, "/work/repo", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantScopedPS, err := connectcommand.FormatPowerShell(srv.URL, "", true)
+	wantScopedPS, err := connectcommand.FormatPowerShell(target, srv.URL, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

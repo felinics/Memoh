@@ -1,4 +1,4 @@
-package npmupdate
+package selfupdate
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 )
 
@@ -23,9 +24,10 @@ type Plan struct {
 	TargetRelease   uint64
 	RequiredRelease uint64
 	Mandatory       bool
+	Release         clientdist.ResolvedRelease
 }
 
-// Decision summarizes the result of a single registry check cycle.
+// Decision summarizes the result of a single release check cycle.
 type Decision struct {
 	Plan  *Plan
 	State State
@@ -171,25 +173,27 @@ func (s *Scheduler) WaitUntilAllowed() (bool, time.Time) {
 	if err != nil {
 		return true, time.Time{}
 	}
-	now := s.now().UTC()
-	if !now.Before(next) {
+	if !s.now().UTC().Before(next) {
 		return true, time.Time{}
 	}
 	return false, next
 }
 
-// Check queries the registry if single-flight and backoff permit, then returns a decision.
-func (s *Scheduler) Check(ctx context.Context, inst Installation, workDir, currentVersion string, currentRelease uint64, run Runner) (Decision, bool) {
+// Check fetches the active release if single-flight, stable-channel, and backoff rules permit.
+func (s *Scheduler) Check(ctx context.Context, inst Installation, currentVersion string, currentRelease uint64, fetch Fetcher) (Decision, bool) {
+	if currentRelease == 0 || inst.Channel != clientdist.ChannelStable {
+		return Decision{State: s.State()}, false
+	}
 	if !s.beginCheck(currentVersion) {
 		return Decision{State: s.State()}, false
 	}
 	defer s.endCheck()
 
-	latestVersion, latestRelease, err := LatestVersion(ctx, inst, workDir, run)
+	rel, latestRelease, err := ResolveLatest(ctx, inst, fetch)
 	if err != nil {
-		return Decision{State: s.RecordFailure("", ErrCodeNpmCheckFailed)}, true
+		return Decision{State: s.RecordFailure("", ErrCodeCheckFailed)}, true
 	}
-	return s.decide(currentVersion, currentRelease, latestVersion, latestRelease), true
+	return s.decide(currentVersion, currentRelease, rel, latestRelease), true
 }
 
 func (s *Scheduler) beginCheck(currentVersion string) bool {
@@ -216,11 +220,12 @@ func (s *Scheduler) endCheck() {
 	s.mu.Unlock()
 }
 
-func (s *Scheduler) decide(currentVersion string, currentRelease uint64, latestVersion string, latestRelease uint64) Decision {
+func (s *Scheduler) decide(currentVersion string, currentRelease uint64, rel clientdist.ResolvedRelease, latestRelease uint64) Decision {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	req := s.requiredRelease
 	mandatory := req > currentRelease
+	latestVersion := rel.Manifest.Version
 
 	if !mandatory && latestRelease <= currentRelease {
 		s.resetIdleLocked(currentVersion)
@@ -243,6 +248,7 @@ func (s *Scheduler) decide(currentVersion string, currentRelease uint64, latestV
 		TargetRelease:   latestRelease,
 		RequiredRelease: req,
 		Mandatory:       mandatory,
+		Release:         rel,
 	}
 	return Decision{Plan: plan, State: s.state}
 }

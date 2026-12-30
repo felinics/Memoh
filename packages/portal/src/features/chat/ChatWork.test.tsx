@@ -716,7 +716,7 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
       tenant_id: 'tnt_abc',
       server_origin: 'https://example.com',
       command:
-        "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://example.com'",
+        "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'https://example.com')",
       next_step:
         'Run the command outside a managed session. Open Settings → Workspaces → Connect device to generate a one-time code.',
     }),
@@ -724,7 +724,7 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
   const { unmount: unmountConnect } = render(<ToolRow tool={connectTool} />);
   fireEvent.click(screen.getByRole('button', { name: /Workspace connect instructions/ }));
   expect(screen.getByText(/server_origin=https:\/\/example\.com/)).toBeTruthy();
-  expect(screen.getByText(/@felinics\/memoh@latest .*memoh setup --server/)).toBeTruthy();
+  expect(screen.getByText(/\/cli\/install-2\.3\.4\.sh.*--server 'https:\/\/example\.com'/)).toBeTruthy();
   expect(screen.getByText(/Open Settings → Workspaces → Connect device to generate a one-time code/)).toBeTruthy();
   expect(screen.queryByText(/mc_enr_/)).toBeNull();
   unmountConnect();

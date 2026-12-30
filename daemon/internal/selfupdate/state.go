@@ -1,4 +1,4 @@
-package npmupdate
+package selfupdate
 
 import (
 	"crypto/rand"
@@ -17,7 +17,7 @@ import (
 const (
 	// StateIdle indicates no update is pending.
 	StateIdle = "idle"
-	// StateChecking indicates a registry check is running.
+	// StateChecking indicates a release metadata check is running.
 	StateChecking = "checking"
 	// StateAvailable indicates a newer release is available.
 	StateAvailable = "available"
@@ -25,11 +25,11 @@ const (
 	StateWaitingForIdle = "waiting_for_idle"
 	// StateDraining indicates a mandatory update is draining active executions.
 	StateDraining = "draining"
-	// StateStaging indicates the target version is being pre-installed into private staging.
+	// StateStaging indicates the target binary is being downloaded and verified.
 	StateStaging = "staging"
 	// StateHandingOff indicates control is moving to the one-shot updater task.
 	StateHandingOff = "handing_off"
-	// StateInstalling indicates the one-shot updater is running global npm install.
+	// StateInstalling indicates the one-shot updater is replacing the native executable.
 	StateInstalling = "installing"
 	// StateValidating indicates the newly installed binary is being verified.
 	StateValidating = "validating"
@@ -43,14 +43,14 @@ const (
 	StateManualUpdateRequired = "manual_update_required"
 	// StateRollbackRequired indicates automatic rollback failed and manual repair is required.
 	StateRollbackRequired = "rollback_required"
-	// StateInstallationInvalid indicates persisted npm installation paths are no longer valid.
+	// StateInstallationInvalid indicates persisted installation metadata is no longer valid.
 	StateInstallationInvalid = "installation_invalid"
 
 	// ErrCodeMinimumNotPublished and sibling constants are safe opaque error codes
 	// reported in update-state.json and daemon status.
 	ErrCodeMinimumNotPublished = "minimum_not_published"
-	ErrCodeNpmCheckFailed      = "npm_check_failed"
-	ErrCodeNpmInstallFailed    = "npm_install_failed"
+	ErrCodeCheckFailed         = "check_failed"
+	ErrCodeDownloadFailed      = "download_failed"
 	ErrCodeBinaryBusy          = "binary_busy"
 	ErrCodeStageFailed         = "stage_failed"
 	ErrCodeHandoffFailed       = "handoff_failed"
@@ -101,8 +101,7 @@ func BackoffDelay(failures int, jitter float64) time.Duration {
 	if jitter > jitterFraction {
 		jitter = jitterFraction
 	}
-	scaled := float64(delay) * (1.0 + jitter)
-	return time.Duration(scaled)
+	return time.Duration(float64(delay) * (1.0 + jitter))
 }
 
 // LoadState reads update-state.json from root, returning an idle default when absent.

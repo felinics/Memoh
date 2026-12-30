@@ -1384,7 +1384,7 @@ describe('Workspace management and pairing', () => {
   const enrollmentId = 'wen_01h455vb4pex5vsknk084sn02q';
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
   const oneLineCommand =
-    "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'http://localhost:3000'";
+    "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'http://localhost:3000')";
   const enrollmentToken = 'mc_enr_live_one_line_token';
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
@@ -1633,7 +1633,7 @@ describe('Workspace management and pairing', () => {
   it('regenerates the connection code with optional name and workdir on HTTPS', async () => {
     stubHttpsOrigin();
     const customCmd =
-      "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://memoh.example.com' --workdir '/work/app'";
+      "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'https://memoh.example.com' --workdir '/work/app')";
     vi.mocked(pairingClient.createConnectToken)
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
@@ -1642,7 +1642,7 @@ describe('Workspace management and pairing', () => {
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command:
-            "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://memoh.example.com'",
+            "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'https://memoh.example.com')",
           expiresAt: { seconds: 1_700_000_600n },
         }),
       )

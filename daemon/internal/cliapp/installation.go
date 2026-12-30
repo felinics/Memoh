@@ -11,7 +11,7 @@ import (
 )
 
 func refuseInstallation(stderr io.Writer) int {
-	_, _ = fmt.Fprintln(stderr, "memoh: install globally via npm first: npm install -g --include=optional --ignore-scripts @felinics/memoh@latest")
+	_, _ = fmt.Fprintln(stderr, "memoh: install the native memoh binary using the official installer first")
 	return clikit.ExitConfig
 }
 

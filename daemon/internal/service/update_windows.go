@@ -15,7 +15,7 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
 
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
 
@@ -30,7 +30,7 @@ type windowsUpdateDriver struct {
 }
 
 // UpdateDriver returns the Task Scheduler 2.0 one-shot updater driver.
-func UpdateDriver(_ string) npmupdate.HandoffDriver {
+func UpdateDriver(_ string) selfupdate.HandoffDriver {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil
@@ -45,11 +45,11 @@ func (d windowsUpdateDriver) taskName(txID string) string {
 	return updateTaskPrefix + d.sid + "-" + txID
 }
 
-func (d windowsUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Transaction, updaterExe string) error {
-	if !npmupdate.ValidTransactionID(tx.ID) || !validPath(updaterExe) || filepath.Base(updaterExe) != "memoh.exe" || !trustedpath.TrustedFile(updaterExe, true) {
+func (d windowsUpdateDriver) StartUpdater(ctx context.Context, tx selfupdate.Transaction, updaterExe string) error {
+	if !selfupdate.ValidTransactionID(tx.ID) || !validPath(updaterExe) || filepath.Base(updaterExe) != "memoh.exe" || !trustedpath.TrustedFile(updaterExe, true) {
 		return errInvalid
 	}
-	args := "__npm-update --transaction " + tx.ID
+	args := "__self-update --transaction " + tx.ID
 	data, err := oneShotTaskXML(updaterExe, filepath.Dir(updaterExe), d.sid, args)
 	if err != nil {
 		return err
@@ -57,12 +57,12 @@ func (d windowsUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Tran
 	return d.withFolder(ctx, func(folder *ole.IDispatch) error {
 		name := d.taskName(tx.ID)
 		if invoke(folder, "RegisterTask", name, data, taskCreate, d.sid, nil, interactiveToken) != nil {
-			return errors.New(npmupdate.ErrCodeHandoffFailed)
+			return errors.New(selfupdate.ErrCodeHandoffFailed)
 		}
 		v, err := oleutil.CallMethod(folder, "GetTask", name)
 		if err != nil || v == nil || v.ToIDispatch() == nil {
 			clearVariant(v)
-			return errors.New(npmupdate.ErrCodeHandoffFailed)
+			return errors.New(selfupdate.ErrCodeHandoffFailed)
 		}
 		defer clearVariant(v)
 		return invoke(v.ToIDispatch(), "Run", nil)
@@ -70,10 +70,10 @@ func (d windowsUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Tran
 }
 
 func (d windowsUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error {
-	return npmupdate.DefaultWaitOldExit(ctx, oldPID)
+	return selfupdate.DefaultWaitOldExit(ctx, oldPID)
 }
 
-func (d windowsUpdateDriver) ActivateService(ctx context.Context, _ npmupdate.Installation, oldNative, newNative string) error {
+func (d windowsUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
 	if newNative == oldNative {
 		task := &scheduledTask{sid: d.sid, name: taskLabel + "-" + d.sid, launcher: oldNative}
 		return task.manage(ctx, start, io.Discard)
@@ -114,7 +114,7 @@ func (d windowsUpdateDriver) replaceTaskBinary(ctx context.Context, oldNative, n
 }
 
 func (d windowsUpdateDriver) CleanupUpdater(ctx context.Context, txID string) error {
-	if !npmupdate.ValidTransactionID(txID) {
+	if !selfupdate.ValidTransactionID(txID) {
 		return nil
 	}
 	return d.withFolder(ctx, func(folder *ole.IDispatch) error {

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
@@ -81,6 +82,14 @@ func TestEnrollmentQueriesUseTenantIndexes(t *testing.T) {
 		Base:    shared.New(shared.Deps{Members: f.tenants, TenantTx: role, Store: f.store}),
 		Tenants: f.tenants, Environment: iampub.EnvTest, Limiter: redis.NewMemoryRateLimiter(),
 		GlobalRead: role, PublicBaseURL: "https://example.org",
+		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
+			return clientdist.InstallTarget{
+				BaseURL:          "https://releases.example.test/cli",
+				Version:          "2.3.4",
+				POSIXScriptSHA:   strings.Repeat("a", 64),
+				WindowsScriptSHA: strings.Repeat("b", 64),
+			}, nil
+		},
 	})
 	owner := authctxtest.WithCustomer(ctx, f.memberID, tenant, public.PermUse)
 	issued, err := svc.CreateConnectToken(owner, tenant, "box", "", "", domain.OwnerScopeUser)

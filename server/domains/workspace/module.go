@@ -202,7 +202,7 @@ func New(cfg Config, deps Dependencies) (*Module, error) {
 		}
 		m.nodes = nodes
 	}
-	m.assemble(deps, base, globalRead)
+	m.assemble(cfg, deps, base, globalRead)
 	m.SetMinimumClientRelease(cfg.MinimumClientRelease)
 	return m, nil
 }
@@ -271,7 +271,7 @@ func (m *Module) CanIssueConnect() bool {
 }
 
 // IssueAgentConnectCommand verifies tenant membership and workspace:use permission and
-// returns secret-free npm install-and-setup guidance without creating an enrollment token.
+// returns secret-free native installer and setup guidance without creating an enrollment token.
 func (m *Module) IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
 	if m == nil || m.pairingSvc == nil {
 		return sessionpub.WorkspaceConnectCommand{}, errors.New("workspace connect issuer is not configured")
@@ -367,7 +367,7 @@ func (m *Module) RolePermissions() app.RolePermissionSet {
 	}
 }
 
-func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner) {
+func (m *Module) assemble(cfg Config, deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner) {
 	var sockets *connections.Registry
 	var credentialConnections credential.Connections
 	if deps.Role != app.RoleBusinessAPI {
@@ -407,7 +407,7 @@ func (m *Module) assemble(deps Dependencies, base *shared.Base, globalRead db.Gl
 	m.execution = executionAPI{open: m.processes.Open}
 	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
 	m.handler.SetToolAuthorizer(m.processes)
-	m.assemblePairing(deps, base, globalRead, env)
+	m.assemblePairing(cfg, deps, base, globalRead, env)
 	m.assembleSockets(deps, base, sockets, local, client, credentials)
 }
 
@@ -439,10 +439,11 @@ func (r toolFileReader) ReadToolFile(ctx context.Context, tenant uuid.UUID, ws p
 	return filesystem.ReadToolFile(ctx, r.base, r.link, ws, access, dir, filePath)
 }
 
-func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner, env string) {
+func (m *Module) assemblePairing(cfg Config, deps Dependencies, base *shared.Base, globalRead db.GlobalReadRunner, env string) {
 	m.pairingSvc = pairing.New(pairing.Dependencies{
 		Base: base, Tenants: deps.Tenants, Environment: env, Limiter: redis.NewRateLimiter(deps.Redis),
 		GlobalRead: globalRead, PublicBaseURL: deps.PublicBaseURL,
+		ClientDownloadBaseURL: cfg.ClientDownloadBaseURL,
 	})
 	// Connection hosts return secret-free agent connect guidance but never serve the public pairing API.
 	if m.business {

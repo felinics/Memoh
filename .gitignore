@@ -1,8 +1,5 @@
 # Binaries & build artifacts
 bin/
-!/cli/npm/bin/
-/cli/npm/bin/*
-!/cli/npm/bin/memoh.cjs
 /dist/
 /tmp/
 .air/

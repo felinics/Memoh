@@ -128,7 +128,7 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 
 func TestIncompleteTerminalEnvironmentCannotManageMachine(t *testing.T) {
 	t.Setenv(toolipc.ExecutionIDEnv, "exec_only")
-	for _, args := range [][]string{{"setup", "--help"}, {"unpair", "--help"}, {"daemon", "status"}, {"__npm-update", "--transaction", "0123456789abcdef"}} {
+	for _, args := range [][]string{{"setup", "--help"}, {"unpair", "--help"}, {"daemon", "status"}, {"__self-update", "--transaction", "0123456789abcdef"}} {
 		var out, diag strings.Builder
 		if code := Run(args, &out, &diag); code != clikit.ExitUsage || out.Len() != 0 || !strings.Contains(diag.String(), "Usage: memoh tool") {
 			t.Fatalf("terminal entry did not isolate %q", args)

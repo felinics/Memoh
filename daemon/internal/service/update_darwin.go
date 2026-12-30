@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 )
 
 const updateAgentPrefix = "ai.memoh.client.update."
@@ -28,7 +28,7 @@ type darwinUpdateDriver struct {
 }
 
 // UpdateDriver returns the macOS one-shot LaunchAgent updater driver.
-func UpdateDriver(_ string) npmupdate.HandoffDriver {
+func UpdateDriver(_ string) selfupdate.HandoffDriver {
 	account, err := user.Current()
 	uid := strconv.Itoa(os.Getuid())
 	if err != nil || account.Uid != uid || !filepath.IsAbs(account.HomeDir) || filepath.Clean(account.HomeDir) != account.HomeDir {
@@ -52,12 +52,12 @@ func ServiceDefPath() string {
 	return filepath.Join(account.HomeDir, "Library", "LaunchAgents", agentLabel+".plist")
 }
 
-func (d darwinUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Transaction, updaterExe string) error {
-	if !npmupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
+func (d darwinUpdateDriver) StartUpdater(ctx context.Context, tx selfupdate.Transaction, updaterExe string) error {
+	if !selfupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
 		return errInvalid
 	}
 	label := updateAgentPrefix + tx.ID
-	text, err := encodeOneShotPlist(label, []string{updaterExe, "__npm-update", "--transaction", tx.ID})
+	text, err := encodeOneShotPlist(label, []string{updaterExe, "__self-update", "--transaction", tx.ID})
 	if err != nil {
 		return err
 	}
@@ -79,16 +79,16 @@ func (d darwinUpdateDriver) StartUpdater(ctx context.Context, tx npmupdate.Trans
 	cmd.Env = []string{darwinPathEnv, darwinLocaleEnv}
 	if err = cmd.Run(); err != nil {
 		_ = unix.Unlink(plistPath)
-		return errors.New(npmupdate.ErrCodeHandoffFailed)
+		return errors.New(selfupdate.ErrCodeHandoffFailed)
 	}
 	return nil
 }
 
 func (d darwinUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error {
-	return npmupdate.DefaultWaitOldExit(ctx, oldPID)
+	return selfupdate.DefaultWaitOldExit(ctx, oldPID)
 }
 
-func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ npmupdate.Installation, oldNative, newNative string) error {
+func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
 	a := launchAgent{launcher: oldNative, plist: d.plist, domain: d.domain, launchctl: d.launchctl}
 	p, err := a.read()
 	if err != nil || p.info == nil {
@@ -112,7 +112,7 @@ func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ npmupdate.Ins
 }
 
 func (d darwinUpdateDriver) CleanupUpdater(ctx context.Context, txID string) error {
-	if !npmupdate.ValidTransactionID(txID) {
+	if !selfupdate.ValidTransactionID(txID) {
 		return nil
 	}
 	label := updateAgentPrefix + txID
@@ -144,21 +144,44 @@ func (d darwinUpdateDriver) replaceAgentBinary(ctx context.Context, a launchAgen
 	if err != nil {
 		return err
 	}
-	if state, stErr := a.state(ctx, p); stErr == nil && state != "" {
-		_, _ = a.control(ctx, "bootout", d.domain+"/"+agentLabel)
-	}
-	dir := filepath.Dir(d.plist)
-	f, err := os.CreateTemp(dir, ".memoh-upd-*")
+	tmpName, err := writeTempPlist(filepath.Dir(d.plist), text)
 	if err != nil {
 		return errAgent
 	}
-	tmpName := f.Name()
-	_, wErr := f.WriteString(text)
-	if f.Close() != nil || wErr != nil || os.Chmod(tmpName, 0o600) != nil || os.Rename(tmpName, d.plist) != nil {
+	if !a.unchanged(p) {
 		_ = os.Remove(tmpName)
 		return errAgent
 	}
+	bootedOut := false
+	if state, stErr := a.state(ctx, p); stErr == nil && state != "" {
+		if _, bootErr := a.control(ctx, "bootout", d.domain+"/"+agentLabel); bootErr != nil {
+			_ = os.Remove(tmpName)
+			return errAgent
+		}
+		bootedOut = true
+	}
+	if renameErr := os.Rename(tmpName, d.plist); renameErr != nil {
+		_ = os.Remove(tmpName)
+		if bootedOut {
+			_, _ = a.control(ctx, "bootstrap", d.domain, d.plist)
+		}
+		return errAgent
+	}
 	return nil
+}
+
+func writeTempPlist(dir, text string) (string, error) {
+	f, err := os.CreateTemp(dir, ".memoh-upd-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := f.Name()
+	_, wErr := f.WriteString(text)
+	if f.Close() != nil || wErr != nil || os.Chmod(tmpName, 0o600) != nil {
+		_ = os.Remove(tmpName)
+		return "", errAgent
+	}
+	return tmpName, nil
 }
 
 func encodeOneShotPlist(label string, argv []string) (string, error) {

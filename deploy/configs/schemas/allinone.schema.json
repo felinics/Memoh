@@ -2007,6 +2007,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "client_download_base_url": {
+          "description": "HTTPS base URL for native client installers and releases (loopback HTTP allowed for local dev)",
+          "type": "string"
+        },
         "minimum_client_release": {
           "description": "Minimum release for user machine clients; zero disables upgrade requests",
           "type": "integer",

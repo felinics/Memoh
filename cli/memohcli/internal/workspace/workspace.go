@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
@@ -90,8 +92,8 @@ func scopeFlag() clikit.FlagSpec {
 func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
-		Short: "Show npm setup instructions or issue a one-time connection code (private by default)",
-		Long: "Prints the secret-free npm install and setup command for the target project.\n" +
+		Short: "Show native client setup instructions or issue a one-time connection code (private by default)",
+		Long: "Prints the secret-free native installer download and setup command for the target project.\n" +
 			"In an interactive terminal, it also issues a separate one-time connection code.\n" +
 			"With --json or redirected output, no code is issued. Pipe --for-setup to memoh setup to pass a code directly.",
 		Flags: []clikit.FlagSpec{
@@ -177,7 +179,7 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 		if originErr != nil {
 			return originErr
 		}
-		return printConnectGuide(inv, guideOrigin, opts.workdir, opts.scope)
+		return printConnectGuide(ctx, inv, guideOrigin, opts.workdir, opts.scope)
 	}
 	client := workspacev1connect.NewWorkspacePairingServiceClient(rpc.Conn())
 	resp, err := client.CreateConnectToken(ctx, &workspacev1.CreateConnectTokenRequest{
@@ -192,7 +194,7 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 	if opts.forSetup {
 		return printSetupToken(inv.Stdout, resp.GetToken())
 	}
-	return printInteractiveConnectResponse(inv, resp, opts.scope)
+	return printInteractiveConnectResponse(inv, resp, opts.workdir, opts.scope)
 }
 
 func validateConnectName(raw string) (string, error) {
@@ -206,13 +208,17 @@ func validateConnectName(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func printConnectGuide(inv *clikit.Invocation, serverOrigin, workdir string, scope workspacev1.WorkspaceOwnerScope) error {
+func printConnectGuide(ctx context.Context, inv *clikit.Invocation, serverOrigin, workdir string, scope workspacev1.WorkspaceOwnerScope) error {
 	tenantScope := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
 	normOrigin, ok := connectcommand.NormalizeOrigin(serverOrigin)
 	if !ok {
 		return clikit.UsageWithHint("invalid --server value", "use HTTPS or a localhost/loopback HTTP origin")
 	}
-	command, err := connectcommand.Format(normOrigin, workdir, tenantScope, inv.Bool(flagPowerShell))
+	target, err := resolveClientInstallTarget(ctx)
+	if err != nil {
+		return err
+	}
+	command, err := connectcommand.Format(target, normOrigin, workdir, tenantScope, inv.Bool(flagPowerShell))
 	if err != nil {
 		return clikit.Usagef("unable to format install command")
 	}
@@ -230,6 +236,26 @@ func printConnectGuide(inv *clikit.Invocation, serverOrigin, workdir string, sco
 	return err
 }
 
+func resolveClientInstallTarget(ctx context.Context) (clientdist.InstallTarget, error) {
+	rawBase := strings.TrimSpace(clientdist.DefaultPublicBaseURL)
+	if rawBase == "" {
+		return clientdist.InstallTarget{}, clikit.Configf("client download base URL is not configured")
+	}
+	baseURL, err := clientdist.NormalizeBaseURL(rawBase)
+	if err != nil {
+		return clientdist.InstallTarget{}, clikit.Configf("client download base URL is invalid")
+	}
+	var client *http.Client
+	if strings.HasPrefix(baseURL, "https://") {
+		client = clientdist.NewHTTPClient()
+	}
+	resolved, err := clientdist.FetchRelease(ctx, client, baseURL, clientdist.ChannelStable)
+	if err != nil {
+		return clientdist.InstallTarget{}, clikit.Configf("unable to fetch client release metadata")
+	}
+	return resolved.InstallTarget(), nil
+}
+
 func printSetupToken(w io.Writer, token string) error {
 	if !validEnrollmentToken(token) {
 		return clikit.Configf("invalid enrollment response")
@@ -238,17 +264,18 @@ func printSetupToken(w io.Writer, token string) error {
 	return err
 }
 
-func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.CreateConnectTokenResponse, scope workspacev1.WorkspaceOwnerScope) error {
+func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.CreateConnectTokenResponse, workdir string, scope workspacev1.WorkspaceOwnerScope) error {
 	token := resp.GetToken()
 	if !validEnrollmentToken(token) {
 		return clikit.Configf("invalid enrollment response")
 	}
+	powerShell := inv.Bool(flagPowerShell)
 	command := resp.GetCommand()
-	if inv.Bool(flagPowerShell) {
+	if powerShell {
 		command = resp.GetPowershellCommand()
 	}
 	allowTenant := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
-	if !connectcommand.VerifyExact(resp.GetServerOrigin(), command, allowTenant) {
+	if !connectcommand.VerifyCanonicalForIntent(clientdist.DefaultPublicBaseURL, resp.GetServerOrigin(), workdir, allowTenant, powerShell, command) {
 		return clikit.Configf("server returned an invalid install command")
 	}
 	expiresAt := ""

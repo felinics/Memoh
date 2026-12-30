@@ -455,31 +455,36 @@ Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `Send
 
 ### Install the workspace client
 
-Install the unified native `memoh` client globally from npm with Node.js 22 or newer:
+Install the unified native `memoh` client directly from the trusted HTTPS release host (no Node.js or npm required).
+Releases ship a single native executable (`memoh` on Linux and macOS, `memoh.exe` on Windows) for six targets: Linux, macOS, and Windows on `amd64` and `arm64`.
+Each release publishes eight flat immutable versioned files (`memoh-<version>-<platform>` with `.exe` appended only on Windows, `install-<version>.sh`, and `install-<version>.ps1`) alongside a single mutable `latest.json` manifest directly under the release base URL (no nested release or channel subdirectories).
+Installed locally, the executable is still named `memoh` (or `memoh.exe` on Windows).
 
-```sh
-npm install -g --include=optional --ignore-scripts @felinics/memoh@latest
-```
+Default install paths are:
 
-The main package `@felinics/memoh` installs the matching platform binary from one of six optional packages (Linux, macOS, and Windows on `x64` and `arm64`). All packages forbid install lifecycle scripts. The shim verifies the Node.js version, platform package, and exact version match before running the native binary directly.
+- Linux and macOS: `$HOME/.local/bin/memoh`
+- Windows: `%LOCALAPPDATA%\Memoh\bin\memoh.exe`
 
-Run the install under your own unprivileged OS account with a writable user-level global npm prefix. Do not use `sudo`, an elevated Windows terminal, `npx` temporary caches, or a project-local `node_modules` directory for daemon setup.
+Use your own unprivileged OS account.
+Do not use `sudo` or an elevated Windows terminal.
+On Windows, installers do not bypass PowerShell execution policy.
 
-The backend server does not host bootstrap scripts, binary downloads, or static release trees. Requests to `/connect.sh`, `/connect.ps1`, `/downloads/*`, and `/client-releases/*` are not served.
+The backend server does not host bootstrap scripts, binary downloads, or static release trees.
+Requests to `/connect.sh`, `/connect.ps1`, `/downloads/*`, and `/client-releases/*` are not served.
 
 Run `memoh version --json` to inspect the SemVer version and its base-1,000,000 `client_release` string.
 
 ### Register and run memohd
 
-**Install once and enter the connection code separately.** Open **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). The returned command contains no secret and can be copied independently.
+**Install once and enter the connection code separately.** Open **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). The returned command contains no secret, downloads an immutable versioned installer over HTTPS without redirects, verifies its pinned SHA-256 digest, and runs setup.
 
 Generate a one-time connection code explicitly in `/settings/workspaces` (or read it from an interactive `memoh workspace connect` terminal). Agent `workspace_connect` returns setup instructions only and never issues a code. Never send the code to an agent, pass it in command arguments, or store it in logs.
 
 Run the command in your target project directory outside any managed shell. `memoh setup` prompts for the one-time code on a hidden TTY input (or accepts a single code over a pipe). It rejects regular-file redirects, secret CLI arguments, and secret environment variables.
 
-Before redeeming the code, `setup` checks your OS account, npm global installation, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. Check the workspace separately for online status.
+Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. Check the workspace separately for online status.
 
-The current directory is the project unless you specify `--workdir`. Do not run setup from your home directory, the npm installation directory, or a private state directory. `--no-files` disables file tools but does not sandbox shell commands. On Linux, use a project path without spaces or systemd expansion characters.
+The current directory is the project unless you specify `--workdir`. Do not run setup from your home directory, the client install directory, or a private state directory. `--no-files` disables file tools but does not sandbox shell commands. On Linux, use a project path without spaces or systemd expansion characters.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
@@ -487,12 +492,12 @@ Reopen it later from execution history by `execution_id`.
 
 ### Save a machine pairing
 
-Use the globally installed `memoh` npm client, not a standalone source build or an `npx` cache. Check the active team before issuing a code. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands.
+Use the installed native `memoh` client, not a standalone source build. Check the active team before issuing a code. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands.
 
 | Platform | Prerequisites and storage | Service startup |
 | --- | --- | --- |
 | macOS | Unlock your default Keychain. The credential stays local and the client does not prompt to unlock it. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
-| Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the launcher at your logon, without elevation or a saved Windows password. |
+| Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
 | Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | `memohd.service` starts with your systemd user manager. Registration does not enable lingering. |
 
 On macOS and Windows, setup creates, reads and removes a temporary item before redeeming the code. If the store is unavailable, setup stops without switching to a file.
@@ -503,8 +508,8 @@ If you set `XDG_STATE_HOME`, the client uses `$XDG_STATE_HOME/memoh/credentials`
 
 ### Manage the background service
 
-Examples use the globally installed `memoh` npm command on your path.
-The registered user service executes the verified native platform binary directly without calling `npx` or a login shell.
+Examples use the installed native `memoh` command on your path.
+The registered user service executes the verified native platform binary directly without a login shell.
 
 If the CLI is already installed and signed in, you can issue and consume a code on the same host without putting it in shell history. Set `api_origin` to your HTTPS API origin. Omit `--name` to use the hostname unless the issuer already chose a name. For split deployments add `--connector` with the HTTPS connector origin to `setup`.
 
@@ -533,34 +538,35 @@ Neither command revokes the credential on the server or deletes workspace data. 
 
 ### Update the workspace client
 
-The registered user service updates exclusively from `https://registry.npmjs.org/` using the verified `node` and `npm-cli.js` paths saved in `npm-installation.json` under the private service directory.
-It also tracks `update-state.json`, `update.lock`, and staging backups inside `update/`.
-Development builds, temporary CLI runs, standalone manual daemons, and managed terminal tools never run background npm updates.
+The registered user service fetches `latest.json` directly under the configured release base URL over HTTPS with redirects disabled and cross-checks its `channel`, `version`, `client_release`, and flat file basenames.
+It records the trusted release base URL, channel, platform, and native binary path in `installation.json` inside the private service directory.
+If an older `npm-installation.json` file exists, `memoh setup` and `memoh daemon register` ignore it and replace it with `installation.json`.
+Development builds, prerelease builds (`client_release` equal to `0`), temporary CLI runs, standalone manual daemons, and managed terminal tools never run background updates.
 
 | Trigger | Behavior |
 | --- | --- |
-| Periodic check | Checks `@felinics/memoh@latest` 5 to 15 min after startup, then every 6 h with ±20% jitter. Defers installation until idle. |
+| Periodic check | Fetches `latest.json` and verifies `channel`, `version`, `client_release`, flat file basenames, size, and SHA-256 digests before scheduling an idle update. |
 | Server minimum release | When Link reports `minimum_release > current`, stops accepting new work, drains running tasks without force-killing, and schedules an update. |
-| Manual upgrade | Run `npm install -g --include=optional --ignore-scripts @felinics/memoh@latest` outside managed shells. |
+| Manual upgrade | Run the latest verified native install command from `/settings/workspaces` outside managed shells. |
 
 Set `MEMOH_NO_AUTO_UPDATE=1` during `setup`, `daemon register`, or daemon startup to disable all automatic installations, including minimum-release-triggered updates.
 When a server minimum still blocks the current version, the daemon drains and enters `manual_update_required`.
 Re-run `memoh daemon register` after changing that setting so the service record reflects it.
 
-Background npm calls run with an isolated environment and private config files. They clear inherited npm auth, proxy, `NODE_OPTIONS`, and credential variables and ignore project `.npmrc` files.
-Each update first stages and verifies the pinned target version in a private prefix, backs up the package files and service definition, and hands off to a one-shot task (`memoh __npm-update --transaction <id>`) via `systemd --user`, a one-shot LaunchAgent, or Task Scheduler.
-On Windows, the updater waits for the old `memoh.exe` process handle to exit before npm writes the new binary.
+Every download uses verified TLS with redirects disabled and checks file size, SHA-256 digest, and `version --json` before the old daemon exits.
+The updater stages the replacement beside the installed binary on the same volume, backs up the old binary, and hands off to a one-shot task (`memoh __self-update --transaction <id>`).
+On Windows, the updater waits for the old `memoh.exe` process handle to exit before replacing the executable.
 
-Failed checks or installs apply exponential backoff from 1 min up to 6 h (±20% jitter).
-If an install or startup check fails, the updater restores the backed-up package and service definition.
+If replacement or startup fails, the updater restores the backed-up binary from the same volume.
 If rollback fails, the daemon stays in `rollback_required` and keeps recovery files for manual repair.
 Updates never re-redeem a connection code or modify `registration.json` or machine credentials.
 
-Set `workspace.minimum_client_release` only after all six platform packages meeting that release are published on npm.
+Configure `workspace.client_download_base_url` on API, connector, or combined hosts when using a custom HTTPS release host (loopback HTTP is allowed for local development).
+Set `workspace.minimum_client_release` only after all six platform binaries and installers for that release are published and verified.
 The value is a base-1,000,000 `uint64` encoding of `MAJOR.MINOR.PATCH`; `0` disables the requirement.
-The server never supplies a package name, registry URL, or install command.
+The server never supplies an untrusted binary URL or arbitrary install command.
 
-Run `mise run workspace:dev` to build and verify offline npm tarballs under `tmp/workspace-client/npm` for local testing.
+Run `mise run workspace:dev` manually to build unsigned offline native client artifacts and `latest.json` into a gitignored temporary output directory for local trial installation (not repository source files).
 
 ### Check the connection and run a command
 

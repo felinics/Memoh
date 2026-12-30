@@ -349,7 +349,7 @@ Custom clients without a local browser callback can use the same flow as `memoh 
 ## CLI sign-in with memoh
 
 Use `memoh` in your own terminal to manage accounts and teams on the public `:18080` API.
-Use the globally installed npm client for [persistent machine pairing](self-hosting.md#save-a-machine-pairing). Keep your existing profiles and `MEMOH_*` settings.
+Use the installed native `memoh` client for [persistent machine pairing](self-hosting.md#save-a-machine-pairing). Keep your existing profiles and `MEMOH_*` settings.
 The CLI still writes `$XDG_CONFIG_HOME/memoh/config.json` atomically with mode `0600`.
 If you omit `XDG_CONFIG_HOME`, it uses `~/.config/memoh/config.json`. The default profile name is `default`.
 
