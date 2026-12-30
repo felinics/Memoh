@@ -1,6 +1,7 @@
 package oidckit_test
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -26,6 +29,12 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/httpclient"
 	"github.com/felinics/memoh/v2/server/kernel/oidckit"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
 
 func TestCachingKeySetNilHTTPClientUsesBoundedTimeout(t *testing.T) {
 	t.Parallel()
@@ -68,80 +77,256 @@ func TestCachingKeySetNilHTTPClientUsesBoundedTimeout(t *testing.T) {
 func TestProviderDiscoverSingleflightAndCancelIsolation(t *testing.T) {
 	t.Parallel()
 
-	var (
-		discoverHits atomic.Int32
-		started      = make(chan struct{})
-		release      = make(chan struct{})
-		startOnce    sync.Once
-	)
-
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/.well-known/openid-configuration" {
-			http.NotFound(w, r)
-			return
-		}
-		discoverHits.Add(1)
-		startOnce.Do(func() { close(started) })
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.MarshalWrite(w, map[string]any{
-			"issuer":                 srv.URL,
-			"authorization_endpoint": srv.URL + "/authorize",
-			"token_endpoint":         srv.URL + "/token",
-			"jwks_uri":               srv.URL + "/jwks",
-		}); err != nil {
-			t.Errorf("marshal discovery: %v", err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	prov := oidckit.NewProvider(oidckit.Config{
-		Issuer:      srv.URL,
-		ClientID:    "cid",
-		RedirectURL: "https://app.example.com/callback",
-		HTTPClient:  srv.Client(),
-	})
-
-	ctx1, cancel1 := context.WithCancel(t.Context())
-	defer cancel1()
-
-	err1Ch := make(chan error, 1)
-	go func() {
-		_, _, err := prov.Discover(ctx1)
-		err1Ch <- err
-	}()
-
-	<-started
-
-	const peers = 4
-	peerErrs := make([]error, peers)
-	var wg sync.WaitGroup
-	for i := range peers {
-		wg.Go(func() {
-			_, ks, err := prov.Discover(t.Context())
-			if err == nil && ks == nil {
-				err = errors.New("expected non-nil CachingKeySet")
-			}
-			peerErrs[i] = err
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			issuer = "https://issuer.example"
+			peers  = 4
+		)
+		discoveryBody, err := json.Marshal(map[string]any{
+			"issuer":                 issuer,
+			"authorization_endpoint": issuer + "/authorize",
+			"token_endpoint":         issuer + "/token",
+			"jwks_uri":               issuer + "/jwks",
 		})
-	}
-
-	cancel1()
-	if err := <-err1Ch; !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled caller err = %v, want context.Canceled", err)
-	}
-
-	close(release)
-	wg.Wait()
-
-	for i, err := range peerErrs {
 		if err != nil {
-			t.Fatalf("peer[%d] Discover failed after sibling cancel: %v", i, err)
+			t.Fatal(err)
 		}
+
+		var (
+			discoverHits atomic.Int32
+			discoverOps  atomic.Int32
+			reqCanceled  atomic.Bool
+			started      = make(chan struct{})
+			release      = make(chan struct{})
+			startOnce    sync.Once
+			releaseOnce  sync.Once
+		)
+		unlock := func() {
+			releaseOnce.Do(func() { close(release) })
+		}
+
+		prov := oidckit.NewProvider(oidckit.Config{
+			Issuer:      issuer,
+			ClientID:    "cid",
+			RedirectURL: "https://app.example.com/callback",
+			HTTPClient: &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/.well-known/openid-configuration" {
+						return &http.Response{
+							StatusCode: http.StatusNotFound,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
+					discoverHits.Add(1)
+					startOnce.Do(func() { close(started) })
+					<-release
+					if r.Context().Err() != nil {
+						reqCanceled.Store(true)
+					}
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(bytes.NewReader(discoveryBody)),
+					}, nil
+				}),
+			},
+			OnOperation: func(_ context.Context, op string, _ error, _ time.Duration) {
+				if op == oidckit.OpDiscover {
+					discoverOps.Add(1)
+				}
+			},
+		})
+
+		type discoverResult struct {
+			provider *oidc.Provider
+			keySet   oidc.KeySet
+			err      error
+		}
+
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer unlock()
+
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		defer cancel1()
+
+		err1Ch := make(chan error, 1)
+		wg.Go(func() {
+			_, _, dErr := prov.Discover(ctx1)
+			err1Ch <- dErr
+		})
+
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("expected discovery request to start before bubble settled")
+		}
+
+		peerResults := make([]discoverResult, peers)
+		for i := range peers {
+			wg.Go(func() {
+				p, ks, dErr := prov.Discover(t.Context())
+				peerResults[i] = discoverResult{provider: p, keySet: ks, err: dErr}
+			})
+		}
+
+		// Deterministically wait until every peer has entered Discover and joined the in-flight singleflight.
+		synctest.Wait()
+
+		cancel1()
+		synctest.Wait()
+		select {
+		case dErr := <-err1Ch:
+			if !errors.Is(dErr, context.Canceled) {
+				t.Fatalf("canceled caller err = %v, want context.Canceled", dErr)
+			}
+		default:
+			t.Fatal("canceled caller did not unblock promptly while discovery remained in flight")
+		}
+
+		unlock()
+		synctest.Wait()
+		wg.Wait()
+
+		var sharedProv *oidc.Provider
+		var sharedKS oidc.KeySet
+		for i, res := range peerResults {
+			if res.err != nil {
+				t.Fatalf("peer[%d] Discover failed after sibling cancel: %v", i, res.err)
+			}
+			if res.provider == nil || res.keySet == nil {
+				t.Fatalf("peer[%d] returned nil provider or CachingKeySet", i)
+			}
+			if i == 0 {
+				sharedProv, sharedKS = res.provider, res.keySet
+			} else if res.provider != sharedProv || res.keySet != sharedKS {
+				t.Fatalf("peer[%d] received distinct discovery cache instance", i)
+			}
+		}
+
+		warmProv, warmKS, warmErr := prov.Discover(t.Context())
+		if warmErr != nil {
+			t.Fatalf("warm cache Discover failed: %v", warmErr)
+		}
+		if warmProv != sharedProv || warmKS != sharedKS {
+			t.Fatal("warm cache Discover did not reuse cached provider and keySet")
+		}
+		if reqCanceled.Load() {
+			t.Fatal("detached discovery HTTP request observed caller cancellation")
+		}
+		if hits := discoverHits.Load(); hits != 1 {
+			t.Fatalf("discovery HTTP hits = %d, want 1", hits)
+		}
+		if ops := discoverOps.Load(); ops != 1 {
+			t.Fatalf("discovery operation count = %d, want 1", ops)
+		}
+	})
+}
+
+func TestProviderDiscoverCompletionRaceNoDuplicateFetch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		issuer = "https://issuer.example"
+		rounds = 64
+		peers  = 16
+	)
+	discoveryBody, err := json.Marshal(map[string]any{
+		"issuer":                 issuer,
+		"authorization_endpoint": issuer + "/authorize",
+		"token_endpoint":         issuer + "/token",
+		"jwks_uri":               issuer + "/jwks",
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if hits := discoverHits.Load(); hits != 1 {
-		t.Fatalf("discovery HTTP hits = %d, want 1", hits)
+
+	for round := range rounds {
+		var (
+			discoverHits atomic.Int32
+			discoverOps  atomic.Int32
+			releasePeers = make(chan struct{})
+			releaseOnce  sync.Once
+			peersReady   sync.WaitGroup
+			peersDone    sync.WaitGroup
+		)
+		triggerPeers := func() {
+			releaseOnce.Do(func() { close(releasePeers) })
+		}
+
+		prov := oidckit.NewProvider(oidckit.Config{
+			Issuer:      issuer,
+			ClientID:    "cid",
+			RedirectURL: "https://app.example.com/callback",
+			HTTPClient: &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/.well-known/openid-configuration" {
+						return &http.Response{
+							StatusCode: http.StatusNotFound,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
+					discoverHits.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(bytes.NewReader(discoveryBody)),
+					}, nil
+				}),
+			},
+			OnOperation: func(_ context.Context, op string, _ error, _ time.Duration) {
+				if op == oidckit.OpDiscover {
+					discoverOps.Add(1)
+					// Release peer wave right before Discover caches p.discovered and exits singleflight.
+					triggerPeers()
+				}
+			},
+		})
+
+		type discoverResult struct {
+			provider *oidc.Provider
+			keySet   oidc.KeySet
+			err      error
+		}
+		peerResults := make([]discoverResult, peers)
+		peersReady.Add(peers)
+		for i := range peers {
+			peersDone.Go(func() {
+				peersReady.Done()
+				<-releasePeers
+				p, ks, dErr := prov.Discover(t.Context())
+				peerResults[i] = discoverResult{provider: p, keySet: ks, err: dErr}
+			})
+		}
+
+		peersReady.Wait()
+		leaderProv, leaderKS, leaderErr := prov.Discover(t.Context())
+		triggerPeers()
+		peersDone.Wait()
+
+		if leaderErr != nil {
+			t.Fatalf("round %d: leader Discover failed: %v", round, leaderErr)
+		}
+		if leaderProv == nil || leaderKS == nil {
+			t.Fatalf("round %d: expected non-nil leader provider and keySet", round)
+		}
+		for i, res := range peerResults {
+			if res.err != nil {
+				t.Fatalf("round %d: peer[%d] Discover failed: %v", round, i, res.err)
+			}
+			if res.provider != leaderProv || res.keySet != leaderKS {
+				t.Fatalf("round %d: peer[%d] received distinct discovery cache instance", round, i)
+			}
+		}
+		if hits := discoverHits.Load(); hits != 1 {
+			t.Fatalf("round %d: discovery HTTP hits = %d, want 1", round, hits)
+		}
+		if ops := discoverOps.Load(); ops != 1 {
+			t.Fatalf("round %d: discovery operation count = %d, want 1", round, ops)
+		}
 	}
 }
 

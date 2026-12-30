@@ -311,13 +311,14 @@ func (p *Provider) Timeout() time.Duration {
 // Discover resolves and caches the issuer discovery document and bounded CachingKeySet using singleflight.
 // Discovery runs on a detached timeout-bounded context so one canceled caller does not abort concurrent waiters.
 func (p *Provider) Discover(ctx context.Context) (*oidc.Provider, oidc.KeySet, error) {
-	p.mu.Lock()
-	cached, cachedKeys := p.discovered, p.keySet
-	p.mu.Unlock()
-	if cached != nil {
+	if cached, cachedKeys, ok := p.cachedDiscovery(); ok {
 		return cached, cachedKeys, nil
 	}
 	ch := p.discoverSF.DoChan("discover", func() (any, error) {
+		// Re-check inside singleflight in case another discovery completed before entering.
+		if cached, cachedKeys, ok := p.cachedDiscovery(); ok {
+			return discoveredOIDC{provider: cached, keySet: cachedKeys}, nil
+		}
 		discCtx, cancel := context.WithTimeout(oidc.ClientContext(context.WithoutCancel(ctx), p.httpClient), p.Timeout())
 		defer cancel()
 		start := time.Now()
@@ -412,6 +413,15 @@ func (p *Provider) VerifyIDToken(ctx context.Context, rawIDToken, nonce string) 
 	claims, err := p.verifyRawIDToken(ctx, provider, keySet, rawIDToken, nonce)
 	p.recordOperation(ctx, OpVerifyIDToken, err, time.Since(start))
 	return claims, err
+}
+
+func (p *Provider) cachedDiscovery() (*oidc.Provider, oidc.KeySet, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.discovered == nil {
+		return nil, nil, false
+	}
+	return p.discovered, p.keySet, true
 }
 
 func (p *Provider) oauth2Config(ctx context.Context) (oauth2.Config, *oidc.Provider, oidc.KeySet, error) {
