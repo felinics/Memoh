@@ -1484,7 +1484,10 @@ type ChatConfig struct {
 	Model                string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	ReasoningEffort      *string                `protobuf:"bytes,3,opt,name=reasoning_effort,json=reasoningEffort,proto3,oneof" json:"reasoning_effort,omitempty"`
 	ThinkingBudgetTokens *int32                 `protobuf:"varint,4,opt,name=thinking_budget_tokens,json=thinkingBudgetTokens,proto3,oneof" json:"thinking_budget_tokens,omitempty"`
-	// Required. False applies the change without continuing inference.
+	// Omit to keep the current execution intent: work that is ready for inference
+	// continues and an idle conversation stays idle. True continues inference.
+	// False applies the change without continuing, and cancels work in progress
+	// if the settings change.
 	Resume *bool `protobuf:"varint,5,opt,name=resume,proto3,oneof" json:"resume,omitempty"`
 	// Omission keeps the preference for the same provider, protocol and model,
 	// but resets it if any of them changes. Sending "" alone clears the preference:
@@ -1615,7 +1618,9 @@ func (x *ChatConfig) GetReplaceAcpConfigOverrides() bool {
 
 type ChatCompact struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Required. False compacts without continuing inference.
+	// Omit to keep the current execution intent: work that is ready for inference
+	// continues and an idle conversation stays idle. True continues inference.
+	// False compacts without continuing.
 	Resume        *bool `protobuf:"varint,1,opt,name=resume,proto3,oneof" json:"resume,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -50,7 +50,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"acp_ext_42","configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"claude-sonnet-4-5","options":[{"value":"claude-sonnet-4-5","name":"Claude Sonnet 4.5"}]}]}}\n' "$id"
       ;;
     *'"method":"session/resume"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"acp_ext_42"}}\n' "$id"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"acp_ext_42","availableCommands":[{"name":"compact"}]}}\n' "$id"
       ;;
     *'"method":"session/set_config_option"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"

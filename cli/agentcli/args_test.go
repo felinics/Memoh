@@ -113,8 +113,8 @@ func TestOptionalMessageIDGeneratesUUIDv7(t *testing.T) {
 		"agent commit --message note",
 		"session commit -m note",
 		"agent resume",
-		"agent compact --resume=false",
-		"agent config set --resume=true --model=m",
+		"agent compact",
+		"agent config set --model=m",
 		"schedule create --description=task --message=run --delay-seconds=60",
 		"schedule update " + schedule + " --enabled=false",
 		"schedule delete " + schedule,
@@ -148,7 +148,7 @@ func TestRejectInvalidOrPrivateInput(t *testing.T) {
 		"agent status -a " + target + " --agent " + target, "agent status --agent=asess_private", "agent status --agent=",
 		"agent resume --message-id=private", "agent stop --message-id=private", "agent commit --message-id " + message,
 		"agent config set --message-id " + message + " --resume=false --thinking-budget-tokens=2147483648",
-		"agent compact --message-id " + message, send, send + " --message=",
+		"agent compact --resume --message-id " + message, "agent config set --resume=1 --model=m", send, send + " --message=",
 		send + " --message=private --stdin", send + " --message=private --wait", send + " --file=a --media=b",
 		send + " --message=private --detail=high", send + " --file=a.png --detail=low",
 		"session submit --message-id " + message + " --agent " + target + " --session " + target + " --file=a.png",
@@ -172,6 +172,18 @@ func TestRejectInvalidOrPrivateInput(t *testing.T) {
 	for _, text := range []string{" \t\n", strings.Repeat("x", toolipc.MaxArgBytes)} {
 		if _, err := Parse(t.Context(), append(prefix, text)); !errors.Is(err, errInvalid) {
 			t.Fatalf("accepted invalid message of length %d", len(text))
+		}
+	}
+}
+
+func TestParsePreservesIntent(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"agent config set --model=m", "agent compact"} {
+		for flag, want := range map[string]*bool{"": nil, " --resume=true": new(true), " --resume=false": new(false)} {
+			got, err := Parse(t.Context(), strings.Fields(path+flag))
+			if err != nil || !reflect.DeepEqual(got.Resume, want) {
+				t.Errorf("%s%s: %+v, %v", path, flag, got, err)
+			}
 		}
 	}
 }

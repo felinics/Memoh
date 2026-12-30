@@ -1700,3 +1700,58 @@ func checkClosedAwaitInput(t *testing.T, steer bool, ordinary []domain.PendingTo
 		t.Fatal(err)
 	}
 }
+
+// A command cannot apply while a wait is pending. Its rejection must leave the
+// wait and its deadline in place, whatever the caller asked to happen next.
+func TestParkedWaitPreservesIntent(t *testing.T) {
+	dbtest.RequirePostgres(t)
+	for _, kind := range []string{turncontrol.CommandConfig, turncontrol.CommandCompact} {
+		for name, resume := range map[string]*bool{"omitted": nil, "true": new(true), "false": new(false)} {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				ctx := t.Context()
+				pool, st, key, call, parked := seedClosedAwait(t, nil)
+				turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+				cmd := turncontrol.Command{Kind: kind, Resume: resume}
+				if kind == turncontrol.CommandConfig {
+					cmd.Model = "next"
+				}
+				payload, err := json.Marshal(turncontrol.Input{Command: &cmd})
+				if err != nil {
+					t.Fatal(err)
+				}
+				control := store.TurnControl{MessageID: "control", ExpectedTurnClock: parked.TurnClock, Payload: string(payload)}
+				if queued, admitErr := turns.AdmitControl(ctx, key, "", control); admitErr != nil || !queued {
+					t.Fatalf("admit: %t, %v", queued, admitErr)
+				}
+				lease, ok, err := turns.Acquire(ctx, key)
+				if err != nil || !ok {
+					t.Fatalf("acquire: %t, %v", ok, err)
+				}
+				r := New(pool, store.New(), nil, turns, nil, nil, 1)
+				r.slots <- struct{}{}
+				r.runTurn(ctx, lease, nil)
+
+				page, err := turns.Read(ctx, key, control.MessageID, "")
+				if err != nil || page.Result == nil || page.Result.Code == "" {
+					t.Fatalf("rejection receipt: %+v, %v", page.Result, err)
+				}
+				if err = pool.WithinTenantRead(ctx, key.TenantID, func(ctx context.Context, r db.Reader) error {
+					after, readErr := st.GetSession(ctx, r, key.TenantID, key.SessionID)
+					if readErr != nil {
+						return readErr
+					}
+					state, readErr := turncontrol.StateAtHead(ctx, st, r, after)
+					if readErr != nil {
+						return readErr
+					}
+					if after.TurnOpen || state.Stage != domain.StateStageAwaitPending || len(state.PendingCalls) != 1 || !state.PendingCalls[0].Equal(call) {
+						t.Errorf("the wait changed: %+v, %+v", after, state)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}

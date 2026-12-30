@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
@@ -209,6 +211,34 @@ func TestCompactHandoffReplayBudget(t *testing.T) {
 		s.profile.Model.ContextWindow = new(fixed + 1)
 		if _, err := s.fitReplacement(t.Context(), &trimPlan{point: p}, replaceRule{}); err != nil {
 			t.Fatalf("%s rejected one remaining token: %v", config.Protocol(), err)
+		}
+	}
+}
+
+func TestCompactPreservesIntent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state domain.AgentState
+		want  domain.CommitPayload
+	}{
+		{"new input", domain.AgentState{Stage: domain.StateStageUserMessage}, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}},
+		{"between tool calls", domain.AgentState{Stage: domain.StateStageToolCompleted}, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}},
+		{"handing off", domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonHandoff}, domain.ResumePayload{Reason: domain.ResumeReasonHandoff}},
+		{"completed", domain.AgentState{Stage: domain.StateStageCompletedSuccess}, domain.CompletedSuccessPayload{}},
+		{"failed", domain.AgentState{Stage: domain.StateStageCompletedFailure, FailureReason: "original failure"}, domain.CompletedSuccessPayload{}},
+	} {
+		explicit := new(tc.state.CanRequestLLM())
+		for _, resume := range []*bool{nil, explicit} {
+			if got, err := compactDecision(tc.state, resume); err != nil || got != tc.want {
+				t.Errorf("%s, preserve=%t: got %+v, %v; want %+v", tc.name, resume == nil, got, err, tc.want)
+			}
+		}
+	}
+	for _, stage := range []domain.StateStage{domain.StateStageAwaitPending, domain.StateStageToolPending} {
+		_, _, err := (&Provider{}).prepareFromSnapshot(t.Context(), &agentcore.Snapshot{State: domain.AgentState{Stage: stage}}, false, true)
+		if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeInvalidInput {
+			t.Errorf("%s: compaction with pending tools: %v", stage, err)
 		}
 	}
 }

@@ -62,14 +62,14 @@ func TestCommandReceiptEncoding(t *testing.T) {
 		{
 			&op.ConfigCommand{
 				ProviderID: id, Model: "next", ReasoningEffort: llm.ReasoningEffortHigh,
-				ThinkingBudgetTokens: new(2048), ServiceTier: new(llm.ServiceTierDefault), Resume: true,
+				ThinkingBudgetTokens: new(2048), ServiceTier: new(llm.ServiceTierDefault), Resume: new(true),
 			},
 			`{"command":{"kind":"config","provider_id":"` + id.String() + `","model":"next","reasoning_effort":"high","thinking_budget_tokens":2048,"service_tier":"default","resume":true}}`,
 			domain.WakeupReasonSwitchLLM,
 		},
-		{&op.ConfigCommand{Model: "next"}, `{"command":{"kind":"config","model":"next","resume":false}}`, domain.WakeupReasonSwitchLLM},
-		{&op.ConfigCommand{ServiceTier: new(llm.ServiceTierPriority)}, `{"command":{"kind":"config","service_tier":"priority","resume":false}}`, domain.WakeupReasonSwitchLLM},
-		{&op.CompactCommand{Resume: false}, `{"command":{"kind":"compact","resume":false}}`, domain.WakeupReasonCompact},
+		{&op.ConfigCommand{Model: "next", Resume: new(false)}, `{"command":{"kind":"config","model":"next","resume":false}}`, domain.WakeupReasonSwitchLLM},
+		{&op.ConfigCommand{ServiceTier: new(llm.ServiceTierPriority), Resume: new(false)}, `{"command":{"kind":"config","service_tier":"priority","resume":false}}`, domain.WakeupReasonSwitchLLM},
+		{&op.CompactCommand{Resume: new(false)}, `{"command":{"kind":"compact","resume":false}}`, domain.WakeupReasonCompact},
 		{&op.ResumeCommand{}, `{"command":{"kind":"resume"}}`, domain.WakeupReasonResume},
 		{&op.ProgressCommand{Text: "working"}, `{"command":{"kind":"progress","text":"working"}}`, domain.WakeupReasonSteer},
 	} {
@@ -219,4 +219,38 @@ func TestWakePreservesTighterDeadline(t *testing.T) {
 			t.Fatalf("Wake(midCtx): %v", err)
 		}
 	})
+}
+
+func TestQueuedCommandPreservesIntent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		build  func(*bool) op.Command
+		prefix string
+	}{
+		{func(resume *bool) op.Command { return &op.ConfigCommand{Model: "next", Resume: resume} }, `{"command":{"kind":"config","model":"next"`},
+		{func(resume *bool) op.Command { return &op.CompactCommand{Resume: resume} }, `{"command":{"kind":"compact"`},
+	} {
+		for _, intent := range []struct {
+			resume *bool
+			suffix string
+		}{{nil, `}}`}, {new(true), `,"resume":true}}`}, {new(false), `,"resume":false}}`}} {
+			cmd, err := NewCommand(tc.build(intent.resume))
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := json.Marshal(Input{Command: &cmd})
+			if err != nil || string(payload) != tc.prefix+intent.suffix {
+				t.Fatalf("queued %s, %v", payload, err)
+			}
+			in, system, err := DecodeTurnControl(store.TurnControl{ExpectedTurnClock: 1, Payload: string(payload)})
+			if err != nil || system || !reflect.DeepEqual(in.Command, &cmd) {
+				t.Fatalf("decoded %s as %+v, %v", payload, in.Command, err)
+			}
+		}
+	}
+	for _, kind := range []string{CommandResume, CommandProgress} {
+		if _, err := WakeupReason(Command{Kind: kind, Resume: new(false)}); err == nil {
+			t.Errorf("%s accepted a resume choice", kind)
+		}
+	}
 }

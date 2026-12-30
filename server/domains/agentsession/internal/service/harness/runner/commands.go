@@ -36,7 +36,7 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 	case turncontrol.CommandResume:
 		return machine.Resume(ctx, domain.ResumeReasonUserRequest)
 	case turncontrol.CommandCompact:
-		return machine.Compact(ctx, *cmd.Resume)
+		return machine.Compact(ctx, cmd.Resume)
 	case turncontrol.CommandConfig:
 		// Re-resolve at the worker's head, then release the reader before binding.
 		var changes domain.SettingsChanges
@@ -51,7 +51,7 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 		if err != nil {
 			return 0, err
 		}
-		return machine.Configure(ctx, changes, *cmd.Resume)
+		return machine.Configure(ctx, changes, cmd.Resume)
 	default:
 		return 0, turncontrol.Invalid("action", apperr.ViolationInvalidEnum, "expected a model control")
 	}

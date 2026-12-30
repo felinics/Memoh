@@ -129,8 +129,11 @@ type ConfigCommand struct {
 	// "default" explicitly requests standard service. Nonempty values require
 	// OpenAI Responses; other tiers must also be advertised by the selected model.
 	ServiceTier *llm.ServiceTier
-	// Resume requests inference after applying the settings.
-	Resume bool
+	// Resume decides whether inference continues after applying the settings.
+	// Nil keeps the current execution intent: work that is ready for inference
+	// continues and an idle conversation stays idle. False cancels such work
+	// if the settings change.
+	Resume *bool
 	// WorkspaceID optionally binds or switches the workspace.
 	WorkspaceID *string
 	// WorkingDirectory optionally updates the working directory within the bound workspace.
@@ -145,8 +148,10 @@ type ConfigCommand struct {
 
 // CompactCommand requests manual compaction of the conversation.
 type CompactCommand struct {
-	// Resume requests inference after compaction.
-	Resume bool
+	// Resume decides whether inference continues after compaction. Nil keeps
+	// the current execution intent: work that is ready for inference continues
+	// and an idle conversation stays idle.
+	Resume *bool
 }
 
 // ResumeCommand resumes inference without adding a user message.

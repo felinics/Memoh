@@ -47,7 +47,7 @@ type ManagedRequest struct {
 	From, To *int64
 	// DelaySeconds schedules a relative delay.
 	DelaySeconds *int64
-	// Resume explicitly requests or forbids continuation.
+	// Resume explicitly requests or forbids continuation. Nil keeps the current execution intent.
 	Resume *bool
 	// Enabled selects a schedule's enabled state.
 	Enabled *bool

@@ -94,7 +94,7 @@ func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 	if Help([]string{"agent", "private"}, all) != "" || Help([]string{"agent read"}, all) != "" {
 		t.Fatal("accepted an undeclared help topic")
 	}
-	if help := Help([]string{"agent", "config"}, all); strings.Count(help, "\n") != 2 || !strings.Contains(help, "--resume true|false") {
+	if help := Help([]string{"agent", "config"}, all); strings.Count(help, "\n") != 2 || !strings.Contains(help, "[--resume true|false]") {
 		t.Fatalf("config help: %q", help)
 	}
 	if help := Help([]string{"provider", "models", "list"}, all); help != "memoh provider models list --provider ID\n" {

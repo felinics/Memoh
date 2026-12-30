@@ -643,7 +643,10 @@ export type ChatConfig = Message<"memoh.agentsession.v1.ChatConfig"> & {
   thinkingBudgetTokens?: number | undefined;
 
   /**
-   * Required. False applies the change without continuing inference.
+   * Omit to keep the current execution intent: work that is ready for inference
+   * continues and an idle conversation stays idle. True continues inference.
+   * False applies the change without continuing, and cancels work in progress
+   * if the settings change.
    *
    * @generated from field: optional bool resume = 5;
    */
@@ -708,7 +711,9 @@ export const ChatConfigSchema: GenMessage<ChatConfig> = /*@__PURE__*/
  */
 export type ChatCompact = Message<"memoh.agentsession.v1.ChatCompact"> & {
   /**
-   * Required. False compacts without continuing inference.
+   * Omit to keep the current execution intent: work that is ready for inference
+   * continues and an idle conversation stays idle. True continues inference.
+   * False compacts without continuing.
    *
    * @generated from field: optional bool resume = 1;
    */

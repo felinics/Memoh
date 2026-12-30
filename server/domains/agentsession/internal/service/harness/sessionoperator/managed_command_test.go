@@ -2,8 +2,11 @@ package sessionoperator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/v2"
+	"reflect"
+	"slices"
 	"testing"
 	"uuid"
 
@@ -369,5 +372,45 @@ func TestManagedProjectionIncludesUsefulFieldsAndRedactsSecrets(t *testing.T) {
 	})
 	if reasonRec == nil || reasonRec.Reasoning != "thought summary" {
 		t.Fatalf("reasoning projection failed: %+v", reasonRec)
+	}
+}
+
+func TestRetryPreservesIntentIdentity(t *testing.T) {
+	t.Parallel()
+	caller := op.ManagedAskCaller{TenantID: uuid.NewV7(), ActorID: uuid.NewV7(), ExecutionID: workspace.NewExecutionID().String()}
+	id := uuid.NewV7().String()
+	for _, path := range []string{managedConfigSet, managedCompact} {
+		customer, managed := make([]string, 0, 6), make([]string, 0, 6)
+		for _, resume := range []*bool{nil, new(true), new(false)} {
+			req := op.ManagedRequest{Path: path, MessageID: id, Resume: resume}
+			if path == managedConfigSet {
+				req.Model = "next"
+			}
+			action, err := managedAction(req, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+			for range 2 {
+				direct, submitErr := newSubmission(id, 3, action)
+				if submitErr != nil {
+					t.Fatal(submitErr)
+				}
+				tool, submitErr := managedSubmission(caller, req, nil, 3, 0)
+				if submitErr != nil {
+					t.Fatal(submitErr)
+				}
+				if !reflect.DeepEqual(tool.command.Resume, resume) || !reflect.DeepEqual(direct.command.Resume, resume) {
+					t.Fatalf("%s changed the caller's choice", path)
+				}
+				customer = append(customer, cmp.Or(direct.control.Intent, direct.control.Payload))
+				managed = append(managed, cmp.Or(tool.control.Intent, tool.control.Payload))
+			}
+		}
+		// Each pair is an exact retry. The three choices never share a receipt.
+		for _, keys := range [][]string{customer, managed} {
+			if distinct := slices.Compact(slices.Clone(keys)); len(distinct) != 3 || distinct[0] == distinct[2] {
+				t.Fatalf("%s: got %d distinct intents, want 3: %q", path, len(distinct), keys)
+			}
+		}
 	}
 }

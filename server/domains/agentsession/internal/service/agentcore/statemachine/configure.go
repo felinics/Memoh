@@ -29,7 +29,7 @@ type configuration struct {
 	replay   *turnllm.Replay
 }
 
-func (m *machine) Configure(ctx context.Context, changes domain.SettingsChanges, resume bool) (int64, error) {
+func (m *machine) Configure(ctx context.Context, changes domain.SettingsChanges, resume *bool) (int64, error) {
 	current, err := m.ReadSnapshot(ctx, true)
 	if err != nil {
 		return 0, err
@@ -105,11 +105,11 @@ func (c *configuration) sameSettings() bool {
 }
 
 // Propose the lifecycle decision for a switch before validating the target.
-func configurationDecision(state domain.AgentState, resume bool) (domain.AgentState, domain.CommitPayload, error) {
+func configurationDecision(state domain.AgentState, resume *bool) (domain.AgentState, domain.CommitPayload, error) {
 	if len(state.PendingCalls) != 0 {
 		return state, nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot switch providers with pending tools")
 	}
-	if resume {
+	if state.ResumesAfter(resume) {
 		if !state.AtSafePoint().CanResume(domain.ResumeReasonUserRequest) {
 			return state, nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume from this execution position")
 		}

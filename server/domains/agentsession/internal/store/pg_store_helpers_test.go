@@ -113,12 +113,13 @@ func TestCompletionRestartSources(t *testing.T) {
 		{domain.ResumePayload{Reason: domain.ResumeReasonRecovery}, false},
 		{domain.DynamicEventObservedPayload{}, false},
 		{domain.AwaitTimedOutPayload{}, false},
+		{domain.ContinuationACPPayload{}, false},
 	} {
 		batch := []domain.CommitRecord{{CommitType: tc.payload.CommitType(), Payload: tc.payload}}
 		checkPrior := batchMayTransitionCompletion([]domain.CommitPayload{tc.payload})
-		_, restart, _ := classifyBatchCompletionTransition(batch)
-		if checkPrior != tc.restart || restart != tc.restart {
-			t.Errorf("%+v: check prior=%t restart=%t, want both %t", tc.payload, checkPrior, restart, tc.restart)
+		terminal, restart, _ := classifyBatchCompletionTransition(batch)
+		if checkPrior != tc.restart || restart != tc.restart || terminal != nil {
+			t.Errorf("%+v: check prior=%t restart=%t, want both %t without a result, got %+v", tc.payload, checkPrior, restart, tc.restart, terminal)
 		}
 	}
 }

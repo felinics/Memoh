@@ -30,6 +30,7 @@ const (
 	descRevertClock      = "Expected revert clock"
 	descMessageID        = "Idempotent message UUID"
 	descTurnClock        = "Expected turn clock (auto-fetched when omitted)"
+	descResume           = "Continue inference afterwards (true|false), or omit to keep the current execution intent"
 )
 
 // NewCommand builds the Kodex-aligned agent command group.
@@ -523,7 +524,7 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
 			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
-			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after applying settings (true|false)"},
+			{Name: flagResume, Type: clikit.FlagExplicitBool, Description: descResume},
 			{Name: "provider", Type: clikit.FlagString, Description: "LLM provider ID (llmp_...)"},
 			{Name: "acp-client", Type: clikit.FlagString, Description: "ACP client provider ID (llmp_...)"},
 			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
@@ -550,7 +551,6 @@ func configSetCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func buildChatConfig(inv *clikit.Invocation) (*agentsessionv1.ChatConfig, error) {
-	resume := inv.Bool(flagResume)
 	providerID, err := resolveProviderOrACPClient(inv)
 	if err != nil {
 		return nil, err
@@ -562,13 +562,22 @@ func buildChatConfig(inv *clikit.Invocation) (*agentsessionv1.ChatConfig, error)
 	cfg := &agentsessionv1.ChatConfig{
 		ProviderId:                providerID,
 		Model:                     strings.TrimSpace(inv.String("model")),
-		Resume:                    &resume,
+		Resume:                    explicitResume(inv),
 		ClearWorkspace:            inv.Bool("clear-workspace"),
 		ReplaceAcpConfigOverrides: inv.Bool("replace-acp-config"),
 		AcpConfigOverrides:        overrides,
 	}
 	applyOptionalChatConfigFlags(inv, cfg)
 	return cfg, nil
+}
+
+// Leave the choice unset when the flag is omitted. Only the worker sees the
+// state in which the command runs.
+func explicitResume(inv *clikit.Invocation) *bool {
+	if !inv.FlagSet(flagResume) {
+		return nil
+	}
+	return new(inv.Bool(flagResume))
 }
 
 func resolveProviderOrACPClient(inv *clikit.Invocation) (string, error) {
@@ -856,13 +865,12 @@ func compactCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
 			{Name: flagExpectedTurnClk, Type: clikit.FlagInt64, Description: descTurnClock},
-			{Name: flagResume, Type: clikit.FlagExplicitBool, Required: true, Description: "Resume inference after compaction (true|false)"},
+			{Name: flagResume, Type: clikit.FlagExplicitBool, Description: descResume},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			resume := inv.Bool(flagResume)
 			return submitControl(ctx, rt, inv, func(req *agentsessionv1.SubmitControlRequest) {
-				req.Action = &agentsessionv1.SubmitControlRequest_Compact{Compact: &agentsessionv1.ChatCompact{Resume: &resume}}
+				req.Action = &agentsessionv1.SubmitControlRequest_Compact{Compact: &agentsessionv1.ChatCompact{Resume: explicitResume(inv)}}
 			})
 		},
 	}

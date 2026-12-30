@@ -202,7 +202,7 @@ func catalog() []command {
 	provider, acpClient := clikit.FlagSpec{Name: providerFlag, ValueName: "ID"}, clikit.FlagSpec{Name: acpClientFlag, ValueName: "ID"}
 	acpConfig, replaceACP := clikit.FlagSpec{Name: acpConfigFlag, Type: clikit.FlagStringList, ValueName: keyValue}, clikit.FlagSpec{Name: replaceACPFlag, Type: clikit.FlagBool}
 	model, effort, tier := clikit.FlagSpec{Name: modelFlag, ValueName: "MODEL"}, clikit.FlagSpec{Name: "reasoning-effort", ValueName: "LEVEL"}, clikit.FlagSpec{Name: tierFlag, ValueName: "TIER"}
-	budget, resume := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}, clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false", Required: true}
+	budget, resume := clikit.FlagSpec{Name: "thinking-budget-tokens", Type: clikit.FlagInt32, ValueName: "N"}, clikit.FlagSpec{Name: "resume", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	message := clikit.FlagSpec{Name: messageFlag, Short: "m", ValueName: "TEXT"}
 	file := clikit.FlagSpec{Name: fileFlag, ValueName: "PATH"}
 	media, detail := clikit.FlagSpec{Name: mediaFlag, ValueName: "PATH"}, clikit.FlagSpec{Name: detailFlag, ValueName: "high|original"}

@@ -477,3 +477,17 @@ func TestValidateAndNormalizeCommitBatch(t *testing.T) {
 		t.Fatal("pointer-valued CompactionSwitchRepairPayload must be recognized as transparent")
 	}
 }
+
+func TestPreserveIntentFollowsReadiness(t *testing.T) {
+	t.Parallel()
+	for stage, ready := range map[domain.StateStage]bool{
+		domain.StateStageEmpty: false, domain.StateStageUserMessage: true, domain.StateStageAssistantCommentary: true, domain.StateStageAssistantFinal: false,
+		domain.StateStageToolPending: false, domain.StateStageAwaitPending: false, domain.StateStageToolCompleted: true, domain.StateStageResuming: true,
+		domain.StateStageCompacted: false, domain.StateStageCompletedSuccess: false, domain.StateStageCompletedFailure: false,
+	} {
+		state := domain.AgentState{Stage: stage}
+		if state.ResumesAfter(nil) != ready || !state.ResumesAfter(new(true)) || state.ResumesAfter(new(false)) {
+			t.Errorf("%s: preserve=%t, want %t without changing an explicit choice", stage, state.ResumesAfter(nil), ready)
+		}
+	}
+}

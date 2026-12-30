@@ -322,7 +322,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 	assertStep := func(t *testing.T, s, w *providerPGSession, models *providerModelStub, resume bool, source string) domain.CompactionHandoffPayload {
 		t.Helper()
 		before, calls := s.snapshot(), len(models.streamReqs)
-		idx, err := w.openProvider(models, nil).Compact(t.Context(), resume)
+		idx, err := w.openProvider(models, nil).Compact(t.Context(), new(resume))
 		after := s.snapshot()
 		if err != nil || idx != before.Session.HeadCommitIndex+1 || len(models.streamReqs) != calls {
 			t.Fatalf("compact: idx=%d head=%d calls=%d err=%v", idx, before.Session.HeadCommitIndex, len(models.streamReqs), err)
@@ -331,7 +331,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 		if resume != (after.State.Stage == domain.StateStageResuming && after.State.ResumeReason == domain.ResumeReasonUserRequest) || (!resume && after.State.Stage != domain.StateStageCompletedSuccess) {
 			t.Fatalf("unexpected state: %+v", after.State)
 		}
-		next, repErr := s.openProvider(models, nil).Compact(t.Context(), resume)
+		next, repErr := s.openProvider(models, nil).Compact(t.Context(), new(resume))
 		requirePrecondition(t, repErr, public.CodeInvalidInput)
 		if next != 0 || len(models.streamReqs) != calls {
 			t.Fatalf("repeat mutated state: idx=%d calls=%d", next, len(models.streamReqs))
@@ -349,7 +349,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 			models := s.newModelStub(256000)
 			models.profile.Compaction.Mode = llm.CompactionStrategyDisabled
 			before := s.snapshot()
-			idx, err := s.openProvider(models, nil).Compact(t.Context(), tc.resume)
+			idx, err := s.openProvider(models, nil).Compact(t.Context(), new(tc.resume))
 			requirePrecondition(t, err, public.CodeInvalidInput)
 			if idx != 0 || len(models.streamReqs) != 0 {
 				t.Fatalf("empty compact side effects: idx=%d calls=%d", idx, len(models.streamReqs))
@@ -405,7 +405,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 					cancel()
 					return domain.AgentContextPrefix{}, ctx.Err()
 				}
-			}).Compact(ctx, true)
+			}).Compact(ctx, new(true))
 			if fail == 0 {
 				requirePrecondition(t, err, llm.CodeContextWindowExceeded)
 			} else if (fail == 1 && (!errors.Is(err, depErr) || hasErrCode(err, public.CodeInvalidInput))) || (fail == 2 && !errors.Is(err, context.Canceled)) {
@@ -430,7 +430,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 		s.appendParts(domain.CompletedSuccessPayload{})
 		s.appendParts(live)
 		before, models := s.snapshot(), s.newModelStub(256000, assistantStopTurn("done", llm.MessagePhaseFinal, "answer", llm.Usage{}))
-		if idx, err := s.openProvider(models, nil).Compact(t.Context(), true); idx != 0 || err == nil || len(models.streamReqs) != 0 {
+		if idx, err := s.openProvider(models, nil).Compact(t.Context(), new(true)); idx != 0 || err == nil || len(models.streamReqs) != 0 {
 			t.Fatalf("missing resolver side effects: idx=%d err=%v", idx, err)
 		}
 		assertUnchanged(t, before, s.snapshot())
@@ -450,7 +450,7 @@ func TestLocalCompactionInvariants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		idx, err := m.Compact(t.Context(), true)
+		idx, err := m.Compact(t.Context(), new(true))
 		if err != nil || idx != before.Session.HeadCommitIndex+1 || batches != 1 || seal != 0 || closed != 0 || len(models.streamReqs) != 0 {
 			t.Fatalf("media compact: idx=%d batches=%d sealed=%d closed=%d err=%v", idx, batches, seal, closed, err)
 		}
@@ -690,7 +690,7 @@ func TestUpstreamOverflowShrinkAndDisconnect(t *testing.T) {
 		s.appendParts(domain.AssistantFinalPayload{Parts: userInput(strings.Repeat("a", 4000)).Parts}, domain.CompletedSuccessPayload{})
 		s.appendParts(userInput(active))
 		models := s.newModelStub(256000, overflowTurn(llm.ProtocolResponses), assistantStopTurn("ok", llm.MessagePhaseFinal, "recovered", llm.Usage{}))
-		cpIdx, err := s.openProvider(models, nil).Compact(t.Context(), true)
+		cpIdx, err := s.openProvider(models, nil).Compact(t.Context(), new(true))
 		if err != nil || cpIdx == 0 {
 			t.Fatalf("initial compact: idx=%d err=%v", cpIdx, err)
 		}
@@ -715,7 +715,7 @@ func TestUpstreamOverflowShrinkAndDisconnect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.readGroup(prov.Compact(t.Context(), true))
+		s.readGroup(prov.Compact(t.Context(), new(true)))
 		before := s.snapshot()
 		idx, err := prov.RequestLLM(t.Context(), nil)
 		after := assertOverflowSettled(t, s, models, before, idx, err)
@@ -866,7 +866,7 @@ func TestLegacyAskSwitch(t *testing.T) {
 			s.appendParts(domain.ContinuationACPPayload{ProviderID: s.settings.ProviderID, ExternalSessionID: "device-cursor", Cwd: s.settings.Cwd}, domain.ProgressNotePayload{Message: "after-ask"})
 			before := s.snapshot()
 			models, changes := s.responsesTarget(llm.CompactionStrategyDisabled)
-			idx, err := s.openProvider(models, nil).Configure(t.Context(), changes, true)
+			idx, err := s.openProvider(models, nil).Configure(t.Context(), changes, new(true))
 			if !prior {
 				requirePrecondition(t, err, public.CodeInvalidPayload)
 				if idx != 0 || len(models.streamReqs) != 0 {
@@ -905,7 +905,7 @@ func TestConfigureHTTPSwitchFirstRequest(t *testing.T) {
 			if tc.fail {
 				s.appendParts(domain.CompletedFailurePayload{Kind: domain.FailureKindFailed})
 			}
-			idx, err := s.openProvider(models, nil).Configure(t.Context(), changes, tc.resume)
+			idx, err := s.openProvider(models, nil).Configure(t.Context(), changes, new(tc.resume))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -944,7 +944,7 @@ func TestConfigureHTTPSwitchFirstRequest(t *testing.T) {
 		s.readGroup(s.openProvider(s.newModelStub(256000, first), nil).RequestLLM(t.Context(), nil))
 		s.appendParts(userInput("next-question"))
 		models := s.newModelStub(256000)
-		idx, err := s.openProvider(models, nil).Configure(t.Context(), domain.SettingsChanges{Model: &s.settings.Model}, true)
+		idx, err := s.openProvider(models, nil).Configure(t.Context(), domain.SettingsChanges{Model: &s.settings.Model}, new(true))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -983,7 +983,7 @@ func TestConfigureACPSwitchAndConcurrency(t *testing.T) {
 		gate := &beforeAppend{TenantTransactor: s.pool, inject: inject}
 		w := *s
 		w.pool, w.cache = gate, true
-		idx, err := w.openProvider(models, nil).Configure(t.Context(), changes, true)
+		idx, err := w.openProvider(models, nil).Configure(t.Context(), changes, new(true))
 		if err != nil || gate.attempts != drifts+1 || idx != beforeHead+int64(gate.attempts) {
 			t.Fatalf("configure idx=%d head=%d attempts=%d err=%v", idx, beforeHead, gate.attempts, err)
 		}
@@ -1060,7 +1060,7 @@ func TestConfigureACPSwitchAndConcurrency(t *testing.T) {
 					injected = s.appendParts(domain.ProgressNotePayload{Message: strings.Repeat("x", 1200000)})
 				}
 			}}
-			idx, err := w.openProvider(models, nil).Configure(t.Context(), changes, true)
+			idx, err := w.openProvider(models, nil).Configure(t.Context(), changes, new(true))
 			if steer && !hasErrCode(err, public.CodeClockConflict) {
 				t.Fatalf("expected conflict, got %v", err)
 			} else if !steer {
@@ -1108,7 +1108,7 @@ func TestManualWindowConcurrentDrift(t *testing.T) {
 			}}
 			w := *s
 			w.pool = gate
-			idx, err := w.openProvider(models, nil).Compact(t.Context(), true)
+			idx, err := w.openProvider(models, nil).Compact(t.Context(), new(true))
 			if len(models.streamReqs) != 0 || len(models.boundModels) != 1 {
 				t.Fatal("concurrent changes must not dispatch or rebind")
 			}

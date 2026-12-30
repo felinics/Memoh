@@ -86,7 +86,7 @@ func TestRejectedProgressDoesNotSuppressRecovery(t *testing.T) {
 	if err := json.Unmarshal([]byte(progress.Payload), &in); err != nil || !worker.staleCommand(progress, in) {
 		t.Fatalf("expected stale progress: %v", err)
 	}
-	if code, join := staleReceipt(*in.Command, nil); code != public.CodeClockConflict || join {
+	if code, join := staleReceipt(nil); code != public.CodeClockConflict || join {
 		t.Fatal("uncommitted progress must be rejected on its own stream")
 	}
 	for _, tc := range []struct {

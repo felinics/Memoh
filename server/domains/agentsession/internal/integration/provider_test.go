@@ -554,7 +554,7 @@ func TestAgentCoreManualCompactionRejectionLeavesControlUnsettled(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		index, compactErr := manual.Compact(t.Context(), false)
+		index, compactErr := manual.Compact(t.Context(), new(false))
 		ae, ok := errors.AsType[*apperr.Error](compactErr)
 		if index != 0 || !ok || ae.Kind != kind || ae.Code != code || tx.writes != 0 || len(models.streamReqs) != wantStreams {
 			t.Fatalf("manual compaction: index=%d err=%v writes=%d streams=%d; want %s/%s without writes or dispatch", index, compactErr, tx.writes, len(models.streamReqs), kind, code)
@@ -762,7 +762,7 @@ func TestAgentCoreProviderGeminiInteractionsTurn(t *testing.T) {
 	}
 
 	// Local compaction closes the continuation without another billed request.
-	st3, g3 := sess.readGroup(prov.Compact(ctx, false))
+	st3, g3 := sess.readGroup(prov.Compact(ctx, new(false)))
 	if st3.Stage != domain.StateStageCompletedSuccess {
 		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
 	}
@@ -938,7 +938,7 @@ func TestAgentCoreProviderDisabledAutoAndSummaryModel(t *testing.T) {
 		t.Fatalf("post-overflow stage = %s, want %s", st.Stage, domain.StateStageCompletedFailure)
 	}
 
-	st3, g3 := sess.readGroup(prov.Compact(ctx, false))
+	st3, g3 := sess.readGroup(prov.Compact(ctx, new(false)))
 	if st3.Stage != domain.StateStageCompletedSuccess {
 		t.Fatalf("post-compact stage = %s, want %s", st3.Stage, domain.StateStageCompletedSuccess)
 	}

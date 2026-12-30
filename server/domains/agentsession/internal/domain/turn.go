@@ -29,7 +29,8 @@ type LlmTurn interface {
 	// RequestLLM performs one inference step. Only provisional deltas reach onDelta.
 	RequestLLM(ctx context.Context, onDelta DeltaHandler) (int64, error)
 	// Compact replaces the replay window and commits Resume or Completed.Success.
-	Compact(ctx context.Context, resume bool) (int64, error)
+	// A nil resume keeps the execution intent of the state being compacted.
+	Compact(ctx context.Context, resume *bool) (int64, error)
 	// CompleteToolCall settles an exact persisted invocation and records its result.
 	CompleteToolCall(ctx context.Context, expected PendingToolCall, result ToolResult) (int64, error)
 	// ClearPending cancels all remaining invocations, including asynchronous waits.

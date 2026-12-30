@@ -480,7 +480,7 @@ func TestProviderMigrationAllProtocolPairs(t *testing.T) {
 					} else {
 						appendMigrationToolTurn(s, src, "cid_tok", "arg_tok", "res_tok", src.protocol == llm.ProtocolMessages)
 					}
-					if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+					if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 						t.Fatalf("configure %s -> %s (%s): %v", src.name, dst.name, mode, err)
 					}
 					state, req := rig.requestAfterReopen(t, s, resolver, nil)
@@ -512,11 +512,11 @@ func TestProviderMigrationMultiHopChain(t *testing.T) {
 		q := fmt.Sprintf("hop-%d-q", i)
 		s.appendParts(userInput(q))
 		markers = append(markers, q)
-		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 			t.Fatalf("hop %d (%s): %v", i, dst.name, err)
 		}
 		if i == 3 {
-			if _, err := rig.openMachine(s, resolver, nil).Compact(t.Context(), true); err != nil {
+			if _, err := rig.openMachine(s, resolver, nil).Compact(t.Context(), new(true)); err != nil {
 				t.Fatalf("hop %d compact: %v", i, err)
 			}
 		}
@@ -670,7 +670,7 @@ func TestProviderMigrationMultimodalCompatibility(t *testing.T) {
 				}
 				rig.clearRequests()
 				before := s.snapshot()
-				idx, err := rig.openMachine(s, resolver, resolveMedia).Configure(t.Context(), dst.changes(), true)
+				idx, err := rig.openMachine(s, resolver, resolveMedia).Configure(t.Context(), dst.changes(), new(true))
 				if preSupported && len(expectedKeys) > 0 && (calls == 0 || (postSupported && calls != 1)) {
 					t.Fatalf("configuration media lookups = %d (pre=%t post=%t)", calls, preSupported, postSupported)
 				}
@@ -730,11 +730,11 @@ func TestProviderMigrationMultimodalCompatibility(t *testing.T) {
 			}
 			return map[string]string{part.StorageKey: signedPNG}, nil
 		}
-		if _, err := rig.openMachine(s, resolver, resolveMedia).Configure(t.Context(), dst.changes(), true); err != nil {
+		if _, err := rig.openMachine(s, resolver, resolveMedia).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 			t.Fatalf("configure before drift: %v", err)
 		}
 		s.appendParts(userInput("after_drift_tok"))
-		if _, err := rig.openMachine(s, resolver, resolveMedia).Compact(t.Context(), true); err != nil {
+		if _, err := rig.openMachine(s, resolver, resolveMedia).Compact(t.Context(), new(true)); err != nil {
 			t.Fatalf("compact before drift: %v", err)
 		}
 		drifted := dst
@@ -776,7 +776,7 @@ func TestProviderMigrationThinkingAndCiphertext(t *testing.T) {
 			s.t = t
 			if tc.commentary {
 				s.appendParts(domain.AssistantCommentaryPayload{Parts: userInput("note_tok").Parts}, domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, AbortReason: domain.AbortReasonUpstreamFailed, Message: "boom"}, src.requestLog())
-				if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), domain.SettingsChanges{ThinkingBudgetTokens: new(4096)}, true); err != nil {
+				if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), domain.SettingsChanges{ThinkingBudgetTokens: new(4096)}, new(true)); err != nil {
 					t.Fatalf("toggle thinking: %v", err)
 				}
 				s.appendParts(domain.ResumePayload{})
@@ -785,7 +785,7 @@ func TestProviderMigrationThinkingAndCiphertext(t *testing.T) {
 				appendMigrationToolTurn(s, on, fmt.Sprintf("cid_%d", i), fmt.Sprintf("arg_%d", i), fmt.Sprintf("res_%d", i), tc.signedFirst && i == 0)
 			}
 			if !tc.signedFirst && !tc.commentary {
-				if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), domain.SettingsChanges{ThinkingBudgetTokens: new(4096)}, true); err != nil {
+				if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), domain.SettingsChanges{ThinkingBudgetTokens: new(4096)}, new(true)); err != nil {
 					t.Fatalf("toggle thinking: %v", err)
 				}
 			}
@@ -834,7 +834,7 @@ func TestProviderMigrationThinkingAndCiphertext(t *testing.T) {
 		s.appendParts(domain.ContinuationInvalidPayload{PortableThrough: reasonIdx, Reason: "rejected ciphertext"})
 		s.appendParts(userInput("after_tok"))
 		for _, dst := range []migrationTarget{ds, openai} {
-			if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+			if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 				t.Fatalf("switch to %s: %v", dst.name, err)
 			}
 		}
@@ -855,7 +855,7 @@ func TestProviderMigrationWindowShrinkAndAtomicity(t *testing.T) {
 		s := rig.seedSession(src, userInput("continue_tok"))
 		appendClosedAnswer(s, src, strings.Repeat("archived detail ", 80000))
 		s.appendParts(userInput("active_tok"))
-		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 			t.Fatalf("shrink switch failed: %v", err)
 		}
 		_, req := rig.requestAfterReopen(t, s, resolver, nil)
@@ -867,7 +867,7 @@ func TestProviderMigrationWindowShrinkAndAtomicity(t *testing.T) {
 		s := rig.seedSession(src, userInput("anchor_head_"+strings.Repeat("k", 200000)+"_anchor_tail"))
 		appendClosedAnswer(s, src, "done_tok")
 		s.appendParts(userInput("active_head_" + strings.Repeat("w", 700000) + "_active_tail"))
-		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+		if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 			t.Fatalf("anchor drop switch failed: %v", err)
 		}
 		_, req := rig.requestAfterReopen(t, s, resolver, nil)
@@ -905,7 +905,7 @@ func TestProviderMigrationWindowShrinkAndAtomicity(t *testing.T) {
 			res.bindErr = tc.bindErr
 			rig.clearRequests()
 			before := s.snapshot()
-			idx, err := rig.openMachine(s, res, resolveMedia).Configure(t.Context(), target.changes(), true)
+			idx, err := rig.openMachine(s, res, resolveMedia).Configure(t.Context(), target.changes(), new(true))
 			rig.assertAtomicReject(t, s, before, idx, err, tc.wantCode)
 			if calls != 0 {
 				t.Fatalf("expected zero ResolveMedia calls, got %d", calls)
@@ -936,13 +936,13 @@ func TestProviderMigrationLegacyCheckpoints(t *testing.T) {
 			s := rig.seedSession(src, userInput("legacy question"))
 			s.t = t
 			s.appendParts(cp.payload)
-			if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), true); err != nil {
+			if _, err := rig.openMachine(s, resolver, nil).Configure(t.Context(), dst.changes(), new(true)); err != nil {
 				t.Fatalf("configure %s -> %s: %v", cp.name, dst.name, err)
 			}
 			_, req := rig.requestAfterReopen(t, s, resolver, nil)
 			requireOrderedMarkers(t, assertValidWirePayload(t, dst, req), cp.markers...)
 			s.appendParts(userInput("after migration"))
-			cIdx, err := rig.openMachine(s, resolver, nil).Compact(t.Context(), true)
+			cIdx, err := rig.openMachine(s, resolver, nil).Compact(t.Context(), new(true))
 			if err != nil {
 				t.Fatalf("compact %s -> %s: %v", cp.name, dst.name, err)
 			}

@@ -21,6 +21,14 @@ import (
 // must not inherit the outcome of the preceding conversation turn.
 var errCommandDone = errors.New("chat: standalone command settled")
 
+// controlDecision is what one command committed. The live path and receipt
+// recovery both read it from history, so a lost reply cannot change whether
+// the command joined the turn.
+type controlDecision struct {
+	code string // Set only if the command was rejected.
+	join bool   // The committed group continues inference.
+}
+
 type controlOutcome struct {
 	join           bool
 	clearsRecovery bool
@@ -39,11 +47,22 @@ func askWriteError(err error) error {
 	return err
 }
 
-func controlRejection(decision *domain.CommitRecord) string {
-	rejection, _ := decision.Payload.(domain.DiagnosticLogPayload)
-	return rejection.Code
+func decideControl(group []domain.CommitRecord) controlDecision {
+	var decision controlDecision
+	for _, record := range group {
+		switch payload := record.Payload.(type) {
+		case domain.DiagnosticLogPayload:
+			decision.code = payload.Code
+		case domain.ResumePayload:
+			decision.join = true
+		default:
+		}
+	}
+	return decision
 }
 
+// joinsTurn checks only for an explicit request to resume before execution.
+// After commit, controlDecision.join also accounts for an omitted resume flag.
 func joinsTurn(cmd turncontrol.Command) bool {
 	return cmd.Kind == turncontrol.CommandResume || cmd.Resume != nil && *cmd.Resume
 }
@@ -75,12 +94,11 @@ func (t *turn) reacquiredClientClock(active *store.InternalTurnTarget, expected 
 		active.OriginTurnClock <= expected && expected <= t.baseline.TurnClock && t.baseline.TurnClock < active.TurnClock
 }
 
-func staleReceipt(cmd turncontrol.Command, decision *domain.CommitRecord) (string, bool) {
+func staleReceipt(decision *controlDecision) (string, bool) {
 	if decision == nil {
 		return public.CodeClockConflict, false
 	}
-	code := controlRejection(decision)
-	return code, code == "" && joinsTurn(cmd)
+	return decision.code, decision.join
 }
 
 func (t *turn) consume(ctx context.Context, machine domain.AgentStateMachine, c store.TurnControl, state domain.AgentState) error {
@@ -109,7 +127,7 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 			}
 			return handoff{err}
 		}
-		code, join := staleReceipt(*in.Command, decision)
+		code, join := staleReceipt(decision)
 		return t.receipt(ctx, c, code, join)
 	}
 	outcome, err := t.applyControl(ctx, c, in)
@@ -308,13 +326,8 @@ func (t *turn) applyControl(ctx context.Context, c store.TurnControl, in turncon
 	if cmd.Kind == turncontrol.CommandProgress {
 		return controlOutcome{}, t.appendProgress(ctx, id, in)
 	}
-	if err := t.modelCommand(ctx, c, in); err != nil {
-		return controlOutcome{}, err
-	}
-	return controlOutcome{
-		join:           joinsTurn(cmd),
-		clearsRecovery: joinsTurn(cmd),
-	}, nil
+	join, err := t.modelCommand(ctx, c, in)
+	return controlOutcome{join: join, clearsRecovery: join}, err
 }
 
 // A non-joining command never authorizes inference, even at a resumable head.
@@ -374,52 +387,80 @@ func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, jo
 	return t.consumeReceipt(ctx, c, code)
 }
 
-func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*domain.CommitRecord, bool, error) {
+// findControl returns nil if the command has not committed.
+func (t *turn) findControl(ctx context.Context, r db.Reader, id, kind string) (*controlDecision, error) {
 	current := t.session
-	decision, found, err := t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ControlSourceID(id))
-	if err != nil || found || kind != turncontrol.CommandProgress {
-		return decision, found, err
+	receipt, found, err := t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ControlSourceID(id))
+	if err == nil && !found && kind == turncontrol.CommandProgress {
+		receipt, found, err = t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ProgressSourceID(id))
 	}
-	return t.store.FindInput(ctx, r, current.TenantID, current.ID, domain.ProgressSourceID(id))
+	if err != nil || !found {
+		return nil, err
+	}
+	return t.readDecision(ctx, r, receipt.CommitIndex)
 }
 
-func (t *turn) readControl(ctx context.Context, id string, in turncontrol.Input) (*domain.CommitRecord, error) {
-	var decision *domain.CommitRecord
+func (t *turn) readDecision(ctx context.Context, r db.Reader, index int64) (*controlDecision, error) {
+	group, err := t.store.GetCommitExact(ctx, r, store.GetCommitExactParams{
+		TenantID: t.session.TenantID, SessionID: t.session.ID, CommitIndex: index,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return new(decideControl(group)), nil
+}
+
+func (t *turn) readControl(ctx context.Context, id string, in turncontrol.Input) (*controlDecision, error) {
+	var decision *controlDecision
 	read := func(ctx context.Context, r db.Reader) error {
 		var err error
-		decision, _, err = t.findControl(ctx, r, id, in.Command.Kind)
+		decision, err = t.findControl(ctx, r, id, in.Command.Kind)
 		return err
 	}
 	var err error
-	switch {
-	case in.ManagedRevertClock != nil:
+	if in.ManagedRevertClock != nil {
 		err = t.lockedInput(ctx, in, func(c context.Context, tx db.Tx, _ domain.Session) error {
 			return read(c, tx)
 		})
-	case in.Command.Kind == turncontrol.CommandProgress:
+	} else {
 		err = t.pool.WithinTenantRead(ctx, t.session.TenantID, read)
-	default:
-		err = db.SingleTenantRead(ctx, t.pool, t.session.TenantID, read)
 	}
 	return decision, err
 }
 
-func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncontrol.Input) error {
+// modelCommand applies the command at most once and reports whether the turn
+// continues with it.
+func (t *turn) modelCommand(ctx context.Context, c store.TurnControl, in turncontrol.Input) (bool, error) {
 	cmd := *in.Command
 	decision, err := t.readControl(ctx, c.MessageID, in)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if decision != nil {
-		if code := controlRejection(decision); code != "" {
-			return apperr.New(apperr.KindPrecondition, code, "chat control was rejected")
+		if decision.code != "" {
+			return false, apperr.New(apperr.KindPrecondition, decision.code, "chat control was rejected")
 		}
-		return nil
+		return decision.join, nil
 	}
 	machine, err := t.machine(domain.ControlSourceID(c.MessageID))
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = t.applyModelControl(ctx, machine, cmd)
-	return err
+	index, err := t.applyModelControl(ctx, machine, cmd)
+	if err != nil {
+		return false, err
+	}
+	if cmd.Kind == turncontrol.CommandResume {
+		// A matching Resume can already be open, leaving nothing to commit.
+		return true, nil
+	}
+	if err = db.SingleTenantRead(ctx, t.pool, t.session.TenantID, func(ctx context.Context, r db.Reader) error {
+		var readErr error
+		decision, readErr = t.readDecision(ctx, r, index)
+		return readErr
+	}); err != nil {
+		// The command has taken effect. Leave its receipt to the next owner.
+		return false, handoff{err}
+	}
+	return decision.join, nil
 }

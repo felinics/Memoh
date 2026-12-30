@@ -75,7 +75,7 @@ func (r *Provider) tryRequestACP(ctx context.Context, onDelta domain.DeltaHandle
 	return true, idx, err
 }
 
-func (r *Provider) tryCompactACP(ctx context.Context, resume bool) (bool, int64, error) {
+func (r *Provider) tryCompactACP(ctx context.Context, resume *bool) (bool, int64, error) {
 	r.InvalidateCache()
 	current, err := r.ReadSnapshot(ctx, true)
 	if err != nil {
@@ -94,8 +94,8 @@ func (r *Provider) tryCompactACP(ctx context.Context, resume bool) (bool, int64,
 	return true, idx, err
 }
 
-func (r *Provider) compactACP(ctx context.Context, current *agentcore.Snapshot, resume bool) (int64, error) {
-	decision, err := acpCompactDecision(current.State, resume)
+func (r *Provider) compactACP(ctx context.Context, current *agentcore.Snapshot, resume *bool) (int64, error) {
+	decision, err := compactDecision(current.State, resume)
 	if err != nil {
 		return 0, err
 	}
@@ -119,17 +119,6 @@ func (r *Provider) compactACP(ctx context.Context, current *agentcore.Snapshot, 
 	}, decision)
 	r.InvalidateCache()
 	return current.Append(ctx, commitInputs(payloads), nil)
-}
-
-func acpCompactDecision(state domain.AgentState, resume bool) (domain.CommitPayload, error) {
-	if !resume {
-		return domain.CompletedSuccessPayload{}, nil
-	}
-	reason := domain.MergeResumeReason(state.ResumeReason, domain.ResumeReasonUserRequest)
-	if !state.AtSafePoint().CanResume(reason) {
-		return nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume after compaction at this execution position")
-	}
-	return domain.ResumePayload{Reason: reason}, nil
 }
 
 func (r *Provider) runACPCompactCommand(ctx context.Context, current *agentcore.Snapshot, externalSessionID string) (string, error) {

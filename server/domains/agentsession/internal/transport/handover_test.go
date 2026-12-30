@@ -217,35 +217,41 @@ func TestChatCommandRequiresActionAndValidProvider(t *testing.T) {
 	_ = apperrtest.RequireViolation(t, err, fieldProviderID, apperr.ViolationInvalidFormat)
 }
 
-func TestChatCommandRequiresExplicitResume(t *testing.T) {
+func TestChatCommandPreservesIntent(t *testing.T) {
 	t.Parallel()
 	id := llm.NewProviderID()
 	cfg := &agentsessionv1.ChatConfig{
 		ProviderId: id.String(), ServiceTier: new("default"), ReasoningEffort: new("high"),
 	}
 	req := &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Config{Config: cfg}}
-	_, err := chatCommand(req)
-	_ = apperrtest.RequireViolation(t, err, "config.resume", apperr.ViolationRequired)
-	cfg.Resume = new(false)
-	cmd, err := chatCommand(req)
-	config, ok := cmd.(*op.ConfigCommand)
-	if err != nil || !ok || config.Resume || config.ProviderID != id || config.ReasoningEffort != llm.ReasoningEffortHigh ||
-		config.ServiceTier == nil || *config.ServiceTier != llm.ServiceTierDefault {
-		t.Fatalf("config: %+v, %v", cmd, err)
+	for _, resume := range []*bool{nil, new(false), new(true)} {
+		cfg.Resume = resume
+		cmd, err := chatCommand(req)
+		config, ok := cmd.(*op.ConfigCommand)
+		if err != nil || !ok || !reflect.DeepEqual(config.Resume, resume) || config.ProviderID != id || config.ReasoningEffort != llm.ReasoningEffortHigh ||
+			config.ServiceTier == nil || *config.ServiceTier != llm.ServiceTierDefault {
+			t.Fatalf("config: %+v, %v", cmd, err)
+		}
 	}
 	cfg.ProviderId = "invalid"
-	_, err = chatCommand(req)
+	_, err := chatCommand(req)
 	_ = apperrtest.RequireViolation(t, err, fieldProviderID, apperr.ViolationInvalidFormat)
+	req.Action = &agentsessionv1.SubmitControlRequest_Config{}
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "action", apperr.ViolationRequired)
 
 	compact := &agentsessionv1.ChatCompact{}
 	req.Action = &agentsessionv1.SubmitControlRequest_Compact{Compact: compact}
-	_, err = chatCommand(req)
-	_ = apperrtest.RequireViolation(t, err, "compact.resume", apperr.ViolationRequired)
-	compact.Resume = new(false)
-	cmd, err = chatCommand(req)
-	if c, ok := cmd.(*op.CompactCommand); err != nil || !ok || c.Resume {
-		t.Fatalf("compact: %+v, %v", cmd, err)
+	for _, resume := range []*bool{nil, new(false), new(true)} {
+		compact.Resume = resume
+		cmd, compactErr := chatCommand(req)
+		if c, ok := cmd.(*op.CompactCommand); compactErr != nil || !ok || !reflect.DeepEqual(c.Resume, resume) {
+			t.Fatalf("compact: %+v, %v", cmd, compactErr)
+		}
 	}
+	req.Action = &agentsessionv1.SubmitControlRequest_Compact{}
+	_, err = chatCommand(req)
+	_ = apperrtest.RequireViolation(t, err, "action", apperr.ViolationRequired)
 }
 
 func TestWatchTurnSettlement(t *testing.T) {
@@ -429,11 +435,11 @@ func TestSubmitControlPreservesUserActions(t *testing.T) {
 		},
 		{
 			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Compact{Compact: &agentsessionv1.ChatCompact{Resume: new(true)}}},
-			want: &op.CompactCommand{Resume: true},
+			want: &op.CompactCommand{Resume: new(true)},
 		},
 		{
 			req:  &agentsessionv1.SubmitControlRequest{Action: &agentsessionv1.SubmitControlRequest_Config{Config: cfg}},
-			want: &op.ConfigCommand{Model: "next", ThinkingBudgetTokens: new(1024), ServiceTier: new(llm.ServiceTierDefault), Resume: false},
+			want: &op.ConfigCommand{Model: "next", ThinkingBudgetTokens: new(1024), ServiceTier: new(llm.ServiceTierDefault), Resume: new(false)},
 		},
 	} {
 		req := tc.req

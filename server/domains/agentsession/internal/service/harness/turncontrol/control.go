@@ -40,7 +40,7 @@ type Input struct {
 }
 
 // Command is the Redis receipt format. Retries compare the encoded bytes,
-// including field order and the presence of an explicit false resume flag.
+// including field order. An absent, true and false resume are distinct intents.
 type Command struct {
 	CreateAsk                 *op.CreateAskCommand `json:"create_ask,omitzero"`
 	Kind                      string               `json:"kind"`
@@ -85,7 +85,7 @@ func NewCommand(action op.Command) (Command, error) {
 			return Command{
 				Kind: CommandConfig, ProviderID: c.ProviderID, Model: c.Model,
 				ReasoningEffort: c.ReasoningEffort, ThinkingBudgetTokens: c.ThinkingBudgetTokens,
-				ServiceTier: c.ServiceTier, Resume: new(c.Resume),
+				ServiceTier: c.ServiceTier, Resume: c.Resume,
 				WorkspaceID: c.WorkspaceID, WorkingDirectory: c.WorkingDirectory, ClearWorkspace: c.ClearWorkspace,
 				ACPConfigOverrides:        maps.Clone(c.ACPConfigOverrides),
 				ReplaceACPConfigOverrides: c.ReplaceACPConfigOverrides,
@@ -93,7 +93,7 @@ func NewCommand(action op.Command) (Command, error) {
 		}
 	case *op.CompactCommand:
 		if c != nil {
-			return Command{Kind: CommandCompact, Resume: new(c.Resume)}, nil
+			return Command{Kind: CommandCompact, Resume: c.Resume}, nil
 		}
 	case *op.ResumeCommand:
 		if c != nil {
@@ -118,11 +118,7 @@ func validateFields(cmd Command) error {
 	if (cmd.CreateAsk != nil) != (cmd.Kind == CommandCreateAsk) {
 		return Invalid("action", apperr.ViolationConflict, "ask fields do not match the action")
 	}
-	if cmd.Kind == CommandConfig || cmd.Kind == CommandCompact {
-		if cmd.Resume == nil {
-			return Invalid(CommandResume, apperr.ViolationRequired, "specify whether to resume after the operation")
-		}
-	} else if cmd.Resume != nil {
+	if cmd.Resume != nil && cmd.Kind != CommandConfig && cmd.Kind != CommandCompact {
 		return Invalid(CommandResume, apperr.ViolationNotAllowed, "only config and compact accept a resume flag")
 	}
 	if hasSettings(cmd) && cmd.Kind != CommandConfig || cmd.Text != "" && cmd.Kind != CommandProgress {

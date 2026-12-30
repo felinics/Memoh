@@ -138,6 +138,16 @@ func (s AgentState) CanRequestLLM() bool {
 	}
 }
 
+// ResumesAfter resolves whether inference continues once a control has been
+// applied to this state. A nil choice keeps the current execution intent:
+// inference-ready work continues and any other position stays where it is.
+func (s AgentState) ResumesAfter(choice *bool) bool {
+	if choice != nil {
+		return *choice
+	}
+	return s.CanRequestLLM()
+}
+
 // CanResume reports whether an explicit Resume control with reason may continue from this state.
 // Only inference-ready states, ToolPending, and terminal Completed states accept Resume;
 // AwaitPending must settle first, and recovery never retries terminal Completed states.

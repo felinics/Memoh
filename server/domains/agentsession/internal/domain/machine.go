@@ -17,7 +17,8 @@ type AgentStateMachine interface {
 	// Unchanged intent or a wait-only batch returns the head without appending.
 	Resume(ctx context.Context, reason ResumeReason) (int64, error)
 	// Configure merges changes into the latest snapshot before selecting a replay strategy.
-	Configure(ctx context.Context, changes SettingsChanges, resume bool) (int64, error)
+	// A nil resume keeps the execution intent of that same snapshot.
+	Configure(ctx context.Context, changes SettingsChanges, resume *bool) (int64, error)
 }
 
 // SettingsChanges preserves omitted options on the same target. Switching

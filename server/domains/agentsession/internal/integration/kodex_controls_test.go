@@ -401,7 +401,7 @@ func TestNonTerminalIdleSessionsIsolateProgressAndConfigFalse(t *testing.T) {
 	cfgSame := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: toolCompletedConv.String(), MessageID: cfgSame,
-		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local", Resume: false},
+		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local", Resume: new(false)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -421,7 +421,7 @@ func TestNonTerminalIdleSessionsIsolateProgressAndConfigFalse(t *testing.T) {
 	cfgSwitch := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: toolCompletedConv.String(), MessageID: cfgSwitch,
-		ExpectedTurnClock: stA.TurnClock, Action: &op.ConfigCommand{Model: "local-v2", Resume: false},
+		ExpectedTurnClock: stA.TurnClock, Action: &op.ConfigCommand{Model: "local-v2", Resume: new(false)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -462,7 +462,7 @@ func TestNonTerminalIdleSessionsIsolateProgressAndConfigFalse(t *testing.T) {
 	cfgAwait := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: awaitConv.String(), MessageID: cfgAwait,
-		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local-v2", Resume: false},
+		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local-v2", Resume: new(false)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -529,7 +529,7 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	sameCfgID := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: sameCfgID,
-		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local", Resume: false},
+		ExpectedTurnClock: 1, Action: &op.ConfigCommand{Model: "local", Resume: new(false)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -556,7 +556,7 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	cfgResumeID := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: cfgResumeID,
-		ExpectedTurnClock: st.TurnClock, Action: &op.ConfigCommand{Model: "local-v2", Resume: true},
+		ExpectedTurnClock: st.TurnClock, Action: &op.ConfigCommand{Model: "local-v2", Resume: new(true)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -571,7 +571,7 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	compactFalseID := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: compactFalseID,
-		ExpectedTurnClock: st.TurnClock, Action: &op.CompactCommand{Resume: false},
+		ExpectedTurnClock: st.TurnClock, Action: &op.CompactCommand{Resume: new(false)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}
@@ -602,7 +602,7 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	compactTrueID := uuid.NewV7().String()
 	if _, subErr := chat.SubmitControl(run, op.Submission{
 		TenantID: tenant, ActorID: actor, ConversationID: convID, MessageID: compactTrueID,
-		ExpectedTurnClock: st.TurnClock, Action: &op.CompactCommand{Resume: true},
+		ExpectedTurnClock: st.TurnClock, Action: &op.CompactCommand{Resume: new(true)},
 	}); subErr != nil {
 		t.Fatal(subErr)
 	}

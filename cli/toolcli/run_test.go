@@ -2,6 +2,7 @@ package toolcli_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"uuid"
@@ -357,5 +358,25 @@ func TestManagedHintsDoNotRestrictRegularShellCommands(t *testing.T) {
 	}
 	if strings.Contains(toolcli.AskHint, "Only if memoh tool list") {
 		t.Fatalf("AskHint must not include redundant conditional gating: %q", toolcli.AskHint)
+	}
+}
+
+func TestManagedCommandPreservesIntent(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"agent config set --model=m", "agent compact"} {
+		for flag, want := range map[string]*bool{"": nil, " --resume=true": new(true), " --resume=false": new(false)} {
+			calls := 0
+			invoke := func(_ context.Context, req op.ManagedRequest) ([]byte, error) {
+				calls++
+				if !reflect.DeepEqual(req.Resume, want) {
+					t.Errorf("%s%s forwarded %v", command, flag, req.Resume)
+				}
+				return []byte(`{"status":"admitted"}`), nil
+			}
+			r := toolcli.RunManaged(t.Context(), agentCaller(), strings.Fields(command+flag), nil, nil, agentcli.Access{Session: true}, invoke)
+			if r.ExitCode != 0 || calls != 1 {
+				t.Errorf("%s%s: calls=%d, %+v", command, flag, calls, r)
+			}
+		}
 	}
 }

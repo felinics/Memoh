@@ -12,6 +12,7 @@ import (
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 )
 
 func TestManualCompactionFailureHandoff(t *testing.T) {
@@ -132,7 +133,7 @@ func TestQueuedCommandAfterStoppedTurn(t *testing.T) {
 	if !worker.staleCommand(control, switchModel) {
 		t.Fatal("the old switch would cancel m2")
 	}
-	if code, join := staleReceipt(*switchModel.Command, nil); code != public.CodeClockConflict || join {
+	if code, join := staleReceipt(nil); code != public.CodeClockConflict || join {
 		t.Fatalf("unapplied switch: code=%q join=%t", code, join)
 	}
 	worker.messageID = control.MessageID
@@ -142,18 +143,16 @@ func TestQueuedCommandAfterStoppedTurn(t *testing.T) {
 }
 
 func TestSettledCommandAfterClockAdvance(t *testing.T) {
-	resume := turncontrol.Command{Kind: turncontrol.CommandResume}
-	accepted := &domain.CommitRecord{Payload: domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}}
-	if code, join := staleReceipt(resume, accepted); code != "" || !join {
+	settled := func(payload domain.CommitPayload) (string, bool) {
+		return staleReceipt(new(decideControl([]domain.CommitRecord{{CommitType: payload.CommitType(), Payload: payload}})))
+	}
+	if code, join := settled(domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}); code != "" || !join {
 		t.Fatalf("committed resume: code=%q join=%t", code, join)
 	}
-	rejected := &domain.CommitRecord{Payload: domain.DiagnosticLogPayload{Code: llm.CodeProviderDisabled}}
-	if code, join := staleReceipt(resume, rejected); code != llm.CodeProviderDisabled || join {
+	if code, join := settled(domain.DiagnosticLogPayload{Code: llm.CodeProviderDisabled}); code != llm.CodeProviderDisabled || join {
 		t.Fatalf("rejected resume: code=%q join=%t", code, join)
 	}
-	progress := turncontrol.Command{Kind: turncontrol.CommandProgress, Text: "working"}
-	note := &domain.CommitRecord{Payload: domain.ProgressNotePayload{Message: progress.Text}}
-	if code, join := staleReceipt(progress, note); code != "" || join {
+	if code, join := settled(domain.ProgressNotePayload{Message: "working"}); code != "" || join {
 		t.Fatalf("committed progress: code=%q join=%t", code, join)
 	}
 }
@@ -175,5 +174,50 @@ func TestStandaloneNonJoiningReceiptAlwaysStopsTurn(t *testing.T) {
 	}
 	if worker.result != (store.TurnResult{Code: public.CodeInvalidInput}) {
 		t.Fatalf("rejected receipt = %+v, want only %q", worker.result, public.CodeInvalidInput)
+	}
+}
+
+func TestReceiptPreservesIntent(t *testing.T) {
+	t.Parallel()
+	settings := domain.LlmSettingsSnapshotPayload{Model: "next"}
+	resumed := domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
+	for _, tc := range []struct {
+		name  string
+		group []domain.CommitPayload
+		want  controlDecision
+	}{
+		{"config on active work", []domain.CommitPayload{settings, domain.ContinuationInvalidPayload{Reason: "configuration changed"}, resumed}, controlDecision{join: true}},
+		{"config on an idle session", []domain.CommitPayload{settings}, controlDecision{}},
+		{"config that cancels work", []domain.CommitPayload{settings, domain.CompletedFailurePayload{Kind: domain.FailureKindCancelled}}, controlDecision{}},
+		{"compact on active work", []domain.CommitPayload{domain.CompactionHandoffPayload{}, resumed}, controlDecision{join: true}},
+		{"compact on an idle session", []domain.CommitPayload{domain.CompactionHandoffPayload{}, domain.CompletedSuccessPayload{}}, controlDecision{}},
+		{"compact on an idle ACP session", []domain.CommitPayload{domain.ContinuationACPPayload{}}, controlDecision{}},
+		{"rejected", []domain.CommitPayload{domain.DiagnosticLogPayload{Code: public.CodeInvalidInput}}, controlDecision{code: public.CodeInvalidInput}},
+	} {
+		group := make([]domain.CommitRecord, len(tc.group))
+		for i, payload := range tc.group {
+			group[i] = domain.CommitRecord{CommitIndex: 5, PartIndex: int32(i), CommitType: payload.CommitType(), Payload: payload}
+		}
+		decision := decideControl(group)
+		if code, join := staleReceipt(&decision); decision != tc.want || code != tc.want.code || join != tc.want.join {
+			t.Errorf("%s: %+v, code=%q join=%t", tc.name, decision, code, join)
+		}
+		// A lost receipt must settle as the live path does. A continuation
+		// belongs to its turn; anything else has no turn of its own.
+		done := domain.AgentState{Stage: domain.StateStageCompletedSuccess}
+		for _, open := range []bool{false, true} {
+			for _, stopBound := range []bool{false, true} {
+				w := turn{result: store.TurnResult{Code: "previous"}}
+				session := domain.Session{TurnClock: 4, TurnOpen: open}
+				settled, err := w.recoverControl(t.Context(), dbtest.FakeTx(), session, &decision, done, stopBound)
+				want := store.TurnResult{Code: tc.want.code}
+				if tc.want.join {
+					want.Clock = session.TurnClock
+				}
+				if pending := tc.want.join && (open || stopBound); err != nil || settled == pending || settled && w.result != want {
+					t.Errorf("%s, open=%t stop=%t: settled=%t result=%+v, %v", tc.name, open, stopBound, settled, w.result, err)
+				}
+			}
+		}
 	}
 }

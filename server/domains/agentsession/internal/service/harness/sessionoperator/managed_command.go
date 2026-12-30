@@ -388,15 +388,10 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 		return &op.ProgressCommand{Text: req.Message}, nil
 	case managedResume:
 		return &op.ResumeCommand{}, nil
-	case managedCompact, managedConfigSet:
-		if req.Resume == nil {
-			return nil, turncontrol.Invalid("resume", apperr.ViolationRequired, "specify whether to resume")
-		}
-		if req.Path == managedCompact {
-			return &op.CompactCommand{Resume: *req.Resume}, nil
-		}
-	case managedSpawn:
-		// The first input must specify a provider, never a workspace.
+	case managedCompact:
+		return &op.CompactCommand{Resume: req.Resume}, nil
+	case managedConfigSet, managedSpawn:
+		// Both can select a provider. A spawn requires one, but never a workspace.
 	default:
 		return nil, managedAskDenied()
 	}
@@ -420,7 +415,7 @@ func managedAction(req op.ManagedRequest, attachments []op.Attachment) (op.Comma
 		ProviderID:                provider,
 		Model:                     req.Model,
 		ServiceTier:               tier,
-		Resume:                    *req.Resume,
+		Resume:                    req.Resume,
 		ACPConfigOverrides:        req.ACPConfigOverrides,
 		ReplaceACPConfigOverrides: req.ReplaceACPConfigOverrides,
 	}

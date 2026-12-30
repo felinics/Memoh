@@ -155,14 +155,13 @@ func chatCommand(req *agentsessionv1.SubmitControlRequest) (sessionoperator.Comm
 			return &sessionoperator.ResumeCommand{}, nil
 		}
 	case *agentsessionv1.SubmitControlRequest_Config:
-		if action != nil {
+		if action != nil && action.Config != nil {
 			return chatConfigCommand(action.Config)
 		}
 	case *agentsessionv1.SubmitControlRequest_Compact:
-		if action == nil || action.Compact == nil || action.Compact.Resume == nil {
-			return nil, apperr.FieldError(public.CodeInvalidInput, "resume is required", "compact.resume", apperr.ViolationRequired, "specify whether to resume")
+		if action != nil && action.Compact != nil {
+			return &sessionoperator.CompactCommand{Resume: action.Compact.Resume}, nil
 		}
-		return &sessionoperator.CompactCommand{Resume: action.Compact.GetResume()}, nil
 	case *agentsessionv1.SubmitControlRequest_Progress:
 		if action != nil {
 			return &sessionoperator.ProgressCommand{Text: action.Progress.GetText()}, nil
@@ -206,16 +205,13 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 }
 
 func chatConfigCommand(cfg *agentsessionv1.ChatConfig) (sessionoperator.Command, error) {
-	if cfg == nil || cfg.Resume == nil {
-		return nil, apperr.FieldError(public.CodeInvalidInput, "resume is required", "config.resume", apperr.ViolationRequired, "specify whether to resume")
-	}
 	id, err := chatProviderID(cfg.GetProviderId())
 	if err != nil {
 		return nil, err
 	}
 	cmd := &sessionoperator.ConfigCommand{
 		ProviderID: id, Model: cfg.GetModel(), ReasoningEffort: llm.ReasoningEffort(cfg.GetReasoningEffort()),
-		Resume:      cfg.GetResume(),
+		Resume:      cfg.Resume,
 		WorkspaceID: cfg.WorkspaceId, WorkingDirectory: cfg.WorkingDirectory, ClearWorkspace: cfg.GetClearWorkspace(),
 		ACPConfigOverrides:        maps.Clone(cfg.GetAcpConfigOverrides()),
 		ReplaceACPConfigOverrides: cfg.GetReplaceAcpConfigOverrides(),

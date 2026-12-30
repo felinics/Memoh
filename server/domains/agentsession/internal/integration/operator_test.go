@@ -213,7 +213,7 @@ func TestOperatorRunsTurnWithoutProviderWrite(t *testing.T) {
 
 	// A lost acknowledgement must not turn a repeat submission into another
 	// checkpoint. A distinct command with no new work gets its own rejection.
-	compact := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: req.ConversationID, MessageID: uuid.NewV7().String(), ExpectedTurnClock: updated.State.TurnClock, Action: &op.CompactCommand{Resume: false}}
+	compact := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: req.ConversationID, MessageID: uuid.NewV7().String(), ExpectedTurnClock: updated.State.TurnClock, Action: &op.CompactCommand{Resume: new(false)}}
 	for range 2 {
 		receipt, submitErr := chat.SubmitControl(run, compact)
 		if submitErr != nil || receipt.MessageID != compact.MessageID {
@@ -229,7 +229,7 @@ func TestOperatorRunsTurnWithoutProviderWrite(t *testing.T) {
 	}
 	compact.MessageID = uuid.NewV7().String()
 	compact.ExpectedTurnClock = closed.State.TurnClock
-	compact.Action = &op.CompactCommand{Resume: true}
+	compact.Action = &op.CompactCommand{Resume: new(true)}
 	if _, err = chat.SubmitControl(run, compact); err != nil {
 		t.Fatal(err)
 	}
@@ -575,8 +575,8 @@ func TestPATCannotControlWorkspaceBoundConversation(t *testing.T) {
 	}, nil)
 	req := op.Submission{TenantID: tenant, ActorID: actor, ConversationID: conversation.String(), ExpectedTurnClock: 1}
 	for _, action := range []op.Command{
-		&op.InputCommand{Text: "next"}, &op.ResumeCommand{}, &op.CompactCommand{Resume: true},
-		&op.ConfigCommand{Model: "next", Resume: false}, &op.ProgressCommand{Text: "note"},
+		&op.InputCommand{Text: "next"}, &op.ResumeCommand{}, &op.CompactCommand{Resume: new(true)},
+		&op.ConfigCommand{Model: "next", Resume: new(false)}, &op.ProgressCommand{Text: "note"},
 	} {
 		req.Action, req.MessageID = action, uuid.NewV7().String()
 		if got, submitErr := svc.SubmitControl(pat, req); !hasErrCode(submitErr, authctx.CodeForbidden) || got != (op.Admission{}) {

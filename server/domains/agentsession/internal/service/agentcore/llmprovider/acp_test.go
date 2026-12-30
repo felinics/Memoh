@@ -1,6 +1,7 @@
 package llmprovider
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,44 @@ func TestACPBuildPayloadsTerminationSemantics(t *testing.T) {
 				t.Fatalf("expected CompletedFailurePayload{Kind:%q}, got %#v", tc.wantKind, payloads)
 			}
 		})
+	}
+}
+
+func TestACPCompactionPreservesResult(t *testing.T) {
+	t.Parallel()
+	continuation := domain.ContinuationACPPayload{ProviderID: llm.NewProviderID(), ExternalSessionID: "external"}
+	resumed := domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
+	done := domain.CompletedSuccessPayload{}
+	settled := []domain.CommitPayload{
+		done,
+		domain.CompletedFailurePayload{Kind: domain.FailureKindFailed, Message: "original failure"},
+	}
+	for _, tc := range []struct {
+		name     string
+		history  []domain.CommitPayload
+		resume   *bool
+		decision domain.CommitPayload
+	}{
+		{"idle, omitted", settled, nil, nil},
+		{"idle, false", settled, new(false), nil},
+		{"idle, true", settled, new(true), resumed},
+		{"active, omitted", []domain.CommitPayload{domain.UserMessagePayload{}}, nil, resumed},
+		{"active, false", []domain.CommitPayload{domain.UserMessagePayload{}}, new(false), done},
+	} {
+		for _, last := range tc.history {
+			state := domain.ProjectStateFromGroup(domain.PendingToolsSnapshotPayload{}, 0, []domain.CommitRecord{{CommitIndex: 3, CommitType: last.CommitType(), Payload: last}})
+			decision, err := compactDecision(state, tc.resume)
+			if err != nil {
+				t.Fatalf("%s after %s: %v", tc.name, last.CommitType(), err)
+			}
+			want := []domain.CommitPayload{continuation}
+			if tc.decision != nil {
+				want = append(want, tc.decision)
+			}
+			if got := compactionPayloads(state, continuation, decision); !slices.Equal(got, want) {
+				t.Errorf("%s after %s: got %+v, want %+v", tc.name, last.CommitType(), got, want)
+			}
+		}
 	}
 }
 

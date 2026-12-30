@@ -161,7 +161,10 @@ message ChatConfig {
   string model = 2;
   optional string reasoning_effort = 3;
   optional int32 thinking_budget_tokens = 4;
-  // Required. False applies the change without continuing inference.
+  // Omit to keep the current execution intent: work that is ready for inference
+  // continues and an idle conversation stays idle. True continues inference.
+  // False applies the change without continuing, and cancels work in progress
+  // if the settings change.
   optional bool resume = 5;
   // Omission keeps the preference for the same provider, protocol and model,
   // but resets it if any of them changes. Sending "" alone clears the preference:
@@ -182,7 +185,9 @@ message ChatConfig {
 }
 
 message ChatCompact {
-  // Required. False compacts without continuing inference.
+  // Omit to keep the current execution intent: work that is ready for inference
+  // continues and an idle conversation stays idle. True continues inference.
+  // False compacts without continuing.
   optional bool resume = 1;
 }
 

@@ -1068,7 +1068,8 @@ func (t *turn) handleOpenRejection(
 }
 
 func (t *turn) reconcileLocked(ctx context.Context, tx db.Tx, locked store.LockedSession, first turncontrol.Input, view store.TurnSnapshot, state domain.AgentState) (bool, error) {
-	if locked.Session.TurnOpen && first.Command != nil && !joinsTurn(*first.Command) && isParkableAwaitState(state) {
+	standaloneCommand := first.Command != nil && !joinsTurn(*first.Command)
+	if locked.Session.TurnOpen && standaloneCommand && isParkableAwaitState(state) {
 		// A standalone delivery (including a retry after a lost receipt)
 		// must not advance the interrupted wait's clock.
 		current, err := t.store.ClaimSessionLeaseLocked(ctx, tx, locked.Session)
@@ -1280,22 +1281,25 @@ func (t *turn) reconcileReceipt(ctx context.Context, r db.Reader, first turncont
 	if found {
 		return true, t.readFailure(ctx, r, *stop)
 	}
-	return t.recoverControl(ctx, r, current, *first.Command, state)
-}
-
-// While the turn is open, only an independent decision can defeat a stop.
-// Once closed, a committed continuation belongs to that turn even if Join was lost.
-func (t *turn) recoverControl(ctx context.Context, r db.Reader, current domain.Session, cmd turncontrol.Command, state domain.AgentState) (bool, error) {
-	decision, found, err := t.findControl(ctx, r, t.messageID, cmd.Kind)
-	if err != nil || !found {
+	decision, err := t.findControl(ctx, r, t.messageID, first.Command.Kind)
+	if err != nil {
 		return false, err
 	}
-	code, join := staleReceipt(cmd, decision)
-	if settlesIndependently(code, join) {
-		t.result = store.TurnResult{Code: code}
+	return t.recoverControl(ctx, r, current, decision, state, false)
+}
+
+// While the turn is open or a stop names this command, only an independent
+// decision can defeat the stop. Otherwise a committed continuation belongs to
+// the closed turn even if Join was lost.
+func (t *turn) recoverControl(ctx context.Context, r db.Reader, current domain.Session, decision *controlDecision, state domain.AgentState, stopBound bool) (bool, error) {
+	if decision == nil {
+		return false, nil
+	}
+	if settlesIndependently(decision.code, decision.join) {
+		t.result = store.TurnResult{Code: decision.code}
 		return true, nil
 	}
-	if current.TurnOpen {
+	if current.TurnOpen || stopBound {
 		return false, nil
 	}
 	if current.TurnClock <= 0 || !turncontrol.Completed(state) && !isParkableAwaitState(state) {
@@ -1842,11 +1846,15 @@ func (t *turn) recoverStandalone(ctx context.Context, r db.Reader, current domai
 	if !in.MatchesManagedRevision(current.RevertClock) {
 		return false, nil
 	}
-	if bound := view.Cancel.CommandID; bound != "" && (bound != domain.ControlSourceID(head.MessageID) ||
-		in.Command.Kind != turncontrol.CommandCompact || joinsTurn(*in.Command)) {
+	bound := view.Cancel.CommandID
+	if bound != "" && (bound != domain.ControlSourceID(head.MessageID) || in.Command.Kind != turncontrol.CommandCompact) {
 		return false, nil
 	}
-	return t.recoverControl(ctx, r, current, *in.Command, state)
+	decision, err := t.findControl(ctx, r, t.messageID, in.Command.Kind)
+	if err != nil {
+		return false, err
+	}
+	return t.recoverControl(ctx, r, current, decision, state, bound != "")
 }
 
 // Rejections have no model decision. Record the code in the close transaction

@@ -195,7 +195,7 @@ func TestRecoveryResumeControlEncodeDecodeAndDeterminism(t *testing.T) {
 		{Payload: `{"text":"client"}`, Corrupted: true},
 		{Payload: `{"text":"mixed","command":{"kind":"resume"}}`},
 		{Payload: `{"command":{"kind":"unknown"}}`},
-		{Payload: `{"command":{"kind":"compact"}}`},
+		{Payload: `{"command":{"kind":"compact","resume":"later"}}`},
 		{Payload: `{"command":{"kind":"progress"}}`},
 		{Payload: `{"command":{"kind":"progress","text":" "},"predecessor":"owner"}`},
 		{Payload: `{"command":{"kind":"resume"},"predecessor":"owner"}`},

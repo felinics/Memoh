@@ -21,13 +21,13 @@ func TestSwitchLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, stage := range []domain.StateStage{domain.StateStageEmpty, domain.StateStageAssistantFinal, domain.StateStageCompacted, domain.StateStageCompletedSuccess, domain.StateStageCompletedFailure} {
 		before := domain.AgentState{Stage: stage, FailureReason: "original failure"}
-		state, decision, err := configurationDecision(before, false)
+		state, decision, err := configurationDecision(before, new(false))
 		if err != nil || decision != nil || !reflect.DeepEqual(before, state) {
 			t.Fatalf("settings changed %s: %+v, %+v, %v", stage, state, decision, err)
 		}
 	}
 	for _, stage := range []domain.StateStage{domain.StateStageUserMessage, domain.StateStageAssistantCommentary, domain.StateStageToolCompleted, domain.StateStageResuming} {
-		state, decision, err := configurationDecision(domain.AgentState{Stage: stage}, false)
+		state, decision, err := configurationDecision(domain.AgentState{Stage: stage}, new(false))
 		if err != nil || decision == nil {
 			t.Fatalf("missing stop for %s: %v", stage, err)
 		}
@@ -37,12 +37,12 @@ func TestSwitchLifecycle(t *testing.T) {
 			t.Fatalf("explicit stop from %s projected %+v", stage, got)
 		}
 	}
-	state, decision, err := configurationDecision(domain.AgentState{Stage: domain.StateStageCompletedFailure}, true)
+	state, decision, err := configurationDecision(domain.AgentState{Stage: domain.StateStageCompletedFailure}, new(true))
 	if err != nil || decision != (domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}) || !state.CanRequestLLM() {
 		t.Fatalf("explicit retry: %+v, %v", decision, err)
 	}
 	pending := domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{{CallID: "pending"}}}
-	for _, resume := range []bool{false, true} {
+	for _, resume := range []*bool{new(false), new(true)} {
 		got, action, pendingErr := configurationDecision(pending, resume)
 		if ae, ok := errors.AsType[*apperr.Error](pendingErr); !ok || ae.Code != public.CodeInvalidInput || action != nil || !reflect.DeepEqual(got, pending) {
 			t.Fatalf("switch with pending tools: %+v, %+v, %v", got, action, pendingErr)
@@ -85,7 +85,7 @@ func TestUnchangedConfigurationPreservesWork(t *testing.T) {
 		{domain.StateStageToolCompleted, same, true, domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}},
 	} {
 		current.State = domain.AgentState{Stage: tc.stage}
-		state, decision, err := configurationDecision(current.State, tc.resume)
+		state, decision, err := configurationDecision(current.State, new(tc.resume))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,5 +201,54 @@ func TestDeviceHandoffRetention(t *testing.T) {
 	group, through := c.group(15, store.CommitInput{})
 	if len(group) != 2 || through != nil || group[1].Payload != (domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}) {
 		t.Fatalf("compatible device continuation changed the resume intent: %+v, %v", group, through)
+	}
+}
+
+func TestConfigurePreservesIntent(t *testing.T) {
+	t.Parallel()
+	saved := domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolGeminiInteractions, Model: "main"}
+	model := switchModel{Protocol: saved.Protocol, Model: llm.ModelSpec{ID: saved.Model, ContextWindow: new(int64(256000))}}
+	resumed := domain.ResumePayload{Reason: domain.ResumeReasonUserRequest}
+	for _, tc := range []struct {
+		name  string
+		state domain.AgentState
+		want  domain.CommitPayload
+	}{
+		{"new input", domain.AgentState{Stage: domain.StateStageUserMessage}, resumed},
+		{"between tool calls", domain.AgentState{Stage: domain.StateStageToolCompleted}, resumed},
+		{"commentary", domain.AgentState{Stage: domain.StateStageAssistantCommentary}, resumed},
+		{"already resuming", domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: domain.ResumeReasonRecovery}, resumed},
+		{"completed", domain.AgentState{Stage: domain.StateStageCompletedSuccess}, nil},
+		{"failed", domain.AgentState{Stage: domain.StateStageCompletedFailure, FailureReason: "original failure"}, nil},
+		{"cancelled", domain.AgentState{Stage: domain.StateStageCompletedFailure, FailureCancelled: true}, nil},
+	} {
+		for _, patch := range []domain.SettingsChanges{
+			{Model: &saved.Model},
+			{ReasoningEffort: new(llm.ReasoningEffortHigh)},
+		} {
+			current := &agentcore.Snapshot{Owner: &agentcore.Turn{Models: model}, Settings: saved, State: tc.state}
+			state, decision, err := configurationDecision(tc.state, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			c := configuration{current: current, next: MergeSettings(saved, patch), decision: decision}
+			if err = c.selectReplay(t.Context(), model, state); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			want := []store.CommitInput{{Payload: c.next}}
+			if tc.want != nil {
+				want = append(want, store.CommitInput{Payload: tc.want})
+			}
+			if group, _ := c.group(3, store.CommitInput{}); !reflect.DeepEqual(group, want) {
+				t.Errorf("%s: got %+v, want %+v", tc.name, group, want)
+			}
+		}
+	}
+	for _, stage := range []domain.StateStage{domain.StateStageAwaitPending, domain.StateStageToolPending} {
+		pending := domain.AgentState{Stage: stage, PendingCalls: []domain.PendingToolCall{{CallID: "pending"}}}
+		state, decision, err := configurationDecision(pending, nil)
+		if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeInvalidInput || decision != nil || !reflect.DeepEqual(state, pending) {
+			t.Errorf("%s: %+v, %+v, %v", stage, state, decision, err)
+		}
 	}
 }

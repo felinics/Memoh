@@ -35,7 +35,7 @@ type remoteCompactionCapability interface {
 	SupportsRemoteCompaction() bool
 }
 
-func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
+func (r *Provider) Compact(ctx context.Context, resume *bool) (int64, error) {
 	if handled, idx, err := r.tryCompactACP(ctx, resume); handled {
 		return idx, err
 	}
@@ -43,14 +43,12 @@ func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var decision domain.CommitPayload = domain.CompletedSuccessPayload{}
-	if resume {
-		reason := domain.MergeResumeReason(s.State.ResumeReason, domain.ResumeReasonUserRequest)
-		if !s.State.AtSafePoint().CanResume(reason) {
-			return 0, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume after compaction at this execution position")
-		}
-		s.State = domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: reason}
-		decision = domain.ResumePayload{Reason: reason}
+	decision, err := compactDecision(s.State, resume)
+	if err != nil {
+		return 0, err
+	}
+	if next, ok := decision.(domain.ResumePayload); ok {
+		s.State = domain.AgentState{Stage: domain.StateStageResuming, ResumeReason: next.Reason}
 	}
 	history := windowHistory{}
 	if err = s.loadHistory(ctx, &history); err != nil {
@@ -61,6 +59,18 @@ func (r *Provider) Compact(ctx context.Context, resume bool) (int64, error) {
 		rule.policy = shrinkDetach
 	}
 	return s.commitCompaction(ctx, &history, decision, rule)
+}
+
+// Propose the lifecycle decision from the same head whose history is replaced.
+func compactDecision(state domain.AgentState, resume *bool) (domain.CommitPayload, error) {
+	if !state.ResumesAfter(resume) {
+		return domain.CompletedSuccessPayload{}, nil
+	}
+	reason := domain.MergeResumeReason(state.ResumeReason, domain.ResumeReasonUserRequest)
+	if !state.AtSafePoint().CanResume(reason) {
+		return nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot resume after compaction at this execution position")
+	}
+	return domain.ResumePayload{Reason: reason}, nil
 }
 
 func (s *step) matchesContinuation(rows []domain.CommitRecord) bool {

@@ -2022,7 +2022,7 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 	ownerClock, stopHead := int64(2), int64(4)
 	if tc.reject {
 		// Pre-compact the prior exchange so the queued Compact has no fresh closed history.
-		if err := submit(uuid.NewV7().String(), 1, &op.CompactCommand{Resume: false}); err != nil {
+		if err := submit(uuid.NewV7().String(), 1, &op.CompactCommand{Resume: new(false)}); err != nil {
 			t.Fatal(err)
 		}
 		runRunnerToCompletion(t, pools.Worker, st, &hookedModelResolver{profile: defaultTestProfile()}, turns, key)
@@ -2114,11 +2114,11 @@ func testStopDuringQueuedCompact(t *testing.T, tc compactStopCase) {
 			// The input is acknowledged. Its first binding yields to queued commands.
 			if tc.completedHead {
 				// Switching without resuming completes the current work before Compact runs.
-				if err := submit(configID, ownerClock, &op.ConfigCommand{ServiceTier: new(llm.ServiceTierDefault)}); err != nil {
+				if err := submit(configID, ownerClock, &op.ConfigCommand{ServiceTier: new(llm.ServiceTierDefault), Resume: new(false)}); err != nil {
 					return err
 				}
 			}
-			if err := submit(compact, ownerClock, &op.CompactCommand{Resume: tc.afterJoin}); err != nil {
+			if err := submit(compact, ownerClock, &op.CompactCommand{Resume: new(tc.afterJoin)}); err != nil {
 				return err
 			}
 			return submit(next, ownerClock, &op.ProgressCommand{Text: "still pending"})
