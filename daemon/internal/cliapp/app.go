@@ -120,7 +120,11 @@ func daemonFailure(stderr io.Writer, err error) int {
 		_, _ = fmt.Fprintln(stderr, "memoh: machine credential rejected; check the registration and authorize this machine again")
 		return clikit.ExitNoPerm
 	}
-	_, _ = fmt.Fprintf(stderr, "memohd: %v\n", err)
+	return commandFailure(stderr, "memohd", err)
+}
+
+func commandFailure(stderr io.Writer, command string, err error) int {
+	_, _ = fmt.Fprintf(stderr, "%s: %v\n", command, err)
 	if hint := hintOf(err); hint != "" {
 		_, _ = fmt.Fprintf(stderr, "hint: %s\n", hint)
 	}
@@ -148,6 +152,7 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemon
 	}()
 	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
 	dialer.SupportsFiles = cfg.fileRoot != ""
+	dialer.OnReady = setupConfirmation(cfg)
 	var drainSignal <-chan struct{}
 	if updater != nil {
 		updater.recordStartupReceipt()

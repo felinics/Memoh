@@ -1,65 +1,76 @@
 import {
   ConnectTokenStatus,
   parseApiError,
+  WorkspaceLifecycle,
   WorkspaceOwnerScope,
   type CreateConnectTokenResponse,
   type GetConnectStatusResponse,
 } from '@memoh/api-sdk';
-import { Badge, Button, CopyButton, Dialog, DialogBody, DialogFooter, FieldStack, Input, Select } from '@memoh/ui';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import {
+  Badge,
+  Button,
+  CopyButton,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogRoot,
+  DialogTitle,
+  FieldStack,
+  Input,
+  Select,
+  Spinner,
+} from '@memoh/ui';
+import { useQuery } from '@tanstack/react-query';
+import { Check, CircleAlert, Laptop } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import memohLogoUrl from '#assets/memoh-logo.svg';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
-import { useLocale, useMessages, type PortalMessages } from '#shared/i18n';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
-import { normalizeServerOrigin, validateOptionalWorkdir, validateOptionalWorkspaceName } from './helpers';
-import { accessLost, isCurrent, options, pairingClient, type SessionIdentity } from './pty';
+import {
+  normalizeServerOrigin,
+  validateOptionalWorkdir,
+  validateOptionalWorkspaceName,
+  workspaceConnectionState,
+} from './helpers';
+import { accessLost, isCurrent, options, pairingClient, workspaceClient, type SessionIdentity } from './pty';
 
 const CONNECT_STATUS_POLL_MS = 2_000;
 
-type ConnectDeviceDialogProps = {
+type ConnectWorkspaceDialogProps = {
   open: boolean;
   identity: SessionIdentity;
   canManageTenant?: boolean;
-  disabled: boolean;
   onOpenChange: (open: boolean) => void;
   onRegistered: () => void;
   onAccessLost: () => void;
 };
 
-function connectStatusMeta(
-  status: ConnectTokenStatus,
-  m: PortalMessages,
-): { label: string; tone: 'warning' | 'ok' | 'neutral' } {
-  switch (status) {
-    case ConnectTokenStatus.PENDING:
-      return { label: m.workspace_connect_status_waiting(), tone: 'warning' };
-    case ConnectTokenStatus.REDEEMED:
-      return { label: m.workspace_connect_status_registered(), tone: 'ok' };
-    case ConnectTokenStatus.EXPIRED:
-      return { label: m.workspace_connect_status_expired(), tone: 'neutral' };
-    default:
-      return { label: m.workspace_connect_status_waiting(), tone: 'warning' };
-  }
-}
-
-export function ConnectDeviceDialog({ open, ...rest }: ConnectDeviceDialogProps) {
+export function ConnectWorkspaceDialog({ open, onOpenChange, ...rest }: ConnectWorkspaceDialogProps) {
   if (!open) return null;
-  return <ConnectDeviceDialogOpen {...rest} />;
+  return (
+    <DialogRoot open onOpenChange={onOpenChange}>
+      <DialogContent showClose>
+        <ConnectWorkspaceContent {...rest} />
+      </DialogContent>
+    </DialogRoot>
+  );
 }
 
-function ConnectDeviceDialogOpen({
+function ConnectWorkspaceContent({
   identity,
   canManageTenant = false,
-  disabled,
-  onOpenChange,
   onRegistered,
   onAccessLost,
-}: Omit<ConnectDeviceDialogProps, 'open'>) {
+}: Omit<ConnectWorkspaceDialogProps, 'open' | 'onOpenChange'>) {
   const m = useMessages();
   const { locale } = useLocale();
   const { formatError } = usePortalErrorFormatter();
   const requestRef = useRef<AbortController | null>(null);
-  const notifiedRef = useRef<string | null>(null);
 
   const [workspaceName, setWorkspaceName] = useState('');
   const [workdir, setWorkdir] = useState('');
@@ -73,31 +84,25 @@ function ConnectDeviceDialogOpen({
 
   const nameCheck = validateOptionalWorkspaceName(workspaceName);
   const workdirCheck = validateOptionalWorkdir(workdir);
-  const canGenerate = !disabled && !generating && !nameCheck.invalid && !workdirCheck.invalid;
+  const canGenerate = !generating && !nameCheck.invalid && !workdirCheck.invalid;
 
-  function abortInFlight() {
+  const abortInFlight = useCallback(() => {
     requestRef.current?.abort();
     requestRef.current = null;
-  }
+  }, []);
 
-  function clearIssuedState() {
+  const clearIssuedState = useCallback(() => {
     abortInFlight();
-    notifiedRef.current = null;
     setIssued(null);
     setRevealed(false);
     setStatus(null);
     setErrorText(null);
-  }
+  }, [abortInFlight]);
 
-  useLayoutEffect(() => {
-    return () => {
-      requestRef.current?.abort();
-      requestRef.current = null;
-    };
-  }, []);
+  useLayoutEffect(() => abortInFlight, [abortInFlight]);
 
   async function generateCode(requestedName: string, requestedWorkdir: string, requestedScope: 'user' | 'tenant') {
-    if (disabled || !isCurrent(identity)) return;
+    if (!isCurrent(identity)) return;
     const checkedName = validateOptionalWorkspaceName(requestedName);
     const checkedWorkdir = validateOptionalWorkdir(requestedWorkdir);
     if (checkedName.invalid || checkedWorkdir.invalid) return;
@@ -122,7 +127,6 @@ function ConnectDeviceDialogOpen({
         options(identity, controller.signal),
       );
       if (controller.signal.aborted || !isCurrent(identity)) return;
-      notifiedRef.current = null;
       setIssued(response);
       setRevealed(false);
       setStatus(null);
@@ -143,24 +147,12 @@ function ConnectDeviceDialogOpen({
     }
   }
 
-  useEffect(() => {
-    if (disabled) {
-      requestRef.current?.abort();
-      requestRef.current = null;
-      notifiedRef.current = null;
-      setIssued(null);
-      setRevealed(false);
-      setStatus(null);
-      setErrorText(null);
-    }
-  }, [disabled]);
-
   const activeEnrollmentId = issued?.enrollmentId ?? '';
   const currentStatus = status?.status ?? ConnectTokenStatus.PENDING;
-  const shouldPoll = Boolean(activeEnrollmentId) && !disabled && currentStatus === ConnectTokenStatus.PENDING;
+  const shouldPoll = !generating && currentStatus === ConnectTokenStatus.PENDING;
 
   useEffect(() => {
-    if (!shouldPoll || !activeEnrollmentId) return;
+    if (!shouldPoll || !activeEnrollmentId) return undefined;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let activeController: AbortController | null = null;
@@ -173,21 +165,22 @@ function ConnectDeviceDialogOpen({
           { enrollmentId: activeEnrollmentId },
           options(identity, activeController.signal),
         );
-        if (cancelled || !isCurrent(identity)) return;
-        setStatus(next);
-        if (next.status === ConnectTokenStatus.REDEEMED) {
+        if (cancelled || !isCurrent(identity) || requestRef.current) return;
+        if (next.enrollmentId === activeEnrollmentId && next.status === ConnectTokenStatus.REDEEMED) {
           setRevealed(false);
-          setIssued((prev) => (prev ? { ...prev, token: '' } : prev));
-          if (notifiedRef.current !== activeEnrollmentId) {
-            notifiedRef.current = activeEnrollmentId;
-            toast.success(m.workspace_connect_registered_toast());
-            onRegistered();
+          setIssued(null);
+          if (!next.workspaceId) {
+            onAccessLost();
+            return;
           }
+          setStatus(next);
+          onRegistered();
           return;
         }
-        if (next.status === ConnectTokenStatus.EXPIRED) {
+        if (next.enrollmentId === activeEnrollmentId && next.status === ConnectTokenStatus.EXPIRED) {
           setRevealed(false);
           setIssued((prev) => (prev ? { ...prev, token: '' } : prev));
+          setStatus(next);
           return;
         }
       } catch (error) {
@@ -210,25 +203,28 @@ function ConnectDeviceDialogOpen({
       if (timer !== undefined) clearTimeout(timer);
       activeController?.abort();
     };
-  }, [activeEnrollmentId, identity, m, onAccessLost, onRegistered, shouldPoll]);
+  }, [activeEnrollmentId, clearIssuedState, identity, onAccessLost, onRegistered, shouldPoll]);
+
+  if (status?.status === ConnectTokenStatus.REDEEMED) {
+    return (
+      <ConnectionResult
+        identity={identity}
+        registration={status}
+        onAccessLost={onAccessLost}
+        onRegistered={onRegistered}
+      />
+    );
+  }
 
   const command = windows && issued?.powershellCommand ? issued.powershellCommand : issued?.command;
-  const statusMeta = issued ? connectStatusMeta(currentStatus, m) : null;
-  const isRegistered = currentStatus === ConnectTokenStatus.REDEEMED;
+  const expired = currentStatus === ConnectTokenStatus.EXPIRED;
 
   return (
-    <Dialog
-      open
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) {
-          clearIssuedState();
-          onOpenChange(false);
-        }
-      }}
-      title={m.workspace_connect_title()}
-      description={m.workspace_connect_description()}
-      size="md"
-    >
+    <>
+      <DialogHeader>
+        <DialogTitle>{m.workspace_connect_title()}</DialogTitle>
+        <DialogDescription>{m.workspace_connect_description()}</DialogDescription>
+      </DialogHeader>
       <DialogBody className="flex flex-col gap-5" data-sentry-block="">
         <form
           className="space-y-3"
@@ -247,7 +243,7 @@ function ConnectDeviceDialogOpen({
                 id="workspace-connect-name"
                 placeholder={m.workspace_connect_name_placeholder()}
                 autoComplete="off"
-                disabled={disabled || generating}
+                disabled={generating}
                 aria-invalid={Boolean(workspaceName) && nameCheck.invalid}
                 value={workspaceName}
                 onChange={(event) => setWorkspaceName(event.target.value)}
@@ -265,7 +261,7 @@ function ConnectDeviceDialogOpen({
                 placeholder={m.workspace_connect_workdir_placeholder()}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={disabled || generating}
+                disabled={generating}
                 aria-invalid={Boolean(workdir) && workdirCheck.invalid}
                 value={workdir}
                 onChange={(event) => setWorkdir(event.target.value)}
@@ -287,7 +283,7 @@ function ConnectDeviceDialogOpen({
                 id="workspace-connect-scope"
                 variant="field"
                 aria-label={m.workspace_scope_label()}
-                disabled={disabled || generating}
+                disabled={generating}
                 value={ownerScope}
                 onValueChange={(next: 'user' | 'tenant') => {
                   clearIssuedState();
@@ -317,7 +313,9 @@ function ConnectDeviceDialogOpen({
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step1_title()}</h4>
-                {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
+                <Badge tone={expired ? 'neutral' : 'warning'}>
+                  {expired ? m.workspace_connect_status_expired() : m.workspace_connect_status_waiting()}
+                </Badge>
               </div>
               <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step1_hint()}</p>
 
@@ -393,17 +391,6 @@ function ConnectDeviceDialogOpen({
                 <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_regenerate_hint()}</p>
               </div>
             )}
-
-            {isRegistered && status?.workspaceId && (
-              <div className="rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2.5 text-[12.5px]">
-                <p className="font-medium text-ink">
-                  {status.workspaceName
-                    ? m.workspace_connect_registered_named({ name: status.workspaceName })
-                    : m.workspace_connect_registered_toast()}
-                </p>
-                <p className="mt-0.5 font-mono text-[12px] break-all text-ink-2 select-all">{status.workspaceId}</p>
-              </div>
-            )}
           </section>
         )}
 
@@ -414,17 +401,122 @@ function ConnectDeviceDialogOpen({
         )}
       </DialogBody>
       <DialogFooter>
-        <Button
-          variant="ghost"
-          disabled={generating}
-          onClick={() => {
-            clearIssuedState();
-            onOpenChange(false);
-          }}
-        >
+        <DialogClose render={<Button variant="ghost" />} disabled={generating}>
           {m.common_close()}
-        </Button>
+        </DialogClose>
       </DialogFooter>
-    </Dialog>
+    </>
+  );
+}
+
+function ConnectionResult({
+  identity,
+  registration,
+  onAccessLost,
+  onRegistered,
+}: Pick<ConnectWorkspaceDialogProps, 'identity' | 'onAccessLost' | 'onRegistered'> & {
+  registration: GetConnectStatusResponse;
+}) {
+  const m = useMessages();
+  const { formatError } = usePortalErrorFormatter();
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const { workspaceId, enrollmentId } = registration;
+  const query = useQuery({
+    queryKey: [
+      ...portalQueryKeys.currentTenant(identity.tenantId),
+      'workspace-connection',
+      identity.userId,
+      enrollmentId,
+      workspaceId,
+    ],
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
+      if (!isCurrent(identity)) return null;
+      const { workspace } = await workspaceClient.getWorkspace({ workspaceId }, options(identity, signal));
+      if (
+        signal.aborted ||
+        !isCurrent(identity) ||
+        workspace?.id !== workspaceId ||
+        workspace.lifecycle !== WorkspaceLifecycle.REGISTERED
+      )
+        return null;
+      return workspaceConnectionState(workspace) === 'online' ? 'online' : 'waiting';
+    },
+    refetchInterval: ({ state }) => {
+      if (state.data !== 'waiting' || state.error) return false;
+      return state.dataUpdateCount < 15 ? CONNECT_STATUS_POLL_MS : 10_000;
+    },
+  });
+  const online = query.isSuccess && query.data === 'online';
+  const lost = query.data === null || (query.isError && accessLost(parseApiError(query.error)));
+  const updateList = useEffectEvent(() => {
+    if (!isCurrent(identity)) return;
+    if (lost) onAccessLost();
+    else onRegistered();
+  });
+  useEffect(() => {
+    if (lost || online) updateList();
+  }, [lost, online]);
+  useLayoutEffect(() => {
+    // The code field or retry button may have held focus when it disappeared.
+    if (!query.isError && document.activeElement === document.body) closeRef.current?.focus({ preventScroll: true });
+  }, [query.isError]);
+  if (lost || !isCurrent(identity)) return null;
+
+  return (
+    <>
+      <DialogBody className="mt-0 flex flex-col items-center pt-2 text-center">
+        <div aria-hidden="true" className="relative size-24 shrink-0">
+          <Laptop className="size-full text-ink-2" strokeWidth={0.7} />
+          <img src={memohLogoUrl} alt="" className="absolute top-[44%] left-1/2 w-7 -translate-1/2" />
+          <span className="absolute right-0 bottom-3 grid size-7 place-items-center rounded-full bg-dialog ring-3 ring-dialog">
+            {online ? (
+              <Check className="size-full rounded-full bg-status-ok p-1.5 text-dialog" strokeWidth={3} />
+            ) : query.isError ? (
+              <CircleAlert className="size-6 text-danger" />
+            ) : (
+              <Spinner className="size-5 text-ink-2" />
+            )}
+          </span>
+        </div>
+        <DialogTitle className="mt-1 text-xl font-semibold tracking-tight max-md:text-lg">
+          <output>
+            {online
+              ? m.workspace_connect_success()
+              : query.isError
+                ? m.workspace_status_unknown()
+                : m.workspace_connect_connecting()}
+          </output>
+        </DialogTitle>
+        <DialogDescription className="mt-1.5 max-w-full text-sm wrap-anywhere" data-sentry-block="">
+          <bdi>{registration.workspaceName}</bdi>
+        </DialogDescription>
+        {query.isError && (
+          <p role="alert" className="mt-3 text-sm text-danger">
+            {formatError(query.error)}
+          </p>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <DialogClose
+          ref={closeRef}
+          render={<Button className="h-10 flex-1" variant={online ? 'primary' : 'secondary'} />}
+        >
+          {online ? m.common_done() : m.common_close()}
+        </DialogClose>
+        {query.isError && (
+          <Button
+            variant="primary"
+            className="h-10 flex-1"
+            onClick={() => void query.refetch()}
+            loading={query.isFetching}
+          >
+            {m.common_retry()}
+          </Button>
+        )}
+      </DialogFooter>
+    </>
   );
 }

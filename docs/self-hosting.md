@@ -476,13 +476,13 @@ Run `memoh version --json` to inspect the SemVer version and its base-1,000,000 
 
 ### Register and run memohd
 
-**Install once and enter the connection code separately.** Open **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). The returned command contains no secret, downloads an immutable versioned installer over HTTPS without redirects, verifies its pinned SHA-256 digest, and runs setup.
+**Install once and enter the connection code separately.** Open **Connect workspace** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). The returned command contains no secret, downloads an immutable versioned installer over HTTPS without redirects, verifies its pinned SHA-256 digest, and runs setup.
 
 Generate a one-time connection code explicitly in `/settings/workspaces` (or read it from an interactive `memoh workspace connect` terminal). Agent `workspace_connect` returns setup instructions only and never issues a code. Never send the code to an agent, pass it in command arguments, or store it in logs.
 
 Run the command in your target project directory outside any managed shell. `memoh setup` prompts for the one-time code on a hidden TTY input (or accepts a single code over a pipe). It rejects regular-file redirects, secret CLI arguments, and secret environment variables.
 
-Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. Check the workspace separately for online status.
+Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. The dialog shows **Workspace connected** once the workspace is online.
 
 The current directory is the project unless you specify `--workdir`. Do not run setup from your home directory, the client install directory, or a private state directory. `--no-files` disables file tools but does not sandbox shell commands. On Linux, use a project path without spaces or systemd expansion characters.
 

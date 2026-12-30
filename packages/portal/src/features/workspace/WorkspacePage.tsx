@@ -15,7 +15,7 @@ import { useTenantStore } from '#shared/session/tenantStore';
 import { InlineRefreshErrorBanner, type InlineRefreshErrorBannerProps } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { lazyPanel } from '#shared/ui/lazyPanel';
-import { ConnectDeviceDialog } from './ConnectDeviceDialog';
+import { ConnectWorkspaceDialog } from './ConnectWorkspaceDialog';
 import { ExecutionHistory } from './ExecutionHistory';
 import { WorkspaceDetail } from './WorkspaceDetail';
 import { workspaceConnectionState } from './helpers';
@@ -291,11 +291,10 @@ function WorkspaceContent({ accessError, canManageTenant, onScreenChange, ...ide
           )}
         </>
       )}
-      <ConnectDeviceDialog
+      <ConnectWorkspaceDialog
         open={connectOpen && !target && !blocking && !accessError}
         identity={identity}
         canManageTenant={isTenantAdmin}
-        disabled={Boolean(accessError) || blocking}
         onOpenChange={setConnectOpen}
         onRegistered={() => {
           void queryClient.invalidateQueries({ queryKey, exact: true });

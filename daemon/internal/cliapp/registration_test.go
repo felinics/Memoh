@@ -179,7 +179,17 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 				if failure == "refused" {
 					return nil, connectrpc.NewError(connectrpc.CodeUnauthenticated, "invalid token")
 				}
-				return &workspacev1.RedeemConnectTokenResponse{WorkspaceId: testWorkspace, CredentialToken: machine}, nil
+				// A server-supplied label cannot inject output or disclose either token.
+				name := "laptop\nConnected"
+				if failure == "save" {
+					name = machine
+				}
+				if failure == "registration" {
+					name = code.raw
+				}
+				return &workspacev1.RedeemConnectTokenResponse{
+					WorkspaceId: testWorkspace, CredentialToken: machine, WorkspaceName: name,
+				}, nil
 			}}
 			srv := enrollmentServer(t, svc, failure == "lost reply")
 			p := pairing{scope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT, server: srv.URL, connector: "https://connector.example", name: "laptop", workdir: project}
@@ -211,8 +221,9 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 				return machine, nil
 			}
 			var calls int
-			local.manage = func(cmd service.Command, _ context.Context, launcher string, _ io.Writer) error {
+			local.manage = func(cmd service.Command, _ context.Context, launcher string, output io.Writer) error {
 				calls++
+				_, _ = io.WriteString(output, "platform-specific diagnostics\n")
 				server, id, dir := cmd.Pairing()
 				if launcher != local.launcher || (server != "" && (server != p.connector || dir != project)) {
 					t.Fatal("registration did not preserve project or installation")
@@ -223,19 +234,29 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 				if calls == 1 && failure == "manager" || calls == 2 && failure == "registration" || calls == 3 && failure == "startup" {
 					return errors.New("manager failed")
 				}
+				if calls == 2 {
+					confirm := setupConfirmation(config{stateDir: filepath.Join(local.root.Name(), id), workspaceID: id, server: server})
+					if confirm == nil {
+						t.Fatal("missing setup confirmation request")
+					}
+					confirm()
+				}
 				return nil
 			}
 			var out bytes.Buffer
-			err = local.setup(t.Context(), p, code, &out)
+			input := credentialPipe(t, code.raw+"\n")
+			err = local.setup(t.Context(), p, input, &out, &out)
 			if (err == nil) != (failure == "success") {
 				t.Fatalf("unexpected setup outcome: %v", err)
 			}
 			if strings.Contains(out.String(), machine) || strings.Contains(out.String(), code.raw) || strings.Contains(out.String(), "Connected") {
 				t.Fatal("unsafe or unconfirmed output")
 			}
+			checkSetupProgress(t, failure, out.String(), err)
 			if failure == "manager" || failure == "store unavailable" {
-				if svc.calls.Load() != 0 || saved {
-					t.Fatal("preflight spent the token")
+				unread, readErr := io.ReadAll(input)
+				if readErr != nil || string(unread) != code.raw+"\n" || svc.calls.Load() != 0 || saved {
+					t.Fatal("preflight consumed the code")
 				}
 				return
 			}
@@ -259,19 +280,25 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 				if saved || calls != 1 {
 					t.Fatal("started without a credential")
 				}
-				if failure == "lost reply" && local.setup(t.Context(), p, code, &out) == nil {
+				if failure == "lost reply" && local.setup(t.Context(), p, nil, &out, &out) == nil {
 					t.Fatal("accepted uncertain exchange")
 				}
 			} else {
 				if err = local.resume(t.Context(), "register", "", &out); err != nil {
 					t.Fatal(err)
 				}
-				if err = local.setup(t.Context(), p, code, &out); err != nil {
+				out.Reset()
+				if err = local.setup(t.Context(), p, nil, &out, &out); err != nil {
 					t.Fatal(err)
 				}
+				if !strings.Contains(out.String(), "new setup code was not used") ||
+					strings.Count(out.String(), testWorkspace) != 1 || strings.Contains(out.String(), "Registered workspace:") {
+					t.Fatal("repeat setup did not clearly identify the original registration")
+				}
 				p.connector = "https://other.example"
-				if local.setup(t.Context(), p, code, &out) == nil {
-					t.Fatal("changed destination")
+				err = local.setup(t.Context(), p, nil, &out, &out)
+				if err == nil || !strings.Contains(hintOf(err), "unpair --server '"+record.Connector+"' --workspace "+testWorkspace) {
+					t.Fatal("switching servers must require unpairing the original workspace")
 				}
 			}
 			if svc.calls.Load() != 1 {
@@ -282,6 +309,72 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 				t.Fatal("secret in registration")
 			}
 		})
+	}
+}
+
+func TestSetupIgnoresStaleReceipt(t *testing.T) {
+	local, project := testInstallation(t)
+	machine := machineCredential(t)
+	svc := &fakePairingServer{onRedeem: func(*workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+		return &workspacev1.RedeemConnectTokenResponse{
+			WorkspaceId: testWorkspace, WorkspaceName: "Studio Mac", CredentialToken: machine,
+		}, nil
+	}}
+	server := enrollmentServer(t, svc, false).URL
+	p := pairing{server: server, connector: server, workdir: project, name: "Requested name", noFiles: true, scope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER}
+	if err := local.root.MkdirAll(filepath.Join(setupNotice(server, testWorkspace), "online"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local.check = func(context.Context) error { return nil }
+	var saved string
+	local.save = func(_ vault.Target, _ context.Context, token string) error { saved = token; return nil }
+	local.load = func(vault.Target, context.Context) (string, error) { return saved, nil }
+	local.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
+	var out, diag bytes.Buffer
+	if err := local.setup(t.Context(), p, credentialPipe(t, enrollmentToken(t)+"\n"), &out, &diag); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{"Installation complete", "◌ Connecting", "Studio Mac", "Personal", "File tools    Disabled"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in the installation summary", want)
+		}
+	}
+	if !strings.Contains(text, "│  ◌ Connecting                      Studio Mac  │") || strings.Contains(text, "● Online") ||
+		strings.Contains(text, "Requested name") || !strings.HasSuffix(text, "╯\n") {
+		t.Fatal("expected a pending connection and the registered name in the card header")
+	}
+	if strings.Contains(text, testWorkspace) || saved != machine || strings.Contains(text+diag.String(), machine) || svc.calls.Load() != 1 {
+		t.Fatal("expected one registration without exposing credentials or falling back to the workspace ID")
+	}
+}
+
+func checkSetupProgress(t *testing.T, failure, text string, err error) {
+	t.Helper()
+	if !strings.Contains(text, "Active team members can run commands as") || !strings.Contains(text, "not sandboxed") ||
+		strings.Contains(text, "platform-specific diagnostics") {
+		t.Fatal("expected the access warning without service manager output")
+	}
+	for _, label := range []string{"Installation complete", "● Online", testWorkspace, "Access        Team", "Auto-start    Enabled"} {
+		if strings.Contains(text, label) != (failure == "success") {
+			t.Fatalf("unexpected %q for %s: %s", label, failure, text)
+		}
+	}
+	if strings.Contains(text, "close this terminal") || strings.Contains(text, "Settings >") {
+		t.Fatal("unexpected setup footer")
+	}
+	if err == nil {
+		return
+	}
+	var diag bytes.Buffer
+	commandFailure(&diag, "memoh setup", err)
+	want := map[string]string{
+		"manager": "code was not used", "store unavailable": "code was not used",
+		"refused": "Generate a new code in Settings > Workspaces > Connect workspace", "lost reply": "Do not repeat",
+		"save": "revoke", "registration": "daemon register", "startup": "daemon status",
+	}
+	if !strings.Contains(diag.String(), want[failure]) || strings.Contains(diag.String(), "mc_enr_") || strings.Contains(diag.String(), "mc_wk_") {
+		t.Fatal("missing or unsafe recovery instructions")
 	}
 }
 
@@ -341,7 +434,7 @@ func TestProjectChangeRequiresExplicitRepairAndReusesIdentity(t *testing.T) {
 	if got, _, e := local.read(); e != nil || got != r {
 		t.Fatal("changed registration after failure")
 	}
-	if local.setup(ctx, pairing{server: r.Server, connector: r.Connector, workdir: second}, enrollmentCode{}, io.Discard) == nil {
+	if local.setup(ctx, pairing{server: r.Server, connector: r.Connector, workdir: second}, nil, io.Discard, io.Discard) == nil {
 		t.Fatal("setup changed the project")
 	}
 	var activated bool

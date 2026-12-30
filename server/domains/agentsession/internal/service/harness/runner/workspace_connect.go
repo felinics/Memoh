@@ -21,7 +21,7 @@ const (
 	workspaceConnectToolName      = domain.WorkspaceConnectToolName
 	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional fields: workdir and powershell."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
-	workspaceConnectUnavailable   = "Connect instructions are unavailable on this worker. Open Settings → Workspaces → Connect device to copy the install command and generate a one-time code."
+	workspaceConnectUnavailable   = "Connect instructions are unavailable on this worker. Open Settings → Workspaces → Connect workspace to copy the install command and generate a one-time code."
 	workspaceConnectFailed        = "Failed to generate workspace connect instructions."
 )
 
@@ -40,7 +40,7 @@ func workspaceConnectTool() llm.ToolDefinition {
 		Parameters: jsontext.Value(`{
 			"type":"object",
 			"properties":{
-				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent label for connecting the device."},
+				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent label for connecting the workspace."},
 				"workdir":{"type":"string","description":"Optional working directory on the target machine."},
 				"powershell":{"type":"boolean","description":"Return the Windows PowerShell command."}
 			},
@@ -134,7 +134,7 @@ func formatWorkspaceConnectError(err error) string {
 	if ae, ok := errors.AsType[*apperr.Error](err); ok {
 		switch ae.Kind {
 		case apperr.KindPermissionDenied:
-			return "You do not have permission to connect a device in this team."
+			return "You do not have permission to connect a workspace in this team."
 		case apperr.KindInvalidInput:
 			return ae.Message
 		default:

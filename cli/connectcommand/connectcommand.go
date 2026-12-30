@@ -25,7 +25,7 @@ const (
 	// CLINextStep explains how to obtain and supply a one-time code outside interactive TTY output.
 	CLINextStep = "Get a one-time connection code from Workspaces and paste it at the terminal prompt."
 	// AgentNextStep tells the user to run the command outside a managed session and never share the code in chat.
-	AgentNextStep = "Run the command outside a managed session. Open Settings → Workspaces → Connect device to generate a one-time code. Paste it only into the hidden terminal prompt. Never send it in chat."
+	AgentNextStep = "Run the command outside a managed session. Open Settings → Workspaces → Connect workspace to generate a one-time code. Paste it only into the hidden terminal prompt. Never send it in chat."
 
 	posixScriptName = "install.sh"
 	psScriptName    = "install.ps1"

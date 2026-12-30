@@ -59,9 +59,12 @@ var (
 type Dialer struct {
 	// SupportsFiles advertises an explicitly configured local root.
 	SupportsFiles bool
-	client        linkv1connect.LinkServiceClient
-	workspaceID   string
-	verified      atomic.Pointer[linkSelection]
+	// OnReady requests a heartbeat immediately after Hello and reports its
+	// reply. A Welcome alone does not mean the server adopted this link.
+	OnReady     func()
+	client      linkv1connect.LinkServiceClient
+	workspaceID string
+	verified    atomic.Pointer[linkSelection]
 
 	handshakeTimeout, heartbeatInterval, silenceLimit time.Duration
 }
@@ -84,9 +87,11 @@ type Conn struct {
 
 	heartbeatInterval, silenceLimit time.Duration
 
-	sendMu     sync.Mutex
-	commands   chan upstream.Command
-	liveSource atomic.Pointer[func() []string]
+	sendMu        sync.Mutex
+	commands      chan upstream.Command
+	liveSource    atomic.Pointer[func() []string]
+	awaitingReady atomic.Bool
+	onReady       func()
 
 	pendingMu  sync.Mutex
 	replyKinds map[string]upstream.CommandKind
@@ -138,6 +143,7 @@ func (d *Dialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 		return nil, err
 	}
 	conn.ctx, conn.cancelCause = ctx, cancel
+	conn.onReady = d.OnReady
 	go conn.receiveLoop()
 	return conn, nil
 }
@@ -252,6 +258,12 @@ func (c *Conn) SendHello(_ context.Context, hello upstream.Hello) error {
 	msg := &linkv1.Hello{StartSequence: uint64(seq), LiveExecutionIds: slices.Clone(hello.Live)}
 	if err := c.send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Hello{Hello: msg}}); err != nil {
 		return err
+	}
+	if c.onReady != nil {
+		c.awaitingReady.Store(true)
+		if err := c.heartbeat(msg.GetLiveExecutionIds()); err != nil {
+			return err
+		}
 	}
 	go c.sendHeartbeats()
 	return nil
@@ -416,6 +428,11 @@ func closeReason(msg *linkv1.ConnectResponse) error {
 	}
 }
 
+func (c *Conn) heartbeat(live []string) error {
+	hb := &linkv1.Heartbeat{ClientRelease: clientversion.Number(), LiveExecutionIds: live}
+	return c.send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Heartbeat{Heartbeat: hb}})
+}
+
 func (c *Conn) sendHeartbeats() {
 	ticker := time.NewTicker(c.heartbeatInterval)
 	defer ticker.Stop()
@@ -435,11 +452,7 @@ func (c *Conn) sendHeartbeats() {
 				return
 			}
 		}
-		heartbeat := &linkv1.Heartbeat{
-			ClientRelease:    clientversion.Number(),
-			LiveExecutionIds: live,
-		}
-		if err := c.send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Heartbeat{Heartbeat: heartbeat}}); err != nil {
+		if err := c.heartbeat(live); err != nil {
 			return
 		}
 	}
@@ -488,12 +501,22 @@ func (c *Conn) dispatch(msg *linkv1.ConnectResponse) bool {
 	case *linkv1.ConnectResponse_Command:
 		return body != nil && c.enqueue(c.commandFromProto(body.Command))
 	case *linkv1.ConnectResponse_Heartbeat:
-		return body != nil && body.Heartbeat != nil
+		return body != nil && c.acceptHeartbeat(body.Heartbeat)
 	case *linkv1.ConnectResponse_ProbeExecutors:
 		return c.dispatchProbeExecutors(body)
 	default:
 		return false
 	}
+}
+
+func (c *Conn) acceptHeartbeat(hb *linkv1.Heartbeat) bool {
+	if hb == nil {
+		return false
+	}
+	if c.awaitingReady.CompareAndSwap(true, false) && c.ctx.Err() == nil {
+		c.onReady()
+	}
+	return true
 }
 
 func (c *Conn) dispatchProbeExecutors(body *linkv1.ConnectResponse_ProbeExecutors) bool {

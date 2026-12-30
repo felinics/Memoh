@@ -19,7 +19,7 @@ import (
 
 const maxPairingResponseBytes = 64 << 10
 
-var errEnrollmentRefused = errors.New("enrollment refused; request a valid, unused token")
+var errEnrollmentRefused = errors.New("the setup code was rejected. Generate a new code in Settings > Workspaces > Connect workspace")
 
 type exchangeTransport struct {
 	origin string

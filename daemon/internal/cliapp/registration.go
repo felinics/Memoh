@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -156,7 +155,7 @@ func (i *installation) prepare(r registration) (service.Command, error) {
 	return service.Prepare(r.Connector, dir, i.root.Name(), !r.NoFiles)
 }
 
-func (i *installation) activate(ctx context.Context, r registration, plan service.Command, action string, out io.Writer) error {
+func (i *installation) activate(ctx context.Context, r registration, plan service.Command, action string) error {
 	target, err := vault.NewTarget(r.Connector, r.Workspace)
 	if err != nil {
 		return clikit.Configf("missing workspace identity")
@@ -171,16 +170,16 @@ func (i *installation) activate(ctx context.Context, r registration, plan servic
 	if !i.valid() {
 		return clikit.Configf("registration changed during setup")
 	}
-	if err = i.manage(cmd, ctx, i.launcher, out); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "registration and credentials kept; fix the service and run memoh daemon register")
+	if err = i.manage(cmd, ctx, i.launcher, io.Discard); err != nil {
+		return clikit.ConfigWithHint(err.Error(), "your registration and credentials are saved. Fix the service, then run:\n  "+i.launcherCommand()+" daemon register")
 	}
 	status, err := service.Parse("status", nil)
 	if err != nil {
 		return err
 	}
-	if err = i.manage(status, ctx, i.launcher, out); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "check memoh daemon status; retry with memoh daemon register without another token")
+	if err = i.manage(status, ctx, i.launcher, io.Discard); err != nil {
+		return clikit.ConfigWithHint(err.Error(), "your registration and credentials are saved. Check the service, then retry without a new code:\n  "+
+			i.launcherCommand()+" daemon status\n  "+i.launcherCommand()+" daemon register")
 	}
-	_, _ = fmt.Fprintln(out, "Background service running. Connection not yet verified; check Workspaces for online status.")
 	return nil
 }

@@ -14,6 +14,7 @@ import {
   GetProcessResponseSchema,
   GetSiteMetaResponseSchema,
   GetWorkspaceCredentialResponseSchema,
+  GetWorkspaceResponseSchema,
   KillProcessResponseSchema,
   ListExecutionsResponseSchema,
   ListMyTenantsResponseSchema,
@@ -1694,7 +1695,7 @@ describe('Workspace management and pairing', () => {
     expect(pairingClient.createConnectToken).toHaveBeenCalledTimes(2);
   });
 
-  it('detects when the target device redeems the token, clears the code, and refreshes the workspace list', async () => {
+  it('keeps the setup dialog open through redemption and confirms only when the new workspace is online', async () => {
     vi.mocked(pairingClient.getConnectStatus).mockResolvedValueOnce(
       create(GetConnectStatusResponseSchema, {
         enrollmentId,
@@ -1705,6 +1706,14 @@ describe('Workspace management and pairing', () => {
       }),
     );
 
+    const getWorkspace = vi
+      .spyOn(workspaceClient, 'getWorkspace')
+      .mockResolvedValueOnce(
+        create(GetWorkspaceResponseSchema, {
+          workspace: { ...managedMachine, environment: { availability: EnvironmentAvailability.OFFLINE } },
+        }),
+      )
+      .mockResolvedValue(create(GetWorkspaceResponseSchema, { workspace: managedMachine }));
     renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
     await screen.findByRole('button', { name: m.workspace_connect_button() });
 
@@ -1718,18 +1727,39 @@ describe('Workspace management and pairing', () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(oneLineCommand);
-      expect(screen.getByLabelText(m.workspace_connect_code_label())).toBeTruthy();
+      const dialog = screen.getByRole('dialog', { name: m.workspace_connect_title() });
+      screen.getByLabelText(m.workspace_connect_code_label()).focus();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_100);
       });
 
       expect(pairingClient.getConnectStatus).toHaveBeenCalledWith({ enrollmentId }, expectedCall);
-      expect(screen.getByText(m.workspace_connect_status_registered())).toBeTruthy();
+      expect(getWorkspace).toHaveBeenCalledWith({ workspaceId: managedMachine.id }, expectedCall);
+      expect(screen.getByText(m.workspace_connect_connecting())).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: m.workspace_connect_connecting() })).toBe(dialog);
+      expect(screen.queryByText(m.workspace_connect_success())).toBeNull();
       expect(screen.queryByLabelText(m.workspace_connect_code_label())).toBeNull();
-      expect(screen.queryByText('Device connected.')).toBeNull();
-      expect(screen.getByText(m.workspace_connect_registered_named({ name: 'Lab Mac' }))).toBeTruthy();
+      expect(screen.queryByLabelText(m.workspace_connect_command_label())).toBeNull();
+      expect(screen.getByRole('dialog').textContent).not.toContain(oneLineCommand);
+      expect(screen.getByText('Lab Mac')).toBeTruthy();
       expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBeGreaterThan(listCallsBefore);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(screen.getByText(m.workspace_connect_success())).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: m.workspace_connect_success() })).toBe(dialog);
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: m.common_done() }));
+      expect(screen.getByText('Lab Mac')).toBeTruthy();
+      expect(screen.queryByText(m.workspace_connect_regenerate())).toBeNull();
+      expect(screen.getByRole('dialog').textContent).not.toContain(managedMachine.id);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_100);
+      });
+      expect(pairingClient.getConnectStatus).toHaveBeenCalledTimes(1);
+      expect(getWorkspace).toHaveBeenCalledTimes(2);
+      click(m.common_done());
+      expect(screen.queryByRole('dialog')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

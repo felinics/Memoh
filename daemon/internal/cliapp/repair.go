@@ -67,8 +67,12 @@ func (i *installation) resume(ctx context.Context, action, workdir string, out i
 			return err
 		}
 	}
-	_, _ = fmt.Fprintf(out, "Workspace: %s\nDirectory: %s\n", r.Workspace, r.Workdir)
-	return i.activate(ctx, r, plan, action, out)
+	r.printDetails(out)
+	if err = i.activate(ctx, r, plan, action); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(out, "✓ Memoh is running in the background")
+	return nil
 }
 
 func (i *installation) unpair(ctx context.Context, p pairing) error {
@@ -113,5 +117,5 @@ func (i *installation) describe(out io.Writer) {
 		_, _ = fmt.Fprintln(out, "Registration not confirmed; check Workspaces before retrying.")
 		return
 	}
-	_, _ = fmt.Fprintf(out, "Workspace: %s\nConnector: %s\nDirectory: %s\nFile access: %t\n", r.Workspace, r.Connector, r.Workdir, !r.NoFiles)
+	r.printDetails(out)
 }

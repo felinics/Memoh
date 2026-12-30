@@ -18,6 +18,8 @@ func TestHelloAndHeartbeatCarryLiveExecutionIDs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	peer, dialer := startPTYPeer(ctx, t, peerVersion)
+	ready := make(chan struct{})
+	dialer.OnReady = func() { close(ready) }
 	if _, err := dialer.Identify(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +50,19 @@ func TestHelloAndHeartbeatCarryLiveExecutionIDs(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	stage.Store(1)
+	select {
+	case <-ready:
+		t.Fatal("Hello without a heartbeat reply reported the connection as ready")
+	default:
+	}
+	if err = link.stream.Send(&linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_Heartbeat{Heartbeat: &linkv1.Heartbeat{}}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("the first heartbeat reply did not confirm the connection")
+	}
 	select {
 	case msg := <-link.incoming:
 		hb := msg.GetHeartbeat()

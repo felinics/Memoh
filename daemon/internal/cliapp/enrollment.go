@@ -30,28 +30,28 @@ func parseEnrollmentCode(raw string) (enrollmentCode, error) {
 	return enrollmentCode{raw: raw, environment: env}, nil
 }
 
-func (code enrollmentCode) redeem(ctx context.Context, client workspacev1connect.WorkspacePairingServiceClient, deviceName string, scope workspacev1.WorkspaceOwnerScope) (string, string, error) {
+func (code enrollmentCode) redeem(ctx context.Context, client workspacev1connect.WorkspacePairingServiceClient, workspaceName string, scope workspacev1.WorkspaceOwnerScope) (*workspacev1.RedeemConnectTokenResponse, error) {
 	redeemCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	resp, err := client.RedeemConnectToken(redeemCtx, &workspacev1.RedeemConnectTokenRequest{
 		Token: code.raw, OwnerScope: scope,
-		Name: deviceName,
+		Name: workspaceName,
 	})
 	if err != nil {
-		return "", "", formatPairingRPCError("connect device", err)
+		return nil, formatPairingRPCError("connect workspace", err)
 	}
 	if resp == nil {
-		return "", "", errors.New("server returned an empty connect response")
+		return nil, errors.New("server returned an empty connect response")
 	}
 	wsID, err := wspub.ParseWorkspaceID(resp.GetWorkspaceId())
 	if err != nil || wsID.String() != resp.GetWorkspaceId() {
-		return "", "", errors.New("server returned an invalid workspace ID")
+		return nil, errors.New("server returned an invalid workspace ID")
 	}
 	cred := resp.GetCredentialToken()
 	if prefix, ok := crypto.VerifyStructuredTokenCRC32(cred); !ok || prefix != "mc_wk_"+code.environment || len(cred) > maxCredentialBytes {
-		return "", "", errors.New("server returned an invalid machine credential")
+		return nil, errors.New("server returned an invalid machine credential")
 	}
-	return wsID.String(), cred, nil
+	return resp, nil
 }
 
 // Validate before spending a one-time token. An explicit empty --name is

@@ -156,7 +156,7 @@ func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.
 		autoUpdate := os.Getenv(selfupdate.NoAutoUpdateEnv) != "1"
 		discovered, discErr := discoverInstallationFunc("", native, autoUpdate)
 		if discErr != nil {
-			return daemonFailure(stderr, discErr)
+			return commandFailure(stderr, "memoh setup", discErr)
 		}
 		installMeta = &discovered
 	}
@@ -166,26 +166,22 @@ func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.
 func (p pairing) run(ctx context.Context, action, native string, installMeta *selfupdate.Installation, stdin *os.File, stdout, stderr io.Writer) int {
 	i, err := localInstallation(native)
 	if err != nil {
-		return daemonFailure(stderr, err)
+		return commandFailure(stderr, "memoh "+action, err)
 	}
 	defer i.close()
 	i.installMeta = installMeta
 	if action == unpairCommand {
 		err = i.unpair(ctx, p)
 	} else {
-		err = i.setupWithReader(ctx, p, stdin, stdout, stderr)
+		err = i.setup(ctx, p, stdin, stdout, stderr)
 	}
 	if err != nil {
-		if exitErr, ok := errors.AsType[*clikit.ExitError](err); ok {
-			_, _ = fmt.Fprintln(stderr, "memoh:", exitErr.Error())
-			return exitErr.Code
-		}
-		return daemonFailure(stderr, err)
+		return commandFailure(stderr, "memoh "+action, err)
 	}
 	return clikit.ExitOK
 }
 
-func (i *installation) setupWithReader(ctx context.Context, p pairing, stdin *os.File, out, stderr io.Writer) error {
+func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) error {
 	previous, exists, err := i.read()
 	if err != nil {
 		return err
@@ -202,113 +198,98 @@ func (i *installation) setupWithReader(ctx context.Context, p pairing, stdin *os
 	if err != nil {
 		return err
 	}
-	if err = i.manage(plan, ctx, i.launcher, out); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "check the login service manager; the token has not been used")
-	}
-	if err = i.check(ctx); err != nil {
-		return clikit.Configf("credential store unavailable; the token has not been used")
-	}
 	account, err := user.Current()
 	if err != nil {
 		return clikit.Configf("cannot identify the current user")
 	}
-	if p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
-		_, _ = fmt.Fprintln(out, "Team workspace: active team members can use this machine.")
+	card := setupCard{dir: dir, account: account.Username, team: p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT, noFiles: p.noFiles}
+	card.warn(diagnostics)
+	if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
+		return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Check the login service and try again.")
 	}
-	_, _ = fmt.Fprintf(out, "OS account: %s\nDirectory: %s\nFile access: %t. Shell commands run as this user and are not sandboxed.\n", account.Username, dir, !r.NoFiles)
-
-	raw, readErr := readEnrollmentInput(stdin, stderr)
+	if err = i.check(ctx); err != nil {
+		return clikit.ConfigWithHint("credential store unavailable", "your setup code was not used. Check your system credential store and try again.")
+	}
+	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
 	if readErr != nil || parseErr != nil {
 		return &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
-	return i.enroll(ctx, plan, r, p, code, out)
+	return i.enroll(ctx, plan, r, p, code, card, out)
 }
 
-func (i *installation) setup(ctx context.Context, p pairing, code enrollmentCode, out io.Writer) error {
-	previous, exists, err := i.read()
-	if err != nil {
-		return err
-	}
-	if exists {
-		return i.reuse(ctx, previous, p, out)
-	}
-	dir, err := projectDir(p.workdir)
-	if err != nil {
-		return err
-	}
-	r := registration{Server: p.server, Connector: p.connector, Workdir: dir, NoFiles: p.noFiles}
-	plan, err := i.prepare(r)
-	if err != nil {
-		return err
-	}
-	account, err := user.Current()
-	if err != nil {
-		return clikit.Configf("cannot identify the current user")
-	}
-	if p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
-		_, _ = fmt.Fprintln(out, "Team workspace: active team members can use this machine.")
-	}
-	_, _ = fmt.Fprintf(out, "OS account: %s\nDirectory: %s\nFile access: %t. Shell commands run as this user and are not sandboxed.\n", account.Username, dir, !r.NoFiles)
-	if err = i.manage(plan, ctx, i.launcher, out); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "check the login service manager; the token has not been used")
-	}
-	if err = i.check(ctx); err != nil {
-		return clikit.Configf("credential store unavailable; the token has not been used")
-	}
-	return i.enroll(ctx, plan, r, p, code, out)
+func (i *installation) uncertainExchange(r registration) error {
+	return &clikit.ExitError{Code: clikit.ExitUnavailable, Err: clikit.ConfigWithHint(
+		"registration was not confirmed. Do not repeat the setup command.",
+		fmt.Sprintf("check Settings > Workspaces on %s and revoke any credential issued for this attempt.\n"+
+			"Only then clear the pending registration:\n  %s unpair --server '%s' --pending", r.Server, i.launcherCommand(), r.Connector),
+	)}
 }
 
-func uncertainExchange() error {
-	return &clikit.ExitError{Code: clikit.ExitUnavailable, Err: errors.New("exchange not confirmed; check Workspaces and revoke any issued credential before clearing the local attempt with memoh unpair --server <connector> --pending")}
-}
-
-func (i *installation) enroll(ctx context.Context, plan service.Command, r registration, p pairing, code enrollmentCode, out io.Writer) error {
+func (i *installation) enroll(ctx context.Context, plan service.Command, r registration, p pairing, code enrollmentCode, card setupCard, out io.Writer) error {
 	// Reserve before sending, so even process death cannot cause a second exchange.
 	if err := i.write(r); err != nil {
 		return err
 	}
-	id, credential, err := code.redeem(ctx, newPairingClient(r.Server, newTransport), p.name, p.scope)
+	receipt, err := code.redeem(ctx, newPairingClient(r.Server, newTransport), p.name, p.scope)
 	if err != nil {
 		if errors.Is(err, errEnrollmentRefused) && i.valid() && i.root.Remove(registrationFile) == nil {
 			return err
 		}
-		return uncertainExchange()
+		return i.uncertainExchange(r)
 	}
-	r.Workspace = id
-	_, _ = fmt.Fprintf(out, "Workspace registered: %s\n", id)
+	r.Workspace = receipt.GetWorkspaceId()
 	if err = i.write(r); err != nil {
-		return clikit.Configf("registration could not be saved; check and revoke the issued machine credential")
+		return clikit.Configf("could not save the registration. In Settings > Workspaces, revoke the credential for %s before trying again.", r.Workspace)
 	}
-	target, err := vault.NewTarget(r.Connector, id)
-	if err != nil || i.save(target, ctx, credential) != nil {
-		return clikit.Configf("credential storage not confirmed; check and revoke the issued credential before unpairing")
+	target, err := vault.NewTarget(r.Connector, r.Workspace)
+	if err != nil || i.save(target, ctx, receipt.GetCredentialToken()) != nil {
+		return clikit.Configf("could not confirm that credentials were saved. In Settings > Workspaces, revoke the credential for %s before unpairing.", r.Workspace)
 	}
 	if i.installMeta != nil {
 		if err = i.writeInstallation(*i.installMeta); err != nil {
-			return clikit.Configf("cannot save installation metadata")
+			return clikit.ConfigWithHint("cannot save installation metadata", "your registration and credentials are saved. Fix the installation, then run memoh daemon register.")
 		}
 	}
-	_, _ = fmt.Fprintln(out, "Credentials saved.")
-	return i.activate(ctx, r, plan, registerCommand, out)
+	card.name = workspaceLabel(receipt.GetWorkspaceName(), r.Workspace)
+	card.online, err = i.startAndConfirm(ctx, r, func() error {
+		return i.activate(ctx, r, plan, registerCommand)
+	})
+	if err != nil {
+		return err
+	}
+	card.print(out)
+	return nil
 }
 
 func (i *installation) reuse(ctx context.Context, previous registration, p pairing, out io.Writer) error {
 	if previous.Workspace == "" {
-		return uncertainExchange()
+		return i.uncertainExchange(previous)
 	}
-	_, _ = fmt.Fprintf(out, "Already registered: %s (%s)\nDirectory: %s\nNo enrollment token was used.\n", previous.Workspace, previous.Connector, previous.Workdir)
-	if p.server != previous.Server || p.connector != previous.Connector {
-		return clikit.Configf("another destination is registered; unregister and unpair it before changing the target")
+	_, _ = fmt.Fprintln(out, "This device is already registered. Your new setup code was not used.")
+	if err := i.checkExisting(previous, p); err != nil {
+		previous.printDetails(out)
+		return err
+	}
+	return i.resume(ctx, registerCommand, "", out)
+}
+
+func (i *installation) checkExisting(previous registration, p pairing) error {
+	if p.server != previous.Server {
+		return clikit.ConfigWithHint("cannot switch to "+p.server+" automatically. The current workspace was not changed.", i.switchHint(previous))
+	}
+	if p.connector != previous.Connector {
+		return clikit.ConfigWithHint("cannot switch to connector "+p.connector+" automatically. The current workspace was not changed.", i.switchHint(previous))
 	}
 	if p.workdir != "" {
 		dir, e := projectDir(p.workdir)
 		if e != nil || dir != previous.Workdir {
-			return clikit.Configf("use daemon register --workdir to explicitly change the project")
+			return clikit.ConfigWithHint("this setup command targets a different folder. The current workspace was not changed.",
+				"to change folders, first run memoh daemon unregister, then memoh daemon register --workdir <folder>.")
 		}
 	}
 	if p.noFiles != previous.NoFiles {
-		return clikit.Configf("file access differs from the existing registration; no settings changed")
+		return clikit.Configf("the file access setting differs from the saved one. Nothing was changed.")
 	}
-	return i.resume(ctx, registerCommand, "", out)
+	return nil
 }
