@@ -403,7 +403,7 @@ func TestDiscoveryManagedEntrypointDoesNotDependOnJSONFieldOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	obs := f.discover(t, "tool-a")["tool-a"]
-	if obs.Source != SourceManaged || obs.Command != primary || obs.Version != "2.3.4" {
+	if obs.Source != SourceManaged || obs.Command != primary || obs.Version != "2.0.0" {
 		t.Fatalf("current JSON entrypoint was not validated/probed: %+v", obs)
 	}
 }
@@ -421,5 +421,33 @@ func TestVersionProbeTimeoutKeepsPresenceAndOtherCandidates(t *testing.T) {
 	})
 	if !obs.Present || obs.Version != "1.0.0" || obs.Candidates[1].Version != "2.0.0" || !strings.Contains(obs.Err, "deadline exceeded") {
 		t.Fatalf("one timed-out probe discarded usable installations: %+v", obs)
+	}
+}
+
+func TestProbeCandidateVersionsRetainsManagedStateVersion(t *testing.T) {
+	obs := Observed{
+		Present: true,
+		Source:  SourceManaged,
+		Command: "/managed/node",
+		Version: "0.0.0+1484fae5e83b71de",
+		State:   &State{Version: "0.0.0+1484fae5e83b71de"},
+		Candidates: []Candidate{
+			{Source: SourceManaged, Path: "/managed/node", Version: "0.0.0+1484fae5e83b71de"},
+			{Source: SourcePath, Path: "/usr/bin/node"},
+		},
+	}
+	probed := []string{}
+	probeCandidateVersions(context.Background(), &obs, map[string]versionProbeResult{}, func(_ context.Context, command string) (string, error) {
+		probed = append(probed, command)
+		return "v26.13.1", nil
+	})
+	if obs.Version != "0.0.0+1484fae5e83b71de" || obs.Candidates[0].Version != "0.0.0+1484fae5e83b71de" {
+		t.Fatalf("managed version overwritten by --version probe: %+v", obs)
+	}
+	if obs.Candidates[1].Version != "26.13.1" {
+		t.Fatalf("PATH candidate was not probed: %+v", obs)
+	}
+	if len(probed) != 1 || probed[0] != "/usr/bin/node" {
+		t.Fatalf("expected only PATH candidate to be probed, got %v", probed)
 	}
 }

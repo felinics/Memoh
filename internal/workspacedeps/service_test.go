@@ -2156,3 +2156,42 @@ func TestListFollowsLauncherCandidate(t *testing.T) {
 		t.Errorf("preflight item = %+v", item)
 	}
 }
+
+func TestBuildEntryNoFalseUpdateForPathOrMatchingManagedVersion(t *testing.T) {
+	dep := catalog.Dependency{ID: "native-build-tools", Provides: []string{"cc"}}
+
+	// System PATH tool (e.g. Debian GCC 14.2.0-19) must not be flagged as
+	// having an update available just because the recipe version string differs.
+	pathRec := Installation{BotID: testBot, DependencyID: dep.ID, Status: StatusInstalled, InstalledVersion: "14.2.0-19", LatestVersion: "2.0.0"}
+	pathObs := Observed{
+		Present: true,
+		Source:  SourcePath,
+		Command: "/usr/bin/cc",
+		Version: "14.2.0-19",
+		Candidates: []Candidate{
+			{Source: SourcePath, Path: "/usr/bin/cc", Version: "14.2.0-19"},
+		},
+	}
+	pathEntry := buildEntry(Entry{Dependency: dep}, dep, &pathRec, pathObs)
+	if pathEntry.UpdateAvailable {
+		t.Errorf("SourcePath entry unexpectedly flagged update_available=true: %+v", pathEntry)
+	}
+
+	// Managed dependency matching state.json recorded version must not report an update.
+	managedDep := catalog.Dependency{ID: "document-node", Provides: []string{"node"}}
+	managedRec := Installation{BotID: testBot, DependencyID: managedDep.ID, Source: InstallationSourceManaged, Status: StatusInstalled, InstalledVersion: "0.0.0+1484fae5e83b71de", LatestVersion: "0.0.0+1484fae5e83b71de"}
+	managedObs := Observed{
+		Present: true,
+		Source:  SourceManaged,
+		Command: "/data/.memoh/deps/document-node/current/bin/node",
+		Version: "0.0.0+1484fae5e83b71de",
+		State:   &State{Version: "0.0.0+1484fae5e83b71de"},
+		Candidates: []Candidate{
+			{Source: SourceManaged, Path: "/data/.memoh/deps/document-node/current/bin/node", Version: "0.0.0+1484fae5e83b71de"},
+		},
+	}
+	managedEntry := buildEntry(Entry{Dependency: managedDep}, managedDep, &managedRec, managedObs)
+	if managedEntry.UpdateAvailable {
+		t.Errorf("matching SourceManaged entry unexpectedly flagged update_available=true: %+v", managedEntry)
+	}
+}
