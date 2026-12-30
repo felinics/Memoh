@@ -97,6 +97,15 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+    # PostgreSQL 18 and Redis 8 major versions are pinned by runtime contracts
+    # and integration test probes; handle major engine upgrades explicitly.
+    ignore:
+      - dependency-name: postgres
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: redis
+        update-types:
+          - "version-update:semver-major"
     groups:
       docker-compose-images:
         patterns:
