@@ -3,6 +3,7 @@ package sessionoperator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 	"uuid"
 
@@ -15,7 +16,10 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-const statusAdmitted = "admitted"
+const (
+	statusAdmitted = "admitted"
+	statusAccepted = "accepted"
+)
 
 // RevertConversation rewinds an idle owned conversation to TargetCommitIndex.
 func (s *Operator) RevertConversation(ctx context.Context, tenant, actor uuid.UUID, req op.RevertRequest) (op.Observation, error) {
@@ -24,31 +28,30 @@ func (s *Operator) RevertConversation(ctx context.Context, tenant, actor uuid.UU
 		return op.Observation{}, err
 	}
 	key := store.TurnKey{TenantID: tenant, SessionID: id}
-	if err = s.ensureQueueIdle(ctx, key); err != nil {
+	if req.CommandID == "" {
+		req.CommandID = uuid.NewV7().String()
+	}
+	result, err := s.rewind(ctx, key, actor, req, "")
+	if err != nil {
 		return op.Observation{}, err
 	}
-	updated, err := s.commitRevertTx(ctx, tenant, id, req)
-	if err != nil {
-		return op.Observation{}, controlError(err)
-	}
-	var resumeMsgID, resumeOutcome string
-	if req.Resume {
-		resumeMsgID = uuid.NewV7().String()
-		if resumeErr := s.resumeAfterRevert(ctx, key, actor, req.ConversationID, resumeMsgID, updated); resumeErr != nil {
-			return op.Observation{}, resumeErr
-		}
-		resumeOutcome = statusAdmitted
-	}
 	o := observer{svc: s, tenant: tenant, actor: actor}
-	snap, err := o.snapshot(ctx, key, req.ConversationID)
+	state, err := o.snapshot(ctx, key, req.ConversationID)
 	if err != nil {
+		revertClock := req.ExpectedRevertClock + 1
+		if result.ResultingRevertClock != nil {
+			revertClock = *result.ResultingRevertClock
+		}
+		resumeOutcome := result.ResumeStatus
 		msg := "conversation reverted, but post-revert state could not be read"
-		if resumeOutcome == statusAdmitted {
+		if resumeOutcome == statusAccepted {
+			resumeOutcome = statusAdmitted
 			msg = "conversation reverted and resume admitted, but post-revert state could not be read"
 		}
-		return op.Observation{}, revertPostCommitError(err, updated.RevertClock, resumeMsgID, resumeOutcome, apperr.KindDependency, public.CodeStoreFailed, msg)
+		return op.Observation{}, revertPostCommitError(err, revertClock, result.ResumeCommandID, resumeOutcome, apperr.KindDependency, public.CodeStoreFailed, msg)
 	}
-	return snap, nil
+	state.Receipt = &result
+	return state, nil
 }
 
 func (s *Operator) validateRevertRequest(ctx context.Context, tenant, actor uuid.UUID, req op.RevertRequest) (public.SessionID, error) {
@@ -65,13 +68,58 @@ func (s *Operator) validateRevertRequest(ctx context.Context, tenant, actor uuid
 	if err = s.requireStorage(); err != nil {
 		return public.SessionID{}, err
 	}
-	if req.Resume && (s.turns == nil || s.enqueue == nil) {
-		return public.SessionID{}, coordinationUnavailable()
-	}
 	return id, nil
 }
 
-func (s *Operator) commitRevertTx(ctx context.Context, tenant uuid.UUID, id public.SessionID, req op.RevertRequest) (domain.Session, error) {
+// Only the transaction that reserved the command may rewind or dispatch a
+// continuation. Replays must work even if the continuation is already active.
+func (s *Operator) rewind(ctx context.Context, key store.TurnKey, actor uuid.UUID, req op.RevertRequest, execution string) (op.ControlReceipt, error) {
+	intent := store.TurnControl{Intent: fmt.Sprintf("revert:%d:%t:%s", req.TargetCommitIndex, req.Resume, execution)}
+	prior, err := s.lookupControl(ctx, key, req.CommandID)
+	if err != nil {
+		return op.ControlReceipt{}, err
+	}
+	if prior != nil {
+		if prior.Result.Kind != turncontrol.CommandRevert || prior.Digest != intent.ControlIntent() {
+			return op.ControlReceipt{}, turncontrol.Conflict()
+		}
+		return prior.Result, nil
+	}
+	if req.Resume && (s.turns == nil || s.enqueue == nil) {
+		return op.ControlReceipt{}, coordinationUnavailable()
+	}
+	if err = s.ensureQueueIdle(ctx, key); err != nil {
+		return op.ControlReceipt{}, err
+	}
+	result := op.ControlReceipt{
+		CommandID: req.CommandID, Kind: turncontrol.CommandRevert, Status: "applied", RevertClock: &req.ExpectedRevertClock,
+		CommitIndex: &req.TargetCommitIndex, ResultingRevertClock: new(req.ExpectedRevertClock + 1),
+	}
+	if req.Resume {
+		result.ResumeCommandID = uuid.NewV7().String()
+		result.ResumeStatus = "pending"
+	}
+	updated, err := s.commitRewind(ctx, key, req, result, intent.ControlIntent())
+	if err != nil {
+		return op.ControlReceipt{}, controlError(err)
+	}
+	if !req.Resume {
+		return result, nil
+	}
+	var resumeErr error
+	result.ResumeStatus, result.ResumeErrorCode, resumeErr = s.requestContinuation(ctx, key, actor, req.ConversationID, updated, result.ResumeCommandID)
+	saveErr := s.saveDecision(ctx, key, result, "applied")
+	if resumeErr != nil {
+		if saveErr != nil {
+			return result, errors.Join(resumeErr, saveErr)
+		}
+		return result, resumeErr
+	}
+	return result, saveErr
+}
+
+func (s *Operator) commitRewind(ctx context.Context, key store.TurnKey, req op.RevertRequest, result op.ControlReceipt, digest string) (domain.Session, error) {
+	tenant, id := key.TenantID, key.SessionID
 	var updated domain.Session
 	err := s.pool.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
 		current, readErr := s.store.GetSession(txCtx, tx, tenant, id)
@@ -83,6 +131,15 @@ func (s *Operator) commitRevertTx(ctx context.Context, tenant uuid.UUID, id publ
 		}
 		if current.RevertClock != req.ExpectedRevertClock {
 			return apperr.New(apperr.KindConflict, public.CodeClockConflict, "conversation history changed")
+		}
+		inserted, insertErr := s.store.ReserveControl(txCtx, tx, key, store.ControlRecord{
+			Result: result, TurnClock: current.TurnClock, Digest: digest,
+		})
+		if insertErr != nil {
+			return insertErr
+		}
+		if !inserted {
+			return turncontrol.Conflict()
 		}
 		var revErr error
 		updated, revErr = s.store.RevertTo(txCtx, tx, store.RevertToParams{
@@ -98,38 +155,42 @@ func (s *Operator) commitRevertTx(ctx context.Context, tenant uuid.UUID, id publ
 	return updated, err
 }
 
-func (s *Operator) resumeAfterRevert(
+func (s *Operator) requestContinuation(
 	ctx context.Context,
 	key store.TurnKey,
 	actor uuid.UUID,
 	conversation string,
-	resumeMsgID string,
 	updated domain.Session,
-) error {
-	cmd, err := newSubmission(resumeMsgID, updated.TurnClock, &op.ResumeCommand{})
+	id string,
+) (string, string, error) {
+	cmd, err := newSubmission(id, updated.TurnClock, &op.ResumeCommand{})
 	if err != nil {
-		return revertPostCommitError(err, updated.RevertClock, resumeMsgID, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
+		return phaseFailed, public.CodeInvalidInput, revertPostCommitError(err, updated.RevertClock, id, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
 	}
 	revision := updated.RevertClock
 	cmd.managedRevertClock = &revision
 	if err = cmd.encodeInput(turncontrol.Input{Command: cmd.command}); err != nil {
-		return revertPostCommitError(err, updated.RevertClock, resumeMsgID, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
+		return phaseFailed, public.CodeInvalidInput, revertPostCommitError(err, updated.RevertClock, id, "rejected", apperr.KindInternal, public.CodeInvalidInput, "conversation reverted, but resume request failed")
 	}
 	convUUID, _ := uuid.Parse(conversation)
 	wake, err := s.admit(ctx, key, actor, convUUID, cmd)
 	if err != nil {
 		mapped := controlError(err)
 		if isDefiniteRejection(mapped) {
-			return revertPostCommitError(mapped, updated.RevertClock, resumeMsgID, "rejected", apperr.KindConflict, public.CodeClockConflict, "conversation reverted, but resume was rejected")
+			code := public.CodeClockConflict
+			if ae, ok := errors.AsType[*apperr.Error](mapped); ok && ae.Code != "" {
+				code = ae.Code
+			}
+			return phaseFailed, code, revertPostCommitError(mapped, updated.RevertClock, id, "rejected", apperr.KindConflict, public.CodeClockConflict, "conversation reverted, but resume was rejected")
 		}
-		return revertPostCommitError(mapped, updated.RevertClock, resumeMsgID, "unknown", apperr.KindDependency, public.CodeStoreFailed, "conversation reverted, but resume outcome is unknown")
+		return controlUnknown, public.CodeStoreFailed, revertPostCommitError(mapped, updated.RevertClock, id, "unknown", apperr.KindDependency, public.CodeStoreFailed, "conversation reverted, but resume outcome is unknown")
 	}
 	if wake {
 		if wakeErr := turncontrol.Wake(ctx, s.enqueue, key, cmd.reason); wakeErr != nil {
-			return revertPostCommitError(wakeErr, updated.RevertClock, resumeMsgID, "unknown", apperr.KindDependency, public.CodeWakeupEnqueueFailed, "conversation reverted, but resume wake failed")
+			return controlQueued, public.CodeWakeupEnqueueFailed, revertPostCommitError(wakeErr, updated.RevertClock, id, "unknown", apperr.KindDependency, public.CodeWakeupEnqueueFailed, "conversation reverted, but resume wake failed")
 		}
 	}
-	return nil
+	return statusAccepted, "", nil
 }
 
 func isDefiniteRejection(err error) bool {

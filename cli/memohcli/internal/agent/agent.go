@@ -19,14 +19,19 @@ import (
 const (
 	maxFileInputBytes    = 256 << 10
 	flagAgent            = "agent"
+	cmdConfig            = "config"
 	flagMessage          = "message"
 	flagFile             = "file"
 	flagModel            = "model"
 	flagResume           = "resume"
 	flagRevertClock      = "revert-clock"
+	flagConfigID         = "command-id"
+	flagCompactID        = "compact-command"
+	flagRevertID         = "revert-command"
 	flagMessageID        = "message-id"
 	flagExpectedTurnClk  = "expected-turn-clock"
 	fieldConversationID  = "conversation_id"
+	fieldStatus          = "status"
 	descConversationUUID = "Conversation UUID"
 	descRevertClock      = "Expected revert clock"
 	descMessageID        = "Idempotent message UUID"
@@ -273,7 +278,7 @@ func throwCommand(rt *runtime.Runtime) *clikit.Command {
 				Data: res,
 				View: clikit.Fields{
 					{Key: fieldConversationID, Value: convID},
-					{Key: "status", Value: "failure_requested"},
+					{Key: fieldStatus, Value: "failure_requested"},
 					{Key: "failure_message", Value: reason},
 				},
 			})
@@ -286,10 +291,16 @@ func statusCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "status",
 		Short: "Show conversation state, turn clock, and settings",
 		Flags: []clikit.FlagSpec{
+			{Name: flagCompactID, Type: clikit.FlagString, Description: "Look up a compaction command UUID"},
+			{Name: flagRevertID, Type: clikit.FlagString, Description: "Look up a rewind command UUID"},
+			{Name: flagRevertClock, Type: clikit.FlagInt64, Description: "Original command revision"},
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			if inv.FlagSet(flagCompactID) || inv.FlagSet(flagRevertID) || inv.FlagSet(flagRevertClock) {
+				return lookupControl(ctx, rt, inv)
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
@@ -491,7 +502,7 @@ func usageCommand(rt *runtime.Runtime) *clikit.Command {
 
 func configCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
-		Name:  "config",
+		Name:  cmdConfig,
 		Short: "Inspect or update conversation model configuration",
 	}
 	cmd.Add(configGetCommand(rt), configSetCommand(rt))
@@ -503,10 +514,15 @@ func configGetCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "get",
 		Short: "Show current conversation model settings",
 		Flags: []clikit.FlagSpec{
+			{Name: flagConfigID, Type: clikit.FlagString, Description: "Look up a configuration command UUID"},
+			{Name: flagRevertClock, Type: clikit.FlagInt64, Description: "Original command revision"},
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			if inv.FlagSet(flagConfigID) || inv.FlagSet(flagRevertClock) {
+				return lookupControl(ctx, rt, inv)
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
@@ -694,6 +710,7 @@ func revertCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "revert",
 		Short: "Rewind an idle conversation to a commit index",
 		Flags: []clikit.FlagSpec{
+			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversationUUID},
 			{Name: "until-exclusive", Type: clikit.FlagInt64, Required: true, Description: "Keep commits strictly before this index (1-based, >= 2)"},
 			{Name: "expected-revert-clock", Type: clikit.FlagInt64, Description: "Expected revert clock (auto-fetched when omitted)"},
@@ -720,7 +737,12 @@ func revertCommand(rt *runtime.Runtime) *clikit.Command {
 				}
 				revertClock = stRes.GetState().GetRevertClock()
 			}
+			id := inv.String(flagMessageID)
+			if id == "" {
+				id = uuid.NewV7().String()
+			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).RevertConversation(ctx, &agentsessionv1.RevertConversationRequest{
+				CommandId:           id,
 				ConversationId:      convID,
 				ExpectedRevertClock: revertClock,
 				TargetCommitIndex:   untilExcl - 1,
@@ -729,7 +751,7 @@ func revertCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
-			return inv.Print(clikit.Result{Data: res})
+			return inv.Print(clikit.Result{Data: res, View: receiptFields(res.GetReceipt())})
 		},
 	}
 }
@@ -934,6 +956,9 @@ func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocat
 	if err != nil {
 		return err
 	}
+	if res.GetReceipt() != nil {
+		return inv.Print(clikit.Result{Data: res, View: receiptFields(res.GetReceipt())})
+	}
 	return inv.Print(clikit.Result{
 		Data: res,
 		View: clikit.Fields{
@@ -941,6 +966,72 @@ func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocat
 			{Key: "message_id", Value: res.GetMessageId()},
 		},
 	})
+}
+
+func lookupControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	req := &agentsessionv1.GetConversationStateRequest{ConversationId: conversationID(inv)}
+	for flag, kind := range map[string]string{flagConfigID: cmdConfig, flagCompactID: "compact", flagRevertID: "revert"} {
+		if !inv.FlagSet(flag) {
+			continue
+		}
+		id, err := uuid.Parse(inv.String(flag))
+		if err != nil || id == uuid.Nil() || req.GetCommandId() != "" {
+			return clikit.Usagef("select one command UUID")
+		}
+		req.CommandId, req.CommandKind = id.String(), kind
+	}
+	if req.GetCommandId() == "" || inv.Int64(flagRevertClock) < 0 {
+		return clikit.Usagef("expected a command UUID and nonnegative revision")
+	}
+	if inv.FlagSet(flagRevertClock) {
+		req.CommandRevertClock = new(inv.Int64(flagRevertClock))
+	}
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, req)
+	if err != nil {
+		return err
+	}
+	receipt := res.GetReceipt()
+	if !matchesControlReceipt(req, receipt) {
+		receipt = &agentsessionv1.ControlReceipt{CommandId: req.GetCommandId(), Kind: req.GetCommandKind(), RevertClock: req.CommandRevertClock, Status: "unknown"}
+	}
+	return inv.Print(clikit.Result{Data: receipt, View: receiptFields(receipt)})
+}
+
+func matchesControlReceipt(req *agentsessionv1.GetConversationStateRequest, receipt *agentsessionv1.ControlReceipt) bool {
+	return receipt != nil && receipt.GetCommandId() == req.GetCommandId() && receipt.GetKind() == req.GetCommandKind() &&
+		(req.CommandRevertClock == nil || receipt.RevertClock != nil && receipt.GetRevertClock() == req.GetCommandRevertClock())
+}
+
+func receiptFields(r *agentsessionv1.ControlReceipt) clikit.Fields {
+	fields := clikit.Fields{{Key: "command_id", Value: r.GetCommandId()}, {Key: fieldStatus, Value: r.GetStatus()}}
+	add := func(key, value string) {
+		if value != "" {
+			fields = append(fields, clikit.Field{Key: key, Value: value})
+		}
+	}
+	if r == nil {
+		return fields
+	}
+	if r.RevertClock != nil {
+		add("revert_clock", strconv.FormatInt(r.GetRevertClock(), 10))
+	}
+	if r.CommitIndex != nil {
+		add("commit_index", strconv.FormatInt(r.GetCommitIndex(), 10))
+	}
+	if r.ResultingRevertClock != nil {
+		add("resulting_revert_clock", strconv.FormatInt(r.GetResultingRevertClock(), 10))
+	}
+	add("provider_id", r.GetProviderId())
+	add("model", r.GetModel())
+	add("rejection_code", r.GetRejectionCode())
+	add("resume_command_id", r.GetResumeCommandId())
+	add("resume_status", r.GetResumeStatus())
+	add("resume_error_code", r.GetResumeErrorCode())
+	return fields
 }
 
 func readMessageInput(inv *clikit.Invocation) (string, error) {

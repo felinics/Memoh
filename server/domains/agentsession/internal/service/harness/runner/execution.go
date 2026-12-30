@@ -1909,6 +1909,9 @@ func (t *turn) settleCommand(ctx context.Context, tx db.Tx, current domain.Sessi
 			Payload:       domain.DiagnosticLogPayload{Code: t.result.Code, Message: "Chat control rejected"},
 		}},
 	})
+	if err == nil && t.pendingRejection != nil {
+		err = t.store.DecideControl(ctx, tx, t.lease.TurnKey, *t.pendingRejection, "unknown")
+	}
 	if err == nil {
 		t.session.HeadCommitIndex = max(current.HeadCommitIndex, group.CommitIndex)
 	}

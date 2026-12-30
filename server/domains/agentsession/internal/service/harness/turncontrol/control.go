@@ -16,6 +16,7 @@ import (
 
 const (
 	CommandCompact   = "compact"
+	CommandRevert    = "revert"
 	CommandConfig    = "config"
 	CommandResume    = "resume"
 	CommandProgress  = "progress"
@@ -37,8 +38,9 @@ type Input struct {
 	// InitialTitle optionally sets the display title when creating a brand-new root session.
 	InitialTitle string `json:"initial_title,omitzero"`
 	Predecessor  string `json:"predecessor,omitzero"`
-	// ManagedRevertClock binds an execution's authority to an existing
-	// session revision. Zero is the initial revision, not an absent fence.
+	// ManagedRevertClock binds an execution's authority, customer model controls,
+	// and post-revert continuation to an existing session revision. Zero is the
+	// initial revision, not an absent fence.
 	ManagedRevertClock *int64 `json:"managed_revert_clock,omitzero"`
 }
 

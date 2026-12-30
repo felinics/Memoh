@@ -69,6 +69,7 @@ func defaultDomainsConfig() Config {
 				"agent_sql_owned", "agent_sql_sessions", "agent_sql_commits", "agent_sql_timeline",
 				"agent_sql_usage", "agent_sql_schedules", "agent_sql_asks",
 				"agent_session_schedules", "agent_session_schedule_receipts", "agent_session_schedule_deliveries",
+				"agent_session_control_receipts",
 				"llm_providers", "pending_events",
 				"agent_mcp_servers",
 			}},

@@ -104,6 +104,7 @@ const (
 	descriptionFlag = "description"
 	revertFlag      = "revert-clock"
 	bodyFlag        = "body"
+	agentRevert     = "agent revert"
 	checkFlag       = "check-message-id"
 	firstFlag       = "first"
 	lastFlag        = "last"
@@ -240,10 +241,10 @@ func catalog() []command {
 			{Name: bodyFlag, ValueName: "COMMIT|NEXT_BODY"},
 			{Name: "count", Type: clikit.FlagBool},
 		}},
-		{"agent status", session, []clikit.FlagSpec{agent, {Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."}}},
+		{"agent status", session, []clikit.FlagSpec{agent, {Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."}, {Name: "compact-command", ValueName: uuidValue}, {Name: "revert-command", ValueName: uuidValue}, revision}},
 		{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
 		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
-		{"agent config get", session, []clikit.FlagSpec{agent}},
+		{"agent config get", session, []clikit.FlagSpec{agent, {Name: "command-id", ValueName: uuidValue}, revision}},
 		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
 		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
 		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
@@ -251,6 +252,7 @@ func catalog() []command {
 		{stop, session, []clikit.FlagSpec{agent, id}},
 		{agentThrow, session, []clikit.FlagSpec{message, file}},
 		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
+		{agentRevert, session, []clikit.FlagSpec{agent, id, revision, {Name: "until-exclusive", Type: clikit.FlagInt64, ValueName: "N", Required: true}, required(resume)}},
 	}, providerCatalog(read, write, provider, model, enabled, limit, page), []command{
 		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
 	}, scheduleCatalog(session, agent, id, clock, description, message, file, enabled), mcpCatalog(session, enabled, description, file))

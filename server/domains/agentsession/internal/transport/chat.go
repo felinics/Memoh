@@ -119,6 +119,7 @@ func (h *ChatHandler) SubmitControl(
 	if err == nil {
 		return &agentsessionv1.SubmitControlResponse{
 			ConversationId: admission.ConversationID, MessageId: admission.MessageID,
+			Receipt: toControlReceipt(admission.Receipt),
 		}, nil
 	}
 	if admission.MessageID == "" || admission.ConversationID == "" {
@@ -295,6 +296,7 @@ func (h *ChatHandler) RevertConversation(
 	}
 	setNoStore(ctx)
 	state, err := h.svc.RevertConversation(ctx, ac.TenantID, ac.ActorID, sessionoperator.RevertRequest{
+		CommandID:           req.GetCommandId(),
 		ConversationID:      req.GetConversationId(),
 		ExpectedRevertClock: req.GetExpectedRevertClock(),
 		TargetCommitIndex:   req.GetTargetCommitIndex(),
@@ -303,7 +305,7 @@ func (h *ChatHandler) RevertConversation(
 	if err != nil {
 		return nil, err
 	}
-	return &agentsessionv1.RevertConversationResponse{State: toConversationState(state)}, nil
+	return &agentsessionv1.RevertConversationResponse{State: toConversationState(state), Receipt: toControlReceipt(state.Receipt)}, nil
 }
 
 // ForkConversation clones committed history through target_commit_index into a new conversation.

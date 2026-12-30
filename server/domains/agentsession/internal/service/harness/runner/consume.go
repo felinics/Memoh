@@ -123,12 +123,12 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 		decision, err := t.readControl(ctx, c.MessageID, in)
 		if err != nil {
 			if in.ManagedRevertClock != nil && controlErrorCode(ctx, in.Command, err) == public.CodeClockConflict {
-				return t.receipt(ctx, c, public.CodeClockConflict, false)
+				return t.customerReceipt(ctx, c, in, public.CodeClockConflict, false)
 			}
 			return handoff{err}
 		}
 		code, join := staleReceipt(decision)
-		return t.receipt(ctx, c, code, join)
+		return t.customerReceipt(ctx, c, in, code, join)
 	}
 	outcome, err := t.applyControl(ctx, c, in)
 	var code string
@@ -141,7 +141,7 @@ func (t *turn) consumeCustomerControl(ctx context.Context, c store.TurnControl, 
 	if outcome.clearsRecovery {
 		t.recovering = false
 	}
-	return t.receipt(ctx, c, code, outcome.join)
+	return t.customerReceipt(ctx, c, in, code, outcome.join)
 }
 
 func (t *turn) consumeSystemControl(ctx context.Context, c store.TurnControl, ctrl turncontrol.SystemControl, state domain.AgentState) error {
@@ -372,6 +372,37 @@ func controlErrorCode(ctx context.Context, cmd *turncontrol.Command, cause error
 		}
 	}
 	return rejectionCode(cause)
+}
+
+func (t *turn) customerReceipt(ctx context.Context, c store.TurnControl, in turncontrol.Input, code string, join bool) error {
+	if code == "" || !trackedModelControl(in) {
+		return t.receipt(ctx, c, code, join)
+	}
+	rejection := op.ControlReceipt{
+		CommandID: c.MessageID, Kind: in.Command.Kind, RevertClock: in.ManagedRevertClock,
+		Status: "rejected", RejectionCode: code,
+	}
+	err := t.receipt(ctx, c, code, join)
+	if errors.Is(err, errCommandDone) {
+		// A standalone rejection is only final if the close transaction wins over a stop.
+		t.pendingRejection = &rejection
+	}
+	if err != nil {
+		return err
+	}
+	// Only successful consumption of this exact delivery settles a queued
+	// rejection. A stop can leave it queued for the next lease holder.
+	if err = t.pool.WithinTenantTx(ctx, t.lease.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
+		return t.store.DecideControl(ctx, tx, t.lease.TurnKey, rejection, "unknown")
+	}); err != nil {
+		return handoff{err}
+	}
+	return nil
+}
+
+func trackedModelControl(in turncontrol.Input) bool {
+	return in.ManagedRevertClock != nil && in.Command != nil &&
+		(in.Command.Kind == turncontrol.CommandConfig || in.Command.Kind == turncontrol.CommandCompact)
 }
 
 func (t *turn) receipt(ctx context.Context, c store.TurnControl, code string, join bool) error {

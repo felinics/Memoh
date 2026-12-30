@@ -21,6 +21,7 @@ var (
 		"agent_session_execution_waits":        true,
 		"agent_session_schedules":              true,
 		"agent_session_schedule_receipts":      true,
+		"agent_session_control_receipts":       true,
 		"agent_session_schedule_deliveries":    true,
 		"llm_providers":                        true,
 		"agent_mcp_servers":                    true,

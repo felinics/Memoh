@@ -23,6 +23,7 @@ import (
 	eventbuspub "github.com/felinics/memoh/v2/server/domains/agentsession/public/eventbus"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	kerneljobs "github.com/felinics/memoh/v2/server/kernel/jobs"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
@@ -143,6 +144,7 @@ type turn struct {
 	streamStartCommitIndex  int64
 	streamMismatched        bool
 	result                  store.TurnResult
+	pendingRejection        *op.ControlReceipt
 	outcome                 metrics.TurnOutcome
 	closedInStep            bool
 	parked                  bool

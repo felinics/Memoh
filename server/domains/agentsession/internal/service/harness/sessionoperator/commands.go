@@ -67,6 +67,9 @@ func (s *Operator) SubmitControl(ctx context.Context, req op.Submission) (op.Adm
 		return op.Admission{}, err
 	}
 	conversation, _ := uuid.Parse(req.ConversationID)
+	if cmd.tracked() {
+		return s.submitModelControl(ctx, key, req.ActorID, conversation, cmd)
+	}
 	wake, err := s.admit(ctx, key, req.ActorID, conversation, cmd)
 	if err != nil {
 		return op.Admission{}, controlError(err)
@@ -132,7 +135,7 @@ func controlSubmission(c store.TurnControl, action op.Command) (submission, erro
 			return submission{}, err
 		}
 	}
-	payload, err := json.Marshal(turncontrol.Input{Command: &cmd})
+	payload, err := json.Marshal(turncontrol.Input{Command: &cmd}, json.Deterministic(true))
 	if err != nil {
 		return submission{}, err
 	}

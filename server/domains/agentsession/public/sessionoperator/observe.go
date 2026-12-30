@@ -52,6 +52,8 @@ type HistoryHead struct {
 
 // Observation replaces the entire prior view, including empty queues and errors.
 type Observation struct {
+	// Receipt is present on a rewind response, not on live observations.
+	Receipt *ControlReceipt
 	// HistoryHead identifies the committed history underlying this snapshot.
 	HistoryHead
 	// ConversationID is the customer-scoped conversation UUID.

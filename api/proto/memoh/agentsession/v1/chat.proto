@@ -98,6 +98,28 @@ message AnsweredAsk {
 message SubmitControlResponse {
   string conversation_id = 1;
   string message_id = 2;
+  ControlReceipt receipt = 3;
+}
+
+// The original revision identifies the command even after a later revert.
+message ControlReceipt {
+  string command_id = 1;
+  string kind = 2;
+  string status = 3;
+  optional int64 revert_clock = 4;
+  optional int64 commit_index = 5;
+  string rejection_code = 6;
+  bool compacted = 7;
+  bool blocked = 8;
+  string provider_id = 9;
+  string model = 10;
+  optional int64 resulting_revert_clock = 11;
+  string resume_command_id = 12;
+  string resume_status = 13;
+  string resume_error_code = 14;
+  string protocol = 15;
+  string reasoning_effort = 16;
+  string service_tier = 17;
 }
 
 // ChatAttachment describes a single image or file attachment on a chat message.
@@ -513,10 +535,12 @@ message RevertConversationRequest {
   int64 expected_revert_clock = 2;
   int64 target_commit_index = 3;
   bool resume = 4;
+  string command_id = 5;
 }
 
 message RevertConversationResponse {
   ConversationState state = 1;
+  ControlReceipt receipt = 2;
 }
 
 // ForkConversationRequest clones committed history through target_commit_index into a new conversation.

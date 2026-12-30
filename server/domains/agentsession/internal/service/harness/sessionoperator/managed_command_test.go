@@ -45,6 +45,19 @@ func checkManagedCommandScope(ctx context.Context, t *testing.T, svc *Operator, 
 	check.Target = uuid.NewV7().String()
 	_, err = svc.ManagedCommand(ctx, caller, check)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+	for _, req := range []op.ManagedRequest{
+		{Path: managedConfigGet, CommandID: uuid.NewV7().String()},
+		{Path: managedStatus, CompactCommand: uuid.NewV7().String()},
+		{Path: managedStatus, RevertCommand: uuid.NewV7().String()},
+	} {
+		data, readErr := svc.ManagedCommand(ctx, caller, req)
+		if readErr != nil || !bytes.Contains(data, []byte(`"status":"unknown"`)) || bytes.Contains(data, []byte(`"model"`)) {
+			t.Fatalf("unknown command leaked current state: %s %v", data, readErr)
+		}
+		req.Target = check.Target
+		_, readErr = svc.ManagedCommand(ctx, caller, req)
+		_ = apperrtest.RequireCode(t, readErr, authctx.CodeForbidden)
+	}
 	// Same member's another owned conversation supports both reads and writes,
 	// while another member's conversation remains strictly denied.
 	siblingConv := uuid.NewV7()

@@ -82,6 +82,13 @@ func (h *ChatHandler) GetConversationState(ctx context.Context, req *v1.GetConve
 	if err != nil {
 		return nil, err
 	}
+	if req.GetCommandKind() != "" || req.GetCommandId() != "" || req.CommandRevertClock != nil {
+		receipt, readErr := o.ControlResult(ctx, req.GetConversationId(), req.GetCommandKind(), req.GetCommandId(), req.CommandRevertClock)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return &v1.GetConversationStateResponse{Receipt: toControlReceipt(&receipt)}, nil
+	}
 	view, err := o.State(ctx, req.GetConversationId())
 	if err != nil {
 		return nil, err
@@ -197,6 +204,18 @@ func (h *ChatHandler) GetConversationUsage(ctx context.Context, req *v1.GetConve
 		CachedTokens: usage.CachedTokens, CacheCreationTokens: usage.CacheCreationTokens,
 		ReasoningTokens: usage.ReasoningTokens, TotalTokens: usage.TotalTokens,
 	}, nil
+}
+
+func toControlReceipt(r *sessionoperator.ControlReceipt) *v1.ControlReceipt {
+	if r == nil {
+		return nil
+	}
+	return &v1.ControlReceipt{
+		CommandId: r.CommandID, Kind: r.Kind, Status: r.Status, RevertClock: r.RevertClock,
+		CommitIndex: r.CommitIndex, Compacted: r.Compacted, Blocked: r.Blocked, RejectionCode: r.RejectionCode,
+		ProviderId: r.ProviderID, Model: r.Model, Protocol: r.Protocol, ReasoningEffort: r.ReasoningEffort, ServiceTier: r.ServiceTier,
+		ResultingRevertClock: r.ResultingRevertClock, ResumeCommandId: r.ResumeCommandID, ResumeStatus: r.ResumeStatus, ResumeErrorCode: r.ResumeErrorCode,
+	}
 }
 
 func toConversationState(view sessionoperator.Observation) *v1.ConversationState {

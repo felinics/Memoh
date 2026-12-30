@@ -16,6 +16,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/sessionoperator"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -435,6 +436,18 @@ func TestNonTerminalIdleSessionsIsolateProgressAndConfigFalse(t *testing.T) {
 	if stack.upstreamHits.Load() != 0 {
 		t.Fatalf("switch config(false) triggered LLM: hits=%d", stack.upstreamHits.Load())
 	}
+	original, readErr := obs.ControlResult(run, toolCompletedConv.String(), "config", cfgSame, new(int64(0)))
+	if readErr != nil || original.Status != "unchanged" || original.Model != "local" || original.CommitIndex == nil {
+		t.Fatalf("earlier configuration was replaced by the latest one: %+v %v", original, readErr)
+	}
+	changed, readErr := obs.ControlResult(run, toolCompletedConv.String(), "config", cfgSwitch, nil)
+	if readErr != nil || changed.Status != "applied" || changed.Model != "local-v2" || changed.CommitIndex == nil || *changed.CommitIndex <= *original.CommitIndex {
+		t.Fatalf("missing independent switch decision: %+v %v", changed, readErr)
+	}
+	wrong, readErr := obs.ControlResult(run, toolCompletedConv.String(), "config", cfgSwitch, new(int64(1)))
+	if readErr != nil || wrong.Status != "unknown" || wrong.Model != "" {
+		t.Fatalf("cross-revision result: %+v %v", wrong, readErr)
+	}
 
 	// Session B: closed AwaitPending state (non-terminal with pending await call).
 	awaitConv := uuid.NewV7()
@@ -468,6 +481,10 @@ func TestNonTerminalIdleSessionsIsolateProgressAndConfigFalse(t *testing.T) {
 	}
 	if _, wErr := chat.WatchTurn(browser, tenant, actor, awaitConv.String(), cfgAwait, "", func(op.Event) error { return nil }); !hasErrCode(wErr, public.CodeInvalidInput) {
 		t.Fatalf("config(false) on AwaitPending err=%v, want %s", wErr, public.CodeInvalidInput)
+	}
+	rejected, readErr := obs.ControlResult(run, awaitConv.String(), "config", cfgAwait, nil)
+	if readErr != nil || rejected.Status != "rejected" || rejected.RejectionCode != public.CodeInvalidInput || rejected.Model != "" {
+		t.Fatalf("unexpected rejection: %+v %v", rejected, readErr)
 	}
 	stB, err = obs.State(run, awaitConv.String())
 	if err != nil || stB.TurnOpen || stB.Stage != op.StageAwaitPending || len(stB.Tools) != 1 ||
@@ -582,6 +599,14 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	if err != nil || st.TurnOpen {
 		t.Fatalf("after compact(resume=false): %+v, err=%v", st, err)
 	}
+	point, readErr := obs.ControlResult(run, convID, "compact", compactFalseID, nil)
+	if readErr != nil || !point.Compacted || point.Status != "applied" || point.CommitIndex == nil {
+		t.Fatalf("missing manual checkpoint: %+v %v", point, readErr)
+	}
+	notSwitch, readErr := obs.ControlResult(run, convID, "config", compactFalseID, nil)
+	if readErr != nil || notSwitch.Status != "unknown" {
+		t.Fatalf("checkpoint became a switch: %+v %v", notSwitch, readErr)
+	}
 
 	// Run a follow-up user turn so new history exists before testing Compact(resume=true).
 	followID := uuid.NewV7().String()
@@ -623,6 +648,70 @@ func TestActiveTurnConcurrentProgressAndFullControlLifecycle(t *testing.T) {
 	}
 	if settled, wErr := chat.WatchTurn(browser, tenant, actor, convID, resumeID, "", func(op.Event) error { return nil }); wErr != nil || settled.CompletedTurnClock == nil {
 		t.Fatalf("resume watch: settled=%+v err=%v", settled, wErr)
+	}
+}
+
+func TestRewindReceiptSurvivesLostReplyAndMissingResumeDispatcher(t *testing.T) {
+	t.Parallel()
+	tenant, actor, conv := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	ac := authctxtest.Customer(actor, tenant, public.PermChatUse, public.PermProvidersRead)
+	stack := openKodexStack(t, ac, false)
+	ctx := authctx.WithContext(t.Context(), ac)
+	seedClosedKodexSession(ctx, t, stack, tenant, actor, conv, stack.appendSuccess)
+	req := op.RevertRequest{ConversationID: conv.String(), CommandID: uuid.NewV7().String(), TargetCommitIndex: 1, Resume: true}
+
+	noCoord := sessionoperator.New(stack.pools.App, stack.store, nil, nil, nil)
+	if _, err := noCoord.RevertConversation(ctx, tenant, actor, req); !hasErrCode(err, public.CodeStoreFailed) {
+		t.Fatalf("missing dispatcher should reject before truncation: %v", err)
+	}
+	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
+	noWake := sessionoperator.New(stack.pools.App, stack.store, turns, nil, nil)
+	if _, err := noWake.RevertConversation(ctx, tenant, actor, req); !hasErrCode(err, public.CodeStoreFailed) {
+		t.Fatalf("missing wake enqueue should reject before truncation: %v", err)
+	}
+
+	svc := sessionoperator.New(stack.pools.App, stack.store, turns, func(context.Context, domain.WakeupRequest) error {
+		return errors.New("queue unreachable")
+	}, nil)
+	obs, err := svc.Observer(ctx, tenant, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := obs.State(ctx, conv.String())
+	if err != nil || before.RevertClock != 0 {
+		t.Fatalf("missing dispatcher mutated revert clock: %+v %v", before, err)
+	}
+
+	_, err = svc.RevertConversation(ctx, tenant, actor, req)
+	ae := apperrtest.RequireError(t, err, apperr.KindDependency, public.CodeWakeupEnqueueFailed)
+	if ae.Retryable || ae.Fields["revert_committed"] != true || ae.Fields["revert_clock"] != int64(1) ||
+		ae.Fields["resume_outcome"] != "unknown" {
+		t.Fatalf("unexpected post-revert wake failure: code=%s fields=%+v retryable=%t", ae.Code, ae.Fields, ae.Retryable)
+	}
+	resumeID, ok := ae.Fields["resume_message_id"].(string)
+	if !ok || resumeID == "" {
+		t.Fatalf("missing or non-string resume_message_id: fields=%+v", ae.Fields)
+	}
+	if _, parseErr := uuid.Parse(resumeID); parseErr != nil {
+		t.Fatalf("invalid resume_message_id %q: %v", resumeID, parseErr)
+	}
+
+	replay, err := svc.RevertConversation(ctx, tenant, actor, req)
+	if err != nil || replay.RevertClock != 1 || replay.Receipt == nil || replay.Receipt.Status != "applied" ||
+		replay.Receipt.ResumeCommandID != resumeID || replay.Receipt.ResumeStatus != "queued" ||
+		replay.Receipt.ResumeErrorCode != public.CodeWakeupEnqueueFailed {
+		t.Fatalf("duplicate rewind or lost receipt: state=%+v receipt=%+v err=%v", replay, replay.Receipt, err)
+	}
+	different := req
+	different.Resume = false
+	if _, err = svc.RevertConversation(ctx, tenant, actor, different); !hasErrCode(err, public.CodeClockConflict) {
+		t.Fatalf("different intent accepted: %v", err)
+	}
+	result, err := obs.ControlResult(ctx, conv.String(), "revert", req.CommandID, new(int64(0)))
+	if err != nil || result.Status != "applied" || result.ResultingRevertClock == nil || *result.ResultingRevertClock != 1 ||
+		result.ResumeCommandID != resumeID || result.ResumeStatus != "queued" ||
+		result.ResumeErrorCode != public.CodeWakeupEnqueueFailed {
+		t.Fatalf("missing original decision: %+v %v", result, err)
 	}
 }
 

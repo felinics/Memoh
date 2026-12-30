@@ -62,10 +62,15 @@ message ObserveResponse {
 
 message GetConversationStateRequest {
   string conversation_id = 1;
+  // Select one decision instead of reading current conversation state.
+  string command_id = 2;
+  string command_kind = 3;
+  optional int64 command_revert_clock = 4;
 }
 
 message GetConversationStateResponse {
   ConversationState state = 1;
+  ControlReceipt receipt = 2;
 }
 
 // Only explicitly public fields are projected. Private work, continuation and

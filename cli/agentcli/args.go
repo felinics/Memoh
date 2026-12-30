@@ -30,6 +30,8 @@ var errInvalid = errors.New("invalid command arguments")
 // Request contains only the requested operation. The execution supplies all
 // authority, including the bound conversation when Target is omitted.
 type Request struct {
+	CommandID, CompactCommand, RevertCommand                 string
+	UntilExclusive                                           int64
 	Schema                                                   bool
 	Query                                                    string
 	Path                                                     string
@@ -170,6 +172,8 @@ func optional[T any](inv *clikit.Invocation, name string, get func(string) T) *T
 
 func bind(inv *clikit.Invocation) Request {
 	req := Request{
+		CommandID: inv.String("command-id"), CompactCommand: inv.String("compact-command"),
+		RevertCommand: inv.String("revert-command"), UntilExclusive: inv.Int64("until-exclusive"),
 		Schema: inv.Bool("schema"), Query: inv.String("query"),
 		Path: strings.Join(inv.Path, " "), Target: inv.String(agentFlag), MessageID: inv.String("message-id"),
 		Provider: strings.TrimSpace(inv.String(providerFlag)), Model: inv.String(modelFlag),
@@ -211,20 +215,24 @@ func bind(inv *clikit.Invocation) Request {
 	}
 	req.bindHistoryBounds(inv)
 	req.bindACPClient(inv)
-	req.bindArgs(inv.Args)
-	if inv.FlagSet(afterFlag) {
-		req.PageToken = inv.String(afterFlag)
-	}
-	if inv.FlagSet(sessionFlag) && req.Target == "" {
-		req.Target = inv.String(sessionFlag)
-	}
-	if inv.FlagSet(mediaFlag) && req.File == "" {
-		req.File = inv.String(mediaFlag)
-	}
-	if req.Path == ProviderTest || req.Path == acpClientAdd {
-		req.Model = strings.TrimSpace(req.Model)
-	}
+	req.bindAliases(inv)
 	return req
+}
+
+func (r *Request) bindAliases(inv *clikit.Invocation) {
+	r.bindArgs(inv.Args)
+	if inv.FlagSet(afterFlag) {
+		r.PageToken = inv.String(afterFlag)
+	}
+	if inv.FlagSet(sessionFlag) && r.Target == "" {
+		r.Target = inv.String(sessionFlag)
+	}
+	if inv.FlagSet(mediaFlag) && r.File == "" {
+		r.File = inv.String(mediaFlag)
+	}
+	if r.Path == ProviderTest || r.Path == acpClientAdd {
+		r.Model = strings.TrimSpace(r.Model)
+	}
 }
 
 func (r *Request) bindHistoryBounds(inv *clikit.Invocation) {
@@ -242,6 +250,23 @@ func (r *Request) bindACPClient(inv *clikit.Invocation) {
 	case r.Provider == "":
 		r.Provider = acpID
 	}
+}
+
+func (r *Request) validControl() bool {
+	if r.Path == agentRevert && r.UntilExclusive < 2 {
+		return false
+	}
+	selected := false
+	for _, id := range []string{r.CommandID, r.CompactCommand, r.RevertCommand} {
+		if id == "" {
+			continue
+		}
+		if selected || !validUUID(id) || len(r.CheckMessageIDs) != 0 {
+			return false
+		}
+		selected = true
+	}
+	return true
 }
 
 func (r *Request) validate(inv *clikit.Invocation) error {
@@ -496,7 +521,7 @@ func isWritePath(path string) bool {
 
 func autoMessageID(path string) bool {
 	switch path {
-	case spawn, agentSpawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact",
+	case spawn, agentSpawn, SessionSubmit, sessionCommit, "agent config set", submit, commit, "agent resume", "agent compact", agentRevert,
 		scheduleCreate, scheduleUpdate, scheduleDelete:
 		return true
 	default:
@@ -514,6 +539,9 @@ func validAgentRef(raw string) bool {
 }
 
 func (r *Request) validIDs() bool {
+	if !r.validControl() {
+		return false
+	}
 	if !r.validTargetID() || (r.Parent != "" && !validAgentRef(r.Parent)) || (r.MessageID != "" && !validUUID(r.MessageID)) {
 		return false
 	}

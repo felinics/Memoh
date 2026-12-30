@@ -45,6 +45,7 @@ func (m *machine) Configure(ctx context.Context, changes domain.SettingsChanges,
 	if err = change.selectReplay(ctx, m.Models, state); err != nil {
 		return 0, err
 	}
+	current.SettingsUnchanged = change.sameSettings()
 	return change.save(ctx)
 }
 

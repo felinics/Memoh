@@ -43,6 +43,7 @@ const (
 	managedConfigSet      = "agent config set"
 	managedStop           = "agent stop"
 	managedCompact        = "agent compact"
+	managedRevert         = "agent revert"
 	managedScheduleCreate = "schedule create"
 	managedScheduleList   = "schedule list"
 	managedScheduleUpdate = "schedule update"
@@ -71,7 +72,12 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	if !managedToolCredential(ctx, caller, req.Path) {
 		return nil, managedAskDenied()
 	}
-	originRevision := req.RevertClock
+	// A receipt selector pins the original command, not the live execution.
+	live := req
+	if req.Path == managedConfigGet && req.CommandID != "" || req.Path == managedStatus && (req.RevertCommand != "" || req.CompactCommand != "") || req.Path == managedRevert {
+		live.RevertClock = nil
+	}
+	originRevision := live.RevertClock
 	if req.Target != "" && req.Path != managedSpawn && req.Path != managedAgentSpawn {
 		originRevision = nil
 	}
@@ -79,7 +85,7 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	if err != nil {
 		return nil, err
 	}
-	view, err := s.resolveManagedView(ctx, caller, origin, req)
+	view, err := s.resolveManagedView(ctx, caller, origin, live)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +118,7 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 	case managedList, managedSQL, managedAgentList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}
 		return o.managedRead(ctx, view, req)
-	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop:
+	case managedSpawn, managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop, managedRevert:
 		if req.Path != managedSpawn {
 			if err := s.checkNotAncestorControl(ctx, caller, origin, view); err != nil {
 				return nil, err
@@ -136,7 +142,7 @@ func (s *Operator) resolveManagedView(ctx context.Context, caller op.ManagedAskC
 	}
 	switch req.Path {
 	case managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet,
-		managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop,
+		managedSessionSubmit, managedSessionCommit, managedSubmit, managedCommit, managedResume, managedCompact, managedConfigSet, managedStop, managedRevert,
 		managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete,
 		managedRename, managedArchive, managedUnarchive:
 		return s.readOwnedManagedSession(ctx, caller, req.Target, req.RevertClock)
@@ -232,6 +238,51 @@ func (s *Operator) managedWrite(ctx context.Context, caller op.ManagedAskCaller,
 	if req.MessageID == "" || turnview.CustomerMessageID(req.MessageID) != req.MessageID {
 		return nil, turncontrol.Invalid("message_id", apperr.ViolationInvalidFormat, "expected a canonical message UUID")
 	}
+	switch req.Path {
+	case managedRevert, managedCompact, managedConfigSet:
+		return s.managedControl(ctx, caller, view, req)
+	default:
+		return s.managedMessage(ctx, caller, view, req)
+	}
+}
+
+func (s *Operator) managedControl(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	if req.Path == managedRevert {
+		if req.Resume == nil || req.UntilExclusive < 2 {
+			return nil, turncontrol.Conflict()
+		}
+		revision := view.session.RevertClock
+		if req.RevertClock != nil {
+			revision = *req.RevertClock
+		}
+		result, err := s.rewind(ctx, store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}, caller.ActorID, op.RevertRequest{
+			CommandID: req.MessageID, ConversationID: view.conversation.String(), ExpectedRevertClock: revision,
+			TargetCommitIndex: req.UntilExclusive - 1, Resume: *req.Resume,
+		}, caller.ExecutionID)
+		if err != nil {
+			return nil, managedWriteError(err)
+		}
+		return managedControlReceipt(result)
+	}
+	clock := view.session.TurnClock
+	if req.Clock != nil {
+		clock = *req.Clock
+	}
+	cmd, err := managedSubmission(caller, req, nil, clock, view.session.RevertClock)
+	if err != nil {
+		return nil, err
+	}
+	admission, err := s.submitModelControl(ctx, store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID}, caller.ActorID, view.conversation, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	if admission.Receipt == nil {
+		return managedReceipt("admitted", req, view.session.ID)
+	}
+	return managedControlReceipt(*admission.Receipt)
+}
+
+func (s *Operator) managedMessage(ctx context.Context, caller op.ManagedAskCaller, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	// A caller may have lost the admission response before the worker advanced
 	// the turn. A stale explicit clock can recover a receipt, never enqueue.
 	if req.Path != managedSpawn && req.Path != managedStop && req.Clock != nil && *req.Clock != view.session.TurnClock {
@@ -452,6 +503,13 @@ func managedWriteError(err error) error {
 		}
 	}
 	return managedAskUnknown()
+}
+
+func managedControlReceipt(result op.ControlReceipt) ([]byte, error) {
+	return json.Marshal(struct {
+		op.ControlReceipt
+		MessageID string `json:"message_id"`
+	}{result, result.CommandID})
 }
 
 func managedReceipt(status string, req op.ManagedRequest, sessionID public.SessionID) ([]byte, error) {

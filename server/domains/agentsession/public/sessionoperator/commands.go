@@ -24,6 +24,8 @@ type Submission struct {
 
 // Admission identifies the command accepted for execution, not its result.
 type Admission struct {
+	// Receipt identifies a model control independently of the turn outcome.
+	Receipt *ControlReceipt
 	// ConversationID identifies the conversation in the original customer scope.
 	ConversationID string
 	// MessageID identifies the accepted command for WatchTurn.
@@ -165,6 +167,8 @@ type ProgressCommand struct {
 
 // RevertRequest truncates an idle conversation back to TargetCommitIndex.
 type RevertRequest struct {
+	// CommandID identifies one rewind, including its optional resume.
+	CommandID string
 	// ConversationID is the caller's conversation UUID scoped to tenant and actor.
 	ConversationID string
 	// ExpectedRevertClock pins the history revision to prevent stale rewinds.

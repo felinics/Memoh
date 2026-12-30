@@ -38,14 +38,16 @@ type Turn struct {
 // Snapshot fixes the history and write fences for one operation. Only a model
 // operation or a proposed target needs the additional replay anchors.
 type Snapshot struct {
-	Owner        *Turn
-	Session      domain.Session
-	State        domain.AgentState
-	Settings     domain.LlmSettingsSnapshotPayload
-	Continuation domain.CommitRecord
-	SettingsAt   int64
-	Checkpoint   domain.CommitRecord
-	Usage        domain.CommitRecord
+	// SettingsUnchanged is evaluated against the fixed pre-switch snapshot.
+	SettingsUnchanged bool
+	Owner             *Turn
+	Session           domain.Session
+	State             domain.AgentState
+	Settings          domain.LlmSettingsSnapshotPayload
+	Continuation      domain.CommitRecord
+	SettingsAt        int64
+	Checkpoint        domain.CommitRecord
+	Usage             domain.CommitRecord
 }
 
 // NewTurn binds only the store supplied by the owner, including its control receipt.
@@ -201,6 +203,9 @@ func (s *Snapshot) AppendGroupWithClose(ctx context.Context, inputs []store.Comm
 			CloseTurn:              closeTurn,
 			Commits:                inputs,
 		})
+		if txErr == nil {
+			txErr = s.Owner.Store.RecordControlGroup(ctx, tx, s.Session, result, s.SettingsUnchanged)
+		}
 		if txErr != nil || result.AlreadyCommitted || s.Owner.OnPending == nil {
 			return txErr
 		}

@@ -206,11 +206,48 @@ func TestSubagentStartDurableRecoveryAndIdempotency(t *testing.T) {
 		return ok, readErr
 	})
 
-	// Switch parent to provB; identical retry with original reqID must still return original child ID.
-	parentState, err := observer.State(memberCtx, parentConv.String())
-	if err != nil {
-		t.Fatal(err)
+	parentLifecycleSeen := func() (bool, error) {
+		var sawCreated, sawCompleted bool
+		readErr := pools.App.WithinTenantRead(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
+			recs, listErr := st.ListCommitsRange(rCtx, r, store.ListCommitsRangeParams{
+				TenantID: tenantID, SessionID: parentSessionID,
+			})
+			if listErr != nil {
+				return listErr
+			}
+			sawCreated = slices.ContainsFunc(recs, func(rec domain.CommitRecord) bool {
+				p, ok := rec.Payload.(domain.SubagentCreatedPayload)
+				return ok && p.SubagentID == childID
+			})
+			sawCompleted = slices.ContainsFunc(recs, func(rec domain.CommitRecord) bool {
+				p, ok := rec.Payload.(domain.SubagentCompletedPayload)
+				return ok && p.SubagentID == childID && p.Outcome == domain.CompletionOutcomeSuccess
+			})
+			return nil
+		})
+		return sawCreated && sawCompleted, readErr
 	}
+
+	// Wait for the child's created/completed notifications to finish on parent before
+	// reading TurnClock so an in-flight system turn cannot race the config switch.
+	// Switch parent to provB; identical retry with original reqID must still return original child ID.
+	var parentState op.Observation
+	waitForCondition(t, 15*time.Second, "parent lifecycle notifications settled", func() (bool, error) {
+		seen, seenErr := parentLifecycleSeen()
+		if seenErr != nil || !seen {
+			return false, seenErr
+		}
+		live, inspErr := turns.Inspect(ctx, store.TurnKey{TenantID: tenantID, SessionID: parentSessionID})
+		if inspErr != nil || live.Active() {
+			return false, inspErr
+		}
+		state, stErr := observer.State(memberCtx, parentConv.String())
+		if stErr != nil || state.TurnOpen {
+			return false, stErr
+		}
+		parentState = state
+		return true, nil
+	})
 	if _, err = apiMod.Operator().SubmitControl(memberCtx, op.Submission{
 		TenantID: tenantID, ActorID: actorID, ConversationID: parentConv.String(),
 		MessageID: uuid.NewV7().String(), ExpectedTurnClock: parentState.TurnClock,
@@ -349,25 +386,5 @@ func TestSubagentStartDurableRecoveryAndIdempotency(t *testing.T) {
 	}
 
 	// 5. Verify parent received SubagentCreated and SubagentCompleted from durable child.
-	waitForCondition(t, 15*time.Second, "parent receives child lifecycle events", func() (bool, error) {
-		var sawCreated, sawCompleted bool
-		readErr := pools.App.WithinTenantRead(ctx, tenantID, func(rCtx context.Context, r db.Reader) error {
-			recs, listErr := st.ListCommitsRange(rCtx, r, store.ListCommitsRangeParams{
-				TenantID: tenantID, SessionID: parentSessionID,
-			})
-			if listErr != nil {
-				return listErr
-			}
-			sawCreated = slices.ContainsFunc(recs, func(rec domain.CommitRecord) bool {
-				p, ok := rec.Payload.(domain.SubagentCreatedPayload)
-				return ok && p.SubagentID == childID
-			})
-			sawCompleted = slices.ContainsFunc(recs, func(rec domain.CommitRecord) bool {
-				p, ok := rec.Payload.(domain.SubagentCompletedPayload)
-				return ok && p.SubagentID == childID && p.Outcome == domain.CompletionOutcomeSuccess
-			})
-			return nil
-		})
-		return sawCreated && sawCompleted, readErr
-	})
+	waitForCondition(t, 15*time.Second, "parent receives child lifecycle events", parentLifecycleSeen)
 }

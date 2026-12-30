@@ -5,6 +5,10 @@ import "context"
 // ManagedRequest describes one parsed execution tool command. The target
 // selects a conversation, never the identity or authority of the caller.
 type ManagedRequest struct {
+	// CommandID, CompactCommand and RevertCommand select one historical decision.
+	CommandID, CompactCommand, RevertCommand string
+	// UntilExclusive bounds the prefix retained during a rewind.
+	UntilExclusive int64
 	// Path is the space-separated command path without the executable name.
 	Path string
 	// Schema requests session SQL discovery.

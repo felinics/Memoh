@@ -242,6 +242,23 @@ func marshalManagedAgents(page op.ConversationPage) ([]byte, error) {
 }
 
 func (o *observer) managedStatus(ctx context.Context, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	kind, id := turncontrol.CommandConfig, req.CommandID
+	if req.CompactCommand != "" {
+		kind, id = turncontrol.CommandCompact, req.CompactCommand
+	}
+	if req.RevertCommand != "" {
+		kind, id = turncontrol.CommandRevert, req.RevertCommand
+	}
+	if id != "" {
+		if (req.Path == managedConfigGet) != (kind == turncontrol.CommandConfig) {
+			return nil, turncontrol.Conflict()
+		}
+		result, err := o.svc.controlResult(ctx, store.TurnKey{TenantID: o.tenant, SessionID: view.session.ID}, kind, id, req.RevertClock)
+		if err != nil {
+			return nil, managedWriteError(err)
+		}
+		return json.Marshal(result)
+	}
 	ids := req.CheckMessageIDs
 	if len(ids) == 0 && req.CheckMessageID != "" {
 		ids = []string{req.CheckMessageID}

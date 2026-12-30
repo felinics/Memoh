@@ -415,8 +415,12 @@ func (x *ObserveResponse) GetState() *ConversationState {
 type GetConversationStateRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Select one decision instead of reading current conversation state.
+	CommandId          string `protobuf:"bytes,2,opt,name=command_id,json=commandId,proto3" json:"command_id,omitempty"`
+	CommandKind        string `protobuf:"bytes,3,opt,name=command_kind,json=commandKind,proto3" json:"command_kind,omitempty"`
+	CommandRevertClock *int64 `protobuf:"varint,4,opt,name=command_revert_clock,json=commandRevertClock,proto3,oneof" json:"command_revert_clock,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *GetConversationStateRequest) Reset() {
@@ -456,9 +460,31 @@ func (x *GetConversationStateRequest) GetConversationId() string {
 	return ""
 }
 
+func (x *GetConversationStateRequest) GetCommandId() string {
+	if x != nil {
+		return x.CommandId
+	}
+	return ""
+}
+
+func (x *GetConversationStateRequest) GetCommandKind() string {
+	if x != nil {
+		return x.CommandKind
+	}
+	return ""
+}
+
+func (x *GetConversationStateRequest) GetCommandRevertClock() int64 {
+	if x != nil && x.CommandRevertClock != nil {
+		return *x.CommandRevertClock
+	}
+	return 0
+}
+
 type GetConversationStateResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         *ConversationState     `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	Receipt       *ControlReceipt        `protobuf:"bytes,2,opt,name=receipt,proto3" json:"receipt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -496,6 +522,13 @@ func (*GetConversationStateResponse) Descriptor() ([]byte, []int) {
 func (x *GetConversationStateResponse) GetState() *ConversationState {
 	if x != nil {
 		return x.State
+	}
+	return nil
+}
+
+func (x *GetConversationStateResponse) GetReceipt() *ControlReceipt {
+	if x != nil {
+		return x.Receipt
 	}
 	return nil
 }
@@ -1538,11 +1571,17 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\x0eObserveRequest\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\"b\n" +
 	"\x0fObserveResponse\x12>\n" +
-	"\x05state\x18\x18 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05stateJ\x04\b\x01\x10\x18R\tquestions\"F\n" +
+	"\x05state\x18\x18 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05stateJ\x04\b\x01\x10\x18R\tquestions\"\xd8\x01\n" +
 	"\x1bGetConversationStateRequest\x12'\n" +
-	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\"^\n" +
+	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
+	"\n" +
+	"command_id\x18\x02 \x01(\tR\tcommandId\x12!\n" +
+	"\fcommand_kind\x18\x03 \x01(\tR\vcommandKind\x125\n" +
+	"\x14command_revert_clock\x18\x04 \x01(\x03H\x00R\x12commandRevertClock\x88\x01\x01B\x17\n" +
+	"\x15_command_revert_clock\"\x9f\x01\n" +
 	"\x1cGetConversationStateResponse\x12>\n" +
-	"\x05state\x18\x01 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\"\xeb\x03\n" +
+	"\x05state\x18\x01 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\x12?\n" +
+	"\areceipt\x18\x02 \x01(\v2%.memoh.agentsession.v1.ControlReceiptR\areceipt\"\xeb\x03\n" +
 	"\x12ConversationRecord\x125\n" +
 	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12\x1f\n" +
 	"\vcommit_type\x18\x02 \x01(\tR\n" +
@@ -1671,11 +1710,12 @@ var file_memoh_agentsession_v1_observe_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil),            // 21: google.protobuf.Timestamp
 	(ChatOutcome)(0),                         // 22: memoh.agentsession.v1.ChatOutcome
 	(*ConversationState)(nil),                // 23: memoh.agentsession.v1.ConversationState
-	(*ChatPosition)(nil),                     // 24: memoh.agentsession.v1.ChatPosition
-	(*ChatItem)(nil),                         // 25: memoh.agentsession.v1.ChatItem
-	(*ObservedSettings)(nil),                 // 26: memoh.agentsession.v1.ObservedSettings
-	(*ObservedUsage)(nil),                    // 27: memoh.agentsession.v1.ObservedUsage
-	(*ObservedTool)(nil),                     // 28: memoh.agentsession.v1.ObservedTool
+	(*ControlReceipt)(nil),                   // 24: memoh.agentsession.v1.ControlReceipt
+	(*ChatPosition)(nil),                     // 25: memoh.agentsession.v1.ChatPosition
+	(*ChatItem)(nil),                         // 26: memoh.agentsession.v1.ChatItem
+	(*ObservedSettings)(nil),                 // 27: memoh.agentsession.v1.ObservedSettings
+	(*ObservedUsage)(nil),                    // 28: memoh.agentsession.v1.ObservedUsage
+	(*ObservedTool)(nil),                     // 29: memoh.agentsession.v1.ObservedTool
 }
 var file_memoh_agentsession_v1_observe_proto_depIdxs = []int32{
 	21, // 0: memoh.agentsession.v1.ConversationSummary.created_at:type_name -> google.protobuf.Timestamp
@@ -1685,42 +1725,43 @@ var file_memoh_agentsession_v1_observe_proto_depIdxs = []int32{
 	1,  // 4: memoh.agentsession.v1.ListConversationsResponse.items:type_name -> memoh.agentsession.v1.ConversationSummary
 	23, // 5: memoh.agentsession.v1.ObserveResponse.state:type_name -> memoh.agentsession.v1.ConversationState
 	23, // 6: memoh.agentsession.v1.GetConversationStateResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	24, // 7: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	21, // 8: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
-	25, // 9: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
-	26, // 10: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	27, // 11: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	28, // 12: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
-	24, // 13: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
-	24, // 14: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
-	7,  // 15: memoh.agentsession.v1.ConversationIndexItem.anchor:type_name -> memoh.agentsession.v1.ConversationRecord
-	8,  // 16: memoh.agentsession.v1.ConversationIndexItem.work:type_name -> memoh.agentsession.v1.ConversationWorkSpan
-	24, // 17: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	9,  // 18: memoh.agentsession.v1.GetConversationIndexResponse.items:type_name -> memoh.agentsession.v1.ConversationIndexItem
-	24, // 19: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	12, // 20: memoh.agentsession.v1.GetConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
-	7,  // 21: memoh.agentsession.v1.GetConversationHistoryResponse.items:type_name -> memoh.agentsession.v1.ConversationRecord
-	12, // 22: memoh.agentsession.v1.GetConversationHistoryResponse.next:type_name -> memoh.agentsession.v1.ConversationRange
-	12, // 23: memoh.agentsession.v1.CountConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
-	19, // 24: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:input_type -> memoh.agentsession.v1.QuerySessionSQLRequest
-	0,  // 25: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
-	5,  // 26: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
-	10, // 27: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
-	13, // 28: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
-	15, // 29: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
-	17, // 30: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
-	20, // 31: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:output_type -> memoh.agentsession.v1.QuerySessionSQLResponse
-	2,  // 32: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
-	6,  // 33: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
-	11, // 34: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
-	14, // 35: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
-	16, // 36: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
-	18, // 37: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
-	31, // [31:38] is the sub-list for method output_type
-	24, // [24:31] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	24, // 7: memoh.agentsession.v1.GetConversationStateResponse.receipt:type_name -> memoh.agentsession.v1.ControlReceipt
+	25, // 8: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	21, // 9: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
+	26, // 10: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
+	27, // 11: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	28, // 12: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	29, // 13: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
+	25, // 14: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
+	25, // 15: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
+	7,  // 16: memoh.agentsession.v1.ConversationIndexItem.anchor:type_name -> memoh.agentsession.v1.ConversationRecord
+	8,  // 17: memoh.agentsession.v1.ConversationIndexItem.work:type_name -> memoh.agentsession.v1.ConversationWorkSpan
+	25, // 18: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	9,  // 19: memoh.agentsession.v1.GetConversationIndexResponse.items:type_name -> memoh.agentsession.v1.ConversationIndexItem
+	25, // 20: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	12, // 21: memoh.agentsession.v1.GetConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
+	7,  // 22: memoh.agentsession.v1.GetConversationHistoryResponse.items:type_name -> memoh.agentsession.v1.ConversationRecord
+	12, // 23: memoh.agentsession.v1.GetConversationHistoryResponse.next:type_name -> memoh.agentsession.v1.ConversationRange
+	12, // 24: memoh.agentsession.v1.CountConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
+	19, // 25: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:input_type -> memoh.agentsession.v1.QuerySessionSQLRequest
+	0,  // 26: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
+	5,  // 27: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
+	10, // 28: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
+	13, // 29: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
+	15, // 30: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
+	17, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
+	20, // 32: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:output_type -> memoh.agentsession.v1.QuerySessionSQLResponse
+	2,  // 33: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
+	6,  // 34: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
+	11, // 35: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
+	14, // 36: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
+	16, // 37: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
+	18, // 38: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
+	32, // [32:39] is the sub-list for method output_type
+	25, // [25:32] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_observe_proto_init() }
@@ -1730,6 +1771,7 @@ func file_memoh_agentsession_v1_observe_proto_init() {
 	}
 	file_memoh_agentsession_v1_chat_proto_init()
 	file_memoh_agentsession_v1_observe_proto_msgTypes[0].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_observe_proto_msgTypes[5].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_observe_proto_msgTypes[9].OneofWrappers = []any{
 		(*ConversationIndexItem_Anchor)(nil),
 		(*ConversationIndexItem_Work)(nil),

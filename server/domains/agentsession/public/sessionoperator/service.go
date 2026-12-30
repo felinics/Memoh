@@ -66,6 +66,8 @@ type Observer interface {
 	Observe(ctx context.Context, conversation string, emit func(Observation) error) error
 	// State reads one observation without subscribing to further changes.
 	State(ctx context.Context, conversation string) (Observation, error)
+	// ControlResult looks up the original command, never the current settings.
+	ControlResult(ctx context.Context, conversation, kind, commandID string, revision *int64) (ControlReceipt, error)
 	// Index returns folded history before an exclusive position, optionally checking the revert clock.
 	Index(ctx context.Context, conversation string, expected *int64, before *public.CommitPos, pageSize int32) (IndexPage, error)
 	// History pages by whole groups, returning records in chronological order.

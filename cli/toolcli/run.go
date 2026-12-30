@@ -218,6 +218,7 @@ func rejection(path string, err error) string {
 
 func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 	return op.ManagedRequest{
+		CommandID: req.CommandID, CompactCommand: req.CompactCommand, RevertCommand: req.RevertCommand, UntilExclusive: req.UntilExclusive,
 		Schema: req.Schema, Query: req.Query,
 		Path: req.Path, Target: req.Target, MessageID: req.MessageID, Provider: req.Provider,
 		Model: req.Model, Message: req.Message, File: req.File, Detail: req.Detail, Description: req.Description,

@@ -122,10 +122,26 @@ func TestManagedReadRejectsOversizedSingleRecord(t *testing.T) {
 		item.Tools[i].Result = strings.Repeat("x", managedMaxFieldBytes)
 	}
 	raw, err := managedHistoryRecordsJSON(op.HistoryHead{}, []managedRecord{item}, nil, false)
-	if err != nil || len(raw) <= managedMaxReplyBytes {
-		t.Fatalf("expected an oversized single record: %d bytes, %v", len(raw), err)
+	if err != nil || len(raw) > managedMaxReplyBytes {
+		t.Fatalf("expected truncated single record within budget: %d bytes, %v", len(raw), err)
 	}
-	if data, err := boundedManagedRead(raw, nil); err == nil || data != nil {
+	if bytes.Contains(raw, []byte("xxxx")) {
+		t.Fatal("truncated single record leaked tool result payload")
+	}
+	var page struct {
+		Items []managedRecord `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || !page.Items[0].Truncated || !strings.Contains(page.Items[0].Text, "8 tools") || len(page.Items[0].Tools) != 8 {
+		t.Fatalf("unexpected truncated single record: %+v", page.Items)
+	}
+	if data, err := boundedManagedRead(raw, nil); err != nil || !bytes.Equal(data, raw) {
+		t.Fatalf("rejected truncated history response: %d bytes, %v", len(data), err)
+	}
+	oversized := bytes.Repeat([]byte("x"), managedMaxReplyBytes+1)
+	if data, err := boundedManagedRead(oversized, nil); err == nil || data != nil {
 		t.Fatal("returned an oversized history response")
 	}
 }
