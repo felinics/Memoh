@@ -503,6 +503,10 @@ FROM public.agent_sessions
 WHERE tenant_id = $1
   AND actor_id = $2::uuid
   AND parent_session_id = ANY($3::uuid[])
+  AND (
+      $4::boolean
+      OR archived_at IS NULL
+  )
 GROUP BY parent_session_id
 `
 
@@ -510,6 +514,7 @@ type GetSessionChildCountsParams struct {
 	TenantID         uuid.UUID
 	OwnerID          uuid.UUID
 	ParentSessionIds []uuid.UUID
+	IncludeArchived  bool
 }
 
 type GetSessionChildCountsRow struct {
@@ -520,7 +525,12 @@ type GetSessionChildCountsRow struct {
 
 // migrationlint:allow-unbounded-list bounded by caller-supplied session_ids page slice
 func (q *Queries) GetSessionChildCounts(ctx context.Context, db DBTX, arg GetSessionChildCountsParams) ([]GetSessionChildCountsRow, error) {
-	rows, err := db.Query(ctx, getSessionChildCounts, arg.TenantID, arg.OwnerID, arg.ParentSessionIds)
+	rows, err := db.Query(ctx, getSessionChildCounts,
+		arg.TenantID,
+		arg.OwnerID,
+		arg.ParentSessionIds,
+		arg.IncludeArchived,
+	)
 	if err != nil {
 		return nil, err
 	}

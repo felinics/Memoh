@@ -257,7 +257,7 @@ func (s *Store) GetSessionHierarchy(ctx context.Context, r db.Reader, tenant uui
 }
 
 // GetSessionChildCounts loads direct child counts for a page of parent session IDs.
-func (s *Store) GetSessionChildCounts(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, parentIDs []uuid.UUID) (map[uuid.UUID]SessionChildCounts, error) {
+func (s *Store) GetSessionChildCounts(ctx context.Context, r db.Reader, tenant, actor uuid.UUID, parentIDs []uuid.UUID, includeArchived bool) (map[uuid.UUID]SessionChildCounts, error) {
 	if len(parentIDs) == 0 {
 		return map[uuid.UUID]SessionChildCounts{}, nil
 	}
@@ -265,6 +265,7 @@ func (s *Store) GetSessionChildCounts(ctx context.Context, r db.Reader, tenant, 
 		TenantID:         tenant,
 		OwnerID:          actor,
 		ParentSessionIds: parentIDs,
+		IncludeArchived:  includeArchived,
 	})
 	if err != nil {
 		return nil, wrapStoreErr(ctx, err, "failed to load child counts")

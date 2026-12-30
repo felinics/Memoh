@@ -106,6 +106,8 @@ const (
 	checkFlag       = "check-message-id"
 	firstFlag       = "first"
 	lastFlag        = "last"
+	fromPartFlag    = "from-part"
+	toPartFlag      = "to-part"
 	afterFlag       = "after"
 	tierFlag        = "service-tier"
 	delayFlag       = "delay-seconds"
@@ -212,6 +214,8 @@ func catalog() []command {
 	revision, from, to := clikit.FlagSpec{Name: revertFlag, Type: clikit.FlagInt64, ValueName: "N"},
 		clikit.FlagSpec{Name: "from", Type: clikit.FlagInt64, ValueName: "N"},
 		clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
+	fromPart := clikit.FlagSpec{Name: fromPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
+	toPart := clikit.FlagSpec{Name: toPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
 	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Required: true}
@@ -228,7 +232,7 @@ func catalog() []command {
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
 	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, effort, tier, message, file, limit, page), []command{
 		{"agent read", session, []clikit.FlagSpec{
-			agent, revision, from, to,
+			agent, revision, from, fromPart, to, toPart,
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
 			{Name: firstFlag, Type: clikit.FlagInt32, ValueName: "N"},
 			{Name: lastFlag, Type: clikit.FlagInt32, ValueName: "N"},

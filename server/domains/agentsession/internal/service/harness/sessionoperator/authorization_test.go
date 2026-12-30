@@ -377,7 +377,7 @@ func TestConversationOwnerScopesDirectoryAndQueue(t *testing.T) {
 	}
 	rows := []store.OwnedConversation{{ID: id, ConversationID: conversation, TurnClock: 1, TurnOpen: true}}
 	owner := observer{tenant: tenant, actor: actor}
-	items, err := owner.summaries(ctx, dbtest.FakeReader(), rows, false)
+	items, err := owner.summaries(ctx, dbtest.FakeReader(), rows, false, false)
 	if err != nil || len(items) != 1 || items[0].ConversationID != conversation.String() || items[0].TurnClock != 1 || !items[0].TurnOpen || items[0].Preview != "" {
 		t.Fatalf("directory without previews: %+v, %v", items, err)
 	}
@@ -390,9 +390,9 @@ func TestConversationOwnerScopesDirectoryAndQueue(t *testing.T) {
 		if err != nil || otherID == id {
 			t.Fatalf("same conversation UUID under a different principal: %v, %v", otherID, err)
 		}
-		_, err = o.summaries(other, dbtest.FakeReader(), rows, true)
+		_, err = o.summaries(other, dbtest.FakeReader(), rows, true, false)
 		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
-		_, err = o.summaries(other, dbtest.FakeReader(), rows, false)
+		_, err = o.summaries(other, dbtest.FakeReader(), rows, false, false)
 		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
 	}
 }

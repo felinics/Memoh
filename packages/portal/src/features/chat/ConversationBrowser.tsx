@@ -435,6 +435,7 @@ export function ConversationBrowser({ conversationID, directory, onSelect, onDel
                   principal={principal}
                   parentConversationId={item.conversationId}
                   selectedConversationId={conversationID}
+                  includeArchived={includeArchived}
                   onSelect={onSelect}
                 />
               )}
@@ -528,49 +529,85 @@ function SidebarSubagentList({
   principal,
   parentConversationId,
   selectedConversationId,
+  includeArchived,
   onSelect,
 }: {
   principal: { tenantId: string; userId: string };
   parentConversationId: string;
   selectedConversationId: string;
+  includeArchived: boolean;
   onSelect: (conversationId: string) => void;
 }) {
   const m = useMessages();
-  const query = useSubagentChildren(principal, parentConversationId, true);
+  const query = useSubagentChildren(principal, parentConversationId, true, includeArchived);
+  const children = query.items;
+  const loadMore = () => void query.fetchNextPage({ cancelRefetch: false });
+  const refresh = () => void query.refetch({ cancelRefetch: false });
   if (query.isPending) {
     return <p className="py-1 pl-7 text-[12px] text-ink-3">{m.common_loading()}</p>;
   }
-  const children = query.data ?? [];
-  if (!children.length) return null;
+  if (query.isError && !children.length) {
+    return (
+      <div className="ml-3 border-l border-border/60 pl-2.5">
+        <QueryErrorState compact error={query.error} onRetry={refresh} retrying={query.isFetching} />
+      </div>
+    );
+  }
+  if (!children.length && !query.hasNextPage && !query.isFetchNextPageError) return null;
   return (
-    <ul className="space-y-0.5 border-l border-border/60 pl-2.5 ml-3" data-testid="sidebar-subagent-list">
-      {children.map((child) => {
-        const selected = child.conversationId === selectedConversationId;
-        const label = conversationDisplayTitle(child);
-        return (
-          <li key={child.conversationId}>
-            <button
-              type="button"
-              aria-current={selected ? 'true' : undefined}
-              onClick={() => {
-                if (currentTenant(principal)) onSelect(child.conversationId);
-              }}
-              className={cn(
-                'flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
-                selected
-                  ? 'bg-rail-selected font-medium text-ink'
-                  : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
-              )}
-            >
-              <Bot size={12} className="shrink-0 text-ink-3" aria-hidden="true" />
-              <span dir="auto" className="min-w-0 flex-1 truncate">
-                {label}
-              </span>
-              <SubagentStatusBadge item={child} />
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="ml-3 space-y-0.5 border-l border-border/60 pl-2.5" data-testid="sidebar-subagent-list">
+      {query.isRefetchError && !query.isFetchNextPageError && (
+        <InlineRefreshErrorBanner error={query.error} onRetry={refresh} retrying={query.isFetching} />
+      )}
+      <ul className="space-y-0.5">
+        {children.map((child) => {
+          const selected = child.conversationId === selectedConversationId;
+          const label = conversationDisplayTitle(child);
+          return (
+            <li key={child.conversationId}>
+              <button
+                type="button"
+                aria-current={selected ? 'true' : undefined}
+                onClick={() => {
+                  if (currentTenant(principal)) onSelect(child.conversationId);
+                }}
+                className={cn(
+                  'flex h-8 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-item px-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
+                  selected
+                    ? 'bg-rail-selected font-medium text-ink'
+                    : 'text-sidebar-ink hover:bg-rail-hover hover:text-ink',
+                )}
+              >
+                <Bot size={12} className="shrink-0 text-ink-3" aria-hidden="true" />
+                <span dir="auto" className="min-w-0 flex-1 truncate">
+                  {label}
+                </span>
+                <SubagentStatusBadge item={child} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {query.isFetchNextPageError ? (
+        <div role="alert" className="flex items-center justify-between gap-1 px-2 py-1 text-[12px] text-danger">
+          <span className="truncate">{m.chat_subagent_loadMoreFailed()}</span>
+          <Button type="button" size="xs" variant="ghost" disabled={query.isFetchingNextPage} onClick={loadMore}>
+            {m.common_retry()}
+          </Button>
+        </div>
+      ) : query.hasNextPage ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="w-full text-ink-2 hover:bg-rail-hover"
+          disabled={query.isFetchingNextPage}
+          loading={query.isFetchingNextPage}
+          onClick={loadMore}
+        >
+          {m.chat_subagent_loadMore()}
+        </Button>
+      ) : null}
+    </div>
   );
 }

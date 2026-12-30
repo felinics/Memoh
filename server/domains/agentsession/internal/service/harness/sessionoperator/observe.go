@@ -146,7 +146,7 @@ func (o *observer) listConversations(ctx context.Context, pageSize int32, token 
 			return readErr
 		}
 		pageItems = page.Items
-		result.Items, readErr = o.summaries(ctx, r, page.Items, previews)
+		result.Items, readErr = o.summaries(ctx, r, page.Items, previews, includeArchived)
 		result.NextPageToken, result.PrevPageToken = page.NextPageToken, page.PrevPageToken
 		return readErr
 	})
@@ -201,7 +201,7 @@ func (o *observer) markActiveConversations(ctx context.Context, items []op.Conve
 	return nil
 }
 
-func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.OwnedConversation, includePreviews bool) ([]op.ConversationSummary, error) {
+func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.OwnedConversation, includePreviews, includeArchived bool) ([]op.ConversationSummary, error) {
 	// A directory entry never grants access to an arbitrary session, even
 	// if the stored mapping is corrupt. Verify before fetching any text.
 	ids := make([]uuid.UUID, len(rows))
@@ -233,7 +233,7 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 		}
 	}
 	if o.svc != nil && o.svc.store != nil && r != nil {
-		if err := o.addSummaryStats(ctx, r, ids, items); err != nil {
+		if err := o.addSummaryStats(ctx, r, ids, items, includeArchived); err != nil {
 			return nil, err
 		}
 	}
@@ -250,8 +250,8 @@ func (o *observer) summaries(ctx context.Context, r db.Reader, rows []store.Owne
 	return items, nil
 }
 
-func (o *observer) addSummaryStats(ctx context.Context, r db.Reader, ids []uuid.UUID, items []op.ConversationSummary) error {
-	counts, err := o.svc.store.GetSessionChildCounts(ctx, r, o.tenant, o.actor, ids)
+func (o *observer) addSummaryStats(ctx context.Context, r db.Reader, ids []uuid.UUID, items []op.ConversationSummary, includeArchived bool) error {
+	counts, err := o.svc.store.GetSessionChildCounts(ctx, r, o.tenant, o.actor, ids, includeArchived)
 	if err != nil {
 		return err
 	}

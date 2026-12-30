@@ -36,6 +36,7 @@ type Request struct {
 	File, Detail                                             string
 	ScheduleID, At, Cron, PageToken, CheckMessageID          string
 	Clock, From, To, DelaySeconds                            *int64
+	FromPart, ToPart                                         *int32
 	Resume, Enabled                                          *bool
 	Limit, First, Last                                       int32
 	Count                                                    bool
@@ -174,7 +175,6 @@ func bind(inv *clikit.Invocation) Request {
 		File: inv.String(fileFlag), Detail: strings.TrimSpace(inv.String(detailFlag)),
 		At: inv.String("at"), Cron: inv.String(cronFlag), PageToken: inv.String("page-token"),
 		Clock: optional(inv, "expected-turn-clock", inv.Int64), RevertClock: optional(inv, revertFlag, inv.Int64),
-		From: optional(inv, "from", inv.Int64), To: optional(inv, "to", inv.Int64),
 		DelaySeconds: optional(inv, delayFlag, inv.Int64),
 		Resume:       optional(inv, "resume", inv.Bool), Enabled: optional(inv, "enabled", inv.Bool),
 		Limit: inv.Int32("limit"), First: inv.Int32(firstFlag), Last: inv.Int32(lastFlag),
@@ -207,6 +207,7 @@ func bind(inv *clikit.Invocation) Request {
 		req.bindMCP(inv)
 		return req
 	}
+	req.bindHistoryBounds(inv)
 	req.bindACPClient(inv)
 	req.bindArgs(inv.Args)
 	if inv.FlagSet(afterFlag) {
@@ -222,6 +223,13 @@ func bind(inv *clikit.Invocation) Request {
 		req.Model = strings.TrimSpace(req.Model)
 	}
 	return req
+}
+
+func (r *Request) bindHistoryBounds(inv *clikit.Invocation) {
+	r.From = optional(inv, "from", inv.Int64)
+	r.To = optional(inv, "to", inv.Int64)
+	r.FromPart = optional(inv, fromPartFlag, inv.Int32)
+	r.ToPart = optional(inv, toPartFlag, inv.Int32)
 }
 
 func (r *Request) bindACPClient(inv *clikit.Invocation) {
@@ -575,8 +583,29 @@ func (r *Request) validRange() bool {
 	if r.Before != "" {
 		return r.RevertClock != nil && validPosition(r.Before)
 	}
-	return (r.From == nil || *r.From >= 1) && (r.To == nil || *r.To >= 1) &&
-		(r.From == nil || r.To == nil || *r.From <= *r.To)
+	if (r.From != nil && *r.From < 1) || (r.To != nil && *r.To < 1) ||
+		(r.From != nil && r.To != nil && *r.From > *r.To) {
+		return false
+	}
+	return r.validPartBounds()
+}
+
+func (r *Request) validPartBounds() bool {
+	if r.FromPart == nil && r.ToPart == nil {
+		return true
+	}
+	if r.Path != "agent read" || r.Count || r.RevertClock == nil {
+		return false
+	}
+	if !validPartAnchor(r.From, r.FromPart) || !validPartAnchor(r.To, r.ToPart) {
+		return false
+	}
+	sameCommit := r.From != nil && r.To != nil && *r.From == *r.To
+	return !sameCommit || r.FromPart == nil || r.ToPart == nil || *r.FromPart <= *r.ToPart
+}
+
+func validPartAnchor(commit *int64, part *int32) bool {
+	return part == nil || (commit != nil && *part >= 0)
 }
 
 func (r *Request) validPage(inv *clikit.Invocation) bool {

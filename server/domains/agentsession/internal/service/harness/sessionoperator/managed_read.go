@@ -64,6 +64,7 @@ type managedRecord struct {
 	Usage        *managedUsageRecord `json:"usage,omitzero"`
 	Event        *managedEvent       `json:"event,omitzero"`
 	Work         *managedWork        `json:"work,omitzero"`
+	Truncated    bool                `json:"truncated,omitzero"`
 }
 
 type managedTool struct {
@@ -102,16 +103,25 @@ type managedUsageRecord struct {
 }
 
 type managedEvent struct {
-	Kind       string         `json:"kind"`
-	ScheduleID string         `json:"schedule_id,omitzero"`
-	EventID    string         `json:"event_id,omitzero"`
-	EventIDs   []string       `json:"event_ids,omitzero"`
-	Source     string         `json:"source,omitzero"`
-	Status     string         `json:"status,omitzero"`
-	ExitCode   *int32         `json:"exit_code,omitzero"`
-	Reason     string         `json:"reason,omitzero"`
-	Message    string         `json:"message,omitzero"`
-	Payload    jsontext.Value `json:"payload,omitzero"`
+	Kind                string         `json:"kind"`
+	ScheduleID          string         `json:"schedule_id,omitzero"`
+	EventID             string         `json:"event_id,omitzero"`
+	EventIDs            []string       `json:"event_ids,omitzero"`
+	Source              string         `json:"source,omitzero"`
+	Status              string         `json:"status,omitzero"`
+	ExitCode            *int32         `json:"exit_code,omitzero"`
+	Reason              string         `json:"reason,omitzero"`
+	Message             string         `json:"message,omitzero"`
+	Payload             jsontext.Value `json:"payload,omitzero"`
+	SubagentID          string         `json:"subagent_id,omitzero"`
+	ChildConversationID string         `json:"child_conversation_id,omitzero"`
+	ChildName           string         `json:"child_name,omitzero"`
+	Role                string         `json:"role,omitzero"`
+	AskID               string         `json:"ask_id,omitzero"`
+	ExpectedRevertClock *int64         `json:"expected_revert_clock,omitzero"`
+	Outcome             string         `json:"outcome,omitzero"`
+	Summary             string         `json:"summary,omitzero"`
+	CompletionEventID   string         `json:"completion_event_id,omitzero"`
 }
 
 type managedContextWindow struct {
@@ -441,11 +451,7 @@ func applyItemContent(item *managedRecord, content op.ItemContent) {
 		item.MessageID = turnview.CustomerMessageID(c.MessageID)
 		item.Text = truncateUTF8(c.Text)
 	case op.AnsweredAsk:
-		item.Role = "user"
-		item.MessageID = turnview.CustomerMessageID(c.MessageID)
-		item.AskID = strconv.FormatInt(c.AskID, 10)
-		item.AskForm = &c.Form
-		item.AskResponse = &c.Response
+		applyAnsweredAsk(item, c)
 	case op.ExternalEvent:
 		item.Event = &managedEvent{Kind: "im_event", Source: c.Source, EventID: c.EventID, Message: truncateUTF8(c.Text)}
 	case op.Commentary:
@@ -464,7 +470,45 @@ func applyItemContent(item *managedRecord, content op.ItemContent) {
 		item.Text = truncateUTF8(string(c))
 	case op.Outcome:
 		item.Outcome = managedOutcomeName(c)
+	case op.SubagentEvent:
+		item.Event = managedSubagentEventView(c)
 	}
+}
+
+func applyAnsweredAsk(item *managedRecord, c op.AnsweredAsk) {
+	item.Role = "user"
+	item.MessageID = turnview.CustomerMessageID(c.MessageID)
+	item.AskID = strconv.FormatInt(c.AskID, 10)
+	item.AskForm = &c.Form
+	item.AskResponse = &c.Response
+}
+
+func managedSubagentEventView(ev op.SubagentEvent) *managedEvent {
+	var kind string
+	switch ev.Kind {
+	case op.SubagentEventCreated:
+		kind = "subagent_created"
+	case op.SubagentEventCompleted:
+		kind = "subagent_completed"
+	case op.SubagentEventFailed:
+		kind = "subagent_failed"
+	case op.SubagentEventAsk:
+		kind = "subagent_ask"
+	default:
+		return nil
+	}
+	out := &managedEvent{
+		Kind:                kind,
+		SubagentID:          ev.SubagentID,
+		ChildConversationID: ev.ChildConversationID,
+		ChildName:           truncateUTF8(ev.ChildName),
+		Role:                truncateUTF8(ev.Role),
+		Summary:             truncateUTF8(ev.Summary),
+	}
+	if ev.AskID > 0 {
+		out.AskID = strconv.FormatInt(ev.AskID, 10)
+	}
+	return out
 }
 
 func managedUsageView(u *op.ObservedUsage) *managedUsageRecord {
@@ -544,6 +588,8 @@ func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
 		enrichPendingTools(item, p.Calls)
 	case domain.SchedulePayload:
 		item.Event = &managedEvent{Kind: "schedule", ScheduleID: p.ScheduleID, Message: truncateUTF8(p.Message)}
+	case domain.SubagentCompletedPayload, domain.SubagentAskPayload:
+		enrichSubagentRecord(item, p)
 	case domain.TurnAbortedPayload:
 		item.Event = &managedEvent{Kind: "turn_aborted", Reason: string(p.AbortReason), Message: truncateUTF8(p.Message)}
 	case domain.CompactionRejectedPayload:
@@ -558,6 +604,50 @@ func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
 		item.Text = truncateUTF8(p.Summary)
 	case domain.CompactionHandoffPayload:
 		item.Text = truncateUTF8(p.Summary)
+	}
+}
+
+func enrichSubagentRecord(item *managedRecord, payload domain.CommitPayload) {
+	switch p := payload.(type) {
+	case domain.SubagentCompletedPayload:
+		enrichSubagentCompleted(item, p)
+	case domain.SubagentAskPayload:
+		enrichSubagentAsk(item, p)
+	}
+}
+
+func enrichSubagentCompleted(item *managedRecord, p domain.SubagentCompletedPayload) {
+	if item.Event == nil {
+		kind := "subagent_completed"
+		if p.Outcome == domain.CompletionOutcomeFailure {
+			kind = "subagent_failed"
+		}
+		item.Event = &managedEvent{
+			Kind:                kind,
+			SubagentID:          p.SubagentID.String(),
+			ChildConversationID: p.ChildConversationID,
+			ChildName:           truncateUTF8(p.ChildName),
+			Summary:             truncateUTF8(p.Summary),
+		}
+	}
+	item.Event.Outcome = string(p.Outcome)
+	item.Event.CompletionEventID = p.CompletionEventID
+}
+
+func enrichSubagentAsk(item *managedRecord, p domain.SubagentAskPayload) {
+	if item.Event == nil {
+		item.Event = &managedEvent{
+			Kind:                "subagent_ask",
+			SubagentID:          p.SubagentID.String(),
+			ChildConversationID: p.ChildConversationID,
+			ChildName:           truncateUTF8(p.ChildName),
+		}
+		if p.AskID > 0 {
+			item.Event.AskID = strconv.FormatInt(p.AskID, 10)
+		}
+	}
+	if p.ExpectedEpoch >= 0 {
+		item.Event.ExpectedRevertClock = new(p.ExpectedEpoch)
 	}
 }
 
@@ -608,6 +698,9 @@ func boundedJSON(raw jsontext.Value, maxBytes int) jsontext.Value {
 }
 
 func (o *observer) managedRange(ctx context.Context, view managedAskView, req op.ManagedRequest) ([]byte, error) {
+	if err := validateManagedPartBounds(req); err != nil {
+		return nil, err
+	}
 	q := op.HistoryRange{RevertClock: &view.session.RevertClock, UpTo: req.To, CommitTypes: make([]op.HistoryKind, len(req.Types))}
 	if req.From != nil {
 		if *req.From < 1 {
@@ -636,10 +729,50 @@ func (o *observer) managedRange(ctx context.Context, view managedAskView, req op
 			Count int64 `json:"count"`
 		}{managedHead(head), count})
 	}
-	return o.managedHistory(ctx, id, q, req.Last > 0, max(req.First, req.Last))
+	bounds := managedHistoryBounds{
+		From:     q.After + 1,
+		FromPart: cloneInt32Ptr(req.FromPart),
+		To:       cloneInt64Ptr(req.To),
+		ToPart:   cloneInt32Ptr(req.ToPart),
+	}
+	return o.managedHistory(ctx, id, q, bounds, req.Last > 0, max(req.First, req.Last))
 }
 
-func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op.HistoryRange, fromEnd bool, pageSize int32) ([]byte, error) {
+func validateManagedPartBounds(req op.ManagedRequest) error {
+	if req.FromPart == nil && req.ToPart == nil {
+		return nil
+	}
+	if req.Path != managedRead || req.Count {
+		return turncontrol.Invalid("from_part", apperr.ViolationNotAllowed, "part bounds are only supported on agent read")
+	}
+	if req.RevertClock == nil {
+		return turncontrol.Invalid("revert_clock", apperr.ViolationRequired, "part bounds require revert_clock")
+	}
+	if err := checkPartAnchor("from_part", req.From, req.FromPart); err != nil {
+		return err
+	}
+	if err := checkPartAnchor("to_part", req.To, req.ToPart); err != nil {
+		return err
+	}
+	if sameCommitBoundsUnordered(req) {
+		return turncontrol.Invalid("to_part", apperr.ViolationOutOfRange, "from_part must not exceed to_part within the same commit")
+	}
+	return nil
+}
+
+func checkPartAnchor(field string, commit *int64, part *int32) error {
+	if part != nil && (commit == nil || *part < 0) {
+		return turncontrol.Invalid(field, apperr.ViolationInvalidFormat, field+" requires its commit bound and must be non-negative")
+	}
+	return nil
+}
+
+func sameCommitBoundsUnordered(req op.ManagedRequest) bool {
+	return req.From != nil && req.To != nil && *req.From == *req.To &&
+		req.FromPart != nil && req.ToPart != nil && *req.FromPart > *req.ToPart
+}
+
+func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op.HistoryRange, bounds managedHistoryBounds, fromEnd bool, pageSize int32) ([]byte, error) {
 	size, err := pagination.ValidatePageSize(pageSize, pagination.DefaultPageSize, pagination.MaxPageSize)
 	if err != nil {
 		return nil, err
@@ -657,6 +790,8 @@ func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op
 			return readErr
 		}
 		head = historyHead(session)
+		bounds.From = span.AfterCommitIndex + 1
+		bounds.To = cloneInt64Ptr(span.UpToCommitIndex)
 		if more != nil {
 			next = &op.HistoryRange{
 				ConversationID: q.ConversationID, RevertClock: &session.RevertClock,
@@ -674,7 +809,7 @@ func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op
 	if err != nil {
 		return nil, err
 	}
-	return managedHistoryRecordsJSON(head, items, next, fromEnd)
+	return managedHistoryPageJSON(head, items, bounds, next, fromEnd, managedMaxReplyBytes)
 }
 
 func managedHistoryJSON(page op.HistoryPage) ([]byte, error) {
@@ -686,45 +821,16 @@ func managedHistoryJSON(page op.HistoryPage) ([]byte, error) {
 }
 
 func managedHistoryRecordsJSON(head op.HistoryHead, items []managedRecord, pageNext *op.HistoryRange, fromEnd bool) ([]byte, error) {
-	type nextRange struct {
-		From int64  `json:"from"`
-		To   *int64 `json:"to"`
+	bounds := managedHistoryBounds{From: 1}
+	if len(items) > 0 && items[0].Pos != nil {
+		bounds.From = items[0].Pos.CommitIndex
 	}
-	var next *nextRange
-	if pageNext != nil {
-		next = &nextRange{pageNext.After + 1, pageNext.UpTo}
+	if pageNext != nil && pageNext.UpTo != nil {
+		bounds.To = cloneInt64Ptr(pageNext.UpTo)
+	} else if head.HeadCommitIndex > 0 {
+		bounds.To = new(head.HeadCommitIndex)
 	}
-	marshalPage := func(slice []managedRecord, cursor *nextRange) ([]byte, error) {
-		return json.Marshal(struct {
-			managedHead
-			Items []managedRecord `json:"items"`
-			Next  *nextRange      `json:"next,omitzero"`
-		}{managedHead(head), slice, cursor})
-	}
-	data, err := marshalPage(items, next)
-	if err != nil || len(data) <= managedMaxReplyBytes || len(items) <= 1 {
-		return data, err
-	}
-	for len(items) > 1 && len(data) > managedMaxReplyBytes {
-		if fromEnd {
-			dropped := items[0]
-			items = items[1:]
-			if dropped.Pos != nil {
-				next = &nextRange{From: 1, To: new(dropped.Pos.CommitIndex)}
-			}
-		} else {
-			dropped := items[len(items)-1]
-			items = items[:len(items)-1]
-			if dropped.Pos != nil {
-				next = &nextRange{From: dropped.Pos.CommitIndex, To: nil}
-			}
-		}
-		data, err = marshalPage(items, next)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
+	return managedHistoryPageJSON(head, items, bounds, pageNext, fromEnd, managedMaxReplyBytes)
 }
 
 func managedUsageJSON(head op.HistoryHead, usage op.ConversationUsage) ([]byte, error) {

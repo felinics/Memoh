@@ -279,6 +279,10 @@ FROM public.agent_sessions
 WHERE tenant_id = sqlc.arg(tenant_id)
   AND actor_id = sqlc.arg(owner_id)::uuid
   AND parent_session_id = ANY(sqlc.arg(parent_session_ids)::uuid[])
+  AND (
+      sqlc.arg(include_archived)::boolean
+      OR archived_at IS NULL
+  )
 GROUP BY parent_session_id;
 
 -- migrationlint:allow-unbounded-list bounded by caller-supplied session_ids page slice

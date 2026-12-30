@@ -223,6 +223,7 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		Model: req.Model, Message: req.Message, File: req.File, Detail: req.Detail, Description: req.Description,
 		ScheduleID: req.ScheduleID, At: req.At, Cron: req.Cron, PageToken: req.PageToken,
 		CheckMessageID: req.CheckMessageID, Clock: req.Clock, From: req.From, To: req.To,
+		FromPart: req.FromPart, ToPart: req.ToPart,
 		DelaySeconds: req.DelaySeconds, Resume: req.Resume, Enabled: req.Enabled,
 		Limit: req.Limit, First: req.First, Last: req.Last, Count: req.Count, Types: req.Types,
 		ReasoningEffort: req.ReasoningEffort, ServiceTier: req.ServiceTier,

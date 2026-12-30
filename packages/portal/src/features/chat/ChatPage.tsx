@@ -1,5 +1,6 @@
 import { isApiErrorCode } from '@memoh/api-sdk';
 import { Button, IconButton, Textarea, cn, composerSurfaceClass } from '@memoh/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, ArrowUp, Bot, Minimize2, Paperclip, Play, Plus, Settings2, Square, X } from 'lucide-react';
 import {
@@ -36,7 +37,7 @@ import { ChatTranscript } from './ChatTranscript';
 import { SubagentStrip, useSubagentChildren } from './SubagentWidgets';
 import { useChatWorkspace } from './ChatWorkspace';
 import { ModelStatus, TargetPicker, queryError } from './ModelPicker';
-import { chatClient, initializationFailed } from './chatHistory';
+import { chatClient, initializationFailed, invalidateSubagentDirectory } from './chatHistory';
 import {
   captureReturnSnapshot,
   matchesReturnTarget,
@@ -53,6 +54,7 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   const m = useMessages();
   const { formatError, formatErrorCode } = usePortalErrorFormatter();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const providers = useChatProviders();
   const turn = useChatTurn(session, drafts, onFirstSend, chats.directory.byId.get(session.conversationId));
   const { history, older, live, draft, missing, onWorkConflict, revisionFloor, sentVersion } = turn;
@@ -267,15 +269,45 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
   const parentConversationId = saved?.parentConversationId?.trim() ?? '';
   const headerTitle =
     saved?.title?.trim() || directoryEntry?.title?.trim() || directoryEntry?.preview?.trim() || m.chat_nav_label();
-  const hasSubagentEvents =
-    turn.stableItems.some((item) => item.content.case === 'subagentEvent') ||
-    turn.tailItems.some((item) => item.content.case === 'subagentEvent');
+  const latestSubagentEventKey = useMemo(() => {
+    const findLatest = (rows: readonly ChatRow[]) => {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        if (row.content.case !== 'subagentEvent') continue;
+        const pos = row.pos ? `${row.pos.commitIndex}:${row.pos.partIndex}` : row.key;
+        const ev = row.content.value;
+        return `${pos}:${ev.kind}:${ev.subagentId}:${ev.askId}`;
+      }
+      return '';
+    };
+    return findLatest(turn.tailItems) || findLatest(turn.stableItems);
+  }, [turn.stableItems, turn.tailItems]);
+  const lastSubagentEventRef = useRef<{ scopeKey: string; eventKey: string }>({ scopeKey: '', eventKey: '' });
+  const tenantId = session.tenantId;
+  const userId = session.userId;
+  const conversationId = session.conversationId;
+  const hasSaved = Boolean(saved);
+  const subagentScopeKey = `${tenantId}:${userId}:${conversationId}`;
+  useEffect(() => {
+    if (hiddenTarget || !hasSaved) return;
+    const prev = lastSubagentEventRef.current;
+    if (prev.scopeKey !== subagentScopeKey) {
+      lastSubagentEventRef.current = { scopeKey: subagentScopeKey, eventKey: latestSubagentEventKey };
+      return;
+    }
+    if (!latestSubagentEventKey || prev.eventKey === latestSubagentEventKey) return;
+    lastSubagentEventRef.current = { scopeKey: subagentScopeKey, eventKey: latestSubagentEventKey };
+    invalidateSubagentDirectory(queryClient, { tenantId, userId }, conversationId);
+  }, [conversationId, hasSaved, hiddenTarget, latestSubagentEventKey, queryClient, subagentScopeKey, tenantId, userId]);
   const subagentsQuery = useSubagentChildren(
     session,
     session.conversationId,
-    !hiddenTarget && !!saved && ((directoryEntry?.childCount ?? 0) > 0 || hasSubagentEvents),
+    !hiddenTarget && !!saved && ((directoryEntry?.childCount ?? 0) > 0 || !!latestSubagentEventKey),
+    chats.directory.includeArchived,
   );
-  const subagents = subagentsQuery.data ?? [];
+  const subagents = subagentsQuery.items;
+  const authoritativeChildCount =
+    directoryEntry?.childCount !== undefined && directoryEntry.childCount > 0 ? directoryEntry.childCount : undefined;
   const showIdleControls =
     !targetInvalid &&
     !activeReturn &&
@@ -512,9 +544,19 @@ export function ChatPage({ chats }: { chats: NonNullable<ContextType<typeof Chat
           {m.chat_turn_new()}
         </Button>
       </header>
-      {!hiddenTarget && !activeReturn && subagents.length > 0 && (
-        <SubagentStrip items={subagents} onSelect={(id) => select(id)} />
-      )}
+      {!hiddenTarget &&
+        !activeReturn &&
+        (subagents.length > 0 || subagentsQuery.hasNextPage || subagentsQuery.isFetchNextPageError) && (
+          <SubagentStrip
+            items={subagents}
+            totalCount={authoritativeChildCount}
+            hasNextPage={subagentsQuery.hasNextPage}
+            isFetchingNextPage={subagentsQuery.isFetchingNextPage}
+            isFetchNextPageError={subagentsQuery.isFetchNextPageError}
+            onLoadMore={() => void subagentsQuery.fetchNextPage({ cancelRefetch: false })}
+            onSelect={(id) => select(id)}
+          />
+        )}
       <ChatTranscript
         session={session}
         revertClock={activeReturn ? activeReturn.revertClock : hiddenTarget ? 0n : (saved?.revertClock ?? 0n)}

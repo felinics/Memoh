@@ -238,7 +238,7 @@ func TestStopQueuedHeadAcrossTurns(t *testing.T) {
 func TestDirectoryWithoutCoordination(t *testing.T) {
 	t.Parallel()
 	o := observer{svc: &Operator{store: store.New()}, tenant: uuid.NewV7(), actor: uuid.NewV7()}
-	items, err := o.summaries(t.Context(), dbtest.FakeReader(), nil, true)
+	items, err := o.summaries(t.Context(), dbtest.FakeReader(), nil, true, false)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("empty directory: %+v, %v", items, err)
 	}

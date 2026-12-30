@@ -51,8 +51,17 @@ export function chatConversationsKey({ tenantId, userId }: Principal, includeArc
   return includeArchived ? ([...base, 'archived'] as const) : base;
 }
 
-export function chatSubagentsKey({ tenantId, userId }: Principal, parentConversationId: string) {
-  return [...portalQueryKeys.currentTenant(tenantId), 'chatSubagents', userId, parentConversationId] as const;
+export function chatSubagentsPrefix({ tenantId, userId }: Principal) {
+  return [...portalQueryKeys.currentTenant(tenantId), 'chatSubagents', userId] as const;
+}
+
+export function chatSubagentsKey(
+  { tenantId, userId }: Principal,
+  parentConversationId: string,
+  includeArchived = false,
+) {
+  const base = [...chatSubagentsPrefix({ tenantId, userId }), parentConversationId] as const;
+  return includeArchived ? ([...base, 'archived'] as const) : base;
 }
 
 // Only a synchronous start identifies a background fetch. Pages and retries
@@ -88,19 +97,36 @@ export function directoryHead(client: QueryClient, queryKey: QueryKey) {
   return { query, refresh, pending: refresh > (query?.state.data?.pages[0]?.refresh ?? 0) };
 }
 
-function refreshDirectory(client: QueryClient, principal: Principal) {
-  for (const includeArchived of [false, true]) {
-    const queryKey = chatConversationsKey(principal, includeArchived);
-    const { query, refresh, pending } = directoryHead(client, queryKey);
-    if (!query) continue;
-    const { fetchMeta, fetchStatus, status } = query.state;
-    const busy = fetchStatus !== 'idle' || status === 'error';
-    if (pending || (busy && fetchMeta?.fetchMore?.direction === 'forward')) {
-      directoryRefreshes.set(query, refresh + 1);
-      if (busy) continue;
-    }
-    void client.invalidateQueries({ queryKey, exact: true });
+function invalidateOrDeferQuery(client: QueryClient, queryKey: QueryKey) {
+  const { query, refresh, pending } = directoryHead(client, queryKey);
+  if (!query) return;
+  const { fetchMeta, fetchStatus, status } = query.state;
+  const busy = fetchStatus !== 'idle' || status === 'error';
+  if (pending || (busy && fetchMeta?.fetchMore?.direction === 'forward')) {
+    directoryRefreshes.set(query, refresh + 1);
+    if (busy) return;
   }
+  void client.invalidateQueries({ queryKey, exact: true });
+}
+
+export function invalidateSubagentDirectory(client: QueryClient, principal: Principal, parentConversationId?: string) {
+  if (parentConversationId) {
+    for (const includeArchived of [false, true]) {
+      invalidateOrDeferQuery(client, chatSubagentsKey(principal, parentConversationId, includeArchived));
+    }
+    return;
+  }
+  const prefix = chatSubagentsPrefix(principal);
+  for (const query of client.getQueryCache().findAll({ queryKey: prefix })) {
+    invalidateOrDeferQuery(client, query.queryKey);
+  }
+}
+
+function refreshDirectory(client: QueryClient, principal: Principal, parentConversationId?: string) {
+  for (const includeArchived of [false, true]) {
+    invalidateOrDeferQuery(client, chatConversationsKey(principal, includeArchived));
+  }
+  invalidateSubagentDirectory(client, principal, parentConversationId);
 }
 
 export function invalidateConversationDirectory(client: QueryClient, principal: Principal) {
@@ -742,7 +768,7 @@ export function useChatHistory(
     ) {
       return;
     }
-    refreshDirectory(client, { tenantId, userId });
+    refreshDirectory(client, { tenantId, userId }, head.parentConversationId?.trim() || undefined);
   }, [client, directoryItem, history.data, tenantId, userId, queryKey]);
 
   // TanStack serializes reads. Share one trailing request among notifications

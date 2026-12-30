@@ -45,6 +45,8 @@ type ManagedRequest struct {
 	Clock *int64
 	// From and To select a history interval.
 	From, To *int64
+	// FromPart and ToPart optionally specify inclusive zero-based part bounds within From and To.
+	FromPart, ToPart *int32
 	// DelaySeconds schedules a relative delay.
 	DelaySeconds *int64
 	// Resume explicitly requests or forbids continuation. Nil keeps the current execution intent.

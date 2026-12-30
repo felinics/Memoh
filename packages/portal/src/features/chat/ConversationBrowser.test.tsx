@@ -6,7 +6,7 @@ import {
   SESSION_ACTIVITY_PASSIVE,
 } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { observationClient } from '#shared/api/clients';
 import { setActiveLocale } from '#shared/i18n';
@@ -77,3 +77,80 @@ it.each([
     expect(activity).toEqual(interval ? [SESSION_ACTIVITY_PASSIVE] : []);
   },
 );
+
+it('expands sidebar subagents, loads 51+ children across pages, retries append failure, and keeps selection', async () => {
+  const onSelect = vi.fn<(id: string) => void>();
+  const parent = create(ConversationSummarySchema, {
+    conversationId: 'running',
+    title: 'parent-session',
+    childCount: 51,
+  });
+  const firstPage = Array.from({ length: 50 }, (_, i) =>
+    create(ConversationSummarySchema, {
+      conversationId: `child-${i + 1}`,
+      title: `subagent-${i + 1}`,
+      sessionType: 'subagent',
+      parentConversationId: 'running',
+    }),
+  );
+  const secondPage = [
+    create(ConversationSummarySchema, {
+      conversationId: 'child-51',
+      title: 'subagent-51',
+      sessionType: 'subagent',
+      parentConversationId: 'running',
+    }),
+  ];
+  const listSpy = vi
+    .spyOn(observationClient, 'listConversations')
+    .mockResolvedValueOnce(
+      create(AgentObservationService.method.listConversations.output, {
+        items: firstPage,
+        nextPageToken: 'page-2',
+      }),
+    )
+    .mockRejectedValueOnce(new Error('temporary failure'))
+    .mockResolvedValueOnce(
+      create(AgentObservationService.method.listConversations.output, {
+        items: secondPage,
+        nextPageToken: '',
+      }),
+    );
+
+  setActiveLocale('en-US');
+  setActiveTenantId(session.tenantId, { userId: session.userId });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0, retry: false } } });
+  const queryKey = chatConversationsKey(session, true);
+  client.setQueryData(queryKey, { pages: [{ items: [parent], nextPageToken: '', startedAt: 1 }], pageParams: [''] });
+  function Harness() {
+    const directory = useConversationDirectory(session, true, 0, new Map(), true);
+    return <ConversationBrowser conversationID="running" directory={directory} onSelect={onSelect} />;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <Harness />
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle subagents' }));
+  await waitFor(() => expect(screen.getByText('subagent-50')).toBeTruthy());
+  expect(listSpy.mock.calls[0][0]).toEqual({
+    parentConversationId: 'running',
+    pageSize: 50,
+    includeArchived: true,
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Load more subagents' }));
+  await waitFor(() => expect(screen.getByText('Failed to load more subagents.')).toBeTruthy());
+  expect(screen.getByText('subagent-1')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.getByText('subagent-51')).toBeTruthy());
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(listSpy.mock.calls[2][0]).toEqual({
+    parentConversationId: 'running',
+    pageSize: 50,
+    pageToken: 'page-2',
+    includeArchived: true,
+  });
+});

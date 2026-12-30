@@ -240,6 +240,31 @@ func TestManagedTimeoutRequiresAnEffectForUnknownOutcome(t *testing.T) {
 	}
 }
 
+func TestManagedReadForwardsPartBounds(t *testing.T) {
+	t.Parallel()
+	var seen op.ManagedRequest
+	got := toolcli.RunManaged(
+		t.Context(),
+		agentCaller(),
+		[]string{"agent", "read", "--from=5", "--from-part=2", "--to=8", "--to-part=4", "--revert-clock=1"},
+		nil,
+		nil,
+		agentcli.Access{Session: true},
+		func(_ context.Context, req op.ManagedRequest) ([]byte, error) {
+			seen = req
+			return []byte(`{"revert_clock":1,"head_commit_index":8,"items":[]}`), nil
+		},
+	)
+	if got.ExitCode != 0 {
+		t.Fatalf("expected exit 0, got %+v", got)
+	}
+	if seen.From == nil || *seen.From != 5 || seen.FromPart == nil || *seen.FromPart != 2 ||
+		seen.To == nil || *seen.To != 8 || seen.ToPart == nil || *seen.ToPart != 4 ||
+		seen.RevertClock == nil || *seen.RevertClock != 1 {
+		t.Fatalf("part bounds not forwarded verbatim: %+v", seen)
+	}
+}
+
 func TestToolRequiresVerifiedCaller(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*toolcli.Caller){

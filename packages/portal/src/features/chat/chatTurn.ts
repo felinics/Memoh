@@ -24,6 +24,7 @@ import {
   firstSendWindow,
   initializationFailed,
   invalidateConversationDirectory,
+  invalidateSubagentDirectory,
   isWaitingTurn,
   readForTenant,
   retryStream,
@@ -1109,8 +1110,13 @@ export function useChatTurn(
           : { messageId, admitted, ...extra },
       ]);
     } else resolveDraft(messageId, { admitted });
-    if (!saved && admitted) {
-      invalidateConversationDirectory(client, session);
+    if (admitted) {
+      const parentId = saved?.parentConversationId?.trim();
+      if (!saved) {
+        invalidateConversationDirectory(client, session);
+      } else if (parentId) {
+        invalidateSubagentDirectory(client, session, parentId);
+      }
     }
     void reload();
     if (turn) {
@@ -1239,7 +1245,26 @@ export function useChatTurn(
     saved.stage !== 'tool_pending' &&
     saved.stage !== 'await_pending';
 
-  const isSubagent = saved?.sessionType === 'subagent' || !!saved?.parentConversationId?.trim();
+  const tenantId = session.tenantId;
+  const userId = session.userId;
+  const parentConversationId = saved?.parentConversationId?.trim() ?? '';
+  const isSubagent = saved?.sessionType === 'subagent' || !!parentConversationId;
+  const subagentStateRef = useRef<{ key: string; sig: string }>({ key: '', sig: '' });
+  const subagentStateSig =
+    saved && parentConversationId
+      ? `${saved.revertClock}:${saved.turnClock}:${saved.turnOpen}:${waitingTurn}:${saved.outcome}:${saved.pendingAsks?.length ?? 0}`
+      : '';
+  useEffect(() => {
+    if (!parentConversationId || !subagentStateSig || !currentTenant({ tenantId, userId })) return;
+    const prev = subagentStateRef.current;
+    if (prev.key !== controlKey) {
+      subagentStateRef.current = { key: controlKey, sig: subagentStateSig };
+      return;
+    }
+    if (prev.sig === subagentStateSig) return;
+    subagentStateRef.current = { key: controlKey, sig: subagentStateSig };
+    invalidateSubagentDirectory(client, { tenantId, userId }, parentConversationId);
+  }, [client, controlKey, parentConversationId, subagentStateSig, tenantId, userId]);
   const canAnswerAsk = !isSubagent && !busy && !!saved?.turnClock;
 
   async function submitAskResponse(input: AskAnswerSubmission): Promise<void> {
