@@ -391,7 +391,9 @@ The local development stack exposes these default endpoints:
 | Mock OIDC (Dex) | `http://127.0.0.1:18095/default` | Includes the pre-configured `memoh-customer-dev` customer OIDC client. |
 | Grafana OTEL-LGTM | UI `http://127.0.0.1:13000`, OTLP gRPC `:14317`, HTTP `:14318` | Enabled by the `obs` profile (`mise run dev:obs` or `OBS=1 mise run up`). |
 
-When working across parallel Git worktrees, run `mise run worktree:env` to generate deterministic, non-overlapping port overrides in `.worktree.env`.
+When working across parallel Git worktrees, run `mise run worktree:env` in each one. It writes `.worktree.env` with a separate Compose project and a free port slot from 1 to 29.
+
+Running the task again keeps the slot and project, and overwrites everything else. Put custom values in `.env.local`. If a port conflicts at startup, set `SLOT` to another value from 0 to 29 and run the task again. A new slot starts with empty databases, and the old data stays in the previous Compose project.
 
 ## Connect a user machine
 
