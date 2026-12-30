@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	reload      = "daemon-reload"
-	activeState = "ActiveState"
-	maxUnitSize = 64 << 10
+	reload        = "daemon-reload"
+	activeState   = "ActiveState"
+	systemdActive = "active"
+	maxUnitSize   = 64 << 10
 )
 
 const (
@@ -201,7 +202,7 @@ func (m manager) install(ctx context.Context, r registration) error {
 	if !m.unchanged(want, original) || !validLauncher(m.launcher) || !r.safePaths(m.launcher) || !r.outside(m.unit) {
 		return errUnit
 	}
-	if state[activeState] == "active" && state["UnitFileState"] == "enabled" {
+	if state[activeState] == systemdActive && state["UnitFileState"] == "enabled" {
 		return nil
 	}
 	_, err = m.control(ctx, "enable", "--now", unitName)
@@ -225,7 +226,7 @@ func (m manager) inspect(ctx context.Context, action string, stdout io.Writer) e
 	}
 	if action == status {
 		_, _ = fmt.Fprintf(stdout, "%s: %s (%s)\n", unitName, state[activeState], state["UnitFileState"])
-		if state[activeState] != "active" {
+		if state[activeState] != systemdActive {
 			return errors.New("daemon service is not active")
 		}
 		return nil

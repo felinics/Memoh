@@ -21,9 +21,6 @@ func forbiddenCLIImport(file, pkg string) bool {
 	case inAnyDir(file, []string{"cli/memohcli"}):
 		return packageWithin(pkg, managedCommands) || packageWithin(pkg, managedCLI) ||
 			packageWithin(pkg, toolServer) || packageWithin(pkg, daemonPath)
-	case inAnyDir(file, []string{"daemon/launcher"}):
-		return packageWithin(pkg, managementCLI) || packageWithin(pkg, managedCLI) ||
-			packageWithin(pkg, managedCommands) || packageWithin(pkg, toolServer)
 	}
 	return false
 }
@@ -35,13 +32,10 @@ func CheckCLISymbols(pkg, symbols string) error {
 	var forbidden []string
 	switch pkg {
 	case "./cli/memoh":
-		// Unified memoh-core binary links customer CLI, managed toolclient, and daemon core,
+		// Unified native memoh binary links customer CLI, managed toolclient, and daemon core,
 		// and never links server-side tool execution.
 		required = []string{managedCLI, managementCLI}
 		forbidden = []string{toolServer + "."}
-	case "./daemon/launcher":
-		// The thin signed launcher verifies and executes memoh-core without linking business logic.
-		forbidden = []string{managementCLI, managedCLI, managedCommands, toolServer + "."}
 	default:
 		return nil
 	}

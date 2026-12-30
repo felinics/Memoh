@@ -3,8 +3,6 @@ package harness
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -25,9 +23,10 @@ import (
 )
 
 const (
+	agentCLIVersion = "0.0.42"
 	agentCLIRelease = "42"
 	cliUnified      = "memoh"
-	cliLauncher     = "memoh-launcher"
+	cliPackaged     = "memoh-npm"
 	cliUnavailable  = "memoh tool is unavailable\n"
 	cliUsage        = "Usage: memoh tool <command>\n"
 )
@@ -57,66 +56,119 @@ type AgentCLIHoldGate struct {
 	once     sync.Once
 }
 
-// InstallAgentCLI uses the distribution builder once per suite. Only the
-// ephemeral public key goes to the builder; the launcher selects the local release.
+// InstallAgentCLI packs the unified memoh binary into the npm package layout
+// for the current host platform, verifies its linked RPC boundaries, unpacks
+// it into a private directory, and returns the path to bin/memoh.cjs.
 func InstallAgentCLI(t *testing.T, moduleDir string) string {
 	t.Helper()
+	target := hostNpmTarget()
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(parent, "client")
-	public, signer, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runAgentDist(t, moduleDir, "prepare", agentCLIRelease, runtime.GOOS, runtime.GOARCH, "https://127.0.0.1:1/manifest.json", base64.StdEncoding.EncodeToString(public), dir)
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-	payload, err := root.ReadFile("payload.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = root.WriteFile("signature", ed25519.Sign(signer, payload), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runAgentDist(t, moduleDir, "seal", dir, filepath.Join(dir, "signature"))
-	// The build already has the bundle layout except for the signed manifest.
-	versionDir := filepath.Join("versions", agentCLIRelease)
-	if err = root.Rename("manifest.json", filepath.Join(versionDir, "manifest.json")); err != nil {
-		t.Fatal(err)
-	}
-	checkInstalledAgentCore(t, root, versionDir)
-	return filepath.Join(dir, "bin", "memoh")
+	packDir := filepath.Join(parent, "packed")
+	installDir := filepath.Join(parent, "installed")
+	runAgentNpmPack(t, moduleDir, target, packDir)
+	return unpackAndCheckAgentPackages(t, packDir, installDir, target)
 }
 
-func runAgentDist(t *testing.T, moduleDir string, args ...string) {
+func unpackAndCheckAgentPackages(t *testing.T, packDir, installDir, target string) string {
+	t.Helper()
+	var manifest struct {
+		Packages []struct {
+			Name     string `json:"name"`
+			Platform string `json:"platform"`
+			File     string `json:"file"`
+		} `json:"packages"`
+	}
+	raw, err := os.ReadFile(filepath.Join(packDir, "manifest.json")) //nolint:gosec // G304: test-owned temp directory manifest.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	mainRoot := filepath.Join(installDir, "main")
+	mainFound := false
+	for _, pkg := range manifest.Packages {
+		if pkg.Name == "@felinics/memoh" {
+			unpackTarPackage(t, filepath.Join(packDir, pkg.File), mainRoot)
+			mainFound = true
+			break
+		}
+	}
+	if !mainFound {
+		t.Fatal("missing packed main package @felinics/memoh")
+	}
+	platPkgDir := ""
+	for _, pkg := range manifest.Packages {
+		if pkg.Platform == target {
+			platPkgDir = filepath.Join(mainRoot, "node_modules", filepath.FromSlash(pkg.Name))
+			unpackTarPackage(t, filepath.Join(packDir, pkg.File), platPkgDir)
+			break
+		}
+	}
+	if platPkgDir == "" {
+		t.Fatalf("missing packed platform package for %s", target)
+	}
+	binName := "memoh"
+	if runtime.GOOS == "windows" {
+		binName = "memoh.exe"
+	}
+	checkInstalledAgentBinary(t, filepath.Join(platPkgDir, "bin", binName))
+	return filepath.Join(mainRoot, "bin", "memoh.cjs")
+}
+
+func hostNpmTarget() string {
+	osName := runtime.GOOS
+	if osName == "windows" {
+		osName = "win32"
+	}
+	archName := runtime.GOARCH
+	if archName == "amd64" {
+		archName = "x64"
+	}
+	return osName + "-" + archName
+}
+
+func runAgentNpmPack(t *testing.T, moduleDir, target, outDir string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "run", "-mod=readonly", "./server/tools/workspacedist")
-	cmd.Args = append(cmd.Args, args...)
+	cmd := exec.CommandContext(ctx, "node", "cli/npm/scripts/pack.mjs", "--version", agentCLIVersion, "--targets", target, "--out", outDir) //nolint:gosec // G204: runs fixed repo packaging script into private temp dir.
 	cmd.Dir = moduleDir
 	cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOPROXY=off", "GOENV=off", "GOFLAGS=-p=1", "GOMAXPROCS=2")
 	cmd.WaitDelay = 2 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("workspacedist %s: %v\n%s", args[0], err, out)
+		t.Fatalf("npm pack.mjs: %v\n%s", err, out)
 	}
 }
 
-func checkInstalledAgentCore(t *testing.T, root *os.Root, versionDir string) {
+func unpackTarPackage(t *testing.T, tgzPath, dstDir string) {
 	t.Helper()
-	// Distribution binaries are stripped. Check the actual linked core, not a second build.
-	core, err := root.ReadFile(filepath.Join(versionDir, "memoh-core"))
-	if err != nil || !bytes.Contains(core, []byte("memoh.workspace.v1.ToolService")) {
-		t.Fatalf("missing managed tool RPC in the installed core: %v", err)
+	stage := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "tar", "-xzf", tgzPath, "-C", stage) //nolint:gosec // G204: extracts test-built npm tarball into private temp dir.
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tar extract %s: %v\n%s", tgzPath, err, out)
+	}
+	if err := os.MkdirAll(filepath.Dir(dstDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(stage, "package"), dstDir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkInstalledAgentBinary(t *testing.T, binPath string) {
+	t.Helper()
+	// Packaged binaries are stripped. Check the actual linked executable.
+	binary, err := os.ReadFile(binPath) //nolint:gosec // G304: test-owned temp directory executable.
+	if err != nil || !bytes.Contains(binary, []byte("memoh.workspace.v1.ToolService")) {
+		t.Fatalf("missing managed tool RPC in the packaged binary: %v", err)
 	}
 	for _, pattern := range []string{".admin.v1", "/admin/v1", "adminv1connect"} {
-		if bytes.Contains(core, []byte(pattern)) {
-			t.Fatalf("memoh-core links forbidden staff RPC pattern %q", pattern)
+		if bytes.Contains(binary, []byte(pattern)) {
+			t.Fatalf("packaged memoh binary links forbidden staff RPC pattern %q", pattern)
 		}
 	}
 }
@@ -137,9 +189,13 @@ func BuildAgentCLIs(t *testing.T, moduleDir string) string {
 	return dir
 }
 
-func newAgentCLIRun(t *testing.T, dir, signed, token string) agentCLIRun {
+func newAgentCLIRun(t *testing.T, dir, packaged, token string) agentCLIRun {
 	t.Helper()
 	home := t.TempDir()
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatalf("locate node runtime: %v", err)
+	}
 	env := []string{"PATH=" + dir, "HOME=" + home, "XDG_CONFIG_HOME=" + home, "USERPROFILE=" + home, "APPDATA=" + home}
 	return func(bin, args string, want int, extra ...string) string {
 		t.Helper()
@@ -147,9 +203,9 @@ func newAgentCLIRun(t *testing.T, dir, signed, token string) agentCLIRun {
 		defer cancel()
 		var cmd *exec.Cmd
 		switch bin {
-		case cliLauncher:
-			cmd = exec.CommandContext(ctx, "./memoh")
-			cmd.Dir = filepath.Dir(signed)
+		case cliPackaged:
+			cmd = exec.CommandContext(ctx, nodeBin, packaged) //nolint:gosec // G204: executes test-packed npm shim via located node binary.
+			cmd.Dir = filepath.Dir(packaged)
 		case cliUnified:
 			cmd = exec.CommandContext(ctx, "./memoh")
 			cmd.Dir = dir
@@ -164,8 +220,8 @@ func newAgentCLIRun(t *testing.T, dir, signed, token string) agentCLIRun {
 		}
 		var out, diagnostic bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &diagnostic
-		err := cmd.Run()
-		code := agentCLIExit(t, err)
+		runErr := cmd.Run()
+		code := agentCLIExit(t, runErr)
 		if code != want || strings.Contains(out.String()+diagnostic.String(), token) || (code == 0) != (diagnostic.Len() == 0) ||
 			code != 0 && out.Len() != 0 {
 			t.Fatalf("%s %s: exit=%d, want %d with isolated output", bin, args, code, want)
@@ -191,9 +247,9 @@ func agentCLIExit(t *testing.T, err error) int {
 
 // CheckAgentCLIEntrypoints gives the binaries the same home and a valid customer
 // login. A tool must never use that login, even when its socket is absent.
-func CheckAgentCLIEntrypoints(t *testing.T, dir, signed, server, token, tenant string) {
+func CheckAgentCLIEntrypoints(t *testing.T, dir, packaged, server, token, tenant string) {
 	t.Helper()
-	run := newAgentCLIRun(t, dir, signed, token)
+	run := newAgentCLIRun(t, dir, packaged, token)
 	help := run(cliUnified, "--help", 0)
 	if !strings.Contains(help, cliUnified) || !strings.Contains(help, "  config ") {
 		t.Fatal("unified help lost its name or config commands")
@@ -207,8 +263,16 @@ func CheckAgentCLIEntrypoints(t *testing.T, dir, signed, server, token, tenant s
 	if !status.Authenticated || status.Profile != "e2e" || status.Server != server {
 		t.Fatal("unified login was not persisted")
 	}
-	if run(cliLauncher, "--version", 0) != "memoh-core "+agentCLIRelease+"\n" {
-		t.Fatal("the launcher did not select the signed core")
+	if run(cliPackaged, "--version", 0) != "memoh "+agentCLIVersion+"\n" {
+		t.Fatal("the npm shim did not dispatch the packaged native binary")
+	}
+	ver := RequireCompactJSON[struct {
+		Name          string `json:"name"`
+		Version       string `json:"version"`
+		ClientRelease string `json:"client_release"`
+	}](t, run(cliPackaged, "version --json", 0))
+	if ver.Version != agentCLIVersion || ver.ClientRelease != agentCLIRelease {
+		t.Fatalf("unexpected packaged version json: %+v", ver)
 	}
 	checkCLIIsolation(t, run, help, token, tenant)
 	run(cliUnified, "config logout", 0)
@@ -245,7 +309,7 @@ func checkCLIIsolation(t *testing.T, run agentCLIRun, help, token, tenant string
 
 func checkMissingSocket(t *testing.T, run agentCLIRun, path string, login []string) {
 	t.Helper()
-	for _, bin := range []string{cliUnified, cliLauncher} {
+	for _, bin := range []string{cliUnified, cliPackaged} {
 		for _, socket := range []string{"", "/missing/tool.sock"} {
 			if run(bin, path, 69, append(login, "MEMOHD_TOOL_SOCKET="+socket)...) != cliUnavailable {
 				t.Fatalf("%s %s fell back to customer credentials", bin, path)

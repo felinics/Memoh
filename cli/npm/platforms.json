@@ -1,0 +1,50 @@
+{
+  "darwin-arm64": {
+    "package": "@felinics/memoh-darwin-arm64",
+    "os": "darwin",
+    "cpu": "arm64",
+    "goos": "darwin",
+    "goarch": "arm64",
+    "bin": "memoh"
+  },
+  "darwin-x64": {
+    "package": "@felinics/memoh-darwin-x64",
+    "os": "darwin",
+    "cpu": "x64",
+    "goos": "darwin",
+    "goarch": "amd64",
+    "bin": "memoh"
+  },
+  "linux-arm64": {
+    "package": "@felinics/memoh-linux-arm64",
+    "os": "linux",
+    "cpu": "arm64",
+    "goos": "linux",
+    "goarch": "arm64",
+    "bin": "memoh"
+  },
+  "linux-x64": {
+    "package": "@felinics/memoh-linux-x64",
+    "os": "linux",
+    "cpu": "x64",
+    "goos": "linux",
+    "goarch": "amd64",
+    "bin": "memoh"
+  },
+  "win32-arm64": {
+    "package": "@felinics/memoh-win32-arm64",
+    "os": "win32",
+    "cpu": "arm64",
+    "goos": "windows",
+    "goarch": "arm64",
+    "bin": "memoh.exe"
+  },
+  "win32-x64": {
+    "package": "@felinics/memoh-win32-x64",
+    "os": "win32",
+    "cpu": "x64",
+    "goos": "windows",
+    "goarch": "amd64",
+    "bin": "memoh.exe"
+  }
+}

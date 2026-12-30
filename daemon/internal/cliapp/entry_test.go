@@ -9,20 +9,25 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 )
 
 func TestClientCoreCommands(t *testing.T) {
-	prevBuild := release.Build
-	release.Build = "42"
-	t.Cleanup(func() { release.Build = prevBuild })
+	prevBuild := clientversion.Build
+	clientversion.Build = "2.3.4"
+	t.Cleanup(func() { clientversion.Build = prevBuild })
 	var out, diag strings.Builder
-	if code := Run([]string{"version"}, &out, &diag); code != 0 || out.String() != fmt.Sprintf("memoh-core %d\n", release.Number()) || diag.Len() != 0 {
-		t.Fatal("expected just the client release number")
+	if code := Run([]string{"version"}, &out, &diag); code != 0 || out.String() != "memoh 2.3.4\n" || diag.Len() != 0 {
+		t.Fatalf("version: exit=%d stdout=%q stderr=%q", code, out.String(), diag.String())
 	}
 	out.Reset()
-	if code := Run([]string{"--version"}, &out, &diag); code != 0 || out.String() != fmt.Sprintf("memoh-core %d\n", release.Number()) || diag.Len() != 0 {
-		t.Fatalf("client version: exit=%d stdout=%q stderr=%q", code, out.String(), diag.String())
+	if code := Run([]string{"--version"}, &out, &diag); code != 0 || out.String() != "memoh 2.3.4\n" || diag.Len() != 0 {
+		t.Fatalf("--version: exit=%d stdout=%q stderr=%q", code, out.String(), diag.String())
+	}
+	out.Reset()
+	wantJSON := fmt.Sprintf("{\"name\":\"memoh\",\"version\":\"2.3.4\",\"client_release\":\"%d\"}\n", clientversion.Number())
+	if code := Run([]string{"version", "--json"}, &out, &diag); code != 0 || out.String() != wantJSON || diag.Len() != 0 {
+		t.Fatalf("version --json: exit=%d stdout=%q stderr=%q want=%q", code, out.String(), diag.String(), wantJSON)
 	}
 	diag.Reset()
 	if code := Run([]string{"daemon", "run", "--help"}, io.Discard, &diag); code != 0 || !strings.Contains(diag.String(), startupHint) {
@@ -123,7 +128,7 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 
 func TestIncompleteTerminalEnvironmentCannotManageMachine(t *testing.T) {
 	t.Setenv(toolipc.ExecutionIDEnv, "exec_only")
-	for _, args := range [][]string{{"setup", "--help"}, {"unpair", "--help"}, {"daemon", "status"}, {"launcher", "clean"}} {
+	for _, args := range [][]string{{"setup", "--help"}, {"unpair", "--help"}, {"daemon", "status"}, {"__npm-update", "--transaction", "0123456789abcdef"}} {
 		var out, diag strings.Builder
 		if code := Run(args, &out, &diag); code != clikit.ExitUsage || out.Len() != 0 || !strings.Contains(diag.String(), "Usage: memoh tool") {
 			t.Fatalf("terminal entry did not isolate %q", args)

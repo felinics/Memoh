@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	exeSuffix = ".exe"
+
 	// Win32 flags for GetFinalPathNameByHandle.
 	winFileNameNormalized = 0x0
 	winVolumeNameDOS      = 0x0

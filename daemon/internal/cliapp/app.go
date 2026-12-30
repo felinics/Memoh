@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -22,8 +21,9 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
@@ -56,59 +56,51 @@ func daemonContext() (context.Context, context.CancelFunc) {
 }
 
 func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
-	launcher := installedLauncher()
-	if launcher == "" && !directEntry() {
-		return refuseLauncher(stderr)
+	native := installedExecutable()
+	if native == "" && !directEntry() {
+		return refuseInstallation(stderr)
 	}
-	// Every PTY resolves its temporary memoh alias back to this exact image.
-	releaseVersion, err := release.HoldVersion()
-	if err != nil {
-		return refuseLauncher(stderr)
-	}
-	defer releaseVersion()
-	// Pin before waiting for stdin, not just before the first Link probe.
-	pinned := service.PinLauncher(launcher)
-	if pinned != nil {
-		defer pinned.Close()
-	}
-	cfg, fromPipe, err := startupConfig(launcher, args, stdin, stderr, lookupEnv)
+	cfg, fromPipe, err := startupConfig(native, args, stdin, stderr, lookupEnv)
 	if errors.Is(err, flag.ErrHelp) {
 		return clikit.ExitOK
 	}
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
-	if pinned != nil && !service.OutsideProject(launcher, cfg.workdir, cfg.fileRoot) {
-		pinned = nil
-	}
-	// readCredential closed descriptor 0. Reserve it before signal.Notify
-	// or another runtime pipe can claim it. Never overwrite an unrelated fd.
-	if pinned != nil && fromPipe && runtime.GOOS != "windows" {
-		reserved, openErr := os.Open(os.DevNull)
-		if openErr != nil {
-			return refuseLauncher(stderr)
-		}
-		defer func() { _ = reserved.Close() }()
-		if reserved.Fd() != 0 {
-			return refuseLauncher(stderr)
-		}
-	}
-	return serveWithRestart(launcher, pinned, args, cfg, stderr)
+	return serveWithUpdates(native, fromPipe, cfg, stderr, lookupEnv)
 }
 
-func serveWithRestart(launcher string, pinned *service.Executable, args []string, cfg config, stderr io.Writer) int {
+func serveWithUpdates(native string, fromPipe bool, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
 	ctx, stop := daemonContext()
 	defer stop()
-	err := serve(ctx, cfg, slog.New(slog.NewTextHandler(stderr, nil)))
+	updater := openDaemonUpdater(native, fromPipe, lookupEnv)
+	defer updater.close()
+	updater.startPeriodic(ctx)
+
+	err := serve(ctx, cfg, slog.New(slog.NewTextHandler(stderr, nil)), updater)
 	if err == nil {
 		return clikit.ExitOK
 	}
-	if required, ok := errors.AsType[*release.Required](err); ok && required != nil {
+	if errors.Is(err, daemon.ErrLocalUpdateDrain) && updater != nil {
+		select {
+		case plan := <-updater.planReady:
+			if handoffErr := updater.handoff(ctx, plan); handoffErr != nil {
+				_, _ = fmt.Fprintf(stderr, "memohd: scheduled update deferred (%s)\n", handoffErr)
+			}
+			return clikit.ExitOK
+		default:
+			return clikit.ExitOK
+		}
+	}
+	if required, ok := errors.AsType[*clientversion.RequiredError](err); ok && required != nil {
 		if ctx.Err() != nil {
 			return clikit.ExitOK
 		}
-		stop()
-		return restart(launcher, pinned, required.Minimum, args, cfg, stderr)
+		if updater == nil {
+			_, _ = fmt.Fprintln(stderr, "memoh: server requires a newer client; run npm install -g --include=optional --ignore-scripts @felinics/memoh@latest")
+			return clikit.ExitUnavailable
+		}
+		return updater.handleMandatory(ctx, required.Minimum, stderr)
 	}
 	return daemonFailure(stderr, err)
 }
@@ -130,7 +122,7 @@ func daemonFailure(stderr io.Writer, err error) int {
 }
 
 // serve runs the daemon until ctx ends or it cannot continue.
-func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) {
+func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemonUpdater) (result error) {
 	if err := os.MkdirAll(cfg.stateDir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}
@@ -141,6 +133,9 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) 
 	defer func() {
 		result = afterClose(result, lock.Release())
 	}()
+	if updater != nil {
+		updater.recordStartupReceipt()
+	}
 	st, err := store.Open(cfg.stateDir, cfg.profilePath)
 	if err != nil {
 		return err
@@ -150,6 +145,10 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) 
 	}()
 	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
 	dialer.SupportsFiles = cfg.fileRoot != ""
+	var drainSignal <-chan struct{}
+	if updater != nil {
+		drainSignal = updater.drainSignal
+	}
 	err = daemon.New(daemon.Config{
 		WorkDir:     cfg.workdir,
 		FileRoot:    cfg.fileRoot,
@@ -160,6 +159,7 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) 
 		Dialer:      dialer,
 		WorkspaceID: cfg.workspaceID,
 		Logger:      logger,
+		DrainSignal: drainSignal,
 	}).Run(ctx)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
@@ -167,13 +167,13 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger) (result error) 
 	return err
 }
 
-// Failed cleanup must block a restart without masking revocation or takeover.
+// Failed cleanup must block a handoff without masking revocation or takeover.
 func afterClose(result, closeErr error) error {
 	if closeErr == nil {
 		return result
 	}
-	if _, required := errors.AsType[*release.Required](result); required {
-		return fmt.Errorf("close daemon state before restart: %w", closeErr)
+	if _, required := errors.AsType[*clientversion.RequiredError](result); required {
+		return fmt.Errorf("close daemon state before update: %w", closeErr)
 	}
 	return errors.Join(result, closeErr)
 }
@@ -210,6 +210,9 @@ func newTransport(server string) http.RoundTripper {
 func hintOf(err error) string {
 	if errors.Is(err, store.ErrNotEmpty) {
 		return "back up the existing data and choose an empty directory with --state-dir"
+	}
+	if errors.Is(err, npmupdate.ErrInstallationInvalid) {
+		return "reinstall via npm install -g --include=optional --ignore-scripts @felinics/memoh@latest and run memoh daemon register"
 	}
 	if e, ok := errors.AsType[*clikit.ConfigError](err); ok {
 		return e.Hint

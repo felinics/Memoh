@@ -5,20 +5,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
 
-func refuseLauncher(stderr io.Writer) int {
-	_, _ = fmt.Fprintln(stderr, "memoh: use the launcher in a trusted installation; run memoh launcher update manually")
+func refuseInstallation(stderr io.Writer) int {
+	_, _ = fmt.Fprintln(stderr, "memoh: install globally via npm first: npm install -g --include=optional --ignore-scripts @felinics/memoh@latest")
 	return clikit.ExitConfig
 }
 
-// Direct invocations can run a standalone daemon, never a service or update.
+// directEntry permits standalone development runs via a regular executable
+// path without service registration or background updates.
 func directEntry() bool {
-	exe, err := release.Executable()
+	exe, err := trustedpath.Executable()
 	if err != nil || filepath.Base(os.Args[0]) != filepath.Base(exe) {
 		return false
 	}
@@ -33,43 +33,15 @@ func directEntry() bool {
 	return err == nil && name == exe
 }
 
-// The running image determines the only possible installation. argv[0] is
-// a consistency check, never the source of the path to execute.
-func installedLauncher() string {
-	exe, err := release.Executable()
-	if err != nil {
+// installedExecutable returns the verified absolute path of the running native
+// binary when it resides in a trusted location.
+func installedExecutable() string {
+	exe, err := trustedpath.Executable()
+	if err != nil || !filepath.IsAbs(exe) {
 		return ""
 	}
-	return launcherFor(exe, os.Args[0], release.Number())
-}
-
-func launcherFor(exe, invoked string, number uint64) string {
-	if number == 0 || !filepath.IsAbs(exe) {
+	if filepath.Base(exe) != "memoh"+exeSuffix || !trustedpath.TrustedFile(exe, true) {
 		return ""
 	}
-	version := filepath.Dir(exe)
-	versions := filepath.Dir(version)
-	root := filepath.Dir(versions)
-	bin := filepath.Join(root, "bin")
-	launcher := filepath.Join(bin, "memoh"+exeSuffix)
-	if invoked != launcher || exe != filepath.Join(root, "versions", strconv.FormatUint(number, 10), "memoh-core"+exeSuffix) {
-		return ""
-	}
-	if !release.TrustedLauncher(launcher) {
-		return ""
-	}
-	for _, name := range []string{root, versions, version, exe, bin, launcher} {
-		info, err := os.Lstat(name)
-		if err != nil || !trustedEntry(name, info) {
-			return ""
-		}
-		want := os.ModeDir
-		if name == exe || name == launcher {
-			want = 0 // regular file
-		}
-		if info.Mode().Type() != want {
-			return ""
-		}
-	}
-	return launcher
+	return exe
 }

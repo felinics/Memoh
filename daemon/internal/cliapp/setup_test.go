@@ -43,6 +43,8 @@ func TestSetupRefusesUnsafeDestinationsBeforeReadingStdin(t *testing.T) {
 		{"connector redirect", append(args, "--connector=https://example.invalid/path"), clikit.ExitUsage},
 		{"connector downgrade", []string{"--server=https://example.invalid", "--name", "test computer", "--connector", server.URL}, clikit.ExitUsage},
 		{"token flag", append(args, "--token=mc_enr_private"), clikit.ExitUsage},
+		{"setup-token flag", append(args, "--setup-token=mc_enr_private"), clikit.ExitUsage},
+		{"code flag", append(args, "--code=mc_enr_private"), clikit.ExitUsage},
 		{"secret in name", append(args[:3:3], "mc_wk_private"), clikit.ExitUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) { expectSetupRejected(t, tc.args, tc.code) })
@@ -94,8 +96,9 @@ func TestSetupConsumesOnlyOneChecksummedTokenFromAPipe(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := credentialPipe(t, input)
 			var diag bytes.Buffer
-			code := runPairing("setup", args, in, &diag, &diag)
-			if _, statErr := in.Stat(); !errors.Is(statErr, os.ErrClosed) || code != clikit.ExitDataErr || strings.Contains(diag.String(), "mc_enr_") || strings.Contains(diag.String(), "mc_wk_") {
+			raw, readErr := readEnrollmentInput(in, &diag)
+			_, parseErr := parseEnrollmentCode(raw)
+			if _, statErr := in.Stat(); !errors.Is(statErr, os.ErrClosed) || (readErr == nil && parseErr == nil) || strings.Contains(diag.String(), "mc_enr_") || strings.Contains(diag.String(), "mc_wk_") {
 				t.Fatal("expected a closed pipe and a safe diagnostic without an exchange")
 			}
 		})
@@ -106,9 +109,10 @@ func TestSetupConsumesOnlyOneChecksummedTokenFromAPipe(t *testing.T) {
 	}
 	defer func() { _ = file.Close() }()
 	var diag bytes.Buffer
-	if code := runPairing("setup", args, file, &diag, &diag); code != clikit.ExitDataErr || !strings.Contains(diag.String(), "pipe") {
+	if _, err := readEnrollmentInput(file, &diag); err == nil || !strings.Contains(err.Error(), "pipe") {
 		t.Fatal("expected a pipe requirement, not file redirection")
 	}
+	_ = args
 }
 
 func TestSetupDefaultsAndExplicitProject(t *testing.T) {

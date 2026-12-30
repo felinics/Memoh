@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/daemon/internal/acp"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/execution"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 )
@@ -29,6 +29,10 @@ const (
 	defaultAnswerTimeout = 30 * time.Second
 	finishedSweepEvery   = time.Minute
 )
+
+// ErrLocalUpdateDrain signals that a periodic local update waited for the daemon
+// to become idle and drained gracefully without a server UpgradeRequired frame.
+var ErrLocalUpdateDrain = errors.New("daemon: draining for scheduled local update")
 
 // Config configures a Daemon.
 type Config struct {
@@ -56,6 +60,8 @@ type Config struct {
 	RedialDelay time.Duration
 	// AnswerTimeout bounds one-shot server calls such as Identify and FinalEvent sends.
 	AnswerTimeout time.Duration
+	// DrainSignal requests a local idle drain for periodic updates when closed.
+	DrainSignal <-chan struct{}
 }
 
 // Daemon supervises in-memory terminal executions for one daemon boot.
@@ -104,7 +110,7 @@ func New(cfg Config) *Daemon {
 // until ctx ends or a terminal error occurs.
 //
 // A required upgrade stops dispatch and drains running executions without
-// signaling them before returning *release.Required. Revocation and takeover
+// signaling them before returning *clientversion.RequiredError. Revocation and takeover
 // terminate all active terminals and revoke all tool credentials immediately.
 func (d *Daemon) Run(ctx context.Context) error {
 	d.mgr.SetObserver(execution.Observer{
@@ -146,12 +152,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 	err := d.serve(ctx)
 	stopSweep()
 	wg.Wait()
-	if _, ok := errors.AsType[*release.Required](err); ok {
+	if _, ok := errors.AsType[*clientversion.RequiredError](err); ok || errors.Is(err, ErrLocalUpdateDrain) {
 		if drainErr := d.mgr.Drain(ctx); drainErr != nil {
 			return drainErr
 		}
 	}
 	return err
+}
+
+// ActiveCount reports how many terminal or ACP executions are currently live.
+func (d *Daemon) ActiveCount() int {
+	return len(d.mgr.Live()) + len(d.acpMgr.LiveExecutionIDs())
 }
 
 func (d *Daemon) sendFinalEvent(ctx context.Context, ev upstream.Event) {
@@ -196,11 +207,11 @@ func (d *Daemon) openProject() error {
 }
 
 func upgradeError(err error) error {
-	required, ok := errors.AsType[*release.Required](err)
+	required, ok := errors.AsType[*clientversion.RequiredError](err)
 	if !ok {
 		return nil
 	}
-	if required == nil || required.Minimum <= release.Number() {
+	if required == nil || required.Minimum <= clientversion.Number() {
 		return errors.New("daemon: invalid minimum release")
 	}
 	return required
@@ -235,12 +246,48 @@ func (d *Daemon) serve(ctx context.Context) error {
 		if upgrade := upgradeError(err); upgrade != nil {
 			return upgrade
 		}
-		if errors.Is(err, upstream.ErrIncompatible) || errors.Is(err, store.ErrIdentityMismatch) {
+		if errors.Is(err, upstream.ErrIncompatible) || errors.Is(err, store.ErrIdentityMismatch) || errors.Is(err, ErrLocalUpdateDrain) {
 			return err
+		}
+		if d.localUpdateIdle() {
+			return ErrLocalUpdateDrain
 		}
 		d.log.WarnContext(ctx, "connection ended", slog.Any("error", err))
 		if err := retry.wait(ctx); err != nil {
 			return err
+		}
+	}
+}
+
+func (d *Daemon) localUpdateIdle() bool {
+	if d.cfg.DrainSignal == nil {
+		return false
+	}
+	select {
+	case <-d.cfg.DrainSignal:
+		return d.ActiveCount() == 0
+	default:
+		return false
+	}
+}
+
+func (d *Daemon) watchLocalUpdateDrain(connCtx context.Context, disconnect context.CancelFunc) {
+	select {
+	case <-d.cfg.DrainSignal:
+	case <-connCtx.Done():
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if d.ActiveCount() == 0 {
+			disconnect()
+			return
+		}
+		select {
+		case <-connCtx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
 }
@@ -286,10 +333,24 @@ func (d *Daemon) serveCommands(ctx, linkCtx context.Context, conn upstream.Conn,
 	queues := newExecutionQueues()
 	connCtx, disconnect := context.WithCancel(linkCtx)
 	defer disconnect()
+	if d.cfg.DrainSignal != nil {
+		running.Go(func() {
+			d.watchLocalUpdateDrain(connCtx, disconnect)
+		})
+	}
 	fileSlots := make(chan struct{}, 8)
 	for {
-		cmd, err := conn.Recv(ctx)
+		if d.localUpdateIdle() {
+			return ErrLocalUpdateDrain
+		}
+		cmd, err := conn.Recv(connCtx)
 		if err != nil {
+			if stop := dispatchStop(ctx, linkCtx); stop != nil {
+				return stop
+			}
+			if d.localUpdateIdle() {
+				return ErrLocalUpdateDrain
+			}
 			return fmt.Errorf("daemon: receive: %w", err)
 		}
 		if stop := dispatchStop(ctx, connCtx); stop != nil {

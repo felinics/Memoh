@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/execution"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
 	"github.com/felinics/memoh/v2/daemon/internal/proc/proctest"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream/upstreamtest"
 )
@@ -48,7 +48,9 @@ func (c upgradeConn) Recv(ctx context.Context) (upstream.Command, error) {
 	return cmd, err
 }
 
-func nextRelease() *release.Required { return &release.Required{Minimum: release.Number() + 1} }
+func nextRelease() *clientversion.RequiredError {
+	return &clientversion.RequiredError{Minimum: clientversion.Number() + 1}
+}
 
 func upgradeDialer(srv *upstreamtest.Server, duringHello bool) dialFunc {
 	return func(ctx context.Context, id string) (upstream.Conn, error) {
@@ -75,7 +77,7 @@ func waitUpgrade(t *testing.T, r *runningDaemon) {
 				t.Errorf("store.Close: %v", closeErr)
 			}
 		})
-		required, ok := errors.AsType[*release.Required](err)
+		required, ok := errors.AsType[*clientversion.RequiredError](err)
 		if !ok || required == nil || required.Minimum != nextRelease().Minimum || errors.Is(err, upstream.ErrRevoked) || errors.Is(err, upstream.ErrSuperseded) {
 			t.Fatalf("Run returned %v, want only the required upgrade", err)
 		}
@@ -112,9 +114,9 @@ func TestUpgradeBeforeDispatch(t *testing.T) {
 func TestStaleMinimumDoesNotRestart(t *testing.T) {
 	t.Parallel()
 	srv := upstreamtest.NewServer(firstSeq)
-	srv.RefuseDials(&release.Required{Minimum: release.Number()})
+	srv.RefuseDials(&clientversion.RequiredError{Minimum: clientversion.Number()})
 	err := runOnce(t, srv, t.TempDir(), upstreamtest.DefaultIdentity.WorkspaceID)
-	if _, ok := errors.AsType[*release.Required](err); ok || err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if _, ok := errors.AsType[*clientversion.RequiredError](err); ok || err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("stale refusal must not trigger upgrade or retry: %v", err)
 	}
 }
@@ -155,7 +157,7 @@ func TestConfirmedTerminationWinsConcurrentHelloFailure(t *testing.T) {
 					r.cancel()
 					_ = r.st.Close()
 				})
-				if _, upgrade := errors.AsType[*release.Required](err); upgrade || !errors.Is(err, tc.want) || srv.ConnCount() != 2 {
+				if _, upgrade := errors.AsType[*clientversion.RequiredError](err); upgrade || !errors.Is(err, tc.want) || srv.ConnCount() != 2 {
 					t.Fatalf("unexpected end of run: %v after %d dials", err, srv.ConnCount())
 				}
 				if !proctest.Eventually(settleTimeout, func() bool { return !proctest.Running(t, pid) }) {

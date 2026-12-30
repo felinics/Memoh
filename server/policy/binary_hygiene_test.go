@@ -85,7 +85,7 @@ func TestDiscoverOSSProductionBinaries(t *testing.T) {
 		for _, target := range targets {
 			gotPkgs = append(gotPkgs, target.pkg)
 		}
-		for _, want := range []string{"./cli/memoh", "./daemon/launcher", "./server/cmd/memoh-oss"} {
+		for _, want := range []string{"./cli/memoh", "./server/cmd/memoh-oss"} {
 			if !slices.Contains(gotPkgs, want) {
 				t.Errorf("expected discovered live OSS binaries %v to include %q", gotPkgs, want)
 			}
@@ -277,10 +277,6 @@ func TestCLIBinaryBoundaries(t *testing.T) {
 		{"./cli/memoh", managed, true},
 		{"./cli/memoh", user, true},
 		{"./cli/memoh", managed + user + server, true},
-		{"./daemon/launcher", "0000000100001000 T main.main\n", false},
-		{"./daemon/launcher", managed, true},
-		{"./daemon/launcher", user, true},
-		{"./daemon/launcher", server, true},
 	} {
 		if err := policy.CheckCLISymbols(tc.pkg, tc.symbols); (err != nil) != tc.reject {
 			t.Errorf("%s symbols %q: reject=%t, got %v", tc.pkg, tc.symbols, tc.reject, err)

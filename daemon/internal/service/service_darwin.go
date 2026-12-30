@@ -16,6 +16,11 @@ import (
 
 const agentLabel = "ai.memoh.client"
 
+const (
+	darwinPathEnv   = "PATH=/usr/bin:/bin"
+	darwinLocaleEnv = "LC_ALL=C"
+)
+
 var (
 	errAgent     = errors.New("refusing to manage an unrecognized or modified LaunchAgent")
 	errLaunchctl = errors.New("launchctl operation failed; check the current GUI login and daemon status")
@@ -180,7 +185,7 @@ func (a launchAgent) inspect(ctx context.Context, action string, stdout io.Write
 // permission failure or cancellation cannot establish that the label is free.
 func (a launchAgent) control(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, a.launchctl, args...) //nolint:gosec // G204: fixed /bin/launchctl path, GUI target and plist name; no shell or client options.
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	cmd.Env = []string{darwinPathEnv, darwinLocaleEnv}
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return string(out), nil

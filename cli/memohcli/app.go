@@ -92,9 +92,8 @@ func NewApp(opts ...Option) *clikit.App {
 		workspace.NewCommand(rt),
 		script.NewCommand(rt),
 		mcp.NewToolCommand(app, rt),
-		// Kodex-aligned local config, launcher, and daemon groups
+		// Kodex-aligned local config and daemon groups
 		auth.NewCommand(rt),
-		launcherHelpCommand(),
 		daemonHelpCommand(),
 		&clikit.Command{
 			Name:  "setup",
@@ -124,24 +123,11 @@ func NewApp(opts ...Option) *clikit.App {
 	return app
 }
 
-func launcherHelpCommand() *clikit.Command {
-	return &clikit.Command{
-		Name:  "launcher",
-		Short: "Manage cached memoh-core executables (status | update | clean)",
-		Long:  "Usage: memoh launcher status | update [--backend-url <url>] | clean\n\nHandled by the installed memoh launcher before dispatching memoh-core.",
-		Run: func(_ context.Context, inv *clikit.Invocation) error {
-			return inv.Print(clikit.Result{
-				View: clikit.Message("Use the installed memoh launcher to manage cached executables (memoh launcher --help)."),
-			})
-		},
-	}
-}
-
 func daemonHelpCommand() *clikit.Command {
 	return &clikit.Command{
 		Name:  "daemon",
 		Short: "Manage the local background service (status | start | stop | restart | register | unregister | run)",
-		Long:  "Usage: memoh daemon status | start | stop | restart | register | unregister | run\n\nHandled directly by memoh-core.",
+		Long:  "Usage: memoh daemon status | start | stop | restart | register | unregister | run\n\nHandled directly by memoh.",
 		Run: func(_ context.Context, _ *clikit.Invocation) error {
 			return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
 		},

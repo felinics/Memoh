@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
@@ -19,6 +21,17 @@ func (i *installation) resumeInstallation(ctx context.Context, args []string, ou
 			return daemonFailure(stderr, clikit.Usagef("use daemon register [--workdir <project>], start or restart"))
 		}
 		workdir = args[2]
+	}
+	if args[0] == registerCommand && i.npmInst == nil {
+		autoUpdate := os.Getenv(npmupdate.NoAutoUpdateEnv) != "1"
+		discovered, err := discoverNpmFunc(ctx, os.LookupEnv, i.launcher, autoUpdate)
+		if err != nil {
+			return daemonFailure(stderr, err)
+		}
+		if err = i.writeNpm(discovered); err != nil {
+			return daemonFailure(stderr, clikit.Configf("cannot save npm installation metadata"))
+		}
+		i.npmInst = &discovered
 	}
 	if err := i.resume(ctx, args[0], workdir, out); err != nil {
 		return daemonFailure(stderr, err)

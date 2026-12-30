@@ -19,7 +19,7 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 )
 
@@ -430,7 +430,7 @@ func setupToolBridge(ctx context.Context, spec OpenSpec) (*toolBridge, []string)
 }
 
 func installManagedMemoh(dir string) (func(), error) {
-	self, err := release.Executable()
+	self, err := trustedpath.Executable()
 	if err != nil {
 		return nil, err
 	}

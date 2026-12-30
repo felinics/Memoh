@@ -13,7 +13,7 @@ import (
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
 )
@@ -36,9 +36,9 @@ func closeFrame(reason linkv1.CloseReason) *linkv1.ConnectResponse {
 
 func requireUpgrade(t *testing.T, err error) {
 	t.Helper()
-	required, ok := errors.AsType[*release.Required](err)
-	if !ok || required.Minimum != release.Number()+1 || errors.Is(err, upstream.ErrRevoked) || errors.Is(err, upstream.ErrSuperseded) {
-		t.Fatalf("got %v, want only a higher minimum release (%d)", err, release.Number()+1)
+	required, ok := errors.AsType[*clientversion.RequiredError](err)
+	if !ok || required.Minimum != clientversion.Number()+1 || errors.Is(err, upstream.ErrRevoked) || errors.Is(err, upstream.ErrSuperseded) {
+		t.Fatalf("got %v, want only a higher minimum release (%d)", err, clientversion.Number()+1)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestIdentityChecksSelectionBeforeUpgrade(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := newPTYPeer(t.Context(), tc.version)
 			peer.identity.WorkspaceId = tc.workspace
-			peer.minimumRelease = release.Number() + 1
+			peer.minimumRelease = clientversion.Number() + 1
 			id, err := peer.inProcessDialer().Identify(t.Context())
 			if id != (upstream.Identity{}) {
 				t.Fatal("rejected lookup returned an identity")
@@ -72,22 +72,22 @@ func TestIdentityChecksSelectionBeforeUpgrade(t *testing.T) {
 
 func TestHandshakeRequiresExplicitNewerRelease(t *testing.T) {
 	t.Parallel()
-	malformed := upgradeFrame(release.Number() + 1)
+	malformed := upgradeFrame(clientversion.Number() + 1)
 	malformed.GetUpgradeRequired().ProtoReflect().SetUnknown([]byte{2 << 3, 1})
 	for _, tc := range []struct {
 		name  string
 		frame *linkv1.ConnectResponse
 		want  error
 	}{
-		{"upgrade", upgradeFrame(release.Number() + 1), nil},
-		{"already installed", upgradeFrame(release.Number()), upstream.ErrIncompatible},
+		{"upgrade", upgradeFrame(clientversion.Number() + 1), nil},
+		{"already installed", upgradeFrame(clientversion.Number()), upstream.ErrIncompatible},
 		{"unset", upgradeFrame(0), upstream.ErrIncompatible},
 		{"unknown option", malformed, upstream.ErrIncompatible},
 		{"revoked", closeFrame(linkv1.CloseReason_CLOSE_REASON_REVOKED), upstream.ErrRevoked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := newPTYPeer(t.Context(), peerVersion)
-			peer.minimumRelease, peer.refusal = release.Number(), tc.frame
+			peer.minimumRelease, peer.refusal = clientversion.Number(), tc.frame
 			dialer := peer.inProcessDialer()
 			if _, err := dialer.Identify(t.Context()); err != nil {
 				t.Fatal(err)
@@ -129,8 +129,8 @@ func TestHeartbeatUpgradeStopsBufferedDispatch(t *testing.T) {
 	}
 	select {
 	case req := <-link.incoming:
-		if hb := req.GetHeartbeat(); hb == nil || hb.GetClientRelease() != release.Number() {
-			t.Fatalf("expected heartbeat for release %d", release.Number())
+		if hb := req.GetHeartbeat(); hb == nil || hb.GetClientRelease() != clientversion.Number() {
+			t.Fatalf("expected heartbeat for release %d", clientversion.Number())
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
@@ -138,9 +138,9 @@ func TestHeartbeatUpgradeStopsBufferedDispatch(t *testing.T) {
 	cmd := readOutputCommand(ptyID, 1)
 	cmd.Id, cmd.StartSequence = "read", ptyBoot
 	read := &linkv1.ConnectResponse{Body: &linkv1.ConnectResponse_Command{Command: cmd}}
-	malformed := upgradeFrame(release.Number() + 1)
+	malformed := upgradeFrame(clientversion.Number() + 1)
 	malformed.ProtoReflect().SetUnknown([]byte{13 << 3, 1})
-	for _, msg := range []*linkv1.ConnectResponse{upgradeFrame(0), upgradeFrame(release.Number()), malformed, read} {
+	for _, msg := range []*linkv1.ConnectResponse{upgradeFrame(0), upgradeFrame(clientversion.Number()), malformed, read} {
 		if err = link.stream.Send(msg); err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func TestHeartbeatUpgradeStopsBufferedDispatch(t *testing.T) {
 	if err = link.stream.Send(read); err != nil {
 		t.Fatal(err)
 	}
-	if err = link.stream.Send(upgradeFrame(release.Number() + 1)); err != nil {
+	if err = link.stream.Send(upgradeFrame(clientversion.Number() + 1)); err != nil {
 		t.Fatal(err)
 	}
 	<-conn.Context().Done()
@@ -178,7 +178,7 @@ func TestLinkCloseDoesNotRequestUpgrade(t *testing.T) {
 			}
 			_, err := conn.Recv(t.Context())
 			for _, got := range []error{err, context.Cause(conn.Context())} {
-				if _, upgrade := errors.AsType[*release.Required](got); upgrade || !errors.Is(got, want) {
+				if _, upgrade := errors.AsType[*clientversion.RequiredError](got); upgrade || !errors.Is(got, want) {
 					t.Fatalf("link ended with %v, want %v", got, want)
 				}
 			}

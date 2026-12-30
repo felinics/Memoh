@@ -11,6 +11,8 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 )
 
+const exeSuffix = ""
+
 func resolveDirIdentity(dir string) (string, os.FileInfo, bool) {
 	if !filepath.IsAbs(dir) {
 		return "", nil, false

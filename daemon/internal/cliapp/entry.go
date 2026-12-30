@@ -2,18 +2,20 @@ package cliapp
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/cli/toolclient"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 )
 
@@ -21,13 +23,17 @@ const (
 	registerCommand = "register"
 	daemonCmd       = "daemon"
 	daemonRunCmd    = "run"
-	launcherCmd     = "launcher"
 	daemonUsage     = "Usage: memoh daemon status | start | stop | restart | register | unregister | run"
-	launcherHint    = "Use the installed memoh launcher to manage cached executables (memoh launcher --help)."
 )
 
-// Run dispatches the unified memoh-core binary across managed PTY tools,
-// daemon lifecycle operations, and the full customer CLI.
+type cliVersionJSON struct {
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	ClientRelease string `json:"client_release"`
+}
+
+// Run dispatches the unified native memoh binary across managed PTY tools,
+// one-shot updater execution, daemon lifecycle operations, and the customer CLI.
 func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 	command := ""
 	if len(args) != 0 {
@@ -37,7 +43,6 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 	if clientcmd.InTerminal(os.LookupEnv) {
 		return toolclient.RunRoot(context.Background(), args, os.Stdin, stdout, stderr)
 	}
-	// Held processes must reach the release gate before normal startup.
 	if command == proc.LaunchCommand {
 		return proc.RunLaunch(args[1:])
 	}
@@ -59,9 +64,15 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 
 func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stderr io.Writer) (int, bool) {
 	switch command {
+	case updateCommand:
+		if noProfile {
+			_, _ = fmt.Fprintln(stderr, "memoh: updater cannot run inside a managed terminal session")
+			return clikit.ExitConfig, true
+		}
+		return runUpdateCommand(args[1:], stderr), true
 	case setupCommand, unpairCommand:
-		if noProfile || installedLauncher() == "" {
-			return refuseLauncher(stderr), true
+		if noProfile {
+			return refuseInstallation(stderr), true
 		}
 		return runPairing(command, args[1:], os.Stdin, stdout, stderr), true
 	case daemonCmd:
@@ -70,29 +81,33 @@ func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stder
 			return clikit.ExitConfig, true
 		}
 		return daemonCommand(args[1:], stdout, stderr), true
-	case launcherCmd:
-		if noProfile {
-			_, _ = fmt.Fprintln(stderr, "memoh: launcher commands cannot run inside a managed terminal session")
-			return clikit.ExitConfig, true
-		}
-		_, _ = fmt.Fprintln(stdout, launcherHint)
-		return clikit.ExitOK, true
 	case "version", "--version":
-		if len(args) == 1 && (release.Number() != 0 || installedLauncher() != "") {
-			return version(args[1:], stdout, stderr), true
+		if len(args) == 1 || (command == "version" && len(args) == 2 && args[1] == jsonFlag) {
+			return printVersion(args[1:], stdout, stderr), true
 		}
 	}
 	return 0, false
 }
 
-func version(args []string, stdout, stderr io.Writer) int {
+func printVersion(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == jsonFlag {
+		payload := cliVersionJSON{
+			Name:          "memoh",
+			Version:       clientversion.SemVer(),
+			ClientRelease: strconv.FormatUint(clientversion.Number(), 10),
+		}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "memoh: %v\n", err)
+			return clikit.ExitFailure
+		}
+		_, _ = fmt.Fprintln(stdout, string(data))
+		return clikit.ExitOK
+	}
 	if len(args) != 0 {
 		return clikit.ExitUsage
 	}
-	if !directEntry() && installedLauncher() == "" {
-		return refuseLauncher(stderr)
-	}
-	_, _ = fmt.Fprintln(stdout, "memoh-core", release.Number())
+	_, _ = fmt.Fprintln(stdout, "memoh", clientversion.SemVer())
 	return clikit.ExitOK
 }
 
@@ -114,9 +129,9 @@ func daemonCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 func manageStartup(args []string, stdout, stderr io.Writer) int {
-	launcher := installedLauncher()
-	if launcher == "" {
-		return refuseLauncher(stderr)
+	native := installedExecutable()
+	if native == "" {
+		return refuseInstallation(stderr)
 	}
 	if !clientcmd.PersonalAccount() {
 		_, _ = fmt.Fprintln(stderr, "memoh: manage startup from your unelevated user account")
@@ -124,7 +139,7 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := daemonContext()
 	defer stop()
-	local, err := localInstallation(launcher)
+	local, err := localInstallation(native)
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
@@ -132,14 +147,18 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 	if args[0] == registerCommand || args[0] == "start" || args[0] == "restart" {
 		return local.resumeInstallation(ctx, args, stdout, stderr)
 	}
+	if args[0] == "status" && len(args) == 2 && args[1] == jsonFlag {
+		return local.statusJSON(ctx, native, stdout, stderr)
+	}
 	cmd, err := service.Parse(args[0], args[1:])
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
 	if args[0] == "status" {
 		local.describe(stdout)
+		local.describeUpdateState(stdout)
 	}
-	if err = local.manage(cmd, ctx, launcher, stdout); err != nil {
+	if err = local.manage(cmd, ctx, native, stdout); err != nil {
 		return daemonFailure(stderr, err)
 	}
 	return clikit.ExitOK

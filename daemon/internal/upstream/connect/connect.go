@@ -21,8 +21,8 @@ import (
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 )
 
@@ -105,7 +105,7 @@ func NewDialer(client *connectrpc.Client, workspaceID string) *Dialer {
 func (d *Dialer) Identify(ctx context.Context) (upstream.Identity, error) {
 	resp, err := d.client.GetIdentity(ctx, &linkv1.GetIdentityRequest{
 		MinProtocolVersion: uint32(protocolVersion), ProtocolVersion: protocolVersion, Capabilities: d.capabilities(),
-		ClientRelease: release.Number(),
+		ClientRelease: clientversion.Number(),
 	})
 	if err != nil {
 		return upstream.Identity{}, closeError(err)
@@ -114,8 +114,8 @@ func (d *Dialer) Identify(ctx context.Context) (upstream.Identity, error) {
 	if err != nil {
 		return upstream.Identity{}, err
 	}
-	if minimum := resp.GetMinimumRelease(); minimum > release.Number() {
-		return upstream.Identity{}, &release.Required{Minimum: minimum}
+	if minimum := resp.GetMinimumRelease(); minimum > clientversion.Number() {
+		return upstream.Identity{}, &clientversion.RequiredError{Minimum: minimum}
 	}
 	d.verified.Store(&selection)
 	return selection.identity, nil
@@ -183,7 +183,7 @@ func (d *Dialer) handshake(ctx context.Context, instanceID string) (_ *Conn, err
 	if err = stream.Send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Handshake{Handshake: &linkv1.Handshake{
 		WorkspaceId: d.workspaceID, InstanceId: instanceID, Os: runtime.GOOS, Arch: runtime.GOARCH,
 		MinProtocolVersion: uint32(protocolVersion), ProtocolVersion: protocolVersion, Capabilities: d.capabilities(),
-		ClientRelease: release.Number(),
+		ClientRelease: clientversion.Number(),
 		Interpreters:  proc.DiscoverInterpreterNames(),
 	}}}); err != nil && !errors.Is(err, io.EOF) {
 		return nil, closeError(err)
@@ -402,8 +402,8 @@ func closeError(err error) error {
 
 func closeReason(msg *linkv1.ConnectResponse) error {
 	if upgrade := msg.GetUpgradeRequired(); upgrade != nil && knownMessage(msg) && knownMessage(upgrade) {
-		if minimum := upgrade.GetMinimumRelease(); minimum > release.Number() {
-			return &release.Required{Minimum: minimum}
+		if minimum := upgrade.GetMinimumRelease(); minimum > clientversion.Number() {
+			return &clientversion.RequiredError{Minimum: minimum}
 		}
 	}
 	switch msg.GetClose().GetReason() {
@@ -436,7 +436,7 @@ func (c *Conn) sendHeartbeats() {
 			}
 		}
 		heartbeat := &linkv1.Heartbeat{
-			ClientRelease:    release.Number(),
+			ClientRelease:    clientversion.Number(),
 			LiveExecutionIds: live,
 		}
 		if err := c.send(&linkv1.ConnectRequest{Body: &linkv1.ConnectRequest_Heartbeat{Heartbeat: heartbeat}}); err != nil {

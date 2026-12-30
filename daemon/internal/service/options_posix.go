@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
 
 func validPath(path string) bool {
@@ -27,7 +27,7 @@ func (r registration) safePaths(launcher string) bool {
 		}
 		state = filepath.Join(base, "memohd")
 	}
-	return OutsideProject(launcher, r.workdir, r.fileRoot) && r.outside(filepath.Join(state, "identity"))
+	return trustedpath.OutsideProject(launcher, r.workdir, r.fileRoot) && r.outside(filepath.Join(state, "identity"))
 }
 
 // The state or service directory may not exist yet. Check its nearest
@@ -37,7 +37,7 @@ func (r registration) outside(path string) bool {
 		parent := filepath.Dir(path)
 		_, err := os.Lstat(parent)
 		if !errors.Is(err, os.ErrNotExist) {
-			return err == nil && OutsideProject(path, r.workdir, r.fileRoot)
+			return err == nil && trustedpath.OutsideProject(path, r.workdir, r.fileRoot)
 		}
 		if parent == path {
 			break
@@ -48,7 +48,7 @@ func (r registration) outside(path string) bool {
 }
 
 func validLauncher(path string) bool {
-	return validPath(path) && filepath.Base(path) == "memoh" && release.TrustedLauncher(path)
+	return validPath(path) && filepath.Base(path) == "memoh" && trustedpath.TrustedFile(path, true)
 }
 
-func trustedDir(dir string) bool { return release.TrustedDirectory(dir) }
+func trustedDir(dir string) bool { return trustedpath.TrustedDirectory(dir) }

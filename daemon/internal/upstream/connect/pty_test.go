@@ -16,7 +16,7 @@ import (
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
 )
 
@@ -63,7 +63,7 @@ func (p *ptyPeer) GetIdentity(_ context.Context, req *linkv1.GetIdentityRequest)
 	if req.GetMinProtocolVersion() != uint32(peerVersion) || req.GetProtocolVersion() != peerVersion || !slices.Equal(req.GetCapabilities(), p.offered) {
 		return nil, errors.New("unexpected identity request range or capabilities")
 	}
-	if req.GetClientRelease() != release.Number() {
+	if req.GetClientRelease() != clientversion.Number() {
 		return nil, errors.New("unexpected client release in identity request")
 	}
 	return &linkv1.GetIdentityResponse{Identity: p.identity, ProtocolVersion: p.version, Capabilities: p.capabilities, MinimumRelease: p.minimumRelease}, nil
@@ -79,7 +79,7 @@ func (p *ptyPeer) Connect(ctx context.Context, stream linkv1connect.LinkServiceC
 		handshake.GetMinProtocolVersion() != uint32(peerVersion) || handshake.GetProtocolVersion() != peerVersion {
 		return errors.New("unexpected handshake range or capabilities")
 	}
-	if handshake.GetClientRelease() != release.Number() {
+	if handshake.GetClientRelease() != clientversion.Number() {
 		return errors.New("unexpected client release in handshake")
 	}
 	if p.refusal != nil {

@@ -70,11 +70,11 @@ func TestConnectLocalFlatLayoutAndMissingAssets(t *testing.T) {
 	legacy := digest + "  memoh-darwin-arm64.tar.gz\n"
 	dir := t.TempDir()
 	router := testConnectRouter(ConnectAssetsConfig{AssetsDir: dir})
-	requireMissingRelease(t, router, name)
+	requireMissingRelease(t, router)
 	writeReleaseFile(t, dir, name, data)
-	requireMissingRelease(t, router, name)
+	requireMissingRelease(t, router)
 	writeReleaseFile(t, dir, checksumsAssetName, []byte(legacy))
-	requireMissingRelease(t, router, name)
+	requireMissingRelease(t, router)
 	writeReleaseFile(t, dir, checksumsAssetName, []byte(legacy+line))
 	requireDownload(t, router, checksumsAssetName, []byte(line))
 	requireDownload(t, router, name, data)
@@ -90,7 +90,7 @@ func TestConnectLocalFlatLayoutAndMissingAssets(t *testing.T) {
 	// flat file should allow fallback while the nested file exists.
 	for _, sum := range []string{bundleDigest(bad), digest} {
 		writeReleaseFile(t, dir, checksumsAssetName, []byte(sum+"  "+name+"\n"))
-		requireMissingRelease(t, router, name)
+		requireMissingRelease(t, router)
 	}
 }
 
@@ -282,8 +282,8 @@ func requireDownload(t *testing.T, handler http.Handler, name string, want []byt
 	}
 }
 
-func requireMissingRelease(t *testing.T, handler http.Handler, name string) {
+func requireMissingRelease(t *testing.T, handler http.Handler) {
 	t.Helper()
 	connectResponse(t, handler, "/downloads/SHA256SUMS.txt", http.StatusNotFound)
-	connectResponse(t, handler, "/downloads/"+name, http.StatusNotFound)
+	connectResponse(t, handler, "/downloads/memoh-1700000000123-darwin-arm64.tar.gz", http.StatusNotFound)
 }

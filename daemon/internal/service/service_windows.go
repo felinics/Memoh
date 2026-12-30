@@ -13,7 +13,7 @@ import (
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
 
-	"github.com/felinics/memoh/v2/daemon/internal/release"
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
 
 const (
@@ -37,8 +37,8 @@ func (cmd Command) run(ctx context.Context, launcher string, stdout io.Writer) e
 }
 
 func (cmd Command) logonTask(launcher string) (*scheduledTask, error) {
-	if !validPath(launcher) || filepath.Base(launcher) != "memoh.exe" || !release.TrustedLauncher(launcher) {
-		return nil, errors.New("use the installed launcher as the signed-in user without elevation")
+	if !validPath(launcher) || filepath.Base(launcher) != "memoh.exe" || !trustedpath.TrustedFile(launcher, true) {
+		return nil, errors.New("use the installed native executable as the signed-in user without elevation")
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -63,7 +63,7 @@ func (cmd Command) configureTask(task *scheduledTask) (*scheduledTask, error) {
 		return nil, errTask
 	}
 	r, ok := cmd.forTask(filepath.Join(base, "memohd"))
-	if !ok || !separate(filepath.Dir(filepath.Dir(launcher)), r.stateDir) || !OutsideProject(launcher, r.workdir, r.fileRoot) {
+	if !ok || !separate(filepath.Dir(filepath.Dir(launcher)), r.stateDir) || !trustedpath.OutsideProject(launcher, r.workdir, r.fileRoot) {
 		return nil, errors.New("expected a trusted server and an absolute local project separate from the installation and state")
 	}
 	if cmd.action == preflight && len(r.stateDir)+32 >= 260 {

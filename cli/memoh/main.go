@@ -1,4 +1,4 @@
-// Command memoh is the unified memoh-core binary combining customer CLI
+// Command memoh is the unified native binary combining customer CLI
 // commands, managed PTY tool dispatch, and the workspace daemon.
 package main
 

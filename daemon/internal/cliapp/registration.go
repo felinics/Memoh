@@ -12,6 +12,7 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
+	"github.com/felinics/memoh/v2/daemon/internal/npmupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
@@ -34,6 +35,7 @@ type installation struct {
 	root     *os.Root
 	lock     *statelock.Lock
 	launcher string
+	npmInst  *npmupdate.Installation
 	check    func(context.Context) error
 	save     func(vault.Target, context.Context, string) error
 	load     func(vault.Target, context.Context) (string, error)

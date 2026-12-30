@@ -54,7 +54,7 @@ description = "Stop local dev, observability, and containerized app services"
 run = "docker compose -f deploy/dev/compose.yaml --profile obs --profile app down"
 
 [tasks."workspace:dev"]
-description = "Build and sign local Workspace client downloads (DEV_WORKSPACE_TARGETS defaults to the host platform)"
+description = "Build and pack offline npm Workspace client packages (DEV_WORKSPACE_TARGETS defaults to the host platform)"
 run = "node .mise/lib/workspace-client.mjs"
 
 [tasks."up:all"]
@@ -65,19 +65,14 @@ run = "WEB=1 mise run up"
 description = "Open interactive redis-cli against local Redis 8"
 run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
-[tasks."build:memoh-core"]
-description = "Build the development core (not an installed launcher)"
-run = "go build -o ./bin/memoh-core ./cli/memoh"
-
 [tasks."build:memoh"]
-description = "Build the memoh launcher and the development core separately"
-depends = ["build:memoh-core"]
-run = "go build -o ./bin/memoh ./daemon/launcher"
+description = "Build the unified native memoh client binary"
+run = "go build -o ./bin/memoh ./cli/memoh"
 
 [tasks.memoh]
-description = "Run the customer CLI from the development core"
-depends = ["build:memoh-core"]
-run = "./bin/memoh-core"
+description = "Run the unified customer CLI"
+depends = ["build:memoh"]
+run = "./bin/memoh"
 
 [tasks."bench:smoke"]
 description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"
