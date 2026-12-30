@@ -179,8 +179,9 @@ message WriteStdinResponse {
   string outcome = 11;
 }
 
-// Enrollment does not require a workspace binding. Resolve the owner, name
-// and working directory from the pending tool call, never from the worker.
+// Connect instructions do not require a workspace binding. Resolve the owner,
+// name, working directory, and shell from the pending tool call, never from
+// the worker. No enrollment token is minted on this path.
 message IssueConnectCommandRequest {
   string tenant_id = 1;
   string session_id = 2;
@@ -190,10 +191,14 @@ message IssueConnectCommandRequest {
 
 message IssueConnectCommandResponse {
   IssueConnectCommandRequest target = 12;
-  string enrollment_id = 13;
+  // Deprecated: agent connect guidance never creates an enrollment token.
+  string enrollment_id = 13 [deprecated = true];
+  // Secret-free npm install and memoh setup command.
   string command = 14;
+  // Normalized non-secret server origin.
   string server_origin = 15;
-  google.protobuf.Timestamp expires_at = 16;
+  // Deprecated: agent connect guidance never carries token expiration metadata.
+  google.protobuf.Timestamp expires_at = 16 [deprecated = true];
   string name = 17;
 }
 

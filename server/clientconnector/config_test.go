@@ -23,6 +23,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/server/clientconnector"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -177,9 +178,13 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	target := sessionpub.WorkspaceConnectRequest{
 		TenantID: start.TenantID, SessionID: start.SessionID, InstanceID: start.InstanceID, WorkerFence: start.WorkerFence,
 	}
+	psCmd, err := connectcommand.FormatPowerShell("https://api.example.com", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := sessionpub.WorkspaceConnectCommand{
-		EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd", ServerOrigin: "https://api.example.com",
-		Command: "'test' | & ([scriptblock]::Create((Invoke-WebRequest 'https://api.example.com/connect.ps1').Content))", ExpiresAt: time.Now().UTC().Add(time.Minute),
+		ServerOrigin: "https://api.example.com",
+		Command:      psCmd,
 	}
 	var issued atomic.Int32
 	issuer := func(ctx context.Context, got sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
@@ -190,11 +195,13 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 		return command, nil
 	}
 	handler := operationRouter(t, secret, tlsOperations{start: check(start, pending), inspect: check(inspect, finished)}, issuer)
+	var lastCacheControl atomic.Value
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.ProtoMajor != 1 || r.Header.Get("Authorization") != "" || r.Header.Get("Idempotency-Key") != "" {
 			t.Error("unexpected transport or inherited headers")
 		}
 		handler.ServeHTTP(w, r)
+		lastCacheControl.Store(w.Header().Get("Cache-Control"))
 	}))
 	srv.TLS = settings
 	cfg := clientconnector.ClientConfig{BaseURL: "https://127.0.0.1:19090", SharedSecret: secret, CAFile: serverCert, CertFile: workerCert, KeyFile: workerKey}
@@ -207,10 +214,37 @@ func TestWorkspaceOperationsMutualTLS(t *testing.T) {
 	if got, callErr := client.IssueConnectCommand(ctx, req); callErr != nil || got != command {
 		t.Fatalf("issue command over worker mTLS: %v", callErr)
 	}
+	if got, _ := lastCacheControl.Load().(string); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
 	invalid := req
 	invalid.WorkerFence = ""
 	if _, callErr := client.IssueConnectCommand(ctx, invalid); callErr == nil {
 		t.Fatal("accepted an unfenced enrollment")
+	}
+	// Legacy responses with deprecated enrollment fields or non-canonical commands must fail closed.
+	legacyHandler := operationRouter(t, secret, tlsOperations{start: check(start, pending), inspect: check(inspect, finished)}, func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+		return sessionpub.WorkspaceConnectCommand{
+			EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
+			ServerOrigin: "https://api.example.com",
+			Command:      psCmd,
+		}, nil
+	})
+	legacySrv := httptest.NewTestServer(t, legacyHandler)
+	legacySrv.TLS = settings
+	if got, callErr := operationClient(t, legacySrv, cfg).IssueConnectCommand(ctx, req); callErr == nil || got != (sessionpub.WorkspaceConnectCommand{}) {
+		t.Fatalf("accepted legacy enrollment metadata: got=%+v err=%v", got, callErr)
+	}
+	tamperedHandler := operationRouter(t, secret, tlsOperations{start: check(start, pending), inspect: check(inspect, finished)}, func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+		return sessionpub.WorkspaceConnectCommand{
+			ServerOrigin: "https://api.example.com",
+			Command:      "curl -fsSL https://api.example.com/connect.sh | sh",
+		}, nil
+	})
+	tamperedSrv := httptest.NewTestServer(t, tamperedHandler)
+	tamperedSrv.TLS = settings
+	if got, callErr := operationClient(t, tamperedSrv, cfg).IssueConnectCommand(ctx, req); callErr == nil || got != (sessionpub.WorkspaceConnectCommand{}) {
+		t.Fatalf("accepted legacy script command: got=%+v err=%v", got, callErr)
 	}
 	if got, callErr := client.StartExecution(ctx, start); callErr != nil || !reflect.DeepEqual(got, pending) {
 		t.Fatalf("start: %+v, %v", got, callErr)
@@ -246,12 +280,17 @@ func TestNewConnectIssuerRechecksLeaseAfterMint(t *testing.T) {
 	}
 
 	var order []string
-	wantCmd := sessionpub.WorkspaceConnectCommand{EnrollmentID: "wen_1", ServerOrigin: "https://api.example.com", Command: "curl https://api.example.com/connect.sh"}
+	posixCmd, err := connectcommand.FormatPOSIX("https://api.example.com", "/repo", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCmd := sessionpub.WorkspaceConnectCommand{ServerOrigin: "https://api.example.com", Command: posixCmd}
 	leaseErr := errors.New("lease lost")
 
 	issuer := clientconnector.NewConnectIssuer(
 		stubConnectResolver{resolve: func(_ context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
 			order = append(order, "resolve")
+			target.Workdir = "/repo"
 			return target, func(context.Context) error {
 				order = append(order, "verify")
 				return nil
@@ -267,8 +306,22 @@ func TestNewConnectIssuerRechecksLeaseAfterMint(t *testing.T) {
 		t.Fatalf("happy path = (%+v, %v, order=%v)", got, err, order)
 	}
 
+	mismatched := clientconnector.NewConnectIssuer(
+		stubConnectResolver{resolve: func(_ context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
+			target.Workdir = "/other"
+			return target, func(context.Context) error { return nil }, nil
+		}},
+		stubConnectMinter{mint: func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
+			return wantCmd, nil
+		}},
+	)
+	if cmd, mismatchErr := mismatched(t.Context(), sessionpub.WorkspaceConnectRequest{}); mismatchErr == nil || cmd != (sessionpub.WorkspaceConnectCommand{}) {
+		t.Fatalf("expected command mismatch to fail closed, got (%+v, %v)", cmd, mismatchErr)
+	}
+
 	failing := clientconnector.NewConnectIssuer(
 		stubConnectResolver{resolve: func(_ context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error) {
+			target.Workdir = "/repo"
 			return target, func(context.Context) error { return leaseErr }, nil
 		}},
 		stubConnectMinter{mint: func(context.Context, sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {

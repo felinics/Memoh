@@ -16,11 +16,11 @@ enum ConnectTokenStatus {
   CONNECT_TOKEN_STATUS_EXPIRED = 3;
 }
 
-// CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+// CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
 message CreateConnectTokenRequest {
-  // Optional display name for the connected workspace.
+  // Optional display name bound to the enrollment token at issuance.
   string name = 1;
-  // Optional initial working directory on the target machine.
+  // Optional initial working directory passed through to memoh setup.
   string workdir = 2;
   // Optional server origin override (HTTPS or loopback HTTP). Defaults to the backend's configured public base URL.
   string server_origin = 3;
@@ -28,21 +28,22 @@ message CreateConnectTokenRequest {
   WorkspaceOwnerScope owner_scope = 4;
 }
 
-// CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+// CreateConnectTokenResponse returns the one-time enrollment token separately from secret-free npm install commands.
 message CreateConnectTokenResponse {
   // Enrollment TypeID (wen_<base32>).
   string enrollment_id = 1;
-  // One-time enrollment token (returned only once).
+  // One-time enrollment token (mc_enr_...) returned only on explicit issuance.
   string token = 2;
-  // Normalized server origin embedded in command.
+  // Normalized non-secret server origin embedded in the install command.
   string server_origin = 3;
-  // Ready-to-run single-line command for the target machine.
+  // Secret-free POSIX npm install and memoh setup command.
   string command = 4;
+  // Expiration timestamp for the one-time enrollment token, not the install command.
   google.protobuf.Timestamp expires_at = 5;
   // Optional display name bound at issuance.
   string name = 6;
   WorkspaceOwnerScope owner_scope = 7;
-  // Windows alternative for the same single-use token. Run only one command.
+  // Secret-free Windows PowerShell npm install and memoh setup command.
   string powershell_command = 8;
 }
 
@@ -83,12 +84,13 @@ message RedeemConnectTokenResponse {
 }
 
 // WorkspacePairingService coordinates workspace enrollment with a single-use token.
-// CreateConnectToken and GetConnectStatus issue and track short-lived one-line enrollment
-// commands; RedeemConnectToken exchanges the one-time token for a workspace credential.
+// CreateConnectToken and GetConnectStatus issue and track short-lived enrollment
+// tokens alongside secret-free npm setup commands; RedeemConnectToken exchanges the
+// one-time token for a workspace credential.
 service WorkspacePairingService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
-  // Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+  // Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
   rpc CreateConnectToken(CreateConnectTokenRequest) returns (CreateConnectTokenResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED

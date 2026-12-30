@@ -55,10 +55,18 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	if issued.ID == uuid.Nil() || issued.ServerOrigin != "http://localhost:3029" || issued.Name != "Mac Studio" {
 		t.Fatal("unexpected issued metadata")
 	}
-	if !strings.HasPrefix(issued.Command, `printf '%s\n' '`+issued.Token+`' | `) || !strings.Contains(issued.Command, "'http://localhost:3029/connect.sh'") || strings.Contains(issued.Command, "--token") || !strings.HasPrefix(issued.PowerShellCommand, "'"+issued.Token+"' | ") ||
-		!strings.Contains(issued.Command, "--name 'Mac Studio'") ||
-		!strings.Contains(issued.Command, "--workdir '/work/app'") {
-		t.Fatal("issued command does not match enrollment")
+	if !strings.Contains(issued.Command, "@felinics/memoh@latest") ||
+		!strings.Contains(issued.Command, "memoh setup --server 'http://localhost:3029'") ||
+		!strings.Contains(issued.Command, "--workdir '/work/app'") ||
+		strings.Contains(issued.Command, issued.Token) ||
+		strings.Contains(issued.Command, "/connect.sh") ||
+		strings.Contains(issued.Command, "--token") ||
+		strings.Contains(issued.Command, "--name") ||
+		!strings.Contains(issued.PowerShellCommand, "@felinics/memoh@latest") ||
+		!strings.Contains(issued.PowerShellCommand, "memoh.cmd setup --server 'http://localhost:3029'") ||
+		strings.Contains(issued.PowerShellCommand, issued.Token) ||
+		strings.Contains(issued.PowerShellCommand, "/connect.ps1") {
+		t.Fatalf("issued commands must be secret-free npm setup commands: posix=%q ps=%q", issued.Command, issued.PowerShellCommand)
 	}
 
 	// Pending status before redemption.
@@ -112,17 +120,27 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 		t.Fatalf("GetWorkspace = (%+v, %v)", ws, err)
 	}
 
-	// Agent issuance works for verified tenant members and uses default public base URL.
-	agentIssued, err := svc.IssueConnectTokenForAgent(ctx, tenantID, memberID, "", "")
+	// Agent connect guidance checks live membership and returns secret-free commands without creating an enrollment.
+	var beforeCount, afterCount int
+	if err = env.db.OpenSuperuser(t).QueryRow(ctx, `SELECT count(*) FROM public.ws_workspace_enrollments WHERE tenant_id = $1`, tenantID).Scan(&beforeCount); err != nil {
+		t.Fatal(err)
+	}
+	guide, err := svc.BuildAgentConnectGuide(ctx, tenantID, memberID, "Laptop", "/work/repo")
 	if err != nil {
-		t.Fatalf("IssueConnectTokenForAgent: %v", err)
+		t.Fatalf("BuildAgentConnectGuide: %v", err)
 	}
-	if agentIssued.ServerOrigin != "http://localhost:18080" {
-		t.Fatalf("agent server origin = %q, want http://localhost:18080", agentIssued.ServerOrigin)
+	if guide.ServerOrigin != "http://localhost:18080" || guide.Name != "Laptop" {
+		t.Fatalf("unexpected agent guide: %+v", guide)
 	}
-	agentRedeemed, err := svc.RedeemConnectToken(ctx, agentIssued.Token, "agent-target-host")
-	if err != nil || agentRedeemed.WorkspaceName != "agent-target-host" {
-		t.Fatalf("agent workspace name = %q, error: %v", agentRedeemed.WorkspaceName, err)
+	if !strings.Contains(guide.Command, "@felinics/memoh@latest") || !strings.Contains(guide.Command, "--workdir '/work/repo'") ||
+		strings.Contains(guide.Command, "mc_enr_") || strings.Contains(guide.PowerShellCommand, "mc_enr_") {
+		t.Fatalf("agent guide commands must be secret-free: %+v", guide)
+	}
+	if err = env.db.OpenSuperuser(t).QueryRow(ctx, `SELECT count(*) FROM public.ws_workspace_enrollments WHERE tenant_id = $1`, tenantID).Scan(&afterCount); err != nil {
+		t.Fatal(err)
+	}
+	if afterCount != beforeCount {
+		t.Fatalf("BuildAgentConnectGuide created enrollment rows: before=%d after=%d", beforeCount, afterCount)
 	}
 }
 
@@ -235,7 +253,7 @@ func TestEnrollmentIsTenantScopedAndRequiresCurrentMembership(t *testing.T) {
 	f.tenants.removeMember(tenant, member)
 	_, err = svc.CreateConnectToken(owner, tenant, "", "", "", domain.OwnerScopeUser)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = svc.IssueConnectTokenForAgent(ctx, tenant, member, "", "")
+	_, err = svc.BuildAgentConnectGuide(ctx, tenant, member, "", "")
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = svc.GetConnectStatus(owner, tenant, issued.ID)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)

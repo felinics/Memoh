@@ -65,6 +65,7 @@ function ConnectDeviceDialogOpen({
   const [workdir, setWorkdir] = useState('');
   const [ownerScope, setOwnerScope] = useState<'user' | 'tenant'>('user');
   const [issued, setIssued] = useState<CreateConnectTokenResponse | null>(null);
+  const [revealed, setRevealed] = useState(false);
   const [windows, setWindows] = useState(false);
   const [status, setStatus] = useState<GetConnectStatusResponse | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -79,6 +80,15 @@ function ConnectDeviceDialogOpen({
     requestRef.current = null;
   }
 
+  function clearIssuedState() {
+    abortInFlight();
+    notifiedRef.current = null;
+    setIssued(null);
+    setRevealed(false);
+    setStatus(null);
+    setErrorText(null);
+  }
+
   useLayoutEffect(() => {
     return () => {
       requestRef.current?.abort();
@@ -86,7 +96,7 @@ function ConnectDeviceDialogOpen({
     };
   }, []);
 
-  async function generateCommand(requestedName: string, requestedWorkdir: string, requestedScope: 'user' | 'tenant') {
+  async function generateCode(requestedName: string, requestedWorkdir: string, requestedScope: 'user' | 'tenant') {
     if (disabled || !isCurrent(identity)) return;
     const checkedName = validateOptionalWorkspaceName(requestedName);
     const checkedWorkdir = validateOptionalWorkdir(requestedWorkdir);
@@ -98,6 +108,7 @@ function ConnectDeviceDialogOpen({
     requestRef.current = controller;
     setGenerating(true);
     setErrorText(null);
+    setRevealed(false);
     try {
       const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const serverOrigin = normalizeServerOrigin(rawOrigin) ?? '';
@@ -113,12 +124,13 @@ function ConnectDeviceDialogOpen({
       if (controller.signal.aborted || !isCurrent(identity)) return;
       notifiedRef.current = null;
       setIssued(response);
+      setRevealed(false);
       setStatus(null);
     } catch (error) {
       if (controller.signal.aborted || !isCurrent(identity)) return;
       const api = parseApiError(error);
       if (accessLost(api) && api.kind !== 'not_found') {
-        abortInFlight();
+        clearIssuedState();
         onAccessLost();
         return;
       }
@@ -132,9 +144,16 @@ function ConnectDeviceDialogOpen({
   }
 
   useEffect(() => {
-    if (disabled) return;
-    void generateCommand('', '', 'user');
-  }, [disabled, identity.tenantId, identity.userId]);
+    if (disabled) {
+      requestRef.current?.abort();
+      requestRef.current = null;
+      notifiedRef.current = null;
+      setIssued(null);
+      setRevealed(false);
+      setStatus(null);
+      setErrorText(null);
+    }
+  }, [disabled]);
 
   const activeEnrollmentId = issued?.enrollmentId ?? '';
   const currentStatus = status?.status ?? ConnectTokenStatus.PENDING;
@@ -157,6 +176,8 @@ function ConnectDeviceDialogOpen({
         if (cancelled || !isCurrent(identity)) return;
         setStatus(next);
         if (next.status === ConnectTokenStatus.REDEEMED) {
+          setRevealed(false);
+          setIssued((prev) => (prev ? { ...prev, token: '' } : prev));
           if (notifiedRef.current !== activeEnrollmentId) {
             notifiedRef.current = activeEnrollmentId;
             toast.success(m.workspace_connect_registered_toast());
@@ -165,12 +186,15 @@ function ConnectDeviceDialogOpen({
           return;
         }
         if (next.status === ConnectTokenStatus.EXPIRED) {
+          setRevealed(false);
+          setIssued((prev) => (prev ? { ...prev, token: '' } : prev));
           return;
         }
       } catch (error) {
         if (cancelled || activeController.signal.aborted || !isCurrent(identity)) return;
         const api = parseApiError(error);
         if (accessLost(api) && api.kind !== 'not_found') {
+          clearIssuedState();
           onAccessLost();
           return;
         }
@@ -197,7 +221,7 @@ function ConnectDeviceDialogOpen({
       open
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
-          abortInFlight();
+          clearIssuedState();
           onOpenChange(false);
         }
       }}
@@ -210,7 +234,7 @@ function ConnectDeviceDialogOpen({
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            void generateCommand(workspaceName, workdir, ownerScope);
+            void generateCode(workspaceName, workdir, ownerScope);
           }}
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -266,10 +290,8 @@ function ConnectDeviceDialogOpen({
                 disabled={disabled || generating}
                 value={ownerScope}
                 onValueChange={(next: 'user' | 'tenant') => {
-                  setIssued(null);
-                  setStatus(null);
+                  clearIssuedState();
                   setOwnerScope(next);
-                  void generateCommand(workspaceName, workdir, next);
                 }}
                 options={[
                   { value: 'user', label: m.workspace_scope_user_option() },
@@ -291,47 +313,86 @@ function ConnectDeviceDialogOpen({
         </form>
 
         {issued && (canManageTenant || issued.ownerScope !== WorkspaceOwnerScope.TENANT) && (
-          <section className="space-y-3 border-t border-line pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_command_label()}</h4>
-              {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
+          <section className="space-y-4 border-t border-line pt-4">
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step1_title()}</h4>
+                {statusMeta && <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>}
+              </div>
+              <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step1_hint()}</p>
+
+              {issued.powershellCommand && (
+                <div className="flex items-center gap-3 text-[13px]">
+                  <button
+                    type="button"
+                    aria-pressed={!windows}
+                    className="aria-pressed:font-semibold aria-pressed:underline"
+                    onClick={() => setWindows(false)}
+                  >
+                    macOS / Linux
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={windows}
+                    className="aria-pressed:font-semibold aria-pressed:underline"
+                    onClick={() => setWindows(true)}
+                  >
+                    Windows PowerShell
+                  </button>
+                </div>
+              )}
+              <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2">
+                <code
+                  aria-label={m.workspace_connect_command_label()}
+                  className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-ink select-all"
+                >
+                  {command ?? ''}
+                </code>
+                <CopyButton
+                  value={command ?? ''}
+                  copyLabel={m.workspace_connect_copy_command()}
+                  copiedLabel={m.common_copied()}
+                />
+              </div>
             </div>
 
-            {issued.powershellCommand && (
-              <div className="flex items-center gap-3 text-[13px]">
-                <button
-                  type="button"
-                  aria-pressed={!windows}
-                  className="aria-pressed:font-semibold aria-pressed:underline"
-                  onClick={() => setWindows(false)}
-                >
-                  macOS / Linux
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={windows}
-                  className="aria-pressed:font-semibold aria-pressed:underline"
-                  onClick={() => setWindows(true)}
-                >
-                  Windows PowerShell
-                </button>
+            {issued.token && (
+              <div className="space-y-2.5 border-t border-line pt-4" data-sentry-block="">
+                <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step2_title()}</h4>
+                <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step2_hint()}</p>
+                <div className="flex items-center gap-2">
+                  <Input
+                    readOnly
+                    type={revealed ? 'text' : 'password'}
+                    value={issued.token}
+                    aria-label={m.workspace_connect_code_label()}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="min-w-0 flex-1 font-mono text-[12.5px]"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={revealed}
+                    onClick={() => setRevealed((prev) => !prev)}
+                  >
+                    {revealed ? m.workspace_connect_hide_code() : m.workspace_connect_show_code()}
+                  </Button>
+                  <CopyButton
+                    value={issued.token}
+                    copyLabel={m.workspace_connect_copy_code()}
+                    copiedLabel={m.common_copied()}
+                  />
+                </div>
+                <p className="text-[12px] leading-relaxed text-ink-3">
+                  {m.workspace_connect_command_hint({
+                    expiresAt: formatDateTime(issued.expiresAt, locale),
+                  })}
+                </p>
+                <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_regenerate_hint()}</p>
               </div>
             )}
-            <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2">
-              <code
-                aria-label={m.workspace_connect_command_label()}
-                className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-ink select-all"
-              >
-                {command ?? ''}
-              </code>
-              <CopyButton value={command ?? ''} copyLabel={m.common_copy()} copiedLabel={m.common_copied()} />
-            </div>
-
-            <p className="text-[12px] leading-relaxed text-ink-3">
-              {m.workspace_connect_command_hint({
-                expiresAt: formatDateTime(issued.expiresAt, locale),
-              })}
-            </p>
 
             {isRegistered && status?.workspaceId && (
               <div className="rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2.5 text-[12.5px]">
@@ -357,7 +418,7 @@ function ConnectDeviceDialogOpen({
           variant="ghost"
           disabled={generating}
           onClick={() => {
-            abortInFlight();
+            clearIssuedState();
             onOpenChange(false);
           }}
         >

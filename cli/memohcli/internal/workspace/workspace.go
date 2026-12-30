@@ -7,30 +7,39 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
 const (
-	scopeUser      = "user"
-	unknownLabel   = "unknown"
-	flagName       = "name"
-	flagWorkdir    = "workdir"
-	flagScope      = "scope"
-	flagPowerShell = "powershell"
-	flagForSetup   = "for-setup"
+	scopeUser        = "user"
+	unknownLabel     = "unknown"
+	flagName         = "name"
+	flagWorkdir      = "workdir"
+	flagScope        = "scope"
+	flagPowerShell   = "powershell"
+	flagForSetup     = "for-setup"
+	maxConnectName   = 120
+	maxEnrollCodeLen = 256
 )
 
-type connectResult struct {
-	EnrollmentID string `json:"enrollment_id"`
-	Server       string `json:"server"`
-	Command      string `json:"command"`
-	ExpiresAt    string `json:"expires_at,omitempty"`
-	Name         string `json:"name,omitempty"`
-	OwnerScope   string `json:"owner_scope,omitempty"`
+type connectGuideResult struct {
+	Server     string `json:"server"`
+	Command    string `json:"command"`
+	OwnerScope string `json:"owner_scope"`
+	NextStep   string `json:"next_step"`
+}
+
+type connectOptions struct {
+	scope    workspacev1.WorkspaceOwnerScope
+	name     string
+	workdir  string
+	forSetup bool
 }
 
 // NewCommand builds the environment command group (aliased as workspace).
@@ -81,10 +90,10 @@ func scopeFlag() clikit.FlagSpec {
 func connectCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "connect",
-		Short: "Issue a one-line command to connect a new device (private by default)",
-		Long: "Run the generated command in the target project to install Memoh, register this machine, and start a login service.\n" +
-			"By default only you can use it; shell commands run as the current OS account.\n" +
-			"Keep the single-use command private. With an installed client, pipe --for-setup to memoh setup instead.",
+		Short: "Show npm setup instructions or issue a one-time connection code (private by default)",
+		Long: "Prints the secret-free npm install and setup command for the target project.\n" +
+			"In an interactive terminal, it also issues a separate one-time connection code.\n" +
+			"With --json or redirected output, no code is issued. Pipe --for-setup to memoh setup to pass a code directly.",
 		Flags: []clikit.FlagSpec{
 			{Name: flagPowerShell, Type: clikit.FlagBool, Description: "Generate a Windows PowerShell command"},
 			{Name: flagForSetup, Type: clikit.FlagBool, Description: "Write only the single-use code to a pipe for memoh setup"},
@@ -118,14 +127,38 @@ func isPipe(w io.Writer) bool {
 	return err == nil && stat.Mode()&os.ModeNamedPipe != 0
 }
 
-func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+func parseConnectOptions(inv *clikit.Invocation) (connectOptions, error) {
 	scope, err := parseOwnerScopeFlag(inv.String(flagScope))
 	if err != nil {
-		return err
+		return connectOptions{}, err
+	}
+	name, err := validateConnectName(inv.String(flagName))
+	if err != nil {
+		return connectOptions{}, err
+	}
+	workdir, err := connectcommand.ValidateWorkdir(inv.String(flagWorkdir))
+	if err != nil {
+		return connectOptions{}, clikit.Usagef("invalid --workdir value")
 	}
 	forSetup := inv.Bool(flagForSetup)
 	if forSetup && (inv.Bool(flagPowerShell) || inv.JSON() || inv.FlagSet(flagWorkdir) || !isPipe(inv.Stdout)) {
-		return clikit.Usagef("pipe --for-setup to memoh setup without --json, --powershell or --workdir; pass --workdir to setup")
+		return connectOptions{}, clikit.Usagef("pipe --for-setup to memoh setup without --json, --powershell or --workdir; pass --workdir to setup")
+	}
+	return connectOptions{scope: scope, name: name, workdir: workdir, forSetup: forSetup}, nil
+}
+
+func resolveConnectServerOrigin(inv *clikit.Invocation, fallbackURL string) (string, error) {
+	raw := fallbackURL
+	if inv.FlagSet(runtime.FlagServer) {
+		raw = inv.String(runtime.FlagServer)
+	}
+	return clikit.ParseWorkspaceOrigin(raw)
+}
+
+func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	opts, err := parseConnectOptions(inv)
+	if err != nil {
+		return err
 	}
 	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
@@ -133,56 +166,111 @@ func runConnect(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation
 	}
 	serverOrigin := ""
 	if inv.FlagSet(runtime.FlagServer) {
-		parsed, parseErr := clikit.ParseWorkspaceOrigin(inv.String(runtime.FlagServer))
-		if parseErr != nil {
-			return parseErr
+		serverOrigin, err = clikit.ParseWorkspaceOrigin(inv.String(runtime.FlagServer))
+		if err != nil {
+			return err
 		}
-		serverOrigin = parsed
+	}
+	// Never issue an enrollment token for JSON or redirected non-TTY output.
+	if !opts.forSetup && (inv.JSON() || !clikit.IsTerminal(inv.Stdout)) {
+		guideOrigin, originErr := resolveConnectServerOrigin(inv, rpc.BaseURL())
+		if originErr != nil {
+			return originErr
+		}
+		return printConnectGuide(inv, guideOrigin, opts.workdir, opts.scope)
 	}
 	client := workspacev1connect.NewWorkspacePairingServiceClient(rpc.Conn())
 	resp, err := client.CreateConnectToken(ctx, &workspacev1.CreateConnectTokenRequest{
-		Name:         strings.TrimSpace(inv.String(flagName)),
-		Workdir:      strings.TrimSpace(inv.String(flagWorkdir)),
+		Name:         opts.name,
+		Workdir:      opts.workdir,
 		ServerOrigin: serverOrigin,
-		OwnerScope:   scope,
+		OwnerScope:   opts.scope,
 	})
 	if err != nil {
 		return err
 	}
-	return printConnect(inv, resp, forSetup)
+	if opts.forSetup {
+		return printSetupToken(inv.Stdout, resp.GetToken())
+	}
+	return printInteractiveConnectResponse(inv, resp, opts.scope)
 }
 
-func printConnect(inv *clikit.Invocation, resp *workspacev1.CreateConnectTokenResponse, forSetup bool) error {
-	if forSetup {
-		token := resp.GetToken()
-		if !strings.HasPrefix(token, "mc_enr_") || strings.ContainsAny(token, " \r\n\t") || len(token) > 256 {
-			return clikit.Configf("invalid enrollment response")
-		}
-		_, err := fmt.Fprintln(inv.Stdout, token)
-		return err
+func validateConnectName(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(trimmed) > maxConnectName || connectcommand.HasDisallowedControl(trimmed) || connectcommand.ContainsSecretMarker(trimmed) {
+		return "", clikit.Usagef("invalid --name value")
+	}
+	return trimmed, nil
+}
+
+func printConnectGuide(inv *clikit.Invocation, serverOrigin, workdir string, scope workspacev1.WorkspaceOwnerScope) error {
+	tenantScope := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
+	normOrigin, ok := connectcommand.NormalizeOrigin(serverOrigin)
+	if !ok {
+		return clikit.UsageWithHint("invalid --server value", "use HTTPS or a localhost/loopback HTTP origin")
+	}
+	command, err := connectcommand.Format(normOrigin, workdir, tenantScope, inv.Bool(flagPowerShell))
+	if err != nil {
+		return clikit.Usagef("unable to format install command")
+	}
+	if inv.JSON() {
+		return inv.Print(clikit.Result{
+			Data: connectGuideResult{
+				Server:     normOrigin,
+				Command:    command,
+				OwnerScope: formatOwnerScope(scope),
+				NextStep:   connectcommand.CLINextStep,
+			},
+		})
+	}
+	_, err = fmt.Fprintf(inv.Stdout, "Run this command on the target machine:\n\n%s\n\n%s\n", command, connectcommand.CLINextStep)
+	return err
+}
+
+func printSetupToken(w io.Writer, token string) error {
+	if !validEnrollmentToken(token) {
+		return clikit.Configf("invalid enrollment response")
+	}
+	_, err := fmt.Fprintln(w, token)
+	return err
+}
+
+func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.CreateConnectTokenResponse, scope workspacev1.WorkspaceOwnerScope) error {
+	token := resp.GetToken()
+	if !validEnrollmentToken(token) {
+		return clikit.Configf("invalid enrollment response")
 	}
 	command := resp.GetCommand()
 	if inv.Bool(flagPowerShell) {
 		command = resp.GetPowershellCommand()
 	}
-	if command == "" {
-		return clikit.Configf("server did not return an install command for this platform")
+	allowTenant := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
+	if !connectcommand.VerifyExact(resp.GetServerOrigin(), command, allowTenant) {
+		return clikit.Configf("server returned an invalid install command")
 	}
 	expiresAt := ""
 	if ts := resp.GetExpiresAt(); ts != nil && ts.IsValid() {
 		expiresAt = ts.AsTime().UTC().Format(time.RFC3339)
 	}
-	return inv.Print(clikit.Result{
-		Data: connectResult{
-			EnrollmentID: resp.GetEnrollmentId(),
-			Server:       resp.GetServerOrigin(),
-			Command:      command,
-			ExpiresAt:    expiresAt,
-			Name:         resp.GetName(),
-			OwnerScope:   formatOwnerScope(resp.GetOwnerScope()),
-		},
-		View: clikit.Message(command),
-	})
+	return printInteractiveConnect(inv.Stdout, command, token, expiresAt)
+}
+
+func printInteractiveConnect(w io.Writer, command, token, expiresAt string) error {
+	_, err := fmt.Fprintf(
+		w,
+		"Run this command on the target machine:\n\n%s\n\nWhen prompted, paste this one-time connection code:\n\n%s\n\nExpires at: %s\nDo not share the code or paste it into a command.\n",
+		command,
+		token,
+		expiresAt,
+	)
+	return err
+}
+
+func validEnrollmentToken(token string) bool {
+	return strings.HasPrefix(token, "mc_enr_") && !strings.ContainsAny(token, " \r\n\t") && len(token) <= maxEnrollCodeLen
 }
 
 func parseOwnerScopeFlag(raw string) (workspacev1.WorkspaceOwnerScope, error) {

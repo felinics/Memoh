@@ -204,6 +204,21 @@ func TestEnrollmentRejectsInvalidInputsWithoutCachingOrEchoingThem(t *testing.T)
 			t.Fatal("issue error exposed origin")
 		}
 	}
+	for _, secret := range []string{"mc_enr_live_secret", "mc_wk_live_secret"} {
+		for _, req := range []*workspacev1.CreateConnectTokenRequest{
+			{Name: secret, ServerOrigin: "https://example.com"},
+			{Workdir: "/work/" + secret, ServerOrigin: "https://example.com"},
+		} {
+			issueCtx, issueInfo := connect.NewClientContext(t.Context())
+			issueInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer session")
+			_, err = client.CreateConnectToken(issueCtx, req)
+			rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+			requireNoStore(t, issueInfo)
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("issue error echoed secret marker")
+			}
+		}
+	}
 }
 
 func TestRedemptionRejectsCredentialsWithoutMiddleware(t *testing.T) {

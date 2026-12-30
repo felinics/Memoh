@@ -10,8 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
@@ -79,7 +82,8 @@ func TestEnrollmentQueriesUseTenantIndexes(t *testing.T) {
 		Tenants: f.tenants, Environment: iampub.EnvTest, Limiter: redis.NewMemoryRateLimiter(),
 		GlobalRead: role, PublicBaseURL: "https://example.org",
 	})
-	issued, err := svc.IssueConnectTokenForAgent(ctx, tenant, f.memberID, "box", "")
+	owner := authctxtest.WithCustomer(ctx, f.memberID, tenant, public.PermUse)
+	issued, err := svc.CreateConnectToken(owner, tenant, "box", "", "", domain.OwnerScopeUser)
 	if err != nil {
 		t.Fatal(err)
 	}

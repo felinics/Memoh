@@ -63,7 +63,7 @@ var (
 // WorkspacePairingServiceClient is a client for the memoh.workspace.v1.WorkspacePairingService
 // service.
 type WorkspacePairingServiceClient interface {
-	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+	// Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
 	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)
@@ -81,7 +81,7 @@ func NewWorkspacePairingServiceClient(client *connect.Client) WorkspacePairingSe
 // WorkspacePairingServiceHandler is an implementation of the
 // memoh.workspace.v1.WorkspacePairingService service.
 type WorkspacePairingServiceHandler interface {
-	// Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+	// Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
 	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)

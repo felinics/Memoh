@@ -210,7 +210,7 @@ func WithRetryDelay(fn func(context.Context, time.Duration) error) Option {
 	return func(r *Runner) { r.retryDelay = fn }
 }
 
-// WithWorkspaceConnectIssuer configures single-use connect command issuance for workspace_connect.
+// WithWorkspaceConnectIssuer configures secret-free connect instructions for workspace_connect.
 func WithWorkspaceConnectIssuer(issuer public.WorkspaceConnectIssuer) Option {
 	return func(r *Runner) { r.workspaceConnectIssuer = issuer }
 }

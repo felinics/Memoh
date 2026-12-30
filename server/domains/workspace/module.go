@@ -273,30 +273,29 @@ func (m *Module) CheckMemberWorkspaceBinding(ctx context.Context, tenantID, memb
 	return m.registry.CheckMemberWorkspaceBinding(ctx, tenantID, memberID, id)
 }
 
-// CanIssueConnect reports whether this host can mint one-line device connect commands.
+// CanIssueConnect reports whether this host can build secret-free device connect guidance.
 func (m *Module) CanIssueConnect() bool {
 	return m != nil && m.pairingSvc != nil
 }
 
-// IssueAgentConnectCommand mints a short-lived one-line connect command for an agent session owner.
+// IssueAgentConnectCommand verifies tenant membership and workspace:use permission and
+// returns secret-free npm install-and-setup guidance without creating an enrollment token.
 func (m *Module) IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error) {
 	if m == nil || m.pairingSvc == nil {
 		return sessionpub.WorkspaceConnectCommand{}, errors.New("workspace connect issuer is not configured")
 	}
-	issued, err := m.pairingSvc.IssueConnectTokenForAgent(ctx, req.TenantID, req.ActorID, req.Name, req.Workdir)
+	guide, err := m.pairingSvc.BuildAgentConnectGuide(ctx, req.TenantID, req.ActorID, req.Name, req.Workdir)
 	if err != nil {
 		return sessionpub.WorkspaceConnectCommand{}, err
 	}
-	command := issued.Command
+	command := guide.Command
 	if req.PowerShell {
-		command = issued.PowerShellCommand
+		command = guide.PowerShellCommand
 	}
 	return sessionpub.WorkspaceConnectCommand{
-		EnrollmentID: domain.EnrollmentIDFromUUID(issued.ID).String(),
 		Command:      command,
-		ServerOrigin: issued.ServerOrigin,
-		ExpiresAt:    issued.ExpiresAt,
-		Name:         issued.Name,
+		ServerOrigin: guide.ServerOrigin,
+		Name:         guide.Name,
 	}, nil
 }
 
@@ -456,7 +455,7 @@ func (m *Module) assemblePairing(deps Dependencies, base *shared.Base, globalRea
 		Base: base, Tenants: deps.Tenants, Environment: env, Limiter: redis.NewRateLimiter(deps.Redis),
 		GlobalRead: globalRead, PublicBaseURL: deps.PublicBaseURL,
 	})
-	// Connection hosts may issue tokens for verified turns but never serve the public API.
+	// Connection hosts return secret-free agent connect guidance but never serve the public pairing API.
 	if m.business {
 		m.pairing = transport.NewPairingHandler(m.pairingSvc)
 	}

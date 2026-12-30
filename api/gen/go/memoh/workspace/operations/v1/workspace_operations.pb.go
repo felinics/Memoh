@@ -1595,8 +1595,9 @@ func (x *WriteStdinResponse) GetOutcome() string {
 	return ""
 }
 
-// Enrollment does not require a workspace binding. Resolve the owner, name
-// and working directory from the pending tool call, never from the worker.
+// Connect instructions do not require a workspace binding. Resolve the owner,
+// name, working directory, and shell from the pending tool call, never from
+// the worker. No enrollment token is minted on this path.
 type IssueConnectCommandRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1666,13 +1667,21 @@ func (x *IssueConnectCommandRequest) GetWorkerFence() string {
 }
 
 type IssueConnectCommandResponse struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	Target        *IssueConnectCommandRequest `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
-	EnrollmentId  string                      `protobuf:"bytes,13,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
-	Command       string                      `protobuf:"bytes,14,opt,name=command,proto3" json:"command,omitempty"`
-	ServerOrigin  string                      `protobuf:"bytes,15,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp      `protobuf:"bytes,16,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	Name          string                      `protobuf:"bytes,17,opt,name=name,proto3" json:"name,omitempty"`
+	state  protoimpl.MessageState      `protogen:"open.v1"`
+	Target *IssueConnectCommandRequest `protobuf:"bytes,12,opt,name=target,proto3" json:"target,omitempty"`
+	// Deprecated: agent connect guidance never creates an enrollment token.
+	//
+	// Deprecated: Marked as deprecated in memoh/workspace/operations/v1/workspace_operations.proto.
+	EnrollmentId string `protobuf:"bytes,13,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	// Secret-free npm install and memoh setup command.
+	Command string `protobuf:"bytes,14,opt,name=command,proto3" json:"command,omitempty"`
+	// Normalized non-secret server origin.
+	ServerOrigin string `protobuf:"bytes,15,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
+	// Deprecated: agent connect guidance never carries token expiration metadata.
+	//
+	// Deprecated: Marked as deprecated in memoh/workspace/operations/v1/workspace_operations.proto.
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Name          string                 `protobuf:"bytes,17,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1714,6 +1723,7 @@ func (x *IssueConnectCommandResponse) GetTarget() *IssueConnectCommandRequest {
 	return nil
 }
 
+// Deprecated: Marked as deprecated in memoh/workspace/operations/v1/workspace_operations.proto.
 func (x *IssueConnectCommandResponse) GetEnrollmentId() string {
 	if x != nil {
 		return x.EnrollmentId
@@ -1735,6 +1745,7 @@ func (x *IssueConnectCommandResponse) GetServerOrigin() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in memoh/workspace/operations/v1/workspace_operations.proto.
 func (x *IssueConnectCommandResponse) GetExpiresAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ExpiresAt
@@ -1879,14 +1890,14 @@ const file_memoh_workspace_operations_v1_workspace_operations_proto_rawDesc = ""
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1f\n" +
 	"\vinstance_id\x18\x03 \x01(\tR\n" +
 	"instanceId\x12!\n" +
-	"\fworker_fence\x18\x04 \x01(\tR\vworkerFence\"\xa3\x02\n" +
+	"\fworker_fence\x18\x04 \x01(\tR\vworkerFence\"\xab\x02\n" +
 	"\x1bIssueConnectCommandResponse\x12Q\n" +
-	"\x06target\x18\f \x01(\v29.memoh.workspace.operations.v1.IssueConnectCommandRequestR\x06target\x12#\n" +
-	"\renrollment_id\x18\r \x01(\tR\fenrollmentId\x12\x18\n" +
+	"\x06target\x18\f \x01(\v29.memoh.workspace.operations.v1.IssueConnectCommandRequestR\x06target\x12'\n" +
+	"\renrollment_id\x18\r \x01(\tB\x02\x18\x01R\fenrollmentId\x12\x18\n" +
 	"\acommand\x18\x0e \x01(\tR\acommand\x12#\n" +
-	"\rserver_origin\x18\x0f \x01(\tR\fserverOrigin\x129\n" +
+	"\rserver_origin\x18\x0f \x01(\tR\fserverOrigin\x12=\n" +
 	"\n" +
-	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x12\n" +
+	"expires_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampB\x02\x18\x01R\texpiresAt\x12\x12\n" +
 	"\x04name\x18\x11 \x01(\tR\x04name2\xe4\b\n" +
 	"\x1aWorkspaceOperationsService\x12\x94\x01\n" +
 	"\x13IssueConnectCommand\x129.memoh.workspace.operations.v1.IssueConnectCommandRequest\x1a:.memoh.workspace.operations.v1.IssueConnectCommandResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12\x9a\x01\n" +

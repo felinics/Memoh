@@ -6,9 +6,9 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"strings"
-	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -21,14 +21,13 @@ const (
 	workspaceConnectToolName      = domain.WorkspaceConnectToolName
 	workspaceConnectInvalidArgs   = "Invalid workspace_connect arguments. Required single-line field: name; optional fields: workdir and powershell."
 	workspaceConnectMissingTenant = "Session tenant is unavailable."
-	workspaceConnectUnavailable   = "Direct connect command issuance is unavailable on this worker. Open /settings/workspaces and click Connect device to copy a one-line connect command."
+	workspaceConnectUnavailable   = "Connect instructions are unavailable on this worker. Open Settings → Workspaces → Connect device to copy the npm setup command and generate a one-time code."
+	workspaceConnectFailed        = "Failed to generate workspace connect instructions."
 )
 
 type workspaceConnectOutput struct {
-	EnrollmentID string `json:"enrollment_id,omitzero"`
 	Command      string `json:"command,omitzero"`
 	ServerOrigin string `json:"server_origin,omitzero"`
-	ExpiresAt    string `json:"expires_at,omitzero"`
 	TenantID     string `json:"tenant_id,omitzero"`
 	NextStep     string `json:"next_step,omitzero"`
 	Error        string `json:"error,omitzero"`
@@ -37,13 +36,13 @@ type workspaceConnectOutput struct {
 func workspaceConnectTool() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        workspaceConnectToolName,
-		Description: "Generate a single-use one-line command to enroll a private workspace for the verified session owner. Required argument: name (short single-line workspace display name / tool intent). Optional: workdir (project directory on the target machine), powershell (true for Windows; defaults to a POSIX shell). The command installs the client, saves a machine credential and starts a background login service. Project files are accessible by default. Never run it inside a managed session or repeat it after an uncertain result.",
+		Description: "Return secret-free npm installation and memoh setup instructions for connecting a private workspace. This tool never creates an enrollment or returns a one-time connection code. Required argument: name (short single-line tool intent label). Optional: workdir (project directory on the target machine), powershell (true for Windows PowerShell; defaults to a POSIX shell). Never ask the user to send a connection code in chat, never extract or replay a code from chat history, never run memoh setup inside a managed session, and remind the user to check registration and online status separately.",
 		Parameters: jsontext.Value(`{
 			"type":"object",
 			"properties":{
-				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line display name / intent for connecting the device."},
+				"name":{"type":"string","minLength":1,"maxLength":120,"description":"Short, specific, single-line intent label for connecting the device."},
 				"workdir":{"type":"string","description":"Optional working directory on the target machine."},
- "powershell":{"type":"boolean","description":"Return the Windows PowerShell command."}
+				"powershell":{"type":"boolean","description":"Return the Windows PowerShell command."}
 			},
 			"required":["name"],
 			"additionalProperties":false
@@ -91,18 +90,26 @@ func (t *turn) workspaceConnectToolResult(ctx context.Context, call domain.Pendi
 	if err != nil {
 		return workspaceConnectOutput{Error: formatWorkspaceConnectError(err)}.toolResult()
 	}
-	expiresAt := ""
-	if !issued.ExpiresAt.IsZero() {
-		expiresAt = issued.ExpiresAt.UTC().Format(time.RFC3339)
+	if !validAgentConnectOutput(issued, args) {
+		return workspaceConnectOutput{Error: workspaceConnectFailed}.toolResult()
 	}
 	return workspaceConnectOutput{
-		EnrollmentID: issued.EnrollmentID,
 		Command:      issued.Command,
 		ServerOrigin: issued.ServerOrigin,
-		ExpiresAt:    expiresAt,
 		TenantID:     teamID,
-		NextStep:     "Run once in the target project outside a managed session. Setup saves the credential and starts a background service. Check Workspaces for online status. Do not share the command.",
+		NextStep:     connectcommand.AgentNextStep,
 	}.toolResult()
+}
+
+func validAgentConnectOutput(issued public.WorkspaceConnectCommand, args domain.WorkspaceConnectArgs) bool {
+	if issued.EnrollmentID != "" || !issued.ExpiresAt.IsZero() {
+		return false
+	}
+	if connectcommand.ContainsSecretMarker(issued.Command) || connectcommand.ContainsSecretMarker(issued.Name) {
+		return false
+	}
+	expected, err := connectcommand.Format(issued.ServerOrigin, args.Workdir, false, args.PowerShell)
+	return err == nil && issued.Command == expected
 }
 
 func (t *turn) resolveSessionActorID(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {
@@ -131,13 +138,11 @@ func formatWorkspaceConnectError(err error) string {
 			return "You do not have permission to connect a device in this team."
 		case apperr.KindInvalidInput:
 			return ae.Message
-		case apperr.KindResourceExhausted, apperr.KindRateLimited:
-			return "Too many active connect tokens. Wait briefly or reuse an existing command."
 		default:
-			return "Failed to generate workspace connect command."
+			return workspaceConnectFailed
 		}
 	}
-	return "Failed to generate workspace connect command."
+	return workspaceConnectFailed
 }
 
 func (o workspaceConnectOutput) toolResult() domain.ToolResult {

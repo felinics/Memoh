@@ -714,14 +714,19 @@ it('renders read_output, write_stdin, stop_execution, workspace_connect, and fal
     argumentsJson: '{}',
     resultJson: JSON.stringify({
       tenant_id: 'tnt_abc',
-      command: 'printf %s mc_enr_test_example | install-client --server https://example.com',
-      next_step: 'Run this command once on the target machine.',
+      server_origin: 'https://example.com',
+      command:
+        "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://example.com'",
+      next_step:
+        'Run the command outside a managed session. Open Settings → Workspaces → Connect device to generate a one-time code.',
     }),
   });
   const { unmount: unmountConnect } = render(<ToolRow tool={connectTool} />);
   fireEvent.click(screen.getByRole('button', { name: /Workspace connect instructions/ }));
-  expect(screen.getByText(/mc_enr_test_example .*install-client/)).toBeTruthy();
-  expect(screen.getByText('Run this command once on the target machine.')).toBeTruthy();
+  expect(screen.getByText(/server_origin=https:\/\/example\.com/)).toBeTruthy();
+  expect(screen.getByText(/@felinics\/memoh@latest .*memoh setup --server/)).toBeTruthy();
+  expect(screen.getByText(/Open Settings → Workspaces → Connect device to generate a one-time code/)).toBeTruthy();
+  expect(screen.queryByText(/mc_enr_/)).toBeNull();
   unmountConnect();
 
   const customTool = create(ChatToolSchema, {

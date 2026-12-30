@@ -48,13 +48,19 @@ func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
 		}
 	}
 
-	cmd := FormatOneLineConnectCommand("http://localhost:3029", "mc_enr_live_abc", "Alice's Mac", "/work/my repo", domain.OwnerScopeUser)
-	want := `printf '%s\n' 'mc_enr_live_abc' | (installer=$(curl -q -fsSL --max-redirs 0 --globoff 'http://localhost:3029/connect.sh' </dev/null) && sh -c "$installer" memoh-setup --server 'http://localhost:3029' --name 'Alice'\''s Mac' --workdir '/work/my repo')`
+	cmd, err := FormatOneLineConnectCommand("http://localhost:3029", "/work/my repo", domain.OwnerScopeUser)
+	if err != nil {
+		t.Fatalf("FormatOneLineConnectCommand: %v", err)
+	}
+	want := `npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'http://localhost:3029' --workdir '/work/my repo'`
 	if cmd != want {
 		t.Fatalf("FormatOneLineConnectCommand = %q, want %q", cmd, want)
 	}
-	ipv6Cmd := FormatOneLineConnectCommand("http://[::1]:18080", "mc_enr_live_abc", "", "", domain.OwnerScopeUser)
-	if !strings.Contains(ipv6Cmd, "--server 'http://[::1]:18080'") || strings.Contains(ipv6Cmd, "--token") {
+	ipv6Cmd, err := FormatOneLineConnectCommand("http://[::1]:18080", "", domain.OwnerScopeUser)
+	if err != nil {
+		t.Fatalf("FormatOneLineConnectCommand IPv6: %v", err)
+	}
+	if !strings.Contains(ipv6Cmd, "--server 'http://[::1]:18080'") || strings.Contains(ipv6Cmd, "--token") || strings.Contains(ipv6Cmd, "mc_enr_") {
 		t.Fatalf("IPv6 command = %q", ipv6Cmd)
 	}
 }
@@ -68,20 +74,42 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	svc := New(Dependencies{Base: base, Environment: iampub.EnvLive, Limiter: limiter, PublicBaseURL: "http://localhost:18080"})
 
 	ctx := authctx.WithContext(t.Context(), authctxtest.Customer(userID, tenantID, public.PermUse))
-	if _, err := svc.CreateConnectToken(ctx, tenantID, "bad\nname", "", "", ""); err == nil {
-		t.Fatal("expected control character name rejection")
-	} else {
-		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	for _, badName := range []string{"bad\nname", "mc_enr_live_secret", "prefix mc_wk_live_secret"} {
+		if _, err := svc.CreateConnectToken(ctx, tenantID, badName, "", "", ""); err == nil {
+			t.Fatalf("expected name rejection for %q", badName)
+		} else {
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+		}
+		if _, err := svc.BuildAgentConnectGuide(ctx, tenantID, userID, badName, ""); err == nil {
+			t.Fatalf("expected agent guide name rejection for %q", badName)
+		} else {
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+		}
 	}
-	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "bad\x00dir", "", ""); err == nil {
-		t.Fatal("expected control character workdir rejection")
-	} else {
-		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	for _, badDir := range []string{"bad\x00dir", "/tmp/mc_enr_secret", "/tmp/mc_wk_secret"} {
+		if _, err := svc.CreateConnectToken(ctx, tenantID, "", badDir, "", ""); err == nil {
+			t.Fatalf("expected workdir rejection for %q", badDir)
+		} else {
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+		}
+		if _, err := svc.BuildAgentConnectGuide(ctx, tenantID, userID, "", badDir); err == nil {
+			t.Fatalf("expected agent guide workdir rejection for %q", badDir)
+		} else {
+			_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+		}
 	}
 	if _, err := svc.CreateConnectToken(ctx, tenantID, "", "", "ftp://bad.example", ""); err == nil {
 		t.Fatal("expected invalid origin rejection")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	}
+	if _, err := svc.BuildAgentConnectGuide(ctx, uuid.Nil(), userID, "", ""); err == nil {
+		t.Fatal("expected nil tenant rejection")
+	} else {
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
+	}
+	if sanitizeFallbackName("host-mc_enr_abc") != "" || sanitizeFallbackName("host-mc_wk_abc") != "" {
+		t.Fatal("fallback name accepted secret marker")
 	}
 
 	// Redeem rejects identified callers and malformed tokens.
@@ -100,9 +128,15 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 func TestTeamSetupCommandsAssertTokenScope(t *testing.T) {
 	t.Parallel()
 	const host = "https://example.org"
-	posix := FormatOneLineConnectCommand(host, "mc_enr_test", "", "", domain.OwnerScopeTenant)
-	windows := powerShellCommand(host, "mc_enr_test", "", "", domain.OwnerScopeTenant)
-	if !strings.HasSuffix(posix, " --scope tenant)") || !strings.HasSuffix(windows, " -Scope tenant") {
-		t.Fatal("team scope was lost during command generation")
+	posix, err := FormatOneLineConnectCommand(host, "", domain.OwnerScopeTenant)
+	if err != nil {
+		t.Fatalf("FormatOneLineConnectCommand: %v", err)
+	}
+	windows, err := powerShellCommand(host, "", domain.OwnerScopeTenant)
+	if err != nil {
+		t.Fatalf("powerShellCommand: %v", err)
+	}
+	if !strings.HasSuffix(posix, " --scope tenant") || !strings.HasSuffix(windows, " --scope tenant }") {
+		t.Fatalf("team scope was lost during command generation: posix=%q windows=%q", posix, windows)
 	}
 }

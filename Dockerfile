@@ -17,6 +17,7 @@ RUN go mod download
 COPY api/gen ./api/gen
 COPY cli/agentcli ./cli/agentcli
 COPY cli/clikit ./cli/clikit
+COPY cli/connectcommand ./cli/connectcommand
 COPY cli/toolcli ./cli/toolcli
 COPY server ./server
 

@@ -2,17 +2,13 @@ package pairing
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
-	"net/netip"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -35,8 +31,6 @@ const (
 	credentialTokenPrefix = "mc_wk_"
 	enrollmentTokenPrefix = "mc_enr_"
 	maxConnectNameRunes   = 120
-	maxConnectWorkdirLen  = 4096
-	maxConnectOriginLen   = 2048
 
 	issueConnectIPLimit      int64 = 30
 	issueConnectTenantLimit  int64 = 60
@@ -50,7 +44,8 @@ const (
 	bucketRedeemConnectTenant = "ws_connect_redeem_tenant"
 )
 
-// IssuedConnectToken carries a newly issued one-time enrollment token and ready-to-run command.
+// IssuedConnectToken carries a newly issued one-time enrollment token alongside
+// secret-free npm install-and-setup commands.
 type IssuedConnectToken struct {
 	ID                uuid.UUID
 	Token             string
@@ -60,6 +55,21 @@ type IssuedConnectToken struct {
 	Name              string
 	OwnerScope        domain.OwnerScope
 	PowerShellCommand string
+}
+
+// AgentConnectGuide carries secret-free install-and-setup guidance returned to agent sessions.
+type AgentConnectGuide struct {
+	ServerOrigin      string
+	Command           string
+	PowerShellCommand string
+	Name              string
+}
+
+type preparedConnectCommand struct {
+	name    string
+	origin  string
+	command string
+	windows string
 }
 
 // ConnectStatus summarizes the lifecycle state of an enrollment token.
@@ -81,8 +91,8 @@ type RedeemedConnectToken struct {
 	OwnerScope      domain.OwnerScope
 }
 
-// CreateConnectToken issues a short-lived single-use enrollment token and copy-ready
-// single-line connect command for an authenticated tenant caller.
+// CreateConnectToken issues a short-lived single-use enrollment token alongside
+// secret-free npm install-and-setup commands for an authenticated tenant caller.
 func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawName, rawWorkdir, rawOrigin string, scope domain.OwnerScope) (IssuedConnectToken, error) {
 	caller, err := shared.Caller(ctx, tenant)
 	if err != nil {
@@ -98,14 +108,45 @@ func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawN
 	return s.issueConnectToken(ctx, tenant, caller, scope, requiredPerm, rawName, rawWorkdir, rawOrigin, true)
 }
 
-// IssueConnectTokenForAgent issues a short-lived single-use enrollment token on behalf of
-// a verified session owner inside an agent turn.
-func (s *Service) IssueConnectTokenForAgent(ctx context.Context, tenant, actorID uuid.UUID, rawName, rawWorkdir string) (IssuedConnectToken, error) {
+// BuildAgentConnectGuide verifies live tenant membership and workspace:use permission
+// and returns secret-free npm install-and-setup commands without creating an enrollment.
+func (s *Service) BuildAgentConnectGuide(ctx context.Context, tenant, actorID uuid.UUID, rawName, rawWorkdir string) (AgentConnectGuide, error) {
 	if tenant == uuid.Nil() || actorID == uuid.Nil() {
-		return IssuedConnectToken{}, shared.Forbidden()
+		return AgentConnectGuide{}, shared.Forbidden()
+	}
+	name, err := normalizeOptionalWorkspaceName(rawName)
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	origin, err := s.resolveConnectOrigin("")
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	command, err := FormatOneLineConnectCommand(origin, workdir, domain.OwnerScopeUser)
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	windows, err := powerShellCommand(origin, workdir, domain.OwnerScopeUser)
+	if err != nil {
+		return AgentConnectGuide{}, err
 	}
 	caller := domain.Caller{MemberID: actorID, Session: true}
-	return s.issueConnectToken(ctx, tenant, caller, domain.OwnerScopeUser, public.PermUse, rawName, rawWorkdir, "", false)
+	err = s.AccessTx(ctx, tenant, func(rCtx context.Context, r db.Tx) error {
+		return s.CheckMember(rCtx, r, tenant, caller)
+	})
+	if err != nil {
+		return AgentConnectGuide{}, err
+	}
+	return AgentConnectGuide{
+		ServerOrigin:      origin,
+		Command:           command,
+		PowerShellCommand: windows,
+		Name:              name,
+	}, nil
 }
 
 func (s *Service) issueConnectToken(
@@ -120,15 +161,7 @@ func (s *Service) issueConnectToken(
 	if !iampub.ValidEnvironment(s.environment) {
 		return IssuedConnectToken{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
 	}
-	name, err := normalizeOptionalWorkspaceName(rawName)
-	if err != nil {
-		return IssuedConnectToken{}, err
-	}
-	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
-	if err != nil {
-		return IssuedConnectToken{}, err
-	}
-	origin, err := s.resolveConnectOrigin(rawOrigin)
+	prepared, err := s.prepareConnectCommand(rawName, rawWorkdir, rawOrigin, scope)
 	if err != nil {
 		return IssuedConnectToken{}, err
 	}
@@ -146,7 +179,7 @@ func (s *Service) issueConnectToken(
 		TenantID:         tenant,
 		TokenPrefix:      prefix,
 		Environment:      s.environment,
-		DisplayName:      name,
+		DisplayName:      prepared.name,
 		OwnerScope:       scope,
 		CreatedByActorID: caller.MemberID,
 	}
@@ -159,22 +192,40 @@ func (s *Service) issueConnectToken(
 	if err != nil {
 		return IssuedConnectToken{}, err
 	}
-	return issuedCommand(created, origin, token, name, workdir), nil
-}
-
-func issuedCommand(created store.Enrollment, origin, token, name, workdir string) IssuedConnectToken {
-	command := FormatOneLineConnectCommand(origin, token, name, workdir, created.OwnerScope)
-	windows := powerShellCommand(origin, token, name, workdir, created.OwnerScope)
 	return IssuedConnectToken{
 		ID:                created.ID,
 		Token:             token,
-		ServerOrigin:      origin,
-		Command:           command,
-		PowerShellCommand: windows,
+		ServerOrigin:      prepared.origin,
+		Command:           prepared.command,
+		PowerShellCommand: prepared.windows,
 		ExpiresAt:         created.ExpiresAt,
 		Name:              created.DisplayName,
 		OwnerScope:        created.OwnerScope,
+	}, nil
+}
+
+func (s *Service) prepareConnectCommand(rawName, rawWorkdir, rawOrigin string, scope domain.OwnerScope) (preparedConnectCommand, error) {
+	name, err := normalizeOptionalWorkspaceName(rawName)
+	if err != nil {
+		return preparedConnectCommand{}, err
 	}
+	workdir, err := normalizeOptionalWorkdir(rawWorkdir)
+	if err != nil {
+		return preparedConnectCommand{}, err
+	}
+	origin, err := s.resolveConnectOrigin(rawOrigin)
+	if err != nil {
+		return preparedConnectCommand{}, err
+	}
+	command, err := FormatOneLineConnectCommand(origin, workdir, scope)
+	if err != nil {
+		return preparedConnectCommand{}, err
+	}
+	windows, err := powerShellCommand(origin, workdir, scope)
+	if err != nil {
+		return preparedConnectCommand{}, err
+	}
+	return preparedConnectCommand{name: name, origin: origin, command: command, windows: windows}, nil
 }
 
 // GetConnectStatus returns the live status of an enrollment token for a tenant member.
@@ -344,39 +395,14 @@ func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) stri
 	return "workspace-" + locked.ID.String()[:8]
 }
 
-// FormatOneLineConnectCommand keeps the token out of installer and client argv.
-// Download the entire script before executing it. Its stdin is the token pipe.
-func FormatOneLineConnectCommand(origin, token, name, workdir string, scope domain.OwnerScope) string {
-	cmd := `printf '%s\n' ` + posixSingleQuote(token) + ` | (installer=$(curl -q -fsSL --max-redirs 0 --globoff ` + posixSingleQuote(origin+"/connect.sh") + ` </dev/null) && sh -c "$installer" memoh-setup --server ` + posixSingleQuote(origin)
-	if name != "" {
-		cmd += " --name " + posixSingleQuote(name)
-	}
-	if workdir != "" {
-		cmd += " --workdir " + posixSingleQuote(workdir)
-	}
-	if scope == domain.OwnerScopeTenant {
-		cmd += " --scope tenant"
-	}
-	return cmd + ")"
+// FormatOneLineConnectCommand builds the secret-free POSIX npm install-and-setup command.
+// The one-time enrollment code is never accepted by or embedded in this command.
+func FormatOneLineConnectCommand(origin, workdir string, scope domain.OwnerScope) (string, error) {
+	return connectcommand.FormatPOSIX(origin, workdir, scope == domain.OwnerScopeTenant)
 }
 
-// PowerShell also treats typographic apostrophes as delimiters. Supply free
-// text as UTF-8 bytes instead of interpolating it into the script.
-func powerShellCommand(origin, token, name, workdir string, scope domain.OwnerScope) string {
-	arg := func(text string) string {
-		return "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + base64.StdEncoding.EncodeToString([]byte(text)) + "')))"
-	}
-	cmd := "'" + token + "' | & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -ErrorAction Stop -Uri '" + origin + "/connect.ps1').Content)) -Server '" + origin + "'"
-	if name != "" {
-		cmd += " -Name " + arg(name)
-	}
-	if workdir != "" {
-		cmd += " -Workdir " + arg(workdir)
-	}
-	if scope == domain.OwnerScopeTenant {
-		cmd += " -Scope tenant"
-	}
-	return cmd
+func powerShellCommand(origin, workdir string, scope domain.OwnerScope) (string, error) {
+	return connectcommand.FormatPowerShell(origin, workdir, scope == domain.OwnerScopeTenant)
 }
 
 func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {
@@ -395,96 +421,7 @@ func (s *Service) resolveConnectOrigin(rawOrigin string) (string, error) {
 }
 
 func normalizeConnectOrigin(raw string) (string, bool) {
-	if raw == "" || len(raw) > maxConnectOriginLen || !isSafeOriginString(raw) {
-		return "", false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !validOriginURLShape(u) {
-		return "", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	port := u.Port()
-	if !validOriginPort(port) {
-		return "", false
-	}
-	host, ok := normalizeOriginHost(u.Host, u.Hostname(), port)
-	if !ok {
-		return "", false
-	}
-	defaultPort := "443"
-	if scheme == "http" {
-		ip, _ := netip.ParseAddr(u.Hostname())
-		if host != "localhost" && !ip.IsLoopback() {
-			return "", false
-		}
-		defaultPort = "80"
-	}
-	out := scheme + "://" + host
-	if port != "" && port != defaultPort {
-		out += ":" + port
-	}
-	return out, true
-}
-
-func isSafeOriginString(raw string) bool {
-	for i := range len(raw) {
-		c := raw[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum && strings.IndexByte(".-:/[]", c) < 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func validOriginURLShape(u *url.URL) bool {
-	scheme := strings.ToLower(u.Scheme)
-	if (scheme != "http" && scheme != "https") || u.Opaque != "" || u.User != nil {
-		return false
-	}
-	if u.Host == "" || strings.HasSuffix(u.Host, ":") || strings.Contains(u.Host, "][") {
-		return false
-	}
-	if (u.Path != "" && u.Path != "/") || u.RawPath != "" {
-		return false
-	}
-	return !u.ForceQuery && u.RawQuery == "" && u.Fragment == "" && u.RawFragment == ""
-}
-
-func validOriginPort(port string) bool {
-	if port == "" {
-		return true
-	}
-	if port[0] == '0' {
-		return false
-	}
-	n, err := strconv.Atoi(port)
-	return err == nil && n >= 1 && n <= 65535
-}
-
-func normalizeOriginHost(rawHost, hostname, port string) (string, bool) {
-	bracketed := strings.HasPrefix(rawHost, "[")
-	if bracketed && port == "" && !strings.HasSuffix(rawHost, "]") {
-		return "", false
-	}
-	host := strings.ToLower(hostname)
-	if host == "" {
-		return "", false
-	}
-	if bracketed {
-		addr, addrErr := netip.ParseAddr(host)
-		if addrErr != nil || !addr.Is6() || addr.Zone() != "" || addr.Unmap().IsUnspecified() {
-			return "", false
-		}
-		return "[" + addr.String() + "]", true
-	}
-	if addr, addrErr := netip.ParseAddr(host); addrErr == nil {
-		if !addr.Is4() || addr.IsUnspecified() {
-			return "", false
-		}
-		return addr.String(), true
-	}
-	return host, true
+	return connectcommand.NormalizeOrigin(raw)
 }
 
 func normalizeOptionalWorkspaceName(raw string) (string, error) {
@@ -492,18 +429,15 @@ func normalizeOptionalWorkspaceName(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	if utf8.RuneCountInString(trimmed) > maxConnectNameRunes || hasDisallowedControl(trimmed) {
+	if utf8.RuneCountInString(trimmed) > maxConnectNameRunes || connectcommand.HasDisallowedControl(trimmed) || connectcommand.ContainsSecretMarker(trimmed) {
 		return "", fieldInvalid("name", apperr.ViolationInvalidFormat, "workspace name is invalid")
 	}
 	return trimmed, nil
 }
 
 func normalizeOptionalWorkdir(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", nil
-	}
-	if len(trimmed) > maxConnectWorkdirLen || hasDisallowedControl(trimmed) {
+	trimmed, err := connectcommand.ValidateWorkdir(raw)
+	if err != nil {
 		return "", fieldInvalid("workdir", apperr.ViolationInvalidFormat, "workdir is invalid")
 	}
 	return trimmed, nil
@@ -511,7 +445,7 @@ func normalizeOptionalWorkdir(raw string) (string, error) {
 
 func sanitizeFallbackName(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || hasDisallowedControl(trimmed) {
+	if trimmed == "" || connectcommand.HasDisallowedControl(trimmed) || connectcommand.ContainsSecretMarker(trimmed) {
 		return ""
 	}
 	if utf8.RuneCountInString(trimmed) <= maxConnectNameRunes {
@@ -519,22 +453,6 @@ func sanitizeFallbackName(raw string) string {
 	}
 	runes := []rune(trimmed)
 	return string(runes[:maxConnectNameRunes])
-}
-
-func hasDisallowedControl(s string) bool {
-	if !utf8.ValidString(s) {
-		return true
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
-			return true
-		}
-	}
-	return false
-}
-
-func posixSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func invalidConnectToken() error {

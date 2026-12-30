@@ -29,8 +29,8 @@ const (
 	InputOutcomeUnknown = "unknown"
 )
 
-// WorkspaceConnectRequest asks the host to mint a single-use one-line device connect command
-// for the verified tenant member owning an agent session.
+// WorkspaceConnectRequest asks the host to build secret-free npm install-and-setup
+// instructions for the verified tenant member owning an agent session.
 type WorkspaceConnectRequest struct {
 	// SessionID, InstanceID and WorkerFence identify the pending call. Across
 	// processes only these identifiers and TenantID are sent to the connector.
@@ -39,33 +39,34 @@ type WorkspaceConnectRequest struct {
 	InstanceID string
 	// WorkerFence is the lease digest, never the raw token.
 	WorkerFence string
-	// TenantID scopes the enrollment token to the session's owning tenant.
+	// TenantID scopes the membership check to the session's owning tenant.
 	TenantID uuid.UUID
 	// ActorID identifies the verified tenant member owning the session.
 	ActorID uuid.UUID
-	// Name is the optional display name preset for the connected workspace.
+	// Name is the optional display label / tool intent.
 	Name string
-	// Workdir is the optional initial working directory embedded in the connect command.
+	// Workdir is the optional initial working directory passed through to memoh setup.
 	Workdir string
-	// PowerShell selects the Windows command for this enrollment.
+	// PowerShell selects the Windows PowerShell install command.
 	PowerShell bool
 }
 
-// WorkspaceConnectCommand carries a ready-to-run single-line device connect command.
+// WorkspaceConnectCommand carries secret-free npm install-and-setup instructions.
+// EnrollmentID and ExpiresAt remain only to reject legacy secret-bearing responses.
 type WorkspaceConnectCommand struct {
-	// EnrollmentID is the TypeID (wen_<base32>) of the issued enrollment token.
+	// EnrollmentID must be empty; agent connect guidance never creates an enrollment.
 	EnrollmentID string
-	// Command is the copy-ready single-line memoh command for the target machine.
+	// Command is the secret-free npm install and memoh setup command.
 	Command string
 	// ServerOrigin is the normalized http:// or https:// origin embedded in Command.
 	ServerOrigin string
-	// ExpiresAt is the UTC expiration timestamp of the single-use enrollment token.
+	// ExpiresAt must be zero; agent connect guidance carries no token expiration.
 	ExpiresAt time.Time
-	// Name is the optional display name bound to the enrollment token.
+	// Name is the optional validated tool intent label.
 	Name string
 }
 
-// WorkspaceConnectIssuer mints a short-lived one-line connect command for an agent turn.
+// WorkspaceConnectIssuer returns secret-free device connect instructions for an agent turn.
 type WorkspaceConnectIssuer func(context.Context, WorkspaceConnectRequest) (WorkspaceConnectCommand, error)
 
 // BindingRequest identifies the workspace bound to the session under the current worker lease.

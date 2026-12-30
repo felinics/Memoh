@@ -17,9 +17,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/pairing"
 )
 
 const (
@@ -65,7 +62,7 @@ func TestProjectInstallerPreservesDirectoryAndPipesToken(t *testing.T) {
 	mux.HandleFunc("/downloads/"+filename, func(w http.ResponseWriter, _ *http.Request) { downloads.Add(1); _, _ = w.Write(archive) })
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	input := pairing.FormatOneLineConnectCommand(srv.URL, installerToken, "Mac's $(false)", "", domain.OwnerScopeTenant)
+	input := legacyShellConnectCommand(srv.URL, installerToken, "Mac's $(false)")
 	for range 2 {
 		cmd := exec.CommandContext(t.Context(), "/bin/sh")
 		cmd.Dir = project
@@ -88,6 +85,11 @@ func TestProjectInstallerPreservesDirectoryAndPipesToken(t *testing.T) {
 	if downloads.Load() != 1 {
 		t.Fatal("reinstallation replaced the client")
 	}
+}
+
+func legacyShellConnectCommand(origin, token, name string) string {
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	return `printf '%s\n' ` + quote(token) + ` | (installer=$(curl -q -fsSL --max-redirs 0 --globoff ` + quote(origin+"/connect.sh") + ` </dev/null) && sh -c "$installer" memoh-setup --server ` + quote(origin) + ` --name ` + quote(name) + ` --scope tenant)`
 }
 
 func testInstallerArchive(t *testing.T) []byte {

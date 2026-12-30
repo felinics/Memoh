@@ -1383,7 +1383,9 @@ describe('Workspace management and pairing', () => {
   const managedIdentity = { tenantId: validTenantId, userId: 'user-a' };
   const enrollmentId = 'wen_01h455vb4pex5vsknk084sn02q';
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
-  const oneLineCommand = 'printf %s mc_enr_live_one_line_token | install-client --server http://localhost:3000';
+  const oneLineCommand =
+    "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'http://localhost:3000'";
+  const enrollmentToken = 'mc_enr_live_one_line_token';
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
     ...machine,
@@ -1433,7 +1435,7 @@ describe('Workspace management and pairing', () => {
     vi.spyOn(pairingClient, 'createConnectToken').mockResolvedValue(
       create(CreateConnectTokenResponseSchema, {
         enrollmentId,
-        token: 'mc_enr_live_one_line_token',
+        token: enrollmentToken,
         serverOrigin: 'http://localhost:3000',
         command: oneLineCommand,
         expiresAt: { seconds: 1_700_000_600n },
@@ -1591,13 +1593,15 @@ describe('Workspace management and pairing', () => {
     expect(screen.queryByText(m.workspace_cap_unavailable(), { exact: false })).toBeNull();
   });
 
-  it('issues a one-line connect command immediately on HTTP localhost without requiring HTTPS or pairing codes', async () => {
+  it('waits for explicit click before issuing a code and renders command and masked code separately', async () => {
     renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
     await screen.findByRole('button', { name: m.workspace_manage() });
 
     click(m.workspace_connect_button());
     await screen.findByRole('dialog');
+    expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
 
+    click(m.workspace_connect_generate());
     await waitFor(() => {
       expect(pairingClient.createConnectToken).toHaveBeenCalledWith(
         {
@@ -1611,14 +1615,25 @@ describe('Workspace management and pairing', () => {
     });
     const cmdEl = await screen.findByLabelText(m.workspace_connect_command_label());
     expect(cmdEl.textContent).toBe(oneLineCommand);
+    expect(cmdEl.textContent).not.toContain(enrollmentToken);
     expect(cmdEl.className).toContain('break-all');
+    const codeInput = screen.getByLabelText(m.workspace_connect_code_label());
+    if (!(codeInput instanceof HTMLInputElement)) throw new Error('Expected code input');
+    expect(codeInput.type).toBe('password');
+    expect(codeInput.value).toBe(enrollmentToken);
+    click(m.workspace_connect_show_code());
+    expect(codeInput.type).toBe('text');
     expect(screen.getByText(m.workspace_connect_status_waiting())).toBeTruthy();
+    expect(screen.getByText(m.workspace_connect_copy_command())).toBeTruthy();
+    expect(screen.getByText(m.workspace_connect_copy_code())).toBeTruthy();
+    expect(screen.getByText(m.workspace_connect_regenerate_hint())).toBeTruthy();
+    expect(codeInput.closest('[data-sentry-block]')).toBeTruthy();
   });
 
-  it('regenerates the one-line connect command with optional name and workdir on HTTPS', async () => {
+  it('regenerates the connection code with optional name and workdir on HTTPS', async () => {
     stubHttpsOrigin();
     const customCmd =
-      "printf %s mc_enr_live_second | install-client --server https://memoh.example.com --name 'Lab Mac' --workdir '/work/app'";
+      "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://memoh.example.com' --workdir '/work/app'";
     vi.mocked(pairingClient.createConnectToken)
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
@@ -1626,7 +1641,8 @@ describe('Workspace management and pairing', () => {
           token: 'mc_enr_live_first',
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
-          command: 'printf %s mc_enr_live_first | install-client --server https://memoh.example.com',
+          command:
+            "npm install -g --include=optional --ignore-scripts @felinics/memoh@latest && memoh setup --server 'https://memoh.example.com'",
           expiresAt: { seconds: 1_700_000_600n },
         }),
       )
@@ -1647,7 +1663,10 @@ describe('Workspace management and pairing', () => {
     await screen.findByRole('button', { name: m.workspace_manage() });
 
     click(m.workspace_connect_button());
+    expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
+    click(m.workspace_connect_generate());
     await screen.findByLabelText(m.workspace_connect_command_label());
+    click(m.workspace_connect_show_code());
 
     fireEvent.change(screen.getByRole('textbox', { name: m.workspace_connect_name_label() }), {
       target: { value: 'Lab Mac' },
@@ -1669,12 +1688,13 @@ describe('Workspace management and pairing', () => {
       );
     });
     expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(customCmd);
+    expect(screen.getByLabelText(m.workspace_connect_code_label()).getAttribute('type')).toBe('password');
     click('Windows PowerShell');
     expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe('windows-setup-example');
     expect(pairingClient.createConnectToken).toHaveBeenCalledTimes(2);
   });
 
-  it('detects when the target device redeems the token and refreshes the workspace list', async () => {
+  it('detects when the target device redeems the token, clears the code, and refreshes the workspace list', async () => {
     vi.mocked(pairingClient.getConnectStatus).mockResolvedValueOnce(
       create(GetConnectStatusResponseSchema, {
         enrollmentId,
@@ -1692,10 +1712,13 @@ describe('Workspace management and pairing', () => {
     vi.useFakeTimers();
     try {
       click(m.workspace_connect_button());
+      expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
+      click(m.workspace_connect_generate());
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(oneLineCommand);
+      expect(screen.getByLabelText(m.workspace_connect_code_label())).toBeTruthy();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_100);
@@ -1703,9 +1726,40 @@ describe('Workspace management and pairing', () => {
 
       expect(pairingClient.getConnectStatus).toHaveBeenCalledWith({ enrollmentId }, expectedCall);
       expect(screen.getByText(m.workspace_connect_status_registered())).toBeTruthy();
+      expect(screen.queryByLabelText(m.workspace_connect_code_label())).toBeNull();
       expect(screen.queryByText('Device connected.')).toBeNull();
       expect(screen.getByText(m.workspace_connect_registered_named({ name: 'Lab Mac' }))).toBeTruthy();
       expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBeGreaterThan(listCallsBefore);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the code when status expires', async () => {
+    vi.mocked(pairingClient.getConnectStatus).mockResolvedValueOnce(
+      create(GetConnectStatusResponseSchema, {
+        enrollmentId,
+        status: ConnectTokenStatus.EXPIRED,
+        expiresAt: { seconds: 1_700_000_600n },
+      }),
+    );
+
+    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+    await screen.findByRole('button', { name: m.workspace_connect_button() });
+
+    vi.useFakeTimers();
+    try {
+      click(m.workspace_connect_button());
+      click(m.workspace_connect_generate());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByLabelText(m.workspace_connect_code_label())).toBeTruthy();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(screen.getByText(m.workspace_connect_status_expired())).toBeTruthy();
+      expect(screen.queryByLabelText(m.workspace_connect_code_label())).toBeNull();
     } finally {
       vi.useRealTimers();
     }

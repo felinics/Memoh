@@ -1002,6 +1002,7 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
     const failed = !cancelled && (tool.isError || !!nonBlankString(report?.error));
     const teamId = nonBlankString(report?.tenant_id);
     const command = nonBlankString(report?.command);
+    const serverOrigin = nonBlankString(report?.server_origin);
     const serverHint = nonBlankString(report?.server_hint);
     const nextStep = nonBlankString(report?.next_step);
     const errorText = nonBlankString(report?.error);
@@ -1032,7 +1033,12 @@ const ToolRow = memo(function ToolRow({ tool, control }: { tool: ChatTool; contr
         </DisclosureHeading>
         {expanded && (
           <DetailContainer>
-            <MetadataLine text={compactMetadataLine('workspace_connect', [['tenant_id', teamId]])} />
+            <MetadataLine
+              text={compactMetadataLine('workspace_connect', [
+                ['tenant_id', teamId],
+                ['server_origin', serverOrigin],
+              ])}
+            />
             {command && <CodeBlock label={m.chat_turn_connectCommand()} value={command} />}
             {serverHint && <p className="text-[12px] text-ink-2 [overflow-wrap:anywhere]">{serverHint}</p>}
             {nextStep && (

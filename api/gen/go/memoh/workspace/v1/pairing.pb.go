@@ -76,12 +76,12 @@ func (ConnectTokenStatus) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{0}
 }
 
-// CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+// CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
 type CreateConnectTokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Optional display name for the connected workspace.
+	// Optional display name bound to the enrollment token at issuance.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Optional initial working directory on the target machine.
+	// Optional initial working directory passed through to memoh setup.
 	Workdir string `protobuf:"bytes,2,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	// Optional server origin override (HTTPS or loopback HTTP). Defaults to the backend's configured public base URL.
 	ServerOrigin string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
@@ -149,22 +149,23 @@ func (x *CreateConnectTokenRequest) GetOwnerScope() WorkspaceOwnerScope {
 	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
-// CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+// CreateConnectTokenResponse returns the one-time enrollment token separately from secret-free npm install commands.
 type CreateConnectTokenResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Enrollment TypeID (wen_<base32>).
 	EnrollmentId string `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
-	// One-time enrollment token (returned only once).
+	// One-time enrollment token (mc_enr_...) returned only on explicit issuance.
 	Token string `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	// Normalized server origin embedded in command.
+	// Normalized non-secret server origin embedded in the install command.
 	ServerOrigin string `protobuf:"bytes,3,opt,name=server_origin,json=serverOrigin,proto3" json:"server_origin,omitempty"`
-	// Ready-to-run single-line command for the target machine.
-	Command   string                 `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	// Secret-free POSIX npm install and memoh setup command.
+	Command string `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
+	// Expiration timestamp for the one-time enrollment token, not the install command.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// Optional display name bound at issuance.
 	Name       string              `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
 	OwnerScope WorkspaceOwnerScope `protobuf:"varint,7,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
-	// Windows alternative for the same single-use token. Run only one command.
+	// Secret-free Windows PowerShell npm install and memoh setup command.
 	PowershellCommand string `protobuf:"bytes,8,opt,name=powershell_command,json=powershellCommand,proto3" json:"powershell_command,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache

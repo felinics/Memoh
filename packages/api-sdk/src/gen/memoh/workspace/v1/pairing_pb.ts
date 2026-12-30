@@ -18,20 +18,20 @@ export const file_memoh_workspace_v1_pairing: GenFile = /*@__PURE__*/
   fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSJ2ChlSZWRlZW1Db25uZWN0VG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEgwKBG5hbWUYAiABKAkSPAoLb3duZXJfc2NvcGUYAyABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSK1AQoaUmVkZWVtQ29ubmVjdFRva2VuUmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIYChBjcmVkZW50aWFsX3Rva2VuGAQgASgJEjwKC293bmVyX3Njb3BlGAUgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUqoQEKEkNvbm5lY3RUb2tlblN0YXR1cxIkCiBDT05ORUNUX1RPS0VOX1NUQVRVU19VTlNQRUNJRklFRBAAEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX1BFTkRJTkcQARIhCh1DT05ORUNUX1RPS0VOX1NUQVRVU19SRURFRU1FRBACEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX0VYUElSRUQQAzK9AwoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USjgEKEkNyZWF0ZUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5DcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEosBChBHZXRDb25uZWN0U3RhdHVzEisubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ7ChJSZWRlZW1Db25uZWN0VG9rZW4SLS5tZW1vaC53b3Jrc3BhY2UudjEuUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBouLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZSIGirUYAggBGgaKtRgCCAFCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
- * CreateConnectTokenRequest issues a short-lived single-use enrollment token and ready-to-run connect command.
+ * CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
  *
  * @generated from message memoh.workspace.v1.CreateConnectTokenRequest
  */
 export type CreateConnectTokenRequest = Message<"memoh.workspace.v1.CreateConnectTokenRequest"> & {
   /**
-   * Optional display name for the connected workspace.
+   * Optional display name bound to the enrollment token at issuance.
    *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
-   * Optional initial working directory on the target machine.
+   * Optional initial working directory passed through to memoh setup.
    *
    * @generated from field: string workdir = 2;
    */
@@ -60,7 +60,7 @@ export const CreateConnectTokenRequestSchema: GenMessage<CreateConnectTokenReque
   messageDesc(file_memoh_workspace_v1_pairing, 0);
 
 /**
- * CreateConnectTokenResponse returns the one-time connect command and enrollment metadata.
+ * CreateConnectTokenResponse returns the one-time enrollment token separately from secret-free npm install commands.
  *
  * @generated from message memoh.workspace.v1.CreateConnectTokenResponse
  */
@@ -73,27 +73,29 @@ export type CreateConnectTokenResponse = Message<"memoh.workspace.v1.CreateConne
   enrollmentId: string;
 
   /**
-   * One-time enrollment token (returned only once).
+   * One-time enrollment token (mc_enr_...) returned only on explicit issuance.
    *
    * @generated from field: string token = 2;
    */
   token: string;
 
   /**
-   * Normalized server origin embedded in command.
+   * Normalized non-secret server origin embedded in the install command.
    *
    * @generated from field: string server_origin = 3;
    */
   serverOrigin: string;
 
   /**
-   * Ready-to-run single-line command for the target machine.
+   * Secret-free POSIX npm install and memoh setup command.
    *
    * @generated from field: string command = 4;
    */
   command: string;
 
   /**
+   * Expiration timestamp for the one-time enrollment token, not the install command.
+   *
    * @generated from field: google.protobuf.Timestamp expires_at = 5;
    */
   expiresAt?: Timestamp | undefined;
@@ -111,7 +113,7 @@ export type CreateConnectTokenResponse = Message<"memoh.workspace.v1.CreateConne
   ownerScope: WorkspaceOwnerScope;
 
   /**
-   * Windows alternative for the same single-use token. Run only one command.
+   * Secret-free Windows PowerShell npm install and memoh setup command.
    *
    * @generated from field: string powershell_command = 8;
    */
@@ -301,14 +303,15 @@ export const ConnectTokenStatusSchema: GenEnum<ConnectTokenStatus> = /*@__PURE__
 
 /**
  * WorkspacePairingService coordinates workspace enrollment with a single-use token.
- * CreateConnectToken and GetConnectStatus issue and track short-lived one-line enrollment
- * commands; RedeemConnectToken exchanges the one-time token for a workspace credential.
+ * CreateConnectToken and GetConnectStatus issue and track short-lived enrollment
+ * tokens alongside secret-free npm setup commands; RedeemConnectToken exchanges the
+ * one-time token for a workspace credential.
  *
  * @generated from service memoh.workspace.v1.WorkspacePairingService
  */
 export const WorkspacePairingService: GenService<{
   /**
-   * Issue a short-lived single-use enrollment token and copy-ready one-line connect command.
+   * Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
    *
    * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CreateConnectToken
    */

@@ -6,9 +6,9 @@ import (
 	"encoding/json/v2"
 	"strings"
 	"testing"
-	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -152,6 +152,23 @@ func TestWorkspaceConnectOrdinaryResultValidationAndUnwired(t *testing.T) {
 		}
 	}
 
+	// Reject secret markers in name and workdir without echoing values.
+	for _, raw := range []string{
+		`{"name":"mc_enr_live_secret"}`,
+		`{"name":"mc_wk_live_secret"}`,
+		`{"name":"Connect","workdir":"/work/mc_enr_live_secret"}`,
+		`{"name":"Connect","workdir":"/work/mc_wk_live_secret"}`,
+	} {
+		call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(raw)}
+		res := ordinaryToolResult(tenant, call)
+		if err := res.Validate(); err != nil || !res.IsError {
+			t.Fatalf("args=%q: expected error, got %+v err=%v", raw, res, err)
+		}
+		if strings.Contains(string(res.Output), "mc_enr_") || strings.Contains(string(res.Output), "mc_wk_") {
+			t.Fatalf("args=%q: error output leaked secret marker: %s", raw, string(res.Output))
+		}
+	}
+
 	call := domain.PendingToolCall{InstanceID: "i1", CallID: "c1", Name: workspaceConnectToolName, Kind: domain.PendingCallKindTool, Arguments: jsontext.Value(`{"name":"Get connect command"}`)}
 	res := ordinaryToolResult(uuid.Nil(), call)
 	if err := res.Validate(); err != nil || !res.IsError {
@@ -169,17 +186,17 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	tenant := uuid.NewV7()
 	actor := uuid.NewV7()
 	wantTeam := iampub.FormatTenantID(tenant)
-	wantCmd := "'mc_enr_test_token' | & ([scriptblock]::Create((Invoke-WebRequest 'https://example.org/connect.ps1').Content))"
-	expires := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	wantCmd, err := connectcommand.FormatPowerShell("http://localhost:18080", "/repo", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var gotReq public.WorkspaceConnectRequest
 	issuer := func(_ context.Context, req public.WorkspaceConnectRequest) (public.WorkspaceConnectCommand, error) {
 		gotReq = req
 		return public.WorkspaceConnectCommand{
-			EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
 			Command:      wantCmd,
 			ServerOrigin: "http://localhost:18080",
-			ExpiresAt:    expires,
 			Name:         req.Name,
 		}, nil
 	}
@@ -206,18 +223,49 @@ func TestWorkspaceConnectSingleBatchAndRecovery(t *testing.T) {
 	if len(singleMachine.batches) != 0 || len(singleMachine.singleCalls) != 1 {
 		t.Fatalf("single calls=%+v batches=%d", singleMachine.singleCalls, len(singleMachine.batches))
 	}
-	var singleOut workspaceConnectOutput
+	var singleOut map[string]any
 	if err := json.Unmarshal(singleMachine.singleRes[0].Output, &singleOut); err != nil || singleMachine.singleRes[0].IsError {
 		t.Fatalf("single result = %+v (err=%v)", singleOut, err)
 	}
-	if singleOut.Command != wantCmd || singleOut.TenantID != wantTeam || singleOut.ServerOrigin != "http://localhost:18080" || singleOut.ExpiresAt != "2026-12-29T12:00:00Z" {
+	if singleOut["command"] != wantCmd || singleOut["tenant_id"] != wantTeam || singleOut["server_origin"] != "http://localhost:18080" || singleOut["next_step"] != connectcommand.AgentNextStep {
 		t.Fatalf("single output = %+v", singleOut)
+	}
+	for _, forbidden := range []string{"enrollment_id", "expires_at", "token", "credential_token"} {
+		if _, exists := singleOut[forbidden]; exists {
+			t.Fatalf("workspace_connect output must omit %q: %+v", forbidden, singleOut)
+		}
 	}
 	if gotReq.TenantID != tenant || gotReq.ActorID != actor || gotReq.Name != "dev-box" || gotReq.Workdir != "/repo" || !gotReq.PowerShell {
 		t.Fatalf("issuer request = %+v", gotReq)
 	}
 	if gotReq.SessionID != singleTurn.session.ID || gotReq.InstanceID != wcCall.InstanceID || gotReq.WorkerFence != singleTurn.lease.WorkerFence() {
 		t.Fatal("issuer missing pending call identity")
+	}
+
+	// Runner must reject legacy secret-bearing responses carrying enrollment metadata.
+	legacyIssuer := func(_ context.Context, req public.WorkspaceConnectRequest) (public.WorkspaceConnectCommand, error) {
+		return public.WorkspaceConnectCommand{
+			EnrollmentID: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
+			Command:      wantCmd,
+			ServerOrigin: "http://localhost:18080",
+			Name:         req.Name,
+		}, nil
+	}
+	legacyTurn := &turn{
+		session:                domain.Session{TenantID: tenant, ID: public.NewSessionID(), TurnOpen: true},
+		lease:                  store.TurnLease{TurnKey: store.TurnKey{TenantID: tenant}},
+		requestIndex:           1,
+		workspaceConnectIssuer: legacyIssuer,
+		sessionActorOverride:   actor,
+	}
+	legacyMachine := &ordinaryBatchMachine{
+		state: domain.AgentState{Stage: domain.StateStageToolPending, PendingCalls: []domain.PendingToolCall{wcCall}},
+	}
+	if err := legacyTurn.step(ctx, legacyMachine, legacyMachine.state); err != nil {
+		t.Fatalf("legacy step: %v", err)
+	}
+	if len(legacyMachine.singleRes) != 1 || !legacyMachine.singleRes[0].IsError || strings.Contains(string(legacyMachine.singleRes[0].Output), "wen_") {
+		t.Fatalf("legacy enrollment response must fail closed without leaking ID: %+v", legacyMachine.singleRes)
 	}
 
 	// Mismatched lease tenant fails closed.

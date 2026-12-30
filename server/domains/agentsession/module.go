@@ -85,7 +85,7 @@ type Dependencies struct {
 	Worker bool
 	// WorkspaceOperations connects the worker to the selected workspace.
 	WorkspaceOperations public.WorkspaceOperations
-	// WorkspaceConnectIssuer mints single-use one-line device connect commands during turns.
+	// WorkspaceConnectIssuer returns secret-free npm setup instructions during turns.
 	WorkspaceConnectIssuer public.WorkspaceConnectIssuer
 	// MediaStorage optionally provides tenant-isolated object storage for chat attachments and workspace media.
 	MediaStorage storage.Store

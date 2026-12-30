@@ -2,29 +2,28 @@ package clientconnector
 
 import (
 	"context"
-	"strings"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	operationsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1"
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 )
 
-// ConnectResolver resolves a leased tool target into a connect intent and returns a post-mint lease verifier.
+// ConnectResolver resolves a leased tool target into a connect intent and returns a post-check lease verifier.
 type ConnectResolver interface {
 	ResolveConnect(ctx context.Context, target sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectRequest, func(context.Context) error, error)
 }
 
-// ConnectMinter mints a short-lived one-line connect command for an authorized agent connect intent.
+// ConnectMinter builds secret-free npm install-and-setup instructions for an authorized agent connect intent.
 type ConnectMinter interface {
 	IssueAgentConnectCommand(ctx context.Context, req sessionpub.WorkspaceConnectRequest) (sessionpub.WorkspaceConnectCommand, error)
 }
 
-// NewConnectIssuer orchestrates lease resolution, connect command minting, and lease re-verification
-// before returning a bearer enrollment command. A lost reply leaves the enrollment to expire; never retry.
+// NewConnectIssuer orchestrates lease resolution, secret-free command formatting, and lease re-verification.
+// It rejects any response containing enrollment metadata or a command that does not match the authoritative intent.
 func NewConnectIssuer(resolver ConnectResolver, minter ConnectMinter) sessionpub.WorkspaceConnectIssuer {
 	if resolver == nil || minter == nil {
 		return nil
@@ -37,6 +36,9 @@ func NewConnectIssuer(resolver ConnectResolver, minter ConnectMinter) sessionpub
 		cmd, err := minter.IssueAgentConnectCommand(ctx, intent)
 		if err != nil {
 			return sessionpub.WorkspaceConnectCommand{}, err
+		}
+		if !validIntentCommand(cmd, intent) {
+			return sessionpub.WorkspaceConnectCommand{}, unavailable()
 		}
 		if err = verify(ctx); err != nil {
 			return sessionpub.WorkspaceConnectCommand{}, err
@@ -58,12 +60,15 @@ func (c client) IssueConnectCommand(ctx context.Context, req sessionpub.Workspac
 	if err != nil {
 		return empty, rpcFailure(ctx, err, unavailable)
 	}
-	if !clean(res) || !proto.Equal(target, res.GetTarget()) || !clean(res.GetExpiresAt()) || !res.GetExpiresAt().IsValid() {
+	if !clean(res) || !proto.Equal(target, res.GetTarget()) {
+		return empty, unavailable()
+	}
+	// Reject legacy peers that still populate deprecated enrollment fields.
+	if hasDeprecatedConnectFields(res) {
 		return empty, unavailable()
 	}
 	cmd := sessionpub.WorkspaceConnectCommand{
-		EnrollmentID: res.GetEnrollmentId(), Command: res.GetCommand(), ServerOrigin: res.GetServerOrigin(),
-		ExpiresAt: res.GetExpiresAt().AsTime(), Name: res.GetName(),
+		Command: res.GetCommand(), ServerOrigin: res.GetServerOrigin(), Name: res.GetName(),
 	}
 	if !validCommand(cmd) {
 		return empty, unavailable()
@@ -94,12 +99,32 @@ func (h handler) IssueConnectCommand(ctx context.Context, req *operationsv1.Issu
 		return nil, unavailable()
 	}
 	return &operationsv1.IssueConnectCommandResponse{
-		Target: req, EnrollmentId: cmd.EnrollmentID, Command: cmd.Command, ServerOrigin: cmd.ServerOrigin,
-		ExpiresAt: timestamppb.New(cmd.ExpiresAt), Name: cmd.Name,
+		Target: req, Command: cmd.Command, ServerOrigin: cmd.ServerOrigin, Name: cmd.Name,
 	}, nil
 }
 
+func hasDeprecatedConnectFields(res *operationsv1.IssueConnectCommandResponse) bool {
+	msg := res.ProtoReflect()
+	fields := msg.Descriptor().Fields()
+	enrollmentField := fields.ByName("enrollment_id")
+	expiresField := fields.ByName("expires_at")
+	return enrollmentField == nil || expiresField == nil || msg.Has(enrollmentField) || msg.Has(expiresField)
+}
+
+func validIntentCommand(cmd sessionpub.WorkspaceConnectCommand, intent sessionpub.WorkspaceConnectRequest) bool {
+	if !validCommand(cmd) {
+		return false
+	}
+	expected, err := connectcommand.Format(cmd.ServerOrigin, intent.Workdir, false, intent.PowerShell)
+	return err == nil && cmd.Command == expected
+}
+
 func validCommand(cmd sessionpub.WorkspaceConnectCommand) bool {
-	return cmd.EnrollmentID != "" && cmd.ServerOrigin != "" && !cmd.ExpiresAt.IsZero() &&
-		(strings.Contains(cmd.Command, cmd.ServerOrigin+"/connect.sh") || strings.Contains(cmd.Command, cmd.ServerOrigin+"/connect.ps1")) && !strings.ContainsAny(cmd.Command, "\r\n\x00")
+	if cmd.EnrollmentID != "" || !cmd.ExpiresAt.IsZero() {
+		return false
+	}
+	if connectcommand.HasDisallowedControl(cmd.Name) || connectcommand.ContainsSecretMarker(cmd.Name) {
+		return false
+	}
+	return connectcommand.VerifyExact(cmd.ServerOrigin, cmd.Command, false)
 }

@@ -8,18 +8,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -38,19 +38,13 @@ func (f *fakeConnectService) CreateConnectToken(_ context.Context, req *workspac
 	return f.response, nil
 }
 
-func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
+func TestWorkspaceConnectGuideSkipsTokenIssuanceForJSONAndRedirect(t *testing.T) {
 	t.Parallel()
 
 	tenantID := iampub.NewTenantID().String()
-	expires := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	svc := &fakeConnectService{
 		response: &workspacev1.CreateConnectTokenResponse{
-			EnrollmentId: "wen_01j9bjq7rkf0tbgt3a5c7w2ncd",
-			Token:        "mc_enr_live_fake_token_123456",
-			ServerOrigin: "http://127.0.0.1:18080",
-			Command:      "printf '%s' mc_enr_live_fake_token_123456 | install-client --server http://127.0.0.1:18080 --name 'my-laptop' --workdir '/work/repo'",
-			ExpiresAt:    timestamppb.New(expires),
-			Name:         "my-laptop",
+			Token: "mc_enr_live_must_not_be_issued",
 		},
 	}
 	rpc := connectrpc.NewServer()
@@ -63,6 +57,15 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 		mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
+
+	wantPOSIX, err := connectcommand.FormatPOSIX(srv.URL, "/work/repo", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantScopedPS, err := connectcommand.FormatPowerShell(srv.URL, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
@@ -81,43 +84,82 @@ func TestWorkspaceConnectIssuesOneLineCommand(t *testing.T) {
 	if code != clikit.ExitOK {
 		t.Fatalf("exit=%d want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	if strings.TrimSpace(stdout.String()) != svc.response.GetCommand() {
-		t.Fatalf("stdout = %q, want %q", stdout.String(), svc.response.GetCommand())
+	if svc.lastReq != nil {
+		t.Fatalf("non-TTY connect must not call CreateConnectToken, got %+v", svc.lastReq)
 	}
-	if svc.lastAuth != "Bearer mc_pat_test_token" || svc.lastTenant != tenantID {
-		t.Fatalf("headers auth=%q tenant=%q", svc.lastAuth, svc.lastTenant)
-	}
-	if svc.lastReq == nil || svc.lastReq.GetOwnerScope() != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER || svc.lastReq.GetName() != "my-laptop" || svc.lastReq.GetWorkdir() != "/work/repo" || svc.lastReq.GetServerOrigin() != srv.URL {
-		t.Fatalf("unexpected request: %+v", svc.lastReq)
+	if !strings.Contains(stdout.String(), wantPOSIX) || !strings.Contains(stdout.String(), connectcommand.CLINextStep) || strings.Contains(stdout.String(), "mc_enr_") {
+		t.Fatalf("unexpected non-TTY stdout: %q", stdout.String())
 	}
 
-	stdout.Reset()
+	// Redirecting stdout to a regular file must also skip token issuance.
+	outPath := filepath.Join(t.TempDir(), "guide.txt")
+	file, err := os.Create(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Stdout = file
 	stderr.Reset()
 	code = app.Run(t.Context(), []string{
 		"workspace", "connect",
 		"--server", srv.URL,
 		"--team", tenantID,
 		"--token", "mc_pat_test_token",
-		"--scope", "tenant", "--json",
+		"--workdir", "/work/repo",
 	})
-	if svc.lastReq.GetOwnerScope() != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
-		t.Fatal("missing tenant scope")
+	if closeErr := file.Close(); closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	if code != clikit.ExitOK {
-		t.Fatalf("json exit=%d stderr=%q", code, stderr.String())
+	if code != clikit.ExitOK || svc.lastReq != nil {
+		t.Fatalf("file redirect exit=%d lastReq=%+v stderr=%q", code, svc.lastReq, stderr.String())
 	}
-	var parsed struct {
-		EnrollmentID string `json:"enrollment_id"`
-		Server       string `json:"server"`
-		Command      string `json:"command"`
-		ExpiresAt    string `json:"expires_at"`
-		Name         string `json:"name"`
+	fileBytes, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if !strings.Contains(string(fileBytes), wantPOSIX) || strings.Contains(string(fileBytes), "mc_enr_") {
+		t.Fatalf("unexpected redirected file output: %q", string(fileBytes))
+	}
+
+	// --json emits secret-free instructions without issuing a token.
+	stdout.Reset()
+	stderr.Reset()
+	app.Stdout = &stdout
+	code = app.Run(t.Context(), []string{
+		"workspace", "connect",
+		"--server", srv.URL,
+		"--team", tenantID,
+		"--token", "mc_pat_test_token",
+		"--scope", "tenant",
+		"--powershell",
+		"--json",
+	})
+	if code != clikit.ExitOK || svc.lastReq != nil {
+		t.Fatalf("json exit=%d lastReq=%+v stderr=%q", code, svc.lastReq, stderr.String())
+	}
+	var parsed map[string]any
 	if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
 		t.Fatalf("unmarshal json: %v (%s)", err, stdout.String())
 	}
-	if parsed.EnrollmentID != svc.response.GetEnrollmentId() || parsed.Command != svc.response.GetCommand() || parsed.ExpiresAt != "2026-12-29T10:00:00Z" {
+	if parsed["server"] != srv.URL || parsed["command"] != wantScopedPS || parsed["owner_scope"] != "tenant" || parsed["next_step"] != connectcommand.CLINextStep {
 		t.Fatalf("unexpected json payload: %+v", parsed)
+	}
+	for _, forbidden := range []string{"token", "enrollment_id", "expires_at"} {
+		if _, exists := parsed[forbidden]; exists {
+			t.Fatalf("json guide must omit %q: %+v", forbidden, parsed)
+		}
+	}
+
+	// Reject secret markers in --name and --workdir before any RPC call.
+	for _, args := range [][]string{
+		{"--name", "mc_enr_secret"},
+		{"--workdir", "/tmp/mc_wk_secret"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		full := append([]string{"workspace", "connect", "--server", srv.URL, "--team", tenantID, "--token", "mc_pat_test_token"}, args...)
+		if code := app.Run(t.Context(), full); code != clikit.ExitUsage || svc.lastReq != nil {
+			t.Fatalf("expected ExitUsage for %v without RPC, got code=%d req=%+v", args, code, svc.lastReq)
+		}
 	}
 }
 
@@ -146,9 +188,9 @@ func TestWorkspaceSetupCodeRequiresPipeBeforeIssuance(t *testing.T) {
 	}
 	defer func() { _ = reader.Close(); _ = writer.Close() }()
 	app.Stdout = writer
-	for _, incompatible := range []string{"--workdir=/app", "--json"} {
+	for _, incompatible := range []string{"--workdir=/app", "--json", "--powershell"} {
 		if app.Run(t.Context(), slices.Concat(args, []string{incompatible})) != clikit.ExitUsage || svc.lastReq != nil {
-			t.Fatal("issued a setup code with conflicting flags")
+			t.Fatalf("issued a setup code with conflicting flag %s", incompatible)
 		}
 	}
 	if app.Run(t.Context(), args) != clikit.ExitOK || svc.lastReq == nil {

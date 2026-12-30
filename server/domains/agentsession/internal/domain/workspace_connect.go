@@ -5,7 +5,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"strings"
+
+	"github.com/felinics/memoh/v2/cli/connectcommand"
 )
 
 const WorkspaceConnectToolName = "workspace_connect"
@@ -24,10 +25,14 @@ func ParseWorkspaceConnectArgs(raw jsontext.Value) (WorkspaceConnectArgs, error)
 		return WorkspaceConnectArgs{}, errors.New("invalid arguments")
 	}
 	name, err := ValidateToolTitle(args.Name)
+	if err != nil || connectcommand.ContainsSecretMarker(name) {
+		return WorkspaceConnectArgs{}, errors.New("invalid arguments")
+	}
+	workdir, err := connectcommand.ValidateWorkdir(args.Workdir)
 	if err != nil {
-		return WorkspaceConnectArgs{}, err
+		return WorkspaceConnectArgs{}, errors.New("invalid arguments")
 	}
 	args.Name = name
-	args.Workdir = strings.TrimSpace(args.Workdir)
+	args.Workdir = workdir
 	return args, nil
 }
