@@ -63,18 +63,23 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	timeout := managedAskTimeout
 	switch req.Path {
 	case managedEventAwait:
-		timeout = managedAskWaitTimeout
+		if req.Target != "" {
+			return nil, managedAskDenied()
+		}
 	case managedMCPAdd, managedMCPEnable, managedMCPReconnect, managedMCPToolCall:
 		timeout = toolipc.MCPTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if req.Path != managedEventAwait {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	if !managedToolCredential(ctx, caller, req.Path) {
 		return nil, managedAskDenied()
 	}
 	// A receipt selector pins the original command, not the live execution.
 	live := req
-	if req.Path == managedConfigGet && req.CommandID != "" || req.Path == managedStatus && (req.RevertCommand != "" || req.CompactCommand != "") || req.Path == managedRevert {
+	if usesControlRevision(req) {
 		live.RevertClock = nil
 	}
 	originRevision := live.RevertClock
@@ -92,6 +97,17 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	return s.dispatchManaged(ctx, caller, origin, view, req)
 }
 
+func usesControlRevision(req op.ManagedRequest) bool {
+	switch req.Path {
+	case managedConfigGet:
+		return req.CommandID != ""
+	case managedStatus:
+		return req.RevertCommand != "" || req.CompactCommand != ""
+	default:
+		return req.Path == managedRevert
+	}
+}
+
 func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCaller, origin, view managedAskView, req op.ManagedRequest) ([]byte, error) {
 	switch req.Path {
 	case managedAgentSpawn:
@@ -99,7 +115,7 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 	case managedAgentThrow:
 		return s.managedAgentThrow(ctx, caller, origin, req)
 	case managedEventAwait:
-		return s.managedEventAwait(ctx, caller, view, req)
+		return s.managedEventAwait(ctx, caller, origin, req)
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
 		managedACPEnvs, managedACPClientList, managedACPClientAdd, managedACPClientProbe,
 		managedACPClientUsage, managedACPClientDelete, managedACPClientTransferScope:

@@ -24,6 +24,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// AgentObservationServiceAwaitEventProcedure is the procedure name of the AgentObservationService's
+	// AwaitEvent RPC.
+	AgentObservationServiceAwaitEventProcedure = "/memoh.agentsession.v1.AgentObservationService/AwaitEvent"
 	// AgentObservationServiceQuerySessionSQLProcedure is the procedure name of the
 	// AgentObservationService's QuerySessionSQL RPC.
 	AgentObservationServiceQuerySessionSQLProcedure = "/memoh.agentsession.v1.AgentObservationService/QuerySessionSQL"
@@ -48,6 +51,14 @@ const (
 )
 
 var (
+	agentObservationServiceAwaitEventSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_agentsession_v1_observe_proto.Services().ByName("AgentObservationService").Methods().ByName("AwaitEvent"),
+			Procedure:        AgentObservationServiceAwaitEventProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 	agentObservationServiceQuerySessionSQLSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -109,6 +120,7 @@ var (
 // AgentObservationServiceClient is a client for the memoh.agentsession.v1.AgentObservationService
 // service.
 type AgentObservationServiceClient interface {
+	AwaitEvent(context.Context, *v1.AwaitEventRequest) (*v1.AwaitEventResponse, error)
 	QuerySessionSQL(context.Context, *v1.QuerySessionSQLRequest) (*v1.QuerySessionSQLResponse, error)
 	ListConversations(context.Context, *v1.ListConversationsRequest) (*v1.ListConversationsResponse, error)
 	GetConversationState(context.Context, *v1.GetConversationStateRequest) (*v1.GetConversationStateResponse, error)
@@ -128,6 +140,7 @@ func NewAgentObservationServiceClient(client *connect.Client) AgentObservationSe
 // AgentObservationServiceHandler is an implementation of the
 // memoh.agentsession.v1.AgentObservationService service.
 type AgentObservationServiceHandler interface {
+	AwaitEvent(context.Context, *v1.AwaitEventRequest) (*v1.AwaitEventResponse, error)
 	QuerySessionSQL(context.Context, *v1.QuerySessionSQLRequest) (*v1.QuerySessionSQLResponse, error)
 	ListConversations(context.Context, *v1.ListConversationsRequest) (*v1.ListConversationsResponse, error)
 	GetConversationState(context.Context, *v1.GetConversationStateRequest) (*v1.GetConversationStateResponse, error)
@@ -142,6 +155,7 @@ type AgentObservationServiceHandler interface {
 func RegisterAgentObservationServiceHandler(server *connect.Server, svc AgentObservationServiceHandler) {
 	adapter := agentObservationServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: agentObservationServiceAwaitEventSpec(), Handler: adapter.awaitEvent},
 		connect.Method{Spec: agentObservationServiceQuerySessionSQLSpec(), Handler: adapter.querySessionSQL},
 		connect.Method{Spec: agentObservationServiceListConversationsSpec(), Handler: adapter.listConversations},
 		connect.Method{Spec: agentObservationServiceGetConversationStateSpec(), Handler: adapter.getConversationState},
@@ -154,6 +168,10 @@ func RegisterAgentObservationServiceHandler(server *connect.Server, svc AgentObs
 
 // UnimplementedAgentObservationServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentObservationServiceHandler struct{}
+
+func (UnimplementedAgentObservationServiceHandler) AwaitEvent(context.Context, *v1.AwaitEventRequest) (*v1.AwaitEventResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentObservationService.AwaitEvent is not implemented")
+}
 
 func (UnimplementedAgentObservationServiceHandler) QuerySessionSQL(context.Context, *v1.QuerySessionSQLRequest) (*v1.QuerySessionSQLResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.agentsession.v1.AgentObservationService.QuerySessionSQL is not implemented")
@@ -185,6 +203,14 @@ func (UnimplementedAgentObservationServiceHandler) GetConversationUsage(context.
 
 type agentObservationServiceClient struct {
 	client *connect.Client
+}
+
+func (c *agentObservationServiceClient) AwaitEvent(ctx context.Context, req *v1.AwaitEventRequest) (*v1.AwaitEventResponse, error) {
+	var res v1.AwaitEventResponse
+	if err := c.client.CallUnary(ctx, agentObservationServiceAwaitEventSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *agentObservationServiceClient) QuerySessionSQL(ctx context.Context, req *v1.QuerySessionSQLRequest) (*v1.QuerySessionSQLResponse, error) {
@@ -245,6 +271,18 @@ func (c *agentObservationServiceClient) GetConversationUsage(ctx context.Context
 
 type agentObservationServiceHandler struct {
 	svc AgentObservationServiceHandler
+}
+
+func (h agentObservationServiceHandler) awaitEvent(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.AwaitEventRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AwaitEvent(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h agentObservationServiceHandler) querySessionSQL(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

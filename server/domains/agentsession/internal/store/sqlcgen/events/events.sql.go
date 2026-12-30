@@ -45,8 +45,8 @@ const ensurePendingEvents = `-- name: EnsurePendingEvents :many
 INSERT INTO public.pending_events (tenant_id, event_id, completion_seq, deadline, payload, occurred_at, created_at, updated_at)
 SELECT
     $1::uuid, u.event_id,
-    CASE WHEN starts_with(u.event_id, 'session:') THEN 0 END,
-    CASE WHEN NOT starts_with(u.event_id, 'session:') THEN $2::timestamptz END,
+    CASE WHEN u.event_id LIKE 'session:%:complete' THEN 0 END,
+    CASE WHEN u.event_id NOT LIKE 'session:%:complete' THEN $2::timestamptz END,
     $3::jsonb,
     CASE WHEN $3::jsonb IS NOT NULL THEN $4::timestamptz END,
     COALESCE($4::timestamptz, statement_timestamp()),

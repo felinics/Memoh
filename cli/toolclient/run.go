@@ -356,6 +356,13 @@ func run(
 			return code
 		}
 	}
+	return call.runRPC(ctx, grant, input, stdout, stderr)
+}
+
+func (call invocation) runRPC(ctx context.Context, grant toolipc.Grant, input []byte, stdout, stderr io.Writer) int {
+	if agentcli.IsEventAwait(call.path) {
+		return call.invokeTool(ctx, grant, 0, input, stdout, stderr)
+	}
 	rpcTimeout := toolipc.Timeout
 	if call.wait {
 		rpcTimeout = toolipc.AskWaitTimeout

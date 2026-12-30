@@ -533,6 +533,130 @@ func (x *GetConversationStateResponse) GetReceipt() *ControlReceipt {
 	return nil
 }
 
+// Each call polls for a bounded interval. Repeat pending requests with the
+// original addresses. A timer without events requires a positive timeout.
+type AwaitEventRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Events         []string               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	TimeoutSeconds *int64                 `protobuf:"varint,2,opt,name=timeout_seconds,json=timeoutSeconds,proto3,oneof" json:"timeout_seconds,omitempty"`
+	// Required for execution and ask addresses.
+	ConversationId string `protobuf:"bytes,3,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *AwaitEventRequest) Reset() {
+	*x = AwaitEventRequest{}
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AwaitEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AwaitEventRequest) ProtoMessage() {}
+
+func (x *AwaitEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AwaitEventRequest.ProtoReflect.Descriptor instead.
+func (*AwaitEventRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AwaitEventRequest) GetEvents() []string {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *AwaitEventRequest) GetTimeoutSeconds() int64 {
+	if x != nil && x.TimeoutSeconds != nil {
+		return *x.TimeoutSeconds
+	}
+	return 0
+}
+
+func (x *AwaitEventRequest) GetConversationId() string {
+	if x != nil {
+		return x.ConversationId
+	}
+	return ""
+}
+
+type AwaitEventResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pending, timeout, event, stopped, parked, completed, expired or not_found.
+	Status        string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	EventId       string                 `protobuf:"bytes,2,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	OccurredAt    *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AwaitEventResponse) Reset() {
+	*x = AwaitEventResponse{}
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AwaitEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AwaitEventResponse) ProtoMessage() {}
+
+func (x *AwaitEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AwaitEventResponse.ProtoReflect.Descriptor instead.
+func (*AwaitEventResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *AwaitEventResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *AwaitEventResponse) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *AwaitEventResponse) GetOccurredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OccurredAt
+	}
+	return nil
+}
+
 // Only explicitly public fields are projected. Private work, continuation and
 // diagnostic records carry position, category and timestamp only.
 type ConversationRecord struct {
@@ -551,7 +675,7 @@ type ConversationRecord struct {
 
 func (x *ConversationRecord) Reset() {
 	*x = ConversationRecord{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[7]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -563,7 +687,7 @@ func (x *ConversationRecord) String() string {
 func (*ConversationRecord) ProtoMessage() {}
 
 func (x *ConversationRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[7]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -576,7 +700,7 @@ func (x *ConversationRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConversationRecord.ProtoReflect.Descriptor instead.
 func (*ConversationRecord) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{7}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ConversationRecord) GetPos() *ChatPosition {
@@ -647,7 +771,7 @@ type ConversationWorkSpan struct {
 
 func (x *ConversationWorkSpan) Reset() {
 	*x = ConversationWorkSpan{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[8]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +783,7 @@ func (x *ConversationWorkSpan) String() string {
 func (*ConversationWorkSpan) ProtoMessage() {}
 
 func (x *ConversationWorkSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[8]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,7 +796,7 @@ func (x *ConversationWorkSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConversationWorkSpan.ProtoReflect.Descriptor instead.
 func (*ConversationWorkSpan) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{8}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ConversationWorkSpan) GetFirst() *ChatPosition {
@@ -716,7 +840,7 @@ type ConversationIndexItem struct {
 
 func (x *ConversationIndexItem) Reset() {
 	*x = ConversationIndexItem{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[9]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -728,7 +852,7 @@ func (x *ConversationIndexItem) String() string {
 func (*ConversationIndexItem) ProtoMessage() {}
 
 func (x *ConversationIndexItem) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[9]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -741,7 +865,7 @@ func (x *ConversationIndexItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConversationIndexItem.ProtoReflect.Descriptor instead.
 func (*ConversationIndexItem) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{9}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ConversationIndexItem) GetItem() isConversationIndexItem_Item {
@@ -799,7 +923,7 @@ type GetConversationIndexRequest struct {
 
 func (x *GetConversationIndexRequest) Reset() {
 	*x = GetConversationIndexRequest{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[10]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -811,7 +935,7 @@ func (x *GetConversationIndexRequest) String() string {
 func (*GetConversationIndexRequest) ProtoMessage() {}
 
 func (x *GetConversationIndexRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[10]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -824,7 +948,7 @@ func (x *GetConversationIndexRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationIndexRequest.ProtoReflect.Descriptor instead.
 func (*GetConversationIndexRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{10}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetConversationIndexRequest) GetConversationId() string {
@@ -869,7 +993,7 @@ type GetConversationIndexResponse struct {
 
 func (x *GetConversationIndexResponse) Reset() {
 	*x = GetConversationIndexResponse{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[11]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -881,7 +1005,7 @@ func (x *GetConversationIndexResponse) String() string {
 func (*GetConversationIndexResponse) ProtoMessage() {}
 
 func (x *GetConversationIndexResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[11]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -894,7 +1018,7 @@ func (x *GetConversationIndexResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationIndexResponse.ProtoReflect.Descriptor instead.
 func (*GetConversationIndexResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{11}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetConversationIndexResponse) GetRevertClock() int64 {
@@ -949,7 +1073,7 @@ type ConversationRange struct {
 
 func (x *ConversationRange) Reset() {
 	*x = ConversationRange{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[12]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -961,7 +1085,7 @@ func (x *ConversationRange) String() string {
 func (*ConversationRange) ProtoMessage() {}
 
 func (x *ConversationRange) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[12]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -974,7 +1098,7 @@ func (x *ConversationRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConversationRange.ProtoReflect.Descriptor instead.
 func (*ConversationRange) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{12}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ConversationRange) GetConversationId() string {
@@ -1025,7 +1149,7 @@ type GetConversationHistoryRequest struct {
 
 func (x *GetConversationHistoryRequest) Reset() {
 	*x = GetConversationHistoryRequest{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[13]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1037,7 +1161,7 @@ func (x *GetConversationHistoryRequest) String() string {
 func (*GetConversationHistoryRequest) ProtoMessage() {}
 
 func (x *GetConversationHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[13]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1050,7 +1174,7 @@ func (x *GetConversationHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetConversationHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{13}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetConversationHistoryRequest) GetRange() *ConversationRange {
@@ -1089,7 +1213,7 @@ type GetConversationHistoryResponse struct {
 
 func (x *GetConversationHistoryResponse) Reset() {
 	*x = GetConversationHistoryResponse{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[14]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1225,7 @@ func (x *GetConversationHistoryResponse) String() string {
 func (*GetConversationHistoryResponse) ProtoMessage() {}
 
 func (x *GetConversationHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[14]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1238,7 @@ func (x *GetConversationHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetConversationHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{14}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetConversationHistoryResponse) GetRevertClock() int64 {
@@ -1154,7 +1278,7 @@ type CountConversationHistoryRequest struct {
 
 func (x *CountConversationHistoryRequest) Reset() {
 	*x = CountConversationHistoryRequest{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[15]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1166,7 +1290,7 @@ func (x *CountConversationHistoryRequest) String() string {
 func (*CountConversationHistoryRequest) ProtoMessage() {}
 
 func (x *CountConversationHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[15]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1179,7 +1303,7 @@ func (x *CountConversationHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountConversationHistoryRequest.ProtoReflect.Descriptor instead.
 func (*CountConversationHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{15}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CountConversationHistoryRequest) GetRange() *ConversationRange {
@@ -1201,7 +1325,7 @@ type CountConversationHistoryResponse struct {
 
 func (x *CountConversationHistoryResponse) Reset() {
 	*x = CountConversationHistoryResponse{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[16]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1213,7 +1337,7 @@ func (x *CountConversationHistoryResponse) String() string {
 func (*CountConversationHistoryResponse) ProtoMessage() {}
 
 func (x *CountConversationHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[16]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1226,7 +1350,7 @@ func (x *CountConversationHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountConversationHistoryResponse.ProtoReflect.Descriptor instead.
 func (*CountConversationHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{16}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CountConversationHistoryResponse) GetRevertClock() int64 {
@@ -1262,7 +1386,7 @@ type GetConversationUsageRequest struct {
 
 func (x *GetConversationUsageRequest) Reset() {
 	*x = GetConversationUsageRequest{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[17]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1398,7 @@ func (x *GetConversationUsageRequest) String() string {
 func (*GetConversationUsageRequest) ProtoMessage() {}
 
 func (x *GetConversationUsageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[17]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1411,7 @@ func (x *GetConversationUsageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationUsageRequest.ProtoReflect.Descriptor instead.
 func (*GetConversationUsageRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{17}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetConversationUsageRequest) GetConversationId() string {
@@ -1337,7 +1461,7 @@ type GetConversationUsageResponse struct {
 
 func (x *GetConversationUsageResponse) Reset() {
 	*x = GetConversationUsageResponse{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[18]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1349,7 +1473,7 @@ func (x *GetConversationUsageResponse) String() string {
 func (*GetConversationUsageResponse) ProtoMessage() {}
 
 func (x *GetConversationUsageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[18]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1362,7 +1486,7 @@ func (x *GetConversationUsageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConversationUsageResponse.ProtoReflect.Descriptor instead.
 func (*GetConversationUsageResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{18}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetConversationUsageResponse) GetRevertClock() int64 {
@@ -1439,7 +1563,7 @@ type QuerySessionSQLRequest struct {
 
 func (x *QuerySessionSQLRequest) Reset() {
 	*x = QuerySessionSQLRequest{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1451,7 +1575,7 @@ func (x *QuerySessionSQLRequest) String() string {
 func (*QuerySessionSQLRequest) ProtoMessage() {}
 
 func (x *QuerySessionSQLRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[19]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1464,7 +1588,7 @@ func (x *QuerySessionSQLRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySessionSQLRequest.ProtoReflect.Descriptor instead.
 func (*QuerySessionSQLRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{19}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *QuerySessionSQLRequest) GetSchema() bool {
@@ -1494,7 +1618,7 @@ type QuerySessionSQLResponse struct {
 
 func (x *QuerySessionSQLResponse) Reset() {
 	*x = QuerySessionSQLResponse{}
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1506,7 +1630,7 @@ func (x *QuerySessionSQLResponse) String() string {
 func (*QuerySessionSQLResponse) ProtoMessage() {}
 
 func (x *QuerySessionSQLResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[20]
+	mi := &file_memoh_agentsession_v1_observe_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1519,7 +1643,7 @@ func (x *QuerySessionSQLResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySessionSQLResponse.ProtoReflect.Descriptor instead.
 func (*QuerySessionSQLResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{20}
+	return file_memoh_agentsession_v1_observe_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *QuerySessionSQLResponse) GetResultJson() []byte {
@@ -1581,7 +1705,17 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\x15_command_revert_clock\"\x9f\x01\n" +
 	"\x1cGetConversationStateResponse\x12>\n" +
 	"\x05state\x18\x01 \x01(\v2(.memoh.agentsession.v1.ConversationStateR\x05state\x12?\n" +
-	"\areceipt\x18\x02 \x01(\v2%.memoh.agentsession.v1.ControlReceiptR\areceipt\"\xeb\x03\n" +
+	"\areceipt\x18\x02 \x01(\v2%.memoh.agentsession.v1.ControlReceiptR\areceipt\"\x96\x01\n" +
+	"\x11AwaitEventRequest\x12\x16\n" +
+	"\x06events\x18\x01 \x03(\tR\x06events\x12,\n" +
+	"\x0ftimeout_seconds\x18\x02 \x01(\x03H\x00R\x0etimeoutSeconds\x88\x01\x01\x12'\n" +
+	"\x0fconversation_id\x18\x03 \x01(\tR\x0econversationIdB\x12\n" +
+	"\x10_timeout_seconds\"\x84\x01\n" +
+	"\x12AwaitEventResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x19\n" +
+	"\bevent_id\x18\x02 \x01(\tR\aeventId\x12;\n" +
+	"\voccurred_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"occurredAt\"\xeb\x03\n" +
 	"\x12ConversationRecord\x125\n" +
 	"\x03pos\x18\x01 \x01(\v2#.memoh.agentsession.v1.ChatPositionR\x03pos\x12\x1f\n" +
 	"\vcommit_type\x18\x02 \x01(\tR\n" +
@@ -1662,8 +1796,11 @@ const file_memoh_agentsession_v1_observe_proto_rawDesc = "" +
 	"\x05query\x18\x02 \x01(\tR\x05query\":\n" +
 	"\x17QuerySessionSQLResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson2\xb3\t\n" +
-	"\x17AgentObservationService\x12\x96\x01\n" +
+	"resultJson2\xbd\n" +
+	"\n" +
+	"\x17AgentObservationService\x12\x87\x01\n" +
+	"\n" +
+	"AwaitEvent\x12(.memoh.agentsession.v1.AwaitEventRequest\x1a).memoh.agentsession.v1.AwaitEventResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x96\x01\n" +
 	"\x0fQuerySessionSQL\x12-.memoh.agentsession.v1.QuerySessionSQLRequest\x1a..memoh.agentsession.v1.QuerySessionSQLResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\x9c\x01\n" +
 	"\x11ListConversations\x12/.memoh.agentsession.v1.ListConversationsRequest\x1a0.memoh.agentsession.v1.ListConversationsResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
 	"\x14GetConversationState\x122.memoh.agentsession.v1.GetConversationStateRequest\x1a3.memoh.agentsession.v1.GetConversationStateResponse\"$\x8a\xb5\x18\x1d\b\x02\x10\x02\x18\x01\"\x15agentsession:chat:use\x90\x02\x01\x12\xa5\x01\n" +
@@ -1684,7 +1821,7 @@ func file_memoh_agentsession_v1_observe_proto_rawDescGZIP() []byte {
 	return file_memoh_agentsession_v1_observe_proto_rawDescData
 }
 
-var file_memoh_agentsession_v1_observe_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_memoh_agentsession_v1_observe_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_memoh_agentsession_v1_observe_proto_goTypes = []any{
 	(*ListConversationsRequest)(nil),         // 0: memoh.agentsession.v1.ListConversationsRequest
 	(*ConversationSummary)(nil),              // 1: memoh.agentsession.v1.ConversationSummary
@@ -1693,75 +1830,80 @@ var file_memoh_agentsession_v1_observe_proto_goTypes = []any{
 	(*ObserveResponse)(nil),                  // 4: memoh.agentsession.v1.ObserveResponse
 	(*GetConversationStateRequest)(nil),      // 5: memoh.agentsession.v1.GetConversationStateRequest
 	(*GetConversationStateResponse)(nil),     // 6: memoh.agentsession.v1.GetConversationStateResponse
-	(*ConversationRecord)(nil),               // 7: memoh.agentsession.v1.ConversationRecord
-	(*ConversationWorkSpan)(nil),             // 8: memoh.agentsession.v1.ConversationWorkSpan
-	(*ConversationIndexItem)(nil),            // 9: memoh.agentsession.v1.ConversationIndexItem
-	(*GetConversationIndexRequest)(nil),      // 10: memoh.agentsession.v1.GetConversationIndexRequest
-	(*GetConversationIndexResponse)(nil),     // 11: memoh.agentsession.v1.GetConversationIndexResponse
-	(*ConversationRange)(nil),                // 12: memoh.agentsession.v1.ConversationRange
-	(*GetConversationHistoryRequest)(nil),    // 13: memoh.agentsession.v1.GetConversationHistoryRequest
-	(*GetConversationHistoryResponse)(nil),   // 14: memoh.agentsession.v1.GetConversationHistoryResponse
-	(*CountConversationHistoryRequest)(nil),  // 15: memoh.agentsession.v1.CountConversationHistoryRequest
-	(*CountConversationHistoryResponse)(nil), // 16: memoh.agentsession.v1.CountConversationHistoryResponse
-	(*GetConversationUsageRequest)(nil),      // 17: memoh.agentsession.v1.GetConversationUsageRequest
-	(*GetConversationUsageResponse)(nil),     // 18: memoh.agentsession.v1.GetConversationUsageResponse
-	(*QuerySessionSQLRequest)(nil),           // 19: memoh.agentsession.v1.QuerySessionSQLRequest
-	(*QuerySessionSQLResponse)(nil),          // 20: memoh.agentsession.v1.QuerySessionSQLResponse
-	(*timestamppb.Timestamp)(nil),            // 21: google.protobuf.Timestamp
-	(ChatOutcome)(0),                         // 22: memoh.agentsession.v1.ChatOutcome
-	(*ConversationState)(nil),                // 23: memoh.agentsession.v1.ConversationState
-	(*ControlReceipt)(nil),                   // 24: memoh.agentsession.v1.ControlReceipt
-	(*ChatPosition)(nil),                     // 25: memoh.agentsession.v1.ChatPosition
-	(*ChatItem)(nil),                         // 26: memoh.agentsession.v1.ChatItem
-	(*ObservedSettings)(nil),                 // 27: memoh.agentsession.v1.ObservedSettings
-	(*ObservedUsage)(nil),                    // 28: memoh.agentsession.v1.ObservedUsage
-	(*ObservedTool)(nil),                     // 29: memoh.agentsession.v1.ObservedTool
+	(*AwaitEventRequest)(nil),                // 7: memoh.agentsession.v1.AwaitEventRequest
+	(*AwaitEventResponse)(nil),               // 8: memoh.agentsession.v1.AwaitEventResponse
+	(*ConversationRecord)(nil),               // 9: memoh.agentsession.v1.ConversationRecord
+	(*ConversationWorkSpan)(nil),             // 10: memoh.agentsession.v1.ConversationWorkSpan
+	(*ConversationIndexItem)(nil),            // 11: memoh.agentsession.v1.ConversationIndexItem
+	(*GetConversationIndexRequest)(nil),      // 12: memoh.agentsession.v1.GetConversationIndexRequest
+	(*GetConversationIndexResponse)(nil),     // 13: memoh.agentsession.v1.GetConversationIndexResponse
+	(*ConversationRange)(nil),                // 14: memoh.agentsession.v1.ConversationRange
+	(*GetConversationHistoryRequest)(nil),    // 15: memoh.agentsession.v1.GetConversationHistoryRequest
+	(*GetConversationHistoryResponse)(nil),   // 16: memoh.agentsession.v1.GetConversationHistoryResponse
+	(*CountConversationHistoryRequest)(nil),  // 17: memoh.agentsession.v1.CountConversationHistoryRequest
+	(*CountConversationHistoryResponse)(nil), // 18: memoh.agentsession.v1.CountConversationHistoryResponse
+	(*GetConversationUsageRequest)(nil),      // 19: memoh.agentsession.v1.GetConversationUsageRequest
+	(*GetConversationUsageResponse)(nil),     // 20: memoh.agentsession.v1.GetConversationUsageResponse
+	(*QuerySessionSQLRequest)(nil),           // 21: memoh.agentsession.v1.QuerySessionSQLRequest
+	(*QuerySessionSQLResponse)(nil),          // 22: memoh.agentsession.v1.QuerySessionSQLResponse
+	(*timestamppb.Timestamp)(nil),            // 23: google.protobuf.Timestamp
+	(ChatOutcome)(0),                         // 24: memoh.agentsession.v1.ChatOutcome
+	(*ConversationState)(nil),                // 25: memoh.agentsession.v1.ConversationState
+	(*ControlReceipt)(nil),                   // 26: memoh.agentsession.v1.ControlReceipt
+	(*ChatPosition)(nil),                     // 27: memoh.agentsession.v1.ChatPosition
+	(*ChatItem)(nil),                         // 28: memoh.agentsession.v1.ChatItem
+	(*ObservedSettings)(nil),                 // 29: memoh.agentsession.v1.ObservedSettings
+	(*ObservedUsage)(nil),                    // 30: memoh.agentsession.v1.ObservedUsage
+	(*ObservedTool)(nil),                     // 31: memoh.agentsession.v1.ObservedTool
 }
 var file_memoh_agentsession_v1_observe_proto_depIdxs = []int32{
-	21, // 0: memoh.agentsession.v1.ConversationSummary.created_at:type_name -> google.protobuf.Timestamp
-	21, // 1: memoh.agentsession.v1.ConversationSummary.updated_at:type_name -> google.protobuf.Timestamp
-	21, // 2: memoh.agentsession.v1.ConversationSummary.archived_at:type_name -> google.protobuf.Timestamp
-	22, // 3: memoh.agentsession.v1.ConversationSummary.latest_outcome:type_name -> memoh.agentsession.v1.ChatOutcome
+	23, // 0: memoh.agentsession.v1.ConversationSummary.created_at:type_name -> google.protobuf.Timestamp
+	23, // 1: memoh.agentsession.v1.ConversationSummary.updated_at:type_name -> google.protobuf.Timestamp
+	23, // 2: memoh.agentsession.v1.ConversationSummary.archived_at:type_name -> google.protobuf.Timestamp
+	24, // 3: memoh.agentsession.v1.ConversationSummary.latest_outcome:type_name -> memoh.agentsession.v1.ChatOutcome
 	1,  // 4: memoh.agentsession.v1.ListConversationsResponse.items:type_name -> memoh.agentsession.v1.ConversationSummary
-	23, // 5: memoh.agentsession.v1.ObserveResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	23, // 6: memoh.agentsession.v1.GetConversationStateResponse.state:type_name -> memoh.agentsession.v1.ConversationState
-	24, // 7: memoh.agentsession.v1.GetConversationStateResponse.receipt:type_name -> memoh.agentsession.v1.ControlReceipt
-	25, // 8: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
-	21, // 9: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
-	26, // 10: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
-	27, // 11: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
-	28, // 12: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
-	29, // 13: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
-	25, // 14: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
-	25, // 15: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
-	7,  // 16: memoh.agentsession.v1.ConversationIndexItem.anchor:type_name -> memoh.agentsession.v1.ConversationRecord
-	8,  // 17: memoh.agentsession.v1.ConversationIndexItem.work:type_name -> memoh.agentsession.v1.ConversationWorkSpan
-	25, // 18: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
-	9,  // 19: memoh.agentsession.v1.GetConversationIndexResponse.items:type_name -> memoh.agentsession.v1.ConversationIndexItem
-	25, // 20: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
-	12, // 21: memoh.agentsession.v1.GetConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
-	7,  // 22: memoh.agentsession.v1.GetConversationHistoryResponse.items:type_name -> memoh.agentsession.v1.ConversationRecord
-	12, // 23: memoh.agentsession.v1.GetConversationHistoryResponse.next:type_name -> memoh.agentsession.v1.ConversationRange
-	12, // 24: memoh.agentsession.v1.CountConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
-	19, // 25: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:input_type -> memoh.agentsession.v1.QuerySessionSQLRequest
-	0,  // 26: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
-	5,  // 27: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
-	10, // 28: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
-	13, // 29: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
-	15, // 30: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
-	17, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
-	20, // 32: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:output_type -> memoh.agentsession.v1.QuerySessionSQLResponse
-	2,  // 33: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
-	6,  // 34: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
-	11, // 35: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
-	14, // 36: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
-	16, // 37: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
-	18, // 38: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
-	32, // [32:39] is the sub-list for method output_type
-	25, // [25:32] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	25, // 5: memoh.agentsession.v1.ObserveResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	25, // 6: memoh.agentsession.v1.GetConversationStateResponse.state:type_name -> memoh.agentsession.v1.ConversationState
+	26, // 7: memoh.agentsession.v1.GetConversationStateResponse.receipt:type_name -> memoh.agentsession.v1.ControlReceipt
+	23, // 8: memoh.agentsession.v1.AwaitEventResponse.occurred_at:type_name -> google.protobuf.Timestamp
+	27, // 9: memoh.agentsession.v1.ConversationRecord.pos:type_name -> memoh.agentsession.v1.ChatPosition
+	23, // 10: memoh.agentsession.v1.ConversationRecord.created_at:type_name -> google.protobuf.Timestamp
+	28, // 11: memoh.agentsession.v1.ConversationRecord.message:type_name -> memoh.agentsession.v1.ChatItem
+	29, // 12: memoh.agentsession.v1.ConversationRecord.settings:type_name -> memoh.agentsession.v1.ObservedSettings
+	30, // 13: memoh.agentsession.v1.ConversationRecord.usage:type_name -> memoh.agentsession.v1.ObservedUsage
+	31, // 14: memoh.agentsession.v1.ConversationRecord.tools:type_name -> memoh.agentsession.v1.ObservedTool
+	27, // 15: memoh.agentsession.v1.ConversationWorkSpan.first:type_name -> memoh.agentsession.v1.ChatPosition
+	27, // 16: memoh.agentsession.v1.ConversationWorkSpan.last:type_name -> memoh.agentsession.v1.ChatPosition
+	9,  // 17: memoh.agentsession.v1.ConversationIndexItem.anchor:type_name -> memoh.agentsession.v1.ConversationRecord
+	10, // 18: memoh.agentsession.v1.ConversationIndexItem.work:type_name -> memoh.agentsession.v1.ConversationWorkSpan
+	27, // 19: memoh.agentsession.v1.GetConversationIndexRequest.before:type_name -> memoh.agentsession.v1.ChatPosition
+	11, // 20: memoh.agentsession.v1.GetConversationIndexResponse.items:type_name -> memoh.agentsession.v1.ConversationIndexItem
+	27, // 21: memoh.agentsession.v1.GetConversationIndexResponse.next_before:type_name -> memoh.agentsession.v1.ChatPosition
+	14, // 22: memoh.agentsession.v1.GetConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
+	9,  // 23: memoh.agentsession.v1.GetConversationHistoryResponse.items:type_name -> memoh.agentsession.v1.ConversationRecord
+	14, // 24: memoh.agentsession.v1.GetConversationHistoryResponse.next:type_name -> memoh.agentsession.v1.ConversationRange
+	14, // 25: memoh.agentsession.v1.CountConversationHistoryRequest.range:type_name -> memoh.agentsession.v1.ConversationRange
+	7,  // 26: memoh.agentsession.v1.AgentObservationService.AwaitEvent:input_type -> memoh.agentsession.v1.AwaitEventRequest
+	21, // 27: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:input_type -> memoh.agentsession.v1.QuerySessionSQLRequest
+	0,  // 28: memoh.agentsession.v1.AgentObservationService.ListConversations:input_type -> memoh.agentsession.v1.ListConversationsRequest
+	5,  // 29: memoh.agentsession.v1.AgentObservationService.GetConversationState:input_type -> memoh.agentsession.v1.GetConversationStateRequest
+	12, // 30: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:input_type -> memoh.agentsession.v1.GetConversationIndexRequest
+	15, // 31: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:input_type -> memoh.agentsession.v1.GetConversationHistoryRequest
+	17, // 32: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:input_type -> memoh.agentsession.v1.CountConversationHistoryRequest
+	19, // 33: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:input_type -> memoh.agentsession.v1.GetConversationUsageRequest
+	8,  // 34: memoh.agentsession.v1.AgentObservationService.AwaitEvent:output_type -> memoh.agentsession.v1.AwaitEventResponse
+	22, // 35: memoh.agentsession.v1.AgentObservationService.QuerySessionSQL:output_type -> memoh.agentsession.v1.QuerySessionSQLResponse
+	2,  // 36: memoh.agentsession.v1.AgentObservationService.ListConversations:output_type -> memoh.agentsession.v1.ListConversationsResponse
+	6,  // 37: memoh.agentsession.v1.AgentObservationService.GetConversationState:output_type -> memoh.agentsession.v1.GetConversationStateResponse
+	13, // 38: memoh.agentsession.v1.AgentObservationService.GetConversationIndex:output_type -> memoh.agentsession.v1.GetConversationIndexResponse
+	16, // 39: memoh.agentsession.v1.AgentObservationService.GetConversationHistory:output_type -> memoh.agentsession.v1.GetConversationHistoryResponse
+	18, // 40: memoh.agentsession.v1.AgentObservationService.CountConversationHistory:output_type -> memoh.agentsession.v1.CountConversationHistoryResponse
+	20, // 41: memoh.agentsession.v1.AgentObservationService.GetConversationUsage:output_type -> memoh.agentsession.v1.GetConversationUsageResponse
+	34, // [34:42] is the sub-list for method output_type
+	26, // [26:34] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_memoh_agentsession_v1_observe_proto_init() }
@@ -1772,20 +1914,21 @@ func file_memoh_agentsession_v1_observe_proto_init() {
 	file_memoh_agentsession_v1_chat_proto_init()
 	file_memoh_agentsession_v1_observe_proto_msgTypes[0].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_observe_proto_msgTypes[5].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_observe_proto_msgTypes[9].OneofWrappers = []any{
+	file_memoh_agentsession_v1_observe_proto_msgTypes[7].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_observe_proto_msgTypes[11].OneofWrappers = []any{
 		(*ConversationIndexItem_Anchor)(nil),
 		(*ConversationIndexItem_Work)(nil),
 	}
-	file_memoh_agentsession_v1_observe_proto_msgTypes[10].OneofWrappers = []any{}
 	file_memoh_agentsession_v1_observe_proto_msgTypes[12].OneofWrappers = []any{}
-	file_memoh_agentsession_v1_observe_proto_msgTypes[17].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_observe_proto_msgTypes[14].OneofWrappers = []any{}
+	file_memoh_agentsession_v1_observe_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_agentsession_v1_observe_proto_rawDesc), len(file_memoh_agentsession_v1_observe_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

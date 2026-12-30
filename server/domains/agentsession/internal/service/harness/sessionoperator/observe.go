@@ -327,6 +327,11 @@ func (o *observer) conversation(ctx context.Context, key store.TurnKey, req op.C
 			page.State.CanAppend = page.State.CanAppend && live.Cancel == nil
 		}
 		page.State.ConversationID = req.ConversationID
+		if readErr == nil {
+			if err := o.discoverStops(ctx, &page.State); err != nil {
+				return op.Conversation{}, err
+			}
+		}
 		if mergeErr := mergeLive(&page.State, key, o.actor, live, readErr); mergeErr != nil {
 			return op.Conversation{}, mergeErr
 		}
@@ -470,6 +475,7 @@ func persistedStateFromSnapshot(snap store.TurnSnapshotResult, live store.TurnSn
 		sessionType = string(domain.SessionTypeRoot)
 	}
 	view := op.Observation{
+		TurnEvents:  turnEvents(session),
 		HistoryHead: historyHead(session), TurnClock: session.TurnClock,
 		TurnOpen: session.TurnOpen,
 		Stage:    op.Stage(state.Stage), ResumeReason: op.ResumeReason(state.ResumeReason), Tools: observedTools(state.PendingCalls),

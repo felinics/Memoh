@@ -30,6 +30,12 @@ type DynamicEventRelayRequest struct {
 // DynamicEventRelayHandler processes one durable dynamic event intent.
 type DynamicEventRelayHandler func(ctx context.Context, req DynamicEventRelayRequest) error
 
+// TurnStopPayload records only the outcome at closure, never model or tool data.
+type TurnStopPayload struct {
+	Status    string    `json:"status"`
+	StoppedAt time.Time `json:"stopped_at"`
+}
+
 // AskAnsweredEventPayload is the sanitized public payload published to pending_events
 // for canonical ask:<session_id>:<ask_id>:answered (revision 0) and
 // ask:<session_id>:<revert_clock>:<ask_id>:answered (positive revision) dynamic events.

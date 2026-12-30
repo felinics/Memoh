@@ -401,7 +401,7 @@ func (r *Request) validEventAwait(inv *clikit.Invocation) bool {
 	if r.Path != EventAwait {
 		return true
 	}
-	if r.Timeout == nil || *r.Timeout < 1 || *r.Timeout > maxAwaitTimeoutSeconds {
+	if (r.Timeout == nil && len(r.Events) == 0) || (r.Timeout != nil && (*r.Timeout < 1 || *r.Timeout > maxAwaitTimeoutSeconds)) {
 		return false
 	}
 	if len(r.Events) > maxAwaitEvents {
@@ -430,6 +430,8 @@ func validCanonicalEventID(raw string) bool {
 
 func validCanonicalEventParts(parts []string) bool {
 	switch len(parts) {
+	case 7:
+		return validTurnStopParts(parts)
 	case 3:
 		if parts[0] == "terminal" && parts[2] == "exited" {
 			return parts[1] != ""
@@ -440,6 +442,12 @@ func validCanonicalEventParts(parts []string) bool {
 	default:
 		return false
 	}
+}
+
+func validTurnStopParts(parts []string) bool {
+	return parts[0] == sessionFlag && isAgentSessionID(parts[1]) && parts[2] == "turn" &&
+		isCanonicalPositiveInt(parts[3]) && (parts[4] == "0" || isCanonicalPositiveInt(parts[4])) &&
+		isCanonicalPositiveInt(parts[5]) && parts[6] == "stopped"
 }
 
 func validAskEventParts(parts []string) bool {

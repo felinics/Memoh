@@ -277,7 +277,14 @@ func configureTurns(m *Module, deps Dependencies) (*store.TurnStore, domain.Wake
 
 func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *store.TurnStore, enqueue domain.WakeupHandler) {
 	mediaStore := media.NewStore(deps.MediaStorage)
+	var customerEvents *eventbus.AgentEventBus
+	if deps.AgentEventsPool != nil {
+		customerEvents = eventbus.New(deps.AgentEventsPool, store.NewEventStore(), nil, eventbus.Config{
+			Logger: deps.Logger, Now: deps.Now, AcceptNewDynamicWaits: deps.AcceptNewDynamicWaits,
+		})
+	}
 	op := operator.New(deps.TenantTx, st, turns, enqueue, deps.Logger).
+		WithEventAwait(customerEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now).
 		WithCursorSealer(deps.CursorSealer).
 		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
 		WithMemberWorkspaceBindingCheck(deps.CheckMemberWorkspaceBinding).

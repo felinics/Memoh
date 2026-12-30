@@ -2407,8 +2407,13 @@ type ConversationState struct {
 	ParentConversationId string `protobuf:"bytes,20,opt,name=parent_conversation_id,json=parentConversationId,proto3" json:"parent_conversation_id,omitempty"`
 	RootConversationId   string `protobuf:"bytes,21,opt,name=root_conversation_id,json=rootConversationId,proto3" json:"root_conversation_id,omitempty"`
 	Title                string `protobuf:"bytes,22,opt,name=title,proto3" json:"title,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Opaque addresses bound to the persisted turn, independent of queued inputs.
+	CurrentTurnStoppedEventId string `protobuf:"bytes,23,opt,name=current_turn_stopped_event_id,json=currentTurnStoppedEventId,proto3" json:"current_turn_stopped_event_id,omitempty"`
+	LastTurnStoppedEventId    string `protobuf:"bytes,24,opt,name=last_turn_stopped_event_id,json=lastTurnStoppedEventId,proto3" json:"last_turn_stopped_event_id,omitempty"`
+	NextTurnStoppedEventId    string `protobuf:"bytes,25,opt,name=next_turn_stopped_event_id,json=nextTurnStoppedEventId,proto3" json:"next_turn_stopped_event_id,omitempty"`
+	CompletionEventId         string `protobuf:"bytes,26,opt,name=completion_event_id,json=completionEventId,proto3" json:"completion_event_id,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *ConversationState) Reset() {
@@ -2591,6 +2596,34 @@ func (x *ConversationState) GetRootConversationId() string {
 func (x *ConversationState) GetTitle() string {
 	if x != nil {
 		return x.Title
+	}
+	return ""
+}
+
+func (x *ConversationState) GetCurrentTurnStoppedEventId() string {
+	if x != nil {
+		return x.CurrentTurnStoppedEventId
+	}
+	return ""
+}
+
+func (x *ConversationState) GetLastTurnStoppedEventId() string {
+	if x != nil {
+		return x.LastTurnStoppedEventId
+	}
+	return ""
+}
+
+func (x *ConversationState) GetNextTurnStoppedEventId() string {
+	if x != nil {
+		return x.NextTurnStoppedEventId
+	}
+	return ""
+}
+
+func (x *ConversationState) GetCompletionEventId() string {
+	if x != nil {
+		return x.CompletionEventId
 	}
 	return ""
 }
@@ -5047,7 +5080,7 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\tunchanged\x18\t \x01(\bR\tunchanged\x120\n" +
 	"\x14recorded_message_ids\x18\x12 \x03(\tR\x12recordedMessageIds\x12D\n" +
 	"\fpending_asks\x18\x14 \x03(\v2!.memoh.agentsession.v1.PendingAskR\vpendingAsksJ\x04\b\x01\x10\x05J\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\n" +
-	"\x10\x12R\tquestions\"\xc4\a\n" +
+	"\x10\x12R\tquestions\"\xae\t\n" +
 	"\x11ConversationState\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12 \n" +
 	"\vinitialized\x18\x02 \x01(\bR\vinitialized\x12!\n" +
@@ -5074,7 +5107,11 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fsession_type\x18\x13 \x01(\tR\vsessionType\x124\n" +
 	"\x16parent_conversation_id\x18\x14 \x01(\tR\x14parentConversationId\x120\n" +
 	"\x14root_conversation_id\x18\x15 \x01(\tR\x12rootConversationId\x12\x14\n" +
-	"\x05title\x18\x16 \x01(\tR\x05title\"\x96\x01\n" +
+	"\x05title\x18\x16 \x01(\tR\x05title\x12@\n" +
+	"\x1dcurrent_turn_stopped_event_id\x18\x17 \x01(\tR\x19currentTurnStoppedEventId\x12:\n" +
+	"\x1alast_turn_stopped_event_id\x18\x18 \x01(\tR\x16lastTurnStoppedEventId\x12:\n" +
+	"\x1anext_turn_stopped_event_id\x18\x19 \x01(\tR\x16nextTurnStoppedEventId\x12.\n" +
+	"\x13completion_event_id\x18\x1a \x01(\tR\x11completionEventId\"\x96\x01\n" +
 	"\fObservedTool\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x12\n" +

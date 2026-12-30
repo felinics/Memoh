@@ -24,6 +24,7 @@ import (
 )
 
 const (
+	awaitEventHit                 = "event"
 	managedEventAwaitPollInterval = 2 * time.Second
 	// A lagging completion event usually catches up within a relay pass, and no signal announces it.
 	managedEventRetryInterval   = 200 * time.Millisecond
@@ -48,11 +49,14 @@ type managedAwait struct {
 	key               store.TurnKey
 	waitKey           domain.EventWaitKey
 	eventIDs          []string
+	busIDs            []string
+	parsedEvents      []eventbuspub.DynamicEventID
 	timeoutSec        int64
 	deadline          time.Time
 	message           string
 	registered        bool
 	attemptedRegister bool
+	inspect           func(context.Context) (managedEventAwaitReceipt, error)
 	// An admitted wait keeps its original queue cutoff across polls.
 	watermarks eventbus.CompletionWatermarks
 }
@@ -70,13 +74,27 @@ func (s *Operator) managedEventAwait(
 	if authErr := s.authorizeManagedEventAwait(ctx, caller.TenantID, view.session.ID, parsedEvents); authErr != nil {
 		return nil, authErr
 	}
+	if receipt, stopErr := s.inspectStops(ctx, caller.TenantID, parsedEvents, eventIDs, req.Message); stopErr != nil {
+		return nil, stopErr
+	} else if receipt.Status != "" {
+		return json.Marshal(receipt)
+	}
 	wait := managedAwait{
 		key: store.TurnKey{TenantID: caller.TenantID, SessionID: view.session.ID},
 		waitKey: domain.EventWaitKey{
 			TenantID: caller.TenantID, SessionID: view.session.ID, InstanceID: domain.NewManagedAwaitInstanceID(),
 		},
-		eventIDs: eventIDs, timeoutSec: timeoutSec, message: strings.TrimSpace(req.Message),
-		deadline: s.currentTime().UTC().Add(time.Duration(timeoutSec) * time.Second),
+		eventIDs: eventIDs, busIDs: nonTurnIDs(parsedEvents), parsedEvents: parsedEvents,
+		timeoutSec: timeoutSec, message: strings.TrimSpace(req.Message),
+		inspect: func(checkCtx context.Context) (managedEventAwaitReceipt, error) {
+			if _, checkErr := s.readManagedAsk(checkCtx, caller, nil, &view.session.RevertClock); checkErr != nil {
+				return managedEventAwaitReceipt{}, checkErr
+			}
+			return s.inspectStops(checkCtx, caller.TenantID, parsedEvents, eventIDs, req.Message)
+		},
+	}
+	if timeoutSec > 0 {
+		wait.deadline = s.currentTime().UTC().Add(time.Duration(timeoutSec) * time.Second)
 	}
 	ctrlSub, stateSub, err := s.subscribeManagedAwait(ctx, wait.key)
 	if err != nil {
@@ -86,8 +104,8 @@ func (s *Operator) managedEventAwait(
 	defer turncontrol.CloseSubscription(ctx, s.logger, stateSub)
 	defer func() {
 		// The listener sweep removes what a skipped or interrupted cleanup leaves behind.
-		if wait.registered || wait.attemptedRegister {
-			s.cleanupManagedAwaitListeners(ctx, wait.waitKey, eventIDs)
+		if (wait.registered || wait.attemptedRegister) && len(wait.busIDs) > 0 {
+			s.cleanupManagedAwaitListeners(ctx, wait.waitKey, wait.busIDs)
 		}
 	}()
 	return s.waitManagedEventLoop(ctx, &wait, ctrlSub, stateSub)
@@ -108,6 +126,9 @@ func managedProjectionBehindError() error {
 }
 
 func (s *Operator) managedRetryBackoff(deadline time.Time) time.Duration {
+	if deadline.IsZero() {
+		return managedEventRetryInterval
+	}
 	remaining := deadline.Sub(s.currentTime().UTC())
 	if remaining <= 0 {
 		return 0
@@ -118,11 +139,11 @@ func (s *Operator) managedRetryBackoff(deadline time.Time) time.Duration {
 // readManagedWatermarks reads the target queues and watermarks again on every attempt, because both
 // can move while the event projection catches up. It takes no row lock.
 func (s *Operator) readManagedWatermarks(ctx context.Context, wait *managedAwait) (eventbus.CompletionWatermarks, error) {
-	queues, err := eventbus.InspectCompletionQueues(ctx, s.turns, wait.key.TenantID, wait.eventIDs)
+	queues, err := eventbus.InspectCompletionQueues(ctx, s.turns, wait.key.TenantID, wait.busIDs)
 	if err != nil {
 		return eventbus.CompletionWatermarks{}, controlError(err)
 	}
-	marks, err := eventbus.ReadCompletionWatermarks(ctx, s.pool, s.managedCompletionStore(), wait.key.TenantID, wait.eventIDs, queues)
+	marks, err := eventbus.ReadCompletionWatermarks(ctx, s.pool, s.managedCompletionStore(), wait.key.TenantID, wait.busIDs, queues)
 	if err != nil {
 		return eventbus.CompletionWatermarks{}, err
 	}
@@ -168,7 +189,7 @@ func (s *Operator) readManagedAwait(ctx context.Context, wait *managedAwait) (do
 	if err != nil {
 		return domain.EventResolution{}, err
 	}
-	if marks.Ready() {
+	if !wait.deadline.IsZero() && marks.Ready() {
 		return s.resolveManagedEvents(ctx, wait, marks)
 	}
 	// A ready sibling takes precedence over a publication that may need a session lock.
@@ -190,13 +211,13 @@ func (s *Operator) resolveManagedEvents(ctx context.Context, wait *managedAwait,
 	var err error
 	if wait.registered {
 		res, err = s.events.InspectForTimeout(attempt, eventbus.InspectForTimeoutRequest{
-			Wait: wait.waitKey, EventIDs: wait.eventIDs,
+			Wait: wait.waitKey, EventIDs: wait.busIDs,
 			CompletionMinSeq: marks.MinSeq, CompletionAfterSeq: marks.AfterSeq,
 		})
 	} else {
 		wait.attemptedRegister = true
 		res, err = s.events.RegisterAndRead(attempt, eventbus.RegisterAndReadRequest{
-			Wait: wait.waitKey, EventIDs: wait.eventIDs,
+			Wait: wait.waitKey, EventIDs: wait.busIDs,
 			// Keep the listener through the final bounded inspection at the deadline.
 			TimeoutAt:        wait.deadline.Add(managedEventLastLookTimeout),
 			CompletionMinSeq: marks.MinSeq, CompletionAfterSeq: marks.AfterSeq,
@@ -206,7 +227,7 @@ func (s *Operator) resolveManagedEvents(ctx context.Context, wait *managedAwait,
 		}
 	}
 	err = managedEventReadError(attempt, err)
-	if !errors.Is(err, store.ErrProjectionBehind) || len(wait.eventIDs) == 1 || ctx.Err() != nil {
+	if !errors.Is(err, store.ErrProjectionBehind) || len(wait.busIDs) == 1 || ctx.Err() != nil {
 		return res, err
 	}
 	ready, readErr := s.inspectReadyEvents(ctx, wait, marks)
@@ -222,7 +243,7 @@ func (s *Operator) inspectReadyEvents(ctx context.Context, wait *managedAwait, m
 	ctx, cancel := context.WithTimeout(ctx, managedEventRetryInterval)
 	defer cancel()
 	behind := false
-	for i, id := range wait.eventIDs {
+	for i, id := range wait.busIDs {
 		// An open predecessor prevents a new registration. Existing
 		// listeners still need to check the committed sequence below it.
 		if marks.Blocked[id] {
@@ -233,7 +254,7 @@ func (s *Operator) inspectReadyEvents(ctx context.Context, wait *managedAwait, m
 			behind = true
 			continue
 		}
-		attempt, stop := managedEventAttempt(ctx, len(wait.eventIDs)-i)
+		attempt, stop := managedEventAttempt(ctx, len(wait.busIDs)-i)
 		res, err := s.events.InspectForTimeout(attempt, eventbus.InspectForTimeoutRequest{
 			Wait:               wait.waitKey,
 			EventIDs:           []string{id},
@@ -272,7 +293,7 @@ func (s *Operator) inspectManagedDeadline(ctx context.Context, wait *managedAwai
 	}
 	// Keep the original queue cutoff even after a sweep. An empty queue
 	// snapshot distinguishes an open answer from an unpublished close.
-	marks, err := eventbus.ReadCompletionWatermarks(ctx, s.pool, s.managedCompletionStore(), wait.key.TenantID, wait.eventIDs, map[string]store.TurnSnapshot{})
+	marks, err := eventbus.ReadCompletionWatermarks(ctx, s.pool, s.managedCompletionStore(), wait.key.TenantID, wait.busIDs, map[string]store.TurnSnapshot{})
 	if err != nil {
 		return domain.EventResolution{}, err
 	}
@@ -285,7 +306,11 @@ func (s *Operator) inspectManagedDeadline(ctx context.Context, wait *managedAwai
 }
 
 func parseManagedEventAwaitArgs(req op.ManagedRequest) (int64, []eventbuspub.DynamicEventID, []string, error) {
-	if req.Timeout == nil || *req.Timeout < domain.MinAwaitTimeoutSeconds || *req.Timeout > domain.MaxAwaitTimeoutSeconds {
+	var seconds int64
+	if req.Timeout != nil {
+		seconds = *req.Timeout
+	}
+	if (req.Timeout != nil || len(req.Events) == 0) && (seconds < domain.MinAwaitTimeoutSeconds || seconds > domain.MaxAwaitTimeoutSeconds) {
 		return 0, nil, nil, turncontrol.Invalid("timeout", apperr.ViolationMinValue, "timeout must be a positive integer in seconds")
 	}
 	if len(req.Events) > domain.MaxAwaitEventIDs {
@@ -313,7 +338,7 @@ func parseManagedEventAwaitArgs(req op.ManagedRequest) (int64, []eventbuspub.Dyn
 		parsed = append(parsed, id)
 		ids = append(ids, canon)
 	}
-	return *req.Timeout, parsed, ids, nil
+	return seconds, parsed, ids, nil
 }
 
 func (s *Operator) authorizeManagedEventAwait(
@@ -356,6 +381,15 @@ func (s *Operator) subscribeManagedAwait(ctx context.Context, key store.TurnKey)
 	return ctrlSub, stateSub, nil
 }
 
+func (s *Operator) managedWaitContext(ctx context.Context, deadline time.Time) (context.Context, time.Time, bool, context.CancelFunc) {
+	if deadline.IsZero() {
+		return ctx, time.Time{}, false, func() {}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, max(0, deadline.Sub(s.currentTime())))
+	expiry, _ := waitCtx.Deadline()
+	return waitCtx, expiry, true, cancel
+}
+
 // waitManagedEventLoop registers the wait and polls it until an event, an interruption or the deadline.
 // While the event projection lags, it retries with backoff instead of failing the command. Every read
 // before the deadline ends with it, even one that waits for a row lock.
@@ -363,9 +397,8 @@ func (s *Operator) waitManagedEventLoop(ctx context.Context, wait *managedAwait,
 	wake, errCh, stopPumps := startAwaitSignalPumps(ctx, ctrlSub, stateSub)
 	defer stopPumps()
 
-	waitCtx, cancel := context.WithTimeout(ctx, max(0, wait.deadline.Sub(s.currentTime())))
+	waitCtx, expiry, hasDeadline, cancel := s.managedWaitContext(ctx, wait.deadline)
 	defer cancel()
-	expiry, _ := waitCtx.Deadline()
 
 	retry := s.managedRetryBackoff(wait.deadline)
 	for {
@@ -377,7 +410,7 @@ func (s *Operator) waitManagedEventLoop(ctx context.Context, wait *managedAwait,
 			return json.Marshal(receipt)
 		}
 		// Redis sets the deadline on its connection, so a read can fail with it before waitCtx expires.
-		if !time.Now().Before(expiry) {
+		if hasDeadline && !time.Now().Before(expiry) {
 			return s.finishManagedAwait(ctx, wait)
 		}
 		lagging := errors.Is(err, store.ErrProjectionBehind)
@@ -390,7 +423,10 @@ func (s *Operator) waitManagedEventLoop(ctx context.Context, wait *managedAwait,
 		}
 		select {
 		case <-waitCtx.Done():
-			return s.finishManagedAwait(ctx, wait)
+			if hasDeadline && ctx.Err() == nil {
+				return s.finishManagedAwait(ctx, wait)
+			}
+			return nil, ctx.Err()
 		case subErr := <-errCh:
 			return nil, controlError(subErr)
 		case <-wake:
@@ -404,9 +440,17 @@ func (s *Operator) waitManagedEventLoop(ctx context.Context, wait *managedAwait,
 func (s *Operator) finishManagedAwait(ctx context.Context, wait *managedAwait) ([]byte, error) {
 	look, cancel := context.WithTimeout(ctx, managedEventLastLookTimeout)
 	defer cancel()
+	if receipt, ready, inspectErr := s.inspectManagedStops(look, wait); inspectErr != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, inspectErr
+	} else if ready {
+		return json.Marshal(receipt)
+	}
 	var res domain.EventResolution
 	var err error
-	if len(wait.eventIDs) > 0 {
+	if len(wait.busIDs) > 0 {
 		res, err = s.inspectManagedDeadline(look, wait)
 	}
 	if ctx.Err() != nil {
@@ -436,9 +480,12 @@ func (s *Operator) finishManagedAwait(ctx context.Context, wait *managedAwait) (
 // pollManagedAwait checks for an interruption even when it returns store.ErrProjectionBehind, unless
 // ctx has already ended.
 func (s *Operator) pollManagedAwait(ctx context.Context, wait *managedAwait) (managedEventAwaitReceipt, bool, error) {
+	if receipt, ready, err := s.inspectManagedStops(ctx, wait); err != nil || ready {
+		return receipt, ready, err
+	}
 	var res domain.EventResolution
 	var lag error
-	if len(wait.eventIDs) > 0 {
+	if len(wait.busIDs) > 0 {
 		res, lag = s.readManagedAwait(ctx, wait)
 		if lag != nil && (ctx.Err() != nil || !errors.Is(lag, store.ErrProjectionBehind)) {
 			return managedEventAwaitReceipt{}, false, lag
@@ -451,10 +498,23 @@ func (s *Operator) pollManagedAwait(ctx context.Context, wait *managedAwait) (ma
 	return managedEventAwaitReceipt{}, false, lag
 }
 
+func (s *Operator) inspectManagedStops(ctx context.Context, wait *managedAwait) (managedEventAwaitReceipt, bool, error) {
+	var (
+		receipt managedEventAwaitReceipt
+		err     error
+	)
+	if wait.inspect != nil {
+		receipt, err = wait.inspect(ctx)
+	} else {
+		receipt, err = s.inspectStops(ctx, wait.key.TenantID, wait.parsedEvents, wait.eventIDs, wait.message)
+	}
+	return receipt, err == nil && receipt.Status != "", err
+}
+
 // managedAwaitOutcome prefers an event over an interruption.
 func (s *Operator) managedAwaitOutcome(ctx context.Context, wait *managedAwait, res domain.EventResolution) (managedEventAwaitReceipt, bool, error) {
 	if res.Occurred && res.Event != nil {
-		receipt := s.managedAwaitReceipt(wait, "event")
+		receipt := s.managedAwaitReceipt(wait, awaitEventHit)
 		receipt.EventID, receipt.OccurredAt, receipt.Payload = res.Event.EventID, res.Event.OccurredAt, res.Event.Payload
 		return receipt, true, nil
 	}

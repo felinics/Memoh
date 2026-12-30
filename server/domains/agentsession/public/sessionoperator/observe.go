@@ -54,6 +54,8 @@ type HistoryHead struct {
 type Observation struct {
 	// Receipt is present on a rewind response, not on live observations.
 	Receipt *ControlReceipt
+	// TurnEvents describes the persisted turn before queue activity is merged.
+	TurnEvents TurnEvents
 	// HistoryHead identifies the committed history underlying this snapshot.
 	HistoryHead
 	// ConversationID is the customer-scoped conversation UUID.

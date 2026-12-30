@@ -607,12 +607,17 @@ func (s *Store) StopTurnWithPendingLocked(ctx context.Context, tx db.Tx, locked 
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to stop agent turn")
 	}
 	stopped := sessionFromModel(row, locked.HeadCommitIndex, locked.MainTrackCommitIndex)
-	// Read CompletionResetPending from RETURNING so terminals appended after locking
-	// inside the same transaction are never missed.
-	if !locked.TurnOpen || !s.ResetsCompletion(stopped) {
+	if !locked.TurnOpen {
 		return stopped, nil
 	}
-	if err := s.settleClosedCompletionLocked(ctx, tx, &stopped, resolvedNow); err != nil {
+	// Read CompletionResetPending from RETURNING so terminals appended after locking
+	// inside the same transaction are never missed.
+	if s.ResetsCompletion(stopped) {
+		if err := s.settleClosedCompletionLocked(ctx, tx, &stopped, resolvedNow); err != nil {
+			return domain.Session{}, err
+		}
+	}
+	if err := s.recordTurnStop(ctx, tx, locked.TenantID, locked.ID); err != nil {
 		return domain.Session{}, err
 	}
 	return stopped, nil
@@ -646,6 +651,11 @@ func (s *Store) AppendCommitGroup(ctx context.Context, tx db.Tx, params AppendCo
 	}
 	if err := s.finalizeAppendedGroupTx(ctx, tx, params, res, eff, needCloseSettle, sessionForNotif, loadedHierarchy); err != nil {
 		return AppendCommitGroupResult{}, err
+	}
+	if params.CloseTurn && !res.AlreadyCommitted {
+		if err := s.recordTurnStop(ctx, tx, params.TenantID, params.SessionID); err != nil {
+			return AppendCommitGroupResult{}, err
+		}
 	}
 	return res, nil
 }

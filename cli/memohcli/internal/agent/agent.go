@@ -322,6 +322,10 @@ func statusCommand(rt *runtime.Runtime) *clikit.Command {
 				{Key: "revert_clock", Value: strconv.FormatInt(st.GetRevertClock(), 10)},
 				{Key: "head_commit_index", Value: strconv.FormatInt(st.GetHeadCommitIndex(), 10)},
 				{Key: "turn_open", Value: strconv.FormatBool(st.GetTurnOpen())},
+				{Key: "current_turn_stopped_event_id", Value: st.GetCurrentTurnStoppedEventId()},
+				{Key: "last_turn_stopped_event_id", Value: st.GetLastTurnStoppedEventId()},
+				{Key: "next_turn_stopped_event_id", Value: st.GetNextTurnStoppedEventId()},
+				{Key: "completion_event_id", Value: st.GetCompletionEventId()},
 				{Key: "outcome", Value: st.GetOutcome().String()},
 			}
 			// Only session status takes an argument. Agent status keeps its released fields.

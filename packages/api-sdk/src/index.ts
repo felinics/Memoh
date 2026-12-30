@@ -667,6 +667,8 @@ export {
 
 export {
   AgentObservationService,
+  AwaitEventRequestSchema,
+  AwaitEventResponseSchema,
   ConversationIndexItemSchema,
   ConversationRangeSchema,
   ConversationRecordSchema,
@@ -688,6 +690,8 @@ export {
   ObserveResponseSchema,
   QuerySessionSQLRequestSchema,
   QuerySessionSQLResponseSchema,
+  type AwaitEventRequest,
+  type AwaitEventResponse,
   type ConversationIndexItem,
   type ConversationRange,
   type ConversationRecord,

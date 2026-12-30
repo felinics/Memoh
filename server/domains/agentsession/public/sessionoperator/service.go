@@ -53,6 +53,8 @@ type Service interface {
 // Observer binds a customer's directory and conversation reads to the original
 // tenant and actor. Each call needs its own matching authenticated context.
 type Observer interface {
+	// AwaitEvent performs a bounded, read-only poll without admitting work.
+	AwaitEvent(ctx context.Context, conversation string, events []string, timeout *int64) (EventPoll, error)
 	// SessionSQL returns the public query model or a bounded JSON query receipt.
 	SessionSQL(ctx context.Context, schema bool, query string) ([]byte, error)
 	// ListConversations pages through this customer's conversations using an opaque token.

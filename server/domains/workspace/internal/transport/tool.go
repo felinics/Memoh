@@ -88,13 +88,16 @@ func (h *Handler) Run(ctx context.Context, req *workspacev1.RunRequest) (*worksp
 		return toRunResponse(toolcli.InputTooLarge()), nil
 	}
 	timeout := toolipc.Timeout
-	if toolcli.IsAskWait(req.GetArgs()) || toolcli.IsEventAwait(req.GetArgs()) {
+	if toolcli.IsAskWait(req.GetArgs()) {
 		timeout = toolipc.AskWaitTimeout
 	} else if toolcli.IsMCPNetwork(req.GetArgs()) {
 		timeout = toolipc.MCPTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if !toolcli.IsEventAwait(req.GetArgs()) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	access, err := h.toolAccess(ctx, tenantID, wsID, execID)
 	if err != nil {
 		return nil, mapToolAuthError(err)

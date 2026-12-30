@@ -37,9 +37,10 @@ var errAwaitNotDue = errors.New("chat: pending wait is not due yet")
 type eventsReadError struct{ error }
 
 type pendingWait struct {
-	call  domain.PendingToolCall
-	meta  domain.AwaitMeta
-	event *domain.DynamicEvent
+	call        domain.PendingToolCall
+	meta        domain.AwaitMeta
+	event       *domain.DynamicEvent
+	unavailable string
 	// A target without a safe registration cutoff cannot prove a timeout.
 	deferred bool
 }
@@ -116,7 +117,7 @@ func (t *turn) resolveAwaits(ctx context.Context, calls []domain.PendingToolCall
 		}
 		return nil, err
 	}
-	if ctrl != nil && ctrl.EventReady != nil && waits[targetIndex].event == nil {
+	if ctrl != nil && ctrl.EventReady != nil && waits[targetIndex].event == nil && waits[targetIndex].unavailable == "" {
 		return nil, nil
 	}
 	decisions := resolveWaitResults(waits, targetIndex, now)
@@ -211,7 +212,7 @@ func isAwaitToolError(err error) bool {
 }
 
 func resolveWaitResults(waits []pendingWait, targetIndex int, inspectedAt time.Time) []waitDecision {
-	hit := slices.ContainsFunc(waits, func(w pendingWait) bool { return w.event != nil })
+	hit := slices.ContainsFunc(waits, func(w pendingWait) bool { return w.event != nil || w.unavailable != "" })
 	decisions := make([]waitDecision, 0, len(waits))
 	for i := range waits {
 		w := waits[i]
@@ -220,6 +221,10 @@ func resolveWaitResults(waits []pendingWait, targetIndex int, inspectedAt time.T
 			ev       *domain.DynamicEvent
 		)
 		switch {
+		case w.unavailable != "":
+			resultAt = func(time.Time) domain.ToolResult {
+				return domain.AwaitStructuredErrorResult(w.unavailable, "events", "Turn stop unavailable.")
+			}
 		case w.event != nil:
 			evCopy := *w.event
 			ev = w.event
@@ -288,6 +293,12 @@ func (t *turn) readWaitEvents(ctx context.Context, waits []*pendingWait, ctrl *t
 			return marks, verifyErr
 		}
 	}
+	// Inspect before registration, including recovery and timeout delivery.
+	// Historical stops may still be in the primary relay outbox; an expired
+	// address must never create a fresh listener for a different turn.
+	if ready, inspectErr := t.inspectTurnStops(ctx, waits); inspectErr != nil || ready {
+		return marks, inspectErr
+	}
 	results, err := t.readWaitBatch(evCtx, waits, marks, ctrl == nil)
 	if ctx.Err() != nil {
 		return marks, ctx.Err()
@@ -312,6 +323,33 @@ func (t *turn) waitWatermarks(ctx context.Context, waits []*pendingWait, registe
 		}
 	}
 	return eventbus.ReadCompletionWatermarks(ctx, t.pool, t.store, t.session.TenantID, ids, queues)
+}
+
+func (t *turn) inspectTurnStops(ctx context.Context, waits []*pendingWait) (bool, error) {
+	ready := false
+	for _, w := range waits {
+		for _, raw := range w.meta.EventIDs {
+			id, err := eventbuspub.ParseDynamicEventID(raw)
+			if err != nil || id.Kind() != eventbuspub.KindTurnStopped {
+				continue
+			}
+			stop, err := t.events.InspectTurnStop(ctx, t.pool, t.store, t.session.TenantID, id)
+			if err != nil {
+				return false, eventsReadError{err}
+			}
+			if stop.Status == "" {
+				continue
+			}
+			if stop.Event.Occurred() {
+				w.event = &stop.Event
+			} else {
+				w.unavailable = stop.Status
+			}
+			ready = true
+			break
+		}
+	}
+	return ready, nil
 }
 
 // Validate the exact delivery, not the winner: another target may have higher

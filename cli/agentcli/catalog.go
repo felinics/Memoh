@@ -220,7 +220,7 @@ func catalog() []command {
 	toPart := clikit.FlagSpec{Name: toPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
-	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Required: true}
+	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Description: "Positive seconds; required without --event"}
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	return slices.Concat([]command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},

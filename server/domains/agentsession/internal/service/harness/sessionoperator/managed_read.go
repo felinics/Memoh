@@ -324,42 +324,48 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 	}
 	return json.Marshal(struct {
 		managedHead
-		Now                  time.Time             `json:"now"`
-		ConversationID       string                `json:"conversation_id,omitzero"`
-		Title                string                `json:"title,omitzero"`
-		SessionType          string                `json:"session_type,omitzero"`
-		ParentConversationID string                `json:"parent_conversation_id,omitzero"`
-		RootConversationID   string                `json:"root_conversation_id,omitzero"`
-		CompletionEventID    string                `json:"completion_event_id,omitzero"`
-		TurnClock            int64                 `json:"turn_clock"`
-		TurnOpen             bool                  `json:"turn_open"`
-		Stage                op.Stage              `json:"stage"`
-		Phase                string                `json:"phase,omitzero"`
-		ActiveMessageID      string                `json:"active_message_id,omitzero"`
-		PendingCount         int                   `json:"pending_count"`
-		PendingToolCount     int                   `json:"pending_tool_count"`
-		RecordedMessageIDs   []string              `json:"recorded_message_ids"`
-		Config               *managedSettings      `json:"config,omitzero"`
-		ContextWindow        *managedContextWindow `json:"context_window,omitzero"`
+		Now                       time.Time             `json:"now"`
+		ConversationID            string                `json:"conversation_id,omitzero"`
+		Title                     string                `json:"title,omitzero"`
+		SessionType               string                `json:"session_type,omitzero"`
+		ParentConversationID      string                `json:"parent_conversation_id,omitzero"`
+		RootConversationID        string                `json:"root_conversation_id,omitzero"`
+		CompletionEventID         string                `json:"completion_event_id,omitzero"`
+		CurrentTurnStoppedEventID string                `json:"current_turn_stopped_event_id,omitzero"`
+		LastTurnStoppedEventID    string                `json:"last_turn_stopped_event_id,omitzero"`
+		NextTurnStoppedEventID    string                `json:"next_turn_stopped_event_id,omitzero"`
+		TurnClock                 int64                 `json:"turn_clock"`
+		TurnOpen                  bool                  `json:"turn_open"`
+		Stage                     op.Stage              `json:"stage"`
+		Phase                     string                `json:"phase,omitzero"`
+		ActiveMessageID           string                `json:"active_message_id,omitzero"`
+		PendingCount              int                   `json:"pending_count"`
+		PendingToolCount          int                   `json:"pending_tool_count"`
+		RecordedMessageIDs        []string              `json:"recorded_message_ids"`
+		Config                    *managedSettings      `json:"config,omitzero"`
+		ContextWindow             *managedContextWindow `json:"context_window,omitzero"`
 	}{
-		managedHead:          managedHead(state.HistoryHead),
-		Now:                  time.Now().UTC(),
-		ConversationID:       state.ConversationID,
-		Title:                state.Title,
-		SessionType:          state.SessionType,
-		ParentConversationID: state.ParentConversationID,
-		RootConversationID:   state.RootConversationID,
-		CompletionEventID:    completionEventID,
-		TurnClock:            state.TurnClock,
-		TurnOpen:             state.TurnOpen,
-		Stage:                state.Stage,
-		Phase:                state.Phase,
-		ActiveMessageID:      turnview.CustomerMessageID(state.ActiveMessageID),
-		PendingCount:         len(state.Pending),
-		PendingToolCount:     len(state.Tools),
-		RecordedMessageIDs:   recorded,
-		Config:               managedSettingsView(state.Settings),
-		ContextWindow:        managedContextWindowView(state.LatestUsage, fallbackWindow),
+		managedHead:               managedHead(state.HistoryHead),
+		Now:                       time.Now().UTC(),
+		ConversationID:            state.ConversationID,
+		Title:                     state.Title,
+		SessionType:               state.SessionType,
+		ParentConversationID:      state.ParentConversationID,
+		RootConversationID:        state.RootConversationID,
+		CompletionEventID:         completionEventID,
+		CurrentTurnStoppedEventID: state.TurnEvents.Current,
+		LastTurnStoppedEventID:    state.TurnEvents.Last,
+		NextTurnStoppedEventID:    state.TurnEvents.Next,
+		TurnClock:                 state.TurnClock,
+		TurnOpen:                  state.TurnOpen,
+		Stage:                     state.Stage,
+		Phase:                     state.Phase,
+		ActiveMessageID:           turnview.CustomerMessageID(state.ActiveMessageID),
+		PendingCount:              len(state.Pending),
+		PendingToolCount:          len(state.Tools),
+		RecordedMessageIDs:        recorded,
+		Config:                    managedSettingsView(state.Settings),
+		ContextWindow:             managedContextWindowView(state.LatestUsage, fallbackWindow),
 	})
 }
 

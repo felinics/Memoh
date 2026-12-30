@@ -218,12 +218,33 @@ func toControlReceipt(r *sessionoperator.ControlReceipt) *v1.ControlReceipt {
 	}
 }
 
+// AwaitEvent never takes a tenant, actor or execution credential from the request.
+func (h *ChatHandler) AwaitEvent(ctx context.Context, req *v1.AwaitEventRequest) (*v1.AwaitEventResponse, error) {
+	o, err := h.observer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := o.AwaitEvent(ctx, req.GetConversationId(), req.GetEvents(), req.TimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	response := &v1.AwaitEventResponse{Status: result.Status, EventId: result.EventID}
+	if result.OccurredAt != nil {
+		response.OccurredAt = timestamppb.New(*result.OccurredAt)
+	}
+	return response, nil
+}
+
 func toConversationState(view sessionoperator.Observation) *v1.ConversationState {
 	out := &v1.ConversationState{
 		ConversationId: view.ConversationID, Initialized: view.Initialized,
 		RevertClock: view.RevertClock, HeadCommitIndex: view.HeadCommitIndex,
 		TurnClock: view.TurnClock, TurnOpen: view.TurnOpen, CanAppend: view.CanAppend,
-		Stage: string(view.Stage), Phase: view.Phase, ActiveMessageId: view.ActiveMessageID,
+		CurrentTurnStoppedEventId: view.TurnEvents.Current,
+		LastTurnStoppedEventId:    view.TurnEvents.Last,
+		NextTurnStoppedEventId:    view.TurnEvents.Next,
+		CompletionEventId:         view.TurnEvents.Completion,
+		Stage:                     string(view.Stage), Phase: view.Phase, ActiveMessageId: view.ActiveMessageID,
 		ErrorCode: view.ErrorCode, FailureNotice: view.FailureNotice,
 		Outcome: toChatOutcome(view.Outcome), PendingTools: toObservedTools(view.Tools),
 		ResumeReason: string(view.ResumeReason), LatestUsage: toObservedUsage(view.LatestUsage),

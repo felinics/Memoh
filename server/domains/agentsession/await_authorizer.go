@@ -41,7 +41,7 @@ func (s *awaitAuthScope) checkEvent(ctx context.Context, field string, ev eventb
 	switch ev.Kind() {
 	case eventbuspub.KindAskAnswered:
 		return s.checkAskEvent(field, ev)
-	case eventbuspub.KindSessionCompleted:
+	case eventbuspub.KindSessionCompleted, eventbuspub.KindTurnStopped:
 		return s.checkCompletionEvent(ctx, field, ev)
 	case eventbuspub.KindTerminalExited:
 		return s.checkTerminalEvent(ctx, field, ev)

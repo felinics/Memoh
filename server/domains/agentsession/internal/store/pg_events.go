@@ -206,6 +206,22 @@ func decodeEvent(row eventssqlc.PendingEvent) (*lockedEvent, error) {
 	return &lockedEvent{PendingEvent: row, listeners: ls}, nil
 }
 
+// Session addresses are reserved. Only completion uses the sequenced protocol;
+// the internal relay publishes each canonical turn stop as a one-shot event.
+func validateSessionEvent(id string, allowCompletion bool) error {
+	if !strings.HasPrefix(id, "session:") {
+		return nil
+	}
+	ev, err := eventbuspub.ParseDynamicEventID(id)
+	if err != nil || (ev.Kind() != eventbuspub.KindTurnStopped && !ev.IsCompletion()) {
+		return apperr.Wrap(ErrCompletionProtocolViolation, apperr.KindPrecondition, public.CodeInvalidInput, "malformed session:* event_id")
+	}
+	if ev.IsCompletion() && !allowCompletion {
+		return apperr.Wrap(ErrCompletionProtocolViolation, apperr.KindPrecondition, public.CodeInvalidInput, "session completion requires OccurCompletion")
+	}
+	return nil
+}
+
 func prepareWaitBatch(waits []EventWaitParams, register bool) (eventssqlc.EnsurePendingEventsParams, error) {
 	var args eventssqlc.EnsurePendingEventsParams
 	keys := make(map[domain.EventWaitKey]bool, len(waits))
@@ -236,8 +252,8 @@ func prepareWaitBatch(waits []EventWaitParams, register bool) (eventssqlc.Ensure
 			}
 		}
 		for _, id := range w.EventIDs {
-			if strings.HasPrefix(id, "session:") && !domain.IsCompletionEventID(id) {
-				return args, apperr.Wrap(ErrCompletionProtocolViolation, apperr.KindPrecondition, public.CodeInvalidInput, "malformed session:* event_id")
+			if err = validateSessionEvent(id, true); err != nil {
+				return args, err
 			}
 			ids[id] = struct{}{}
 		}
@@ -452,8 +468,8 @@ func (s *EventStore) Occur(ctx context.Context, tx db.Tx, params OccurEventParam
 	if err != nil {
 		return OccurEventResult{}, err
 	}
-	if strings.HasPrefix(id, "session:") {
-		return OccurEventResult{}, apperr.Wrap(ErrCompletionProtocolViolation, apperr.KindPrecondition, public.CodeInvalidInput, "session addresses require OccurCompletion")
+	if err = validateSessionEvent(id, false); err != nil {
+		return OccurEventResult{}, err
 	}
 	payload, err := normalizePayload(params.Payload)
 	if err != nil {

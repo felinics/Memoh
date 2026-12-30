@@ -325,6 +325,11 @@ message ConversationState {
   string parent_conversation_id = 20;
   string root_conversation_id = 21;
   string title = 22;
+  // Opaque addresses bound to the persisted turn, independent of queued inputs.
+  string current_turn_stopped_event_id = 23;
+  string last_turn_stopped_event_id = 24;
+  string next_turn_stopped_event_id = 25;
+  string completion_event_id = 26;
 }
 
 // No arguments, dispatch tickets, event identifiers or result payloads.

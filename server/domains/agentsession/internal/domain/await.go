@@ -323,7 +323,7 @@ func DefaultAuthorizeAwaitEvent(session public.SessionID, ev eventbuspub.Dynamic
 		return newAwaitAuthError("", "Session is not authorized to watch another session's ask event.")
 	case eventbuspub.KindTerminalExited:
 		return newAwaitAuthError("", "Terminal exit event authorization requires a configured workspace ownership resolver.")
-	case eventbuspub.KindSessionCompleted:
+	case eventbuspub.KindSessionCompleted, eventbuspub.KindTurnStopped:
 		return newAwaitAuthError("", "Session completion event authorization requires an explicit session relationship.")
 	default:
 		return newAwaitAuthError("", "Unsupported dynamic event kind.")

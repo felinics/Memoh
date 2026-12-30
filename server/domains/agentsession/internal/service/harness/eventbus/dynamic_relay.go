@@ -235,7 +235,19 @@ func (r *DynamicEventRelay) loadIntent(ctx context.Context, tenantID uuid.UUID, 
 func (r *DynamicEventRelay) publishToBus(ctx context.Context, intent domain.DynamicEventIntent) error {
 	opCtx, cancel := context.WithTimeout(ctx, r.cfg.OpTimeout)
 	defer cancel()
+	var deadline time.Time
+	if intent.EventKind == eventbuspub.KindTurnStopped {
+		deadline = intent.CreatedAt.Add(r.bus.cfg.DefaultEventTTL)
+		now := time.Now()
+		if r.cfg.Now != nil {
+			now = r.cfg.Now()
+		}
+		if !deadline.After(now) {
+			return nil
+		}
+	}
 	_, err := r.bus.Occur(opCtx, OccurRequest{
+		Deadline: deadline,
 		TenantID: intent.TenantID,
 		EventID:  intent.EventID,
 		Payload:  intent.Payload,

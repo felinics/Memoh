@@ -67,6 +67,11 @@ func TestParseEventAwaitCommands(t *testing.T) {
 	evTerm := "terminal:exec_123:exited"
 	evAsk := "ask:" + sessID + ":1:answered"
 	evDone := "session:" + sessID + ":complete"
+	stop := "session:" + sessID + ":turn:123:0:5:stopped"
+	unbounded, err := Parse(t.Context(), []string{"event", "await", "--event", stop})
+	if err != nil || unbounded.Timeout != nil || !slices.Equal(unbounded.Events, []string{stop}) {
+		t.Fatalf("unbounded turn wait = (%+v, %v)", unbounded, err)
+	}
 
 	req, err := Parse(t.Context(), []string{
 		"event", "await",
@@ -89,6 +94,8 @@ func TestParseEventAwaitCommands(t *testing.T) {
 	for _, bad := range [][]string{
 		{"event", "await"},
 		{"event", "await", "--timeout", "0"},
+		{"event", "await", "--timeout", "0", "--event", stop},
+		{"event", "await", "--event", "session:" + sessID + ":turn:123:0:05:stopped"},
 		{"event", "await", "--timeout", "-1"},
 		{"event", "await", "--timeout", "10", "--event", "not:valid"},
 		{"event", "await", "--timeout", "10", "--event", "ask:" + sessID + ":0:answered"},

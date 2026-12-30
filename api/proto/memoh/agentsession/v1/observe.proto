@@ -73,6 +73,22 @@ message GetConversationStateResponse {
   ControlReceipt receipt = 2;
 }
 
+// Each call polls for a bounded interval. Repeat pending requests with the
+// original addresses. A timer without events requires a positive timeout.
+message AwaitEventRequest {
+  repeated string events = 1;
+  optional int64 timeout_seconds = 2;
+  // Required for execution and ask addresses.
+  string conversation_id = 3;
+}
+
+message AwaitEventResponse {
+  // pending, timeout, event, stopped, parked, completed, expired or not_found.
+  string status = 1;
+  string event_id = 2;
+  google.protobuf.Timestamp occurred_at = 3;
+}
+
 // Only explicitly public fields are projected. Private work, continuation and
 // diagnostic records carry position, category and timestamp only.
 message ConversationRecord {
@@ -199,6 +215,16 @@ message QuerySessionSQLResponse {
 
 service AgentObservationService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc AwaitEvent(AwaitEventRequest) returns (AwaitEventResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+    };
+  }
 
   rpc QuerySessionSQL(QuerySessionSQLRequest) returns (QuerySessionSQLResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;

@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/ask"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/auth"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/credential"
+	"github.com/felinics/memoh/v2/cli/memohcli/internal/event"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/inbox"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/mcp"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/provider"
@@ -85,6 +86,7 @@ func NewApp(opts ...Option) *clikit.App {
 		agent.NewCommand(rt),
 		session.NewCommand(rt),
 		ask.NewCommand(rt),
+		event.NewCommand(rt),
 		schedule.NewCommand(rt),
 		provider.NewCommand(rt),
 		acp.NewCommand(rt),

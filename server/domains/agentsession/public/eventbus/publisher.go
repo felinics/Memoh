@@ -53,7 +53,7 @@ type OccurResult struct {
 }
 
 // Validate checks that req targets a non-nil tenant, carries a valid external DynamicEventID
-// (explicitly rejecting internal KindSessionCompleted), and supplies a single valid non-null JSON payload.
+// excluding session completions and turn stops, and supplies a single valid non-null JSON payload.
 func (r OccurRequest) Validate() error {
 	if r.TenantID == uuid.Nil() {
 		return fmt.Errorf("%w: tenant_id must not be nil", ErrInvalidRequest)
@@ -61,7 +61,7 @@ func (r OccurRequest) Validate() error {
 	if err := r.EventID.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
 	}
-	if r.EventID.IsCompletion() {
+	if r.EventID.IsCompletion() || r.EventID.Kind() == KindTurnStopped {
 		return fmt.Errorf("%w: %s is managed by internal session lifecycle relay", ErrUnsupportedEventKind, r.EventID.Kind())
 	}
 	return validateJSONPayload(r.Payload)

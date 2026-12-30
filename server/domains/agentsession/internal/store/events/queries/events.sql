@@ -8,8 +8,8 @@ SELECT statement_timestamp()::timestamptz;
 INSERT INTO public.pending_events (tenant_id, event_id, completion_seq, deadline, payload, occurred_at, created_at, updated_at)
 SELECT
     sqlc.arg(tenant_id)::uuid, u.event_id,
-    CASE WHEN starts_with(u.event_id, 'session:') THEN 0 END,
-    CASE WHEN NOT starts_with(u.event_id, 'session:') THEN sqlc.narg(deadline)::timestamptz END,
+    CASE WHEN u.event_id LIKE 'session:%:complete' THEN 0 END,
+    CASE WHEN u.event_id NOT LIKE 'session:%:complete' THEN sqlc.narg(deadline)::timestamptz END,
     sqlc.narg(payload)::jsonb,
     CASE WHEN sqlc.narg(payload)::jsonb IS NOT NULL THEN sqlc.narg(now)::timestamptz END,
     COALESCE(sqlc.narg(now)::timestamptz, statement_timestamp()),

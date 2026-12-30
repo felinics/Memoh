@@ -25,6 +25,8 @@ const (
 	KindAskAnswered Kind = "ask_answered"
 	// KindSessionCompleted identifies a session lifecycle completion event ("session:<session_id>:complete").
 	KindSessionCompleted Kind = "session_completed"
+	// KindTurnStopped names an immutable turn closure, not a resettable completion.
+	KindTurnStopped Kind = "turn_stopped"
 
 	terminalPrefix = "terminal"
 	terminalAction = "exited"
@@ -48,6 +50,31 @@ type DynamicEventID struct {
 	terminalID  string
 	revertClock int64
 	askID       int64
+	turn        Turn
+}
+
+// Turn binds a clock to one session creation and history revision.
+type Turn struct {
+	// Generation is the session creation time in Unix microseconds.
+	Generation int64
+	// RevertClock identifies the history revision in which the turn runs.
+	RevertClock int64
+	// TurnClock identifies the exact turn to watch within that revision.
+	TurnClock int64
+}
+
+// TurnStopped constructs a single-use stop address. Generation is the
+// persisted session creation timestamp in Unix microseconds.
+func TurnStopped(session public.SessionID, turn Turn) (DynamicEventID, error) {
+	if session.IsZero() || turn.Generation <= 0 || turn.RevertClock < 0 || turn.TurnClock <= 0 {
+		return DynamicEventID{}, ErrInvalidEventID
+	}
+	return DynamicEventID{kind: KindTurnStopped, sessionID: session, turn: turn}, nil
+}
+
+// Turn returns the exact generation and clocks of a turn stop.
+func (id DynamicEventID) Turn() (Turn, bool) {
+	return id.turn, id.kind == KindTurnStopped
 }
 
 // TerminalExited constructs a canonical terminal exit event identifier ("terminal:<id>:exited").
@@ -165,10 +192,24 @@ func parseDynamicEventParts(parts []string) (DynamicEventID, error) {
 			return DynamicEventID{}, fmt.Errorf("%w: expected ask:<session_id>:[<revert_clock>:]<ask_id>:answered", ErrInvalidEventID)
 		}
 	case sessionPrefix:
+		if len(parts) == 7 && parts[2] == "turn" && parts[6] == "stopped" {
+			return parseTurnStoppedParts(parts)
+		}
 		return parseSessionCompletedParts(parts)
 	default:
 		return DynamicEventID{}, fmt.Errorf("%w: unsupported event prefix %q", ErrInvalidEventID, parts[0])
 	}
+}
+
+func parseTurnStoppedParts(parts []string) (DynamicEventID, error) {
+	session, err := public.ParseSessionID(parts[1])
+	generation, generationErr := strconv.ParseInt(parts[3], 10, 64)
+	revision, revisionErr := strconv.ParseInt(parts[4], 10, 64)
+	clock, clockErr := strconv.ParseInt(parts[5], 10, 64)
+	if err != nil || generationErr != nil || revisionErr != nil || clockErr != nil {
+		return DynamicEventID{}, ErrInvalidEventID
+	}
+	return TurnStopped(session, Turn{Generation: generation, RevertClock: revision, TurnClock: clock})
 }
 
 func parseSessionCompletedParts(parts []string) (DynamicEventID, error) {
@@ -197,9 +238,9 @@ func (id DynamicEventID) IsCompletion() bool {
 	return id.kind == KindSessionCompleted
 }
 
-// SessionID returns the target session identifier for KindAskAnswered and KindSessionCompleted events.
+// SessionID returns the target of a session-scoped event.
 func (id DynamicEventID) SessionID() (public.SessionID, bool) {
-	if (id.kind == KindAskAnswered || id.kind == KindSessionCompleted) && !id.sessionID.IsZero() {
+	if (id.kind == KindAskAnswered || id.kind == KindSessionCompleted || id.kind == KindTurnStopped) && !id.sessionID.IsZero() {
 		return id.sessionID, true
 	}
 	return public.SessionID{}, false
@@ -233,6 +274,8 @@ func (id DynamicEventID) AskID() (int64, bool) {
 // String formats id into its unique canonical string address, or returns "" for the zero value.
 func (id DynamicEventID) String() string {
 	switch id.kind {
+	case KindTurnStopped:
+		return fmt.Sprintf("session:%s:turn:%d:%d:%d:stopped", id.sessionID.String(), id.turn.Generation, id.turn.RevertClock, id.turn.TurnClock)
 	case KindTerminalExited:
 		if id.terminalID == "" {
 			return ""
@@ -259,6 +302,10 @@ func (id DynamicEventID) String() string {
 // Validate verifies that id is a fully formed, canonical, byte-bounded DynamicEventID.
 func (id DynamicEventID) Validate() error {
 	switch id.kind {
+	case KindTurnStopped:
+		if _, err := TurnStopped(id.sessionID, id.turn); err != nil {
+			return err
+		}
 	case KindTerminalExited:
 		if err := validateTerminalSegment(id.terminalID); err != nil {
 			return err
