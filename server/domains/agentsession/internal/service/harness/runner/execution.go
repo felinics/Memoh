@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -310,6 +311,9 @@ func (t *turn) finishWithoutOwnerTx(ctx context.Context, tx db.Tx, baseline stor
 		!t.session.TurnOpen && cancel.TargetScope == store.ScopeClient && cancel.TargetMessageID != "" {
 		_, err = t.store.ClaimSessionLeaseLocked(ctx, tx, locked.Session)
 		return err
+	}
+	if cancelled, startErr := t.tryCancelPendingSubagentStartLocked(ctx, tx, locked.Session, *cancel); cancelled || startErr != nil {
+		return startErr
 	}
 	state, err := turncontrol.StateAtHeadLocked(ctx, t.store, tx, locked.Session)
 	if err != nil {
@@ -691,8 +695,7 @@ func (t *turn) open(ctx context.Context, first turncontrol.Input, view store.Tur
 	}
 	err = t.pool.WithinTenantTx(ctx, t.lease.TenantID, nil, open)
 	if errors.Is(err, errParked) {
-		view, err = t.sealOpeningWait(ctx, view)
-		if err != nil {
+		if view, err = t.sealOpeningWait(ctx, view); err != nil {
 			return err
 		}
 		sealed = true
@@ -838,6 +841,8 @@ func (t *turn) resetOpenAttempt() {
 	t.outcome = ""
 	t.settledWaits = nil
 	t.knownState = nil
+	t.openingSubagentStart = nil
+	t.hasManagedSubagentStart = false
 	t.initialCommits = nil
 	t.completedSuccessAt = 0
 	t.closedInStep = false
@@ -855,6 +860,15 @@ func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input
 	if !first.MatchesManagedRevision(locked.Session.RevertClock) {
 		return t.handleOpenRejection(ctx, tx, locked.Session, view, baseline, turncontrol.Conflict(), rejected)
 	}
+	hasManagedStart, handled, startErr := t.checkSubagentStartForOpenLocked(ctx, tx, locked, first, view, baseline, rejected)
+	if handled || startErr != nil {
+		return startErr
+	}
+	t.hasManagedSubagentStart = hasManagedStart
+	return t.openCheckedLocked(ctx, tx, locked, first, view, baseline, state, tail, rejected, sealed)
+}
+
+func (t *turn) openCheckedLocked(ctx context.Context, tx db.Tx, locked store.LockedSession, first turncontrol.Input, view store.TurnSnapshot, baseline store.SessionBaseline, state domain.AgentState, tail streamTailInfo, rejected *error, sealed bool) error {
 	standalone := canSettleStandaloneWrite(locked.Session, first, view)
 	if standalone && view.Cancel != nil {
 		return t.appendSealedWrite(ctx, tx, *first.Command, view.Cancel, rejected)
@@ -880,6 +894,9 @@ func (t *turn) openLocked(ctx context.Context, tx db.Tx, first turncontrol.Input
 	}
 	if len(commits) != 0 {
 		return nil
+	}
+	if err = t.settleOpeningSubagentStartLocked(ctx, tx, t.session); err != nil {
+		return err
 	}
 	phase := turncontrol.ProjectPhase(state)
 	t.recovering = phase == turncontrol.PhaseToolPending || phase == turncontrol.PhaseNeedsResume
@@ -971,6 +988,11 @@ func (t *turn) finalizeOpenLocked(
 		}
 		t.session.HeadCommitIndex, t.session.MainTrackCommitIndex = index, index
 	}
+	if hasInput {
+		if err = t.settleOpeningSubagentStartLocked(ctx, tx, t.session); err != nil {
+			return err
+		}
+	}
 	switch {
 	case hasInput && state.Stage == domain.StateStageToolPending:
 		// The remaining ordinary calls take precedence over the trailing Steer.
@@ -1021,6 +1043,7 @@ func (t *turn) createFirstTurn(ctx context.Context, first turncontrol.Input, vie
 		TenantID:       key.TenantID,
 		ActorID:        &first.Actor,
 		ConversationID: &first.Conversation,
+		Title:          strings.TrimSpace(first.InitialTitle),
 	}
 	commits := statemachine.InputCommits(t.messageID, first.Text, first.ExecutionID, first.Attachments, first.Settings)
 	return t.pool.WithinTenantTx(ctx, key.TenantID, nil, func(ctx context.Context, tx db.Tx) error {
@@ -1059,6 +1082,19 @@ func (t *turn) handleOpenRejection(
 ) error {
 	if t.lease.Token == "" || !baseline.Exists || current.TurnOpen || view.MessageID != "" || rejectionCode(cause) == "" {
 		return cause
+	}
+	if t.openingSubagentStart != nil {
+		code := rejectionCode(cause)
+		failure := domain.CompletedFailurePayload{
+			Kind:        domain.FailureKindFailed,
+			AbortReason: domain.AbortReasonFailed,
+			Message:     "Subagent opening task rejected: " + code,
+		}
+		if failErr := t.failPendingSubagentStartLocked(ctx, tx, current, *t.openingSubagentStart, code, failure); failErr != nil {
+			return failErr
+		}
+		*rejected = cause
+		return nil
 	}
 	if _, claimErr := t.store.ClaimSessionLeaseLocked(ctx, tx, current); claimErr != nil {
 		return claimErr
@@ -1356,8 +1392,8 @@ func (t *turn) checkQueuedMessage(ctx context.Context, r db.Reader, first turnco
 		return nil
 	}
 	// A new child already has a settings commit but no previous turn to complete.
-	if isInitialChildInput(current) {
-		return turncontrol.CheckTargetLocked(ctx, t.store, r, current)
+	if handled, checkErr := t.checkQueuedChildInput(ctx, r, current, t.hasManagedSubagentStart); handled || checkErr != nil {
+		return checkErr
 	}
 	// A closed turn can retain an old wait even without a live queue owner.
 	// The pending snapshot takes precedence and is settled before inference.

@@ -1,12 +1,13 @@
 package sessionoperator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 	"uuid"
 
@@ -57,16 +58,50 @@ func (s *Operator) spawnSubagentCore(
 	req op.SpawnSubagentRequest,
 	customerPrincipal bool,
 ) (op.SpawnSubagentResponse, error) {
-	if err := validateSubagentSpawnRequest(&req, parentConv); err != nil {
+	if err := validateSubagentSpawnInput(&req, parentConv); err != nil {
 		return op.SpawnSubagentResponse{}, err
+	}
+	requestID, _ := uuid.Parse(req.MessageID)
+	intentDigest, err := computeSubagentStartIntentDigest(req, req.ACPConfigOverrides)
+	if err != nil {
+		return op.SpawnSubagentResponse{}, err
+	}
+	existing, rootConvID, found, err := s.lookupExistingSubagentStart(ctx, tenant, parent, parentConv, requestID, intentDigest)
+	if err != nil {
+		return op.SpawnSubagentResponse{}, controlError(err)
+	}
+	if found {
+		if existing.State == store.SubagentStartStatePending {
+			s.admitChildFastPath(ctx, existing)
+		}
+		return subagentSpawnResponse(parentConv, rootConvID, existing), nil
+	}
+	return s.spawnNewSubagent(ctx, tenant, actor, parent, parentConv, req, requestID, intentDigest, customerPrincipal)
+}
+
+func (s *Operator) spawnNewSubagent(
+	ctx context.Context,
+	tenant, actor uuid.UUID,
+	parent domain.Session,
+	parentConv uuid.UUID,
+	req op.SpawnSubagentRequest,
+	requestID uuid.UUID,
+	intentDigest [32]byte,
+	customerPrincipal bool,
+) (op.SpawnSubagentResponse, error) {
+	if req.ConversationID == "" {
+		req.ConversationID = uuid.NewV7().String()
 	}
 	childConv, _ := uuid.Parse(req.ConversationID)
 	childSessionID, err := turncontrol.SessionID(tenant, actor, childConv.String())
 	if err != nil {
 		return op.SpawnSubagentResponse{}, err
 	}
-	settings, wsID, err := s.resolveSubagentSettings(ctx, tenant, parent, req)
+	parentSettings, targetProvider, settings, wsID, err := s.resolveSubagentSettings(ctx, tenant, actor, parent, req)
 	if err != nil {
+		return op.SpawnSubagentResponse{}, err
+	}
+	if err = turncontrol.CheckSubagentWorkspaceBinding(parentSettings.Cwd, settings.Cwd); err != nil {
 		return op.SpawnSubagentResponse{}, err
 	}
 	if !wsID.IsZero() {
@@ -74,56 +109,20 @@ func (s *Operator) spawnSubagentCore(
 			return op.SpawnSubagentResponse{}, err
 		}
 	}
-	rootSessionID := parent.ID
-	rootConvID := parentConv
-	if parent.RootSessionID != nil && !parent.RootSessionID.IsZero() {
-		rootSessionID = *parent.RootSessionID
-		var h store.SessionHierarchy
-		if hErr := db.SingleTenantRead(ctx, s.pool, tenant, func(rCtx context.Context, r db.Reader) error {
-			var readErr error
-			h, readErr = s.store.GetSessionHierarchy(rCtx, r, tenant, parent.ID)
-			return readErr
-		}); hErr == nil && h.RootConversationID != nil {
-			rootConvID = *h.RootConversationID
-		}
-	}
-	if err = s.createChild(ctx, tenant, actor, parent, childConv, childSessionID, rootSessionID, settings, req); err != nil {
-		return op.SpawnSubagentResponse{}, controlError(err)
-	}
-	return s.admitChild(ctx, tenant, actor, parentConv, rootConvID, childConv, childSessionID, req)
-}
-
-func (s *Operator) admitChild(ctx context.Context, tenant, actor, parentConv, rootConvID, childConv uuid.UUID, childSessionID public.SessionID, req op.SpawnSubagentRequest) (op.SpawnSubagentResponse, error) {
-	// Admit the child's opening task onto turn_clock=1 (initial settings committed at commit_index=1).
-	cmd, err := newSubmission(req.MessageID, 1, &op.InputCommand{Text: req.Text})
-	if err != nil {
-		return op.SpawnSubagentResponse{}, err
-	}
-	childKey := store.TurnKey{TenantID: tenant, SessionID: childSessionID}
-	wake, err := s.admit(ctx, childKey, actor, childConv, cmd)
+	start, rootConvID, _, err := s.createChildWithStart(
+		ctx, tenant, actor, parent, parentConv, childConv, childSessionID,
+		settings, parentSettings, targetProvider, req, requestID, intentDigest,
+	)
 	if err != nil {
 		return op.SpawnSubagentResponse{}, controlError(err)
 	}
-	if wake {
-		if wakeErr := turncontrol.Wake(ctx, s.enqueue, childKey, cmd.reason); wakeErr != nil {
-			return op.SpawnSubagentResponse{}, wakeErr
-		}
+	if start.State == store.SubagentStartStatePending {
+		s.admitChildFastPath(ctx, start)
 	}
-	var completionEventID string
-	if ev, evErr := eventbuspub.SessionCompleted(childSessionID); evErr == nil {
-		completionEventID = ev.String()
-	}
-	return op.SpawnSubagentResponse{
-		ConversationID:       childConv.String(),
-		SessionID:            childSessionID.String(),
-		ParentConversationID: parentConv.String(),
-		RootConversationID:   rootConvID.String(),
-		MessageID:            req.MessageID,
-		CompletionEventID:    completionEventID,
-	}, nil
+	return subagentSpawnResponse(parentConv, rootConvID, start), nil
 }
 
-func validateSubagentSpawnRequest(req *op.SpawnSubagentRequest, parentConv uuid.UUID) error {
+func validateSubagentSpawnInput(req *op.SpawnSubagentRequest, parentConv uuid.UUID) error {
 	name, err := domain.NormalizeSubagentName(req.Name)
 	if err != nil {
 		return err
@@ -136,9 +135,7 @@ func validateSubagentSpawnRequest(req *op.SpawnSubagentRequest, parentConv uuid.
 }
 
 func validateChildIDs(req *op.SpawnSubagentRequest, parentConv uuid.UUID) error {
-	if req.ConversationID == "" {
-		req.ConversationID = uuid.NewV7().String()
-	} else {
+	if req.ConversationID != "" {
 		parsed, err := uuid.Parse(req.ConversationID)
 		if err != nil || parsed == uuid.Nil() || parsed.String() != req.ConversationID {
 			return turncontrol.Invalid("conversation_id", apperr.ViolationInvalidFormat, "expected a canonical conversation UUID")
@@ -172,43 +169,84 @@ func validateChildDirectory(req *op.SpawnSubagentRequest) error {
 
 func (s *Operator) resolveSubagentSettings(
 	ctx context.Context,
-	tenant uuid.UUID,
+	tenant, actor uuid.UUID,
 	parent domain.Session,
 	req op.SpawnSubagentRequest,
-) (domain.LlmSettingsSnapshotPayload, workspace.WorkspaceID, error) {
-	parentSettings, targetProvider, err := s.childProvider(ctx, tenant, parent, req)
+) (domain.LlmSettingsSnapshotPayload, store.ProviderView, domain.LlmSettingsSnapshotPayload, workspace.WorkspaceID, error) {
+	parentSettings, targetProvider, err := s.childProvider(ctx, tenant, actor, parent, req)
 	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+	}
+	if targetProvider.Protocol != llm.ProtocolACP && len(req.ACPConfigOverrides) > 0 {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{},
+			turncontrol.Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
 	}
 	sameProvider := req.ProviderID.IsZero() || req.ProviderID == parentSettings.ProviderID
-	model := req.Model
-	if model == "" && sameProvider {
-		model = parentSettings.Model
+	model, err := selectSubagentModel(parentSettings, targetProvider, sameProvider, req)
+	if err != nil {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
 	settings, spec, err := turncontrol.ResolveSettingsFromView(targetProvider, model)
 	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
+	if err = mergeSpawnACPOverrides(&settings, &parentSettings, sameProvider, req.Model, req.ACPConfigOverrides); err != nil {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+	}
+	applySubagentTuning(&settings, parentSettings, sameProvider, req)
+
+	wsID, err := bindChildDirectory(&settings, parentSettings, req)
+	if err != nil {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+	}
+	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+	}
+	return parentSettings, targetProvider, settings, wsID, nil
+}
+
+func selectSubagentModel(
+	parentSettings domain.LlmSettingsSnapshotPayload,
+	targetProvider store.ProviderView,
+	sameProvider bool,
+	req op.SpawnSubagentRequest,
+) (string, error) {
+	if req.Model != "" {
+		return req.Model, nil
+	}
+	if targetProvider.Protocol == llm.ProtocolACP && len(req.ACPConfigOverrides) > 0 {
+		overrideModel, hasModel, err := peekNormalizedModelOverride(req.ACPConfigOverrides)
+		if err != nil {
+			return "", err
+		}
+		if hasModel {
+			return overrideModel, nil
+		}
+	}
+	if sameProvider {
+		return parentSettings.Model, nil
+	}
+	return "", nil
+}
+
+func applySubagentTuning(
+	settings *domain.LlmSettingsSnapshotPayload,
+	parentSettings domain.LlmSettingsSnapshotPayload,
+	sameProvider bool,
+	req op.SpawnSubagentRequest,
+) {
+	sameTarget := sameProvider && settings.Model == parentSettings.Model && settings.Protocol == parentSettings.Protocol
 	if req.ReasoningEffort != nil {
 		settings.ReasoningEffort = *req.ReasoningEffort
-	} else if sameProvider && settings.Model == parentSettings.Model {
+	} else if sameTarget {
 		settings.ReasoningEffort = parentSettings.ReasoningEffort
 		settings.ThinkingBudgetTokens = parentSettings.ThinkingBudgetTokens
 	}
 	if req.ServiceTier != nil {
 		settings.ServiceTier = *req.ServiceTier
-	} else if sameProvider && settings.Model == parentSettings.Model && settings.Protocol == parentSettings.Protocol {
+	} else if sameTarget {
 		settings.ServiceTier = parentSettings.ServiceTier
 	}
-
-	wsID, err := bindChildDirectory(&settings, parentSettings, req)
-	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
-	}
-	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
-	}
-	return settings, wsID, nil
 }
 
 // authorizeWorkspace checks the customer login behind a direct call, or the
@@ -269,6 +307,7 @@ func (s *Operator) managedAgentSpawn(ctx context.Context, caller op.ManagedAskCa
 		Model:                req.Model,
 		ReasoningEffort:      (*llm.ReasoningEffort)(req.ReasoningEffort),
 		ServiceTier:          (*llm.ServiceTier)(req.ServiceTier),
+		ACPConfigOverrides:   maps.Clone(req.ACPConfigOverrides),
 	}
 	if req.WorkspaceID != "" {
 		spawnReq.WorkspaceID = new(req.WorkspaceID)
@@ -311,42 +350,92 @@ func (s *Operator) managedRootAgentSpawn(ctx context.Context, caller op.ManagedA
 	if req.Provider != "" && req.ACPClient != "" {
 		return nil, turncontrol.Invalid("provider_id", apperr.ViolationConflict, "specify at most one of --provider or --acp-client")
 	}
-	if req.Target == "" {
-		req.Target = uuid.NewV7().String()
+	if req.Clock != nil && *req.Clock != 0 {
+		return nil, turncontrol.Conflict()
 	}
-	if req.MessageID == "" {
-		req.MessageID = uuid.NewV7().String()
-	}
-	if req.Provider == "" && req.ACPClient == "" {
-		var parentSettings domain.LlmSettingsSnapshotPayload
-		err := s.pool.WithinTenantRead(ctx, caller.TenantID, func(rCtx context.Context, r db.Reader) error {
-			var readErr error
-			parentSettings, readErr = turncontrol.SettingsAtHead(rCtx, s.store, r, origin.session)
-			return readErr
-		})
-		if err != nil {
-			return nil, managedWriteError(err)
-		}
-		req.Provider = parentSettings.ProviderID.String()
-		if req.Model == "" {
-			req.Model = parentSettings.Model
-		}
-	}
-	req.Path = managedSpawn
-	raw, err := s.managedWrite(ctx, caller, origin, req)
+	trimmedName, err := validateSpawnTitle(req.Name)
 	if err != nil {
 		return nil, err
 	}
-	var base struct {
-		Status            string `json:"status"`
-		MessageID         string `json:"message_id"`
-		ConversationID    string `json:"conversation_id"`
-		CompletionEventID string `json:"completion_event_id"`
-	}
-	if err = json.Unmarshal(raw, &base); err != nil {
+	targetConv, targetSessionID, messageID, err := validateRootSpawnIDs(caller, origin, req)
+	if err != nil {
 		return nil, err
 	}
-	sid, _ := turncontrol.SessionID(caller.TenantID, caller.ActorID, base.ConversationID)
+	cmd, err := s.buildRootSpawnSubmission(ctx, caller, origin, req, messageID, trimmedName)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	key := store.TurnKey{TenantID: caller.TenantID, SessionID: targetSessionID}
+	wake, err := s.admit(ctx, key, caller.ActorID, targetConv, cmd)
+	if err != nil {
+		return nil, managedWriteError(err)
+	}
+	if wake {
+		if wakeErr := turncontrol.Wake(ctx, s.enqueue, key, cmd.reason); wakeErr != nil {
+			return nil, managedAskUnknown()
+		}
+	}
+	return marshalRootSpawnReceipt(messageID, targetConv, targetSessionID, trimmedName)
+}
+
+func (s *Operator) buildRootSpawnSubmission(
+	ctx context.Context,
+	caller op.ManagedAskCaller,
+	origin managedAskView,
+	req op.ManagedRequest,
+	messageID, trimmedName string,
+) (submission, error) {
+	provID, model, requireACP, wsIDPtr, err := s.resolveRootSpawnTarget(ctx, caller, origin, req)
+	if err != nil {
+		return submission{}, err
+	}
+	var dirPtr *string
+	if req.WorkingDirectory != "" {
+		dirPtr = new(req.WorkingDirectory)
+	}
+	input := &op.InputCommand{
+		Text:               req.Message,
+		ProviderID:         provID,
+		Model:              model,
+		ReasoningEffort:    (*llm.ReasoningEffort)(req.ReasoningEffort),
+		ServiceTier:        (*llm.ServiceTier)(req.ServiceTier),
+		WorkspaceID:        wsIDPtr,
+		WorkingDirectory:   dirPtr,
+		ACPConfigOverrides: maps.Clone(req.ACPConfigOverrides),
+	}
+	cmd, err := newSubmission(messageID, 0, input)
+	if err != nil {
+		return submission{}, err
+	}
+	cmd.bindingAuthority = bindingAuthorityVerifiedManagedMember
+	cmd.executionID = caller.ExecutionID
+	cmd.initialTitle = trimmedName
+	cmd.requireACP = requireACP
+	intentBytes, err := json.Marshal(struct {
+		ExecutionID string `json:"execution_id"`
+		RevertClock int64  `json:"revert_clock"`
+		Root        bool   `json:"root"`
+		Title       string `json:"title,omitzero"`
+		Input       string `json:"input"`
+	}{
+		ExecutionID: caller.ExecutionID,
+		RevertClock: origin.session.RevertClock,
+		Root:        true,
+		Title:       trimmedName,
+		Input:       cmp.Or(cmd.control.Intent, cmd.control.Payload),
+	}, json.Deterministic(true))
+	if err != nil {
+		return submission{}, err
+	}
+	cmd.control.Intent = string(intentBytes)
+	return cmd, nil
+}
+
+func marshalRootSpawnReceipt(messageID string, targetConv uuid.UUID, targetSessionID public.SessionID, name string) ([]byte, error) {
+	var completionEventID string
+	if ev, evErr := eventbuspub.SessionCompleted(targetSessionID); evErr == nil {
+		completionEventID = ev.String()
+	}
 	return json.Marshal(struct {
 		Status            string `json:"status"`
 		MessageID         string `json:"message_id"`
@@ -354,16 +443,128 @@ func (s *Operator) managedRootAgentSpawn(ctx context.Context, caller op.ManagedA
 		ConversationID    string `json:"conversation_id"`
 		SessionID         string `json:"session_id,omitzero"`
 		RootAgentID       string `json:"root_agent_id"`
+		Name              string `json:"name,omitzero"`
 		CompletionEventID string `json:"completion_event_id,omitzero"`
 	}{
-		Status:            base.Status,
-		MessageID:         base.MessageID,
-		AgentID:           base.ConversationID,
-		ConversationID:    base.ConversationID,
-		SessionID:         sid.String(),
-		RootAgentID:       base.ConversationID,
-		CompletionEventID: base.CompletionEventID,
+		Status:            "admitted",
+		MessageID:         messageID,
+		AgentID:           targetConv.String(),
+		ConversationID:    targetConv.String(),
+		SessionID:         targetSessionID.String(),
+		RootAgentID:       targetConv.String(),
+		Name:              name,
+		CompletionEventID: completionEventID,
 	})
+}
+
+func validateRootSpawnIDs(caller op.ManagedAskCaller, origin managedAskView, req op.ManagedRequest) (uuid.UUID, public.SessionID, string, error) {
+	targetStr := req.Target
+	if targetStr == "" {
+		targetStr = uuid.NewV7().String()
+	}
+	targetConv, err := uuid.Parse(targetStr)
+	if err != nil || targetConv == uuid.Nil() || targetConv.String() != targetStr || targetConv == origin.conversation {
+		return uuid.Nil(), public.SessionID{}, "", managedAskDenied()
+	}
+	sid, err := turncontrol.SessionID(caller.TenantID, caller.ActorID, targetStr)
+	if err != nil {
+		return uuid.Nil(), public.SessionID{}, "", err
+	}
+	msgID := req.MessageID
+	if msgID == "" {
+		msgID = uuid.NewV7().String()
+	} else if turnview.CustomerMessageID(msgID) != msgID {
+		return uuid.Nil(), public.SessionID{}, "", turncontrol.Invalid("message_id", apperr.ViolationInvalidFormat, "expected a canonical message UUID")
+	}
+	return targetConv, sid, msgID, nil
+}
+
+func (s *Operator) resolveRootSpawnTarget(
+	ctx context.Context,
+	caller op.ManagedAskCaller,
+	origin managedAskView,
+	req op.ManagedRequest,
+) (llm.ProviderID, string, bool, *string, error) {
+	requireACP := req.ACPClient != ""
+	rawProv := cmp.Or(req.ACPClient, req.Provider)
+	provID, model, err := s.resolveRootSpawnProvider(ctx, caller, origin, rawProv, req)
+	if err != nil {
+		return llm.ProviderID{}, "", false, nil, err
+	}
+	var wsPtr *string
+	if req.WorkspaceID != "" {
+		wsPtr = new(req.WorkspaceID)
+	} else if req.WorkingDirectory != "" {
+		envID, envErr := s.resolveRootACPEnvironment(ctx, caller, provID, model)
+		if envErr != nil {
+			return llm.ProviderID{}, "", false, nil, envErr
+		}
+		if envID != "" {
+			wsPtr = &envID
+		}
+	}
+	return provID, model, requireACP, wsPtr, nil
+}
+
+func (s *Operator) resolveRootSpawnProvider(
+	ctx context.Context,
+	caller op.ManagedAskCaller,
+	origin managedAskView,
+	rawProv string,
+	req op.ManagedRequest,
+) (llm.ProviderID, string, error) {
+	if rawProv != "" {
+		parsed, err := llm.ParseProviderID(rawProv)
+		if err != nil {
+			return llm.ProviderID{}, "", turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
+		}
+		return parsed, req.Model, nil
+	}
+	var parentSettings domain.LlmSettingsSnapshotPayload
+	err := db.WithinTenantActorRead(ctx, s.pool, caller.TenantID, caller.ActorID, func(rCtx context.Context, r db.Reader) error {
+		var readErr error
+		parentSettings, readErr = turncontrol.SettingsAtHead(rCtx, s.store, r, origin.session)
+		return readErr
+	})
+	if err != nil {
+		return llm.ProviderID{}, "", err
+	}
+	model := req.Model
+	if model == "" {
+		if _, hasOverride, ovErr := peekNormalizedModelOverride(req.ACPConfigOverrides); ovErr != nil {
+			return llm.ProviderID{}, "", ovErr
+		} else if !hasOverride {
+			model = parentSettings.Model
+		}
+	}
+	return parentSettings.ProviderID, model, nil
+}
+
+func (s *Operator) resolveRootACPEnvironment(
+	ctx context.Context,
+	caller op.ManagedAskCaller,
+	provID llm.ProviderID,
+	model string,
+) (string, error) {
+	var view store.ProviderView
+	if err := db.SingleTenantActorRead(ctx, s.pool, caller.TenantID, caller.ActorID, func(rCtx context.Context, r db.Reader) error {
+		var loadErr error
+		view, loadErr = s.store.GetProvider(rCtx, r, caller.TenantID, provID)
+		return loadErr
+	}); err != nil {
+		return "", err
+	}
+	if view.Protocol != llm.ProtocolACP {
+		return "", nil
+	}
+	resolved, _, err := turncontrol.ResolveSettingsFromView(view, model)
+	if err != nil {
+		return "", err
+	}
+	if resolved.Cwd != nil {
+		return resolved.Cwd.EnvironmentID, nil
+	}
+	return "", nil
 }
 
 func (s *Operator) managedAgentThrow(ctx context.Context, caller op.ManagedAskCaller, origin managedAskView, req op.ManagedRequest) ([]byte, error) {
@@ -581,85 +782,17 @@ func (s *Operator) answerChildAsk(
 	return childAnswerReceipt(child, childConv, revertClock, msgID, req.AskID), nil
 }
 
-func (s *Operator) createChild(ctx context.Context, tenant, actor uuid.UUID, parent domain.Session, childConv uuid.UUID, childSessionID, rootSessionID public.SessionID, settings domain.LlmSettingsSnapshotPayload, req op.SpawnSubagentRequest) error {
-	settingsSourceID := "subagent_settings:" + req.MessageID
-	return s.pool.WithinTenantTx(ctx, tenant, nil, func(txCtx context.Context, tx db.Tx) error {
-		if lockErr := s.store.LockSessionCreation(txCtx, tx, childSessionID); lockErr != nil {
-			return lockErr
-		}
-		existing, getErr := s.store.GetSession(txCtx, tx, tenant, childSessionID)
-		if getErr == nil {
-			if existing.ParentSessionID != nil && *existing.ParentSessionID == parent.ID {
-				if _, found, findErr := s.store.FindInput(txCtx, tx, tenant, childSessionID, settingsSourceID); findErr == nil && found {
-					return nil
-				}
-			}
-			return apperr.New(apperr.KindConflict, public.CodeSessionAlreadyExists, "subagent conversation already exists")
-		}
-		if !turncontrol.MissingSession(getErr) {
-			return getErr
-		}
-		_, createErr := s.store.CreateSubagentSession(txCtx, tx, store.CreateSubagentSessionParams{
-			TenantID:          tenant,
-			ActorID:           actor,
-			ParentSessionID:   parent.ID,
-			RootSessionID:     rootSessionID,
-			ChildSessionID:    childSessionID,
-			ChildConversation: childConv,
-			ChildName:         req.Name,
-			Role:              req.Role,
-			Prompt:            req.Text,
-			Settings:          settings,
-			SourceEventID:     settingsSourceID,
-			Now:               time.Now().UTC(),
-		})
-		return createErr
-	})
-}
-
 func bindChildDirectory(settings *domain.LlmSettingsSnapshotPayload, parentSettings domain.LlmSettingsSnapshotPayload, req op.SpawnSubagentRequest) (workspace.WorkspaceID, error) {
-	var wsID workspace.WorkspaceID
-	switch {
-	case req.WorkspaceID != nil:
-		parsedWS, _ := workspace.ParseWorkspaceID(*req.WorkspaceID)
-		dir := "."
-		if req.WorkingDirectory != nil {
-			dir = strings.TrimSpace(*req.WorkingDirectory)
-		}
-		if settings.Protocol == llm.ProtocolACP && settings.Cwd != nil && settings.Cwd.EnvironmentID != parsedWS.String() {
-			return workspace.WorkspaceID{}, turncontrol.Invalid("workspace_id", apperr.ViolationConflict, "workspace does not match the ACP provider's environment")
-		}
-		settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: parsedWS.String(), Path: dir}
-		wsID = parsedWS
-	case settings.Protocol == llm.ProtocolACP && settings.Cwd != nil:
-		if parsedWS, parseErr := workspace.ParseWorkspaceID(settings.Cwd.EnvironmentID); parseErr == nil {
-			wsID = parsedWS
-		}
-		if req.WorkingDirectory != nil {
-			settings.Cwd.Path = strings.TrimSpace(*req.WorkingDirectory)
-		}
-	case parentSettings.Cwd != nil && parentSettings.Cwd.Validate() == nil:
-		inherited := *parentSettings.Cwd
-		if req.WorkingDirectory != nil {
-			inherited.Path = strings.TrimSpace(*req.WorkingDirectory)
-		}
-		settings.Cwd = &inherited
-		if parsedWS, parseErr := workspace.ParseWorkspaceID(inherited.EnvironmentID); parseErr == nil {
-			wsID = parsedWS
-		}
-	case req.WorkingDirectory != nil:
-		return workspace.WorkspaceID{}, turncontrol.Invalid("workspace_id", apperr.ViolationRequired, "working_directory requires a workspace")
-	}
-	return wsID, nil
+	return bindSpawnWorkspace(settings, &parentSettings, req.WorkspaceID, req.WorkingDirectory)
 }
 
-func (s *Operator) childProvider(ctx context.Context, tenant uuid.UUID, parent domain.Session, req op.SpawnSubagentRequest) (domain.LlmSettingsSnapshotPayload, store.ProviderView, error) {
+func (s *Operator) childProvider(ctx context.Context, tenant, actor uuid.UUID, parent domain.Session, req op.SpawnSubagentRequest) (domain.LlmSettingsSnapshotPayload, store.ProviderView, error) {
 	var (
 		parentSettings domain.LlmSettingsSnapshotPayload
 		targetProvider store.ProviderView
 		hasProvider    bool
 	)
-	err := s.pool.WithinTenantRead(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+	err := db.WithinTenantActorRead(ctx, s.pool, tenant, actor, func(rCtx context.Context, r db.Reader) error {
 		var readErr error
 		parentSettings, readErr = turncontrol.SettingsAtHead(rCtx, s.store, r, parent)
 		if readErr != nil {

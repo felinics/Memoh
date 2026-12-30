@@ -640,7 +640,7 @@ func (m *Module) initBackgroundWorkers(
 		return nil
 	}
 	m.initDynamicEventRelay(deps, timerReader, workerStore, systemDelivery)
-	m.initSubagentNotificationRelay(deps, timerReader, workerStore, systemDelivery)
+	m.initSubagentNotificationRelay(deps, timerReader, workerStore, systemDelivery, wakeups.Dispatch)
 	if timerReader != nil && timeoutEnq != nil {
 		m.timeoutScanner = runner.NewAwaitTimeoutScanner(
 			timerReader, deps.TenantTx, workerStore, timeoutEnq, wakeups.EnqueueTx,
@@ -689,16 +689,30 @@ func (m *Module) initSubagentNotificationRelay(
 	timerReader db.SystemReadRunner,
 	workerStore *store.Store,
 	systemDelivery turncontrol.SystemDelivery,
+	enqueue domain.WakeupHandler,
 ) {
 	if deps.TenantTx != nil && systemDelivery != nil {
+		var deliverOpening func(context.Context, store.SubagentStart) error
+		if m.executionTurns != nil && enqueue != nil {
+			turns := m.executionTurns
+			deliverOpening = func(ctx context.Context, start store.SubagentStart) error {
+				tc, reason, err := turncontrol.EncodeSubagentOpening(start)
+				if err != nil {
+					return err
+				}
+				key := store.TurnKey{TenantID: start.TenantID, SessionID: start.ChildSessionID}
+				return turncontrol.DeliverOpeningControl(ctx, turns, enqueue, key, tc, reason)
+			}
+		}
 		m.subagentRelay = eventbus.NewSubagentNotificationRelay(
 			timerReader,
 			deps.TenantTx,
 			workerStore,
 			systemDelivery,
 			eventbus.SubagentRelayConfig{
-				Logger: deps.Logger,
-				Now:    deps.Now,
+				DeliverOpening: deliverOpening,
+				Logger:         deps.Logger,
+				Now:            deps.Now,
 			},
 		)
 	}

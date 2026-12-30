@@ -272,7 +272,7 @@ func (o *observer) lookupModelContextWindow(ctx context.Context, state op.Observ
 		return nil
 	}
 	var window *int64
-	_ = o.svc.pool.WithinTenantRead(ctx, o.tenant, func(ctx context.Context, r db.Reader) error {
+	_ = db.SingleTenantActorRead(ctx, o.svc.pool, o.tenant, o.actor, func(ctx context.Context, r db.Reader) error {
 		prov, err := o.svc.store.GetProvider(ctx, r, o.tenant, state.Settings.ProviderID)
 		if err != nil {
 			return err

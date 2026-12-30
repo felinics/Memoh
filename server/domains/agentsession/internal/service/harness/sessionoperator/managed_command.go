@@ -95,13 +95,19 @@ func (s *Operator) dispatchManaged(ctx context.Context, caller op.ManagedAskCall
 	case managedEventAwait:
 		return s.managedEventAwait(ctx, caller, view, req)
 	case managedProviderList, managedProviderGet, managedProviderModels, managedProbe,
-		managedACPClientList, managedACPClientAdd, managedACPClientProbe, managedACPClientDelete:
+		managedACPEnvs, managedACPClientList, managedACPClientAdd, managedACPClientProbe,
+		managedACPClientUsage, managedACPClientDelete, managedACPClientTransferScope:
 		return s.managedProvider(ctx, caller, req)
 	case managedMCPList, managedMCPStatus, managedMCPAdd, managedMCPRemove,
 		managedMCPEnable, managedMCPDisable, managedMCPReconnect, managedMCPTransferScope,
 		managedMCPToolHelp, managedMCPToolCall:
 		return s.managedMCP(ctx, caller, req)
-	case managedScheduleCreate, managedScheduleList, managedScheduleUpdate, managedScheduleDelete:
+	case managedScheduleList:
+		return s.managedSchedule(ctx, caller, view, req)
+	case managedScheduleCreate, managedScheduleUpdate, managedScheduleDelete:
+		if err := s.checkNotAncestorControl(ctx, caller, origin, view); err != nil {
+			return nil, err
+		}
 		return s.managedSchedule(ctx, caller, view, req)
 	case managedList, managedSQL, managedAgentList, managedRead, managedStatus, managedIndex, managedUsage, managedConfigGet:
 		o := observer{svc: s, tenant: caller.TenantID, actor: caller.ActorID}

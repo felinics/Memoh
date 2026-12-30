@@ -15,8 +15,12 @@ import (
 )
 
 const (
-	// AskHint describes how to ask the user through the managed CLI in this session.
+	// AskHint describes how to ask the user through the managed CLI in a root session.
 	AskHint = "Use `memoh ask create` to ask the user in this session (pass `--wait` or run `memoh ask wait <id>` to block until answered, or pass the returned `resolved_event_id` to `await_event`; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
+
+	askHintRootNoDynamic     = "Use `memoh ask create` to ask the user in this session (pass `--wait` or run `memoh ask wait <id>` to block until answered; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
+	askHintSubagentDynamic   = "Use `memoh ask create` to ask your direct parent agent (pass `--wait` or run `memoh ask wait <id>` to block until answered, or pass the returned `resolved_event_id` to `await_event`; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
+	askHintSubagentNoDynamic = "Use `memoh ask create` to ask your direct parent agent (pass `--wait` or run `memoh ask wait <id>` to block until answered; see `memoh ask --help` or `memoh tool help ask` for `--json` / `--file` AskForm details)."
 
 	askCreate = "create"
 	askWait   = "wait"
@@ -90,6 +94,21 @@ type cliAskQuestion struct {
 	IsMultiSelectSN *bool          `json:"is_multi_select,omitzero"`
 	IsSecret        *bool          `json:"isSecret,omitzero"`
 	IsSecretSN      *bool          `json:"is_secret,omitzero"`
+}
+
+// AskHintForSession returns session-aware guidance for `memoh ask create`, scoping subagent
+// questions to the direct parent and omitting dynamic-event guidance when unavailable.
+func AskHintForSession(isSubagent, dynamicEvents bool) string {
+	switch {
+	case isSubagent && dynamicEvents:
+		return askHintSubagentDynamic
+	case isSubagent:
+		return askHintSubagentNoDynamic
+	case dynamicEvents:
+		return AskHint
+	default:
+		return askHintRootNoDynamic
+	}
 }
 
 // IsAskWait reports whether args invoke a blocking ask wait operation.

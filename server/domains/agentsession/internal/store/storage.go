@@ -57,6 +57,7 @@ type CreateSessionParams struct {
 	TenantID       uuid.UUID
 	ActorID        *uuid.UUID
 	ConversationID *uuid.UUID
+	Title          string
 	Now            time.Time
 }
 

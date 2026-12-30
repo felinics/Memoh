@@ -218,7 +218,7 @@ func mergeACPConfigOverrides(
 		return nil, nil, nil
 	}
 	merged := seedACPConfigOverrides(cmd, saved, target, switchingProvider)
-	explicitModel, err := applyACPConfigOverrideMap(merged, cmd.ACPConfigOverrides)
+	explicitModel, err := ApplyACPConfigOverrideMap(merged, cmd.ACPConfigOverrides)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -249,10 +249,12 @@ func seedACPConfigOverrides(
 	return maps.Clone(base)
 }
 
-func applyACPConfigOverrideMap(merged, overrides map[string]string) (*string, error) {
+// ApplyACPConfigOverrideMap validates and merges ACP peer config overrides into merged.
+// When "model" is present in overrides, it returns the trimmed value (empty string means delete).
+func ApplyACPConfigOverrideMap(merged, overrides map[string]string) (*string, error) {
 	var explicitModel *string
 	for rawKey, rawVal := range overrides {
-		key, val, err := parseACPConfigOverrideEntry(rawKey, rawVal)
+		key, val, err := ParseACPConfigOverrideEntry(rawKey, rawVal)
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +271,8 @@ func applyACPConfigOverrideMap(merged, overrides map[string]string) (*string, er
 	return explicitModel, nil
 }
 
-func parseACPConfigOverrideEntry(rawKey, rawVal string) (string, string, error) {
+// ParseACPConfigOverrideEntry trims and validates a single KEY=VALUE ACP override entry.
+func ParseACPConfigOverrideEntry(rawKey, rawVal string) (string, string, error) {
 	key := strings.TrimSpace(rawKey)
 	if key == "" || len(key) > 128 || strings.ContainsRune(key, 0) {
 		return "", "", Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "ACP config override key must be non-empty")
@@ -279,6 +282,17 @@ func parseACPConfigOverrideEntry(rawKey, rawVal string) (string, string, error) 
 		return "", "", Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "ACP config override value is invalid")
 	}
 	return key, val, nil
+}
+
+// CheckSubagentWorkspaceBinding rejects binding a workspace to a subagent whose parent session
+// has no bound workspace, preventing child prompts or questions with no valid reply path.
+func CheckSubagentWorkspaceBinding(parentCwd, childCwd *domain.WorkspaceCwd) error {
+	parentHasWS := parentCwd != nil && strings.TrimSpace(parentCwd.EnvironmentID) != ""
+	childHasWS := childCwd != nil && strings.TrimSpace(childCwd.EnvironmentID) != ""
+	if !parentHasWS && childHasWS {
+		return apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "cannot bind a workspace to a subagent whose parent session has no workspace")
+	}
+	return nil
 }
 
 func resolveConfigWorkspace(
@@ -409,6 +423,12 @@ func ValidateModelSettings(settings domain.LlmSettingsSnapshotPayload, spec llm.
 
 func SettingsAtHead(ctx context.Context, st *store.Store, r db.Reader, session domain.Session) (domain.LlmSettingsSnapshotPayload, error) {
 	return settingsAtHead(ctx, st, r, session, true)
+}
+
+// SettingsAtHeadLocked reads saved settings without revert_clock sandwich checks.
+// Callers must hold FOR UPDATE on the session row or execute inside a REPEATABLE READ snapshot.
+func SettingsAtHeadLocked(ctx context.Context, st *store.Store, r db.Reader, session domain.Session) (domain.LlmSettingsSnapshotPayload, error) {
+	return settingsAtHead(ctx, st, r, session, false)
 }
 
 func settingsAtHead(ctx context.Context, st *store.Store, r db.Reader, session domain.Session, checkRevertClock bool) (domain.LlmSettingsSnapshotPayload, error) {

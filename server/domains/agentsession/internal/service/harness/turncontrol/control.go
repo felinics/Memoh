@@ -34,7 +34,9 @@ type Input struct {
 	Actor        uuid.UUID                          `json:"actor,omitzero"`
 	Conversation uuid.UUID                          `json:"conversation,omitzero"`
 	Settings     *domain.LlmSettingsSnapshotPayload `json:"settings,omitzero"`
-	Predecessor  string                             `json:"predecessor,omitzero"`
+	// InitialTitle optionally sets the display title when creating a brand-new root session.
+	InitialTitle string `json:"initial_title,omitzero"`
+	Predecessor  string `json:"predecessor,omitzero"`
 	// ManagedRevertClock binds an execution's authority to an existing
 	// session revision. Zero is the initial revision, not an absent fence.
 	ManagedRevertClock *int64 `json:"managed_revert_clock,omitzero"`

@@ -45,6 +45,23 @@ func TestParseSubagentCommands(t *testing.T) {
 		if _, err = Parse(ctx, []string{"agent", "spawn", "--name", "c", "--message", "hi", "--provider", "llmp_01h455vb4pex5vsknk084sn02q", "--acp-client", "llmp_01h455vb4pex5vsknk084sn02q"}); err == nil {
 			t.Fatal("expected conflicting --provider and --acp-client to fail")
 		}
+		acpReq, err := Parse(ctx, []string{
+			"agent", "spawn", "--root", "--name", "ops root", "--message", "check cluster",
+			"--acp-client", "llmp_01h455vb4pex5vsknk084sn02q",
+			"--acp-config", "thought_level=high", "--acp-config", "mode=plan",
+			"--workspace", "wks_01h455vb4pex5vsknk084sn02q", "--workdir", "apps/server",
+		})
+		if err != nil {
+			t.Fatalf("agent spawn --root with acp-config failed: %v", err)
+		}
+		if !acpReq.Root || acpReq.Name != "ops root" || acpReq.ACPClient != "llmp_01h455vb4pex5vsknk084sn02q" ||
+			acpReq.ACPConfigOverrides["thought_level"] != "high" || acpReq.ACPConfigOverrides["mode"] != "plan" ||
+			acpReq.WorkspaceID != "wks_01h455vb4pex5vsknk084sn02q" || acpReq.WorkingDirectory != "apps/server" {
+			t.Fatalf("unexpected root acp spawn request: %+v", acpReq)
+		}
+		if _, err = Parse(ctx, []string{"agent", "spawn", "--name", "c", "--message", "hi", "--acp-config", "mode=plan", "--acp-config", "mode=edit"}); err == nil {
+			t.Fatal("expected duplicate --acp-config key to fail")
+		}
 	})
 
 	t.Run("agent throw", func(t *testing.T) {

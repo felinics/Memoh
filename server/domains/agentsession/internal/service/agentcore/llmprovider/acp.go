@@ -558,18 +558,25 @@ func (r *Provider) buildACPSystemPrompt(ctx context.Context, current *agentcore.
 		}
 	}
 	var b strings.Builder
-	writeACPCLIInstructions(&b, view.Workspace)
+	dynamicEvents := r.Spec.AcceptNewDynamicWaits == nil || r.Spec.AcceptNewDynamicWaits()
+	canAsk := view.Workspace.CLI && view.Workspace.CanAsk
+	canAgent := view.Workspace.CLI && view.Workspace.CanAgent
+	writeACPCLIInstructions(&b, view.Workspace, view.Subagent, dynamicEvents)
 	b.WriteString(r.Spec.SystemPrompt)
-	writeSubagentIdentity(&b, view.Subagent)
+	writeSubagentIdentity(&b, view.Subagent, canAsk, canAgent)
 	s := &step{Snapshot: *current}
 	writeACPEnvironmentContext(&b, s, current, view)
 	return b.String()
 }
 
-func writeACPCLIInstructions(b *strings.Builder, w public.WorkspaceCapabilities) {
-	canAsk := w.CanAsk || w.Source == ""
+func writeACPCLIInstructions(b *strings.Builder, w public.WorkspaceCapabilities, sub domain.SubagentContext, dynamicEvents bool) {
+	if !w.CLI {
+		return
+	}
+	canAsk := w.CanAsk
+	canAgent := w.CanAgent
 	access := agentcli.Access{
-		Session:        true,
+		Session:        canAgent,
 		ProvidersRead:  w.CanReadProviders,
 		ProvidersWrite: w.CanWriteProviders,
 	}
@@ -578,14 +585,20 @@ func writeACPCLIInstructions(b *strings.Builder, w public.WorkspaceCapabilities)
 	b.WriteString("</tool_cli_instructions>\n\n")
 	b.WriteString("<built_in_session_runtime_instructions>\n")
 	b.WriteString("- Use the managed `memoh` CLI in this workspace (run `memoh tool list` or `memoh tool help` to inspect available commands).\n")
-	b.WriteString("- Report progress milestones with `memoh agent commit --message \"<short title>\"` in the conversation's language.\n")
-	b.WriteString("- Use `memoh agent read` to inspect prior session history on demand when context was handed off or trimmed.\n")
-	if canAsk {
-		b.WriteString("- " + toolcli.AskHint + "\n")
+	if canAgent {
+		b.WriteString("- Report progress milestones with `memoh agent commit --message \"<short title>\"` in the conversation's language.\n")
+		b.WriteString("- Use `memoh agent read` to inspect prior session history on demand when context was handed off or trimmed.\n")
 	}
-	b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`, and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`.\n")
-	b.WriteString("- When waiting for background terminals, user answers, subagent completion, or a timed delay, use `memoh event await --timeout <SECONDS> [--event <EVENT_ID>...] [--message <TEXT>]` instead of `sleep`.\n")
-	b.WriteString("  Pass known canonical event IDs with repeatable `--event` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `--event` for a pure timed wait.\n")
+	writeSessionCommandGuidance(b, sub, canAsk, canAgent, dynamicEvents)
+	if canAgent {
+		if dynamicEvents {
+			b.WriteString("- When waiting for background terminals, user answers, subagent completion, or a timed delay, use `memoh event await --timeout <SECONDS> [--event <EVENT_ID>...] [--message <TEXT>]` instead of `sleep`.\n")
+			b.WriteString("  Pass known canonical event IDs with repeatable `--event` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `--event` for a pure timed wait.\n")
+		} else {
+			b.WriteString("- When waiting for a timed delay, use `memoh event await --timeout <SECONDS> [--message <TEXT>]` instead of `sleep`.\n")
+			b.WriteString("  Dynamic event waits are unavailable. Omit `--event`.\n")
+		}
+	}
 	b.WriteString("</built_in_session_runtime_instructions>\n\n")
 }
 
@@ -826,14 +839,9 @@ func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bo
 		text := strings.TrimSpace(string(p.Questions) + "\n" + string(p.Answer))
 		return text, text != ""
 	case domain.SubagentAskPayload:
-		text := strings.TrimSpace(string(p.Questions))
-		return text, text != ""
+		return formatSubagentAskPrompt(p)
 	case domain.SubagentCompletedPayload:
-		text := strings.TrimSpace(p.Summary)
-		if p.Outcome != "" {
-			text = fmt.Sprintf("Subagent outcome (%s): %s", p.Outcome, text)
-		}
-		return text, text != ""
+		return formatSubagentCompletedPrompt(p)
 	case domain.AssistantFinalPayload:
 		if resumed {
 			return "", false
@@ -846,6 +854,63 @@ func promptTextForCommit(payload domain.CommitPayload, resumed bool) (string, bo
 	default:
 		return "", false
 	}
+}
+
+func formatSubagentAskPrompt(p domain.SubagentAskPayload) (string, bool) {
+	child := strings.TrimSpace(p.ChildConversationID)
+	if child == "" && !p.SubagentID.IsZero() {
+		child = p.SubagentID.String()
+	}
+	questions := strings.TrimSpace(string(p.Questions))
+	if child == "" && p.AskID == 0 && questions == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("Subagent question\n")
+	if name := strings.TrimSpace(p.ChildName); name != "" {
+		fmt.Fprintf(&b, "child_name: %s\n", fieldText.Replace(name))
+	}
+	fmt.Fprintf(&b, "child_conversation_id: %s\n", fieldText.Replace(child))
+	fmt.Fprintf(&b, "ask_id: %d\n", p.AskID)
+	fmt.Fprintf(&b, "expected_revert_clock: %d\n", p.ExpectedEpoch)
+	if child != "" && p.AskID > 0 {
+		safeChild := fieldText.Replace(child)
+		fmt.Fprintf(&b, "Read: memoh ask get %s:%d\n", safeChild, p.AskID)
+		fmt.Fprintf(&b, "Answer: memoh ask answer %s:%d --expected-revert-clock %d --json ...\n", safeChild, p.AskID, p.ExpectedEpoch)
+	}
+	if questions != "" {
+		fmt.Fprintf(&b, "<untrusted_subagent_question>\n%s\n</untrusted_subagent_question>", documentText.Replace(questions))
+	}
+	return b.String(), true
+}
+
+func formatSubagentCompletedPrompt(p domain.SubagentCompletedPayload) (string, bool) {
+	child := strings.TrimSpace(p.ChildConversationID)
+	if child == "" && !p.SubagentID.IsZero() {
+		child = p.SubagentID.String()
+	}
+	summary := strings.TrimSpace(p.Summary)
+	if child == "" && p.Outcome == "" && p.CompletionEventID == "" && summary == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString("Subagent completed\n")
+	if child != "" {
+		fmt.Fprintf(&b, "child_conversation_id: %s\n", fieldText.Replace(child))
+	}
+	if name := strings.TrimSpace(p.ChildName); name != "" {
+		fmt.Fprintf(&b, "child_name: %s\n", fieldText.Replace(name))
+	}
+	if p.Outcome != "" {
+		fmt.Fprintf(&b, "outcome: %s\n", fieldText.Replace(string(p.Outcome)))
+	}
+	if eventID := strings.TrimSpace(p.CompletionEventID); eventID != "" {
+		fmt.Fprintf(&b, "completion_event_id: %s\n", fieldText.Replace(eventID))
+	}
+	if summary != "" {
+		fmt.Fprintf(&b, "<untrusted_subagent_summary>\n%s\n</untrusted_subagent_summary>", documentText.Replace(summary))
+	}
+	return b.String(), true
 }
 
 // ACP prompts carry text only. Name each omitted attachment in place, never

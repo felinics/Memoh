@@ -223,6 +223,8 @@ type SpawnSubagentRequest struct {
 	WorkspaceID *string
 	// WorkingDirectory optionally overrides the inherited working directory.
 	WorkingDirectory *string
+	// ACPConfigOverrides optionally overrides inherited or default ACP peer configuration options.
+	ACPConfigOverrides map[string]string
 }
 
 // SpawnSubagentResponse identifies the newly created child subagent and its completion event address.

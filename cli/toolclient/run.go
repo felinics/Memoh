@@ -44,6 +44,7 @@ const (
 	stdinFlag        = "--stdin"
 	fileFlag         = "--file"
 	mediaFlag        = "--media"
+	messageIDFlag    = "--message-id"
 	usageMsg         = "Usage: memoh tool <command>\n"
 )
 
@@ -59,6 +60,7 @@ type bearerTransport struct {
 type invocation struct {
 	args       []string
 	path       string
+	messageID  string
 	unknown    string
 	rejected   string
 	filePath   string
@@ -154,19 +156,62 @@ func parseInvocation(ctx context.Context, args []string) (invocation, error) {
 	call.path, call.rejected = req.Path, rejection(req.Path)
 	call.wait = agentcli.IsEventAwait(req.Path)
 	call.mcpNetwork = agentcli.IsMCPNetworkPath(req.Path)
-	if req.File != "" {
-		if agentcli.IsSubmit(req.Path) {
-			// The server reads submit attachments relative to the terminal's working directory.
-			rewriteFileArg(call.args, absolutizeLocalPath(req.File))
-		} else {
-			call.filePath = req.File
-			rewriteFileArg(call.args, "-")
-		}
+	if err = pinSpawnMessageID(&call, req.Path, req.MessageID); err != nil {
+		return invocation{}, err
 	}
+	applyInvocationFileArg(&call, req.Path, req.File)
 	if req.HasSideEffects() {
 		call.unknown = toolipc.CommandOutcomeUnknown
 	}
 	return call, nil
+}
+
+func applyInvocationFileArg(call *invocation, reqPath, reqFile string) {
+	if reqFile == "" {
+		return
+	}
+	if agentcli.IsSubmit(reqPath) {
+		// The server reads submit attachments relative to the terminal's working directory.
+		rewriteFileArg(call.args, absolutizeLocalPath(reqFile))
+		return
+	}
+	call.filePath = reqFile
+	rewriteFileArg(call.args, "-")
+}
+
+func pinSpawnMessageID(call *invocation, reqPath, messageID string) error {
+	if !isSpawnPath(reqPath) || messageID == "" {
+		return nil
+	}
+	call.messageID = messageID
+	if hasMessageIDFlag(call.args) {
+		return nil
+	}
+	call.args = append(call.args, messageIDFlag, messageID)
+	if !toolipc.ValidArgs(call.args) {
+		return errors.New("managed command arguments exceed limit")
+	}
+	return nil
+}
+
+func isSpawnPath(path string) bool {
+	return path == "agent spawn" || path == "session spawn"
+}
+
+func hasMessageIDFlag(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			return false
+		}
+		name, _, inline := strings.Cut(args[i], "=")
+		if name == messageIDFlag {
+			return true
+		}
+		if !inline && name != "--root" && strings.HasPrefix(name, "-") {
+			i++
+		}
+	}
+	return false
 }
 
 // rejection returns the specific refusal the server may report for path.
@@ -437,7 +482,7 @@ func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Wri
 	case exitUnavailable:
 		// Accept only the exact server marker for this kind of operation.
 		if call.unknown != "" && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == call.unknown {
-			return writeErr(stderr, call.unknown, exitUnavailable)
+			return call.unconfirmed(stderr)
 		}
 	}
 	return writeErr(stderr, unavailableMsg, exitUnavailable)
@@ -460,6 +505,9 @@ func (call invocation) rpcError(stderr io.Writer, err error, sent bool) int {
 }
 
 func (call invocation) unconfirmed(stderr io.Writer) int {
+	if call.unknown == toolipc.CommandOutcomeUnknown && call.messageID != "" {
+		return writeErr(stderr, "Command outcome unknown (message_id="+call.messageID+").\n", exitUnavailable)
+	}
 	if call.unknown != "" {
 		return writeErr(stderr, call.unknown, exitUnavailable)
 	}

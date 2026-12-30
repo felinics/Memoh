@@ -42,13 +42,19 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 		}))
 		b.WriteString("</tool_cli_instructions>\n\n")
 	}
-	s.writeRuntime(&b, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
+	s.writeRuntime(&b, view.Subagent, canRun, w.CLI && w.CanAsk, w.CLI && w.CanAgent)
 	b.WriteString(s.basePrompt)
-	writeSubagentIdentity(&b, view.Subagent)
+	writeSubagentIdentity(&b, view.Subagent, canRun && w.CLI && w.CanAsk, canRun && w.CLI && w.CanAgent)
 	if view.Cwd.EnvironmentID == "" {
 		s.writeEnvironmentContext(&b, "", "", nil, nil, nil, view.MCPServers, false, view.SessionName, false)
 		return b.String()
 	}
+	s.writeWorkspacePrefix(&b, view, canRun)
+	return b.String()
+}
+
+func (s *step) writeWorkspacePrefix(b *strings.Builder, view domain.AgentContextPrefix, canRun bool) {
+	w := view.Workspace
 	label := fieldText.Replace(w.Name)
 	if label == "" {
 		label = unknownWorkspaceLabel
@@ -57,14 +63,13 @@ func (s *step) renderPrefix(view domain.AgentContextPrefix) string {
 	if p := w.Project; p != nil {
 		cwd = p.Cwd
 		if canRun && len(p.Skills) > 0 {
-			writeSkills(&b, label, p.Skills)
+			writeSkills(b, label, p.Skills)
 		}
 		if len(p.Instructions) > 0 {
-			writeInstructions(&b, label, p.Instructions)
+			writeInstructions(b, label, p.Instructions)
 		}
 	}
-	s.writeEnvironmentContext(&b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, view.MCPServers, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
-	return b.String()
+	s.writeEnvironmentContext(b, label, cwd, w.InterpreterList(), w.CustomScriptList(), w.Catalog, view.MCPServers, canRun, view.SessionName, w.Project == nil || w.Project.Incomplete)
 }
 
 func (s *step) writeEnvironmentContext(
@@ -196,29 +201,27 @@ func (s *step) offers(name string) bool {
 	return slices.ContainsFunc(s.tools, func(t llm.ToolDefinition) bool { return t.Name == name })
 }
 
-func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
+func (s *step) writeRuntime(b *strings.Builder, sub domain.SubagentContext, canRun, canAsk, canAgent bool) {
 	canWait := s.offers(domain.AwaitEventToolName)
 	canPatch := s.offers(string(domain.PendingCallKindApplyPatch))
 	if !canRun && !canWait && !canPatch {
 		return
 	}
+	dynamicEvents := s.acceptsNewDynamicWaits()
 	b.WriteString("<built_in_session_runtime_instructions>\n")
 	if canRun {
 		b.WriteString("- Use `spawn_script` to run regular workspace shell commands or scripts, combining related operations in one call. It uses pipes with separate stdout and stderr; set `tty: true` only for programs that need a terminal. If a process is still running, keep its `execution_id` instead of restarting it.\n")
 		if canWait && s.offers(string(domain.PendingCallKindReadOutput)) {
 			b.WriteString("- Use `read_output` to read available output or `await_event(execution_id)` to wait for a running execution, continuing from `next_offset`.\n")
 		}
-		if canAsk {
-			b.WriteString("- " + toolcli.AskHint + "\n")
-		}
+		writeSessionCommandGuidance(b, sub, canAsk, canAgent, dynamicEvents)
 		if canAgent {
-			b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`, and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`.\n")
 			b.WriteString("- Use `memoh session submit --file <path>` (or `--media <path>`, optionally with `--message` and `--detail high|original`) to read a local workspace image or file into the conversation when visual inspection is needed.\n")
 		}
 	}
 	if canWait {
 		b.WriteString("- When work is pending, use `await_event(message, timeout)` with a short, single-line `message` and a positive integer `timeout` in seconds. Never use `sleep` to wait.\n")
-		if s.acceptsNewDynamicWaits() {
+		if dynamicEvents {
 			b.WriteString("  Pass known canonical event IDs in `events` (e.g. `terminal:<execution_id>:exited`, `ask:<session_id>:<ask_id>:answered`, `session:<session_id>:complete`), or omit `events` for a pure timed delay or recheck. Do not mix `message`/`timeout`/`events` with `execution_id`/`offset`/`yield_time_ms`.\n")
 		} else {
 			b.WriteString("  Dynamic event waits are unavailable. Omit events.\n")
@@ -232,7 +235,20 @@ func (s *step) writeRuntime(b *strings.Builder, canRun, canAsk, canAgent bool) {
 	b.WriteString("</built_in_session_runtime_instructions>\n\n")
 }
 
-func writeSubagentIdentity(b *strings.Builder, sub domain.SubagentContext) {
+func writeSessionCommandGuidance(b *strings.Builder, sub domain.SubagentContext, canAsk, canAgent, dynamicEvents bool) {
+	if canAsk {
+		b.WriteString("- " + toolcli.AskHintForSession(sub.IsSubagent, dynamicEvents) + "\n")
+	}
+	if canAgent {
+		b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`")
+		if canAsk {
+			b.WriteString(", and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`")
+		}
+		b.WriteString(".\n")
+	}
+}
+
+func writeSubagentIdentity(b *strings.Builder, sub domain.SubagentContext, canAsk, canAgent bool) {
 	if !sub.IsSubagent {
 		return
 	}
@@ -249,9 +265,13 @@ func writeSubagentIdentity(b *strings.Builder, sub domain.SubagentContext) {
 	}
 	b.WriteString(".\n")
 	b.WriteString("- Work on the delegated task and return your final result normally; your completion automatically notifies your parent.\n")
-	b.WriteString("- If you need clarification or a decision from your parent, use `memoh ask create` (questions route to your direct parent, not the end user).\n")
-	b.WriteString("- If you are blocked and cannot complete the task, run `memoh agent throw --message \"<reason>\"` to fail explicitly and notify your parent.\n")
-	b.WriteString("- Never use `memoh agent submit` or `memoh session submit` to message your parent or any ancestor session.\n")
+	if canAsk {
+		b.WriteString("- If you need clarification or a decision from your parent, use `memoh ask create` (questions route to your direct parent, not the end user).\n")
+	}
+	if canAgent {
+		b.WriteString("- If you are blocked and cannot complete the task, run `memoh agent throw --message \"<reason>\"` to fail explicitly and notify your parent.\n")
+		b.WriteString("- Never use `memoh agent submit` or `memoh session submit` to message your parent or any ancestor session.\n")
+	}
 	b.WriteString("</subagent_context>")
 }
 

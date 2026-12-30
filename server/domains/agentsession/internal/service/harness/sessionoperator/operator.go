@@ -280,6 +280,19 @@ func (s *Operator) checkStopParkedTurnTarget(ctx context.Context, r db.Reader, c
 		return store.TurnCancelAuth{}, err
 	}
 	if !turncontrol.HasParkedAwait(state) {
+		if current.RevertClock == 0 && current.TurnClock == 1 && current.HeadCommitIndex == 1 {
+			if pending, pendErr := s.store.HasPendingSubagentStart(ctx, r, current); pendErr != nil {
+				return store.TurnCancelAuth{}, pendErr
+			} else if pending {
+				return store.TurnCancelAuth{
+					ObservedCurrent:  view.MessageID,
+					TurnOpen:         false,
+					IsSystemTurn:     false,
+					OriginTurnClock:  current.TurnClock,
+					CurrentTurnClock: current.TurnClock,
+				}, nil
+			}
+		}
 		return store.TurnCancelAuth{}, turncontrol.Conflict()
 	}
 	return store.TurnCancelAuth{

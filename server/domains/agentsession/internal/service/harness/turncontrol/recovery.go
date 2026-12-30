@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
@@ -104,7 +105,7 @@ func (in Input) validate(system bool) error {
 	if !system && in.Command == nil {
 		return in.validateMessage(hasOwner)
 	}
-	if in.IsInput() || in.Settings != nil || hasOwner {
+	if in.IsInput() || in.Settings != nil || in.InitialTitle != "" || hasOwner {
 		return invalidControl()
 	}
 	if system {
@@ -138,19 +139,41 @@ func (in Input) hasContent() bool {
 }
 
 func (in Input) validateMessage(hasOwner bool) error {
-	if a := in.Answer; a != nil {
-		if hasOwner || in.Settings != nil || in.Text != "" || len(in.Attachments) != 0 || !a.ValidTarget() {
-			return invalidControl()
-		}
-		return nil
+	if in.Answer != nil {
+		return in.validateAnswerMessage(hasOwner)
 	}
 	if !in.hasContent() {
 		return invalidControl()
 	}
 	if !hasOwner && in.Settings == nil {
+		if in.InitialTitle != "" {
+			return invalidControl()
+		}
 		return nil
 	}
+	return in.validateInitialMessage()
+}
+
+func (in Input) validateAnswerMessage(hasOwner bool) error {
+	if hasOwner || in.Settings != nil || in.InitialTitle != "" || in.Text != "" || len(in.Attachments) != 0 || !in.Answer.ValidTarget() {
+		return invalidControl()
+	}
+	return nil
+}
+
+func (in Input) validateInitialMessage() error {
 	if in.Settings == nil || in.Settings.Validate() != nil || in.Actor == uuid.Nil() || in.Conversation == uuid.Nil() || in.Predecessor != "" {
+		return invalidControl()
+	}
+	return validateInitialTitle(in.InitialTitle)
+}
+
+func validateInitialTitle(title string) error {
+	if title == "" {
+		return nil
+	}
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" || !utf8.ValidString(title) || strings.ContainsAny(title, "\r\n\x00") || utf8.RuneCountInString(trimmed) > 200 {
 		return invalidControl()
 	}
 	return nil

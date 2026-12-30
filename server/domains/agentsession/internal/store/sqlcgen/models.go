@@ -112,3 +112,17 @@ type AgentSessionSubagentNotification struct {
 	Payload         []byte
 	CreatedAt       time.Time
 }
+
+type AgentSessionSubagentStart struct {
+	TenantID            uuid.UUID
+	ParentSessionID     uuid.UUID
+	RequestID           uuid.UUID
+	ChildSessionID      uuid.UUID
+	ChildConversationID uuid.UUID
+	IntentDigest        []byte
+	OpeningText         *string
+	State               string
+	FailureCode         *string
+	CreatedAt           time.Time
+	SettledAt           *time.Time
+}

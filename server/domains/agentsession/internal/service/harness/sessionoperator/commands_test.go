@@ -415,7 +415,7 @@ func TestStandaloneWritesDoNotAcquireAPredecessor(t *testing.T) {
 		}
 		original := cmd.control
 		adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: tc.owner != ""}}
-		if err = svc.prepareExistingFromAdmission(t.Context(), uuid.NewV7(), adm, tc.owner, &cmd); err != nil {
+		if err = svc.prepareExistingFromAdmission(t.Context(), uuid.NewV7(), uuid.NewV7(), adm, tc.owner, &cmd); err != nil {
 			t.Fatal(err)
 		}
 		in, system, err := turncontrol.DecodeTurnControl(cmd.control)
@@ -485,7 +485,7 @@ func TestWatchTurnDistinguishesJoinedAndIndependentCommands(t *testing.T) {
 			}
 		} else {
 			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 1, TurnOpen: true}}
-			if prepareErr := reader.prepareExistingFromAdmission(ctx, tenant, adm, state.Current, &cmd); prepareErr != nil {
+			if prepareErr := reader.prepareExistingFromAdmission(ctx, tenant, actor, adm, state.Current, &cmd); prepareErr != nil {
 				t.Fatal(prepareErr)
 			}
 		}
@@ -743,5 +743,65 @@ func TestStopFencesAdmissionWithoutChangingVersion(t *testing.T) {
 	late.Scope, late.Raw, late.Version = store.ScopeClient, view.Pending[0].Raw, view.Version
 	if view.Pending[0] != late {
 		t.Fatalf("next input disturbed: %+v, %v", view, err)
+	}
+}
+
+func TestValidateSubagentWorkspaceFailsClosedWhenUnconfigured(t *testing.T) {
+	t.Parallel()
+	tenant, actor := uuid.NewV7(), uuid.NewV7()
+	wsID := workspace.NewWorkspaceID()
+	svc := &Operator{}
+	custCtx := customerContext(t.Context(), tenant, actor)
+
+	err := svc.authorizeWorkspace(custCtx, tenant, actor, wsID, true)
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+
+	err = svc.authorizeWorkspace(t.Context(), tenant, actor, wsID, false)
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeStoreFailed)
+
+	calledMember := false
+	svc.WithMemberWorkspaceBindingCheck(func(_ context.Context, gotTenant, gotActor uuid.UUID, gotWS workspace.WorkspaceID) error {
+		calledMember = gotTenant == tenant && gotActor == actor && gotWS == wsID
+		return nil
+	})
+	if err = svc.authorizeWorkspace(t.Context(), tenant, actor, wsID, false); err != nil || !calledMember {
+		t.Fatalf("expected member validator invoked: called=%t err=%v", calledMember, err)
+	}
+}
+
+func TestInitialTitleOnlyAllowedOnFirstTurnCreation(t *testing.T) {
+	t.Parallel()
+	actor, conv := uuid.NewV7(), uuid.NewV7()
+	settings := &domain.LlmSettingsSnapshotPayload{ProviderID: llm.NewProviderID(), Protocol: llm.ProtocolResponses, Model: "gpt-5"}
+	valid, err := json.Marshal(turncontrol.Input{
+		Text:         "hello",
+		Actor:        actor,
+		Conversation: conv,
+		Settings:     settings,
+		InitialTitle: "Ops Root",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, sys, err := turncontrol.DecodeTurnControl(store.TurnControl{Scope: store.ScopeClient, Payload: string(valid)})
+	if err != nil || sys || decoded.InitialTitle != "Ops Root" {
+		t.Fatalf("expected valid initial title on creation: %+v sys=%t err=%v", decoded, sys, err)
+	}
+	for _, tc := range []struct {
+		name string
+		in   turncontrol.Input
+	}{
+		{"follow up", turncontrol.Input{Text: "next", InitialTitle: "Bad"}},
+		{"missing actor", turncontrol.Input{Text: "hello", Conversation: conv, Settings: settings, InitialTitle: "Bad"}},
+		{"command", turncontrol.Input{Command: &turncontrol.Command{Kind: turncontrol.CommandResume}, InitialTitle: "Bad"}},
+		{"multiline", turncontrol.Input{Text: "hello", Actor: actor, Conversation: conv, Settings: settings, InitialTitle: "a\nb"}},
+	} {
+		raw, mErr := json.Marshal(tc.in)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		if _, _, dErr := turncontrol.DecodeTurnControl(store.TurnControl{Scope: store.ScopeClient, Payload: string(raw)}); dErr == nil {
+			t.Fatalf("%s: expected DecodeTurnControl to reject InitialTitle", tc.name)
+		}
 	}
 }

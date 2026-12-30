@@ -231,7 +231,7 @@ func catalog() []command {
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
-	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, effort, tier, message, file, limit, page), []command{
+	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page), []command{
 		{"agent read", session, []clikit.FlagSpec{
 			agent, revision, from, fromPart, to, toPart,
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
@@ -270,7 +270,7 @@ func scheduleCatalog(session func(Access) bool, agent, id, clock, description, m
 
 func subagentCatalog(
 	session func(Access) bool,
-	agent, id, provider, model, effort, tier, message, file, limit, page clikit.FlagSpec,
+	agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page clikit.FlagSpec,
 ) []command {
 	return []command{
 		{agentList, session, []clikit.FlagSpec{
@@ -284,7 +284,7 @@ func subagentCatalog(
 			{Name: roleFlag, ValueName: "ROLE"},
 			message, file, agent, id, provider,
 			{Name: acpClientFlag, ValueName: "ID"},
-			model, effort, tier,
+			model, acpConfig, effort, tier,
 			{Name: workspaceFlag, ValueName: workspaceValue},
 			{Name: workdirFlag, ValueName: dirValue},
 		}},

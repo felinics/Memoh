@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -132,7 +133,9 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: "Optional caller-assigned child conversation UUID"},
 			{Name: flagMessageID, Type: clikit.FlagString, Description: descMessageID},
 			{Name: "provider", Type: clikit.FlagString, Description: "Override LLM or ACP provider ID"},
+			{Name: "acp-client", Type: clikit.FlagString, Description: "Override with an ACP client provider ID (llmp_...)"},
 			{Name: flagModel, Type: clikit.FlagString, Description: "Override model ID"},
+			{Name: "acp-config", Type: clikit.FlagStringList, Description: "ACP config option override as KEY=VALUE (repeatable)"},
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Override reasoning effort"},
 			{Name: "service-tier", Type: clikit.FlagString, Description: "Override service tier"},
 			{Name: "workspace", Type: clikit.FlagString, Description: "Override workspace ID"},
@@ -154,10 +157,13 @@ func runSpawnSubagent(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invo
 	if err != nil {
 		return err
 	}
-	req := buildSpawnSubagentRequest(inv, text)
-	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SpawnSubagent(ctx, req)
+	req, err := buildSpawnSubagentRequest(inv, text)
 	if err != nil {
 		return err
+	}
+	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SpawnSubagent(ctx, req)
+	if err != nil {
+		return fmt.Errorf("spawn subagent (message_id=%s): %w", req.GetMessageId(), err)
 	}
 	return inv.Print(clikit.Result{
 		Data: res,
@@ -172,17 +178,33 @@ func runSpawnSubagent(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invo
 	})
 }
 
-func buildSpawnSubagentRequest(inv *clikit.Invocation, text string) *agentsessionv1.SpawnSubagentRequest {
+func buildSpawnSubagentRequest(inv *clikit.Invocation, text string) (*agentsessionv1.SpawnSubagentRequest, error) {
+	providerID, err := resolveProviderOrACPClient(inv)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := parseACPConfigOverridesFlag(inv.Strings("acp-config"))
+	if err != nil {
+		return nil, err
+	}
+	messageID := strings.TrimSpace(inv.String(flagMessageID))
+	if messageID == "" {
+		messageID = uuid.NewV7().String()
+	}
 	req := &agentsessionv1.SpawnSubagentRequest{
 		ParentConversationId: strings.TrimSpace(inv.String("parent")),
 		ConversationId:       strings.TrimSpace(inv.String(flagAgent)),
-		MessageId:            strings.TrimSpace(inv.String(flagMessageID)),
+		MessageId:            messageID,
 		Name:                 strings.TrimSpace(inv.String("name")),
 		Role:                 strings.TrimSpace(inv.String("role")),
 		Text:                 text,
+		RequireAcp:           strings.TrimSpace(inv.String("acp-client")) != "",
 	}
-	if v := strings.TrimSpace(inv.String("provider")); v != "" {
-		req.ProviderId = &v
+	if providerID != "" {
+		req.ProviderId = &providerID
+	}
+	if len(overrides) > 0 {
+		req.AcpConfigOverrides = overrides
 	}
 	if v := strings.TrimSpace(inv.String(flagModel)); v != "" {
 		req.Model = &v
@@ -201,7 +223,7 @@ func buildSpawnSubagentRequest(inv *clikit.Invocation, text string) *agentsessio
 	if v := strings.TrimSpace(inv.String("workdir")); v != "" {
 		req.WorkingDirectory = &v
 	}
-	return req
+	return req, nil
 }
 
 func throwCommand(rt *runtime.Runtime) *clikit.Command {

@@ -75,6 +75,7 @@ type CreateSubagentSessionParams struct {
 	Prompt            string
 	Settings          domain.LlmSettingsSnapshotPayload
 	SourceEventID     string
+	Start             *CreateSubagentStartParams
 	Now               time.Time
 }
 
@@ -431,6 +432,11 @@ func (s *Store) CreateSubagentSession(ctx context.Context, tx db.Tx, params Crea
 	if err != nil {
 		return domain.Session{}, wrapStoreErr(ctx, err, "failed to create subagent session")
 	}
+	if params.Start != nil {
+		if err = s.insertSubagentStartTx(ctx, tx, params, *params.Start, now); err != nil {
+			return domain.Session{}, err
+		}
+	}
 	createdPayload := domain.SubagentCreatedPayload{
 		SubagentID:          params.ChildSessionID,
 		ChildConversationID: params.ChildConversation.String(),
@@ -761,6 +767,9 @@ func (s *Store) lockAndResolveForkSource(ctx context.Context, tx db.Tx, conn sql
 	}
 	srcSession, err := s.GetSession(ctx, tx, params.TenantID, params.SourceSessionID)
 	if err != nil {
+		return sqlcgen.GetOwnedConversationForForkRow{}, 0, err
+	}
+	if err = s.ensureSubagentStartSettled(ctx, tx, srcSession, "fork"); err != nil {
 		return sqlcgen.GetOwnedConversationForForkRow{}, 0, err
 	}
 	if srcSession.HeadCommitIndex <= 0 {

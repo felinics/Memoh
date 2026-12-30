@@ -17,7 +17,13 @@ import (
 
 const DefaultSubagentRelayInterval = 3 * time.Second
 
-var ErrSubagentRelayNotConfigured = errors.New("eventbus: subagent notification relay requires primary pool, store, and system delivery")
+var (
+	ErrSubagentRelayNotConfigured   = errors.New("eventbus: subagent notification relay requires primary pool, store, and system delivery")
+	ErrSubagentOpeningNotConfigured = errors.New("eventbus: subagent opening delivery is not configured")
+	ErrSubagentStartPending         = error(subagentStartPendingError{})
+)
+
+type subagentStartPendingError struct{}
 
 // SubagentRelayConfig configures SubagentNotificationRelay sweep cadence and operational bounds.
 type SubagentRelayConfig struct {
@@ -26,6 +32,7 @@ type SubagentRelayConfig struct {
 	MaxPagesPerSweep int
 	SweepBudget      time.Duration
 	OpTimeout        time.Duration
+	DeliverOpening   func(context.Context, store.SubagentStart) error
 	Logger           *slog.Logger
 	Now              func() time.Time
 }
@@ -48,6 +55,14 @@ type SubagentNotificationRelay struct {
 	primaryStore *store.Store
 	delivery     turncontrol.SystemDelivery
 	cfg          SubagentRelayConfig
+}
+
+func (subagentStartPendingError) Error() string {
+	return "eventbus: subagent opening task is still pending confirmation"
+}
+
+func (subagentStartPendingError) Unwrap() error {
+	return store.ErrTurnConflict
 }
 
 // NewSubagentNotificationRelay constructs a relay for public.agent_session_subagent_notifications.
@@ -100,6 +115,8 @@ func (r *SubagentNotificationRelay) Stop(ctx context.Context) error {
 }
 
 // RelayNotification loads one pending notification row and delivers its SystemControl to parentSessionID.
+// When a created notification corresponds to a pending child opening obligation, it delivers the
+// opening task first and keeps the created anchor retained until primary PG confirms settlement.
 func (r *SubagentNotificationRelay) RelayNotification(
 	ctx context.Context,
 	tenantID uuid.UUID,
@@ -109,19 +126,7 @@ func (r *SubagentNotificationRelay) RelayNotification(
 	if !r.configured() {
 		return ErrSubagentRelayNotConfigured
 	}
-	notif, found, err := r.loadNotification(ctx, tenantID, parentSessionID, sourceEventID)
-	if err != nil || !found {
-		return err
-	}
-	opCtx, cancel := context.WithTimeout(ctx, r.cfg.OpTimeout)
-	defer cancel()
-	return r.delivery.DeliverSubagentNotification(opCtx, store.TurnKey{
-		TenantID:  notif.TenantID,
-		SessionID: notif.ParentSessionID,
-	}, turncontrol.SubagentNotificationControl{
-		SourceEventID: notif.SourceEventID,
-		Kind:          string(notif.Kind),
-	})
+	return r.relayOne(ctx, tenantID, parentSessionID, sourceEventID)
 }
 
 // SweepPendingNotifications runs one bounded cross-tenant fallback sweep pass.
@@ -137,13 +142,7 @@ func (r *SubagentNotificationRelay) SweepPendingNotifications(ctx context.Contex
 				if c.Err() != nil {
 					break
 				}
-				relayErr := r.delivery.DeliverSubagentNotification(c, store.TurnKey{
-					TenantID:  ref.TenantID,
-					SessionID: ref.ParentSessionID,
-				}, turncontrol.SubagentNotificationControl{
-					SourceEventID: ref.SourceEventID,
-					Kind:          string(ref.Kind),
-				})
+				relayErr := r.relayOne(c, ref.TenantID, ref.ParentSessionID, ref.SourceEventID)
 				switch {
 				case relayErr == nil:
 					report.Relayed++
@@ -178,6 +177,47 @@ func (r *SubagentNotificationRelay) configured() bool {
 	return r != nil && r.primaryPool != nil && r.primaryStore != nil && r.delivery != nil
 }
 
+func (r *SubagentNotificationRelay) relayOne(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	parentSessionID public.SessionID,
+	sourceEventID string,
+) error {
+	notif, found, err := r.loadNotification(ctx, tenantID, parentSessionID, sourceEventID)
+	if err != nil || !found {
+		return err
+	}
+	opCtx, cancel := context.WithTimeout(ctx, r.cfg.OpTimeout)
+	defer cancel()
+	if err = r.ensureOpeningDelivered(opCtx, notif); err != nil {
+		return err
+	}
+	return r.delivery.DeliverSubagentNotification(opCtx, store.TurnKey{
+		TenantID:  notif.TenantID,
+		SessionID: notif.ParentSessionID,
+	}, turncontrol.SubagentNotificationControl{
+		SourceEventID: notif.SourceEventID,
+		Kind:          string(notif.Kind),
+	})
+}
+
+func (r *SubagentNotificationRelay) ensureOpeningDelivered(ctx context.Context, notif domain.SubagentNotification) error {
+	if notif.Kind != domain.SubagentNotificationKindCreated {
+		return nil
+	}
+	start, hasStart, err := r.loadSubagentStart(ctx, notif.TenantID, notif.ChildSessionID)
+	if err != nil || !hasStart || start.State != store.SubagentStartStatePending {
+		return err
+	}
+	if r.cfg.DeliverOpening == nil {
+		return ErrSubagentOpeningNotConfigured
+	}
+	if err = r.cfg.DeliverOpening(ctx, start); err != nil {
+		return err
+	}
+	return ErrSubagentStartPending
+}
+
 func (r *SubagentNotificationRelay) scanPendingPage(
 	ctx context.Context,
 	reader db.GlobalReader,
@@ -201,5 +241,15 @@ func (r *SubagentNotificationRelay) loadNotification(
 	defer cancel()
 	return readOne(opCtx, r.primaryPool, tenantID, func(c context.Context, reader db.Reader) (domain.SubagentNotification, bool, error) {
 		return r.primaryStore.GetSubagentNotification(c, reader, tenantID, parentSessionID, sourceEventID)
+	})
+}
+
+func (r *SubagentNotificationRelay) loadSubagentStart(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	childSessionID public.SessionID,
+) (store.SubagentStart, bool, error) {
+	return readOne(ctx, r.primaryPool, tenantID, func(c context.Context, reader db.Reader) (store.SubagentStart, bool, error) {
+		return r.primaryStore.GetSubagentStartByChild(c, reader, tenantID, childSessionID)
 	})
 }

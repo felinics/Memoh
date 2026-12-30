@@ -46,7 +46,10 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 				return readErr
 			}
 			changes, readErr = turncontrol.ConfigChangesLocked(ctx, t.store, r, current, cmd)
-			return readErr
+			if readErr != nil {
+				return readErr
+			}
+			return t.checkSubagentConfigParentWorkspace(ctx, r, current, changes.Cwd)
 		})
 		if err != nil {
 			return 0, err
@@ -55,4 +58,25 @@ func (t *turn) applyModelControl(ctx context.Context, machine domain.AgentStateM
 	default:
 		return 0, turncontrol.Invalid("action", apperr.ViolationInvalidEnum, "expected a model control")
 	}
+}
+
+func (t *turn) checkSubagentConfigParentWorkspace(
+	ctx context.Context,
+	r db.Reader,
+	current domain.Session,
+	childCwd *domain.WorkspaceCwd,
+) error {
+	if current.SessionType != domain.SessionTypeSubagent || current.ParentSessionID == nil ||
+		childCwd == nil || strings.TrimSpace(childCwd.EnvironmentID) == "" {
+		return nil
+	}
+	parent, err := t.store.GetSession(ctx, r, current.TenantID, *current.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	parentSettings, err := turncontrol.SettingsAtHeadLocked(ctx, t.store, r, parent)
+	if err != nil {
+		return err
+	}
+	return turncontrol.CheckSubagentWorkspaceBinding(parentSettings.Cwd, childCwd)
 }

@@ -432,11 +432,13 @@ func (h *ChatHandler) SpawnSubagent(
 		Role:                 req.GetRole(),
 		Text:                 req.GetText(),
 		ProviderID:           provID,
+		RequireACP:           req.GetRequireAcp(),
 		Model:                req.GetModel(),
 		ReasoningEffort:      effort,
 		ServiceTier:          tier,
 		WorkspaceID:          req.WorkspaceId,
 		WorkingDirectory:     req.WorkingDirectory,
+		ACPConfigOverrides:   maps.Clone(req.GetAcpConfigOverrides()),
 	})
 	if err != nil {
 		return nil, err

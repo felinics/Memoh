@@ -579,6 +579,7 @@ WITH created AS (
         lease_token_hash,
         actor_id,
         conversation_id,
+        title,
         commit_seq,
         created_at,
         updated_at
@@ -592,19 +593,20 @@ WITH created AS (
         $5,
         $6,
         $7,
-        1,
         $8,
-        $8
+        1,
+        $9,
+        $9
     )
     RETURNING id, tenant_id, revert_clock, turn_clock, turn_open, created_at, updated_at, pending_dispatch_source, lease_token_hash, actor_id, conversation_id, commit_seq, next_await_timeout_at, system_origin_turn_clock, completion_seq, completion_reset_pending, ask_clock, title, archived_at, session_type, parent_session_id, root_session_id
 ),
 batch AS (
     SELECT
-        unnest($9::uuid[]) AS id,
-        unnest($10::int[]) AS part_index,
-        unnest($11::text[]) AS commit_type,
-        unnest($12::text[]) AS payload,
-        unnest($13::text[]) AS source_event_id
+        unnest($10::uuid[]) AS id,
+        unnest($11::int[]) AS part_index,
+        unnest($12::text[]) AS commit_type,
+        unnest($13::text[]) AS payload,
+        unnest($14::text[]) AS source_event_id
 ),
 inserted_commits AS (
     INSERT INTO public.agent_session_commits (
@@ -627,7 +629,7 @@ inserted_commits AS (
         b.commit_type,
         b.payload::jsonb,
         NULLIF(b.source_event_id, ''),
-        $8
+        $9
     FROM created AS c
     CROSS JOIN batch AS b
 )
@@ -643,6 +645,7 @@ type CreateSessionWithInitialCommitsParams struct {
 	LeaseTokenHash string
 	ActorID        *uuid.UUID
 	ConversationID *uuid.UUID
+	Title          string
 	Now            time.Time
 	Ids            []uuid.UUID
 	PartIndices    []int32
@@ -685,6 +688,7 @@ func (q *Queries) CreateSessionWithInitialCommits(ctx context.Context, db DBTX, 
 		arg.LeaseTokenHash,
 		arg.ActorID,
 		arg.ConversationID,
+		arg.Title,
 		arg.Now,
 		arg.Ids,
 		arg.PartIndices,

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/jackc/pgerrcode"
@@ -482,6 +483,14 @@ func validateCreateSessionParams(params CreateSessionParams) error {
 	}
 	if params.ConversationID != nil && *params.ConversationID == uuid.Nil() {
 		return invalidField("conversation_id", apperr.ViolationRequired, "conversation_id must not be nil")
+	}
+	if title := strings.TrimSpace(params.Title); title != "" {
+		if !utf8.ValidString(title) || strings.ContainsAny(title, "\r\n\x00") {
+			return invalidField("title", apperr.ViolationInvalidFormat, "title must be valid single-line UTF-8 without NUL")
+		}
+		if utf8.RuneCountInString(title) > domain.MaxConversationTitleRunes {
+			return invalidField("title", apperr.ViolationMaxLength, "title must not exceed 200 characters")
+		}
 	}
 	return nil
 }

@@ -576,6 +576,8 @@ message SpawnSubagentRequest {
   optional string service_tier = 10;
   optional string workspace_id = 11;
   optional string working_directory = 12;
+  map<string, string> acp_config_overrides = 13;
+  bool require_acp = 14;
 }
 
 message SpawnSubagentResponse {

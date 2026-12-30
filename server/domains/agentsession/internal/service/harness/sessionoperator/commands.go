@@ -20,6 +20,13 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
+const (
+	bindingAuthorityCustomer bindingAuthority = iota
+	bindingAuthorityVerifiedManagedMember
+)
+
+type bindingAuthority uint8
+
 type submission struct {
 	control              store.TurnControl
 	reason               domain.WakeupReason
@@ -32,6 +39,8 @@ type submission struct {
 	managedRevertClock   *int64
 	managedImplicitClock bool
 	managedParentAnswer  bool
+	bindingAuthority     bindingAuthority
+	initialTitle         string
 	// managedMember opens a conversation for the execution's verified member,
 	// whose workspace access is checked in place of a customer login.
 	managedMember bool
@@ -183,19 +192,19 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 		return !state.Consumed, nil
 	}
 	if cmd.input == nil || cmd.control.ExpectedTurnClock != 0 {
-		return s.admitExisting(ctx, key, state, cmd)
+		return s.admitExisting(ctx, key, actor, state, cmd)
 	}
 	err := s.admitCreating(ctx, key, actor, conversation, &cmd)
 	return s.finishAdmission(ctx, key, state.Current, cmd, err)
 }
 
-func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, state store.AdmissionState, cmd submission) (bool, error) {
-	adm, committed, err := s.readExistingAdmission(ctx, key, &cmd)
+func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, actor uuid.UUID, state store.AdmissionState, cmd submission) (bool, error) {
+	adm, committed, err := s.readExistingAdmission(ctx, key, actor, &cmd)
 	if err == nil && committed {
 		return false, nil
 	}
 	if err == nil {
-		err = s.prepareExistingFromAdmission(ctx, key.TenantID, adm, state.Current, &cmd)
+		err = s.prepareExistingFromAdmission(ctx, key.TenantID, actor, adm, state.Current, &cmd)
 	}
 	return s.finishAdmission(ctx, key, state.Current, cmd, err)
 }
@@ -269,17 +278,22 @@ func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, 
 	if cmd.workspaceID.IsZero() {
 		return nil
 	}
-	return s.authorizeWorkspace(ctx, key.TenantID, actor, cmd.workspaceID, !cmd.managedMember)
+	if cmd.bindingAuthority == bindingAuthorityVerifiedManagedMember || cmd.managedMember {
+		if actor == uuid.Nil() {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a verified member")
+		}
+		return s.authorizeWorkspace(ctx, key.TenantID, actor, cmd.workspaceID, false)
+	}
+	return s.authorizeWorkspace(ctx, key.TenantID, actor, cmd.workspaceID, true)
 }
 
 func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversation uuid.UUID, cmd *submission) error {
 	input := cmd.input
-	if cmd.requireACP {
-		if err := requireACPClient(view); err != nil {
-			return err
-		}
+	model, err := resolveFirstSpawnModel(view, input, cmd.requireACP)
+	if err != nil {
+		return err
 	}
-	settings, spec, err := turncontrol.ResolveSettingsFromView(view, input.Model)
+	settings, spec, err := turncontrol.ResolveSettingsFromView(view, model)
 	if err != nil {
 		return err
 	}
@@ -289,83 +303,47 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	if input.ServiceTier != nil {
 		settings.ServiceTier = *input.ServiceTier
 	}
-	if err = applySubmissionACPOverrides(&settings, input.ACPConfigOverrides); err != nil {
+	if err = mergeSpawnACPOverrides(&settings, nil, false, input.Model, input.ACPConfigOverrides); err != nil {
 		return err
 	}
-	if bindErr := bindSubmissionWorkspace(cmd, &settings, input.WorkingDirectory); bindErr != nil {
+	wsID, bindErr := bindSpawnWorkspace(&settings, nil, input.WorkspaceID, input.WorkingDirectory)
+	if bindErr != nil {
 		return bindErr
 	}
+	cmd.workspaceID = wsID
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
 		return err
 	}
-	return cmd.encodeInput(turncontrol.Input{Text: input.Text, Attachments: input.Attachments, Actor: actor, Conversation: conversation, Settings: &settings})
+	return cmd.encodeInput(turncontrol.Input{
+		Text:         input.Text,
+		Attachments:  input.Attachments,
+		Actor:        actor,
+		Conversation: conversation,
+		Settings:     &settings,
+		InitialTitle: cmd.initialTitle,
+	})
 }
 
-func applySubmissionACPOverrides(settings *domain.LlmSettingsSnapshotPayload, overrides map[string]string) error {
-	if len(overrides) == 0 {
-		if settings.Protocol == llm.ProtocolACP && settings.Model != "" {
-			if settings.ACPConfigOverrides == nil {
-				settings.ACPConfigOverrides = make(map[string]string)
-			}
-			settings.ACPConfigOverrides["model"] = settings.Model
+func resolveFirstSpawnModel(view store.ProviderView, input *op.InputCommand, requireACP bool) (string, error) {
+	if requireACP {
+		if err := requireACPClient(view); err != nil {
+			return "", err
 		}
-		return nil
 	}
-	if settings.Protocol != llm.ProtocolACP {
-		return turncontrol.Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
+	if view.Protocol != llm.ProtocolACP && len(input.ACPConfigOverrides) > 0 {
+		return "", turncontrol.Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
 	}
-	if settings.ACPConfigOverrides == nil {
-		settings.ACPConfigOverrides = make(map[string]string, len(overrides))
+	if input.Model != "" || view.Protocol != llm.ProtocolACP || len(input.ACPConfigOverrides) == 0 {
+		return input.Model, nil
 	}
-	for rawKey, rawVal := range overrides {
-		k := strings.TrimSpace(rawKey)
-		v := strings.TrimSpace(rawVal)
-		if k == "" || len(k) > 128 || strings.ContainsRune(k, 0) || strings.ContainsRune(v, 0) || len(v) > 512 {
-			return turncontrol.Invalid("acp_config_overrides", apperr.ViolationInvalidFormat, "invalid ACP config override")
-		}
-		if v == "" {
-			delete(settings.ACPConfigOverrides, k)
-			continue
-		}
-		settings.ACPConfigOverrides[k] = v
+	overrideModel, hasModel, err := peekNormalizedModelOverride(input.ACPConfigOverrides)
+	if err != nil || !hasModel {
+		return "", err
 	}
-	syncACPModelOverride(settings)
-	return nil
+	return overrideModel, nil
 }
 
-func syncACPModelOverride(settings *domain.LlmSettingsSnapshotPayload) {
-	if settings.Model == "" && settings.ACPConfigOverrides["model"] != "" {
-		settings.Model = settings.ACPConfigOverrides["model"]
-	} else if settings.Model != "" {
-		settings.ACPConfigOverrides["model"] = settings.Model
-	}
-}
-
-func bindSubmissionWorkspace(cmd *submission, settings *domain.LlmSettingsSnapshotPayload, workingDir *string) error {
-	if !cmd.workspaceID.IsZero() {
-		dir := "."
-		if workingDir != nil {
-			dir = *workingDir
-		}
-		if settings.Protocol == llm.ProtocolACP && settings.Cwd != nil && settings.Cwd.EnvironmentID != cmd.workspaceID.String() {
-			return turncontrol.Invalid("workspace_id", apperr.ViolationConflict, "workspace does not match the ACP provider's environment")
-		}
-		settings.Cwd = &domain.WorkspaceCwd{EnvironmentID: cmd.workspaceID.String(), Path: dir}
-		return nil
-	}
-	if settings.Protocol != llm.ProtocolACP || settings.Cwd == nil {
-		return nil
-	}
-	if wsID, parseErr := workspace.ParseWorkspaceID(settings.Cwd.EnvironmentID); parseErr == nil {
-		cmd.workspaceID = wsID
-	}
-	if workingDir != nil && strings.TrimSpace(*workingDir) != "" {
-		settings.Cwd.Path = strings.TrimSpace(*workingDir)
-	}
-	return nil
-}
-
-func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
+func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey, actor uuid.UUID, cmd *submission) (store.ExistingSessionAdmission, bool, error) {
 	var overrideProvider llm.ProviderID
 	if cmd.command != nil && cmd.command.Kind == turncontrol.CommandConfig {
 		overrideProvider = cmd.command.ProviderID
@@ -379,10 +357,22 @@ func (s *Operator) readExistingAdmission(ctx context.Context, key store.TurnKey,
 			SourceEventIDs:     domain.AdmissionSourceIDs(cmd.control.MessageID),
 			OverrideProviderID: overrideProvider,
 		})
-		return readErr
+		if readErr != nil {
+			return readErr
+		}
+		if adm.Session.TurnClock == 1 && !adm.Session.TurnOpen {
+			start, found, startErr := s.store.GetSubagentStartByChild(rCtx, r, key.TenantID, key.SessionID)
+			if startErr != nil {
+				return startErr
+			}
+			if found && start.State == store.SubagentStartStatePending {
+				return turncontrol.Conflict()
+			}
+		}
+		return nil
 	}
 	if cmd.answer == nil && !cmd.control.SessionScoped {
-		err := db.SingleTenantActorRead(ctx, s.pool, key.TenantID, operatorActorID(ctx), read)
+		err := db.WithinTenantActorRead(ctx, s.pool, key.TenantID, actor, read)
 		return adm, false, err
 	}
 	var committed bool
@@ -431,6 +421,7 @@ func (s *Operator) checkAsk(ctx context.Context, r db.Reader, current domain.Ses
 func (s *Operator) prepareExistingFromAdmission(
 	ctx context.Context,
 	tenantID uuid.UUID,
+	actor uuid.UUID,
 	adm store.ExistingSessionAdmission,
 	owner string,
 	cmd *submission,
@@ -451,9 +442,9 @@ func (s *Operator) prepareExistingFromAdmission(
 			cmd.control.Intent = cmp.Or(cmd.control.Intent, cmd.control.Payload)
 			return cmd.encodeInput(turncontrol.Input{Command: cmd.command, Predecessor: owner})
 		}
-		return s.prepareExistingCommand(ctx, tenantID, adm, *cmd.command)
+		return s.prepareExistingCommand(ctx, tenantID, actor, adm, *cmd.command)
 	}
-	view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
+	view, err := s.resolveAdmissionProvider(ctx, tenantID, actor, adm, llm.ProviderID{})
 	if err != nil {
 		return err
 	}
@@ -474,38 +465,17 @@ func (s *Operator) prepareExistingFromAdmission(
 func (s *Operator) prepareExistingCommand(
 	ctx context.Context,
 	tenantID uuid.UUID,
+	actor uuid.UUID,
 	adm store.ExistingSessionAdmission,
 	cmd turncontrol.Command,
 ) error {
 	switch cmd.Kind {
 	case turncontrol.CommandConfig:
-		view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, cmd.ProviderID)
-		if err != nil {
-			return err
-		}
-		changes, err := turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
-		if err != nil {
-			return err
-		}
-		if changes.Cwd != nil && changes.Cwd.EnvironmentID != "" &&
-			(cmd.WorkspaceID != nil || adm.Settings.Cwd == nil || adm.Settings.Cwd.EnvironmentID != changes.Cwd.EnvironmentID) {
-			if operatorActorID(ctx) == uuid.Nil() {
-				return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
-			}
-			wsID, parseErr := workspace.ParseWorkspaceID(changes.Cwd.EnvironmentID)
-			if parseErr != nil {
-				return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
-			}
-			if s.checkBinding == nil {
-				return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
-			}
-			return s.checkBinding(ctx, wsID)
-		}
-		return nil
+		return s.prepareConfigCommand(ctx, tenantID, actor, adm, cmd)
 	case turncontrol.CommandProgress, turncontrol.CommandCreateAsk:
 		return nil
 	default:
-		view, err := s.resolveAdmissionProvider(ctx, tenantID, adm, llm.ProviderID{})
+		view, err := s.resolveAdmissionProvider(ctx, tenantID, actor, adm, llm.ProviderID{})
 		if err != nil {
 			return err
 		}
@@ -513,9 +483,73 @@ func (s *Operator) prepareExistingCommand(
 	}
 }
 
+func (s *Operator) prepareConfigCommand(
+	ctx context.Context,
+	tenantID, actor uuid.UUID,
+	adm store.ExistingSessionAdmission,
+	cmd turncontrol.Command,
+) error {
+	view, err := s.resolveAdmissionProvider(ctx, tenantID, actor, adm, cmd.ProviderID)
+	if err != nil {
+		return err
+	}
+	changes, err := turncontrol.ConfigChangesFromView(adm.Settings, view, cmd)
+	if err != nil {
+		return err
+	}
+	if changes.Cwd == nil || changes.Cwd.EnvironmentID == "" ||
+		(cmd.WorkspaceID == nil && adm.Settings.Cwd != nil && adm.Settings.Cwd.EnvironmentID == changes.Cwd.EnvironmentID) {
+		return nil
+	}
+	if err = s.checkSubagentParentWorkspace(ctx, tenantID, actor, adm.Session.ID, changes.Cwd); err != nil {
+		return err
+	}
+	if operatorActorID(ctx) == uuid.Nil() {
+		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace binding requires a user principal")
+	}
+	wsID, parseErr := workspace.ParseWorkspaceID(changes.Cwd.EnvironmentID)
+	if parseErr != nil {
+		return turncontrol.Invalid("workspace_id", apperr.ViolationInvalidFormat, "invalid workspace identifier")
+	}
+	if s.checkBinding == nil {
+		return apperr.New(apperr.KindPrecondition, public.CodeStoreFailed, "workspace binding is not configured")
+	}
+	return s.checkBinding(ctx, wsID)
+}
+
+func (s *Operator) checkSubagentParentWorkspace(
+	ctx context.Context,
+	tenantID, actor uuid.UUID,
+	sessionID public.SessionID,
+	childCwd *domain.WorkspaceCwd,
+) error {
+	if s.pool == nil || s.store == nil || sessionID.IsZero() {
+		return nil
+	}
+	return db.WithinTenantActorRead(ctx, s.pool, tenantID, actor, func(rCtx context.Context, r db.Reader) error {
+		session, err := s.store.GetSession(rCtx, r, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.SessionType != domain.SessionTypeSubagent || session.ParentSessionID == nil || session.ParentSessionID.IsZero() {
+			return nil
+		}
+		parent, err := s.store.GetSession(rCtx, r, tenantID, *session.ParentSessionID)
+		if err != nil {
+			return err
+		}
+		parentSettings, err := turncontrol.SettingsAtHeadLocked(rCtx, s.store, r, parent)
+		if err != nil {
+			return err
+		}
+		return turncontrol.CheckSubagentWorkspaceBinding(parentSettings.Cwd, childCwd)
+	})
+}
+
 func (s *Operator) resolveAdmissionProvider(
 	ctx context.Context,
 	tenantID uuid.UUID,
+	actor uuid.UUID,
 	adm store.ExistingSessionAdmission,
 	override llm.ProviderID,
 ) (store.ProviderView, error) {
@@ -529,7 +563,7 @@ func (s *Operator) resolveAdmissionProvider(
 		return adm.Provider, nil
 	}
 	var view store.ProviderView
-	err := db.SingleTenantActorRead(ctx, s.pool, tenantID, operatorActorID(ctx), func(rCtx context.Context, r db.Reader) error {
+	err := db.SingleTenantActorRead(ctx, s.pool, tenantID, actor, func(rCtx context.Context, r db.Reader) error {
 		var loadErr error
 		view, loadErr = s.store.GetProvider(rCtx, r, tenantID, adm.Settings.ProviderID)
 		return loadErr

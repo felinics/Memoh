@@ -481,6 +481,20 @@ func (t *turn) takeSubagentNotificationLocked(
 	if err != nil || !found {
 		return nil, false, err
 	}
+	if notif.Kind == domain.SubagentNotificationKindCreated {
+		pending, pendErr := t.store.HasPendingSubagentStart(ctx, tx, domain.Session{
+			TenantID:        current.TenantID,
+			ID:              notif.ChildSessionID,
+			SessionType:     domain.SessionTypeSubagent,
+			ParentSessionID: &current.ID,
+		})
+		if pendErr != nil {
+			return nil, false, pendErr
+		}
+		if pending {
+			return nil, false, errSubagentNotifyDeferred
+		}
+	}
 	_, committed, err := t.store.FindInput(ctx, tx, current.TenantID, current.ID, sourceID)
 	if err != nil {
 		return nil, false, err
@@ -658,6 +672,9 @@ func (t *turn) consumeSubagentNotification(
 		out, err = t.consumeSubagentNotificationLocked(txCtx, tx, current, ctrl, prep)
 		return err
 	})
+	if errors.Is(err, errSubagentNotifyDeferred) {
+		return t.deferSubagentNotification(ctx, c)
+	}
 	if err != nil {
 		return handoff{err}
 	}

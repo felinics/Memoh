@@ -17,6 +17,7 @@ var (
 		"agent_session_completion_intents":     true,
 		"agent_session_dynamic_event_intents":  true,
 		"agent_session_subagent_notifications": true,
+		"agent_session_subagent_starts":        true,
 		"agent_session_execution_waits":        true,
 		"agent_session_schedules":              true,
 		"agent_session_schedule_receipts":      true,

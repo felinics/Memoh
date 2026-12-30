@@ -221,6 +221,7 @@ func (s *Store) CreateSessionAndOpenTurn(
 		LeaseTokenHash: s.leaseTokenHash,
 		ActorID:        params.ActorID,
 		ConversationID: params.ConversationID,
+		Title:          strings.TrimSpace(params.Title),
 		Now:            now,
 		Ids:            encoded.ids,
 		PartIndices:    encoded.partIndices,
@@ -762,6 +763,9 @@ func (s *Store) RevertTo(ctx context.Context, tx db.Tx, params RevertToParams) (
 	conn := raw.UnwrapTx(tx)
 	locked, err := s.lockAndCheckFence(ctx, conn, params.TenantID, params.SessionID, params.Fence, params.AllowClosedTurn)
 	if err != nil {
+		return domain.Session{}, err
+	}
+	if err = s.ensureSubagentStartSettled(ctx, tx, locked.Session, "revert"); err != nil {
 		return domain.Session{}, err
 	}
 	if params.TargetCommitIndex > locked.Session.HeadCommitIndex {

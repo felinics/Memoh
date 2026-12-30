@@ -109,6 +109,9 @@ func (t *turn) loadRunnableScheduleDeliveryLocked(
 	current domain.Session,
 	ctrl turncontrol.ScheduleDeliveryControl,
 ) (store.ScheduleDelivery, bool, error) {
+	if current.SessionType == domain.SessionTypeSubagent {
+		return store.ScheduleDelivery{}, false, t.store.DeleteScheduleDelivery(ctx, tx, current.TenantID, current.ID, ctrl.ScheduleID, ctrl.FireSeq)
+	}
 	delivery, found, err := t.store.GetScheduleDelivery(ctx, tx, current.TenantID, current.ID, ctrl.ScheduleID, ctrl.FireSeq)
 	if err != nil || !found {
 		return store.ScheduleDelivery{}, false, err
@@ -208,6 +211,9 @@ func (t *turn) consumeScheduleDelivery(ctx context.Context, c store.TurnControl,
 		settledAwaits = nil
 		commitIndex = 0
 		appended = false
+		if current.SessionType == domain.SessionTypeSubagent {
+			return t.store.DeleteScheduleDelivery(txCtx, tx, current.TenantID, current.ID, ctrl.ScheduleID, ctrl.FireSeq)
+		}
 		delivery, found, readErr := t.store.GetScheduleDelivery(txCtx, tx, current.TenantID, current.ID, ctrl.ScheduleID, ctrl.FireSeq)
 		if readErr != nil || !found {
 			return readErr

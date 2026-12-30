@@ -39,6 +39,7 @@ WITH created AS (
         lease_token_hash,
         actor_id,
         conversation_id,
+        title,
         commit_seq,
         created_at,
         updated_at
@@ -52,6 +53,7 @@ WITH created AS (
         sqlc.arg(lease_token_hash),
         sqlc.narg(actor_id),
         sqlc.narg(conversation_id),
+        sqlc.arg(title),
         1,
         sqlc.arg(now),
         sqlc.arg(now)

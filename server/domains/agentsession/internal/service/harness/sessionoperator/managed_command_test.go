@@ -24,6 +24,12 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
+type fakeACPDispatchProviders struct {
+	envsCalled     bool
+	usageCalled    bool
+	transferCalled bool
+}
+
 func checkManagedCommandScope(ctx context.Context, t *testing.T, svc *Operator, caller op.ManagedAskCaller, conversation uuid.UUID) {
 	t.Helper()
 	check := op.ManagedRequest{Path: "agent status", CheckMessageIDs: []string{uuid.NewV7().String()}}
@@ -107,7 +113,10 @@ func TestManagedCredentialIsExecutionAndOperationSpecific(t *testing.T) {
 		{"agent status", workspace.PermTool},
 		{"schedule create", workspace.PermTool},
 		{managedProviderGet, public.PermProvidersRead},
+		{managedACPEnvs, public.PermProvidersRead},
+		{managedACPClientUsage, public.PermProvidersRead},
 		{managedProbe, public.PermProvidersWrite},
+		{managedACPClientTransferScope, public.PermProvidersWrite},
 	} {
 		for _, grant := range []authctx.Permission{workspace.PermTool, public.PermProvidersRead, public.PermProvidersWrite, workspace.PermConnect} {
 			ac := tool
@@ -163,7 +172,7 @@ func TestManagedControlFencesAreNotCustomerOrSpawnSettings(t *testing.T) {
 		if req.Path == "agent commit" {
 			original := cmd.control.Intent
 			adm := store.ExistingSessionAdmission{Session: domain.Session{TurnClock: 3, TurnOpen: true}}
-			if err = new(Operator).prepareExistingFromAdmission(t.Context(), caller.TenantID, adm, owner, &cmd); err != nil || cmd.control.Intent != original {
+			if err = new(Operator).prepareExistingFromAdmission(t.Context(), caller.TenantID, caller.ActorID, adm, owner, &cmd); err != nil || cmd.control.Intent != original {
 				t.Fatalf("binding a predecessor changed receipt identity: %v", err)
 			}
 		}
@@ -375,6 +384,59 @@ func TestManagedProjectionIncludesUsefulFieldsAndRedactsSecrets(t *testing.T) {
 	})
 	if reasonRec == nil || reasonRec.Reasoning != "thought summary" {
 		t.Fatalf("reasoning projection failed: %+v", reasonRec)
+	}
+}
+
+func (f *fakeACPDispatchProviders) ListProviders(context.Context, llm.ListProvidersParams) (llm.ProviderPage, error) {
+	return llm.ProviderPage{}, nil
+}
+
+func (f *fakeACPDispatchProviders) GetProvider(context.Context, uuid.UUID, llm.ProviderID) (llm.Provider, error) {
+	return llm.Provider{}, nil
+}
+
+func (f *fakeACPDispatchProviders) ListModels(context.Context, uuid.UUID, llm.ProviderID) (llm.ModelCatalog, error) {
+	return llm.HTTPModelCatalog{}, nil
+}
+
+func (f *fakeACPDispatchProviders) ProbeProvider(context.Context, llm.ProbeProviderInput) (llm.ProbeResult, error) {
+	return llm.ProbeResult{}, nil
+}
+
+func (f *fakeACPDispatchProviders) ListACPEnvironments(context.Context, uuid.UUID) ([]llm.ACPEnvironment, error) {
+	f.envsCalled = true
+	return []llm.ACPEnvironment{{WorkspaceID: workspace.NewWorkspaceID().String(), Name: "dev", Online: true, SupportsACP: true}}, nil
+}
+
+func (f *fakeACPDispatchProviders) TransferProviderScope(context.Context, llm.TransferProviderScopeInput) (llm.TransferProviderScopeResult, error) {
+	f.transferCalled = true
+	return llm.TransferProviderScopeResult{Provider: llm.Provider{ID: llm.NewProviderID(), OwnerScope: llm.OwnerScopeTenant}, Changed: true}, nil
+}
+
+func (f *fakeACPDispatchProviders) GetACPClientUsage(_ context.Context, in llm.GetACPClientUsageInput) (llm.ACPClientUsage, error) {
+	f.usageCalled = true
+	return llm.ACPClientUsage{ProviderID: in.ProviderID, Status: llm.ACPUsageStatusAvailable}, nil
+}
+
+func TestDispatchManagedReachesACPCommands(t *testing.T) {
+	t.Parallel()
+	fake := &fakeACPDispatchProviders{}
+	svc := (&Operator{}).WithManagedProviders(fake)
+	caller := op.ManagedAskCaller{TenantID: uuid.NewV7(), ActorID: uuid.NewV7(), ExecutionID: workspace.NewExecutionID().String()}
+	provID := llm.NewProviderID().String()
+	view := managedAskView{session: domain.Session{ID: public.NewSessionID()}, conversation: uuid.NewV7()}
+
+	for _, req := range []op.ManagedRequest{
+		{Path: managedACPEnvs},
+		{Path: managedACPClientUsage, Provider: provID},
+		{Path: managedACPClientTransferScope, Provider: provID, TargetScope: "tenant"},
+	} {
+		if _, err := svc.dispatchManaged(t.Context(), caller, view, view, req); err != nil {
+			t.Fatalf("%s failed: %v", req.Path, err)
+		}
+	}
+	if !fake.envsCalled || !fake.usageCalled || !fake.transferCalled {
+		t.Fatalf("expected all 3 ACP handlers called: envs=%t usage=%t transfer=%t", fake.envsCalled, fake.usageCalled, fake.transferCalled)
 	}
 }
 

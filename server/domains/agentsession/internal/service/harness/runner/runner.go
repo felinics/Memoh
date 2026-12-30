@@ -132,35 +132,37 @@ type turn struct {
 	lease                  store.TurnLease
 	expectedWait           *domain.PendingToolCall
 	// Opening and settlement share the lease but allow a pending user stop.
-	store                  *store.Store
-	session                domain.Session
-	hierarchyLoaded        bool
-	hierarchy              *store.SessionHierarchy
-	baseline               openBaseline
-	messageID              string
-	scope                  store.ControlDeduplicationScope
-	openingRaw             string
-	streamStartCommitIndex int64
-	streamMismatched       bool
-	result                 store.TurnResult
-	outcome                metrics.TurnOutcome
-	closedInStep           bool
-	parked                 bool
-	releaseOnly            bool
-	staleWaitParked        bool
-	knownState             *domain.AgentState
-	initialCommits         []domain.CommitRecord
-	completedSuccessAt     int64
-	settledWaits           []domain.PendingToolCall
-	armedWaits             []domain.PendingToolCall
-	requestIndex           int32
-	recovering             bool
-	dispatchVersion        int64
-	refreshMu              sync.Mutex
-	mu                     sync.Mutex
-	mirror                 store.TurnSnapshot
-	interrupt              context.CancelFunc
-	steerNotify            chan struct{}
+	store                   *store.Store
+	session                 domain.Session
+	hierarchyLoaded         bool
+	hierarchy               *store.SessionHierarchy
+	baseline                openBaseline
+	messageID               string
+	scope                   store.ControlDeduplicationScope
+	openingRaw              string
+	streamStartCommitIndex  int64
+	streamMismatched        bool
+	result                  store.TurnResult
+	outcome                 metrics.TurnOutcome
+	closedInStep            bool
+	parked                  bool
+	releaseOnly             bool
+	staleWaitParked         bool
+	knownState              *domain.AgentState
+	openingSubagentStart    *store.SubagentStart
+	hasManagedSubagentStart bool
+	initialCommits          []domain.CommitRecord
+	completedSuccessAt      int64
+	settledWaits            []domain.PendingToolCall
+	armedWaits              []domain.PendingToolCall
+	requestIndex            int32
+	recovering              bool
+	dispatchVersion         int64
+	refreshMu               sync.Mutex
+	mu                      sync.Mutex
+	mirror                  store.TurnSnapshot
+	interrupt               context.CancelFunc
+	steerNotify             chan struct{}
 }
 
 // WithAwaitSupport injects the event bus, River timeout scheduler, and optional UTC clock.

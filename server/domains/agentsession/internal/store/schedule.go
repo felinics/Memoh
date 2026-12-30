@@ -24,9 +24,10 @@ import (
 const ScheduleTopic = "agentsession.schedule"
 
 var (
-	ErrScheduleConflict = errors.New("schedule request already used for a different change")
-	ErrScheduleNotFound = errors.New("schedule or target not found")
-	sessionTimers       = jobs.ScheduleService{Topic: ScheduleTopic}
+	ErrScheduleConflict       = errors.New("schedule request already used for a different change")
+	ErrScheduleNotFound       = errors.New("schedule or target not found")
+	errScheduleSubagentTarget = apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "schedules are only supported on root conversations")
+	sessionTimers             = jobs.ScheduleService{Topic: ScheduleTopic}
 )
 
 type ScheduleTarget struct {
@@ -70,20 +71,24 @@ func (target ScheduleTarget) scope() jobs.ScheduleScope {
 	return jobs.ScheduleScope{TenantID: target.Tenant, ResourceID: target.Session.UUID(), DirectoryID: target.Owner}
 }
 
-func (s *Store) lockScheduleTarget(ctx context.Context, tx db.Tx, target ScheduleTarget) (int64, bool, error) {
+func (s *Store) lockScheduleTarget(ctx context.Context, tx db.Tx, target ScheduleTarget) (int64, bool, domain.SessionType, error) {
 	row, err := s.q.LockScheduleTarget(ctx, raw.UnwrapTx(tx), sqlcgen.LockScheduleTargetParams{
 		TenantID: target.Tenant, AgentSessionID: target.Session.UUID(), OwnerID: target.Owner, Conversation: target.Conversation,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, ErrScheduleNotFound
+		return 0, false, "", ErrScheduleNotFound
 	}
 	if err != nil {
-		return 0, false, err
+		return 0, false, "", err
 	}
 	if target.ExpectedRevertClock != nil && row.RevertClock != *target.ExpectedRevertClock {
-		return 0, false, ErrTurnConflict
+		return 0, false, "", ErrTurnConflict
 	}
-	return row.RevertClock, row.ArchivedAt != nil, nil
+	sessionType := domain.SessionType(row.SessionType)
+	if sessionType == "" {
+		sessionType = domain.SessionTypeRoot
+	}
+	return row.RevertClock, row.ArchivedAt != nil, sessionType, nil
 }
 
 func scheduleRecord(timer jobs.Timer, target ScheduleTarget, description, message string) domain.Schedule {
@@ -119,7 +124,7 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 		return result, domain.ErrScheduleChange
 	}
 	digest := sha256.Sum256(intent)
-	_, archived, err := s.lockScheduleTarget(ctx, tx, target)
+	_, archived, sessionType, err := s.lockScheduleTarget(ctx, tx, target)
 	if err != nil {
 		return result, err
 	}
@@ -137,7 +142,7 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return result, err
 	}
-	result, err = s.applySchedule(ctx, tx, target, change, archived)
+	result, err = s.applySchedule(ctx, tx, target, change, archived, sessionType)
 	if errors.Is(err, jobs.ErrScheduleMissing) || errors.Is(err, pgx.ErrNoRows) {
 		return domain.Schedule{}, ErrScheduleNotFound
 	}
@@ -154,7 +159,10 @@ func (s *Store) ChangeSchedule(ctx context.Context, tx db.Tx, target ScheduleTar
 	return result, err
 }
 
-func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, change domain.ScheduleChange, archived bool) (domain.Schedule, error) {
+func (s *Store) applySchedule(ctx context.Context, tx db.Tx, target ScheduleTarget, change domain.ScheduleChange, archived bool, sessionType domain.SessionType) (domain.Schedule, error) {
+	if sessionType == domain.SessionTypeSubagent && change.Action != domain.ScheduleDelete {
+		return domain.Schedule{}, errScheduleSubagentTarget
+	}
 	// The target remains locked. Only a new mutation depends on the live turn.
 	if target.ExpectedTurnClock != nil {
 		if err := s.checkScheduleClocks(ctx, tx, target); err != nil {
@@ -318,7 +326,7 @@ func (s *Store) FireSchedule(ctx context.Context, tx db.Tx, key ScheduleCandidat
 // FireScheduleDelivery fires a due schedule and returns the durably recorded
 // occurrence so the worker can deliver it immediately after commit.
 func (s *Store) FireScheduleDelivery(ctx context.Context, tx db.Tx, key ScheduleCandidate) (*ScheduleDelivery, bool, error) {
-	clock, _, err := s.lockScheduleTarget(ctx, tx, key.Target)
+	clock, _, sessionType, err := s.lockScheduleTarget(ctx, tx, key.Target)
 	if errors.Is(err, ErrScheduleNotFound) {
 		if absentErr := s.ConfirmSessionAbsent(ctx, tx, key.Target.Tenant, key.Target.Session); absentErr != nil {
 			return nil, false, absentErr
@@ -328,30 +336,17 @@ func (s *Store) FireScheduleDelivery(ctx context.Context, tx db.Tx, key Schedule
 	if err != nil {
 		return nil, false, err
 	}
+	if sessionType == domain.SessionTypeSubagent {
+		return nil, false, pauseSubagentScheduleTimer(ctx, tx, key)
+	}
 	cursor := jobs.TimerCursor{ID: key.ID, TriggerAt: key.TriggerAt}
 	due := jobs.DueTimer{ScheduleScope: key.Target.scope(), TimerCursor: cursor}
 	var recorded *ScheduleDelivery
 	fired, err := sessionTimers.FireTx(ctx, tx, due, func(ctx context.Context, tx db.Tx, event jobs.Occurrence) error {
 		conn := raw.UnwrapTx(tx)
 		params := sqlcgen.ScheduleContentParams{TenantID: event.TenantID, AgentSessionID: event.ResourceID, ID: event.ID}
-		var content sqlcgen.ScheduleContentRow
-		var readErr error
-		if event.OneShot {
-			row, deleteErr := s.q.DeleteSchedule(ctx, conn, sqlcgen.DeleteScheduleParams(params))
-			content, readErr = sqlcgen.ScheduleContentRow(row), deleteErr
-		} else {
-			content, readErr = s.q.ScheduleContent(ctx, conn, params)
-		}
-		if errors.Is(readErr, pgx.ErrNoRows) {
-			// A removed resource may have been recreated with the same ID.
-			// Retire just the orphan, never the new owner's other timers.
-			if event.OneShot {
-				return nil
-			}
-			_, cancelErr := sessionTimers.CancelTx(ctx, tx, event.ScheduleScope, event.ID)
-			return cancelErr
-		}
-		if readErr != nil {
+		content, found, readErr := s.loadFiredScheduleContent(ctx, tx, params, event)
+		if readErr != nil || !found {
 			return readErr
 		}
 		if recordErr := s.q.RecordScheduleDelivery(ctx, conn, sqlcgen.RecordScheduleDeliveryParams{
@@ -376,6 +371,46 @@ func (s *Store) FireScheduleDelivery(ctx context.Context, tx db.Tx, key Schedule
 		return nil, fired, err
 	}
 	return recorded, true, nil
+}
+
+// pauseSubagentScheduleTimer stops a legacy subagent timer without removing its definition
+// so authorized owners can still list or delete it later.
+func pauseSubagentScheduleTimer(ctx context.Context, tx db.Tx, key ScheduleCandidate) error {
+	_, err := sessionTimers.UpdateTx(ctx, tx, key.Target.scope(), key.ID, jobs.ScheduleEdit{Enabled: new(false)})
+	if errors.Is(err, jobs.ErrScheduleMissing) {
+		return nil
+	}
+	return err
+}
+
+func (s *Store) loadFiredScheduleContent(
+	ctx context.Context,
+	tx db.Tx,
+	params sqlcgen.ScheduleContentParams,
+	event jobs.Occurrence,
+) (sqlcgen.ScheduleContentRow, bool, error) {
+	conn := raw.UnwrapTx(tx)
+	var (
+		content sqlcgen.ScheduleContentRow
+		readErr error
+	)
+	if event.OneShot {
+		row, deleteErr := s.q.DeleteSchedule(ctx, conn, sqlcgen.DeleteScheduleParams(params))
+		content, readErr = sqlcgen.ScheduleContentRow(row), deleteErr
+	} else {
+		content, readErr = s.q.ScheduleContent(ctx, conn, params)
+	}
+	if errors.Is(readErr, pgx.ErrNoRows) {
+		if event.OneShot {
+			return sqlcgen.ScheduleContentRow{}, false, nil
+		}
+		_, cancelErr := sessionTimers.CancelTx(ctx, tx, event.ScheduleScope, event.ID)
+		return sqlcgen.ScheduleContentRow{}, false, cancelErr
+	}
+	if readErr != nil {
+		return sqlcgen.ScheduleContentRow{}, false, readErr
+	}
+	return content, true, nil
 }
 
 func (s *Store) GetScheduleDelivery(ctx context.Context, r db.Reader, tenant uuid.UUID, session public.SessionID, scheduleID uuid.UUID, fireSeq int64) (ScheduleDelivery, bool, error) {
