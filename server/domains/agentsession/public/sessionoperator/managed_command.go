@@ -69,6 +69,8 @@ type ManagedRequest struct {
 	Protocol string
 	// Before is an exclusive commit and part position.
 	Before string
+	// Body selects visible text by commit index or revision-bound cursor.
+	Body string
 	// RevertClock pins the history revision when supplied.
 	RevertClock *int64
 	// CheckMessageIDs lists all requested receipt checks.

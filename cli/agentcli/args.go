@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/clikit/readbody"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
@@ -44,6 +45,7 @@ type Request struct {
 	ReasoningEffort, ServiceTier                             *string
 	ThinkingBudget                                           *int32
 	Protocol, Before                                         string
+	Body                                                     string
 	RevertClock                                              *int64
 	CheckMessageIDs                                          []string
 	Label, Env, Command, Cwd                                 string
@@ -178,7 +180,7 @@ func bind(inv *clikit.Invocation) Request {
 		DelaySeconds: optional(inv, delayFlag, inv.Int64),
 		Resume:       optional(inv, "resume", inv.Bool), Enabled: optional(inv, "enabled", inv.Bool),
 		Limit: inv.Int32("limit"), First: inv.Int32(firstFlag), Last: inv.Int32(lastFlag),
-		Count: inv.Bool("count"), Types: inv.Strings("types"),
+		Count: inv.Bool("count"), Types: inv.Strings("types"), Body: inv.String(bodyFlag),
 		ReasoningEffort: optional(inv, "reasoning-effort", inv.String),
 		ServiceTier:     optional(inv, tierFlag, inv.String),
 		ThinkingBudget:  optional(inv, "thinking-budget-tokens", inv.Int32),
@@ -609,6 +611,9 @@ func validPartAnchor(commit *int64, part *int32) bool {
 }
 
 func (r *Request) validPage(inv *clikit.Invocation) bool {
+	if inv.FlagSet(bodyFlag) {
+		return r.validBody(inv)
+	}
 	if r.Limit < 0 {
 		return false
 	}
@@ -616,6 +621,13 @@ func (r *Request) validPage(inv *clikit.Invocation) bool {
 		return r.First > 0 && !r.Count && !inv.FlagSet(lastFlag)
 	}
 	return !inv.FlagSet(lastFlag) || r.Last > 0 && !r.Count
+}
+
+func (r *Request) validBody(inv *clikit.Invocation) bool {
+	cursor, err := readbody.Parse(r.Body)
+	return err == nil && !r.Count && r.From == nil && r.To == nil && len(r.Types) == 0 &&
+		!inv.FlagSet(firstFlag) && !inv.FlagSet(lastFlag) &&
+		(r.RevertClock == nil || cursor.Revision == nil || *cursor.Revision == *r.RevertClock)
 }
 
 func validPosition(before string) bool {

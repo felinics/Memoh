@@ -229,6 +229,7 @@ func toManagedRequest(req agentcli.Request) op.ManagedRequest {
 		ReasoningEffort: req.ReasoningEffort, ServiceTier: req.ServiceTier,
 		ThinkingBudget: req.ThinkingBudget, Protocol: req.Protocol, Before: req.Before,
 		RevertClock: req.RevertClock, CheckMessageIDs: req.CheckMessageIDs,
+		Body:  req.Body,
 		Label: req.Label,
 		Env:   req.Env, Command: req.Command, Args: req.Args, Cwd: req.Cwd, Probe: req.Probe,
 		Scope: req.Scope, TargetScope: req.TargetScope, Cached: req.Cached, MaxAgeSeconds: req.MaxAgeSeconds,

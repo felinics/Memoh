@@ -315,6 +315,7 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "types", Type: clikit.FlagStringList, Description: "Filter by persisted commit types"},
 			{Name: "first", Type: clikit.FlagInt32, Description: "Read first N matching commit groups"},
 			{Name: "last", Type: clikit.FlagInt32, Description: "Read last N matching commit groups"},
+			{Name: flagBody, ValueName: "COMMIT|NEXT_BODY", Description: "Read visible text in one commit or continue with next_body"},
 			{Name: "count", Type: clikit.FlagBool, Description: "Return only the matching record count"},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
@@ -325,6 +326,9 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func runRead(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	if inv.FlagSet(flagBody) {
+		return runBody(ctx, rt, inv)
+	}
 	if inv.FlagSet("first") && inv.FlagSet("last") {
 		return clikit.Usagef("pass either --first or --last, not both")
 	}

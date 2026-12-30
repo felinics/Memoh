@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/felinics/memoh/v2/cli/clikit/readbody"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turnview"
@@ -31,7 +32,7 @@ const (
 	managedIndex     = "agent index"
 	managedUsage     = "agent usage"
 
-	managedMaxFieldBytes = 8 << 10
+	managedMaxFieldBytes = readbody.MaxBytes
 	managedMaxReplyBytes = 56 << 10
 )
 
@@ -54,6 +55,7 @@ type managedRecord struct {
 	Role         string              `json:"role,omitzero"`
 	Text         string              `json:"text,omitzero"`
 	Reasoning    string              `json:"reasoning,omitzero"`
+	NextBody     string              `json:"next_body,omitzero"`
 	Outcome      string              `json:"outcome,omitzero"`
 	ResumeReason string              `json:"resume_reason,omitzero"`
 	AskForm      *op.AskForm         `json:"ask_form,omitzero"`
@@ -149,7 +151,11 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 	case managedIndex:
 		return o.managedIndexPage(ctx, view, req)
 	case managedRead, managedUsage:
-		return o.managedRange(ctx, view, req)
+		if req.Path == managedRead && req.Body != "" {
+			return o.managedBody(ctx, view, req)
+		}
+		data, err := o.managedRange(ctx, view, req)
+		return boundedManagedRead(data, err)
 	default:
 		return nil, managedAskDenied()
 	}
@@ -449,25 +455,25 @@ func applyItemContent(item *managedRecord, content op.ItemContent) {
 	case op.UserMessage:
 		item.Role = "user"
 		item.MessageID = turnview.CustomerMessageID(c.MessageID)
-		item.Text = truncateUTF8(c.Text)
+		item.Text = c.Text
 	case op.AnsweredAsk:
 		applyAnsweredAsk(item, c)
 	case op.ExternalEvent:
 		item.Event = &managedEvent{Kind: "im_event", Source: c.Source, EventID: c.EventID, Message: truncateUTF8(c.Text)}
 	case op.Commentary:
 		item.Role = "assistant"
-		item.Text = truncateUTF8(string(c))
+		item.Text = string(c)
 	case op.FinalText:
 		item.Role = "assistant"
-		item.Text = truncateUTF8(string(c))
+		item.Text = string(c)
 	case op.Progress:
 		item.Role = "progress"
-		item.Text = truncateUTF8(string(c))
+		item.Text = string(c)
 	case op.ReasoningText:
-		item.Reasoning = truncateUTF8(string(c))
+		item.Reasoning = string(c)
 	case op.FailureNotice:
 		item.Role = "notice"
-		item.Text = truncateUTF8(string(c))
+		item.Text = string(c)
 	case op.Outcome:
 		item.Outcome = managedOutcomeName(c)
 	case op.SubagentEvent:
@@ -571,7 +577,7 @@ func managedCommitRecord(record domain.CommitRecord) *managedRecord {
 func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
 	switch p := record.Payload.(type) {
 	case domain.ReasoningPayload:
-		item.Reasoning = truncateUTF8(p.VisibleText)
+		item.Reasoning = p.VisibleText
 	case domain.CompletedToolPayload:
 		item.Tools = nil
 		item.Tool = &managedTool{
@@ -601,9 +607,9 @@ func enrichManagedRecord(item *managedRecord, record domain.CommitRecord) {
 	case domain.AwaitTimedOutPayload:
 		item.Event = &managedEvent{Kind: "await_timed_out", EventID: p.CallID, EventIDs: p.EventIDs, Message: truncateUTF8(p.Message)}
 	case domain.CompactionSummaryPayload:
-		item.Text = truncateUTF8(p.Summary)
+		item.Text = p.Summary
 	case domain.CompactionHandoffPayload:
-		item.Text = truncateUTF8(p.Summary)
+		item.Text = p.Summary
 	}
 }
 
@@ -702,6 +708,7 @@ func (o *observer) managedRange(ctx context.Context, view managedAskView, req op
 		return nil, err
 	}
 	q := op.HistoryRange{RevertClock: &view.session.RevertClock, UpTo: req.To, CommitTypes: make([]op.HistoryKind, len(req.Types))}
+	q.ConversationID = view.conversation.String()
 	if req.From != nil {
 		if *req.From < 1 {
 			return nil, turncontrol.Invalid("from", apperr.ViolationMinValue, "expected a positive commit index")
@@ -801,6 +808,7 @@ func (o *observer) managedHistory(ctx context.Context, id public.SessionID, q op
 		items = make([]managedRecord, 0, len(records))
 		for _, record := range records {
 			if item := managedCommitRecord(record); item != nil {
+				item.previewBody(q.ConversationID, head.RevertClock)
 				items = append(items, *item)
 			}
 		}
@@ -816,6 +824,7 @@ func managedHistoryJSON(page op.HistoryPage) ([]byte, error) {
 	items := make([]managedRecord, len(page.Items))
 	for i := range page.Items {
 		items[i] = managedRecordView(&page.Items[i])
+		items[i].previewBody("", page.RevertClock)
 	}
 	return managedHistoryRecordsJSON(page.HistoryHead, items, page.Next, false)
 }
@@ -868,6 +877,7 @@ func (o *observer) managedIndexPage(ctx context.Context, view managedAskView, re
 	for i, item := range page.Items {
 		if item.Anchor != nil {
 			items[i] = managedRecordView(item.Anchor)
+			items[i].previewBody("", page.RevertClock)
 		} else if span := item.Work; span != nil {
 			items[i].Work = &managedWork{
 				(*managedPosition)(span.First), (*managedPosition)(span.Last), span.WorkCount, span.ProgressCount,

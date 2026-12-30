@@ -103,6 +103,7 @@ const (
 	maxAgeFlag      = "max-age"
 	descriptionFlag = "description"
 	revertFlag      = "revert-clock"
+	bodyFlag        = "body"
 	checkFlag       = "check-message-id"
 	firstFlag       = "first"
 	lastFlag        = "last"
@@ -236,6 +237,7 @@ func catalog() []command {
 			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
 			{Name: firstFlag, Type: clikit.FlagInt32, ValueName: "N"},
 			{Name: lastFlag, Type: clikit.FlagInt32, ValueName: "N"},
+			{Name: bodyFlag, ValueName: "COMMIT|NEXT_BODY"},
 			{Name: "count", Type: clikit.FlagBool},
 		}},
 		{"agent status", session, []clikit.FlagSpec{agent, {Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."}}},
