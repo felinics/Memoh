@@ -272,27 +272,32 @@ func statusCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
-				ConversationId: inv.String(flagAgent),
+				ConversationId: conversationID(inv),
 			})
 			if err != nil {
 				return err
 			}
 			st := res.GetState()
-			return inv.Print(clikit.Result{
-				Data: res,
-				View: clikit.Fields{
-					{Key: fieldConversationID, Value: inv.String(flagAgent)},
-					{Key: "session_type", Value: st.GetSessionType()},
-					{Key: "parent_conversation_id", Value: st.GetParentConversationId()},
-					{Key: "root_conversation_id", Value: st.GetRootConversationId()},
-					{Key: "title", Value: st.GetTitle()},
-					{Key: "turn_clock", Value: strconv.FormatInt(st.GetTurnClock(), 10)},
-					{Key: "revert_clock", Value: strconv.FormatInt(st.GetRevertClock(), 10)},
-					{Key: "head_commit_index", Value: strconv.FormatInt(st.GetHeadCommitIndex(), 10)},
-					{Key: "turn_open", Value: strconv.FormatBool(st.GetTurnOpen())},
-					{Key: "outcome", Value: st.GetOutcome().String()},
-				},
-			})
+			fields := clikit.Fields{
+				{Key: fieldConversationID, Value: conversationID(inv)},
+				{Key: "session_type", Value: st.GetSessionType()},
+				{Key: "parent_conversation_id", Value: st.GetParentConversationId()},
+				{Key: "root_conversation_id", Value: st.GetRootConversationId()},
+				{Key: "title", Value: st.GetTitle()},
+				{Key: "turn_clock", Value: strconv.FormatInt(st.GetTurnClock(), 10)},
+				{Key: "revert_clock", Value: strconv.FormatInt(st.GetRevertClock(), 10)},
+				{Key: "head_commit_index", Value: strconv.FormatInt(st.GetHeadCommitIndex(), 10)},
+				{Key: "turn_open", Value: strconv.FormatBool(st.GetTurnOpen())},
+				{Key: "outcome", Value: st.GetOutcome().String()},
+			}
+			// Only session status takes an argument. Agent status keeps its released fields.
+			if len(inv.Args) > 0 {
+				fields = append(fields,
+					clikit.Field{Key: "stage", Value: st.GetStage()},
+					clikit.Field{Key: "phase", Value: st.GetPhase()},
+				)
+			}
+			return inv.Print(clikit.Result{Data: res, View: fields})
 		},
 	}
 }
@@ -359,7 +364,7 @@ func runRead(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) e
 
 func buildConversationRange(inv *clikit.Invocation) *agentsessionv1.ConversationRange {
 	rng := &agentsessionv1.ConversationRange{
-		ConversationId: inv.String(flagAgent),
+		ConversationId: conversationID(inv),
 		CommitTypes:    inv.Strings("types"),
 	}
 	if inv.FlagSet(flagRevertClock) {
@@ -480,7 +485,7 @@ func configGetCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			res, err := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
-				ConversationId: inv.String(flagAgent),
+				ConversationId: conversationID(inv),
 			})
 			if err != nil {
 				return err

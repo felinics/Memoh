@@ -9,12 +9,14 @@ import (
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/internal/agent"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
 const (
 	maxFileInputBytes = 256 << 10
 	flagAgent         = "agent"
+	flagParent        = "parent"
 	descConversation  = "Conversation UUID"
 	fieldConversation = "conversation_id"
 )
@@ -36,6 +38,8 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd.Add(
 		clikit.Unary("list", "List your conversations in the active team", observeClient, agentsessionv1connect.AgentObservationServiceClient.ListConversations,
 			clikit.Annotate(clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true}),
+			clikit.ExtraFlagSpecs(clikit.FlagSpec{Name: flagParent, Type: clikit.FlagString, ValueName: "UUID", Description: "List direct children of this conversation (short for --parent-conversation-id)"}),
+			clikit.Prepare(applyParent),
 		),
 		sqlCommand(rt),
 		spawnCommand(rt),
@@ -44,7 +48,22 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		archiveCommand(rt, "unarchive", "Restore an archived conversation", false),
 		deleteCommand(rt),
 	)
-	return cmd
+	return cmd.Add(agent.SessionReadCommands(rt)...)
+}
+
+func applyParent(_ context.Context, inv *clikit.Invocation, req *agentsessionv1.ListConversationsRequest) error {
+	if !inv.FlagSet(flagParent) {
+		return nil
+	}
+	if req.ParentConversationId != nil {
+		return clikit.Usagef("--parent cannot be combined with --parent-conversation-id or a parent in --data")
+	}
+	parent := inv.String(flagParent)
+	if err := agent.ValidateConversationID(parent); err != nil {
+		return err
+	}
+	req.ParentConversationId = &parent
+	return nil
 }
 
 func renameCommand(rt *runtime.Runtime) *clikit.Command {
