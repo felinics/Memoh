@@ -610,7 +610,7 @@ func buildEntry(entry Entry, dep catalog.Dependency, rec *Installation, obs Obse
 		}
 		entry.ImageVersion = image.Version
 		entry.Overlay = effective.Source == SourceManaged && image.Path != ""
-		entry.UpdateAvailable = entry.LatestVersion != "" && entry.LatestVersion != entry.InstalledVersion
+		entry.UpdateAvailable = effective.Source != SourcePath && entry.LatestVersion != "" && entry.LatestVersion != entry.InstalledVersion
 	}
 	entry.Actions = availableActions(dep, rec, obs)
 	return entry

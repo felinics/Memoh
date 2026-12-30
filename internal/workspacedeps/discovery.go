@@ -435,9 +435,9 @@ func resolveObserved(dep catalog.Dependency, probe *rawProbe) Observed {
 			case !managedUsable(probe, primary, entrypoint):
 				problems = append(problems, fmt.Sprintf("state.json entrypoint %s is not executable", entrypoint))
 			default:
-				version := extractVersion(probe.versions[entrypoint])
+				version := strings.TrimSpace(state.Version)
 				if version == "" {
-					version = strings.TrimSpace(state.Version)
+					version = extractVersion(probe.versions[entrypoint])
 				}
 				obs.Candidates = append(obs.Candidates, Candidate{Source: SourceManaged, Path: entrypoint, Version: version})
 			}
@@ -536,6 +536,12 @@ func probeCandidateVersions(ctx context.Context, obs *Observed, cache map[string
 	}
 	for i := range obs.Candidates {
 		candidate := &obs.Candidates[i]
+		if candidate.Source == SourceManaged && obs.State != nil {
+			if recorded := strings.TrimSpace(obs.State.Version); recorded != "" {
+				candidate.Version = recorded
+				continue
+			}
+		}
 		result, known := cache[candidate.Path]
 		if !known {
 			output, err := probe(ctx, candidate.Path)
