@@ -1,9 +1,13 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,12 +65,11 @@ func TestSharedDistributionUpdatesOnLoopback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dir := filepath.Join(parent, "1")
-	if err := os.Rename(filepath.Join(dir, manifest), filepath.Join(dir, "versions", "1", manifest)); err != nil {
-		t.Fatal(err)
-	}
+	archive := filepath.Join(parent, "1", fmt.Sprintf("memoh-1-%s-%s.tar.gz", runtime.GOOS, runtime.GOARCH))
+	installDir := filepath.Join(parent, "installed")
+	extractSealedClient(t, archive, installDir)
 	launcher, _ := (build{OS: runtime.GOOS}).names()
-	memohBin := filepath.Join(dir, launcher)
+	memohBin := filepath.Join(installDir, launcher)
 	invoke := func(program, want string, args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // G204: test-built launcher in a private directory.
@@ -84,7 +87,61 @@ func TestSharedDistributionUpdatesOnLoopback(t *testing.T) {
 	invoke(memohBin, "memoh-core 2", "launcher", "update")
 	invoke(memohBin, "memoh-core 2", "--version")
 	invoke(memohBin, "removed: [1]", "launcher", "clean")
-	if _, err := os.Stat(filepath.Join(dir, "versions", "1")); !errors.Is(err, os.ErrNotExist) || hits.Load() != 2 {
+	if _, err := os.Stat(filepath.Join(installDir, "versions", "1")); !errors.Is(err, os.ErrNotExist) || hits.Load() != 2 {
 		t.Fatalf("unexpected cleanup or publisher traffic: %v, %d", err, hits.Load())
+	}
+}
+
+func extractSealedClient(t *testing.T, archive, installDir string) {
+	t.Helper()
+	if err := os.Mkdir(installDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(installDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gz.Close() }()
+	tr := tar.NewReader(io.LimitReader(gz, 600<<20))
+	for {
+		header, nextErr := tr.Next()
+		if errors.Is(nextErr, io.EOF) {
+			return
+		}
+		if nextErr != nil {
+			t.Fatal(nextErr)
+		}
+		name, pathErr := filepath.Localize(strings.TrimSuffix(header.Name, "/"))
+		if pathErr != nil {
+			t.Fatal(pathErr)
+		}
+		mode := header.FileInfo().Mode().Perm()
+		switch header.Typeflag {
+		case tar.TypeDir:
+			if mkdirErr := root.Mkdir(name, mode); mkdirErr != nil {
+				t.Fatal(mkdirErr)
+			}
+		case tar.TypeReg:
+			dst, openErr := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+			if openErr != nil {
+				t.Fatal(openErr)
+			}
+			n, copyErr := io.Copy(dst, io.LimitReader(tr, 512<<20))
+			if writeErr := errors.Join(copyErr, dst.Close()); writeErr != nil || n != header.Size {
+				t.Fatalf("extract %s: wrote %d of %d bytes: %v", name, n, header.Size, writeErr)
+			}
+		default:
+			t.Fatalf("unexpected archive entry: %s (type %d)", name, header.Typeflag)
+		}
 	}
 }

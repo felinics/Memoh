@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 // Config defines workspace domain configuration.
@@ -19,10 +21,40 @@ func DefaultConfig() Config { return Config{} }
 // Validate checks workspace configuration before startup.
 func (c Config) Validate() error {
 	if raw := strings.TrimSpace(c.CLIReleaseBaseURL); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("workspace.cli_release_base_url: expected an http:// or https:// base URL without credentials or query parameters")
+		if !isAllowedReleaseBaseURL(raw) {
+			return errors.New("workspace.cli_release_base_url: expected an https:// or loopback http:// base URL without credentials, query parameters, fragments, or control characters")
 		}
 	}
 	return nil
+}
+
+func isAllowedReleaseBaseURL(raw string) bool {
+	if raw == "" || strings.ContainsAny(raw, "?#'\"\\") || strings.IndexFunc(raw, isDisallowedURLRune) != -1 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !hasCleanBaseURLParts(u) {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	return u.Scheme == "http" && isLoopbackHost(u.Hostname())
+}
+
+func hasCleanBaseURLParts(u *url.URL) bool {
+	return u != nil && u.Opaque == "" && u.Host != "" && u.Hostname() != "" &&
+		u.User == nil && !u.ForceQuery && u.RawQuery == "" && u.Fragment == ""
+}
+
+func isDisallowedURLRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Zone() == "" && addr.Unmap().IsLoopback()
 }

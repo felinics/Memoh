@@ -458,7 +458,32 @@ The launcher pins the release source and Ed25519 public key at build time. Use H
 
 Install outside the project under your own account. Use a private directory with mode `0700` on Unix or a private local folder under your Windows profile. Use the same account for setup and startup. Do not use `sudo` or an elevated terminal.
 
-Unpack the signed bundle, or install just the launcher as `bin/memoh` for an online first start. The launcher selects a verified `versions/<release>/memoh-core` and its signed manifest. Windows uses `.exe`. Use physical paths, not symlinks. A complete bundle works offline. `memoh version` reports the core release number, not the Link protocol version.
+The default `memoh-oss` container image does not bundle client installers.
+Without a mounted signed release directory or `workspace.cli_release_base_url`, `/downloads/` returns 404.
+In that state, the one-line installer exits with an error and never serves an unsigned raw binary.
+
+The one-line enrollment script requires a complete versioned signed archive (`memoh-<release>-<platform>.tar.gz`).
+It verifies the outer SHA-256 checksum, archive layout, and offline signature through the launcher before running `setup`.
+
+To serve one-line installs on a self-hosted deployment, prepare and externally sign each platform with `workspace:dist`.
+Arrange the static directory with these files:
+
+- `<platform>/memoh-<release>-<platform>.tar.gz`
+- `<platform>/manifest.json`
+- `<platform>/versions/<release>/memoh-core` (Windows uses `memoh-core.exe`)
+
+After all platform artifacts are in place, generate a root `SHA256SUMS.txt` listing each versioned archive basename and its SHA-256 digest.
+Switch `manifest.json` files first, then atomically replace the root `SHA256SUMS.txt`.
+Mount the directory read-only at `/usr/share/memoh/cli-assets`, or point `workspace.cli_assets_dir` to it.
+Alternatively, set `workspace.cli_release_base_url` to a trusted HTTPS static origin.
+Do not point it back to the API's own `/downloads/` path, and do not use plain HTTP outside loopback addresses.
+
+For manual installation, unpack a signed bundle or install only the launcher as `bin/memoh` from a trusted source for an online first start.
+The launcher selects a verified `versions/<release>/memoh-core` and its signed manifest.
+Windows uses `.exe`.
+Use physical paths, not symlinks.
+A complete bundle works offline.
+`memoh version` reports the core release number, not the Link protocol version.
 
 ### Register and run memohd
 
@@ -550,7 +575,7 @@ For local development, `mise run up` builds and signs a bundle for the host plat
 
 The first build generates an Ed25519 signing key for the checkout. Subsequent builds reuse it. The key and per-platform release records live under `$XDG_STATE_HOME/memoh/dev/workspace/<checkout-hash>/`. An unset, empty or relative `XDG_STATE_HOME` defaults to `~/.local/state`. Keep signing state outside the checkout and the download directory.
 
-To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish only the versioned binary tree and bundle, then `manifest.json`, in a separate directory per platform. Serve the files directly without redirects. Keep the private key off the web host.
+To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish the versioned binary tree and archive first, then atomically switch each platform's `manifest.json`. After all target platforms are ready, generate and atomically switch the root `SHA256SUMS.txt` with each versioned archive basename. Serve the files directly without redirects. Keep the private key off the web host. Mount the static tree read-only at `/usr/share/memoh/cli-assets`, or configure `workspace.cli_assets_dir` or an HTTPS `workspace.cli_release_base_url` (no plain HTTP outside loopback).
 
 ### Check the connection and run a command
 

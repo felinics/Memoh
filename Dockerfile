@@ -27,32 +27,6 @@ RUN --mount=type=cache,id=oss-gobuild,target=/root/.cache/go-build \
     mkdir -p /out/var/lib/memoh/avatars && \
     chmod 0750 /out/var/lib/memoh /out/var/lib/memoh/avatars
 
-FROM builder AS cli-builder
-
-ARG VERSION=dev
-
-COPY cli ./cli
-COPY daemon ./daemon
-
-RUN --mount=type=cache,id=oss-gobuild,target=/root/.cache/go-build \
-    set -eu; \
-    mkdir -p /out/cli-assets /tmp/cli-stage; \
-    for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64; do \
-      os="${target%-*}"; \
-      arch="${target#*-}"; \
-      ext=""; \
-      if [ "${os}" = "windows" ]; then ext=".exe"; fi; \
-      rm -rf /tmp/cli-stage/*; \
-      GOOS="${os}" GOARCH="${arch}" go build -trimpath \
-        -ldflags="-s -w -X main.version=${VERSION}" \
-        -o "/tmp/cli-stage/memoh${ext}" ./cli/memoh; \
-      tar -C /tmp/cli-stage -czf "/out/cli-assets/memoh-${target}.tar.gz" "memoh${ext}"; \
-    done; \
-    rm -rf /tmp/cli-stage
-
-WORKDIR /out/cli-assets
-RUN sha256sum memoh-*.tar.gz > SHA256SUMS.txt && chmod 0644 /out/cli-assets/*
-
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS runtime
 
 ARG VERSION=dev
@@ -68,7 +42,6 @@ LABEL org.opencontainers.image.title="memoh-oss" \
 
 COPY --from=builder /out/memoh-oss /usr/local/bin/memoh-oss
 COPY --from=builder --chown=65532:65532 /out/var/lib/memoh /var/lib/memoh
-COPY --from=cli-builder /out/cli-assets /usr/share/memoh/cli-assets
 
 EXPOSE 18080 19090
 
