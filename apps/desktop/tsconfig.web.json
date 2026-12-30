@@ -1,23 +1,36 @@
 {
-  "extends": "@vue/tsconfig/tsconfig.dom.json",
-  "include": [
-    "src/renderer/src/**/*",
-    "src/renderer/src/**/*.vue",
-    "src/renderer/types/**/*.d.ts",
-    "src/preload/*.d.ts"
-  ],
   "compilerOptions": {
     "composite": true,
-    // @vue/tsconfig 0.9.1 dropped this from its base (0.8.1 had it);
-    // pinned here to keep the TS 6 upgrade strictness-neutral.
-    "noUncheckedIndexedAccess": true,
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
     "types": ["vite/client"],
-    // baseUrl removed: deprecated in TS 6 (TS5101); without it, paths
-    // values must carry an explicit './' prefix (TS5090).
+    "allowJs": true,
+    "resolveJsonModule": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
     "paths": {
       "@renderer/*": ["./src/renderer/src/*"],
-      "@memohai/web/*": ["./src/renderer/types/web-stubs.d.ts"],
-      "@felinic/ui": ["./src/renderer/types/ui-stubs.d.ts"]
+      "@/*": ["../web/src/*"],
+      "#/*": ["../../packages/ui/src/*"]
     }
-  }
+  },
+  "include": [
+    "src/renderer/src/**/*.ts",
+    "src/renderer/src/**/*.tsx",
+    "src/renderer/types/**/*.d.ts",
+    "src/preload/*.d.ts",
+    "src/shared/**/*.ts",
+    "../web/src/**/*.d.ts"
+  ],
+  "exclude": [
+    "dist",
+    "out",
+    "node_modules"
+  ]
 }

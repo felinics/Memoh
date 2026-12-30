@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { is } from '@electron-toolkit/utils'
+import { resolveMainLocale } from './desktop-locale'
 
 // macOS 双击自安装:DMG 里只放 app,用户双击图标启动时,若发现自己不在
 // /Applications,就把自己拷进去再重启 —— 免去"拖到 Applications"那一步。
@@ -17,11 +18,7 @@ import { is } from '@electron-toolkit/utils'
 // en/zh/ja 三档对齐;其余语言回落英文。安装包流程先于登录/设置,读不到
 // 应用内语言偏好,系统语言是这里唯一诚实的来源。
 //
-// 已知不一致(待菜单栏展开样式改版时同步):runningDetail 指引用户去点
-// 菜单栏托盘图标的退出项,但托盘退出项在 index.ts buildTrayMenu 里
-// 硬编码为英文 "Quit Memoh",zh/ja 文案给出的本地化名称与界面实际不符
-// (en 恰好与硬编码一致)。改版引入快捷 Memo 等新面板项后,这里要按真实
-// 退出项文案重新对齐。
+// 与 index.ts buildTrayMenu 的退出菜单项文案保持同步（en/zh/ja）。
 type SelfInstallLocale = 'en' | 'zh' | 'ja'
 
 interface SelfInstallStrings {
@@ -36,7 +33,7 @@ interface SelfInstallStrings {
 
 const SELF_INSTALL_STRINGS: Record<SelfInstallLocale, SelfInstallStrings> = {
   en: {
-    runningTitle: 'Quit Memoh to Install',
+    runningTitle: 'Quit Memoh to install',
     runningDetail:
       'You are installing Memoh, but Memoh is still\n' +
       'running in the background. Quit Memoh to\n' +
@@ -48,7 +45,7 @@ const SELF_INSTALL_STRINGS: Record<SelfInstallLocale, SelfInstallStrings> = {
     conflictDetail:
       'A version of Memoh already exists in your Applications folder. Replace it with this one?',
     replace: 'Replace',
-    keepBoth: 'Keep Both / Run Here',
+    keepBoth: 'Keep both / Run here',
     ok: 'OK',
   },
   zh: {
@@ -74,7 +71,7 @@ const SELF_INSTALL_STRINGS: Record<SelfInstallLocale, SelfInstallStrings> = {
       'メニューバーの Memoh アイコンから「Memoh を終了」を選び、\n' +
       'このインストーラーをもう一度開いてください。',
     conflictTitle: 'Memoh はすでにインストールされています',
-    conflictDetail: 'アプリケーションフォルダにすでに Memoh があります。このバージョンで置き換えますか?',
+    conflictDetail: 'アプリケーションフォルダにすでに Memoh があります。このバージョンで置き換えますか？',
     replace: '置き換える',
     keepBoth: '両方を残す / このまま実行',
     ok: 'OK',
@@ -82,12 +79,7 @@ const SELF_INSTALL_STRINGS: Record<SelfInstallLocale, SelfInstallStrings> = {
 }
 
 function selfInstallStrings(): SelfInstallStrings {
-  // getLocale 不要求 ready:detached 提示(锁失败实例)赶在 ready 前调用,
-  // 搬家冲突分支在 ready 后,两个入口都成立。
-  const locale = app.getLocale().toLowerCase()
-  if (locale.startsWith('zh')) return SELF_INSTALL_STRINGS.zh
-  if (locale.startsWith('ja')) return SELF_INSTALL_STRINGS.ja
-  return SELF_INSTALL_STRINGS.en
+  return SELF_INSTALL_STRINGS[resolveMainLocale()]
 }
 
 /**

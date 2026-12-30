@@ -2,6 +2,7 @@ import { app, dialog, shell } from 'electron'
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
+import { resolveMainLocale } from './desktop-locale'
 
 // 主进程未捕获错误的兜底。
 //
@@ -54,7 +55,7 @@ const ERROR_STRINGS: Record<'en' | 'zh' | 'ja', ErrorStrings> = {
   en: {
     message: 'Memoh ran into an unexpected error',
     detail: logPath => `Memoh may not work correctly until it is restarted. Details were saved to:\n${logPath}`,
-    showLog: 'Show Log',
+    showLog: 'Show log',
     ok: 'OK',
   },
   zh: {
@@ -154,10 +155,7 @@ function writeErrorLog(origin: string, error: unknown, network: boolean): void {
 }
 
 function errorStrings(): ErrorStrings {
-  const locale = app.getLocale().toLowerCase()
-  if (locale.startsWith('zh')) return ERROR_STRINGS.zh
-  if (locale.startsWith('ja')) return ERROR_STRINGS.ja
-  return ERROR_STRINGS.en
+  return ERROR_STRINGS[resolveMainLocale()]
 }
 
 function showErrorDialog(): void {

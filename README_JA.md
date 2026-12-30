@@ -68,9 +68,9 @@ Compose は Server と Channel を別々のサービスとして起動します�
 
 Docker を使わない場合（既存のベアメタル環境からのアップグレードを含む）は、`config.toml` の `internal_rpc.shared_secret` を空のままにしてください。Server が Channel ランタイムを内蔵し、外部チャネル・webhook エンドポイントを含めて単一プロセスの all-in-one として動作し続けます。`memoh-channel` プロセスは不要です。secret を設定すると 2 プロセスの分離デプロイに切り替わります。
 
-setup 済みの既存 checkout では、引き続き `git pull` を使用できます。post-merge hook
-が新しい submodule を初期化し、setup がそれ以降の pull で再帰更新を有効にします。
-hook が未導入の場合だけ、更新後に `mise run submodule-init` を一度実行してください。
+開発時は通常の clone 後に `mise run setup` を実行してください。`git pull` 後の post-merge hook は
+未初期化の `packages/ui` のみを初期化し、既存の checkout は切り替えません。手動で確認するには
+`mise run submodule-init` を実行してください。詳細は [UI の更新](docs/development.md#updating-the-ui) を参照してください。
 GitHub が自動生成する「Source code」
 アーカイブには submodule が含まれないため、Release に添付された
 `Memoh-<version>-source.zip` または `.tar.gz` を使用してください。

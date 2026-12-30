@@ -23,6 +23,8 @@ type SkillDetail struct {
 	Description string
 	Content     string
 	Path        string
+	// Resolve session-specific facts only on activation, never while building the skill catalog.
+	LoadContext func(context.Context, SessionContext) map[string]any `json:"-"`
 }
 
 // StreamEventType identifies the kind of stream event emitted by tools.

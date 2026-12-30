@@ -4,6 +4,10 @@ import { fileURLToPath } from 'node:url'
 export type RendererTrustOptions = {
   devBaseUrl?: string
   productionEntry: string
+  // 打包形态下渲染层不来自 file://,而是由自定义特权 scheme 就地供应
+  // (见 protocol.ts),形如 memoh-app://app。给出时,源等于该值的 URL 与
+  // file:// 入口同信任。
+  hostedOrigin?: string
 }
 
 export const ALLOWED_MAIN_FRAME_PERMISSIONS: ReadonlySet<string> = new Set([
@@ -52,6 +56,13 @@ export function isTrustedRendererUrl(rawUrl: string, options: RendererTrustOptio
     } catch {
       return false
     }
+  }
+
+  if (options.hostedOrigin) {
+    // Node 的 WHATWG URL 只对 special scheme 算 origin,自定义 scheme 一律得到
+    // "null",直接比 .origin 永远不匹配 —— 得自己拼(与 protocol.ts 的
+    // originOf 同一原因)。
+    if (`${candidate.protocol}//${candidate.host}` === options.hostedOrigin) return true
   }
 
   if (candidate.protocol !== 'file:') return false

@@ -120,7 +120,7 @@ config.toml
 conf/oauth-clients.toml
 
 .workdocs/
-data
+/data
 _main-ref/
 .toolkit/
 .cache/memoh/

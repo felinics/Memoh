@@ -1,6 +1,6 @@
 # @memohai/desktop
 
-Memoh Desktop is the native client for Memoh Cloud or a hosted Memoh server. It
+Memoh Desktop is the native client for a self-hosted Memoh server. It
 is built with [electron-vite](https://electron-vite.github.io/) and owns the
 Electron shell, tray, window/menu behavior, native cache invalidation, and
 renderer bootstrap. It does not start or package a local server.
@@ -30,8 +30,11 @@ pnpm --filter @memohai/desktop dev
 mise run desktop:dev
 ```
 
-`MEMOH_DESKTOP_BASE_URL` overrides the server that Desktop connects to. Dev
-defaults to `http://localhost:18080`.
+`MEMOH_DESKTOP_BASE_URL` overrides the server that Desktop connects to at
+build time or when launching an already packaged app. A launch-time value
+overrides the server compiled into the package. Without an override or saved
+server, the installed app uses the Compose web gateway at `http://localhost:8082`.
+Development Electron uses `http://localhost:18082` instead.
 
 ## Build
 
@@ -68,7 +71,7 @@ files.
 
 | Variable | Purpose | GitHub setting |
 |---|---|---|
-| `MEMOH_DESKTOP_BASE_URL` | Hosted server compiled into the app | Variable |
+| `MEMOH_DESKTOP_BASE_URL` | Hosted server compiled into the app, or a launch-time override for local QA | Variable |
 | `MEMOH_DESKTOP_VERSION` | Installer/app version override (`v1.2.3` or `1.2.3`) | Variable |
 | `MEMOH_DESKTOP_APP_ID` | Reverse-DNS bundle/application id override | Variable |
 | `MEMOH_DESKTOP_UPDATE_BASE_URL` | Public generic update-feed URL; also enables update metadata | Variable |

@@ -1,12 +1,75 @@
-import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
+import { defineConfig, loadEnv, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
+import react, { reactCompilerPreset } from '@vitejs/plugin-react'
+import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
-import { createRequire } from 'module'
-import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'url'
+import { createRequire } from 'node:module'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { webBuildPlugins } from './vite.shared.mjs'
+import { generateUiTargets, normalizeCatalogOrigin } from '../../scripts/generate-ui-targets.mjs'
+
+function uiTargetCatalog(): Plugin {
+  let edition: string
+  let configuredOrigin: string | undefined
+  function catalog(publicOrigin = configuredOrigin) {
+    const result = generateUiTargets({ edition, publicOrigin })
+    if (!result.ok || !result.json || !result.markdown) {
+      throw new Error(`Invalid UI targets\n${result.errors.join('\n')}`)
+    }
+    return { 'ui-targets.json': result.json, 'ui-targets.md': result.markdown }
+  }
+
+  function serve(server: ViteDevServer | PreviewServer, preview: boolean) {
+    server.middlewares.use((req, res, next) => {
+      const name = req.url?.split('?')[0]?.slice(1)
+      if ((req.method !== 'GET' && req.method !== 'HEAD')
+        || (name !== 'ui-targets.json' && name !== 'ui-targets.md')) return next()
+      // A workspace can fetch via a private gateway. Use the browser-facing
+      // server URL, never the arbitrary Host supplied by that request.
+      const local = server.resolvedUrls?.local[0]
+      const origin = configuredOrigin || (local && new URL(local).origin)
+      if (!origin) throw new Error('Set VITE_PUBLIC_ORIGIN for this Web deployment')
+      // Preview must exercise the emitted files, even if source has changed.
+      const file = resolve(server.config.root, server.config.build.outDir, name)
+      if (preview && !existsSync(file)) {
+        res.statusCode = 404
+        res.end()
+        return
+      }
+      const body = preview
+        ? readFileSync(file, 'utf8')
+            .replace(/(["`])\/\?target=/g, (_, quote) => `${quote}${origin}/?target=`)
+        : catalog(origin)[name]
+      const type = name.endsWith('.md') ? 'text/markdown' : 'application/json'
+      res.setHeader('Content-Type', `${type}; charset=utf-8`)
+      res.setHeader('Cache-Control', 'no-cache')
+      res.end(req.method === 'HEAD' ? undefined : body)
+    })
+  }
+
+  return {
+    name: 'memoh:ui-targets',
+    configResolved(config) {
+      edition = config.env.VITE_EDITION
+      configuredOrigin = normalizeCatalogOrigin(config.env.VITE_PUBLIC_ORIGIN)
+    },
+    configureServer(server) {
+      serve(server, false)
+    },
+    configurePreviewServer(server) {
+      serve(server, true)
+    },
+    generateBundle() {
+      for (const [fileName, source] of Object.entries(catalog())) {
+        this.emitFile({ type: 'asset', fileName, source })
+      }
+    },
+  }
+}
 
 // https://vite.dev/config/
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const require = createRequire(import.meta.url)
   const defaultPort = 8082
   const defaultHost = '127.0.0.1'
@@ -32,7 +95,7 @@ export default defineConfig(({ command }) => {
       try {
         config = loadConfig(configPath)
       } catch {
-        config = loadConfig('../../conf/app.docker.toml')
+        config = loadConfig('../../conf/app.local.toml')
       }
       port = config.web?.port ?? defaultPort
       host = config.web?.host ?? defaultHost
@@ -42,17 +105,23 @@ export default defineConfig(({ command }) => {
     }
   }
 
-  function isBrowserProxyHost(value: string | undefined): boolean {
-    const host = (value ?? '').split(':')[0]?.toLowerCase() ?? ''
-    return host.includes('.browser.')
+  function readCliPort(argv: readonly string[]): number | undefined {
+    for (let i = 0; i < argv.length; i += 1) {
+      const arg = argv[i]
+      if (arg === '--port' || arg === '-p') {
+        const next = Number(argv[i + 1])
+        if (Number.isInteger(next) && next > 0) return next
+      } else if (arg.startsWith('--port=')) {
+        const next = Number(arg.slice('--port='.length))
+        if (Number.isInteger(next) && next > 0) return next
+      }
+    }
+    return undefined
   }
 
-  const apiProxy = {
-    target: baseUrl,
-    changeOrigin: true,
-    rewrite: (path: string) => path.replace(/^\/api/, ''),
-    ws: true,
-    xfwd: true,
+  function isBrowserProxyHost(value: string | undefined): boolean {
+    const hostname = (value ?? '').split(':')[0]?.toLowerCase() ?? ''
+    return hostname.includes('.browser.')
   }
 
   const browserHostProxy = {
@@ -60,9 +129,21 @@ export default defineConfig(({ command }) => {
     changeOrigin: false,
     ws: true,
     xfwd: true,
-    bypass(req: { headers: { host?: string }, url?: string }) {
+    bypass(req: { headers: { host?: string }; url?: string }) {
       return isBrowserProxyHost(req.headers.host) ? undefined : req.url
     },
+  }
+
+  const root = fileURLToPath(new URL('.', import.meta.url))
+  const editions = resolve(root, 'src/editions')
+  const standalone = loadEnv(mode, root).VITE_EDITION?.trim().toLowerCase() === 'oss'
+    || !readdirSync(editions).some(dir => existsSync(resolve(editions, dir, 'runtime-package.ts')))
+  const apiProxy = {
+    target: baseUrl,
+    rewrite: standalone ? (path: string) => path.replace(/^\/api/, '') : undefined,
+    changeOrigin: false,
+    ws: true,
+    xfwd: true,
   }
 
   const channelProxy = {
@@ -77,80 +158,108 @@ export default defineConfig(({ command }) => {
     rewrite: (path: string) => path.replace(/^\/api/, ''),
   }
 
+  const proxy = {
+    '^/api/bots/[^/]+/channel/weixin/qr/(start|poll)$': channelApiProxy,
+    '/api': apiProxy,
+    '/w': {
+      target: baseUrl,
+      changeOrigin: true,
+      ws: true,
+    },
+    '/channels': channelProxy,
+    '/': browserHostProxy,
+  }
+
+  const cliPort = command === 'serve' ? readCliPort(process.argv) : undefined
+  const cacheDir =
+    command === 'serve' && cliPort !== undefined && cliPort !== port
+      ? `node_modules/.vite-${cliPort}`
+      : undefined
+
   return {
+    ...(cacheDir ? { cacheDir } : {}),
+    build: {
+      sourcemap: process.env.MEMOH_WEB_SOURCEMAPS === '1' ? 'hidden' : false,
+    },
     plugins: [
-      // Guard against pnpm patchedDependencies cache poisoning at vite
-      // startup, not only at install time: the lockfile rarely changes, so a
-      // dev can pull a fix and restart vite without ever re-running `pnpm
-      // install` (where the root postinstall guard lives). configResolved
-      // runs before the dep optimizer reads its cache, so the script can
-      // also delete an optimizer cache built from pre-patch code (its cache
-      // key is the lockfile, which poisoning does not change). Runs as a
-      // child process — the script is repo-root plain JS shared with
-      // postinstall; importing it here would drag root files into this
-      // package's TS project for no gain. Non-zero exit fails dev/build
-      // loudly with the recovery recipe on stderr.
-      {
-        name: 'memoh:verify-patched-deps',
-        configResolved() {
-          execFileSync(
-            process.execPath,
-            [fileURLToPath(new URL('../../scripts/check-patched-deps.mjs', import.meta.url))],
-            { stdio: 'inherit' },
-          )
-        },
-      },
-      vue(),
+      uiTargetCatalog(),
+      ...webBuildPlugins(fileURLToPath(new URL('.', import.meta.url))),
+      react(),
+      babel({
+        presets: [reactCompilerPreset()],
+      }),
       tailwindcss(),
     ],
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react/compiler-runtime',
+        '@tanstack/react-router',
+        '@tanstack/react-query',
+        '@tanstack/react-virtual',
+        '@memohai/ui > @base-ui/react/alert-dialog',
+        '@memohai/ui > @base-ui/react/button',
+        '@memohai/ui > @base-ui/react/context-menu',
+        '@memohai/ui > @base-ui/react/dialog',
+        '@memohai/ui > @base-ui/react/input',
+        '@memohai/ui > @base-ui/react/menu',
+        '@memohai/ui > @base-ui/react/popover',
+        '@memohai/ui > @base-ui/react/scroll-area',
+        '@memohai/ui > @base-ui/react/select',
+        '@memohai/ui > @base-ui/react/separator',
+        '@memohai/ui > @base-ui/react/switch',
+        '@memohai/ui > @base-ui/react/tooltip',
+        'lucide-react',
+        'sonner',
+        'zustand',
+        'zod',
+        'clsx',
+        'tailwind-merge',
+        'class-variance-authority',
+        '@sentry/react',
+        'streamdown',
+        '@streamdown/cjk',
+        '@streamdown/code',
+        '@streamdown/math',
+        '@streamdown/mermaid',
+        '@json-render/core',
+        '@xterm/xterm',
+        '@xterm/addon-fit',
+        '@xterm/addon-web-links',
+        '@novnc/novnc',
+        'monaco-editor',
+        'docx-preview',
+      ],
+    },
     server: {
       port,
       host,
       hmr: {
         overlay: false,
       },
-      proxy: {
-        '^/api/bots/[^/]+/channel/weixin/qr/(start|poll)$': channelApiProxy,
-        '/api': apiProxy,
-        '/channels': channelProxy,
-        '/': browserHostProxy,
-      },
+      proxy,
     },
     preview: {
       port,
       host: '0.0.0.0',
-      proxy: {
-        '^/api/bots/[^/]+/channel/weixin/qr/(start|poll)$': channelApiProxy,
-        '/api': apiProxy,
-        '/channels': channelProxy,
-        '/': browserHostProxy,
-      },
+      proxy,
       allowedHosts: true,
     },
     resolve: {
-      // @felinic/ui is a linked workspace package and pnpm can resolve its
-      // peer dependencies through a different Vue version than the host app.
-      // Keep singleton/injection-based runtimes shared so useForm() and the
-      // UI package's FormField see the same vee-validate context in builds.
-      dedupe: ['vue', 'vee-validate'],
+      dedupe: [
+        'react',
+        'react-dom',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react/compiler-runtime',
+      ],
       alias: {
-        '#': fileURLToPath(new URL('../../packages/ui/src', import.meta.url)),
-        '@': fileURLToPath(new URL('./src', import.meta.url))
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
-    },
-    optimizeDeps: {
-      entries: [
-        'src/main.ts',
-      ],
-      // Pre-bundle Monaco's lazy ESM sub-modules once at startup (aligned with
-      // apps/desktop/electron.vite.config.ts) so mounting a code viewer or
-      // bot-settings editor tab in dev mode does not discover new deps
-      // mid-session and trigger a 504 Outdated Optimize Dep full-page reload.
-      include: [
-        'monaco-editor',
-        'stream-monaco',
-        'shiki',
-      ],
     },
   }
 })

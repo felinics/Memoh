@@ -3,11 +3,9 @@ packages:
   - 'apps/*'
 
 allowBuilds:
-  electron-winstaller: true
   esbuild: true
   protobufjs: false
   sharp: true
-  vue-demi: true
 
 onlyBuiltDependencies:
   - electron
@@ -16,4 +14,5 @@ onlyBuiltDependencies:
   - sharp
 
 patchedDependencies:
-  reka-ui@2.10.1: patches/reka-ui@2.10.1.patch
+  '@novnc/novnc@1.7.0': patches/@novnc__novnc@1.7.0.patch
+  monaco-editor@0.52.2: patches/monaco-editor@0.52.2.patch

@@ -30,11 +30,11 @@ test('applyEnvFile fills gaps without overriding the invoking environment', () =
 test('buildElectronBuilderArgs validates and maps desktop build settings', () => {
   assert.deepEqual(buildElectronBuilderArgs({
     MEMOH_DESKTOP_VERSION: 'v1.2.3',
-    MEMOH_DESKTOP_APP_ID: 'ai.memoh.cloud.desktop',
+    MEMOH_DESKTOP_APP_ID: 'ai.memoh.custom.desktop',
     MEMOH_DESKTOP_UPDATE_BASE_URL: 'https://downloads.example.com/memoh/',
   }), [
     '-c.extraMetadata.version=1.2.3',
-    '-c.appId=ai.memoh.cloud.desktop',
+    '-c.appId=ai.memoh.custom.desktop',
     '-c.publish.provider=generic',
     '-c.publish.url=https://downloads.example.com/memoh',
     '--publish',

@@ -3,6 +3,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,6 +98,7 @@ import (
 	"github.com/felinics/memoh/internal/schedule"
 	"github.com/felinics/memoh/internal/searchproviders"
 	"github.com/felinics/memoh/internal/settings"
+	"github.com/felinics/memoh/internal/skills"
 	storagepkg "github.com/felinics/memoh/internal/storage"
 	"github.com/felinics/memoh/internal/storage/providers/containerfs"
 	"github.com/felinics/memoh/internal/storage/providers/fallback"
@@ -1132,7 +1134,11 @@ func provideToolProviders(log *slog.Logger, channelRuntime channel.Runtime, regi
 			}
 			result := map[string]agenttools.SkillDetail{}
 			for _, item := range items {
-				result[item.Name] = agenttools.SkillDetail{Description: item.Description, Content: item.Content, Path: stdpath.Dir(item.SourcePath)}
+				detail := agenttools.SkillDetail{Description: item.Description, Content: item.Content, Path: stdpath.Dir(item.SourcePath)}
+				if item.SourcePath == skills.MemohHelpPath {
+					detail.LoadContext = memohHelpContext(log, sessionService, cfg.Server)
+				}
+				result[item.Name] = detail
 			}
 			return result, nil
 		}),
@@ -1465,6 +1471,31 @@ func (c *lazyLLMClient) recordUsage(ctx context.Context, botID, modelID, operati
 	}); err != nil && c.logger != nil {
 		c.logger.WarnContext(ctx, "record memory usage failed",
 			slog.String("bot_id", botID), slog.String("operation", operation), slog.Any("error", err))
+	}
+}
+
+func memohHelpContext(log *slog.Logger, sessions *sessionpkg.Service, server config.ServerConfig) func(context.Context, agenttools.SessionContext) map[string]any {
+	webURL := strings.TrimRight(cmp.Or(server.WorkspaceWebURL, server.PublicURL), "/")
+	return func(ctx context.Context, s agenttools.SessionContext) map[string]any {
+		if !agenttools.PlatformRendersGenerativeUI(s.CurrentPlatform) || s.IsSubagent || s.SessionType == sessionpkg.TypeSchedule {
+			return nil
+		}
+		facts := map[string]any{}
+		if webURL != "" {
+			facts["ui_targets_url"] = webURL + "/ui-targets.md"
+		}
+		if s.ChannelIdentityID != "" && s.SessionID != "" {
+			main, err := sessions.Main(ctx, s.BotID, s.ChannelIdentityID)
+			switch {
+			case err != nil:
+				log.WarnContext(ctx, "resolve main conversation for Memoh help", slog.Any("error", err))
+			case main.ID == s.SessionID:
+				facts["conversation"] = "main conversation"
+			default:
+				facts["conversation"] = "separate conversation"
+			}
+		}
+		return facts
 	}
 }
 

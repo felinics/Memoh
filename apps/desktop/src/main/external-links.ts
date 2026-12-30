@@ -23,6 +23,19 @@ export function normalizeExternalUrl(rawURL: unknown): NormalizedExternalUrl {
   return { url, protocol, supported: EXTERNAL_PROTOCOLS.includes(protocol) }
 }
 
+export function isInternalAppApiUrl(
+  rawURL: string,
+  allowedOrigins: readonly string[],
+): boolean {
+  try {
+    const parsed = new URL(rawURL)
+    const origin = parsed.host ? `${parsed.protocol}//${parsed.host}` : parsed.origin
+    return allowedOrigins.includes(origin) && parsed.pathname.startsWith('/api/')
+  } catch {
+    return false
+  }
+}
+
 export type NavigationGuardAction =
   | { kind: 'allow' }
   | { kind: 'external', url: string }

@@ -1,0 +1,160 @@
+/* Size against the usable chat area. Opening a keyboard can resize the app
+   without changing the browser's layout viewport or its media queries. */
+[data-chat-stage] {
+  container: chat-stage / size;
+  --composer-top: calc(var(--safe-top, 0px) + var(--phone-bar-height, 48px));
+  --composer-bottom: calc(max(var(--safe-bottom, 0px), 10px) + 4px);
+}
+
+.composer-start {
+  padding-block: var(--composer-top) var(--composer-bottom);
+}
+
+.chat-composer {
+  --composer-space: calc(100cqh - var(--composer-top) - var(--composer-bottom));
+  --composer-text-limit: clamp(24px, var(--composer-space) / 4, 144px);
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+@supports (height: round(down, 1px, 1px)) {
+  .chat-composer {
+    --composer-text-limit: clamp(24px, round(down, var(--composer-space) / 4, 24px), 144px);
+  }
+}
+
+@media (width < 48rem) {
+  [data-chat-stage] {
+    --composer-bottom: calc(var(--safe-bottom, 0px) + 8px);
+  }
+
+  .chat-composer {
+    max-height: min(540px, var(--composer-space));
+  }
+
+  [data-chat-stage]:has([data-ios-composer]) [data-ime-dock] > [aria-hidden="true"] {
+    display: none;
+  }
+
+  /* Keep the draft and the first turn in the same dock. Only the welcome
+     content fades, so the keyboard and the native editor retain their owner. */
+  .composer-ios-welcome {
+    position: absolute;
+    bottom: 100%;
+    width: 100%;
+    height: max(0px, calc(100cqh - var(--composer-top) - var(--composer-bottom) - 100%));
+  }
+
+  .composer-ios-welcome[inert] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .composer-ios-welcome {
+      transition: opacity 160ms ease-out;
+      @starting-style { opacity: 0; }
+    }
+  }
+
+  .composer-notices {
+    max-height: min(260px, var(--composer-space) / 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .composer-notices button {
+    min-height: var(--phone-hit-target);
+    min-width: var(--phone-hit-target);
+  }
+
+  .composer-menu {
+    /* Base UI supplies the space to the viewport edge. Leave the chat
+       header tappable unless a very short viewport needs that last row. */
+    max-height: min(26rem, var(--available-height), max(var(--phone-row-min-height), var(--available-height) - var(--safe-top, 0px) - var(--phone-bar-height)));
+    scrollbar-width: none;
+  }
+
+  .composer-menu [data-composer-workspace] button {
+    min-height: var(--phone-hit-target);
+  }
+}
+
+/* Keep the suggestion buttons mounted while rotating with an open draft
+   confirmation. Desktop places them after the composer via flex order. The
+   space above the heading matches the space the suggestions start in, so the
+   heading and composer stay centred however the suggestions load, wrap or
+   hide. */
+@media (width >= 48rem) {
+  @container chat-stage (height >= 540px) {
+    .composer-start { padding-block: 0 5rem; }
+    .composer-welcome,
+    .composer-welcome > div { display: contents; }
+    .composer-welcome-heading { margin-bottom: 1.75rem; }
+    .composer-start:has(.composer-suggestions)::before { content: ''; }
+    .composer-start:has(.composer-suggestions)::before,
+    .composer-suggestions { flex: 1 1 0; min-height: 0; }
+  }
+}
+
+/* A landscape phone may already be using the desktop toolbar. */
+@container chat-stage (height < 540px) {
+  .chat-composer {
+    max-height: var(--composer-space);
+  }
+
+  .composer-notices {
+    max-height: calc(var(--composer-space) / 2);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .composer-notices > [role='listbox'] {
+    position: static;
+  }
+
+  .composer-editor textarea {
+    min-height: 1lh;
+    max-height: var(--composer-text-limit);
+    padding-block: 0;
+  }
+
+  .composer-uploads {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .composer-uploads > div {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    margin-bottom: 0;
+  }
+}
+
+/* Scroll from alerts to the workspace without losing the editor or send action. */
+@container chat-stage (height < 340px) {
+  .chat-composer {
+    --composer-text-limit: 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .composer-notices {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+
+  [data-composer-card] {
+    position: sticky;
+    inset-block: 0;
+    z-index: 1;
+    flex: none;
+    padding-block: 4px;
+  }
+
+  .composer-editor {
+    padding-block: 2px;
+  }
+}

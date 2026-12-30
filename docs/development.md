@@ -10,6 +10,22 @@
 4. Start the dev environment: `mise run dev`
 5. Dev web UI: `http://localhost:18082` (server: `18080`)
 
+## Updating the UI
+
+A normal clone is enough: `mise run setup` initializes `packages/ui` before `pnpm install`.
+After a merge the hook also initializes a missing checkout. Run `mise run submodule-init`
+if the hook did not run, or `node scripts/ensure-submodules.mjs --check` for a read-only check.
+Neither command switches an existing checkout or changes mirror or recursion settings.
+
+If the pin changed, inspect `git -C packages/ui status` and save local work (including any
+unreferenced commits) first. When ready to leave the current branch, run
+`git submodule update --init --checkout -- packages/ui`, then `pnpm install`.
+
+When upgrading from the inline UI, only leftover `node_modules` and `.DS_Store` are moved
+to a unique backup inside the Git directory. If initialization fails, keep the printed path:
+set aside any new checkout before restoring the saved directory. Inspect and move other
+files yourself before retrying. Never overwrite local work.
+
 ## Common Commands
 
 | Command | Description |

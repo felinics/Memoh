@@ -1,3 +1,5 @@
 FROM node:24.22.1-alpine
 RUN npm install -g pnpm@10
+# The host verifies the gitlink before starting Compose.
+ENV MEMOH_UI_SOURCE_ONLY=1
 WORKDIR /workspace

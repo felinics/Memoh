@@ -10,6 +10,7 @@ export interface DesktopRuntimeState {
   enabled: boolean
   runtimeId?: string
   runtimeName?: string
+  teamId?: string
   status: DesktopRuntimeStatus
   deviceName: string
   error?: string

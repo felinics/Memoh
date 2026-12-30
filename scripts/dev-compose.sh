@@ -8,6 +8,9 @@ if [[ "$#" -eq 0 ]]; then
   exit 2
 fi
 
+# Verify the pin here: the dev container may not have access to the Git directory.
+node "$PROJECT_ROOT/scripts/ensure-submodules.mjs" --check
+
 compose=(docker compose)
 for compose_file in "$@"; do
   if [[ "${compose_file}" != /* ]]; then

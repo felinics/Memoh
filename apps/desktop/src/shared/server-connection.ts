@@ -19,7 +19,10 @@ export type ServerConnectResult =
 
 export interface DesktopBaseUrlCandidates {
   session?: string
+  // Runtime launch configuration. This must outrank the value compiled into
+  // the package so a release build can be pointed at a local QA deployment.
   desktop?: string
+  build?: string
   proxy?: string
   vite?: string
   profile?: string
@@ -34,11 +37,13 @@ export function normalizeBaseUrl(raw: string): string {
     value = `${localHost ? 'http' : 'https'}://${value}`
   }
   const url = new URL(value)
+  if (url.username || url.password) throw new Error('Invalid server URL')
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('Server URL must use http or https')
   }
   url.hash = ''
   url.search = ''
+  url.pathname = url.pathname.replace(/\/+$/, '')
   if (!url.pathname.endsWith('/api')) {
     url.pathname = `${url.pathname.replace(/\/$/, '')}/api`
   }
@@ -49,6 +54,7 @@ export function normalizeBaseUrl(raw: string): string {
 export function resolveDesktopBaseUrl(candidates: DesktopBaseUrlCandidates): string {
   const configured = candidates.session?.trim()
     || candidates.desktop?.trim()
+    || candidates.build?.trim()
     || candidates.proxy?.trim()
     || candidates.vite?.trim()
     || candidates.profile?.trim()
@@ -82,6 +88,7 @@ export async function probeServerBaseUrl(
     let response: Response
     try {
       response = await request(`${baseUrl}/ping`, {
+        redirect: 'error',
         signal: controller.signal,
         headers: { Accept: 'application/json' },
       })

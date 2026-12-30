@@ -1,6 +1,7 @@
 package apperror
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -23,11 +24,13 @@ var updateGolden = flag.Bool("update-golden", false, "add missing codes to testd
 
 const goldenPath = "testdata/codes.golden"
 
-// localeFiles are the Web and IM copy; both carry errors.* for every code.
-var localeFiles = []string{
-	"../../apps/web/src/i18n/locales/en.json",
-	"../../apps/web/src/i18n/locales/zh.json",
-	"../../apps/web/src/i18n/locales/ja.json",
+var webLocaleFiles = []string{
+	"../../apps/web/messages/en.json",
+	"../../apps/web/messages/zh.json",
+	"../../apps/web/messages/ja.json",
+}
+
+var imLocaleFiles = []string{
 	"../i18n/locales/en.json",
 	"../i18n/locales/zh.json",
 	"../i18n/locales/ja.json",
@@ -129,15 +132,17 @@ func TestCatalogCoversEveryDeclaredCode(t *testing.T) {
 	}
 }
 
-// Dotted codes map to nested keys under errors.* in each locale file;
-// dot-less codes are direct children. Every catalog code needs a leaf in every
-// locale, and every leaf under errors.* must belong to a catalog code so stale
-// copy is removed together with its code.
 func TestLocaleCatalogAlignment(t *testing.T) {
 	t.Parallel()
-	for _, path := range localeFiles {
+	for _, path := range webLocaleFiles {
+		t.Run("web/"+filepath.Base(path), func(t *testing.T) {
+			t.Parallel()
+			checkErrorLeaves(t, path, webErrorLeaves(t, path))
+		})
+	}
+	for _, path := range imLocaleFiles {
 		path := path
-		t.Run(filepath.Base(path), func(t *testing.T) {
+		t.Run("im/"+filepath.Base(path), func(t *testing.T) {
 			t.Parallel()
 			raw, err := os.ReadFile(path) //nolint:gosec // repo-local locale file
 			if err != nil {
@@ -160,18 +165,86 @@ func TestLocaleCatalogAlignment(t *testing.T) {
 			}
 			leaves := make(map[string]struct{})
 			collectLeaves(errorsNode, "", leaves)
-			for code := range catalog {
-				if _, ok := leaves[string(code)]; !ok {
-					t.Errorf("%s: missing errors.%s", filepath.Base(path), code)
-				}
-			}
-			for leaf := range leaves {
-				if _, ok := catalog[Code(leaf)]; !ok {
-					t.Errorf("%s: errors.%s has no catalog code", filepath.Base(path), leaf)
-				}
-			}
+			checkErrorLeaves(t, path, leaves)
 		})
 	}
+}
+
+func checkErrorLeaves(t *testing.T, path string, leaves map[string]struct{}) {
+	t.Helper()
+	for code := range catalog {
+		if _, ok := leaves[string(code)]; !ok {
+			t.Errorf("%s: missing errors.%s", filepath.Base(path), code)
+		}
+	}
+	for leaf := range leaves {
+		if _, ok := catalog[Code(leaf)]; !ok {
+			t.Errorf("%s: errors.%s has no catalog code", filepath.Base(path), leaf)
+		}
+	}
+}
+
+// Paraglide stores errors as flat keys. Resolve them through the canonical
+// codes before checking order and coverage: an underscore can also be
+// part of a code, so replacing every underscore with a dot would be lossy.
+func webErrorLeaves(t *testing.T, path string) map[string]struct{} {
+	t.Helper()
+	names := make(map[string]string, len(catalog))
+	for code := range catalog {
+		key := strings.ReplaceAll(string(code), ".", "_")
+		if prior, ok := names[key]; ok {
+			t.Fatalf("ambiguous Web error key %q for %s and %s", key, prior, code)
+		}
+		names[key] = string(code)
+	}
+	// Bare HTTP 422 responses also require a localized fallback.
+	const fallback = "http.unprocessable_entity"
+	names["http_unprocessable_entity"] = fallback
+	raw, err := os.ReadFile(path) //nolint:gosec // repo-local locale file
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("%s: expected a message catalog", path)
+	}
+	leaves := make(map[string]struct{})
+	previous := ""
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		key, _ := tok.(string)
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		suffix, ok := strings.CutPrefix(key, "errors_")
+		if !ok {
+			continue
+		}
+		if text, ok := value.(string); !ok || strings.TrimSpace(text) == "" {
+			t.Fatalf("%s: empty or invalid %s", path, key)
+		}
+		code := names[suffix]
+		if code == "" {
+			t.Fatalf("%s: %s has no catalog code", path, key)
+		}
+		if code <= previous {
+			t.Errorf("%s: unsorted or duplicate error %s after %s", path, code, previous)
+		}
+		previous = code
+		leaves[code] = struct{}{}
+	}
+	if !json.Valid(raw) {
+		t.Fatalf("%s: invalid message catalog", path)
+	}
+	if _, ok := leaves[fallback]; !ok {
+		t.Errorf("%s: missing errors_http_unprocessable_entity", path)
+	}
+	delete(leaves, fallback)
+	return leaves
 }
 
 // firstUnsortedKey returns the first key, in file order, that does not sort

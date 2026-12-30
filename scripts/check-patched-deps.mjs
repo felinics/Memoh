@@ -18,14 +18,14 @@
  *
  * 1. VERIFY (fail loud): for every entry in pnpm-workspace.yaml
  *    patchedDependencies, parse the .patch file and assert each patched
- *    file's most distinctive ADDED line is present in the installed copy
+ *    hunk's most distinctive ADDED line is present in the installed copy
  *    under node_modules/.pnpm/<pkg>_patch_hash=<any>/node_modules/<pkg>/.
  *    Content is the ground truth; the directory name is not trusted.
  *
  * 2. SWEEP (self-heal): Vite's dep-optimizer cache key is the LOCKFILE,
  *    which a cache-poisoning incident does not change — so a bundle built
  *    from a poisoned install keeps being served even after node_modules is
- *    fixed. For each patch, take its most distinctive REMOVED line (code
+ *    fixed. For each hunk, take its most distinctive REMOVED line (code
  *    that must no longer exist anywhere post-patch) and scan the optimizer
  *    caches; a hit means the cache was built from unpatched code, so the
  *    whole cache dir is deleted (vite just re-optimizes on next start).
@@ -79,26 +79,31 @@ function readPatchedDependencies() {
   return entries
 }
 
-/** Extract, per patched file, the most distinctive added AND removed line.
+/** Extract, per patch hunk, the most distinctive added AND removed line.
  * "Most distinctive" = the longest: long lines (real statements) are far less
  * likely to coincidentally exist elsewhere than short ones like `}`.
  *  - added → must EXIST in a correctly patched install (verify).
  *  - removed → must NOT exist in anything built from patched code (sweep).
- * Files whose hunks only remove lines get no `added` marker — presence can't
+ * Hunks that only remove lines get no `added` marker — presence can't
  * be asserted; their `removed` marker still feeds the sweep. */
 function extractMarkers(patchFile) {
   const text = fs.readFileSync(patchFile, 'utf8')
   const markers = []
+  let file
   let current = null
   const flush = () => {
     if (current && (current.added || current.removed)) markers.push(current)
     current = null
   }
   for (const raw of text.split('\n')) {
-    const fileHeader = raw.match(/^\+\+\+ b\/(.+)$/)
-    if (fileHeader) {
+    if (raw.startsWith('+++ ')) {
       flush()
-      current = { file: fileHeader[1], added: '', removed: '' }
+      file = raw.startsWith('+++ b/') ? raw.slice('+++ b/'.length) : undefined
+      continue
+    }
+    if (file && raw.startsWith('@@ ')) {
+      flush()
+      current = { file, added: '', removed: '' }
       continue
     }
     if (!current) continue
@@ -114,17 +119,11 @@ function extractMarkers(patchFile) {
   return markers
 }
 
-/** Locate every installed dir for a patched spec ("name@version").
- * Deliberately name-blind: pnpm truncates virtual-store dir names longer than
- * virtual-store-dir-max-length (default 120, but 60 ON WINDOWS) to
- * `<prefix>_<32-hex md5>`, which cuts the literal `_patch_hash=` out of the
- * name — matching on it broke Windows CI while passing everywhere else. So
- * enumerate `.pnpm/<any>/node_modules/<name>/package.json` and match by
- * CONTENT (name + version), consistent with the guard's core rule of never
- * trusting directory names. Plural on purpose: peer-dependency variants
- * materialize as separate dirs and EACH copy must carry the patch. Dependents'
- * node_modules contain symlinks to the same materialization — dedupe by
- * realpath so each copy is verified once. */
+/**
+ * pnpm keeps unreferenced versions in the virtual store after an upgrade.
+ * Check direct, hoisted and transitive links, including every peer variant.
+ * The real directory name may be truncated on Windows, so match by manifest.
+ */
 function findInstalledDirs(spec) {
   // Versionless specs are legal pnpm keys: `pkg` has no `@` at all and
   // `@scope/pkg` has its only `@` at index 0 — in both cases the whole spec
@@ -134,26 +133,25 @@ function findInstalledDirs(spec) {
   const version = at > 0 ? spec.slice(at + 1) : null
   const pnpmDir = path.join(repoRoot, 'node_modules', '.pnpm')
   if (!fs.existsSync(pnpmDir)) return []
-  const byRealpath = new Map()
-  for (const entry of fs.readdirSync(pnpmDir)) {
-    const candidate = path.join(pnpmDir, entry, 'node_modules', name)
-    let pkg
-    try {
-      pkg = JSON.parse(fs.readFileSync(path.join(candidate, 'package.json'), 'utf8'))
-    } catch {
-      continue // not a dir materializing <name> (or unreadable) — skip
-    }
-    if (pkg.name !== name) continue
-    if (version !== null && pkg.version !== version) continue
-    let real
-    try {
-      real = fs.realpathSync(candidate)
-    } catch {
-      real = candidate
-    }
-    if (!byRealpath.has(real)) byRealpath.set(real, candidate)
+  const roots = fs.globSync(
+    ['node_modules', 'apps/*/node_modules', 'packages/*/node_modules', 'node_modules/.pnpm/node_modules'],
+    { cwd: repoRoot },
+  )
+  const candidates = roots.map((dir) => path.join(repoRoot, dir, name))
+  for (const dir of fs.globSync('*/node_modules', { cwd: pnpmDir })) {
+    const link = path.join(pnpmDir, dir, name)
+    // A real directory here is a cached copy. A dependent links to it.
+    if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) candidates.push(link)
   }
-  return [...byRealpath.values()]
+  const installed = new Set()
+  for (const candidate of candidates) {
+    if (!fs.lstatSync(candidate, { throwIfNoEntry: false })) continue
+    const real = fs.realpathSync(candidate)
+    if (installed.has(real)) continue
+    const pkg = JSON.parse(fs.readFileSync(path.join(real, 'package.json'), 'utf8'))
+    if (pkg.name === name && (!version || pkg.version === version)) installed.add(real)
+  }
+  return [...installed]
 }
 
 function verifyInstalled() {
@@ -161,7 +159,7 @@ function verifyInstalled() {
   for (const { spec, patchPath } of readPatchedDependencies()) {
     const installedDirs = findInstalledDirs(spec)
     if (installedDirs.length === 0) {
-      failures.push(`${spec}: no installed copy found in node_modules/.pnpm (package missing or patch config broken?)`)
+      failures.push(`${spec}: no referenced installation found (package missing or patch config broken?)`)
       continue
     }
     let markers

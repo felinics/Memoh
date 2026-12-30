@@ -1,0 +1,29 @@
+/* Keep the digits clear of the title while using the capsule's right inset for the fade. */
+.session-elapsed > span {
+  overflow: visible;
+  mask-image: linear-gradient(to right, transparent, black 6px, black calc(100% - 12px), transparent);
+  mask-size: calc(100% + 14px) 100%;
+  mask-repeat: no-repeat;
+  mask-clip: no-clip;
+}
+
+.session-elapsed > span > span {
+  position: relative;
+  left: 25%;
+  transform: translateX(-25%);
+}
+
+.session-elapsed {
+  transition-duration: 190ms;
+  transition-timing-function: cubic-bezier(0.32, 0, 0.28, 1), cubic-bezier(0.22, 0, 0.25, 1);
+}
+
+.session-elapsed[data-open="true"] {
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.28, 0, 0.2, 1), cubic-bezier(0.36, 0, 0.26, 1);
+
+  @starting-style {
+    grid-template-columns: 0fr;
+    opacity: 0;
+  }
+}

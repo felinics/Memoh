@@ -2,6 +2,7 @@ import { app, dialog, shell } from 'electron'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { is } from '@electron-toolkit/utils'
+import { resolveMainLocale } from './desktop-locale'
 
 // macOS 安装包架构检测:Apple 芯片 Mac 上跑着 Intel(x64)安装包时,提示换装
 // Apple 芯片版。用户常把下载页上的 x64 / arm64 看错,误装后整个应用经 Rosetta
@@ -39,8 +40,8 @@ const ARCH_CHECK_STRINGS: Record<ArchCheckLocale, ArchCheckStrings> = {
       'This Mac has Apple silicon. The Intel version runs through Rosetta translation, '
       + 'which makes Memoh noticeably slower and uses more battery.\n\n'
       + 'Install the Apple silicon (arm64) version of Memoh instead.',
-    download: 'Download Apple Silicon Version',
-    continue: 'Continue Anyway',
+    download: 'Download Apple silicon version',
+    continue: 'Continue anyway',
   },
   zh: {
     title: '你正在使用 Intel 版 Memoh',
@@ -71,10 +72,7 @@ const ARCH_CHECK_STRINGS: Record<ArchCheckLocale, ArchCheckStrings> = {
 }
 
 function archCheckStrings(): ArchCheckStrings {
-  const locale = app.getLocale().toLowerCase()
-  if (locale.startsWith('zh')) return ARCH_CHECK_STRINGS.zh
-  if (locale.startsWith('ja')) return ARCH_CHECK_STRINGS.ja
-  return ARCH_CHECK_STRINGS.en
+  return ARCH_CHECK_STRINGS[resolveMainLocale()]
 }
 
 // 发布流程把 DMG 与 latest-mac.yml 平铺上传到更新源同一目录,文件名取自

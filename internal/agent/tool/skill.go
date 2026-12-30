@@ -87,7 +87,7 @@ func (p *SkillProvider) Tools(ctx context.Context, session SessionContext) ([]to
 			Name:        ToolUseSkill().String(),
 			Description: "Activate a skill to get its full instructions. Call this when you think a skill is relevant to the current task.",
 			Parameters:  toolexec.SchemaFor[useSkillArgs](),
-			Execute: toolexec.Typed(func(_ *toolexec.ToolExecContext, args useSkillArgs) (sdk.ToolOutput, error) {
+			Execute: toolexec.Typed(func(ctx *toolexec.ToolExecContext, args useSkillArgs) (sdk.ToolOutput, error) {
 				skillName := strings.TrimSpace(args.SkillName)
 				if skillName == "" {
 					return sdk.ToolOutput{}, errors.New("skillName is required")
@@ -99,13 +99,19 @@ func (p *SkillProvider) Tools(ctx context.Context, session SessionContext) ([]to
 						"error":   fmt.Sprintf("skill %q not found — check available skills in the system prompt", skillName),
 					}), nil
 				}
-				return toolexec.OutputFromValue(map[string]any{
+				result := map[string]any{
 					"success":     true,
 					"skillName":   skillName,
 					"description": skill.Description,
 					"content":     skill.Content,
 					"path":        skill.Path,
-				}), nil
+				}
+				if skill.LoadContext != nil {
+					if facts := skill.LoadContext(ctx.Context, session); len(facts) > 0 {
+						result["context"] = facts
+					}
+				}
+				return toolexec.OutputFromValue(result), nil
 			}),
 		},
 	}, nil

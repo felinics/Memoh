@@ -17,6 +17,10 @@ addr = ":8080"
 # Externally reachable Web origin for capability setup links and MCP OAuth.
 # May also be set with MEMOH_SERVER_PUBLIC_URL.
 public_url = ""
+# Override only when agent workspaces reach the same Web deployment at a
+# different origin. Defaults to public_url and does not affect OAuth callbacks.
+# May also be set with MEMOH_SERVER_WORKSPACE_WEB_URL.
+workspace_web_url = ""
 rpc_listen_addr = "127.0.0.1:9090"
 
 [channel]

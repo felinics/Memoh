@@ -17,10 +17,11 @@ function parseNotification(value: unknown): AttentionNotification | null {
 
 /** The route a notification opens, built here from validated ids only. */
 function notificationPath(payload: AttentionNotification): string {
-  const query = new URLSearchParams({ session: payload.sessionId })
+  const query = new URLSearchParams()
   if (payload.notice) query.set('notice', '1')
   if (payload.scheduleId) query.set('schedule', payload.scheduleId)
-  return `/bot/${payload.botId}?${query.toString()}`
+  const search = query.toString()
+  return `/@${payload.botId}/${payload.sessionId}${search ? `?${search}` : ''}`
 }
 
 /** The main process owns deduplication across windows; no renderer-provided URL is trusted. */
