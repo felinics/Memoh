@@ -81,6 +81,23 @@ function defaultParseStreamError(error: Error): ErrorDetails {
   }
 }
 
+// An active tool gets its arguments and progress after the initial placeholder.
+// These payloads are not encoded in the turn fingerprint.
+function sameToolPayloads(turn: ChatMessage, cached: ChatMessage): boolean {
+  if (turn.role !== 'assistant' || cached.role !== 'assistant') return true
+  for (const [index, block] of turn.messages.entries()) {
+    if (block.type !== 'tool') continue
+    const previous = cached.messages[index]
+    if (previous?.type !== 'tool' || !Object.is(block.input, previous.input)) return false
+    const next = block.progress
+    const prior = previous.progress
+    if (next === prior) continue
+    if (!next || !prior || next.length !== prior.length) return false
+    if (next.some((value, i) => !Object.is(value, prior[i]))) return false
+  }
+  return true
+}
+
 export const TRANSCRIPT_PAGE_SIZE = 100
 
 /**
@@ -144,7 +161,7 @@ export function createTranscriptController({
   function snapshotTurn(turn: ChatMessage): ChatMessage {
     const fp = turnSnapshotFingerprint(turn)
     const cached = snapshotTurnCache.get(turn)
-    if (cached && cached.fp === fp) return cached.cloned
+    if (cached && cached.fp === fp && sameToolPayloads(turn, cached.cloned)) return cached.cloned
     const cloned: ChatMessage = turn.role === 'assistant'
       ? { ...turn, messages: turn.messages.map((block) => ({ ...block })) }
       : { ...turn }
