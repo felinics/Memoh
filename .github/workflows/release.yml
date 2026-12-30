@@ -47,9 +47,16 @@ jobs:
     if: ${{ always() && (needs.changelog.result == 'success' || needs.changelog.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
+      - name: Validate release tag for checkout and archive names
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" != -* && "$RELEASE_TAG" != */* ]] || exit 1
+          git check-ref-format "refs/tags/$RELEASE_TAG"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
           submodules: recursive
       - name: Package repository source
         shell: bash
@@ -59,7 +66,17 @@ jobs:
           ROOT="Memoh-${VERSION}"
           STAGE="${RUNNER_TEMP}/${ROOT}"
 
-          test -f packages/ui/package.json
+          # Inspect the selected tag without running any of its code.
+          read -r mode kind pin _ <<< "$(git ls-tree HEAD -- packages/ui)"
+          case "$mode $kind" in
+            '160000 commit')
+              actual=$(git --git-dir=packages/ui/.git rev-parse --verify HEAD)
+              [[ "$actual" == "$pin" ]] || { echo 'Wrong packages/ui revision' >&2; exit 1; }
+              ;;
+            '040000 tree') ;; # Older tags shipped the UI inline.
+            *) echo 'Missing or invalid packages/ui entry' >&2; exit 1 ;;
+          esac
+          [[ -f packages/ui/package.json && ! -L packages/ui/package.json ]] || { echo 'Missing or invalid UI manifest' >&2; exit 1; }
           mkdir -p "$STAGE"
           rsync -a \
             --exclude='.git' \

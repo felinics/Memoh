@@ -50,6 +50,7 @@ jobs:
               - 'packages/**'
               - 'pnpm-lock.yaml'
               - 'pnpm-workspace.yaml'
+              - 'scripts/ensure-submodules.mjs'
               - 'docker/Dockerfile.web'
               - 'docker/nginx.conf'
             workspace:
@@ -120,6 +121,10 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      - name: Verify UI checkout before building without Git metadata
+        if: steps.should-build.outputs.skip != 'true' && matrix.image == 'web'
+        run: node scripts/ensure-submodules.mjs --check
 
       - name: Set up Docker Buildx
         if: steps.should-build.outputs.skip != 'true'

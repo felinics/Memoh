@@ -21,9 +21,8 @@ nano config.toml   # Change passwords and JWT secret
 ```
 
 GitHub's automatic “Source code” archives omit submodule contents. Use a recursive clone or the
-complete `Memoh-<version>-source.zip` / `.tar.gz` asset attached to each release. Existing setup
-checkouts can continue using `git pull`; run `mise run submodule-init` once only if the post-merge
-hook was never installed.
+complete `Memoh-<version>-source.zip` / `.tar.gz` asset attached to each release. After updating a
+checkout, verify the [pinned UI revision](docs/development.md#updating-the-ui) before building.
 
 > On macOS or if your user is in the `docker` group, `sudo` is not required.
 

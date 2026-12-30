@@ -1,8 +1,7 @@
 #!/usr/bin/env sh
 
 if command -v node >/dev/null 2>&1; then
-  node scripts/ensure-submodules.mjs || {
-    echo "Warning: packages/ui still needs manual submodule initialization."
-    exit 0
-  }
+  node scripts/ensure-submodules.mjs || echo "Warning: resolve the packages/ui issue above before continuing." >&2
+else
+  echo "Warning: Node.js unavailable. Run 'mise run submodule-init' before continuing." >&2
 fi

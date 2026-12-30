@@ -68,9 +68,9 @@ In split deployments, Channel streams media through authenticated internal Stora
 
 Running without Docker (or upgrading an existing bare-metal install)? Leave `internal_rpc.shared_secret` empty in `config.toml`: the server then embeds the channel runtime and keeps running as a single all-in-one process — external channels, and webhook endpoints included — with no `memoh-channel` process required. Setting the secret opts into the split two-process deployment.
 
-Existing setup checkouts can keep using `git pull`: the post-merge hook initializes the new
-submodule, and setup enables recursive updates for future pulls. If that hook was never installed,
-run `mise run submodule-init` once after upgrading.
+For development, `mise run setup` works after a normal clone. After `git pull`, the post-merge
+hook initializes missing `packages/ui` but never switches an existing checkout. Run
+`mise run submodule-init` to check it manually; see [updating the UI](docs/development.md#updating-the-ui).
 GitHub's automatic “Source code” archives omit submodule contents. For a buildable release archive,
 use the attached `Memoh-<version>-source.zip` or `.tar.gz` asset instead.
 

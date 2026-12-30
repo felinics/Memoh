@@ -66,9 +66,9 @@ Compose 会分别启动 Server 和 Channel 服务。请妥善保存内部 RPC �
 
 不使用 Docker（或从已有裸机部署升级）？在 `config.toml` 中将 `internal_rpc.shared_secret` 留空即可：Server 会内嵌 Channel 运行时，继续以单进程 all-in-one 方式运行——外部渠道、webhook 端点全部保留，无需运行 `memoh-channel` 进程。设置密钥则切换为双进程拆分部署。
 
-执行过 setup 的已有仓库仍然可以继续使用 `git pull`：post-merge hook 会初始化新增的
-submodule，setup 也会为后续 pull 启用递归更新。如果从未安装过该 hook，升级后只需执行
-一次 `mise run submodule-init`。GitHub 自动生成的
+本地开发时，普通 clone 后运行 `mise run setup` 即可。`git pull` 后，post-merge hook 会初始化
+缺失的 `packages/ui`，但不会切换已有检出。也可运行 `mise run submodule-init` 手动检查；
+版本不符时请参阅[更新 UI](docs/development.md#updating-the-ui)。GitHub 自动生成的
 “Source code” 压缩包不包含 submodule，请改用 Release 附件中的
 `Memoh-<version>-source.zip` 或 `.tar.gz` 完整源码包。
 
