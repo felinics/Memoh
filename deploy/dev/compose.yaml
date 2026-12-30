@@ -61,7 +61,7 @@ services:
       retries: 15
 
   s3:
-    image: rustfs/rustfs:1.0.7
+    image: rustfs/rustfs:1.1.0
     restart: unless-stopped
     environment:
       RUSTFS_VOLUMES: /data
@@ -160,7 +160,7 @@ services:
       retries: 15
 
   otel-lgtm:
-    image: grafana/otel-lgtm:0.43.0
+    image: grafana/otel-lgtm:0.44.0
     profiles: ["obs"]
     restart: unless-stopped
     ports:

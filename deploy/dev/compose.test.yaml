@@ -79,7 +79,7 @@ services:
       retries: 30
 
   pgbouncer-test:
-    image: edoburu/pgbouncer:v1.24.1-p0
+    image: edoburu/pgbouncer:v1.26.2-p0
     depends_on:
       postgres-test:
         condition: service_healthy
