@@ -112,7 +112,7 @@ type WorkerProcessConfig struct {
 // StandaloneConfig adds only the settings managed by the memoh-oss binary.
 type StandaloneConfig struct {
 	AllInOneConfig
-	Workspace workspace.Config `json:"workspace,omitzero" doc:"User machine client release policy and CLI asset distribution"`
+	Workspace workspace.Config `json:"workspace,omitzero" doc:"User machine client release policy"`
 }
 
 // AllInOneConfig composes API, migrator, and least-privilege River worker configurations for single-binary deployments.

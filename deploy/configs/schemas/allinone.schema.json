@@ -98,7 +98,7 @@
       "$ref": "#/$defs/DbPoolConfig"
     },
     "workspace": {
-      "description": "User machine client release policy and CLI asset distribution",
+      "description": "User machine client release policy",
       "$ref": "#/$defs/WorkspaceConfig"
     }
   },
@@ -2007,14 +2007,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cli_assets_dir": {
-          "description": "Optional directory containing memoh CLI binaries/archives and SHA256SUMS.txt served at /downloads/",
-          "type": "string"
-        },
-        "cli_release_base_url": {
-          "description": "Optional upstream HTTP(S) base URL to fetch and cache missing memoh CLI release assets",
-          "type": "string"
-        },
         "minimum_client_release": {
           "description": "Minimum release for user machine clients; zero disables upgrade requests",
           "type": "integer",

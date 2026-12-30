@@ -453,45 +453,31 @@ Disable client and proxy retries for `ProcessControlService.SpawnProcess`, `Send
 
 ### Install the workspace client
 
-Get the launcher for your operating system and architecture from a trusted distributor. Verify its origin before running it.
-The launcher pins the release source and Ed25519 public key at build time. Use HTTPS, or HTTP on localhost or a loopback address for local development. A development build has no default trust key.
+Install the unified native `memoh` client globally from npm with Node.js 22 or newer:
 
-Install outside the project under your own account. Use a private directory with mode `0700` on Unix or a private local folder under your Windows profile. Use the same account for setup and startup. Do not use `sudo` or an elevated terminal.
+```sh
+npm install -g --include=optional --ignore-scripts @felinics/memoh@latest
+```
 
-The default `memoh-oss` container image does not bundle client installers.
-Without a mounted signed release directory or `workspace.cli_release_base_url`, `/downloads/` returns 404.
-In that state, the one-line installer exits with an error and never serves an unsigned raw binary.
+The main package `@felinics/memoh` installs the matching platform binary from one of six optional packages (Linux, macOS, and Windows on `x64` and `arm64`). All packages forbid install lifecycle scripts. The shim verifies the Node.js version, platform package, and exact version match before running the native binary directly.
 
-The one-line enrollment script requires a complete versioned signed archive (`memoh-<release>-<platform>.tar.gz`).
-It verifies the outer SHA-256 checksum, archive layout, and offline signature through the launcher before running `setup`.
+Run the install under your own unprivileged OS account with a writable user-level global npm prefix. Do not use `sudo`, an elevated Windows terminal, `npx` temporary caches, or a project-local `node_modules` directory for daemon setup.
 
-To serve one-line installs on a self-hosted deployment, prepare and externally sign each platform with `workspace:dist`.
-Arrange the static directory with these files:
+The backend server does not host bootstrap scripts, binary downloads, or static release trees. Requests to `/connect.sh`, `/connect.ps1`, `/downloads/*`, and `/client-releases/*` are not served.
 
-- `<platform>/memoh-<release>-<platform>.tar.gz`
-- `<platform>/manifest.json`
-- `<platform>/versions/<release>/memoh-core` (Windows uses `memoh-core.exe`)
-
-After all platform artifacts are in place, generate a root `SHA256SUMS.txt` listing each versioned archive basename and its SHA-256 digest.
-Switch `manifest.json` files first, then atomically replace the root `SHA256SUMS.txt`.
-Mount the directory read-only at `/usr/share/memoh/cli-assets`, or point `workspace.cli_assets_dir` to it.
-Alternatively, set `workspace.cli_release_base_url` to a trusted HTTPS static origin.
-Do not point it back to the API's own `/downloads/` path, and do not use plain HTTP outside loopback addresses.
-
-For manual installation, unpack a signed bundle or install only the launcher as `bin/memoh` from a trusted source for an online first start.
-The launcher selects a verified `versions/<release>/memoh-core` and its signed manifest.
-Windows uses `.exe`.
-Use physical paths, not symlinks.
-A complete bundle works offline.
-`memoh version` reports the core release number, not the Link protocol version.
+Run `memoh version --json` to inspect the SemVer version and its base-1,000,000 `client_release` string.
 
 ### Register and run memohd
 
-**Run one installation command in the project you want to share.** Choose **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). Run only the command for your target platform, outside a managed shell. Check the issuing team first. The command contains a single-use secret and may remain in shell history. Do not forward it or record it in logs.
+**Install once and enter the connection code separately.** Open **Connect device** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). The returned command contains no secret and can be copied independently.
 
-The script checks the bundle checksum, installs the launcher and signed core or reuses the existing installation, and passes the code to `memoh setup` over a pipe. The launcher verifies the core. `setup` checks the operating system account, project, credential store and login service before redemption, saves the credential, then registers and starts the service. You can close the terminal once the service runs. **Registered** means the server issued a credential. Check the workspace separately for online status.
+Generate a one-time connection code explicitly in `/settings/workspaces` (or read it from an interactive `memoh workspace connect` terminal). Agent `workspace_connect` returns setup instructions only and never issues a code. Never send the code to an agent, pass it in command arguments, or store it in logs.
 
-The current directory is the project unless you specify `--workdir`. Do not run the installer from your home directory, the client installation or a private state directory. Select a project outside those private files. `--no-files` disables file tools but does not sandbox shell commands. On Linux use a project path without spaces or systemd expansion characters.
+Run the command in your target project directory outside any managed shell. `memoh setup` prompts for the one-time code on a hidden TTY input (or accepts a single code over a pipe). It rejects regular-file redirects, secret CLI arguments, and secret environment variables.
+
+Before redeeming the code, `setup` checks your OS account, npm global installation, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. Check the workspace separately for online status.
+
+The current directory is the project unless you specify `--workdir`. Do not run setup from your home directory, the npm installation directory, or a private state directory. `--no-files` disables file tools but does not sandbox shell commands. On Linux, use a project path without spaces or systemd expansion characters.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
@@ -499,7 +485,7 @@ Reopen it later from execution history by `execution_id`.
 
 ### Save a machine pairing
 
-Use the signed launcher, not a standalone source build. Check the active team before issuing a token. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands. An agent issues a private enrollment for its verified session owner.
+Use the globally installed `memoh` npm client, not a standalone source build or an `npx` cache. Check the active team before issuing a code. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands.
 
 | Platform | Prerequisites and storage | Service startup |
 | --- | --- | --- |
@@ -515,7 +501,8 @@ If you set `XDG_STATE_HOME`, the client uses `$XDG_STATE_HOME/memoh/credentials`
 
 ### Manage the background service
 
-Examples use the installed `memoh` launcher on your path. The default locations are `~/.local/share/memoh/bin/memoh` and `%LOCALAPPDATA%\memoh\bin\memoh.exe`. The source build `memoh-core` is not an installer.
+Examples use the globally installed `memoh` npm command on your path.
+The registered user service executes the verified native platform binary directly without calling `npx` or a login shell.
 
 If the CLI is already installed and signed in, you can issue and consume a code on the same host without putting it in shell history. Set `api_origin` to your HTTPS API origin. Omit `--name` to use the hostname unless the issuer already chose a name. For split deployments add `--connector` with the HTTPS connector origin to `setup`.
 
@@ -544,38 +531,34 @@ Neither command revokes the credential on the server or deletes workspace data. 
 
 ### Update the workspace client
 
-The installed launcher checks for updates on `memoh setup` and `memoh daemon run`. Set `MEMOH_NO_AUTO_UPDATE=1` to skip voluntary checks. If the publisher is unreachable or verification fails, a voluntary check uses the verified local release. Version queries on installed clients and `launcher status` work offline. Inside a managed terminal, `memoh` follows the daemon and cannot update or clean a cache.
+The registered user service updates exclusively from `https://registry.npmjs.org/` using the verified `node` and `npm-cli.js` paths saved in `npm-installation.json` under the private service directory.
+It also tracks `update-state.json`, `update.lock`, and staging backups inside `update/`.
+Development builds, temporary CLI runs, standalone manual daemons, and managed terminal tools never run background npm updates.
 
-Use these commands outside managed shells. Standalone source builds have no publisher; install a signed bundle to enable updates.
+| Trigger | Behavior |
+| --- | --- |
+| Periodic check | Checks `@felinics/memoh@latest` 5 to 15 min after startup, then every 6 h with ±20% jitter. Defers installation until idle. |
+| Server minimum release | When Link reports `minimum_release > current`, stops accepting new work, drains running tasks without force-killing, and schedules an update. |
+| Manual upgrade | Run `npm install -g --include=optional --ignore-scripts @felinics/memoh@latest` outside managed shells. |
 
-```sh
-./bin/memoh update
-./bin/memoh --version
-./bin/memoh launcher status
-./bin/memoh launcher update
-./bin/memoh launcher clean
-```
+Set `MEMOH_NO_AUTO_UPDATE=1` during `setup`, `daemon register`, or daemon startup to disable all automatic installations, including minimum-release-triggered updates.
+When a server minimum still blocks the current version, the daemon drains and enters `manual_update_required`.
+Re-run `memoh daemon register` after changing that setting so the service record reflects it.
 
-The launcher verifies the signed manifest, operating system, architecture, file size and SHA-256 digest before switching releases.
-It rejects downgrades. An update changes the core for subsequent starts, not a running process.
+Background npm calls run with an isolated environment and private config files. They clear inherited npm auth, proxy, `NODE_OPTIONS`, and credential variables and ignore project `.npmrc` files.
+Each update first stages and verifies the pinned target version in a private prefix, backs up the package files and service definition, and hands off to a one-shot task (`memoh __npm-update --transaction <id>`) via `systemd --user`, a one-shot LaunchAgent, or Task Scheduler.
+On Windows, the updater waits for the old `memoh.exe` process handle to exit before npm writes the new binary.
 
-Set `workspace.minimum_client_release` only after every supported platform has a signed release that meets the requirement. Zero disables the requirement.
-An upgrade request contains only a minimum release number, never a download URL or command.
+Failed checks or installs apply exponential backoff from 1 min up to 6 h (±20% jitter).
+If an install or startup check fails, the updater restores the backed-up package and service definition.
+If rollback fails, the daemon stays in `rollback_required` and keeps recovery files for manual repair.
+Updates never re-redeem a connection code or modify `registration.json` or machine credentials.
 
-All startup entries point to the launcher, not a versioned core. Linux and macOS replace the process. On Windows the original launcher starts and waits for the new core. No re-registration is necessary.
-If the running release is too old, the daemon stops accepting work and waits for requests and processes, including interactive PTYs, to finish without force-killing them.
-Automatic restart requires the original, verified launcher. If the daemon cannot verify the file, it stops without passing the credential.
-On a required restart the launcher downloads only if no installed release qualifies. The voluntary opt-out does not override a server minimum.
-If the update fails, the previous installation stays intact. The machine stays offline until it meets the minimum.
-Fix the release source or installation, run the explicit update and start the daemon again. Do not reset its state.
+Set `workspace.minimum_client_release` only after all six platform packages meeting that release are published on npm.
+The value is a base-1,000,000 `uint64` encoding of `MAJOR.MINOR.PATCH`; `0` disables the requirement.
+The server never supplies a package name, registry URL, or install command.
 
-`launcher clean` skips active daemon releases and preserves the installed floor. A new terminal after restart uses the new core.
-
-For local development, `mise run up` builds and signs a bundle for the host platform. Run `mise run workspace:dev` to rebuild it without restarting the server. Never deploy the development key or these bundles to production.
-
-The first build generates an Ed25519 signing key for the checkout. Subsequent builds reuse it. The key and per-platform release records live under `$XDG_STATE_HOME/memoh/dev/workspace/<checkout-hash>/`. An unset, empty or relative `XDG_STATE_HOME` defaults to `~/.local/state`. Keep signing state outside the checkout and the download directory.
-
-To host updates, use `mise run workspace:dist -- prepare`. Pass a positive increasing release number, target OS, architecture, manifest URL, standard Base64 Ed25519 public key and a new output directory, in that order. Sign the exact bytes of `payload.json` externally and run `mise run workspace:dist -- seal DIR RAW_SIGNATURE_FILE`. Publish the versioned binary tree and archive first, then atomically switch each platform's `manifest.json`. After all target platforms are ready, generate and atomically switch the root `SHA256SUMS.txt` with each versioned archive basename. Serve the files directly without redirects. Keep the private key off the web host. Mount the static tree read-only at `/usr/share/memoh/cli-assets`, or configure `workspace.cli_assets_dir` or an HTTPS `workspace.cli_release_base_url` (no plain HTTP outside loopback).
+Run `mise run workspace:dev` to build and verify offline npm tarballs under `tmp/workspace-client/npm` for local testing.
 
 ### Check the connection and run a command
 
