@@ -255,6 +255,11 @@ func TestSubagentStartDurableRecoveryAndIdempotency(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("switch parent provider: %v", err)
 	}
+	// Admission only queues the switch. Replay must run against the persisted new settings.
+	waitForCondition(t, 15*time.Second, "parent provider switch applied", func() (bool, error) {
+		state, readErr := observer.State(memberCtx, parentConv.String())
+		return readErr == nil && !state.TurnOpen && state.Settings.ProviderID == provB.ID && state.Settings.Model == "gpt-alt", readErr
+	})
 	replayResp, err := apiMod.Operator().SpawnSubagent(memberCtx, tenantID, actorID, spawnReq)
 	if err != nil {
 		t.Fatalf("replay SpawnSubagent: %v", err)

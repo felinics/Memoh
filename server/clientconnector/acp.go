@@ -541,10 +541,12 @@ func setOpenACPReadDeadline(ctx context.Context, deadline time.Time) (bool, erro
 	return true, nil
 }
 
+// sendOpenACPInit ignores io.EOF: the call has already ended, either by the server or because the
+// request failed in transit, and recvOpenACPReady reads the actual error.
 func sendOpenACPInit(openCtx context.Context, stream operationsv1connect.WorkspaceOperationsServiceOpenACPClientStream, initMsg *operationsv1.OpenACPInit) error {
 	if err := stream.Send(&operationsv1.OpenACPRequest{
 		Body: &operationsv1.OpenACPRequest_Init{Init: initMsg},
-	}); err != nil {
+	}); err != nil && !errors.Is(err, io.EOF) {
 		if openCtx.Err() != nil {
 			return openCtx.Err()
 		}

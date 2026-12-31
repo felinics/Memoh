@@ -51,10 +51,22 @@ type (
 		releaseRecv chan struct{}
 	}
 
+	// eofSendStream sends once and reports io.EOF, as Send does when the server has already ended the call.
+	eofSendStream struct {
+		connect.ClientStream
+	}
+
 	mismatchReadyHandler struct {
 		operationsv1connect.UnimplementedWorkspaceOperationsServiceHandler
 	}
 )
+
+func (s eofSendStream) Send(msg any) error {
+	if err := s.ClientStream.Send(msg); err != nil {
+		return err
+	}
+	return io.EOF
+}
 
 func (s stubACPBridge) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
 	return s.open(ctx, req)
@@ -208,7 +220,7 @@ func wrapACPReadDeadline(next http.Handler, onClear, onExpire func()) http.Handl
 	})
 }
 
-func rawH2CClient(t *testing.T, baseURL string, secret config.Secret) operationsv1connect.WorkspaceOperationsServiceClient {
+func rawH2CClient(t *testing.T, baseURL string, secret config.Secret, extra ...connect.ClientInterceptor) operationsv1connect.WorkspaceOperationsServiceClient {
 	t.Helper()
 	h2cProtos := new(http.Protocols)
 	h2cProtos.SetUnencryptedHTTP2(true)
@@ -218,7 +230,7 @@ func rawH2CClient(t *testing.T, baseURL string, secret config.Secret) operations
 	rpcCfg.SharedSecret = secret
 	rpcCfg.DefaultCallTimeout = 0
 	return operationsv1connect.NewWorkspaceOperationsServiceClient(rpckit.NewClientWithInterceptors(
-		newHTTPClient(tr), baseURL, []connect.ClientInterceptor{rpckit.NewClientInterceptor(rpcCfg)}, codecs(), clientMessageLimits(),
+		newHTTPClient(tr), baseURL, append(extra, rpckit.NewClientInterceptor(rpcCfg)), codecs(), clientMessageLimits(),
 	))
 }
 
@@ -488,6 +500,57 @@ func TestOpenACPValidationAndAuth(t *testing.T) {
 			_ = st.Close()
 		})
 	}
+}
+
+func TestOpenACPReportsServerErrorAfterInitSendEOF(t *testing.T) {
+	t.Parallel()
+	secret := config.NewSecret(rand.Text() + rand.Text())
+	srv, _ := newACPTestServer(t, secret, stubACPBridge{
+		open: func(context.Context, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
+			return nil, workspacepub.ErrWorkspaceOffline
+		},
+	}, nil)
+	reportSendEOF := func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			stream, err := next(ctx, spec)
+			if err != nil {
+				return nil, err
+			}
+			return eofSendStream{stream}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		token config.Secret
+		kind  apperr.Kind
+		code  string
+	}{
+		{"wrong workload token", config.NewSecret(rand.Text() + rand.Text()), apperr.KindPermissionDenied, authctx.CodeForbidden},
+		{"workspace offline", secret, apperr.KindPrecondition, workspacepub.CodeWorkspaceOffline},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := client{streamRPC: rawH2CClient(t, srv.URL, tc.token, reportSendEOF)}
+			sess, err := cli.OpenACP(t.Context(), testACPRequest())
+			if sess != nil {
+				t.Fatal("rejected call returned a session")
+			}
+			_ = apperrtest.RequireError(t, err, tc.kind, tc.code)
+		})
+	}
+}
+
+func TestOpenACPReportsUnreachableConnectorAsUnavailable(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+
+	cli := client{streamRPC: rawH2CClient(t, url, config.NewSecret(rand.Text()+rand.Text()))}
+	sess, err := cli.OpenACP(t.Context(), testACPRequest())
+	if sess != nil {
+		t.Fatal("unreachable connector returned a session")
+	}
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, "agentcore.workspace_operation_unavailable")
 }
 
 func TestOpenACPErrorsEOFAndNonBlockingClose(t *testing.T) {

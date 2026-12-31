@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -166,7 +167,8 @@ func (s *timeoutClientStream) SendHeaders() error {
 
 func (s *timeoutClientStream) Send(msg any) error {
 	err := s.ClientStream.Send(msg)
-	if err != nil {
+	// io.EOF means the server already ended the call; Receive still has to read its error.
+	if err != nil && !errors.Is(err, io.EOF) {
 		s.cancel()
 	}
 	return err

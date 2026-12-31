@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectinprocess"
 	"connectrpc.com/connect/v2/connectproto"
 	"connectrpc.com/otelconnect"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -936,6 +937,34 @@ func TestInternalServerAndClientInterceptorsUnaryStreamingAndTrustedTracePropaga
 	invalidCli := rpckit.DefaultClientConfig("not-a-valid-url")
 	if err := invalidCli.Validate(); err == nil {
 		t.Fatal("expected invalid base_url to fail ClientConfig.Validate")
+	}
+}
+
+func TestClientInterceptorKeepsServerErrorAfterSendEOF(t *testing.T) {
+	t.Parallel()
+
+	const procedure = "/internalrpc.v1.StreamService/Relay"
+	connectSrv := connect.NewServer()
+	connectSrv.Register(connect.Method{
+		Spec: connect.Spec{StreamType: connect.StreamTypeBidi, Procedure: procedure},
+		Handler: func(context.Context, connect.Spec, connect.ServerStream) error {
+			return connect.NewError(connect.CodeUnauthenticated, "rejected before reading")
+		},
+	})
+
+	cfg := rpckit.DefaultClientConfig("http://in-process")
+	cli := connect.NewClient(connectinprocess.New(connectSrv), rpckit.NewClientInterceptor(cfg))
+	stream, err := cli.CallClientStream(t.Context(), connect.Spec{StreamType: connect.StreamTypeBidi, Procedure: procedure})
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+
+	if sendErr := stream.Send(wrapperspb.String("line")); !errors.Is(sendErr, io.EOF) {
+		t.Fatalf("Send after rejection = %v, want io.EOF", sendErr)
+	}
+	if recvErr := stream.Receive(new(wrapperspb.StringValue)); connect.CodeOf(recvErr) != connect.CodeUnauthenticated {
+		t.Fatalf("Receive after Send EOF = %v, want unauthenticated", recvErr)
 	}
 }
 
