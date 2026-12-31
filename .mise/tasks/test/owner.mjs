@@ -3,7 +3,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { openSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -16,11 +17,57 @@ for (const key of Object.keys(process.env)) if (key.startsWith("MEMOH_")) delete
 
 const secret = (bytes) => randomBytes(bytes).toString("hex");
 const project = `memoh-owner-${secret(10)}`;
+let composeStarted = false;
+let server;
+let cleanedUp = false;
+let activeRuns = 0;
+let interruptedSignal;
+
+const signalExitCode = (signal) => 128 + (constants.signals[signal] ?? 1);
+
+function stopServer() {
+  if (!server?.pid || server.killed || server.exitCode !== null || server.signalCode !== null) return;
+  server.kill();
+}
+
+function cleanup() {
+  if (cleanedUp) return;
+  cleanedUp = true;
+  try {
+    stopServer();
+  } finally {
+    if (composeStarted) {
+      spawnSync("docker", testCompose(project, ["down", "-v"]), { stdio: "inherit" });
+    }
+  }
+}
+
+function handleSignal(signal) {
+  interruptedSignal ??= signal;
+  // Let run.mjs forward signals to an active child command before exiting.
+  if (activeRuns > 0) return;
+  process.exit(signalExitCode(signal));
+}
+
+// Register cleanup before tempDir() so the server stops and Compose goes down before work is removed.
+process.on("exit", cleanup).on("SIGINT", handleSignal).on("SIGTERM", handleSignal);
+
 const work = tempDir();
 const binary = join(work, process.platform === "win32" ? "memoh-oss.exe" : "memoh-oss");
 
+async function runStep(fn, ...args) {
+  activeRuns += 1;
+  try {
+    return await fn(...args);
+  } finally {
+    activeRuns -= 1;
+    if (interruptedSignal && activeRuns === 0) process.exit(signalExitCode(interruptedSignal));
+  }
+}
+
 const psql = ["psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres"];
-const pg = (sql) => capture("docker", testCompose(project, ["exec", "-T", "postgres-test", ...psql]), { input: sql });
+const pg = (sql) =>
+  runStep(capture, "docker", testCompose(project, ["exec", "-T", "postgres-test", ...psql]), { input: sql });
 
 async function expectCount(expected, sql) {
   const count = (await pg(sql)).trim();
@@ -47,12 +94,10 @@ async function waitUntilReady(url) {
   fail(`test:owner: ${url} did not become ready`);
 }
 
-await run("go", ["build", "-race", "-o", binary, "./server/cmd/memoh-oss"]);
-process.on("exit", () => {
-  spawnSync("docker", testCompose(project, ["down", "-v"]), { stdio: "inherit" });
-});
+await runStep(run, "go", ["build", "-race", "-o", binary, "./server/cmd/memoh-oss"]);
+composeStarted = true;
 const password = secret(24);
-await run("docker", testCompose(project, ["up", "-d", "--wait", "postgres-test", "redis-test"]), {
+await runStep(run, "docker", testCompose(project, ["up", "-d", "--wait", "postgres-test", "redis-test"]), {
   env: { MEMOH_TEST_PG_PASSWORD: password, MEMOH_TEST_PG_PORT: "0", MEMOH_TEST_REDIS_PORT: "0" },
 });
 const port = publishedPort(project, "postgres-test", 5432);
@@ -75,9 +120,12 @@ Object.assign(process.env, {
 });
 
 const log = openSync(join(work, "server.log"), "w");
-const server = spawn(binary, [], { cwd: work, stdio: ["ignore", log, log] });
+try {
+  server = spawn(binary, [], { cwd: work, stdio: ["ignore", log, log] });
+} finally {
+  closeSync(log);
+}
 const stopped = once(server, "exit");
-process.on("exit", () => server.kill());
 await waitUntilReady(`http://127.0.0.1:${httpPort}/readyz`);
 // No River job is seeded. Only the primary fallback scan can discover this timer.
 await pg(`INSERT INTO agent_sessions(id,tenant_id,turn_clock,next_await_timeout_at)
@@ -101,6 +149,7 @@ await expectCount(
 );
 server.kill("SIGTERM");
 const [code] = await stopped;
+server = undefined;
 if (code !== 0) fail(`test:owner: the server exited with ${code} after SIGTERM`);
 
 await pg(`TRUNCATE agent_sessions CASCADE;
