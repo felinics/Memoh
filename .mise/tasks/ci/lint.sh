@@ -16,7 +16,7 @@ done
 if [ -d .mise/tasks ]; then
   while IFS= read -r f; do
     sh_files+=("${f}")
-  done < <(find .mise/tasks -type f | sort)
+  done < <(find .mise/tasks -type f -name '*.sh' | sort)
 fi
 if [ "${#sh_files[@]}" -gt 0 ]; then
   shellcheck -x -P SCRIPTDIR "${sh_files[@]}"
