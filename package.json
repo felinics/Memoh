@@ -16,8 +16,15 @@
     "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts packages/portal/src packages/portal/vitest.config.ts packages/portal/vitestPlugins.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts"
   },
   "devDependencies": {
+    "@types/node": "^25.9.5",
+    "eslint": "^10.8.0",
+    "eslint-plugin-boundaries": "^7.4.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.99.0",
-    "oxlint-tsgolint": "^7.1.2000"
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.65.0",
+    "vitest": "^4.1.12"
   }
 }

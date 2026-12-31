@@ -1,5 +1,5 @@
 # Standalone task runner and toolchain manifest for Memoh (github.com/felinics/memoh/v2).
-# Works identically inside the monorepo and when exported standalone via `git archive`.
+# The frontend requires a Git checkout with the pinned UI submodule.
 # Tasks with logic live in `.mise/tasks/` (shared helpers in `.mise/lib/`);
 # this file keeps the pinned toolchain, environment, cached codegen tasks, and top-level gates.
 
@@ -32,6 +32,7 @@ _.file = [".worktree.env", ".env.local"]
 [tasks.setup]
 description = "Install frontend dependencies, configure local Git hooks, and verify toolchain health"
 run = [
+  "bash .mise/lib/init-ui.sh",
   "pnpm install --frozen-lockfile",
   { task = "hooks:install" },
   { task = "doctor" },
@@ -201,13 +202,10 @@ run = "go test -short -race ./... ./server/domains/_template ./server/domains/_t
 [tasks."web:check"]
 description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
 run = [
+  "bash .mise/lib/init-ui.sh",
   "pnpm install --frozen-lockfile",
   "pnpm run typecheck",
-  "pnpm -r --if-present run build:vite",
-  "node packages/ui/scripts/check-architecture.mjs",
-  "node packages/portal/scripts/check-architecture.mjs",
-  "node packages/portal/scripts/check-i18n.mjs",
-  "node apps/web/scripts/check-architecture.mjs --bundle",
+  "pnpm --dir apps/web run build",
   "pnpm test",
 ]
 

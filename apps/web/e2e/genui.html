@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <link rel="icon" type="image/svg+xml" href="/logo.svg">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Generative UI replay</title>
+  </head>
+  <body style="overflow:auto">
+    <header hidden class="mx-auto max-w-3xl px-4 pt-5">
+      <h1 class="text-lg font-semibold">Generative UI · 手机预览</h1>
+      <p class="mt-1 text-sm text-ink-2">内置示例，追问仅在本页预览。</p>
+      <nav class="mt-4 grid grid-cols-4 gap-1 rounded-xl bg-rail p-1 text-sm" aria-label="选择示例">
+        <button>计算器</button><button>对比表</button><button>图表</button><button>标签页</button>
+      </nav>
+    </header>
+    <main class="mx-auto max-w-3xl p-4"></main>
+    <output hidden class="mx-auto block max-w-3xl px-4 pb-8 text-sm break-words whitespace-pre-wrap"></output>
+    <script type="module">
+      import '../src/styles.css'
+      import { createElement } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+      import { preloadLocale } from '../src/infra/i18n'
+      import { MarkdownContent } from '../src/modules/chat/transcript/MarkdownContent'
+      import { GenUiHistoryProvider } from '../src/modules/chat/genui/view-state'
+      import { generativeUiCatalog } from '../src/modules/chat/genui/catalog'
+
+      await preloadLocale()
+      const root = createRoot(document.querySelector('main'))
+      const client = new QueryClient()
+      window.sent = []
+      window.components = generativeUiCatalog.componentNames
+      window.renderMessage = ({ key, content, isStreaming, readOnly, onSendPrompt = text => window.sent.push(text) }) => {
+        const message = createElement(MarkdownContent, {
+          key, content, genUiKey: String(key), isStreaming, onSendPrompt: readOnly ? undefined : onSendPrompt,
+        })
+        root.render(createElement(QueryClientProvider, { client }, createElement(GenUiHistoryProvider, null, message)))
+      }
+
+      if (new URLSearchParams(location.search).has('preview')) {
+        const { default: guide } = await import('../../../internal/agent/tool/prompts/generative_ui.md?raw')
+        const examples = [...guide.matchAll(/<example>\s*([`]{3}spec[\s\S]*?[`]{3})\s*<\/example>/g)]
+        const buttons = document.querySelectorAll('nav button')
+        const output = document.querySelector('output')
+        document.documentElement.lang = 'zh-CN'
+        document.querySelector('header').hidden = false
+        buttons.forEach((button, index) => {
+          button.className = 'min-h-11 rounded-lg aria-pressed:bg-background aria-pressed:font-semibold'
+          button.onclick = () => {
+            buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)))
+            output.hidden = true
+            window.renderMessage({
+              key: index,
+              content: examples[index][1],
+              onSendPrompt(text) {
+                output.textContent = '追问预览\n' + text
+                output.hidden = false
+                output.scrollIntoView({ block: 'nearest' })
+              },
+            })
+          }
+        })
+        buttons[0].click()
+      }
+    </script>
+  </body>
+</html>

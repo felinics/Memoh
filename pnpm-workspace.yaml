@@ -4,5 +4,15 @@ packages:
 
 allowBuilds:
   "@bufbuild/buf": true
+  esbuild: true
+  protobufjs: false
+  sharp: true
+
+overrides:
+  "mermaid>katex@<0.18.2": 0.19.4
+
+patchedDependencies:
+  "@novnc/novnc@1.7.0": patches/@novnc__novnc@1.7.0.patch
+  monaco-editor@0.52.2: patches/monaco-editor@0.52.2.patch
 
 minimumReleaseAge: 1440

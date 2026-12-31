@@ -1,0 +1,14 @@
+{
+  "about": "version updates 版本 更新 バージョン",
+  "providers": "LLM API key 模型 密钥 キー",
+  "language": "locale 中文 English 日本語",
+  "theme": "dark light mode system 深色 浅色 暗色 夜间 ダーク ライト",
+  "notifications": "提醒 通知",
+  "uiFontFamily": "typography 字体 排版",
+  "codeFontFamily": "typography monospace 等宽字体",
+  "keyboard": "shortcuts hotkeys 快捷键 ショートカット",
+  "sendKey": "enter keyboard shortcuts 换行 发送快捷键",
+  "shortcut": "keyboard shortcuts 快捷键",
+  "highlight": "shiki syntax 语法高亮",
+  "mermaid": "diagram 图表"
+}

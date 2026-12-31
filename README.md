@@ -45,8 +45,11 @@ To [connect this machine](docs/self-hosting.md#save-a-machine-pairing), run the 
 
 Prerequisites: **[mise](https://mise.jdx.dev/)** (installs pinned Go 1.27, Node.js 26, pnpm, Buf, sqlc, golangci-lint v2, Air, and govulncheck from [`mise.toml`](mise.toml)) and **Docker with Compose**.
 
+Use a Git clone for frontend development. `mise run setup` initializes `packages/ui` at the pinned commit before installing dependencies. Source archives omit submodules.
+
 ```sh
 mise install
+mise run setup
 mise run up
 ```
 

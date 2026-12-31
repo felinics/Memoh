@@ -1,3 +1,4 @@
+export { repeatTenantInvitation } from "./tenant-invitations.js";
 export { ConnectError, createClient, type CallOptions } from "@connectrpc/connect";
 export { createConnectTransport } from "@connectrpc/connect-web";
 export {

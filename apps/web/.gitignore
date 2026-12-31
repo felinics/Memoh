@@ -1,0 +1,4 @@
+dist/
+node_modules/
+src/paraglide/
+project.inlang/cache/

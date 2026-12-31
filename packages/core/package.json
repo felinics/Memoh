@@ -1,0 +1,22 @@
+{
+  "name": "@memohai/core",
+  "private": true,
+  "version": "1.5.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./host": "./src/host/index.ts",
+    "./commands": "./src/commands/index.ts",
+    "./chat-engine": "./src/chat-engine/index.ts",
+    "./targets": "./src/targets/index.ts",
+    "./sidebar": "./src/sidebar/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "^6.0.3"
+  }
+}

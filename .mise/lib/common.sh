@@ -13,6 +13,7 @@ resolve_oss_config() {
 }
 
 ensure_oss_web_deps() {
+  bash .mise/lib/init-ui.sh
   if [ ! -d node_modules ]; then
     pnpm install --frozen-lockfile
   fi

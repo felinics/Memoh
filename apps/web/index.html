@@ -2,51 +2,55 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Memoh</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <script>
       (function () {
         try {
-          var isAuthRoute = /^\/(?:login(?:\/(?:mfa|magic))?|signup\/complete|teams\/invites\/[^/]+|settings\/email-change)\/?$/.test(
-            location.pathname,
-          );
-          var mode = isAuthRoute ? 'system' : localStorage.getItem('memoh:theme-mode') || 'system';
-          var dark =
-            mode === 'dark' ||
-            (mode !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          document.documentElement.classList.toggle('dark', dark);
-          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-          var rawLocale = (localStorage.getItem('memoh:locale') || navigator.language || '').toLowerCase();
-          document.documentElement.lang =
-            rawLocale.indexOf('zh') === 0 ? 'zh-CN' : rawLocale.indexOf('ja') === 0 ? 'ja-JP' : 'en-US';
-        } catch (_e) {}
-      })();
+          var root = document.documentElement
+          var theme = localStorage.getItem('theme') || localStorage.getItem('memoh:theme-mode')
+          if (theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) {
+            root.classList.add('dark')
+          }
+        } catch (e) {}
+      })()
     </script>
+    <title>Memoh</title>
+    <meta name="description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Memoh" />
+    <meta property="og:title" content="Memoh — The multi-agent platform" />
+    <meta property="og:description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta property="og:image" content="https://app.memoh.net/og.jpg" />
+    <meta property="og:image:width" content="2400" />
+    <meta property="og:image:height" content="1260" />
+    <meta property="og:image:alt" content="Memoh — Give your agent a cloud computer" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Memoh — The multi-agent platform" />
+    <meta name="twitter:description" content="Every agent gets its own cloud computer with a desktop, filesystem, and network. Always on, always there." />
+    <meta name="twitter:image" content="https://app.memoh.net/og.jpg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="Memoh" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#fcfcfc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c0c0c" media="(prefers-color-scheme: dark)" />
     <style>
       .boot-splash {
         --boot-bg: var(--page, #fcfcfc);
         --boot-fg: var(--ink, #141414);
         --boot-muted: var(--ink-2, #424242);
-        --boot-track: var(--hairline, rgba(20, 20, 20, 0.1));
         --boot-control: var(--selected, #f0f0f0);
         --boot-control-hover: var(--press, #e8e8e8);
-        --boot-accent: var(--accent, #2383e2);
-        display: grid;
         position: fixed;
         inset: 0;
         z-index: 100;
+        display: grid;
         place-items: center;
-        padding: 24px;
         background: var(--boot-bg);
         color: var(--boot-fg);
-        font:
-          420 14px/20px system-ui,
-          -apple-system,
-          BlinkMacSystemFont,
-          'Segoe UI',
-          Roboto,
-          sans-serif;
+        font: 420 14px/20px system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
         letter-spacing: -0.14px;
         -webkit-font-smoothing: antialiased;
         transition: opacity 175ms ease-out;
@@ -55,146 +59,87 @@
         --boot-bg: var(--page, #0c0c0c);
         --boot-fg: var(--ink, #ececec);
         --boot-muted: var(--ink-2, #a1a1a1);
-        --boot-track: var(--hairline, rgba(236, 236, 236, 0.14));
         --boot-control: var(--surface, #212121);
         --boot-control-hover: var(--raised, #2a2a2a);
-        --boot-accent: var(--accent, #4a82de);
         font-weight: 400;
       }
       html.dark:lang(zh) .boot-splash {
         font-weight: 350;
       }
-      .boot-splash.is-leaving {
-        opacity: 0;
-        pointer-events: none;
-      }
-      /* Only the foreground recovery controls should be reachable by keyboard. */
-      #root:has(~ .boot-splash.is-failed) {
-        display: none;
-      }
       .boot-splash-stage {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: min(420px, 100%);
-        text-align: center;
+        position: relative;
+        translate: 0 -45px;
         transition: scale 175ms ease-out;
       }
-      .boot-splash.is-leaving .boot-splash-stage {
-        scale: 0.88;
-      }
+      .boot-splash.is-leaving { opacity: 0; pointer-events: none; }
+      .boot-splash.is-leaving .boot-splash-stage { scale: 0.88; }
       .boot-splash-mark {
         display: block;
         width: 56px;
         height: auto;
-        margin-bottom: 20px;
         opacity: 0;
         animation: boot-splash-in 180ms cubic-bezier(0.16, 1, 0.3, 1) 200ms forwards;
       }
-      .boot-splash.is-failed .boot-splash-mark {
-        opacity: 1;
-        animation: none;
-      }
-      .boot-splash-body {
-        display: grid;
-        justify-items: center;
-        width: 100%;
-      }
       .boot-splash-loading,
       .boot-splash-failed {
-        grid-area: 1 / 1;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: 100%;
+        position: absolute;
+        top: 100%;
+        left: 50%;
+        width: min(420px, 100vw - 32px);
+        translate: -50% 0;
+        text-align: center;
       }
-      .boot-splash-loading {
-        transition:
-          opacity 150ms ease-out,
-          visibility 0s linear 0s;
-      }
-      .boot-splash.is-failed .boot-splash-loading {
-        opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-        transition:
-          opacity 150ms ease-out,
-          visibility 0s linear 150ms;
-      }
+      .boot-splash-loading { display: grid; justify-items: center; transition: opacity 90ms cubic-bezier(0.4, 0, 1, 1); }
       .boot-splash-track {
         width: 64px;
         height: 2px;
-        border-radius: 999px;
+        margin-top: 24px;
+        border-radius: 1px;
         overflow: hidden;
-        background: var(--boot-track);
+        background: var(--boot-control);
         opacity: 0;
         animation: boot-splash-in 240ms ease-out 800ms forwards;
       }
       .boot-splash-seg {
-        width: 40%;
-        height: 100%;
-        border-radius: inherit;
-        background: var(--boot-accent);
+        width: 128px;
+        height: 2px;
+        will-change: transform;
+        background:
+          linear-gradient(var(--boot-muted), var(--boot-muted)) 0 0 / 22px 2px no-repeat,
+          linear-gradient(var(--boot-muted), var(--boot-muted)) 64px 0 / 22px 2px no-repeat;
         animation: boot-splash-sweep 1.2s linear infinite;
       }
-      .boot-splash.is-failed .boot-splash-seg {
-        animation: none;
-      }
-      .boot-splash-status {
-        display: grid;
-        justify-items: center;
-        margin-top: 16px;
-        min-height: 44px;
-      }
-      .boot-splash-connecting,
-      .boot-splash-slow {
-        grid-area: 1 / 1;
-        opacity: 0;
-      }
+      .boot-splash-status { position: relative; width: 100%; margin-top: 20px; }
+      .boot-splash-status > p { position: absolute; inset: 0 0 auto; }
+      .boot-splash-stage p { margin: 0; color: var(--boot-muted); }
+      .boot-splash-stage strong { display: block; margin-bottom: 2px; font-weight: 450; color: var(--boot-fg); }
       .boot-splash-connecting {
-        animation:
-          boot-splash-in 240ms ease-out 3s forwards,
-          boot-splash-out 240ms ease-out 10s forwards;
+        opacity: 0;
+        animation: boot-splash-in 120ms ease-out 3s forwards, boot-splash-out 100ms ease-out 10s forwards;
       }
       .boot-splash-slow {
-        animation: boot-splash-in 240ms ease-out 10s forwards;
+        opacity: 0;
+        visibility: hidden;
+        animation: boot-splash-reveal 120ms ease-out 10s forwards;
       }
       .boot-splash-failed {
+        margin-top: 20px;
         opacity: 0;
-        scale: 0.96;
+        scale: 0.92;
         visibility: hidden;
-        pointer-events: none;
-        transition:
-          opacity 180ms ease-out,
-          scale 180ms cubic-bezier(0.16, 1, 0.3, 1),
-          visibility 0s linear 180ms;
+        transform-origin: 50% 0;
       }
+      /* Only the foreground recovery controls should be reachable by keyboard. */
+      #root:has(~ .boot-splash.is-failed) { display: none; }
+      .boot-splash.is-failed .boot-splash-loading { opacity: 0; }
       .boot-splash.is-failed .boot-splash-failed {
         opacity: 1;
         scale: 1;
         visibility: visible;
-        pointer-events: auto;
-        transition:
-          opacity 180ms ease-out,
-          scale 180ms cubic-bezier(0.16, 1, 0.3, 1),
-          visibility 0s linear 0s;
+        transition: opacity 210ms cubic-bezier(0, 0, 0.2, 1), scale 210ms cubic-bezier(0, 0, 0.2, 1);
+        transition-delay: var(--boot-failed-delay, 90ms);
       }
-      .boot-splash-stage p {
-        margin: 0;
-        color: var(--boot-muted);
-      }
-      .boot-splash-stage strong {
-        display: block;
-        margin-bottom: 4px;
-        font-weight: 500;
-        color: var(--boot-fg);
-      }
-      .boot-splash-actions {
-        display: flex;
-        justify-content: center;
-        gap: 8px;
-        margin-top: 16px;
-      }
+      .boot-splash-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
       .boot-splash-actions button {
         height: 36px;
         padding: 0 16px;
@@ -207,299 +152,113 @@
         cursor: pointer;
         transition: background-color 120ms ease-out;
       }
-      .boot-splash-actions button:hover {
-        background: var(--boot-control-hover);
-      }
-      .boot-splash-actions button:focus-visible {
-        outline: 2px solid var(--boot-accent);
-        outline-offset: 2px;
-      }
-      .boot-splash-actions .boot-splash-ghost {
-        background: transparent;
-        color: var(--boot-muted);
-      }
-      .boot-splash-actions .boot-splash-ghost:hover {
-        background: var(--boot-control);
-        color: var(--boot-fg);
-      }
-      .boot-splash-stage .boot-splash-detail {
+      .boot-splash-actions button:hover { background: var(--boot-control-hover); }
+      .boot-splash-actions button:focus-visible { outline: 2px solid var(--accent, #2383e2); outline-offset: 2px; }
+      .boot-splash-actions .boot-splash-ghost { background: transparent; color: var(--boot-muted); }
+      .boot-splash-actions .boot-splash-ghost:hover { background: var(--boot-control); color: var(--boot-fg); }
+      .boot-splash-failed .boot-splash-detail {
         margin-top: 12px;
-        font:
-          12px/16px ui-monospace,
-          SFMono-Regular,
-          Menlo,
-          monospace;
+        font: 12px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
         letter-spacing: 0;
         word-break: break-all;
       }
-      @keyframes boot-splash-in {
-        from {
-          opacity: 0;
-        }
-        to {
-          opacity: 1;
-        }
-      }
-      @keyframes boot-splash-out {
-        from {
-          opacity: 1;
-        }
-        to {
-          opacity: 0;
-        }
-      }
-      @keyframes boot-splash-sweep {
-        from {
-          transform: translateX(-100%);
-        }
-        to {
-          transform: translateX(260%);
-        }
-      }
+      html.boot-entering { view-transition-name: none; }
+      html.boot-entering body:not(:has(> #boot-splash)) { animation: boot-app-enter 300ms ease-out both; }
+      html.boot-entering #boot-splash .boot-splash-stage { view-transition-name: boot-splash-stage; }
+      html.boot-entering::view-transition { pointer-events: none; }
+      /* Hold the old logo group for the 300ms body fade-in so transition.finished does not clear boot-entering early. */
+      html.boot-entering::view-transition-group(boot-splash-stage) { animation: boot-splash-out 300ms step-end both; }
+      html.boot-entering::view-transition-old(boot-splash-stage) { animation: boot-splash-stage-out 175ms ease-out both; }
+      @keyframes boot-splash-in { to { opacity: 1; } }
+      @keyframes boot-splash-out { to { opacity: 0; } }
+      @keyframes boot-splash-stage-out { to { opacity: 0; scale: 0.88; } }
+      @keyframes boot-splash-reveal { from { visibility: visible; } to { opacity: 1; visibility: visible; } }
+      @keyframes boot-splash-sweep { from { transform: translate3d(-64px, 0, 0); } to { transform: translate3d(0, 0, 0); } }
+      @keyframes boot-app-enter { from { opacity: 0; } to { opacity: 1; } }
       @media (prefers-reduced-motion: reduce) {
-        .boot-splash,
-        .boot-splash-stage,
-        .boot-splash-loading,
-        .boot-splash-failed,
-        .boot-splash-actions button {
-          transition: none;
-        }
-        .boot-splash-seg {
-          width: 100%;
-          transform: none;
-          animation: none;
-        }
+        .boot-splash-seg { animation: none; transform: translate3d(-43px, 0, 0); }
+        .boot-splash-stage { transition: none; }
+        .boot-splash-failed { scale: none; }
       }
     </style>
     <script>
-      // Capture pre-mount asset, module-link, runtime, and promise failures until the root app mounts.
+      // Entry styles can fail before the parser reaches the splash markup.
       (function () {
-        var cleared = false;
-        var pendingDetail = null;
-
-        function truncate(text) {
-          var normalized = String(text || '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (!normalized) return '';
-          return normalized.length > 400 ? normalized.slice(0, 397) + '...' : normalized;
-        }
-
-        function isNoiseMessage(text) {
-          return /ResizeObserver loop/i.test(text);
-        }
-
-        function formatErrorValue(err) {
-          if (err == null) return '';
-          if (typeof err === 'string') return err;
-          try {
-            if (typeof err === 'object' && typeof err.message === 'string' && err.message.trim()) {
-              var name = typeof err.name === 'string' ? err.name.trim() : '';
-              if (name && name !== 'Error' && err.message.indexOf(name) !== 0) {
-                return name + ': ' + err.message;
-              }
-              return err.message;
-            }
-            return String(err);
-          } catch (_e) {
-            return '';
+        function onEntryError(event) {
+          var el = event.target
+          if (!(el instanceof Element) || !el.matches('script[type="module"][src], link[rel="stylesheet"]')) return
+          function showFailure() {
+            var splash = document.getElementById('boot-splash')
+            if (!splash || splash.classList.contains('is-failed')) return
+            splash.style.setProperty('--boot-failed-delay', Math.max(90, 380 - performance.now()) + 'ms')
+            splash.classList.add('is-failed')
+            document.getElementById('boot-splash-detail').textContent = 'Failed to load ' + (el.src || el.href)
+          }
+          if (document.readyState === 'loading') {
+            document.addEventListener('readystatechange', showFailure, { once: true })
+          } else {
+            showFailure()
           }
         }
-
-        function flushPending() {
-          if (pendingDetail === null) return;
-          if (!document.getElementById('boot-splash')) return;
-          var detailText = pendingDetail;
-          pendingDetail = null;
-          document.removeEventListener('readystatechange', flushPending);
-          document.removeEventListener('DOMContentLoaded', flushPending);
-          showFailure(detailText);
-        }
-
-        function showFailure(detailText) {
-          if (cleared) return;
-          var root = document.getElementById('root');
-          if (root && root.childElementCount > 0) return;
-          var splash = document.getElementById('boot-splash');
-          if (!splash) {
-            if (pendingDetail === null) {
-              pendingDetail = detailText;
-              document.addEventListener('readystatechange', flushPending, { once: true });
-              document.addEventListener('DOMContentLoaded', flushPending, { once: true });
-            }
-            return;
-          }
-          if (splash.classList.contains('is-failed')) return;
-          splash.setAttribute('role', 'alert');
-          splash.setAttribute('aria-live', 'assertive');
-          splash.classList.add('is-failed');
-          var detail = document.getElementById('boot-splash-detail');
-          if (detail) {
-            detail.textContent = detailText;
-          }
-        }
-
-        function onError(event) {
-          if (cleared || !event) return;
-          var el = event.target;
-          if (el instanceof Element) {
-            if (!el.matches('script[type="module"][src], link[rel="stylesheet"]')) return;
-            var assetUrl =
-              ('src' in el && el.src) ||
-              ('href' in el && el.href) ||
-              el.getAttribute('src') ||
-              el.getAttribute('href') ||
-              '';
-            var assetDetail = truncate(
-              assetUrl ? 'Failed to load ' + assetUrl : 'Failed to load an application asset',
-            );
-            showFailure(assetDetail || 'Failed to load an application asset');
-            return;
-          }
-          if (el instanceof Node) return;
-          if (!('message' in event) && !('error' in event)) return;
-          var rawMessage =
-            (typeof event.message === 'string' && event.message.trim()) || formatErrorValue(event.error);
-          if (isNoiseMessage(rawMessage)) return;
-          var loc = '';
-          if (typeof event.filename === 'string' && event.filename) {
-            loc = event.filename + (event.lineno ? ':' + event.lineno : '');
-          }
-          var combined = rawMessage
-            ? loc && rawMessage.indexOf(loc) === -1
-              ? rawMessage + ' (' + loc + ')'
-              : rawMessage
-            : loc;
-          showFailure(truncate(combined) || 'Application failed to start');
-        }
-
-        function onUnhandledRejection(event) {
-          if (cleared || !event) return;
-          var rawReason = formatErrorValue(event.reason);
-          if (isNoiseMessage(rawReason)) return;
-          showFailure(truncate(rawReason) || 'Unhandled promise rejection');
-        }
-
-        function clearBootGuard() {
-          if (cleared) return;
-          cleared = true;
-          pendingDetail = null;
-          window.removeEventListener('error', onError, true);
-          window.removeEventListener('unhandledrejection', onUnhandledRejection);
-          document.removeEventListener('readystatechange', flushPending);
-          document.removeEventListener('DOMContentLoaded', flushPending);
-          try {
-            delete window.__memohClearBootGuard;
-          } catch (_e) {
-            window.__memohClearBootGuard = undefined;
-          }
-        }
-
-        window.__memohClearBootGuard = clearBootGuard;
-        window.addEventListener('error', onError, true);
-        window.addEventListener('unhandledrejection', onUnhandledRejection);
-      })();
+        window.addEventListener('error', onEntryError, true)
+        document.addEventListener('DOMContentLoaded', function () {
+          window.removeEventListener('error', onEntryError, true)
+        }, { once: true })
+      })()
     </script>
   </head>
   <body>
     <div id="root"></div>
     <div id="boot-splash" class="boot-splash" role="status" aria-live="polite">
       <div class="boot-splash-stage">
-        <svg class="boot-splash-mark" viewBox="0 0 454.08 399.96" role="img" aria-label="Memoh" data-sentry-unblock="">
-          <path
-            fill="#bd69ff"
-            d="M249.55,307.07c-63.11,20.61-155.69,25.5-182.38,6.68-34.57-24.37-19.05-137.12,7.42-173.36,32.66-44.71,114.75-54.31,152.82-55.97,44.88-1.96,50.44-30.49,50.44-30.49-15.46,14.29-17.33,16.35-64.32,18.23-33.97,1.36-87.49,3.88-130.26,27.67l-2.72-56.39c-.4-8.24-7.4-14.59-15.63-14.2-8.24.4-14.59,7.4-14.2,15.63l3.68,76.38c-4.98,4.93-9.62,10.35-13.82,16.35C3.89,189.99-1.8,249.58.42,297.41c.81,17.44,2.49,31.96,6.82,44.21,0,0,0,.01.01.03.6,1.19,22.35,43.42,104.6,34.64,83.45-8.9,172.88-57.76,208.36-119.64-13.8,23.41-35.2,38.86-70.67,50.43Z"
-          />
-          <path
-            fill="#7948ff"
-            d="M429.45,110.2c-23.96-30.8-56.39-44.77-79.74-51.1l13.35-39.38c2.65-7.81-1.54-16.29-9.35-18.93h0c-7.81-2.65-16.29,1.54-18.93,9.35l-14.85,43.78c-8.49,25.06-53.64,36.67-53.64,36.67,0,0,11.72-1.65,40.22,7.62,28.5,9.29,34.21,37.45,31.07,93.85-1.36,24.71-6.6,46.33-17.36,64.57-35.48,61.88-124.9,110.75-208.36,119.64-82.26,8.78-104-33.45-104.6-34.64,2.24,6.32,5.18,12.03,9.07,17.2,13.1,17.4,32.05,24.78,47.08,28.94,81.61,22.55,233.81,7.12,244.66,5.97,24.35-2.57,51.97-5.92,79.03-25.32,5.4-3.87,22.47-18.21,39.94-46.21,25.47-40.82,44.25-158.22,2.42-212.01Z"
-          />
-          <path
-            fill="#7948ff"
-            d="M163.41,238.79c.37.09,2.75.63,6.52,1.04,11.65,1.27,36.5,1.31,55.49-17.2,3.11-3.04,3.18-8.02.14-11.13-3.04-3.11-8.02-3.18-11.13-.14-18.85,18.38-47.15,12.17-47.44,12.11-4.23-.99-8.45,1.64-9.44,5.86-1,4.23,1.63,8.47,5.86,9.47Z"
-          />
-          <path
-            fill="#7948ff"
-            d="M118.67,218.27c12.32-.73,22.48-9.91,24.45-22.09l2-12.31c1.56-9.59-6.18-18.15-15.87-17.57h0c-12.32.73-22.48,9.91-24.45,22.09l-2,12.31c-1.56,9.59,6.18,18.15,15.87,17.57Z"
-          />
-          <path
-            fill="#7948ff"
-            d="M249.71,207.88h0c12.32-.73,22.48-9.91,24.45-22.09l2-12.31c1.56-9.59-6.18-18.15-15.87-17.57h0c-12.32.73-22.48,9.91-24.45,22.09l-2,12.31c-1.56,9.59,6.18,18.15,15.87,17.57Z"
-          />
+        <svg class="boot-splash-mark" viewBox="0 0 454.08 399.96" role="img" aria-label="Memoh">
+          <path fill="#bd69ff" d="M249.55,307.07c-63.11,20.61-155.69,25.5-182.38,6.68-34.57-24.37-19.05-137.12,7.42-173.36,32.66-44.71,114.75-54.31,152.82-55.97,44.88-1.96,50.44-30.49,50.44-30.49-15.46,14.29-17.33,16.35-64.32,18.23-33.97,1.36-87.49,3.88-130.26,27.67l-2.72-56.39c-.4-8.24-7.4-14.59-15.63-14.2-8.24.4-14.59,7.4-14.2,15.63l3.68,76.38c-4.98,4.93-9.62,10.35-13.82,16.35C3.89,189.99-1.8,249.58.42,297.41c.81,17.44,2.49,31.96,6.82,44.21,0,0,0,.01.01.03.6,1.19,22.35,43.42,104.6,34.64,83.45-8.9,172.88-57.76,208.36-119.64-13.8,23.41-35.2,38.86-70.67,50.43Z" />
+          <path fill="#7948ff" d="M429.45,110.2c-23.96-30.8-56.39-44.77-79.74-51.1l13.35-39.38c2.65-7.81-1.54-16.29-9.35-18.93h0c-7.81-2.65-16.29,1.54-18.93,9.35l-14.85,43.78c-8.49,25.06-53.64,36.67-53.64,36.67,0,0,11.72-1.65,40.22,7.62,28.5,9.29,34.21,37.45,31.07,93.85-1.36,24.71-6.6,46.33-17.36,64.57-35.48,61.88-124.9,110.75-208.36,119.64-82.26,8.78-104-33.45-104.6-34.64,2.24,6.32,5.18,12.03,9.07,17.2,13.1,17.4,32.05,24.78,47.08,28.94,81.61,22.55,233.81,7.12,244.66,5.97,24.35-2.57,51.97-5.92,79.03-25.32,5.4-3.87,22.47-18.21,39.94-46.21,25.47-40.82,44.25-158.22,2.42-212.01Z" />
+          <path fill="#7948ff" d="M163.41,238.79c.37.09,2.75.63,6.52,1.04,11.65,1.27,36.5,1.31,55.49-17.2,3.11-3.04,3.18-8.02.14-11.13-3.04-3.11-8.02-3.18-11.13-.14-18.85,18.38-47.15,12.17-47.44,12.11-4.23-.99-8.45,1.64-9.44,5.86-1,4.23,1.63,8.47,5.86,9.47Z" />
+          <path fill="#7948ff" d="M118.67,218.27c12.32-.73,22.48-9.91,24.45-22.09l2-12.31c1.56-9.59-6.18-18.15-15.87-17.57h0c-12.32.73-22.48,9.91-24.45,22.09l-2,12.31c-1.56,9.59,6.18,18.15,15.87,17.57Z" />
+          <path fill="#7948ff" d="M249.71,207.88h0c12.32-.73,22.48-9.91,24.45-22.09l2-12.31c1.56-9.59-6.18-18.15-15.87-17.57h0c-12.32.73-22.48,9.91-24.45,22.09l-2,12.31c-1.56,9.59,6.18,18.15,15.87,17.57Z" />
         </svg>
-        <div class="boot-splash-body">
-          <div class="boot-splash-loading" data-sentry-unmask="">
-            <div class="boot-splash-track" aria-hidden="true">
-              <div class="boot-splash-seg"></div>
-            </div>
-            <div class="boot-splash-status">
-              <p class="boot-splash-connecting" data-boot-text="connecting">Loading Memoh…</p>
-              <p class="boot-splash-slow">
-                <strong data-boot-text="slowTitle">Taking longer than usual</strong>
-                <span data-boot-text="slowBody">Your connection may be slow. Still loading…</span>
-              </p>
-            </div>
+        <div class="boot-splash-loading">
+          <div class="boot-splash-track" aria-hidden="true"><div class="boot-splash-seg"></div></div>
+          <div class="boot-splash-status">
+            <p class="boot-splash-connecting" data-boot-text="connecting">Loading Memoh…</p>
+            <p class="boot-splash-slow"><strong data-boot-text="slowTitle">Taking longer than usual</strong><span data-boot-text="slowBody">Your connection may be slow. Still loading…</span></p>
           </div>
-          <div class="boot-splash-failed">
-            <p data-sentry-unmask="">
-              <strong data-boot-text="failedTitle">Couldn't load Memoh</strong>
-              <span data-boot-text="failedBody">Check your connection, then try again.</span>
-            </p>
-            <div class="boot-splash-actions" data-sentry-unmask="">
-              <button type="button" data-boot-text="retry" onclick="location.reload()">Retry</button>
-              <button
-                type="button"
-                class="boot-splash-ghost"
-                data-boot-text="details"
-                aria-expanded="false"
-                aria-controls="boot-splash-detail"
-                onclick="var d=document.getElementById('boot-splash-detail');if(d){d.hidden=!d.hidden;this.setAttribute('aria-expanded',String(!d.hidden))}"
-              >
-                Details
-              </button>
-            </div>
-            <p id="boot-splash-detail" class="boot-splash-detail" hidden></p>
+        </div>
+        <div class="boot-splash-failed">
+          <p><strong data-boot-text="failedTitle">Couldn't load Memoh</strong><span data-boot-text="failedBody">Check your connection, then try again.</span></p>
+          <div class="boot-splash-actions">
+            <button type="button" data-boot-text="retry" onclick="location.reload()">Retry</button>
+            <button type="button" class="boot-splash-ghost" data-boot-text="details" onclick="var d=document.getElementById('boot-splash-detail');d.hidden=!d.hidden">Details</button>
           </div>
+          <p id="boot-splash-detail" class="boot-splash-detail" hidden></p>
         </div>
       </div>
     </div>
     <script>
       (function () {
-        var splash = document.getElementById('boot-splash');
-        if (!splash) return;
+        var splash = document.getElementById('boot-splash')
         var copy = {
-          zh: {
-            connecting: '正在加载 Memoh…',
-            slowTitle: '加载时间比平时长',
-            slowBody: '网络可能较慢，仍在加载…',
-            failedTitle: 'Memoh 加载失败',
-            failedBody: '请检查网络连接后重试。',
-            retry: '重试',
-            details: '详情',
-          },
-          ja: {
-            connecting: 'Memoh を読み込んでいます…',
-            slowTitle: 'いつもより時間がかかっています',
-            slowBody: 'ネットワークが遅い可能性があります。読み込みを続けています…',
-            failedTitle: 'Memoh を読み込めませんでした',
-            failedBody: '接続を確認してから、もう一度お試しください。',
-            retry: '再試行',
-            details: '詳細',
-          },
-        };
-        var raw = '';
+          zh: { connecting: '正在加载 Memoh…', slowTitle: '加载时间比平时长', slowBody: '网络可能较慢，仍在加载…', failedTitle: 'Memoh 加载失败', failedBody: '请检查网络连接后重试。', retry: '重试', details: '详情' },
+          ja: { connecting: 'Memoh を読み込んでいます…', slowTitle: 'いつもより時間がかかっています', slowBody: 'ネットワークが遅い可能性があります。読み込みを続けています…', failedTitle: 'Memoh を読み込めませんでした', failedBody: '接続を確認してから、もう一度お試しください。', retry: '再試行', details: '詳細' }
+        }
+        var language
         try {
-          raw = localStorage.getItem('memoh:locale') || '';
-        } catch (_e) {}
-        var lower = (raw || navigator.language || '').toLowerCase();
-        var lang = lower.indexOf('zh') === 0 ? 'zh' : lower.indexOf('ja') === 0 ? 'ja' : 'en';
-        var strings = copy[lang];
-        if (!strings) return;
-        splash.querySelectorAll('[data-boot-text]').forEach(function (el) {
-          var key = el.getAttribute('data-boot-text');
-          if (key && strings[key]) el.textContent = strings[key];
-        });
-      })();
+          language = localStorage.getItem('language')
+        } catch (e) {}
+        if (language !== 'en' && language !== 'zh' && language !== 'ja') {
+          var browserLanguage = (navigator.language || '').toLowerCase()
+          language = browserLanguage.indexOf('zh') === 0 ? 'zh' : browserLanguage.indexOf('ja') === 0 ? 'ja' : 'en'
+        }
+        var strings = copy[language]
+        if (strings) {
+          document.documentElement.lang = language
+          splash.querySelectorAll('[data-boot-text]').forEach(function (el) {
+            var key = el.getAttribute('data-boot-text')
+            if (strings[key]) el.textContent = strings[key]
+          })
+        }
+      })()
     </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

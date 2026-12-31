@@ -1,0 +1,425 @@
+/* Memoh 1.0 Markdown typography & surface parity, bound strictly to 1.5 semantic tokens. */
+
+.memoh-markdown {
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1.62;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+@media (width < 48rem) {
+  .memoh-markdown {
+    font-size: 0.9375rem;
+    line-height: 1.56;
+  }
+}
+
+.memoh-markdown.memoh-markdown-dense {
+  font-size: 0.9375rem;
+  line-height: 1.58;
+}
+
+/* Neutralize Streamdown's @layer utilities `space-y-4` at 0 specificity so element margins below apply cleanly. */
+:where(.memoh-markdown > :not(:first-child)) {
+  margin-top: 0;
+}
+
+/* Paragraphs */
+.memoh-markdown p {
+  margin: 0.75rem 0;
+}
+
+/* Headings — Memoh 1.0 restrained em-relative scale + tight heading-to-content grouping */
+.memoh-markdown h1,
+.memoh-markdown h2,
+.memoh-markdown h3,
+.memoh-markdown h4,
+.memoh-markdown h5,
+.memoh-markdown h6 {
+  margin-top: 1.25rem;
+  margin-bottom: 0.35rem;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.memoh-markdown h1 {
+  font-size: 1.45em;
+  line-height: 1.3;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+
+.memoh-markdown h2 {
+  font-size: 1.28em;
+  line-height: 1.32;
+  font-weight: 560;
+}
+
+.memoh-markdown h3 {
+  font-size: 1.14em;
+  line-height: 1.35;
+  font-weight: 520;
+}
+
+.memoh-markdown h4,
+.memoh-markdown h5 {
+  font-size: 1.05em;
+  line-height: 1.3;
+  font-weight: 500;
+}
+
+.memoh-markdown h6 {
+  font-size: 1em;
+  line-height: 1.3;
+  font-weight: 400;
+}
+
+.dark .memoh-markdown h1 { font-weight: 540; }
+.dark .memoh-markdown h2 { font-weight: 510; }
+.dark .memoh-markdown h3 { font-weight: 480; }
+.dark .memoh-markdown h4,
+.dark .memoh-markdown h5 { font-weight: 460; }
+
+html:not(.dark):lang(zh) .memoh-markdown h1 { font-weight: 500; }
+html:not(.dark):lang(zh) .memoh-markdown h2 { font-weight: 465; }
+html:not(.dark):lang(zh) .memoh-markdown h3 { font-weight: 445; }
+html:not(.dark):lang(zh) .memoh-markdown h4,
+html:not(.dark):lang(zh) .memoh-markdown h5 { font-weight: 425; }
+
+html.dark:lang(zh) .memoh-markdown h1 { font-weight: 490; }
+html.dark:lang(zh) .memoh-markdown h2 { font-weight: 460; }
+html.dark:lang(zh) .memoh-markdown h3 { font-weight: 440; }
+html.dark:lang(zh) .memoh-markdown h4,
+html.dark:lang(zh) .memoh-markdown h5 { font-weight: 420; }
+
+/* Strong emphasis */
+.memoh-markdown strong,
+.memoh-markdown b {
+  font-weight: 600;
+}
+
+html:lang(zh) .memoh-markdown strong,
+html:lang(zh) .memoh-markdown b {
+  font-weight: 500;
+}
+
+/* Lists — foreground markers (part of content, not faded gray) & compact item rhythm */
+.memoh-markdown ul,
+.memoh-markdown ol {
+  margin: 0.75rem 0;
+  padding-left: 1.55em;
+}
+
+.memoh-markdown ul {
+  list-style-type: disc;
+  list-style-position: outside;
+}
+
+.memoh-markdown ol {
+  list-style-type: decimal;
+  list-style-position: outside;
+}
+
+.memoh-markdown li {
+  margin: 0.2em 0;
+  padding: 0;
+}
+
+.memoh-markdown li::marker {
+  color: var(--ink);
+}
+
+.memoh-markdown li > p {
+  margin: 0.3rem 0;
+}
+
+.memoh-markdown li > p:first-child {
+  margin-top: 0;
+}
+
+.memoh-markdown li > p:last-child {
+  margin-bottom: 0;
+}
+
+.memoh-markdown li > ul,
+.memoh-markdown li > ol {
+  margin: 0.25rem 0;
+}
+
+/* Blockquote — Memoh 1.0 rounded vertical pill bar, zero background fill */
+.memoh-markdown blockquote {
+  position: relative;
+  margin: 0.9rem 0;
+  padding: 0.25rem 0 0.25rem 1rem;
+  border: 0;
+  border-inline-start: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-style: normal;
+  font-weight: 400;
+}
+
+html:lang(zh) .memoh-markdown blockquote {
+  font-weight: inherit;
+}
+
+.memoh-markdown blockquote::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.15rem;
+  bottom: 0.15rem;
+  width: 3.5px;
+  border-radius: 9999px;
+  background-color: var(--line-strong);
+}
+
+.memoh-markdown blockquote p:first-child {
+  margin-top: 0;
+}
+
+.memoh-markdown blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* Links — accent ink, clean rest state, delicate dotted underline on hover/focus */
+.memoh-markdown a {
+  color: var(--accent);
+  text-decoration: none;
+  transition: none;
+}
+
+.memoh-markdown a:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  text-underline-offset: 0.22em;
+  text-decoration-skip-ink: none;
+}
+
+/* Horizontal rule */
+.memoh-markdown hr {
+  margin: 1.4rem 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* Inline code — compact chip matching Memoh 1.0 proportions */
+.memoh-markdown .memoh-inline-code {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  background-color: var(--code);
+  padding: 0.0625rem 0.375rem;
+  font-family: var(--ui-font-mono);
+  font-size: 0.875em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  vertical-align: 0.04em;
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.memoh-markdown :is(strong, b, h1, h2, h3, h4, h5, h6) .memoh-inline-code {
+  font-weight: 600;
+}
+
+/* Tables — Memoh 1.0 clean rounded full-grid card, tinted header, no zebra/hover */
+.memoh-markdown .memoh-table-frame {
+  margin: 0.95rem 0;
+  overflow: hidden;
+  border-radius: var(--radius-inset);
+  border: 1px solid var(--card-border);
+  background-color: var(--surface);
+}
+
+.memoh-markdown .memoh-table-frame table {
+  margin: 0;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  box-shadow: none;
+}
+
+.memoh-markdown .memoh-table-frame thead {
+  background-color: var(--hover-soft);
+}
+
+.memoh-markdown .memoh-table-frame th,
+.memoh-markdown .memoh-table-frame td {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 0.5rem 0.75rem;
+  line-height: 1.5;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.memoh-markdown .memoh-table-frame th:last-child,
+.memoh-markdown .memoh-table-frame td:last-child {
+  border-right: 0;
+}
+
+.memoh-markdown .memoh-table-frame thead th {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+html:lang(zh) .memoh-markdown .memoh-table-frame thead th {
+  font-weight: 410;
+}
+
+.memoh-markdown .memoh-table-frame tbody td {
+  color: var(--ink);
+}
+
+.memoh-markdown .memoh-table-frame tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.memoh-markdown .memoh-table-frame tbody tr,
+.memoh-markdown .memoh-table-frame tbody tr:nth-child(2n),
+.memoh-markdown .memoh-table-frame tbody tr:hover,
+.memoh-markdown .memoh-table-frame tbody tr:hover td {
+  background-color: transparent;
+}
+
+/* Code blocks — standalone-safe frameless Memoh 1.0 block + dual-theme Shiki CSS vars */
+.memoh-code-pre {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  background: transparent;
+  font-family: var(--ui-font-mono);
+  font-size: 13px;
+  font-weight: 420;
+  line-height: 1.58;
+  color: var(--ink);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.memoh-code-pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+.memoh-code-pre .shiki-tok {
+  color: var(--shiki-light, inherit);
+  font-style: var(--shiki-light-font-style, normal);
+  font-weight: var(--shiki-light-font-weight, inherit);
+  text-decoration: var(--shiki-light-text-decoration, none);
+}
+
+.dark .memoh-code-pre .shiki-tok {
+  color: var(--shiki-dark, var(--shiki-light, inherit));
+  font-style: var(--shiki-dark-font-style, var(--shiki-light-font-style, normal));
+  font-weight: var(--shiki-dark-font-weight, var(--shiki-light-font-weight, inherit));
+  text-decoration: var(--shiki-dark-text-decoration, var(--shiki-light-text-decoration, none));
+}
+
+/* KaTeX math display overflow guard */
+.memoh-markdown .katex-display {
+  margin: 0.9rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.memoh-markdown .katex {
+  font-size: 1.02em;
+}
+
+/* Code & Mermaid frames — unlayered so chunk boundaries keep exact vertical rhythm over Streamdown's [&>*:first-child]:mt-0 */
+.memoh-markdown .memoh-code-block,
+.memoh-markdown .memoh-mermaid-block {
+  margin: 0.875rem 0;
+}
+
+/* Trim only the outer top/bottom edges of the full Markdown body so sibling `.memoh-markdown`
+   chunks collapse vertical margins identically to a single unsplit Streamdown block. */
+.memoh-markdown:not(.memoh-markdown-chunks > .memoh-markdown) > *:first-child,
+.memoh-markdown-chunks > .memoh-markdown:first-child > *:first-child {
+  margin-top: 0;
+}
+
+.memoh-markdown:not(.memoh-markdown-chunks > .memoh-markdown) > *:last-child,
+.memoh-markdown-chunks > .memoh-markdown:last-child > *:last-child {
+  margin-bottom: 0;
+}
+
+/* Images — stay within column */
+.memoh-markdown img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-control);
+}
+
+/* Mermaid neutral auto-theme recoloring (ported from Memoh 1.0) */
+.memoh-mermaid-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .node rect,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .node polygon,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .node circle,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .node path,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] rect.actor,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .actor > rect,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] g.actor rect,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] rect.note,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .note,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .cluster rect,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .labelBox,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .classGroup rect,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .stateGroup rect {
+  fill: var(--hover-soft) !important;
+  stroke: var(--line-strong) !important;
+}
+
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .nodeLabel,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .node .label,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] span.nodeLabel,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] text.actor,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] text.actor tspan,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .actor-box,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .noteText,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .noteText tspan,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .messageText,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .labelText,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .loopText,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .loopText tspan {
+  color: var(--ink) !important;
+  fill: var(--ink) !important;
+}
+
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .edgePath path,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .flowchart-link,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .messageLine0,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .messageLine1,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] line.actor-line,
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .loopLine {
+  stroke: var(--ink-3) !important;
+}
+
+.memoh-mermaid-preview[data-mermaid-neutral="true"] .edgeLabel {
+  color: var(--ink) !important;
+  background-color: var(--surface) !important;
+  fill: var(--surface) !important;
+}

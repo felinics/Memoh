@@ -201,6 +201,7 @@ func checkOSSSourceNoCJK(t *testing.T, root *os.Root) []docsViolation {
 
 func checkOSSDocsEnglishOnly(t *testing.T, root *os.Root) []docsViolation {
 	t.Helper()
+	ui := pinnedUIDocs(t, root)
 	var violations []docsViolation
 	err := walkOSSFiles(root, func(rel string) error {
 		if !strings.HasSuffix(rel, ".md") || isLocalizedMarkdownMirror(rel) {
@@ -209,6 +210,9 @@ func checkOSSDocsEnglishOnly(t *testing.T, root *os.Root) []docsViolation {
 		data, rerr := root.ReadFile(rel)
 		if rerr != nil {
 			return rerr
+		}
+		if ui.owns(t, rel, data) {
+			return nil
 		}
 		lineNo := 0
 		for line := range strings.SplitSeq(string(data), "\n") {

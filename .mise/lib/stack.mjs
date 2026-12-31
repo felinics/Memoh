@@ -109,6 +109,8 @@ export const loadArgs = () => ["-continuous", `-rps=${env.RPS || "2"}`, `-durati
 /** Installs frontend dependencies in each workspace that has none. */
 export async function installWebDeps(workspaces = ["."]) {
   for (const dir of workspaces) {
+    const initUI = join(dir, ".mise/lib/init-ui.sh");
+    if (existsSync(initUI)) await run("bash", [initUI]);
     if (!existsSync(join(dir, "node_modules"))) await run("pnpm", ["--dir", dir, "install", "--frozen-lockfile"]);
   }
 }

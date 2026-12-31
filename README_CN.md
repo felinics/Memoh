@@ -45,8 +45,11 @@ memoh team list --output json
 
 前置依赖：**[mise](https://mise.jdx.dev/)**（按 [`mise.toml`](mise.toml) 安装锁定版本的 Go 1.27、Node.js 26、pnpm、Buf、sqlc、golangci-lint v2、Air 与 govulncheck）及 **Docker 与 Compose**。
 
+前端开发请用 Git 克隆仓库。`mise run setup` 先按固定提交初始化 `packages/ui`，再安装依赖。源码压缩包不含子模块。
+
 ```sh
 mise install
+mise run setup
 mise run up
 ```
 

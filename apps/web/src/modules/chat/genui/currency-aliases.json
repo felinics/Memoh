@@ -1,0 +1,16 @@
+{
+  "RMB": "CNY",
+  "CNH": "CNY",
+  "¥": "CNY",
+  "￥": "CNY",
+  "CN¥": "CNY",
+  "元": "CNY",
+  "$": "USD",
+  "US$": "USD",
+  "HK$": "HKD",
+  "NT$": "TWD",
+  "€": "EUR",
+  "£": "GBP",
+  "₩": "KRW",
+  "JP¥": "JPY"
+}

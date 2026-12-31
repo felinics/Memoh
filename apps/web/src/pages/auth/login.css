@@ -1,0 +1,262 @@
+/* Login uses Calm Blue for system signals, not for its neutral primary actions.
+   Keep the palette on the page and its portalled signup dialog only. */
+.login-palette {
+  --accent: hsl(209.843 76.7068% 51.1765%);
+  --accent-ink: var(--white-base);
+  --control-border-focus: color-mix(in srgb, var(--tone) 30%, transparent);
+}
+
+.dark .login-palette {
+  --accent: hsl(217.2973 69.1589% 58.0392%);
+  --control-border-focus: color-mix(in srgb, var(--tone) 28%, transparent);
+}
+
+.login-palette .login-primary-btn {
+  background-color: var(--send-neutral);
+  color: var(--send-neutral-ink);
+}
+
+.login-scope {
+  /* The autofill mask and its field must share one opaque surface. */
+  --control: var(--surface);
+  --login-edge: var(--control-border-hover);
+  --login-focus: var(--control-border-focus);
+}
+
+.dark .login-scope {
+  --login-edge: transparent;
+  --login-focus: var(--line-strong);
+}
+
+:root:not(.dark) .login-scope .login-primary-btn:disabled {
+  background-color: var(--hover-soft);
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+/* The identifier and submit button stay mounted while the password fields expand. */
+.login-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.login-collapse[inert] {
+  grid-template-rows: 0fr;
+}
+
+.login-collapse > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (width < 48rem) {
+  :root[data-native-platform='ios'] .login-scope input:not([data-slot='input-otp']) {
+    font: -apple-system-body;
+  }
+
+  /* Leave room for the field chrome and the next action when revealing a field. */
+  .login-scope input {
+    scroll-margin-block-end: calc(2 * var(--phone-hit-target));
+  }
+}
+
+/* On phones the password field needs its final bounds when it receives focus. */
+@media (width >= 48rem) and (prefers-reduced-motion: no-preference) {
+  .login-collapse {
+    transition: grid-template-rows 280ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .login-collapse--always {
+    transition:
+      grid-template-rows 280ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 200ms ease-out;
+  }
+
+  .login-collapse--always[inert] {
+    opacity: 0;
+  }
+
+  .login-title-enter {
+    animation: login-title-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .login-flow {
+    animation: login-enter 140ms ease-out;
+  }
+
+  .login-flow[data-direction='forward'] {
+    animation: login-step-forward 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .login-flow[data-direction='back'] {
+    animation: login-step-back 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .login-notice .login-collapse {
+    transition: none;
+  }
+
+  /* The bots move independently. Fade the message at its final size and position. */
+  .login-notice .login-title-enter,
+  .login-notice .login-collapse,
+  .login-notice .login-flow {
+    animation: login-enter 160ms ease-out 50ms backwards;
+  }
+}
+
+@keyframes login-enter {
+  from { opacity: 0; }
+}
+
+@keyframes login-title-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+@keyframes login-step-forward {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes login-step-back {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+.login-scope :is(.login-primary-btn, .login-oauth-btn) {
+  height: 44px;
+  border-radius: 9999px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.login-scope :is(.login-oauth-btn, [data-slot="input-otp-slot"]) {
+  background: var(--control);
+  border: 1px solid var(--login-edge);
+  box-shadow: none;
+}
+
+.login-scope [data-slot="input-otp-slot"]:focus-within {
+  border-color: var(--login-focus);
+}
+
+.login-scope input:-webkit-autofill {
+  box-shadow: inset 0 0 0 1000px var(--control);
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+}
+
+:root:not(.dark) .login-scope .login-oauth-btn {
+  --login-edge: var(--control-border);
+}
+
+:root:not(.dark) .login-scope .login-oauth-btn:not(:disabled):hover {
+  background: var(--hover-soft);
+}
+
+.dark .login-scope .login-oauth-btn:not(:disabled):hover,
+.login-scope .login-primary-btn:not(:disabled):hover {
+  opacity: 0.8;
+}
+
+.login-scope .login-quiet-btn {
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.login-scope .login-quiet-btn:not(:disabled):hover {
+  color: var(--ink);
+}
+
+.login-scope .login-field-edit {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 8px;
+}
+
+.login-scope [data-slot="input-otp"],
+.login-scope [data-slot="input-otp-group"] {
+  width: 100%;
+}
+
+.login-scope [data-slot="input-otp-slot"] {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  height: 52px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+
+.login-scope [data-slot="input-otp-slot"]:nth-child(3):not(:last-child) {
+  margin-inline-end: 12px;
+}
+
+@media (forced-colors: active) {
+  .login-scope input:focus {
+    outline: 2px solid Highlight;
+  }
+}
+
+.login-scope .login-notice-body {
+  color: color-mix(in srgb, var(--ink) 35%, var(--ink-2));
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.login-scope .login-notice-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.login-scope .login-notice-link:hover {
+  opacity: 0.75;
+}
+
+/* Delayed 2px top OAuth navigation progress bar (mounted outside .login-scope) */
+.login-oauth-topbar {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 50;
+  height: 2px;
+  overflow: hidden;
+  background-color: transparent;
+}
+
+.login-oauth-topbar-fill {
+  inline-size: 0%;
+  height: 100%;
+  background-color: var(--accent);
+  transition: inline-size 900ms cubic-bezier(0.15, 0.6, 0.3, 1);
+}
+
+.login-oauth-topbar-fill--grown {
+  inline-size: 90%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-oauth-topbar-fill {
+    transition: none;
+  }
+}
+
+/* Match Google One Tap's light document so dark-mode browsers keep its rounded frame transparent. */
+#credential_picker_container,
+#credential_picker_container iframe {
+  color-scheme: light;
+}

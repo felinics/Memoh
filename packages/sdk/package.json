@@ -1,0 +1,19 @@
+{
+  "name": "@memohai/sdk",
+  "version": "1.0.2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felinics/Memoh.git",
+    "directory": "packages/sdk"
+  },
+  "description": "",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.gen.ts"
+  },
+  "main": "index.js",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "packageManager": "pnpm@10.34.7"
+}
