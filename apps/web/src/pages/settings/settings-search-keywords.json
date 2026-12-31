@@ -1,6 +1,7 @@
 {
   "about": "version updates 版本 更新 バージョン",
   "providers": "LLM API key 模型 密钥 キー",
+  "workspaces": "machine host daemon connect cli 工作环境 机器 接入 连接 ワークスペース 接続",
   "language": "locale 中文 English 日本語",
   "theme": "dark light mode system 深色 浅色 暗色 夜间 ダーク ライト",
   "notifications": "提醒 通知",

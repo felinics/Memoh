@@ -13,6 +13,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
@@ -611,6 +613,241 @@ func TestCliCatalogDynamicMCPErrorPropagationFeatureGatingAndIsolation(t *testin
 	for _, forbidden := range []string{"mcp list", "tool list", "tool call"} {
 		if slices.Contains(bizPaths, forbidden) {
 			t.Errorf("RoleBusinessAPI catalog leaked unmounted MCP command %q", forbidden)
+		}
+	}
+}
+
+func TestCliCatalogScheduleFormsSurfacesAndDynamicMCPPrecedence(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	tenantID := uuid.NewV7()
+	userID := uuid.NewV7()
+	memberCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        userID,
+		TenantID:       tenantID,
+		Permissions:    memberCatalogPermissions(),
+	})
+
+	// 1. schedule list never advertises fake flags in either v1 or v2 surfaces.
+	for _, surfaces := range [][]string{nil, {"customer_cli"}, {"customer_cli", "customer_cli_v2"}} {
+		resp, callErr := asm.Site.GetCliCatalog(memberCtx, sitepub.CliCatalogRequest{
+			Path:           []string{"schedule", "list"},
+			ClientSurfaces: surfaces,
+		})
+		if callErr != nil {
+			t.Fatalf("schedule list (%v): %v", surfaces, callErr)
+		}
+		if len(resp.Entries) != 1 {
+			t.Fatalf("schedule list (%v): got %d entries, want 1", surfaces, len(resp.Entries))
+		}
+		gotForm := strings.Join(resp.Entries[0].Forms, "\n")
+		if !strings.Contains(gotForm, "memoh schedule list [--all] [--page-size N] [--page-token TOKEN]") {
+			t.Fatalf("schedule list (%v) form = %q", surfaces, gotForm)
+		}
+		for _, fake := range []string{"--conversation-id", "--include-disabled"} {
+			if strings.Contains(gotForm, fake) {
+				t.Fatalf("schedule list (%v) leaked fake flag %q in %q", surfaces, fake, gotForm)
+			}
+		}
+	}
+
+	// 2. ClientSurfaces compatibility: legacy customer_cli gets environment & no v2-only leaves,
+	//    while customer_cli_v2 gets workspace primary & newly added session leaves.
+	v1Resp, err := asm.Site.GetCliCatalog(memberCtx, sitepub.CliCatalogRequest{ClientSurfaces: []string{"customer_cli"}})
+	if err != nil {
+		t.Fatalf("v1 catalog: %v", err)
+	}
+	v1Paths := publicCatalogEntryPaths(v1Resp.Entries)
+	if !slices.Contains(v1Paths, "environment list") || slices.Contains(v1Paths, "workspace list") {
+		t.Fatalf("v1 catalog workspace/environment mismatch: %v", v1Paths)
+	}
+	for _, v2Only := range []string{
+		"session delegate", "session send", "session resume",
+		"session compact", "session config set", "session usage",
+	} {
+		if slices.Contains(v1Paths, v2Only) {
+			t.Errorf("legacy customer_cli received v2-only command %q", v2Only)
+		}
+	}
+
+	v2Resp, err := asm.Site.GetCliCatalog(memberCtx, sitepub.CliCatalogRequest{ClientSurfaces: []string{"customer_cli", "customer_cli_v2"}})
+	if err != nil {
+		t.Fatalf("v2 catalog: %v", err)
+	}
+	v2Paths := publicCatalogEntryPaths(v2Resp.Entries)
+	if !slices.Contains(v2Paths, "workspace list") || slices.Contains(v2Paths, "environment list") {
+		t.Fatalf("v2 catalog workspace/environment mismatch: %v", v2Paths)
+	}
+	for _, want := range []string{
+		"session delegate", "session send", "session resume",
+		"session compact", "session config set", "session usage",
+	} {
+		if !slices.Contains(v2Paths, want) {
+			t.Errorf("v2 catalog missing %q", want)
+		}
+	}
+	envAliasV2, err := asm.Site.GetCliCatalog(memberCtx, sitepub.CliCatalogRequest{
+		Path:           []string{"environment", "connect"},
+		ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+	})
+	if err != nil || len(envAliasV2.Entries) != 1 || !slices.Equal(envAliasV2.Entries[0].Path, []string{"workspace", "connect"}) {
+		t.Fatalf("v2 environment alias normalization = %+v, err=%v", envAliasV2.Entries, err)
+	}
+
+	// 3. Dynamic MCP case-insensitive precedence, disabled personal shadowing, reserved roots vs nested calls,
+	//    and CallMcpTool authorization gating.
+	disabledPersonalID := mcppub.NewServerID()
+	shadowedTenantID := mcppub.NewServerID()
+	enabledPersonalID := mcppub.NewServerID()
+	overriddenTenantID := mcppub.NewServerID()
+	nestedSiteID := mcppub.NewServerID()
+	reservedWorkspaceID := mcppub.NewServerID()
+
+	mcpStub := &catalogMCPStub{
+		servers: []mcppub.Server{
+			{
+				ID:         disabledPersonalID,
+				Name:       "GitHub",
+				OwnerScope: mcppub.OwnerScopeUser,
+				Enabled:    false,
+				Status:     mcppub.ServerStatusDisabled,
+				Transport:  mcppub.TransportStreamableHTTP,
+			},
+			{
+				ID:         shadowedTenantID,
+				Name:       "github",
+				OwnerScope: mcppub.OwnerScopeTenant,
+				Enabled:    true,
+				Status:     mcppub.ServerStatusHealthy,
+				Transport:  mcppub.TransportStreamableHTTP,
+			},
+			{
+				ID:         enabledPersonalID,
+				Name:       "Linear",
+				OwnerScope: mcppub.OwnerScopeUser,
+				Enabled:    true,
+				Status:     mcppub.ServerStatusHealthy,
+				Transport:  mcppub.TransportStreamableHTTP,
+				ToolCount:  1,
+			},
+			{
+				ID:         overriddenTenantID,
+				Name:       "linear",
+				OwnerScope: mcppub.OwnerScopeTenant,
+				Enabled:    true,
+				Status:     mcppub.ServerStatusHealthy,
+				Transport:  mcppub.TransportStreamableHTTP,
+				ToolCount:  2,
+			},
+			{
+				ID:         nestedSiteID,
+				Name:       "site",
+				OwnerScope: mcppub.OwnerScopeTenant,
+				Enabled:    true,
+				Status:     mcppub.ServerStatusHealthy,
+				Transport:  mcppub.TransportStreamableHTTP,
+				ToolCount:  1,
+			},
+			{
+				ID:         reservedWorkspaceID,
+				Name:       "Workspace",
+				OwnerScope: mcppub.OwnerScopeTenant,
+				Enabled:    true,
+				Status:     mcppub.ServerStatusHealthy,
+				Transport:  mcppub.TransportStreamableHTTP,
+			},
+		},
+		details: map[mcppub.ServerID]mcppub.ServerDetail{
+			enabledPersonalID: {
+				Server: mcppub.Server{
+					ID: enabledPersonalID, Name: "Linear", OwnerScope: mcppub.OwnerScopeUser,
+					Enabled: true, Status: mcppub.ServerStatusHealthy, Transport: mcppub.TransportStreamableHTTP,
+				},
+				Tools: []mcppub.Tool{{Name: "list_issues", Description: "List personal issues"}},
+			},
+			nestedSiteID: {
+				Server: mcppub.Server{
+					ID: nestedSiteID, Name: "site", OwnerScope: mcppub.OwnerScopeTenant,
+					Enabled: true, Status: mcppub.ServerStatusHealthy, Transport: mcppub.TransportStreamableHTTP,
+				},
+				Tools: []mcppub.Tool{{Name: "fetch", Description: "Fetch page"}},
+			},
+		},
+	}
+
+	resolver := bootstrap.NewCliCatalogResolverForTest(asm.PublicRegistrar, asm.Container.SiteFeatures(), mcpStub)
+	toolResp, err := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool"}})
+	if err != nil {
+		t.Fatalf("tool resolve failed: %v", err)
+	}
+	toolPaths := publicCatalogEntryPaths(toolResp.Entries)
+	if !slices.Contains(toolPaths, "tool Linear") {
+		t.Fatalf("expected personal Linear server in tool catalog: %v", toolPaths)
+	}
+	for _, forbidden := range []string{"tool github", "tool GitHub", "tool linear", "tool site", "tool Workspace"} {
+		if slices.Contains(toolPaths, forbidden) {
+			t.Errorf("root/tool catalog leaked shadowed or root-reserved MCP server %q in %v", forbidden, toolPaths)
+		}
+	}
+	// Shadowed bare lookup must stay absent so unaddressable tenant server is not advertised.
+	shadowedLookup, err := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "github"}})
+	if err != nil {
+		t.Fatalf("shadowed lookup error: %v", err)
+	}
+	if len(shadowedLookup.Entries) != 0 {
+		t.Fatalf("disabled personal server failed to shadow tenant github lookup: %+v", shadowedLookup.Entries)
+	}
+	// Legacy nested `memoh tool site` lookup still resolves even though `site` is reserved at root level.
+	nestedLookup, err := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "site"}})
+	if err != nil {
+		t.Fatalf("nested tool site lookup error: %v", err)
+	}
+	nestedPaths := publicCatalogEntryPaths(nestedLookup.Entries)
+	if !slices.Equal(nestedPaths, []string{"tool site", "tool site fetch"}) {
+		t.Fatalf("nested tool site entries = %v, want [tool site tool site fetch]", nestedPaths)
+	}
+
+	// 4. Non-callable MCP token (CallMcpTool denied) must not receive callable `--args`/`--file` forms.
+	stricterCallRule := &rpckit.MethodRule{
+		Plane:        commonv1.Plane_PLANE_CUSTOMER,
+		Auth:         commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED,
+		Scope:        commonv1.AuthScope_AUTH_SCOPE_TENANT,
+		AllowMachine: true,
+		Permission:   sessionpub.PermProvidersWrite,
+	}
+	readOnlyResolver := bootstrap.NewCliCatalogResolverWithRuleOverridesForTest(
+		asm.PublicRegistrar,
+		map[string]*rpckit.MethodRule{
+			agentsessionv1connect.McpServiceCallMcpToolProcedure: stricterCallRule,
+		},
+		asm.Container.SiteFeatures(),
+		mcpStub,
+	)
+	roResp, err := readOnlyResolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "Linear"}})
+	if err != nil {
+		t.Fatalf("read-only tool Linear resolve failed: %v", err)
+	}
+	if len(roResp.Entries) != 2 {
+		t.Fatalf("read-only tool Linear entries = %+v, want 2", roResp.Entries)
+	}
+	for _, entry := range roResp.Entries {
+		joined := strings.Join(entry.Forms, "\n")
+		if strings.Contains(joined, "--args") || strings.Contains(joined, "--file") {
+			t.Errorf("non-callable MCP entry %v leaked callable form %q", entry.Path, joined)
+		}
+		if !strings.Contains(joined, "--help") {
+			t.Errorf("non-callable MCP entry %v missing inspection form: %q", entry.Path, joined)
 		}
 	}
 }

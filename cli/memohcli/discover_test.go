@@ -128,7 +128,9 @@ func TestServerCatalogAndCustomerCLIRemoteLeafParity(t *testing.T) {
 		TenantID:       uuid.NewV7(),
 		Permissions:    allPerms,
 	})
-	resp, err := asm.Site.GetCliCatalog(fullSessionCtx, sitepub.CliCatalogRequest{})
+	resp, err := asm.Site.GetCliCatalog(fullSessionCtx, sitepub.CliCatalogRequest{
+		ClientSurfaces: memohcli.CatalogClientSurfaces(),
+	})
 	if err != nil {
 		t.Fatalf("Site.GetCliCatalog: %v", err)
 	}
@@ -397,6 +399,39 @@ func TestDiscoveryMemberVsAdminProfilesAndTenantSwitching(t *testing.T) {
 		!strings.Contains(stdout.String(), "read-only SELECT query") {
 		t.Fatalf("agent sql leaf help missing form or detail:\n%s", stdout.String())
 	}
+
+	// 6. `memoh tool help` preserves caller profile, team, and output flags when recursing.
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--profile", "admin", "tool", "help", "provider"}); code != clikit.ExitOK {
+		t.Fatalf("admin tool help provider exit=%d stderr=%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "memoh provider delete") {
+		t.Fatalf("tool help dropped --profile admin context:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--profile", "member", "--team", iampub.FormatTenantID(tenantB), "tool", "help", "agent", "--json", "--compact", "--no-input"}); code != clikit.ExitUsage {
+		t.Fatalf("narrow tenant tool help agent exit=%d want %d; stdout=%q stderr=%q", code, clikit.ExitUsage, stdout.String(), stderr.String())
+	}
+	if stdout.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stderr.String()), `{"error":`) || strings.Contains(strings.TrimSpace(stderr.String()), "\n") {
+		t.Fatalf("tool help failed to preserve --json --compact error formatting: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	// 7. `memoh tool list` reflects backend authorization per profile/team (never dumping local root commands).
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"--profile", "member", "--team", iampub.FormatTenantID(tenantB), "tool", "list", "--json"}); code != clikit.ExitOK {
+		t.Fatalf("narrow tenant tool list exit=%d stderr=%s", code, stderr.String())
+	}
+	var narrowGroups []string
+	if err := json.Unmarshal(stdout.Bytes(), &narrowGroups); err != nil {
+		t.Fatalf("unmarshal narrow tool list: %v\n%s", err, stdout.String())
+	}
+	if !slices.Contains(narrowGroups, "team") || slices.Contains(narrowGroups, "agent") || slices.Contains(narrowGroups, "provider") || slices.Contains(narrowGroups, "config") {
+		t.Fatalf("narrow tenant tool list leaked unauthorized or local commands: %v", narrowGroups)
+	}
 }
 
 func TestDiscoveryOfflineBackendErrorPermissionDeniedEmptyAndLocalOfflineCommands(t *testing.T) {
@@ -519,6 +554,23 @@ func TestDiscoveryOfflineBackendErrorPermissionDeniedEmptyAndLocalOfflineCommand
 			if env["error"].Code != tc.wantJSONCode {
 				t.Fatalf("error code = %q, want %q", env["error"].Code, tc.wantJSONCode)
 			}
+
+			// `memoh tool list` must also propagate discovery failures without falling back to local static commands.
+			stdout.Reset()
+			stderr.Reset()
+			if code := app.Run(t.Context(), []string{"tool", "list", "--json"}); code != tc.wantRemoteExit {
+				t.Fatalf("tool list exit=%d want %d; stdout=%q stderr=%q", code, tc.wantRemoteExit, stdout.String(), stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("tool list leaked stdout on error: %q", stdout.String())
+			}
+			var listErrEnv map[string]clikit.ErrorReport
+			if unmarshalErr := json.Unmarshal(stderr.Bytes(), &listErrEnv); unmarshalErr != nil {
+				t.Fatalf("tool list stderr not JSON: %v\n%s", unmarshalErr, stderr.String())
+			}
+			if listErrEnv["error"].Code != tc.wantJSONCode {
+				t.Fatalf("tool list error code = %q, want %q", listErrEnv["error"].Code, tc.wantJSONCode)
+			}
 		})
 	}
 
@@ -554,6 +606,58 @@ func TestDiscoveryOfflineBackendErrorPermissionDeniedEmptyAndLocalOfflineCommand
 		stderr.Reset()
 		if code := app.Run(t.Context(), []string{"agent", "--help"}); code != clikit.ExitUsage {
 			t.Fatalf("empty catalog agent --help exit=%d want %d", code, clikit.ExitUsage)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := app.Run(t.Context(), []string{"tool", "list", "--json"}); code != clikit.ExitOK {
+			t.Fatalf("empty catalog tool list exit=%d stderr=%s", code, stderr.String())
+		}
+		if strings.TrimSpace(stdout.String()) != "[]" {
+			t.Fatalf("empty catalog tool list JSON = %q, want []", stdout.String())
+		}
+	})
+
+	t.Run("advertises_v2_client_surface_and_preserves_server_token_on_tool_help", func(t *testing.T) {
+		t.Parallel()
+		var gotSurfaces []string
+		recSvc, recSrv := newCatalogTestServer(t, func(_ context.Context, req *sitev1.GetCliCatalogRequest) (*sitev1.GetCliCatalogResponse, error) {
+			gotSurfaces = slices.Clone(req.GetClientSurfaces())
+			return &sitev1.GetCliCatalogResponse{
+				Entries: []*sitev1.CliCatalogEntry{{
+					Path:    []string{"workspace", "list"},
+					Group:   "workspace",
+					Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+					Summary: "List workspaces",
+					Forms:   []string{"memoh workspace list"},
+				}},
+			}, nil
+		})
+		var stdout, stderr bytes.Buffer
+		app := memohcli.NewApp()
+		app.Stdout = &stdout
+		app.Stderr = &stderr
+		xdg := t.TempDir()
+		app.Getenv = func(k string) string {
+			if k == "XDG_CONFIG_HOME" {
+				return xdg
+			}
+			return ""
+		}
+		if code := app.Run(t.Context(), []string{
+			"--server", recSrv.URL, "--token", "mc_pat_explicit", "--team", "tnt_explicit",
+			"tool", "help", "workspace",
+		}); code != clikit.ExitOK {
+			t.Fatalf("tool help workspace exit=%d stderr=%s", code, stderr.String())
+		}
+		recSvc.mu.Lock()
+		gotAuth := recSvc.lastAuth
+		gotTeam := recSvc.lastTeam
+		recSvc.mu.Unlock()
+		if gotAuth != "Bearer mc_pat_explicit" || gotTeam != "tnt_explicit" {
+			t.Fatalf("tool help dropped explicit flags: auth=%q team=%q", gotAuth, gotTeam)
+		}
+		if !slices.Contains(gotSurfaces, "customer_cli") || !slices.Contains(gotSurfaces, "customer_cli_v2") {
+			t.Fatalf("unexpected client surfaces: %v", gotSurfaces)
 		}
 	})
 

@@ -30,6 +30,9 @@ function settingsHash(section = '', subpath: readonly string[] = []): string {
     case 'providers':
     case 'models':
       return buildSettingsHash('providers', subpath)
+    case 'workspaces':
+    case 'workspace':
+      return buildSettingsHash('workspaces')
     case 'about':
       return buildSettingsHash('about')
     default:

@@ -884,4 +884,22 @@ func TestRunRootReadsLocalFileAndSupportsAskWait(t *testing.T) {
 	if got := svc.reqs[len(svc.reqs)-1]; !slices.Equal(got.GetArgs(), []string{"session", "submit", "--file", dir + "/shot.png", "--detail", "original"}) || len(got.GetStdin()) != 0 {
 		t.Fatalf("session submit --file wire mismatch: args=%v stdin=%q", got.GetArgs(), got.GetStdin())
 	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"session", "delegate", "--name", "worker", "--message", "inspect"}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("session delegate failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	delArgs := svc.reqs[len(svc.reqs)-1].GetArgs()
+	if len(delArgs) != 8 || delArgs[0] != "session" || delArgs[1] != "delegate" || delArgs[6] != "--message-id" || delArgs[7] == "" {
+		t.Fatalf("session delegate did not pin --message-id: %v", delArgs)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = RunRoot(t.Context(), []string{"session", "send", "self", "--message", "ping"}, nil, &stdout, &stderr)
+	if code != 0 || stdout.String() != receipt || stderr.Len() != 0 {
+		t.Fatalf("session send failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
 }

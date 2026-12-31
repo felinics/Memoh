@@ -1,4 +1,4 @@
-import { AppearanceIcon, ForwardIcon, InfoIcon, ProviderIcon } from '@memohai/icon/ui'
+import { AppearanceIcon, ComputerIcon, ForwardIcon, InfoIcon, ProviderIcon } from '@memohai/icon/ui'
 import {
   BorderlessFields,
   GroupedCard,
@@ -35,8 +35,9 @@ import type { SearchResult } from './settings-search'
 import { ProviderLeaveContext } from './providers/provider-leave-context'
 import type { ProvidersSettingsPageProps } from './providers/ProvidersSettingsPage'
 import { buildProvidersSubpath, parseProvidersTargetScope } from './providers/provider-scopes'
+import type { NativeSettings as NativeSettingsComponent } from './native/NativeSettings'
 
-type NativeSettingsProps = ComponentProps<typeof import('./native/NativeSettings').NativeSettings>
+type NativeSettingsProps = ComponentProps<typeof NativeSettingsComponent>
 
 function SettingsLoadFailure({ onRetry, retrying }: PanelRetryProps) {
   if (useNativePanel()) return <NativePanelError retry={onRetry} disabled={retrying} />
@@ -51,6 +52,10 @@ function SettingsSectionFallback() {
 
 const Providers = lazyPanel<ProvidersSettingsPageProps>(
   async () => ({ default: (await import('./providers/ProvidersSettingsPage')).ProvidersSettingsPage }),
+  SettingsLoadFailure,
+)
+const Workspaces = lazyPanel<object>(
+  async () => ({ default: (await import('./workspaces/WorkspacesSettingsPage')).WorkspacesSettingsPage }),
   SettingsLoadFailure,
 )
 const Appearance = lazyPanel<{ onOpenAdvanced?: () => void }>(
@@ -75,9 +80,10 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
   const queryClient = useQueryClient()
   const { teamId } = useCurrentTeamId()
   const navItems = [
-    { id: 'providers', label: m.models_title(), icon: ProviderIcon, preload: Providers.preload },
-    { id: 'appearance', label: m.settings_appearance_title(), icon: AppearanceIcon, preload: Appearance.preload },
-    { id: 'about', label: m.sidebar_about(), icon: InfoIcon, preload: About.preload },
+    { id: 'providers', label: m.models_title(), icon: ProviderIcon, preload: () => Providers.preload() },
+    { id: 'workspaces', label: m.settings_workspaces_title(), icon: ComputerIcon, preload: () => Workspaces.preload() },
+    { id: 'appearance', label: m.settings_appearance_title(), icon: AppearanceIcon, preload: () => Appearance.preload() },
+    { id: 'about', label: m.sidebar_about(), icon: InfoIcon, preload: () => About.preload() },
   ]
   const groups = [{ id: 'settings', items: navItems }]
   const liveMobile = useSettingsPages()
@@ -184,6 +190,8 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
               }}
             />
           </ProviderLeaveContext>
+        ) : activeSection === 'workspaces' ? (
+          <Workspaces />
         ) : activeSection === 'about' ? <About /> : <Appearance onOpenAdvanced={isMobile ? openAdvanced : undefined} />}
       </Suspense>
     </ScopedErrorBoundary>
@@ -203,7 +211,7 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
             onSelect={selectResult}
             onBack={handleMobileBack}
             onAdvanced={openAdvanced}
-            fallback={settingsHost.fallback}
+            fallback={(error) => settingsHost.fallback(error)}
           >
             {page === 'panel' && sectionContent}
           </NativeSettings>

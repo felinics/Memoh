@@ -473,7 +473,7 @@ func usageCommand(rt *runtime.Runtime) *clikit.Command {
 				return err
 			}
 			req := &agentsessionv1.GetConversationUsageRequest{
-				ConversationId: inv.String(flagAgent),
+				ConversationId: conversationID(inv),
 			}
 			if inv.FlagSet(flagRevertClock) {
 				v := inv.Int64(flagRevertClock)
@@ -939,7 +939,7 @@ func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocat
 	if err != nil {
 		return err
 	}
-	convID := inv.String(flagAgent)
+	convID := conversationID(inv)
 	msgID := strings.TrimSpace(inv.String(flagMessageID))
 	if msgID == "" {
 		msgID = uuid.NewV7().String()

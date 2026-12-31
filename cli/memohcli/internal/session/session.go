@@ -53,6 +53,10 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		agent.NewSQLCommand(rt),
 		spawnCommand(rt),
 		newCommand(rt),
+		agent.SessionDelegateCommand(rt),
+		agent.SessionSendCommand(rt),
+		agent.SessionResumeCommand(rt),
+		agent.SessionCompactCommand(rt),
 		agent.SessionStopCommand(rt),
 		renameCommand(rt),
 		archiveCommand(rt, "archive", "Archive a conversation", true),
@@ -77,22 +81,46 @@ func applyParent(_ context.Context, inv *clikit.Invocation, req *agentsessionv1.
 	return nil
 }
 
+func resolveSessionTarget(inv *clikit.Invocation) (string, error) {
+	hasArg := len(inv.Args) > 0
+	hasFlag := inv.FlagSet(flagAgent)
+	if hasArg && hasFlag {
+		return "", clikit.Usagef("pass either a positional conversation UUID or --%s, not both", flagAgent)
+	}
+	if !hasArg && !hasFlag {
+		return "", clikit.Usagef("a conversation UUID is required (pass <uuid> or --%s UUID)", flagAgent)
+	}
+	raw := strings.TrimSpace(inv.String(flagAgent))
+	if hasArg {
+		raw = inv.Args[0]
+	}
+	if err := agent.ValidateConversationID(raw); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
 func renameCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "rename",
 		Short: "Rename a conversation",
+		Args:  []clikit.ArgSpec{{Name: "uuid", Description: descConversation}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
 			{Name: "name", Type: clikit.FlagString, Required: true, Description: "New conversation title"},
 		},
 		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			convID, err := resolveSessionTarget(inv)
+			if err != nil {
+				return err
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
 			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).RenameConversation(ctx, &agentsessionv1.RenameConversationRequest{
-				ConversationId: inv.String(flagAgent),
+				ConversationId: convID,
 				Title:          inv.String("name"),
 			})
 			if err != nil {
@@ -101,7 +129,7 @@ func renameCommand(rt *runtime.Runtime) *clikit.Command {
 			return inv.Print(clikit.Result{
 				Data: res,
 				View: clikit.Fields{
-					{Key: fieldConversation, Value: inv.String(flagAgent)},
+					{Key: fieldConversation, Value: convID},
 					{Key: "title", Value: inv.String("name")},
 				},
 			})
@@ -113,17 +141,22 @@ func archiveCommand(rt *runtime.Runtime, name, short string, archived bool) *cli
 	return &clikit.Command{
 		Name:  name,
 		Short: short,
+		Args:  []clikit.ArgSpec{{Name: "uuid", Description: descConversation}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
 		},
 		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			convID, err := resolveSessionTarget(inv)
+			if err != nil {
+				return err
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
 			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SetConversationArchived(ctx, &agentsessionv1.SetConversationArchivedRequest{
-				ConversationId: inv.String(flagAgent),
+				ConversationId: convID,
 				Archived:       archived,
 			})
 			if err != nil {
@@ -132,7 +165,7 @@ func archiveCommand(rt *runtime.Runtime, name, short string, archived bool) *cli
 			return inv.Print(clikit.Result{
 				Data: res,
 				View: clikit.Fields{
-					{Key: fieldConversation, Value: inv.String(flagAgent)},
+					{Key: fieldConversation, Value: convID},
 					{Key: "archived", Value: map[bool]string{true: "true", false: "false"}[archived]},
 				},
 			})

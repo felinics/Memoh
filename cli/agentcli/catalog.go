@@ -14,6 +14,12 @@ const (
 	sessionHistory   = "session history"
 	sessionStatus    = "session status"
 	sessionConfigGet = "session config get"
+	sessionConfigSet = "session config set"
+	sessionUsage     = "session usage"
+	sessionDelegate  = "session delegate"
+	sessionSend      = "session send"
+	sessionResume    = "session resume"
+	sessionCompact   = "session compact"
 	sessionSelector  = "UUID|SESSION_ID|self"
 
 	// ProviderTest runs a live probe and can return a completed negative result.
@@ -61,6 +67,10 @@ const (
 	agentList         = "agent list"
 	agentSpawn        = "agent spawn"
 	agentRead         = "agent read"
+	agentUsage        = "agent usage"
+	agentConfigSet    = "agent config set"
+	agentResume       = "agent resume"
+	agentCompact      = "agent compact"
 	agentThrow        = "agent throw"
 	agentSQL          = "agent sql"
 	sqlCommand        = "sql"
@@ -78,6 +88,7 @@ const (
 	acpClientDelete   = "acp client delete"
 	acpClientTransfer = "acp client transfer-scope"
 	scheduleCreate    = "schedule create"
+	scheduleList      = "schedule list"
 	scheduleUpdate    = "schedule update"
 	scheduleDelete    = "schedule delete"
 
@@ -170,7 +181,26 @@ func (c command) takesID() bool {
 }
 
 func takesSessionTarget(path string) bool {
-	return path == sessionStop || path == sessionHistory || path == sessionStatus || path == sessionConfigGet
+	return requiresSessionTarget(path) ||
+		path == sessionHistory || path == sessionStatus || path == sessionConfigGet || path == sessionUsage
+}
+
+func requiresSessionTarget(path string) bool {
+	switch path {
+	case sessionStop, sessionSend, sessionResume, sessionCompact, sessionConfigSet:
+		return true
+	default:
+		return false
+	}
+}
+
+func isSchedulePath(path string) bool {
+	switch path {
+	case scheduleCreate, scheduleList, scheduleUpdate, scheduleDelete:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c command) takesServer() bool {
@@ -188,7 +218,7 @@ func (c command) requiresTextInput() bool {
 
 func requiresTextInput(path string) bool {
 	switch path {
-	case sessionNew, sessionNote, sessionFail, spawn, agentSpawn, agentThrow, commit, sessionCommit, scheduleCreate:
+	case sessionNew, sessionDelegate, sessionNote, sessionFail, spawn, agentSpawn, agentThrow, commit, sessionCommit, scheduleCreate:
 		return true
 	default:
 		return false
@@ -252,37 +282,64 @@ func catalog() []command {
 	historyFlags := sessionHistoryFlags(revision, from, to)
 	statusFlags := sessionStatusFlags(revision)
 	configFlags := []clikit.FlagSpec{{Name: "command-id", ValueName: uuidValue}, revision}
-	return slices.Concat([]command{
+	return slices.Concat(
+		sessionCatalog(session, agent, sessionTarget, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier, message, file, media, detail, limit, page, revision, from, to, statusFlags, historyFlags, configFlags),
+		directoryCatalog(session),
+		subagentCatalog(session, agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page),
+		[]command{
+			{agentRead, session, append([]clikit.FlagSpec{agent}, historyFlags...)},
+			{"agent status", session, append([]clikit.FlagSpec{agent}, statusFlags...)},
+			{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
+			{agentUsage, session, []clikit.FlagSpec{agent, revision, from, to}},
+			{agentSQL, session, sqlFlagSpecs(file)},
+			{"agent config get", session, append([]clikit.FlagSpec{agent}, configFlags...)},
+			{agentConfigSet, session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
+			{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
+			{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
+			{agentResume, session, []clikit.FlagSpec{agent, id, clock}},
+			{stop, session, []clikit.FlagSpec{agent, id}},
+			{agentThrow, session, []clikit.FlagSpec{message, file}},
+			{agentCompact, session, []clikit.FlagSpec{agent, id, clock, resume}},
+			{agentRevert, session, []clikit.FlagSpec{agent, id, revision, {Name: "until-exclusive", Type: clikit.FlagInt64, ValueName: "N", Required: true}, required(resume)}},
+		},
+		providerCatalog(read, write, provider, model, enabled, limit, page),
+		[]command{{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}}},
+		scheduleCatalog(session, agent, sessionTarget, id, clock, description, message, file, enabled),
+		mcpCatalog(session, enabled, description, file),
+	)
+}
+
+func sessionCatalog(
+	session func(Access) bool,
+	agent, sessionTarget, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier, message, file, media, detail, limit, page, revision, from, to clikit.FlagSpec,
+	statusFlags, historyFlags, configFlags []clikit.FlagSpec,
+) []command {
+	return []command{
 		{sessionList, session, []clikit.FlagSpec{{Name: parentFlag, ValueName: sessionSelector}, limit, page}},
 		{sessionStatus, session, statusFlags},
 		{sessionHistory, session, historyFlags},
+		{sessionUsage, session, []clikit.FlagSpec{revision, from, to}},
 		{sessionConfigGet, session, configFlags},
+		{sessionConfigSet, session, []clikit.FlagSpec{id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
 		{SessionSQL, session, sqlFlagSpecs(file)},
 		{sessionNew, session, []clikit.FlagSpec{message, file, id, provider, acpClient, model}},
+		{sessionDelegate, session, []clikit.FlagSpec{
+			required(clikit.FlagSpec{Name: nameFlag, ValueName: nameValue}),
+			{Name: roleFlag, ValueName: "ROLE"},
+			message, file, agent, id, provider, acpClient, model, acpConfig, effort, tier,
+			{Name: workspaceFlag, ValueName: workspaceValue},
+			{Name: workdirFlag, ValueName: dirValue},
+		}},
+		{sessionSend, session, []clikit.FlagSpec{id, clock, required(message)}},
+		{sessionResume, session, []clikit.FlagSpec{id, clock}},
+		{sessionCompact, session, []clikit.FlagSpec{id, clock, resume}},
 		{sessionNote, session, []clikit.FlagSpec{message, file, id}},
 		{sessionFail, session, []clikit.FlagSpec{message, file}},
 		{sessionStop, session, nil},
 		{spawn, session, []clikit.FlagSpec{required(agent), id, provider, acpClient, message, file, clock, model, acpConfig, effort, tier}},
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
-	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page), []command{
-		{agentRead, session, append([]clikit.FlagSpec{agent}, historyFlags...)},
-		{"agent status", session, append([]clikit.FlagSpec{agent}, statusFlags...)},
-		{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
-		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
-		{agentSQL, session, sqlFlagSpecs(file)},
-		{"agent config get", session, append([]clikit.FlagSpec{agent}, configFlags...)},
-		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
-		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
-		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
-		{"agent resume", session, []clikit.FlagSpec{agent, id, clock}},
-		{stop, session, []clikit.FlagSpec{agent, id}},
-		{agentThrow, session, []clikit.FlagSpec{message, file}},
-		{"agent compact", session, []clikit.FlagSpec{agent, id, clock, resume}},
-		{agentRevert, session, []clikit.FlagSpec{agent, id, revision, {Name: "until-exclusive", Type: clikit.FlagInt64, ValueName: "N", Required: true}, required(resume)}},
-	}, providerCatalog(read, write, provider, model, enabled, limit, page), []command{
-		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
-	}, scheduleCatalog(session, agent, id, clock, description, message, file, enabled), mcpCatalog(session, enabled, description, file))
+	}
 }
 
 func sqlFlagSpecs(file clikit.FlagSpec) []clikit.FlagSpec {
@@ -311,15 +368,15 @@ func sessionStatusFlags(revision clikit.FlagSpec) []clikit.FlagSpec {
 	}
 }
 
-func scheduleCatalog(session func(Access) bool, agent, id, clock, description, message, file, enabled clikit.FlagSpec) []command {
+func scheduleCatalog(session func(Access) bool, agent, sessionTarget, id, clock, description, message, file, enabled clikit.FlagSpec) []command {
 	delay, at, cron := clikit.FlagSpec{Name: delayFlag, Type: clikit.FlagInt64, ValueName: secondsValue},
 		clikit.FlagSpec{Name: "at", ValueName: "INSTANT"},
 		clikit.FlagSpec{Name: cronFlag, ValueName: "EXPR"}
 	return []command{
-		{scheduleCreate, session, []clikit.FlagSpec{agent, id, clock, required(description), message, file, delay, at, cron}},
-		{"schedule list", session, []clikit.FlagSpec{agent, {Name: afterFlag, ValueName: "TOKEN"}}},
-		{scheduleUpdate, session, []clikit.FlagSpec{agent, id, clock, description, message, file, enabled, delay, at, cron}},
-		{scheduleDelete, session, []clikit.FlagSpec{agent, id, clock}},
+		{scheduleCreate, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, required(description), message, file, delay, at, cron}},
+		{scheduleList, session, []clikit.FlagSpec{agent, sessionTarget, {Name: afterFlag, ValueName: "TOKEN"}}},
+		{scheduleUpdate, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, description, message, file, enabled, delay, at, cron}},
+		{scheduleDelete, session, []clikit.FlagSpec{agent, sessionTarget, id, clock}},
 	}
 }
 
@@ -462,13 +519,19 @@ func renderHelp(args []string, access Access, shared bool) string {
 }
 
 func (c command) skipShared() bool {
-	return c.path == sessionHistory || c.path == sessionStatus || c.path == sessionConfigGet
+	switch c.path {
+	case sessionHistory, sessionStatus, sessionConfigGet, sessionConfigSet,
+		sessionUsage, sessionDelegate, sessionSend, sessionResume, sessionCompact:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c command) writeHelp(out *strings.Builder, shared bool) {
 	out.WriteString("memoh " + c.path)
 	switch {
-	case c.path == sessionStop:
+	case requiresSessionTarget(c.path):
 		out.WriteString(" " + sessionSelector)
 	case takesSessionTarget(c.path):
 		out.WriteString(" [" + sessionSelector + "]")
@@ -544,7 +607,7 @@ func (c command) skipFlag(flag clikit.FlagSpec, shared bool) bool {
 	case detailFlag:
 		return IsSubmit(c.path)
 	case sessionFlag:
-		return c.path == AgentSubmit
+		return c.path == AgentSubmit || (shared && isSchedulePath(c.path))
 	case agentFlag:
 		return c.path == SessionSubmit || c.path == sessionCommit
 	default:

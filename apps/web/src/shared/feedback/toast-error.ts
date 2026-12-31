@@ -9,6 +9,7 @@ import {
   type ResolveApiErrorMessageOptions,
 } from '@/data'
 import { getMessages, type Messages } from '@/infra/i18n'
+import { containsWorkspaceSecretMarker } from '@/infra/sentry'
 import { lookupErrorMessage, lookupHttpStatusMessage } from '@/shared/i18n/error-messages'
 import { hasActiveTargetInvoker, invokeRegisteredTarget } from '@/shared/targets'
 
@@ -84,6 +85,9 @@ export function formatLocalizedApiError(
   let message = localized ?? (error instanceof UserFacingError ? resolved.message : defaultFallback)
   if (options.prefixFallback && localized && localized !== defaultFallback) {
     message = `${defaultFallback}: ${message}`
+  }
+  if (containsWorkspaceSecretMarker(message)) {
+    message = defaultFallback
   }
 
   const correlationText = formatErrorCorrelationText(resolved, m)

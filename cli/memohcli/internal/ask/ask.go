@@ -14,7 +14,12 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
-const maxFileInputBytes = 256 << 10
+const (
+	maxFileInputBytes = 256 << 10
+	flagAgent         = "agent"
+	flagSession       = "session"
+	descConversation  = "Conversation UUID"
+)
 
 // NewCommand builds the Kodex-aligned ask command group.
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
@@ -34,16 +39,21 @@ func listCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "list",
 		Short: "List pending questions for a conversation",
 		Flags: []clikit.FlagSpec{
-			{Name: "agent", Short: "a", Type: clikit.FlagString, Required: true, Description: "Conversation UUID"},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
+			{Name: flagSession, Short: "s", Type: clikit.FlagString, Description: "Alias for --agent: " + descConversation},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			convID, err := resolveConversationFlag(inv)
+			if err != nil {
+				return err
+			}
 			rpc, err := rt.RPC(ctx, inv, true)
 			if err != nil {
 				return err
 			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).GetConversation(ctx, &agentsessionv1.GetConversationRequest{
-				ConversationId: inv.String("agent"),
+				ConversationId: convID,
 			})
 			if err != nil {
 				return err
@@ -57,9 +67,10 @@ func answerCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "answer",
 		Short: "Submit answers to a pending ask form",
-		Args:  []clikit.ArgSpec{{Name: "ask-id", Required: true, Description: "Numeric ask ID"}},
+		Args:  []clikit.ArgSpec{{Name: "ask-id", Required: true, Description: "Numeric ask ID or <conversation-uuid>:<ask-id>"}},
 		Flags: []clikit.FlagSpec{
-			{Name: "agent", Short: "a", Type: clikit.FlagString, Required: true, Description: "Conversation UUID"},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
+			{Name: flagSession, Short: "s", Type: clikit.FlagString, Description: "Alias for --agent: " + descConversation},
 			{Name: "message-id", Type: clikit.FlagString, Description: "Idempotent message UUID"},
 			{Name: "expected-turn-clock", Type: clikit.FlagInt64, Description: "Expected turn clock (auto-fetched when omitted)"},
 			{Name: "expected-revert-clock", Type: clikit.FlagInt64, Description: "Expected revert clock (auto-fetched when omitted)"},
@@ -74,9 +85,9 @@ func answerCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func runAnswer(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
-	askID, err := strconv.ParseInt(inv.Args[0], 10, 64)
-	if err != nil || askID <= 0 {
-		return clikit.Usagef("ask-id must be a positive integer")
+	convID, askID, err := resolveAskAnswerTarget(inv)
+	if err != nil {
+		return err
 	}
 	answers, err := parseAnswersInput(inv)
 	if err != nil {
@@ -86,7 +97,6 @@ func runAnswer(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation)
 	if err != nil {
 		return err
 	}
-	convID := inv.String("agent")
 	msgID := strings.TrimSpace(inv.String("message-id"))
 	if msgID == "" {
 		msgID = uuid.NewV7().String()
@@ -117,6 +127,69 @@ func runAnswer(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation)
 			{Key: "message_id", Value: res.GetMessageId()},
 		},
 	})
+}
+
+func resolveConversationFlag(inv *clikit.Invocation) (string, error) {
+	hasAgent := inv.FlagSet(flagAgent)
+	hasSession := inv.FlagSet(flagSession)
+	if hasAgent && hasSession {
+		return "", clikit.Usagef("pass either --%s or --%s, not both", flagAgent, flagSession)
+	}
+	if !hasAgent && !hasSession {
+		return "", clikit.Usagef("either --%s or --%s is required", flagAgent, flagSession)
+	}
+	raw := strings.TrimSpace(inv.String(flagAgent))
+	if hasSession {
+		raw = strings.TrimSpace(inv.String(flagSession))
+	}
+	if raw == "" {
+		return "", clikit.Usagef("conversation UUID must not be empty")
+	}
+	return raw, nil
+}
+
+func resolveAskAnswerTarget(inv *clikit.Invocation) (string, int64, error) {
+	hasAgent := inv.FlagSet(flagAgent)
+	hasSession := inv.FlagSet(flagSession)
+	if hasAgent && hasSession {
+		return "", 0, clikit.Usagef("pass either --%s or --%s, not both", flagAgent, flagSession)
+	}
+	hasFlag := hasAgent || hasSession
+	raw := strings.TrimSpace(inv.Args[0])
+	if left, right, composite := strings.Cut(raw, ":"); composite {
+		if hasFlag {
+			return "", 0, clikit.Usagef("pass conversation UUID either in <uuid>:<ask-id> or via --%s/--%s, not both", flagAgent, flagSession)
+		}
+		if strings.Contains(right, ":") {
+			return "", 0, clikit.Usagef("invalid composite ask target %q: expected <uuid>:<ask-id>", raw)
+		}
+		id, err := uuid.Parse(left)
+		if err != nil || id == uuid.Nil() {
+			return "", 0, clikit.Usagef("expected a nonzero conversation UUID in %q", raw)
+		}
+		askID, err := parsePositiveAskID(right)
+		if err != nil {
+			return "", 0, err
+		}
+		return left, askID, nil
+	}
+	askID, err := parsePositiveAskID(raw)
+	if err != nil {
+		return "", 0, err
+	}
+	convID, err := resolveConversationFlag(inv)
+	if err != nil {
+		return "", 0, err
+	}
+	return convID, askID, nil
+}
+
+func parsePositiveAskID(raw string) (int64, error) {
+	askID, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || askID <= 0 || strconv.FormatInt(askID, 10) != raw {
+		return 0, clikit.Usagef("ask-id must be a positive integer")
+	}
+	return askID, nil
 }
 
 func parseAnswersInput(inv *clikit.Invocation) (map[string]*agentsessionv1.QuestionAnswer, error) {

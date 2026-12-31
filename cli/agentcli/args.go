@@ -125,6 +125,18 @@ func (r *Request) resolveSessionAction() {
 	switch r.Path {
 	case sessionNew:
 		r.Path, r.Root = agentSpawn, true
+	case sessionDelegate:
+		r.Path, r.Root = agentSpawn, false
+	case sessionSend:
+		r.Path = SessionSubmit
+	case sessionResume:
+		r.Path = agentResume
+	case sessionCompact:
+		r.Path = agentCompact
+	case sessionConfigSet:
+		r.Path = agentConfigSet
+	case sessionUsage:
+		r.Path = agentUsage
 	case sessionNote:
 		r.Path = sessionCommit
 	case sessionFail:
@@ -152,7 +164,7 @@ func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
 		node.Flags, node.Run = c.flags, run
 		switch {
 		case takesSessionTarget(c.path):
-			node.Args = []clikit.ArgSpec{{Name: "id", Required: c.path == sessionStop}}
+			node.Args = []clikit.ArgSpec{{Name: "id", Required: requiresSessionTarget(c.path)}}
 			node.ValidateArgs = validateSessionArgs
 		case c.takesID():
 			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
@@ -223,6 +235,7 @@ func bind(inv *clikit.Invocation) Request {
 		if len(inv.Args) != 0 && inv.Args[0] != self {
 			req.Target = inv.Args[0]
 		}
+		req.bindACPClient(inv)
 		return req
 	}
 	if IsMCPPath(req.Path) {
@@ -260,7 +273,7 @@ func (r *Request) bindHistoryBounds(inv *clikit.Invocation) {
 func (r *Request) bindACPClient(inv *clikit.Invocation) {
 	acpID := strings.TrimSpace(inv.String(acpClientFlag))
 	switch {
-	case r.Path == agentSpawn, r.Path == sessionNew, r.Path == spawn:
+	case r.Path == agentSpawn, r.Path == sessionNew, r.Path == sessionDelegate, r.Path == spawn:
 		r.ACPClient = acpID
 	case r.Provider == "":
 		r.Provider = acpID
@@ -600,7 +613,7 @@ func (r *Request) validSessionTargets() bool {
 	if r.Target == "" {
 		return true
 	}
-	if r.Path == spawn || r.Path == agentSpawn {
+	if r.Path == spawn || r.Path == agentSpawn || r.Path == sessionDelegate {
 		return validUUID(r.Target)
 	}
 	return validAgentRef(r.Target)
@@ -612,10 +625,7 @@ func (r *Request) validSettings() bool {
 			return false
 		}
 	}
-	if !r.validProviderOps() {
-		return false
-	}
-	if r.Clock != nil && (*r.Clock < 0 || r.Path == spawn && *r.Clock != 0 || IsSubmit(r.Path) && *r.Clock == 0) {
+	if !r.validProviderOps() || !r.validClock() {
 		return false
 	}
 	if r.ThinkingBudget != nil && *r.ThinkingBudget < 0 {
@@ -627,6 +637,19 @@ func (r *Request) validSettings() bool {
 	default:
 		return false
 	}
+}
+
+func (r *Request) validClock() bool {
+	if r.Clock == nil {
+		return true
+	}
+	if *r.Clock < 0 {
+		return false
+	}
+	if r.Path == spawn && *r.Clock != 0 {
+		return false
+	}
+	return *r.Clock != 0 || (!IsSubmit(r.Path) && r.Path != sessionSend)
 }
 
 func (r *Request) validProviderOps() bool {
@@ -706,11 +729,26 @@ func (r *Request) validSchedule() bool {
 		return err == nil && r.Cron == ""
 	case r.Cron != "":
 		// The scheduler resolves the time zone and calendar against the database clock.
-		fields := strings.Fields(r.Cron)
-		return len(fields) == 6 && strings.HasPrefix(fields[0], "CRON_TZ=") && fields[0] != "CRON_TZ="
+		normalized, ok := normalizeManagedCron(r.Cron)
+		if !ok {
+			return false
+		}
+		r.Cron = normalized
+		return true
 	case r.Path == scheduleUpdate:
 		return r.Description != "" || r.Message != "" || r.File != "" || r.Enabled != nil
 	default:
 		return r.Path != scheduleCreate
 	}
+}
+
+func normalizeManagedCron(raw string) (string, bool) {
+	fields := strings.Fields(raw)
+	if len(fields) == 5 && !strings.Contains(fields[0], "=") {
+		return "CRON_TZ=UTC " + strings.Join(fields, " "), true
+	}
+	if len(fields) == 6 && strings.HasPrefix(fields[0], "CRON_TZ=") && fields[0] != "CRON_TZ=" {
+		return strings.Join(fields, " "), true
+	}
+	return "", false
 }

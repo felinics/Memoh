@@ -159,8 +159,15 @@ func TestManagedSharedHelpProjection(t *testing.T) {
 			"memoh session status",
 			"memoh session history",
 			"memoh session config get",
+			"memoh session config set",
+			"memoh session usage",
+			"memoh session delegate",
+			"memoh session send",
+			"memoh session resume",
+			"memoh session compact",
 			"memoh session list [--parent",
 			"memoh session list --parent",
+			"memoh schedule create [--agent UUID] [--session UUID]",
 		} {
 			if strings.Contains(text, forbidden) {
 				t.Errorf("%s managed help must not advertise %q:\n%s", name, forbidden, text)

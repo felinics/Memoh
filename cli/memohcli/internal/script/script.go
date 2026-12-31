@@ -17,6 +17,7 @@ const (
 	maxFileInputBytes = 256 << 10
 	flagEnv           = "env"
 	flagWorkspace     = "workspace"
+	flagRun           = "run"
 	flagName          = "name"
 	flagFile          = "file"
 	flagBase          = "base"
@@ -62,11 +63,29 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		clikit.Unary("runs", "List recent executions for a workspace", execClient, workspacev1connect.ExecutionServiceClient.ListExecutions,
 			clikit.OptionalArgs("workspace_id"), clikit.Require("workspace_id"), readOnlyAuth),
 		clikit.Unary("details", "Inspect execution and process status", procClient, workspacev1connect.ProcessControlServiceClient.GetProcess,
-			clikit.OptionalArgs("workspace_id", "execution_id"), clikit.Require("workspace_id", "execution_id"), readOnlyAuth),
+			clikit.OptionalArgs("workspace_id", "execution_id"),
+			clikit.Prepare(func(_ context.Context, _ *clikit.Invocation, req *workspacev1.GetProcessRequest) error {
+				wsID, execID, err := resolveCompositeProcessFields(req.GetWorkspaceId(), req.GetExecutionId())
+				if err != nil {
+					return err
+				}
+				req.WorkspaceId, req.ExecutionId = wsID, execID
+				return nil
+			}),
+			clikit.Require("workspace_id", "execution_id"), readOnlyAuth),
 		readCommand(rt),
 		writeCommand(rt),
 		clikit.Unary("kill", "Terminate a running process", procClient, workspacev1connect.ProcessControlServiceClient.KillProcess,
-			clikit.OptionalArgs("workspace_id", "execution_id"), clikit.Require("workspace_id", "execution_id"), writeAuth),
+			clikit.OptionalArgs("workspace_id", "execution_id"),
+			clikit.Prepare(func(_ context.Context, _ *clikit.Invocation, req *workspacev1.KillProcessRequest) error {
+				wsID, execID, err := resolveCompositeProcessFields(req.GetWorkspaceId(), req.GetExecutionId())
+				if err != nil {
+					return err
+				}
+				req.WorkspaceId, req.ExecutionId = wsID, execID
+				return nil
+			}),
+			clikit.Require("workspace_id", "execution_id"), writeAuth),
 	)
 	return cmd
 }
@@ -139,17 +158,18 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "read",
 		Short: "Read output bytes from a running or recent execution",
+		Args:  []clikit.ArgSpec{{Name: "run-ref", Description: "Optional composite run reference (wks_...:exec_...)"}},
 		Flags: []clikit.FlagSpec{
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
-			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
+			{Name: flagRun, Type: clikit.FlagString, Description: "Execution ID (exec_...) or composite reference (wks_...:exec_...)"},
 			{Name: "offset", Type: clikit.FlagInt64, Description: "Starting byte offset"},
 			{Name: "limit", Type: clikit.FlagInt32, Default: strconv.Itoa(defaultReadLimit), Description: "Maximum bytes to read"},
 			{Name: flagFollow, Short: "f", Type: clikit.FlagBool, Description: "Stream JSON lines with byte offsets until exit and output drain; excludes --limit"},
 		},
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			workspaceID, err := resolveWorkspaceFlag(inv)
+			workspaceID, executionID, err := resolveReadTarget(inv)
 			if err != nil {
 				return err
 			}
@@ -163,7 +183,7 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 			client := workspacev1connect.NewProcessControlServiceClient(rpc.Conn())
 			req := &workspacev1.ReadOutputRequest{
 				WorkspaceId: workspaceID,
-				ExecutionId: strings.TrimSpace(inv.String("run")),
+				ExecutionId: executionID,
 				ByteOffset:  inv.Int64("offset"),
 				MaxBytes:    inv.Int32("limit"),
 			}
@@ -186,22 +206,25 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:  "write",
 		Short: "Send input bytes to a running execution or close its input",
-		Args:  []clikit.ArgSpec{{Name: "chars", Description: "Input text (or pass --file)"}},
+		Args: []clikit.ArgSpec{
+			{Name: "target-or-chars", Description: "Composite run reference (wks_...:exec_...) or input text when using --env/--run"},
+			{Name: "chars", Description: "Input text when using a composite run reference (or pass --file)"},
+		},
 		Flags: []clikit.FlagSpec{
 			{Name: flagEnv, Type: clikit.FlagString, Description: descWorkspaceID},
 			{Name: flagWorkspace, Type: clikit.FlagString, Description: descWorkspaceAli},
-			{Name: "run", Type: clikit.FlagString, Required: true, Description: "Execution ID (exec_...)"},
+			{Name: flagRun, Type: clikit.FlagString, Description: "Execution ID (exec_...) or composite reference (wks_...:exec_...)"},
 			{Name: flagFile, Type: clikit.FlagString, Description: "Read input bytes from a local file"},
 			{Name: flagEOF, Type: clikit.FlagBool, Description: "Send terminal EOF (Ctrl-D) after optional input; for a PTY only, interpretation depends on terminal mode"},
 			{Name: flagCloseStdin, Type: clikit.FlagBool, Description: "Close standard input after optional input so the program reads end of file; not available for a PTY"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			workspaceID, err := resolveWorkspaceFlag(inv)
+			workspaceID, executionID, charsArg, err := resolveWriteTargetAndChars(inv)
 			if err != nil {
 				return err
 			}
-			data, err := readWriteData(inv)
+			data, err := readWriteDataWithArg(inv, charsArg)
 			if err != nil {
 				return err
 			}
@@ -211,7 +234,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 			}
 			res, err := workspacev1connect.NewProcessControlServiceClient(rpc.Conn()).SendInput(ctx, &workspacev1.SendInputRequest{
 				WorkspaceId: workspaceID,
-				ExecutionId: strings.TrimSpace(inv.String("run")),
+				ExecutionId: executionID,
 				Data:        data,
 				CloseStdin:  inv.Bool(flagCloseStdin),
 			})
@@ -246,10 +269,18 @@ func readScriptBody(inv *clikit.Invocation) (string, error) {
 }
 
 func readWriteData(inv *clikit.Invocation) ([]byte, error) {
+	_, _, charsArg, err := resolveWriteTargetAndChars(inv)
+	if err != nil {
+		return nil, err
+	}
+	return readWriteDataWithArg(inv, charsArg)
+}
+
+func readWriteDataWithArg(inv *clikit.Invocation, charsArg string) ([]byte, error) {
 	if inv.Bool(flagEOF) && inv.Bool(flagCloseStdin) {
 		return nil, clikit.Usagef("pass either --eof for a PTY or --close-stdin for pipes, not both")
 	}
-	data, err := writePayload(inv)
+	data, err := writePayload(inv, charsArg)
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +298,8 @@ func readWriteData(inv *clikit.Invocation) ([]byte, error) {
 	return data, nil
 }
 
-func writePayload(inv *clikit.Invocation) ([]byte, error) {
-	hasArg := len(inv.Args) > 0 && inv.Args[0] != ""
+func writePayload(inv *clikit.Invocation, charsArg string) ([]byte, error) {
+	hasArg := charsArg != ""
 	hasFile := inv.FlagSet(flagFile)
 	if !hasArg && !hasFile && (inv.Bool(flagEOF) || inv.Bool(flagCloseStdin)) {
 		return nil, nil
@@ -277,7 +308,7 @@ func writePayload(inv *clikit.Invocation) ([]byte, error) {
 		return nil, clikit.Usagef("pass either input characters or --file")
 	}
 	if hasArg {
-		return []byte(inv.Args[0]), nil
+		return []byte(charsArg), nil
 	}
 	data, err := os.ReadFile(inv.String(flagFile))
 	if err != nil {
@@ -287,6 +318,135 @@ func writePayload(inv *clikit.Invocation) ([]byte, error) {
 		return nil, clikit.Usagef("--file is empty or exceeds maximum length")
 	}
 	return data, nil
+}
+
+func parseCompositeRunRef(raw string) (string, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	wsID, execID, ok := strings.Cut(trimmed, ":")
+	if !ok || strings.Contains(execID, ":") || strings.ContainsAny(trimmed, " \t\r\n") ||
+		!strings.HasPrefix(wsID, "wks_") || len(wsID) <= len("wks_") ||
+		!strings.HasPrefix(execID, "exec_") || len(execID) <= len("exec_") {
+		return "", "", clikit.Usagef("invalid composite run reference %q: expected <wks_...>:<exec_...>", raw)
+	}
+	return wsID, execID, nil
+}
+
+func resolveCompositeProcessFields(wsID, execID string) (string, string, error) {
+	wsHasColon := strings.Contains(wsID, ":")
+	execHasColon := strings.Contains(execID, ":")
+	if wsHasColon {
+		if execID != "" {
+			return "", "", clikit.Usagef("pass either <workspace_id>:<execution_id> or separate workspace and execution IDs, not both")
+		}
+		return parseCompositeRunRef(wsID)
+	}
+	if execHasColon {
+		if wsID != "" {
+			return "", "", clikit.Usagef("pass either <workspace_id>:<execution_id> or separate workspace and execution IDs, not both")
+		}
+		return parseCompositeRunRef(execID)
+	}
+	return wsID, execID, nil
+}
+
+func resolveReadTarget(inv *clikit.Invocation) (string, string, error) {
+	hasWS := inv.FlagSet(flagEnv) || inv.FlagSet(flagWorkspace)
+	hasRun := inv.FlagSet(flagRun)
+	if len(inv.Args) > 0 {
+		if hasWS || hasRun {
+			return "", "", clikit.Usagef("pass either <wks_...>:<exec_...> or (--env|--workspace) with --run, not both")
+		}
+		return parseCompositeRunRef(inv.Args[0])
+	}
+	if !hasWS && hasRun && strings.Contains(inv.String(flagRun), ":") {
+		return parseCompositeRunRef(inv.String(flagRun))
+	}
+	workspaceID, err := resolveWorkspaceFlag(inv)
+	if err != nil {
+		return "", "", err
+	}
+	executionID := strings.TrimSpace(inv.String(flagRun))
+	if executionID == "" {
+		return "", "", clikit.Usagef("--run is required (or pass <wks_...>:<exec_...>)")
+	}
+	if strings.Contains(executionID, ":") {
+		return "", "", clikit.Usagef("pass either <wks_...>:<exec_...> or (--env|--workspace) with --run, not both")
+	}
+	return workspaceID, executionID, nil
+}
+
+func resolveWriteTargetAndChars(inv *clikit.Invocation) (string, string, string, error) {
+	hasWS := inv.FlagSet(flagEnv) || inv.FlagSet(flagWorkspace)
+	hasRun := inv.FlagSet(flagRun)
+	switch {
+	case hasWS && hasRun:
+		return resolveWriteFlagTarget(inv)
+	case !hasWS && hasRun:
+		return resolveWriteCompositeRunFlag(inv)
+	case hasWS && !hasRun:
+		return "", "", "", clikit.Usagef("--run is required when --env or --workspace is specified")
+	default:
+		return resolveWritePositionalComposite(inv)
+	}
+}
+
+func resolveWriteFlagTarget(inv *clikit.Invocation) (string, string, string, error) {
+	wsID, err := resolveWorkspaceFlag(inv)
+	if err != nil {
+		return "", "", "", err
+	}
+	execID := strings.TrimSpace(inv.String(flagRun))
+	if execID == "" {
+		return "", "", "", clikit.Usagef("--run must not be empty")
+	}
+	if strings.Contains(execID, ":") {
+		return "", "", "", clikit.Usagef("pass either <wks_...>:<exec_...> or (--env|--workspace) with --run, not both")
+	}
+	chars, err := optionalSingleCharsArg(inv.Args)
+	if err != nil {
+		return "", "", "", err
+	}
+	return wsID, execID, chars, nil
+}
+
+func resolveWriteCompositeRunFlag(inv *clikit.Invocation) (string, string, string, error) {
+	if !strings.Contains(inv.String(flagRun), ":") {
+		return "", "", "", clikit.Usagef("either --env or --workspace is required, or pass <wks_...>:<exec_...>")
+	}
+	wsID, execID, err := parseCompositeRunRef(inv.String(flagRun))
+	if err != nil {
+		return "", "", "", err
+	}
+	chars, err := optionalSingleCharsArg(inv.Args)
+	if err != nil {
+		return "", "", "", err
+	}
+	return wsID, execID, chars, nil
+}
+
+func resolveWritePositionalComposite(inv *clikit.Invocation) (string, string, string, error) {
+	if len(inv.Args) == 0 {
+		return "", "", "", clikit.Usagef("pass <wks_...>:<exec_...> or (--env|--workspace) with --run")
+	}
+	wsID, execID, err := parseCompositeRunRef(inv.Args[0])
+	if err != nil {
+		return "", "", "", err
+	}
+	chars := ""
+	if len(inv.Args) == 2 {
+		chars = inv.Args[1]
+	}
+	return wsID, execID, chars, nil
+}
+
+func optionalSingleCharsArg(args []string) (string, error) {
+	if len(args) > 1 {
+		return "", clikit.Usagef("expected at most 1 argument(s), got %d", len(args))
+	}
+	if len(args) == 1 {
+		return args[0], nil
+	}
+	return "", nil
 }
 
 func resolveWorkspaceFlag(inv *clikit.Invocation) (string, error) {

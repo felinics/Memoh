@@ -247,3 +247,98 @@ func TestAgentSQLSynonymNormalizesToSessionSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedSessionAndScheduleCompatibility(t *testing.T) {
+	t.Parallel()
+	const (
+		sid = "asess_01jqq5keq0f00b72qj1z9ar44e"
+		acp = "llmp_01h455vb4pex5vsknk084sn02q"
+	)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want Request
+	}{
+		{
+			name: "session delegate child",
+			args: []string{"session", "delegate", "--name", "worker", "--message", "audit", "--message-id", message, "--acp-client", acp},
+			want: Request{Path: "agent spawn", Name: "worker", Label: "worker", Message: "audit", MessageID: message, ACPClient: acp},
+		},
+		{
+			name: "session send self",
+			args: []string{"session", "send", "self", "--message", "hello", "--message-id", message},
+			want: Request{Path: SessionSubmit, Message: "hello", MessageID: message},
+		},
+		{
+			name: "session send target",
+			args: []string{"session", "send", sid, "--message", "hello", "--message-id", message},
+			want: Request{Path: SessionSubmit, Target: sid, Message: "hello", MessageID: message},
+		},
+		{
+			name: "session resume target",
+			args: []string{"session", "resume", target, "--message-id", message},
+			want: Request{Path: "agent resume", Target: target, MessageID: message},
+		},
+		{
+			name: "session compact nil resume",
+			args: []string{"session", "compact", "self", "--message-id", message},
+			want: Request{Path: "agent compact", MessageID: message},
+		},
+		{
+			name: "session compact explicit resume",
+			args: []string{"session", "compact", target, "--resume=false", "--message-id", message},
+			want: Request{Path: "agent compact", Target: target, Resume: new(false), MessageID: message},
+		},
+		{
+			name: "session config set acp-client nil resume",
+			args: []string{"session", "config", "set", target, "--acp-client", acp, "--model", "m1", "--message-id", message},
+			want: Request{Path: "agent config set", Target: target, Provider: acp, Model: "m1", MessageID: message},
+		},
+		{
+			name: "session usage target",
+			args: []string{"session", "usage", sid, "--from", "1", "--to", "5"},
+			want: Request{Path: "agent usage", Target: sid, From: new(int64(1)), To: new(int64(5))},
+		},
+		{
+			name: "schedule create 5-field UTC cron and --session",
+			args: []string{"schedule", "create", "--session", target, "--description", "daily", "--message", "run", "--cron", "0 9 * * 1-5", "--message-id", message},
+			want: Request{Path: "schedule create", Target: target, Description: "daily", Message: "run", Cron: "CRON_TZ=UTC 0 9 * * 1-5", MessageID: message},
+		},
+		{
+			name: "schedule update 5-field UTC cron and --session",
+			args: []string{"schedule", "update", schedule, "--session", target, "--cron", "*/15 * * * *", "--message-id", message},
+			want: Request{Path: "schedule update", ScheduleID: schedule, Target: target, Cron: "CRON_TZ=UTC */15 * * * *", MessageID: message},
+		},
+		{
+			name: "schedule delete --session",
+			args: []string{"schedule", "delete", schedule, "--session", target, "--message-id", message},
+			want: Request{Path: "schedule delete", ScheduleID: schedule, Target: target, MessageID: message},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Parse(t.Context(), tc.args)
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Parse(%v) = (%+v, %v), want %+v", tc.args, got, err, tc.want)
+			}
+		})
+	}
+
+	for _, bad := range [][]string{
+		{"session", "delegate", "--message", "missing name"},
+		{"session", "delegate", "--root", "--name", "w", "--message", "hi"},
+		{"session", "send", "--message", "missing target"},
+		{"session", "send", "self", "--file", "a.png"},
+		{"session", "send", "self", "--media", "a.png"},
+		{"session", "send", "self", "--message", "hi", "--expected-turn-clock", "0"},
+		{"session", "resume"},
+		{"session", "compact"},
+		{"session", "config", "set", "--model", "m"},
+		{"schedule", "create", "--agent", target, "--session", target, "--description", "d", "--message", "m", "--delay-seconds", "60"},
+		{"schedule", "create", "--description", "d", "--message", "m", "--cron", "CRON_TZ=UTC 0 9 * *"},
+		{"schedule", "create", "--description", "d", "--message", "m", "--cron", "0 9 * *"},
+	} {
+		if got, err := Parse(t.Context(), bad); !errors.Is(err, errInvalid) || !reflect.DeepEqual(got, Request{}) {
+			t.Fatalf("expected invalid %v to fail, got (%+v, %v)", bad, got, err)
+		}
+	}
+}

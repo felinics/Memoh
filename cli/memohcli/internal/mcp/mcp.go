@@ -36,9 +36,12 @@ var validMountableMCPServerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0
 
 var reservedMCPToolNames = map[string]bool{
 	"acp": true, "agent": true, "ask": true, "auth": true, "call": true,
-	"config": true, "daemon": true, "event": true, helpCommand: true, "inspect": true,
-	"launcher": true, listCommand: true, "mcp": true, "provider": true, "schedule": true,
-	"script": true, "session": true, toolCommand: true,
+	"completion": true, "config": true, "daemon": true, "environment": true, "event": true,
+	helpCommand: true, "inbox": true, "inspect": true, "launcher": true, listCommand: true,
+	"login": true, "logout": true, "mcp": true, "profile": true, "provider": true,
+	"schedule": true, "schema": true, "script": true, "session": true, "setup": true,
+	"site": true, "team": true, "team-key": true, "terminal": true, "token": true,
+	toolCommand: true, "unpair": true, "version": true, "workspace": true,
 }
 
 func isMountableMCPServerName(name string) bool {
@@ -352,7 +355,7 @@ func NewToolCommand(app *clikit.App, rt *runtime.Runtime) *clikit.Command {
 		HelpArgs: inspect,
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
 			if len(inv.Args) == 0 {
-				return app.Execute(ctx, []string{helpCommand, toolCommand})
+				return inv.ExecuteHelp(ctx, []string{toolCommand})
 			}
 			server := strings.TrimSpace(inv.Args[0])
 			if len(inv.Args) == 1 || inv.Args[1] == helpCommand {
@@ -372,7 +375,7 @@ func NewToolCommand(app *clikit.App, rt *runtime.Runtime) *clikit.Command {
 				if len(inv.Args) >= 1 && app.Root.Find(inv.Args[0]) == nil && isMountableMCPServerName(inv.Args[0]) {
 					return inspect(ctx, inv)
 				}
-				return app.Execute(ctx, append([]string{helpCommand}, inv.Args...))
+				return inv.ExecuteHelp(ctx, inv.Args)
 			},
 		},
 		&clikit.Command{
@@ -409,32 +412,83 @@ func newToolListCommand(app *clikit.App, rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:        listCommand,
 		Short:       "List available top-level command groups and enabled MCP servers",
-		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
+		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			names := make([]string, 0, len(app.Root.Subcommands))
-			for _, sub := range app.Root.Subcommands {
-				if !sub.Hidden {
-					names = append(names, sub.Name)
-				}
+			if app.Discover != nil {
+				return runDiscoveredToolList(ctx, app, inv)
 			}
-			// Best-effort: include enabled mountable MCP server names when authenticated.
-			if client, err := newClient(ctx, rt, inv); err == nil {
-				enabled := true
-				if resp, listErr := client.ListMcpServers(ctx, &agentsessionv1.ListMcpServersRequest{Enabled: &enabled}); listErr == nil {
-					for _, srv := range resp.GetItems() {
-						if isMountableMCPServerName(srv.GetName()) && !slices.Contains(names, srv.GetName()) {
-							names = append(names, srv.GetName())
-						}
-					}
-				}
-			}
-			slices.Sort(names)
-			return inv.Print(clikit.Result{
-				Data: names,
-				View: clikit.Message(strings.Join(names, "\n")),
-			})
+			return runDirectToolList(ctx, app, rt, inv)
 		},
 	}
+}
+
+func runDiscoveredToolList(ctx context.Context, app *clikit.App, inv *clikit.Invocation) error {
+	res, err := app.DiscoverCatalog(ctx, inv, nil)
+	if err != nil || res.State != clikit.DiscoveryStateOK {
+		return clikit.DiscoveryError(res, err)
+	}
+	names := make([]string, 0, len(res.Entries))
+	seen := make(map[string]struct{}, len(res.Entries))
+	addName := func(raw string) {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	for _, entry := range res.Entries {
+		switch entry.Kind {
+		case "mcp_server":
+			if len(entry.Path) >= 2 && entry.Path[0] == toolCommand {
+				addName(entry.Path[1])
+			} else if len(entry.Path) > 0 {
+				addName(entry.Path[len(entry.Path)-1])
+			}
+		case "leaf":
+			if len(entry.Path) > 0 {
+				addName(entry.Path[0])
+			} else {
+				addName(entry.Group)
+			}
+		}
+	}
+	slices.Sort(names)
+	return inv.Print(clikit.Result{
+		Data: names,
+		View: clikit.Message(strings.Join(names, "\n")),
+	})
+}
+
+func runDirectToolList(ctx context.Context, app *clikit.App, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	client, err := newClient(ctx, rt, inv)
+	if err != nil {
+		return err
+	}
+	enabled := true
+	resp, err := client.ListMcpServers(ctx, &agentsessionv1.ListMcpServersRequest{Enabled: &enabled})
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(app.Root.Subcommands)+len(resp.GetItems()))
+	for _, sub := range app.Root.Subcommands {
+		if !sub.Hidden {
+			names = append(names, sub.Name)
+		}
+	}
+	for _, srv := range resp.GetItems() {
+		if isMountableMCPServerName(srv.GetName()) && !slices.Contains(names, srv.GetName()) {
+			names = append(names, srv.GetName())
+		}
+	}
+	slices.Sort(names)
+	return inv.Print(clikit.Result{
+		Data: names,
+		View: clikit.Message(strings.Join(names, "\n")),
+	})
 }
 
 func runSetEnabled(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, enabled bool) error {

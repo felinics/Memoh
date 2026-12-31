@@ -44,7 +44,7 @@ type connectOptions struct {
 	forSetup bool
 }
 
-// NewCommand builds the environment command group (aliased as workspace).
+// NewCommand builds the workspace command group (aliased as environment).
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	wsClient := func(ctx context.Context, inv *clikit.Invocation) (workspacev1connect.WorkspaceServiceClient, error) {
 		rpc, err := rt.RPC(ctx, inv, true)
@@ -58,9 +58,9 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	destructiveAuth := clikit.Annotate(clikit.Annotations{Destructive: true, RequiresAuth: true})
 
 	cmd := &clikit.Command{
-		Name:    "environment",
-		Aliases: []string{"workspace"},
-		Short:   "Manage connected team environments and workspaces",
+		Name:    "workspace",
+		Aliases: []string{"environment"},
+		Short:   "Manage connected workspaces and environments",
 	}
 	cmd.Add(
 		clikit.Unary("list", "List your private and team-shared workspaces", wsClient, workspacev1connect.WorkspaceServiceClient.ListWorkspaces, readOnlyAuth,
@@ -104,11 +104,11 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 			scopeFlag(),
 		},
 		Examples: []string{
-			runtime.AppName + " environment connect",
 			runtime.AppName + " workspace connect",
-			runtime.AppName + " environment connect --name my-laptop --workdir /path/to/repo --scope user",
-			runtime.AppName + " environment connect --name build-box --scope tenant",
-			runtime.AppName + " environment connect --json",
+			runtime.AppName + " environment connect",
+			runtime.AppName + " workspace connect --name my-laptop --workdir /path/to/repo --scope user",
+			runtime.AppName + " workspace connect --name build-box --scope tenant",
+			runtime.AppName + " workspace connect --json",
 			"memoh workspace connect --for-setup --server https://example.com | memoh setup --server https://example.com",
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},

@@ -34,6 +34,7 @@ const (
 	cliGroupACP         = "acp"
 	cliGroupMCP         = "mcp"
 	cliGroupEnvironment = "environment"
+	cliGroupWorkspace   = "workspace"
 	cliGroupScript      = "script"
 	cliGroupTool        = "tool"
 	cliGroupTeam        = "team"
@@ -41,6 +42,8 @@ const (
 	cliGroupTeamKey     = "team-key"
 	cliGroupInbox       = "inbox"
 	cliGroupSite        = "site"
+
+	clientSurfaceCustomerCLIV2 = "customer_cli_v2"
 
 	featureMultiTenant   = "iam.multi_tenant"
 	featureWorkspace     = "workspace"
@@ -54,6 +57,11 @@ const (
 	subCmdRemove        = "remove"
 	subCmdAdd           = "add"
 	subCmdSpawn         = "spawn"
+	subCmdDelegate      = "delegate"
+	subCmdSend          = "send"
+	subCmdResume        = "resume"
+	subCmdCompact       = "compact"
+	subCmdUsage         = "usage"
 	subCmdStatus        = "status"
 	subCmdRead          = "read"
 	subCmdRename        = "rename"
@@ -62,16 +70,30 @@ const (
 	subCmdConfig        = "config"
 	subCmdClient        = "client"
 	subCmdInvite        = "invite"
+	subCmdCall          = "call"
+	subCmdHelp          = "help"
+	subCmdInspect       = "inspect"
 )
 
 var (
 	mountableMCPNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 	reservedMCPServerNames = map[string]bool{
-		"acp": true, "agent": true, "ask": true, "auth": true, "call": true,
-		subCmdConfig: true, "daemon": true, "event": true, "help": true, "inspect": true,
-		"launcher": true, subCmdList: true, "mcp": true, "provider": true, "schedule": true,
-		"script": true, "session": true, "tool": true,
+		"acp": true, "agent": true, "ask": true, "auth": true, subCmdCall: true,
+		"completion": true, subCmdConfig: true, "daemon": true, cliGroupEnvironment: true,
+		"event": true, subCmdHelp: true, cliGroupInbox: true, subCmdInspect: true, "launcher": true,
+		subCmdList: true, "login": true, "logout": true, "mcp": true, "profile": true,
+		"provider": true, "schedule": true, "schema": true, "script": true, "session": true,
+		"setup": true, cliGroupSite: true, cliGroupTeam: true, cliGroupTeamKey: true,
+		"terminal": true, cliGroupToken: true, cliGroupTool: true, "unpair": true,
+		"version": true, cliGroupWorkspace: true,
+	}
+
+	reservedNestedToolSubcommands = map[string]bool{
+		subCmdCall:    true,
+		subCmdHelp:    true,
+		subCmdInspect: true,
+		subCmdList:    true,
 	}
 
 	cliAgentSpecs = []cliCommandSpec{
@@ -273,6 +295,7 @@ var (
 			group:      cliGroupSession,
 			summary:    "Rename a conversation",
 			forms:      []string{"memoh session rename --agent ID --name TEXT"},
+			formsV2:    []string{"memoh session rename (<uuid> | --agent ID) --name TEXT"},
 			detail:     "Updates the display title of a conversation.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceRenameConversationProcedure},
 		},
@@ -281,6 +304,7 @@ var (
 			group:      cliGroupSession,
 			summary:    "Archive a conversation",
 			forms:      []string{"memoh session archive --agent ID"},
+			formsV2:    []string{"memoh session archive (<uuid> | --agent ID)"},
 			detail:     "Archives a conversation so it is excluded from default listings.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceSetConversationArchivedProcedure},
 		},
@@ -289,6 +313,7 @@ var (
 			group:      cliGroupSession,
 			summary:    "Restore an archived conversation",
 			forms:      []string{"memoh session unarchive --agent ID"},
+			formsV2:    []string{"memoh session unarchive (<uuid> | --agent ID)"},
 			detail:     "Restores a previously archived conversation to active listings.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceSetConversationArchivedProcedure},
 		},
@@ -299,6 +324,42 @@ var (
 			forms:      []string{"memoh session delete --agent ID"},
 			detail:     "Permanently deletes a conversation and its persisted records.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceDeleteConversationProcedure},
+		},
+		{
+			path:       []string{cliGroupSession, subCmdDelegate},
+			group:      cliGroupSession,
+			summary:    "Spawn a direct child subagent under a parent conversation",
+			forms:      []string{"memoh session delegate --parent ID --name NAME (--message TEXT | --file PATH) [--role ROLE] [--agent ID] [--message-id ID] [--provider ID | --acp-client ID] [--model MODEL] [--acp-config KEY=VALUE]... [--reasoning-effort LEVEL] [--service-tier TIER] [--workspace ID] [--workdir DIR]"},
+			detail:     "Creates and starts a direct child subagent conversation with an initial delegated prompt.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSpawnSubagentProcedure},
+			v2Only:     true,
+		},
+		{
+			path:       []string{cliGroupSession, subCmdSend},
+			group:      cliGroupSession,
+			summary:    "Send a text message to an existing conversation",
+			forms:      []string{"memoh session send <uuid> (--message TEXT | --file PATH) [--message-id ID] [--expected-turn-clock N]"},
+			detail:     "Appends a new text user message to an existing conversation and triggers inference.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
+			v2Only:     true,
+		},
+		{
+			path:       []string{cliGroupSession, subCmdResume},
+			group:      cliGroupSession,
+			summary:    "Resume a paused conversation",
+			forms:      []string{"memoh session resume <uuid> [--message-id ID] [--expected-turn-clock N]"},
+			detail:     "Resumes inference on a paused conversation.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
+			v2Only:     true,
+		},
+		{
+			path:       []string{cliGroupSession, subCmdCompact},
+			group:      cliGroupSession,
+			summary:    "Compact conversation history",
+			forms:      []string{"memoh session compact <uuid> [--message-id ID] [--expected-turn-clock N] [--resume true|false]"},
+			detail:     "Requests context compaction for a conversation.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
+			v2Only:     true,
 		},
 		{
 			path:       []string{cliGroupSession, subCmdStatus},
@@ -320,12 +381,30 @@ var (
 			},
 		},
 		{
+			path:       []string{cliGroupSession, subCmdUsage},
+			group:      cliGroupSession,
+			summary:    "Show aggregated token usage for a conversation",
+			forms:      []string{"memoh session usage <uuid> [--revert-clock N] [--from INDEX] [--to INDEX]"},
+			detail:     "Aggregates request count and input, output, cached, reasoning, and total tokens for a conversation range.",
+			procedures: []string{agentsessionv1connect.AgentObservationServiceGetConversationUsageProcedure},
+			v2Only:     true,
+		},
+		{
 			path:       []string{cliGroupSession, subCmdConfig, subCmdGet},
 			group:      cliGroupSession,
 			summary:    "Show current conversation model settings",
 			forms:      []string{"memoh session config get <uuid> [--command-id ID] [--revert-clock N]"},
 			detail:     "Displays active model and workspace settings for a conversation UUID.",
 			procedures: []string{agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure},
+		},
+		{
+			path:       []string{cliGroupSession, subCmdConfig, "set"},
+			group:      cliGroupSession,
+			summary:    "Update conversation model settings",
+			forms:      []string{"memoh session config set <uuid> [--message-id ID] [--expected-turn-clock N] [--resume true|false] [--provider ID | --acp-client ID] [--model MODEL] [--acp-config KEY=VALUE]... [--replace-acp-config] [--reasoning-effort LEVEL] [--thinking-budget-tokens N] [--service-tier TIER] [--workspace ID] [--workdir DIR] [--clear-workspace]"},
+			detail:     "Updates provider, model, reasoning, or workspace configuration on a conversation.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
+			v2Only:     true,
 		},
 	}
 
@@ -335,6 +414,7 @@ var (
 			group:      cliGroupAsk,
 			summary:    "List pending questions for a conversation",
 			forms:      []string{"memoh ask list --agent ID"},
+			formsV2:    []string{"memoh ask list (--agent ID | --session ID)"},
 			detail:     "Lists pending user-question forms awaiting answers on a conversation.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceGetConversationProcedure},
 		},
@@ -343,6 +423,7 @@ var (
 			group:      cliGroupAsk,
 			summary:    "Submit answers to a pending ask form",
 			forms:      []string{"memoh ask answer <ask-id> --agent ID (--answers JSON | --file PATH) [--message-id ID] [--expected-turn-clock N] [--expected-revert-clock N]"},
+			formsV2:    []string{"memoh ask answer (<ask-id> (--agent ID | --session ID) | <uuid>:<ask-id>) (--answers JSON | --file PATH) [--message-id ID] [--expected-turn-clock N] [--expected-revert-clock N]"},
 			detail:     "Submits structured JSON answers for a pending ask form on a conversation.",
 			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
 		},
@@ -358,7 +439,7 @@ var (
 			path:       []string{cliGroupSchedule, subCmdList},
 			group:      cliGroupSchedule,
 			summary:    "List active schedules",
-			forms:      []string{"memoh schedule list [--conversation-id ID] [--include-disabled] [--page-size N] [--page-token TOKEN]"},
+			forms:      []string{"memoh schedule list [--all] [--page-size N] [--page-token TOKEN]"},
 			detail:     "Lists scheduled prompts configured in the active team.",
 			procedures: []string{agentsessionv1connect.AgentScheduleServiceListSchedulesProcedure},
 		},
@@ -367,6 +448,7 @@ var (
 			group:      cliGroupSchedule,
 			summary:    "Create a scheduled prompt for a conversation",
 			forms:      []string{"memoh schedule create --agent ID --description TEXT (--message TEXT | --file PATH) (--delay-seconds N | --at INSTANT | --cron EXPR) [--request-id ID]"},
+			formsV2:    []string{"memoh schedule create (--agent ID | --session ID) --description TEXT (--message TEXT | --file PATH) (--delay-seconds N | --at INSTANT | --cron EXPR) [--request-id ID]"},
 			detail:     "Creates a one-shot or recurring cron schedule targeting a conversation.",
 			procedures: []string{agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure},
 		},
@@ -375,6 +457,7 @@ var (
 			group:      cliGroupSchedule,
 			summary:    "Update an existing schedule",
 			forms:      []string{"memoh schedule update <schedule-id> --agent ID [--description TEXT] [--message TEXT | --file PATH] [--enabled true|false] [--delay-seconds N | --at INSTANT | --cron EXPR] [--request-id ID]"},
+			formsV2:    []string{"memoh schedule update <schedule-id> (--agent ID | --session ID) [--description TEXT] [--message TEXT | --file PATH] [--enabled true|false] [--delay-seconds N | --at INSTANT | --cron EXPR] [--request-id ID]"},
 			detail:     "Updates description, payload, enabled state, or trigger for an existing schedule.",
 			procedures: []string{agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure},
 		},
@@ -383,6 +466,7 @@ var (
 			group:      cliGroupSchedule,
 			summary:    "Delete an existing schedule",
 			forms:      []string{"memoh schedule delete <schedule-id> --agent ID [--request-id ID]"},
+			formsV2:    []string{"memoh schedule delete <schedule-id> (--agent ID | --session ID) [--request-id ID]"},
 			detail:     "Deletes a scheduled prompt from a conversation.",
 			procedures: []string{agentsessionv1connect.AgentScheduleServiceChangeScheduleProcedure},
 		},
@@ -748,6 +832,7 @@ var (
 			group:            cliGroupScript,
 			summary:          "Inspect execution and process status",
 			forms:            []string{"memoh script details <workspace_id> <execution_id>"},
+			formsV2:          []string{"memoh script details (<workspace_id> <execution_id> | <workspace_id>:<execution_id>)"},
 			detail:           "Displays live or historical process execution status and exit metadata.",
 			procedures:       []string{workspacev1connect.ProcessControlServiceGetProcessProcedure},
 			requiredFeatures: []string{featureWorkspace},
@@ -757,6 +842,7 @@ var (
 			group:            cliGroupScript,
 			summary:          "Read output bytes from a running or recent execution",
 			forms:            []string{"memoh script read (--env WKS | --workspace WKS) --run EXEC [--offset BYTES] [--limit BYTES | --follow]"},
+			formsV2:          []string{"memoh script read (<workspace_id>:<execution_id> | (--env WKS | --workspace WKS) --run EXEC) [--offset BYTES] [--limit BYTES | --follow]"},
 			detail:           "Reads output bytes from an execution starting at --offset, or streams JSON lines with --follow.",
 			procedures:       []string{workspacev1connect.ProcessControlServiceReadOutputProcedure},
 			requiredFeatures: []string{featureWorkspace},
@@ -766,6 +852,7 @@ var (
 			group:            cliGroupScript,
 			summary:          "Send input bytes to a running execution or close its input",
 			forms:            []string{"memoh script write (--env WKS | --workspace WKS) --run EXEC ([<chars> | --file PATH] [--eof | --close-stdin])"},
+			formsV2:          []string{"memoh script write (<workspace_id>:<execution_id> | (--env WKS | --workspace WKS) --run EXEC) ([<chars> | --file PATH] [--eof | --close-stdin])"},
 			detail:           "Writes input bytes to a running execution and optionally sends PTY EOF or closes pipe stdin.",
 			procedures:       []string{workspacev1connect.ProcessControlServiceSendInputProcedure},
 			requiredFeatures: []string{featureWorkspace},
@@ -775,6 +862,7 @@ var (
 			group:            cliGroupScript,
 			summary:          "Terminate a running process",
 			forms:            []string{"memoh script kill <workspace_id> <execution_id>"},
+			formsV2:          []string{"memoh script kill (<workspace_id> <execution_id> | <workspace_id>:<execution_id>)"},
 			detail:           "Terminates a running execution on the target workspace.",
 			procedures:       []string{workspacev1connect.ProcessControlServiceKillProcessProcedure},
 			requiredFeatures: []string{featureWorkspace},
@@ -791,7 +879,7 @@ var (
 			procedures: []string{agentsessionv1connect.McpServiceListMcpServersProcedure},
 		},
 		{
-			path:       []string{cliGroupTool, "help"},
+			path:       []string{cliGroupTool, subCmdHelp},
 			group:      cliGroupTool,
 			summary:    "Show usage for a command group",
 			forms:      []string{"memoh tool help [command...]"},
@@ -799,7 +887,7 @@ var (
 			procedures: []string{agentsessionv1connect.McpServiceListMcpServersProcedure},
 		},
 		{
-			path:       []string{cliGroupTool, "inspect"},
+			path:       []string{cliGroupTool, subCmdInspect},
 			group:      cliGroupTool,
 			summary:    "Inspect discovered tools or a tool schema on an MCP server",
 			forms:      []string{"memoh tool inspect <server> [tool] [--scope user|tenant]"},
@@ -807,7 +895,7 @@ var (
 			procedures: []string{agentsessionv1connect.McpServiceGetMcpServerProcedure},
 		},
 		{
-			path:       []string{cliGroupTool, "call"},
+			path:       []string{cliGroupTool, subCmdCall},
 			group:      cliGroupTool,
 			summary:    "Invoke an MCP tool on demand",
 			forms:      []string{"memoh tool call <server> <tool> [--args JSON | --file PATH] [--scope user|tenant]"},
@@ -1115,8 +1203,12 @@ var (
 	}
 )
 
+type procedureRuleLookup interface {
+	RuleForProcedure(procedure string) (rpckit.MethodRule, bool)
+}
+
 type cliCatalogDeps struct {
-	publicReg *rpckit.ServiceRegistrar
+	publicReg procedureRuleLookup
 	features  []string
 	mcpSvc    mcppub.Service
 }
@@ -1126,16 +1218,22 @@ type cliCommandSpec struct {
 	group             string
 	summary           string
 	forms             []string
+	formsV2           []string
 	detail            string
 	procedures        []string
 	requireUserActor  bool
 	requirePerms      []authctx.Permission
 	requireUserOrPerm authctx.Permission
 	requiredFeatures  []string
+	v2Only            bool
 }
 
+// cliCatalogResolver projects only procedures registered on publicReg and authorized for the caller.
+// On split RoleBusinessAPI hosts where connector-hosted customer procedures (such as ProcessControlService
+// and McpService) are not mounted and no trusted connector routing signal is present, this resolver stays
+// fail-closed and omits unmounted procedures instead of fabricating routes.
 type cliCatalogResolver struct {
-	publicReg *rpckit.ServiceRegistrar
+	publicReg procedureRuleLookup
 	features  map[string]struct{}
 	mcpSvc    mcppub.Service
 	specs     []cliCommandSpec
@@ -1172,22 +1270,27 @@ func (r *cliCatalogResolver) resolve(
 		)
 	}
 
-	prefix := normalizeCliCatalogPath(req.Path)
+	supportsV2 := slices.Contains(req.ClientSurfaces, clientSurfaceCustomerCLIV2)
+	prefix := normalizeCliCatalogPath(req.Path, supportsV2)
 	entries := make([]sitepub.CliCatalogEntry, 0, len(r.specs))
 	for _, spec := range r.specs {
-		if !matchesPathPrefix(spec.path, prefix) {
+		if spec.v2Only && !supportsV2 {
+			continue
+		}
+		projected := projectSpecForSurface(spec, supportsV2)
+		if !matchesPathPrefix(projected.path, prefix) {
 			continue
 		}
 		if !r.isCommandAuthorized(ctx, ac, spec) {
 			continue
 		}
 		entries = append(entries, sitepub.CliCatalogEntry{
-			Path:    slices.Clone(spec.path),
-			Group:   spec.group,
+			Path:    slices.Clone(projected.path),
+			Group:   projected.group,
 			Kind:    sitepub.CliCommandKindLeaf,
-			Summary: spec.summary,
-			Forms:   slices.Clone(spec.forms),
-			Detail:  spec.detail,
+			Summary: projected.summary,
+			Forms:   slices.Clone(projected.forms),
+			Detail:  projected.detail,
 		})
 	}
 
@@ -1251,22 +1354,32 @@ func (r *cliCatalogResolver) resolveDynamicMCPEntries(
 	if !canAuthorizeProcedure(ctx, r.publicReg, agentsessionv1connect.McpServiceListMcpServersProcedure) {
 		return nil, nil
 	}
+	canCall := canAuthorizeProcedure(ctx, r.publicReg, agentsessionv1connect.McpServiceCallMcpToolProcedure)
+	canInspect := canAuthorizeProcedure(ctx, r.publicReg, agentsessionv1connect.McpServiceGetMcpServerProcedure)
+	if !canCall && !canInspect {
+		return nil, nil
+	}
 	actor := mcpCatalogActor(ac)
+	// List both enabled and disabled visible servers so a disabled personal server shadows
+	// a same-named tenant server consistently with case-insensitive execution resolution.
 	servers, err := r.mcpSvc.ListServers(ctx, mcppub.ListParams{
-		Actor:   actor,
-		Enabled: new(true),
+		Actor: actor,
 	})
 	if err != nil {
 		return nil, err
 	}
-	mountable := selectMountableMCPServers(servers)
-	if len(mountable) == 0 {
+	if len(prefix) <= 1 {
+		mountable := selectDynamicMCPServers(servers, isMountableMCPServerName)
+		if len(mountable) == 0 {
+			return nil, nil
+		}
+		return buildMCPServerCatalogEntries(mountable, canCall), nil
+	}
+	nested := selectDynamicMCPServers(servers, isNestedMCPServerName)
+	if len(nested) == 0 {
 		return nil, nil
 	}
-	if len(prefix) <= 1 {
-		return buildMCPServerCatalogEntries(mountable), nil
-	}
-	return r.resolveTargetedMCPEntries(ctx, actor, mountable, prefix)
+	return r.resolveTargetedMCPEntries(ctx, actor, nested, prefix, canCall, canInspect)
 }
 
 func (r *cliCatalogResolver) resolveTargetedMCPEntries(
@@ -1274,15 +1387,17 @@ func (r *cliCatalogResolver) resolveTargetedMCPEntries(
 	actor mcppub.Actor,
 	mountable []mcppub.Server,
 	prefix []string,
+	canCall bool,
+	canInspect bool,
 ) ([]sitepub.CliCatalogEntry, error) {
 	targetServerName := prefix[1]
 	srv, found := findMountableMCPServer(mountable, targetServerName)
 	if !found {
 		return nil, nil
 	}
-	if !canAuthorizeProcedure(ctx, r.publicReg, agentsessionv1connect.McpServiceGetMcpServerProcedure) {
+	if !canInspect {
 		if len(prefix) == 2 {
-			return []sitepub.CliCatalogEntry{buildMCPServerEntry(srv)}, nil
+			return []sitepub.CliCatalogEntry{buildMCPServerEntry(srv, canCall)}, nil
 		}
 		return nil, nil
 	}
@@ -1293,11 +1408,11 @@ func (r *cliCatalogResolver) resolveTargetedMCPEntries(
 		}
 		return nil, err
 	}
-	return buildTargetedMCPCatalogEntries(detail, prefix), nil
+	return buildTargetedMCPCatalogEntries(detail, prefix, canCall), nil
 }
 
 func buildSiteCliCatalogResolver(
-	publicReg *rpckit.ServiceRegistrar,
+	publicReg procedureRuleLookup,
 	features []string,
 	mcpSvc mcppub.Service,
 ) func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error) {
@@ -1309,7 +1424,7 @@ func buildSiteCliCatalogResolver(
 	return resolver.resolve
 }
 
-func canAuthorizeProcedure(ctx context.Context, reg *rpckit.ServiceRegistrar, proc string) bool {
+func canAuthorizeProcedure(ctx context.Context, reg procedureRuleLookup, proc string) bool {
 	if reg == nil {
 		return false
 	}
@@ -1358,25 +1473,42 @@ func isMountableMCPServerName(name string) bool {
 	return !reservedMCPServerNames[strings.ToLower(trimmed)]
 }
 
-func selectMountableMCPServers(servers []mcppub.Server) []mcppub.Server {
-	byName := make(map[string]mcppub.Server, len(servers))
+func isNestedMCPServerName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || !mountableMCPNameRE.MatchString(trimmed) {
+		return false
+	}
+	return !reservedNestedToolSubcommands[strings.ToLower(trimmed)]
+}
+
+// selectDynamicMCPServers mirrors execution-time case-insensitive name resolution:
+// a personal server always shadows a tenant server of the same case-insensitive name,
+// even when disabled, so disabled personal entries never project an unaddressable tenant server.
+func selectDynamicMCPServers(servers []mcppub.Server, allowName func(string) bool) []mcppub.Server {
+	winnerByKey := make(map[string]mcppub.Server, len(servers))
 	for _, srv := range servers {
-		if !srv.Enabled || !isMountableMCPServerName(srv.Name) {
+		if !allowName(srv.Name) {
 			continue
 		}
-		prev, exists := byName[srv.Name]
+		key := strings.ToLower(strings.TrimSpace(srv.Name))
+		prev, exists := winnerByKey[key]
 		if !exists || (prev.OwnerScope != mcppub.OwnerScopeUser && srv.OwnerScope == mcppub.OwnerScopeUser) {
-			byName[srv.Name] = srv
+			winnerByKey[key] = srv
 		}
 	}
-	if len(byName) == 0 {
+	out := make([]mcppub.Server, 0, len(winnerByKey))
+	for _, srv := range winnerByKey {
+		if srv.Enabled {
+			out = append(out, srv)
+		}
+	}
+	if len(out) == 0 {
 		return nil
 	}
-	out := make([]mcppub.Server, 0, len(byName))
-	for _, srv := range byName {
-		out = append(out, srv)
-	}
 	slices.SortFunc(out, func(a, b mcppub.Server) int {
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
 		return strings.Compare(a.Name, b.Name)
 	})
 	return out
@@ -1384,22 +1516,22 @@ func selectMountableMCPServers(servers []mcppub.Server) []mcppub.Server {
 
 func findMountableMCPServer(servers []mcppub.Server, name string) (mcppub.Server, bool) {
 	for _, srv := range servers {
-		if srv.Name == name {
+		if strings.EqualFold(srv.Name, name) {
 			return srv, true
 		}
 	}
 	return mcppub.Server{}, false
 }
 
-func buildMCPServerCatalogEntries(servers []mcppub.Server) []sitepub.CliCatalogEntry {
+func buildMCPServerCatalogEntries(servers []mcppub.Server, canCall bool) []sitepub.CliCatalogEntry {
 	out := make([]sitepub.CliCatalogEntry, 0, len(servers))
 	for _, srv := range servers {
-		out = append(out, buildMCPServerEntry(srv))
+		out = append(out, buildMCPServerEntry(srv, canCall))
 	}
 	return out
 }
 
-func buildMCPServerEntry(srv mcppub.Server) sitepub.CliCatalogEntry {
+func buildMCPServerEntry(srv mcppub.Server, canCall bool) sitepub.CliCatalogEntry {
 	summary := firstNonEmptyLine(srv.Description)
 	if summary == "" {
 		summary = "Dynamic MCP server"
@@ -1411,17 +1543,21 @@ func buildMCPServerEntry(srv mcppub.Server) sitepub.CliCatalogEntry {
 		srv.Status,
 		srv.ToolCount,
 	)
+	form := fmt.Sprintf("memoh tool %s --help", srv.Name)
+	if canCall {
+		form = fmt.Sprintf("memoh tool %s [<tool> [--args JSON | --file PATH]]", srv.Name)
+	}
 	return sitepub.CliCatalogEntry{
 		Path:    []string{cliGroupTool, srv.Name},
 		Group:   cliGroupTool,
 		Kind:    sitepub.CliCommandKindMCPServer,
 		Summary: summary,
-		Forms:   []string{fmt.Sprintf("memoh tool %s [<tool> [--args JSON | --file PATH]]", srv.Name)},
+		Forms:   []string{form},
 		Detail:  detail,
 	}
 }
 
-func buildTargetedMCPCatalogEntries(detail mcppub.ServerDetail, prefix []string) []sitepub.CliCatalogEntry {
+func buildTargetedMCPCatalogEntries(detail mcppub.ServerDetail, prefix []string, canCall bool) []sitepub.CliCatalogEntry {
 	tools := slices.Clone(detail.Tools)
 	slices.SortFunc(tools, func(a, b mcppub.Tool) int {
 		return strings.Compare(a.Name, b.Name)
@@ -1433,23 +1569,27 @@ func buildTargetedMCPCatalogEntries(detail mcppub.ServerDetail, prefix []string)
 		targetTool := prefix[2]
 		for _, tool := range tools {
 			if tool.Name == targetTool {
-				return []sitepub.CliCatalogEntry{buildMCPToolEntry(detail.Server.Name, tool)}
+				return []sitepub.CliCatalogEntry{buildMCPToolEntry(detail.Server.Name, tool, canCall)}
 			}
 		}
 		return nil
 	}
 	entries := make([]sitepub.CliCatalogEntry, 0, len(tools)+1)
-	entries = append(entries, buildMCPServerEntry(detail.Server))
+	entries = append(entries, buildMCPServerEntry(detail.Server, canCall))
 	for _, tool := range tools {
-		entries = append(entries, buildMCPToolEntry(detail.Server.Name, tool))
+		entries = append(entries, buildMCPToolEntry(detail.Server.Name, tool, canCall))
 	}
 	return entries
 }
 
-func buildMCPToolEntry(serverName string, tool mcppub.Tool) sitepub.CliCatalogEntry {
+func buildMCPToolEntry(serverName string, tool mcppub.Tool, canCall bool) sitepub.CliCatalogEntry {
 	summary := firstNonEmptyLine(tool.Description)
 	if summary == "" {
-		summary = "Invoke MCP tool " + tool.Name
+		if canCall {
+			summary = "Invoke MCP tool " + tool.Name
+		} else {
+			summary = "Inspect MCP tool " + tool.Name
+		}
 	}
 	var detail strings.Builder
 	if desc := strings.TrimSpace(tool.Description); desc != "" {
@@ -1469,12 +1609,16 @@ func buildMCPToolEntry(serverName string, tool mcppub.Tool) sitepub.CliCatalogEn
 		detail.WriteString("Output schema:\n")
 		detail.Write(tool.OutputSchema)
 	}
+	form := fmt.Sprintf("memoh tool %s %s --help", serverName, tool.Name)
+	if canCall {
+		form = fmt.Sprintf("memoh tool %s %s [--args JSON | --file PATH]", serverName, tool.Name)
+	}
 	return sitepub.CliCatalogEntry{
 		Path:    []string{cliGroupTool, serverName, tool.Name},
 		Group:   cliGroupTool,
 		Kind:    sitepub.CliCommandKindMCPTool,
 		Summary: summary,
-		Forms:   []string{fmt.Sprintf("memoh tool %s %s [--args JSON | --file PATH]", serverName, tool.Name)},
+		Forms:   []string{form},
 		Detail:  detail.String(),
 	}
 }
@@ -1488,14 +1632,43 @@ func firstNonEmptyLine(raw string) string {
 	return ""
 }
 
-func normalizeCliCatalogPath(path []string) []string {
+func projectSpecForSurface(spec cliCommandSpec, supportsV2 bool) cliCommandSpec {
+	if !supportsV2 {
+		return spec
+	}
+	if len(spec.formsV2) > 0 {
+		spec.forms = spec.formsV2
+	}
+	if spec.group == cliGroupEnvironment {
+		spec.group = cliGroupWorkspace
+		spec.path = slices.Clone(spec.path)
+		if len(spec.path) > 0 && spec.path[0] == cliGroupEnvironment {
+			spec.path[0] = cliGroupWorkspace
+		}
+		forms := make([]string, len(spec.forms))
+		for i, form := range spec.forms {
+			forms[i] = strings.Replace(form, "memoh environment ", "memoh workspace ", 1)
+		}
+		spec.forms = forms
+		spec.detail = strings.Replace(spec.detail, "(group alias: workspace)", "(group alias: environment)", 1)
+	}
+	return spec
+}
+
+func normalizeCliCatalogPath(path []string, supportsV2 bool) []string {
 	if len(path) == 0 {
 		return nil
 	}
 	out := slices.Clone(path)
 	switch out[0] {
-	case "workspace":
-		out[0] = cliGroupEnvironment
+	case cliGroupWorkspace:
+		if !supportsV2 {
+			out[0] = cliGroupEnvironment
+		}
+	case cliGroupEnvironment:
+		if supportsV2 {
+			out[0] = cliGroupWorkspace
+		}
 	case "terminal":
 		out[0] = cliGroupScript
 	}
@@ -1512,7 +1685,7 @@ func normalizeCliCatalogSubcommand(path []string) {
 		if path[1] == subCmdDelete || path[1] == "rm" {
 			path[1] = subCmdRemove
 		}
-	case cliGroupEnvironment:
+	case cliGroupEnvironment, cliGroupWorkspace:
 		if path[1] == subCmdDelete {
 			path[1] = subCmdRemove
 		}

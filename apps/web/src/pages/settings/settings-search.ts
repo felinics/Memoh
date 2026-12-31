@@ -59,6 +59,7 @@ export function searchSettings(query: string, m: Messages, ctx: SearchContext): 
   add('about', (t) => t.sidebar_about(), [], keywords.about)
   add('appearance', (t) => t.settings_appearance_title())
   add('providers', (t) => t.models_title(), [], keywords.providers)
+  add('workspaces', (t) => t.settings_workspaces_title(), [], keywords.workspaces)
   const modelsByProvider = new Map<string, string[]>()
   for (const model of ctx.models) {
     if (!model.provider_id) continue

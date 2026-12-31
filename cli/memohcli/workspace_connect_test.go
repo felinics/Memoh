@@ -338,11 +338,11 @@ func TestWorkspaceConnectHelpAndAuthRequirement(t *testing.T) {
 				State: clikit.DiscoveryStateOK,
 				Entries: []clikit.DiscoveredEntry{
 					{
-						Path:    []string{"environment", "connect"},
-						Group:   "environment",
+						Path:    []string{"workspace", "connect"},
+						Group:   "workspace",
 						Kind:    "leaf",
 						Summary: "Show native client setup instructions or issue a one-time connection code",
-						Forms:   []string{"memoh environment connect [--name NAME] [--workdir DIR] [--scope user|tenant] [--powershell] [--for-setup]"},
+						Forms:   []string{"memoh workspace connect [--name NAME] [--workdir DIR] [--scope user|tenant] [--powershell] [--for-setup]"},
 					},
 				},
 			}, nil
@@ -357,6 +357,15 @@ func TestWorkspaceConnectHelpAndAuthRequirement(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "--name") || !strings.Contains(stdout.String(), "--workdir") {
 		t.Fatalf("help missing flags:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := app.Run(t.Context(), []string{"environment", "connect", "--help"}); code != clikit.ExitOK {
+		t.Fatalf("environment alias --help exit=%d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "memoh workspace connect") {
+		t.Fatalf("environment alias help missing canonical workspace form:\n%s", stdout.String())
 	}
 
 	stdout.Reset()

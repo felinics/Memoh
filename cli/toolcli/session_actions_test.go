@@ -33,6 +33,12 @@ func TestSessionActions(t *testing.T) {
 		{"stop self", "", op.ManagedRequest{Path: "agent stop"}},
 		{"stop " + id, "", op.ManagedRequest{Path: "agent stop", Target: id}},
 		{"stop " + sid, "", op.ManagedRequest{Path: "agent stop", Target: sid}},
+		{"delegate --name worker --message task --message-id " + id, "", op.ManagedRequest{Path: "agent spawn", Name: "worker", Label: "worker", Message: "task", MessageID: id}},
+		{"send self --message hi --message-id " + id, "", op.ManagedRequest{Path: "session submit", Message: "hi", MessageID: id}},
+		{"send " + sid + " --message hi --message-id " + id, "", op.ManagedRequest{Path: "session submit", Target: sid, Message: "hi", MessageID: id}},
+		{"resume " + id + " --message-id " + id, "", op.ManagedRequest{Path: "agent resume", Target: id, MessageID: id}},
+		{"compact self --message-id " + id, "", op.ManagedRequest{Path: "agent compact", MessageID: id}},
+		{"config set " + id + " --model m1 --message-id " + id, "", op.ManagedRequest{Path: "agent config set", Target: id, Model: "m1", MessageID: id}},
 	} {
 		args := strings.Fields("session " + tc.args)
 		calls := 0

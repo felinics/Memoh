@@ -905,6 +905,77 @@ func TestDiscoveryStructuredErrorPassthroughAndStrictBareGroup(t *testing.T) {
 	}
 }
 
+func TestInvocationGlobalFlagArgsAndExecuteHelpPreservesContext(t *testing.T) {
+	t.Parallel()
+
+	var seenServer, seenProfile, seenTeam, seenToken, seenOutput string
+	var seenJSON, seenCompact, seenNoInput bool
+	var seenPath []string
+
+	app := clikit.NewApp("memoh", "Test CLI")
+	app.GlobalFlags = []clikit.FlagSpec{
+		{Name: "server", Type: clikit.FlagString},
+		{Name: "profile", Type: clikit.FlagString},
+		{Name: "team", Type: clikit.FlagString},
+		{Name: "token", Type: clikit.FlagString},
+	}
+	app.Discover = func(_ context.Context, inv *clikit.Invocation, path []string) (clikit.DiscoveryResult, error) {
+		seenServer = inv.String("server")
+		seenProfile = inv.String("profile")
+		seenTeam = inv.String("team")
+		seenToken = inv.String("token")
+		seenOutput = inv.String("output")
+		seenJSON = inv.Bool("json")
+		seenCompact = inv.Bool("compact")
+		seenNoInput = inv.Bool("no-input")
+		seenPath = slices.Clone(path)
+		return clikit.DiscoveryResult{
+			State: clikit.DiscoveryStateOK,
+			Entries: []clikit.DiscoveredEntry{{
+				Path:    []string{"agent", "read"},
+				Group:   "agent",
+				Kind:    "leaf",
+				Summary: "Read agent history",
+				Forms:   []string{"memoh agent read --agent ID"},
+			}},
+		}, nil
+	}
+	agentCmd := &clikit.Command{Name: "agent", Short: "Agent commands"}
+	agentCmd.Add(&clikit.Command{Name: "read", Short: "Read", Run: func(context.Context, *clikit.Invocation) error { return nil }})
+	toolCmd := &clikit.Command{Name: "tool", Short: "Tool commands"}
+	toolCmd.Add(&clikit.Command{
+		Name: "help",
+		Args: []clikit.ArgSpec{{Name: "path", Variadic: true}},
+		Run: func(ctx context.Context, inv *clikit.Invocation) error {
+			return inv.ExecuteHelp(ctx, inv.Args)
+		},
+	})
+	app.Root.Add(agentCmd, toolCmd)
+	var stdout, stderr bytes.Buffer
+	app.Stdout, app.Stderr = &stdout, &stderr
+	app.Getenv = func(string) string { return "" }
+
+	code := app.Run(t.Context(), []string{
+		"--server", "https://api.example.test",
+		"--profile", "admin",
+		"--team", "tnt_123",
+		"--token", "mc_pat_tok",
+		"--output", "json",
+		"--json",
+		"--compact",
+		"--no-input",
+		"tool", "help", "agent", "read",
+	})
+	if code != clikit.ExitOK {
+		t.Fatalf("ExecuteHelp exit=%d stderr=%s", code, stderr.String())
+	}
+	if seenServer != "https://api.example.test" || seenProfile != "admin" || seenTeam != "tnt_123" || seenToken != "mc_pat_tok" ||
+		seenOutput != "json" || !seenJSON || !seenCompact || !seenNoInput || !slices.Equal(seenPath, []string{"agent", "read"}) {
+		t.Fatalf("ExecuteHelp dropped context: server=%q profile=%q team=%q token=%q output=%q json=%t compact=%t noInput=%t path=%v",
+			seenServer, seenProfile, seenTeam, seenToken, seenOutput, seenJSON, seenCompact, seenNoInput, seenPath)
+	}
+}
+
 func filterTestEntries(entries []clikit.DiscoveredEntry, path []string) []clikit.DiscoveredEntry {
 	var out []clikit.DiscoveredEntry
 	for _, e := range entries {

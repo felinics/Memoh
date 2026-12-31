@@ -328,6 +328,56 @@ func (inv *Invocation) FlagValues(name string) []string { return inv.flags.rawVa
 // FlagSet reports whether the named flag was explicitly provided on the command line.
 func (inv *Invocation) FlagSet(name string) bool { return inv.flags.flagSet(name) }
 
+// GlobalFlagArgs returns CLI tokens reconstructing every explicitly set global flag on inv,
+// excluding one-shot meta flags (--help, --version, --describe).
+func (inv *Invocation) GlobalFlagArgs() []string {
+	if inv == nil || inv.App == nil || inv.flags == nil {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]struct{})
+	for _, spec := range inv.App.allGlobalFlags() {
+		if spec.Name == flagHelp || spec.Name == flagVersion || spec.Name == flagDescribe {
+			continue
+		}
+		if _, dup := seen[spec.Name]; dup || !inv.FlagSet(spec.Name) {
+			continue
+		}
+		seen[spec.Name] = struct{}{}
+		if spec.EffectiveType() == FlagBool {
+			if inv.Bool(spec.Name) {
+				out = append(out, "--"+spec.Name)
+			} else {
+				out = append(out, "--"+spec.Name+"=false")
+			}
+			continue
+		}
+		for _, val := range inv.FlagValues(spec.Name) {
+			out = append(out, "--"+spec.Name+"="+val)
+		}
+	}
+	return out
+}
+
+// ExecuteHelp runs help for path while preserving explicitly passed global flags and response metadata.
+func (inv *Invocation) ExecuteHelp(ctx context.Context, path []string) error {
+	if inv == nil || inv.App == nil {
+		return Configf("application is unavailable")
+	}
+	globalArgs := inv.GlobalFlagArgs()
+	args := make([]string, 0, len(globalArgs)+1+len(path))
+	args = append(args, globalArgs...)
+	args = append(args, cmdHelp)
+	args = append(args, path...)
+	inner, err := inv.App.execute(ctx, args, inv.App.prescan(args))
+	if inner != nil {
+		if meta := inner.LastResponseMeta(); meta != (ResponseMeta{}) {
+			inv.RecordResponseMeta(meta)
+		}
+	}
+	return err
+}
+
 // RecordResponseMeta records correlation metadata from an HTTP or RPC response on this invocation.
 func (inv *Invocation) RecordResponseMeta(meta ResponseMeta) {
 	inv.metaMu.Lock()
@@ -423,6 +473,19 @@ func (a *App) Run(ctx context.Context, args []string) int {
 func (a *App) Execute(ctx context.Context, args []string) error {
 	_, err := a.execute(ctx, args, a.prescan(args))
 	return err
+}
+
+// DiscoverCatalog queries the configured CatalogDiscoverer for path and normalizes its state.
+func (a *App) DiscoverCatalog(ctx context.Context, inv *Invocation, path []string) (DiscoveryResult, error) {
+	if a == nil || a.Discover == nil {
+		return DiscoveryResult{State: DiscoveryStateOffline, Message: "remote command catalog discovery is not configured"}, nil
+	}
+	return a.discoverCatalog(ctx, inv, path)
+}
+
+// DiscoveryError maps a non-OK discovery outcome or error into a structured CLI error.
+func DiscoveryError(res DiscoveryResult, err error) error {
+	return discoveryError(res, err)
 }
 
 func (a *App) prescan(args []string) prescanOutput {

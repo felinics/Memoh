@@ -29,6 +29,14 @@ export const ossTargetManifest: TargetManifest = {
       description: 'Model and capability providers',
     },
     {
+      prefix: 'settings.workspaces',
+      hostHash: '#settings/workspaces',
+      gate: 'auth',
+      kind: 'navigate',
+      safety: 'readonly',
+      description: 'Connected workspaces and setup',
+    },
+    {
       prefix: 'setup',
       hostRoute: '/setup',
       gate: 'public',

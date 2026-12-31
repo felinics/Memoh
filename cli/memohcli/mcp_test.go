@@ -85,6 +85,13 @@ func (s *fakeMCPServer) CallMcpTool(_ context.Context, req *agentsessionv1.CallM
 func (s *fakeMCPServer) GetCliCatalog(_ context.Context, req *sitev1.GetCliCatalogRequest) (*sitev1.GetCliCatalogResponse, error) {
 	entries := []*sitev1.CliCatalogEntry{
 		{
+			Path:    []string{"mcp", "list"},
+			Group:   "mcp",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+			Summary: "List visible MCP servers",
+			Forms:   []string{"memoh mcp list [--scope user|tenant] [--enabled true|false]"},
+		},
+		{
 			Path:    []string{"tool", "list"},
 			Group:   "tool",
 			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
@@ -208,6 +215,9 @@ func TestCustomerMCPDynamicToolCommands(t *testing.T) {
 	svc, run := newCustomerMCP(t)
 	if out := run("tool", "list"); !strings.Contains(out, "mcp") || !strings.Contains(out, "github") {
 		t.Fatalf("tool list should include built-in mcp and dynamic github server: %q", out)
+	}
+	if out := run("tool", "list"); strings.Contains(out, "provider") || strings.Contains(out, "config") {
+		t.Fatalf("tool list should only list backend-discovered groups and MCP servers, got: %q", out)
 	}
 	if out := run("tool", "--help"); !strings.Contains(out, "--args") || strings.Contains(out, "List repositories") {
 		t.Fatalf("expected static tool usage: %q", out)

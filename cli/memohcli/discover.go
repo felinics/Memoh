@@ -24,9 +24,17 @@ const (
 
 	msgBackendUnreachable = "backend unreachable; check --server and network connectivity"
 	msgBackendFailed      = "backend failed while returning the remote command catalog"
+
+	clientSurfaceCustomerCLI   = "customer_cli"
+	clientSurfaceCustomerCLIV2 = "customer_cli_v2"
 )
 
-var catalogClientSurfaces = []string{"customer_cli"}
+var catalogClientSurfaces = []string{clientSurfaceCustomerCLI, clientSurfaceCustomerCLIV2}
+
+// CatalogClientSurfaces returns the client surface tokens advertised during remote catalog discovery.
+func CatalogClientSurfaces() []string {
+	return slices.Clone(catalogClientSurfaces)
+}
 
 func newCatalogDiscoverer(rt *runtime.Runtime) clikit.CatalogDiscoverer {
 	return func(ctx context.Context, inv *clikit.Invocation, path []string) (clikit.DiscoveryResult, error) {

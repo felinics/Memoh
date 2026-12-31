@@ -2,12 +2,30 @@ package workspace
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/connectcommand"
+	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
+
+func TestWorkspacePrimaryAndEnvironmentAliasParity(t *testing.T) {
+	t.Parallel()
+	cmd := NewCommand(&runtime.Runtime{})
+	if cmd.Name != "workspace" {
+		t.Fatalf("primary command name = %q, want workspace", cmd.Name)
+	}
+	if !slices.Contains(cmd.Aliases, "environment") {
+		t.Fatalf("missing backward-compatible environment alias: %v", cmd.Aliases)
+	}
+	rm := cmd.Find("remove")
+	del := cmd.Find("delete")
+	if rm == nil || del == nil || rm != del {
+		t.Fatalf("expected remove/delete alias parity, got remove=%v delete=%v", rm, del)
+	}
+}
 
 func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 	t.Parallel()

@@ -1,4 +1,5 @@
 import { extractApiError } from '@memoh/api-sdk'
+import { containsWorkspaceSecretMarker } from '@/infra/sentry'
 
 /**
  * Unified API error decoder for Memoh 1.5 (Data Plane + Control Plane).
@@ -385,7 +386,7 @@ export function resolveApiErrorMessage(
 ): string {
   if (error instanceof UserFacingError) {
     const text = error.message.trim()
-    if (text) return options.prefixFallback ? `${fallback}: ${text}` : text
+    if (text && !containsWorkspaceSecretMarker(text)) return options.prefixFallback ? `${fallback}: ${text}` : text
   }
 
   if (apiErrorStatus(error) === 499 || apiErrorFault(error) === 'canceled') {
@@ -397,13 +398,13 @@ export function resolveApiErrorMessage(
   const memoh = parseMemohError(error)
   if (memoh) {
     const text = memoh.message || memoh.code
-    return options.prefixFallback ? `${fallback}: ${text}` : text
+    return containsWorkspaceSecretMarker(text) ? fallback : options.prefixFallback ? `${fallback}: ${text}` : text
   }
 
   const platform = parsePlatformError(error)
   if (platform) {
     const text = platform.message || platform.reason
-    return options.prefixFallback ? `${fallback}: ${text}` : text
+    return containsWorkspaceSecretMarker(text) ? fallback : options.prefixFallback ? `${fallback}: ${text}` : text
   }
 
   const statusMessage = pickStatusMessage(error)
@@ -486,7 +487,7 @@ export function platformApiError(
   const parsed = parsePlatformError(body)
   const correlation = apiErrorCorrelation({ body, response })
   const message = resolveApiErrorMessage(
-    body ? { ...(asRecord(body) ?? {}), status: response.status } : { status: response.status },
+    body ? { ...asRecord(body), status: response.status } : { status: response.status },
     fallback,
   )
   return new PlatformApiError(response.status, message || fallback, {
@@ -512,7 +513,7 @@ export async function apiErrorFromResponse(
   const body = await readResponseErrorBody(response)
   const correlation = apiErrorCorrelation({ body, response })
   const message = resolveApiErrorMessage(
-    body ? { ...(asRecord(body) ?? {}), status: response.status } : { status: response.status },
+    body ? { ...asRecord(body), status: response.status } : { status: response.status },
     fallback,
   )
 

@@ -3,18 +3,35 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { handlePotentialChunkError } from './chunk-recovery'
 import { getWebEnv } from './env'
 
+export const WORKSPACE_SECRET_MARKER_RE = /mc_(?:enr|wk|pat|tk)_/
+
+export const WORKSPACE_SECRET_TOKEN_REDACTOR = /(?<=\bmc_(?:enr|wk|pat|tk)_)[^\s"'<>]+/g
+
+export const WEB_PATH_REDACTORS: readonly RegExp[] = Object.freeze([
+  /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g,
+  /(?<=\bmc_(?:ecc|mlk)_)[^\s"'<>]+/g,
+  WORKSPACE_SECRET_TOKEN_REDACTOR,
+  /(?<=[?&](?:invite_token|token|user_code)=)[^&#\s"'<>]+/gi,
+])
+
+export function containsWorkspaceSecretMarker(raw: string): boolean {
+  return WORKSPACE_SECRET_MARKER_RE.test(raw)
+}
+
+export function redactWorkspaceSecrets(raw: string): string {
+  return raw.replace(WORKSPACE_SECRET_TOKEN_REDACTOR, '[REDACTED]')
+}
+
 // Use the SDK's consent-neutral, lazy browser tracker. Authentication links can
 // reach the browser before the router has had a chance to scrub their credentials.
 const tracking = createLazyErrorTracker(() => import('@memoh/api-sdk/error-tracking'), {
   app: 'web',
-  pathRedactors: [
-    /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g,
-    /(?<=\bmc_(?:ecc|mlk)_)[^\s"'<>]+/g,
-    /(?<=[?&](?:invite_token|token|user_code)=)[^&#\s"'<>]+/gi,
-  ],
+  pathRedactors: WEB_PATH_REDACTORS,
   loadReplay: () => import('@memoh/api-sdk/error-tracking-replay'),
 })
 let sentryInitialized = false
+
+export const webErrorTracker = tracking.tracker
 
 export interface InitSentryOptions {
   dsn?: string

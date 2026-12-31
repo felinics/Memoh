@@ -15,6 +15,7 @@ import (
 const (
 	maxFileInputBytes = 256 << 10
 	flagAgent         = "agent"
+	flagSession       = "session"
 	flagRequestID     = "request-id"
 	descConversation  = "Conversation UUID"
 )
@@ -49,14 +50,15 @@ func createCommand(rt *runtime.Runtime) *clikit.Command {
 		Name:  "create",
 		Short: "Create a scheduled prompt for a conversation",
 		Flags: []clikit.FlagSpec{
-			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
+			{Name: flagSession, Short: "s", Type: clikit.FlagString, Description: "Alias for --agent: " + descConversation},
 			{Name: flagRequestID, Type: clikit.FlagString, Description: "Idempotent request UUID (auto-generated when omitted)"},
 			{Name: "description", Type: clikit.FlagString, Required: true, Description: "Human-readable schedule description"},
 			{Name: "message", Type: clikit.FlagString, Description: "Message text delivered when triggered"},
 			{Name: "file", Type: clikit.FlagString, Description: "Read message text from a local file"},
 			{Name: "delay-seconds", Type: clikit.FlagInt64, Description: "Trigger once after N seconds"},
 			{Name: "at", Type: clikit.FlagString, Description: "Trigger once at RFC3339 timestamp"},
-			{Name: "cron", Type: clikit.FlagString, Description: "Recurring cron expression (with CRON_TZ=...)"},
+			{Name: "cron", Type: clikit.FlagString, Description: "Recurring 5-field UTC cron expression or CRON_TZ=<zone> followed by 5 fields"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -87,7 +89,8 @@ func updateCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Update an existing schedule",
 		Args:  []clikit.ArgSpec{{Name: "schedule-id", Required: true, Description: "Schedule UUID"}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
+			{Name: flagSession, Short: "s", Type: clikit.FlagString, Description: "Alias for --agent: " + descConversation},
 			{Name: flagRequestID, Type: clikit.FlagString, Description: "Idempotent request UUID"},
 			{Name: "description", Type: clikit.FlagString, Description: "Updated description"},
 			{Name: "message", Type: clikit.FlagString, Description: "Updated message text"},
@@ -95,7 +98,7 @@ func updateCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: "enabled", Type: clikit.FlagExplicitBool, Description: "Enable or pause the schedule (true|false)"},
 			{Name: "delay-seconds", Type: clikit.FlagInt64, Description: "Trigger once after N seconds"},
 			{Name: "at", Type: clikit.FlagString, Description: "Trigger once at RFC3339 timestamp"},
-			{Name: "cron", Type: clikit.FlagString, Description: "Recurring cron expression"},
+			{Name: "cron", Type: clikit.FlagString, Description: "Recurring 5-field UTC cron expression or CRON_TZ=<zone> followed by 5 fields"},
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
@@ -137,7 +140,8 @@ func deleteCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Delete an existing schedule",
 		Args:  []clikit.ArgSpec{{Name: "schedule-id", Required: true, Description: "Schedule UUID"}},
 		Flags: []clikit.FlagSpec{
-			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Required: true, Description: descConversation},
+			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: descConversation},
+			{Name: flagSession, Short: "s", Type: clikit.FlagString, Description: "Alias for --agent: " + descConversation},
 			{Name: flagRequestID, Type: clikit.FlagString, Description: "Idempotent request UUID"},
 		},
 		Annotations: clikit.Annotations{Destructive: true, RequiresAuth: true},
@@ -150,6 +154,10 @@ func deleteCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func changeSchedule(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, setAction func(*agentsessionv1.ChangeScheduleRequest)) error {
+	convID, err := resolveConversationFlag(inv)
+	if err != nil {
+		return err
+	}
 	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
 		return err
@@ -160,7 +168,7 @@ func changeSchedule(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoca
 	}
 	req := &agentsessionv1.ChangeScheduleRequest{
 		RequestId:      reqID,
-		ConversationId: inv.String(flagAgent),
+		ConversationId: convID,
 	}
 	setAction(req)
 	res, err := agentsessionv1connect.NewAgentScheduleServiceClient(rpc.Conn()).ChangeSchedule(ctx, req)
@@ -168,6 +176,36 @@ func changeSchedule(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoca
 		return err
 	}
 	return inv.Print(clikit.Result{Data: res})
+}
+
+func resolveConversationFlag(inv *clikit.Invocation) (string, error) {
+	hasAgent := inv.FlagSet(flagAgent)
+	hasSession := inv.FlagSet(flagSession)
+	if hasAgent && hasSession {
+		return "", clikit.Usagef("pass either --%s or --%s, not both", flagAgent, flagSession)
+	}
+	if !hasAgent && !hasSession {
+		return "", clikit.Usagef("either --%s or --%s is required", flagAgent, flagSession)
+	}
+	raw := strings.TrimSpace(inv.String(flagAgent))
+	if hasSession {
+		raw = strings.TrimSpace(inv.String(flagSession))
+	}
+	if raw == "" {
+		return "", clikit.Usagef("conversation UUID must not be empty")
+	}
+	return raw, nil
+}
+
+func normalizeCronExpr(raw string) (string, error) {
+	fields := strings.Fields(raw)
+	if len(fields) == 5 && !strings.Contains(fields[0], "=") {
+		return "CRON_TZ=UTC " + strings.Join(fields, " "), nil
+	}
+	if len(fields) == 6 && strings.HasPrefix(fields[0], "CRON_TZ=") && fields[0] != "CRON_TZ=" {
+		return strings.Join(fields, " "), nil
+	}
+	return "", clikit.Usagef("invalid --cron expression: expected 5-field UTC cron or CRON_TZ=<zone> followed by 5 fields")
 }
 
 func parseTrigger(inv *clikit.Invocation, required bool) (*agentsessionv1.ScheduleTrigger, error) {
@@ -196,7 +234,11 @@ func parseTrigger(inv *clikit.Invocation, required bool) (*agentsessionv1.Schedu
 	case inv.FlagSet("at"):
 		return &agentsessionv1.ScheduleTrigger{Rule: &agentsessionv1.ScheduleTrigger_At{At: inv.String("at")}}, nil
 	default:
-		return &agentsessionv1.ScheduleTrigger{Rule: &agentsessionv1.ScheduleTrigger_Cron{Cron: inv.String("cron")}}, nil
+		cronExpr, err := normalizeCronExpr(inv.String("cron"))
+		if err != nil {
+			return nil, err
+		}
+		return &agentsessionv1.ScheduleTrigger{Rule: &agentsessionv1.ScheduleTrigger_Cron{Cron: cronExpr}}, nil
 	}
 }
 
