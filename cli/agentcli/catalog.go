@@ -439,34 +439,51 @@ func Usage(access Access) string { return Help(nil, access) }
 
 // Help accepts a command path or group and never interpolates caller data.
 func Help(args []string, access Access) string {
+	return renderHelp(args, access, false)
+}
+
+// SharedHelp renders only commands and flags shared with older managed CLIs.
+func SharedHelp(args []string, access Access) string {
+	return renderHelp(args, access, true)
+}
+
+func renderHelp(args []string, access Access, shared bool) string {
 	var out strings.Builder
 	for _, c := range commands {
-		if IsMCPDynamicPath(c.path) {
+		if IsMCPDynamicPath(c.path) || (shared && c.skipShared()) {
 			continue
 		}
 		path := strings.Fields(c.path)
 		if c.allowed(access) && len(args) <= len(path) && slices.Equal(args, path[:len(args)]) {
-			out.WriteString("memoh " + c.path)
-			switch {
-			case c.path == sessionStop:
-				out.WriteString(" " + sessionSelector)
-			case takesSessionTarget(c.path):
-				out.WriteString(" [" + sessionSelector + "]")
-			case c.takesID():
-				out.WriteString(" ID")
-			case c.takesServer():
-				out.WriteString(" SERVER")
-			case isSessionDirectory(c.path):
-				out.WriteString(" " + uuidValue + "|" + self)
-			}
-			c.writeFlags(&out)
-			out.WriteByte('\n')
+			c.writeHelp(&out, shared)
 		}
 	}
 	return out.String()
 }
 
-func (c command) writeFlags(out *strings.Builder) {
+func (c command) skipShared() bool {
+	return c.path == sessionHistory || c.path == sessionStatus || c.path == sessionConfigGet
+}
+
+func (c command) writeHelp(out *strings.Builder, shared bool) {
+	out.WriteString("memoh " + c.path)
+	switch {
+	case c.path == sessionStop:
+		out.WriteString(" " + sessionSelector)
+	case takesSessionTarget(c.path):
+		out.WriteString(" [" + sessionSelector + "]")
+	case c.takesID():
+		out.WriteString(" ID")
+	case c.takesServer():
+		out.WriteString(" SERVER")
+	case isSessionDirectory(c.path):
+		out.WriteString(" " + uuidValue + "|" + self)
+	}
+	c.writeFlags(out, shared)
+	out.WriteByte('\n')
+}
+
+func (c command) writeFlags(out *strings.Builder, shared bool) {
 	if custom, ok := customFlagUsage[c.path]; ok {
 		out.WriteString(custom)
 		return
@@ -480,7 +497,7 @@ func (c command) writeFlags(out *strings.Builder) {
 			triggers = append(triggers, formatFlagLabel(flag))
 			continue
 		}
-		c.writeFlag(out, flag)
+		c.writeFlag(out, flag, shared)
 	}
 	if c.path == scheduleCreate {
 		out.WriteString(" (" + strings.Join(triggers, " | ") + ")")
@@ -498,8 +515,8 @@ func (c command) hasFlag(name string) bool {
 	return false
 }
 
-func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec) {
-	if c.skipFlag(flag) {
+func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec, shared bool) {
+	if c.skipFlag(flag, shared) {
 		return
 	}
 	if label, ok := c.pairedFlagUsage(flag); ok {
@@ -516,10 +533,12 @@ func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec) {
 	}
 }
 
-func (c command) skipFlag(flag clikit.FlagSpec) bool {
+func (c command) skipFlag(flag clikit.FlagSpec, shared bool) bool {
 	switch flag.Name {
 	case fileFlag, mediaFlag, acpClientFlag:
 		return true
+	case parentFlag:
+		return shared && c.path == sessionList
 	case nameFlag:
 		return c.path == agentSpawn
 	case detailFlag:

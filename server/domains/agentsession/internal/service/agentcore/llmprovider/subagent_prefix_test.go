@@ -44,9 +44,10 @@ func TestPrefixRendersSubagentIdentityAndDelegationInstructions(t *testing.T) {
 		"01950000-0000-7000-8000-000000000001",
 		"run `memoh session fail --message",
 		"Use `memoh session new --message TEXT`",
-		"memoh session list --parent self",
-		"memoh session status <id>",
-		"memoh session history <id>",
+		"Get your `conversation_id` with `memoh agent status`",
+		"memoh agent list --parent <conversation_id>",
+		"memoh agent status --agent <child_id>",
+		"memoh agent read --agent <child_id>",
 		"memoh ask create",
 		"direct parent agent",
 		"Never use `memoh agent submit`",
@@ -55,6 +56,17 @@ func TestPrefixRendersSubagentIdentityAndDelegationInstructions(t *testing.T) {
 	} {
 		if !strings.Contains(prompt, marker) {
 			t.Errorf("expected prompt to contain %q, got:\n%s", marker, prompt)
+		}
+	}
+	for _, forbidden := range []string{
+		"session list --parent",
+		"session list [--parent",
+		"session status",
+		"session history",
+		"session config get",
+	} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("HTTP managed prompt must not contain %q, got:\n%s", forbidden, prompt)
 		}
 	}
 	if strings.Contains(prompt, "ask the user in this session") {
@@ -83,7 +95,11 @@ func TestGuidanceGatesCapabilitiesAndDynamicEvents(t *testing.T) {
 	b.Reset()
 	writeACPCLIInstructions(&b, public.WorkspaceCapabilities{CLI: true, CanAsk: false, CanAgent: false}, domain.SubagentContext{IsSubagent: true}, false)
 	out := b.String()
-	for _, forbidden := range []string{"memoh ask create", "memoh agent spawn", "memoh agent throw", "memoh session fail", "memoh session history", "memoh session note", "memoh event await"} {
+	for _, forbidden := range []string{
+		"memoh ask create", "memoh agent spawn", "memoh agent throw",
+		"memoh agent status", "memoh agent list", "memoh agent read",
+		"memoh session fail", "memoh session history", "memoh session note", "memoh event await",
+	} {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("ACP guidance must omit %q without capability:\n%s", forbidden, out)
 		}
@@ -163,10 +179,30 @@ func TestACPManagedSessionCommands(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
 	writeACPCLIInstructions(&b, public.WorkspaceCapabilities{CLI: true, CanAgent: true, CanAsk: true}, domain.SubagentContext{}, true)
-	_, instructions, ok := strings.Cut(b.String(), "<built_in_session_runtime_instructions>")
-	for _, command := range []string{"memoh session note --message", "memoh session history", "memoh session new --message", "memoh session list --parent self", "memoh session status <id>"} {
+	full := b.String()
+	_, instructions, ok := strings.Cut(full, "<built_in_session_runtime_instructions>")
+	for _, command := range []string{
+		"memoh session note --message",
+		"memoh agent read",
+		"memoh session new --message",
+		"Get your `conversation_id` with `memoh agent status`",
+		"memoh agent list --parent <conversation_id>",
+		"memoh agent status --agent <child_id>",
+		"memoh agent read --agent <child_id>",
+	} {
 		if !ok || !strings.Contains(instructions, command) {
 			t.Errorf("missing %q in ACP instructions: %s", command, instructions)
+		}
+	}
+	for _, forbidden := range []string{
+		"session list --parent",
+		"session list [--parent",
+		"session status",
+		"session history",
+		"session config get",
+	} {
+		if strings.Contains(full, forbidden) {
+			t.Errorf("ACP managed prompt must not contain %q:\n%s", forbidden, full)
 		}
 	}
 }

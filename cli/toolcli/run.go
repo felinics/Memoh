@@ -406,7 +406,7 @@ func (d directory) topicHelp(path []string) string {
 	case len(path) == 1 && slices.Contains(d.mountableMCPServers(), path[0]):
 		return mcpServerHelp(path[0])
 	default:
-		return agentcli.Help(path, d.access)
+		return agentcli.SharedHelp(path, d.access)
 	}
 }
 
@@ -422,7 +422,7 @@ func (d directory) usage() string {
 	if d.canAsk {
 		b.WriteString(askUsage)
 	}
-	b.WriteString(agentcli.Usage(d.access))
+	b.WriteString(agentcli.SharedHelp(nil, d.access))
 	if servers := d.mountableMCPServers(); len(servers) != 0 {
 		b.WriteString("Dynamic MCP servers: ")
 		b.WriteString(strings.Join(servers, ", "))

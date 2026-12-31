@@ -711,6 +711,12 @@ Use the original command's revision for these lookups.
 In a managed terminal, omit the ID or use `self` to inspect the current session.
 You can also pass a conversation UUID or an `asess_` ID for another session you own in this team.
 
+Managed help and prompts show only commands shared with older managed CLIs.
+Running `session list --parent`, `session status`, `session history`, or `session config get` in a managed terminal requires a local CLI that supports them.
+Older managed terminals use `memoh agent status`, `memoh agent read`, `memoh agent config get`, and `memoh agent list --parent ID`.
+With these `agent` aliases, omit `--agent` for the current session or pass a UUID or `asess_` ID (`self` is not accepted).
+To list direct children of the current session, read `conversation_id` from `memoh agent status` and pass it to `memoh agent list --parent ID`.
+
 | Command | Scope | Shared result |
 | --- | --- | --- |
 | `memoh agent` | Inspect or control the original conversation or another one owned by the same user in this team, including progress, configuration, and compaction. | Positions, types, identifiers, text, event sources and IDs, metadata, and receipts. |

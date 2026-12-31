@@ -240,7 +240,7 @@ func writeSessionCommandGuidance(b *strings.Builder, sub domain.SubagentContext,
 		b.WriteString("- " + toolcli.AskHintForSession(sub.IsSubagent, dynamicEvents) + "\n")
 	}
 	if canAgent {
-		b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)`. Use `memoh session new --message TEXT` for an independent root session. Track children with `memoh session list --parent self`, inspect with `memoh session status <id>` or `memoh session history <id>`")
+		b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)`. Use `memoh session new --message TEXT` for an independent root session. Get your `conversation_id` with `memoh agent status`, then list direct children with `memoh agent list --parent <conversation_id>`. Inspect a child with `memoh agent status --agent <child_id>` or `memoh agent read --agent <child_id>`")
 		if canAsk {
 			b.WriteString(", and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`")
 		}

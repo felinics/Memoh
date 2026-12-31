@@ -127,7 +127,6 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 		}
 	}
 	want := []string{
-		"session status", "session history", "session config get",
 		"agent sql", "session sql",
 		"agent list", "agent spawn", "agent throw",
 		"session list", "session spawn", "session submit", "session commit", "session rename", "session archive", "session unarchive", "agent status", "agent read", "agent index", "agent usage", "agent config get",
@@ -157,6 +156,28 @@ func (sh *agentCLIShell) checkHelp(name string, write bool) {
 	slices.Sort(found)
 	if !slices.Equal(found, want) || !strings.Contains(help, "memoh ask create") || !strings.Contains(help, "memoh tool list") {
 		t.Fatalf("managed help does not match the current provider write grant (%t)", write)
+	}
+	sh.checkSharedListFlags(help)
+}
+
+func (sh *agentCLIShell) checkSharedListFlags(help string) {
+	var sawSessionList, sawAgentList bool
+	for line := range strings.SplitSeq(help, "\n") {
+		switch {
+		case line == "memoh session list" || strings.HasPrefix(line, "memoh session list "):
+			sawSessionList = true
+			if strings.Contains(line, "--parent") {
+				sh.t.Fatalf("managed help exposed --parent on session list: %s", line)
+			}
+		case line == "memoh agent list" || strings.HasPrefix(line, "memoh agent list "):
+			sawAgentList = true
+			if !strings.Contains(line, "--parent") {
+				sh.t.Fatalf("managed help omitted --parent on agent list: %s", line)
+			}
+		}
+	}
+	if !sawSessionList || !sawAgentList {
+		sh.t.Fatalf("managed help missing list commands: session=%t agent=%t", sawSessionList, sawAgentList)
 	}
 }
 
