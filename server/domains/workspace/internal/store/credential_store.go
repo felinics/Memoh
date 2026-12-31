@@ -18,7 +18,7 @@ import (
 
 // RouteSource is the database evidence for an accepted user machine connection.
 type RouteSource struct {
-	NativeSessionID *uuid.UUID
+	NativeSessionID uuid.UUID
 	CreatedBy       uuid.UUID
 	OwnerScope      domain.OwnerScope
 	OwnerUserID     *uuid.UUID
@@ -30,7 +30,7 @@ type RouteSource struct {
 // LockedCredential describes an active credential locked with FOR SHARE in the current transaction.
 type LockedCredential struct {
 	WorkspaceID     public.WorkspaceID
-	NativeSessionID *uuid.UUID
+	NativeSessionID uuid.UUID
 	CreatedBy       uuid.UUID
 }
 
@@ -49,7 +49,7 @@ func (s *Store) LockSource(ctx context.Context, tx db.Tx, tenant uuid.UUID, id p
 }
 
 // LockSourceDetail locks an active credential for the target workspace with FOR SHARE
-// and returns its binding metadata (including any parent native session ID).
+// and returns its binding metadata, including the parent native session ID.
 func (s *Store) LockSourceDetail(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, credential domain.CredentialID) (LockedCredential, error) {
 	if credential.IsZero() {
 		return LockedCredential{}, public.ErrWorkspaceOffline
@@ -82,25 +82,23 @@ func (s *Store) InsertNativeBindingCredential(
 	ctx context.Context,
 	tx db.Tx,
 	credential domain.WorkspaceCredential,
-	nativeSessionID uuid.UUID,
 ) (domain.WorkspaceCredential, error) {
-	if nativeSessionID == uuid.Nil() || (credential.NativeSessionID != nil && *credential.NativeSessionID != nativeSessionID) {
+	if !credential.IsNativeBinding() {
 		return domain.WorkspaceCredential{}, apperr.FieldError(
 			public.CodeInvalidInput, "invalid native_session_id", "native_session_id",
-			apperr.ViolationRequired, "native_session_id must not be nil",
+			apperr.ViolationRequired, "native_session_id must not be zero",
 		)
 	}
-	sessionUUID := nativeSessionID
 	row, err := s.q.InsertNativeBindingCredential(ctx, raw.UnwrapTx(tx), sqlcgen.InsertNativeBindingCredentialParams{
 		ID: credential.ID.UUID(), TenantID: credential.TenantID, WorkspaceID: credential.WorkspaceID.UUID(),
 		Environment:      credential.Environment,
 		CreatedByActorID: credential.CreatedBy, CreatedAt: credential.CreatedAt,
-		NativeSessionID: &sessionUUID,
+		NativeSessionID: credential.NativeSessionID,
 	})
 	if err != nil {
 		return domain.WorkspaceCredential{}, translateError(err)
 	}
-	return toCredential(sqlcgen.GetCredentialRow(row))
+	return toCredential(row)
 }
 
 // GetCredential returns a credential record by ID within tenant, active or revoked.
@@ -118,7 +116,7 @@ func (s *Store) GetActiveCredential(ctx context.Context, r db.Reader, tenantID u
 	if err != nil {
 		return domain.WorkspaceCredential{}, translateError(err)
 	}
-	return toCredential(sqlcgen.GetCredentialRow(row))
+	return toCredential(row)
 }
 
 // GetActiveCredentialByNativeSession returns the active native binding credential for (tenantID, nativeSessionID).
@@ -126,15 +124,14 @@ func (s *Store) GetActiveCredentialByNativeSession(ctx context.Context, r db.Rea
 	if nativeSessionID == uuid.Nil() {
 		return domain.WorkspaceCredential{}, public.ErrNotFound()
 	}
-	sessionUUID := nativeSessionID
 	row, err := s.q.GetActiveCredentialByNativeSession(ctx, raw.UnwrapReader(r), sqlcgen.GetActiveCredentialByNativeSessionParams{
 		TenantID:        tenantID,
-		NativeSessionID: &sessionUUID,
+		NativeSessionID: nativeSessionID,
 	})
 	if err != nil {
 		return domain.WorkspaceCredential{}, translateError(err)
 	}
-	return toCredential(sqlcgen.GetCredentialRow(row))
+	return toCredential(row)
 }
 
 // RevokeActiveCredentialByNativeSession revokes the active native binding credential matching
@@ -149,28 +146,20 @@ func (s *Store) RevokeActiveCredentialByNativeSession(
 	if tenantID == uuid.Nil() || nativeSessionID == uuid.Nil() {
 		return domain.WorkspaceCredential{}, false, nil
 	}
-	sessionUUID := nativeSessionID
 	ts := revokedAt.UTC()
 	row, err := s.q.RevokeActiveCredentialByNativeSession(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeActiveCredentialByNativeSessionParams{
 		TenantID:        tenantID,
-		NativeSessionID: &sessionUUID,
+		NativeSessionID: nativeSessionID,
 		RevokedAt:       &ts,
 	})
-	return revokedCredential(sqlcgen.GetCredentialRow(row), err)
+	return revokedCredential(row, err)
 }
 
 func (s *Store) RevokeActiveCredentialByWorkspace(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, revokedAt time.Time) (domain.WorkspaceCredential, bool, error) {
 	row, err := s.q.RevokeActiveCredentialByWorkspace(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeActiveCredentialByWorkspaceParams{
 		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), RevokedAt: &revokedAt,
 	})
-	return revokedCredential(sqlcgen.GetCredentialRow(row), err)
-}
-
-func (s *Store) RevokeLegacyStaticActiveCredentialByWorkspace(ctx context.Context, tx db.Tx, tenantID uuid.UUID, workspaceID public.WorkspaceID, revokedAt time.Time) error {
-	_, err := s.q.RevokeLegacyStaticActiveCredentialByWorkspace(ctx, raw.UnwrapTx(tx), sqlcgen.RevokeLegacyStaticActiveCredentialByWorkspaceParams{
-		TenantID: tenantID, WorkspaceID: workspaceID.UUID(), RevokedAt: &revokedAt,
-	})
-	return translateError(err)
+	return revokedCredential(row, err)
 }
 
 func (s *Store) RevokeActiveCredentialsByCreator(ctx context.Context, tx db.Tx, tenantID, creator uuid.UUID, sharedOnly bool, revokedAt time.Time) ([]domain.WorkspaceCredential, error) {
@@ -182,7 +171,7 @@ func (s *Store) RevokeActiveCredentialsByCreator(ctx context.Context, tx db.Tx, 
 	}
 	revoked := make([]domain.WorkspaceCredential, len(rows))
 	for i, row := range rows {
-		revoked[i], err = toCredential(sqlcgen.GetCredentialRow(row))
+		revoked[i], err = toCredential(row)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +179,7 @@ func (s *Store) RevokeActiveCredentialsByCreator(ctx context.Context, tx db.Tx, 
 	return revoked, nil
 }
 
-func revokedCredential(row sqlcgen.GetCredentialRow, err error) (domain.WorkspaceCredential, bool, error) {
+func revokedCredential(row sqlcgen.WsWorkspaceCredential, err error) (domain.WorkspaceCredential, bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.WorkspaceCredential{}, false, nil
 	}
@@ -217,7 +206,7 @@ func (s *Store) CredentialRevokedAt(ctx context.Context, r db.Reader, tenant uui
 	if err != nil {
 		return time.Time{}, translateError(err)
 	}
-	if derefUUID(row.NativeSessionID) == uuid.Nil() {
+	if row.NativeSessionID == uuid.Nil() {
 		return time.Time{}, invalidParent()
 	}
 	if row.WorkspaceID != workspace.UUID() || row.RevokedAt == nil {
@@ -246,7 +235,7 @@ func (s *Store) LockCredentialDetail(ctx context.Context, tx db.Tx, tenantID uui
 	if err != nil {
 		return LockedCredential{}, translateError(err)
 	}
-	if derefUUID(row.NativeSessionID) == uuid.Nil() {
+	if row.NativeSessionID == uuid.Nil() {
 		return LockedCredential{}, invalidParent()
 	}
 	return LockedCredential{
@@ -262,7 +251,7 @@ func (s *Store) RevokeCredential(ctx context.Context, tx db.Tx, tenantID uuid.UU
 	conn := raw.UnwrapTx(tx)
 	row, err := s.q.RevokeCredential(ctx, conn, sqlcgen.RevokeCredentialParams{TenantID: tenantID, ID: id.UUID(), RevokedAt: &now})
 	if err == nil {
-		return revokedCredential(sqlcgen.GetCredentialRow(row), nil)
+		return revokedCredential(row, nil)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.WorkspaceCredential{}, false, translateError(err)
@@ -279,8 +268,8 @@ func invalidParent() error {
 	return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace binding has no parent session")
 }
 
-func toCredential(row sqlcgen.GetCredentialRow) (domain.WorkspaceCredential, error) {
-	if derefUUID(row.NativeSessionID) == uuid.Nil() {
+func toCredential(row sqlcgen.WsWorkspaceCredential) (domain.WorkspaceCredential, error) {
+	if row.NativeSessionID == uuid.Nil() {
 		return domain.WorkspaceCredential{}, invalidParent()
 	}
 	return domain.WorkspaceCredential{
@@ -303,7 +292,7 @@ func (s *Store) ListActiveSources(ctx context.Context, r db.Reader, tenant uuid.
 	}
 	active := make(map[public.WorkspaceID]RouteSource, len(rows))
 	for _, row := range rows {
-		if derefUUID(row.NativeSessionID) == uuid.Nil() {
+		if row.NativeSessionID == uuid.Nil() {
 			return nil, invalidParent()
 		}
 		cred := domain.CredentialIDFromUUID(row.CredentialID)

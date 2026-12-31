@@ -55,19 +55,16 @@ func TestWorkspaceMigrationRoundTripOnPostgres(t *testing.T) {
 func requireWorkspaceRoleGrants(t *testing.T, database *dbtest.TestDatabase) {
 	t.Helper()
 	ctx := t.Context()
-	for _, role := range []string{dbtest.RoleAdminRO, dbtest.RoleSystemRO} {
-		if role == dbtest.RoleSystemRO {
-			var canSelect bool
-			if err := database.OpenSuperuser(t).QueryRow(ctx, `SELECT has_column_privilege($1, 'public.ws_workspace_credentials', 'token_sha256', 'SELECT')`, role).Scan(&canSelect); err != nil || canSelect {
-				t.Fatalf("%s token_sha256 SELECT privilege = %t, err=%v", role, canSelect, err)
-			}
-			continue
-		}
-		reader := database.OpenConn(t, role)
-		var secret []byte
-		dbtest.AssertSQLState(t, reader.QueryRow(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&secret), pgerrcode.InsufficientPrivilege)
-	}
 	appConn := database.OpenConn(t, dbtest.RoleAppTenant)
+	requireContractSchema(t, appConn)
+	for _, role := range []string{dbtest.RoleAppTenant, dbtest.RoleAdminRO, dbtest.RoleSystemRO, dbtest.RoleAdminRW, dbtest.RoleWorker} {
+		requireBindingState(t, appConn, `SELECT bool_and(
+			has_column_privilege($1,attrelid,attnum,'SELECT')=($1<>'role_worker')
+			AND has_column_privilege($1,attrelid,attnum,'INSERT')=($1='role_app_tenant')
+			AND has_column_privilege($1,attrelid,attnum,'UPDATE')=($1 IN ('role_app_tenant','role_admin_rw') AND attname='revoked_at')
+			AND NOT has_table_privilege($1,attrelid,'DELETE,TRUNCATE,TRIGGER,REFERENCES'))
+			FROM pg_attribute WHERE attrelid='public.ws_workspace_credentials'::regclass AND attnum>0 AND NOT attisdropped`, role)
+	}
 	for _, tbl := range []string{
 		"ws_workspaces",
 		"ws_workspace_runtime",

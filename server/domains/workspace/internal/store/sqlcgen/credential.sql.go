@@ -15,7 +15,7 @@ import (
 const getActiveCredential = `-- name: GetActiveCredential :one
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND workspace_id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND workspace_id = $2 AND revoked_at IS NULL
 `
 
 type GetActiveCredentialParams struct {
@@ -23,20 +23,9 @@ type GetActiveCredentialParams struct {
 	WorkspaceID uuid.UUID
 }
 
-type GetActiveCredentialRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) GetActiveCredential(ctx context.Context, db DBTX, arg GetActiveCredentialParams) (GetActiveCredentialRow, error) {
+func (q *Queries) GetActiveCredential(ctx context.Context, db DBTX, arg GetActiveCredentialParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, getActiveCredential, arg.TenantID, arg.WorkspaceID)
-	var i GetActiveCredentialRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -54,30 +43,18 @@ const getActiveCredentialByNativeSession = `-- name: GetActiveCredentialByNative
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
 WHERE tenant_id = $1
-  AND native_session_id IS NOT NULL
   AND native_session_id = $2
   AND revoked_at IS NULL
 `
 
 type GetActiveCredentialByNativeSessionParams struct {
 	TenantID        uuid.UUID
-	NativeSessionID *uuid.UUID
+	NativeSessionID uuid.UUID
 }
 
-type GetActiveCredentialByNativeSessionRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) GetActiveCredentialByNativeSession(ctx context.Context, db DBTX, arg GetActiveCredentialByNativeSessionParams) (GetActiveCredentialByNativeSessionRow, error) {
+func (q *Queries) GetActiveCredentialByNativeSession(ctx context.Context, db DBTX, arg GetActiveCredentialByNativeSessionParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, getActiveCredentialByNativeSession, arg.TenantID, arg.NativeSessionID)
-	var i GetActiveCredentialByNativeSessionRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -94,7 +71,7 @@ func (q *Queries) GetActiveCredentialByNativeSession(ctx context.Context, db DBT
 const getCredential = `-- name: GetCredential :one
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL
+WHERE tenant_id = $1 AND id = $2
 `
 
 type GetCredentialParams struct {
@@ -102,20 +79,9 @@ type GetCredentialParams struct {
 	ID       uuid.UUID
 }
 
-type GetCredentialRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) GetCredential(ctx context.Context, db DBTX, arg GetCredentialParams) (GetCredentialRow, error) {
+func (q *Queries) GetCredential(ctx context.Context, db DBTX, arg GetCredentialParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, getCredential, arg.TenantID, arg.ID)
-	var i GetCredentialRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -144,21 +110,10 @@ type InsertNativeBindingCredentialParams struct {
 	Environment      string
 	CreatedByActorID uuid.UUID
 	CreatedAt        time.Time
-	NativeSessionID  *uuid.UUID
+	NativeSessionID  uuid.UUID
 }
 
-type InsertNativeBindingCredentialRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) InsertNativeBindingCredential(ctx context.Context, db DBTX, arg InsertNativeBindingCredentialParams) (InsertNativeBindingCredentialRow, error) {
+func (q *Queries) InsertNativeBindingCredential(ctx context.Context, db DBTX, arg InsertNativeBindingCredentialParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, insertNativeBindingCredential,
 		arg.ID,
 		arg.TenantID,
@@ -168,7 +123,7 @@ func (q *Queries) InsertNativeBindingCredential(ctx context.Context, db DBTX, ar
 		arg.CreatedAt,
 		arg.NativeSessionID,
 	)
-	var i InsertNativeBindingCredentialRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -216,7 +171,7 @@ type ListActiveSourcesParams struct {
 type ListActiveSourcesRow struct {
 	WorkspaceID          uuid.UUID
 	CredentialID         uuid.UUID
-	NativeSessionID      *uuid.UUID
+	NativeSessionID      uuid.UUID
 	CreatedByActorID     uuid.UUID
 	OwnerScope           string
 	OwnerUserID          *uuid.UUID
@@ -260,7 +215,6 @@ UPDATE public.ws_workspace_credentials AS c
 SET revoked_at = $3
 FROM public.ws_workspaces AS w
 WHERE c.tenant_id = $1
-  AND c.native_session_id IS NOT NULL
   AND c.native_session_id = $2
   AND c.revoked_at IS NULL
   AND w.tenant_id = c.tenant_id
@@ -270,24 +224,13 @@ RETURNING c.id, c.tenant_id, c.workspace_id, c.environment, c.created_by_actor_i
 
 type RevokeActiveCredentialByNativeSessionParams struct {
 	TenantID        uuid.UUID
-	NativeSessionID *uuid.UUID
+	NativeSessionID uuid.UUID
 	RevokedAt       *time.Time
 }
 
-type RevokeActiveCredentialByNativeSessionRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) RevokeActiveCredentialByNativeSession(ctx context.Context, db DBTX, arg RevokeActiveCredentialByNativeSessionParams) (RevokeActiveCredentialByNativeSessionRow, error) {
+func (q *Queries) RevokeActiveCredentialByNativeSession(ctx context.Context, db DBTX, arg RevokeActiveCredentialByNativeSessionParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, revokeActiveCredentialByNativeSession, arg.TenantID, arg.NativeSessionID, arg.RevokedAt)
-	var i RevokeActiveCredentialByNativeSessionRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -304,7 +247,7 @@ func (q *Queries) RevokeActiveCredentialByNativeSession(ctx context.Context, db 
 const revokeActiveCredentialByWorkspace = `-- name: RevokeActiveCredentialByWorkspace :one
 UPDATE public.ws_workspace_credentials
 SET revoked_at = $3
-WHERE tenant_id = $1 AND workspace_id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND workspace_id = $2 AND revoked_at IS NULL
 RETURNING id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 `
 
@@ -314,20 +257,9 @@ type RevokeActiveCredentialByWorkspaceParams struct {
 	RevokedAt   *time.Time
 }
 
-type RevokeActiveCredentialByWorkspaceRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) RevokeActiveCredentialByWorkspace(ctx context.Context, db DBTX, arg RevokeActiveCredentialByWorkspaceParams) (RevokeActiveCredentialByWorkspaceRow, error) {
+func (q *Queries) RevokeActiveCredentialByWorkspace(ctx context.Context, db DBTX, arg RevokeActiveCredentialByWorkspaceParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, revokeActiveCredentialByWorkspace, arg.TenantID, arg.WorkspaceID, arg.RevokedAt)
-	var i RevokeActiveCredentialByWorkspaceRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -347,7 +279,7 @@ SET revoked_at = $1
 FROM public.ws_workspaces AS w
 WHERE c.tenant_id = $2
   AND c.created_by_actor_id = $3
-  AND c.native_session_id IS NOT NULL AND c.revoked_at IS NULL
+  AND c.revoked_at IS NULL
   AND w.tenant_id = c.tenant_id AND w.id = c.workspace_id
   AND (NOT $4::boolean OR w.owner_scope = 'tenant')
 RETURNING c.id, c.tenant_id, c.workspace_id, c.environment, c.created_by_actor_id, c.created_at, c.revoked_at, c.native_session_id
@@ -360,19 +292,8 @@ type RevokeActiveCredentialsByCreatorParams struct {
 	SharedOnly       bool
 }
 
-type RevokeActiveCredentialsByCreatorRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
 // Losing management rights alone does not invalidate personal bindings.
-func (q *Queries) RevokeActiveCredentialsByCreator(ctx context.Context, db DBTX, arg RevokeActiveCredentialsByCreatorParams) ([]RevokeActiveCredentialsByCreatorRow, error) {
+func (q *Queries) RevokeActiveCredentialsByCreator(ctx context.Context, db DBTX, arg RevokeActiveCredentialsByCreatorParams) ([]WsWorkspaceCredential, error) {
 	rows, err := db.Query(ctx, revokeActiveCredentialsByCreator,
 		arg.RevokedAt,
 		arg.TenantID,
@@ -383,9 +304,9 @@ func (q *Queries) RevokeActiveCredentialsByCreator(ctx context.Context, db DBTX,
 		return nil, err
 	}
 	defer rows.Close()
-	items := []RevokeActiveCredentialsByCreatorRow{}
+	items := []WsWorkspaceCredential{}
 	for rows.Next() {
-		var i RevokeActiveCredentialsByCreatorRow
+		var i WsWorkspaceCredential
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -409,7 +330,7 @@ func (q *Queries) RevokeActiveCredentialsByCreator(ctx context.Context, db DBTX,
 const revokeCredential = `-- name: RevokeCredential :one
 UPDATE public.ws_workspace_credentials
 SET revoked_at = $3
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
 RETURNING id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 `
 
@@ -419,20 +340,9 @@ type RevokeCredentialParams struct {
 	RevokedAt *time.Time
 }
 
-type RevokeCredentialRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	WorkspaceID      uuid.UUID
-	Environment      string
-	CreatedByActorID uuid.UUID
-	CreatedAt        time.Time
-	RevokedAt        *time.Time
-	NativeSessionID  *uuid.UUID
-}
-
-func (q *Queries) RevokeCredential(ctx context.Context, db DBTX, arg RevokeCredentialParams) (RevokeCredentialRow, error) {
+func (q *Queries) RevokeCredential(ctx context.Context, db DBTX, arg RevokeCredentialParams) (WsWorkspaceCredential, error) {
 	row := db.QueryRow(ctx, revokeCredential, arg.TenantID, arg.ID, arg.RevokedAt)
-	var i RevokeCredentialRow
+	var i WsWorkspaceCredential
 	err := row.Scan(
 		&i.ID,
 		&i.TenantID,
@@ -446,34 +356,10 @@ func (q *Queries) RevokeCredential(ctx context.Context, db DBTX, arg RevokeCrede
 	return i, err
 }
 
-const revokeLegacyStaticActiveCredentialByWorkspace = `-- name: RevokeLegacyStaticActiveCredentialByWorkspace :execrows
-UPDATE public.ws_workspace_credentials
-SET revoked_at = $3
-WHERE tenant_id = $1
-  AND workspace_id = $2
-  AND native_session_id IS NULL
-  AND revoked_at IS NULL
-`
-
-type RevokeLegacyStaticActiveCredentialByWorkspaceParams struct {
-	TenantID    uuid.UUID
-	WorkspaceID uuid.UUID
-	RevokedAt   *time.Time
-}
-
-// Retire a historical row occupying the workspace's active slot without reading it.
-func (q *Queries) RevokeLegacyStaticActiveCredentialByWorkspace(ctx context.Context, db DBTX, arg RevokeLegacyStaticActiveCredentialByWorkspaceParams) (int64, error) {
-	result, err := db.Exec(ctx, revokeLegacyStaticActiveCredentialByWorkspace, arg.TenantID, arg.WorkspaceID, arg.RevokedAt)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const shareLockCredential = `-- name: ShareLockCredential :one
 SELECT workspace_id, native_session_id, created_by_actor_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
 FOR SHARE
 `
 
@@ -484,7 +370,7 @@ type ShareLockCredentialParams struct {
 
 type ShareLockCredentialRow struct {
 	WorkspaceID      uuid.UUID
-	NativeSessionID  *uuid.UUID
+	NativeSessionID  uuid.UUID
 	CreatedByActorID uuid.UUID
 }
 

@@ -49,7 +49,7 @@ func TestNativeBindingHandlerEdgeContract(t *testing.T) {
 
 	fakeSvc := &fakeNativeBindingRPCService{
 		result: domain.WorkspaceCredential{
-			ID: newCredID, TenantID: tenantID, WorkspaceID: wsID, NativeSessionID: &sidUUID,
+			ID: newCredID, TenantID: tenantID, WorkspaceID: wsID, NativeSessionID: sidUUID,
 		},
 	}
 	handler := transport.NewNativeBindingHandler(fakeSvc)

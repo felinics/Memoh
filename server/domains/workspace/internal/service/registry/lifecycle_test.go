@@ -39,7 +39,7 @@ type transferBindings struct {
 
 func (b *transferBindings) RevokeActiveCredentialByWorkspace(_ context.Context, _ db.Tx, tenant uuid.UUID, id public.WorkspaceID, at time.Time) (domain.WorkspaceCredential, bool, error) {
 	b.revoked = domain.WorkspaceCredential{
-		ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: id, NativeSessionID: new(uuid.NewV7()), RevokedAt: &at,
+		ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: id, NativeSessionID: uuid.NewV7(), RevokedAt: &at,
 	}
 	return b.revoked, true, nil
 }

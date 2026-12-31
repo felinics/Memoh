@@ -31,12 +31,11 @@ type NativeBindingStore interface {
 	LockRegistration(context.Context, db.Tx, uuid.UUID, public.WorkspaceID) (domain.Registration, error)
 	GetActiveCredential(context.Context, db.Reader, uuid.UUID, public.WorkspaceID) (domain.WorkspaceCredential, error)
 	GetActiveCredentialByNativeSession(context.Context, db.Reader, uuid.UUID, uuid.UUID) (domain.WorkspaceCredential, error)
-	InsertNativeBindingCredential(context.Context, db.Tx, domain.WorkspaceCredential, uuid.UUID) (domain.WorkspaceCredential, error)
+	InsertNativeBindingCredential(context.Context, db.Tx, domain.WorkspaceCredential) (domain.WorkspaceCredential, error)
 	RevokeCredential(context.Context, db.Tx, uuid.UUID, domain.CredentialID, time.Time) (domain.WorkspaceCredential, bool, error)
 	RevokeActiveCredentialByNativeSession(context.Context, db.Tx, uuid.UUID, uuid.UUID, time.Time) (domain.WorkspaceCredential, bool, error)
 	RevokeActiveCredentialByWorkspace(context.Context, db.Tx, uuid.UUID, public.WorkspaceID, time.Time) (domain.WorkspaceCredential, bool, error)
 	RevokeActiveCredentialsByCreator(context.Context, db.Tx, uuid.UUID, uuid.UUID, bool, time.Time) ([]domain.WorkspaceCredential, error)
-	RevokeLegacyStaticActiveCredentialByWorkspace(context.Context, db.Tx, uuid.UUID, public.WorkspaceID, time.Time) error
 }
 
 type Dependencies struct {
@@ -135,7 +134,7 @@ func (s *Service) NotifyNativeBindingRevoked(ctx context.Context, binding spi.Re
 	}
 	return s.NotifyRevocation(ctx, domain.WorkspaceCredential{
 		ID: domain.CredentialIDFromUUID(binding.CredentialID), TenantID: binding.TenantID.UUID(), WorkspaceID: binding.WorkspaceID,
-		NativeSessionID: new(binding.NativeSessionID.UUID()), RevokedAt: &binding.RevokedAt,
+		NativeSessionID: binding.NativeSessionID.UUID(), RevokedAt: &binding.RevokedAt,
 	})
 }
 
@@ -148,7 +147,7 @@ func (s *Service) recordRevocation(ctx context.Context, tx db.Tx, row domain.Wor
 	}
 	return spi.RevokedNativeBinding{
 		Revoked: true, TenantID: iampub.TenantIDFromUUID(row.TenantID), WorkspaceID: row.WorkspaceID,
-		CredentialID: row.ID.UUID(), NativeSessionID: iampub.SessionIDFromUUID(*row.NativeSessionID), RevokedAt: *row.RevokedAt,
+		CredentialID: row.ID.UUID(), NativeSessionID: iampub.SessionIDFromUUID(row.NativeSessionID), RevokedAt: *row.RevokedAt,
 	}, nil
 }
 

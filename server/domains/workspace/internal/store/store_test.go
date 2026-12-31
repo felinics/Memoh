@@ -17,12 +17,15 @@ import (
 
 func TestBindingReadRequiresNonzeroParent(t *testing.T) {
 	t.Parallel()
-	for _, parent := range []*uuid.UUID{nil, new(uuid.UUID)} {
-		binding, err := toCredential(sqlcgen.GetCredentialRow{ID: uuid.NewV7(), NativeSessionID: parent})
-		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
-		if !binding.ID.IsZero() {
-			t.Fatal("invalid binding leaked through conversion")
-		}
+	row := sqlcgen.WsWorkspaceCredential{ID: uuid.NewV7()}
+	binding, err := toCredential(row)
+	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+	if !binding.ID.IsZero() {
+		t.Fatal("invalid binding leaked through conversion")
+	}
+	row.NativeSessionID = uuid.NewV7()
+	if binding, err = toCredential(row); err != nil || binding.NativeSessionID != row.NativeSessionID {
+		t.Fatal("parent not preserved", err)
 	}
 }
 

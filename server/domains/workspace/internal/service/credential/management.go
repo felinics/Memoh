@@ -49,7 +49,7 @@ func (s *Service) GetNativeBinding(ctx context.Context, tenant uuid.UUID, id pub
 			return verifyErr
 		}
 		out.CredentialID, out.CreatedAt = current.ID, current.CreatedAt
-		out.BoundToCallerSession = *current.NativeSessionID == caller.SessionID.UUID()
+		out.BoundToCallerSession = current.NativeSessionID == caller.SessionID.UUID()
 		return nil
 	})
 	if err != nil {

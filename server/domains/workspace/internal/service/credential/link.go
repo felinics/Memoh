@@ -33,7 +33,7 @@ func (s *Service) VerifiedBindingTx(ctx context.Context, r db.Reader, tenant uui
 	if err != nil {
 		return domain.WorkspaceCredential{}, err
 	}
-	if !cred.IsNativeBinding() || *cred.NativeSessionID != session.UUID() || cred.Environment != s.environment {
+	if !cred.IsNativeBinding() || cred.NativeSessionID != session.UUID() || cred.Environment != s.environment {
 		return domain.WorkspaceCredential{}, public.ErrNotFound()
 	}
 	ws, err := s.CredStore.GetWorkspace(ctx, r, tenant, cred.WorkspaceID)

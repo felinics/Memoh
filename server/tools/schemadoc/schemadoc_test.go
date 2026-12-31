@@ -489,7 +489,9 @@ func assertWorkspaceDictionary(t *testing.T, doc string) {
 		"ws_workspace_credentials": {
 			"- **Row-Level Security:** `ENABLED, FORCED`",
 			"`ws_workspace_credentials_pkey`: PRIMARY KEY (`id`)",
-			"`uq_ws_workspace_credentials_token`: UNIQUE (`token_sha256`)",
+			"| `native_session_id` | `UUID` | NO |",
+			"`chk_ws_workspace_credentials_native_session_id`: CHECK (`native_session_id IS NOT NULL AND native_session_id <> '00000000-0000-0000-0000-000000000000'::uuid`)",
+			"`uq_ws_workspace_credentials_active_native_session`: UNIQUE INDEX (`native_session_id`)",
 			"`uq_ws_workspace_credentials_active`: UNIQUE INDEX (`tenant_id`, `workspace_id`) WHERE `revoked_at IS NULL`",
 			"`fk_ws_workspace_credentials_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
 			"`ws_active_machine_credential` (AS RESTRICTIVE FOR INSERT TO `role_app_tenant`)",

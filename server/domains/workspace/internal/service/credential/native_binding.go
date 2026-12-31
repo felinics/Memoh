@@ -198,7 +198,7 @@ func (s *Service) readPrevious(ctx context.Context, g db.GlobalTx, m *bindingMov
 		}
 		return nil
 	}
-	if old.TenantID != m.previousTenant || !old.IsNativeBinding() || *old.NativeSessionID != in.NativeSessionID.UUID() ||
+	if old.TenantID != m.previousTenant || !old.IsNativeBinding() || old.NativeSessionID != in.NativeSessionID.UUID() ||
 		old.CreatedBy != m.caller.MemberID || old.Environment != s.environment {
 		return shared.Forbidden()
 	}
@@ -220,9 +220,6 @@ func (s *Service) fenceAndRevokeActiveCredentialTx(ctx context.Context, tx db.Tx
 		if !in.ExpectedCredentialID.IsZero() {
 			return domain.WorkspaceCredential{}, bindingConflict()
 		}
-		if err = s.nativeStore.RevokeLegacyStaticActiveCredentialByWorkspace(ctx, tx, in.TenantID, in.WorkspaceID, s.Now()); err != nil {
-			return domain.WorkspaceCredential{}, err
-		}
 	case err != nil:
 		return domain.WorkspaceCredential{}, err
 	default:
@@ -233,7 +230,7 @@ func (s *Service) fenceAndRevokeActiveCredentialTx(ctx context.Context, tx db.Tx
 		if verifyErr != nil {
 			return domain.WorkspaceCredential{}, verifyErr
 		}
-		if active && *current.NativeSessionID == in.NativeSessionID.UUID() {
+		if active && current.NativeSessionID == in.NativeSessionID.UUID() {
 			return current, nil
 		}
 		if (active || !in.ExpectedCredentialID.IsZero()) && current.ID != in.ExpectedCredentialID {
@@ -245,8 +242,8 @@ func (s *Service) fenceAndRevokeActiveCredentialTx(ctx context.Context, tx db.Tx
 	}
 	return s.nativeStore.InsertNativeBindingCredential(ctx, tx, domain.WorkspaceCredential{
 		ID: domain.NewCredentialID(), TenantID: in.TenantID, WorkspaceID: in.WorkspaceID,
-		Environment: s.environment, CreatedBy: move.caller.MemberID, CreatedAt: s.Now(), NativeSessionID: new(in.NativeSessionID.UUID()),
-	}, in.NativeSessionID.UUID())
+		Environment: s.environment, CreatedBy: move.caller.MemberID, CreatedAt: s.Now(), NativeSessionID: in.NativeSessionID.UUID(),
+	})
 }
 
 func (s *Service) revokeExactTx(ctx context.Context, tx db.Tx, current domain.WorkspaceCredential, revoked *[]domain.WorkspaceCredential) error {

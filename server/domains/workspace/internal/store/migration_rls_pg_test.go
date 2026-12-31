@@ -70,7 +70,11 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 10 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+	if len(sources) != 14 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+		!strings.HasSuffix(sources[10], "_workspace_retire_static.sql") ||
+		!strings.HasSuffix(sources[11], "_workspace_validate_retirement.sql") ||
+		!strings.HasSuffix(sources[12], "_workspace_native_only.sql") ||
+		!strings.HasSuffix(sources[13], "_workspace_contract_credentials.sql") ||
 		!strings.HasSuffix(sources[8], "_workspace_session_only.sql") ||
 		!strings.HasSuffix(sources[9], "_workspace_session_only_validate.sql") ||
 		!strings.HasSuffix(sources[6], "_workspace_native_session_binding.sql") ||
@@ -275,7 +279,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		if _, credErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: credA, TenantID: tenantA, WorkspaceID: wsA,
 			Environment: "live", CreatedBy: memberA, CreatedAt: now,
-		}, sessionA); credErr != nil {
+			NativeSessionID: sessionA,
+		}); credErr != nil {
 			return credErr
 		}
 		activeCred, getCredErr := s.GetActiveCredential(txCtx, tx, tenantA, wsA)
@@ -460,7 +465,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		_, credErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: credB, TenantID: tenantB, WorkspaceID: wsB,
 			Environment: "live", CreatedBy: memberB, CreatedAt: now,
-		}, sessionB)
+			NativeSessionID: sessionB,
+		})
 		if credErr != nil {
 			return credErr
 		}
@@ -600,7 +606,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 				_, insErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 					ID: domain.NewCredentialID(), TenantID: tenantA, WorkspaceID: wsADisabled,
 					Environment: "live", CreatedBy: memberA, CreatedAt: now,
-				}, uuid.NewV7())
+					NativeSessionID: uuid.NewV7(),
+				})
 				return insErr
 			},
 		},
@@ -683,11 +690,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		inserted, insErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: nativeCredA, TenantID: tenantA, WorkspaceID: wsA,
 			Environment: "live", CreatedBy: memberA, CreatedAt: now,
-		}, nativeSessionA)
+			NativeSessionID: nativeSessionA,
+		})
 		if insErr != nil {
 			return insErr
 		}
-		if !inserted.IsNativeBinding() || *inserted.NativeSessionID != nativeSessionA {
+		if !inserted.IsNativeBinding() || inserted.NativeSessionID != nativeSessionA {
 			t.Fatalf("InsertNativeBindingCredential = %+v, want native_session_id=%s", inserted, nativeSessionA)
 		}
 		var digestIsNull bool

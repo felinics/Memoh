@@ -47,7 +47,7 @@ func newBindingFixture() *bindingFixture {
 		ws: ws, lockedID: ws.ID, now: now,
 		cred: domain.WorkspaceCredential{
 			ID: domain.NewCredentialID(), TenantID: ws.TenantID, WorkspaceID: ws.ID,
-			CreatedBy: user.UUID(), NativeSessionID: new(session.UUID()),
+			CreatedBy: user.UUID(), NativeSessionID: session.UUID(),
 		},
 		state: spi.NativeSessionState{
 			Found: true, Active: true, CanUse: true, SessionID: session, UserID: user,
@@ -127,8 +127,7 @@ func TestBindingAuthorization(t *testing.T) {
 		}},
 		{"another private owner", false, func(f *bindingFixture) { f.ws.OwnerUserID, f.state.CanManage = uuid.NewV7(), true }},
 		{"unknown scope", false, func(f *bindingFixture) { f.ws.OwnerScope = "" }},
-		{"missing parent", false, func(f *bindingFixture) { f.cred.NativeSessionID = nil }},
-		{"zero parent", false, func(f *bindingFixture) { f.cred.NativeSessionID = new(uuid.UUID) }},
+		{"zero parent", false, func(f *bindingFixture) { f.cred.NativeSessionID = uuid.Nil() }},
 		{"zero creator", false, func(f *bindingFixture) { f.cred.CreatedBy = uuid.Nil() }},
 		{"revoked binding", false, func(f *bindingFixture) { f.cred.RevokedAt = &f.now }},
 		{"missing snapshot", false, func(f *bindingFixture) { f.states = map[iampub.SessionID]spi.NativeSessionState{} }},
@@ -262,7 +261,7 @@ func TestActiveVerifiedRoutesBatchesAndFiltersSnapshots(t *testing.T) {
 		ids = append(ids, ws.UUID())
 		state.SessionID = iampub.NewSessionID()
 		f.sources[ws] = store.RouteSource{
-			CredentialID: domain.NewCredentialID(), NativeSessionID: new(state.SessionID.UUID()),
+			CredentialID: domain.NewCredentialID(), NativeSessionID: state.SessionID.UUID(),
 			CreatedBy: f.cred.CreatedBy, OwnerScope: scope, OwnerUserID: owner, StartSequence: 3, Epoch: 7,
 		}
 		if state.Found {
@@ -289,7 +288,7 @@ func TestActiveVerifiedRoutesBatchesAndFiltersSnapshots(t *testing.T) {
 		t.Fatalf("expected one batch, got calls=%v sessions=%v", f.calls, f.request)
 	}
 	for _, source := range f.sources {
-		if !slices.Contains(f.request, iampub.SessionIDFromUUID(*source.NativeSessionID)) {
+		if !slices.Contains(f.request, iampub.SessionIDFromUUID(source.NativeSessionID)) {
 			t.Fatal("snapshot lookup omitted a candidate")
 		}
 	}

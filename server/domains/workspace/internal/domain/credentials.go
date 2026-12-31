@@ -23,11 +23,11 @@ type WorkspaceCredential struct {
 	CreatedAt time.Time
 	// RevokedAt is the UTC revocation time, or nil while the credential is active.
 	RevokedAt *time.Time
-	// NativeSessionID is required. A nil or zero parent is invalid, never a fallback.
-	NativeSessionID *uuid.UUID
+	// NativeSessionID identifies the required parent session, even after revocation.
+	NativeSessionID uuid.UUID
 }
 
 // IsNativeBinding reports whether this credential is bound to a parent IAM native session.
 func (c WorkspaceCredential) IsNativeBinding() bool {
-	return c.NativeSessionID != nil && *c.NativeSessionID != uuid.Nil()
+	return c.NativeSessionID != uuid.Nil()
 }

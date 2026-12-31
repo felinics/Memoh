@@ -128,8 +128,8 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 	reads := trace.pool(t, p.pools.App)
 	err = reads.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
 		routes, e := p.store.ListActiveSources(c, r, tenant, []uuid.UUID{other.ID.UUID(), p.ID.UUID()})
-		wantP := store.RouteSource{CredentialID: p.credentialID, StartSequence: pBoot, Epoch: pEpoch, OwnerScope: p.OwnerScope, CreatedBy: p.device.user.UUID(), NativeSessionID: new(p.device.input.NativeSessionID.UUID())}
-		wantOther := store.RouteSource{CredentialID: other.credentialID, StartSequence: otherBoot, Epoch: otherEpoch, OwnerScope: other.OwnerScope, CreatedBy: other.device.user.UUID(), NativeSessionID: new(other.device.input.NativeSessionID.UUID())}
+		wantP := store.RouteSource{CredentialID: p.credentialID, StartSequence: pBoot, Epoch: pEpoch, OwnerScope: p.OwnerScope, CreatedBy: p.device.user.UUID(), NativeSessionID: p.device.input.NativeSessionID.UUID()}
+		wantOther := store.RouteSource{CredentialID: other.credentialID, StartSequence: otherBoot, Epoch: otherEpoch, OwnerScope: other.OwnerScope, CreatedBy: other.device.user.UUID(), NativeSessionID: other.device.input.NativeSessionID.UUID()}
 		if e != nil || len(routes) != 2 || !reflect.DeepEqual(routes[p.ID], wantP) || !reflect.DeepEqual(routes[other.ID], wantOther) {
 			t.Fatalf("expected user machine page (%+v, %+v), got %+v: %v", wantP, wantOther, routes, e)
 		}

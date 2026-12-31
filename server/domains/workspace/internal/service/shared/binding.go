@@ -40,7 +40,7 @@ func (b *Base) verifyBindingAuthorizationTx(ctx context.Context, r db.Reader, te
 		cred.ID.IsZero() || cred.RevokedAt != nil || !cred.IsNativeBinding() {
 		return false, nil
 	}
-	return b.VerifyNativeSessionActiveTx(ctx, r, tenantID, cred.CreatedBy, *cred.NativeSessionID, ws.OwnerScope, ws.OwnerUserID)
+	return b.VerifyNativeSessionActiveTx(ctx, r, tenantID, cred.CreatedBy, cred.NativeSessionID, ws.OwnerScope, ws.OwnerUserID)
 }
 
 // VerifyNativeSessionActiveTx verifies one parent with the same read-only IAM
@@ -73,11 +73,11 @@ func (b *Base) ActiveVerifiedRoutes(ctx context.Context, r db.Reader, tenantID u
 	}
 	sessions := make([]iampub.SessionID, 0, len(sources))
 	for id, source := range sources {
-		if source.NativeSessionID == nil || *source.NativeSessionID == uuid.Nil() || source.CredentialID.IsZero() {
+		if source.NativeSessionID == uuid.Nil() || source.CredentialID.IsZero() {
 			delete(sources, id)
 			continue
 		}
-		sessions = append(sessions, iampub.SessionIDFromUUID(*source.NativeSessionID))
+		sessions = append(sessions, iampub.SessionIDFromUUID(source.NativeSessionID))
 	}
 	if len(sessions) == 0 {
 		return sources, nil
@@ -91,7 +91,7 @@ func (b *Base) ActiveVerifiedRoutes(ctx context.Context, r db.Reader, tenantID u
 		if source.OwnerUserID != nil {
 			owner = *source.OwnerUserID
 		}
-		if !auth.allows(iampub.SessionIDFromUUID(*source.NativeSessionID), source.CreatedBy, source.OwnerScope, owner) {
+		if !auth.allows(iampub.SessionIDFromUUID(source.NativeSessionID), source.CreatedBy, source.OwnerScope, owner) {
 			delete(sources, id)
 		}
 	}

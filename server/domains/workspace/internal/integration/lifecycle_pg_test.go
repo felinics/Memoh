@@ -118,7 +118,7 @@ func TestInactiveRegistrationRejectsCredentialInserts(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = f.pools.App.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
-			_, insertErr := f.store.InsertNativeBindingCredential(c, tx, domain.WorkspaceCredential{ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: item.ID, Environment: "test", CreatedBy: item.OwnerUserID, CreatedAt: time.Now()}, device.input.NativeSessionID.UUID())
+			_, insertErr := f.store.InsertNativeBindingCredential(c, tx, domain.WorkspaceCredential{ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: item.ID, Environment: "test", CreatedBy: item.OwnerUserID, CreatedAt: time.Now(), NativeSessionID: device.input.NativeSessionID.UUID()})
 			return insertErr
 		})
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)

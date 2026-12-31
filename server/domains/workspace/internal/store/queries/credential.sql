@@ -8,31 +8,30 @@ RETURNING id, tenant_id, workspace_id, environment, created_by_actor_id, created
 -- name: GetCredential :one
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL;
+WHERE tenant_id = $1 AND id = $2;
 
 -- name: GetActiveCredential :one
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND workspace_id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL;
+WHERE tenant_id = $1 AND workspace_id = $2 AND revoked_at IS NULL;
 
 -- name: GetActiveCredentialByNativeSession :one
 SELECT id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id
 FROM public.ws_workspace_credentials
 WHERE tenant_id = $1
-  AND native_session_id IS NOT NULL
   AND native_session_id = $2
   AND revoked_at IS NULL;
 
 -- name: ShareLockCredential :one
 SELECT workspace_id, native_session_id, created_by_actor_id
 FROM public.ws_workspace_credentials
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
 FOR SHARE;
 
 -- name: RevokeCredential :one
 UPDATE public.ws_workspace_credentials
 SET revoked_at = $3
-WHERE tenant_id = $1 AND id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL
 RETURNING id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id;
 
 -- name: RevokeActiveCredentialByNativeSession :one
@@ -40,7 +39,6 @@ UPDATE public.ws_workspace_credentials AS c
 SET revoked_at = $3
 FROM public.ws_workspaces AS w
 WHERE c.tenant_id = $1
-  AND c.native_session_id IS NOT NULL
   AND c.native_session_id = $2
   AND c.revoked_at IS NULL
   AND w.tenant_id = c.tenant_id
@@ -50,17 +48,8 @@ RETURNING c.id, c.tenant_id, c.workspace_id, c.environment, c.created_by_actor_i
 -- name: RevokeActiveCredentialByWorkspace :one
 UPDATE public.ws_workspace_credentials
 SET revoked_at = $3
-WHERE tenant_id = $1 AND workspace_id = $2 AND native_session_id IS NOT NULL AND revoked_at IS NULL
+WHERE tenant_id = $1 AND workspace_id = $2 AND revoked_at IS NULL
 RETURNING id, tenant_id, workspace_id, environment, created_by_actor_id, created_at, revoked_at, native_session_id;
-
--- Retire a historical row occupying the workspace's active slot without reading it.
--- name: RevokeLegacyStaticActiveCredentialByWorkspace :execrows
-UPDATE public.ws_workspace_credentials
-SET revoked_at = $3
-WHERE tenant_id = $1
-  AND workspace_id = $2
-  AND native_session_id IS NULL
-  AND revoked_at IS NULL;
 
 -- Losing management rights alone does not invalidate personal bindings.
 -- name: RevokeActiveCredentialsByCreator :many
@@ -69,7 +58,7 @@ SET revoked_at = sqlc.arg(revoked_at)
 FROM public.ws_workspaces AS w
 WHERE c.tenant_id = sqlc.arg(tenant_id)
   AND c.created_by_actor_id = sqlc.arg(created_by_actor_id)
-  AND c.native_session_id IS NOT NULL AND c.revoked_at IS NULL
+  AND c.revoked_at IS NULL
   AND w.tenant_id = c.tenant_id AND w.id = c.workspace_id
   AND (NOT sqlc.arg(shared_only)::boolean OR w.owner_scope = 'tenant')
 RETURNING c.id, c.tenant_id, c.workspace_id, c.environment, c.created_by_actor_id, c.created_at, c.revoked_at, c.native_session_id;

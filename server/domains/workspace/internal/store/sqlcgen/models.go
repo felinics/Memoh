@@ -22,6 +22,17 @@ type WsWorkspace struct {
 	RegistrationAttemptID *uuid.UUID
 }
 
+type WsWorkspaceCredential struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	WorkspaceID      uuid.UUID
+	Environment      string
+	CreatedByActorID uuid.UUID
+	CreatedAt        time.Time
+	RevokedAt        *time.Time
+	NativeSessionID  uuid.UUID
+}
+
 type WsWorkspaceScript struct {
 	TenantID     uuid.UUID
 	WorkspaceID  uuid.UUID

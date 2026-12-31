@@ -106,6 +106,10 @@ func TestSessionOnlyMigrationLegacyWriteFence(t *testing.T) {
 	}
 	device := f.devices.approve(t, tenant, uuid.NewV7())
 	id := public.WorkspaceIDFromUUID(target)
+	// Reproduce the transitional writer's scoped retirement before binding.
+	// The other workspace must keep its historical active slot until retirement.
+	execPG(t, app, `UPDATE public.ws_workspace_credentials SET revoked_at=statement_timestamp()
+		WHERE tenant_id=$1 AND workspace_id=$2 AND native_session_id IS NULL AND revoked_at IS NULL`, tenant, target)
 	bound := f.devices.bind(t, f.svc.credentialService, device, id)
 	if _, err = f.devices.Authenticate(ctx, bound.token); err != nil {
 		t.Fatal(err)
@@ -123,7 +127,9 @@ func TestSessionOnlyMigrationLegacyWriteFence(t *testing.T) {
 	_, err = app.Exec(ctx, `UPDATE public.ws_workspace_credentials SET revoked_at=NULL
 		WHERE workspace_id=$1 AND token_sha256=sha256(uuid_send($1))`, target)
 	dbtest.AssertSQLState(t, err, pgerrcode.CheckViolation)
-	f.devices.bind(t, f.svc.credentialService, device, id)
+	live := f.devices.bind(t, f.svc.credentialService, device, id)
+	empty := uuid.NewV7()
+	execPG(t, app, `INSERT INTO public.ws_workspaces(id,tenant_id,name,owner_scope) VALUES($1,$2,'empty','tenant')`, empty, tenant)
 	var active, untouched, retiredOnce, native int
 	err = app.QueryRow(ctx, `SELECT count(*) FILTER(WHERE native_session_id IS NULL AND revoked_at IS NULL AND workspace_id=$1),
 		count(*) FILTER(WHERE revoked_at=$2), count(*) FILTER(WHERE revoked_at=$3 AND native_session_id IS NULL AND workspace_id=$4),
@@ -132,6 +138,144 @@ func TestSessionOnlyMigrationLegacyWriteFence(t *testing.T) {
 	if err != nil || active != 1 || untouched != 1 || retiredOnce != 1 || native != 1 {
 		t.Fatalf("legacy=%d historical=%d retired=%d native=%d: %v", active, untouched, retiredOnce, native, err)
 	}
+	t.Run("NativeBindingContract", func(t *testing.T) {
+		verifyBindingContract(t, database, provider, app, tenant, other, empty, historical, func() {
+			if _, authErr := f.devices.Authenticate(t.Context(), live.token); authErr != nil {
+				t.Fatal("native authorization lost", authErr)
+			}
+		})
+	})
+}
+
+func bindingSnapshot(t *testing.T, app *pgx.Conn, native bool) string {
+	t.Helper()
+	var rows string
+	err := app.QueryRow(t.Context(), `SELECT jsonb_agg(jsonb_build_array(id,tenant_id,workspace_id,
+		native_session_id,environment,created_by_actor_id,created_at,revoked_at) ORDER BY id)::text
+		FROM public.ws_workspace_credentials WHERE (native_session_id IS NOT NULL)=$1`, native).Scan(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func requireBindingState(t *testing.T, c *pgx.Conn, query string, args ...any) {
+	t.Helper()
+	var ok bool
+	if err := c.QueryRow(t.Context(), query, args...).Scan(&ok); err != nil || !ok {
+		t.Fatalf("binding invariant failed: %s: %v", query, err)
+	}
+}
+
+func verifyBindingContract(t *testing.T, database *dbtest.TestDatabase, p *goose.Provider, app *pgx.Conn,
+	tenant, other, empty uuid.UUID, historical time.Time, authenticate func(),
+) {
+	t.Helper()
+	const expanded, retired, cleaned, contracted = 20261231190736, 20261231224045, 20261231224046, 20261231224047
+	ctx := t.Context()
+	migrator := database.OpenConn(t, dbtest.RoleMigrator)
+	requireBindingState(t, app, `SELECT count(*)=2 AND count(revoked_at)=1 FROM public.ws_workspace_credentials
+		WHERE native_session_id IS NOT NULL`)
+	native := bindingSnapshot(t, app, true)
+	check := func() {
+		t.Helper()
+		if bindingSnapshot(t, app, true) != native {
+			t.Fatal("native binding metadata or revocations changed")
+		}
+		authenticate()
+		requireBindingState(t, app, `SELECT EXISTS(SELECT FROM public.ws_workspaces WHERE id=$1)
+			AND NOT EXISTS(SELECT FROM public.ws_workspace_credentials WHERE workspace_id=$1)`, empty)
+		requireBindingState(t, migrator, `SELECT relrowsecurity AND relforcerowsecurity
+			AND NOT EXISTS(SELECT FROM pg_policy WHERE polrelid=pg_class.oid AND polname LIKE 'tmp%')
+			AND NOT EXISTS(SELECT FROM public.ws_workspace_credentials)
+			FROM pg_class WHERE oid='public.ws_workspace_credentials'::regclass`)
+	}
+	up := func(version int64) {
+		t.Helper()
+		if _, err := p.UpTo(ctx, version); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	down := func(version int64) {
+		t.Helper()
+		if _, err := p.DownTo(ctx, version); err != nil {
+			t.Fatal(err)
+		}
+		check()
+	}
+	up(retired)
+	requireBindingState(t, app, `SELECT count(*)=3 AND count(revoked_at)=3
+		AND count(*) FILTER(WHERE revoked_at=$1)=1 AND count(*) FILTER(WHERE workspace_id=$2)=1
+		FROM public.ws_workspace_credentials WHERE native_session_id IS NULL`, historical, other)
+	static := bindingSnapshot(t, app, false)
+	down(expanded)
+	if bindingSnapshot(t, app, false) != static {
+		t.Fatal("rollback changed static revocations")
+	}
+	up(retired)
+	if bindingSnapshot(t, app, false) != static {
+		t.Fatal("retirement changed historical timestamps")
+	}
+	requireBindingState(t, app, `SELECT convalidated FROM pg_constraint WHERE conrelid='public.ws_workspace_credentials'::regclass
+		AND conname='chk_ws_workspace_credentials_no_new_static'`)
+
+	up(cleaned)
+	requireBindingState(t, app, `SELECT NOT convalidated AND NOT EXISTS(
+		SELECT FROM public.ws_workspace_credentials WHERE native_session_id IS NULL)
+		FROM pg_constraint WHERE conrelid='public.ws_workspace_credentials'::regclass
+		AND conname='chk_ws_workspace_credentials_native_session_id'`)
+	// Exercise contraction alone, then the complete rollback and re-apply.
+	for _, rollback := range []int64{retired, expanded} {
+		up(contracted)
+		requireContractSchema(t, app)
+		down(rollback)
+		requireBindingState(t, app, `SELECT count(*)=2 AND bool_and(native_session_id IS NOT NULL
+			AND token_sha256 IS NULL AND token_prefix='native_session') FROM public.ws_workspace_credentials`)
+		requireBindingState(t, app, `SELECT NOT attnotnull AND EXISTS(SELECT FROM pg_constraint
+				WHERE conrelid=attrelid AND conname='chk_ws_workspace_credentials_no_new_static')
+				AND EXISTS(SELECT FROM pg_policies WHERE policyname='ws_workspace_credentials_read'
+					AND qual LIKE '%app.workspace_credential_sha256%')
+				FROM pg_attribute WHERE attrelid='public.ws_workspace_credentials'::regclass AND attname='native_session_id'`)
+		requireBindingState(t, app, `SELECT count(*)=4 AND bool_and(convalidated)
+				FROM pg_constraint WHERE conrelid='public.ws_workspace_credentials'::regclass
+				AND conname IN (
+					'ws_workspace_credentials_token_prefix_check',
+					'ws_workspace_credentials_token_sha256_check',
+					'chk_ws_workspace_credentials_kind',
+					'chk_ws_workspace_credentials_no_new_static'
+				)`)
+		for _, role := range []string{dbtest.RoleAdminRO, dbtest.RoleAdminRW, dbtest.RoleSystemRO} {
+			requireBindingState(t, app, `SELECT has_column_privilege($1,'public.ws_workspace_credentials','token_prefix','SELECT')
+				AND NOT has_column_privilege($1,'public.ws_workspace_credentials','token_sha256','SELECT')`, role)
+		}
+		requireLegacyRollback(t, app, tenant)
+	}
+	up(contracted)
+	requireWorkspaceRoleGrants(t, database)
+	const insert = `INSERT INTO public.ws_workspace_credentials
+		(id,tenant_id,workspace_id,native_session_id,environment,created_by_actor_id)
+		VALUES(uuidv7(),$1,$2,$3,'test',uuidv7())`
+	_, err := app.Exec(ctx, insert, tenant, empty, nil)
+	dbtest.AssertSQLState(t, err, pgerrcode.NotNullViolation)
+	_, err = app.Exec(ctx, insert, tenant, empty, uuid.Nil())
+	dbtest.AssertSQLState(t, err, pgerrcode.CheckViolation)
+}
+
+func requireContractSchema(t *testing.T, app *pgx.Conn) {
+	t.Helper()
+	requireBindingState(t, app, `SELECT count(*)=8 AND count(*) FILTER(WHERE attname IN ('token_prefix','token_sha256'))=0
+		AND count(*) FILTER(WHERE attname='native_session_id' AND attnotnull)=1
+		FROM pg_attribute WHERE attrelid='public.ws_workspace_credentials'::regclass AND attnum>0 AND NOT attisdropped`)
+	requireBindingState(t, app, `SELECT convalidated FROM pg_constraint WHERE conrelid='public.ws_workspace_credentials'::regclass
+		AND conname='chk_ws_workspace_credentials_native_session_id'`)
+	requireBindingState(t, app, `SELECT qual LIKE '%app.tenant_id%' AND qual NOT LIKE '%workspace_credential_sha256%'
+		FROM pg_policies WHERE schemaname='public' AND policyname='ws_workspace_credentials_read'`)
+	execPG(t, app, `BEGIN`)
+	execPG(t, app, `SET LOCAL app.tenant_id=''`)
+	execPG(t, app, `SET LOCAL app.workspace_credential_sha256='not-hex'`)
+	requireBindingState(t, app, `SELECT NOT EXISTS(SELECT FROM public.ws_workspace_credentials)`)
+	execPG(t, app, `ROLLBACK`)
 }
 
 func requireLegacyRollback(t *testing.T, app *pgx.Conn, tenant uuid.UUID) {
@@ -192,10 +336,16 @@ func TestNativeRoleBoundaries(t *testing.T) {
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatal("mutable columns", err)
 	}
-	for _, stmt := range []string{`UPDATE public.ws_workspace_credentials SET revoked_at=now()`, `DELETE FROM public.ws_workspace_credentials`, `INSERT INTO public.ws_workspace_credentials DEFAULT VALUES`} {
+	for _, stmt := range []string{`SELECT id FROM public.ws_workspace_credentials`, `UPDATE public.ws_workspace_credentials SET revoked_at=now()`, `DELETE FROM public.ws_workspace_credentials`, `INSERT INTO public.ws_workspace_credentials DEFAULT VALUES`} {
 		checkDenied(worker, stmt)
 	}
 	execPG(t, worker, `SET ROLE role_system_ro`)
+	requireBindingState(t, worker, `SELECT NOT rolcanlogin FROM pg_roles WHERE rolname=current_user`)
+	for _, c := range []*pgx.Conn{reader, worker} {
+		requireBindingState(t, c, `SELECT EXISTS(SELECT FROM public.ws_workspace_credentials WHERE id=$1
+			AND native_session_id=$2 AND revoked_at IS NULL)`, p.credentialID.UUID(), p.device.input.NativeSessionID.UUID())
+		checkDenied(c, `UPDATE public.ws_workspace_credentials SET revoked_at=now()`)
+	}
 	execPG(t, worker, `SELECT id,user_id,session_source,revoked_at,expires_at,link_tenant_id FROM public.iam_sessions`)
 	checkDenied(worker, `SELECT token_sha256 FROM public.iam_sessions`)
 	var columns int
@@ -204,9 +354,10 @@ func TestNativeRoleBoundaries(t *testing.T) {
 		t.Fatal("session grants", columns, err)
 	}
 	for _, c := range []*pgx.Conn{worker, reader, admin} {
-		checkDenied(c, `SELECT token_sha256 FROM public.ws_workspace_credentials`)
+		_, err = c.Exec(ctx, `SELECT token_sha256 FROM public.ws_workspace_credentials`)
+		dbtest.AssertSQLState(t, err, pgerrcode.UndefinedColumn)
 	}
-	checkDenied(reader, `UPDATE public.ws_workspace_credentials SET revoked_at=now()`)
+	requireBindingState(t, admin, `SELECT NOT EXISTS(SELECT id FROM public.ws_workspace_credentials)`)
 	checkDenied(admin, `UPDATE public.ws_workspace_credentials SET native_session_id=uuidv7()`)
 	for _, scope := range []uuid.UUID{uuid.NewV7(), p.tenantID} {
 		execPG(t, admin, `SELECT set_config('app.tenant_id',$1,false)`, scope.String())

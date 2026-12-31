@@ -142,17 +142,15 @@ func (f *fakeNativeBindingStore) RevokeCredential(_ context.Context, _ db.Tx, te
 	return c, true, nil
 }
 
-func (f *fakeNativeBindingStore) InsertNativeBindingCredential(_ context.Context, _ db.Tx, cred domain.WorkspaceCredential, nativeSessionID uuid.UUID) (domain.WorkspaceCredential, error) {
+func (f *fakeNativeBindingStore) InsertNativeBindingCredential(_ context.Context, _ db.Tx, cred domain.WorkspaceCredential) (domain.WorkspaceCredential, error) {
 	for _, existing := range f.credentials {
 		if existing.RevokedAt == nil && existing.TenantID == cred.TenantID && existing.WorkspaceID == cred.WorkspaceID {
 			return domain.WorkspaceCredential{}, apperr.New(apperr.KindConflict, public.CodeConflict, "active credential exists")
 		}
-		if existing.RevokedAt == nil && existing.IsNativeBinding() && *existing.NativeSessionID == nativeSessionID {
+		if existing.RevokedAt == nil && existing.IsNativeBinding() && existing.NativeSessionID == cred.NativeSessionID {
 			return domain.WorkspaceCredential{}, apperr.New(apperr.KindConflict, public.CodeConflict, "native session already bound")
 		}
 	}
-	sid := nativeSessionID
-	cred.NativeSessionID = &sid
 	f.credentials[cred.ID] = cred
 	f.insertEvents = append(f.insertEvents, "insert")
 	return cred, nil
@@ -160,7 +158,7 @@ func (f *fakeNativeBindingStore) InsertNativeBindingCredential(_ context.Context
 
 func (f *fakeNativeBindingStore) RevokeActiveCredentialByNativeSession(_ context.Context, _ db.Tx, tenantID, nativeSessionID uuid.UUID, revokedAt time.Time) (domain.WorkspaceCredential, bool, error) {
 	for id, c := range f.credentials {
-		if c.TenantID == tenantID && c.RevokedAt == nil && c.IsNativeBinding() && *c.NativeSessionID == nativeSessionID {
+		if c.TenantID == tenantID && c.RevokedAt == nil && c.IsNativeBinding() && c.NativeSessionID == nativeSessionID {
 			ts := revokedAt.UTC()
 			c.RevokedAt = &ts
 			f.credentials[id] = c
@@ -176,7 +174,7 @@ func (f *fakeConnections) CloseCredential(id domain.CredentialID) {
 
 func (f *fakeNativeBindingStore) GetActiveCredentialByNativeSession(_ context.Context, _ db.Reader, tenantID, session uuid.UUID) (domain.WorkspaceCredential, error) {
 	for _, c := range f.credentials {
-		if c.TenantID == tenantID && c.RevokedAt == nil && c.IsNativeBinding() && *c.NativeSessionID == session {
+		if c.TenantID == tenantID && c.RevokedAt == nil && c.IsNativeBinding() && c.NativeSessionID == session {
 			return c, nil
 		}
 	}
@@ -189,11 +187,6 @@ func (f *fakeNativeBindingStore) RevokeActiveCredentialByWorkspace(ctx context.C
 		return domain.WorkspaceCredential{}, false, err
 	}
 	return f.RevokeCredential(ctx, tx, tenant, cred.ID, at)
-}
-
-func (f *fakeNativeBindingStore) RevokeLegacyStaticActiveCredentialByWorkspace(context.Context, db.Tx, uuid.UUID, public.WorkspaceID, time.Time) error {
-	f.insertEvents = append(f.insertEvents, "retire")
-	return nil
 }
 
 func (f *fakeNativeBindingStore) RevokeActiveCredentialsByCreator(ctx context.Context, tx db.Tx, tenant, user uuid.UUID, sharedOnly bool, at time.Time) ([]domain.WorkspaceCredential, error) {
@@ -235,7 +228,7 @@ func TestBindNativeSessionRejectsUnauthorizedCallersAndTargetDrift(t *testing.T)
 		OwnerScope: domain.OwnerScopeTenant, CreatedAt: now,
 	}
 	st.credentials[oldID] = domain.WorkspaceCredential{
-		ID: oldID, TenantID: tenantID, WorkspaceID: wsPrivate, NativeSessionID: new(oldSession.UUID()),
+		ID: oldID, TenantID: tenantID, WorkspaceID: wsPrivate, NativeSessionID: oldSession.UUID(),
 		Environment: iampub.EnvLive, CreatedBy: userID, CreatedAt: now,
 	}
 
@@ -361,7 +354,7 @@ func TestBindNativeSessionRejectsUnauthorizedCallersAndTargetDrift(t *testing.T)
 	if bound.ID.IsZero() || bound.ID == oldID || bound.WorkspaceID != wsPrivate {
 		t.Fatalf("unexpected bound credential: %+v", bound)
 	}
-	if !bound.IsNativeBinding() || *bound.NativeSessionID != sessionID.UUID() {
+	if !bound.IsNativeBinding() || bound.NativeSessionID != sessionID.UUID() {
 		t.Fatalf("expected non-nil native_session_id=%s, got %+v", sessionID.UUID(), bound.NativeSessionID)
 	}
 	if st.credentials[oldID].RevokedAt == nil {
@@ -386,7 +379,7 @@ func TestBindNativeSessionRejectsUnauthorizedCallersAndTargetDrift(t *testing.T)
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 	team.ReplaceSessionWorkspaceID, team.ReplaceSessionCredentialID = wsPrivate, bound.ID
 	moved, err := svc.BindNativeSession(managerCtx, team)
-	if err != nil || moved.WorkspaceID != wsShared || st.credentials[bound.ID].RevokedAt == nil || !slices.Equal(st.insertEvents, []string{"insert", "retire", "insert"}) {
+	if err != nil || moved.WorkspaceID != wsShared || st.credentials[bound.ID].RevokedAt == nil || !slices.Equal(st.insertEvents, []string{"insert", "insert"}) {
 		t.Fatalf("session move: %v, %v, events=%v", moved, err, st.insertEvents)
 	}
 }
@@ -403,7 +396,7 @@ func TestMoveAcrossTenantsAndRecoverExpiredTarget(t *testing.T) {
 		st.workspaces[id] = domain.Registration{ID: id, TenantID: tenant.UUID(), OwnerScope: domain.OwnerScopeUser, OwnerUserID: user.UUID(), Lifecycle: domain.Registered}
 		binding := domain.NewCredentialID()
 		st.credentials[binding] = domain.WorkspaceCredential{
-			ID: binding, TenantID: tenant.UUID(), WorkspaceID: id, NativeSessionID: new(parent.UUID()),
+			ID: binding, TenantID: tenant.UUID(), WorkspaceID: id, NativeSessionID: parent.UUID(),
 			CreatedAt: now.Add(-time.Hour), CreatedBy: user.UUID(), Environment: iampub.EnvLive,
 		}
 		return binding
@@ -446,7 +439,7 @@ func TestMoveAcrossTenantsAndRecoverExpiredTarget(t *testing.T) {
 	}
 	in.ReplaceSessionCredentialID = previous
 	got, err := svc.BindNativeSession(ctx, in)
-	if err != nil || got.WorkspaceID != target || got.TenantID != team.UUID() || !got.IsNativeBinding() || *got.NativeSessionID != session.UUID() {
+	if err != nil || got.WorkspaceID != target || got.TenantID != team.UUID() || !got.IsNativeBinding() || got.NativeSessionID != session.UUID() {
 		t.Fatalf("move failed: %+v, %v", got, err)
 	}
 	if !slices.Equal(conns.closed, []domain.CredentialID{previous, orphan}) || verifier.sessions[session].LinkTenantID != team {
@@ -465,7 +458,7 @@ func TestBindingMetadataAndExactRevocation(t *testing.T) {
 		OwnerUserID: user.UUID(), AccessRevision: 7,
 	}
 	st.credentials[id] = domain.WorkspaceCredential{
-		ID: id, WorkspaceID: ws, TenantID: tenant.UUID(), NativeSessionID: new(session.UUID()), Environment: iampub.EnvLive,
+		ID: id, WorkspaceID: ws, TenantID: tenant.UUID(), NativeSessionID: session.UUID(), Environment: iampub.EnvLive,
 		CreatedAt: now, CreatedBy: user.UUID(),
 	}
 	state := spi.NativeSessionState{SessionID: session, LinkTenantID: tenant, UserID: user, Active: true, Found: true, CanUse: true, ExpiresAt: now.Add(time.Hour)}
@@ -522,7 +515,7 @@ func TestLinkIssuanceAndMemberRevocationUseCurrentAuthority(t *testing.T) {
 		}
 		st.workspaces[ws.ID] = ws
 		id := domain.NewCredentialID()
-		st.credentials[id] = domain.WorkspaceCredential{ID: id, TenantID: tenant.UUID(), WorkspaceID: ws.ID, CreatedBy: user.UUID(), NativeSessionID: new(parent.UUID()), Environment: iampub.EnvLive}
+		st.credentials[id] = domain.WorkspaceCredential{ID: id, TenantID: tenant.UUID(), WorkspaceID: ws.ID, CreatedBy: user.UUID(), NativeSessionID: parent.UUID(), Environment: iampub.EnvLive}
 		verifier.sessions[parent] = spi.NativeSessionState{SessionID: parent, UserID: user, LinkTenantID: tenant, Active: true, Found: true, CanUse: true, CanManage: true, ExpiresAt: now.Add(time.Hour)}
 	}
 	conns := &fakeConnections{}
@@ -573,11 +566,11 @@ func TestRevokeNativeBindingTxIsSingleDeviceAndIdempotent(t *testing.T) {
 	st := newFakeNativeBindingStore()
 	st.credentials[credA] = domain.WorkspaceCredential{
 		ID: credA, TenantID: tenantID, WorkspaceID: wsDeviceA,
-		Environment: iampub.EnvLive, CreatedBy: userID, CreatedAt: now, NativeSessionID: &sidA,
+		Environment: iampub.EnvLive, CreatedBy: userID, CreatedAt: now, NativeSessionID: sidA,
 	}
 	st.credentials[credB] = domain.WorkspaceCredential{
 		ID: credB, TenantID: tenantID, WorkspaceID: wsDeviceB,
-		Environment: iampub.EnvLive, CreatedBy: userID, CreatedAt: now, NativeSessionID: &sidB,
+		Environment: iampub.EnvLive, CreatedBy: userID, CreatedAt: now, NativeSessionID: sidB,
 	}
 	st.credentials[credStatic] = domain.WorkspaceCredential{
 		ID: credStatic, TenantID: tenantID, WorkspaceID: wsStatic,
