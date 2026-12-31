@@ -12,9 +12,13 @@ export const TENANT_INVITE_TOKEN_PATH_REDACTOR = /(?<=\/teams\/invites\/)[^/?#\s
 /** Matches the secret portion of mc_ecc_<token> email-change cancellation tokens (including URL fragments). */
 export const EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR = /(?<=\bmc_ecc_)[^\s"'<>]+/g;
 
+/** Matches the secret portion of workspace enrollment codes, machine credentials, PATs, and tenant keys. */
+export const WORKSPACE_SECRET_TOKEN_REDACTOR = /(?<=\bmc_(?:enr|wk|pat|tk)_)[^\s"'<>]+/g;
+
 export const PORTAL_PATH_REDACTORS: readonly RegExp[] = Object.freeze([
   TENANT_INVITE_TOKEN_PATH_REDACTOR,
   EMAIL_CHANGE_CANCEL_TOKEN_REDACTOR,
+  WORKSPACE_SECRET_TOKEN_REDACTOR,
 ]);
 
 const errorTrackerController = createLazyErrorTracker(() => import('@memoh/api-sdk/error-tracking'), {

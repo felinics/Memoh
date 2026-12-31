@@ -268,4 +268,39 @@ describe('portal errorTracking lazy runtime and opt-in replay', () => {
     });
     expect(scrubbed.extra?.cancelUrl).toBe('https://portal.example.test/settings/email-change#mc_ecc_[REDACTED]');
   });
+
+  it('redacts bare workspace enrollment codes, machine credentials, PATs, and tenant keys', async () => {
+    const { scrubErrorEvent } = await vi.importActual<typeof ApiSdk>('@memoh/api-sdk');
+    const { PORTAL_PATH_REDACTORS } = await import('./errorTracking');
+    const scrubbed = scrubErrorEvent(
+      {
+        type: undefined,
+        message:
+          'Failed with mc_enr_live_ENROLLMENTSECRET1234567890ABCDEF and mc_wk_live_MACHINESECRET1234567890ABCDEF',
+        exception: {
+          values: [
+            {
+              value: 'Rejected mc_pat_live_PATSECRET1234567890ABCDEF and mc_tk_live_TENANTSECRET1234567890ABCDEF',
+            },
+          ],
+        },
+        breadcrumbs: [
+          {
+            category: 'console',
+            message: 'pipe mc_enr_live_ENROLLMENTSECRET1234567890ABCDEF',
+          },
+        ],
+      },
+      { pathRedactors: PORTAL_PATH_REDACTORS },
+    );
+
+    const serialized = JSON.stringify(scrubbed);
+    expect(serialized).not.toContain('ENROLLMENTSECRET1234567890ABCDEF');
+    expect(serialized).not.toContain('MACHINESECRET1234567890ABCDEF');
+    expect(serialized).not.toContain('PATSECRET1234567890ABCDEF');
+    expect(serialized).not.toContain('TENANTSECRET1234567890ABCDEF');
+    expect(scrubbed.message).toBe('Failed with mc_enr_[REDACTED] and mc_wk_[REDACTED]');
+    expect(scrubbed.exception?.values?.[0]?.value).toBe('Rejected mc_pat_[REDACTED] and mc_tk_[REDACTED]');
+    expect(scrubbed.breadcrumbs?.[0]?.message).toBe('pipe mc_enr_[REDACTED]');
+  });
 });

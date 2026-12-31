@@ -2,6 +2,7 @@ import { EnvironmentAvailability, parseApiError, type MemohApiError, type Worksp
 
 const TENANT_ID_RE = /^tnt_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/;
 const CONTROL_CHAR_RE = /[\p{Cc}\p{Cs}\u2028\u2029]/u;
+const SECRET_MARKER_RE = /mc_(?:enr|wk|pat|tk)_/;
 const SAFE_ORIGIN_CHARS_RE = /^[A-Za-z0-9.\-:/[\]]+$/;
 const ORIGIN_PARTS_RE = /^(https?):\/\/([^/]+)\/?$/i;
 const IPV6_AUTHORITY_RE = /^\[([^\]]+)\](?::([0-9]+))?$/;
@@ -14,9 +15,17 @@ const MAX_TCP_PORT = 65535;
 const MAX_DNS_NAME_LENGTH = 253;
 const DEFAULT_HTTP_PORT = '80';
 const DEFAULT_HTTPS_PORT = '443';
+const utf8Encoder = new TextEncoder();
 
 export const MAX_WORKSPACE_NAME_LENGTH = 120;
 export const MAX_WORKSPACE_WORKDIR_LENGTH = 4096;
+
+/**
+ * Reports whether a free-text workspace field contains a structured secret prefix.
+ */
+export function containsWorkspaceSecretMarker(raw: string): boolean {
+  return SECRET_MARKER_RE.test(raw);
+}
 
 /**
  * Validates a workspace display name using the same length and control-character rules
@@ -36,7 +45,11 @@ export function validateWorkspaceName(raw: string): { value: string; invalid: bo
 export function validateOptionalWorkspaceName(raw: string): { value: string; invalid: boolean } {
   const value = raw.trim();
   if (!value) return { value: '', invalid: false };
-  if (Array.from(value).length > MAX_WORKSPACE_NAME_LENGTH || CONTROL_CHAR_RE.test(value)) {
+  if (
+    Array.from(value).length > MAX_WORKSPACE_NAME_LENGTH ||
+    CONTROL_CHAR_RE.test(value) ||
+    containsWorkspaceSecretMarker(value)
+  ) {
     return { value, invalid: true };
   }
   return { value, invalid: false };
@@ -48,7 +61,11 @@ export function validateOptionalWorkspaceName(raw: string): { value: string; inv
 export function validateOptionalWorkdir(raw: string): { value: string; invalid: boolean } {
   const value = raw.trim();
   if (!value) return { value: '', invalid: false };
-  if (value.length > MAX_WORKSPACE_WORKDIR_LENGTH || CONTROL_CHAR_RE.test(value)) {
+  if (
+    utf8Encoder.encode(value).length > MAX_WORKSPACE_WORKDIR_LENGTH ||
+    CONTROL_CHAR_RE.test(value) ||
+    containsWorkspaceSecretMarker(value)
+  ) {
     return { value, invalid: true };
   }
   return { value, invalid: false };
@@ -177,6 +194,33 @@ export function normalizeServerOrigin(raw: string): string | null {
       return null;
     }
     return normalized;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '[::1]') return true;
+  if (IPV4_LITERAL_RE.test(hostname) && isValidCanonicalIPv4(hostname)) {
+    return hostname.startsWith('127.');
+  }
+  return false;
+}
+
+/**
+ * Validates and normalizes an origin accepted by native workspace pairing commands:
+ * HTTPS origins, or HTTP origins strictly bound to localhost/loopback for local development.
+ */
+export function normalizeStrictConnectOrigin(raw: string): string | null {
+  const normalized = normalizeServerOrigin(raw);
+  if (!normalized) return null;
+  if (normalized.startsWith('https://')) return normalized;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname.toLowerCase())) {
+      return normalized;
+    }
+    return null;
   } catch {
     return null;
   }

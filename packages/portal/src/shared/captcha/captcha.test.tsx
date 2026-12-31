@@ -3,6 +3,7 @@ import {
   MemohApiError,
   ProcessControlService,
   TenancyMode,
+  WorkspacePairingService,
   createErrorTrackingInterceptor,
   type ErrorTracker,
 } from '@memoh/api-sdk';
@@ -264,6 +265,45 @@ describe('Neutral global captcha interceptor, FIFO queue, and silent-first dialo
     expect(next).toHaveBeenCalledTimes(1);
     expect(backup).not.toHaveBeenCalled();
     expect(mocks.getSiteMeta).not.toHaveBeenCalled();
+  });
+
+  it('never replays WorkspacePairingService.CreateConnectToken on late challenge or provider outage', async () => {
+    const primary = vi.fn<CaptchaAdapter['execute']>().mockResolvedValue({ provider: MOCK_PRIMARY, token: 'proof' });
+    const backup = vi.fn<CaptchaAdapter['execute']>();
+    const { runtime } = renderHost({
+      captcha: {
+        providers: [
+          { provider: MOCK_PRIMARY, siteKey: 'pk-1' },
+          { provider: MOCK_BACKUP, siteKey: 'pk-2' },
+        ],
+        protectedProcedures: { [`/${WorkspacePairingService.typeName}/CreateConnectToken`]: 'pairing' },
+      },
+      adapters: {
+        [MOCK_PRIMARY]: { id: MOCK_PRIMARY, execute: primary },
+        [MOCK_BACKUP]: { id: MOCK_BACKUP, execute: backup },
+      },
+    });
+    const unavailable = makeApiError(CAPTCHA_PROVIDER_UNAVAILABLE_CODE);
+    const nextUnavailable = vi.fn<() => Promise<never>>().mockRejectedValue(unavailable);
+    const request = makeUnaryRequest(WorkspacePairingService.typeName, 'CreateConnectToken');
+    await expect(createCaptchaInterceptor(runtime)(nextUnavailable)(request)).rejects.toBe(unavailable);
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(request.header.get(CAPTCHA_TOKEN_HEADER)).toBe('proof');
+    expect(nextUnavailable).toHaveBeenCalledTimes(1);
+    expect(backup).not.toHaveBeenCalled();
+
+    const challenge = makeApiError(CAPTCHA_CHALLENGE_REQUIRED_CODE, {
+      kind: 'permission_denied',
+      status: 403,
+      metadata: { action: 'pairing' },
+    });
+    const nextChallenge = vi.fn<() => Promise<never>>().mockRejectedValue(challenge);
+    await expect(
+      createCaptchaInterceptor(runtime)(nextChallenge)(
+        makeUnaryRequest(WorkspacePairingService.typeName, 'CreateConnectToken'),
+      ),
+    ).rejects.toBe(challenge);
+    expect(nextChallenge).toHaveBeenCalledTimes(1);
   });
 
   it('recovers from a cold cache on captcha.challenge_required by refreshing GetSiteMeta and replaying once', async () => {

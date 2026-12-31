@@ -5,6 +5,7 @@ import {
   createErrorTrackingInterceptor,
   parseApiError,
   ProcessControlService,
+  WorkspacePairingService,
 } from '@memoh/api-sdk';
 import {
   CAPTCHA_PROVIDER_HEADER,
@@ -23,6 +24,7 @@ export const TENANT_ID_HEADER = 'X-Memoh-Tenant-ID';
 export const ACCEPT_LANGUAGE_HEADER = 'Accept-Language';
 
 const SITE_META_PROCEDURE = '/memoh.site.v1.SiteService/GetSiteMeta';
+const CREATE_CONNECT_TOKEN_PROCEDURE = `/${WorkspacePairingService.typeName}/CreateConnectToken`;
 
 /**
  * Automatically attaches the active portal UI locale as Accept-Language so server-localized endpoints
@@ -100,6 +102,8 @@ export function createCaptchaInterceptor(runtime: CaptchaRuntime = portalCaptcha
         }
         // A challenge may be answered before dispatch, but a process operation must never be replayed.
         if (req.service.typeName === ProcessControlService.typeName) throw error;
+        // Never replay one-time enrollment token issuance after dispatch to avoid minting duplicate live codes.
+        if (procedure === CREATE_CONNECT_TOKEN_PROCEDURE) throw error;
 
         const apiErr = parseApiError(error);
 

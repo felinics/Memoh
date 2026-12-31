@@ -1387,7 +1387,8 @@ describe('Workspace management and pairing', () => {
   const credentialId = 'wcr_01h455vb4pex5vsknk084sn02q';
   const oneLineCommand =
     "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'http://localhost:3000')";
-  const enrollmentToken = 'mc_enr_live_one_line_token';
+  const enrollmentToken = 'mc_enr_live_ABCDEFGHIJKLMNOPQRSTUVWXYZ234567AbCdEf';
+  const futureExpiresAt = () => ({ seconds: BigInt(Math.floor(Date.now() / 1000) + 900), nanos: 0 });
   const expectedCall = expect.objectContaining({ headers: { [TENANT_ID_HEADER]: validTenantId } });
   const managedMachine = {
     ...machine,
@@ -1438,16 +1439,17 @@ describe('Workspace management and pairing', () => {
       create(CreateConnectTokenResponseSchema, {
         enrollmentId,
         token: enrollmentToken,
+        ownerScope: WorkspaceOwnerScope.USER,
         serverOrigin: 'http://localhost:3000',
         command: oneLineCommand,
-        expiresAt: { seconds: 1_700_000_600n },
+        expiresAt: futureExpiresAt(),
       }),
     );
     vi.spyOn(pairingClient, 'getConnectStatus').mockResolvedValue(
       create(GetConnectStatusResponseSchema, {
         enrollmentId,
         status: ConnectTokenStatus.PENDING,
-        expiresAt: { seconds: 1_700_000_600n },
+        expiresAt: futureExpiresAt(),
       }),
     );
   });
@@ -1595,68 +1597,93 @@ describe('Workspace management and pairing', () => {
     expect(screen.queryByText(m.workspace_cap_unavailable(), { exact: false })).toBeNull();
   });
 
-  it('waits for explicit click before issuing a code and renders command and masked code separately', async () => {
-    renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
-    await screen.findByRole('button', { name: m.workspace_manage() });
-
-    click(m.workspace_connect_button());
-    await screen.findByRole('dialog');
-    expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
-
-    click(m.workspace_connect_generate());
-    await waitFor(() => {
-      expect(pairingClient.createConnectToken).toHaveBeenCalledWith(
-        {
-          name: '',
-          workdir: '',
-          ownerScope: WorkspaceOwnerScope.USER,
-          serverOrigin: normalizeServerOrigin(window.location.origin) ?? '',
-        },
-        expectedCall,
-      );
+  it('waits for explicit click before issuing, never renders the secret in the DOM, and composes the POSIX stdin-pipe command only on copy', async () => {
+    const copiedTexts: string[] = [];
+    const originalClipboard = navigator.clipboard;
+    const originalClipboardItem = globalThis.ClipboardItem;
+    Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn<(text: string) => Promise<void>>(async (text) => {
+          copiedTexts.push(text);
+        }),
+      },
     });
-    const cmdEl = await screen.findByLabelText(m.workspace_connect_command_label());
-    expect(cmdEl.textContent).toBe(oneLineCommand);
-    expect(cmdEl.textContent).not.toContain(enrollmentToken);
-    expect(cmdEl.className).toContain('break-all');
-    const codeInput = screen.getByLabelText(m.workspace_connect_code_label());
-    if (!(codeInput instanceof HTMLInputElement)) throw new Error('Expected code input');
-    expect(codeInput.type).toBe('password');
-    expect(codeInput.value).toBe(enrollmentToken);
-    click(m.workspace_connect_show_code());
-    expect(codeInput.type).toBe('text');
-    expect(screen.getByText(m.workspace_connect_status_waiting())).toBeTruthy();
-    expect(screen.getByText(m.workspace_connect_copy_command())).toBeTruthy();
-    expect(screen.getByText(m.workspace_connect_copy_code())).toBeTruthy();
-    expect(screen.getByText(m.workspace_connect_regenerate_hint())).toBeTruthy();
-    expect(codeInput.closest('[data-sentry-block]')).toBeTruthy();
+    try {
+      renderWithPortalProviders(<WorkspacePage {...managedIdentity} />);
+      await screen.findByRole('button', { name: m.workspace_manage() });
+
+      click(m.workspace_connect_button());
+      const dialog = await screen.findByRole('dialog');
+      expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
+
+      click(m.workspace_connect_generate());
+      await waitFor(() => {
+        expect(pairingClient.createConnectToken).toHaveBeenCalledWith(
+          {
+            name: '',
+            workdir: '',
+            ownerScope: WorkspaceOwnerScope.USER,
+            serverOrigin: normalizeServerOrigin(window.location.origin) ?? '',
+          },
+          expectedCall,
+        );
+      });
+      const copyOneShotBtn = await screen.findByRole('button', { name: m.workspace_connect_copy_with_code() });
+      expect(dialog.innerHTML).not.toContain(enrollmentToken);
+      expect(dialog.querySelector('input[type="password"]')).toBeNull();
+      expect(screen.getByText(m.workspace_connect_private_command_warning())).toBeTruthy();
+      expect(screen.getByText(m.workspace_connect_status_waiting())).toBeTruthy();
+      expect(screen.getByText(m.workspace_connect_regenerate_hint())).toBeTruthy();
+      expect(copyOneShotBtn.closest('[data-sentry-block]')).toBeTruthy();
+
+      click(m.workspace_connect_manual_setup());
+      const cmdEl = await screen.findByLabelText(m.workspace_connect_command_label());
+      expect(cmdEl.textContent).toBe(oneLineCommand);
+      expect(cmdEl.textContent).not.toContain(enrollmentToken);
+      expect(screen.getByRole('button', { name: m.workspace_connect_copy_command() })).toBeTruthy();
+      expect(screen.getByRole('button', { name: m.workspace_connect_copy_code() })).toBeTruthy();
+
+      fireEvent.click(copyOneShotBtn);
+      await waitFor(() => expect(copiedTexts).toHaveLength(1));
+      expect(copiedTexts[0]).toContain(`\\printf '%s\\n' '${enrollmentToken}' | sh "$d/install.sh"`);
+      expect(dialog.innerHTML).not.toContain(enrollmentToken);
+      expect(screen.getByRole('button', { name: m.workspace_connect_copy_code() }).hasAttribute('disabled')).toBe(true);
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard });
+      Object.defineProperty(globalThis, 'ClipboardItem', { configurable: true, value: originalClipboardItem });
+    }
   });
 
-  it('regenerates the connection code with optional name and workdir on HTTPS', async () => {
+  it('regenerates the connection code with optional name and workdir on HTTPS and keeps Windows on two-step setup', async () => {
     stubHttpsOrigin();
     const customCmd =
       "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'https://memoh.example.com' --workdir '/work/app')";
+    const customPsCmd =
+      "& { $ErrorActionPreference = 'Stop'; $d = Join-Path ([IO.Path]::GetTempPath()) ('memoh-' + [Guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $d -Force | Out-Null; try { $s = Join-Path $d 'install.ps1'; Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri 'https://releases.example.test/cli/install-2.3.4.ps1' -OutFile $s; if ((Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') { throw 'Installer verification failed' }; & $s -Server 'https://memoh.example.com' -Workdir ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('L3dvcmsvYXBw'))) } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue } }";
+    const secondToken = 'mc_enr_live_234567ABCDEFGHIJKLMNOPQRSTUVWXYZGhIjKl';
     vi.mocked(pairingClient.createConnectToken)
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
           enrollmentId,
-          token: 'mc_enr_live_first',
+          token: enrollmentToken,
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command:
             "(set -eu; umask 077; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; curl -q -fsS --proto '=https' --max-redirs 0 'https://releases.example.test/cli/install-2.3.4.sh' -o \"$d/install.sh\"; got=$( (command -v sha256sum >/dev/null 2>&1 && sha256sum \"$d/install.sh\" || shasum -a 256 \"$d/install.sh\") | awk '{print $1}' ); [ \"$got\" = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ] || { echo 'installer verification failed' >&2; exit 1; }; sh \"$d/install.sh\" --server 'https://memoh.example.com')",
-          expiresAt: { seconds: 1_700_000_600n },
+          expiresAt: futureExpiresAt(),
         }),
       )
       .mockResolvedValueOnce(
         create(CreateConnectTokenResponseSchema, {
           enrollmentId: 'wen_01h455vb4pex5vsknk084sn02r',
-          token: 'mc_enr_live_second',
+          token: secondToken,
           ownerScope: WorkspaceOwnerScope.USER,
           serverOrigin: 'https://memoh.example.com',
           command: customCmd,
-          powershellCommand: 'windows-setup-example',
-          expiresAt: { seconds: 1_700_001_200n },
+          powershellCommand: customPsCmd,
+          expiresAt: futureExpiresAt(),
           name: 'Lab Mac',
         }),
       );
@@ -1667,16 +1694,16 @@ describe('Workspace management and pairing', () => {
     click(m.workspace_connect_button());
     expect(pairingClient.createConnectToken).not.toHaveBeenCalled();
     click(m.workspace_connect_generate());
-    await screen.findByLabelText(m.workspace_connect_command_label());
-    click(m.workspace_connect_show_code());
+    await screen.findByRole('button', { name: m.workspace_connect_copy_with_code() });
 
     fireEvent.change(screen.getByRole('textbox', { name: m.workspace_connect_name_label() }), {
       target: { value: 'Lab Mac' },
     });
+    expect(screen.queryByRole('button', { name: m.workspace_connect_copy_with_code() })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: m.workspace_connect_workdir_label() }), {
       target: { value: '/work/app' },
     });
-    click(m.workspace_connect_regenerate());
+    click(m.workspace_connect_generate());
 
     await waitFor(() => {
       expect(pairingClient.createConnectToken).toHaveBeenLastCalledWith(
@@ -1689,10 +1716,14 @@ describe('Workspace management and pairing', () => {
         expectedCall,
       );
     });
+    await screen.findByRole('button', { name: m.workspace_connect_copy_with_code() });
+    click(m.workspace_connect_manual_setup());
     expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(customCmd);
-    expect(screen.getByLabelText(m.workspace_connect_code_label()).getAttribute('type')).toBe('password');
     click('Windows PowerShell');
-    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe('windows-setup-example');
+    expect(screen.queryByRole('button', { name: m.workspace_connect_copy_with_code() })).toBeNull();
+    expect(screen.getByText(m.workspace_connect_windows_manual_required())).toBeTruthy();
+    expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(customPsCmd);
+    expect(screen.getByRole('dialog').innerHTML).not.toContain(secondToken);
     expect(pairingClient.createConnectToken).toHaveBeenCalledTimes(2);
   });
 
@@ -1727,9 +1758,8 @@ describe('Workspace management and pairing', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(screen.getByLabelText(m.workspace_connect_command_label()).textContent).toBe(oneLineCommand);
       const dialog = screen.getByRole('dialog', { name: m.workspace_connect_title() });
-      screen.getByLabelText(m.workspace_connect_code_label()).focus();
+      screen.getByRole('button', { name: m.workspace_connect_copy_with_code() }).focus();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_100);
@@ -1740,7 +1770,7 @@ describe('Workspace management and pairing', () => {
       expect(screen.getByText(m.workspace_connect_connecting())).toBeTruthy();
       expect(screen.getByRole('dialog', { name: m.workspace_connect_connecting() })).toBe(dialog);
       expect(screen.queryByText(m.workspace_connect_success())).toBeNull();
-      expect(screen.queryByLabelText(m.workspace_connect_code_label())).toBeNull();
+      expect(screen.queryByRole('button', { name: m.workspace_connect_copy_with_code() })).toBeNull();
       expect(screen.queryByLabelText(m.workspace_connect_command_label())).toBeNull();
       expect(screen.getByRole('dialog').textContent).not.toContain(oneLineCommand);
       expect(screen.getByText('Lab Mac')).toBeTruthy();
@@ -1785,12 +1815,16 @@ describe('Workspace management and pairing', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(screen.getByLabelText(m.workspace_connect_code_label())).toBeTruthy();
+      expect(screen.getByRole('button', { name: m.workspace_connect_copy_with_code() }).hasAttribute('disabled')).toBe(
+        false,
+      );
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_100);
       });
       expect(screen.getByText(m.workspace_connect_status_expired())).toBeTruthy();
-      expect(screen.queryByLabelText(m.workspace_connect_code_label())).toBeNull();
+      expect(screen.getByRole('button', { name: m.workspace_connect_copy_with_code() }).hasAttribute('disabled')).toBe(
+        true,
+      );
     } finally {
       vi.useRealTimers();
     }

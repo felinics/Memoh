@@ -1,11 +1,4 @@
-import {
-  ConnectTokenStatus,
-  parseApiError,
-  WorkspaceLifecycle,
-  WorkspaceOwnerScope,
-  type CreateConnectTokenResponse,
-  type GetConnectStatusResponse,
-} from '@memoh/api-sdk';
+import { ConnectTokenStatus, parseApiError, WorkspaceLifecycle, type GetConnectStatusResponse } from '@memoh/api-sdk';
 import {
   Badge,
   Button,
@@ -24,22 +17,17 @@ import {
   Spinner,
 } from '@memoh/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Check, CircleAlert, Laptop } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { Check, CircleAlert, Copy, Laptop } from 'lucide-react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import memohLogoUrl from '#assets/memoh-logo.svg';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { useLocale, useMessages } from '#shared/i18n';
 import { formatDateTime } from '#shared/lib/format';
-import {
-  normalizeServerOrigin,
-  validateOptionalWorkdir,
-  validateOptionalWorkspaceName,
-  workspaceConnectionState,
-} from './helpers';
-import { accessLost, isCurrent, options, pairingClient, workspaceClient, type SessionIdentity } from './pty';
-
-const CONNECT_STATUS_POLL_MS = 2_000;
+import type { ConnectPlatform, ConnectScope } from './connectCommand';
+import { validateOptionalWorkdir, validateOptionalWorkspaceName, workspaceConnectionState } from './helpers';
+import { accessLost, isCurrent, options, workspaceClient, type SessionIdentity } from './pty';
+import { CONNECT_STATUS_POLL_MS, useWorkspaceEnrollment, type EnrollmentIssueKind } from './useWorkspaceEnrollment';
 
 type ConnectWorkspaceDialogProps = {
   open: boolean;
@@ -70,140 +58,40 @@ function ConnectWorkspaceContent({
   const m = useMessages();
   const { locale } = useLocale();
   const { formatError } = usePortalErrorFormatter();
-  const requestRef = useRef<AbortController | null>(null);
 
   const [workspaceName, setWorkspaceName] = useState('');
   const [workdir, setWorkdir] = useState('');
-  const [ownerScope, setOwnerScope] = useState<'user' | 'tenant'>('user');
-  const [issued, setIssued] = useState<CreateConnectTokenResponse | null>(null);
-  const [revealed, setRevealed] = useState(false);
-  const [windows, setWindows] = useState(false);
-  const [status, setStatus] = useState<GetConnectStatusResponse | null>(null);
-  const [generating, setGenerating] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const [ownerScope, setOwnerScope] = useState<ConnectScope>('user');
+  const [platform, setPlatform] = useState<ConnectPlatform>('posix');
+  const [manualOpen, setManualOpen] = useState(false);
 
+  const effectiveScope: ConnectScope = canManageTenant && ownerScope === 'tenant' ? 'tenant' : 'user';
   const nameCheck = validateOptionalWorkspaceName(workspaceName);
   const workdirCheck = validateOptionalWorkdir(workdir);
-  const canGenerate = !generating && !nameCheck.invalid && !workdirCheck.invalid;
 
-  const abortInFlight = useCallback(() => {
-    requestRef.current?.abort();
-    requestRef.current = null;
-  }, []);
+  const enrollment = useWorkspaceEnrollment({
+    identity,
+    canManageTenant,
+    formatError,
+    onRegistered,
+    onAccessLost,
+  });
+  const {
+    issued,
+    status,
+    currentStatus,
+    secretAvailable,
+    copiedKind,
+    generating,
+    copying,
+    errorText,
+    issueError,
+    invalidateAll,
+    generateCode,
+    copyEnrollment,
+  } = enrollment;
 
-  const clearIssuedState = useCallback(() => {
-    abortInFlight();
-    setIssued(null);
-    setRevealed(false);
-    setStatus(null);
-    setErrorText(null);
-  }, [abortInFlight]);
-
-  useLayoutEffect(() => abortInFlight, [abortInFlight]);
-
-  async function generateCode(requestedName: string, requestedWorkdir: string, requestedScope: 'user' | 'tenant') {
-    if (!isCurrent(identity)) return;
-    const checkedName = validateOptionalWorkspaceName(requestedName);
-    const checkedWorkdir = validateOptionalWorkdir(requestedWorkdir);
-    if (checkedName.invalid || checkedWorkdir.invalid) return;
-    const effectiveScope = canManageTenant && requestedScope === 'tenant' ? 'tenant' : 'user';
-
-    abortInFlight();
-    const controller = new AbortController();
-    requestRef.current = controller;
-    setGenerating(true);
-    setErrorText(null);
-    setRevealed(false);
-    try {
-      const rawOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-      const serverOrigin = normalizeServerOrigin(rawOrigin) ?? '';
-      const response = await pairingClient.createConnectToken(
-        {
-          name: checkedName.value,
-          workdir: checkedWorkdir.value,
-          serverOrigin,
-          ownerScope: effectiveScope === 'tenant' ? WorkspaceOwnerScope.TENANT : WorkspaceOwnerScope.USER,
-        },
-        options(identity, controller.signal),
-      );
-      if (controller.signal.aborted || !isCurrent(identity)) return;
-      setIssued(response);
-      setRevealed(false);
-      setStatus(null);
-    } catch (error) {
-      if (controller.signal.aborted || !isCurrent(identity)) return;
-      const api = parseApiError(error);
-      if (accessLost(api) && api.kind !== 'not_found') {
-        clearIssuedState();
-        onAccessLost();
-        return;
-      }
-      setErrorText(formatError(error));
-    } finally {
-      if (requestRef.current === controller) {
-        requestRef.current = null;
-        setGenerating(false);
-      }
-    }
-  }
-
-  const activeEnrollmentId = issued?.enrollmentId ?? '';
-  const currentStatus = status?.status ?? ConnectTokenStatus.PENDING;
-  const shouldPoll = !generating && currentStatus === ConnectTokenStatus.PENDING;
-
-  useEffect(() => {
-    if (!shouldPoll || !activeEnrollmentId) return undefined;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let activeController: AbortController | null = null;
-
-    const poll = async () => {
-      if (cancelled || !isCurrent(identity)) return;
-      activeController = new AbortController();
-      try {
-        const next = await pairingClient.getConnectStatus(
-          { enrollmentId: activeEnrollmentId },
-          options(identity, activeController.signal),
-        );
-        if (cancelled || !isCurrent(identity) || requestRef.current) return;
-        if (next.enrollmentId === activeEnrollmentId && next.status === ConnectTokenStatus.REDEEMED) {
-          setRevealed(false);
-          setIssued(null);
-          if (!next.workspaceId) {
-            onAccessLost();
-            return;
-          }
-          setStatus(next);
-          onRegistered();
-          return;
-        }
-        if (next.enrollmentId === activeEnrollmentId && next.status === ConnectTokenStatus.EXPIRED) {
-          setRevealed(false);
-          setIssued((prev) => (prev ? { ...prev, token: '' } : prev));
-          setStatus(next);
-          return;
-        }
-      } catch (error) {
-        if (cancelled || activeController.signal.aborted || !isCurrent(identity)) return;
-        const api = parseApiError(error);
-        if (accessLost(api) && api.kind !== 'not_found') {
-          clearIssuedState();
-          onAccessLost();
-          return;
-        }
-      }
-      if (!cancelled) {
-        timer = setTimeout(() => void poll(), CONNECT_STATUS_POLL_MS);
-      }
-    };
-
-    timer = setTimeout(() => void poll(), CONNECT_STATUS_POLL_MS);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      activeController?.abort();
-    };
-  }, [activeEnrollmentId, clearIssuedState, identity, onAccessLost, onRegistered, shouldPoll]);
+  const canGenerate = !generating && !copying && !nameCheck.invalid && !workdirCheck.invalid;
 
   if (status?.status === ConnectTokenStatus.REDEEMED) {
     return (
@@ -216,8 +104,15 @@ function ConnectWorkspaceContent({
     );
   }
 
-  const command = windows && issued?.powershellCommand ? issued.powershellCommand : issued?.command;
   const expired = currentStatus === ConnectTokenStatus.EXPIRED;
+  const canShowIssued = Boolean(issued && (canManageTenant || issued.ownerScope !== 'tenant'));
+  const activePlatform: ConnectPlatform = platform === 'powershell' && issued?.powershell ? 'powershell' : 'posix';
+  const selectedPlatformCommand =
+    activePlatform === 'powershell' ? (issued?.powershell?.command ?? null) : (issued?.posix.command ?? null);
+  const supportsOneCopy = activePlatform === 'posix' && Boolean(issued?.posix.supportsSetupPipe);
+  const issueErrorMessage = formatIssueError(issueError, m);
+  const displayError = errorText ?? issueErrorMessage;
+  const showManualDetails = !supportsOneCopy || manualOpen;
 
   return (
     <>
@@ -230,7 +125,8 @@ function ConnectWorkspaceContent({
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            void generateCode(workspaceName, workdir, ownerScope);
+            setManualOpen(false);
+            void generateCode(workspaceName, workdir, effectiveScope);
           }}
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -243,10 +139,13 @@ function ConnectWorkspaceContent({
                 id="workspace-connect-name"
                 placeholder={m.workspace_connect_name_placeholder()}
                 autoComplete="off"
-                disabled={generating}
+                disabled={generating || copying}
                 aria-invalid={Boolean(workspaceName) && nameCheck.invalid}
                 value={workspaceName}
-                onChange={(event) => setWorkspaceName(event.target.value)}
+                onChange={(event) => {
+                  if (issued || errorText || issueError) invalidateAll();
+                  setWorkspaceName(event.target.value);
+                }}
               />
             </FieldStack>
 
@@ -261,10 +160,13 @@ function ConnectWorkspaceContent({
                 placeholder={m.workspace_connect_workdir_placeholder()}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={generating}
+                disabled={generating || copying}
                 aria-invalid={Boolean(workdir) && workdirCheck.invalid}
                 value={workdir}
-                onChange={(event) => setWorkdir(event.target.value)}
+                onChange={(event) => {
+                  if (issued || errorText || issueError) invalidateAll();
+                  setWorkdir(event.target.value);
+                }}
               />
             </FieldStack>
           </div>
@@ -272,21 +174,17 @@ function ConnectWorkspaceContent({
           <FieldStack
             label={m.workspace_scope_label()}
             htmlFor="workspace-connect-scope"
-            hint={
-              canManageTenant && ownerScope === 'tenant'
-                ? m.workspace_scope_tenant_hint()
-                : m.workspace_scope_user_hint()
-            }
+            hint={effectiveScope === 'tenant' ? m.workspace_scope_tenant_hint() : m.workspace_scope_user_hint()}
           >
             {canManageTenant ? (
               <Select
                 id="workspace-connect-scope"
                 variant="field"
                 aria-label={m.workspace_scope_label()}
-                disabled={generating}
-                value={ownerScope}
-                onValueChange={(next: 'user' | 'tenant') => {
-                  clearIssuedState();
+                disabled={generating || copying}
+                value={effectiveScope}
+                onValueChange={(next: ConnectScope) => {
+                  invalidateAll();
                   setOwnerScope(next);
                 }}
                 options={[
@@ -308,105 +206,165 @@ function ConnectWorkspaceContent({
           </div>
         </form>
 
-        {issued && (canManageTenant || issued.ownerScope !== WorkspaceOwnerScope.TENANT) && (
-          <section className="space-y-4 border-t border-line pt-4">
+        {canShowIssued && issued && (
+          <section className="space-y-4 border-t border-line pt-4" data-sentry-block="">
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step1_title()}</h4>
                 <Badge tone={expired ? 'neutral' : 'warning'}>
                   {expired ? m.workspace_connect_status_expired() : m.workspace_connect_status_waiting()}
                 </Badge>
+                {issued.powershell && (
+                  <div className="flex items-center gap-3 text-[13px]">
+                    <button
+                      type="button"
+                      aria-pressed={activePlatform === 'posix'}
+                      disabled={copying}
+                      className="aria-pressed:font-semibold aria-pressed:underline"
+                      onClick={() => setPlatform('posix')}
+                    >
+                      macOS / Linux
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={activePlatform === 'powershell'}
+                      disabled={copying}
+                      className="aria-pressed:font-semibold aria-pressed:underline"
+                      onClick={() => setPlatform('powershell')}
+                    >
+                      Windows PowerShell
+                    </button>
+                  </div>
+                )}
               </div>
-              <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step1_hint()}</p>
 
-              {issued.powershellCommand && (
-                <div className="flex items-center gap-3 text-[13px]">
-                  <button
-                    type="button"
-                    aria-pressed={!windows}
-                    className="aria-pressed:font-semibold aria-pressed:underline"
-                    onClick={() => setWindows(false)}
-                  >
-                    macOS / Linux
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={windows}
-                    className="aria-pressed:font-semibold aria-pressed:underline"
-                    onClick={() => setWindows(true)}
-                  >
-                    Windows PowerShell
-                  </button>
+              {supportsOneCopy ? (
+                <div className="space-y-2.5">
+                  <p className="text-[12px] leading-relaxed text-ink-3">
+                    {m.workspace_connect_private_command_warning()}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="primary"
+                      loading={copying}
+                      disabled={!secretAvailable || expired || copying}
+                      onClick={() => void copyEnrollment('setup-command', 'posix')}
+                    >
+                      {copiedKind === 'setup-command' ? (
+                        <Check className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {copiedKind === 'setup-command' ? m.common_copied() : m.workspace_connect_copy_with_code()}
+                      </span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-expanded={manualOpen}
+                      onClick={() => setManualOpen((prev) => !prev)}
+                    >
+                      {m.workspace_connect_manual_setup()}
+                    </Button>
+                  </div>
+                  {copiedKind !== null && !expired && (
+                    <p className="text-[12px] leading-relaxed text-ink-2">{m.workspace_connect_code_copied_hint()}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[12px] leading-relaxed text-ink-3">
+                  {m.workspace_connect_windows_manual_required()}
+                </p>
+              )}
+
+              {showManualDetails && selectedPlatformCommand && (
+                <div className="space-y-3 border-t border-line pt-3">
+                  <div className="space-y-2">
+                    <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step1_title()}</h4>
+                    <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step1_hint()}</p>
+                    <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2">
+                      <code
+                        aria-label={m.workspace_connect_command_label()}
+                        className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-ink select-all"
+                      >
+                        {selectedPlatformCommand}
+                      </code>
+                      <CopyButton
+                        value={selectedPlatformCommand}
+                        copyLabel={m.workspace_connect_copy_command()}
+                        copiedLabel={m.common_copied()}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-line pt-3">
+                    <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step2_title()}</h4>
+                    <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step2_hint()}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        loading={copying}
+                        disabled={!secretAvailable || expired || copying}
+                        onClick={() => void copyEnrollment('code-only', activePlatform)}
+                      >
+                        {copiedKind === 'code-only' ? (
+                          <Check className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Copy className="size-3.5" aria-hidden="true" />
+                        )}
+                        <span>{copiedKind === 'code-only' ? m.common_copied() : m.workspace_connect_copy_code()}</span>
+                      </Button>
+                    </div>
+                    {!supportsOneCopy && copiedKind === 'code-only' && !expired && (
+                      <p className="text-[12px] leading-relaxed text-ink-2">{m.workspace_connect_code_copied_hint()}</p>
+                    )}
+                  </div>
                 </div>
               )}
-              <div className="flex items-start gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2">
-                <code
-                  aria-label={m.workspace_connect_command_label()}
-                  className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-ink select-all"
-                >
-                  {command ?? ''}
-                </code>
-                <CopyButton
-                  value={command ?? ''}
-                  copyLabel={m.workspace_connect_copy_command()}
-                  copiedLabel={m.common_copied()}
-                />
-              </div>
-            </div>
 
-            {issued.token && (
-              <div className="space-y-2.5 border-t border-line pt-4" data-sentry-block="">
-                <h4 className="text-[13px] font-medium text-ink">{m.workspace_connect_step2_title()}</h4>
-                <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_step2_hint()}</p>
-                <div className="flex items-center gap-2">
-                  <Input
-                    readOnly
-                    type={revealed ? 'text' : 'password'}
-                    value={issued.token}
-                    aria-label={m.workspace_connect_code_label()}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="min-w-0 flex-1 font-mono text-[12.5px]"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-pressed={revealed}
-                    onClick={() => setRevealed((prev) => !prev)}
-                  >
-                    {revealed ? m.workspace_connect_hide_code() : m.workspace_connect_show_code()}
-                  </Button>
-                  <CopyButton
-                    value={issued.token}
-                    copyLabel={m.workspace_connect_copy_code()}
-                    copiedLabel={m.common_copied()}
-                  />
-                </div>
-                <p className="text-[12px] leading-relaxed text-ink-3">
-                  {m.workspace_connect_command_hint({
-                    expiresAt: formatDateTime(issued.expiresAt, locale),
-                  })}
-                </p>
-                <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_regenerate_hint()}</p>
-              </div>
-            )}
+              <p className="text-[12px] leading-relaxed text-ink-3">
+                {m.workspace_connect_command_hint({
+                  expiresAt: formatDateTime(issued.expiresAt, locale),
+                })}
+              </p>
+              <p className="text-[12px] leading-relaxed text-ink-3">{m.workspace_connect_regenerate_hint()}</p>
+            </div>
           </section>
         )}
 
-        {errorText && (
+        {displayError && (
           <p role="alert" className="text-[12.5px] text-danger">
-            {errorText}
+            {displayError}
           </p>
         )}
       </DialogBody>
       <DialogFooter>
-        <DialogClose render={<Button variant="ghost" />} disabled={generating}>
+        <DialogClose render={<Button variant="ghost" />} disabled={generating || copying}>
           {m.common_close()}
         </DialogClose>
       </DialogFooter>
     </>
   );
+}
+
+function formatIssueError(kind: EnrollmentIssueKind | null, m: ReturnType<typeof useMessages>): string | null {
+  switch (kind) {
+    case 'code_unavailable':
+      return m.workspace_connect_code_unavailable();
+    case 'copy_failed':
+      return m.workspace_connect_copy_failed();
+    case 'clipboard_unavailable':
+      return m.workspace_connect_clipboard_unavailable();
+    case 'invalid_response':
+      return m.workspace_connect_invalid_response();
+    default:
+      return null;
+  }
 }
 
 function ConnectionResult({
