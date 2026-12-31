@@ -116,6 +116,39 @@ func (s *step) requestTools(caps public.WorkspaceCapabilities) []llm.ToolDefinit
 	return append(tools, wsTools...)
 }
 
+// SameExecutionModel reports whether a and b declare identical execution limits
+// and model capabilities, ignoring cosmetic metadata such as DisplayName.
+func SameExecutionModel(a, b llm.ModelSpec) bool {
+	a.DisplayName = ""
+	b.DisplayName = ""
+	return a.Equal(b)
+}
+
+func validateExecutionModelBudget(spec llm.ModelSpec) error {
+	if err := domain.ValidateContextWindowEligible(spec); err != nil {
+		return err
+	}
+	if spec.InputTokenLimit != nil && *spec.InputTokenLimit <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "input_token_limit must be positive",
+			"model", apperr.ViolationMinValue, "input_token_limit must be positive when specified")
+	}
+	if spec.EffectiveContextWindowPercent != nil {
+		if *spec.EffectiveContextWindowPercent < 1 {
+			return apperr.FieldError(llm.CodeProviderInvalidInput, "effective_context_window_percent must be between 1 and 100",
+				"model", apperr.ViolationMinValue, "effective_context_window_percent must be between 1 and 100 when specified")
+		}
+		if *spec.EffectiveContextWindowPercent > 100 {
+			return apperr.FieldError(llm.CodeProviderInvalidInput, "effective_context_window_percent must be between 1 and 100",
+				"model", apperr.ViolationMaxValue, "effective_context_window_percent must be between 1 and 100 when specified")
+		}
+	}
+	if spec.AutoCompactionTokenLimit != nil && *spec.AutoCompactionTokenLimit <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "auto_compaction_token_limit must be positive",
+			"model", apperr.ViolationMinValue, "auto_compaction_token_limit must be positive when specified")
+	}
+	return nil
+}
+
 func (s *step) bind(ctx context.Context) (llm.BoundModel, error) {
 	id := s.Settings.Model
 	model, err := s.Owner.Models.BindModel(ctx, s.Session.TenantID, s.Settings.ProviderID, id)
@@ -123,16 +156,19 @@ func (s *step) bind(ctx context.Context) (llm.BoundModel, error) {
 		return nil, err
 	}
 	p := model.Profile()
+	p.Model = p.Model.Clone()
 	if p.Protocol != s.Settings.Protocol || p.Model.ID != id {
 		return nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "resolved provider does not match the session's execution settings")
 	}
-	if err := domain.ValidateContextWindowEligible(p.Model); err != nil {
+	if err := validateExecutionModelBudget(p.Model); err != nil {
 		return nil, err
 	}
 	// A request may explicitly opt out of storage after a rejection. A retry
 	// must not send an already prepared stateful request to a stateless binding.
 	if s.profile.Protocol != "" && (!s.matchesEndpoint(p.EndpointDigest) ||
-		p.Capabilities != s.profile.Capabilities || (s.profile.Stateful && !p.Stateful)) {
+		p.Capabilities != s.profile.Capabilities ||
+		(s.profile.Stateful && !p.Stateful) ||
+		!SameExecutionModel(s.profile.Model, p.Model)) {
 		return nil, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "resolved provider endpoint or capabilities changed during step")
 	}
 	if s.profile.Protocol != "" && !s.profile.Stateful {

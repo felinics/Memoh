@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,7 +31,7 @@ func WorkerModels(s *Service) llm.ModelResolver {
 }
 
 func (w workerModels) BindModel(ctx context.Context, tenantID uuid.UUID, id llm.ProviderID, model string) (llm.BoundModel, error) {
-	bound, err := w.svc.bindModel(ctx, tenantID, id, model)
+	bound, err := w.svc.bindModel(ctx, tenantID, id, model, workerAdmittedAccess(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -105,21 +106,41 @@ func (s *Service) storedACPEnvironment(ctx context.Context, tenantID uuid.UUID, 
 	return device.EnvironmentID, nil
 }
 
-func (s *Service) resolveStoredTarget(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (domain.ResolvedTarget, error) {
-	if s.tenantTx == nil || s.store == nil {
+func (s *Service) resolveStoredTarget(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	access targetAccess,
+) (domain.ResolvedTarget, error) {
+	if s.loadRecord == nil && (s.tenantTx == nil || s.store == nil) {
 		return domain.ResolvedTarget{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM provider persistence is not configured")
 	}
 	if s.cache != nil && s.cache.active.Load() {
-		return s.resolveStoredTargetCached(ctx, tenantID, providerID)
+		return s.resolveStoredTargetCached(ctx, tenantID, providerID, access)
 	}
+	return s.resolveStoredTargetDirect(ctx, tenantID, providerID, access)
+}
+
+func (s *Service) resolveStoredTargetDirect(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	access targetAccess,
+) (domain.ResolvedTarget, error) {
 	rec, err := s.loadProviderRecord(ctx, tenantID, providerID)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
+	}
+	if !providerAccessible(rec.OwnerScope, rec.OwnerUserID, access) {
+		return domain.ResolvedTarget{}, providerNotFoundError()
 	}
 	return s.resolveStoredRecord(rec)
 }
 
 func (s *Service) loadProviderRecord(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error) {
+	if s.loadRecord != nil {
+		return s.loadRecord(ctx, tenantID, providerID)
+	}
 	var rec store.ProviderRecord
 	err := db.SingleTenantActorRead(ctx, s.tenantTx, tenantID, shared.ProviderActorFromContext(ctx), func(txCtx context.Context, reader db.Reader) error {
 		var loadErr error
@@ -144,40 +165,55 @@ func CatalogFetcher(
 	}
 }
 
-func decodeStoredRecord(rec store.ProviderRecord) (llm.ProtocolConfig, []llm.ModelSpec, error) {
+func decodeStoredRecord(rec store.ProviderRecord) (llm.ProtocolConfig, *domain.CatalogProjection, error) {
 	if !rec.Enabled {
 		return nil, nil, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
 	}
-	catalog, err := domain.DecodeProviderCatalog(rec.Protocol, rec.ConfigJSON, rec.ModelsJSON)
+	catalog, err := domain.DecodeProviderCatalogLayers(
+		rec.Protocol,
+		rec.ConfigJSON,
+		rec.ModelsJSON,
+		rec.ModelReferenceJSON,
+		rec.ExtraModelIDsJSON,
+		rec.ModelOverridesJSON,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
-	models, err := catalog.Effective()
-	return catalog.Config, models, err
+	proj, err := domain.ProjectCatalog(catalog)
+	if err != nil {
+		return nil, nil, err
+	}
+	return catalog.Config, &proj, nil
 }
 
 func (s *Service) resolveStoredRecord(rec store.ProviderRecord) (domain.ResolvedTarget, error) {
-	cfg, models, err := decodeStoredRecord(rec)
+	cfg, proj, err := decodeStoredRecord(rec)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
-	cred, err := s.resolveRecordCredential(rec)
+	entry, err := s.prepareStoredProvider(rec, cfg, proj)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
-	entry, err := s.prepareStoredProvider(rec, cfg, models)
+	cred, err := s.resolveCredential(rec.TenantID, rec.ID, rec.AuthMode, rec.SecretCiphertext)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
 	return entry.withCredential(rec.ID, cred)
 }
 
-func (s *Service) resolveRecordCredential(rec store.ProviderRecord) (spi.ResolvedCredential, error) {
-	switch rec.AuthMode {
+func (s *Service) resolveCredential(
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	authMode llm.AuthMode,
+	secretCiphertext []byte,
+) (spi.ResolvedCredential, error) {
+	switch authMode {
 	case llm.AuthModeNone:
 		return spi.NoCredential(), nil
 	case llm.AuthModeAPIKey:
-		return domain.DecryptProviderSecret(s.keyring, rec.TenantID, rec.ID, rec.SecretCiphertext)
+		return domain.DecryptProviderSecret(s.keyring, tenantID, providerID, secretCiphertext)
 	case llm.AuthModeOAuth:
 		return spi.ResolvedCredential{}, apperr.New(apperr.KindPrecondition, llm.CodeAuthUnsupported, "OAuth provider authentication is not yet supported")
 	default:
@@ -185,12 +221,8 @@ func (s *Service) resolveRecordCredential(rec store.ProviderRecord) (spi.Resolve
 	}
 }
 
-func (s *Service) normalizeProvider(config llm.ProtocolConfig, catalog []llm.ModelSpec) (cachedProvider, error) {
+func (s *Service) normalizeEndpoint(config llm.ProtocolConfig) (cachedProvider, error) {
 	cfg, err := domain.NormalizeAndValidateProtocolConfig(config, s.allowInsecure)
-	if err != nil {
-		return cachedProvider{}, err
-	}
-	models, err := domain.NormalizeAndValidateModels(cfg.Protocol(), catalog)
 	if err != nil {
 		return cachedProvider{}, err
 	}
@@ -199,13 +231,21 @@ func (s *Service) normalizeProvider(config llm.ProtocolConfig, catalog []llm.Mod
 		return cachedProvider{}, err
 	}
 	return cachedProvider{
-		endpoint: ep, endpointDigest: ep.EndpointDigest(),
-		capabilities: llm.CapabilitiesFor(cfg), models: models,
+		endpoint:       ep,
+		endpointDigest: ep.EndpointDigest(),
+		capabilities:   llm.CapabilitiesFor(cfg),
 	}, nil
 }
 
-func (s *Service) prepareStoredProvider(rec store.ProviderRecord, cfg llm.ProtocolConfig, models []llm.ModelSpec) (cachedProvider, error) {
-	entry, err := s.normalizeProvider(cfg, models)
+func (s *Service) prepareStoredProvider(
+	rec store.ProviderRecord,
+	cfg llm.ProtocolConfig,
+	proj *domain.CatalogProjection,
+) (cachedProvider, error) {
+	if proj == nil {
+		return cachedProvider{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "catalog projection is required")
+	}
+	entry, err := s.normalizeEndpoint(cfg)
 	if err != nil {
 		return cachedProvider{}, err
 	}
@@ -213,15 +253,26 @@ func (s *Service) prepareStoredProvider(rec store.ProviderRecord, cfg llm.Protoc
 	if entry.endpointDigest != "" && rec.AuthMode == llm.AuthModeAPIKey && len(rec.SecretCiphertext) != 0 {
 		entry.endpointDigest = crypto.SHA256Hex("db:" + entry.endpointDigest + string(rec.SecretCiphertext))
 	}
-	entry.rec = rec
+	entry.providerID = rec.ID
+	entry.tenantID = rec.TenantID
+	entry.ownerScope = rec.OwnerScope
+	entry.ownerUserID = cloneOptionalUUID(rec.OwnerUserID)
+	entry.authMode = rec.AuthMode
+	entry.secretCiphertext = bytes.Clone(rec.SecretCiphertext)
+	entry.projection = proj
 	return entry, nil
 }
 
 func (s *Service) prepareHostTarget(raw spi.ResolvedTarget) (domain.ResolvedTarget, error) {
-	entry, err := s.normalizeProvider(raw.Config, raw.Models)
+	entry, err := s.normalizeEndpoint(raw.Config)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
 	}
+	models, err := domain.NormalizeAndValidateModels(entry.endpoint.Protocol, raw.Models)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	entry.models = models
 	target, err := entry.withCredential(raw.ProviderID, raw.Credential)
 	if err != nil {
 		return domain.ResolvedTarget{}, err

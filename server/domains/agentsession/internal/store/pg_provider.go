@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -15,6 +16,11 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
+)
+
+const (
+	emptyJSONObject = "{}"
+	emptyJSONArray  = "[]"
 )
 
 type providerViewRow interface {
@@ -38,21 +44,30 @@ func (s *Store) CreateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord
 	if scope == "" {
 		scope = llm.OwnerScopeTenant
 	}
+	modelRef, extraIDs, overrides := normalizeProviderCatalogLayers(
+		rec.Protocol,
+		rec.ModelReferenceJSON,
+		rec.ExtraModelIDsJSON,
+		rec.ModelOverridesJSON,
+	)
 	row, err := s.q.CreateProvider(ctx, raw.UnwrapTx(tx), sqlcgen.CreateProviderParams{
-		ID:               rec.ID.UUID(),
-		TenantID:         rec.TenantID,
-		OwnerScope:       string(scope),
-		OwnerUserID:      rec.OwnerUserID,
-		DisplayName:      rec.DisplayName,
-		Protocol:         string(rec.Protocol),
-		ConfigJson:       rec.ConfigJSON,
-		ModelsJson:       rec.ModelsJSON,
-		AuthMode:         string(rec.AuthMode),
-		SecretCiphertext: rec.SecretCiphertext,
-		SecretHint:       rec.SecretHint,
-		Enabled:          rec.Enabled,
-		CreatedAt:        rec.CreatedAt,
-		UpdatedAt:        rec.UpdatedAt,
+		ID:                 rec.ID.UUID(),
+		TenantID:           rec.TenantID,
+		OwnerScope:         string(scope),
+		OwnerUserID:        rec.OwnerUserID,
+		DisplayName:        rec.DisplayName,
+		Protocol:           string(rec.Protocol),
+		ConfigJson:         rec.ConfigJSON,
+		ModelsJson:         rec.ModelsJSON,
+		ModelReferenceJson: modelRef,
+		ExtraModelIdsJson:  extraIDs,
+		ModelOverridesJson: overrides,
+		AuthMode:           string(rec.AuthMode),
+		SecretCiphertext:   rec.SecretCiphertext,
+		SecretHint:         rec.SecretHint,
+		Enabled:            rec.Enabled,
+		CreatedAt:          rec.CreatedAt,
+		UpdatedAt:          rec.UpdatedAt,
 	})
 	if err != nil {
 		return ProviderView{}, mapStoreErr(ctx, err, "failed to create LLM provider")
@@ -110,17 +125,26 @@ func (s *Store) GetProviderForUpdate(ctx context.Context, tx db.Tx, tenantID uui
 
 // UpdateProvider updates mutable metadata, config, catalog, auth mode, and encrypted secret fields for one provider row.
 func (s *Store) UpdateProvider(ctx context.Context, tx db.Tx, rec ProviderRecord) (ProviderView, error) {
+	modelRef, extraIDs, overrides := normalizeProviderCatalogLayers(
+		rec.Protocol,
+		rec.ModelReferenceJSON,
+		rec.ExtraModelIDsJSON,
+		rec.ModelOverridesJSON,
+	)
 	row, err := s.q.UpdateProvider(ctx, raw.UnwrapTx(tx), sqlcgen.UpdateProviderParams{
-		TenantID:         rec.TenantID,
-		ID:               rec.ID.UUID(),
-		DisplayName:      rec.DisplayName,
-		ConfigJson:       rec.ConfigJSON,
-		ModelsJson:       rec.ModelsJSON,
-		AuthMode:         string(rec.AuthMode),
-		SecretCiphertext: rec.SecretCiphertext,
-		SecretHint:       rec.SecretHint,
-		Enabled:          rec.Enabled,
-		UpdatedAt:        rec.UpdatedAt,
+		TenantID:           rec.TenantID,
+		ID:                 rec.ID.UUID(),
+		DisplayName:        rec.DisplayName,
+		ConfigJson:         rec.ConfigJSON,
+		ModelsJson:         rec.ModelsJSON,
+		ModelReferenceJson: modelRef,
+		ExtraModelIdsJson:  extraIDs,
+		ModelOverridesJson: overrides,
+		AuthMode:           string(rec.AuthMode),
+		SecretCiphertext:   rec.SecretCiphertext,
+		SecretHint:         rec.SecretHint,
+		Enabled:            rec.Enabled,
+		UpdatedAt:          rec.UpdatedAt,
 	})
 	if err != nil {
 		return ProviderView{}, mapStoreErr(ctx, err, "failed to update LLM provider")
@@ -244,42 +268,64 @@ func (s *Store) ListProviders(ctx context.Context, r db.Reader, q ProviderListQu
 	return mapProviderViewRows(ctx, rows, err)
 }
 
+func normalizeProviderCatalogLayers(protocol llm.Protocol, modelReference, extraModelIDs, modelOverrides []byte) ([]byte, []byte, []byte) {
+	if protocol == llm.ProtocolACP {
+		return []byte(emptyJSONObject), []byte(emptyJSONArray), []byte(emptyJSONArray)
+	}
+	if len(bytes.TrimSpace(modelReference)) == 0 {
+		modelReference = []byte(emptyJSONObject)
+	}
+	if len(bytes.TrimSpace(extraModelIDs)) == 0 {
+		extraModelIDs = []byte(emptyJSONArray)
+	}
+	if len(bytes.TrimSpace(modelOverrides)) == 0 {
+		modelOverrides = []byte(emptyJSONArray)
+	}
+	return modelReference, extraModelIDs, modelOverrides
+}
+
 func toProviderRecord[R providerRecordRow](rawRow R) ProviderRecord {
 	row := sqlcgen.GetProviderForResolutionRow(rawRow)
 	return ProviderRecord{
-		ID:               llm.ProviderIDFromUUID(row.ID),
-		TenantID:         row.TenantID,
-		OwnerScope:       llm.OwnerScope(row.OwnerScope),
-		OwnerUserID:      cloneOptionalUUID(row.OwnerUserID),
-		DisplayName:      row.DisplayName,
-		Protocol:         llm.Protocol(row.Protocol),
-		ConfigJSON:       row.ConfigJson,
-		ModelsJSON:       row.ModelsJson,
-		AuthMode:         llm.AuthMode(row.AuthMode),
-		SecretCiphertext: row.SecretCiphertext,
-		SecretHint:       row.SecretHint,
-		Enabled:          row.Enabled,
-		CreatedAt:        row.CreatedAt.UTC(),
-		UpdatedAt:        row.UpdatedAt.UTC(),
+		ID:                 llm.ProviderIDFromUUID(row.ID),
+		TenantID:           row.TenantID,
+		OwnerScope:         llm.OwnerScope(row.OwnerScope),
+		OwnerUserID:        cloneOptionalUUID(row.OwnerUserID),
+		DisplayName:        row.DisplayName,
+		Protocol:           llm.Protocol(row.Protocol),
+		ConfigJSON:         row.ConfigJson,
+		ModelsJSON:         row.ModelsJson,
+		ModelReferenceJSON: row.ModelReferenceJson,
+		ExtraModelIDsJSON:  row.ExtraModelIdsJson,
+		ModelOverridesJSON: row.ModelOverridesJson,
+		AuthMode:           llm.AuthMode(row.AuthMode),
+		SecretCiphertext:   row.SecretCiphertext,
+		SecretHint:         row.SecretHint,
+		Enabled:            row.Enabled,
+		CreatedAt:          row.CreatedAt.UTC(),
+		UpdatedAt:          row.UpdatedAt.UTC(),
 	}
 }
 
 func toProviderView[R providerViewRow](rawRow R) ProviderView {
 	row := sqlcgen.GetProviderRow(rawRow)
 	return ProviderView{
-		ID:          llm.ProviderIDFromUUID(row.ID),
-		TenantID:    row.TenantID,
-		OwnerScope:  llm.OwnerScope(row.OwnerScope),
-		OwnerUserID: cloneOptionalUUID(row.OwnerUserID),
-		DisplayName: row.DisplayName,
-		Protocol:    llm.Protocol(row.Protocol),
-		ConfigJSON:  row.ConfigJson,
-		ModelsJSON:  row.ModelsJson,
-		AuthMode:    llm.AuthMode(row.AuthMode),
-		SecretHint:  row.SecretHint,
-		Enabled:     row.Enabled,
-		CreatedAt:   row.CreatedAt.UTC(),
-		UpdatedAt:   row.UpdatedAt.UTC(),
+		ID:                 llm.ProviderIDFromUUID(row.ID),
+		TenantID:           row.TenantID,
+		OwnerScope:         llm.OwnerScope(row.OwnerScope),
+		OwnerUserID:        cloneOptionalUUID(row.OwnerUserID),
+		DisplayName:        row.DisplayName,
+		Protocol:           llm.Protocol(row.Protocol),
+		ConfigJSON:         row.ConfigJson,
+		ModelsJSON:         row.ModelsJson,
+		ModelReferenceJSON: row.ModelReferenceJson,
+		ExtraModelIDsJSON:  row.ExtraModelIdsJson,
+		ModelOverridesJSON: row.ModelOverridesJson,
+		AuthMode:           llm.AuthMode(row.AuthMode),
+		SecretHint:         row.SecretHint,
+		Enabled:            row.Enabled,
+		CreatedAt:          row.CreatedAt.UTC(),
+		UpdatedAt:          row.UpdatedAt.UTC(),
 	}
 }
 

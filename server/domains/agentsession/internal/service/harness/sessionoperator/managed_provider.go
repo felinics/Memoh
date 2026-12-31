@@ -8,7 +8,10 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -65,16 +68,19 @@ type managedProviderSummary struct {
 }
 
 type managedModelSupport struct {
-	ID                string            `json:"id"`
-	DisplayName       string            `json:"display_name,omitzero"`
-	IsDefault         bool              `json:"is_default"`
-	ContextWindow     *int64            `json:"context_window,omitzero"`
-	MaxOutputTokens   *int64            `json:"max_output_tokens,omitzero"`
-	SupportsTools     *bool             `json:"supports_tools,omitzero"`
-	SupportsReasoning *bool             `json:"supports_reasoning,omitzero"`
-	SupportsVision    *bool             `json:"supports_vision,omitzero"`
-	Effort            *llm.ModelEffort  `json:"effort,omitzero"`
-	ServiceTiers      []llm.ServiceTier `json:"service_tiers,omitzero"`
+	ID                            string            `json:"id"`
+	DisplayName                   string            `json:"display_name,omitzero"`
+	IsDefault                     bool              `json:"is_default"`
+	ContextWindow                 *int64            `json:"context_window,omitzero"`
+	InputTokenLimit               *int64            `json:"input_token_limit,omitzero"`
+	MaxOutputTokens               *int64            `json:"max_output_tokens,omitzero"`
+	EffectiveContextWindowPercent *int32            `json:"effective_context_window_percent,omitzero"`
+	AutoCompactionTokenLimit      *int64            `json:"auto_compaction_token_limit,omitzero"`
+	SupportsTools                 *bool             `json:"supports_tools,omitzero"`
+	SupportsReasoning             *bool             `json:"supports_reasoning,omitzero"`
+	SupportsVision                *bool             `json:"supports_vision,omitzero"`
+	Effort                        *llm.ModelEffort  `json:"effort,omitzero"`
+	ServiceTiers                  []llm.ServiceTier `json:"service_tiers,omitzero"`
 }
 
 type managedACPChoice struct {
@@ -182,6 +188,10 @@ func (s *Operator) runManagedProviderByID(ctx context.Context, caller op.Managed
 		return json.Marshal(managedProviderView(p))
 	case managedProviderModels:
 		catalog, listErr := s.providers.ListModels(ctx, tenant, id)
+		if listErr != nil {
+			return nil, listErr
+		}
+		catalog, listErr = s.projectManagedCatalog(ctx, tenant, caller.ActorID, id, catalog)
 		if listErr != nil {
 			return nil, listErr
 		}
@@ -394,8 +404,15 @@ func (s *Operator) runManagedProbe(ctx context.Context, caller op.ManagedAskCall
 			}{probed.ID, true})
 		}
 	}
-	if model == "" {
-		model = s.probeFallbackModel(ctx, tenant, id)
+	if s.pool != nil && s.store != nil {
+		if err := shared.AuthorizeProvider(ctx, tenant, public.PermProvidersWrite); err != nil {
+			return nil, err
+		}
+		resolved, resErr := s.resolveManagedProbeModel(ctx, tenant, caller.ActorID, id, model)
+		if resErr != nil {
+			return nil, resErr
+		}
+		model = resolved
 	}
 	result, probeErr := s.providers.ProbeProvider(ctx, llm.ProbeProviderInput{TenantID: tenant, ProviderID: id, Model: model})
 	if probeErr != nil {
@@ -500,22 +517,29 @@ func managedModelCatalog(id llm.ProviderID, catalog llm.ModelCatalog) ([]byte, e
 }
 
 func managedHTTPModelCatalog(id llm.ProviderID, c llm.HTTPModelCatalog) ([]byte, error) {
+	customModelsAllowed := c.Models == nil
+	if c.Projection != nil && c.Projection.Admission.Valid() {
+		customModelsAllowed = c.Projection.Admission == llm.CatalogAdmissionOpen
+	}
 	var items []managedModelSupport
 	if c.Models != nil {
 		items = make([]managedModelSupport, min(len(c.Models), managedModelLimit))
 		for i := range items {
 			m := &c.Models[i]
 			items[i] = managedModelSupport{
-				ID:                m.ID,
-				DisplayName:       m.DisplayName,
-				IsDefault:         c.DefaultModel != "" && m.ID == c.DefaultModel,
-				ContextWindow:     m.ContextWindow,
-				MaxOutputTokens:   m.MaxOutputTokens,
-				SupportsTools:     m.SupportsTools,
-				SupportsReasoning: m.SupportsReasoning,
-				SupportsVision:    m.SupportsVision,
-				Effort:            m.Effort,
-				ServiceTiers:      m.ServiceTiers,
+				ID:                            m.ID,
+				DisplayName:                   m.DisplayName,
+				IsDefault:                     c.DefaultModel != "" && m.ID == c.DefaultModel,
+				ContextWindow:                 m.ContextWindow,
+				InputTokenLimit:               m.InputTokenLimit,
+				MaxOutputTokens:               m.MaxOutputTokens,
+				EffectiveContextWindowPercent: m.EffectiveContextWindowPercent,
+				AutoCompactionTokenLimit:      m.AutoCompactionTokenLimit,
+				SupportsTools:                 m.SupportsTools,
+				SupportsReasoning:             m.SupportsReasoning,
+				SupportsVision:                m.SupportsVision,
+				Effort:                        m.Effort,
+				ServiceTiers:                  m.ServiceTiers,
 			}
 		}
 	}
@@ -532,7 +556,7 @@ func managedHTTPModelCatalog(id llm.ProviderID, c llm.HTTPModelCatalog) ([]byte,
 			ModelCount          int                    `json:"model_count"`
 			Models              *[]managedModelSupport `json:"models"`
 			Truncated           bool                   `json:"truncated,omitzero"`
-		}{"http", id, c.DefaultModel, c.Models == nil, len(c.Models), models, truncated})
+		}{"http", id, c.DefaultModel, customModelsAllowed, len(c.Models), models, truncated})
 	}
 	truncated := len(c.Models) > managedModelLimit
 	data, err := marshalCatalog(items, truncated)
@@ -601,28 +625,113 @@ func managedProviderFailure(err error, probe bool) error {
 	return apperr.New(apperr.KindDependency, llm.CodeProviderStoreFailed, "provider service unavailable")
 }
 
-func (s *Operator) probeFallbackModel(ctx context.Context, tenant uuid.UUID, id llm.ProviderID) string {
-	if s.pool == nil || s.store == nil {
-		return ""
+func (s *Operator) projectManagedCatalog(
+	ctx context.Context,
+	tenant, actor uuid.UUID,
+	id llm.ProviderID,
+	catalog llm.ModelCatalog,
+) (llm.ModelCatalog, error) {
+	httpCatalog, ok := catalog.(llm.HTTPModelCatalog)
+	if !ok || httpCatalog.Projection != nil || s.pool == nil || s.store == nil {
+		return catalog, nil
 	}
-	var fallback string
-	_ = s.pool.WithinTenantRead(ctx, tenant, func(ctx context.Context, r db.Reader) error {
-		prov, err := s.store.GetProvider(ctx, r, tenant, id)
-		if err != nil {
-			return err
+	prov, found, err := s.loadManagedProviderView(ctx, tenant, actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if !found || prov.Protocol == llm.ProtocolACP {
+		return catalog, nil
+	}
+	return turncontrol.HTTPModelCatalogFromView(prov)
+}
+
+func (s *Operator) resolveManagedProbeModel(
+	ctx context.Context,
+	tenant, actor uuid.UUID,
+	id llm.ProviderID,
+	requested string,
+) (string, error) {
+	prov, found, err := s.loadManagedProviderView(ctx, tenant, actor, id)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return requested, nil
+	}
+	return resolveManagedProbeModelFromView(prov, requested)
+}
+
+func (s *Operator) loadManagedProviderView(
+	ctx context.Context,
+	tenant, actor uuid.UUID,
+	id llm.ProviderID,
+) (store.ProviderView, bool, error) {
+	var (
+		prov  store.ProviderView
+		found bool
+	)
+	err := db.SingleTenantActorRead(ctx, s.pool, tenant, actor, func(ctx context.Context, r db.Reader) error {
+		var loadErr error
+		prov, loadErr = s.store.GetProvider(ctx, r, tenant, id)
+		if loadErr != nil {
+			if ae, ok := errors.AsType[*apperr.Error](loadErr); ok && ae.Kind == apperr.KindNotFound {
+				return nil
+			}
+			return loadErr
 		}
-		catalog, err := domain.DecodeProviderCatalog(prov.Protocol, prov.ConfigJSON, prov.ModelsJSON)
-		if err != nil {
-			return err
-		}
-		ep, err := domain.ResolveEndpoint(catalog.Config)
-		if err != nil {
-			return err
-		}
-		if models := catalog.WithExtras(); ep.DefaultModel == "" && len(models) > 0 {
-			fallback = models[0].ID
-		}
+		found = true
 		return nil
 	})
-	return fallback
+	return prov, found, err
+}
+
+func resolveManagedProbeModelFromView(prov store.ProviderView, requested string) (string, error) {
+	if prov.Protocol == llm.ProtocolACP {
+		return requested, nil
+	}
+	if !prov.Enabled {
+		return "", apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "provider is disabled")
+	}
+	catalog, err := domain.DecodeProviderCatalogLayers(
+		prov.Protocol,
+		prov.ConfigJSON,
+		prov.ModelsJSON,
+		prov.ModelReferenceJSON,
+		prov.ExtraModelIDsJSON,
+		prov.ModelOverridesJSON,
+	)
+	if err != nil {
+		return "", err
+	}
+	ep, err := domain.ResolveEndpoint(catalog.Config)
+	if err != nil {
+		return "", err
+	}
+	proj, err := domain.ProjectCatalog(catalog)
+	if err != nil {
+		return "", err
+	}
+	model := requested
+	if model == "" && ep.DefaultModel == "" {
+		model = selectProbeFallbackModel(ep.Protocol, proj.EffectiveModels())
+	}
+	spec, err := proj.Resolve(model)
+	if err != nil {
+		return "", err
+	}
+	return spec.ID, nil
+}
+
+func selectProbeFallbackModel(protocol llm.Protocol, models []llm.ModelSpec) string {
+	if len(models) == 0 {
+		return ""
+	}
+	if protocol == llm.ProtocolDeepSeekResponses {
+		for _, m := range models {
+			if _, err := m.ResolveDeepSeekEffort(""); err == nil {
+				return m.ID
+			}
+		}
+	}
+	return models[0].ID
 }

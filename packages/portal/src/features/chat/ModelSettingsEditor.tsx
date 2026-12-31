@@ -4,27 +4,39 @@ import { useId, useMemo, useState } from 'react';
 import { useMessages, type PortalMessages } from '#shared/i18n';
 import {
   allowedEffortLevelsForProtocol,
+  CatalogAdmissionMode,
+  CatalogManagementState,
   computeRuleOverlaps,
   createRuleDraft,
+  disabledModelIds,
   formatTokenCount,
+  isExactRuleSelector,
   matchedRuleIndicesForModel,
+  ModelFieldSource,
+  ModelMemberAction,
+  ModelOverrideClearField,
+  normalizeClearFields,
+  parseEffectiveContextPercent,
   parsePositiveTokenLimit,
+  provenanceByModelId,
   reorderItem,
   uniqueStrings,
   validateExtraModelId,
+  type BoolOverrideValue,
   type ModelOverrideRuleDraft,
   type ModelSettings,
   type ModelSettingsValidationErrors,
   type ModelSpec,
   type OverrideFieldKey,
 } from './modelSettings';
-import { SERVICE_TIER_ORDER, effortLabel, eligibleWindow, tierLabel } from './providerApi';
+import { SERVICE_TIER_ORDER, effortLabel, eligibleWindow, tierLabel, type CatalogProjectionInfo } from './providerApi';
 
 interface ModelSettingsEditorProps {
   protocol: string;
   extraModelIds: string[];
   modelOverrides: ModelOverrideRuleDraft[];
   savedCatalogModels?: readonly ModelSpec[];
+  projection?: CatalogProjectionInfo;
   savedModelSettings?: ModelSettings;
   validation: ModelSettingsValidationErrors;
   showRequiredErrors: boolean;
@@ -33,16 +45,117 @@ interface ModelSettingsEditorProps {
   onModelOverridesChange: (next: ModelOverrideRuleDraft[]) => void;
 }
 
+const CLEAR_SELECT_VALUE = '__clear__';
+
 function overrideFieldLabel(m: PortalMessages, field: OverrideFieldKey): string {
   switch (field) {
     case 'contextWindow':
       return m.chat_provider_ruleFieldContext();
+    case 'inputTokenLimit':
+      return m.chat_provider_ruleFieldInputLimit();
     case 'maxOutputTokens':
       return m.chat_provider_ruleFieldMaxOutput();
-    case 'effort':
+    case 'effectiveContextWindowPercent':
+      return m.chat_provider_ruleFieldEffectivePercent();
+    case 'autoCompactionTokenLimit':
+      return m.chat_provider_ruleFieldAutoCompaction();
+    case 'displayName':
+      return m.chat_provider_ruleFieldDisplayName();
+    case 'supportsTools':
+      return m.chat_provider_ruleFieldSupportsTools();
+    case 'supportsReasoning':
+      return m.chat_provider_ruleFieldSupportsReasoning();
+    case 'supportsVision':
+      return m.chat_provider_ruleFieldSupportsVision();
+    case 'effortLevels':
       return m.chat_provider_ruleFieldEffort();
+    case 'defaultEffort':
+      return m.chat_provider_ruleFieldEffortDefault();
     case 'serviceTiers':
       return m.chat_provider_ruleFieldTiers();
+    case 'member':
+      return m.chat_provider_ruleFieldMember();
+  }
+}
+
+function provenanceFieldLabel(m: PortalMessages, key: string): string | undefined {
+  switch (key) {
+    case 'context_window':
+      return m.chat_provider_ruleFieldContext();
+    case 'input_token_limit':
+      return m.chat_provider_ruleFieldInputLimit();
+    case 'max_output_tokens':
+      return m.chat_provider_ruleFieldMaxOutput();
+    case 'effective_context_window_percent':
+      return m.chat_provider_ruleFieldEffectivePercent();
+    case 'auto_compaction_token_limit':
+      return m.chat_provider_ruleFieldAutoCompaction();
+    case 'display_name':
+      return m.chat_provider_ruleFieldDisplayName();
+    case 'supports_tools':
+      return m.chat_provider_ruleFieldSupportsTools();
+    case 'supports_reasoning':
+      return m.chat_provider_ruleFieldSupportsReasoning();
+    case 'supports_vision':
+      return m.chat_provider_ruleFieldSupportsVision();
+    case 'effort_levels':
+      return m.chat_provider_ruleFieldEffort();
+    case 'default_effort':
+      return m.chat_provider_ruleFieldEffortDefault();
+    case 'service_tiers':
+      return m.chat_provider_ruleFieldTiers();
+    default:
+      return undefined;
+  }
+}
+
+function fieldSourceMeta(
+  m: PortalMessages,
+  source: ModelFieldSource,
+): { label: string; tone: 'neutral' | 'surface' | 'accent' | 'warning' } | undefined {
+  switch (source) {
+    case ModelFieldSource.UPSTREAM:
+      return { label: m.chat_provider_sourceUpstream(), tone: 'neutral' };
+    case ModelFieldSource.REFERENCE:
+      return { label: m.chat_provider_sourceReference(), tone: 'surface' };
+    case ModelFieldSource.BUILTIN:
+      return { label: m.chat_provider_sourceBuiltin(), tone: 'surface' };
+    case ModelFieldSource.OVERRIDE:
+      return { label: m.chat_provider_sourceOverride(), tone: 'accent' };
+    case ModelFieldSource.CLEARED:
+      return { label: m.chat_provider_sourceCleared(), tone: 'warning' };
+    default:
+      return undefined;
+  }
+}
+
+function admissionBadge(
+  m: PortalMessages,
+  mode?: CatalogAdmissionMode,
+): { label: string; tone: 'neutral' | 'warning' | 'accent' } | undefined {
+  switch (mode) {
+    case CatalogAdmissionMode.OPEN:
+      return { label: m.chat_model_openCatalog(), tone: 'accent' };
+    case CatalogAdmissionMode.EMPTY:
+      return { label: m.chat_model_emptyCatalog(), tone: 'warning' };
+    case CatalogAdmissionMode.RESTRICTED:
+      return { label: m.chat_model_restrictedCatalog(), tone: 'neutral' };
+    default:
+      return undefined;
+  }
+}
+
+function managementStateBadge(
+  m: PortalMessages,
+  state?: CatalogManagementState,
+): { label: string; tone: 'neutral' | 'ok' | 'warning' } | undefined {
+  switch (state) {
+    case CatalogManagementState.LEGACY:
+      return { label: m.chat_provider_catalogStateLegacy(), tone: 'warning' };
+    case CatalogManagementState.LAYERED:
+      return { label: m.chat_provider_catalogStateLayered(), tone: 'ok' };
+    default:
+      return undefined;
   }
 }
 
@@ -51,6 +164,7 @@ export function ModelSettingsEditor({
   extraModelIds,
   modelOverrides,
   savedCatalogModels,
+  projection,
   savedModelSettings,
   validation,
   showRequiredErrors,
@@ -74,12 +188,14 @@ export function ModelSettingsEditor({
   const knownModelIds = useMemo(
     () =>
       uniqueStrings([
+        ...(projection?.knownModels ?? []).map((spec) => spec.id),
         ...(savedCatalogModels ?? []).map((spec) => spec.id),
         ...extraModelIds.map((id) => id.trim()).filter(Boolean),
       ]),
-    [savedCatalogModels, extraModelIds],
+    [projection, savedCatalogModels, extraModelIds],
   );
   const overlaps = useMemo(() => computeRuleOverlaps(modelOverrides, knownModelIds), [modelOverrides, knownModelIds]);
+  const isEmptyAdmission = projection?.admission === CatalogAdmissionMode.EMPTY;
 
   function addExtraModel() {
     const error = validateExtraModelId(newExtraId, extraModelIds, m, protocol);
@@ -96,19 +212,68 @@ export function ModelSettingsEditor({
     onModelOverridesChange(modelOverrides.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
   }
 
+  function setFieldCleared(
+    index: number,
+    field: ModelOverrideClearField,
+    cleared: boolean,
+    resetPatch?: Partial<Omit<ModelOverrideRuleDraft, 'localId'>>,
+  ) {
+    const rule = modelOverrides[index];
+    if (!rule) return;
+    const nextClear = cleared
+      ? normalizeClearFields([...rule.clearFields, field])
+      : rule.clearFields.filter((item) => item !== field);
+    updateRule(index, { ...(cleared ? resetPatch : undefined), clearFields: nextClear });
+  }
+
   function toggleLevel(index: number, level: string, checked: boolean) {
-    const rule = modelOverrides[index]!;
+    const rule = modelOverrides[index];
+    if (!rule) return;
     const current = uniqueStrings(rule.effortLevels);
     const nextLevels = checked ? uniqueStrings([...current, level]) : current.filter((item) => item !== level);
     const nextDefault = !checked && rule.effortDefault === level ? '' : rule.effortDefault;
-    updateRule(index, { effortLevels: nextLevels, effortDefault: nextDefault });
+    const nextClear = rule.clearFields.filter((item) => item !== ModelOverrideClearField.EFFORT_LEVELS);
+    updateRule(index, {
+      effortLevelsMode: nextLevels.length > 0 ? 'set' : 'keep',
+      effortLevels: nextLevels,
+      effortDefault: nextDefault,
+      clearFields: nextClear,
+    });
   }
 
   function toggleTier(index: number, tier: string, checked: boolean) {
-    const rule = modelOverrides[index]!;
+    const rule = modelOverrides[index];
+    if (!rule) return;
     const current = uniqueStrings(rule.serviceTiers);
     const nextTiers = checked ? uniqueStrings([...current, tier]) : current.filter((item) => item !== tier);
-    updateRule(index, { serviceTiers: nextTiers });
+    const nextClear = rule.clearFields.filter((item) => item !== ModelOverrideClearField.SERVICE_TIERS);
+    updateRule(index, {
+      serviceTiersMode: nextTiers.length > 0 ? 'set' : 'keep',
+      serviceTiers: nextTiers,
+      clearFields: nextClear,
+    });
+  }
+
+  function updateBoolField(
+    index: number,
+    key: 'supportsTools' | 'supportsReasoning' | 'supportsVision',
+    clearField: ModelOverrideClearField,
+    value: string,
+  ) {
+    const rule = modelOverrides[index];
+    if (!rule) return;
+    if (value === CLEAR_SELECT_VALUE) {
+      updateRule(index, {
+        [key]: 'keep',
+        clearFields: normalizeClearFields([...rule.clearFields, clearField]),
+      });
+      return;
+    }
+    const nextValue: BoolOverrideValue = value === 'true' || value === 'false' ? value : 'keep';
+    updateRule(index, {
+      [key]: nextValue,
+      clearFields: rule.clearFields.filter((item) => item !== clearField),
+    });
   }
 
   const isResponses = protocol === 'responses';
@@ -123,6 +288,9 @@ export function ModelSettingsEditor({
           {m.chat_provider_extraModelsHint()}
           {protocol === 'geminiInteractions' ? ` ${m.chat_provider_extraModelGemini()}` : ''}
         </p>
+        {isEmptyAdmission && (
+          <p className="text-[12px] text-status-warning">{m.chat_provider_extraModelsEmptyCatalogNote()}</p>
+        )}
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <Input
@@ -236,7 +404,10 @@ export function ModelSettingsEditor({
               const showPatternError = ruleErrors?.pattern && (showRequiredErrors || rule.pattern.trim().length > 0);
               const showRuleEmptyError = ruleErrors?.rule && showRequiredErrors;
               const parsedCtx = parsePositiveTokenLimit(rule.contextWindow);
+              const parsedInputLimit = parsePositiveTokenLimit(rule.inputTokenLimit);
               const parsedMaxOut = parsePositiveTokenLimit(rule.maxOutputTokens);
+              const parsedEffectivePct = parseEffectiveContextPercent(rule.effectiveContextWindowPercent);
+              const parsedAutoCompact = parsePositiveTokenLimit(rule.autoCompactionTokenLimit);
               const pattern = rule.pattern.trim();
               const matchedCount = pattern
                 ? knownModelIds.filter((modelId) => matchedRuleIndicesForModel([rule], modelId).length > 0).length
@@ -245,12 +416,41 @@ export function ModelSettingsEditor({
               const allLevels = uniqueStrings([...protocolLevels, ...rule.effortLevels]);
               const defaultChoices = rule.effortLevels.length > 0 ? uniqueStrings(rule.effortLevels) : protocolLevels;
               const allTiers = uniqueStrings([...SERVICE_TIER_ORDER, ...rule.serviceTiers]);
-              const hasEffort = rule.effortLevels.length > 0 || rule.effortDefault.trim().length > 0;
+              const clearSet = new Set(rule.clearFields);
+              const ctxCleared = clearSet.has(ModelOverrideClearField.CONTEXT_WINDOW);
+              const inputCleared = clearSet.has(ModelOverrideClearField.INPUT_TOKEN_LIMIT);
+              const maxOutCleared = clearSet.has(ModelOverrideClearField.MAX_OUTPUT_TOKENS);
+              const pctCleared = clearSet.has(ModelOverrideClearField.EFFECTIVE_CONTEXT_WINDOW_PERCENT);
+              const autoCompactCleared = clearSet.has(ModelOverrideClearField.AUTO_COMPACTION_TOKEN_LIMIT);
+              const displayNameCleared = clearSet.has(ModelOverrideClearField.DISPLAY_NAME);
+              const toolsCleared = clearSet.has(ModelOverrideClearField.SUPPORTS_TOOLS);
+              const reasoningCleared = clearSet.has(ModelOverrideClearField.SUPPORTS_REASONING);
+              const visionCleared = clearSet.has(ModelOverrideClearField.SUPPORTS_VISION);
+              const effortLevelsCleared = clearSet.has(ModelOverrideClearField.EFFORT_LEVELS);
+              const defaultEffortCleared = clearSet.has(ModelOverrideClearField.DEFAULT_EFFORT);
+              const tiersCleared = clearSet.has(ModelOverrideClearField.SERVICE_TIERS);
+              const hasEffort =
+                rule.effortLevelsMode === 'set' ||
+                rule.effortLevels.length > 0 ||
+                rule.effortDefault.trim().length > 0 ||
+                effortLevelsCleared ||
+                defaultEffortCleared;
+              const hasTiers = rule.serviceTiersMode === 'set' || rule.serviceTiers.length > 0 || tiersCleared;
+              const exactSelector = isExactRuleSelector(pattern, rule.literal);
+              const isDisabledMember = rule.member === ModelMemberAction.DISABLE;
+              const boolOptions = [
+                { value: 'keep', label: m.chat_provider_ruleStateKeep() },
+                { value: 'true', label: m.chat_provider_ruleBoolTrue() },
+                { value: 'false', label: m.chat_provider_ruleBoolFalse() },
+                { value: CLEAR_SELECT_VALUE, label: m.chat_provider_ruleStateClear() },
+              ];
               return (
                 <SurfaceCard key={rule.localId} bordered padding="sm" className="grid min-w-0 gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="neutral">{m.chat_provider_overrideRuleNumber({ index: index + 1 })}</Badge>
+                      {rule.literal && <Badge tone="surface">{m.chat_provider_ruleLiteral()}</Badge>}
+                      {isDisabledMember && <Badge tone="danger">{m.chat_provider_catalogDisabled()}</Badge>}
                       {pattern && knownModelIds.length > 0 && (
                         <span className="text-[12px] text-ink-2">
                           {m.chat_provider_ruleMatches({ matched: matchedCount, total: knownModelIds.length })}
@@ -311,50 +511,338 @@ export function ModelSettingsEditor({
                       onChange={(event) => updateRule(index, { pattern: event.target.value })}
                     />
                   </FieldStack>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink">
+                      <Checkbox
+                        id={`${ruleId}-literal`}
+                        checked={rule.literal}
+                        disabled={disabled}
+                        onCheckedChange={(checked) => updateRule(index, { literal: checked })}
+                      />
+                      <label htmlFor={`${ruleId}-literal`} className="cursor-pointer select-none">
+                        {m.chat_provider_ruleLiteral()}
+                      </label>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink">
+                      <Checkbox
+                        id={`${ruleId}-disable`}
+                        checked={isDisabledMember}
+                        disabled={disabled || (!isDisabledMember && !!pattern && !exactSelector)}
+                        onCheckedChange={(checked) =>
+                          updateRule(index, {
+                            member: checked ? ModelMemberAction.DISABLE : ModelMemberAction.UNSPECIFIED,
+                          })
+                        }
+                      />
+                      <label htmlFor={`${ruleId}-disable`} className="cursor-pointer select-none">
+                        {m.chat_provider_ruleDisable()}
+                      </label>
+                    </span>
+                  </div>
+                  {ruleErrors?.member ? (
+                    <p className="text-[12px] text-danger">{ruleErrors.member}</p>
+                  ) : (
+                    isDisabledMember && <p className="text-[12px] text-ink-2">{m.chat_provider_ruleDisableHint()}</p>
+                  )}
+
+                  <p className="text-[12px] font-medium text-ink-2">{m.chat_provider_ruleSectionLimits()}</p>
                   <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                     <FieldStack
                       label={m.chat_provider_ruleContextWindow()}
                       htmlFor={`${ruleId}-ctx`}
                       hint={
-                        parsedCtx !== undefined
+                        !ctxCleared && parsedCtx !== undefined
                           ? m.chat_provider_ruleTokensPreview({ count: formatTokenCount(parsedCtx) })
                           : undefined
                       }
                       error={ruleErrors?.contextWindow}
                     >
-                      <Input
-                        id={`${ruleId}-ctx`}
-                        inputMode="numeric"
-                        placeholder={m.chat_provider_ruleLeaveBlank()}
-                        value={rule.contextWindow}
-                        disabled={disabled}
-                        invalid={!!ruleErrors?.contextWindow}
-                        autoComplete="off"
-                        onChange={(event) => updateRule(index, { contextWindow: event.target.value })}
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-ctx`}
+                          inputMode="numeric"
+                          placeholder={
+                            ctxCleared ? m.chat_provider_ruleClearedPlaceholder() : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.contextWindow}
+                          disabled={disabled || (ctxCleared && !rule.contextWindow)}
+                          invalid={!!ruleErrors?.contextWindow}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { contextWindow: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={ctxCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={ctxCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleContextWindow()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(index, ModelOverrideClearField.CONTEXT_WINDOW, !ctxCleared, {
+                              contextWindow: '',
+                            })
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleInputTokenLimit()}
+                      htmlFor={`${ruleId}-input-limit`}
+                      hint={
+                        !inputCleared && parsedInputLimit !== undefined
+                          ? m.chat_provider_ruleTokensPreview({ count: formatTokenCount(parsedInputLimit) })
+                          : undefined
+                      }
+                      error={ruleErrors?.inputTokenLimit}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-input-limit`}
+                          inputMode="numeric"
+                          placeholder={
+                            inputCleared ? m.chat_provider_ruleClearedPlaceholder() : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.inputTokenLimit}
+                          disabled={disabled || (inputCleared && !rule.inputTokenLimit)}
+                          invalid={!!ruleErrors?.inputTokenLimit}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { inputTokenLimit: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={inputCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={inputCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleInputTokenLimit()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(index, ModelOverrideClearField.INPUT_TOKEN_LIMIT, !inputCleared, {
+                              inputTokenLimit: '',
+                            })
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
                     </FieldStack>
                     <FieldStack
                       label={m.chat_provider_ruleMaxOutputTokens()}
                       htmlFor={`${ruleId}-maxout`}
                       hint={
-                        parsedMaxOut !== undefined
+                        !maxOutCleared && parsedMaxOut !== undefined
                           ? m.chat_provider_ruleTokensPreview({ count: formatTokenCount(parsedMaxOut) })
                           : undefined
                       }
                       error={ruleErrors?.maxOutputTokens}
                     >
-                      <Input
-                        id={`${ruleId}-maxout`}
-                        inputMode="numeric"
-                        placeholder={m.chat_provider_ruleLeaveBlank()}
-                        value={rule.maxOutputTokens}
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-maxout`}
+                          inputMode="numeric"
+                          placeholder={
+                            maxOutCleared ? m.chat_provider_ruleClearedPlaceholder() : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.maxOutputTokens}
+                          disabled={disabled || (maxOutCleared && !rule.maxOutputTokens)}
+                          invalid={!!ruleErrors?.maxOutputTokens}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { maxOutputTokens: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={maxOutCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={maxOutCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleMaxOutputTokens()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(index, ModelOverrideClearField.MAX_OUTPUT_TOKENS, !maxOutCleared, {
+                              maxOutputTokens: '',
+                            })
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleEffectivePercent()}
+                      htmlFor={`${ruleId}-effective-pct`}
+                      hint={!pctCleared && parsedEffectivePct !== undefined ? `${parsedEffectivePct}%` : undefined}
+                      error={ruleErrors?.effectiveContextWindowPercent}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-effective-pct`}
+                          inputMode="numeric"
+                          placeholder={
+                            pctCleared ? m.chat_provider_ruleClearedPlaceholder() : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.effectiveContextWindowPercent}
+                          disabled={disabled || (pctCleared && !rule.effectiveContextWindowPercent)}
+                          invalid={!!ruleErrors?.effectiveContextWindowPercent}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { effectiveContextWindowPercent: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={pctCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={pctCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleEffectivePercent()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(
+                              index,
+                              ModelOverrideClearField.EFFECTIVE_CONTEXT_WINDOW_PERCENT,
+                              !pctCleared,
+                              { effectiveContextWindowPercent: '' },
+                            )
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleAutoCompactionLimit()}
+                      htmlFor={`${ruleId}-auto-compact`}
+                      hint={
+                        !autoCompactCleared && parsedAutoCompact !== undefined
+                          ? m.chat_provider_ruleTokensPreview({ count: formatTokenCount(parsedAutoCompact) })
+                          : undefined
+                      }
+                      error={ruleErrors?.autoCompactionTokenLimit}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-auto-compact`}
+                          inputMode="numeric"
+                          placeholder={
+                            autoCompactCleared
+                              ? m.chat_provider_ruleClearedPlaceholder()
+                              : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.autoCompactionTokenLimit}
+                          disabled={disabled || (autoCompactCleared && !rule.autoCompactionTokenLimit)}
+                          invalid={!!ruleErrors?.autoCompactionTokenLimit}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { autoCompactionTokenLimit: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={autoCompactCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={autoCompactCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleAutoCompactionLimit()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(
+                              index,
+                              ModelOverrideClearField.AUTO_COMPACTION_TOKEN_LIMIT,
+                              !autoCompactCleared,
+                              { autoCompactionTokenLimit: '' },
+                            )
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
+                    </FieldStack>
+                  </div>
+
+                  <p className="text-[12px] font-medium text-ink-2">{m.chat_provider_ruleSectionCapabilities()}</p>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                    <FieldStack
+                      className="sm:col-span-2"
+                      label={m.chat_provider_ruleDisplayName()}
+                      htmlFor={`${ruleId}-display-name`}
+                      error={ruleErrors?.displayName}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Input
+                          id={`${ruleId}-display-name`}
+                          placeholder={
+                            displayNameCleared
+                              ? m.chat_provider_ruleClearedPlaceholder()
+                              : m.chat_provider_ruleLeaveBlank()
+                          }
+                          value={rule.displayName}
+                          disabled={disabled || (displayNameCleared && !rule.displayName)}
+                          invalid={!!ruleErrors?.displayName}
+                          autoComplete="off"
+                          onChange={(event) => updateRule(index, { displayName: event.target.value })}
+                        />
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={displayNameCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={displayNameCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleDisplayName()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(index, ModelOverrideClearField.DISPLAY_NAME, !displayNameCleared, {
+                              displayName: '',
+                            })
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleSupportsTools()}
+                      htmlFor={`${ruleId}-tools`}
+                      error={ruleErrors?.supportsTools}
+                    >
+                      <Select
+                        id={`${ruleId}-tools`}
+                        variant="field"
                         disabled={disabled}
-                        invalid={!!ruleErrors?.maxOutputTokens}
-                        autoComplete="off"
-                        onChange={(event) => updateRule(index, { maxOutputTokens: event.target.value })}
+                        value={toolsCleared ? CLEAR_SELECT_VALUE : rule.supportsTools}
+                        options={boolOptions}
+                        onValueChange={(value) =>
+                          updateBoolField(index, 'supportsTools', ModelOverrideClearField.SUPPORTS_TOOLS, value)
+                        }
+                      />
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleSupportsReasoning()}
+                      htmlFor={`${ruleId}-reasoning`}
+                      error={ruleErrors?.supportsReasoning}
+                    >
+                      <Select
+                        id={`${ruleId}-reasoning`}
+                        variant="field"
+                        disabled={disabled}
+                        value={reasoningCleared ? CLEAR_SELECT_VALUE : rule.supportsReasoning}
+                        options={boolOptions}
+                        onValueChange={(value) =>
+                          updateBoolField(index, 'supportsReasoning', ModelOverrideClearField.SUPPORTS_REASONING, value)
+                        }
+                      />
+                    </FieldStack>
+                    <FieldStack
+                      label={m.chat_provider_ruleSupportsVision()}
+                      htmlFor={`${ruleId}-vision`}
+                      error={ruleErrors?.supportsVision}
+                    >
+                      <Select
+                        id={`${ruleId}-vision`}
+                        variant="field"
+                        disabled={disabled}
+                        value={visionCleared ? CLEAR_SELECT_VALUE : rule.supportsVision}
+                        options={boolOptions}
+                        onValueChange={(value) =>
+                          updateBoolField(index, 'supportsVision', ModelOverrideClearField.SUPPORTS_VISION, value)
+                        }
                       />
                     </FieldStack>
                   </div>
+
+                  <p className="text-[12px] font-medium text-ink-2">{m.chat_provider_ruleSectionRouting()}</p>
                   {isMessages ? (
                     hasEffort ? (
                       <FieldStack label={m.chat_provider_ruleEffort()} error={ruleErrors?.effort}>
@@ -369,7 +857,18 @@ export function ModelSettingsEditor({
                             size="xs"
                             variant="ghost"
                             disabled={disabled}
-                            onClick={() => updateRule(index, { effortLevels: [], effortDefault: '' })}
+                            onClick={() =>
+                              updateRule(index, {
+                                effortLevelsMode: 'keep',
+                                effortLevels: [],
+                                effortDefault: '',
+                                clearFields: rule.clearFields.filter(
+                                  (item) =>
+                                    item !== ModelOverrideClearField.EFFORT_LEVELS &&
+                                    item !== ModelOverrideClearField.DEFAULT_EFFORT,
+                                ),
+                              })
+                            }
                           >
                             {m.common_clear()}
                           </Button>
@@ -385,6 +884,53 @@ export function ModelSettingsEditor({
                         hint={m.chat_provider_ruleEffortHint()}
                         error={ruleErrors?.effort}
                       >
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={
+                              rule.effortLevelsMode === 'set' && rule.effortLevels.length === 0 && !effortLevelsCleared
+                                ? 'secondary'
+                                : 'ghost'
+                            }
+                            aria-pressed={
+                              rule.effortLevelsMode === 'set' && rule.effortLevels.length === 0 && !effortLevelsCleared
+                            }
+                            disabled={disabled}
+                            onClick={() => {
+                              const settingEmpty = !(
+                                rule.effortLevelsMode === 'set' &&
+                                rule.effortLevels.length === 0 &&
+                                !effortLevelsCleared
+                              );
+                              updateRule(index, {
+                                effortLevelsMode: settingEmpty ? 'set' : 'keep',
+                                effortLevels: [],
+                                clearFields: rule.clearFields.filter(
+                                  (item) => item !== ModelOverrideClearField.EFFORT_LEVELS,
+                                ),
+                              });
+                            }}
+                          >
+                            {m.chat_provider_ruleStateSetEmpty()}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={effortLevelsCleared ? 'secondary' : 'ghost'}
+                            aria-pressed={effortLevelsCleared}
+                            aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleEffort()}`}
+                            disabled={disabled}
+                            onClick={() =>
+                              setFieldCleared(index, ModelOverrideClearField.EFFORT_LEVELS, !effortLevelsCleared, {
+                                effortLevelsMode: 'keep',
+                                effortLevels: [],
+                              })
+                            }
+                          >
+                            {m.chat_provider_ruleStateClear()}
+                          </Button>
+                        </div>
                         <div className="flex flex-wrap gap-x-3 gap-y-2">
                           {allLevels.map((level) => {
                             const checkboxId = `${ruleId}-effort-${level}`;
@@ -393,7 +939,7 @@ export function ModelSettingsEditor({
                                 <Checkbox
                                   id={checkboxId}
                                   checked={rule.effortLevels.includes(level)}
-                                  disabled={disabled}
+                                  disabled={disabled || effortLevelsCleared}
                                   onCheckedChange={(checked) => toggleLevel(index, level, checked)}
                                 />
                                 <label htmlFor={checkboxId} className="cursor-pointer select-none">
@@ -404,15 +950,33 @@ export function ModelSettingsEditor({
                           })}
                         </div>
                       </FieldStack>
-                      <FieldStack label={m.chat_provider_ruleEffortDefault()} htmlFor={`${ruleId}-effort-default`}>
+                      <FieldStack
+                        label={m.chat_provider_ruleEffortDefault()}
+                        htmlFor={`${ruleId}-effort-default`}
+                        error={ruleErrors?.defaultEffort}
+                      >
                         <Select
                           id={`${ruleId}-effort-default`}
                           variant="field"
                           disabled={disabled}
-                          value={rule.effortDefault}
-                          onValueChange={(value) => updateRule(index, { effortDefault: value })}
+                          value={defaultEffortCleared ? CLEAR_SELECT_VALUE : rule.effortDefault}
+                          onValueChange={(value) => {
+                            if (value === CLEAR_SELECT_VALUE) {
+                              setFieldCleared(index, ModelOverrideClearField.DEFAULT_EFFORT, true, {
+                                effortDefault: '',
+                              });
+                              return;
+                            }
+                            updateRule(index, {
+                              effortDefault: value,
+                              clearFields: rule.clearFields.filter(
+                                (item) => item !== ModelOverrideClearField.DEFAULT_EFFORT,
+                              ),
+                            });
+                          }}
                           options={[
                             { value: '', label: m.chat_provider_ruleEffortNoDefault() },
+                            { value: CLEAR_SELECT_VALUE, label: m.chat_provider_ruleStateClear() },
                             ...defaultChoices.map((level) => ({
                               value: level,
                               label: effortLabel(m, level) ?? level,
@@ -436,6 +1000,53 @@ export function ModelSettingsEditor({
                       hint={m.chat_provider_ruleServiceTiersHint()}
                       error={ruleErrors?.serviceTiers}
                     >
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={
+                            rule.serviceTiersMode === 'set' && rule.serviceTiers.length === 0 && !tiersCleared
+                              ? 'secondary'
+                              : 'ghost'
+                          }
+                          aria-pressed={
+                            rule.serviceTiersMode === 'set' && rule.serviceTiers.length === 0 && !tiersCleared
+                          }
+                          disabled={disabled}
+                          onClick={() => {
+                            const settingEmpty = !(
+                              rule.serviceTiersMode === 'set' &&
+                              rule.serviceTiers.length === 0 &&
+                              !tiersCleared
+                            );
+                            updateRule(index, {
+                              serviceTiersMode: settingEmpty ? 'set' : 'keep',
+                              serviceTiers: [],
+                              clearFields: rule.clearFields.filter(
+                                (item) => item !== ModelOverrideClearField.SERVICE_TIERS,
+                              ),
+                            });
+                          }}
+                        >
+                          {m.chat_provider_ruleStateSetEmpty()}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={tiersCleared ? 'secondary' : 'ghost'}
+                          aria-pressed={tiersCleared}
+                          aria-label={`${m.chat_provider_ruleStateClear()} ${m.chat_provider_ruleServiceTiers()}`}
+                          disabled={disabled}
+                          onClick={() =>
+                            setFieldCleared(index, ModelOverrideClearField.SERVICE_TIERS, !tiersCleared, {
+                              serviceTiersMode: 'keep',
+                              serviceTiers: [],
+                            })
+                          }
+                        >
+                          {m.chat_provider_ruleStateClear()}
+                        </Button>
+                      </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-2">
                         {allTiers.map((tier) => {
                           const checkboxId = `${ruleId}-tier-${tier}`;
@@ -444,7 +1055,7 @@ export function ModelSettingsEditor({
                               <Checkbox
                                 id={checkboxId}
                                 checked={rule.serviceTiers.includes(tier)}
-                                disabled={disabled}
+                                disabled={disabled || tiersCleared}
                                 onCheckedChange={(checked) => toggleTier(index, tier, checked)}
                               />
                               <label htmlFor={checkboxId} className="cursor-pointer select-none">
@@ -456,7 +1067,7 @@ export function ModelSettingsEditor({
                       </div>
                     </FieldStack>
                   ) : (
-                    rule.serviceTiers.length > 0 && (
+                    hasTiers && (
                       <FieldStack label={m.chat_provider_ruleServiceTiers()} error={ruleErrors?.serviceTiers}>
                         <div className="flex flex-wrap items-center gap-2">
                           {rule.serviceTiers.map((tier) => (
@@ -464,12 +1075,21 @@ export function ModelSettingsEditor({
                               {tierLabel(m, tier) ?? tier}
                             </Badge>
                           ))}
+                          {tiersCleared && <Badge tone="danger">{m.chat_provider_ruleStateClear()}</Badge>}
                           <Button
                             type="button"
                             size="xs"
                             variant="ghost"
                             disabled={disabled}
-                            onClick={() => updateRule(index, { serviceTiers: [] })}
+                            onClick={() =>
+                              updateRule(index, {
+                                serviceTiersMode: 'keep',
+                                serviceTiers: [],
+                                clearFields: rule.clearFields.filter(
+                                  (item) => item !== ModelOverrideClearField.SERVICE_TIERS,
+                                ),
+                              })
+                            }
                           >
                             {m.common_clear()}
                           </Button>
@@ -477,6 +1097,7 @@ export function ModelSettingsEditor({
                       </FieldStack>
                     )
                   )}
+                  {ruleErrors?.clear && <p className="text-[12px] text-danger">{ruleErrors.clear}</p>}
                   {showRuleEmptyError && <p className="text-[12px] text-danger">{ruleErrors?.rule}</p>}
                 </SurfaceCard>
               );
@@ -492,23 +1113,41 @@ interface EffectiveCatalogListProps {
   protocol: string;
   models: readonly ModelSpec[];
   modelSettings?: ModelSettings;
+  projection?: CatalogProjectionInfo;
 }
 
-export function EffectiveCatalogList({ protocol, models, modelSettings }: EffectiveCatalogListProps) {
+export function EffectiveCatalogList({ protocol, models, modelSettings, projection }: EffectiveCatalogListProps) {
   const m = useMessages();
   const extraSet = new Set((modelSettings?.extraModelIds ?? []).map((id) => id.trim()).filter(Boolean));
   const rules = modelSettings?.modelOverrides ?? [];
+  const disabledSet = disabledModelIds(modelSettings);
+  const activeIds = new Set(models.map((spec) => spec.id));
+  const displayedModels = projection?.knownModels.length ? projection.knownModels : models;
+  const provenanceMap = provenanceByModelId(projection?.provenance);
+  const admissionInfo = admissionBadge(m, projection?.admission);
+  const stateInfo = managementStateBadge(m, projection?.managementState);
 
   return (
     <div className="grid min-w-0 gap-2 text-[13px] [overflow-wrap:anywhere]">
+      {(admissionInfo || stateInfo) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {admissionInfo && <Badge tone={admissionInfo.tone}>{admissionInfo.label}</Badge>}
+          {stateInfo && <Badge tone={stateInfo.tone}>{stateInfo.label}</Badge>}
+        </div>
+      )}
       <p className="text-[12.5px] leading-relaxed text-ink-2">{m.chat_provider_effectiveCatalogHint()}</p>
-      {models.length === 0 ? (
+      {displayedModels.length === 0 ? (
         <p className="text-[12.5px] text-ink-3">{m.chat_model_empty()}</p>
       ) : (
         <ul className="divide-y divide-card-border rounded-control border border-card-border bg-surface">
-          {models.map((spec) => {
+          {displayedModels.map((spec) => {
             const matchedRules = matchedRuleIndicesForModel(rules, spec.id);
             const isExtra = extraSet.has(spec.id);
+            const isDisabled =
+              disabledSet.has(spec.id) ||
+              (projection?.admission === CatalogAdmissionMode.RESTRICTED &&
+                projection.knownModels.length > 0 &&
+                !activeIds.has(spec.id));
             const validWindow = eligibleWindow(spec);
             const noTools = spec.supportsTools === false;
             const levels = uniqueStrings(spec.effort?.supportedLevels ?? []);
@@ -520,8 +1159,17 @@ export function EffectiveCatalogList({ protocol, models, modelSettings }: Effect
                     ? formatTokenCount(spec.contextWindow)
                     : m.chat_provider_catalogUnknown(),
               }),
+              spec.inputTokenLimit !== undefined
+                ? m.chat_provider_catalogInputLimit({ value: formatTokenCount(spec.inputTokenLimit) })
+                : undefined,
               spec.maxOutputTokens !== undefined
                 ? m.chat_provider_catalogMaxOutput({ value: formatTokenCount(spec.maxOutputTokens) })
+                : undefined,
+              spec.effectiveContextWindowPercent !== undefined
+                ? m.chat_provider_catalogEffectivePercent({ value: String(spec.effectiveContextWindowPercent) })
+                : undefined,
+              spec.autoCompactionTokenLimit !== undefined
+                ? m.chat_provider_catalogAutoCompaction({ value: formatTokenCount(spec.autoCompactionTokenLimit) })
                 : undefined,
               levels.length > 0
                 ? `${m.chat_provider_ruleEffort()}: ${levels.map((level) => effortLabel(m, level) ?? level).join(', ')}${
@@ -534,6 +1182,14 @@ export function EffectiveCatalogList({ protocol, models, modelSettings }: Effect
                 ? `${m.chat_provider_ruleServiceTiers()}: ${tiers.map((tier) => tierLabel(m, tier) ?? tier).join(', ')}`
                 : undefined,
             ].filter(Boolean);
+            const provenanceEntries = Object.entries(provenanceMap.get(spec.id) ?? {})
+              .map(([fieldKey, source]) => {
+                const fieldLabel = provenanceFieldLabel(m, fieldKey);
+                const sourceMeta = fieldSourceMeta(m, source);
+                if (!fieldLabel || !sourceMeta) return null;
+                return { fieldKey, fieldLabel, sourceLabel: sourceMeta.label, tone: sourceMeta.tone };
+              })
+              .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
             return (
               <li key={spec.id} className="grid gap-1 px-3 py-2">
@@ -544,6 +1200,7 @@ export function EffectiveCatalogList({ protocol, models, modelSettings }: Effect
                   {spec.displayName && spec.displayName !== spec.id && (
                     <code className="text-[12px] text-ink-2">{spec.id}</code>
                   )}
+                  {isDisabled && <Badge tone="danger">{m.chat_provider_catalogDisabled()}</Badge>}
                   {isExtra && <Badge tone="neutral">{m.chat_provider_catalogSourceExtra()}</Badge>}
                   {!validWindow && <Badge tone="danger">{m.chat_provider_catalogInvalidWindow()}</Badge>}
                   {noTools && <Badge tone="warning">{m.chat_provider_catalogNoTools()}</Badge>}
@@ -556,6 +1213,15 @@ export function EffectiveCatalogList({ protocol, models, modelSettings }: Effect
                   )}
                 </div>
                 <p className="text-[12px] text-ink-2">{detailParts.join(' · ')}</p>
+                {provenanceEntries.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1" aria-label={m.chat_provider_catalogProvenance()}>
+                    {provenanceEntries.map((entry) => (
+                      <Badge key={entry.fieldKey} tone={entry.tone}>
+                        {entry.fieldLabel}: {entry.sourceLabel}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </li>
             );
           })}

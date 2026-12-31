@@ -1,12 +1,16 @@
 import { ProviderTransport } from '@memoh/api-sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it } from 'vitest';
 import { getMessages } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
-import { ModelStatus, TargetPicker } from './ModelPicker';
+import { ModelPicker, ModelStatus, TargetPicker } from './ModelPicker';
+import { ModelMemberAction } from './modelSettings';
 import {
+  CatalogAdmissionMode,
+  CatalogManagementState,
   modelCatalogKey,
   modelChange,
   modelOptions,
@@ -266,4 +270,197 @@ it('deduplicates repeated effort levels and service tiers and clears withdrawn o
   fireEvent.click(await screen.findByRole('menuitem', { name: m.chat_model_default() }));
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   expect(changes).toEqual([{ providerId: 'prov', model: 'gpt-5', reasoningEffort: 'low', serviceTier: 'default' }]);
+});
+
+function EmptyProbeHarness({ providerId }: { providerId: string }) {
+  const target = useHttpModel(useChatProviders(), { providerId }, 'probe');
+  return (
+    <>
+      <ModelStatus target={target} />
+      <ModelPicker target={target} onChange={() => undefined} />
+    </>
+  );
+}
+
+function OpenPickerHarness({ providerId }: { providerId: string }) {
+  const [selection, setSelection] = useState<ModelSelection>({ providerId });
+  const target = useHttpModel(useChatProviders(), selection, 'chat');
+  return (
+    <>
+      <ModelStatus target={target} />
+      <ModelPicker target={target} onChange={setSelection} />
+      <output data-testid="selected-model">{target.model}</output>
+    </>
+  );
+}
+
+it('distinguishes OPEN custom input, authoritative EMPTY catalog, and RESTRICTED disabled models without silent fallback', async () => {
+  setActiveTenantId('team', { userId: 'user' });
+  const user = userEvent.setup();
+
+  // 1. OPEN admission allows custom input and still rejects explicitly disabled models.
+  const openClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  openClient.setQueryData(providerKey('team', 'user'), [
+    {
+      id: 'open-prov',
+      displayName: 'Open Proxy',
+      enabled: true,
+      capabilities: { transport: ProviderTransport.HTTP },
+      protocolConfig: { case: 'responses', value: { defaultModel: '' } },
+      hasModelCatalog: false,
+      models: [],
+      modelSettings: {
+        extraModelIds: ['known-active'],
+        modelOverrides: [{ pattern: 'blocked-model', literal: true, clear: [], member: ModelMemberAction.DISABLE }],
+      },
+    },
+  ]);
+  openClient.setQueryData(modelCatalogKey('team', 'user', 'open-prov'), {
+    case: 'http',
+    value: {
+      defaultModel: '',
+      modelSettings: {
+        extraModelIds: ['known-active'],
+        modelOverrides: [{ pattern: 'blocked-model', literal: true, clear: [], member: ModelMemberAction.DISABLE }],
+      },
+      projection: {
+        admission: CatalogAdmissionMode.OPEN,
+        managementState: CatalogManagementState.LAYERED,
+        knownModels: [{ id: 'known-active', contextWindow: 128000n }],
+        provenance: [],
+      },
+    },
+  });
+  const openRender = renderHook(
+    () => {
+      const providers = useChatProviders();
+      const adHoc = useHttpModel(providers, { providerId: 'open-prov', model: 'ad-hoc-v2', custom: true }, 'chat');
+      const blocked = useHttpModel(
+        providers,
+        { providerId: 'open-prov', model: 'blocked-model', custom: true },
+        'chat',
+      );
+      return { adHoc, blocked };
+    },
+    { wrapper: ({ children }) => <QueryClientProvider client={openClient}>{children}</QueryClientProvider> },
+  );
+  expect(openRender.result.current.adHoc.admission).toBe(CatalogAdmissionMode.OPEN);
+  expect(openRender.result.current.adHoc.custom).toBe(true);
+  expect(openRender.result.current.adHoc.valid).toBe(true);
+  expect(openRender.result.current.blocked.model).toBe('blocked-model');
+  expect(openRender.result.current.blocked.modelDisabled).toBe(true);
+  expect(openRender.result.current.blocked.valid).toBe(false);
+
+  // OPEN admission renders known choice + custom entry option and switches cleanly into custom input.
+  render(
+    <QueryClientProvider client={openClient}>
+      <OpenPickerHarness providerId="open-prov" />
+    </QueryClientProvider>,
+  );
+  const openSelect = screen.getByRole('combobox');
+  await user.click(openSelect);
+  await user.click(await screen.findByRole('option', { name: m.chat_model_custom() }));
+  const customBox = await screen.findByRole('textbox', { name: m.chat_provider_probeModel() });
+  fireEvent.change(customBox, { target: { value: 'ad-hoc-open-model' } });
+  expect(screen.getByTestId('selected-model').textContent).toBe('ad-hoc-open-model');
+  cleanup();
+
+  // 2. EMPTY admission denies all models and disables ModelPicker even if extraModelIds exist.
+  const emptyClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  emptyClient.setQueryData(providerKey('team', 'user'), [
+    {
+      id: 'empty-prov',
+      displayName: 'Empty Proxy',
+      enabled: true,
+      capabilities: { transport: ProviderTransport.HTTP },
+      protocolConfig: { case: 'responses', value: { defaultModel: 'extra-1' } },
+      hasModelCatalog: true,
+      models: [],
+      modelSettings: { extraModelIds: ['extra-1'], modelOverrides: [] },
+    },
+  ]);
+  emptyClient.setQueryData(modelCatalogKey('team', 'user', 'empty-prov'), {
+    case: 'http',
+    value: {
+      defaultModel: '',
+      catalog: { models: [] },
+      modelSettings: { extraModelIds: ['extra-1'], modelOverrides: [] },
+      projection: {
+        admission: CatalogAdmissionMode.EMPTY,
+        managementState: CatalogManagementState.LAYERED,
+        knownModels: [],
+        provenance: [],
+      },
+    },
+  });
+  render(
+    <QueryClientProvider client={emptyClient}>
+      <EmptyProbeHarness providerId="empty-prov" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('alert').textContent).toContain(m.chat_model_empty());
+  expect(
+    screen.getByRole('combobox').hasAttribute('disabled') ||
+      screen.getByRole('combobox').getAttribute('aria-disabled') === 'true',
+  ).toBe(true);
+  cleanup();
+
+  // 3. RESTRICTED admission keeps a disabled configured default instead of silently switching to the first active model.
+  const restrictedClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  restrictedClient.setQueryData(providerKey('team', 'user'), [
+    {
+      id: 'rest-prov',
+      displayName: 'Restricted Proxy',
+      enabled: true,
+      capabilities: { transport: ProviderTransport.HTTP },
+      protocolConfig: { case: 'responses', value: { defaultModel: 'disabled-default' } },
+      hasModelCatalog: true,
+      models: [{ id: 'first-active', contextWindow: 128000n }],
+      modelSettings: {
+        extraModelIds: [],
+        modelOverrides: [{ pattern: 'disabled-default', literal: true, clear: [], member: ModelMemberAction.DISABLE }],
+      },
+    },
+  ]);
+  restrictedClient.setQueryData(modelCatalogKey('team', 'user', 'rest-prov'), {
+    case: 'http',
+    value: {
+      defaultModel: '',
+      catalog: { models: [{ id: 'first-active', contextWindow: 128000n }] },
+      modelSettings: {
+        extraModelIds: [],
+        modelOverrides: [{ pattern: 'disabled-default', literal: true, clear: [], member: ModelMemberAction.DISABLE }],
+      },
+      projection: {
+        admission: CatalogAdmissionMode.RESTRICTED,
+        managementState: CatalogManagementState.LAYERED,
+        knownModels: [
+          { id: 'disabled-default', contextWindow: 128000n },
+          { id: 'first-active', contextWindow: 128000n },
+        ],
+        provenance: [],
+      },
+    },
+  });
+  const onChangeSpy: ModelSelection[] = [];
+  function RestrictedHarness() {
+    const target = useHttpModel(useChatProviders(), { providerId: 'rest-prov' }, 'probe');
+    return (
+      <>
+        <ModelStatus target={target} />
+        <ModelPicker target={target} onChange={(next) => onChangeSpy.push(next)} />
+        <button disabled={!target.valid}>Probe</button>
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={restrictedClient}>
+      <RestrictedHarness />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole('alert').textContent).toContain(m.chat_model_disabled());
+  expect(screen.getByRole('combobox').textContent).toContain('disabled-default');
+  expect(screen.getByRole('combobox').textContent).not.toContain('first-active');
+  expect(screen.getByRole('button', { name: 'Probe' }).hasAttribute('disabled')).toBe(true);
+  expect(onChangeSpy).toHaveLength(0);
 });

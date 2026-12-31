@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
@@ -14,41 +15,56 @@ func TestSparseCatalogRefreshAndOverrideRemoval(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	svc := New(Options{}, Dependencies{
-		FetchModels: func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error) {
-			return []llm.ModelSpec{{ID: "gemini-4-neon"}}, nil
+		FetchUpstreamCatalog: func(context.Context, store.ProviderRecord) (domain.UpstreamCatalog, error) {
+			return domain.UpstreamCatalog{Models: []llm.ModelSpec{{ID: "gemini-4-neon"}}}, nil
 		},
-		FillMetadata: func(_ context.Context, protocol llm.Protocol, source string, rows []llm.ModelSpec) (int32, error) {
-			if protocol != llm.ProtocolResponses || source != "" || len(rows) != 2 || rows[1].ID != "custom" {
-				t.Fatalf("unexpected reference request: %s %s %+v", protocol, source, rows)
+		FetchModelReference: func(_ context.Context, wanted map[string]struct{}, source string) (domain.ReferenceResult, error) {
+			if source != "" || len(wanted) != 2 {
+				t.Fatalf("unexpected reference request: source=%q wanted=%v", source, wanted)
 			}
-			for i := range rows {
-				rows[i].ContextWindow = new(int64(1000000))
-				rows[i].Effort = &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{"low", "high"}, DefaultLevel: "high"}
+			if _, ok := wanted["gemini-4-neon"]; !ok {
+				t.Fatalf("missing gemini-4-neon in wanted: %v", wanted)
 			}
-			return 2, nil
+			if _, ok := wanted["custom"]; !ok {
+				t.Fatalf("missing custom in wanted: %v", wanted)
+			}
+			allLevels := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+			return domain.ReferenceResult{
+				"gemini-4-neon": {ContextWindow: new(int64(1000000)), EffortLevels: &allLevels, DefaultEffort: new("high")},
+				"custom":        {ContextWindow: new(int64(1000000)), EffortLevels: &allLevels, DefaultEffort: new("high")},
+			}, nil
 		},
 	})
 	cur := store.ProviderRecord{
 		Protocol: llm.ProtocolResponses, AuthMode: llm.AuthModeNone, Enabled: true,
-		ConfigJSON: []byte(`{"base_url":"https://gw.example/v1","default_model":"custom","model_settings":{"extra_model_ids":["custom"],"model_overrides":[{"pattern":"*","context_window":500000}]}}`),
-		ModelsJSON: []byte("null"),
+		ConfigJSON:         []byte(`{"base_url":"https://gw.example/v1","default_model":"custom"}`),
+		ModelsJSON:         []byte("null"),
+		ModelReferenceJSON: []byte(`{"version":1}`),
+		ExtraModelIDsJSON:  []byte(`["custom"]`),
+		ModelOverridesJSON: []byte(`[{"pattern":"*","context_window":500000}]`),
 	}
-	catalog, err := domain.DecodeProviderCatalog(cur.Protocol, cur.ConfigJSON, cur.ModelsJSON)
+	catalog, err := decodeProviderRecordCatalog(cur)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = svc.discover(ctx, cur, &catalog); err != nil {
-		t.Fatal(err)
-	}
-	if count, fillErr := svc.supplement(ctx, &catalog, ""); fillErr != nil || count != 2 {
-		t.Fatalf("supplement: %v %v", count, fillErr)
-	}
-	next, _, _, err := svc.applyUpdate(cur, &catalogRefresh{extras: catalog.ExtraMetadata}, llm.UpdateProviderInput{Models: &catalog.Base})
+	upstream, err := svc.discoverUpstream(ctx, cur, catalog, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := DecodeProviderView(store.ProviderView{Protocol: cur.Protocol, ConfigJSON: next.ConfigJSON, ModelsJSON: next.ModelsJSON})
-	if err != nil || p.ModelSettings == nil || len(p.Models) != 2 || *p.Models[1].ContextWindow != 500000 || p.Models[0].Effort.DefaultLevel != "high" {
+	ep, err := domain.ResolveEndpoint(catalog.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextRef, err := svc.reconcileReferenceBestEffort(ctx, ep, upstream, catalog.Settings.ExtraModelIDs, catalog.Reference)
+	if err != nil || nextRef.FilledContextWindows() != 2 {
+		t.Fatalf("reconcile: filled=%d err=%v", nextRef.FilledContextWindows(), err)
+	}
+	next, _, _, err := svc.applyUpdate(cur, &catalogRefresh{allowBaseWrite: true, upgradeToLayered: true, reference: &nextRef}, llm.UpdateProviderInput{Models: &upstream.Models})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := DecodeProviderView(providerRecordToView(next.ProviderRecord))
+	if err != nil || p.CatalogState != llm.CatalogManagementLayered || p.ModelSettings == nil || len(p.Models) != 2 || *p.Models[1].ContextWindow != 500000 || p.Models[0].Effort.DefaultLevel != "high" {
 		t.Fatalf("saved provider: %+v %v", p, err)
 	}
 	withoutRules, _, models, err := svc.applyUpdate(next.ProviderRecord, nil, llm.UpdateProviderInput{ModelSettings: &llm.ModelSettings{ExtraModelIDs: []string{"custom"}}})
@@ -65,11 +81,11 @@ func TestSparseCatalogRefreshAndOverrideRemoval(t *testing.T) {
 func TestCatalogTimeoutKeepsDiscoveredAndManualRows(t *testing.T) {
 	t.Parallel()
 	svc := New(Options{}, Dependencies{
-		FetchModels: func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error) {
-			return nil, apperr.New(apperr.KindDependency, llm.CodeUpstreamFailed, "no models endpoint")
+		FetchUpstreamCatalog: func(context.Context, store.ProviderRecord) (domain.UpstreamCatalog, error) {
+			return domain.UpstreamCatalog{}, apperr.New(apperr.KindDependency, llm.CodeUpstreamFailed, "no models endpoint")
 		},
-		FillMetadata: func(context.Context, llm.Protocol, string, []llm.ModelSpec) (int32, error) {
-			return 0, context.DeadlineExceeded
+		FetchModelReference: func(context.Context, map[string]struct{}, string) (domain.ReferenceResult, error) {
+			return nil, context.DeadlineExceeded
 		},
 	})
 	catalog := domain.ProviderCatalog{
@@ -77,18 +93,28 @@ func TestCatalogTimeoutKeepsDiscoveredAndManualRows(t *testing.T) {
 		Settings: &llm.ModelSettings{ExtraModelIDs: []string{"manual"}, ModelOverrides: []llm.ModelOverrideRule{{
 			Pattern: "manual", Effort: &llm.ModelEffort{SupportedLevels: []llm.ReasoningEffort{"medium"}, DefaultLevel: "medium"},
 		}}},
+		Reference: domain.CatalogReference{Version: domain.CatalogReferenceVersionLayered},
 	}
-	if err := svc.discover(t.Context(), store.ProviderRecord{}, &catalog); err != nil {
+	upstream, err := svc.discoverUpstream(t.Context(), store.ProviderRecord{}, catalog, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.supplement(t.Context(), &catalog, ""); n != 0 || err != nil {
-		t.Fatalf("optional timeout: %d %v", n, err)
+	ep, err := domain.ResolveEndpoint(catalog.Config)
+	if err != nil {
+		t.Fatal(err)
 	}
+	nextRef, err := svc.reconcileReferenceBestEffort(t.Context(), ep, upstream, catalog.Settings.ExtraModelIDs, catalog.Reference)
+	if nextRef.FilledContextWindows() != 0 || err != nil {
+		t.Fatalf("optional timeout: %d %v", nextRef.FilledContextWindows(), err)
+	}
+	catalog.Base = upstream.Models
+	catalog.Reference = nextRef
 	rows, err := catalog.Effective()
 	if err != nil || len(rows) != 2 || rows[0].ID != "existing" || rows[1].Effort.DefaultLevel != "medium" {
 		t.Fatalf("fallback rows: %+v %v", rows, err)
 	}
-	if _, err := svc.supplement(t.Context(), &catalog, "openai"); err == nil {
+	wanted := maps.Clone(map[string]struct{}{"existing": {}, "manual": {}})
+	if _, err := svc.fetchReferenceOnce(t.Context(), wanted, "openai", true); err == nil {
 		t.Fatal("explicit reference query hid its failure")
 	}
 }

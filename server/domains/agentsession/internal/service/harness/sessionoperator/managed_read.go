@@ -294,27 +294,25 @@ func (o *observer) lookupModelContextWindow(ctx context.Context, state op.Observ
 		if err != nil {
 			return err
 		}
-		catalog, err := domain.DecodeProviderCatalog(prov.Protocol, prov.ConfigJSON, prov.ModelsJSON)
-		if err != nil {
-			return err
-		}
-		models, err := catalog.Effective()
-		if err != nil {
-			return err
-		}
-		window = modelContextWindow(models, state.Settings.Model)
+		window = modelContextWindowFromView(prov, state.Settings.Model)
 		return nil
 	})
 	return window
 }
 
-func modelContextWindow(models []llm.ModelSpec, modelID string) *int64 {
-	for _, m := range models {
-		if m.ID == modelID && m.ContextWindow != nil && *m.ContextWindow > 0 {
-			return new(*m.ContextWindow)
-		}
+func modelContextWindowFromView(prov store.ProviderView, modelID string) *int64 {
+	if prov.Protocol == llm.ProtocolACP || modelID == "" {
+		return nil
 	}
-	return nil
+	proj, err := turncontrol.ProjectProviderCatalog(prov)
+	if err != nil {
+		return nil
+	}
+	spec, err := proj.Resolve(modelID)
+	if err != nil || spec.ContextWindow == nil || *spec.ContextWindow <= 0 {
+		return nil
+	}
+	return new(*spec.ContextWindow)
 }
 
 func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorded []string, fallbackWindow *int64) ([]byte, error) {

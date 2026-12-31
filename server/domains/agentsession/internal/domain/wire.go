@@ -25,6 +25,7 @@ type ResolvedTarget struct {
 	Capabilities   llm.ProviderCapabilities
 	Credential     spi.ResolvedCredential
 	Models         []llm.ModelSpec
+	Projection     *CatalogProjection
 	boundModelID   string
 }
 
@@ -49,9 +50,21 @@ func hasNetTimeout(err error) bool {
 
 // BindModel selects the catalog row and pins its validated ID for wire dispatch.
 func (t *ResolvedTarget) BindModel(requested string) (llm.ModelSpec, error) {
-	spec, err := ResolveEffectiveModel(requested, t.Endpoint.ListModels(t.Models))
+	var (
+		spec llm.ModelSpec
+		err  error
+	)
+	if t.Projection != nil {
+		spec, err = t.Projection.Resolve(requested)
+	} else {
+		spec, err = ResolveEffectiveModel(requested, t.Endpoint.ListModels(t.Models))
+	}
+	if err != nil {
+		t.boundModelID = ""
+		return llm.ModelSpec{}, err
+	}
 	t.boundModelID = spec.ID
-	return spec, err
+	return spec, nil
 }
 
 // BoundModelID is empty for targets sent directly to an adapter without binding.

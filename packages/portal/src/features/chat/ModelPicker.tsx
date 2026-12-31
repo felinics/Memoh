@@ -21,6 +21,7 @@ import { useMessages } from '#shared/i18n';
 import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import {
+  CatalogAdmissionMode,
   modelOptions,
   protocolLabels,
   targetLabel,
@@ -52,18 +53,23 @@ export function ModelStatus({ target, bound = false }: { target: HttpModel; boun
     return <CatalogStatus query={target.providers} />;
   }
   let message: string;
-  if (target.effortUnavailable) {
+  if (target.modelDisabled || target.allKnownDisabled) {
+    message = m.chat_model_disabled();
+  } else if (target.effortUnavailable) {
     message = target.levels.length ? m.chat_model_probeNeedsDefault() : m.chat_model_effortRefresh();
   } else if (bound && target.ready && target.invalidBudget) {
     message = m.chat_model_invalidBudget();
   } else if (target.unavailable || (bound && target.ready && !target.valid)) {
-    message = target.needsCatalog
-      ? m.chat_model_noCatalog()
-      : target.windowUnavailable
-        ? m.chat_model_window()
-        : !bound && target.models?.size === 0
-          ? m.chat_model_empty()
-          : m.chat_turn_unavailable();
+    message =
+      target.admission === CatalogAdmissionMode.EMPTY
+        ? m.chat_model_empty()
+        : target.needsCatalog
+          ? m.chat_model_noCatalog()
+          : target.windowUnavailable
+            ? m.chat_model_window()
+            : !bound && target.models?.size === 0
+              ? m.chat_model_empty()
+              : m.chat_turn_unavailable();
   } else return <CatalogStatus query={target.query} />;
   return (
     <p role="alert" className="px-2 text-[13px] text-danger">
@@ -88,6 +94,8 @@ export function modelOption({ id, displayName }: { id: string; displayName: stri
 }
 
 const panelClass = 'max-h-[min(65dvh,var(--available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto';
+// NUL-prefixed sentinel cannot collide with valid model IDs or an unset '' value.
+const CUSTOM_MODEL_OPTION = '\u0000custom';
 
 interface Row {
   label: string;
@@ -139,9 +147,12 @@ function Branch({ label, checked, trailing, heading, mobile, children }: BranchP
 function ProviderModels({ target, providerId, onChange }: PickerProps & { providerId: string }) {
   const m = useMessages();
   const mobile = useIsMobileViewport();
+  const [customModelId, setCustomModelId] = useState(
+    target.providerId === providerId && target.custom ? target.model : '',
+  );
   // Opening a branch reads its own authoritative catalog, never changes the committed target.
   const branch = useHttpModel(target.providers, { providerId }, 'chat');
-  const { query, models, defaultModel, provider } = branch;
+  const { query, models, knownModels, admission, allowCustom, defaultModel, provider } = branch;
   if (branch.isAcp && branch.acpConfig) {
     const active = target.providerId === providerId;
     const currentOverrides = active ? { ...target.acpConfigOverrides } : { ...branch.acpConfig.defaultConfigOverrides };
@@ -238,10 +249,83 @@ function ProviderModels({ target, providerId, onChange }: PickerProps & { provid
   if (!branch.ready || !provider || provider.isAcp) {
     return <MenuGroupLabel>{query.isPaused ? m.error_offlineBanner() : m.common_loading()}</MenuGroupLabel>;
   }
+  if (admission === CatalogAdmissionMode.EMPTY) {
+    return <MenuGroupLabel className="whitespace-normal">{m.chat_model_empty()}</MenuGroupLabel>;
+  }
+  if (admission === CatalogAdmissionMode.OPEN) {
+    if (!allowCustom) {
+      return <MenuGroupLabel className="whitespace-normal">{m.chat_model_noCatalog()}</MenuGroupLabel>;
+    }
+    const active = target.providerId === providerId;
+    const openChoices = Array.from(knownModels.values());
+    const hasDefaultChoice = !!defaultModel && !knownModels.has(defaultModel);
+    return (
+      <>
+        {hasDefaultChoice && (
+          <MenuItem
+            key={defaultModel}
+            title={defaultModel}
+            checked={active && target.model === defaultModel}
+            aria-current={active && target.model === defaultModel}
+            trailing={m.chat_model_default()}
+            onClick={() => {
+              if (branch.isCurrent()) onChange({ providerId, model: defaultModel });
+            }}
+          >
+            {defaultModel}
+          </MenuItem>
+        )}
+        {openChoices.map((spec) => {
+          const checked = active && target.model === spec.id;
+          const label = modelOption(spec).label;
+          return (
+            <MenuItem
+              key={spec.id}
+              title={label}
+              checked={checked}
+              aria-current={checked}
+              trailing={spec.id === defaultModel ? m.chat_model_default() : undefined}
+              onClick={() => {
+                if (branch.isCurrent()) onChange({ providerId, model: spec.id });
+              }}
+            >
+              {label}
+            </MenuItem>
+          );
+        })}
+        <div className="grid gap-1.5 border-t border-card-border p-2">
+          <span className="text-[11.5px] leading-snug text-ink-2">{m.chat_model_openCustomHint()}</span>
+          <Input
+            aria-label={m.chat_model_custom()}
+            placeholder={m.chat_provider_probeModel()}
+            className="font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            value={customModelId}
+            onChange={(event) => setCustomModelId(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                const trimmed = customModelId.trim();
+                if (trimmed && branch.isCurrent()) {
+                  onChange({ providerId, model: trimmed, custom: true });
+                }
+              }
+            }}
+          />
+        </div>
+      </>
+    );
+  }
   if (!models || !models.size) {
     return (
       <MenuGroupLabel className="whitespace-normal">
-        {!models ? m.chat_model_noCatalog() : branch.windowUnavailable ? m.chat_model_window() : m.chat_model_empty()}
+        {branch.allKnownDisabled
+          ? m.chat_model_disabled()
+          : branch.windowUnavailable
+            ? m.chat_model_window()
+            : m.chat_model_empty()}
       </MenuGroupLabel>
     );
   }
@@ -374,8 +458,25 @@ export function TargetPicker({ target, onChange, disabled }: PickerProps) {
 
 export function ModelPicker({ target, onChange, disabled, field, id }: PickerProps & { id?: string; field?: boolean }) {
   const m = useMessages();
-  const { providerId, models, defaultModel, model, custom, ready } = target;
-  if (custom) {
+  const { providerId, admission, allowCustom, models, knownModels, defaultModel, model, custom, ready } = target;
+  if (admission === CatalogAdmissionMode.EMPTY) {
+    return (
+      <Select
+        id={id}
+        aria-label={m.chat_turn_model()}
+        align="start"
+        side={field ? 'bottom' : 'top'}
+        variant={field ? 'field' : 'quiet'}
+        value=""
+        placeholder={m.chat_model_empty()}
+        disabled
+        options={[]}
+        onValueChange={() => undefined}
+      />
+    );
+  }
+  if (custom && allowCustom) {
+    const fallbackChoice = defaultModel || knownModels.keys().next().value || '';
     return (
       <div className="flex min-w-0 items-center gap-1">
         <Input
@@ -389,13 +490,13 @@ export function ModelPicker({ target, onChange, disabled, field, id }: PickerPro
           value={model}
           onChange={(event) => onChange({ providerId, model: event.target.value, custom: true })}
         />
-        {defaultModel && (
+        {fallbackChoice && (
           <IconButton
             type="button"
             tip
-            label={m.chat_model_useDefault({ model: defaultModel })}
+            label={m.chat_model_useDefault({ model: fallbackChoice })}
             disabled={disabled || !ready}
-            onClick={() => onChange({ providerId, model: defaultModel })}
+            onClick={() => onChange({ providerId, model: fallbackChoice, custom: false })}
           >
             <Undo2 size={15} aria-hidden="true" />
           </IconButton>
@@ -404,17 +505,25 @@ export function ModelPicker({ target, onChange, disabled, field, id }: PickerPro
     );
   }
 
+  const openOptions = allowCustom
+    ? [
+        ...(defaultModel && !knownModels.has(defaultModel)
+          ? [{ value: defaultModel, label: defaultModel, trailing: m.chat_model_default() }]
+          : []),
+        ...Array.from(knownModels.values(), (spec) => ({
+          ...modelOption(spec),
+          trailing: spec.id === defaultModel ? m.chat_model_default() : undefined,
+        })),
+        { value: CUSTOM_MODEL_OPTION, label: m.chat_model_custom() },
+      ]
+    : [];
+
   const options = models
     ? Array.from(models.values(), (spec) => ({
         ...modelOption(spec),
         trailing: spec.id === defaultModel ? m.chat_model_default() : undefined,
       }))
-    : defaultModel
-      ? [
-          { value: defaultModel, label: defaultModel, trailing: m.chat_model_default() },
-          { value: '', label: m.chat_model_custom() },
-        ]
-      : [];
+    : openOptions;
   return (
     <Select
       id={id}
@@ -426,7 +535,13 @@ export function ModelPicker({ target, onChange, disabled, field, id }: PickerPro
       placeholder={model || m.chat_turn_model()}
       disabled={disabled || !ready || !options.length}
       options={options}
-      onValueChange={(value) => onChange({ providerId, model: value, custom: value === '' })}
+      onValueChange={(value) =>
+        onChange({
+          providerId,
+          model: value === CUSTOM_MODEL_OPTION ? '' : value,
+          custom: value === CUSTOM_MODEL_OPTION,
+        })
+      }
     />
   );
 }

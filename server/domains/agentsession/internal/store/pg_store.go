@@ -387,12 +387,24 @@ func (s *Store) GetSessionCreationAdmission(
 		return SessionCreationAdmission{}, wrapStoreErr(ctx, err, "failed to load session creation admission")
 	}
 	out := SessionCreationAdmission{SessionExists: row.SessionExists}
-	out.Provider, out.HasProvider = decodeOptionalProviderView(
-		row.ProviderID, row.ProviderTenantID, row.ProviderOwnerScope, row.ProviderOwnerUserID,
-		row.DisplayName, row.Protocol,
-		row.ConfigJson, row.ModelsJson, row.AuthMode, row.SecretHint, row.Enabled,
-		row.CreatedAt, row.UpdatedAt,
-	)
+	out.Provider, out.HasProvider = decodeOptionalProviderView(optionalProviderViewRow{
+		ProviderID:         row.ProviderID,
+		ProviderTenantID:   row.ProviderTenantID,
+		OwnerScope:         row.ProviderOwnerScope,
+		OwnerUserID:        row.ProviderOwnerUserID,
+		DisplayName:        row.DisplayName,
+		Protocol:           row.Protocol,
+		ConfigJSON:         row.ConfigJson,
+		ModelsJSON:         row.ModelsJson,
+		ModelReferenceJSON: row.ModelReferenceJson,
+		ExtraModelIDsJSON:  row.ExtraModelIdsJson,
+		ModelOverridesJSON: row.ModelOverridesJson,
+		AuthMode:           row.AuthMode,
+		SecretHint:         row.SecretHint,
+		Enabled:            row.Enabled,
+		CreatedAt:          row.CreatedAt,
+		UpdatedAt:          row.UpdatedAt,
+	})
 	return out, nil
 }
 

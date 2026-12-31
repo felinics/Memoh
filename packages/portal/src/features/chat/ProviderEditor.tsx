@@ -11,23 +11,33 @@ import {
   Switch,
   Textarea,
 } from '@memoh/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { useMessages, type PortalMessages } from '#shared/i18n';
+import { useActiveTenantUserId } from '#shared/session/tenantStore';
 import { CatalogStatus, modelOption } from './ModelPicker';
 import { EffectiveCatalogList, ModelSettingsEditor } from './ModelSettingsEditor';
 import {
+  disabledModelIdsFromDrafts,
   validateModelSettingsDraft,
   type ModelSettingsValidationErrors,
   type RuleValidationErrors,
 } from './modelSettings';
 import {
+  CatalogAdmissionMode,
+  cloneTimestamp,
   deepSeekBaseUrl,
   editableProtocolFields,
   eligibleWindow,
+  isProviderConflictError,
+  modelCatalogKey,
   protocolLabels,
+  providerClient,
   providerDefaults,
+  reconcileProviderUpdate,
+  resolveCatalogAdmission,
   saveProvider,
   supportsChat,
   useAcpEnvironments,
@@ -36,6 +46,7 @@ import {
   type LlmProvider,
   type ProviderFields,
   type SavedProvider,
+  type Timestamp,
 } from './providerApi';
 
 interface ProviderEditorProps {
@@ -50,7 +61,8 @@ type ErrorField = keyof ProviderFields | 'root.key' | 'root.clearSecret';
 const advancedFields: ErrorField[] = ['organization', 'apiVersion', 'betaHeaders', 'store'];
 
 const EXTRA_MODEL_FIELD_RE = /^model_settings\.extra_model_ids(?:\[(\d+)\]|\.(\d+))$/;
-const RULE_FIELD_RE = /^model_settings\.model_overrides(?:\[(\d+)\]|\.(\d+))(?:\.([a-z_]+)(?:\..*|\[.*)?)?$/;
+const RULE_FIELD_RE =
+  /^model_settings\.model_overrides(?:\[(\d+)\]|\.(\d+))(?:\.([a-z_]+)(?:\.([a-z_]+))?(?:\..*|\[.*)?)?$/;
 
 function mapModelSettingsViolations(
   violations: ReadonlyArray<{ field: string; formatted: string; reason: string }>,
@@ -78,12 +90,31 @@ function mapModelSettingsViolations(
       if (Number.isInteger(idx) && idx >= 0 && idx < ruleCount) {
         const current: RuleValidationErrors = modelOverrides[idx] ?? {};
         const leaf = ruleMatch[3];
+        const subleaf = ruleMatch[4];
         if (leaf === 'pattern') current.pattern = violation.reason;
+        else if (leaf === 'member') current.member = violation.reason;
+        else if (leaf === 'clear') current.clear = violation.reason;
         else if (leaf === 'context_window') current.contextWindow = violation.reason;
         else if (leaf === 'max_output_tokens') current.maxOutputTokens = violation.reason;
         else if (leaf === 'effort') current.effort = violation.reason;
         else if (leaf === 'service_tiers') current.serviceTiers = violation.reason;
-        else current.rule = violation.reason;
+        else if (leaf === 'set') {
+          if (subleaf === 'context_window') current.contextWindow = violation.reason;
+          else if (subleaf === 'input_token_limit') current.inputTokenLimit = violation.reason;
+          else if (subleaf === 'max_output_tokens') current.maxOutputTokens = violation.reason;
+          else if (subleaf === 'effective_context_window_percent') {
+            current.effectiveContextWindowPercent = violation.reason;
+          } else if (subleaf === 'auto_compaction_token_limit') {
+            current.autoCompactionTokenLimit = violation.reason;
+          } else if (subleaf === 'display_name') current.displayName = violation.reason;
+          else if (subleaf === 'supports_tools') current.supportsTools = violation.reason;
+          else if (subleaf === 'supports_reasoning') current.supportsReasoning = violation.reason;
+          else if (subleaf === 'supports_vision') current.supportsVision = violation.reason;
+          else if (subleaf === 'effort_levels') current.effort = violation.reason;
+          else if (subleaf === 'default_effort') current.defaultEffort = violation.reason;
+          else if (subleaf === 'service_tiers') current.serviceTiers = violation.reason;
+          else current.rule = violation.reason;
+        } else current.rule = violation.reason;
         modelOverrides[idx] = current;
         hasErrors = true;
         continue;
@@ -114,34 +145,80 @@ function mergeValidationErrors(
 
 function modelSettingsFieldLabels(m: PortalMessages): Record<string, string> {
   return {
+    catalog_admission: m.chat_provider_admissionMode(),
+    'catalog_admission.mode': m.chat_provider_admissionMode(),
     model_settings: m.chat_provider_modelSettings(),
     'model_settings.extra_model_ids': m.chat_provider_extraModels(),
     'model_settings.model_overrides': m.chat_provider_overrideRules(),
     'model_settings.model_overrides.pattern': m.chat_provider_rulePattern(),
+    'model_settings.model_overrides.literal': m.chat_provider_ruleLiteral(),
+    'model_settings.model_overrides.member': m.chat_provider_ruleDisable(),
+    'model_settings.model_overrides.clear': m.chat_provider_ruleStateClear(),
     'model_settings.model_overrides.context_window': m.chat_provider_ruleContextWindow(),
     'model_settings.model_overrides.max_output_tokens': m.chat_provider_ruleMaxOutputTokens(),
     'model_settings.model_overrides.effort': m.chat_provider_ruleEffort(),
     'model_settings.model_overrides.effort.supported_levels': m.chat_provider_ruleEffort(),
     'model_settings.model_overrides.effort.default_level': m.chat_provider_ruleEffortDefault(),
     'model_settings.model_overrides.service_tiers': m.chat_provider_ruleServiceTiers(),
+    'model_settings.model_overrides.set.context_window': m.chat_provider_ruleContextWindow(),
+    'model_settings.model_overrides.set.input_token_limit': m.chat_provider_ruleInputTokenLimit(),
+    'model_settings.model_overrides.set.max_output_tokens': m.chat_provider_ruleMaxOutputTokens(),
+    'model_settings.model_overrides.set.effective_context_window_percent': m.chat_provider_ruleEffectivePercent(),
+    'model_settings.model_overrides.set.auto_compaction_token_limit': m.chat_provider_ruleAutoCompactionLimit(),
+    'model_settings.model_overrides.set.display_name': m.chat_provider_ruleDisplayName(),
+    'model_settings.model_overrides.set.supports_tools': m.chat_provider_ruleSupportsTools(),
+    'model_settings.model_overrides.set.supports_reasoning': m.chat_provider_ruleSupportsReasoning(),
+    'model_settings.model_overrides.set.supports_vision': m.chat_provider_ruleSupportsVision(),
+    'model_settings.model_overrides.set.effort_levels': m.chat_provider_ruleEffort(),
+    'model_settings.model_overrides.set.default_effort': m.chat_provider_ruleEffortDefault(),
+    'model_settings.model_overrides.set.service_tiers': m.chat_provider_ruleServiceTiers(),
     extra_model_ids: m.chat_provider_extraModels(),
     model_overrides: m.chat_provider_overrideRules(),
     pattern: m.chat_provider_rulePattern(),
     context_window: m.chat_provider_ruleContextWindow(),
+    input_token_limit: m.chat_provider_ruleInputTokenLimit(),
     max_output_tokens: m.chat_provider_ruleMaxOutputTokens(),
+    effective_context_window_percent: m.chat_provider_ruleEffectivePercent(),
+    auto_compaction_token_limit: m.chat_provider_ruleAutoCompactionLimit(),
     effort: m.chat_provider_ruleEffort(),
     supported_levels: m.chat_provider_ruleEffort(),
     default_level: m.chat_provider_ruleEffortDefault(),
+    effort_levels: m.chat_provider_ruleEffort(),
+    default_effort: m.chat_provider_ruleEffortDefault(),
     service_tiers: m.chat_provider_ruleServiceTiers(),
+    supports_tools: m.chat_provider_ruleSupportsTools(),
+    supports_reasoning: m.chat_provider_ruleSupportsReasoning(),
+    supports_vision: m.chat_provider_ruleSupportsVision(),
   };
+}
+
+function admissionModeLabel(m: PortalMessages, mode: CatalogAdmissionMode): string {
+  switch (mode) {
+    case CatalogAdmissionMode.OPEN:
+      return m.chat_provider_admissionOpen();
+    case CatalogAdmissionMode.EMPTY:
+      return m.chat_provider_admissionEmpty();
+    case CatalogAdmissionMode.RESTRICTED:
+      return m.chat_provider_admissionRestricted();
+    default:
+      return m.chat_provider_admissionOpen();
+  }
 }
 
 export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSaved }: ProviderEditorProps) {
   const m = useMessages();
   const { applyFormError } = usePortalErrorFormatter();
+  const queryClient = useQueryClient();
+  const userId = useActiveTenantUserId();
   const id = useId();
   const keyInput = useRef<HTMLInputElement>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
+  const [baseProvider, setBaseProvider] = useState<LlmProvider | undefined>(provider);
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<Timestamp | undefined>(() =>
+    cloneTimestamp(provider?.updatedAt),
+  );
+  const [casConflict, setCasConflict] = useState(false);
+  const [casReloaded, setCasReloaded] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [serverModelErrors, setServerModelErrors] = useState<ModelSettingsValidationErrors | null>(null);
   const labels = protocolLabels(m);
@@ -165,20 +242,29 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     control,
     name: ['protocol', 'auth', 'enabled', 'clearSecret', 'extraModelIds', 'modelOverrides'],
   });
+  const activeProvider = baseProvider ?? provider;
   const isAcp = protocol === 'acp';
-  const acpEnvs = useAcpEnvironments(isAcp && !provider);
+  const acpEnvs = useAcpEnvironments(isAcp && !activeProvider);
   const acpEnvId = useWatch({ control, name: 'acpEnvironmentId' });
   const acpCurrentModel = useWatch({ control, name: 'defaultModel' });
   const acpCachedModelOption =
-    provider?.protocolConfig.case === 'acp'
-      ? provider.protocolConfig.value.cachedConfigOptions.find((opt) => opt.id === 'model')
+    activeProvider?.protocolConfig.case === 'acp'
+      ? activeProvider.protocolConfig.value.cachedConfigOptions.find((opt) => opt.id === 'model')
       : undefined;
   const needsCustomUrl = !isAcp && (protocol === 'chatCompletions' || auth === 'none');
-  const needsKey = !isAcp && auth === 'key' && enabled && !provider?.hasSecret;
-  const canClear = !isAcp && provider?.hasSecret && (auth === 'none' || !enabled);
-  const { query } = useModelCatalog(!isAcp ? provider?.id : undefined, 'http');
+  const needsKey = !isAcp && auth === 'key' && enabled && !activeProvider?.hasSecret;
+  const canClear = !isAcp && activeProvider?.hasSecret && (auth === 'none' || !enabled);
+  const { query } = useModelCatalog(!isAcp ? activeProvider?.id : undefined, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
-  const choices = useMemo(() => http?.catalog?.models.filter(supportsChat).map(modelOption) ?? [], [http]);
+  const currentAdmission = http ? resolveCatalogAdmission(http) : undefined;
+  const draftDisabledSet = useMemo(() => disabledModelIdsFromDrafts(modelOverrides), [modelOverrides]);
+  const choices = useMemo(
+    () =>
+      (http?.catalog?.models ?? [])
+        .filter((spec) => supportsChat(spec) && !draftDisabledSet.has(spec.id))
+        .map(modelOption),
+    [draftDisabledSet, http],
+  );
   const extraChoices = useMemo(() => {
     const listed = new Set(choices.map((choice) => choice.value));
     const seen = new Set<string>();
@@ -191,6 +277,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
         (protocol === 'geminiInteractions' &&
           (value.startsWith('models/') || value.includes('/') || /\s/.test(value))) ||
         listed.has(value) ||
+        draftDisabledSet.has(value) ||
         seen.has(value)
       ) {
         continue;
@@ -204,7 +291,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
       });
     }
     return options;
-  }, [choices, extraModelIds, m]);
+  }, [choices, draftDisabledSet, extraModelIds, m, protocol]);
   const allChoices = useMemo(() => [...choices, ...extraChoices], [choices, extraChoices]);
   const modelsReady = query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
   const clientModelValidation = useMemo(
@@ -222,10 +309,23 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
   const save = useProviderMutation(
     tenantId,
     (values: ProviderFields, options) =>
-      saveProvider(options, provider, values, keyInput.current?.value.trim() || undefined),
+      saveProvider(options, activeProvider, values, keyInput.current?.value.trim() || undefined, {
+        expectedUpdatedAt,
+        currentAdmission,
+      }),
     {
-      onSuccess: (result) => (result ? onSaved(result) : onClose()),
+      onSuccess: (result) => {
+        setCasConflict(false);
+        setCasReloaded(false);
+        if (result) onSaved(result);
+        else onClose();
+      },
       onError(error, values) {
+        if (activeProvider && isProviderConflictError(error)) {
+          setCasConflict(true);
+          setCasReloaded(false);
+          return;
+        }
         const prefix = editableProtocolFields[values.protocol];
         const result = applyFormError<ErrorField>(error, {
           fields: [
@@ -282,7 +382,36 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
     },
   );
 
-  const isSubmitting = submitting || save.isPending;
+  const reloadLatest = useProviderMutation(
+    tenantId,
+    async (providerId: string, options) => {
+      const res = await providerClient.getProvider({ providerId }, options);
+      return res.provider;
+    },
+    {
+      onSuccess(latest) {
+        if (!latest) return;
+        // Preserve the user's unsaved draft while advancing the CAS baseline timestamp.
+        setBaseProvider(latest);
+        setExpectedUpdatedAt(cloneTimestamp(latest.updatedAt));
+        setCasConflict(false);
+        setCasReloaded(true);
+        if (userId) {
+          reconcileProviderUpdate(queryClient, tenantId, userId, latest);
+          void queryClient.invalidateQueries({
+            queryKey: modelCatalogKey(tenantId, userId, latest.id),
+            exact: true,
+          });
+        }
+      },
+      onError(error) {
+        const result = applyFormError<ErrorField>(error, { fields: [], setError });
+        if (result.summary) setError('root.server', { message: result.summary });
+      },
+    },
+  );
+
+  const isSubmitting = submitting || save.isPending || reloadLatest.isPending;
   const canSubmit = !refreshError && !isSubmitting;
   const clearError = errors.root?.clearSecret?.message;
   const summary = [!canClear && clearError, errors.root?.server?.message].filter(Boolean).join(' ');
@@ -316,9 +445,11 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
 
   async function submit(values: ProviderFields) {
     setSubmitAttempted(true);
+    setCasReloaded(false);
     if (values.protocol !== 'acp') {
       const check = validateModelSettingsDraft(values.extraModelIds, values.modelOverrides, values.protocol, m);
       if (check.hasErrors) return;
+      const draftDisabled = disabledModelIdsFromDrafts(values.modelOverrides);
       const draftExtraSet = new Set(
         values.extraModelIds
           .map((item) => item.trim())
@@ -326,21 +457,23 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
             (item) =>
               item &&
               !item.includes('*') &&
+              !draftDisabled.has(item) &&
               (values.protocol !== 'geminiInteractions' ||
                 (!item.startsWith('models/') && !item.includes('/') && !/\s/.test(item))),
           ),
       );
       const allowedDefault =
         !values.defaultModel ||
-        values.defaultModel === providerDefaults(provider).defaultModel ||
-        (modelsReady && choices.some(({ value }) => value === values.defaultModel)) ||
-        draftExtraSet.has(values.defaultModel.trim());
+        values.defaultModel === providerDefaults(activeProvider).defaultModel ||
+        (!draftDisabled.has(values.defaultModel.trim()) &&
+          ((modelsReady && choices.some(({ value }) => value === values.defaultModel)) ||
+            draftExtraSet.has(values.defaultModel.trim())));
       if (!allowedDefault) {
         setError('defaultModel', { message: m.chat_provider_notListed() });
         return;
       }
     }
-    if (values.protocol !== 'acp' && values.auth === 'none' && provider?.hasSecret && !values.clearSecret) {
+    if (values.protocol !== 'acp' && values.auth === 'none' && activeProvider?.hasSecret && !values.clearSecret) {
       setError('root.clearSecret', { message: m.chat_provider_confirmClear() });
       return;
     }
@@ -404,6 +537,28 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
       >
         <DialogBody>
           {refreshError}
+          {casConflict && activeProvider && (
+            <CalloutBanner
+              className="mb-3"
+              tone="warning"
+              title={m.chat_provider_casConflictTitle()}
+              description={m.chat_provider_casConflictHint()}
+              action={
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  loading={reloadLatest.isPending}
+                  onClick={() => void reloadLatest.submit(activeProvider.id)}
+                >
+                  {m.chat_provider_casConflictReload()}
+                </Button>
+              }
+            />
+          )}
+          {casReloaded && (
+            <CalloutBanner className="mb-3" tone="info" description={m.chat_provider_casConflictReloaded()} />
+          )}
           <fieldset disabled={isSubmitting} className="grid min-w-0 gap-3 sm:grid-cols-2">
             <FieldStack
               label={m.chat_provider_name()}
@@ -628,17 +783,52 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                     <div className="grid gap-1 text-[13px] text-ink-2">
                       {modelsReady && !choices.length && (
                         <p>
-                          {!http.catalog
-                            ? m.chat_model_noCatalog()
-                            : http.catalog.models.some((spec) => !eligibleWindow(spec))
-                              ? m.chat_model_window()
-                              : m.chat_model_empty()}
+                          {currentAdmission === CatalogAdmissionMode.EMPTY
+                            ? m.chat_model_empty()
+                            : !http.catalog
+                              ? m.chat_model_noCatalog()
+                              : http.catalog.models.some((spec) => !eligibleWindow(spec))
+                                ? m.chat_model_window()
+                                : m.chat_model_empty()}
                         </p>
                       )}
                       <p>{m.chat_provider_manualHint()}</p>
                     </div>
                   )}
                   {defaultModelField()}
+                  {modelsReady && currentAdmission !== undefined && (
+                    <FieldStack
+                      label={m.chat_provider_admissionMode()}
+                      htmlFor={`${id}-admission`}
+                      hint={m.chat_provider_admissionModeHint()}
+                    >
+                      <Controller
+                        control={control}
+                        name="catalogAdmission"
+                        render={({ field }) => (
+                          <Select
+                            id={`${id}-admission`}
+                            ref={field.ref}
+                            variant="field"
+                            disabled={isSubmitting}
+                            value={field.value}
+                            onValueChange={field.onChange}
+                            options={[
+                              {
+                                value: '',
+                                label: m.chat_provider_admissionKeep({
+                                  mode: admissionModeLabel(m, currentAdmission),
+                                }),
+                              },
+                              { value: 'open', label: m.chat_provider_admissionOpen() },
+                              { value: 'empty', label: m.chat_provider_admissionEmpty() },
+                              { value: 'restricted', label: m.chat_provider_admissionRestricted() },
+                            ]}
+                          />
+                        )}
+                      />
+                    </FieldStack>
+                  )}
                 </div>
               ) : (
                 <p className="text-[13px] text-ink-2 sm:col-span-2">{m.chat_provider_discoverHint()}</p>
@@ -649,6 +839,7 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                 extraModelIds={extraModelIds}
                 modelOverrides={modelOverrides}
                 savedCatalogModels={http?.catalog?.models}
+                projection={http?.projection}
                 savedModelSettings={provider ? (http?.modelSettings ?? provider.modelSettings) : undefined}
                 validation={modelValidation}
                 showRequiredErrors={submitAttempted}
@@ -663,16 +854,19 @@ export function ProviderEditor({ tenantId, provider, refreshError, onClose, onSa
                 }}
               />
             )}
-            {!isAcp && provider && http?.catalog && (
+            {!isAcp && provider && (http?.catalog || (http?.projection?.knownModels.length ?? 0) > 0) && (
               <details className="min-w-0 sm:col-span-2">
                 <summary className="cursor-pointer text-[13px] font-medium text-ink">
-                  {m.chat_provider_effectiveCatalog({ count: http.catalog.models.length })}
+                  {m.chat_provider_effectiveCatalog({
+                    count: http?.projection?.knownModels.length || http?.catalog?.models.length || 0,
+                  })}
                 </summary>
                 <div className="mt-2">
                   <EffectiveCatalogList
                     protocol={protocol}
-                    models={http.catalog.models}
-                    modelSettings={http.modelSettings ?? provider.modelSettings}
+                    models={http?.catalog?.models ?? []}
+                    modelSettings={http?.modelSettings ?? provider.modelSettings}
+                    projection={http?.projection}
                   />
                 </div>
               </details>

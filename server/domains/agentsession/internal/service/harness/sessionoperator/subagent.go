@@ -177,32 +177,44 @@ func (s *Operator) resolveSubagentSettings(
 	if err != nil {
 		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
+	settings, wsID, err := resolveSubagentSettingsFromView(parentSettings, targetProvider, req)
+	if err != nil {
+		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+	}
+	return parentSettings, targetProvider, settings, wsID, nil
+}
+
+func resolveSubagentSettingsFromView(
+	parentSettings domain.LlmSettingsSnapshotPayload,
+	targetProvider store.ProviderView,
+	req op.SpawnSubagentRequest,
+) (domain.LlmSettingsSnapshotPayload, workspace.WorkspaceID, error) {
 	if targetProvider.Protocol != llm.ProtocolACP && len(req.ACPConfigOverrides) > 0 {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{},
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{},
 			turncontrol.Invalid("acp_config_overrides", apperr.ViolationNotAllowed, "acp_config_overrides is only valid for ACP providers")
 	}
 	sameProvider := req.ProviderID.IsZero() || req.ProviderID == parentSettings.ProviderID
 	model, err := selectSubagentModel(parentSettings, targetProvider, sameProvider, req)
 	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
 	settings, spec, err := turncontrol.ResolveSettingsFromView(targetProvider, model)
 	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
 	if err = mergeSpawnACPOverrides(&settings, &parentSettings, sameProvider, req.Model, req.ACPConfigOverrides); err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
 	applySubagentTuning(&settings, parentSettings, sameProvider, req)
 
 	wsID, err := bindChildDirectory(&settings, parentSettings, req)
 	if err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
-		return domain.LlmSettingsSnapshotPayload{}, store.ProviderView{}, domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
+		return domain.LlmSettingsSnapshotPayload{}, workspace.WorkspaceID{}, err
 	}
-	return parentSettings, targetProvider, settings, wsID, nil
+	return settings, wsID, nil
 }
 
 func selectSubagentModel(

@@ -91,20 +91,76 @@ func (s *step) matchesContinuation(rows []domain.CommitRecord) bool {
 	return false
 }
 
+// inputBudget returns the hard input token budget for model given reserved output tokens.
+// When both context window and dedicated input token limit are positive, the tighter bound wins.
+// A dedicated input token limit is never reduced by requestedOutput.
 func inputBudget(model llm.ModelSpec, requestedOutput int) (int64, bool) {
-	if model.ContextWindow == nil || *model.ContextWindow <= 0 {
-		return 0, false
+	var budget int64
+	bounded := false
+	if model.ContextWindow != nil && *model.ContextWindow > 0 {
+		budget = max(0, *model.ContextWindow-int64(max(0, requestedOutput)))
+		bounded = true
 	}
-	return max(0, *model.ContextWindow-int64(max(0, requestedOutput))), true
+	if model.InputTokenLimit != nil && *model.InputTokenLimit > 0 {
+		if !bounded || *model.InputTokenLimit < budget {
+			budget = *model.InputTokenLimit
+		}
+		bounded = true
+	}
+	return budget, bounded
+}
+
+// scalePercent computes floor(limit * percent / 100) using quotient and remainder
+// arithmetic to avoid signed int64 multiplication overflow.
+func scalePercent(limit int64, percent int32) int64 {
+	if limit <= 0 || percent <= 0 {
+		return 0
+	}
+	if percent >= 100 {
+		return limit
+	}
+	p := int64(percent)
+	return (limit/100)*p + ((limit%100)*p)/100
+}
+
+// preflightInputBudget returns the automatic compaction preflight threshold.
+// Explicit EffectiveContextWindowPercent and AutoCompactionTokenLimit values can
+// only tighten this threshold and never loosen the hard input budget.
+func preflightInputBudget(model llm.ModelSpec, requestedOutput int) (int64, bool) {
+	limit, bounded := inputBudget(model, requestedOutput)
+	if bounded && model.EffectiveContextWindowPercent != nil &&
+		*model.EffectiveContextWindowPercent >= 1 && *model.EffectiveContextWindowPercent <= 100 {
+		limit = min(limit, scalePercent(limit, *model.EffectiveContextWindowPercent))
+	}
+	if model.AutoCompactionTokenLimit != nil && *model.AutoCompactionTokenLimit > 0 {
+		if !bounded || *model.AutoCompactionTokenLimit < limit {
+			limit = *model.AutoCompactionTokenLimit
+		}
+		bounded = true
+	}
+	return limit, bounded
+}
+
+func (s *step) reservedOutputTokens() (int, error) {
+	req := s.streamRequest(nil, "")
+	return req.EffectiveMaxOutputTokens(s.profile.Protocol, s.profile.Model.MaxOutputTokens)
 }
 
 func (s *step) inputLimit() (int64, bool, error) {
-	req := s.streamRequest(nil, "")
-	reserved, err := req.EffectiveMaxOutputTokens(s.profile.Protocol, s.profile.Model.MaxOutputTokens)
+	reserved, err := s.reservedOutputTokens()
 	if err != nil {
 		return 0, true, err
 	}
 	limit, bounded := inputBudget(s.profile.Model, reserved)
+	return limit, bounded, nil
+}
+
+func (s *step) preflightInputLimit() (int64, bool, error) {
+	reserved, err := s.reservedOutputTokens()
+	if err != nil {
+		return 0, true, err
+	}
+	limit, bounded := preflightInputBudget(s.profile.Model, reserved)
 	return limit, bounded, nil
 }
 
@@ -119,6 +175,11 @@ func (s *step) validUsageBase(input replayWindow) (int64, bool) {
 	return usageBase(log)
 }
 
+func (s *step) localLimitFor(limit int64) int64 {
+	fixed := satSum(estimateText(s.prompt), estimateTools(s.tools))
+	return max(0, limit-fixed)
+}
+
 // A local replay has no remote usage base. The prompt and tools occupy
 // the same space for every candidate in a single replacement.
 func (s *step) localInputLimit() (int64, bool, error) {
@@ -126,13 +187,12 @@ func (s *step) localInputLimit() (int64, bool, error) {
 	if err != nil || !bounded {
 		return limit, bounded, err
 	}
-	fixed := satSum(estimateText(s.prompt), estimateTools(s.tools))
-	return max(0, limit-fixed), true, nil
+	return s.localLimitFor(limit), true, nil
 }
 
-func (s *step) remainingWindow(input replayWindow) (int64, bool, error) {
+func (s *step) remainingWindowFor(input replayWindow, resolveLimit func() (int64, bool, error)) (int64, bool, error) {
 	if base, valid := s.validUsageBase(input); valid {
-		limit, bounded, err := s.inputLimit()
+		limit, bounded, err := resolveLimit()
 		if err != nil || !bounded {
 			return limit, bounded, err
 		}
@@ -142,15 +202,24 @@ func (s *step) remainingWindow(input replayWindow) (int64, bool, error) {
 		// The size of a delta says nothing about the server-side context.
 		return 0, false, nil
 	}
-	limit, bounded, err := s.localInputLimit()
+	limit, bounded, err := resolveLimit()
 	if err != nil || !bounded {
 		return limit, bounded, err
 	}
-	return limit - estimateItems(input.items), true, nil
+	return s.localLimitFor(limit) - estimateItems(input.items), true, nil
+}
+
+func (s *step) remainingWindow(input replayWindow) (int64, bool, error) {
+	return s.remainingWindowFor(input, s.inputLimit)
 }
 
 func (s *step) fitsWindow(w replayWindow) (bool, error) {
 	remaining, bounded, err := s.remainingWindow(w)
+	return !bounded || remaining > 0, err
+}
+
+func (s *step) fitsPreflightWindow(w replayWindow) (bool, error) {
+	remaining, bounded, err := s.remainingWindowFor(w, s.preflightInputLimit)
 	return !bounded || remaining > 0, err
 }
 
@@ -160,7 +229,7 @@ func (s *step) preflightWindow(ctx context.Context, w replayWindow, history *win
 	if s.profile.Compaction.Mode == llm.CompactionStrategyDisabled {
 		return 0, nil
 	}
-	fits, err := s.fitsWindow(w)
+	fits, err := s.fitsPreflightWindow(w)
 	if err != nil || fits {
 		return 0, err
 	}

@@ -985,6 +985,9 @@ SELECT
     p.protocol,
     p.config_json,
     p.models_json,
+    p.model_reference_json,
+    p.extra_model_ids_json,
+    p.model_overrides_json,
     p.auth_mode,
     p.secret_hint,
     p.enabled,
@@ -1022,6 +1025,9 @@ type GetExistingSessionAdmissionRow struct {
 	Protocol            *string
 	ConfigJson          []byte
 	ModelsJson          []byte
+	ModelReferenceJson  []byte
+	ExtraModelIdsJson   []byte
+	ModelOverridesJson  []byte
 	AuthMode            *string
 	SecretHint          *string
 	Enabled             *bool
@@ -1055,6 +1061,9 @@ func (q *Queries) GetExistingSessionAdmission(ctx context.Context, db DBTX, arg 
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,
@@ -1386,6 +1395,9 @@ SELECT
     p.protocol,
     p.config_json,
     p.models_json,
+    p.model_reference_json,
+    p.extra_model_ids_json,
+    p.model_overrides_json,
     p.auth_mode,
     p.secret_hint,
     p.enabled,
@@ -1413,6 +1425,9 @@ type GetSessionCreationAdmissionRow struct {
 	Protocol            *string
 	ConfigJson          []byte
 	ModelsJson          []byte
+	ModelReferenceJson  []byte
+	ExtraModelIdsJson   []byte
+	ModelOverridesJson  []byte
 	AuthMode            *string
 	SecretHint          *string
 	Enabled             *bool
@@ -1433,6 +1448,9 @@ func (q *Queries) GetSessionCreationAdmission(ctx context.Context, db DBTX, arg 
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/llmrequests/v1/types.proto.
  */
 export const file_memoh_llmrequests_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC9sbG1yZXF1ZXN0cy92MS90eXBlcy5wcm90bxIUbWVtb2gubGxtcmVxdWVzdHMudjEiZwoSQ29tcGFjdGlvblN0cmF0ZWd5EjoKBG1vZGUYASABKA4yLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lNb2RlEhUKDXN1bW1hcnlfbW9kZWwYAiABKAki8QEKF1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSFAoMb3JnYW5pemF0aW9uGAMgASgJEkUKE2NvbXBhY3Rpb25fc3RyYXRlZ3kYBSABKAsyKC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lKBAgEEAVKBAgGEAdKBAgHEAhKBAgIEAlSBXN0b3JlUglzdGF0ZWxlc3NSFmRpc2FibGVfbmF0aXZlX2NvbXBhY3RSDnRleHRfcmVhc29uaW5nIpEBCh9EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgDIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneSLDAQodQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWcSEAoIYmFzZV91cmwYASABKAkSFQoNZGVmYXVsdF9tb2RlbBgCIAEoCRIUCgxvcmdhbml6YXRpb24YAyABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneRIcChRzeXN0ZW1fZm9yX2RldmVsb3BlchgFIAEoCCKzAQoWTWVzc2FnZXNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhMKC2FwaV92ZXJzaW9uGAMgASgJEhQKDGJldGFfaGVhZGVycxgEIAMoCRJFChNjb21wYWN0aW9uX3N0cmF0ZWd5GAUgASgLMigubWVtb2gubGxtcmVxdWVzdHMudjEuQ29tcGFjdGlvblN0cmF0ZWd5IrABCiBHZW1pbmlJbnRlcmFjdGlvbnNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhIKBXN0b3JlGAMgASgISACIAQESRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneUIICgZfc3RvcmUiQwoPQWNwQ29uZmlnQ2hvaWNlEg0KBXZhbHVlGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkimgEKD0FjcENvbmZpZ09wdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGNhdGVnb3J5GAMgASgJEhUKDWN1cnJlbnRfdmFsdWUYBCABKAkSNgoHY2hvaWNlcxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ0Nob2ljZRIMCgR0eXBlGAYgASgJIs4BChVBY3BQcm9iZWRDYXBhYmlsaXRpZXMSGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoBRIdChVzdXBwb3J0c19sb2FkX3Nlc3Npb24YAiABKAgSHwoXc3VwcG9ydHNfcmVzdW1lX3Nlc3Npb24YAyABKAgSJQodc3VwcG9ydHNfc3lzdGVtX3Byb21wdF9hcHBlbmQYBCABKAgSGAoQc3VwcG9ydHNfY29tcGFjdBgFIAEoCBIaChJhdmFpbGFibGVfY29tbWFuZHMYBiADKAkitQEKDkFjcFByb2JlU3RhdHVzEjQKBnN0YXR1cxgBIAEoDjIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFByb2JlSGVhbHRoEi0KCXByb2JlZF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKbGF0ZW5jeV9tcxgDIAEoAxIPCgdtZXNzYWdlGAQgASgJEhkKEXdvcmtpbmdfZGlyZWN0b3J5GAUgASgJIowEChFBY3BQcm92aWRlckNvbmZpZxIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIPCgdjb21tYW5kGAIgASgJEgwKBGFyZ3MYAyADKAkSZQoYZGVmYXVsdF9jb25maWdfb3ZlcnJpZGVzGAQgAygLMkMubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWcuRGVmYXVsdENvbmZpZ092ZXJyaWRlc0VudHJ5EkQKFWNhY2hlZF9jb25maWdfb3B0aW9ucxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ09wdGlvbhJIChNwcm9iZWRfY2FwYWJpbGl0aWVzGAYgASgLMisubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvYmVkQ2FwYWJpbGl0aWVzEjgKCmxhc3RfcHJvYmUYByABKAsyJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm9iZVN0YXR1cxIYChBlbnZpcm9ubWVudF9uYW1lGAggASgJEh8KEmVudmlyb25tZW50X29ubGluZRgJIAEoCEgAiAEBGj0KG0RlZmF1bHRDb25maWdPdmVycmlkZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQhUKE19lbnZpcm9ubWVudF9vbmxpbmUiWgoOQWNwRW52aXJvbm1lbnQSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGb25saW5lGAMgASgIEhQKDHN1cHBvcnRzX2FjcBgEIAEoCCLVAQoOQWNwUXVvdGFCdWNrZXQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZ3aW5kb3cYAyABKAkSHwoScmVtYWluaW5nX2ZyYWN0aW9uGAQgASgBSACIAQESHQoQcmVtYWluaW5nX2Ftb3VudBgFIAEoA0gBiAEBEi0KCXJlc2V0c19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCFQoTX3JlbWFpbmluZ19mcmFjdGlvbkITChFfcmVtYWluaW5nX2Ftb3VudCJpCg1BY3BRdW90YUdyb3VwEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSNQoHYnVja2V0cxgDIAMoCzIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFF1b3RhQnVja2V0IvgDCg5BY3BDbGllbnRVc2FnZRITCgtwcm92aWRlcl9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BVc2FnZVN0YXR1cxISCgpmcm9tX2NhY2hlGAMgASgIEi4KCmZldGNoZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnVuYXZhaWxhYmxlX3JlYXNvbhgFIAEoCRIPCgdtZXNzYWdlGAYgASgJEhMKC2Rlc2NyaXB0aW9uGAcgASgJEhUKDXJlcXVlc3RfY291bnQYCCABKAMSFAoMaW5wdXRfdG9rZW5zGAkgASgDEhUKDW91dHB1dF90b2tlbnMYCiABKAMSFQoNY2FjaGVkX3Rva2VucxgLIAEoAxIdChVjYWNoZV9jcmVhdGlvbl90b2tlbnMYDCABKAMSGAoQcmVhc29uaW5nX3Rva2VucxgNIAEoAxIUCgx0b3RhbF90b2tlbnMYDiABKAMSMAoMbGFzdF91c2VkX2F0GA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI5CgxxdW90YV9ncm91cHMYECADKAsyIy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BRdW90YUdyb3VwIj4KC01vZGVsRWZmb3J0EhgKEHN1cHBvcnRlZF9sZXZlbHMYASADKAkSFQoNZGVmYXVsdF9sZXZlbBgCIAEoCSLUAQoRTW9kZWxPdmVycmlkZVJ1bGUSDwoHcGF0dGVybhgBIAEoCRIbCg5jb250ZXh0X3dpbmRvdxgCIAEoA0gAiAEBEh4KEW1heF9vdXRwdXRfdG9rZW5zGAMgASgDSAGIAQESMQoGZWZmb3J0GAQgASgLMiEubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxFZmZvcnQSFQoNc2VydmljZV90aWVycxgFIAMoCUIRCg9fY29udGV4dF93aW5kb3dCFAoSX21heF9vdXRwdXRfdG9rZW5zImoKDU1vZGVsU2V0dGluZ3MSFwoPZXh0cmFfbW9kZWxfaWRzGAEgAygJEkAKD21vZGVsX292ZXJyaWRlcxgCIAMoCzInLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsT3ZlcnJpZGVSdWxlIvcCCglNb2RlbFNwZWMSCgoCaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEhsKDmNvbnRleHRfd2luZG93GAMgASgDSACIAQESHgoRbWF4X291dHB1dF90b2tlbnMYBCABKANIAYgBARIbCg5zdXBwb3J0c190b29scxgFIAEoCEgCiAEBEh8KEnN1cHBvcnRzX3JlYXNvbmluZxgGIAEoCEgDiAEBEhwKD3N1cHBvcnRzX3Zpc2lvbhgHIAEoCEgEiAEBEjEKBmVmZm9ydBgIIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsRWZmb3J0EhUKDXNlcnZpY2VfdGllcnMYCSADKAlCEQoPX2NvbnRleHRfd2luZG93QhQKEl9tYXhfb3V0cHV0X3Rva2Vuc0IRCg9fc3VwcG9ydHNfdG9vbHNCFQoTX3N1cHBvcnRzX3JlYXNvbmluZ0ISChBfc3VwcG9ydHNfdmlzaW9uIj8KDE1vZGVsQ2F0YWxvZxIvCgZtb2RlbHMYASADKAsyHy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbFNwZWMi7wEKFFByb3ZpZGVyQ2FwYWJpbGl0aWVzEjoKCXRyYW5zcG9ydBgBIAEoDjInLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb3ZpZGVyVHJhbnNwb3J0Eh0KFXN1cHBvcnRzX2NvbnRpbnVhdGlvbhgCIAEoCBIWCg5zdXBwb3J0c19zdG9yZRgEIAEoCBIkChxzdXBwb3J0c19lbmNyeXB0ZWRfcmVhc29uaW5nGAUgASgIEh8KF3N1cHBvcnRzX2RldmVsb3Blcl9yb2xlGAYgASgISgQIAxAEUhdzdXBwb3J0c19uYXRpdmVfY29tcGFjdCLzCAoLTGxtUHJvdmlkZXISCgoCaWQYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJEkIKCXJlc3BvbnNlcxgSIAEoCzItLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlJlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASVAoTZGVlcF9zZWVrX3Jlc3BvbnNlcxgXIAEoCzI1Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkRlZXBTZWVrUmVzcG9uc2VzUHJvdmlkZXJDb25maWdIABJPChBjaGF0X2NvbXBsZXRpb25zGBMgASgLMjMubWVtb2gubGxtcmVxdWVzdHMudjEuQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWdIABJACghtZXNzYWdlcxgUIAEoCzIsLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1lc3NhZ2VzUHJvdmlkZXJDb25maWdIABJVChNnZW1pbmlfaW50ZXJhY3Rpb25zGBUgASgLMjYubWVtb2gubGxtcmVxdWVzdHMudjEuR2VtaW5pSW50ZXJhY3Rpb25zUHJvdmlkZXJDb25maWdIABI2CgNhY3AYDSABKAsyJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm92aWRlckNvbmZpZ0gAEhIKCmhhc19zZWNyZXQYCCABKAgSEwoLc2VjcmV0X2hpbnQYCSABKAkSDwoHZW5hYmxlZBgKIAEoCBIuCgpjcmVhdGVkX2F0GAsgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIxCglhdXRoX21vZGUYDiABKA4yHi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BdXRoTW9kZRIvCgZtb2RlbHMYDyADKAsyHy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbFNwZWMSQAoMY2FwYWJpbGl0aWVzGBAgASgLMioubWVtb2gubGxtcmVxdWVzdHMudjEuUHJvdmlkZXJDYXBhYmlsaXRpZXMSGQoRaGFzX21vZGVsX2NhdGFsb2cYGCABKAgSNQoLb3duZXJfc2NvcGUYGSABKA4yIC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Pd25lclNjb3BlEhUKDW93bmVyX3VzZXJfaWQYGiABKAkSEQoJcmVhZF9vbmx5GBsgASgIEjsKDm1vZGVsX3NldHRpbmdzGBwgASgLMiMubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxTZXR0aW5nc0IRCg9wcm90b2NvbF9jb25maWdKBAgDEARKBAgEEAVKBAgFEAZKBAgGEAdKBAgHEAhKBAgREBJKBAgWEBdSBnZlbmRvclIGb3BlbmFpUglhbnRocm9waWNSBmdlbWluaVIIZGVlcHNlZWtSCmdlbmVyYXRpb25SF2dlbWluaV9nZW5lcmF0ZV9jb250ZW50KvABCghQcm90b2NvbBIYChRQUk9UT0NPTF9VTlNQRUNJRklFRBAAEhYKElBST1RPQ09MX1JFU1BPTlNFUxABEh0KGVBST1RPQ09MX0NIQVRfQ09NUExFVElPTlMQAhIVChFQUk9UT0NPTF9NRVNTQUdFUxADEiAKHFBST1RPQ09MX0dFTUlOSV9JTlRFUkFDVElPTlMQBBIQCgxQUk9UT0NPTF9BQ1AQBhIgChxQUk9UT0NPTF9ERUVQX1NFRUtfUkVTUE9OU0VTEAciBAgFEAUqIFBST1RPQ09MX0dFTUlOSV9HRU5FUkFURV9DT05URU5UKmUKCEF1dGhNb2RlEhkKFUFVVEhfTU9ERV9VTlNQRUNJRklFRBAAEhUKEUFVVEhfTU9ERV9BUElfS0VZEAESEgoOQVVUSF9NT0RFX05PTkUQAhITCg9BVVRIX01PREVfT0FVVEgQAyp3ChFQcm92aWRlclRyYW5zcG9ydBIiCh5QUk9WSURFUl9UUkFOU1BPUlRfVU5TUEVDSUZJRUQQABIbChdQUk9WSURFUl9UUkFOU1BPUlRfSFRUUBABEiEKHVBST1ZJREVSX1RSQU5TUE9SVF9ERVZJQ0VfQUNQEAIqVwoKT3duZXJTY29wZRIbChdPV05FUl9TQ09QRV9VTlNQRUNJRklFRBAAEhYKEk9XTkVSX1NDT1BFX1RFTkFOVBABEhQKEE9XTkVSX1NDT1BFX1VTRVIQAiqpAQoOQWNwUHJvYmVIZWFsdGgSIAocQUNQX1BST0JFX0hFQUxUSF9VTlNQRUNJRklFRBAAEhwKGEFDUF9QUk9CRV9IRUFMVEhfVU5LTk9XThABEhwKGEFDUF9QUk9CRV9IRUFMVEhfSEVBTFRIWRACEhsKF0FDUF9QUk9CRV9IRUFMVEhfRkFJTEVEEAMSHAoYQUNQX1BST0JFX0hFQUxUSF9PRkZMSU5FEAQqrAEKDkFjcFVzYWdlU3RhdHVzEiAKHEFDUF9VU0FHRV9TVEFUVVNfVU5TUEVDSUZJRUQQABIZChVBQ1BfVVNBR0VfU1RBVFVTX0lETEUQARIeChpBQ1BfVVNBR0VfU1RBVFVTX0FWQUlMQUJMRRACEiAKHEFDUF9VU0FHRV9TVEFUVVNfVU5BVkFJTEFCTEUQAxIbChdBQ1BfVVNBR0VfU1RBVFVTX0ZBSUxFRBAEKtsBChZDb21wYWN0aW9uU3RyYXRlZ3lNb2RlEigKJENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9VTlNQRUNJRklFRBAAEiEKHUNPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9BVVRPEAESJQohQ09NUEFDVElPTl9TVFJBVEVHWV9NT0RFX0RJU0FCTEVEEAQiBAgCEAIiBAgDEAMqH0NPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9OQVRJVkUqIENPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9TVU1NQVJZQkxaSmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9sbG1yZXF1ZXN0cy92MTtsbG1yZXF1ZXN0c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("CiBtZW1vaC9sbG1yZXF1ZXN0cy92MS90eXBlcy5wcm90bxIUbWVtb2gubGxtcmVxdWVzdHMudjEiZwoSQ29tcGFjdGlvblN0cmF0ZWd5EjoKBG1vZGUYASABKA4yLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lNb2RlEhUKDXN1bW1hcnlfbW9kZWwYAiABKAki8QEKF1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSFAoMb3JnYW5pemF0aW9uGAMgASgJEkUKE2NvbXBhY3Rpb25fc3RyYXRlZ3kYBSABKAsyKC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Db21wYWN0aW9uU3RyYXRlZ3lKBAgEEAVKBAgGEAdKBAgHEAhKBAgIEAlSBXN0b3JlUglzdGF0ZWxlc3NSFmRpc2FibGVfbmF0aXZlX2NvbXBhY3RSDnRleHRfcmVhc29uaW5nIpEBCh9EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnEhAKCGJhc2VfdXJsGAEgASgJEhUKDWRlZmF1bHRfbW9kZWwYAiABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgDIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneSLDAQodQ2hhdENvbXBsZXRpb25zUHJvdmlkZXJDb25maWcSEAoIYmFzZV91cmwYASABKAkSFQoNZGVmYXVsdF9tb2RlbBgCIAEoCRIUCgxvcmdhbml6YXRpb24YAyABKAkSRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneRIcChRzeXN0ZW1fZm9yX2RldmVsb3BlchgFIAEoCCKzAQoWTWVzc2FnZXNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhMKC2FwaV92ZXJzaW9uGAMgASgJEhQKDGJldGFfaGVhZGVycxgEIAMoCRJFChNjb21wYWN0aW9uX3N0cmF0ZWd5GAUgASgLMigubWVtb2gubGxtcmVxdWVzdHMudjEuQ29tcGFjdGlvblN0cmF0ZWd5IrABCiBHZW1pbmlJbnRlcmFjdGlvbnNQcm92aWRlckNvbmZpZxIQCghiYXNlX3VybBgBIAEoCRIVCg1kZWZhdWx0X21vZGVsGAIgASgJEhIKBXN0b3JlGAMgASgISACIAQESRQoTY29tcGFjdGlvbl9zdHJhdGVneRgEIAEoCzIoLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNvbXBhY3Rpb25TdHJhdGVneUIICgZfc3RvcmUiQwoPQWNwQ29uZmlnQ2hvaWNlEg0KBXZhbHVlGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkimgEKD0FjcENvbmZpZ09wdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEhAKCGNhdGVnb3J5GAMgASgJEhUKDWN1cnJlbnRfdmFsdWUYBCABKAkSNgoHY2hvaWNlcxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ0Nob2ljZRIMCgR0eXBlGAYgASgJIs4BChVBY3BQcm9iZWRDYXBhYmlsaXRpZXMSGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoBRIdChVzdXBwb3J0c19sb2FkX3Nlc3Npb24YAiABKAgSHwoXc3VwcG9ydHNfcmVzdW1lX3Nlc3Npb24YAyABKAgSJQodc3VwcG9ydHNfc3lzdGVtX3Byb21wdF9hcHBlbmQYBCABKAgSGAoQc3VwcG9ydHNfY29tcGFjdBgFIAEoCBIaChJhdmFpbGFibGVfY29tbWFuZHMYBiADKAkitQEKDkFjcFByb2JlU3RhdHVzEjQKBnN0YXR1cxgBIAEoDjIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFByb2JlSGVhbHRoEi0KCXByb2JlZF9hdBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKbGF0ZW5jeV9tcxgDIAEoAxIPCgdtZXNzYWdlGAQgASgJEhkKEXdvcmtpbmdfZGlyZWN0b3J5GAUgASgJIowEChFBY3BQcm92aWRlckNvbmZpZxIWCg5lbnZpcm9ubWVudF9pZBgBIAEoCRIPCgdjb21tYW5kGAIgASgJEgwKBGFyZ3MYAyADKAkSZQoYZGVmYXVsdF9jb25maWdfb3ZlcnJpZGVzGAQgAygLMkMubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWcuRGVmYXVsdENvbmZpZ092ZXJyaWRlc0VudHJ5EkQKFWNhY2hlZF9jb25maWdfb3B0aW9ucxgFIAMoCzIlLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcENvbmZpZ09wdGlvbhJIChNwcm9iZWRfY2FwYWJpbGl0aWVzGAYgASgLMisubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvYmVkQ2FwYWJpbGl0aWVzEjgKCmxhc3RfcHJvYmUYByABKAsyJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BQcm9iZVN0YXR1cxIYChBlbnZpcm9ubWVudF9uYW1lGAggASgJEh8KEmVudmlyb25tZW50X29ubGluZRgJIAEoCEgAiAEBGj0KG0RlZmF1bHRDb25maWdPdmVycmlkZXNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQhUKE19lbnZpcm9ubWVudF9vbmxpbmUiWgoOQWNwRW52aXJvbm1lbnQSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGb25saW5lGAMgASgIEhQKDHN1cHBvcnRzX2FjcBgEIAEoCCLVAQoOQWNwUXVvdGFCdWNrZXQSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZ3aW5kb3cYAyABKAkSHwoScmVtYWluaW5nX2ZyYWN0aW9uGAQgASgBSACIAQESHQoQcmVtYWluaW5nX2Ftb3VudBgFIAEoA0gBiAEBEi0KCXJlc2V0c19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCFQoTX3JlbWFpbmluZ19mcmFjdGlvbkITChFfcmVtYWluaW5nX2Ftb3VudCJpCg1BY3BRdW90YUdyb3VwEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSNQoHYnVja2V0cxgDIAMoCzIkLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkFjcFF1b3RhQnVja2V0IvgDCg5BY3BDbGllbnRVc2FnZRITCgtwcm92aWRlcl9pZBgBIAEoCRI0CgZzdGF0dXMYAiABKA4yJC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BVc2FnZVN0YXR1cxISCgpmcm9tX2NhY2hlGAMgASgIEi4KCmZldGNoZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnVuYXZhaWxhYmxlX3JlYXNvbhgFIAEoCRIPCgdtZXNzYWdlGAYgASgJEhMKC2Rlc2NyaXB0aW9uGAcgASgJEhUKDXJlcXVlc3RfY291bnQYCCABKAMSFAoMaW5wdXRfdG9rZW5zGAkgASgDEhUKDW91dHB1dF90b2tlbnMYCiABKAMSFQoNY2FjaGVkX3Rva2VucxgLIAEoAxIdChVjYWNoZV9jcmVhdGlvbl90b2tlbnMYDCABKAMSGAoQcmVhc29uaW5nX3Rva2VucxgNIAEoAxIUCgx0b3RhbF90b2tlbnMYDiABKAMSMAoMbGFzdF91c2VkX2F0GA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI5CgxxdW90YV9ncm91cHMYECADKAsyIy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5BY3BRdW90YUdyb3VwIj4KC01vZGVsRWZmb3J0EhgKEHN1cHBvcnRlZF9sZXZlbHMYASADKAkSFQoNZGVmYXVsdF9sZXZlbBgCIAEoCSIeCgxFZmZvcnRMZXZlbHMSDgoGdmFsdWVzGAEgAygJIiEKD1NlcnZpY2VUaWVyTGlzdBIOCgZ2YWx1ZXMYASADKAkiuwUKEE1vZGVsT3ZlcnJpZGVTZXQSGwoOY29udGV4dF93aW5kb3cYASABKANIAIgBARIeChFpbnB1dF90b2tlbl9saW1pdBgCIAEoA0gBiAEBEh4KEW1heF9vdXRwdXRfdG9rZW5zGAMgASgDSAKIAQESLQogZWZmZWN0aXZlX2NvbnRleHRfd2luZG93X3BlcmNlbnQYBCABKAVIA4gBARIoChthdXRvX2NvbXBhY3Rpb25fdG9rZW5fbGltaXQYBSABKANIBIgBARIZCgxkaXNwbGF5X25hbWUYBiABKAlIBYgBARIbCg5zdXBwb3J0c190b29scxgHIAEoCEgGiAEBEh8KEnN1cHBvcnRzX3JlYXNvbmluZxgIIAEoCEgHiAEBEhwKD3N1cHBvcnRzX3Zpc2lvbhgJIAEoCEgIiAEBEjkKDWVmZm9ydF9sZXZlbHMYCiABKAsyIi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5FZmZvcnRMZXZlbHMSGwoOZGVmYXVsdF9lZmZvcnQYCyABKAlICYgBARI8Cg1zZXJ2aWNlX3RpZXJzGAwgASgLMiUubWVtb2gubGxtcmVxdWVzdHMudjEuU2VydmljZVRpZXJMaXN0QhEKD19jb250ZXh0X3dpbmRvd0IUChJfaW5wdXRfdG9rZW5fbGltaXRCFAoSX21heF9vdXRwdXRfdG9rZW5zQiMKIV9lZmZlY3RpdmVfY29udGV4dF93aW5kb3dfcGVyY2VudEIeChxfYXV0b19jb21wYWN0aW9uX3Rva2VuX2xpbWl0Qg8KDV9kaXNwbGF5X25hbWVCEQoPX3N1cHBvcnRzX3Rvb2xzQhUKE19zdXBwb3J0c19yZWFzb25pbmdCEgoQX3N1cHBvcnRzX3Zpc2lvbkIRCg9fZGVmYXVsdF9lZmZvcnQikQMKEU1vZGVsT3ZlcnJpZGVSdWxlEg8KB3BhdHRlcm4YASABKAkSGwoOY29udGV4dF93aW5kb3cYAiABKANIAIgBARIeChFtYXhfb3V0cHV0X3Rva2VucxgDIAEoA0gBiAEBEjEKBmVmZm9ydBgEIAEoCzIhLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsRWZmb3J0EhUKDXNlcnZpY2VfdGllcnMYBSADKAkSDwoHbGl0ZXJhbBgGIAEoCBIzCgNzZXQYByABKAsyJi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbE92ZXJyaWRlU2V0EjwKBWNsZWFyGAggAygOMi0ubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxPdmVycmlkZUNsZWFyRmllbGQSNwoGbWVtYmVyGAkgASgOMicubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxNZW1iZXJBY3Rpb25CEQoPX2NvbnRleHRfd2luZG93QhQKEl9tYXhfb3V0cHV0X3Rva2VucyJqCg1Nb2RlbFNldHRpbmdzEhcKD2V4dHJhX21vZGVsX2lkcxgBIAMoCRJACg9tb2RlbF9vdmVycmlkZXMYAiADKAsyJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbE92ZXJyaWRlUnVsZSLLBAoJTW9kZWxTcGVjEgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIbCg5jb250ZXh0X3dpbmRvdxgDIAEoA0gAiAEBEh4KEW1heF9vdXRwdXRfdG9rZW5zGAQgASgDSAGIAQESGwoOc3VwcG9ydHNfdG9vbHMYBSABKAhIAogBARIfChJzdXBwb3J0c19yZWFzb25pbmcYBiABKAhIA4gBARIcCg9zdXBwb3J0c192aXNpb24YByABKAhIBIgBARIxCgZlZmZvcnQYCCABKAsyIS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbEVmZm9ydBIVCg1zZXJ2aWNlX3RpZXJzGAkgAygJEh4KEWlucHV0X3Rva2VuX2xpbWl0GAogASgDSAWIAQESLQogZWZmZWN0aXZlX2NvbnRleHRfd2luZG93X3BlcmNlbnQYCyABKAVIBogBARIoChthdXRvX2NvbXBhY3Rpb25fdG9rZW5fbGltaXQYDCABKANIB4gBAUIRCg9fY29udGV4dF93aW5kb3dCFAoSX21heF9vdXRwdXRfdG9rZW5zQhEKD19zdXBwb3J0c190b29sc0IVChNfc3VwcG9ydHNfcmVhc29uaW5nQhIKEF9zdXBwb3J0c192aXNpb25CFAoSX2lucHV0X3Rva2VuX2xpbWl0QiMKIV9lZmZlY3RpdmVfY29udGV4dF93aW5kb3dfcGVyY2VudEIeChxfYXV0b19jb21wYWN0aW9uX3Rva2VuX2xpbWl0IscBChRNb2RlbEZpZWxkUHJvdmVuYW5jZRIQCghtb2RlbF9pZBgBIAEoCRJGCgZmaWVsZHMYAiADKAsyNi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbEZpZWxkUHJvdmVuYW5jZS5GaWVsZHNFbnRyeRpVCgtGaWVsZHNFbnRyeRILCgNrZXkYASABKAkSNQoFdmFsdWUYAiABKA4yJi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Nb2RlbEZpZWxkU291cmNlOgI4ASKVAgoVQ2F0YWxvZ1Byb2plY3Rpb25JbmZvEj0KCWFkbWlzc2lvbhgBIAEoDjIqLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNhdGFsb2dBZG1pc3Npb25Nb2RlEkYKEG1hbmFnZW1lbnRfc3RhdGUYAiABKA4yLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5DYXRhbG9nTWFuYWdlbWVudFN0YXRlEjUKDGtub3duX21vZGVscxgDIAMoCzIfLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsU3BlYxI+Cgpwcm92ZW5hbmNlGAQgAygLMioubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxGaWVsZFByb3ZlbmFuY2UiUgoWQ2F0YWxvZ0FkbWlzc2lvbkNoYW5nZRI4CgRtb2RlGAEgASgOMioubWVtb2gubGxtcmVxdWVzdHMudjEuQ2F0YWxvZ0FkbWlzc2lvbk1vZGUi9wEKFkNhdGFsb2dUYWtlb3ZlclByZXZpZXcSFQoNcHJldmlld190b2tlbhgBIAEoCRI3ChNleHBlY3RlZF91cGRhdGVkX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIZChFyZW1vdmVkX21vZGVsX2lkcxgDIAMoCRIXCg9hZGRlZF9tb2RlbF9pZHMYBCADKAkSGQoRY2hhbmdlZF9tb2RlbF9pZHMYBSADKAkSHwoXbGVnYWN5X21hbnVhbF9tb2RlbF9pZHMYBiADKAkSHQoVZGVmYXVsdF9tb2RlbF9jaGFuZ2VkGAcgASgIItMBChtDYXRhbG9nVGFrZW92ZXJDb25maXJtYXRpb24SFQoNcHJldmlld190b2tlbhgBIAEoCRIXCg9leHRyYV9tb2RlbF9pZHMYAiADKAkSQAoPbW9kZWxfb3ZlcnJpZGVzGAMgAygLMicubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxPdmVycmlkZVJ1bGUSQgoOYWRtaXNzaW9uX21vZGUYBCABKA4yKi5tZW1vaC5sbG1yZXF1ZXN0cy52MS5DYXRhbG9nQWRtaXNzaW9uTW9kZSI/CgxNb2RlbENhdGFsb2cSLwoGbW9kZWxzGAEgAygLMh8ubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxTcGVjIu8BChRQcm92aWRlckNhcGFiaWxpdGllcxI6Cgl0cmFuc3BvcnQYASABKA4yJy5tZW1vaC5sbG1yZXF1ZXN0cy52MS5Qcm92aWRlclRyYW5zcG9ydBIdChVzdXBwb3J0c19jb250aW51YXRpb24YAiABKAgSFgoOc3VwcG9ydHNfc3RvcmUYBCABKAgSJAocc3VwcG9ydHNfZW5jcnlwdGVkX3JlYXNvbmluZxgFIAEoCBIfChdzdXBwb3J0c19kZXZlbG9wZXJfcm9sZRgGIAEoCEoECAMQBFIXc3VwcG9ydHNfbmF0aXZlX2NvbXBhY3QiuAkKC0xsbVByb3ZpZGVyEgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRJCCglyZXNwb25zZXMYEiABKAsyLS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5SZXNwb25zZXNQcm92aWRlckNvbmZpZ0gAElQKE2RlZXBfc2Vla19yZXNwb25zZXMYFyABKAsyNS5tZW1vaC5sbG1yZXF1ZXN0cy52MS5EZWVwU2Vla1Jlc3BvbnNlc1Byb3ZpZGVyQ29uZmlnSAASTwoQY2hhdF9jb21wbGV0aW9ucxgTIAEoCzIzLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNoYXRDb21wbGV0aW9uc1Byb3ZpZGVyQ29uZmlnSAASQAoIbWVzc2FnZXMYFCABKAsyLC5tZW1vaC5sbG1yZXF1ZXN0cy52MS5NZXNzYWdlc1Byb3ZpZGVyQ29uZmlnSAASVQoTZ2VtaW5pX2ludGVyYWN0aW9ucxgVIAEoCzI2Lm1lbW9oLmxsbXJlcXVlc3RzLnYxLkdlbWluaUludGVyYWN0aW9uc1Byb3ZpZGVyQ29uZmlnSAASNgoDYWNwGA0gASgLMicubWVtb2gubGxtcmVxdWVzdHMudjEuQWNwUHJvdmlkZXJDb25maWdIABISCgpoYXNfc2VjcmV0GAggASgIEhMKC3NlY3JldF9oaW50GAkgASgJEg8KB2VuYWJsZWQYCiABKAgSLgoKY3JlYXRlZF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoJYXV0aF9tb2RlGA4gASgOMh4ubWVtb2gubGxtcmVxdWVzdHMudjEuQXV0aE1vZGUSLwoGbW9kZWxzGA8gAygLMh8ubWVtb2gubGxtcmVxdWVzdHMudjEuTW9kZWxTcGVjEkAKDGNhcGFiaWxpdGllcxgQIAEoCzIqLm1lbW9oLmxsbXJlcXVlc3RzLnYxLlByb3ZpZGVyQ2FwYWJpbGl0aWVzEhkKEWhhc19tb2RlbF9jYXRhbG9nGBggASgIEjUKC293bmVyX3Njb3BlGBkgASgOMiAubWVtb2gubGxtcmVxdWVzdHMudjEuT3duZXJTY29wZRIVCg1vd25lcl91c2VyX2lkGBogASgJEhEKCXJlYWRfb25seRgbIAEoCBI7Cg5tb2RlbF9zZXR0aW5ncxgcIAEoCzIjLm1lbW9oLmxsbXJlcXVlc3RzLnYxLk1vZGVsU2V0dGluZ3MSQwoNY2F0YWxvZ19zdGF0ZRgdIAEoDjIsLm1lbW9oLmxsbXJlcXVlc3RzLnYxLkNhdGFsb2dNYW5hZ2VtZW50U3RhdGVCEQoPcHJvdG9jb2xfY29uZmlnSgQIAxAESgQIBBAFSgQIBRAGSgQIBhAHSgQIBxAISgQIERASSgQIFhAXUgZ2ZW5kb3JSBm9wZW5haVIJYW50aHJvcGljUgZnZW1pbmlSCGRlZXBzZWVrUgpnZW5lcmF0aW9uUhdnZW1pbmlfZ2VuZXJhdGVfY29udGVudCrwAQoIUHJvdG9jb2wSGAoUUFJPVE9DT0xfVU5TUEVDSUZJRUQQABIWChJQUk9UT0NPTF9SRVNQT05TRVMQARIdChlQUk9UT0NPTF9DSEFUX0NPTVBMRVRJT05TEAISFQoRUFJPVE9DT0xfTUVTU0FHRVMQAxIgChxQUk9UT0NPTF9HRU1JTklfSU5URVJBQ1RJT05TEAQSEAoMUFJPVE9DT0xfQUNQEAYSIAocUFJPVE9DT0xfREVFUF9TRUVLX1JFU1BPTlNFUxAHIgQIBRAFKiBQUk9UT0NPTF9HRU1JTklfR0VORVJBVEVfQ09OVEVOVCplCghBdXRoTW9kZRIZChVBVVRIX01PREVfVU5TUEVDSUZJRUQQABIVChFBVVRIX01PREVfQVBJX0tFWRABEhIKDkFVVEhfTU9ERV9OT05FEAISEwoPQVVUSF9NT0RFX09BVVRIEAMqdwoRUHJvdmlkZXJUcmFuc3BvcnQSIgoeUFJPVklERVJfVFJBTlNQT1JUX1VOU1BFQ0lGSUVEEAASGwoXUFJPVklERVJfVFJBTlNQT1JUX0hUVFAQARIhCh1QUk9WSURFUl9UUkFOU1BPUlRfREVWSUNFX0FDUBACKlcKCk93bmVyU2NvcGUSGwoXT1dORVJfU0NPUEVfVU5TUEVDSUZJRUQQABIWChJPV05FUl9TQ09QRV9URU5BTlQQARIUChBPV05FUl9TQ09QRV9VU0VSEAIqqQEKDkFjcFByb2JlSGVhbHRoEiAKHEFDUF9QUk9CRV9IRUFMVEhfVU5TUEVDSUZJRUQQABIcChhBQ1BfUFJPQkVfSEVBTFRIX1VOS05PV04QARIcChhBQ1BfUFJPQkVfSEVBTFRIX0hFQUxUSFkQAhIbChdBQ1BfUFJPQkVfSEVBTFRIX0ZBSUxFRBADEhwKGEFDUF9QUk9CRV9IRUFMVEhfT0ZGTElORRAEKqwBCg5BY3BVc2FnZVN0YXR1cxIgChxBQ1BfVVNBR0VfU1RBVFVTX1VOU1BFQ0lGSUVEEAASGQoVQUNQX1VTQUdFX1NUQVRVU19JRExFEAESHgoaQUNQX1VTQUdFX1NUQVRVU19BVkFJTEFCTEUQAhIgChxBQ1BfVVNBR0VfU1RBVFVTX1VOQVZBSUxBQkxFEAMSGwoXQUNQX1VTQUdFX1NUQVRVU19GQUlMRUQQBCrbAQoWQ29tcGFjdGlvblN0cmF0ZWd5TW9kZRIoCiRDT01QQUNUSU9OX1NUUkFURUdZX01PREVfVU5TUEVDSUZJRUQQABIhCh1DT01QQUNUSU9OX1NUUkFURUdZX01PREVfQVVUTxABEiUKIUNPTVBBQ1RJT05fU1RSQVRFR1lfTU9ERV9ESVNBQkxFRBAEIgQIAhACIgQIAxADKh9DT01QQUNUSU9OX1NUUkFURUdZX01PREVfTkFUSVZFKiBDT01QQUNUSU9OX1NUUkFURUdZX01PREVfU1VNTUFSWSqoAQoUQ2F0YWxvZ0FkbWlzc2lvbk1vZGUSJgoiQ0FUQUxPR19BRE1JU1NJT05fTU9ERV9VTlNQRUNJRklFRBAAEh8KG0NBVEFMT0dfQURNSVNTSU9OX01PREVfT1BFThABEiAKHENBVEFMT0dfQURNSVNTSU9OX01PREVfRU1QVFkQAhIlCiFDQVRBTE9HX0FETUlTU0lPTl9NT0RFX1JFU1RSSUNURUQQAyqNAQoWQ2F0YWxvZ01hbmFnZW1lbnRTdGF0ZRIoCiRDQVRBTE9HX01BTkFHRU1FTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIjCh9DQVRBTE9HX01BTkFHRU1FTlRfU1RBVEVfTEVHQUNZEAESJAogQ0FUQUxPR19NQU5BR0VNRU5UX1NUQVRFX0xBWUVSRUQQAir2AQoXQ2F0YWxvZ1JlZnJlc2hPcGVyYXRpb24SKQolQ0FUQUxPR19SRUZSRVNIX09QRVJBVElPTl9VTlNQRUNJRklFRBAAEiYKIkNBVEFMT0dfUkVGUkVTSF9PUEVSQVRJT05fRElTQ09WRVIQARIoCiRDQVRBTE9HX1JFRlJFU0hfT1BFUkFUSU9OX1NVUFBMRU1FTlQQAhIuCipDQVRBTE9HX1JFRlJFU0hfT1BFUkFUSU9OX1BSRVZJRVdfVEFLRU9WRVIQAxIuCipDQVRBTE9HX1JFRlJFU0hfT1BFUkFUSU9OX0NPTkZJUk1fVEFLRU9WRVIQBCq6AQoUQ2F0YWxvZ1JlZnJlc2hTdGF0dXMSJgoiQ0FUQUxPR19SRUZSRVNIX1NUQVRVU19VTlNQRUNJRklFRBAAEiIKHkNBVEFMT0dfUkVGUkVTSF9TVEFUVVNfQVBQTElFRBABEiwKKENBVEFMT0dfUkVGUkVTSF9TVEFUVVNfVEFLRU9WRVJfUkVRVUlSRUQQAhIoCiRDQVRBTE9HX1JFRlJFU0hfU1RBVFVTX1BSRVZJRVdfUkVBRFkQAyqfBQoXTW9kZWxPdmVycmlkZUNsZWFyRmllbGQSKgomTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfVU5TUEVDSUZJRUQQABItCilNT0RFTF9PVkVSUklERV9DTEVBUl9GSUVMRF9DT05URVhUX1dJTkRPVxABEjAKLE1PREVMX09WRVJSSURFX0NMRUFSX0ZJRUxEX0lOUFVUX1RPS0VOX0xJTUlUEAISMAosTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfTUFYX09VVFBVVF9UT0tFTlMQAxI/CjtNT0RFTF9PVkVSUklERV9DTEVBUl9GSUVMRF9FRkZFQ1RJVkVfQ09OVEVYVF9XSU5ET1dfUEVSQ0VOVBAEEjoKNk1PREVMX09WRVJSSURFX0NMRUFSX0ZJRUxEX0FVVE9fQ09NUEFDVElPTl9UT0tFTl9MSU1JVBAFEisKJ01PREVMX09WRVJSSURFX0NMRUFSX0ZJRUxEX0RJU1BMQVlfTkFNRRAGEi0KKU1PREVMX09WRVJSSURFX0NMRUFSX0ZJRUxEX1NVUFBPUlRTX1RPT0xTEAcSMQotTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfU1VQUE9SVFNfUkVBU09OSU5HEAgSLgoqTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfU1VQUE9SVFNfVklTSU9OEAkSLAooTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfRUZGT1JUX0xFVkVMUxAKEi0KKU1PREVMX09WRVJSSURFX0NMRUFSX0ZJRUxEX0RFRkFVTFRfRUZGT1JUEAsSLAooTU9ERUxfT1ZFUlJJREVfQ0xFQVJfRklFTERfU0VSVklDRV9USUVSUxAMKlkKEU1vZGVsTWVtYmVyQWN0aW9uEiMKH01PREVMX01FTUJFUl9BQ1RJT05fVU5TUEVDSUZJRUQQABIfChtNT0RFTF9NRU1CRVJfQUNUSU9OX0RJU0FCTEUQASraAQoQTW9kZWxGaWVsZFNvdXJjZRIiCh5NT0RFTF9GSUVMRF9TT1VSQ0VfVU5TUEVDSUZJRUQQABIfChtNT0RFTF9GSUVMRF9TT1VSQ0VfVVBTVFJFQU0QARIgChxNT0RFTF9GSUVMRF9TT1VSQ0VfUkVGRVJFTkNFEAISHgoaTU9ERUxfRklFTERfU09VUkNFX0JVSUxUSU4QAxIfChtNT0RFTF9GSUVMRF9TT1VSQ0VfT1ZFUlJJREUQBBIeChpNT0RFTF9GSUVMRF9TT1VSQ0VfQ0xFQVJFRBAFQkxaSmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9sbG1yZXF1ZXN0cy92MTtsbG1yZXF1ZXN0c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * CompactionStrategy configures provider-level default compaction behavior.
@@ -660,13 +660,125 @@ export const ModelEffortSchema: GenMessage<ModelEffort> = /*@__PURE__*/
   messageDesc(file_memoh_llmrequests_v1_types, 15);
 
 /**
- * ModelOverrideRule changes only supplied fields, never catalog membership.
+ * EffortLevels wraps a list of reasoning effort levels so presence distinguishes omitted from empty.
+ *
+ * @generated from message memoh.llmrequests.v1.EffortLevels
+ */
+export type EffortLevels = Message<"memoh.llmrequests.v1.EffortLevels"> & {
+  /**
+   * @generated from field: repeated string values = 1;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.EffortLevels.
+ * Use `create(EffortLevelsSchema)` to create a new message.
+ */
+export const EffortLevelsSchema: GenMessage<EffortLevels> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 16);
+
+/**
+ * ServiceTierList wraps a list of service tier IDs so presence distinguishes omitted from empty.
+ *
+ * @generated from message memoh.llmrequests.v1.ServiceTierList
+ */
+export type ServiceTierList = Message<"memoh.llmrequests.v1.ServiceTierList"> & {
+  /**
+   * @generated from field: repeated string values = 1;
+   */
+  values: string[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.ServiceTierList.
+ * Use `create(ServiceTierListSchema)` to create a new message.
+ */
+export const ServiceTierListSchema: GenMessage<ServiceTierList> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 17);
+
+/**
+ * ModelOverrideSet specifies explicit metadata field replacements applied by a ModelOverrideRule.
+ *
+ * @generated from message memoh.llmrequests.v1.ModelOverrideSet
+ */
+export type ModelOverrideSet = Message<"memoh.llmrequests.v1.ModelOverrideSet"> & {
+  /**
+   * @generated from field: optional int64 context_window = 1;
+   */
+  contextWindow?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 input_token_limit = 2;
+   */
+  inputTokenLimit?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 max_output_tokens = 3;
+   */
+  maxOutputTokens?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int32 effective_context_window_percent = 4;
+   */
+  effectiveContextWindowPercent?: number | undefined;
+
+  /**
+   * @generated from field: optional int64 auto_compaction_token_limit = 5;
+   */
+  autoCompactionTokenLimit?: bigint | undefined;
+
+  /**
+   * @generated from field: optional string display_name = 6;
+   */
+  displayName?: string | undefined;
+
+  /**
+   * @generated from field: optional bool supports_tools = 7;
+   */
+  supportsTools?: boolean | undefined;
+
+  /**
+   * @generated from field: optional bool supports_reasoning = 8;
+   */
+  supportsReasoning?: boolean | undefined;
+
+  /**
+   * @generated from field: optional bool supports_vision = 9;
+   */
+  supportsVision?: boolean | undefined;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.EffortLevels effort_levels = 10;
+   */
+  effortLevels?: EffortLevels | undefined;
+
+  /**
+   * @generated from field: optional string default_effort = 11;
+   */
+  defaultEffort?: string | undefined;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.ServiceTierList service_tiers = 12;
+   */
+  serviceTiers?: ServiceTierList | undefined;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.ModelOverrideSet.
+ * Use `create(ModelOverrideSetSchema)` to create a new message.
+ */
+export const ModelOverrideSetSchema: GenMessage<ModelOverrideSet> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 18);
+
+/**
+ * ModelOverrideRule changes matched model metadata and optional catalog membership visibility.
  *
  * @generated from message memoh.llmrequests.v1.ModelOverrideRule
  */
 export type ModelOverrideRule = Message<"memoh.llmrequests.v1.ModelOverrideRule"> & {
   /**
-   * Case-sensitive full model ID. Only '*' is special, matching even across '/'.
+   * Case-sensitive full model ID. Only '*' is special, matching even across '/', unless literal is true.
    *
    * @generated from field: string pattern = 1;
    */
@@ -693,6 +805,34 @@ export type ModelOverrideRule = Message<"memoh.llmrequests.v1.ModelOverrideRule"
    * @generated from field: repeated string service_tiers = 5;
    */
   serviceTiers: string[];
+
+  /**
+   * When true, pattern is matched verbatim without '*' wildcard expansion.
+   *
+   * @generated from field: bool literal = 6;
+   */
+  literal: boolean;
+
+  /**
+   * Explicit metadata field replacements applied in rule order.
+   *
+   * @generated from field: memoh.llmrequests.v1.ModelOverrideSet set = 7;
+   */
+  set?: ModelOverrideSet | undefined;
+
+  /**
+   * Metadata fields explicitly cleared by this rule.
+   *
+   * @generated from field: repeated memoh.llmrequests.v1.ModelOverrideClearField clear = 8;
+   */
+  clear: ModelOverrideClearField[];
+
+  /**
+   * Optional catalog membership action applied to matched models.
+   *
+   * @generated from field: memoh.llmrequests.v1.ModelMemberAction member = 9;
+   */
+  member: ModelMemberAction;
 };
 
 /**
@@ -700,7 +840,7 @@ export type ModelOverrideRule = Message<"memoh.llmrequests.v1.ModelOverrideRule"
  * Use `create(ModelOverrideRuleSchema)` to create a new message.
  */
 export const ModelOverrideRuleSchema: GenMessage<ModelOverrideRule> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 16);
+  messageDesc(file_memoh_llmrequests_v1_types, 19);
 
 /**
  * ModelSettings augments one HTTP provider independently of discovery.
@@ -728,7 +868,7 @@ export type ModelSettings = Message<"memoh.llmrequests.v1.ModelSettings"> & {
  * Use `create(ModelSettingsSchema)` to create a new message.
  */
 export const ModelSettingsSchema: GenMessage<ModelSettings> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 17);
+  messageDesc(file_memoh_llmrequests_v1_types, 20);
 
 /**
  * ModelSpec describes one addressable model and optional declared capability metadata.
@@ -784,6 +924,27 @@ export type ModelSpec = Message<"memoh.llmrequests.v1.ModelSpec"> & {
    * @generated from field: repeated string service_tiers = 9;
    */
   serviceTiers: string[];
+
+  /**
+   * Dedicated maximum input token limit when distinct from context_window.
+   *
+   * @generated from field: optional int64 input_token_limit = 10;
+   */
+  inputTokenLimit?: bigint | undefined;
+
+  /**
+   * Optional percentage cap of the usable context window for automatic compaction.
+   *
+   * @generated from field: optional int32 effective_context_window_percent = 11;
+   */
+  effectiveContextWindowPercent?: number | undefined;
+
+  /**
+   * Optional explicit token threshold that triggers automatic compaction.
+   *
+   * @generated from field: optional int64 auto_compaction_token_limit = 12;
+   */
+  autoCompactionTokenLimit?: bigint | undefined;
 };
 
 /**
@@ -791,7 +952,167 @@ export type ModelSpec = Message<"memoh.llmrequests.v1.ModelSpec"> & {
  * Use `create(ModelSpecSchema)` to create a new message.
  */
 export const ModelSpecSchema: GenMessage<ModelSpec> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 18);
+  messageDesc(file_memoh_llmrequests_v1_types, 21);
+
+/**
+ * ModelFieldProvenance records the winning layer source for each projected metadata field of one model.
+ *
+ * @generated from message memoh.llmrequests.v1.ModelFieldProvenance
+ */
+export type ModelFieldProvenance = Message<"memoh.llmrequests.v1.ModelFieldProvenance"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+
+  /**
+   * @generated from field: map<string, memoh.llmrequests.v1.ModelFieldSource> fields = 2;
+   */
+  fields: { [key: string]: ModelFieldSource };
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.ModelFieldProvenance.
+ * Use `create(ModelFieldProvenanceSchema)` to create a new message.
+ */
+export const ModelFieldProvenanceSchema: GenMessage<ModelFieldProvenance> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 22);
+
+/**
+ * CatalogProjectionInfo describes catalog admission mode, management state, known models, and provenance.
+ *
+ * @generated from message memoh.llmrequests.v1.CatalogProjectionInfo
+ */
+export type CatalogProjectionInfo = Message<"memoh.llmrequests.v1.CatalogProjectionInfo"> & {
+  /**
+   * @generated from field: memoh.llmrequests.v1.CatalogAdmissionMode admission = 1;
+   */
+  admission: CatalogAdmissionMode;
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.CatalogManagementState management_state = 2;
+   */
+  managementState: CatalogManagementState;
+
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.ModelSpec known_models = 3;
+   */
+  knownModels: ModelSpec[];
+
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.ModelFieldProvenance provenance = 4;
+   */
+  provenance: ModelFieldProvenance[];
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.CatalogProjectionInfo.
+ * Use `create(CatalogProjectionInfoSchema)` to create a new message.
+ */
+export const CatalogProjectionInfoSchema: GenMessage<CatalogProjectionInfo> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 23);
+
+/**
+ * CatalogAdmissionChange wraps an explicit catalog admission mode update.
+ *
+ * @generated from message memoh.llmrequests.v1.CatalogAdmissionChange
+ */
+export type CatalogAdmissionChange = Message<"memoh.llmrequests.v1.CatalogAdmissionChange"> & {
+  /**
+   * @generated from field: memoh.llmrequests.v1.CatalogAdmissionMode mode = 1;
+   */
+  mode: CatalogAdmissionMode;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.CatalogAdmissionChange.
+ * Use `create(CatalogAdmissionChangeSchema)` to create a new message.
+ */
+export const CatalogAdmissionChangeSchema: GenMessage<CatalogAdmissionChange> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 24);
+
+/**
+ * CatalogTakeoverPreview summarizes changes required to transition a legacy catalog to layered management.
+ *
+ * @generated from message memoh.llmrequests.v1.CatalogTakeoverPreview
+ */
+export type CatalogTakeoverPreview = Message<"memoh.llmrequests.v1.CatalogTakeoverPreview"> & {
+  /**
+   * @generated from field: string preview_token = 1;
+   */
+  previewToken: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expected_updated_at = 2;
+   */
+  expectedUpdatedAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: repeated string removed_model_ids = 3;
+   */
+  removedModelIds: string[];
+
+  /**
+   * @generated from field: repeated string added_model_ids = 4;
+   */
+  addedModelIds: string[];
+
+  /**
+   * @generated from field: repeated string changed_model_ids = 5;
+   */
+  changedModelIds: string[];
+
+  /**
+   * @generated from field: repeated string legacy_manual_model_ids = 6;
+   */
+  legacyManualModelIds: string[];
+
+  /**
+   * @generated from field: bool default_model_changed = 7;
+   */
+  defaultModelChanged: boolean;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.CatalogTakeoverPreview.
+ * Use `create(CatalogTakeoverPreviewSchema)` to create a new message.
+ */
+export const CatalogTakeoverPreviewSchema: GenMessage<CatalogTakeoverPreview> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 25);
+
+/**
+ * CatalogTakeoverConfirmation carries reviewed choices to commit a legacy-to-layered catalog takeover.
+ *
+ * @generated from message memoh.llmrequests.v1.CatalogTakeoverConfirmation
+ */
+export type CatalogTakeoverConfirmation = Message<"memoh.llmrequests.v1.CatalogTakeoverConfirmation"> & {
+  /**
+   * @generated from field: string preview_token = 1;
+   */
+  previewToken: string;
+
+  /**
+   * @generated from field: repeated string extra_model_ids = 2;
+   */
+  extraModelIds: string[];
+
+  /**
+   * @generated from field: repeated memoh.llmrequests.v1.ModelOverrideRule model_overrides = 3;
+   */
+  modelOverrides: ModelOverrideRule[];
+
+  /**
+   * @generated from field: memoh.llmrequests.v1.CatalogAdmissionMode admission_mode = 4;
+   */
+  admissionMode: CatalogAdmissionMode;
+};
+
+/**
+ * Describes the message memoh.llmrequests.v1.CatalogTakeoverConfirmation.
+ * Use `create(CatalogTakeoverConfirmationSchema)` to create a new message.
+ */
+export const CatalogTakeoverConfirmationSchema: GenMessage<CatalogTakeoverConfirmation> = /*@__PURE__*/
+  messageDesc(file_memoh_llmrequests_v1_types, 26);
 
 /**
  * ModelCatalog lists available HTTP models. An empty catalog permits no models.
@@ -810,7 +1131,7 @@ export type ModelCatalog = Message<"memoh.llmrequests.v1.ModelCatalog"> & {
  * Use `create(ModelCatalogSchema)` to create a new message.
  */
 export const ModelCatalogSchema: GenMessage<ModelCatalog> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 19);
+  messageDesc(file_memoh_llmrequests_v1_types, 27);
 
 /**
  * ProviderCapabilities describes derived execution capabilities for a configured provider.
@@ -849,7 +1170,7 @@ export type ProviderCapabilities = Message<"memoh.llmrequests.v1.ProviderCapabil
  * Use `create(ProviderCapabilitiesSchema)` to create a new message.
  */
 export const ProviderCapabilitiesSchema: GenMessage<ProviderCapabilities> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 20);
+  messageDesc(file_memoh_llmrequests_v1_types, 28);
 
 /**
  * LlmProvider represents a tenant-scoped LLM provider configuration returned by read RPCs.
@@ -981,6 +1302,13 @@ export type LlmProvider = Message<"memoh.llmrequests.v1.LlmProvider"> & {
    * @generated from field: memoh.llmrequests.v1.ModelSettings model_settings = 28;
    */
   modelSettings?: ModelSettings | undefined;
+
+  /**
+   * Catalog management state for HTTP providers.
+   *
+   * @generated from field: memoh.llmrequests.v1.CatalogManagementState catalog_state = 29;
+   */
+  catalogState: CatalogManagementState;
 };
 
 /**
@@ -988,7 +1316,7 @@ export type LlmProvider = Message<"memoh.llmrequests.v1.LlmProvider"> & {
  * Use `create(LlmProviderSchema)` to create a new message.
  */
 export const LlmProviderSchema: GenMessage<LlmProvider> = /*@__PURE__*/
-  messageDesc(file_memoh_llmrequests_v1_types, 21);
+  messageDesc(file_memoh_llmrequests_v1_types, 29);
 
 /**
  * Protocol identifies a supported provider protocol for list filtering.
@@ -1230,4 +1558,280 @@ export enum CompactionStrategyMode {
  */
 export const CompactionStrategyModeSchema: GenEnum<CompactionStrategyMode> = /*@__PURE__*/
   enumDesc(file_memoh_llmrequests_v1_types, 6);
+
+/**
+ * CatalogAdmissionMode describes how an HTTP provider admits model IDs.
+ *
+ * @generated from enum memoh.llmrequests.v1.CatalogAdmissionMode
+ */
+export enum CatalogAdmissionMode {
+  /**
+   * @generated from enum value: CATALOG_ADMISSION_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CATALOG_ADMISSION_MODE_OPEN = 1;
+   */
+  OPEN = 1,
+
+  /**
+   * @generated from enum value: CATALOG_ADMISSION_MODE_EMPTY = 2;
+   */
+  EMPTY = 2,
+
+  /**
+   * @generated from enum value: CATALOG_ADMISSION_MODE_RESTRICTED = 3;
+   */
+  RESTRICTED = 3,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.CatalogAdmissionMode.
+ */
+export const CatalogAdmissionModeSchema: GenEnum<CatalogAdmissionMode> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 7);
+
+/**
+ * CatalogManagementState identifies whether a provider uses legacy or layered catalog management.
+ *
+ * @generated from enum memoh.llmrequests.v1.CatalogManagementState
+ */
+export enum CatalogManagementState {
+  /**
+   * @generated from enum value: CATALOG_MANAGEMENT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CATALOG_MANAGEMENT_STATE_LEGACY = 1;
+   */
+  LEGACY = 1,
+
+  /**
+   * @generated from enum value: CATALOG_MANAGEMENT_STATE_LAYERED = 2;
+   */
+  LAYERED = 2,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.CatalogManagementState.
+ */
+export const CatalogManagementStateSchema: GenEnum<CatalogManagementState> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 8);
+
+/**
+ * CatalogRefreshOperation selects the catalog refresh workflow executed by RefreshModelCatalog.
+ *
+ * @generated from enum memoh.llmrequests.v1.CatalogRefreshOperation
+ */
+export enum CatalogRefreshOperation {
+  /**
+   * @generated from enum value: CATALOG_REFRESH_OPERATION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_OPERATION_DISCOVER = 1;
+   */
+  DISCOVER = 1,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_OPERATION_SUPPLEMENT = 2;
+   */
+  SUPPLEMENT = 2,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER = 3;
+   */
+  PREVIEW_TAKEOVER = 3,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER = 4;
+   */
+  CONFIRM_TAKEOVER = 4,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.CatalogRefreshOperation.
+ */
+export const CatalogRefreshOperationSchema: GenEnum<CatalogRefreshOperation> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 9);
+
+/**
+ * CatalogRefreshStatus classifies the outcome of RefreshModelCatalog.
+ *
+ * @generated from enum memoh.llmrequests.v1.CatalogRefreshStatus
+ */
+export enum CatalogRefreshStatus {
+  /**
+   * @generated from enum value: CATALOG_REFRESH_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_STATUS_APPLIED = 1;
+   */
+  APPLIED = 1,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED = 2;
+   */
+  TAKEOVER_REQUIRED = 2,
+
+  /**
+   * @generated from enum value: CATALOG_REFRESH_STATUS_PREVIEW_READY = 3;
+   */
+  PREVIEW_READY = 3,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.CatalogRefreshStatus.
+ */
+export const CatalogRefreshStatusSchema: GenEnum<CatalogRefreshStatus> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 10);
+
+/**
+ * ModelOverrideClearField identifies one model metadata field explicitly cleared by an override rule.
+ *
+ * @generated from enum memoh.llmrequests.v1.ModelOverrideClearField
+ */
+export enum ModelOverrideClearField {
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW = 1;
+   */
+  CONTEXT_WINDOW = 1,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT = 2;
+   */
+  INPUT_TOKEN_LIMIT = 2,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS = 3;
+   */
+  MAX_OUTPUT_TOKENS = 3,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT = 4;
+   */
+  EFFECTIVE_CONTEXT_WINDOW_PERCENT = 4,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT = 5;
+   */
+  AUTO_COMPACTION_TOKEN_LIMIT = 5,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME = 6;
+   */
+  DISPLAY_NAME = 6,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS = 7;
+   */
+  SUPPORTS_TOOLS = 7,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING = 8;
+   */
+  SUPPORTS_REASONING = 8,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION = 9;
+   */
+  SUPPORTS_VISION = 9,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS = 10;
+   */
+  EFFORT_LEVELS = 10,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT = 11;
+   */
+  DEFAULT_EFFORT = 11,
+
+  /**
+   * @generated from enum value: MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS = 12;
+   */
+  SERVICE_TIERS = 12,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.ModelOverrideClearField.
+ */
+export const ModelOverrideClearFieldSchema: GenEnum<ModelOverrideClearField> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 11);
+
+/**
+ * ModelMemberAction controls whether a matching override rule alters catalog membership visibility.
+ *
+ * @generated from enum memoh.llmrequests.v1.ModelMemberAction
+ */
+export enum ModelMemberAction {
+  /**
+   * @generated from enum value: MODEL_MEMBER_ACTION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MODEL_MEMBER_ACTION_DISABLE = 1;
+   */
+  DISABLE = 1,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.ModelMemberAction.
+ */
+export const ModelMemberActionSchema: GenEnum<ModelMemberAction> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 12);
+
+/**
+ * ModelFieldSource identifies which layer supplied or cleared a projected model metadata field.
+ *
+ * @generated from enum memoh.llmrequests.v1.ModelFieldSource
+ */
+export enum ModelFieldSource {
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_UPSTREAM = 1;
+   */
+  UPSTREAM = 1,
+
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_REFERENCE = 2;
+   */
+  REFERENCE = 2,
+
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_BUILTIN = 3;
+   */
+  BUILTIN = 3,
+
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_OVERRIDE = 4;
+   */
+  OVERRIDE = 4,
+
+  /**
+   * @generated from enum value: MODEL_FIELD_SOURCE_CLEARED = 5;
+   */
+  CLEARED = 5,
+}
+
+/**
+ * Describes the enum memoh.llmrequests.v1.ModelFieldSource.
+ */
+export const ModelFieldSourceSchema: GenEnum<ModelFieldSource> = /*@__PURE__*/
+  enumDesc(file_memoh_llmrequests_v1_types, 13);
 

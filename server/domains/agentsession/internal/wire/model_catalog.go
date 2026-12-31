@@ -31,12 +31,13 @@ const (
 	catalogLimitOutputKey         = "output"
 )
 
-var defaultMetadataPartitions = []string{"openai", "google", "anthropic", "deepseek"}
+var defaultMetadataPartitions = []string{modelsDevVendorOpenAI, modelsDevVendorGoogle, modelsDevVendorAnthropic, modelsDevVendorDeepSeek}
 
 type modelCatalog struct {
 	target    domain.ResolvedTarget
 	remaining int64
 	models    []llm.ModelSpec
+	presence  map[string]domain.EffortPresence
 	indexByID map[string]int
 }
 
@@ -70,6 +71,12 @@ type catalogRows struct {
 	lastID  string
 }
 
+type catalogModelLimits struct {
+	windows []*int64
+	inputs  []*int64
+	outputs []*int64
+}
+
 type catalogCapability struct {
 	Supported *bool `json:"supported"`
 }
@@ -94,17 +101,22 @@ type metadataCatalog struct {
 // Decode them only for the protocols that advertise them.
 type catalogModelFields struct {
 	llm.ModelSpec
-	RawEffort       jsontext.Value `json:"effort"`
-	RawServiceTiers jsontext.Value `json:"service_tiers"`
+	RawEffort                        jsontext.Value `json:"effort"`
+	RawServiceTiers                  jsontext.Value `json:"service_tiers"`
+	RawEffectiveContextWindowPercent jsontext.Value `json:"effective_context_window_percent"`
+	RawAutoCompactionTokenLimit      jsontext.Value `json:"auto_compaction_token_limit"`
 }
 
 // Messages gateways can serve the same data[] catalog as Responses and Chat.
 // Keep native fields authoritative when both representations are present.
 type catalogDataModel struct {
 	catalogModelFields
-	Name                string   `json:"name"`
-	ContextLength       *int64   `json:"context_length"`
-	SupportedParameters []string `json:"supported_parameters"`
+	Name                string         `json:"name"`
+	MaxContextWindow    *int64         `json:"max_context_window"`
+	ContextLength       *int64         `json:"context_length"`
+	RawContext          jsontext.Value `json:"context"`
+	RawWindow           jsontext.Value `json:"window"`
+	SupportedParameters []string       `json:"supported_parameters"`
 	TopProvider         struct {
 		MaxCompletionTokens *int64 `json:"max_completion_tokens"`
 	} `json:"top_provider"`
@@ -116,34 +128,45 @@ type catalogDataModel struct {
 // FetchModelCatalog reads the upstream model list without selecting a model
 // or making an inference request. A successful empty catalog is non-nil.
 func (e *Executor) FetchModelCatalog(parent context.Context, target domain.ResolvedTarget) ([]llm.ModelSpec, error) {
+	upstream, err := e.FetchUpstreamCatalog(parent, target)
+	if err != nil {
+		return nil, err
+	}
+	return upstream.Models, nil
+}
+
+// FetchUpstreamCatalog reads the upstream model list together with raw effort
+// declaration presence captured before protocol normalization and filtering.
+// A successful empty catalog has a non-nil Models slice.
+func (e *Executor) FetchUpstreamCatalog(parent context.Context, target domain.ResolvedTarget) (domain.UpstreamCatalog, error) {
 	if target.Capabilities.Transport != llm.TransportHTTP {
-		return nil, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "provider does not execute over HTTP")
+		return domain.UpstreamCatalog{}, apperr.New(apperr.KindPrecondition, llm.CodeTransportUnsupported, "provider does not execute over HTTP")
 	}
 	if err := e.checkTargetURL(target); err != nil {
-		return nil, err
+		return domain.UpstreamCatalog{}, err
 	}
 	ctx, cancel := context.WithTimeout(parent, e.requestTimeout)
 	defer cancel()
 	baseReq, err := modelCatalogRequest(ctx, target)
 	if err != nil {
-		return nil, err
+		return domain.UpstreamCatalog{}, err
 	}
 	catalog := modelCatalog{
 		target: target, remaining: maxCatalogBytes,
-		models: []llm.ModelSpec{}, indexByID: make(map[string]int),
+		models: []llm.ModelSpec{}, presence: make(map[string]domain.EffortPresence), indexByID: make(map[string]int),
 	}
 	cursors := make(map[string]bool)
 	req := baseReq
 	for range maxCatalogPages {
-		param, cursor, err := e.fetchCatalogPage(parent, req, &catalog)
-		if err != nil {
-			return nil, err
+		param, cursor, pageErr := e.fetchCatalogPage(parent, req, &catalog)
+		if pageErr != nil {
+			return domain.UpstreamCatalog{}, pageErr
 		}
 		if param == "" {
-			return catalog.models, nil
+			return domain.UpstreamCatalog{Models: catalog.models, Presence: catalog.presence}, nil
 		}
 		if len(cursor) > maxCatalogCursorBytes || strings.TrimSpace(cursor) == "" || cursors[cursor] || catalog.containsKey(cursor) {
-			return nil, protocolViolationError(target.Endpoint.Protocol, "invalid or repeated model catalog cursor", false)
+			return domain.UpstreamCatalog{}, protocolViolationError(target.Endpoint.Protocol, "invalid or repeated model catalog cursor", false)
 		}
 		cursors[cursor] = true
 		// Keep the original URL and only the current cursor, even if its parameter changes.
@@ -152,7 +175,7 @@ func (e *Executor) FetchModelCatalog(parent context.Context, target domain.Resol
 		query.Set(param, cursor)
 		req.URL.RawQuery = query.Encode()
 	}
-	return nil, protocolViolationError(target.Endpoint.Protocol, "model catalog page limit exceeded", false)
+	return domain.UpstreamCatalog{}, protocolViolationError(target.Endpoint.Protocol, "model catalog page limit exceeded", false)
 }
 
 func modelCatalogRequest(ctx context.Context, target domain.ResolvedTarget) (*http.Request, error) {
@@ -320,7 +343,7 @@ func (rows *catalogRows) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return err
 }
 
-func (rows *catalogRows) addModel(spec llm.ModelSpec, candidate bool, windows, outputs []*int64) error {
+func (rows *catalogRows) addModel(spec llm.ModelSpec, presence domain.EffortPresence, candidate bool, limits catalogModelLimits) error {
 	id, err := domain.ValidateModelName(spec.ID, "models.id")
 	if err != nil || id == "" {
 		return errors.New("invalid model catalog ID")
@@ -339,18 +362,24 @@ func (rows *catalogRows) addModel(spec llm.ModelSpec, candidate bool, windows, o
 		if spec.DisplayName != "" {
 			spec.DisplayName, _ = domain.ValidateDisplayName(spec.DisplayName)
 		}
-		spec.ContextWindow, spec.MaxOutputTokens = nil, nil
+		spec.ContextWindow, spec.InputTokenLimit, spec.MaxOutputTokens = nil, nil, nil
 		i = len(catalog.models)
 		catalog.indexByID[id] = i
 		catalog.models = append(catalog.models, spec)
+		if presence.LevelsDeclared || presence.DefaultDeclared {
+			catalog.presence[id] = presence
+		}
 	}
 	// Resolve aliases against the retained limits, including those from earlier pages.
 	first := &catalog.models[i]
 	if first.ContextWindow == nil {
-		first.ContextWindow = firstCatalogLimit(windows, first.MaxOutputTokens, nil)
+		first.ContextWindow = firstCatalogLimit(limits.windows, maxCatalogLimit(first.InputTokenLimit, first.MaxOutputTokens), nil)
+	}
+	if first.InputTokenLimit == nil {
+		first.InputTokenLimit = firstCatalogLimit(limits.inputs, nil, first.ContextWindow)
 	}
 	if first.MaxOutputTokens == nil {
-		first.MaxOutputTokens = firstCatalogLimit(outputs, nil, first.ContextWindow)
+		first.MaxOutputTokens = firstCatalogLimit(limits.outputs, nil, first.ContextWindow)
 	}
 	return nil
 }
@@ -362,6 +391,28 @@ func firstCatalogLimit(values []*int64, lower, upper *int64) *int64 {
 		}
 	}
 	return nil
+}
+
+func maxCatalogLimit(a, b *int64) *int64 {
+	switch {
+	case a == nil:
+		return b
+	case b == nil || *a >= *b:
+		return a
+	default:
+		return b
+	}
+}
+
+func optionalPositiveInt64(raw jsontext.Value) *int64 {
+	if len(raw) == 0 || raw.Kind() != '0' {
+		return nil
+	}
+	val, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || val <= 0 {
+		return nil
+	}
+	return new(val)
 }
 
 // FillContextWindows supplements a saved catalog's missing context windows in place.
@@ -463,13 +514,13 @@ func resolveMetadataPartitions(protocol llm.Protocol, source string) []string {
 func primaryMetadataPartition(protocol llm.Protocol) string {
 	switch protocol {
 	case llm.ProtocolResponses, llm.ProtocolChatCompletions:
-		return "openai"
+		return modelsDevVendorOpenAI
 	case llm.ProtocolGeminiInteractions:
-		return "google"
+		return modelsDevVendorGoogle
 	case llm.ProtocolMessages:
-		return "anthropic"
+		return modelsDevVendorAnthropic
 	case llm.ProtocolDeepSeekResponses:
-		return "deepseek"
+		return modelsDevVendorDeepSeek
 	default:
 		return ""
 	}
@@ -917,28 +968,13 @@ func (catalog *modelCatalog) echoesKey(spec llm.ModelSpec) bool {
 
 func (rows *catalogRows) readModel(dec *jsontext.Decoder) error {
 	protocol := rows.catalog.target.Endpoint.Protocol
+	if protocol == llm.ProtocolGeminiInteractions {
+		return rows.readGeminiModel(dec)
+	}
 	var data catalogDataModel
+	var presence domain.EffortPresence
 	var maxInputTokens, maxTokens *int64
 	switch protocol {
-	case llm.ProtocolGeminiInteractions:
-		var m struct {
-			catalogModelFields
-			Name             string   `json:"name"`
-			Label            string   `json:"displayName"`
-			InputTokenLimit  *int64   `json:"inputTokenLimit"`
-			OutputTokenLimit *int64   `json:"outputTokenLimit"`
-			Thinking         *bool    `json:"thinking"`
-			Methods          []string `json:"supportedGenerationMethods"`
-		}
-		if err := json.UnmarshalDecode(dec, &m); err != nil {
-			return err
-		}
-		m.ID = strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
-		m.DisplayName = cmp.Or(m.Label, m.DisplayName)
-		m.SupportsReasoning = cmp.Or(m.Thinking, m.SupportsReasoning)
-		return rows.addModel(m.ModelSpec, isGeminiInteractionCandidate(m.Methods),
-			[]*int64{m.InputTokenLimit, m.ContextWindow},
-			[]*int64{m.OutputTokenLimit, m.MaxOutputTokens})
 	case llm.ProtocolMessages:
 		var m struct {
 			catalogDataModel
@@ -960,34 +996,65 @@ func (rows *catalogRows) readModel(dec *jsontext.Decoder) error {
 		maxInputTokens, maxTokens = m.MaxInputTokens, m.MaxTokens
 	default:
 		var err error
-		data, err = readOpenAIModel(dec, protocol)
+		data, presence, err = readOpenAIModel(dec, protocol)
 		if err != nil {
 			return err
 		}
 		domain.NormalizeModelEffort(protocol, data.Effort)
 	}
-	return rows.addModel(data.spec(), true,
-		[]*int64{maxInputTokens, data.ContextWindow, data.ContextLength},
-		[]*int64{maxTokens, data.MaxOutputTokens, data.TopProvider.MaxCompletionTokens})
+	return rows.addModel(data.spec(), presence, true, catalogModelLimits{
+		windows: []*int64{
+			data.ContextWindow, data.MaxContextWindow, data.ContextLength,
+			optionalPositiveInt64(data.RawContext), optionalPositiveInt64(data.RawWindow),
+		},
+		inputs:  []*int64{maxInputTokens, data.InputTokenLimit},
+		outputs: []*int64{maxTokens, data.MaxOutputTokens, data.TopProvider.MaxCompletionTokens},
+	})
 }
 
-func readOpenAIModel(dec *jsontext.Decoder, protocol llm.Protocol) (catalogDataModel, error) {
+func (rows *catalogRows) readGeminiModel(dec *jsontext.Decoder) error {
+	var m struct {
+		catalogModelFields
+		Name             string   `json:"name"`
+		Label            string   `json:"displayName"`
+		GeminiInputLimit *int64   `json:"inputTokenLimit"`
+		OutputTokenLimit *int64   `json:"outputTokenLimit"`
+		Thinking         *bool    `json:"thinking"`
+		Methods          []string `json:"supportedGenerationMethods"`
+	}
+	if err := json.UnmarshalDecode(dec, &m); err != nil {
+		return err
+	}
+	m.ID = strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+	m.DisplayName = cmp.Or(m.Label, m.DisplayName)
+	m.SupportsReasoning = cmp.Or(m.Thinking, m.SupportsReasoning)
+	return rows.addModel(m.ModelSpec, domain.EffortPresence{}, isGeminiInteractionCandidate(m.Methods), catalogModelLimits{
+		windows: []*int64{m.ContextWindow},
+		inputs:  []*int64{m.GeminiInputLimit, m.InputTokenLimit},
+		outputs: []*int64{m.OutputTokenLimit, m.MaxOutputTokens},
+	})
+}
+
+func readOpenAIModel(dec *jsontext.Decoder, protocol llm.Protocol) (catalogDataModel, domain.EffortPresence, error) {
 	if protocol == llm.ProtocolResponses {
 		return readOpenAIResponsesModel(dec)
 	}
 	var m catalogDataModel
 	if err := json.UnmarshalDecode(dec, &m); err != nil {
-		return catalogDataModel{}, err
+		return catalogDataModel{}, domain.EffortPresence{}, err
 	}
+	var presence domain.EffortPresence
 	if protocol == llm.ProtocolDeepSeekResponses {
-		if err := decodeEmbeddedEffort(m.RawEffort, protocol, &m.Effort); err != nil {
-			return catalogDataModel{}, err
+		var err error
+		presence, err = decodeEmbeddedEffort(m.RawEffort, protocol, &m.Effort)
+		if err != nil {
+			return catalogDataModel{}, domain.EffortPresence{}, err
 		}
 	}
-	return m, nil
+	return m, presence, nil
 }
 
-func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, error) {
+func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, domain.EffortPresence, error) {
 	var m struct {
 		catalogDataModel
 		Slug         string              `json:"slug"`
@@ -1000,47 +1067,62 @@ func readOpenAIResponsesModel(dec *jsontext.Decoder) (catalogDataModel, error) {
 		} `json:"service_tiers"`
 	}
 	if err := json.UnmarshalDecode(dec, &m); err != nil {
-		return catalogDataModel{}, err
+		return catalogDataModel{}, domain.EffortPresence{}, err
 	}
 	m.ID = cmp.Or(m.ID, m.Slug)
+	var presence domain.EffortPresence
 	if m.Levels != nil || m.DefaultLevel != "" {
-		m.Effort = &llm.ModelEffort{DefaultLevel: openAIReasoningLevel(m.DefaultLevel)}
-		for _, preset := range m.Levels {
-			m.Effort.SupportedLevels = append(m.Effort.SupportedLevels, openAIReasoningLevel(preset.Effort))
+		presence = domain.EffortPresence{
+			LevelsDeclared:  m.Levels != nil,
+			DefaultDeclared: strings.TrimSpace(string(m.DefaultLevel)) != "",
 		}
-		// A default can fill in an omitted list, but not an explicitly empty one.
-		if m.Levels == nil && m.DefaultLevel != "" {
+		m.Effort = &llm.ModelEffort{DefaultLevel: openAIReasoningLevel(m.DefaultLevel)}
+		if m.Levels != nil {
+			m.Effort.SupportedLevels = make([]llm.ReasoningEffort, 0, len(m.Levels))
+			for _, preset := range m.Levels {
+				m.Effort.SupportedLevels = append(m.Effort.SupportedLevels, openAIReasoningLevel(preset.Effort))
+			}
+		} else if m.DefaultLevel != "" {
+			// A default can fill in an omitted list, but not an explicitly empty one.
 			m.Effort.SupportedLevels = []llm.ReasoningEffort{m.Effort.DefaultLevel}
 		}
-	} else if err := decodeEmbeddedEffort(m.RawEffort, llm.ProtocolResponses, &m.Effort); err != nil {
-		return catalogDataModel{}, err
+	} else {
+		var err error
+		presence, err = decodeEmbeddedEffort(m.RawEffort, llm.ProtocolResponses, &m.Effort)
+		if err != nil {
+			return catalogDataModel{}, domain.EffortPresence{}, err
+		}
 	}
 	for _, tier := range m.Tiers {
 		if tier.ID.IsExplicit() && !slices.Contains(m.ServiceTiers, tier.ID) {
 			m.ServiceTiers = append(m.ServiceTiers, tier.ID)
 		}
 	}
-	return m.catalogDataModel, nil
+	return m.catalogDataModel, presence, nil
 }
 
-func decodeEmbeddedEffort(raw jsontext.Value, protocol llm.Protocol, dst **llm.ModelEffort) error {
+func decodeEmbeddedEffort(raw jsontext.Value, protocol llm.Protocol, dst **llm.ModelEffort) (domain.EffortPresence, error) {
 	if len(raw) == 0 || raw.Kind() == 'n' {
-		return nil
+		return domain.EffortPresence{}, nil
 	}
 	var probe struct {
 		SupportedLevels jsontext.Value      `json:"supported_levels"`
 		DefaultLevel    llm.ReasoningEffort `json:"default_level"`
 	}
 	if err := json.Unmarshal(raw, &probe); err != nil {
-		return errors.New("invalid model effort")
+		return domain.EffortPresence{}, errors.New("invalid model effort")
+	}
+	presence := domain.EffortPresence{
+		LevelsDeclared:  len(probe.SupportedLevels) > 0,
+		DefaultDeclared: strings.TrimSpace(string(probe.DefaultLevel)) != "",
 	}
 	effort := &llm.ModelEffort{DefaultLevel: probe.DefaultLevel}
 	if len(probe.SupportedLevels) > 0 {
 		if probe.SupportedLevels.Kind() == 'n' {
-			return errors.New("invalid model effort")
+			return domain.EffortPresence{}, errors.New("invalid model effort")
 		}
 		if err := json.Unmarshal(probe.SupportedLevels, &effort.SupportedLevels); err != nil {
-			return errors.New("invalid model effort")
+			return domain.EffortPresence{}, errors.New("invalid model effort")
 		}
 	} else if effort.DefaultLevel != "" {
 		effort.SupportedLevels = []llm.ReasoningEffort{effort.DefaultLevel}
@@ -1052,7 +1134,7 @@ func decodeEmbeddedEffort(raw jsontext.Value, protocol llm.Protocol, dst **llm.M
 		}
 	}
 	*dst = effort
-	return nil
+	return presence, nil
 }
 
 // Persistent is a distinct level, not a request to use the model default.

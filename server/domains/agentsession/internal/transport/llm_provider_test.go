@@ -5,9 +5,11 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 	"uuid"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	llmrequestsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -24,11 +26,13 @@ type providerUpdateStub struct {
 
 type modelSettingsStub struct {
 	llm.Service
-	createIn llm.CreateProviderInput
-	updateIn llm.UpdateProviderInput
-	provider llm.Provider
-	page     llm.ProviderPage
-	catalog  llm.ModelCatalog
+	createIn  llm.CreateProviderInput
+	updateIn  llm.UpdateProviderInput
+	refreshIn llm.RefreshModelCatalogInput
+	provider  llm.Provider
+	page      llm.ProviderPage
+	catalog   llm.ModelCatalog
+	refresh   llm.RefreshModelCatalogResult
 }
 
 func (s *providerUpdateStub) UpdateProvider(_ context.Context, in llm.UpdateProviderInput) (llm.Provider, bool, error) {
@@ -253,8 +257,8 @@ func TestProtocolConfigAndCapabilitiesRoundTrip(t *testing.T) {
 
 func requireInvalidInput(t *testing.T, label string, err error) {
 	t.Helper()
-	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != llm.CodeProviderInvalidInput {
-		t.Fatalf("%s: expected %s, got %v", label, llm.CodeProviderInvalidInput, err)
+	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Kind != apperr.KindInvalidInput || ae.Code != llm.CodeProviderInvalidInput {
+		t.Fatalf("%s: expected KindInvalidInput/%s, got %v", label, llm.CodeProviderInvalidInput, err)
 	}
 }
 
@@ -292,6 +296,11 @@ func (s *modelSettingsStub) ListProviders(context.Context, llm.ListProvidersPara
 
 func (s *modelSettingsStub) ListModels(context.Context, uuid.UUID, llm.ProviderID) (llm.ModelCatalog, error) {
 	return s.catalog, nil
+}
+
+func (s *modelSettingsStub) RefreshModelCatalog(_ context.Context, in llm.RefreshModelCatalogInput) (llm.RefreshModelCatalogResult, error) {
+	s.refreshIn = in
+	return s.refresh, nil
 }
 
 func TestModelSettingsCreateAndUpdatePreserveRawValues(t *testing.T) {
@@ -539,5 +548,632 @@ func TestModelSettingsReadAndCatalogProjection(t *testing.T) {
 	}
 	if acpCatResp.GetAcp() == nil || acpCatResp.GetHttp() != nil {
 		t.Fatalf("GetModelCatalog ACP = %+v", acpCatResp)
+	}
+}
+
+func TestModelSpecAndOverrideRulePresenceAndRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	// ModelSpec preserves all new token/compaction limits and nil vs explicit false booleans across wire round-trip.
+	inSpecs := []*llmrequestsv1.ModelSpec{
+		{
+			Id:                            "gpt-5",
+			DisplayName:                   "GPT-5",
+			ContextWindow:                 new(int64(400000)),
+			InputTokenLimit:               new(int64(272000)),
+			MaxOutputTokens:               new(int64(128000)),
+			EffectiveContextWindowPercent: new(int32(85)),
+			AutoCompactionTokenLimit:      new(int64(220000)),
+			SupportsTools:                 new(false),
+			SupportsReasoning:             new(true),
+			SupportsVision:                nil,
+			Effort: &llmrequestsv1.ModelEffort{
+				SupportedLevels: []string{"low", "high"},
+				DefaultLevel:    "high",
+			},
+			ServiceTiers: []string{"priority"},
+		},
+		{
+			Id:                            "minimal-zero",
+			InputTokenLimit:               new(int64(0)),
+			EffectiveContextWindowPercent: new(int32(0)),
+			AutoCompactionTokenLimit:      new(int64(0)),
+			SupportsTools:                 nil,
+			SupportsReasoning:             new(false),
+			SupportsVision:                new(false),
+		},
+	}
+	domainSpecs, err := fromProtoModelSpecs(inSpecs)
+	if err != nil {
+		t.Fatalf("fromProtoModelSpecs unexpected error: %v", err)
+	}
+	// Mutating caller pointers after conversion must not alias domain specs.
+	*inSpecs[0].InputTokenLimit = 999
+	if domainSpecs[0].InputTokenLimit == nil || *domainSpecs[0].InputTokenLimit != 272000 {
+		t.Fatalf("InputTokenLimit aliased or lost: %v", domainSpecs[0].InputTokenLimit)
+	}
+	if domainSpecs[0].SupportsTools == nil || *domainSpecs[0].SupportsTools != false {
+		t.Fatalf("explicit false SupportsTools lost: %v", domainSpecs[0].SupportsTools)
+	}
+	if domainSpecs[0].SupportsVision != nil {
+		t.Fatalf("omitted SupportsVision became non-nil: %v", *domainSpecs[0].SupportsVision)
+	}
+	if domainSpecs[1].SupportsTools != nil || domainSpecs[1].SupportsReasoning == nil || *domainSpecs[1].SupportsReasoning != false {
+		t.Fatalf("minimal-zero booleans = tools:%v reasoning:%v", domainSpecs[1].SupportsTools, domainSpecs[1].SupportsReasoning)
+	}
+	*inSpecs[0].InputTokenLimit = 272000
+
+	outSpecs := toProtoModelSpecs(domainSpecs)
+	for i := range inSpecs {
+		assertProtoEqual(t, "ModelSpec round-trip", outSpecs[i], inSpecs[i])
+	}
+
+	// ModelOverrideRule round-trips legacy rules, new rules, all 12 clear fields, disable action,
+	// omitted vs explicit empty slices (&[]T{}), explicit false booleans, and explicit empty strings.
+	allClearProto := []llmrequestsv1.ModelOverrideClearField{
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS,
+	}
+	allClearDomain := []llm.ModelOverrideClearField{
+		llm.ModelOverrideClearContextWindow,
+		llm.ModelOverrideClearInputTokenLimit,
+		llm.ModelOverrideClearMaxOutputTokens,
+		llm.ModelOverrideClearEffectiveContextWindowPercent,
+		llm.ModelOverrideClearAutoCompactionTokenLimit,
+		llm.ModelOverrideClearDisplayName,
+		llm.ModelOverrideClearSupportsTools,
+		llm.ModelOverrideClearSupportsReasoning,
+		llm.ModelOverrideClearSupportsVision,
+		llm.ModelOverrideClearEffortLevels,
+		llm.ModelOverrideClearDefaultEffort,
+		llm.ModelOverrideClearServiceTiers,
+	}
+
+	settingsProto := &llmrequestsv1.ModelSettings{
+		ExtraModelIds: []string{"custom/exact*id"},
+		ModelOverrides: []*llmrequestsv1.ModelOverrideRule{
+			{
+				Pattern:         "legacy/*",
+				ContextWindow:   new(int64(128000)),
+				MaxOutputTokens: new(int64(8192)),
+				Effort:          &llmrequestsv1.ModelEffort{SupportedLevels: []string{"low", "high"}, DefaultLevel: "high"},
+				ServiceTiers:    []string{"priority"},
+			},
+			{
+				Pattern: "custom/exact*id",
+				Literal: true,
+				Set: &llmrequestsv1.ModelOverrideSet{
+					ContextWindow:                 new(int64(400000)),
+					InputTokenLimit:               new(int64(272000)),
+					MaxOutputTokens:               new(int64(128000)),
+					EffectiveContextWindowPercent: new(int32(90)),
+					AutoCompactionTokenLimit:      new(int64(200000)),
+					DisplayName:                   new(""),
+					SupportsTools:                 new(false),
+					SupportsReasoning:             new(true),
+					SupportsVision:                nil,
+					EffortLevels:                  &llmrequestsv1.EffortLevels{},
+					DefaultEffort:                 new(""),
+					ServiceTiers:                  &llmrequestsv1.ServiceTierList{},
+				},
+				Clear:  allClearProto,
+				Member: llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_DISABLE,
+			},
+			{
+				Pattern: "omitted-vs-populated",
+				Set: &llmrequestsv1.ModelOverrideSet{
+					EffortLevels:  nil,
+					DefaultEffort: new("medium"),
+					ServiceTiers:  &llmrequestsv1.ServiceTierList{Values: []string{"priority", "flex"}},
+				},
+			},
+			{
+				Pattern: "empty-set",
+				Set:     &llmrequestsv1.ModelOverrideSet{},
+			},
+		},
+	}
+
+	wireBytes, err := proto.Marshal(settingsProto)
+	if err != nil {
+		t.Fatalf("proto.Marshal ModelSettings error: %v", err)
+	}
+	var decodedProto llmrequestsv1.ModelSettings
+	if err = proto.Unmarshal(wireBytes, &decodedProto); err != nil {
+		t.Fatalf("proto.Unmarshal ModelSettings error: %v", err)
+	}
+
+	domainSettings, err := fromProtoModelSettings(&decodedProto)
+	if err != nil {
+		t.Fatalf("fromProtoModelSettings unexpected error: %v", err)
+	}
+	if len(domainSettings.ModelOverrides) != 4 {
+		t.Fatalf("override count = %d, want 4", len(domainSettings.ModelOverrides))
+	}
+
+	legacyRule := domainSettings.ModelOverrides[0]
+	if legacyRule.Literal || legacyRule.Set != nil || len(legacyRule.Clear) != 0 || legacyRule.Member != llm.ModelMemberActionNone {
+		t.Fatalf("legacy rule gained unexpected new fields: %+v", legacyRule)
+	}
+
+	fullRule := domainSettings.ModelOverrides[1]
+	if !fullRule.Literal || fullRule.Member != llm.ModelMemberActionDisable {
+		t.Fatalf("full rule literal/member = (%t, %q), want (true, disable)", fullRule.Literal, fullRule.Member)
+	}
+	if !reflect.DeepEqual(fullRule.Clear, allClearDomain) {
+		t.Fatalf("full rule clear = %#v, want %#v", fullRule.Clear, allClearDomain)
+	}
+	if fullRule.Set == nil {
+		t.Fatal("full rule set is nil")
+	}
+	if fullRule.Set.DisplayName == nil || *fullRule.Set.DisplayName != "" {
+		t.Fatalf("explicit empty DisplayName lost: %v", fullRule.Set.DisplayName)
+	}
+	if fullRule.Set.SupportsTools == nil || *fullRule.Set.SupportsTools != false {
+		t.Fatalf("explicit false SupportsTools lost: %v", fullRule.Set.SupportsTools)
+	}
+	if fullRule.Set.SupportsReasoning == nil || *fullRule.Set.SupportsReasoning != true {
+		t.Fatalf("explicit true SupportsReasoning lost: %v", fullRule.Set.SupportsReasoning)
+	}
+	if fullRule.Set.SupportsVision != nil {
+		t.Fatalf("omitted SupportsVision became non-nil: %v", *fullRule.Set.SupportsVision)
+	}
+	if fullRule.Set.EffortLevels == nil || *fullRule.Set.EffortLevels == nil || len(*fullRule.Set.EffortLevels) != 0 {
+		t.Fatalf("explicit empty EffortLevels = %#v, want &[]ReasoningEffort{}", fullRule.Set.EffortLevels)
+	}
+	if fullRule.Set.DefaultEffort == nil || *fullRule.Set.DefaultEffort != "" {
+		t.Fatalf("explicit empty DefaultEffort lost: %v", fullRule.Set.DefaultEffort)
+	}
+	if fullRule.Set.ServiceTiers == nil || *fullRule.Set.ServiceTiers == nil || len(*fullRule.Set.ServiceTiers) != 0 {
+		t.Fatalf("explicit empty ServiceTiers = %#v, want &[]ServiceTier{}", fullRule.Set.ServiceTiers)
+	}
+
+	omittedRule := domainSettings.ModelOverrides[2]
+	if omittedRule.Set == nil || omittedRule.Set.EffortLevels != nil {
+		t.Fatalf("omitted EffortLevels = %#v, want nil", omittedRule.Set)
+	}
+	if omittedRule.Set.ServiceTiers == nil || !reflect.DeepEqual(*omittedRule.Set.ServiceTiers, []llm.ServiceTier{"priority", "flex"}) {
+		t.Fatalf("populated ServiceTiers = %#v", omittedRule.Set.ServiceTiers)
+	}
+
+	emptySetRule := domainSettings.ModelOverrides[3]
+	if emptySetRule.Set == nil {
+		t.Fatal("non-nil empty ModelOverrideSet became nil")
+	}
+
+	roundTrippedProto := toProtoModelSettings(domainSettings)
+	roundTrippedBytes, err := proto.Marshal(roundTrippedProto)
+	if err != nil {
+		t.Fatalf("proto.Marshal round-tripped settings error: %v", err)
+	}
+	var finalProto llmrequestsv1.ModelSettings
+	if err = proto.Unmarshal(roundTrippedBytes, &finalProto); err != nil {
+		t.Fatalf("proto.Unmarshal round-tripped settings error: %v", err)
+	}
+	assertProtoEqual(t, "ModelSettings wire round-trip", &finalProto, settingsProto)
+	if finalProto.GetModelOverrides()[1].GetSet().GetEffortLevels() == nil {
+		t.Fatal("wire round-trip dropped empty EffortLevels presence")
+	}
+	if finalProto.GetModelOverrides()[1].GetSet().GetServiceTiers() == nil {
+		t.Fatal("wire round-trip dropped empty ServiceTierList presence")
+	}
+	if finalProto.GetModelOverrides()[2].GetSet().GetEffortLevels() != nil {
+		t.Fatal("wire round-trip synthesized omitted EffortLevels")
+	}
+}
+
+func TestCatalogStateProjectionAndNullVsEmptyCatalog(t *testing.T) {
+	t.Parallel()
+	tenant, pid := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersRead)
+	createdAt := time.Date(2026, 12, 31, 10, 20, 30, 123456000, time.UTC)
+	updatedAt := time.Date(2026, 12, 31, 11, 22, 33, 654321000, time.FixedZone("UTC+8", 8*3600))
+
+	// Null catalog (open) vs empty authoritative catalog (empty) on Provider view and CatalogState mapping.
+	openProv := toProtoProvider(llm.Provider{
+		ID: pid, TenantID: tenant, Config: llm.ResponsesConfig{},
+		Models: nil, CatalogState: llm.CatalogManagementLegacy,
+		CreatedAt: createdAt, UpdatedAt: updatedAt,
+	})
+	if openProv.GetHasModelCatalog() || openProv.GetCatalogState() != llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LEGACY {
+		t.Fatalf("openProv catalog flags = (has=%t, state=%v)", openProv.GetHasModelCatalog(), openProv.GetCatalogState())
+	}
+	if got := openProv.GetUpdatedAt().AsTime(); !got.Equal(updatedAt) || got.Nanosecond() != 654321000 {
+		t.Fatalf("openProv UpdatedAt = %v (ns=%d), want %v (ns=654321000)", got, got.Nanosecond(), updatedAt)
+	}
+
+	emptyProv := toProtoProvider(llm.Provider{
+		ID: pid, TenantID: tenant, Config: llm.ResponsesConfig{},
+		Models: []llm.ModelSpec{}, CatalogState: llm.CatalogManagementLayered,
+	})
+	if !emptyProv.GetHasModelCatalog() || len(emptyProv.GetModels()) != 0 || emptyProv.GetCatalogState() != llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LAYERED {
+		t.Fatalf("emptyProv = (has=%t, models=%d, state=%v)", emptyProv.GetHasModelCatalog(), len(emptyProv.GetModels()), emptyProv.GetCatalogState())
+	}
+
+	acpProv := toProtoProvider(llm.Provider{
+		ID: pid, TenantID: tenant, Config: llm.ACPConfig{EnvironmentID: "wks_1", Command: "agent"},
+	})
+	if acpProv.GetHasModelCatalog() || acpProv.GetCatalogState() != llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_UNSPECIFIED {
+		t.Fatalf("acpProv = (has=%t, state=%v)", acpProv.GetHasModelCatalog(), acpProv.GetCatalogState())
+	}
+
+	// GetModelCatalog distinguishes null catalog (open) from empty authoritative catalog (empty),
+	// and maps Projection admission, management_state, known_models, and all provenance sources.
+	svc := &modelSettingsStub{
+		catalog: llm.HTTPModelCatalog{
+			DefaultModel: "gpt-5",
+			Models:       nil,
+			Projection: &llm.CatalogProjectionInfo{
+				Admission:       llm.CatalogAdmissionOpen,
+				ManagementState: llm.CatalogManagementLayered,
+				KnownModels: []llm.ModelSpec{
+					{
+						ID:              "gpt-5",
+						ContextWindow:   new(int64(400000)),
+						InputTokenLimit: new(int64(272000)),
+						SupportsTools:   new(false),
+					},
+				},
+				Provenance: []llm.ModelFieldProvenance{
+					{
+						ModelID: "gpt-5",
+						Fields: map[string]llm.ModelFieldSource{
+							"context_window":    llm.ModelFieldSourceUpstream,
+							"input_token_limit": llm.ModelFieldSourceReference,
+							"max_output_tokens": llm.ModelFieldSourceBuiltin,
+							"supports_tools":    llm.ModelFieldSourceOverride,
+							"service_tiers":     llm.ModelFieldSourceCleared,
+						},
+					},
+				},
+			},
+		},
+	}
+	h := NewHandler(svc)
+	openCatResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog open error: %v", err)
+	}
+	if openCatResp.GetHttp().GetCatalog() != nil {
+		t.Fatalf("open catalog synthesized non-nil catalog: %+v", openCatResp.GetHttp().GetCatalog())
+	}
+	wantOpenProj := &llmrequestsv1.CatalogProjectionInfo{
+		Admission:       llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN,
+		ManagementState: llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LAYERED,
+		KnownModels: []*llmrequestsv1.ModelSpec{
+			{
+				Id:              "gpt-5",
+				ContextWindow:   new(int64(400000)),
+				InputTokenLimit: new(int64(272000)),
+				SupportsTools:   new(false),
+			},
+		},
+		Provenance: []*llmrequestsv1.ModelFieldProvenance{
+			{
+				ModelId: "gpt-5",
+				Fields: map[string]llmrequestsv1.ModelFieldSource{
+					"context_window":    llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_UPSTREAM,
+					"input_token_limit": llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_REFERENCE,
+					"max_output_tokens": llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_BUILTIN,
+					"supports_tools":    llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_OVERRIDE,
+					"service_tiers":     llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_CLEARED,
+				},
+			},
+		},
+	}
+	assertProtoEqual(t, "open catalog projection", openCatResp.GetHttp().GetProjection(), wantOpenProj)
+
+	// Authoritative empty catalog sets non-nil empty ModelCatalog and EMPTY projection admission.
+	svc.catalog = llm.HTTPModelCatalog{
+		Models: []llm.ModelSpec{},
+		Projection: &llm.CatalogProjectionInfo{
+			Admission:       llm.CatalogAdmissionEmpty,
+			ManagementState: llm.CatalogManagementLayered,
+		},
+	}
+	emptyCatResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog empty error: %v", err)
+	}
+	if emptyCatResp.GetHttp().GetCatalog() == nil || len(emptyCatResp.GetHttp().GetCatalog().GetModels()) != 0 {
+		t.Fatalf("empty authoritative catalog = %+v, want non-nil empty ModelCatalog", emptyCatResp.GetHttp().GetCatalog())
+	}
+	if emptyCatResp.GetHttp().GetProjection().GetAdmission() != llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_EMPTY {
+		t.Fatalf("empty catalog admission = %v, want EMPTY", emptyCatResp.GetHttp().GetProjection().GetAdmission())
+	}
+
+	// Restricted catalog with legacy management state maps RESTRICTED + LEGACY.
+	svc.catalog = llm.HTTPModelCatalog{
+		Models: []llm.ModelSpec{{ID: "gpt-5"}},
+		Projection: &llm.CatalogProjectionInfo{
+			Admission:       llm.CatalogAdmissionRestricted,
+			ManagementState: llm.CatalogManagementLegacy,
+		},
+	}
+	restrictedResp, err := h.GetModelCatalog(ctx, &llmrequestsv1.GetModelCatalogRequest{ProviderId: pid.String()})
+	if err != nil {
+		t.Fatalf("GetModelCatalog restricted error: %v", err)
+	}
+	if restrictedResp.GetHttp().GetProjection().GetAdmission() != llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED ||
+		restrictedResp.GetHttp().GetProjection().GetManagementState() != llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LEGACY {
+		t.Fatalf("restricted projection = %+v", restrictedResp.GetHttp().GetProjection())
+	}
+}
+
+func TestUpdateAndRefreshCatalogFieldsTimestampsAndEnumFailClosed(t *testing.T) {
+	t.Parallel()
+	tenant, pid := uuid.NewV7(), llm.NewProviderID()
+	ctx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermProvidersWrite)
+	microTime := time.Date(2026, 12, 31, 14, 25, 36, 987654000, time.UTC)
+	microTimeOffset := microTime.In(time.FixedZone("UTC+8", 8*3600))
+
+	// UpdateProvider maps ExpectedUpdatedAt with microsecond fidelity and CatalogAdmission changes.
+	for _, tc := range []struct {
+		protoMode llmrequestsv1.CatalogAdmissionMode
+		wantMode  llm.CatalogAdmissionMode
+	}{
+		{llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN, llm.CatalogAdmissionOpen},
+		{llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_EMPTY, llm.CatalogAdmissionEmpty},
+		{llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED, llm.CatalogAdmissionRestricted},
+	} {
+		in, err := buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{
+			ProviderId:        pid.String(),
+			ExpectedUpdatedAt: timestamppb.New(microTimeOffset),
+			CatalogAdmission:  &llmrequestsv1.CatalogAdmissionChange{Mode: tc.protoMode},
+		})
+		if err != nil {
+			t.Fatalf("buildUpdateProviderInput(%v) unexpected error: %v", tc.protoMode, err)
+		}
+		if in.ExpectedUpdatedAt == nil || !in.ExpectedUpdatedAt.Equal(microTime) || in.ExpectedUpdatedAt.Nanosecond() != 987654000 || in.ExpectedUpdatedAt.Location() != time.UTC {
+			t.Fatalf("ExpectedUpdatedAt = %v, want %v UTC with microseconds", in.ExpectedUpdatedAt, microTime)
+		}
+		if in.CatalogAdmission == nil || *in.CatalogAdmission != tc.wantMode {
+			t.Fatalf("CatalogAdmission = %v, want %q", in.CatalogAdmission, tc.wantMode)
+		}
+	}
+
+	// Omitted ExpectedUpdatedAt and CatalogAdmission remain nil.
+	omittedUpdate, err := buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{ProviderId: pid.String()})
+	if err != nil || omittedUpdate.ExpectedUpdatedAt != nil || omittedUpdate.CatalogAdmission != nil {
+		t.Fatalf("omitted update concurrency/admission = (%+v, %v)", omittedUpdate, err)
+	}
+
+	// RefreshModelCatalog maps operation, microsecond expected_updated_at, confirmation, preview, and status.
+	previewTime := time.Date(2026, 12, 31, 16, 40, 50, 246810000, time.FixedZone("UTC-5", -5*3600))
+	svc := &modelSettingsStub{
+		refresh: llm.RefreshModelCatalogResult{
+			Provider: llm.Provider{
+				ID:           pid,
+				TenantID:     tenant,
+				Config:       llm.ResponsesConfig{DefaultModel: "gpt-5"},
+				CatalogState: llm.CatalogManagementLayered,
+				UpdatedAt:    microTime,
+			},
+			FilledContextWindows: 2,
+			Status:               llm.CatalogRefreshStatusPreviewReady,
+			Preview: &llm.CatalogTakeoverPreview{
+				PreviewToken:         "tok_preview_1",
+				ExpectedUpdatedAt:    previewTime,
+				RemovedModelIDs:      []string{"legacy-a"},
+				AddedModelIDs:        []string{"gpt-5"},
+				ChangedModelIDs:      []string{"gpt-4.1"},
+				LegacyManualModelIDs: []string{"manual-x"},
+				DefaultModelChanged:  true,
+			},
+		},
+	}
+	h := NewHandler(svc)
+	refreshResp, err := h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+		ProviderId:        pid.String(),
+		ModelsDevSource:   "openai",
+		Operation:         llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER,
+		ExpectedUpdatedAt: timestamppb.New(microTimeOffset),
+		Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{
+			PreviewToken:  "tok_preview_1",
+			ExtraModelIds: []string{"manual-x"},
+			ModelOverrides: []*llmrequestsv1.ModelOverrideRule{
+				{
+					Pattern: "manual-x",
+					Literal: true,
+					Set: &llmrequestsv1.ModelOverrideSet{
+						InputTokenLimit: new(int64(128000)),
+						EffortLevels:    &llmrequestsv1.EffortLevels{},
+					},
+					Clear:  []llmrequestsv1.ModelOverrideClearField{llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS},
+					Member: llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_DISABLE,
+				},
+			},
+			AdmissionMode: llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED,
+		},
+	})
+	if err != nil {
+		t.Fatalf("RefreshModelCatalog unexpected error: %v", err)
+	}
+	if svc.refreshIn.Operation != llm.CatalogRefreshOperationConfirmTakeover {
+		t.Fatalf("RefreshModelCatalog operation = %q, want confirm_takeover", svc.refreshIn.Operation)
+	}
+	if svc.refreshIn.ExpectedUpdatedAt == nil || !svc.refreshIn.ExpectedUpdatedAt.Equal(microTime) || svc.refreshIn.ExpectedUpdatedAt.Nanosecond() != 987654000 {
+		t.Fatalf("RefreshModelCatalog ExpectedUpdatedAt = %v, want %v", svc.refreshIn.ExpectedUpdatedAt, microTime)
+	}
+	if svc.refreshIn.Confirmation == nil || svc.refreshIn.Confirmation.PreviewToken != "tok_preview_1" ||
+		svc.refreshIn.Confirmation.AdmissionMode != llm.CatalogAdmissionRestricted ||
+		len(svc.refreshIn.Confirmation.ModelOverrides) != 1 ||
+		svc.refreshIn.Confirmation.ModelOverrides[0].Set == nil ||
+		svc.refreshIn.Confirmation.ModelOverrides[0].Set.EffortLevels == nil ||
+		*svc.refreshIn.Confirmation.ModelOverrides[0].Set.EffortLevels == nil ||
+		len(*svc.refreshIn.Confirmation.ModelOverrides[0].Set.EffortLevels) != 0 {
+		t.Fatalf("RefreshModelCatalog Confirmation = %#v", svc.refreshIn.Confirmation)
+	}
+	if refreshResp.GetStatus() != llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_PREVIEW_READY {
+		t.Fatalf("RefreshModelCatalog status = %v, want PREVIEW_READY", refreshResp.GetStatus())
+	}
+	if refreshResp.GetProvider().GetCatalogState() != llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LAYERED {
+		t.Fatalf("RefreshModelCatalog provider catalog_state = %v, want LAYERED", refreshResp.GetProvider().GetCatalogState())
+	}
+	wantPreview := &llmrequestsv1.CatalogTakeoverPreview{
+		PreviewToken:         "tok_preview_1",
+		ExpectedUpdatedAt:    timestamppb.New(previewTime.UTC()),
+		RemovedModelIds:      []string{"legacy-a"},
+		AddedModelIds:        []string{"gpt-5"},
+		ChangedModelIds:      []string{"gpt-4.1"},
+		LegacyManualModelIds: []string{"manual-x"},
+		DefaultModelChanged:  true,
+	}
+	assertProtoEqual(t, "RefreshModelCatalog preview", refreshResp.GetPreview(), wantPreview)
+	if got := refreshResp.GetPreview().GetExpectedUpdatedAt().AsTime(); !got.Equal(previewTime) || got.Nanosecond() != 246810000 {
+		t.Fatalf("preview ExpectedUpdatedAt = %v (ns=%d), want %v (ns=246810000)", got, got.Nanosecond(), previewTime)
+	}
+
+	// All CatalogRefreshOperation and CatalogRefreshStatus enum values map cleanly.
+	for _, tc := range []struct {
+		in   llmrequestsv1.CatalogRefreshOperation
+		want llm.CatalogRefreshOperation
+	}{
+		{llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_UNSPECIFIED, llm.CatalogRefreshOperationUnspecified},
+		{llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_DISCOVER, llm.CatalogRefreshOperationDiscover},
+		{llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_SUPPLEMENT, llm.CatalogRefreshOperationSupplement},
+		{llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER, llm.CatalogRefreshOperationPreviewTakeover},
+		{llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER, llm.CatalogRefreshOperationConfirmTakeover},
+	} {
+		got, opErr := fromProtoCatalogRefreshOperation(tc.in)
+		if opErr != nil || got != tc.want {
+			t.Fatalf("fromProtoCatalogRefreshOperation(%v) = (%q, %v), want %q", tc.in, got, opErr, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   llm.CatalogRefreshStatus
+		want llmrequestsv1.CatalogRefreshStatus
+	}{
+		{llm.CatalogRefreshStatusUnspecified, llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_UNSPECIFIED},
+		{llm.CatalogRefreshStatusApplied, llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_APPLIED},
+		{llm.CatalogRefreshStatusTakeoverRequired, llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED},
+		{llm.CatalogRefreshStatusPreviewReady, llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_PREVIEW_READY},
+	} {
+		if got := toProtoCatalogRefreshStatus(tc.in); got != tc.want {
+			t.Fatalf("toProtoCatalogRefreshStatus(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+
+	// Confirmation allows omitted AdmissionMode (UNSPECIFIED -> "") and zero preview timestamp stays nil.
+	svc.refresh.Preview = &llm.CatalogTakeoverPreview{PreviewToken: "tok_zero_ts"}
+	zeroTSResp, err := h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+		ProviderId: pid.String(),
+		Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{
+			PreviewToken:  "tok_zero_ts",
+			AdmissionMode: llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED,
+		},
+	})
+	if err != nil {
+		t.Fatalf("RefreshModelCatalog confirmation unspecified admission error: %v", err)
+	}
+	if svc.refreshIn.Confirmation == nil || svc.refreshIn.Confirmation.AdmissionMode != "" {
+		t.Fatalf("confirmation unspecified admission = %#v, want empty", svc.refreshIn.Confirmation)
+	}
+	if zeroTSResp.GetPreview().GetExpectedUpdatedAt() != nil {
+		t.Fatalf("zero ExpectedUpdatedAt synthesized timestamp: %v", zeroTSResp.GetPreview().GetExpectedUpdatedAt())
+	}
+
+	// Fail closed with InvalidArgument on every unknown enum, unspecified required enum, nil rule, and invalid timestamp.
+	for _, badClear := range []llmrequestsv1.ModelOverrideClearField{
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED,
+		llmrequestsv1.ModelOverrideClearField(13),
+		llmrequestsv1.ModelOverrideClearField(99),
+		llmrequestsv1.ModelOverrideClearField(-1),
+	} {
+		badSettings := &llmrequestsv1.ModelSettings{
+			ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{Pattern: "m1", Clear: []llmrequestsv1.ModelOverrideClearField{badClear}}},
+		}
+		_, err = fromProtoModelSettings(badSettings)
+		requireInvalidInput(t, "bad clear field in model_settings", err)
+		_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+			ProviderId: pid.String(),
+			Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{
+				ModelOverrides: badSettings.GetModelOverrides(),
+			},
+		})
+		requireInvalidInput(t, "bad clear field in confirmation", err)
+	}
+	for _, badMember := range []llmrequestsv1.ModelMemberAction{
+		llmrequestsv1.ModelMemberAction(2),
+		llmrequestsv1.ModelMemberAction(99),
+		llmrequestsv1.ModelMemberAction(-1),
+	} {
+		_, err = fromProtoModelSettings(&llmrequestsv1.ModelSettings{
+			ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{Pattern: "m1", Member: badMember}},
+		})
+		requireInvalidInput(t, "bad member action in model_settings", err)
+		_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+			ProviderId: pid.String(),
+			Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{
+				ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{Pattern: "m1", Member: badMember}},
+			},
+		})
+		requireInvalidInput(t, "bad member action in confirmation", err)
+	}
+	for _, badAdmission := range []llmrequestsv1.CatalogAdmissionMode{
+		llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED,
+		llmrequestsv1.CatalogAdmissionMode(4),
+		llmrequestsv1.CatalogAdmissionMode(99),
+		llmrequestsv1.CatalogAdmissionMode(-1),
+	} {
+		_, err = buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{
+			ProviderId:       pid.String(),
+			CatalogAdmission: &llmrequestsv1.CatalogAdmissionChange{Mode: badAdmission},
+		})
+		requireInvalidInput(t, "bad update catalog_admission", err)
+	}
+	for _, badConfirmAdmission := range []llmrequestsv1.CatalogAdmissionMode{
+		llmrequestsv1.CatalogAdmissionMode(4),
+		llmrequestsv1.CatalogAdmissionMode(99),
+		llmrequestsv1.CatalogAdmissionMode(-1),
+	} {
+		_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+			ProviderId:   pid.String(),
+			Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{AdmissionMode: badConfirmAdmission},
+		})
+		requireInvalidInput(t, "bad confirmation admission_mode", err)
+	}
+	for _, badOp := range []llmrequestsv1.CatalogRefreshOperation{
+		llmrequestsv1.CatalogRefreshOperation(5),
+		llmrequestsv1.CatalogRefreshOperation(99),
+		llmrequestsv1.CatalogRefreshOperation(-1),
+	} {
+		_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+			ProviderId: pid.String(),
+			Operation:  badOp,
+		})
+		requireInvalidInput(t, "bad refresh operation", err)
+	}
+	_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+		ProviderId: pid.String(),
+		Confirmation: &llmrequestsv1.CatalogTakeoverConfirmation{
+			ModelOverrides: []*llmrequestsv1.ModelOverrideRule{nil},
+		},
+	})
+	requireInvalidInput(t, "nil rule in confirmation", err)
+	for _, badTS := range []*timestamppb.Timestamp{
+		{Seconds: 100, Nanos: 1_000_000_000},
+		{Seconds: 100, Nanos: -1},
+	} {
+		_, err = buildUpdateProviderInput(tenant, &llmrequestsv1.UpdateProviderRequest{
+			ProviderId:        pid.String(),
+			ExpectedUpdatedAt: badTS,
+		})
+		requireInvalidInput(t, "invalid update expected_updated_at", err)
+		_, err = h.RefreshModelCatalog(ctx, &llmrequestsv1.RefreshModelCatalogRequest{
+			ProviderId:        pid.String(),
+			ExpectedUpdatedAt: badTS,
+		})
+		requireInvalidInput(t, "invalid refresh expected_updated_at", err)
 	}
 }

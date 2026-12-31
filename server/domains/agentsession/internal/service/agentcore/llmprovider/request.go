@@ -320,8 +320,11 @@ func (s *step) replayRejected(ctx context.Context) error {
 // for a retry. No database transaction spans the outbound call.
 func (s *step) dispatch(ctx context.Context, model llm.BoundModel, req llm.StreamRequest, out *output, check func(context.Context) error) (llm.StreamResult, error) {
 	profile := model.Profile()
-	if err := domain.ValidateContextWindowEligible(profile.Model); err != nil {
+	if err := validateExecutionModelBudget(profile.Model); err != nil {
 		return llm.StreamResult{}, err
+	}
+	if s.profile.Protocol != "" && !SameExecutionModel(s.profile.Model, profile.Model) {
+		return llm.StreamResult{}, apperr.New(apperr.KindPrecondition, public.CodeInvalidInput, "resolved provider endpoint or capabilities changed during step")
 	}
 	if err := client.EnforceStreamModelCapabilities(profile.Protocol, profile.Model, &req); err != nil {
 		return llm.StreamResult{}, err

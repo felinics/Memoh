@@ -241,9 +241,15 @@ func TestLLMProvidersPGSecurityRLSConnectRPCAndKeyRotation(t *testing.T) {
 		t.Fatalf("small default model should be eligible for execution without metering: (%+v, %v)", boundSmall, bindErr)
 	}
 	model := pA.GetModels()[0]
-	model.ContextWindow = new(int64(256000))
 	if _, err = cli.UpdateProvider(ctxA, &llmrequestsv1.UpdateProviderRequest{
-		ProviderId: pA.GetId(), ModelCatalog: &llmrequestsv1.ModelCatalog{Models: []*llmrequestsv1.ModelSpec{model}},
+		ProviderId: pA.GetId(),
+		ModelSettings: &llmrequestsv1.ModelSettings{
+			ModelOverrides: []*llmrequestsv1.ModelOverrideRule{{
+				Pattern: model.GetId(),
+				Literal: true,
+				Set:     &llmrequestsv1.ModelOverrideSet{ContextWindow: new(int64(256000))},
+			}},
+		},
 	}); err != nil {
 		t.Fatalf("update execution window: %v", err)
 	}
@@ -747,8 +753,10 @@ func verifyPolymorphicACPAndKeylessProviders(
 	}
 	// Clear the model catalog explicitly.
 	if _, err := cli.UpdateProvider(ctx, &llmrequestsv1.UpdateProviderRequest{
-		ProviderId:   keylessResp.GetProvider().GetId(),
-		ModelCatalog: &llmrequestsv1.ModelCatalog{},
+		ProviderId: keylessResp.GetProvider().GetId(),
+		CatalogAdmission: &llmrequestsv1.CatalogAdmissionChange{
+			Mode: llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN,
+		},
 	}); err != nil {
 		t.Fatalf("UpdateProvider(clear catalog): %v", err)
 	}
@@ -861,11 +869,11 @@ func (tr *proxyCatalogTransport) RoundTrip(req *http.Request) (*http.Response, e
 			return nil, errors.New("discovery unavailable")
 		}
 		body = `{"data":[{"id":"gemini-4-neon"}]}`
-	case "https://models.dev/api.json":
+	case "https://models.dev/experimental/v2.0/api.json":
 		if tr.offline {
 			return nil, context.DeadlineExceeded
 		}
-		body = `{"google":{"models":{"gemini-4-neon":{"limit":{"input":1000000,"output":65536},"reasoning_options":[{"type":"effort","values":["low","medium","high"]}]}}}}`
+		body = `{"openai":{"models":{}},"deepseek":{"models":{}},"anthropic":{"models":{}},"google":{"models":{"gemini-4-neon":{"limit":{"context":1000000,"output":65536},"capabilities":{"reasoning":{"supported":true,"effort":["low","medium","high"],"default":{"type":"effort","value":"medium"}}}}}}}`
 	default:
 		return nil, errors.New("unexpected catalog request")
 	}
@@ -913,8 +921,9 @@ func verifyProxyCatalog(t *testing.T, pool *db.Pool, tenant uuid.UUID) {
 	for i, id := range []string{"gemini-4-neon", "custom"} {
 		row := httpCatalog.Models[i]
 		bound, bindErr := svc.BindModel(ctx, tenant, p.ID, id)
-		if bindErr != nil || row.ID != id || row.Effort == nil || row.ContextWindow == nil ||
-			*row.ContextWindow != []int64{1000000, 500000}[i] || row.Effort.DefaultLevel != []llm.ReasoningEffort{"medium", "high"}[i] ||
+		effortOK := (i == 0 && row.Effort == nil) || (i == 1 && row.Effort != nil && row.Effort.DefaultLevel == "high")
+		if bindErr != nil || row.ID != id || !effortOK || row.ContextWindow == nil ||
+			*row.ContextWindow != []int64{1000000, 500000}[i] ||
 			row.MaxOutputTokens == nil || *row.MaxOutputTokens != 8192 || !reflect.DeepEqual(row, bound.Profile().Model) {
 			t.Fatalf("selection and execution for %q: %+v %v", id, row, bindErr)
 		}
@@ -994,8 +1003,14 @@ func verifyStoredProviderOperations(t *testing.T, appPool *db.Pool, superConn *p
 	if err != nil || boundUncatalogued.Profile().Model.ID != "gpt-5" || counts.resolutions != 1 {
 		t.Fatalf("missing catalog should allow default_model execution: (%+v, %v), reads=%d", boundUncatalogued, err, counts.resolutions)
 	}
-	models := []llm.ModelSpec{{ID: "gpt-5", ContextWindow: new(int64(256000))}}
-	if _, _, err = providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenantID, ProviderID: p.ID, Models: &models}); err != nil || counts.updates != 1 {
+	settings := llm.ModelSettings{
+		ModelOverrides: []llm.ModelOverrideRule{{
+			Pattern: "gpt-5",
+			Literal: true,
+			Set:     &llm.ModelOverrideSet{ContextWindow: new(int64(256000))},
+		}},
+	}
+	if _, _, err = providers.UpdateProvider(ctx, llm.UpdateProviderInput{TenantID: tenantID, ProviderID: p.ID, ModelSettings: &settings}); err != nil || counts.updates != 1 {
 		t.Fatalf("supply eligible catalog: %v, writes=%d", err, counts.updates)
 	}
 	counts.resolutions, counts.updates = 0, 0

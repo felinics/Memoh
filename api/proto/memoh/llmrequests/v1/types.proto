@@ -70,6 +70,71 @@ enum CompactionStrategyMode {
   COMPACTION_STRATEGY_MODE_DISABLED = 4;
 }
 
+// CatalogAdmissionMode describes how an HTTP provider admits model IDs.
+enum CatalogAdmissionMode {
+  CATALOG_ADMISSION_MODE_UNSPECIFIED = 0;
+  CATALOG_ADMISSION_MODE_OPEN = 1;
+  CATALOG_ADMISSION_MODE_EMPTY = 2;
+  CATALOG_ADMISSION_MODE_RESTRICTED = 3;
+}
+
+// CatalogManagementState identifies whether a provider uses legacy or layered catalog management.
+enum CatalogManagementState {
+  CATALOG_MANAGEMENT_STATE_UNSPECIFIED = 0;
+  CATALOG_MANAGEMENT_STATE_LEGACY = 1;
+  CATALOG_MANAGEMENT_STATE_LAYERED = 2;
+}
+
+// CatalogRefreshOperation selects the catalog refresh workflow executed by RefreshModelCatalog.
+enum CatalogRefreshOperation {
+  CATALOG_REFRESH_OPERATION_UNSPECIFIED = 0;
+  CATALOG_REFRESH_OPERATION_DISCOVER = 1;
+  CATALOG_REFRESH_OPERATION_SUPPLEMENT = 2;
+  CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER = 3;
+  CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER = 4;
+}
+
+// CatalogRefreshStatus classifies the outcome of RefreshModelCatalog.
+enum CatalogRefreshStatus {
+  CATALOG_REFRESH_STATUS_UNSPECIFIED = 0;
+  CATALOG_REFRESH_STATUS_APPLIED = 1;
+  CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED = 2;
+  CATALOG_REFRESH_STATUS_PREVIEW_READY = 3;
+}
+
+// ModelOverrideClearField identifies one model metadata field explicitly cleared by an override rule.
+enum ModelOverrideClearField {
+  MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED = 0;
+  MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW = 1;
+  MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT = 2;
+  MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS = 3;
+  MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT = 4;
+  MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT = 5;
+  MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME = 6;
+  MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS = 7;
+  MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING = 8;
+  MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION = 9;
+  MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS = 10;
+  MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT = 11;
+  MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS = 12;
+}
+
+// ModelMemberAction controls whether a matching override rule alters catalog membership visibility.
+enum ModelMemberAction {
+  MODEL_MEMBER_ACTION_UNSPECIFIED = 0;
+  MODEL_MEMBER_ACTION_DISABLE = 1;
+}
+
+// ModelFieldSource identifies which layer supplied or cleared a projected model metadata field.
+enum ModelFieldSource {
+  MODEL_FIELD_SOURCE_UNSPECIFIED = 0;
+  MODEL_FIELD_SOURCE_UPSTREAM = 1;
+  MODEL_FIELD_SOURCE_REFERENCE = 2;
+  MODEL_FIELD_SOURCE_BUILTIN = 3;
+  MODEL_FIELD_SOURCE_OVERRIDE = 4;
+  MODEL_FIELD_SOURCE_CLEARED = 5;
+}
+
 // CompactionStrategy configures provider-level default compaction behavior.
 message CompactionStrategy {
   CompactionStrategyMode mode = 1;
@@ -223,15 +288,49 @@ message ModelEffort {
   string default_level = 2;
 }
 
-// ModelOverrideRule changes only supplied fields, never catalog membership.
+// EffortLevels wraps a list of reasoning effort levels so presence distinguishes omitted from empty.
+message EffortLevels {
+  repeated string values = 1;
+}
+
+// ServiceTierList wraps a list of service tier IDs so presence distinguishes omitted from empty.
+message ServiceTierList {
+  repeated string values = 1;
+}
+
+// ModelOverrideSet specifies explicit metadata field replacements applied by a ModelOverrideRule.
+message ModelOverrideSet {
+  optional int64 context_window = 1;
+  optional int64 input_token_limit = 2;
+  optional int64 max_output_tokens = 3;
+  optional int32 effective_context_window_percent = 4;
+  optional int64 auto_compaction_token_limit = 5;
+  optional string display_name = 6;
+  optional bool supports_tools = 7;
+  optional bool supports_reasoning = 8;
+  optional bool supports_vision = 9;
+  EffortLevels effort_levels = 10;
+  optional string default_effort = 11;
+  ServiceTierList service_tiers = 12;
+}
+
+// ModelOverrideRule changes matched model metadata and optional catalog membership visibility.
 message ModelOverrideRule {
-  // Case-sensitive full model ID. Only '*' is special, matching even across '/'.
+  // Case-sensitive full model ID. Only '*' is special, matching even across '/', unless literal is true.
   string pattern = 1;
   optional int64 context_window = 2;
   optional int64 max_output_tokens = 3;
   ModelEffort effort = 4;
   // Nonempty lists replace the explicit OpenAI Responses service tiers.
   repeated string service_tiers = 5;
+  // When true, pattern is matched verbatim without '*' wildcard expansion.
+  bool literal = 6;
+  // Explicit metadata field replacements applied in rule order.
+  ModelOverrideSet set = 7;
+  // Metadata fields explicitly cleared by this rule.
+  repeated ModelOverrideClearField clear = 8;
+  // Optional catalog membership action applied to matched models.
+  ModelMemberAction member = 9;
 }
 
 // ModelSettings augments one HTTP provider independently of discovery.
@@ -255,6 +354,50 @@ message ModelSpec {
   ModelEffort effort = 8;
   // Raw service tier IDs advertised for this exact OpenAI Responses model, e.g. "priority".
   repeated string service_tiers = 9;
+  // Dedicated maximum input token limit when distinct from context_window.
+  optional int64 input_token_limit = 10;
+  // Optional percentage cap of the usable context window for automatic compaction.
+  optional int32 effective_context_window_percent = 11;
+  // Optional explicit token threshold that triggers automatic compaction.
+  optional int64 auto_compaction_token_limit = 12;
+}
+
+// ModelFieldProvenance records the winning layer source for each projected metadata field of one model.
+message ModelFieldProvenance {
+  string model_id = 1;
+  map<string, ModelFieldSource> fields = 2;
+}
+
+// CatalogProjectionInfo describes catalog admission mode, management state, known models, and provenance.
+message CatalogProjectionInfo {
+  CatalogAdmissionMode admission = 1;
+  CatalogManagementState management_state = 2;
+  repeated ModelSpec known_models = 3;
+  repeated ModelFieldProvenance provenance = 4;
+}
+
+// CatalogAdmissionChange wraps an explicit catalog admission mode update.
+message CatalogAdmissionChange {
+  CatalogAdmissionMode mode = 1;
+}
+
+// CatalogTakeoverPreview summarizes changes required to transition a legacy catalog to layered management.
+message CatalogTakeoverPreview {
+  string preview_token = 1;
+  google.protobuf.Timestamp expected_updated_at = 2;
+  repeated string removed_model_ids = 3;
+  repeated string added_model_ids = 4;
+  repeated string changed_model_ids = 5;
+  repeated string legacy_manual_model_ids = 6;
+  bool default_model_changed = 7;
+}
+
+// CatalogTakeoverConfirmation carries reviewed choices to commit a legacy-to-layered catalog takeover.
+message CatalogTakeoverConfirmation {
+  string preview_token = 1;
+  repeated string extra_model_ids = 2;
+  repeated ModelOverrideRule model_overrides = 3;
+  CatalogAdmissionMode admission_mode = 4;
 }
 
 // ModelCatalog lists available HTTP models. An empty catalog permits no models.
@@ -307,4 +450,6 @@ message LlmProvider {
   bool read_only = 27;
   // Saved settings. The models above already include their effects.
   ModelSettings model_settings = 28;
+  // Catalog management state for HTTP providers.
+  CatalogManagementState catalog_state = 29;
 }

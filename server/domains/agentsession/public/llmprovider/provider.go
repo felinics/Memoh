@@ -2,6 +2,8 @@ package llmprovider
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -88,6 +90,100 @@ const (
 	CompactionStrategyDisabled CompactionStrategyMode = "disabled"
 )
 
+// Supported model metadata fields that can be explicitly cleared by a ModelOverrideRule.
+const (
+	// ModelOverrideClearContextWindow clears the model's total context window limit.
+	ModelOverrideClearContextWindow ModelOverrideClearField = "context_window"
+	// ModelOverrideClearInputTokenLimit clears the model's dedicated input token limit.
+	ModelOverrideClearInputTokenLimit ModelOverrideClearField = "input_token_limit"
+	// ModelOverrideClearMaxOutputTokens clears the model's maximum output token limit.
+	ModelOverrideClearMaxOutputTokens ModelOverrideClearField = "max_output_tokens"
+	// ModelOverrideClearEffectiveContextWindowPercent clears the effective context window percentage cap.
+	ModelOverrideClearEffectiveContextWindowPercent ModelOverrideClearField = "effective_context_window_percent"
+	// ModelOverrideClearAutoCompactionTokenLimit clears the explicit auto-compaction token threshold.
+	ModelOverrideClearAutoCompactionTokenLimit ModelOverrideClearField = "auto_compaction_token_limit"
+	// ModelOverrideClearDisplayName clears the model's display name override.
+	ModelOverrideClearDisplayName ModelOverrideClearField = "display_name"
+	// ModelOverrideClearSupportsTools clears the model's tool-calling capability flag.
+	ModelOverrideClearSupportsTools ModelOverrideClearField = "supports_tools"
+	// ModelOverrideClearSupportsReasoning clears the model's reasoning capability flag.
+	ModelOverrideClearSupportsReasoning ModelOverrideClearField = "supports_reasoning"
+	// ModelOverrideClearSupportsVision clears the model's vision capability flag.
+	ModelOverrideClearSupportsVision ModelOverrideClearField = "supports_vision"
+	// ModelOverrideClearEffortLevels clears the model's advertised reasoning effort levels.
+	ModelOverrideClearEffortLevels ModelOverrideClearField = "effort_levels"
+	// ModelOverrideClearDefaultEffort clears the model's default reasoning effort level.
+	ModelOverrideClearDefaultEffort ModelOverrideClearField = "default_effort"
+	// ModelOverrideClearServiceTiers clears the model's explicit service tier routing list.
+	ModelOverrideClearServiceTiers ModelOverrideClearField = "service_tiers"
+)
+
+// Supported catalog membership actions on a ModelOverrideRule.
+const (
+	// ModelMemberActionNone leaves model catalog membership unchanged.
+	ModelMemberActionNone ModelMemberAction = ""
+	// ModelMemberActionDisable excludes matching models from active catalog selection and runtime admission.
+	ModelMemberActionDisable ModelMemberAction = "disable"
+)
+
+// Supported HTTP model catalog admission modes.
+const (
+	// CatalogAdmissionOpen permits custom model IDs while still applying matching override and disable rules.
+	CatalogAdmissionOpen CatalogAdmissionMode = "open"
+	// CatalogAdmissionEmpty denies every model ID regardless of configured extra model IDs.
+	CatalogAdmissionEmpty CatalogAdmissionMode = "empty"
+	// CatalogAdmissionRestricted permits only active models present in the projected catalog.
+	CatalogAdmissionRestricted CatalogAdmissionMode = "restricted"
+)
+
+// Supported HTTP provider catalog management states.
+const (
+	// CatalogManagementLegacy preserves pre-migration models_json entries verbatim until taken over.
+	CatalogManagementLegacy CatalogManagementState = "legacy"
+	// CatalogManagementLayered projects models from separated upstream, reference, extra, and override layers.
+	CatalogManagementLayered CatalogManagementState = "layered"
+)
+
+// Supported provenance sources for projected model metadata fields.
+const (
+	// ModelFieldSourceUpstream indicates the value came directly from the provider's upstream model list.
+	ModelFieldSourceUpstream ModelFieldSource = "upstream"
+	// ModelFieldSourceReference indicates the value came from the external reference catalog.
+	ModelFieldSourceReference ModelFieldSource = "reference"
+	// ModelFieldSourceBuiltin indicates the value came from built-in protocol defaults.
+	ModelFieldSourceBuiltin ModelFieldSource = "builtin"
+	// ModelFieldSourceOverride indicates the value was explicitly set by a matching ModelOverrideRule.
+	ModelFieldSourceOverride ModelFieldSource = "override"
+	// ModelFieldSourceCleared indicates the value was explicitly cleared by a matching ModelOverrideRule.
+	ModelFieldSourceCleared ModelFieldSource = "cleared"
+)
+
+// Supported catalog refresh operations for RefreshModelCatalog.
+const (
+	// CatalogRefreshOperationUnspecified selects default discovery or supplementation based on ModelsDevSource.
+	CatalogRefreshOperationUnspecified CatalogRefreshOperation = ""
+	// CatalogRefreshOperationDiscover fetches upstream models and refreshes layered reference metadata.
+	CatalogRefreshOperationDiscover CatalogRefreshOperation = "discover"
+	// CatalogRefreshOperationSupplement fills missing reference metadata without contacting the upstream provider.
+	CatalogRefreshOperationSupplement CatalogRefreshOperation = "supplement"
+	// CatalogRefreshOperationPreviewTakeover computes a non-mutating takeover preview for a legacy catalog.
+	CatalogRefreshOperationPreviewTakeover CatalogRefreshOperation = "preview_takeover"
+	// CatalogRefreshOperationConfirmTakeover commits a reviewed takeover transition to layered management.
+	CatalogRefreshOperationConfirmTakeover CatalogRefreshOperation = "confirm_takeover"
+)
+
+// Supported catalog refresh result statuses returned by RefreshModelCatalog.
+const (
+	// CatalogRefreshStatusUnspecified indicates an unset or legacy refresh status.
+	CatalogRefreshStatusUnspecified CatalogRefreshStatus = ""
+	// CatalogRefreshStatusApplied indicates the refreshed catalog changes were committed.
+	CatalogRefreshStatusApplied CatalogRefreshStatus = "applied"
+	// CatalogRefreshStatusTakeoverRequired indicates a legacy catalog requires takeover review before discovery overwrites it.
+	CatalogRefreshStatusTakeoverRequired CatalogRefreshStatus = "takeover_required"
+	// CatalogRefreshStatusPreviewReady indicates a non-mutating takeover preview was computed and returned.
+	CatalogRefreshStatusPreviewReady CatalogRefreshStatus = "preview_ready"
+)
+
 // Protocol identifies the request and replay format independently of who hosts it.
 type Protocol string
 
@@ -125,6 +221,27 @@ type SecretUpdateKind uint8
 
 // CompactionStrategyMode classifies a provider's default compaction policy.
 type CompactionStrategyMode string
+
+// ModelOverrideClearField identifies one model metadata field explicitly cleared by an override rule.
+type ModelOverrideClearField string
+
+// ModelMemberAction controls whether a matching override rule alters catalog membership visibility.
+type ModelMemberAction string
+
+// CatalogAdmissionMode describes how an HTTP provider admits model IDs for selection and execution.
+type CatalogAdmissionMode string
+
+// CatalogManagementState identifies whether an HTTP provider uses legacy or layered catalog management.
+type CatalogManagementState string
+
+// ModelFieldSource identifies which layer supplied or cleared a projected model metadata field.
+type ModelFieldSource string
+
+// CatalogRefreshOperation selects the catalog refresh workflow executed by RefreshModelCatalog.
+type CatalogRefreshOperation string
+
+// CatalogRefreshStatus classifies the outcome of RefreshModelCatalog.
+type CatalogRefreshStatus string
 
 // CompactionStrategy configures provider-level default history compaction behavior.
 type CompactionStrategy struct {
@@ -372,9 +489,38 @@ type ModelSettings struct {
 	ModelOverrides []ModelOverrideRule `json:"model_overrides,omitzero"`
 }
 
-// ModelOverrideRule changes metadata but does not admit new models.
+// ModelOverrideSet specifies explicit field replacements applied by a ModelOverrideRule.
+// Pointer fields distinguish omitted (nil) from explicit zero, false, or empty-slice values.
+type ModelOverrideSet struct {
+	// ContextWindow replaces the model's total context length in tokens.
+	ContextWindow *int64 `json:"context_window,omitzero"`
+	// InputTokenLimit replaces the model's dedicated input token limit.
+	InputTokenLimit *int64 `json:"input_token_limit,omitzero"`
+	// MaxOutputTokens replaces the model's maximum output token limit.
+	MaxOutputTokens *int64 `json:"max_output_tokens,omitzero"`
+	// EffectiveContextWindowPercent sets an optional percentage cap for auto-compaction budgeting.
+	EffectiveContextWindowPercent *int32 `json:"effective_context_window_percent,omitzero"`
+	// AutoCompactionTokenLimit sets an explicit token threshold for automatic history compaction.
+	AutoCompactionTokenLimit *int64 `json:"auto_compaction_token_limit,omitzero"`
+	// DisplayName replaces the human-readable model label.
+	DisplayName *string `json:"display_name,omitzero"`
+	// SupportsTools replaces the model's function tool-calling capability flag.
+	SupportsTools *bool `json:"supports_tools,omitzero"`
+	// SupportsReasoning replaces the model's native reasoning capability flag.
+	SupportsReasoning *bool `json:"supports_reasoning,omitzero"`
+	// SupportsVision replaces the model's visual input capability flag.
+	SupportsVision *bool `json:"supports_vision,omitzero"`
+	// EffortLevels replaces the supported reasoning effort list; a pointer to an empty slice clears levels explicitly.
+	EffortLevels *[]ReasoningEffort `json:"effort_levels,omitzero"`
+	// DefaultEffort replaces the default reasoning effort level.
+	DefaultEffort *ReasoningEffort `json:"default_effort,omitzero"`
+	// ServiceTiers replaces explicit OpenAI Responses service tiers; a pointer to an empty slice clears tiers explicitly.
+	ServiceTiers *[]ServiceTier `json:"service_tiers,omitzero"`
+}
+
+// ModelOverrideRule changes matched model metadata and optional catalog membership visibility.
 type ModelOverrideRule struct {
-	// Pattern matches a full case-sensitive ID with '*' as the only wildcard.
+	// Pattern matches a full case-sensitive ID with '*' as the only wildcard unless Literal is true.
 	Pattern string `json:"pattern"`
 	// ContextWindow replaces the context limit in tokens.
 	ContextWindow *int64 `json:"context_window,omitzero"`
@@ -384,6 +530,14 @@ type ModelOverrideRule struct {
 	Effort *ModelEffort `json:"effort,omitzero"`
 	// ServiceTiers replaces explicit Responses routing options when nonempty.
 	ServiceTiers []ServiceTier `json:"service_tiers,omitzero"`
+	// Literal disables '*' wildcard matching so Pattern matches only an exact model ID.
+	Literal bool `json:"literal,omitzero"`
+	// Set specifies explicit field replacements applied in rule order.
+	Set *ModelOverrideSet `json:"set,omitzero"`
+	// Clear lists metadata fields explicitly cleared by this rule.
+	Clear []ModelOverrideClearField `json:"clear,omitzero"`
+	// Member optionally alters catalog membership visibility for matched models.
+	Member ModelMemberAction `json:"member,omitzero"`
 }
 
 // ModelSpec describes one addressable model in a provider's catalog along with optional declared metadata.
@@ -394,8 +548,14 @@ type ModelSpec struct {
 	DisplayName string `json:"display_name,omitzero"`
 	// ContextWindow optionally declares the model's maximum context length in tokens.
 	ContextWindow *int64 `json:"context_window,omitzero"`
+	// InputTokenLimit optionally declares the model's dedicated maximum input token budget.
+	InputTokenLimit *int64 `json:"input_token_limit,omitzero"`
 	// MaxOutputTokens optionally declares the model's maximum output length in tokens.
 	MaxOutputTokens *int64 `json:"max_output_tokens,omitzero"`
+	// EffectiveContextWindowPercent optionally caps the usable context window percentage for automatic compaction.
+	EffectiveContextWindowPercent *int32 `json:"effective_context_window_percent,omitzero"`
+	// AutoCompactionTokenLimit optionally caps the input token threshold that triggers automatic compaction.
+	AutoCompactionTokenLimit *int64 `json:"auto_compaction_token_limit,omitzero"`
 	// SupportsTools optionally declares whether the model supports function tool calling.
 	SupportsTools *bool `json:"supports_tools,omitzero"`
 	// SupportsReasoning optionally declares whether the model supports native reasoning/thinking output.
@@ -406,6 +566,59 @@ type ModelSpec struct {
 	Effort *ModelEffort `json:"effort,omitzero"`
 	// ServiceTiers lists non-default routing options for this exact model.
 	ServiceTiers []ServiceTier `json:"service_tiers,omitzero"`
+}
+
+// ModelFieldProvenance records the winning layer source for each projected metadata field of one model.
+type ModelFieldProvenance struct {
+	// ModelID identifies the model whose projected fields are described.
+	ModelID string `json:"model_id"`
+	// Fields maps field names to the layer source that produced or cleared each field.
+	Fields map[string]ModelFieldSource `json:"fields,omitzero"`
+}
+
+// CatalogProjectionInfo describes the effective catalog admission policy, management state,
+// known model rows, and per-field provenance derived by catalog projection.
+type CatalogProjectionInfo struct {
+	// Admission reports how runtime model selection and dispatch admit model IDs.
+	Admission CatalogAdmissionMode `json:"admission,omitzero"`
+	// ManagementState reports whether the provider catalog is legacy or layered.
+	ManagementState CatalogManagementState `json:"management_state,omitzero"`
+	// KnownModels lists known models including rows disabled by override rules for management visibility.
+	KnownModels []ModelSpec `json:"known_models,omitzero"`
+	// Provenance records field-level source attribution for projected models.
+	Provenance []ModelFieldProvenance `json:"provenance,omitzero"`
+}
+
+// CatalogTakeoverPreview summarizes how transitioning a legacy catalog to layered management
+// would change model membership and defaults before the administrator confirms.
+type CatalogTakeoverPreview struct {
+	// PreviewToken binds a subsequent confirmation request to this reviewed preview snapshot.
+	PreviewToken string
+	// ExpectedUpdatedAt records the provider timestamp that must match on confirmation.
+	ExpectedUpdatedAt time.Time
+	// RemovedModelIDs lists legacy models absent from the freshly discovered upstream catalog.
+	RemovedModelIDs []string
+	// AddedModelIDs lists newly discovered upstream models not present in the legacy catalog.
+	AddedModelIDs []string
+	// ChangedModelIDs lists models whose effective metadata differs between legacy and layered projection.
+	ChangedModelIDs []string
+	// LegacyManualModelIDs lists legacy models that appear to have been added or customized manually.
+	LegacyManualModelIDs []string
+	// DefaultModelChanged reports whether the provider's configured default model would be affected.
+	DefaultModelChanged bool
+}
+
+// CatalogTakeoverConfirmation carries the administrator's reviewed choices to complete
+// a legacy-to-layered catalog takeover.
+type CatalogTakeoverConfirmation struct {
+	// PreviewToken must match the token returned by the preview operation.
+	PreviewToken string
+	// ExtraModelIDs supplies exact model IDs to preserve alongside upstream discovery.
+	ExtraModelIDs []string
+	// ModelOverrides supplies ordered metadata and membership override rules to persist.
+	ModelOverrides []ModelOverrideRule
+	// AdmissionMode optionally sets the resulting catalog admission mode.
+	AdmissionMode CatalogAdmissionMode
 }
 
 // ModelCatalog contains selection facts for one connection. It grants no execution rights.
@@ -421,6 +634,8 @@ type HTTPModelCatalog struct {
 	DefaultModel string
 	// Models is nil when custom IDs are allowed. A non-nil list is authoritative.
 	Models []ModelSpec
+	// Projection carries admission mode, management state, known models, and field provenance when available.
+	Projection *CatalogProjectionInfo
 }
 
 // ACPModelCatalog preserves the peer's observed value separately from the configured override.
@@ -459,6 +674,8 @@ type Provider struct {
 	Config ProtocolConfig
 	// Models holds the ordered model catalog for HTTP providers.
 	Models []ModelSpec
+	// CatalogState reports whether an HTTP provider uses legacy or layered catalog management.
+	CatalogState CatalogManagementState
 	// AuthMode identifies the credential policy enforced for this provider.
 	AuthMode AuthMode
 	// HasSecret reports whether an encrypted API key is currently stored for this provider.
@@ -519,6 +736,10 @@ type UpdateProviderInput struct {
 	SecretUpdate SecretUpdate
 	// Enabled optionally updates the enabled flag when non-nil.
 	Enabled *bool
+	// ExpectedUpdatedAt optionally enforces optimistic concurrency against the provider's UpdatedAt timestamp.
+	ExpectedUpdatedAt *time.Time
+	// CatalogAdmission optionally updates the provider's HTTP catalog admission mode.
+	CatalogAdmission *CatalogAdmissionMode
 }
 
 // ListProvidersParams filters and paginates tenant-scoped LLM providers.
@@ -555,6 +776,12 @@ type RefreshModelCatalogInput struct {
 	ProviderID ProviderID
 	// ModelsDevSource fills missing limits in the saved catalog instead of fetching a new one.
 	ModelsDevSource string
+	// Operation selects discovery, supplementation, takeover preview, or takeover confirmation.
+	Operation CatalogRefreshOperation
+	// ExpectedUpdatedAt optionally enforces optimistic concurrency against the provider's UpdatedAt timestamp.
+	ExpectedUpdatedAt *time.Time
+	// Confirmation supplies reviewed takeover parameters when Operation is CatalogRefreshOperationConfirmTakeover.
+	Confirmation *CatalogTakeoverConfirmation
 }
 
 // RefreshModelCatalogResult reports the committed catalog, not an intermediate fetch.
@@ -563,6 +790,10 @@ type RefreshModelCatalogResult struct {
 	Provider Provider
 	// FilledContextWindows counts missing limits supplied by the selected source.
 	FilledContextWindows int32
+	// Status classifies whether the refresh applied changes, requires takeover, or returned a preview.
+	Status CatalogRefreshStatus
+	// Preview carries the computed takeover diff when Status is preview_ready or takeover_required.
+	Preview *CatalogTakeoverPreview
 }
 
 // ProbeProviderInput configures a live connectivity and credential probe for a provider.
@@ -840,4 +1071,266 @@ func (h ACPProbeHealth) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// Valid reports whether f is a recognized ModelOverrideClearField value.
+func (f ModelOverrideClearField) Valid() bool {
+	switch f {
+	case ModelOverrideClearContextWindow,
+		ModelOverrideClearInputTokenLimit,
+		ModelOverrideClearMaxOutputTokens,
+		ModelOverrideClearEffectiveContextWindowPercent,
+		ModelOverrideClearAutoCompactionTokenLimit,
+		ModelOverrideClearDisplayName,
+		ModelOverrideClearSupportsTools,
+		ModelOverrideClearSupportsReasoning,
+		ModelOverrideClearSupportsVision,
+		ModelOverrideClearEffortLevels,
+		ModelOverrideClearDefaultEffort,
+		ModelOverrideClearServiceTiers:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether a is a recognized ModelMemberAction value (empty or "disable").
+func (a ModelMemberAction) Valid() bool {
+	return a == ModelMemberActionNone || a == ModelMemberActionDisable
+}
+
+// Valid reports whether m is a recognized CatalogAdmissionMode value.
+func (m CatalogAdmissionMode) Valid() bool {
+	switch m {
+	case CatalogAdmissionOpen, CatalogAdmissionEmpty, CatalogAdmissionRestricted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether s is a recognized CatalogManagementState value.
+func (s CatalogManagementState) Valid() bool {
+	return s == CatalogManagementLegacy || s == CatalogManagementLayered
+}
+
+// Valid reports whether s is a recognized ModelFieldSource value.
+func (s ModelFieldSource) Valid() bool {
+	switch s {
+	case ModelFieldSourceUpstream,
+		ModelFieldSourceReference,
+		ModelFieldSourceBuiltin,
+		ModelFieldSourceOverride,
+		ModelFieldSourceCleared:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether o is a recognized non-empty CatalogRefreshOperation value.
+func (o CatalogRefreshOperation) Valid() bool {
+	switch o {
+	case CatalogRefreshOperationDiscover,
+		CatalogRefreshOperationSupplement,
+		CatalogRefreshOperationPreviewTakeover,
+		CatalogRefreshOperationConfirmTakeover:
+		return true
+	default:
+		return false
+	}
+}
+
+// Valid reports whether s is a recognized non-empty CatalogRefreshStatus value.
+func (s CatalogRefreshStatus) Valid() bool {
+	switch s {
+	case CatalogRefreshStatusApplied,
+		CatalogRefreshStatusTakeoverRequired,
+		CatalogRefreshStatusPreviewReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Clone returns a deep copy of e, or nil when e is nil.
+func (e *ModelEffort) Clone() *ModelEffort {
+	if e == nil {
+		return nil
+	}
+	return &ModelEffort{
+		SupportedLevels: slices.Clone(e.SupportedLevels),
+		DefaultLevel:    e.DefaultLevel,
+	}
+}
+
+// Equal reports whether e and other describe identical reasoning effort options.
+func (e *ModelEffort) Equal(other *ModelEffort) bool {
+	if e == nil || other == nil {
+		return e == other
+	}
+	return e.DefaultLevel == other.DefaultLevel && slices.Equal(e.SupportedLevels, other.SupportedLevels)
+}
+
+// Clone returns a deep copy of s, or nil when s is nil.
+func (s *ModelOverrideSet) Clone() *ModelOverrideSet {
+	if s == nil {
+		return nil
+	}
+	return &ModelOverrideSet{
+		ContextWindow:                 clonePtr(s.ContextWindow),
+		InputTokenLimit:               clonePtr(s.InputTokenLimit),
+		MaxOutputTokens:               clonePtr(s.MaxOutputTokens),
+		EffectiveContextWindowPercent: clonePtr(s.EffectiveContextWindowPercent),
+		AutoCompactionTokenLimit:      clonePtr(s.AutoCompactionTokenLimit),
+		DisplayName:                   clonePtr(s.DisplayName),
+		SupportsTools:                 clonePtr(s.SupportsTools),
+		SupportsReasoning:             clonePtr(s.SupportsReasoning),
+		SupportsVision:                clonePtr(s.SupportsVision),
+		EffortLevels:                  cloneSlicePtr(s.EffortLevels),
+		DefaultEffort:                 clonePtr(s.DefaultEffort),
+		ServiceTiers:                  cloneSlicePtr(s.ServiceTiers),
+	}
+}
+
+// Equal reports whether s and other specify identical field overrides.
+func (s *ModelOverrideSet) Equal(other *ModelOverrideSet) bool {
+	if s == nil || other == nil {
+		return s == other
+	}
+	return equalPtr(s.ContextWindow, other.ContextWindow) &&
+		equalPtr(s.InputTokenLimit, other.InputTokenLimit) &&
+		equalPtr(s.MaxOutputTokens, other.MaxOutputTokens) &&
+		equalPtr(s.EffectiveContextWindowPercent, other.EffectiveContextWindowPercent) &&
+		equalPtr(s.AutoCompactionTokenLimit, other.AutoCompactionTokenLimit) &&
+		equalPtr(s.DisplayName, other.DisplayName) &&
+		equalPtr(s.SupportsTools, other.SupportsTools) &&
+		equalPtr(s.SupportsReasoning, other.SupportsReasoning) &&
+		equalPtr(s.SupportsVision, other.SupportsVision) &&
+		equalSlicePtr(s.EffortLevels, other.EffortLevels) &&
+		equalPtr(s.DefaultEffort, other.DefaultEffort) &&
+		equalSlicePtr(s.ServiceTiers, other.ServiceTiers)
+}
+
+// Clone returns a deep copy of r with isolated pointer and slice storage.
+func (r ModelOverrideRule) Clone() ModelOverrideRule {
+	r.ContextWindow = clonePtr(r.ContextWindow)
+	r.MaxOutputTokens = clonePtr(r.MaxOutputTokens)
+	r.Effort = r.Effort.Clone()
+	r.ServiceTiers = slices.Clone(r.ServiceTiers)
+	r.Set = r.Set.Clone()
+	r.Clear = slices.Clone(r.Clear)
+	return r
+}
+
+// Equal reports whether r and other contain identical rule matchers and actions.
+func (r ModelOverrideRule) Equal(other ModelOverrideRule) bool {
+	return r.Pattern == other.Pattern &&
+		equalPtr(r.ContextWindow, other.ContextWindow) &&
+		equalPtr(r.MaxOutputTokens, other.MaxOutputTokens) &&
+		r.Effort.Equal(other.Effort) &&
+		slices.Equal(r.ServiceTiers, other.ServiceTiers) &&
+		r.Literal == other.Literal &&
+		r.Set.Equal(other.Set) &&
+		slices.Equal(r.Clear, other.Clear) &&
+		r.Member == other.Member
+}
+
+// Clone returns a deep copy of s, or nil when s is nil.
+func (s *ModelSettings) Clone() *ModelSettings {
+	if s == nil {
+		return nil
+	}
+	out := &ModelSettings{
+		ExtraModelIDs: slices.Clone(s.ExtraModelIDs),
+	}
+	if s.ModelOverrides != nil {
+		out.ModelOverrides = make([]ModelOverrideRule, len(s.ModelOverrides))
+		for i, rule := range s.ModelOverrides {
+			out.ModelOverrides[i] = rule.Clone()
+		}
+	}
+	return out
+}
+
+// Equal reports whether s and other describe identical model settings.
+func (s *ModelSettings) Equal(other *ModelSettings) bool {
+	if s == nil || other == nil {
+		return s == other
+	}
+	if !slices.Equal(s.ExtraModelIDs, other.ExtraModelIDs) || len(s.ModelOverrides) != len(other.ModelOverrides) {
+		return false
+	}
+	for i := range s.ModelOverrides {
+		if !s.ModelOverrides[i].Equal(other.ModelOverrides[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Clone returns a deep copy of m with isolated pointer and slice storage.
+func (m ModelSpec) Clone() ModelSpec {
+	m.ContextWindow = clonePtr(m.ContextWindow)
+	m.InputTokenLimit = clonePtr(m.InputTokenLimit)
+	m.MaxOutputTokens = clonePtr(m.MaxOutputTokens)
+	m.EffectiveContextWindowPercent = clonePtr(m.EffectiveContextWindowPercent)
+	m.AutoCompactionTokenLimit = clonePtr(m.AutoCompactionTokenLimit)
+	m.SupportsTools = clonePtr(m.SupportsTools)
+	m.SupportsReasoning = clonePtr(m.SupportsReasoning)
+	m.SupportsVision = clonePtr(m.SupportsVision)
+	m.Effort = m.Effort.Clone()
+	m.ServiceTiers = slices.Clone(m.ServiceTiers)
+	return m
+}
+
+// Equal reports whether m and other describe identical model metadata.
+func (m ModelSpec) Equal(other ModelSpec) bool {
+	return m.ID == other.ID &&
+		m.DisplayName == other.DisplayName &&
+		equalPtr(m.ContextWindow, other.ContextWindow) &&
+		equalPtr(m.InputTokenLimit, other.InputTokenLimit) &&
+		equalPtr(m.MaxOutputTokens, other.MaxOutputTokens) &&
+		equalPtr(m.EffectiveContextWindowPercent, other.EffectiveContextWindowPercent) &&
+		equalPtr(m.AutoCompactionTokenLimit, other.AutoCompactionTokenLimit) &&
+		equalPtr(m.SupportsTools, other.SupportsTools) &&
+		equalPtr(m.SupportsReasoning, other.SupportsReasoning) &&
+		equalPtr(m.SupportsVision, other.SupportsVision) &&
+		m.Effort.Equal(other.Effort) &&
+		slices.Equal(m.ServiceTiers, other.ServiceTiers)
+}
+
+// Clone returns a deep copy of p with an isolated Fields map.
+func (p ModelFieldProvenance) Clone() ModelFieldProvenance {
+	p.Fields = maps.Clone(p.Fields)
+	return p
+}
+
+func clonePtr[T any](v *T) *T {
+	if v == nil {
+		return nil
+	}
+	return new(*v)
+}
+
+func cloneSlicePtr[T any](v *[]T) *[]T {
+	if v == nil {
+		return nil
+	}
+	cloned := slices.Clone(*v)
+	return &cloned
+}
+
+func equalPtr[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalSlicePtr[T comparable](a, b *[]T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return slices.Equal(*a, *b)
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore/statemachine"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/client"
-	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
@@ -62,17 +61,52 @@ func ResolveSettings(ctx context.Context, st *store.Store, r db.Reader, tenant u
 	return ResolveSettingsFromView(view, requested)
 }
 
+// ProjectProviderCatalog decodes all persisted catalog layers from view and computes its HTTP catalog projection.
+func ProjectProviderCatalog(view store.ProviderView) (domain.CatalogProjection, error) {
+	cat, err := domain.DecodeProviderCatalogLayers(
+		view.Protocol,
+		view.ConfigJSON,
+		view.ModelsJSON,
+		view.ModelReferenceJSON,
+		view.ExtraModelIDsJSON,
+		view.ModelOverridesJSON,
+	)
+	if err != nil {
+		return domain.CatalogProjection{}, err
+	}
+	return domain.ProjectCatalog(cat)
+}
+
+// HTTPModelCatalogFromView projects view's persisted catalog layers into an HTTP model catalog view.
+func HTTPModelCatalogFromView(view store.ProviderView) (llm.HTTPModelCatalog, error) {
+	proj, err := ProjectProviderCatalog(view)
+	if err != nil {
+		return llm.HTTPModelCatalog{}, err
+	}
+	return proj.HTTPView(), nil
+}
+
 // ResolveSettingsFromView validates a previously loaded safe provider view and resolves the requested model.
 func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.LlmSettingsSnapshotPayload, llm.ModelSpec, error) {
 	var settings domain.LlmSettingsSnapshotPayload
-	p, err := provider.DecodeProviderView(view)
+	cat, err := domain.DecodeProviderCatalogLayers(
+		view.Protocol,
+		view.ConfigJSON,
+		view.ModelsJSON,
+		view.ModelReferenceJSON,
+		view.ExtraModelIDsJSON,
+		view.ModelOverridesJSON,
+	)
 	if err != nil {
 		return settings, llm.ModelSpec{}, err
 	}
-	if !p.Enabled {
+	if !view.Enabled {
 		return settings, llm.ModelSpec{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "provider is disabled")
 	}
-	if acpCfg, ok := p.Config.(llm.ACPConfig); ok {
+	if acpCfg, ok := cat.Config.(llm.ACPConfig); ok {
+		if _, valErr := domain.NormalizeAndValidateModels(llm.ProtocolACP, cat.Base); valErr != nil {
+			return settings, llm.ModelSpec{}, valErr
+		}
 		model, valErr := domain.ValidateModelName(requested, "model")
 		if valErr != nil {
 			return settings, llm.ModelSpec{}, valErr
@@ -81,18 +115,18 @@ func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.
 			model = acpCfg.DefaultConfigOverrides["model"]
 		}
 		return domain.LlmSettingsSnapshotPayload{
-			ProviderID:         p.ID,
+			ProviderID:         view.ID,
 			Protocol:           llm.ProtocolACP,
 			Model:              model,
 			Cwd:                &domain.WorkspaceCwd{EnvironmentID: acpCfg.EnvironmentID, Path: "."},
 			ACPConfigOverrides: maps.Clone(acpCfg.DefaultConfigOverrides),
 		}, llm.ModelSpec{ID: model}, nil
 	}
-	endpoint, err := domain.ResolveEndpoint(p.Config)
+	proj, err := domain.ProjectCatalog(cat)
 	if err != nil {
 		return settings, llm.ModelSpec{}, err
 	}
-	spec, err := domain.ResolveEffectiveModel(requested, endpoint.ListModels(p.Models))
+	spec, err := proj.Resolve(requested)
 	if err != nil {
 		return settings, spec, err
 	}
@@ -102,7 +136,7 @@ func ResolveSettingsFromView(view store.ProviderView, requested string) (domain.
 	if spec.SupportsTools != nil && !*spec.SupportsTools {
 		return settings, spec, Invalid("model", apperr.ViolationInvalidReference, "select a provider model that supports tools")
 	}
-	return domain.LlmSettingsSnapshotPayload{ProviderID: p.ID, Protocol: endpoint.Protocol, Model: spec.ID}, spec, nil
+	return domain.LlmSettingsSnapshotPayload{ProviderID: view.ID, Protocol: cat.Config.Protocol(), Model: spec.ID}, spec, nil
 }
 
 // ConfigChanges validates the proposed target even if the old provider is disabled.

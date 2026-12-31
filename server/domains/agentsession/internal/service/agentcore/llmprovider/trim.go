@@ -59,13 +59,14 @@ func (p trimSelectionPlan) buildPrefix() []domain.TrimHistoryItem {
 	return prefix
 }
 
-// trimBudgetsForWindow scales local retained-history budgets for models with smaller
-// context windows while preserving the 64k/48k ceiling for >=256k or unknown windows.
-func trimBudgetsForWindow(contextWindow *int64) (int64, int64) {
-	if contextWindow == nil || *contextWindow <= 0 || *contextWindow >= 256000 {
+// trimBudgetsForInputBudget scales local retained-history budgets for models with
+// smaller effective input budgets while preserving the 64k/48k ceiling for >=256k
+// or unbounded inputs.
+func trimBudgetsForInputBudget(inputLimit int64, bounded bool) (int64, int64) {
+	if !bounded || inputLimit >= 256000 {
 		return historyBudget, freshTarget
 	}
-	budget := max(minHistoryBudget, *contextWindow/4)
+	budget := max(minHistoryBudget, inputLimit/4)
 	budget = min(budget, historyBudget)
 	fresh := budget * 3 / 4
 	return budget, fresh

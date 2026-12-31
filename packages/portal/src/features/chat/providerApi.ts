@@ -1,9 +1,12 @@
+import { create } from '@bufbuild/protobuf';
+import { TimestampSchema, type Timestamp } from '@bufbuild/protobuf/wkt';
 import {
   AcpProbeHealth,
   AuthMode,
   createClient,
   LlmProviderService,
   OwnerScope,
+  parseApiError,
   ProviderTransport,
   type AcpClientUsage,
   type AcpConfigOption,
@@ -11,9 +14,18 @@ import {
   type AcpProviderConfig,
   type GetMeResponse,
   type GetModelCatalogResponse,
+  type GetModelCatalogResponse_Http,
   type LlmProvider,
   type RefreshModelCatalogResponse,
 } from '@memoh/api-sdk';
+import {
+  CatalogAdmissionMode,
+  CatalogManagementState,
+  CatalogRefreshOperation,
+  CatalogRefreshStatus,
+  type CatalogProjectionInfo,
+  type CatalogTakeoverPreview,
+} from '@memoh/api-sdk/gen/memoh/llmrequests/v1/types_pb.js';
 import {
   skipToken,
   useIsMutating,
@@ -32,15 +44,108 @@ import { useActiveTenantId, useActiveTenantUserId, useTenantStore } from '#share
 import { chatOptions, currentTenant, readForTenant } from './chatHistory';
 import {
   buildModelSettingsInput,
+  disabledModelIds,
   modelSettingsDefaults,
   normalizeModelSettings,
   sameModelSettings,
   uniqueStrings,
   type ModelOverrideRuleDraft,
+  type ModelOverrideRuleInput,
 } from './modelSettings';
 
-export type { LlmProvider };
+export {
+  CatalogAdmissionMode,
+  CatalogManagementState,
+  CatalogRefreshOperation,
+  CatalogRefreshStatus,
+  type CatalogProjectionInfo,
+  type CatalogTakeoverPreview,
+  type LlmProvider,
+  type Timestamp,
+};
 export const providerClient = createClient(LlmProviderService, portalTransport);
+
+export function cloneTimestamp(ts?: Timestamp): Timestamp | undefined {
+  if (!ts) return undefined;
+  return create(TimestampSchema, { seconds: ts.seconds, nanos: ts.nanos });
+}
+
+export function compareTimestamps(a?: Timestamp, b?: Timestamp): number {
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  if (a.seconds !== b.seconds) return a.seconds < b.seconds ? -1 : 1;
+  return a.nanos - b.nanos;
+}
+
+export function isProviderConflictError(error: unknown): boolean {
+  const parsed = parseApiError(error);
+  if (parsed.code === 'llmrequests.provider_name_conflict') return false;
+  if (parsed.kind === 'conflict') return true;
+  if (
+    parsed.fieldViolations.some(
+      (violation) =>
+        violation.field === 'expected_updated_at' ||
+        violation.field === 'confirmation.preview_token' ||
+        violation.field === 'preview_token',
+    )
+  ) {
+    return true;
+  }
+  return (
+    parsed.kind === 'failed_precondition' &&
+    (parsed.code.includes('conflict') || parsed.code.includes('stale') || parsed.code.includes('version'))
+  );
+}
+
+export function hasExplicitProjectionAdmission(http?: GetModelCatalogResponse_Http): boolean {
+  const mode = http?.projection?.admission;
+  return (
+    mode === CatalogAdmissionMode.OPEN ||
+    mode === CatalogAdmissionMode.EMPTY ||
+    mode === CatalogAdmissionMode.RESTRICTED
+  );
+}
+
+export function resolveCatalogAdmission(http?: GetModelCatalogResponse_Http): CatalogAdmissionMode {
+  const explicit = http?.projection?.admission;
+  if (
+    explicit === CatalogAdmissionMode.OPEN ||
+    explicit === CatalogAdmissionMode.EMPTY ||
+    explicit === CatalogAdmissionMode.RESTRICTED
+  ) {
+    return explicit;
+  }
+  if (!http?.catalog) return CatalogAdmissionMode.OPEN;
+  if (http.catalog.models.length === 0) return CatalogAdmissionMode.EMPTY;
+  return CatalogAdmissionMode.RESTRICTED;
+}
+
+export function admissionModeToFormValue(mode?: CatalogAdmissionMode): '' | 'open' | 'empty' | 'restricted' {
+  switch (mode) {
+    case CatalogAdmissionMode.OPEN:
+      return 'open';
+    case CatalogAdmissionMode.EMPTY:
+      return 'empty';
+    case CatalogAdmissionMode.RESTRICTED:
+      return 'restricted';
+    default:
+      return '';
+  }
+}
+
+export function formValueToAdmissionMode(value: string): CatalogAdmissionMode | undefined {
+  switch (value) {
+    case 'open':
+      return CatalogAdmissionMode.OPEN;
+    case 'empty':
+      return CatalogAdmissionMode.EMPTY;
+    case 'restricted':
+      return CatalogAdmissionMode.RESTRICTED;
+    default:
+      return undefined;
+  }
+}
 
 export function providerKey(tenantId: string | null, userId: string | null) {
   return [...portalQueryKeys.currentTenant(tenantId), 'chatProviders', userId] as const;
@@ -62,7 +167,21 @@ function refreshKey(tenantId: string | null, userId: string | null) {
   return [...providerKey(tenantId, userId), 'refresh'] as const;
 }
 
-type RefreshInput = { providerId: string; afterSave?: boolean; modelsDevSource?: string };
+export interface CatalogTakeoverConfirmationInput {
+  previewToken: string;
+  extraModelIds: string[];
+  modelOverrides: ModelOverrideRuleInput[];
+  admissionMode?: CatalogAdmissionMode;
+}
+
+export interface RefreshInput {
+  providerId: string;
+  afterSave?: boolean;
+  modelsDevSource?: string;
+  operation?: CatalogRefreshOperation;
+  expectedUpdatedAt?: Timestamp;
+  confirmation?: CatalogTakeoverConfirmationInput;
+}
 
 function refreshProviderId(input: unknown) {
   return input && typeof input === 'object' && 'providerId' in input && typeof input.providerId === 'string'
@@ -89,14 +208,51 @@ async function listProviders(tenantId: string, userId: string, signal: AbortSign
   } while (pageToken);
   // Pagination follows creation order; display the most recently updated providers first.
   return items.sort((a, b) => {
-    const left = a.updatedAt;
-    const right = b.updatedAt;
-    if (left && right) {
-      if (left.seconds !== right.seconds) return left.seconds > right.seconds ? -1 : 1;
-      if (left.nanos !== right.nanos) return right.nanos - left.nanos;
-    } else if (left || right) return left ? -1 : 1;
+    const cmp = compareTimestamps(b.updatedAt, a.updatedAt);
+    if (cmp !== 0) return cmp;
     return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
   });
+}
+
+export function reconcileProviderUpdate(
+  client: QueryClient,
+  tenantId: string,
+  userId: string,
+  provider?: LlmProvider,
+  creating = false,
+): boolean {
+  const me = client.getQueryCache().find<GetMeResponse>({ queryKey: portalQueryKeys.me });
+  if (!userId || me?.state.data?.user?.id !== userId) return false;
+  if (!currentTenant({ tenantId, userId })) return false;
+
+  const listKey = providerKey(tenantId, userId);
+  const listFilter = { queryKey: listKey, exact: true };
+  const state = client.getQueryState<LlmProvider[]>(listKey);
+  const current = provider && state?.data?.find((item) => item.id === provider.id);
+  const cached = current?.updatedAt;
+  const incoming = provider?.updatedAt;
+  if (cached && incoming) {
+    const cmp = compareTimestamps(incoming, cached);
+    if (cmp < 0) return false;
+    if (cmp === 0) return true;
+  }
+  if (provider && state?.status === 'success' && state.fetchStatus === 'idle' && !state.isInvalidated) {
+    if (!current && !creating) return false;
+    if (cached && incoming && state.data) {
+      const next = [provider, ...state.data.filter((item) => item.id !== provider.id)].toSorted((a, b) => {
+        const cmp = compareTimestamps(b.updatedAt, a.updatedAt);
+        if (cmp !== 0) return cmp;
+        return a.id === b.id ? 0 : a.id > b.id ? -1 : 1;
+      });
+      client.setQueryData(listKey, next);
+      return true;
+    }
+  }
+  // Even a create receipt can arrive after deletion. Only a fresh list may insert a missing row.
+  // Invalidation alone reuses an in-flight initial read when the cache is empty.
+  void client.cancelQueries(listFilter);
+  void client.invalidateQueries(listFilter);
+  return true;
 }
 
 export function useChatProviders() {
@@ -251,7 +407,10 @@ export function targetLabel(m: PortalMessages, target: HttpModel) {
 }
 
 export function eligibleWindow(model: ModelSpec) {
-  return model.contextWindow === undefined || model.contextWindow > 0n;
+  return (
+    (model.contextWindow === undefined || model.contextWindow > 0n) &&
+    (model.inputTokenLimit === undefined || model.inputTokenLimit > 0n)
+  );
 }
 
 export function supportsChat(model: ModelSpec) {
@@ -345,20 +504,51 @@ export function useHttpModel(
   );
   const providerId = selection?.providerId ?? '';
   const provider = connections.find((option) => option.value === providerId);
+  const providerRecord = useMemo(
+    () => (providers.data ?? []).find((item) => item.id === providerId),
+    [providers.data, providerId],
+  );
   const isAcp = !!provider?.isAcp;
   const { query, isCurrent } = useModelCatalog(!isAcp ? provider?.value : undefined, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
+  const projection = http?.projection;
+  const explicitAdmission = hasExplicitProjectionAdmission(http);
+  const admission = http ? resolveCatalogAdmission(http) : undefined;
+  const disabledIds = useMemo(
+    () => disabledModelIds(http?.modelSettings ?? providerRecord?.modelSettings),
+    [http?.modelSettings, providerRecord?.modelSettings],
+  );
   const models = useMemo(() => {
-    if (!http?.catalog) return undefined;
-    const candidates = purpose !== 'probe' ? http.catalog.models.filter(supportsChat) : http.catalog.models;
+    if (!http) return undefined;
+    if (admission === CatalogAdmissionMode.OPEN) return undefined;
+    if (admission === CatalogAdmissionMode.EMPTY) return new Map<string, ModelSpec>();
+    const raw = http.catalog?.models ?? [];
+    const candidates = purpose !== 'probe' ? raw.filter(supportsChat) : raw;
     return new Map(candidates.map((spec) => [spec.id, spec]));
-  }, [http, purpose]);
+  }, [admission, http, purpose]);
+  const knownModels = useMemo(() => {
+    if (!projection?.knownModels.length) return new Map<string, ModelSpec>();
+    const raw = projection.knownModels.filter((spec) => !disabledIds.has(spec.id));
+    const candidates = purpose !== 'probe' ? raw.filter(supportsChat) : raw;
+    return new Map(candidates.map((spec) => [spec.id, spec]));
+  }, [disabledIds, projection, purpose]);
   // The selected connection's catalog takes precedence over the list snapshot.
   const providerOptions = connections.flatMap<ProviderConnection>((option) => {
     if (option.isAcp) return [option];
     const current =
       option === provider && http
-        ? { ...option, ...catalogStatus(option.protocol, http.catalog?.models, purpose === 'probe') }
+        ? {
+            ...option,
+            ...catalogStatus(
+              option.protocol,
+              admission === CatalogAdmissionMode.OPEN
+                ? undefined
+                : admission === CatalogAdmissionMode.EMPTY
+                  ? []
+                  : (http.catalog?.models ?? []),
+              purpose === 'probe' || (admission === CatalogAdmissionMode.OPEN && explicitAdmission),
+            ),
+          }
         : option;
     return current.available ? [current] : [];
   });
@@ -372,16 +562,31 @@ export function useHttpModel(
     const base = selection?.acpConfigOverrides ?? acpConfig.defaultConfigOverrides;
     return base ? { ...base } : {};
   }, [isAcp, acpConfig, selection?.acpConfigOverrides]);
+  const providerConfiguredDefault =
+    !isAcp && providerRecord ? (httpConfig(providerRecord)?.value.defaultModel ?? '') : '';
   const configured = isAcp ? (acpConfig?.defaultConfigOverrides['model'] ?? '') : (http?.defaultModel ?? '');
-  const allowCustom = !isAcp && purpose === 'probe' && !!http && !models;
+  const allowCustom =
+    !isAcp && !!http && admission === CatalogAdmissionMode.OPEN && (purpose === 'probe' || explicitAdmission);
+  const isDisabledModel = (id: string): boolean => {
+    if (!id) return false;
+    if (disabledIds.has(id)) return true;
+    if (admission === CatalogAdmissionMode.RESTRICTED && projection?.knownModels.length) {
+      const inKnown = projection.knownModels.some((entry) => entry.id === id);
+      const inActive = (http?.catalog?.models ?? []).some((entry) => entry.id === id);
+      if (inKnown && !inActive) return true;
+    }
+    return false;
+  };
+  const defaultDisabled =
+    !isAcp && !!providerConfiguredDefault && !configured && isDisabledModel(providerConfiguredDefault);
   const defaultModel = isAcp
     ? configured
-    : configured.trim() && (allowCustom || models?.has(configured))
+    : configured.trim() && !isDisabledModel(configured) && (allowCustom || models?.has(configured))
       ? configured
       : '';
   const protocol = provider?.protocol;
   const firstProbeModel =
-    !isAcp && purpose === 'probe' && models?.size
+    !isAcp && purpose === 'probe' && !defaultDisabled && models?.size
       ? (Array.from(models.values()).find(
           (entry) => protocol !== 'deepSeekResponses' || !!modelOptions(protocol, entry).defaultLevel,
         )?.id ??
@@ -390,20 +595,39 @@ export function useHttpModel(
       : '';
   const model = isAcp
     ? (selection?.model ?? selection?.acpConfigOverrides?.['model'] ?? defaultModel)
-    : (selection?.model ?? (defaultModel || firstProbeModel));
+    : (selection?.model ?? (defaultDisabled ? providerConfiguredDefault : defaultModel || firstProbeModel));
   const providersReady = providers.isSuccess && providers.fetchStatus === 'idle';
   const ready = isAcp
     ? providersReady && !!provider
     : providersReady && !!provider && query.isEnabled && query.isSuccess && query.fetchStatus === 'idle' && !!http;
-  const spec = models?.get(model);
-  const allowed = isAcp || allowCustom || !!spec;
-  const needsCatalog = !isAcp && ready && purpose !== 'probe' && !http?.catalog;
+  const modelDisabled = !isAcp && ready && isDisabledModel(model);
+  const allKnownDisabled =
+    !isAcp &&
+    ready &&
+    admission === CatalogAdmissionMode.RESTRICTED &&
+    (models?.size ?? 0) === 0 &&
+    !!projection?.knownModels.length &&
+    (http?.catalog?.models.length ?? 0) === 0;
+  const rawKnownSpec =
+    admission === CatalogAdmissionMode.OPEN ? projection?.knownModels.find((entry) => entry.id === model) : undefined;
+  const spec = models?.get(model) ?? (admission === CatalogAdmissionMode.OPEN ? knownModels.get(model) : undefined);
+  const openIneligible =
+    !isAcp &&
+    admission === CatalogAdmissionMode.OPEN &&
+    purpose !== 'probe' &&
+    !!rawKnownSpec &&
+    !supportsChat(rawKnownSpec);
+  const allowed = isAcp || (!modelDisabled && !openIneligible && (allowCustom || !!spec));
+  const needsCatalog =
+    !isAcp && ready && purpose !== 'probe' && admission === CatalogAdmissionMode.OPEN && !explicitAdmission;
   const windowUnavailable =
     !isAcp &&
     ready &&
     purpose !== 'probe' &&
+    !modelDisabled &&
     !spec &&
-    !!http?.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry)) &&
+    (openIneligible ||
+      !!http?.catalog?.models.some((entry) => (!model || entry.id === model) && !eligibleWindow(entry))) &&
     (!!model || !models?.size);
   const deepSeek = protocol === 'deepSeekResponses';
   const options = protocol && protocol !== 'acp' ? modelOptions(protocol, spec) : undefined;
@@ -444,9 +668,17 @@ export function useHttpModel(
     needsCatalog ||
     (!isAcp &&
       ready &&
-      (models?.size === 0 || (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
+      (admission === CatalogAdmissionMode.EMPTY ||
+        models?.size === 0 ||
+        modelDisabled ||
+        (!!model && (!allowed || invalidTier || invalidLevel || invalidBudget))));
   const hasModel = isAcp ? true : purpose === 'bound' ? !!model : !!model.trim();
   const valid = ready && hasModel && !unavailable && !effortUnavailable && (!deepSeek || !!effectiveLevel);
+  const custom =
+    allowCustom &&
+    (!!selection?.custom ||
+      (!defaultModel && knownModels.size === 0) ||
+      (!!model && model !== defaultModel && !knownModels.has(model)));
 
   return {
     providers,
@@ -460,6 +692,12 @@ export function useHttpModel(
     acpConfigOverrides,
     query,
     models,
+    knownModels,
+    projection,
+    admission,
+    allowCustom,
+    modelDisabled,
+    allKnownDisabled,
     levels,
     effectiveLevel,
     reasoningEffort,
@@ -469,7 +707,7 @@ export function useHttpModel(
     effortUnavailable,
     defaultModel,
     model,
-    custom: allowCustom && (selection?.custom || !defaultModel || model !== defaultModel),
+    custom,
     needsCatalog,
     windowUnavailable,
     ready,
@@ -614,8 +852,23 @@ export function useCatalogRefresh(
   const refreshing = useRefreshingProviders(tenantId, userId);
   const mutationFn = useChatRequest<RefreshInput, RefreshModelCatalogResponse>(
     tenantId,
-    ({ providerId, modelsDevSource }, options) =>
-      providerClient.refreshModelCatalog(modelsDevSource ? { providerId, modelsDevSource } : { providerId }, options),
+    ({ providerId, modelsDevSource, operation, expectedUpdatedAt, confirmation }, options) => {
+      const req: {
+        providerId: string;
+        modelsDevSource?: string;
+        operation?: CatalogRefreshOperation;
+        expectedUpdatedAt?: Timestamp;
+        confirmation?: CatalogTakeoverConfirmationInput;
+      } = { providerId };
+      if (modelsDevSource) req.modelsDevSource = modelsDevSource;
+      if (operation !== undefined && operation !== CatalogRefreshOperation.UNSPECIFIED) {
+        req.operation = operation;
+      }
+      const expectedTs = cloneTimestamp(expectedUpdatedAt);
+      if (expectedTs) req.expectedUpdatedAt = expectedTs;
+      if (confirmation) req.confirmation = confirmation;
+      return providerClient.refreshModelCatalog(req, options);
+    },
     handlers,
   );
 
@@ -697,6 +950,7 @@ export function providerDefaults(provider?: LlmProvider) {
     clearSecret: false,
     extraModelIds: settings.extraModelIds as string[],
     modelOverrides: settings.modelOverrides as ModelOverrideRuleDraft[],
+    catalogAdmission: '' as '' | 'open' | 'empty' | 'restricted',
     ...protocolDefaults(config),
   };
 }
@@ -797,6 +1051,10 @@ export async function saveProvider(
   provider: LlmProvider | undefined,
   fields: ProviderFields,
   newKey: string | undefined,
+  extra?: {
+    expectedUpdatedAt?: Timestamp;
+    currentAdmission?: CatalogAdmissionMode;
+  },
 ): Promise<SavedProvider | undefined> {
   const displayName = fields.displayName.trim();
   const isAcp = fields.protocol === 'acp';
@@ -834,9 +1092,14 @@ export async function saveProvider(
     !isAcp &&
     nextModelSettings !== undefined &&
     !sameModelSettings(normalizeModelSettings(provider.modelSettings), nextModelSettings);
+  const requestedAdmission = !isAcp ? formValueToAdmissionMode(fields.catalogAdmission) : undefined;
+  const admissionChanged =
+    requestedAdmission !== undefined &&
+    (extra?.currentAdmission === undefined || requestedAdmission !== extra.currentAdmission);
   if (
     !settingsChanged &&
     !modelSettingsChanged &&
+    !admissionChanged &&
     displayName === provider.displayName &&
     enabled === provider.enabled &&
     authMode === provider.authMode &&
@@ -880,6 +1143,8 @@ export async function saveProvider(
       clearSecret: fields.clearSecret,
       protocolConfig: updatedConfig,
       modelSettings: modelSettingsChanged ? nextModelSettings : undefined,
+      expectedUpdatedAt: cloneTimestamp(extra?.expectedUpdatedAt ?? provider.updatedAt),
+      catalogAdmission: admissionChanged ? { mode: requestedAdmission } : undefined,
     },
     options,
   );

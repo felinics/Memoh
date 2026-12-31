@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/wire"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 )
@@ -141,12 +142,12 @@ func TestFillModelMetadataResponsesGemini(t *testing.T) {
 	assertOptInt64(t, "gpt-5 context", models[0].ContextWindow, 272000)
 	assertOptInt64(t, "gpt-5 output", models[0].MaxOutputTokens, 128000)
 	assertEffort(t, "gpt-5 effort", models[0].Effort, []llm.ReasoningEffort{llm.ReasoningEffortLow, llm.ReasoningEffortHigh, llm.ReasoningEffortMax}, llm.ReasoningEffortLow)
-	assertOptBool(t, "gpt-5 reasoning", models[0].SupportsReasoning, true)
+	assertOptTrue(t, "gpt-5 reasoning", models[0].SupportsReasoning)
 
 	assertOptInt64(t, "gemini-2.5-pro context", models[1].ContextWindow, 1000000)
 	assertOptInt64(t, "gemini-2.5-pro output", models[1].MaxOutputTokens, 65536)
 	assertEffort(t, "gemini-2.5-pro effort", models[1].Effort, []llm.ReasoningEffort{llm.ReasoningEffortMinimal, llm.ReasoningEffortLow, llm.ReasoningEffortMedium, llm.ReasoningEffortHigh}, llm.ReasoningEffortMedium)
-	assertOptBool(t, "gemini-2.5-pro reasoning", models[1].SupportsReasoning, true)
+	assertOptTrue(t, "gemini-2.5-pro reasoning", models[1].SupportsReasoning)
 
 	assertOptInt64(t, "gemini-2.5-flash context", models[2].ContextWindow, 1048576)
 	assertOptInt64(t, "gemini-2.5-flash output", models[2].MaxOutputTokens, 65536)
@@ -251,7 +252,7 @@ func TestFetchModelCatalogEmbeddedEffort(t *testing.T) {
 		t.Fatalf("FetchModelCatalog: models=%+v, err=%v", models, err)
 	}
 	assertEffort(t, "gemini-embedded", models[0].Effort, []llm.ReasoningEffort{llm.ReasoningEffortLow, llm.ReasoningEffortHigh, llm.ReasoningEffortMax}, llm.ReasoningEffortMax)
-	assertOptBool(t, "gemini-embedded reasoning", models[0].SupportsReasoning, true)
+	assertOptTrue(t, "gemini-embedded reasoning", models[0].SupportsReasoning)
 	assertEffort(t, "gemini-default-only", models[1].Effort, []llm.ReasoningEffort{llm.ReasoningEffortMedium}, llm.ReasoningEffortMedium)
 	if models[2].Effort != nil || models[2].SupportsReasoning != nil {
 		t.Errorf("gemini-null-effort should stay nil: %+v", models[2])
@@ -637,10 +638,10 @@ func assertOptInt64(t *testing.T, label string, got *int64, want int64) {
 	}
 }
 
-func assertOptBool(t *testing.T, label string, got *bool, want bool) {
+func assertOptTrue(t *testing.T, label string, got *bool) {
 	t.Helper()
-	if got == nil || *got != want {
-		t.Errorf("%s = %v, want %t", label, got, want)
+	if got == nil || !*got {
+		t.Errorf("%s = %v, want true", label, got)
 	}
 }
 
@@ -648,5 +649,184 @@ func assertEffort(t *testing.T, label string, got *llm.ModelEffort, wantLevels [
 	t.Helper()
 	if got == nil || got.DefaultLevel != wantDefault || !slices.Equal(got.SupportedLevels, wantLevels) {
 		t.Errorf("%s = %+v, want levels=%v default=%q", label, got, wantLevels, wantDefault)
+	}
+}
+
+func TestFetchUpstreamCatalogInputTokenLimitSplit(t *testing.T) {
+	t.Parallel()
+
+	// Gemini inputTokenLimit must map to InputTokenLimit and never populate ContextWindow.
+	gemTarget := newResponsesTestTarget(llm.GeminiInteractionsConfig{}, "https://gemini.invalid")
+	gemPage1 := catalogReply{
+		status: http.StatusOK,
+		body: `{"models":[` +
+			`{"name":"models/gemini-2.5-pro","displayName":"Gemini 2.5 Pro","inputTokenLimit":1048576,"outputTokenLimit":65536,"thinking":true,"supportedGenerationMethods":["generateContent"]},` +
+			`{"name":"models/gemini-both","inputTokenLimit":1000000,"context_window":1048576,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]},` +
+			`{"name":"models/gemini-inconsistent","inputTokenLimit":2000,"context_window":1000,"outputTokenLimit":512,"supportedGenerationMethods":["generateContent"]},` +
+			`{"name":"models/gemini-paged","inputTokenLimit":100000,"outputTokenLimit":16384,"supportedGenerationMethods":["generateContent"]}` +
+			`],"nextPageToken":"page-2"}`,
+	}
+	gemPage2 := catalogReply{
+		status: http.StatusOK,
+		body: `{"models":[` +
+			`{"name":"models/gemini-paged","context_window":50000,"supportedGenerationMethods":["generateContent"]},` +
+			`{"name":"models/gemini-paged","context_window":200000,"supportedGenerationMethods":["generateContent"]}` +
+			`]}`,
+	}
+	gemCat, err := catalogExecutor(t, gemPage1, gemPage2).FetchUpstreamCatalog(t.Context(), gemTarget)
+	if err != nil || len(gemCat.Models) != 4 {
+		t.Fatalf("gemini FetchUpstreamCatalog: models=%+v, err=%v", gemCat.Models, err)
+	}
+	if gemCat.Models[0].ContextWindow != nil {
+		t.Errorf("gemini-2.5-pro ContextWindow = %v, want nil", *gemCat.Models[0].ContextWindow)
+	}
+	assertOptInt64(t, "gemini-2.5-pro input", gemCat.Models[0].InputTokenLimit, 1048576)
+	assertOptInt64(t, "gemini-2.5-pro output", gemCat.Models[0].MaxOutputTokens, 65536)
+	assertOptInt64(t, "gemini-both context", gemCat.Models[1].ContextWindow, 1048576)
+	assertOptInt64(t, "gemini-both input", gemCat.Models[1].InputTokenLimit, 1000000)
+	assertOptInt64(t, "gemini-both output", gemCat.Models[1].MaxOutputTokens, 65536)
+	assertOptInt64(t, "gemini-inconsistent context", gemCat.Models[2].ContextWindow, 1000)
+	if gemCat.Models[2].InputTokenLimit != nil {
+		t.Errorf("gemini-inconsistent InputTokenLimit = %v, want nil when > ContextWindow", *gemCat.Models[2].InputTokenLimit)
+	}
+	assertOptInt64(t, "gemini-paged context", gemCat.Models[3].ContextWindow, 200000)
+	assertOptInt64(t, "gemini-paged input", gemCat.Models[3].InputTokenLimit, 100000)
+
+	// Messages max_input_tokens must map to InputTokenLimit and never populate ContextWindow.
+	msgTarget := newResponsesTestTarget(llm.MessagesConfig{}, "https://anthropic.invalid")
+	msgBody := `{"data":[` +
+		`{"id":"claude-sonnet-4","max_input_tokens":200000,"max_tokens":64000,"capabilities":{"tool_use":{"supported":true},"thinking":{"supported":true},"image_input":{"supported":true}}},` +
+		`{"id":"claude-gateway","max_input_tokens":200000,"context_length":264000,"max_tokens":64000}` +
+		`]}`
+	msgCat, err := catalogExecutor(t, catalogReply{status: http.StatusOK, body: msgBody}).FetchUpstreamCatalog(t.Context(), msgTarget)
+	if err != nil || len(msgCat.Models) != 2 {
+		t.Fatalf("messages FetchUpstreamCatalog: models=%+v, err=%v", msgCat.Models, err)
+	}
+	if msgCat.Models[0].ContextWindow != nil {
+		t.Errorf("claude-sonnet-4 ContextWindow = %v, want nil", *msgCat.Models[0].ContextWindow)
+	}
+	assertOptInt64(t, "claude-sonnet-4 input", msgCat.Models[0].InputTokenLimit, 200000)
+	assertOptInt64(t, "claude-sonnet-4 output", msgCat.Models[0].MaxOutputTokens, 64000)
+	assertOptTrue(t, "claude-sonnet-4 tools", msgCat.Models[0].SupportsTools)
+	assertOptTrue(t, "claude-sonnet-4 reasoning", msgCat.Models[0].SupportsReasoning)
+	assertOptTrue(t, "claude-sonnet-4 vision", msgCat.Models[0].SupportsVision)
+	assertOptInt64(t, "claude-gateway context", msgCat.Models[1].ContextWindow, 264000)
+	assertOptInt64(t, "claude-gateway input", msgCat.Models[1].InputTokenLimit, 200000)
+	assertOptInt64(t, "claude-gateway output", msgCat.Models[1].MaxOutputTokens, 64000)
+
+	// Context aliases (context_window, max_context_window, context_length, context, window) map to ContextWindow,
+	// while non-numeric context payloads and override-only fields are safely ignored.
+	openAITarget := newResponsesTestTarget(llm.ChatCompletionsConfig{}, "https://openai.invalid")
+	openAIBody := `{"data":[` +
+		`{"id":"m-ctx","context":128000,"input_token_limit":96000,"max_output_tokens":16384,"effective_context_window_percent":95,"auto_compaction_token_limit":"ignored"},` +
+		`{"id":"m-win","window":65536,"top_provider":{"max_completion_tokens":8192}},` +
+		`{"id":"m-obj-ctx","context":{"kind":"chat"},"context_length":32768}` +
+		`]}`
+	openAICat, err := catalogExecutor(t, catalogReply{status: http.StatusOK, body: openAIBody}).FetchUpstreamCatalog(t.Context(), openAITarget)
+	if err != nil || len(openAICat.Models) != 3 {
+		t.Fatalf("chat FetchUpstreamCatalog: models=%+v, err=%v", openAICat.Models, err)
+	}
+	assertOptInt64(t, "m-ctx context", openAICat.Models[0].ContextWindow, 128000)
+	assertOptInt64(t, "m-ctx input", openAICat.Models[0].InputTokenLimit, 96000)
+	assertOptInt64(t, "m-ctx output", openAICat.Models[0].MaxOutputTokens, 16384)
+	if openAICat.Models[0].EffectiveContextWindowPercent != nil || openAICat.Models[0].AutoCompactionTokenLimit != nil {
+		t.Errorf("m-ctx should not decode override-only compaction fields from upstream: %+v", openAICat.Models[0])
+	}
+	assertOptInt64(t, "m-win context", openAICat.Models[1].ContextWindow, 65536)
+	assertOptInt64(t, "m-win output", openAICat.Models[1].MaxOutputTokens, 8192)
+	assertOptInt64(t, "m-obj-ctx context", openAICat.Models[2].ContextWindow, 32768)
+}
+
+func TestFetchUpstreamCatalogEffortPresence(t *testing.T) {
+	t.Parallel()
+
+	respTarget := newResponsesTestTarget(llm.ResponsesConfig{}, "https://openai.invalid")
+	respPage1 := catalogReply{
+		status: http.StatusOK,
+		body: `{"models":[` +
+			`{"slug":"explicit-empty","supported_reasoning_levels":[]},` +
+			`{"slug":"filtered-empty","supported_reasoning_levels":[{"effort":"persistent"}]},` +
+			`{"slug":"filtered-default","supported_reasoning_levels":[{"effort":"high"},{"effort":"ultra"}],"default_reasoning_level":"persistent"},` +
+			`{"slug":"default-only-filtered","default_reasoning_level":"persistent"},` +
+			`{"slug":"default-only-auto","default_reasoning_level":"auto"},` +
+			`{"slug":"embedded-empty","effort":{"supported_levels":[]}},` +
+			`{"slug":"embedded-filtered","effort":{"supported_levels":["unknown"],"default_level":"persistent"}},` +
+			`{"slug":"embedded-default-only","effort":{"default_level":"medium"}},` +
+			`{"slug":"omitted"},` +
+			`{"slug":"null-effort","effort":null}` +
+			`],"next_cursor":"c2"}`,
+	}
+	respPage2 := catalogReply{
+		status: http.StatusOK,
+		body: `{"models":[` +
+			`{"slug":"filtered-empty","effort":null},` +
+			`{"slug":"omitted","supported_reasoning_levels":[{"effort":"high"}]}` +
+			`]}`,
+	}
+	respCat, err := catalogExecutor(t, respPage1, respPage2).FetchUpstreamCatalog(t.Context(), respTarget)
+	if err != nil || len(respCat.Models) != 10 {
+		t.Fatalf("responses FetchUpstreamCatalog: models=%+v, err=%v", respCat.Models, err)
+	}
+	wantRespPresence := map[string]domain.EffortPresence{
+		"explicit-empty":        {LevelsDeclared: true, DefaultDeclared: false},
+		"filtered-empty":        {LevelsDeclared: true, DefaultDeclared: false},
+		"filtered-default":      {LevelsDeclared: true, DefaultDeclared: true},
+		"default-only-filtered": {LevelsDeclared: false, DefaultDeclared: true},
+		"default-only-auto":     {LevelsDeclared: false, DefaultDeclared: true},
+		"embedded-empty":        {LevelsDeclared: true, DefaultDeclared: false},
+		"embedded-filtered":     {LevelsDeclared: true, DefaultDeclared: true},
+		"embedded-default-only": {LevelsDeclared: false, DefaultDeclared: true},
+		"omitted":               {LevelsDeclared: false, DefaultDeclared: false},
+		"null-effort":           {LevelsDeclared: false, DefaultDeclared: false},
+	}
+	for id, want := range wantRespPresence {
+		if got := respCat.Presence[id]; got != want {
+			t.Errorf("responses presence[%q] = %+v, want %+v", id, got, want)
+		}
+	}
+	if respCat.Models[0].Effort == nil || respCat.Models[0].Effort.SupportedLevels == nil || len(respCat.Models[0].Effort.SupportedLevels) != 0 {
+		t.Errorf("explicit-empty effort = %+v, want non-nil empty SupportedLevels", respCat.Models[0].Effort)
+	}
+	if respCat.Models[1].Effort == nil || len(respCat.Models[1].Effort.SupportedLevels) != 0 {
+		t.Errorf("filtered-empty effort = %+v, want empty normalized levels", respCat.Models[1].Effort)
+	}
+	assertEffort(t, "filtered-default", respCat.Models[2].Effort, []llm.ReasoningEffort{llm.ReasoningEffortHigh, llm.ReasoningEffortMax}, "")
+
+	// DeepSeek preserves declaration presence even when normalization drops none/auto.
+	dsTarget := newResponsesTestTarget(llm.DeepSeekResponsesConfig{}, "https://deepseek.invalid")
+	dsBody := `{"data":[` +
+		`{"id":"ds-filtered","effort":{"supported_levels":["none","auto"],"default_level":"auto"}},` +
+		`{"id":"ds-empty","effort":{"supported_levels":[]}},` +
+		`{"id":"ds-default-only","effort":{"default_level":"high"}},` +
+		`{"id":"ds-omitted"}` +
+		`]}`
+	dsCat, err := catalogExecutor(t, catalogReply{status: http.StatusOK, body: dsBody}).FetchUpstreamCatalog(t.Context(), dsTarget)
+	if err != nil || len(dsCat.Models) != 4 {
+		t.Fatalf("deepseek FetchUpstreamCatalog: models=%+v, err=%v", dsCat.Models, err)
+	}
+	wantDSPresence := map[string]domain.EffortPresence{
+		"ds-filtered":     {LevelsDeclared: true, DefaultDeclared: true},
+		"ds-empty":        {LevelsDeclared: true, DefaultDeclared: false},
+		"ds-default-only": {LevelsDeclared: false, DefaultDeclared: true},
+		"ds-omitted":      {LevelsDeclared: false, DefaultDeclared: false},
+	}
+	for id, want := range wantDSPresence {
+		if got := dsCat.Presence[id]; got != want {
+			t.Errorf("deepseek presence[%q] = %+v, want %+v", id, got, want)
+		}
+	}
+	if dsCat.Models[0].Effort == nil || len(dsCat.Models[0].Effort.SupportedLevels) != 0 || dsCat.Models[0].Effort.DefaultLevel != "" {
+		t.Errorf("ds-filtered normalized effort = %+v, want empty levels and empty default", dsCat.Models[0].Effort)
+	}
+
+	// FetchModelCatalog remains a thin compatibility wrapper returning the same Models.
+	wrappedModels, err := catalogExecutor(t, catalogReply{status: http.StatusOK, body: dsBody}).FetchModelCatalog(t.Context(), dsTarget)
+	if err != nil || len(wrappedModels) != len(dsCat.Models) {
+		t.Fatalf("FetchModelCatalog wrapper: models=%+v, err=%v", wrappedModels, err)
+	}
+	for i := range dsCat.Models {
+		if !wrappedModels[i].Equal(dsCat.Models[i]) {
+			t.Errorf("wrapper model[%d] = %+v, want %+v", i, wrappedModels[i], dsCat.Models[i])
+		}
 	}
 }

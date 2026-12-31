@@ -565,6 +565,9 @@ func (s *Operator) resolveAdmissionProvider(
 		}
 		return adm.Provider, nil
 	}
+	if adm.HasProvider && adm.Provider.ID == adm.Settings.ProviderID {
+		return adm.Provider, nil
+	}
 	var view store.ProviderView
 	err := db.SingleTenantActorRead(ctx, s.pool, tenantID, actor, func(rCtx context.Context, r db.Reader) error {
 		var loadErr error

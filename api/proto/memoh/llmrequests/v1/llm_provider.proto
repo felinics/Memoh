@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package memoh.llmrequests.v1;
 
+import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 import "memoh/llmrequests/v1/types.proto";
 
@@ -77,6 +78,8 @@ message GetModelCatalogResponse {
     ModelCatalog catalog = 2;
     // The returned catalog already includes these settings.
     ModelSettings model_settings = 3;
+    // Effective catalog projection metadata, admission mode, known models, and provenance.
+    CatalogProjectionInfo projection = 4;
   }
 
   message Acp {
@@ -116,6 +119,10 @@ message UpdateProviderRequest {
   ModelCatalog model_catalog = 12;
   // Omit to preserve both lists. An empty message clears both.
   ModelSettings model_settings = 20;
+  // Optional optimistic concurrency guard matched against the provider's updated_at timestamp.
+  google.protobuf.Timestamp expected_updated_at = 21;
+  // Optional explicit catalog admission mode transition.
+  CatalogAdmissionChange catalog_admission = 22;
 }
 
 // UpdateProviderResponse returns the updated LLM provider without exposing secret material.
@@ -156,6 +163,12 @@ message RefreshModelCatalogRequest {
   // Empty discovers upstream models and fills missing metadata automatically.
   // A specific source supplements the saved catalog without contacting the provider.
   string models_dev_source = 2;
+  // Optional explicit catalog refresh workflow operation.
+  CatalogRefreshOperation operation = 3;
+  // Optional optimistic concurrency guard matched against the provider's updated_at timestamp.
+  google.protobuf.Timestamp expected_updated_at = 4;
+  // Reviewed takeover choices supplied when operation is CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER.
+  CatalogTakeoverConfirmation confirmation = 5;
 }
 
 // RefreshModelCatalogResponse returns the updated provider without exposing secret material.
@@ -163,6 +176,10 @@ message RefreshModelCatalogResponse {
   LlmProvider provider = 1;
   // Number of model context windows actually filled during this refresh.
   int32 filled_context_windows = 2;
+  // Computed takeover preview when status is PREVIEW_READY or TAKEOVER_REQUIRED.
+  CatalogTakeoverPreview preview = 3;
+  // Outcome status of the catalog refresh operation.
+  CatalogRefreshStatus status = 4;
 }
 
 // ProbeAcpProviderRequest probes a saved ACP provider over its bound workspace to discover config options.

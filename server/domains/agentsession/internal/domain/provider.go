@@ -12,6 +12,13 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
+const (
+	minEffectiveContextPercent = 1
+	maxEffectiveContextPercent = 100
+	// Keep headroom for percentage scaling without int64 overflow.
+	maxSafeContextWindow = int64(^uint64(0)>>1) / maxEffectiveContextPercent
+)
+
 // DefaultAuthMode returns the canonical default authentication policy for protocol when omitted on CreateProvider.
 func DefaultAuthMode(protocol llm.Protocol) llm.AuthMode {
 	if protocol == llm.ProtocolACP {
@@ -142,7 +149,7 @@ func normalizeOneModelSpec(spec llm.ModelSpec, seen map[string]struct{}) (llm.Mo
 	if err != nil {
 		return llm.ModelSpec{}, err
 	}
-	if err := validateModelLimits(spec.ContextWindow, spec.MaxOutputTokens); err != nil {
+	if err := validateModelSpecLimits(spec, "models"); err != nil {
 		return llm.ModelSpec{}, err
 	}
 	spec.ID, spec.DisplayName = id, displayName
@@ -197,18 +204,7 @@ func retainedModelID(models []llm.ModelSpec, id string) string {
 
 // CloneModelSpec isolates catalog constraints from both resolvers and profile readers.
 func CloneModelSpec(spec llm.ModelSpec) llm.ModelSpec {
-	spec.ContextWindow = cloneOptionalInt64(spec.ContextWindow)
-	spec.MaxOutputTokens = cloneOptionalInt64(spec.MaxOutputTokens)
-	spec.SupportsTools = cloneOptionalBool(spec.SupportsTools)
-	spec.SupportsReasoning = cloneOptionalBool(spec.SupportsReasoning)
-	spec.SupportsVision = cloneOptionalBool(spec.SupportsVision)
-	spec.ServiceTiers = slices.Clone(spec.ServiceTiers)
-	if spec.Effort != nil {
-		effort := *spec.Effort
-		effort.SupportedLevels = slices.Clone(effort.SupportedLevels)
-		spec.Effort = &effort
-	}
-	return spec
+	return spec.Clone()
 }
 
 func validateOptionalDisplayName(raw, field string) (string, error) {
@@ -225,15 +221,38 @@ func validateOptionalDisplayName(raw, field string) (string, error) {
 	return trimmed, nil
 }
 
-func validateModelLimits(ctxWindow, maxOut *int64) error {
+func validateModelSpecLimits(spec llm.ModelSpec, prefix string) error {
+	if err := validateTokenLimits(prefix, spec.ContextWindow, spec.InputTokenLimit, spec.MaxOutputTokens); err != nil {
+		return err
+	}
+	return validateCompactionLimits(prefix, spec.EffectiveContextWindowPercent, spec.AutoCompactionTokenLimit)
+}
+
+func validateTokenLimits(prefix string, ctxWindow, inputLimit, maxOut *int64) error {
 	if ctxWindow != nil && *ctxWindow <= 0 {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "context_window must be positive", "models.context_window", apperr.ViolationMinValue, "must be > 0")
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "context_window must be positive", prefix+".context_window", apperr.ViolationMinValue, "must be > 0")
+	}
+	if inputLimit != nil && *inputLimit <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "input_token_limit must be positive", prefix+".input_token_limit", apperr.ViolationMinValue, "must be > 0")
 	}
 	if maxOut != nil && *maxOut <= 0 {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must be positive", "models.max_output_tokens", apperr.ViolationMinValue, "must be > 0")
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must be positive", prefix+".max_output_tokens", apperr.ViolationMinValue, "must be > 0")
+	}
+	if ctxWindow != nil && inputLimit != nil && *inputLimit > *ctxWindow {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "input_token_limit must not exceed context_window", prefix+".input_token_limit", apperr.ViolationMaxValue, "must be <= context_window")
 	}
 	if ctxWindow != nil && maxOut != nil && *maxOut > *ctxWindow {
-		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must not exceed context_window", "models.max_output_tokens", apperr.ViolationMaxValue, "must be <= context_window")
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must not exceed context_window", prefix+".max_output_tokens", apperr.ViolationMaxValue, "must be <= context_window")
+	}
+	return nil
+}
+
+func validateCompactionLimits(prefix string, effectivePercent *int32, autoCompaction *int64) error {
+	if effectivePercent != nil && (*effectivePercent < minEffectiveContextPercent || *effectivePercent > maxEffectiveContextPercent) {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "effective_context_window_percent must be between 1 and 100", prefix+".effective_context_window_percent", apperr.ViolationOutOfRange, "must be between 1 and 100")
+	}
+	if autoCompaction != nil && *autoCompaction <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "auto_compaction_token_limit must be positive", prefix+".auto_compaction_token_limit", apperr.ViolationMinValue, "must be > 0")
 	}
 	return nil
 }
@@ -363,6 +382,10 @@ func ValidateContextWindowEligible(spec llm.ModelSpec) error {
 	if spec.ContextWindow != nil && *spec.ContextWindow <= 0 {
 		return apperr.FieldError(llm.CodeProviderInvalidInput, "context_window must be positive",
 			"model", apperr.ViolationMinValue, "context_window must be positive when specified")
+	}
+	if spec.InputTokenLimit != nil && *spec.InputTokenLimit <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "input_token_limit must be positive",
+			"model", apperr.ViolationMinValue, "input_token_limit must be positive when specified")
 	}
 	return nil
 }

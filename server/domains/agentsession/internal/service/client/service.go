@@ -64,6 +64,7 @@ type Dependencies struct {
 type Service struct {
 	tenantTx      db.TenantTransactor
 	store         *store.Store
+	loadRecord    func(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error)
 	redis         *redis.Client
 	cache         *providerCache
 	keyring       *crypto.Keyring
@@ -121,7 +122,7 @@ func (s *Service) BindModel(
 	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersWrite); err != nil {
 		return nil, err
 	}
-	bound, err := s.bindModel(ctx, tenantID, providerID, model)
+	bound, err := s.bindModel(ctx, tenantID, providerID, model, actorScopedAccess(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +139,7 @@ func (s *Service) Stream(
 	if err := shared.AuthorizeProvider(ctx, req.TenantID, public.PermProvidersWrite); err != nil {
 		return llm.StreamResult{}, err
 	}
-	bound, err := s.bindModel(ctx, req.TenantID, req.ProviderID, req.Model)
+	bound, err := s.bindModel(ctx, req.TenantID, req.ProviderID, req.Model, actorScopedAccess(ctx))
 	if err != nil {
 		return llm.StreamResult{}, err
 	}
@@ -151,7 +152,7 @@ func (s *Service) Probe(ctx context.Context, in llm.ProbeProviderInput) (llm.Pro
 	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
 		return llm.ProbeResult{}, err
 	}
-	target, spec, err := s.resolveProbeTargetAndModel(ctx, in.TenantID, in.ProviderID, in.Model)
+	target, spec, err := s.resolveProbeTargetAndModel(ctx, in.TenantID, in.ProviderID, in.Model, actorScopedAccess(ctx))
 	if err != nil {
 		return llm.ProbeResult{}, err
 	}
@@ -212,12 +213,18 @@ func (s *Service) SupportsRemoteCompaction() bool {
 	return ok
 }
 
-func (s *Service) bindModel(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID, model string) (*boundModel, error) {
-	target, resolvedModel, err := s.resolveTargetAndModel(ctx, tenantID, providerID, model)
+func (s *Service) bindModel(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	model string,
+	access targetAccess,
+) (*boundModel, error) {
+	target, resolvedModel, err := s.resolveTargetAndModel(ctx, tenantID, providerID, model, access)
 	if err != nil {
 		return nil, err
 	}
-	if err := domain.ValidateContextWindowEligible(resolvedModel); err != nil {
+	if err := validateBoundModelLimits(resolvedModel); err != nil {
 		return nil, err
 	}
 	return &boundModel{
@@ -228,11 +235,45 @@ func (s *Service) bindModel(ctx context.Context, tenantID uuid.UUID, providerID 
 	}, nil
 }
 
+func validateBoundModelLimits(spec llm.ModelSpec) error {
+	if err := domain.ValidateContextWindowEligible(spec); err != nil {
+		return err
+	}
+	if spec.MaxOutputTokens != nil && *spec.MaxOutputTokens <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must be positive",
+			"model", apperr.ViolationMinValue, "max_output_tokens must be positive when specified")
+	}
+	if spec.ContextWindow != nil && spec.InputTokenLimit != nil && *spec.InputTokenLimit > *spec.ContextWindow {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "input_token_limit must not exceed context_window",
+			"model", apperr.ViolationMaxValue, "input_token_limit must not exceed context_window")
+	}
+	if spec.ContextWindow != nil && spec.MaxOutputTokens != nil && *spec.MaxOutputTokens > *spec.ContextWindow {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "max_output_tokens must not exceed context_window",
+			"model", apperr.ViolationMaxValue, "max_output_tokens must not exceed context_window")
+	}
+	if spec.EffectiveContextWindowPercent != nil {
+		if *spec.EffectiveContextWindowPercent < 1 {
+			return apperr.FieldError(llm.CodeProviderInvalidInput, "effective_context_window_percent must be between 1 and 100",
+				"model", apperr.ViolationMinValue, "effective_context_window_percent must be between 1 and 100 when specified")
+		}
+		if *spec.EffectiveContextWindowPercent > 100 {
+			return apperr.FieldError(llm.CodeProviderInvalidInput, "effective_context_window_percent must be between 1 and 100",
+				"model", apperr.ViolationMaxValue, "effective_context_window_percent must be between 1 and 100 when specified")
+		}
+	}
+	if spec.AutoCompactionTokenLimit != nil && *spec.AutoCompactionTokenLimit <= 0 {
+		return apperr.FieldError(llm.CodeProviderInvalidInput, "auto_compaction_token_limit must be positive",
+			"model", apperr.ViolationMinValue, "auto_compaction_token_limit must be positive when specified")
+	}
+	return nil
+}
+
 func (s *Service) resolveTargetAndModel(
 	ctx context.Context,
 	tenantID uuid.UUID,
 	providerID llm.ProviderID,
 	reqModel string,
+	access targetAccess,
 ) (domain.ResolvedTarget, llm.ModelSpec, error) {
 	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
@@ -240,7 +281,7 @@ func (s *Service) resolveTargetAndModel(
 	if s == nil || s.wire == nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM wire executor is not configured")
 	}
-	target, err := s.resolveActiveTarget(ctx, tenantID, providerID)
+	target, err := s.resolveActiveTarget(ctx, tenantID, providerID, access)
 	if err != nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
 	}
@@ -256,6 +297,7 @@ func (s *Service) resolveProbeTargetAndModel(
 	tenantID uuid.UUID,
 	providerID llm.ProviderID,
 	reqModel string,
+	access targetAccess,
 ) (domain.ResolvedTarget, llm.ModelSpec, error) {
 	if err := domain.ValidateTenantAndProvider(tenantID, providerID); err != nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
@@ -263,11 +305,14 @@ func (s *Service) resolveProbeTargetAndModel(
 	if s == nil || s.wire == nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "LLM wire executor is not configured")
 	}
-	target, err := s.resolveActiveTarget(ctx, tenantID, providerID)
+	target, err := s.resolveActiveTarget(ctx, tenantID, providerID, access)
 	if err != nil {
 		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
 	}
-	modelName := reqModel
+	modelName, err := domain.ValidateModelName(reqModel, "model")
+	if err != nil {
+		return domain.ResolvedTarget{}, llm.ModelSpec{}, err
+	}
 	if modelName == "" && target.Endpoint.DefaultModel == "" && len(target.Models) > 0 {
 		modelName = firstProbeModelID(target.Endpoint.Protocol, target.Models)
 	}
@@ -292,7 +337,12 @@ func firstProbeModelID(protocol llm.Protocol, models []llm.ModelSpec) string {
 	return models[0].ID
 }
 
-func (s *Service) resolveActiveTarget(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (domain.ResolvedTarget, error) {
+func (s *Service) resolveActiveTarget(
+	ctx context.Context,
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	access targetAccess,
+) (domain.ResolvedTarget, error) {
 	raw, handled, err := s.hostTarget(ctx, tenantID, providerID)
 	if err != nil {
 		return domain.ResolvedTarget{}, err
@@ -300,7 +350,7 @@ func (s *Service) resolveActiveTarget(ctx context.Context, tenantID uuid.UUID, p
 	if handled {
 		return s.prepareHostTarget(raw)
 	}
-	return s.resolveStoredTarget(ctx, tenantID, providerID)
+	return s.resolveStoredTarget(ctx, tenantID, providerID, access)
 }
 
 func (s *Service) emitUsage(ctx context.Context, ev spi.UsageEvent) {
@@ -437,7 +487,7 @@ func buildModelProfile(target domain.ResolvedTarget, modelSpec llm.ModelSpec) ll
 	return llm.ModelProfile{
 		Protocol:       target.Endpoint.Protocol,
 		EndpointDigest: target.EndpointDigest,
-		Model:          modelSpec,
+		Model:          domain.CloneModelSpec(modelSpec),
 		Stateful:       target.Capabilities.SupportsContinuation && (target.Endpoint.DefaultStore == nil || *target.Endpoint.DefaultStore),
 		Capabilities:   target.Capabilities,
 		Compaction:     target.Endpoint.CompactionStrategy,

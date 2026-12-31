@@ -3,17 +3,19 @@ import {
   AlertDialog,
   Badge,
   Button,
+  CalloutBanner,
   Dialog,
   DialogBody,
   DialogFooter,
   FieldStack,
   Input,
+  Select,
   SettingsSection,
   Skeleton,
 } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { usePortalErrorFormatter } from '#shared/api/errorContext';
 import { isTenantAccessRevokedError, isUnauthenticatedError } from '#shared/api/errors';
@@ -21,17 +23,32 @@ import { useCurrentTenantQuery } from '#shared/auth/useAuth';
 import { useMessages } from '#shared/i18n';
 import { useActiveTenantId, useActiveTenantUserId } from '#shared/session/tenantStore';
 import { CatalogStatus, ModelPicker, ModelStatus, queryError } from './ModelPicker';
-import { EffectiveCatalogList } from './ModelSettingsEditor';
+import { EffectiveCatalogList, ModelSettingsEditor } from './ModelSettingsEditor';
 import { ProviderEditor } from './ProviderEditor';
 import {
+  buildModelSettingsInput,
+  draftFromModelSpec,
+  modelSettingsDefaults,
+  validateModelSettingsDraft,
+  type ModelOverrideRuleDraft,
+} from './modelSettings';
+import {
   acpUsageKey,
+  CatalogManagementState,
+  CatalogRefreshOperation,
+  CatalogRefreshStatus,
+  cloneTimestamp,
+  compareTimestamps,
   editableConfig,
+  formValueToAdmissionMode,
   httpConfig,
+  isProviderConflictError,
   modelCatalogKey,
   modelOptions,
   protocolLabels,
   providerClient,
   providerKey,
+  reconcileProviderUpdate,
   reconcileSavedCatalog,
   supportsChat,
   useAcpClientUsage,
@@ -40,9 +57,12 @@ import {
   useHttpModel,
   useModelCatalog,
   useProviderMutation,
+  type CatalogTakeoverConfirmationInput,
+  type CatalogTakeoverPreview,
   type LlmProvider,
   type ModelSelection,
   type SavedProvider,
+  type Timestamp,
 } from './providerApi';
 
 type Action = 'toggle' | 'probe' | 'probeAcp' | 'transferScope' | 'delete';
@@ -50,6 +70,7 @@ type Panel =
   | { kind: 'edit'; provider?: LlmProvider }
   | { kind: 'probe'; provider: LlmProvider; selection?: ModelSelection }
   | { kind: 'fill'; providerId: string }
+  | { kind: 'takeover'; providerId: string; preview: CatalogTakeoverPreview; stale?: boolean }
   | { kind: 'catalog' | 'usage' | 'delete'; provider: LlmProvider };
 type ActionInput = {
   action: Action;
@@ -57,6 +78,7 @@ type ActionInput = {
   enabled: boolean;
   model: string;
   targetScope?: OwnerScope;
+  expectedUpdatedAt?: Timestamp;
 };
 interface ProbeResult {
   ok: boolean;
@@ -112,6 +134,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   }
 
   const fillProvider = panel?.kind === 'fill' && providers.data?.find(({ id }) => id === panel.providerId);
+  const takeoverProvider = panel?.kind === 'takeover' && providers.data?.find(({ id }) => id === panel.providerId);
   const catalogProvider =
     panel?.kind === 'catalog'
       ? (providers.data?.find(({ id }) => id === panel.provider.id) ?? panel.provider)
@@ -126,28 +149,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   const listKey = providerKey(tenantId, userId);
   const listFilter = { queryKey: listKey, exact: true };
   function updateList(provider?: LlmProvider, creating = false) {
-    const state = queryClient.getQueryState<LlmProvider[]>(listKey);
-    const current = provider && state?.data?.find((item) => item.id === provider.id);
-    const cached = current?.updatedAt;
-    const incoming = provider?.updatedAt;
-    if (cached && incoming) {
-      if (cached.seconds > incoming.seconds || (cached.seconds === incoming.seconds && cached.nanos > incoming.nanos)) {
-        return false;
-      }
-      if (cached.seconds === incoming.seconds && cached.nanos === incoming.nanos) return true;
-    }
-    if (provider && state?.status === 'success' && state.fetchStatus === 'idle' && !state.isInvalidated) {
-      if (!current && !creating) return false;
-      if (cached && incoming && state.data) {
-        queryClient.setQueryData(listKey, [provider, ...state.data.filter((item) => item.id !== provider.id)]);
-        return true;
-      }
-    }
-    // Even a create receipt can arrive after deletion. Only a fresh list may insert a missing row.
-    // Invalidation alone reuses an in-flight initial read when the cache is empty.
-    void queryClient.cancelQueries(listFilter);
-    void queryClient.invalidateQueries(listFilter);
-    return true;
+    return reconcileProviderUpdate(queryClient, tenantId, userId, provider, creating);
   }
 
   function reloadCatalog(providerId: string) {
@@ -155,18 +157,52 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
   }
 
   const { refresh, refreshing } = useCatalogRefresh(tenantId, userId, {
-    onSuccess({ provider, filledContextWindows }, { providerId, modelsDevSource }) {
-      if (modelsDevSource) closePanel();
+    onSuccess({ provider, filledContextWindows, preview, status }, { providerId, modelsDevSource, operation }) {
+      if (
+        (status === CatalogRefreshStatus.TAKEOVER_REQUIRED || status === CatalogRefreshStatus.PREVIEW_READY) &&
+        preview
+      ) {
+        if (provider) {
+          if (!updateList(provider)) return;
+        } else if (preview.expectedUpdatedAt) {
+          const cached = queryClient
+            .getQueryState<LlmProvider[]>(listKey)
+            ?.data?.find((item) => item.id === providerId)?.updatedAt;
+          if (cached && compareTimestamps(preview.expectedUpdatedAt, cached) < 0) return;
+        }
+        setPanel({ kind: 'takeover', providerId, preview, stale: false });
+        return;
+      }
+      if (
+        modelsDevSource ||
+        operation === CatalogRefreshOperation.SUPPLEMENT ||
+        operation === CatalogRefreshOperation.CONFIRM_TAKEOVER
+      ) {
+        closePanel();
+      }
       if (!updateList(provider)) return;
       reloadCatalog(providerId);
-      if (modelsDevSource) {
+      if (operation === CatalogRefreshOperation.CONFIRM_TAKEOVER) {
+        toast.success(m.chat_provider_takeoverConfirmed());
+      } else if (modelsDevSource || operation === CatalogRefreshOperation.SUPPLEMENT) {
         if (filledContextWindows) toast.success(m.chat_provider_windowsFilled({ count: filledContextWindows }));
         else toast.info(m.chat_provider_noWindowMatches());
       } else if (provider?.hasModelCatalog && !provider.models.length) toast.info(m.chat_model_empty());
       else toast.success(m.chat_provider_refreshed());
     },
-    onError(error, { providerId, afterSave }) {
+    onError(error, { providerId, afterSave, operation }) {
       if (afterSave) reloadCatalog(providerId);
+      if (isProviderConflictError(error)) {
+        void queryClient.invalidateQueries(listFilter);
+        reloadCatalog(providerId);
+        if (operation === CatalogRefreshOperation.CONFIRM_TAKEOVER) {
+          setPanel((current) =>
+            current?.kind === 'takeover' && current.providerId === providerId ? { ...current, stale: true } : current,
+          );
+          toast.error(m.chat_provider_takeoverPreviewStale());
+          return;
+        }
+      }
       toast.error(afterSave ? m.chat_provider_savedRefreshFailed() : m.chat_provider_refreshFailed(), {
         description: formatError(error),
       });
@@ -180,8 +216,14 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     const id = provider?.id || providerId;
     if (id) reconcileSavedCatalog(queryClient, modelCatalogKey(tenantId, userId, id), result);
     if (discoverModels) {
-      if (id) refresh({ providerId: id, afterSave: true });
-      else toast.error(m.chat_provider_savedRefreshFailed());
+      if (id) {
+        refresh({
+          providerId: id,
+          afterSave: true,
+          operation: CatalogRefreshOperation.DISCOVER,
+          expectedUpdatedAt: cloneTimestamp(provider?.updatedAt),
+        });
+      } else toast.error(m.chat_provider_savedRefreshFailed());
     }
   }
 
@@ -190,7 +232,7 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
     ProbeResult | AcpProbeResult | ScopeTransferResult | SavedProvider | undefined
   >(
     tenantId,
-    async ({ action, providerId, enabled, model, targetScope }, options) => {
+    async ({ action, providerId, enabled, model, targetScope, expectedUpdatedAt }, options) => {
       if (action === 'probe') {
         const {
           ok,
@@ -211,7 +253,14 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
         await providerClient.deleteProvider({ providerId }, options);
         return undefined;
       }
-      const result = await providerClient.updateProvider({ providerId, enabled: !enabled }, options);
+      const result = await providerClient.updateProvider(
+        {
+          providerId,
+          enabled: !enabled,
+          expectedUpdatedAt: cloneTimestamp(expectedUpdatedAt),
+        },
+        options,
+      );
       return { providerId, ...result };
     },
     {
@@ -241,6 +290,9 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
         }
       },
       onError(error) {
+        if (isProviderConflictError(error)) {
+          void queryClient.invalidateQueries(listFilter);
+        }
         toast.error(formatError(error));
       },
     },
@@ -248,7 +300,14 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
 
   function run(action: Action, provider: LlmProvider, model = '', targetScope?: OwnerScope) {
     if (!writable || execute.isPending || refreshing.includes(provider.id) || !editableConfig(provider)) return;
-    void execute.submit({ action, providerId: provider.id, enabled: provider.enabled, model, targetScope });
+    void execute.submit({
+      action,
+      providerId: provider.id,
+      enabled: provider.enabled,
+      model,
+      targetScope,
+      expectedUpdatedAt: cloneTimestamp(provider.updatedAt),
+    });
   }
 
   return (
@@ -290,6 +349,12 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                         ? m.chat_provider_scopeUser()
                         : m.chat_provider_scopeTenant()}
                     </Badge>
+                    {config && provider.catalogState === CatalogManagementState.LEGACY && (
+                      <Badge tone="warning">{m.chat_provider_catalogStateLegacy()}</Badge>
+                    )}
+                    {config && provider.catalogState === CatalogManagementState.LAYERED && (
+                      <Badge tone="ok">{m.chat_provider_catalogStateLayered()}</Badge>
+                    )}
                     {acpCfg && acpCfg.environmentOnline !== undefined && (
                       <Badge tone={acpCfg.environmentOnline ? 'ok' : 'warning'}>
                         {acpCfg.environmentOnline ? m.chat_provider_acpOnline() : m.chat_provider_acpOffline()}
@@ -418,7 +483,13 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
                           variant="ghost"
                           disabled={busy || !provider.enabled}
                           loading={discovering}
-                          onClick={() => refresh({ providerId: provider.id })}
+                          onClick={() =>
+                            refresh({
+                              providerId: provider.id,
+                              operation: CatalogRefreshOperation.DISCOVER,
+                              expectedUpdatedAt: cloneTimestamp(provider.updatedAt),
+                            })
+                          }
                         >
                           {m.chat_provider_refresh()}
                         </Button>
@@ -498,7 +569,13 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
             writable={writable && !!editableConfig(catalogProvider) && !catalogProvider.readOnly}
             busy={execute.isPending || refreshing.includes(catalogProvider.id)}
             refreshing={refreshing.includes(catalogProvider.id)}
-            onRefresh={() => refresh({ providerId: catalogProvider.id })}
+            onRefresh={() =>
+              refresh({
+                providerId: catalogProvider.id,
+                operation: CatalogRefreshOperation.DISCOVER,
+                expectedUpdatedAt: cloneTimestamp(catalogProvider.updatedAt),
+              })
+            }
             onEdit={() => setPanel({ kind: 'edit', provider: catalogProvider })}
             close={closePanel}
           />
@@ -513,7 +590,39 @@ function ProviderList({ tenantId, userId }: { tenantId: string; userId: string }
           provider={fillProvider}
           busy={execute.isPending || refreshing.includes(fillProvider.id)}
           close={closePanel}
-          onFill={(modelsDevSource) => refresh({ providerId: fillProvider.id, modelsDevSource })}
+          onFill={(modelsDevSource) =>
+            refresh({
+              providerId: fillProvider.id,
+              operation: CatalogRefreshOperation.SUPPLEMENT,
+              modelsDevSource: modelsDevSource || undefined,
+              expectedUpdatedAt: cloneTimestamp(fillProvider.updatedAt),
+            })
+          }
+        />
+      )}
+      {writable && panel?.kind === 'takeover' && takeoverProvider && (
+        <CatalogTakeoverDialog
+          key={panel.providerId}
+          provider={takeoverProvider}
+          preview={panel.preview}
+          stale={!!panel.stale}
+          busy={execute.isPending || refreshing.includes(takeoverProvider.id)}
+          close={closePanel}
+          onRefreshPreview={() =>
+            refresh({
+              providerId: takeoverProvider.id,
+              operation: CatalogRefreshOperation.PREVIEW_TAKEOVER,
+              expectedUpdatedAt: cloneTimestamp(takeoverProvider.updatedAt),
+            })
+          }
+          onConfirm={(confirmation) =>
+            refresh({
+              providerId: takeoverProvider.id,
+              operation: CatalogRefreshOperation.CONFIRM_TAKEOVER,
+              expectedUpdatedAt: cloneTimestamp(panel.preview.expectedUpdatedAt ?? takeoverProvider.updatedAt),
+              confirmation,
+            })
+          }
         />
       )}
       {writable && panel?.kind === 'probe' && (
@@ -585,15 +694,15 @@ function FillContextWindows({
         className="flex min-h-0 flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && key) onFill(key);
+          if (!busy) onFill(key);
         }}
       >
         <DialogBody>
-          <FieldStack label={m.chat_provider_windowSource()} htmlFor={id} hint={m.chat_provider_fillWindowsHint()}>
+          <FieldStack label={m.chat_provider_windowSource()} htmlFor={id} hint={m.chat_provider_fillWindowsAutoHint()}>
             <Input
               id={id}
               value={source}
-              placeholder={m.chat_provider_windowSourcePlaceholder()}
+              placeholder={m.chat_provider_windowSourceOptionalPlaceholder()}
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
@@ -609,7 +718,7 @@ function FillContextWindows({
                   variant={key === value ? 'secondary' : 'ghost'}
                   aria-pressed={key === value}
                   disabled={busy}
-                  onClick={() => setSource(value)}
+                  onClick={() => setSource(key === value ? '' : value)}
                 >
                   {value}
                 </Button>
@@ -621,8 +730,236 @@ function FillContextWindows({
           <Button type="button" variant="ghost" disabled={busy} onClick={close}>
             {m.common_cancel()}
           </Button>
-          <Button type="submit" variant="primary" loading={busy} disabled={!key || busy}>
+          <Button type="submit" variant="primary" loading={busy} disabled={busy}>
             {m.chat_provider_fillWindows()}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
+function CatalogTakeoverDialog({
+  provider,
+  preview,
+  stale,
+  busy,
+  close,
+  onRefreshPreview,
+  onConfirm,
+}: {
+  provider: LlmProvider;
+  preview: CatalogTakeoverPreview;
+  stale: boolean;
+  busy: boolean;
+  close: () => void;
+  onRefreshPreview: () => void;
+  onConfirm: (confirmation: CatalogTakeoverConfirmationInput) => void;
+}) {
+  const m = useMessages();
+  const id = useId();
+  const config = httpConfig(provider);
+  const protocol = config?.case ?? 'responses';
+  const initial = useMemo(() => modelSettingsDefaults(provider.modelSettings), [provider.modelSettings]);
+  const [extraModelIds, setExtraModelIds] = useState<string[]>(() => initial.extraModelIds);
+  const [modelOverrides, setModelOverrides] = useState<ModelOverrideRuleDraft[]>(() => initial.modelOverrides);
+  const [admissionChoice, setAdmissionChoice] = useState<'' | 'open' | 'empty' | 'restricted'>('');
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+
+  const legacySpecMap = useMemo(() => new Map(provider.models.map((spec) => [spec.id, spec])), [provider.models]);
+  const validation = useMemo(
+    () => validateModelSettingsDraft(extraModelIds, modelOverrides, protocol, m),
+    [extraModelIds, m, modelOverrides, protocol],
+  );
+
+  const hasAnyDiff =
+    preview.addedModelIds.length > 0 ||
+    preview.removedModelIds.length > 0 ||
+    preview.changedModelIds.length > 0 ||
+    preview.legacyManualModelIds.length > 0;
+
+  function toggleKeepExtra(modelId: string) {
+    setExtraModelIds((prev) =>
+      prev.some((entry) => entry.trim() === modelId)
+        ? prev.filter((entry) => entry.trim() !== modelId)
+        : [...prev, modelId],
+    );
+  }
+
+  function convertLegacyToRule(modelId: string) {
+    if (modelOverrides.some((rule) => rule.literal && rule.pattern.trim() === modelId)) return;
+    const spec = legacySpecMap.get(modelId);
+    const draft = spec
+      ? draftFromModelSpec(spec, protocol)
+      : draftFromModelSpec(
+          { $typeName: 'memoh.llmrequests.v1.ModelSpec', id: modelId, displayName: '', serviceTiers: [] },
+          protocol,
+        );
+    setModelOverrides((prev) => [...prev, draft]);
+  }
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitAttempted(true);
+    if (busy || stale || validation.hasErrors) return;
+    const built = buildModelSettingsInput(extraModelIds, modelOverrides);
+    const admissionMode = formValueToAdmissionMode(admissionChoice);
+    onConfirm({
+      previewToken: preview.previewToken,
+      extraModelIds: built.extraModelIds,
+      modelOverrides: built.modelOverrides,
+      admissionMode,
+    });
+  }
+
+  return (
+    <Dialog
+      open
+      size="xl"
+      mobilePresentation="sheet"
+      title={m.chat_provider_takeoverTitle()}
+      description={provider.displayName}
+      loading={busy}
+      onOpenChange={(open) => !open && close()}
+    >
+      <form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={submit}>
+        <DialogBody>
+          <div className="grid min-w-0 gap-4">
+            <p className="text-[13px] leading-relaxed text-ink-2">{m.chat_provider_takeoverHint()}</p>
+            {stale && (
+              <CalloutBanner
+                tone="warning"
+                description={m.chat_provider_takeoverPreviewStale()}
+                action={
+                  <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={onRefreshPreview}>
+                    {m.chat_provider_takeoverPreview()}
+                  </Button>
+                }
+              />
+            )}
+            {preview.defaultModelChanged && (
+              <CalloutBanner tone="warning" description={m.chat_provider_takeoverDefaultChanged()} />
+            )}
+            {!hasAnyDiff ? (
+              <p className="text-[13px] text-ink-2">{m.chat_provider_takeoverNoChanges()}</p>
+            ) : (
+              <div className="grid gap-3 text-[13px]">
+                {preview.addedModelIds.length > 0 && (
+                  <FieldStack label={m.chat_provider_takeoverAdded({ count: preview.addedModelIds.length })}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {preview.addedModelIds.map((modelId) => (
+                        <Badge key={modelId} tone="ok">
+                          <code className="font-mono">{modelId}</code>
+                        </Badge>
+                      ))}
+                    </div>
+                  </FieldStack>
+                )}
+                {preview.removedModelIds.length > 0 && (
+                  <FieldStack label={m.chat_provider_takeoverRemoved({ count: preview.removedModelIds.length })}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {preview.removedModelIds.map((modelId) => (
+                        <Badge key={modelId} tone="danger">
+                          <code className="font-mono">{modelId}</code>
+                        </Badge>
+                      ))}
+                    </div>
+                  </FieldStack>
+                )}
+                {preview.changedModelIds.length > 0 && (
+                  <FieldStack label={m.chat_provider_takeoverChanged({ count: preview.changedModelIds.length })}>
+                    <div className="flex flex-wrap gap-1.5">
+                      {preview.changedModelIds.map((modelId) => (
+                        <Badge key={modelId} tone="warning">
+                          <code className="font-mono">{modelId}</code>
+                        </Badge>
+                      ))}
+                    </div>
+                  </FieldStack>
+                )}
+                {preview.legacyManualModelIds.length > 0 && (
+                  <FieldStack
+                    label={m.chat_provider_takeoverLegacyManual({ count: preview.legacyManualModelIds.length })}
+                  >
+                    <ul className="divide-y divide-card-border rounded-control border border-card-border bg-surface">
+                      {preview.legacyManualModelIds.map((modelId) => {
+                        const keptExtra = extraModelIds.some((entry) => entry.trim() === modelId);
+                        const hasRule = modelOverrides.some((rule) => rule.literal && rule.pattern.trim() === modelId);
+                        return (
+                          <li key={modelId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                            <code className="min-w-0 flex-1 break-all font-mono text-[12.5px] text-ink">{modelId}</code>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={keptExtra ? 'secondary' : 'ghost'}
+                                aria-pressed={keptExtra}
+                                disabled={busy}
+                                onClick={() => toggleKeepExtra(modelId)}
+                              >
+                                {m.chat_provider_takeoverKeepExtra()}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={hasRule ? 'secondary' : 'ghost'}
+                                disabled={busy || hasRule}
+                                onClick={() => convertLegacyToRule(modelId)}
+                              >
+                                {m.chat_provider_takeoverConvertRule()}
+                              </Button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </FieldStack>
+                )}
+              </div>
+            )}
+            <FieldStack label={m.chat_provider_admissionMode()} htmlFor={`${id}-takeover-admission`}>
+              <Select
+                id={`${id}-takeover-admission`}
+                variant="field"
+                disabled={busy}
+                value={admissionChoice}
+                onValueChange={(value) => setAdmissionChoice(value as '' | 'open' | 'empty' | 'restricted')}
+                options={[
+                  {
+                    value: '',
+                    label: m.chat_provider_admissionKeep({
+                      mode: m.chat_provider_admissionRestricted(),
+                    }),
+                  },
+                  { value: 'restricted', label: m.chat_provider_admissionRestricted() },
+                  { value: 'open', label: m.chat_provider_admissionOpen() },
+                  { value: 'empty', label: m.chat_provider_admissionEmpty() },
+                ]}
+              />
+            </FieldStack>
+            <ModelSettingsEditor
+              protocol={protocol}
+              extraModelIds={extraModelIds}
+              modelOverrides={modelOverrides}
+              savedCatalogModels={provider.models}
+              savedModelSettings={provider.modelSettings}
+              validation={validation}
+              showRequiredErrors={submitAttempted}
+              disabled={busy}
+              onExtraModelIdsChange={setExtraModelIds}
+              onModelOverridesChange={setModelOverrides}
+            />
+          </div>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+            {m.common_cancel()}
+          </Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={onRefreshPreview}>
+            {m.chat_provider_takeoverPreview()}
+          </Button>
+          <Button type="submit" variant="primary" loading={busy} disabled={busy || stale}>
+            {m.chat_provider_takeoverConfirm()}
           </Button>
         </DialogFooter>
       </form>
@@ -652,12 +989,13 @@ function HttpCatalog({
   const { query } = useModelCatalog(provider.id, 'http');
   const http = query.data?.case === 'http' ? query.data.value : undefined;
   const models = http?.catalog?.models ?? [];
+  const knownCount = http?.projection?.knownModels.length || (http?.catalog ? models.length : provider.models.length);
   return (
     <Dialog
       open
       size="xl"
       mobilePresentation="sheet"
-      title={m.chat_provider_effectiveCatalog({ count: http?.catalog ? models.length : provider.models.length })}
+      title={m.chat_provider_effectiveCatalog({ count: knownCount })}
       description={provider.displayName}
       closeLabel={m.common_close()}
       onOpenChange={(open) => {
@@ -673,11 +1011,12 @@ function HttpCatalog({
                 <span className="break-all font-mono">{http.defaultModel}</span>
               </FieldStack>
             )}
-            {http.catalog ? (
+            {http.catalog || http.projection ? (
               <EffectiveCatalogList
                 protocol={config.case}
                 models={models}
                 modelSettings={http.modelSettings ?? provider.modelSettings}
+                projection={http.projection}
               />
             ) : (
               <p className="text-ink-2 [overflow-wrap:anywhere]">{m.chat_model_noCatalog()}</p>

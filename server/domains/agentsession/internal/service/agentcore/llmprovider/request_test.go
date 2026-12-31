@@ -9,7 +9,9 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/agentcore"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 type windowBinding struct {
@@ -103,38 +105,123 @@ func (b *windowBinding) BindModel(_ context.Context, _ uuid.UUID, _ llm.Provider
 
 func TestRebindChecksExecutionWindow(t *testing.T) {
 	t.Parallel()
-	b := &windowBinding{profile: llm.ModelProfile{
-		Protocol: llm.ProtocolResponses, EndpointDigest: "route",
-		Model: llm.ModelSpec{ID: "main", ContextWindow: new(int64(1000000))},
-	}}
-	s := step{
-		Owner:    &agentcore.Turn{Models: b},
-		Settings: domain.LlmSettingsSnapshotPayload{Protocol: b.profile.Protocol, Model: b.profile.Model.ID},
+	newStep := func(b *windowBinding) step {
+		return step{
+			Owner:    &agentcore.Turn{Models: b},
+			Settings: domain.LlmSettingsSnapshotPayload{Protocol: b.profile.Protocol, Model: b.profile.Model.ID},
+		}
 	}
+	for _, bad := range []llm.ModelSpec{
+		{ID: "main", ContextWindow: new(int64(-1))},
+		{ID: "main", ContextWindow: new(int64(0))},
+		{ID: "main", InputTokenLimit: new(int64(-1))},
+		{ID: "main", InputTokenLimit: new(int64(0))},
+		{ID: "main", EffectiveContextWindowPercent: new(int32(0))},
+		{ID: "main", EffectiveContextWindowPercent: new(int32(101))},
+		{ID: "main", AutoCompactionTokenLimit: new(int64(0))},
+		{ID: "main", AutoCompactionTokenLimit: new(int64(-5))},
+	} {
+		b := &windowBinding{profile: llm.ModelProfile{
+			Protocol: llm.ProtocolResponses, EndpointDigest: "route", Model: bad,
+		}}
+		s := newStep(b)
+		if _, err := s.bind(t.Context()); err == nil {
+			t.Fatalf("accepted ineligible model spec: %+v", bad)
+		}
+	}
+	for _, good := range []llm.ModelSpec{
+		{ID: "main"},
+		{ID: "main", ContextWindow: new(int64(128000))},
+		{ID: "main", InputTokenLimit: new(int64(64000))},
+		{ID: "main", ContextWindow: new(int64(256000)), EffectiveContextWindowPercent: new(int32(1)), AutoCompactionTokenLimit: new(int64(1000))},
+		{ID: "main", ContextWindow: new(int64(256000)), EffectiveContextWindowPercent: new(int32(100))},
+	} {
+		b := &windowBinding{profile: llm.ModelProfile{
+			Protocol: llm.ProtocolResponses, EndpointDigest: "route", Model: good,
+		}}
+		s := newStep(b)
+		if _, err := s.bind(t.Context()); err != nil {
+			t.Fatalf("rejected eligible model spec %+v: %v", good, err)
+		}
+	}
+
+	base := llm.ModelSpec{
+		ID:                            "main",
+		DisplayName:                   "Main Model",
+		ContextWindow:                 new(int64(256000)),
+		InputTokenLimit:               new(int64(128000)),
+		MaxOutputTokens:               new(int64(16384)),
+		EffectiveContextWindowPercent: new(int32(90)),
+		AutoCompactionTokenLimit:      new(int64(100000)),
+		SupportsTools:                 new(true),
+		SupportsReasoning:             new(true),
+		SupportsVision:                new(false),
+		Effort: &llm.ModelEffort{
+			SupportedLevels: []llm.ReasoningEffort{llm.ReasoningEffortLow, llm.ReasoningEffortHigh},
+			DefaultLevel:    llm.ReasoningEffortHigh,
+		},
+		ServiceTiers: []llm.ServiceTier{llm.ServiceTierPriority},
+	}
+	b := &windowBinding{profile: llm.ModelProfile{
+		Protocol: llm.ProtocolResponses, EndpointDigest: "route", Model: base.Clone(),
+	}}
+	s := newStep(b)
 	if _, err := s.bind(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for _, window := range []*int64{new(int64(-1)), new(int64(0))} {
-		b.profile.Model.ContextWindow = window
-		if _, err := s.bind(t.Context()); err == nil {
-			t.Fatalf("accepted ineligible rebind: %v", window)
-		}
-	}
-	for _, window := range []*int64{nil, new(int64(128000)), new(int64(255999))} {
-		b.profile.Model.ContextWindow = window
-		if _, err := s.bind(t.Context()); err != nil {
-			t.Fatalf("rejected eligible rebind %v: %v", window, err)
-		}
-	}
-	b.profile.Model.ContextWindow = new(int64(256000))
+	// Rebind with freshly allocated pointers and a new cosmetic DisplayName must succeed.
+	reboundModel := base.Clone()
+	reboundModel.DisplayName = "Main Model (Renamed)"
+	b.profile.Model = reboundModel
 	bound, err := s.bind(t.Context())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("rejected cosmetically renamed rebind: %v", err)
 	}
+	// Updating the catalog entry or mutating its pointee after bind must not mutate the bound step profile.
 	b.profile.Model.ContextWindow = new(int64(500000))
 	if log := s.requestLog(bound.Profile(), llm.StreamResult{}, s.digest); *log.ContextWindowTokens != 256000 || *s.profile.Model.ContextWindow != 256000 {
-		t.Fatal("dispatch must use the rebound profile, not the initial or latest catalog")
+		t.Fatalf("dispatch must use the rebound profile, not the latest catalog: step=%d log=%d", *s.profile.Model.ContextWindow, *log.ContextWindowTokens)
 	}
+	*bound.Profile().Model.ContextWindow = 777000
+	if *s.profile.Model.ContextWindow != 256000 {
+		t.Fatalf("step profile was not isolated from pointee mutation: %d", *s.profile.Model.ContextWindow)
+	}
+
+	// Every execution-relevant model drift must fail rebind with precondition error.
+	driftCases := []struct {
+		name   string
+		mutate func(*llm.ModelSpec)
+	}{
+		{"context_window", func(m *llm.ModelSpec) { m.ContextWindow = new(int64(512000)) }},
+		{"context_window_cleared", func(m *llm.ModelSpec) { m.ContextWindow = nil }},
+		{"input_token_limit", func(m *llm.ModelSpec) { m.InputTokenLimit = new(int64(64000)) }},
+		{"input_token_limit_cleared", func(m *llm.ModelSpec) { m.InputTokenLimit = nil }},
+		{"max_output_tokens", func(m *llm.ModelSpec) { m.MaxOutputTokens = new(int64(8192)) }},
+		{"effective_context_window_percent", func(m *llm.ModelSpec) { m.EffectiveContextWindowPercent = new(int32(80)) }},
+		{"auto_compaction_token_limit", func(m *llm.ModelSpec) { m.AutoCompactionTokenLimit = new(int64(90000)) }},
+		{"supports_tools", func(m *llm.ModelSpec) { m.SupportsTools = new(false) }},
+		{"supports_reasoning", func(m *llm.ModelSpec) { m.SupportsReasoning = new(false) }},
+		{"supports_vision", func(m *llm.ModelSpec) { m.SupportsVision = new(true) }},
+		{"effort_default", func(m *llm.ModelSpec) { m.Effort.DefaultLevel = llm.ReasoningEffortLow }},
+		{"effort_levels", func(m *llm.ModelSpec) { m.Effort.SupportedLevels = []llm.ReasoningEffort{llm.ReasoningEffortHigh} }},
+		{"effort_cleared", func(m *llm.ModelSpec) { m.Effort = nil }},
+		{"service_tiers", func(m *llm.ModelSpec) { m.ServiceTiers = []llm.ServiceTier{llm.ServiceTierFlex} }},
+	}
+	for _, tc := range driftCases {
+		drifted := base.Clone()
+		tc.mutate(&drifted)
+		b.profile.Model = drifted
+		if _, bindErr := s.bind(t.Context()); bindErr == nil {
+			t.Fatalf("accepted execution model drift on %s", tc.name)
+		} else if ae, ok := errors.AsType[*apperr.Error](bindErr); !ok || ae.Kind != apperr.KindPrecondition || ae.Code != public.CodeInvalidInput {
+			t.Fatalf("drift %s returned unexpected error: %v", tc.name, bindErr)
+		}
+		if !SameExecutionModel(s.profile.Model, base) {
+			t.Fatalf("failed rebind on %s mutated step profile", tc.name)
+		}
+	}
+
+	b.profile.Model = base.Clone()
 	b.profile.EndpointDigest = "another route"
 	if _, err := s.bind(t.Context()); err == nil {
 		t.Fatal("accepted an endpoint change during retry")

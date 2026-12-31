@@ -16,20 +16,22 @@ import (
 func TestDynamicTrimBudgetsForSmallerAndUnknownWindows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		window           *int64
+		limit            int64
+		bounded          bool
 		wantBudget, want int64
 	}{
-		{nil, 64000, 48000},
-		{new(int64(256000)), 64000, 48000},
-		{new(int64(1000000)), 64000, 48000},
-		{new(int64(200000)), 50000, 37500},
-		{new(int64(128000)), 32000, 24000},
-		{new(int64(32768)), 8192, 6144},
-		{new(int64(2048)), 1024, 768},
+		{0, false, 64000, 48000},
+		{256000, true, 64000, 48000},
+		{1000000, true, 64000, 48000},
+		{200000, true, 50000, 37500},
+		{128000, true, 32000, 24000},
+		{32768, true, 8192, 6144},
+		{2048, true, 1024, 768},
+		{0, true, 1024, 768},
 	} {
-		budget, fresh := trimBudgetsForWindow(tc.window)
+		budget, fresh := trimBudgetsForInputBudget(tc.limit, tc.bounded)
 		if budget != tc.wantBudget || fresh != tc.want {
-			t.Errorf("window=%v: got (%d,%d), want (%d,%d)", tc.window, budget, fresh, tc.wantBudget, tc.want)
+			t.Errorf("limit=%d bounded=%t: got (%d,%d), want (%d,%d)", tc.limit, tc.bounded, budget, fresh, tc.wantBudget, tc.want)
 		}
 	}
 }

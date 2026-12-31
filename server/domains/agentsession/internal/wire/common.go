@@ -1831,6 +1831,6 @@ func validateNonEmptyModel(reqModel string, target domain.ResolvedTarget) (strin
 		}
 		return id, nil
 	}
-	spec, err := domain.ResolveEffectiveModel(reqModel, target.Endpoint.ListModels(target.Models))
+	spec, err := target.BindModel(reqModel)
 	return spec.ID, err
 }

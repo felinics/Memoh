@@ -8,7 +8,9 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
@@ -155,5 +157,74 @@ func TestValidateManagedPartBounds(t *testing.T) {
 		if err := validateManagedPartBounds(req); err == nil {
 			t.Fatalf("expected validation error for %+v", req)
 		}
+	}
+}
+
+func TestModelContextWindowFromViewUsesFullProjection(t *testing.T) {
+	t.Parallel()
+
+	layered := store.ProviderView{
+		ID:         llm.NewProviderID(),
+		Protocol:   llm.ProtocolResponses,
+		Enabled:    true,
+		ModelsJSON: []byte(`[{"id":"ref-model"},{"id":"cleared-model","context_window":256000},{"id":"input-only-model","input_token_limit":64000},{"id":"disabled-model","context_window":256000}]`),
+		ModelReferenceJSON: []byte(`{
+			"version":1,
+			"contributions":{
+				"ref-model":{"origin":"remote","context_window":300000}
+			}
+		}`),
+		ModelOverridesJSON: []byte(`[
+			{"pattern":"cleared-model","clear":["context_window"]},
+			{"pattern":"disabled-model","literal":true,"member":"disable"}
+		]`),
+	}
+	if got := modelContextWindowFromView(layered, "ref-model"); got == nil || *got != 300000 {
+		t.Fatalf("ref-model context window = %v, want 300000", got)
+	}
+	if got := modelContextWindowFromView(layered, "cleared-model"); got != nil {
+		t.Fatalf("cleared-model context window = %d, want nil", *got)
+	}
+	if got := modelContextWindowFromView(layered, "input-only-model"); got != nil {
+		t.Fatalf("input-only-model context window = %d, want nil (must not substitute input_token_limit)", *got)
+	}
+	if got := modelContextWindowFromView(layered, "disabled-model"); got != nil {
+		t.Fatalf("disabled-model context window = %d, want nil", *got)
+	}
+
+	openView := store.ProviderView{
+		ID:                 llm.NewProviderID(),
+		Protocol:           llm.ProtocolResponses,
+		Enabled:            true,
+		ModelsJSON:         []byte(`null`),
+		ModelReferenceJSON: []byte(`{"version":1}`),
+		ModelOverridesJSON: []byte(`[{"pattern":"vendor/*","set":{"context_window":192000}}]`),
+	}
+	if got := modelContextWindowFromView(openView, "vendor/custom"); got == nil || *got != 192000 {
+		t.Fatalf("open catalog wildcard context window = %v, want 192000", got)
+	}
+
+	emptyView := store.ProviderView{
+		ID:                 llm.NewProviderID(),
+		Protocol:           llm.ProtocolResponses,
+		Enabled:            true,
+		ModelsJSON:         []byte(`[]`),
+		ModelReferenceJSON: []byte(`{"version":1}`),
+		ExtraModelIDsJSON:  []byte(`["manual-1"]`),
+		ModelOverridesJSON: []byte(`[{"pattern":"manual-1","set":{"context_window":128000}}]`),
+	}
+	if got := modelContextWindowFromView(emptyView, "manual-1"); got != nil {
+		t.Fatalf("empty catalog context window = %d, want nil", *got)
+	}
+
+	acpView := store.ProviderView{
+		ID:         llm.NewProviderID(),
+		Protocol:   llm.ProtocolACP,
+		Enabled:    true,
+		ConfigJSON: []byte(`{"environment_id":"wks_0196f8f4f8e070008000000000000001","command":"claude"}`),
+		ModelsJSON: []byte(`null`),
+	}
+	if got := modelContextWindowFromView(acpView, "sonnet"); got != nil {
+		t.Fatalf("ACP context window = %d, want nil", *got)
 	}
 }

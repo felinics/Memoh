@@ -606,18 +606,38 @@ func TestWindowInferenceEquivalenceAndSettlement(t *testing.T) {
 			if len(models.boundModels) != 2 {
 				t.Fatalf("binds=%v", models.boundModels)
 			}
+			wantCode := public.CodeInvalidInput
 			if window <= 0 {
-				if !hasErrCode(err, llm.CodeProviderInvalidInput) || calls != 1 || after.HasUsage || after.Session.HeadCommitIndex != before.Session.HeadCommitIndex+int64(calls) {
-					t.Fatalf("ineligible rebind: idx=%d calls=%d err=%v", idx, calls, err)
-				}
-				return
+				wantCode = llm.CodeProviderInvalidInput
 			}
-			log, ok := after.Usage.Payload.(domain.ProviderRequestLogPayload)
-			if err != nil || idx != before.Session.HeadCommitIndex+int64(calls) || after.Usage.CommitIndex != idx || !ok || log.ContextWindowTokens == nil || *log.ContextWindowTokens != window || int(log.Retries) != calls-1 || log.OutputTokens == nil || *log.OutputTokens != *final.res.Usage.OutputTokens {
-				t.Fatalf("bad rebind usage: %+v err=%v", log, err)
+			if !hasErrCode(err, wantCode) || calls != 1 || after.HasUsage || after.Session.HeadCommitIndex != before.Session.HeadCommitIndex+int64(calls) {
+				t.Fatalf("rebind window drift (%d): idx=%d calls=%d err=%v", window, idx, calls, err)
 			}
 		})
 	}
+
+	t.Run("rebind/cosmetic-label-only", func(t *testing.T) {
+		s := seedProviderPGSession(t, llm.ResponsesConfig{}, "local", "opening")
+		s.cache = true
+		before, final := s.snapshot(), assistantStopTurn("ok", llm.MessagePhaseFinal, "answer", llm.Usage{OutputTokens: new(int64(7))})
+		models := s.newModelStub(1000000, rateLimited(), final)
+		models.onBind = func(n int) error {
+			if n == 2 {
+				models.profile.Model.DisplayName = "Renamed Label Only"
+			}
+			return nil
+		}
+		idx, err := s.openProvider(models, nil).RequestLLM(t.Context(), nil)
+		after, calls := s.snapshot(), len(models.streamReqs)
+		s.exact(before.Session.HeadCommitIndex+1, domain.CommitTypeLogOther)
+		if len(models.boundModels) != 2 {
+			t.Fatalf("binds=%v", models.boundModels)
+		}
+		log, ok := after.Usage.Payload.(domain.ProviderRequestLogPayload)
+		if err != nil || idx != before.Session.HeadCommitIndex+int64(calls) || after.Usage.CommitIndex != idx || !ok || log.ContextWindowTokens == nil || *log.ContextWindowTokens != 1000000 || int(log.Retries) != calls-1 || log.OutputTokens == nil || *log.OutputTokens != *final.res.Usage.OutputTokens {
+			t.Fatalf("bad cosmetic rebind usage: %+v err=%v", log, err)
+		}
+	})
 }
 
 func TestTakeoverBackoffTransparency(t *testing.T) {

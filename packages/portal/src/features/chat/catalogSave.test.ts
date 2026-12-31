@@ -1,14 +1,27 @@
 import { create } from '@bufbuild/protobuf';
+import { TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { AuthMode, LlmProviderService } from '@memoh/api-sdk';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
+import { portalQueryKeys } from '#shared/api/queryKeys';
+import { setActiveTenantId } from '#shared/session/tenantStore';
 import { chatOptions } from './chatHistory';
-import { createRuleDraft } from './modelSettings';
-import { modelCatalogKey, providerClient, providerDefaults, reconcileSavedCatalog, saveProvider } from './providerApi';
+import { createRuleDraft, ModelMemberAction, ModelOverrideClearField } from './modelSettings';
+import {
+  CatalogAdmissionMode,
+  modelCatalogKey,
+  providerClient,
+  providerDefaults,
+  providerKey,
+  reconcileProviderUpdate,
+  reconcileSavedCatalog,
+  saveProvider,
+} from './providerApi';
 
 const response = LlmProviderService.method.updateProvider.output;
 const baseUrl = 'https://one.example.com/v1';
 const options = chatOptions({ tenantId: 'tenant', userId: 'user' }, new AbortController().signal);
+const preciseUpdatedAt = { seconds: 1735689600n, nanos: 987654321 };
 
 function connection() {
   const { provider } = create(response, {
@@ -20,6 +33,7 @@ function connection() {
       protocolConfig: { case: 'responses', value: { baseUrl, compactionStrategy: { summaryModel: 'retired' } } },
       hasModelCatalog: true,
       models: [{ id: 'first', contextWindow: 8192n }],
+      updatedAt: preciseUpdatedAt,
     },
   });
   if (!provider) throw new Error('Missing fixture provider');
@@ -27,6 +41,7 @@ function connection() {
 }
 
 afterEach(() => {
+  setActiveTenantId(null);
   vi.restoreAllMocks();
 });
 
@@ -39,6 +54,9 @@ it('keeps the server discovery decision for an equivalent URL and a stale whole-
   expect(slash?.discoverModels).toBe(false);
   expect(slash?.provider?.models[0]?.contextWindow).toBe(8192n);
   expect(update.mock.calls[0][0].modelCatalog).toBeUndefined();
+  // Preserve nanosecond precision on expectedUpdatedAt without JS Date millisecond truncation.
+  expect(update.mock.calls[0][0].expectedUpdatedAt?.seconds).toBe(1735689600n);
+  expect(update.mock.calls[0][0].expectedUpdatedAt?.nanos).toBe(987654321);
   expect(update.mock.calls[0][0].protocolConfig).toMatchObject({
     value: { compactionStrategy: { summaryModel: 'retired' } },
   });
@@ -110,10 +128,16 @@ it('preserves, replaces, clears, and skips modelSettings appropriately without w
     modelOverrides: [
       {
         pattern: 'google/*',
-        contextWindow: 1000000n,
-        maxOutputTokens: 65536n,
-        effort: { supportedLevels: ['low', 'high'], defaultLevel: 'high' },
-        serviceTiers: ['priority'],
+        literal: false,
+        set: {
+          contextWindow: 1000000n,
+          maxOutputTokens: 65536n,
+          effortLevels: { values: ['low', 'high'] },
+          defaultEffort: 'high',
+          serviceTiers: { values: ['priority'] },
+        },
+        clear: [],
+        member: ModelMemberAction.UNSPECIFIED,
       },
     ],
   });
@@ -147,6 +171,7 @@ it('preserves, replaces, clears, and skips modelSettings appropriately without w
         extraModelIds: ['custom-a'],
         modelOverrides: [{ pattern: 'custom-*', contextWindow: 256000n, serviceTiers: ['flex'] }],
       },
+      updatedAt: preciseUpdatedAt,
     },
   }).provider!;
   const updateSpy = vi
@@ -161,6 +186,8 @@ it('preserves, replaces, clears, and skips modelSettings appropriately without w
   );
   expect(updateSpy.mock.calls[0]?.[0].modelSettings).toBeUndefined();
   expect(updateSpy.mock.calls[0]?.[0].modelCatalog).toBeUndefined();
+  expect(updateSpy.mock.calls[0]?.[0].expectedUpdatedAt?.seconds).toBe(1735689600n);
+  expect(updateSpy.mock.calls[0]?.[0].expectedUpdatedAt?.nanos).toBe(987654321);
 
   await saveProvider(
     options,
@@ -170,4 +197,90 @@ it('preserves, replaces, clears, and skips modelSettings appropriately without w
   );
   expect(updateSpy.mock.calls[1]?.[0].modelSettings).toEqual({ extraModelIds: [], modelOverrides: [] });
   expect(updateSpy.mock.calls[1]?.[0].modelCatalog).toBeUndefined();
+
+  // Detect layered rule edits (literal, set, clear, member) and explicit catalogAdmission changes.
+  await saveProvider(
+    options,
+    withSettings,
+    {
+      ...providerDefaults(withSettings),
+      catalogAdmission: 'open',
+      modelOverrides: [
+        createRuleDraft({
+          pattern: 'custom-*',
+          literal: true,
+          inputTokenLimit: '180000',
+          effectiveContextWindowPercent: '85',
+          autoCompactionTokenLimit: '140000',
+          clearFields: [ModelOverrideClearField.MAX_OUTPUT_TOKENS],
+          member: ModelMemberAction.DISABLE,
+        }),
+      ],
+    },
+    undefined,
+    { currentAdmission: CatalogAdmissionMode.RESTRICTED },
+  );
+  expect(updateSpy.mock.calls[2]?.[0].catalogAdmission).toEqual({ mode: CatalogAdmissionMode.OPEN });
+  expect(updateSpy.mock.calls[2]?.[0].modelCatalog).toBeUndefined();
+  expect(updateSpy.mock.calls[2]?.[0].modelSettings).toEqual({
+    extraModelIds: ['custom-a'],
+    modelOverrides: [
+      {
+        pattern: 'custom-*',
+        literal: true,
+        set: {
+          inputTokenLimit: 180000n,
+          effectiveContextWindowPercent: 85,
+          autoCompactionTokenLimit: 140000n,
+        },
+        clear: [ModelOverrideClearField.MAX_OUTPUT_TOKENS],
+        member: ModelMemberAction.DISABLE,
+      },
+    ],
+  });
+});
+
+it('guards provider cache updates against stale tenant, user, and sub-millisecond version responses', () => {
+  setActiveTenantId('tenant-a', { userId: 'user-a' });
+  const client = new QueryClient();
+  client.setQueryData(portalQueryKeys.me, { user: { id: 'user-a' } });
+  const current = create(response, {
+    provider: {
+      id: 'one',
+      displayName: 'Current',
+      enabled: true,
+      authMode: AuthMode.NONE,
+      protocolConfig: { case: 'responses', value: { baseUrl } },
+      updatedAt: { seconds: 100n, nanos: 500000200 },
+    },
+  }).provider!;
+  const staleNanos = create(response, {
+    provider: {
+      ...current,
+      displayName: 'Stale',
+      updatedAt: create(TimestampSchema, { seconds: 100n, nanos: 500000100 }),
+    },
+  }).provider!;
+  const newerNanos = create(response, {
+    provider: {
+      ...current,
+      displayName: 'Newer',
+      updatedAt: create(TimestampSchema, { seconds: 100n, nanos: 500000300 }),
+    },
+  }).provider!;
+  client.setQueryData(providerKey('tenant-a', 'user-a'), [current]);
+
+  // Stale sub-millisecond response must be ignored.
+  expect(reconcileProviderUpdate(client, 'tenant-a', 'user-a', staleNanos)).toBe(false);
+  expect(client.getQueryData<(typeof current)[]>(providerKey('tenant-a', 'user-a'))?.[0]?.displayName).toBe('Current');
+
+  // Wrong tenant or wrong user must be ignored.
+  expect(reconcileProviderUpdate(client, 'tenant-b', 'user-a', newerNanos)).toBe(false);
+  expect(reconcileProviderUpdate(client, 'tenant-a', 'user-b', newerNanos)).toBe(false);
+  expect(client.getQueryData<(typeof current)[]>(providerKey('tenant-a', 'user-a'))?.[0]?.displayName).toBe('Current');
+
+  // Newer nanosecond version updates in place.
+  expect(reconcileProviderUpdate(client, 'tenant-a', 'user-a', newerNanos)).toBe(true);
+  expect(client.getQueryData<(typeof current)[]>(providerKey('tenant-a', 'user-a'))?.[0]?.displayName).toBe('Newer');
+  client.clear();
 });

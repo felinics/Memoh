@@ -37,6 +37,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -218,16 +219,88 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 
 		CheckWorkspaceBinding: deps.CheckWorkspaceBinding,
 
-		FetchModels: client.CatalogFetcher(clientSvc, wireExec.FetchModelCatalog),
-		FillMetadata: func(ctx context.Context, protocol llm.Protocol, source string, catalog []llm.ModelSpec) (int32, error) {
-			filled, err := wireExec.FillModelMetadata(ctx, protocol, source, catalog)
-			return filled, client.MapWireError(err)
+		FetchUpstreamCatalog: upstreamCatalogFetcher(keyring, resolved.AllowInsecureCustomBaseURL, wireExec),
+		FetchModelReference: func(ctx context.Context, wanted map[string]struct{}, source string) (domain.ReferenceResult, error) {
+			ref, err := wireExec.FetchModelReference(ctx, wanted, source)
+			return ref, client.MapWireError(err)
 		},
 		OnProviderChanged: clientSvc.InvalidateProvider,
 		Logger:            deps.Logger,
 		Now:               deps.Now,
 	})
 	return clientSvc, providerSvc, newMCPService(deps, st, keyring)
+}
+
+func upstreamCatalogFetcher(
+	keyring *crypto.Keyring,
+	allowInsecure bool,
+	wireExec *wire.Executor,
+) func(context.Context, store.ProviderRecord) (domain.UpstreamCatalog, error) {
+	return func(ctx context.Context, rec store.ProviderRecord) (domain.UpstreamCatalog, error) {
+		target, err := resolveDiscoveryTarget(rec, keyring, allowInsecure)
+		if err != nil {
+			return domain.UpstreamCatalog{}, err
+		}
+		upstream, err := wireExec.FetchUpstreamCatalog(ctx, target)
+		return upstream, client.MapWireError(err)
+	}
+}
+
+func resolveDiscoveryTarget(
+	rec store.ProviderRecord,
+	keyring *crypto.Keyring,
+	allowInsecure bool,
+) (domain.ResolvedTarget, error) {
+	if !rec.Enabled {
+		return domain.ResolvedTarget{}, apperr.New(apperr.KindPrecondition, llm.CodeProviderDisabled, "LLM provider is disabled")
+	}
+	catalog, err := domain.DecodeProviderCatalogLayers(
+		rec.Protocol,
+		rec.ConfigJSON,
+		rec.ModelsJSON,
+		rec.ModelReferenceJSON,
+		rec.ExtraModelIDsJSON,
+		rec.ModelOverridesJSON,
+	)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	cfg, err := domain.NormalizeAndValidateProtocolConfig(catalog.Config, allowInsecure)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	ep, err := domain.ResolveEndpoint(cfg)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	cred, err := resolveDiscoveryCredential(rec, keyring)
+	if err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	_, hasKey := cred.APIKey()
+	if err := ep.ValidateHTTPAggregate(nil, cred.Mode(), hasKey, true); err != nil {
+		return domain.ResolvedTarget{}, err
+	}
+	return domain.ResolvedTarget{
+		ProviderID:     rec.ID,
+		Endpoint:       ep,
+		EndpointDigest: ep.EndpointDigest(),
+		Capabilities:   llm.CapabilitiesFor(cfg),
+		Credential:     cred,
+	}, nil
+}
+
+func resolveDiscoveryCredential(rec store.ProviderRecord, keyring *crypto.Keyring) (spi.ResolvedCredential, error) {
+	switch rec.AuthMode {
+	case llm.AuthModeNone:
+		return spi.NoCredential(), nil
+	case llm.AuthModeAPIKey:
+		return domain.DecryptProviderSecret(keyring, rec.TenantID, rec.ID, rec.SecretCiphertext)
+	case llm.AuthModeOAuth:
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindPrecondition, llm.CodeAuthUnsupported, "OAuth provider authentication is not yet supported")
+	default:
+		return spi.ResolvedCredential{}, apperr.New(apperr.KindInternal, llm.CodeProviderStoreFailed, "unknown stored provider auth_mode")
+	}
 }
 
 func acpDirectory(deps Dependencies) public.ACPEnvironmentDirectory {

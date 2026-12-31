@@ -22,6 +22,9 @@ INSERT INTO public.llm_providers (
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_ciphertext,
     secret_hint,
@@ -29,7 +32,25 @@ INSERT INTO public.llm_providers (
     created_at,
     updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    $7,
+    $8,
+    COALESCE($9::jsonb, '{}'::jsonb),
+    COALESCE($10::jsonb, '[]'::jsonb),
+    COALESCE($11::jsonb, '[]'::jsonb),
+    $12,
+    $13,
+    $14,
+    $15,
+    $16,
+    $17
+)
 RETURNING
     id,
     tenant_id,
@@ -39,6 +60,9 @@ RETURNING
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -47,36 +71,42 @@ RETURNING
 `
 
 type CreateProviderParams struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	OwnerScope       string
-	OwnerUserID      *uuid.UUID
-	DisplayName      string
-	Protocol         string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         string
-	SecretCiphertext []byte
-	SecretHint       string
-	Enabled          bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretCiphertext   []byte
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type CreateProviderRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProviderParams) (CreateProviderRow, error) {
@@ -89,6 +119,9 @@ func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProvide
 		arg.Protocol,
 		arg.ConfigJson,
 		arg.ModelsJson,
+		arg.ModelReferenceJson,
+		arg.ExtraModelIdsJson,
+		arg.ModelOverridesJson,
 		arg.AuthMode,
 		arg.SecretCiphertext,
 		arg.SecretHint,
@@ -106,6 +139,9 @@ func (q *Queries) CreateProvider(ctx context.Context, db DBTX, arg CreateProvide
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,
@@ -144,6 +180,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -160,19 +199,22 @@ type GetProviderParams struct {
 }
 
 type GetProviderRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) GetProvider(ctx context.Context, db DBTX, arg GetProviderParams) (GetProviderRow, error) {
@@ -187,6 +229,9 @@ func (q *Queries) GetProvider(ctx context.Context, db DBTX, arg GetProviderParam
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,
@@ -206,6 +251,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_ciphertext,
     secret_hint,
@@ -223,20 +271,23 @@ type GetProviderForResolutionParams struct {
 }
 
 type GetProviderForResolutionRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	OwnerScope       string
-	OwnerUserID      *uuid.UUID
-	DisplayName      string
-	Protocol         string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         string
-	SecretCiphertext []byte
-	SecretHint       string
-	Enabled          bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretCiphertext   []byte
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) GetProviderForResolution(ctx context.Context, db DBTX, arg GetProviderForResolutionParams) (GetProviderForResolutionRow, error) {
@@ -251,6 +302,9 @@ func (q *Queries) GetProviderForResolution(ctx context.Context, db DBTX, arg Get
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretCiphertext,
 		&i.SecretHint,
@@ -271,6 +325,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_ciphertext,
     secret_hint,
@@ -289,20 +346,23 @@ type GetProviderForUpdateParams struct {
 }
 
 type GetProviderForUpdateRow struct {
-	ID               uuid.UUID
-	TenantID         uuid.UUID
-	OwnerScope       string
-	OwnerUserID      *uuid.UUID
-	DisplayName      string
-	Protocol         string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         string
-	SecretCiphertext []byte
-	SecretHint       string
-	Enabled          bool
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretCiphertext   []byte
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) GetProviderForUpdate(ctx context.Context, db DBTX, arg GetProviderForUpdateParams) (GetProviderForUpdateRow, error) {
@@ -317,6 +377,9 @@ func (q *Queries) GetProviderForUpdate(ctx context.Context, db DBTX, arg GetProv
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretCiphertext,
 		&i.SecretHint,
@@ -370,6 +433,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -396,19 +462,22 @@ type ListProvidersAscSeekParams struct {
 }
 
 type ListProvidersAscSeekRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) ListProvidersAscSeek(ctx context.Context, db DBTX, arg ListProvidersAscSeekParams) ([]ListProvidersAscSeekRow, error) {
@@ -437,6 +506,9 @@ func (q *Queries) ListProvidersAscSeek(ctx context.Context, db DBTX, arg ListPro
 			&i.Protocol,
 			&i.ConfigJson,
 			&i.ModelsJson,
+			&i.ModelReferenceJson,
+			&i.ExtraModelIdsJson,
+			&i.ModelOverridesJson,
 			&i.AuthMode,
 			&i.SecretHint,
 			&i.Enabled,
@@ -463,6 +535,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -489,19 +564,22 @@ type ListProvidersDescSeekParams struct {
 }
 
 type ListProvidersDescSeekRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) ListProvidersDescSeek(ctx context.Context, db DBTX, arg ListProvidersDescSeekParams) ([]ListProvidersDescSeekRow, error) {
@@ -530,6 +608,9 @@ func (q *Queries) ListProvidersDescSeek(ctx context.Context, db DBTX, arg ListPr
 			&i.Protocol,
 			&i.ConfigJson,
 			&i.ModelsJson,
+			&i.ModelReferenceJson,
+			&i.ExtraModelIdsJson,
+			&i.ModelOverridesJson,
 			&i.AuthMode,
 			&i.SecretHint,
 			&i.Enabled,
@@ -556,6 +637,9 @@ SELECT
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -579,19 +663,22 @@ type ListProvidersFirstParams struct {
 }
 
 type ListProvidersFirstRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvidersFirstParams) ([]ListProvidersFirstRow, error) {
@@ -618,6 +705,9 @@ func (q *Queries) ListProvidersFirst(ctx context.Context, db DBTX, arg ListProvi
 			&i.Protocol,
 			&i.ConfigJson,
 			&i.ModelsJson,
+			&i.ModelReferenceJson,
+			&i.ExtraModelIdsJson,
+			&i.ModelOverridesJson,
 			&i.AuthMode,
 			&i.SecretHint,
 			&i.Enabled,
@@ -728,6 +818,9 @@ RETURNING
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -744,19 +837,22 @@ type TransferProviderScopeParams struct {
 }
 
 type TransferProviderScopeRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) TransferProviderScope(ctx context.Context, db DBTX, arg TransferProviderScopeParams) (TransferProviderScopeRow, error) {
@@ -777,6 +873,9 @@ func (q *Queries) TransferProviderScope(ctx context.Context, db DBTX, arg Transf
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,
@@ -788,16 +887,19 @@ func (q *Queries) TransferProviderScope(ctx context.Context, db DBTX, arg Transf
 
 const updateProvider = `-- name: UpdateProvider :one
 UPDATE public.llm_providers
-SET display_name = $3,
-    config_json = $4,
-    models_json = $5,
-    auth_mode = $6,
-    secret_ciphertext = $7,
-    secret_hint = $8,
-    enabled = $9,
-    updated_at = $10
-WHERE tenant_id = $1
-  AND id = $2
+SET display_name = $1,
+    config_json = $2,
+    models_json = $3,
+    model_reference_json = COALESCE($4::jsonb, '{}'::jsonb),
+    extra_model_ids_json = COALESCE($5::jsonb, '[]'::jsonb),
+    model_overrides_json = COALESCE($6::jsonb, '[]'::jsonb),
+    auth_mode = $7,
+    secret_ciphertext = $8,
+    secret_hint = $9,
+    enabled = $10,
+    updated_at = $11
+WHERE tenant_id = $12
+  AND id = $13
 RETURNING
     id,
     tenant_id,
@@ -807,6 +909,9 @@ RETURNING
     protocol,
     config_json,
     models_json,
+    model_reference_json,
+    extra_model_ids_json,
+    model_overrides_json,
     auth_mode,
     secret_hint,
     enabled,
@@ -815,46 +920,55 @@ RETURNING
 `
 
 type UpdateProviderParams struct {
-	TenantID         uuid.UUID
-	ID               uuid.UUID
-	DisplayName      string
-	ConfigJson       []byte
-	ModelsJson       []byte
-	AuthMode         string
-	SecretCiphertext []byte
-	SecretHint       string
-	Enabled          bool
-	UpdatedAt        time.Time
+	DisplayName        string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretCiphertext   []byte
+	SecretHint         string
+	Enabled            bool
+	UpdatedAt          time.Time
+	TenantID           uuid.UUID
+	ID                 uuid.UUID
 }
 
 type UpdateProviderRow struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	OwnerScope  string
-	OwnerUserID *uuid.UUID
-	DisplayName string
-	Protocol    string
-	ConfigJson  []byte
-	ModelsJson  []byte
-	AuthMode    string
-	SecretHint  string
-	Enabled     bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	OwnerScope         string
+	OwnerUserID        *uuid.UUID
+	DisplayName        string
+	Protocol           string
+	ConfigJson         []byte
+	ModelsJson         []byte
+	ModelReferenceJson []byte
+	ExtraModelIdsJson  []byte
+	ModelOverridesJson []byte
+	AuthMode           string
+	SecretHint         string
+	Enabled            bool
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 func (q *Queries) UpdateProvider(ctx context.Context, db DBTX, arg UpdateProviderParams) (UpdateProviderRow, error) {
 	row := db.QueryRow(ctx, updateProvider,
-		arg.TenantID,
-		arg.ID,
 		arg.DisplayName,
 		arg.ConfigJson,
 		arg.ModelsJson,
+		arg.ModelReferenceJson,
+		arg.ExtraModelIdsJson,
+		arg.ModelOverridesJson,
 		arg.AuthMode,
 		arg.SecretCiphertext,
 		arg.SecretHint,
 		arg.Enabled,
 		arg.UpdatedAt,
+		arg.TenantID,
+		arg.ID,
 	)
 	var i UpdateProviderRow
 	err := row.Scan(
@@ -866,6 +980,9 @@ func (q *Queries) UpdateProvider(ctx context.Context, db DBTX, arg UpdateProvide
 		&i.Protocol,
 		&i.ConfigJson,
 		&i.ModelsJson,
+		&i.ModelReferenceJson,
+		&i.ExtraModelIdsJson,
+		&i.ModelOverridesJson,
 		&i.AuthMode,
 		&i.SecretHint,
 		&i.Enabled,

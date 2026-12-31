@@ -28,7 +28,23 @@ import (
 
 const procListProviders = "/memoh.llmrequests.v1.LlmProviderService/ListProviders"
 
-var _ llm.Service = (*Service)(nil)
+var (
+	_ llm.Service   = (*Service)(nil)
+	_ providerStore = (*store.Store)(nil)
+)
+
+type providerStore interface {
+	CreateProvider(ctx context.Context, tx db.Tx, rec store.ProviderRecord) (store.ProviderView, error)
+	GetProvider(ctx context.Context, r db.Reader, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderView, error)
+	GetProviderForResolution(ctx context.Context, r db.Reader, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error)
+	GetProviderForUpdate(ctx context.Context, tx db.Tx, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderRecord, error)
+	UpdateProvider(ctx context.Context, tx db.Tx, rec store.ProviderRecord) (store.ProviderView, error)
+	TransferProviderScope(ctx context.Context, tx db.Tx, tenantID uuid.UUID, providerID llm.ProviderID, targetScope llm.OwnerScope, ownerUserID *uuid.UUID, updatedAt time.Time) (store.ProviderView, error)
+	DeleteProvider(ctx context.Context, tx db.Tx, tenantID uuid.UUID, providerID llm.ProviderID) (bool, error)
+	HasActiveSessionUsingProvider(ctx context.Context, r db.Reader, tenantID uuid.UUID, providerID llm.ProviderID, excludeActorID *uuid.UUID) (bool, error)
+	SumProviderUsage(ctx context.Context, r db.Reader, tenantID uuid.UUID, providerID llm.ProviderID, ownerUserID *uuid.UUID) (store.ProviderUsageSummary, error)
+	ListProviders(ctx context.Context, r db.Reader, q store.ProviderListQuery) ([]store.ProviderView, error)
+}
 
 // Prober executes live provider connectivity probes.
 type Prober interface {
@@ -44,18 +60,18 @@ type Options struct {
 
 // Dependencies supplies persistence, encryption, pagination, probing, and observability handles.
 type Dependencies struct {
-	TenantTx          db.TenantTransactor
-	Store             *store.Store
-	Keyring           *crypto.Keyring
-	CursorSealer      *pagination.Sealer
-	Prober            Prober
-	ACPBridge         public.ACPBridge
-	ACPEnvDirectory   public.ACPEnvironmentDirectory
-	FetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	FillMetadata      func(context.Context, llm.Protocol, string, []llm.ModelSpec) (int32, error)
-	OnProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
-	Logger            *slog.Logger
-	Now               func() time.Time
+	TenantTx             db.TenantTransactor
+	Store                *store.Store
+	Keyring              *crypto.Keyring
+	CursorSealer         *pagination.Sealer
+	Prober               Prober
+	ACPBridge            public.ACPBridge
+	ACPEnvDirectory      public.ACPEnvironmentDirectory
+	FetchUpstreamCatalog func(context.Context, store.ProviderRecord) (domain.UpstreamCatalog, error)
+	FetchModelReference  func(context.Context, map[string]struct{}, string) (domain.ReferenceResult, error)
+	OnProviderChanged    func(context.Context, uuid.UUID, llm.ProviderID)
+	Logger               *slog.Logger
+	Now                  func() time.Time
 
 	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
 }
@@ -64,14 +80,14 @@ type Dependencies struct {
 type Service struct {
 	opts              Options
 	tenantTx          db.TenantTransactor
-	store             *store.Store
+	store             providerStore
 	keyring           *crypto.Keyring
 	cursorSealer      *pagination.Sealer
 	prober            Prober
 	acpBridge         public.ACPBridge
 	acpEnvDirectory   public.ACPEnvironmentDirectory
-	fetchModels       func(context.Context, store.ProviderRecord) ([]llm.ModelSpec, error)
-	fillMetadata      func(context.Context, llm.Protocol, string, []llm.ModelSpec) (int32, error)
+	fetchUpstream     func(context.Context, store.ProviderRecord) (domain.UpstreamCatalog, error)
+	fetchReference    func(context.Context, map[string]struct{}, string) (domain.ReferenceResult, error)
 	onProviderChanged func(context.Context, uuid.UUID, llm.ProviderID)
 	logger            *slog.Logger
 	now               func() time.Time
@@ -85,6 +101,28 @@ type providerUpdate struct {
 	store.ProviderRecord
 	discoverModels bool
 	settings       *llm.ModelSettings
+	catalogState   llm.CatalogManagementState
+}
+
+type updatedCatalogPlan struct {
+	catalog         domain.ProviderCatalog
+	projection      domain.CatalogProjection
+	hasProjection   bool
+	effectiveModels []llm.ModelSpec
+	catalogState    llm.CatalogManagementState
+	connectionReset bool
+	configChanged   bool
+	modelsChanged   bool
+	layersChanged   bool
+	refChanged      bool
+}
+
+type createRecordBlobs struct {
+	configJSON    []byte
+	modelsJSON    []byte
+	refJSON       []byte
+	extraIDsJSON  []byte
+	overridesJSON []byte
 }
 
 // New constructs a provider management Service.
@@ -97,17 +135,21 @@ func New(opts Options, deps Dependencies) *Service {
 	if nowFn == nil {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
+	var st providerStore
+	if deps.Store != nil {
+		st = deps.Store
+	}
 	return &Service{
 		opts:              opts,
 		tenantTx:          deps.TenantTx,
-		store:             deps.Store,
+		store:             st,
 		keyring:           deps.Keyring,
 		cursorSealer:      deps.CursorSealer,
 		prober:            deps.Prober,
 		acpBridge:         deps.ACPBridge,
 		acpEnvDirectory:   deps.ACPEnvDirectory,
-		fetchModels:       deps.FetchModels,
-		fillMetadata:      deps.FillMetadata,
+		fetchUpstream:     deps.FetchUpstreamCatalog,
+		fetchReference:    deps.FetchModelReference,
 		onProviderChanged: deps.OnProviderChanged,
 		logger:            logger,
 		now:               nowFn,
@@ -122,7 +164,7 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 	if err := shared.AuthorizeProvider(ctx, in.TenantID, public.PermProvidersWrite); err != nil {
 		return llm.Provider{}, err
 	}
-	rec, normCfg, normModels, err := s.buildCreateRecord(ctx, in)
+	rec, normCfg, err := s.buildCreateRecord(ctx, in)
 	if err != nil {
 		return llm.Provider{}, err
 	}
@@ -139,14 +181,16 @@ func (s *Service) CreateProvider(ctx context.Context, in llm.CreateProviderInput
 	if err != nil {
 		return llm.Provider{}, err
 	}
+	p, err := decodeProviderViewForCaller(ctx, created)
+	if err != nil {
+		return llm.Provider{}, err
+	}
 	s.logger.InfoContext(ctx, "llmrequests_provider_created",
 		slog.String("tenant_id", in.TenantID.String()),
 		slog.String("provider_id", created.ID.String()),
 		slog.String("protocol", string(created.Protocol)),
 		slog.String("owner_scope", string(created.OwnerScope)),
 	)
-	p := toSafeProviderForCaller(ctx, created, normCfg, normModels)
-	p.ModelSettings = in.ModelSettings
 	return s.enrichProviderEnvironment(ctx, p), nil
 }
 
@@ -164,11 +208,36 @@ func (s *Service) GetProvider(ctx context.Context, tenantID uuid.UUID, providerI
 
 // ListModels uses only the same tenant-scoped, credential-free read as GetProvider.
 func (s *Service) ListModels(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.ModelCatalog, error) {
-	p, err := s.GetProvider(ctx, tenantID, providerID)
+	if err := s.requireProviderAccess(ctx, tenantID, providerID, public.PermProvidersRead); err != nil {
+		return nil, err
+	}
+	var view store.ProviderView
+	err := db.WithinTenantActorRead(ctx, s.tenantTx, tenantID, callerActorID(ctx), func(txCtx context.Context, r db.Reader) error {
+		var loadErr error
+		view, loadErr = s.store.GetProvider(txCtx, r, tenantID, providerID)
+		return loadErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	return domain.ListModels(p)
+	catalog, err := decodeProviderViewCatalog(view)
+	if err != nil {
+		return nil, err
+	}
+	if view.Protocol == llm.ProtocolACP {
+		if _, valErr := domain.NormalizeAndValidateModels(llm.ProtocolACP, catalog.Base); valErr != nil {
+			return nil, valErr
+		}
+		if envErr := s.checkEnvironment(ctx, catalog.Config); envErr != nil {
+			return nil, envErr
+		}
+		return domain.ListModels(toSafeProvider(view, catalog.Config, nil))
+	}
+	proj, err := domain.ProjectCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	return proj.HTTPView(), nil
 }
 
 // ListProviders returns one keyset-paginated page of tenant-scoped safe Provider views.
@@ -222,22 +291,24 @@ func (s *Service) UpdateProvider(ctx context.Context, in llm.UpdateProviderInput
 	if err := s.requireProviderAccess(ctx, in.TenantID, in.ProviderID, public.PermProvidersWrite); err != nil {
 		return llm.Provider{}, false, err
 	}
-	p, err := s.getProvider(ctx, in.TenantID, in.ProviderID)
+	if err := validateUpdateInputPreconditions(in); err != nil {
+		return llm.Provider{}, false, err
+	}
+	view, p, err := s.getProviderWithView(ctx, in.TenantID, in.ProviderID)
 	if err != nil {
 		return llm.Provider{}, false, err
 	}
-	if in.ModelSettings != nil && len(in.ModelSettings.ExtraModelIDs) > 0 &&
-		(p.ModelSettings == nil || !slices.Equal(in.ModelSettings.ExtraModelIDs, p.ModelSettings.ExtraModelIDs)) {
-		if err := domain.ValidateModelSettings(p.Config.Protocol(), in.ModelSettings); err != nil {
-			return llm.Provider{}, false, err
+	var refresh *catalogRefresh
+	if shouldFetchExtraReferenceForUpdate(view, p, in, s.fetchReference != nil) {
+		prepared, ok, prepErr := s.prepareExtraReferenceRefresh(ctx, view, p, in)
+		if prepErr != nil {
+			return llm.Provider{}, false, prepErr
 		}
-		catalog := domain.ProviderCatalog{Config: p.Config, Settings: in.ModelSettings}
-		if _, err := s.supplement(ctx, &catalog, ""); err != nil {
-			return llm.Provider{}, false, err
+		if ok {
+			refresh = &prepared
 		}
-		return s.updateProvider(ctx, in, &catalogRefresh{version: p.UpdatedAt, extras: catalog.ExtraMetadata})
 	}
-	return s.updateProvider(ctx, in, nil)
+	return s.updateProvider(ctx, in, refresh)
 }
 
 // DeleteProvider permanently removes one tenant-scoped provider row.
@@ -338,6 +409,11 @@ func (s *Service) requireProviderAccess(ctx context.Context, tenantID uuid.UUID,
 }
 
 func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (llm.Provider, error) {
+	_, p, err := s.getProviderWithView(ctx, tenantID, providerID)
+	return p, err
+}
+
+func (s *Service) getProviderWithView(ctx context.Context, tenantID uuid.UUID, providerID llm.ProviderID) (store.ProviderView, llm.Provider, error) {
 	var view store.ProviderView
 	err := db.WithinTenantActorRead(ctx, s.tenantTx, tenantID, callerActorID(ctx), func(txCtx context.Context, r db.Reader) error {
 		var loadErr error
@@ -345,21 +421,33 @@ func (s *Service) getProvider(ctx context.Context, tenantID uuid.UUID, providerI
 		return loadErr
 	})
 	if err != nil {
-		return llm.Provider{}, err
+		return store.ProviderView{}, llm.Provider{}, err
 	}
 	p, err := decodeProviderViewForCaller(ctx, view)
 	if err != nil {
-		return llm.Provider{}, err
+		return store.ProviderView{}, llm.Provider{}, err
 	}
 	if err = s.checkEnvironment(ctx, p.Config); err != nil {
-		return llm.Provider{}, err
+		return store.ProviderView{}, llm.Provider{}, err
 	}
-	return p, nil
+	return view, p, nil
+}
+
+func timestampsEqualMicros(a, b time.Time) bool {
+	return a.UTC().Truncate(time.Microsecond).Equal(b.UTC().Truncate(time.Microsecond))
 }
 
 func checkProviderVersion(updatedAt time.Time, expected *time.Time) error {
-	if expected != nil && !updatedAt.Equal(*expected) {
-		return apperr.New(apperr.KindPrecondition, llm.CodeProviderInvalidInput, "provider changed during discovery; refresh again")
+	if expected != nil && !timestampsEqualMicros(updatedAt, *expected) {
+		return apperr.New(
+			apperr.KindConflict,
+			llm.CodeProviderInvalidInput,
+			"provider was modified concurrently; reload and retry",
+		).WithViolation(
+			"expected_updated_at",
+			apperr.ViolationConflict,
+			"provider updated_at does not match expected_updated_at",
+		)
 	}
 	return nil
 }
@@ -376,7 +464,12 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		if !canModifyProvider(ctx, cur.OwnerScope, cur.OwnerUserID) {
 			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "caller cannot modify this provider")
 		}
-		if refresh != nil {
+		if in.ExpectedUpdatedAt != nil {
+			if versionErr := checkProviderVersion(cur.UpdatedAt, in.ExpectedUpdatedAt); versionErr != nil {
+				return versionErr
+			}
+		}
+		if refresh != nil && !refresh.version.IsZero() {
 			if versionErr := checkProviderVersion(cur.UpdatedAt, &refresh.version); versionErr != nil {
 				return versionErr
 			}
@@ -387,20 +480,20 @@ func (s *Service) updateProvider(ctx context.Context, in llm.UpdateProviderInput
 		}
 		changed, discover = !next.UpdatedAt.Equal(cur.UpdatedAt), next.discoverModels
 		if !changed {
-			updated = toSafeProviderForCaller(ctx, store.ProviderView{
-				ID: cur.ID, TenantID: cur.TenantID, OwnerScope: cur.OwnerScope, OwnerUserID: cur.OwnerUserID, DisplayName: cur.DisplayName,
-				AuthMode: cur.AuthMode, SecretHint: cur.SecretHint,
-				Enabled: cur.Enabled, CreatedAt: cur.CreatedAt, UpdatedAt: cur.UpdatedAt,
-			}, cfg, models)
+			updated = toSafeProviderForCaller(ctx, providerRecordToView(cur), cfg, models)
 			updated.ModelSettings = next.settings
+			updated.CatalogState = next.catalogState
 			return nil
 		}
 		saved, err := s.store.UpdateProvider(txCtx, tx, next.ProviderRecord)
 		if err != nil {
 			return err
 		}
-		updated = toSafeProviderForCaller(ctx, saved, cfg, models)
-		updated.ModelSettings = next.settings
+		decoded, decErr := decodeProviderViewForCaller(ctx, saved)
+		if decErr != nil {
+			return decErr
+		}
+		updated = decoded
 		return nil
 	})
 	if err != nil {
@@ -442,11 +535,25 @@ func (s *Service) prepareCreateCandidate(
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
-	effective, err := domain.ApplyModelSettings(normCfg.Protocol(), normModels, in.ModelSettings)
+	if err = domain.ValidateModelSettings(normCfg.Protocol(), in.ModelSettings); err != nil {
+		return nil, nil, "", false, err
+	}
+	if normCfg.Protocol() == llm.ProtocolACP {
+		if err = domain.ValidateProviderAggregate(normCfg, nil, authMode, rawKey != "", enabled); err != nil {
+			return nil, nil, "", false, err
+		}
+		return normCfg, nil, authMode, enabled, nil
+	}
+	proj, err := domain.ProjectCatalog(domain.ProviderCatalog{
+		Config:    normCfg,
+		Base:      normModels,
+		Settings:  in.ModelSettings.Clone(),
+		Reference: domain.CatalogReference{Version: domain.CatalogReferenceVersionLayered},
+	})
 	if err != nil {
 		return nil, nil, "", false, err
 	}
-	if err := domain.ValidateProviderAggregate(normCfg, effective, authMode, rawKey != "", enabled); err != nil {
+	if err = validateProjectedAggregate(normCfg, proj, authMode, rawKey != "", enabled); err != nil {
 		return nil, nil, "", false, err
 	}
 	return normCfg, normModels, authMode, enabled, nil
@@ -466,17 +573,67 @@ func (s *Service) fetchProviderList(ctx context.Context, query store.ProviderLis
 
 // DecodeProviderView decodes a credential-free provider projection without opening a transaction.
 func DecodeProviderView(row store.ProviderView) (llm.Provider, error) {
-	catalog, err := domain.DecodeProviderCatalog(row.Protocol, row.ConfigJSON, row.ModelsJSON)
+	catalog, err := decodeProviderViewCatalog(row)
 	if err != nil {
 		return llm.Provider{}, err
 	}
-	models, err := catalog.Effective()
+	if row.Protocol == llm.ProtocolACP {
+		if _, valErr := domain.NormalizeAndValidateModels(llm.ProtocolACP, catalog.Base); valErr != nil {
+			return llm.Provider{}, valErr
+		}
+		return toSafeProvider(row, catalog.Config, nil), nil
+	}
+	proj, err := domain.ProjectCatalog(catalog)
 	if err != nil {
 		return llm.Provider{}, err
 	}
-	p := toSafeProvider(row, catalog.Config, models)
-	p.ModelSettings = catalog.Settings
+	p := toSafeProvider(row, catalog.Config, proj.EffectiveModels())
+	p.ModelSettings = catalog.Settings.Clone()
+	p.CatalogState = proj.ManagementState()
 	return p, nil
+}
+
+func decodeProviderViewCatalog(row store.ProviderView) (domain.ProviderCatalog, error) {
+	return domain.DecodeProviderCatalogLayers(
+		row.Protocol,
+		row.ConfigJSON,
+		row.ModelsJSON,
+		row.ModelReferenceJSON,
+		row.ExtraModelIDsJSON,
+		row.ModelOverridesJSON,
+	)
+}
+
+func decodeProviderRecordCatalog(rec store.ProviderRecord) (domain.ProviderCatalog, error) {
+	return domain.DecodeProviderCatalogLayers(
+		rec.Protocol,
+		rec.ConfigJSON,
+		rec.ModelsJSON,
+		rec.ModelReferenceJSON,
+		rec.ExtraModelIDsJSON,
+		rec.ModelOverridesJSON,
+	)
+}
+
+func providerRecordToView(rec store.ProviderRecord) store.ProviderView {
+	return store.ProviderView{
+		ID:                 rec.ID,
+		TenantID:           rec.TenantID,
+		OwnerScope:         rec.OwnerScope,
+		OwnerUserID:        rec.OwnerUserID,
+		DisplayName:        rec.DisplayName,
+		Protocol:           rec.Protocol,
+		ConfigJSON:         rec.ConfigJSON,
+		ModelsJSON:         rec.ModelsJSON,
+		ModelReferenceJSON: rec.ModelReferenceJSON,
+		ExtraModelIDsJSON:  rec.ExtraModelIDsJSON,
+		ModelOverridesJSON: rec.ModelOverridesJSON,
+		AuthMode:           rec.AuthMode,
+		SecretHint:         rec.SecretHint,
+		Enabled:            rec.Enabled,
+		CreatedAt:          rec.CreatedAt,
+		UpdatedAt:          rec.UpdatedAt,
+	}
 }
 
 func decodeProviderViewForCaller(ctx context.Context, row store.ProviderView) (llm.Provider, error) {
@@ -488,21 +645,7 @@ func decodeProviderViewForCaller(ctx context.Context, row store.ProviderView) (l
 }
 
 func decodeProviderRecordView(ctx context.Context, rec store.ProviderRecord) (llm.Provider, error) {
-	return decodeProviderViewForCaller(ctx, store.ProviderView{
-		ID:          rec.ID,
-		TenantID:    rec.TenantID,
-		OwnerScope:  rec.OwnerScope,
-		OwnerUserID: rec.OwnerUserID,
-		DisplayName: rec.DisplayName,
-		Protocol:    rec.Protocol,
-		ConfigJSON:  rec.ConfigJSON,
-		ModelsJSON:  rec.ModelsJSON,
-		AuthMode:    rec.AuthMode,
-		SecretHint:  rec.SecretHint,
-		Enabled:     rec.Enabled,
-		CreatedAt:   rec.CreatedAt,
-		UpdatedAt:   rec.UpdatedAt,
-	})
+	return decodeProviderViewForCaller(ctx, providerRecordToView(rec))
 }
 
 func decodeProviderViewsForCaller(ctx context.Context, rows []store.ProviderView) ([]llm.Provider, error) {
@@ -522,18 +665,50 @@ func (s *Service) applyUpdate(
 	refresh *catalogRefresh,
 	in llm.UpdateProviderInput,
 ) (providerUpdate, llm.ProtocolConfig, []llm.ModelSpec, error) {
+	if err := validateUpdateInputPreconditions(in); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
 	next := cur
+	if err := applyUpdateScalarFields(&next, in); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	explicitCatalog := in.Models != nil || in.CatalogAdmission != nil
+	plan, err := s.resolveUpdatedCatalog(cur, refresh, &in)
+	if err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	if err = validateAndEncodeUpdate(&next, in, plan); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	if !providerChanged(cur, next, &in) {
+		return providerUpdate{
+			ProviderRecord: cur,
+			settings:       plan.catalog.Settings.Clone(),
+			catalogState:   plan.catalogState,
+		}, plan.catalog.Config, plan.effectiveModels, nil
+	}
+	if err = s.applySecretUpdate(&next, in); err != nil {
+		return providerUpdate{}, nil, nil, err
+	}
+	// A late discovery must not publish across an edit followed by its inverse.
+	next.UpdatedAt = nextMonotonicTimestamp(s.now(), cur.UpdatedAt)
+	// Only connection invalidation turns an omitted catalog into a catalog write.
+	discover := next.Enabled && cur.Protocol != llm.ProtocolACP && !explicitCatalog && (!cur.Enabled || plan.connectionReset)
+	return providerUpdate{
+		ProviderRecord: next,
+		discoverModels: discover,
+		settings:       plan.catalog.Settings.Clone(),
+		catalogState:   plan.catalogState,
+	}, plan.catalog.Config, plan.effectiveModels, nil
+}
+
+func applyUpdateScalarFields(next *store.ProviderRecord, in llm.UpdateProviderInput) error {
 	if in.DisplayName != nil {
 		name, err := domain.ValidateDisplayName(*in.DisplayName)
 		if err != nil {
-			return providerUpdate{}, nil, nil, err
+			return err
 		}
 		next.DisplayName = name
-	}
-	explicitCatalog := in.Models != nil
-	catalog, finalModels, err := s.resolveUpdatedCatalog(cur, refresh, &in)
-	if err != nil {
-		return providerUpdate{}, nil, nil, err
 	}
 	if in.AuthMode != nil {
 		next.AuthMode = *in.AuthMode
@@ -541,23 +716,15 @@ func (s *Service) applyUpdate(
 	if in.Enabled != nil {
 		next.Enabled = *in.Enabled
 	}
-	if err := validateAndEncodeUpdate(&next, in, catalog, finalModels); err != nil {
-		return providerUpdate{}, nil, nil, err
+	return nil
+}
+
+func nextMonotonicTimestamp(now, prev time.Time) time.Time {
+	ts := now.UTC().Truncate(time.Microsecond)
+	if !ts.After(prev) {
+		return prev.Add(time.Microsecond)
 	}
-	if !providerChanged(cur, next, &in) {
-		return providerUpdate{ProviderRecord: cur, settings: catalog.Settings}, catalog.Config, finalModels, nil
-	}
-	if err := s.applySecretUpdate(&next, in); err != nil {
-		return providerUpdate{}, nil, nil, err
-	}
-	// A late discovery must not publish across an edit followed by its inverse.
-	next.UpdatedAt = s.now().UTC().Truncate(time.Microsecond)
-	if !next.UpdatedAt.After(cur.UpdatedAt) {
-		next.UpdatedAt = cur.UpdatedAt.Add(time.Microsecond)
-	}
-	// Only connection invalidation turns an omitted catalog into a catalog write.
-	discover := next.Enabled && cur.Protocol != llm.ProtocolACP && !explicitCatalog && (!cur.Enabled || in.Models != nil)
-	return providerUpdate{ProviderRecord: next, discoverModels: discover, settings: catalog.Settings}, catalog.Config, finalModels, nil
+	return ts
 }
 
 func providerChanged(cur, next store.ProviderRecord, in *llm.UpdateProviderInput) bool {
@@ -565,48 +732,123 @@ func providerChanged(cur, next store.ProviderRecord, in *llm.UpdateProviderInput
 	equalJSON := func(a, b []byte) bool {
 		return bytes.Equal(a, b) || domain.JSONValuesEqualLossless(a, b)
 	}
+	equalLayer := func(a, b, fallback []byte) bool {
+		if len(bytes.TrimSpace(a)) == 0 {
+			a = fallback
+		}
+		if len(bytes.TrimSpace(b)) == 0 {
+			b = fallback
+		}
+		return equalJSON(a, b)
+	}
+	emptyObj, emptyArr := []byte("{}"), []byte("[]")
 	return cur.DisplayName != next.DisplayName || cur.Enabled != next.Enabled || changesCredentials(cur, in) ||
-		!equalJSON(cur.ConfigJSON, next.ConfigJSON) || !equalJSON(cur.ModelsJSON, next.ModelsJSON)
+		!equalJSON(cur.ConfigJSON, next.ConfigJSON) ||
+		!equalJSON(cur.ModelsJSON, next.ModelsJSON) ||
+		!equalLayer(cur.ModelReferenceJSON, next.ModelReferenceJSON, emptyObj) ||
+		!equalLayer(cur.ExtraModelIDsJSON, next.ExtraModelIDsJSON, emptyArr) ||
+		!equalLayer(cur.ModelOverridesJSON, next.ModelOverridesJSON, emptyArr)
 }
 
 func validateAndEncodeUpdate(
 	rec *store.ProviderRecord,
 	in llm.UpdateProviderInput,
-	catalog domain.ProviderCatalog,
-	models []llm.ModelSpec,
+	plan updatedCatalogPlan,
 ) error {
 	willHaveSecret, err := previewSecretTransition(len(rec.SecretCiphertext) > 0, in.SecretUpdate)
 	if err != nil {
 		return err
 	}
-	if err := domain.ValidateProviderAggregate(catalog.Config, models, rec.AuthMode, willHaveSecret, rec.Enabled); err != nil {
+	if rec.Protocol == llm.ProtocolACP {
+		return encodeACPUpdate(rec, plan, willHaveSecret)
+	}
+	if err = validateProjectedAggregate(plan.catalog.Config, plan.projection, rec.AuthMode, willHaveSecret, rec.Enabled); err != nil {
 		return err
 	}
-	if in.Config != nil || in.ModelSettings != nil || (in.Models != nil && catalog.Settings != nil) {
-		rawCfg, err := catalog.MarshalConfig()
-		if err != nil {
-			return err
-		}
-		rec.ConfigJSON = rawCfg
+	if err = encodeUpdatedConfig(rec, plan); err != nil {
+		return err
 	}
-	if in.Models != nil {
-		rawModels, err := domain.MarshalModels(catalog.Base)
-		if err != nil {
-			return err
+	if plan.modelsChanged {
+		rawModels, marErr := domain.MarshalModels(plan.catalog.Base)
+		if marErr != nil {
+			return marErr
 		}
 		rec.ModelsJSON = rawModels
 	}
+	return encodeUpdatedLayeredColumns(rec, plan)
+}
+
+func encodeACPUpdate(rec *store.ProviderRecord, plan updatedCatalogPlan, willHaveSecret bool) error {
+	if err := domain.ValidateProviderAggregate(plan.catalog.Config, nil, rec.AuthMode, willHaveSecret, rec.Enabled); err != nil {
+		return err
+	}
+	if !plan.configChanged {
+		return nil
+	}
+	rawCfg, err := domain.MarshalProtocolConfig(plan.catalog.Config)
+	if err != nil {
+		return err
+	}
+	rec.ConfigJSON = rawCfg
 	return nil
 }
 
-func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, existingCfg llm.ProtocolConfig, in *llm.UpdateProviderInput) (llm.ProtocolConfig, error) {
+func encodeUpdatedConfig(rec *store.ProviderRecord, plan updatedCatalogPlan) error {
+	if !plan.configChanged {
+		return nil
+	}
+	var (
+		rawCfg []byte
+		err    error
+	)
+	if plan.catalog.Legacy {
+		rawCfg, err = plan.catalog.MarshalConfig()
+	} else {
+		rawCfg, err = plan.catalog.MarshalLayeredConfig()
+	}
+	if err != nil {
+		return err
+	}
+	rec.ConfigJSON = rawCfg
+	return nil
+}
+
+func encodeUpdatedLayeredColumns(rec *store.ProviderRecord, plan updatedCatalogPlan) error {
+	if plan.catalog.Legacy {
+		return nil
+	}
+	if plan.refChanged {
+		rawRef, err := domain.MarshalCatalogReference(plan.catalog.Reference)
+		if err != nil {
+			return err
+		}
+		rec.ModelReferenceJSON = rawRef
+	}
+	if !plan.layersChanged {
+		return nil
+	}
+	extraIDs, overrides := extractSettingsSlices(plan.catalog.Settings)
+	rawExtras, err := domain.MarshalExtraModelIDs(extraIDs)
+	if err != nil {
+		return err
+	}
+	rawOverrides, err := domain.MarshalModelOverrides(overrides)
+	if err != nil {
+		return err
+	}
+	rec.ExtraModelIDsJSON = rawExtras
+	rec.ModelOverridesJSON = rawOverrides
+	return nil
+}
+
+func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, existingCfg llm.ProtocolConfig, in *llm.UpdateProviderInput) (llm.ProtocolConfig, bool, error) {
 	if in.Config != nil {
 		cfg, err := domain.NormalizeAndValidateProtocolConfig(in.Config, s.opts.AllowInsecureCustomBaseURL)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if cfg.Protocol() != cur.Protocol {
-			return nil, apperr.FieldError(
+			return nil, false, apperr.FieldError(
 				llm.CodeProviderInvalidInput,
 				"provider protocol is immutable",
 				"protocol_config",
@@ -616,7 +858,7 @@ func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, existingCfg llm
 		}
 		// An explicit HTTP catalog belongs to the supplied connection.
 		if in.Models != nil && cur.Protocol != llm.ProtocolACP {
-			return cfg, nil
+			return cfg, false, nil
 		}
 		in.Config = cfg
 	}
@@ -626,10 +868,10 @@ func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, existingCfg llm
 	curACP, curOK := existingCfg.(llm.ACPConfig)
 	nextACP, nextOK := in.Config.(llm.ACPConfig)
 	if !curOK || !nextOK {
-		return existingCfg, nil
+		return existingCfg, false, nil
 	}
 	if nextACP.EnvironmentID != curACP.EnvironmentID {
-		return nil, apperr.FieldError(
+		return nil, false, apperr.FieldError(
 			llm.CodeProviderInvalidInput,
 			"ACP provider environment_id is immutable",
 			"acp.environment_id",
@@ -649,40 +891,274 @@ func (s *Service) resolveUpdatedConfig(cur store.ProviderRecord, existingCfg llm
 			nextACP.LastProbe = curACP.LastProbe
 		}
 	}
-	return nextACP, nil
+	return nextACP, false, nil
 }
 
-func (s *Service) resolveUpdatedCatalog(cur store.ProviderRecord, refresh *catalogRefresh, in *llm.UpdateProviderInput) (domain.ProviderCatalog, []llm.ModelSpec, error) {
-	catalog, err := domain.DecodeProviderCatalog(cur.Protocol, cur.ConfigJSON, cur.ModelsJSON)
+func (s *Service) resolveUpdatedCatalog(cur store.ProviderRecord, refresh *catalogRefresh, in *llm.UpdateProviderInput) (updatedCatalogPlan, error) {
+	catalog, err := decodeProviderRecordCatalog(cur)
 	if err != nil {
-		return domain.ProviderCatalog{}, nil, err
+		return updatedCatalogPlan{}, err
 	}
-	catalog.Config, err = s.resolveUpdatedConfig(cur, catalog.Config, in)
+	if cur.Protocol == llm.ProtocolACP {
+		return s.resolveUpdatedACPCatalog(cur, catalog, in)
+	}
+	allowBaseWrite := refresh != nil && refresh.allowBaseWrite
+	if !catalog.Legacy && in.Models != nil && !allowBaseWrite {
+		return updatedCatalogPlan{}, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"layered provider catalog cannot be replaced directly with models",
+			"models",
+			apperr.ViolationNotAllowed,
+			"use RefreshModelCatalog, model_settings, or catalog_admission to manage a layered catalog",
+		)
+	}
+	hadExplicitConfig := in.Config != nil
+	nextCfg, connectionReset, err := s.resolveUpdatedConfig(cur, catalog.Config, in)
 	if err != nil {
-		return domain.ProviderCatalog{}, nil, err
+		return updatedCatalogPlan{}, err
 	}
-	if in.ModelSettings != nil {
-		catalog.Settings = in.ModelSettings
+	catalog.Config = nextCfg
+	plan := updatedCatalogPlan{
+		catalog:         catalog,
+		connectionReset: connectionReset,
+		configChanged:   hadExplicitConfig || in.Config != nil,
 	}
-	if refresh != nil && refresh.extras != nil {
-		catalog.ExtraMetadata = refresh.extras
+	if err := applyUpdatedCatalogMutations(&plan, cur.Protocol, refresh, in); err != nil {
+		return updatedCatalogPlan{}, err
+	}
+	return finalizeUpdatedHTTPCatalog(plan, hadExplicitConfig, in)
+}
+
+func (s *Service) resolveUpdatedACPCatalog(
+	cur store.ProviderRecord,
+	catalog domain.ProviderCatalog,
+	in *llm.UpdateProviderInput,
+) (updatedCatalogPlan, error) {
+	if in.CatalogAdmission != nil {
+		return updatedCatalogPlan{}, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"ACP providers do not support catalog_admission",
+			"catalog_admission",
+			apperr.ViolationNotAllowed,
+			"catalog_admission is only supported for HTTP providers",
+		)
+	}
+	if err := domain.ValidateModelSettings(llm.ProtocolACP, in.ModelSettings); err != nil {
+		return updatedCatalogPlan{}, err
 	}
 	if in.Models != nil {
-		catalog.Base, err = domain.NormalizeAndValidateModels(cur.Protocol, *in.Models)
-		if err != nil {
-			return domain.ProviderCatalog{}, nil, err
+		if _, err := domain.NormalizeAndValidateModels(llm.ProtocolACP, *in.Models); err != nil {
+			return updatedCatalogPlan{}, err
 		}
 	}
-	models, err := catalog.Effective()
+	hadConfig := in.Config != nil
+	nextCfg, _, err := s.resolveUpdatedConfig(cur, catalog.Config, in)
 	if err != nil {
-		return domain.ProviderCatalog{}, nil, err
+		return updatedCatalogPlan{}, err
 	}
-	// Only inherited choices can be retired silently. Validate explicit choices as submitted.
-	if (in.Models != nil || in.ModelSettings != nil) && models != nil && in.Config == nil {
-		catalog.Config = domain.ReconcileModelChoices(catalog.Config, models)
-		in.Config = catalog.Config
+	catalog.Config = nextCfg
+	return updatedCatalogPlan{
+		catalog:       catalog,
+		configChanged: hadConfig,
+	}, nil
+}
+
+func applyUpdatedCatalogMutations(
+	plan *updatedCatalogPlan,
+	protocol llm.Protocol,
+	refresh *catalogRefresh,
+	in *llm.UpdateProviderInput,
+) error {
+	catalog := &plan.catalog
+	if refresh != nil && refresh.upgradeToLayered {
+		catalog.Legacy = false
+		catalog.ExtraMetadata = nil
+		plan.configChanged = true
+		plan.layersChanged = true
+		plan.refChanged = true
 	}
-	return catalog, models, nil
+	if plan.connectionReset {
+		applyConnectionResetMutation(plan)
+	}
+	if in.ModelSettings != nil {
+		if err := applyModelSettingsMutation(plan, protocol, in.ModelSettings); err != nil {
+			return err
+		}
+	}
+	if in.Models != nil {
+		var err error
+		catalog.Base, err = domain.NormalizeAndValidateModels(protocol, *in.Models)
+		if err != nil {
+			return err
+		}
+		plan.modelsChanged = true
+		if catalog.Legacy && catalog.Settings != nil {
+			plan.configChanged = true
+		}
+	}
+	if in.CatalogAdmission != nil {
+		if err := applyAdmissionChange(plan, *in.CatalogAdmission); err != nil {
+			return err
+		}
+	}
+	return applyRefreshReferenceState(plan, refresh, in)
+}
+
+func applyConnectionResetMutation(plan *updatedCatalogPlan) {
+	catalog := &plan.catalog
+	catalog.Base = nil
+	plan.modelsChanged = true
+	if !catalog.Legacy {
+		catalog.Reference = domain.CatalogReference{Version: domain.CatalogReferenceVersionLayered}
+		plan.refChanged = true
+		return
+	}
+	catalog.ExtraMetadata = nil
+	if catalog.Settings != nil {
+		plan.configChanged = true
+	}
+}
+
+func applyModelSettingsMutation(plan *updatedCatalogPlan, protocol llm.Protocol, settings *llm.ModelSettings) error {
+	if err := domain.ValidateModelSettings(protocol, settings); err != nil {
+		return err
+	}
+	if len(settings.ExtraModelIDs) == 0 && len(settings.ModelOverrides) == 0 {
+		plan.catalog.Settings = nil
+	} else {
+		plan.catalog.Settings = settings.Clone()
+	}
+	if plan.catalog.Legacy {
+		plan.configChanged = true
+	} else {
+		plan.layersChanged = true
+	}
+	return nil
+}
+
+func applyAdmissionChange(plan *updatedCatalogPlan, target llm.CatalogAdmissionMode) error {
+	catalog := &plan.catalog
+	current := currentAdmissionMode(catalog.Base)
+	switch target {
+	case llm.CatalogAdmissionOpen:
+		if current == llm.CatalogAdmissionOpen {
+			return nil
+		}
+		catalog.Base = nil
+		plan.modelsChanged = true
+	case llm.CatalogAdmissionEmpty:
+		if current == llm.CatalogAdmissionEmpty {
+			return nil
+		}
+		catalog.Base = []llm.ModelSpec{}
+		plan.modelsChanged = true
+	case llm.CatalogAdmissionRestricted:
+		if current == llm.CatalogAdmissionRestricted {
+			return nil
+		}
+		return apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"restricted catalog admission requires discovered models",
+			"catalog_admission",
+			apperr.ViolationNotAllowed,
+			"discover upstream models to enter restricted catalog admission",
+		)
+	default:
+		return apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid catalog_admission",
+			"catalog_admission",
+			apperr.ViolationInvalidEnum,
+			"catalog_admission must be open, empty, or restricted",
+		)
+	}
+	if !catalog.Legacy {
+		ep, err := domain.ResolveEndpoint(catalog.Config)
+		if err != nil {
+			return err
+		}
+		var extraIDs []string
+		if target != llm.CatalogAdmissionEmpty {
+			extraIDs, _ = extractSettingsSlices(catalog.Settings)
+		}
+		catalog.Reference = domain.ReconcileReference(domain.ReconcileReferenceInput{
+			Endpoint:      ep,
+			ExtraModelIDs: extraIDs,
+			Previous:      catalog.Reference,
+			Err:           errCarryOverReference,
+		})
+		plan.refChanged = true
+	}
+	return nil
+}
+
+func applyRefreshReferenceState(plan *updatedCatalogPlan, refresh *catalogRefresh, in *llm.UpdateProviderInput) error {
+	catalog := &plan.catalog
+	if catalog.Legacy {
+		if refresh != nil && refresh.legacyExtras != nil {
+			catalog.ExtraMetadata = refresh.legacyExtras
+			plan.configChanged = true
+		} else if refresh != nil && len(refresh.extraIDs) > 0 && refresh.extraRefErr == nil && len(refresh.extraRefResult) > 0 {
+			ep, err := domain.ResolveEndpoint(catalog.Config)
+			if err != nil {
+				return err
+			}
+			settled := domain.ReconcileReference(domain.ReconcileReferenceInput{
+				Endpoint:      ep,
+				ExtraModelIDs: refresh.extraIDs,
+				Result:        refresh.extraRefResult,
+			})
+			applyReferenceToLegacyExtras(catalog, settled)
+			plan.configChanged = true
+		}
+		return nil
+	}
+	if refresh != nil && refresh.reference != nil {
+		catalog.Reference = refresh.reference.Clone()
+		plan.refChanged = true
+		return nil
+	}
+	if in.ModelSettings != nil && !plan.connectionReset {
+		ep, err := domain.ResolveEndpoint(catalog.Config)
+		if err != nil {
+			return err
+		}
+		extraIDs, _ := extractSettingsSlices(catalog.Settings)
+		merged := mergeLayeredExtraReference(ep, catalog.Base, extraIDs, catalog.Reference, refresh)
+		catalog.Reference = merged
+		plan.refChanged = true
+	}
+	return nil
+}
+
+func finalizeUpdatedHTTPCatalog(
+	plan updatedCatalogPlan,
+	hadExplicitConfig bool,
+	in *llm.UpdateProviderInput,
+) (updatedCatalogPlan, error) {
+	proj, err := domain.ProjectCatalog(plan.catalog)
+	if err != nil {
+		return updatedCatalogPlan{}, err
+	}
+	ep, err := domain.ResolveEndpoint(plan.catalog.Config)
+	if err != nil {
+		return updatedCatalogPlan{}, err
+	}
+	// Only inherited choices can be retired silently. Explicit config choices are validated as submitted.
+	if !hadExplicitConfig && (plan.modelsChanged || in.ModelSettings != nil || in.CatalogAdmission != nil) &&
+		ep.DefaultModel != "" && proj.DefaultModel() == "" {
+		plan.catalog.Config = domain.ReconcileModelChoices(plan.catalog.Config, nil)
+		plan.configChanged = true
+		proj, err = domain.ProjectCatalog(plan.catalog)
+		if err != nil {
+			return updatedCatalogPlan{}, err
+		}
+	}
+	plan.projection = proj
+	plan.hasProjection = true
+	plan.effectiveModels = proj.EffectiveModels()
+	plan.catalogState = proj.ManagementState()
+	return plan, nil
 }
 
 func previewSecretTransition(curHasSecret bool, upd llm.SecretUpdate) (bool, error) {
@@ -718,16 +1194,81 @@ func (s *Service) applySecretUpdate(rec *store.ProviderRecord, in llm.UpdateProv
 	}
 }
 
-func marshalProviderBlobs(catalog domain.ProviderCatalog) ([]byte, []byte, error) {
-	cfgJSON, err := catalog.MarshalConfig()
-	if err != nil {
-		return nil, nil, err
+func validateUpdateInputPreconditions(in llm.UpdateProviderInput) error {
+	if in.ExpectedUpdatedAt != nil && in.ExpectedUpdatedAt.IsZero() {
+		return apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid expected_updated_at",
+			"expected_updated_at",
+			apperr.ViolationInvalidFormat,
+			"expected_updated_at must be a valid timestamp",
+		)
 	}
-	modelsJSON, err := domain.MarshalModels(catalog.Base)
-	if err != nil {
-		return nil, nil, err
+	if in.CatalogAdmission != nil {
+		if !in.CatalogAdmission.Valid() {
+			return apperr.FieldError(
+				llm.CodeProviderInvalidInput,
+				"invalid catalog_admission",
+				"catalog_admission",
+				apperr.ViolationInvalidEnum,
+				"catalog_admission must be open, empty, or restricted",
+			)
+		}
+		if in.Models != nil {
+			return apperr.FieldError(
+				llm.CodeProviderInvalidInput,
+				"models and catalog_admission cannot be combined",
+				"catalog_admission",
+				apperr.ViolationConflict,
+				"specify either models or catalog_admission",
+			)
+		}
 	}
-	return cfgJSON, modelsJSON, nil
+	return nil
+}
+
+func validateProjectedAggregate(
+	cfg llm.ProtocolConfig,
+	proj domain.CatalogProjection,
+	authMode llm.AuthMode,
+	hasSecret bool,
+	enabled bool,
+) error {
+	httpView := proj.HTTPView()
+	if err := domain.ValidateProviderAggregate(cfg, httpView.Models, authMode, hasSecret, enabled); err != nil {
+		return err
+	}
+	ep, err := domain.ResolveEndpoint(cfg)
+	if err != nil {
+		return err
+	}
+	if ep.DefaultModel != "" && proj.IsDisabled(ep.DefaultModel) {
+		return apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"default_model is disabled in provider catalog",
+			"default_model",
+			apperr.ViolationNotAllowed,
+			"default_model cannot reference a disabled model",
+		)
+	}
+	return nil
+}
+
+func extractSettingsSlices(settings *llm.ModelSettings) ([]string, []llm.ModelOverrideRule) {
+	if settings == nil {
+		return nil, nil
+	}
+	return settings.ExtraModelIDs, settings.ModelOverrides
+}
+
+func currentAdmissionMode(base []llm.ModelSpec) llm.CatalogAdmissionMode {
+	if base == nil {
+		return llm.CatalogAdmissionOpen
+	}
+	if len(base) == 0 {
+		return llm.CatalogAdmissionEmpty
+	}
+	return llm.CatalogAdmissionRestricted
 }
 
 func (s *Service) prepareProviderList(params llm.ListProvidersParams) (pagination.PreparedList, error) {
@@ -821,58 +1362,233 @@ func applyCallerReadOnly(ctx context.Context, p llm.Provider, scope llm.OwnerSco
 	return p
 }
 
-func (s *Service) buildCreateRecord(ctx context.Context, in llm.CreateProviderInput) (store.ProviderRecord, llm.ProtocolConfig, []llm.ModelSpec, error) {
+func (s *Service) buildCreateRecord(ctx context.Context, in llm.CreateProviderInput) (store.ProviderRecord, llm.ProtocolConfig, error) {
 	displayName, err := domain.ValidateDisplayName(in.DisplayName)
 	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
+		return store.ProviderRecord{}, nil, err
 	}
 	ownerScope, ownerUserID, err := resolveCreateOwnership(ctx, in.OwnerScope, in.OwnerUserID)
 	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
+		return store.ProviderRecord{}, nil, err
 	}
 	normCfg, normModels, authMode, enabled, err := s.prepareCreateCandidate(in)
 	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
-	}
-	catalog := domain.ProviderCatalog{Config: normCfg, Base: normModels, Settings: in.ModelSettings}
-	if catalog.Settings != nil && len(catalog.Settings.ExtraModelIDs) > 0 {
-		if _, err = s.supplement(ctx, &catalog, ""); err != nil {
-			return store.ProviderRecord{}, nil, nil, err
-		}
-	}
-	effective, err := catalog.Effective()
-	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
-	}
-	cfgJSON, modelsJSON, err := marshalProviderBlobs(catalog)
-	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
+		return store.ProviderRecord{}, nil, err
 	}
 	if storeErr := s.requireStore(); storeErr != nil {
-		return store.ProviderRecord{}, nil, nil, storeErr
+		return store.ProviderRecord{}, nil, storeErr
+	}
+	hasSecret := strings.TrimSpace(in.Secret.Reveal()) != ""
+	blobs, err := s.encodeCreateRecordBlobs(ctx, normCfg, normModels, in.ModelSettings, authMode, hasSecret, enabled)
+	if err != nil {
+		return store.ProviderRecord{}, nil, err
 	}
 	providerID := llm.NewProviderID()
 	ciphertext, hint, err := domain.EncryptProviderSecret(s.keyring, in.TenantID, providerID, in.Secret)
 	if err != nil {
-		return store.ProviderRecord{}, nil, nil, err
+		return store.ProviderRecord{}, nil, err
 	}
-	ts := s.now().UTC()
+	ts := s.now().UTC().Truncate(time.Microsecond)
 	return store.ProviderRecord{
-		ID:               providerID,
-		TenantID:         in.TenantID,
-		OwnerScope:       ownerScope,
-		OwnerUserID:      ownerUserID,
-		DisplayName:      displayName,
-		Protocol:         normCfg.Protocol(),
-		ConfigJSON:       cfgJSON,
-		ModelsJSON:       modelsJSON,
-		AuthMode:         authMode,
-		SecretCiphertext: ciphertext,
-		SecretHint:       hint,
-		Enabled:          enabled,
-		CreatedAt:        ts,
-		UpdatedAt:        ts,
-	}, normCfg, effective, nil
+		ID:                 providerID,
+		TenantID:           in.TenantID,
+		OwnerScope:         ownerScope,
+		OwnerUserID:        ownerUserID,
+		DisplayName:        displayName,
+		Protocol:           normCfg.Protocol(),
+		ConfigJSON:         blobs.configJSON,
+		ModelsJSON:         blobs.modelsJSON,
+		ModelReferenceJSON: blobs.refJSON,
+		ExtraModelIDsJSON:  blobs.extraIDsJSON,
+		ModelOverridesJSON: blobs.overridesJSON,
+		AuthMode:           authMode,
+		SecretCiphertext:   ciphertext,
+		SecretHint:         hint,
+		Enabled:            enabled,
+		CreatedAt:          ts,
+		UpdatedAt:          ts,
+	}, normCfg, nil
+}
+
+func (s *Service) encodeCreateRecordBlobs(
+	ctx context.Context,
+	normCfg llm.ProtocolConfig,
+	normModels []llm.ModelSpec,
+	settings *llm.ModelSettings,
+	authMode llm.AuthMode,
+	hasSecret, enabled bool,
+) (createRecordBlobs, error) {
+	if normCfg.Protocol() == llm.ProtocolACP {
+		cfgJSON, err := domain.MarshalProtocolConfig(normCfg)
+		if err != nil {
+			return createRecordBlobs{}, err
+		}
+		return createRecordBlobs{
+			configJSON:    cfgJSON,
+			modelsJSON:    []byte("null"),
+			refJSON:       []byte("{}"),
+			extraIDsJSON:  []byte("[]"),
+			overridesJSON: []byte("[]"),
+		}, nil
+	}
+	return s.encodeCreateHTTPBlobs(ctx, normCfg, normModels, settings, authMode, hasSecret, enabled)
+}
+
+func (s *Service) encodeCreateHTTPBlobs(
+	ctx context.Context,
+	normCfg llm.ProtocolConfig,
+	normModels []llm.ModelSpec,
+	settings *llm.ModelSettings,
+	authMode llm.AuthMode,
+	hasSecret, enabled bool,
+) (createRecordBlobs, error) {
+	catalog := domain.ProviderCatalog{
+		Config:    normCfg,
+		Base:      normModels,
+		Settings:  settings.Clone(),
+		Reference: domain.CatalogReference{Version: domain.CatalogReferenceVersionLayered},
+	}
+	if s.shouldReconcileCreateExtras(catalog) {
+		ep, err := domain.ResolveEndpoint(normCfg)
+		if err != nil {
+			return createRecordBlobs{}, err
+		}
+		ref, err := s.reconcileReferenceBestEffort(ctx, ep, domain.UpstreamCatalog{Models: catalog.Base}, catalog.Settings.ExtraModelIDs, domain.CatalogReference{})
+		if err != nil {
+			return createRecordBlobs{}, err
+		}
+		catalog.Reference = ref
+	}
+	proj, err := domain.ProjectCatalog(catalog)
+	if err != nil {
+		return createRecordBlobs{}, err
+	}
+	if err = validateProjectedAggregate(normCfg, proj, authMode, hasSecret, enabled); err != nil {
+		return createRecordBlobs{}, err
+	}
+	cfgJSON, modelsJSON, refJSON, extraIDsJSON, overridesJSON, err := marshalLayeredProviderBlobs(catalog)
+	if err != nil {
+		return createRecordBlobs{}, err
+	}
+	return createRecordBlobs{
+		configJSON:    cfgJSON,
+		modelsJSON:    modelsJSON,
+		refJSON:       refJSON,
+		extraIDsJSON:  extraIDsJSON,
+		overridesJSON: overridesJSON,
+	}, nil
+}
+
+func (s *Service) shouldReconcileCreateExtras(catalog domain.ProviderCatalog) bool {
+	return catalog.Settings != nil &&
+		len(catalog.Settings.ExtraModelIDs) > 0 &&
+		currentAdmissionMode(catalog.Base) != llm.CatalogAdmissionEmpty &&
+		s.fetchReference != nil
+}
+
+func marshalLayeredProviderBlobs(catalog domain.ProviderCatalog) ([]byte, []byte, []byte, []byte, []byte, error) {
+	cfgJSON, err := catalog.MarshalLayeredConfig()
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	modelsJSON, err := domain.MarshalModels(catalog.Base)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	refJSON, err := domain.MarshalCatalogReference(catalog.Reference)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	extraIDs, overrides := extractSettingsSlices(catalog.Settings)
+	extraIDsJSON, err := domain.MarshalExtraModelIDs(extraIDs)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	overridesJSON, err := domain.MarshalModelOverrides(overrides)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	return cfgJSON, modelsJSON, refJSON, extraIDsJSON, overridesJSON, nil
+}
+
+func shouldFetchExtraReferenceForUpdate(
+	view store.ProviderView,
+	p llm.Provider,
+	in llm.UpdateProviderInput,
+	hasRefFetcher bool,
+) bool {
+	if !hasRefFetcher || view.Protocol == llm.ProtocolACP || p.ReadOnly || in.ModelSettings == nil || len(in.ModelSettings.ExtraModelIDs) == 0 {
+		return false
+	}
+	if in.ExpectedUpdatedAt != nil && !timestampsEqualMicros(p.UpdatedAt, *in.ExpectedUpdatedAt) {
+		return false
+	}
+	if in.CatalogAdmission != nil && *in.CatalogAdmission == llm.CatalogAdmissionEmpty {
+		return false
+	}
+	return len(addedExtraModelIDs(p.ModelSettings, in.ModelSettings)) > 0
+}
+
+func (s *Service) prepareExtraReferenceRefresh(
+	ctx context.Context,
+	view store.ProviderView,
+	p llm.Provider,
+	in llm.UpdateProviderInput,
+) (catalogRefresh, bool, error) {
+	if err := domain.ValidateModelSettings(view.Protocol, in.ModelSettings); err != nil {
+		return catalogRefresh{}, false, err
+	}
+	curCatalog, err := decodeProviderViewCatalog(view)
+	if err != nil {
+		return catalogRefresh{}, false, err
+	}
+	if currentAdmissionMode(curCatalog.Base) == llm.CatalogAdmissionEmpty && in.CatalogAdmission == nil {
+		return catalogRefresh{}, false, nil
+	}
+	added := addedExtraModelIDs(p.ModelSettings, in.ModelSettings)
+	wanted := make(map[string]struct{}, len(added))
+	remote := make(map[string]struct{}, len(curCatalog.Base))
+	for _, m := range curCatalog.Base {
+		remote[m.ID] = struct{}{}
+	}
+	for _, id := range added {
+		if _, isRemote := remote[id]; !isRemote {
+			wanted[id] = struct{}{}
+		}
+	}
+	if len(wanted) == 0 {
+		return catalogRefresh{}, false, nil
+	}
+	refResult, refErr := s.fetchReferenceOnce(ctx, wanted, "", false)
+	if ctx.Err() != nil {
+		return catalogRefresh{}, false, ctx.Err()
+	}
+	return catalogRefresh{
+		version:        p.UpdatedAt,
+		extraIDs:       added,
+		extraRefResult: refResult,
+		extraRefErr:    refErr,
+	}, true, nil
+}
+
+func addedExtraModelIDs(prev, next *llm.ModelSettings) []string {
+	if next == nil || len(next.ExtraModelIDs) == 0 {
+		return nil
+	}
+	var existing map[string]struct{}
+	if prev != nil && len(prev.ExtraModelIDs) > 0 {
+		existing = make(map[string]struct{}, len(prev.ExtraModelIDs))
+		for _, id := range prev.ExtraModelIDs {
+			existing[id] = struct{}{}
+		}
+	}
+	var added []string
+	for _, id := range next.ExtraModelIDs {
+		if _, ok := existing[id]; !ok {
+			added = append(added, id)
+		}
+	}
+	return added
 }
 
 func (s *Service) validateTransferScopeInput(ctx context.Context, in llm.TransferProviderScopeInput) (uuid.UUID, error) {

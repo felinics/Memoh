@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
@@ -26,7 +27,38 @@ const (
 	fieldProviderID        = "provider_id"
 )
 
-var _ llmrequestsv1connect.LlmProviderServiceHandler = (*Handler)(nil)
+var (
+	_ llmrequestsv1connect.LlmProviderServiceHandler = (*Handler)(nil)
+
+	protoToClearField = map[llmrequestsv1.ModelOverrideClearField]llm.ModelOverrideClearField{
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW:                   llm.ModelOverrideClearContextWindow,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT:                llm.ModelOverrideClearInputTokenLimit,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS:                llm.ModelOverrideClearMaxOutputTokens,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT: llm.ModelOverrideClearEffectiveContextWindowPercent,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT:      llm.ModelOverrideClearAutoCompactionTokenLimit,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME:                     llm.ModelOverrideClearDisplayName,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS:                   llm.ModelOverrideClearSupportsTools,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING:               llm.ModelOverrideClearSupportsReasoning,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION:                  llm.ModelOverrideClearSupportsVision,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS:                    llm.ModelOverrideClearEffortLevels,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT:                   llm.ModelOverrideClearDefaultEffort,
+		llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS:                    llm.ModelOverrideClearServiceTiers,
+	}
+	clearFieldToProto = map[llm.ModelOverrideClearField]llmrequestsv1.ModelOverrideClearField{
+		llm.ModelOverrideClearContextWindow:                 llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW,
+		llm.ModelOverrideClearInputTokenLimit:               llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT,
+		llm.ModelOverrideClearMaxOutputTokens:               llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS,
+		llm.ModelOverrideClearEffectiveContextWindowPercent: llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT,
+		llm.ModelOverrideClearAutoCompactionTokenLimit:      llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT,
+		llm.ModelOverrideClearDisplayName:                   llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME,
+		llm.ModelOverrideClearSupportsTools:                 llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS,
+		llm.ModelOverrideClearSupportsReasoning:             llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING,
+		llm.ModelOverrideClearSupportsVision:                llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION,
+		llm.ModelOverrideClearEffortLevels:                  llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS,
+		llm.ModelOverrideClearDefaultEffort:                 llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT,
+		llm.ModelOverrideClearServiceTiers:                  llmrequestsv1.ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS,
+	}
+)
 
 // Handler implements customer-plane memoh.llmrequests.v1.LlmProviderService ConnectRPC procedures.
 type Handler struct {
@@ -135,6 +167,7 @@ func (h *Handler) GetModelCatalog(
 		http := &llmrequestsv1.GetModelCatalogResponse_Http{
 			DefaultModel:  c.DefaultModel,
 			ModelSettings: toProtoModelSettings(c.ModelSettings),
+			Projection:    toProtoCatalogProjectionInfo(c.Projection),
 		}
 		if c.Models != nil {
 			http.Catalog = &llmrequestsv1.ModelCatalog{Models: toProtoModelSpecs(c.Models)}
@@ -162,15 +195,20 @@ func (h *Handler) RefreshModelCatalog(
 	if err != nil {
 		return nil, err
 	}
-	result, err := h.svc.RefreshModelCatalog(ctx, llm.RefreshModelCatalogInput{
-		TenantID: tenantID, ProviderID: providerID, ModelsDevSource: req.GetModelsDevSource(),
-	})
+	in, err := buildRefreshModelCatalogInput(tenantID, providerID, req)
+	if err != nil {
+		return nil, err
+	}
+	result, err := h.svc.RefreshModelCatalog(ctx, in)
 	if err != nil {
 		return nil, err
 	}
 	setNoStore(ctx)
 	return &llmrequestsv1.RefreshModelCatalogResponse{
-		Provider: toProtoProvider(result.Provider), FilledContextWindows: result.FilledContextWindows,
+		Provider:             toProtoProvider(result.Provider),
+		FilledContextWindows: result.FilledContextWindows,
+		Preview:              toProtoCatalogTakeoverPreview(result.Preview),
+		Status:               toProtoCatalogRefreshStatus(result.Status),
 	}, nil
 }
 
@@ -411,35 +449,175 @@ func buildUpdateProviderInput(
 		}
 		authMode = &mode
 	}
-	var models *[]llm.ModelSpec
-	if req.GetModelCatalog() != nil {
-		parsed, modErr := fromProtoModelCatalog(req.GetModelCatalog())
-		if modErr != nil {
-			return llm.UpdateProviderInput{}, modErr
-		}
-		models = &parsed
-	}
-	var modelSettings *llm.ModelSettings
-	if req.GetModelSettings() != nil {
-		modelSettings, err = fromProtoModelSettings(req.GetModelSettings())
-		if err != nil {
-			return llm.UpdateProviderInput{}, err
-		}
-	}
 	secretUpdate, err := fromProtoSecretUpdate(req.ApiKey, req.GetClearSecret())
 	if err != nil {
 		return llm.UpdateProviderInput{}, err
 	}
-	return llm.UpdateProviderInput{
-		TenantID:      tenantID,
-		ProviderID:    providerID,
-		DisplayName:   req.DisplayName,
-		Config:        cfg,
-		Models:        models,
-		ModelSettings: modelSettings,
-		AuthMode:      authMode,
-		SecretUpdate:  secretUpdate,
-		Enabled:       req.Enabled,
+	in := llm.UpdateProviderInput{
+		TenantID:     tenantID,
+		ProviderID:   providerID,
+		DisplayName:  req.DisplayName,
+		Config:       cfg,
+		AuthMode:     authMode,
+		SecretUpdate: secretUpdate,
+		Enabled:      req.Enabled,
+	}
+	if err := applyUpdateProviderCatalogFields(&in, req); err != nil {
+		return llm.UpdateProviderInput{}, err
+	}
+	return in, nil
+}
+
+func applyUpdateProviderCatalogFields(in *llm.UpdateProviderInput, req *llmrequestsv1.UpdateProviderRequest) error {
+	if catalog := req.GetModelCatalog(); catalog != nil {
+		parsed, err := fromProtoModelCatalog(catalog)
+		if err != nil {
+			return err
+		}
+		in.Models = &parsed
+	}
+	if settings := req.GetModelSettings(); settings != nil {
+		parsed, err := fromProtoModelSettings(settings)
+		if err != nil {
+			return err
+		}
+		in.ModelSettings = parsed
+	}
+	if ts := req.GetExpectedUpdatedAt(); ts != nil {
+		parsed, err := fromProtoTimestamp(ts, "expected_updated_at")
+		if err != nil {
+			return err
+		}
+		in.ExpectedUpdatedAt = &parsed
+	}
+	if change := req.GetCatalogAdmission(); change != nil {
+		mode, err := fromProtoCatalogAdmissionMode(change.GetMode(), "catalog_admission.mode", false)
+		if err != nil {
+			return err
+		}
+		in.CatalogAdmission = &mode
+	}
+	return nil
+}
+
+func buildRefreshModelCatalogInput(
+	tenantID uuid.UUID,
+	providerID llm.ProviderID,
+	req *llmrequestsv1.RefreshModelCatalogRequest,
+) (llm.RefreshModelCatalogInput, error) {
+	op, err := fromProtoCatalogRefreshOperation(req.GetOperation())
+	if err != nil {
+		return llm.RefreshModelCatalogInput{}, err
+	}
+	in := llm.RefreshModelCatalogInput{
+		TenantID:        tenantID,
+		ProviderID:      providerID,
+		ModelsDevSource: req.GetModelsDevSource(),
+		Operation:       op,
+	}
+	if ts := req.GetExpectedUpdatedAt(); ts != nil {
+		parsed, tsErr := fromProtoTimestamp(ts, "expected_updated_at")
+		if tsErr != nil {
+			return llm.RefreshModelCatalogInput{}, tsErr
+		}
+		in.ExpectedUpdatedAt = &parsed
+	}
+	if conf := req.GetConfirmation(); conf != nil {
+		parsed, confErr := fromProtoCatalogTakeoverConfirmation(conf)
+		if confErr != nil {
+			return llm.RefreshModelCatalogInput{}, confErr
+		}
+		in.Confirmation = &parsed
+	}
+	return in, nil
+}
+
+func fromProtoTimestamp(ts *timestamppb.Timestamp, field string) (time.Time, error) {
+	if err := ts.CheckValid(); err != nil {
+		return time.Time{}, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid "+field,
+			field,
+			apperr.ViolationInvalidFormat,
+			"must be a valid timestamp",
+		)
+	}
+	return ts.AsTime().UTC(), nil
+}
+
+func fromProtoCatalogAdmissionMode(
+	m llmrequestsv1.CatalogAdmissionMode,
+	field string,
+	allowEmpty bool,
+) (llm.CatalogAdmissionMode, error) {
+	switch m {
+	case llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED:
+		if allowEmpty {
+			return "", nil
+		}
+		return "", apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			field+" is required",
+			field,
+			apperr.ViolationRequired,
+			"catalog admission mode must be open, empty, or restricted",
+		)
+	case llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN:
+		return llm.CatalogAdmissionOpen, nil
+	case llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_EMPTY:
+		return llm.CatalogAdmissionEmpty, nil
+	case llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED:
+		return llm.CatalogAdmissionRestricted, nil
+	default:
+		return "", apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid catalog admission mode",
+			field,
+			apperr.ViolationInvalidEnum,
+			"catalog admission mode must be open, empty, or restricted",
+		)
+	}
+}
+
+func fromProtoCatalogRefreshOperation(op llmrequestsv1.CatalogRefreshOperation) (llm.CatalogRefreshOperation, error) {
+	switch op {
+	case llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_UNSPECIFIED:
+		return llm.CatalogRefreshOperationUnspecified, nil
+	case llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_DISCOVER:
+		return llm.CatalogRefreshOperationDiscover, nil
+	case llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_SUPPLEMENT:
+		return llm.CatalogRefreshOperationSupplement, nil
+	case llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER:
+		return llm.CatalogRefreshOperationPreviewTakeover, nil
+	case llmrequestsv1.CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER:
+		return llm.CatalogRefreshOperationConfirmTakeover, nil
+	default:
+		return "", apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid catalog refresh operation",
+			"operation",
+			apperr.ViolationInvalidEnum,
+			"unsupported catalog refresh operation",
+		)
+	}
+}
+
+func fromProtoCatalogTakeoverConfirmation(
+	in *llmrequestsv1.CatalogTakeoverConfirmation,
+) (llm.CatalogTakeoverConfirmation, error) {
+	overrides, err := fromProtoModelOverrideRules(in.GetModelOverrides(), "confirmation.model_overrides")
+	if err != nil {
+		return llm.CatalogTakeoverConfirmation{}, err
+	}
+	admissionMode, err := fromProtoCatalogAdmissionMode(in.GetAdmissionMode(), "confirmation.admission_mode", true)
+	if err != nil {
+		return llm.CatalogTakeoverConfirmation{}, err
+	}
+	return llm.CatalogTakeoverConfirmation{
+		PreviewToken:   in.GetPreviewToken(),
+		ExtraModelIDs:  slices.Clone(in.GetExtraModelIds()),
+		ModelOverrides: overrides,
+		AdmissionMode:  admissionMode,
 	}, nil
 }
 
@@ -531,15 +709,18 @@ func fromProtoModelSpecs(raw []*llmrequestsv1.ModelSpec) ([]llm.ModelSpec, error
 			return nil, apperr.FieldError(llm.CodeProviderInvalidInput, "model entry must not be nil", "models", apperr.ViolationRequired, "model entry must not be nil")
 		}
 		out = append(out, llm.ModelSpec{
-			ID:                entry.GetId(),
-			DisplayName:       entry.GetDisplayName(),
-			ContextWindow:     entry.ContextWindow,
-			MaxOutputTokens:   entry.MaxOutputTokens,
-			SupportsTools:     entry.SupportsTools,
-			SupportsReasoning: entry.SupportsReasoning,
-			SupportsVision:    entry.SupportsVision,
-			Effort:            fromProtoModelEffort(entry.GetEffort()),
-			ServiceTiers:      modelOptions[llm.ServiceTier](entry.GetServiceTiers()),
+			ID:                            entry.GetId(),
+			DisplayName:                   entry.GetDisplayName(),
+			ContextWindow:                 clonePtr(entry.ContextWindow),
+			InputTokenLimit:               clonePtr(entry.InputTokenLimit),
+			MaxOutputTokens:               clonePtr(entry.MaxOutputTokens),
+			EffectiveContextWindowPercent: clonePtr(entry.EffectiveContextWindowPercent),
+			AutoCompactionTokenLimit:      clonePtr(entry.AutoCompactionTokenLimit),
+			SupportsTools:                 clonePtr(entry.SupportsTools),
+			SupportsReasoning:             clonePtr(entry.SupportsReasoning),
+			SupportsVision:                clonePtr(entry.SupportsVision),
+			Effort:                        fromProtoModelEffort(entry.GetEffort()),
+			ServiceTiers:                  modelOptions[llm.ServiceTier](entry.GetServiceTiers()),
 		})
 	}
 	return out, nil
@@ -556,6 +737,29 @@ func modelOptions[To, From ~string](in []From) []To {
 	return out
 }
 
+func modelOptionsNonNil[To, From ~string](in []From) []To {
+	out := make([]To, len(in))
+	for i, value := range in {
+		out[i] = To(value)
+	}
+	return out
+}
+
+func clonePtr[T any](v *T) *T {
+	if v == nil {
+		return nil
+	}
+	return new(*v)
+}
+
+func cloneStringPtr[To, From ~string](v *From) *To {
+	if v == nil {
+		return nil
+	}
+	converted := To(*v)
+	return &converted
+}
+
 func fromProtoModelEffort(in *llmrequestsv1.ModelEffort) *llm.ModelEffort {
 	if in == nil {
 		return nil
@@ -568,32 +772,141 @@ func fromProtoModelEffort(in *llmrequestsv1.ModelEffort) *llm.ModelEffort {
 
 // fromProtoModelSettings converts a non-nil proto ModelSettings message without normalizing or filtering values.
 func fromProtoModelSettings(in *llmrequestsv1.ModelSettings) (*llm.ModelSettings, error) {
-	var overrides []llm.ModelOverrideRule
-	if raw := in.GetModelOverrides(); len(raw) > 0 {
-		overrides = make([]llm.ModelOverrideRule, 0, len(raw))
-		for _, entry := range raw {
-			if entry == nil {
-				return nil, apperr.FieldError(
-					llm.CodeProviderInvalidInput,
-					"model override rule must not be nil",
-					"model_settings.model_overrides",
-					apperr.ViolationRequired,
-					"model override rule must not be nil",
-				)
-			}
-			overrides = append(overrides, llm.ModelOverrideRule{
-				Pattern:         entry.GetPattern(),
-				ContextWindow:   entry.ContextWindow,
-				MaxOutputTokens: entry.MaxOutputTokens,
-				Effort:          fromProtoModelEffort(entry.GetEffort()),
-				ServiceTiers:    modelOptions[llm.ServiceTier](entry.GetServiceTiers()),
-			})
-		}
+	overrides, err := fromProtoModelOverrideRules(in.GetModelOverrides(), "model_settings.model_overrides")
+	if err != nil {
+		return nil, err
 	}
 	return &llm.ModelSettings{
 		ExtraModelIDs:  slices.Clone(in.GetExtraModelIds()),
 		ModelOverrides: overrides,
 	}, nil
+}
+
+func fromProtoModelOverrideRules(raw []*llmrequestsv1.ModelOverrideRule, field string) ([]llm.ModelOverrideRule, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	overrides := make([]llm.ModelOverrideRule, 0, len(raw))
+	for _, entry := range raw {
+		rule, err := fromProtoModelOverrideRule(entry, field)
+		if err != nil {
+			return nil, err
+		}
+		overrides = append(overrides, rule)
+	}
+	return overrides, nil
+}
+
+func fromProtoModelOverrideRule(entry *llmrequestsv1.ModelOverrideRule, field string) (llm.ModelOverrideRule, error) {
+	if entry == nil {
+		return llm.ModelOverrideRule{}, apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"model override rule must not be nil",
+			field,
+			apperr.ViolationRequired,
+			"model override rule must not be nil",
+		)
+	}
+	clearFields, err := fromProtoModelOverrideClearFields(entry.GetClear(), field+".clear")
+	if err != nil {
+		return llm.ModelOverrideRule{}, err
+	}
+	member, err := fromProtoModelMemberAction(entry.GetMember(), field+".member")
+	if err != nil {
+		return llm.ModelOverrideRule{}, err
+	}
+	return llm.ModelOverrideRule{
+		Pattern:         entry.GetPattern(),
+		ContextWindow:   clonePtr(entry.ContextWindow),
+		MaxOutputTokens: clonePtr(entry.MaxOutputTokens),
+		Effort:          fromProtoModelEffort(entry.GetEffort()),
+		ServiceTiers:    modelOptions[llm.ServiceTier](entry.GetServiceTiers()),
+		Literal:         entry.GetLiteral(),
+		Set:             fromProtoModelOverrideSet(entry.GetSet()),
+		Clear:           clearFields,
+		Member:          member,
+	}, nil
+}
+
+func fromProtoModelOverrideSet(in *llmrequestsv1.ModelOverrideSet) *llm.ModelOverrideSet {
+	if in == nil {
+		return nil
+	}
+	out := &llm.ModelOverrideSet{
+		ContextWindow:                 clonePtr(in.ContextWindow),
+		InputTokenLimit:               clonePtr(in.InputTokenLimit),
+		MaxOutputTokens:               clonePtr(in.MaxOutputTokens),
+		EffectiveContextWindowPercent: clonePtr(in.EffectiveContextWindowPercent),
+		AutoCompactionTokenLimit:      clonePtr(in.AutoCompactionTokenLimit),
+		DisplayName:                   clonePtr(in.DisplayName),
+		SupportsTools:                 clonePtr(in.SupportsTools),
+		SupportsReasoning:             clonePtr(in.SupportsReasoning),
+		SupportsVision:                clonePtr(in.SupportsVision),
+		EffortLevels:                  fromProtoEffortLevels(in.GetEffortLevels()),
+		ServiceTiers:                  fromProtoServiceTierList(in.GetServiceTiers()),
+	}
+	if in.DefaultEffort != nil {
+		v := llm.ReasoningEffort(in.GetDefaultEffort())
+		out.DefaultEffort = &v
+	}
+	return out
+}
+
+func fromProtoEffortLevels(in *llmrequestsv1.EffortLevels) *[]llm.ReasoningEffort {
+	if in == nil {
+		return nil
+	}
+	values := modelOptionsNonNil[llm.ReasoningEffort](in.GetValues())
+	return &values
+}
+
+func fromProtoServiceTierList(in *llmrequestsv1.ServiceTierList) *[]llm.ServiceTier {
+	if in == nil {
+		return nil
+	}
+	values := modelOptionsNonNil[llm.ServiceTier](in.GetValues())
+	return &values
+}
+
+func fromProtoModelOverrideClearFields(
+	raw []llmrequestsv1.ModelOverrideClearField,
+	field string,
+) ([]llm.ModelOverrideClearField, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]llm.ModelOverrideClearField, 0, len(raw))
+	for _, entry := range raw {
+		mapped, ok := protoToClearField[entry]
+		if !ok {
+			return nil, apperr.FieldError(
+				llm.CodeProviderInvalidInput,
+				"invalid model override clear field",
+				field,
+				apperr.ViolationInvalidEnum,
+				"unsupported model override clear field",
+			)
+		}
+		out = append(out, mapped)
+	}
+	return out, nil
+}
+
+func fromProtoModelMemberAction(a llmrequestsv1.ModelMemberAction, field string) (llm.ModelMemberAction, error) {
+	switch a {
+	case llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_UNSPECIFIED:
+		return llm.ModelMemberActionNone, nil
+	case llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_DISABLE:
+		return llm.ModelMemberActionDisable, nil
+	default:
+		return "", apperr.FieldError(
+			llm.CodeProviderInvalidInput,
+			"invalid model member action",
+			field,
+			apperr.ViolationInvalidEnum,
+			"unsupported model member action",
+		)
+	}
 }
 
 func fromProtoSecretUpdate(apiKey *string, clearSecret bool) (llm.SecretUpdate, error) {
@@ -823,6 +1136,7 @@ func toProtoProvider(p llm.Provider) *llmrequestsv1.LlmProvider {
 		AuthMode:        toProtoAuthMode(p.AuthMode),
 		Models:          toProtoModelSpecs(p.Models),
 		ModelSettings:   toProtoModelSettings(p.ModelSettings),
+		CatalogState:    toProtoCatalogManagementState(p.CatalogState),
 		HasModelCatalog: caps.Transport == llm.TransportHTTP && p.Models != nil,
 		Capabilities:    toProtoCapabilities(caps),
 		OwnerScope:      toProtoOwnerScope(p.OwnerScope),
@@ -1086,15 +1400,18 @@ func toProtoModelSpecs(models []llm.ModelSpec) []*llmrequestsv1.ModelSpec {
 	out := make([]*llmrequestsv1.ModelSpec, 0, len(models))
 	for _, m := range models {
 		out = append(out, &llmrequestsv1.ModelSpec{
-			Id:                m.ID,
-			DisplayName:       m.DisplayName,
-			ContextWindow:     m.ContextWindow,
-			MaxOutputTokens:   m.MaxOutputTokens,
-			SupportsTools:     m.SupportsTools,
-			SupportsReasoning: m.SupportsReasoning,
-			SupportsVision:    m.SupportsVision,
-			Effort:            toProtoModelEffort(m.Effort),
-			ServiceTiers:      modelOptions[string](m.ServiceTiers),
+			Id:                            m.ID,
+			DisplayName:                   m.DisplayName,
+			ContextWindow:                 clonePtr(m.ContextWindow),
+			InputTokenLimit:               clonePtr(m.InputTokenLimit),
+			MaxOutputTokens:               clonePtr(m.MaxOutputTokens),
+			EffectiveContextWindowPercent: clonePtr(m.EffectiveContextWindowPercent),
+			AutoCompactionTokenLimit:      clonePtr(m.AutoCompactionTokenLimit),
+			SupportsTools:                 clonePtr(m.SupportsTools),
+			SupportsReasoning:             clonePtr(m.SupportsReasoning),
+			SupportsVision:                clonePtr(m.SupportsVision),
+			Effort:                        toProtoModelEffort(m.Effort),
+			ServiceTiers:                  modelOptions[string](m.ServiceTiers),
 		})
 	}
 	return out
@@ -1114,22 +1431,189 @@ func toProtoModelSettings(in *llm.ModelSettings) *llmrequestsv1.ModelSettings {
 	if in == nil {
 		return nil
 	}
-	var overrides []*llmrequestsv1.ModelOverrideRule
-	if len(in.ModelOverrides) > 0 {
-		overrides = make([]*llmrequestsv1.ModelOverrideRule, 0, len(in.ModelOverrides))
-		for _, rule := range in.ModelOverrides {
-			overrides = append(overrides, &llmrequestsv1.ModelOverrideRule{
-				Pattern:         rule.Pattern,
-				ContextWindow:   rule.ContextWindow,
-				MaxOutputTokens: rule.MaxOutputTokens,
-				Effort:          toProtoModelEffort(rule.Effort),
-				ServiceTiers:    modelOptions[string](rule.ServiceTiers),
-			})
-		}
-	}
 	return &llmrequestsv1.ModelSettings{
 		ExtraModelIds:  slices.Clone(in.ExtraModelIDs),
-		ModelOverrides: overrides,
+		ModelOverrides: toProtoModelOverrideRules(in.ModelOverrides),
+	}
+}
+
+func toProtoModelOverrideRules(in []llm.ModelOverrideRule) []*llmrequestsv1.ModelOverrideRule {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*llmrequestsv1.ModelOverrideRule, 0, len(in))
+	for _, rule := range in {
+		out = append(out, &llmrequestsv1.ModelOverrideRule{
+			Pattern:         rule.Pattern,
+			ContextWindow:   clonePtr(rule.ContextWindow),
+			MaxOutputTokens: clonePtr(rule.MaxOutputTokens),
+			Effort:          toProtoModelEffort(rule.Effort),
+			ServiceTiers:    modelOptions[string](rule.ServiceTiers),
+			Literal:         rule.Literal,
+			Set:             toProtoModelOverrideSet(rule.Set),
+			Clear:           toProtoModelOverrideClearFields(rule.Clear),
+			Member:          toProtoModelMemberAction(rule.Member),
+		})
+	}
+	return out
+}
+
+func toProtoModelOverrideSet(in *llm.ModelOverrideSet) *llmrequestsv1.ModelOverrideSet {
+	if in == nil {
+		return nil
+	}
+	return &llmrequestsv1.ModelOverrideSet{
+		ContextWindow:                 clonePtr(in.ContextWindow),
+		InputTokenLimit:               clonePtr(in.InputTokenLimit),
+		MaxOutputTokens:               clonePtr(in.MaxOutputTokens),
+		EffectiveContextWindowPercent: clonePtr(in.EffectiveContextWindowPercent),
+		AutoCompactionTokenLimit:      clonePtr(in.AutoCompactionTokenLimit),
+		DisplayName:                   clonePtr(in.DisplayName),
+		SupportsTools:                 clonePtr(in.SupportsTools),
+		SupportsReasoning:             clonePtr(in.SupportsReasoning),
+		SupportsVision:                clonePtr(in.SupportsVision),
+		EffortLevels:                  toProtoEffortLevels(in.EffortLevels),
+		DefaultEffort:                 cloneStringPtr[string](in.DefaultEffort),
+		ServiceTiers:                  toProtoServiceTierList(in.ServiceTiers),
+	}
+}
+
+func toProtoEffortLevels(in *[]llm.ReasoningEffort) *llmrequestsv1.EffortLevels {
+	if in == nil {
+		return nil
+	}
+	return &llmrequestsv1.EffortLevels{Values: modelOptions[string](*in)}
+}
+
+func toProtoServiceTierList(in *[]llm.ServiceTier) *llmrequestsv1.ServiceTierList {
+	if in == nil {
+		return nil
+	}
+	return &llmrequestsv1.ServiceTierList{Values: modelOptions[string](*in)}
+}
+
+func toProtoModelOverrideClearFields(in []llm.ModelOverrideClearField) []llmrequestsv1.ModelOverrideClearField {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]llmrequestsv1.ModelOverrideClearField, 0, len(in))
+	for _, entry := range in {
+		out = append(out, clearFieldToProto[entry])
+	}
+	return out
+}
+
+func toProtoModelMemberAction(a llm.ModelMemberAction) llmrequestsv1.ModelMemberAction {
+	switch a {
+	case llm.ModelMemberActionDisable:
+		return llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_DISABLE
+	default:
+		return llmrequestsv1.ModelMemberAction_MODEL_MEMBER_ACTION_UNSPECIFIED
+	}
+}
+
+func toProtoCatalogManagementState(s llm.CatalogManagementState) llmrequestsv1.CatalogManagementState {
+	switch s {
+	case llm.CatalogManagementLegacy:
+		return llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LEGACY
+	case llm.CatalogManagementLayered:
+		return llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_LAYERED
+	default:
+		return llmrequestsv1.CatalogManagementState_CATALOG_MANAGEMENT_STATE_UNSPECIFIED
+	}
+}
+
+func toProtoCatalogAdmissionMode(m llm.CatalogAdmissionMode) llmrequestsv1.CatalogAdmissionMode {
+	switch m {
+	case llm.CatalogAdmissionOpen:
+		return llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN
+	case llm.CatalogAdmissionEmpty:
+		return llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_EMPTY
+	case llm.CatalogAdmissionRestricted:
+		return llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED
+	default:
+		return llmrequestsv1.CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED
+	}
+}
+
+func toProtoModelFieldSource(s llm.ModelFieldSource) llmrequestsv1.ModelFieldSource {
+	switch s {
+	case llm.ModelFieldSourceUpstream:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_UPSTREAM
+	case llm.ModelFieldSourceReference:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_REFERENCE
+	case llm.ModelFieldSourceBuiltin:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_BUILTIN
+	case llm.ModelFieldSourceOverride:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_OVERRIDE
+	case llm.ModelFieldSourceCleared:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_CLEARED
+	default:
+		return llmrequestsv1.ModelFieldSource_MODEL_FIELD_SOURCE_UNSPECIFIED
+	}
+}
+
+func toProtoCatalogProjectionInfo(in *llm.CatalogProjectionInfo) *llmrequestsv1.CatalogProjectionInfo {
+	if in == nil {
+		return nil
+	}
+	return &llmrequestsv1.CatalogProjectionInfo{
+		Admission:       toProtoCatalogAdmissionMode(in.Admission),
+		ManagementState: toProtoCatalogManagementState(in.ManagementState),
+		KnownModels:     toProtoModelSpecs(in.KnownModels),
+		Provenance:      toProtoModelFieldProvenances(in.Provenance),
+	}
+}
+
+func toProtoModelFieldProvenances(in []llm.ModelFieldProvenance) []*llmrequestsv1.ModelFieldProvenance {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]*llmrequestsv1.ModelFieldProvenance, 0, len(in))
+	for _, entry := range in {
+		var fields map[string]llmrequestsv1.ModelFieldSource
+		if len(entry.Fields) > 0 {
+			fields = make(map[string]llmrequestsv1.ModelFieldSource, len(entry.Fields))
+			for name, src := range entry.Fields {
+				fields[name] = toProtoModelFieldSource(src)
+			}
+		}
+		out = append(out, &llmrequestsv1.ModelFieldProvenance{
+			ModelId: entry.ModelID,
+			Fields:  fields,
+		})
+	}
+	return out
+}
+
+func toProtoCatalogTakeoverPreview(in *llm.CatalogTakeoverPreview) *llmrequestsv1.CatalogTakeoverPreview {
+	if in == nil {
+		return nil
+	}
+	out := &llmrequestsv1.CatalogTakeoverPreview{
+		PreviewToken:         in.PreviewToken,
+		RemovedModelIds:      slices.Clone(in.RemovedModelIDs),
+		AddedModelIds:        slices.Clone(in.AddedModelIDs),
+		ChangedModelIds:      slices.Clone(in.ChangedModelIDs),
+		LegacyManualModelIds: slices.Clone(in.LegacyManualModelIDs),
+		DefaultModelChanged:  in.DefaultModelChanged,
+	}
+	if !in.ExpectedUpdatedAt.IsZero() {
+		out.ExpectedUpdatedAt = timestamppb.New(in.ExpectedUpdatedAt.UTC())
+	}
+	return out
+}
+
+func toProtoCatalogRefreshStatus(s llm.CatalogRefreshStatus) llmrequestsv1.CatalogRefreshStatus {
+	switch s {
+	case llm.CatalogRefreshStatusApplied:
+		return llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_APPLIED
+	case llm.CatalogRefreshStatusTakeoverRequired:
+		return llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED
+	case llm.CatalogRefreshStatusPreviewReady:
+		return llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_PREVIEW_READY
+	default:
+		return llmrequestsv1.CatalogRefreshStatus_CATALOG_REFRESH_STATUS_UNSPECIFIED
 	}
 }
 

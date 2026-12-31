@@ -399,6 +399,404 @@ func (CompactionStrategyMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{6}
 }
 
+// CatalogAdmissionMode describes how an HTTP provider admits model IDs.
+type CatalogAdmissionMode int32
+
+const (
+	CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED CatalogAdmissionMode = 0
+	CatalogAdmissionMode_CATALOG_ADMISSION_MODE_OPEN        CatalogAdmissionMode = 1
+	CatalogAdmissionMode_CATALOG_ADMISSION_MODE_EMPTY       CatalogAdmissionMode = 2
+	CatalogAdmissionMode_CATALOG_ADMISSION_MODE_RESTRICTED  CatalogAdmissionMode = 3
+)
+
+// Enum value maps for CatalogAdmissionMode.
+var (
+	CatalogAdmissionMode_name = map[int32]string{
+		0: "CATALOG_ADMISSION_MODE_UNSPECIFIED",
+		1: "CATALOG_ADMISSION_MODE_OPEN",
+		2: "CATALOG_ADMISSION_MODE_EMPTY",
+		3: "CATALOG_ADMISSION_MODE_RESTRICTED",
+	}
+	CatalogAdmissionMode_value = map[string]int32{
+		"CATALOG_ADMISSION_MODE_UNSPECIFIED": 0,
+		"CATALOG_ADMISSION_MODE_OPEN":        1,
+		"CATALOG_ADMISSION_MODE_EMPTY":       2,
+		"CATALOG_ADMISSION_MODE_RESTRICTED":  3,
+	}
+)
+
+func (x CatalogAdmissionMode) Enum() *CatalogAdmissionMode {
+	p := new(CatalogAdmissionMode)
+	*p = x
+	return p
+}
+
+func (x CatalogAdmissionMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogAdmissionMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[7].Descriptor()
+}
+
+func (CatalogAdmissionMode) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[7]
+}
+
+func (x CatalogAdmissionMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogAdmissionMode.Descriptor instead.
+func (CatalogAdmissionMode) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{7}
+}
+
+// CatalogManagementState identifies whether a provider uses legacy or layered catalog management.
+type CatalogManagementState int32
+
+const (
+	CatalogManagementState_CATALOG_MANAGEMENT_STATE_UNSPECIFIED CatalogManagementState = 0
+	CatalogManagementState_CATALOG_MANAGEMENT_STATE_LEGACY      CatalogManagementState = 1
+	CatalogManagementState_CATALOG_MANAGEMENT_STATE_LAYERED     CatalogManagementState = 2
+)
+
+// Enum value maps for CatalogManagementState.
+var (
+	CatalogManagementState_name = map[int32]string{
+		0: "CATALOG_MANAGEMENT_STATE_UNSPECIFIED",
+		1: "CATALOG_MANAGEMENT_STATE_LEGACY",
+		2: "CATALOG_MANAGEMENT_STATE_LAYERED",
+	}
+	CatalogManagementState_value = map[string]int32{
+		"CATALOG_MANAGEMENT_STATE_UNSPECIFIED": 0,
+		"CATALOG_MANAGEMENT_STATE_LEGACY":      1,
+		"CATALOG_MANAGEMENT_STATE_LAYERED":     2,
+	}
+)
+
+func (x CatalogManagementState) Enum() *CatalogManagementState {
+	p := new(CatalogManagementState)
+	*p = x
+	return p
+}
+
+func (x CatalogManagementState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogManagementState) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[8].Descriptor()
+}
+
+func (CatalogManagementState) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[8]
+}
+
+func (x CatalogManagementState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogManagementState.Descriptor instead.
+func (CatalogManagementState) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{8}
+}
+
+// CatalogRefreshOperation selects the catalog refresh workflow executed by RefreshModelCatalog.
+type CatalogRefreshOperation int32
+
+const (
+	CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_UNSPECIFIED      CatalogRefreshOperation = 0
+	CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_DISCOVER         CatalogRefreshOperation = 1
+	CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_SUPPLEMENT       CatalogRefreshOperation = 2
+	CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER CatalogRefreshOperation = 3
+	CatalogRefreshOperation_CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER CatalogRefreshOperation = 4
+)
+
+// Enum value maps for CatalogRefreshOperation.
+var (
+	CatalogRefreshOperation_name = map[int32]string{
+		0: "CATALOG_REFRESH_OPERATION_UNSPECIFIED",
+		1: "CATALOG_REFRESH_OPERATION_DISCOVER",
+		2: "CATALOG_REFRESH_OPERATION_SUPPLEMENT",
+		3: "CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER",
+		4: "CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER",
+	}
+	CatalogRefreshOperation_value = map[string]int32{
+		"CATALOG_REFRESH_OPERATION_UNSPECIFIED":      0,
+		"CATALOG_REFRESH_OPERATION_DISCOVER":         1,
+		"CATALOG_REFRESH_OPERATION_SUPPLEMENT":       2,
+		"CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER": 3,
+		"CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER": 4,
+	}
+)
+
+func (x CatalogRefreshOperation) Enum() *CatalogRefreshOperation {
+	p := new(CatalogRefreshOperation)
+	*p = x
+	return p
+}
+
+func (x CatalogRefreshOperation) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogRefreshOperation) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[9].Descriptor()
+}
+
+func (CatalogRefreshOperation) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[9]
+}
+
+func (x CatalogRefreshOperation) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogRefreshOperation.Descriptor instead.
+func (CatalogRefreshOperation) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{9}
+}
+
+// CatalogRefreshStatus classifies the outcome of RefreshModelCatalog.
+type CatalogRefreshStatus int32
+
+const (
+	CatalogRefreshStatus_CATALOG_REFRESH_STATUS_UNSPECIFIED       CatalogRefreshStatus = 0
+	CatalogRefreshStatus_CATALOG_REFRESH_STATUS_APPLIED           CatalogRefreshStatus = 1
+	CatalogRefreshStatus_CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED CatalogRefreshStatus = 2
+	CatalogRefreshStatus_CATALOG_REFRESH_STATUS_PREVIEW_READY     CatalogRefreshStatus = 3
+)
+
+// Enum value maps for CatalogRefreshStatus.
+var (
+	CatalogRefreshStatus_name = map[int32]string{
+		0: "CATALOG_REFRESH_STATUS_UNSPECIFIED",
+		1: "CATALOG_REFRESH_STATUS_APPLIED",
+		2: "CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED",
+		3: "CATALOG_REFRESH_STATUS_PREVIEW_READY",
+	}
+	CatalogRefreshStatus_value = map[string]int32{
+		"CATALOG_REFRESH_STATUS_UNSPECIFIED":       0,
+		"CATALOG_REFRESH_STATUS_APPLIED":           1,
+		"CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED": 2,
+		"CATALOG_REFRESH_STATUS_PREVIEW_READY":     3,
+	}
+)
+
+func (x CatalogRefreshStatus) Enum() *CatalogRefreshStatus {
+	p := new(CatalogRefreshStatus)
+	*p = x
+	return p
+}
+
+func (x CatalogRefreshStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CatalogRefreshStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[10].Descriptor()
+}
+
+func (CatalogRefreshStatus) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[10]
+}
+
+func (x CatalogRefreshStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CatalogRefreshStatus.Descriptor instead.
+func (CatalogRefreshStatus) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{10}
+}
+
+// ModelOverrideClearField identifies one model metadata field explicitly cleared by an override rule.
+type ModelOverrideClearField int32
+
+const (
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED                      ModelOverrideClearField = 0
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW                   ModelOverrideClearField = 1
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT                ModelOverrideClearField = 2
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS                ModelOverrideClearField = 3
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT ModelOverrideClearField = 4
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT      ModelOverrideClearField = 5
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME                     ModelOverrideClearField = 6
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS                   ModelOverrideClearField = 7
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING               ModelOverrideClearField = 8
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION                  ModelOverrideClearField = 9
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS                    ModelOverrideClearField = 10
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT                   ModelOverrideClearField = 11
+	ModelOverrideClearField_MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS                    ModelOverrideClearField = 12
+)
+
+// Enum value maps for ModelOverrideClearField.
+var (
+	ModelOverrideClearField_name = map[int32]string{
+		0:  "MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED",
+		1:  "MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW",
+		2:  "MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT",
+		3:  "MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS",
+		4:  "MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT",
+		5:  "MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT",
+		6:  "MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME",
+		7:  "MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS",
+		8:  "MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING",
+		9:  "MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION",
+		10: "MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS",
+		11: "MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT",
+		12: "MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS",
+	}
+	ModelOverrideClearField_value = map[string]int32{
+		"MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED":                      0,
+		"MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW":                   1,
+		"MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT":                2,
+		"MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS":                3,
+		"MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT": 4,
+		"MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT":      5,
+		"MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME":                     6,
+		"MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS":                   7,
+		"MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING":               8,
+		"MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION":                  9,
+		"MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS":                    10,
+		"MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT":                   11,
+		"MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS":                    12,
+	}
+)
+
+func (x ModelOverrideClearField) Enum() *ModelOverrideClearField {
+	p := new(ModelOverrideClearField)
+	*p = x
+	return p
+}
+
+func (x ModelOverrideClearField) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModelOverrideClearField) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[11].Descriptor()
+}
+
+func (ModelOverrideClearField) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[11]
+}
+
+func (x ModelOverrideClearField) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModelOverrideClearField.Descriptor instead.
+func (ModelOverrideClearField) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{11}
+}
+
+// ModelMemberAction controls whether a matching override rule alters catalog membership visibility.
+type ModelMemberAction int32
+
+const (
+	ModelMemberAction_MODEL_MEMBER_ACTION_UNSPECIFIED ModelMemberAction = 0
+	ModelMemberAction_MODEL_MEMBER_ACTION_DISABLE     ModelMemberAction = 1
+)
+
+// Enum value maps for ModelMemberAction.
+var (
+	ModelMemberAction_name = map[int32]string{
+		0: "MODEL_MEMBER_ACTION_UNSPECIFIED",
+		1: "MODEL_MEMBER_ACTION_DISABLE",
+	}
+	ModelMemberAction_value = map[string]int32{
+		"MODEL_MEMBER_ACTION_UNSPECIFIED": 0,
+		"MODEL_MEMBER_ACTION_DISABLE":     1,
+	}
+)
+
+func (x ModelMemberAction) Enum() *ModelMemberAction {
+	p := new(ModelMemberAction)
+	*p = x
+	return p
+}
+
+func (x ModelMemberAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModelMemberAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[12].Descriptor()
+}
+
+func (ModelMemberAction) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[12]
+}
+
+func (x ModelMemberAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModelMemberAction.Descriptor instead.
+func (ModelMemberAction) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{12}
+}
+
+// ModelFieldSource identifies which layer supplied or cleared a projected model metadata field.
+type ModelFieldSource int32
+
+const (
+	ModelFieldSource_MODEL_FIELD_SOURCE_UNSPECIFIED ModelFieldSource = 0
+	ModelFieldSource_MODEL_FIELD_SOURCE_UPSTREAM    ModelFieldSource = 1
+	ModelFieldSource_MODEL_FIELD_SOURCE_REFERENCE   ModelFieldSource = 2
+	ModelFieldSource_MODEL_FIELD_SOURCE_BUILTIN     ModelFieldSource = 3
+	ModelFieldSource_MODEL_FIELD_SOURCE_OVERRIDE    ModelFieldSource = 4
+	ModelFieldSource_MODEL_FIELD_SOURCE_CLEARED     ModelFieldSource = 5
+)
+
+// Enum value maps for ModelFieldSource.
+var (
+	ModelFieldSource_name = map[int32]string{
+		0: "MODEL_FIELD_SOURCE_UNSPECIFIED",
+		1: "MODEL_FIELD_SOURCE_UPSTREAM",
+		2: "MODEL_FIELD_SOURCE_REFERENCE",
+		3: "MODEL_FIELD_SOURCE_BUILTIN",
+		4: "MODEL_FIELD_SOURCE_OVERRIDE",
+		5: "MODEL_FIELD_SOURCE_CLEARED",
+	}
+	ModelFieldSource_value = map[string]int32{
+		"MODEL_FIELD_SOURCE_UNSPECIFIED": 0,
+		"MODEL_FIELD_SOURCE_UPSTREAM":    1,
+		"MODEL_FIELD_SOURCE_REFERENCE":   2,
+		"MODEL_FIELD_SOURCE_BUILTIN":     3,
+		"MODEL_FIELD_SOURCE_OVERRIDE":    4,
+		"MODEL_FIELD_SOURCE_CLEARED":     5,
+	}
+)
+
+func (x ModelFieldSource) Enum() *ModelFieldSource {
+	p := new(ModelFieldSource)
+	*p = x
+	return p
+}
+
+func (x ModelFieldSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ModelFieldSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_llmrequests_v1_types_proto_enumTypes[13].Descriptor()
+}
+
+func (ModelFieldSource) Type() protoreflect.EnumType {
+	return &file_memoh_llmrequests_v1_types_proto_enumTypes[13]
+}
+
+func (x ModelFieldSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ModelFieldSource.Descriptor instead.
+func (ModelFieldSource) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{13}
+}
+
 // CompactionStrategy configures provider-level default compaction behavior.
 type CompactionStrategy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1658,23 +2056,254 @@ func (x *ModelEffort) GetDefaultLevel() string {
 	return ""
 }
 
-// ModelOverrideRule changes only supplied fields, never catalog membership.
+// EffortLevels wraps a list of reasoning effort levels so presence distinguishes omitted from empty.
+type EffortLevels struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []string               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EffortLevels) Reset() {
+	*x = EffortLevels{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EffortLevels) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EffortLevels) ProtoMessage() {}
+
+func (x *EffortLevels) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EffortLevels.ProtoReflect.Descriptor instead.
+func (*EffortLevels) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *EffortLevels) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+// ServiceTierList wraps a list of service tier IDs so presence distinguishes omitted from empty.
+type ServiceTierList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Values        []string               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServiceTierList) Reset() {
+	*x = ServiceTierList{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServiceTierList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServiceTierList) ProtoMessage() {}
+
+func (x *ServiceTierList) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServiceTierList.ProtoReflect.Descriptor instead.
+func (*ServiceTierList) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ServiceTierList) GetValues() []string {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+// ModelOverrideSet specifies explicit metadata field replacements applied by a ModelOverrideRule.
+type ModelOverrideSet struct {
+	state                         protoimpl.MessageState `protogen:"open.v1"`
+	ContextWindow                 *int64                 `protobuf:"varint,1,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
+	InputTokenLimit               *int64                 `protobuf:"varint,2,opt,name=input_token_limit,json=inputTokenLimit,proto3,oneof" json:"input_token_limit,omitempty"`
+	MaxOutputTokens               *int64                 `protobuf:"varint,3,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
+	EffectiveContextWindowPercent *int32                 `protobuf:"varint,4,opt,name=effective_context_window_percent,json=effectiveContextWindowPercent,proto3,oneof" json:"effective_context_window_percent,omitempty"`
+	AutoCompactionTokenLimit      *int64                 `protobuf:"varint,5,opt,name=auto_compaction_token_limit,json=autoCompactionTokenLimit,proto3,oneof" json:"auto_compaction_token_limit,omitempty"`
+	DisplayName                   *string                `protobuf:"bytes,6,opt,name=display_name,json=displayName,proto3,oneof" json:"display_name,omitempty"`
+	SupportsTools                 *bool                  `protobuf:"varint,7,opt,name=supports_tools,json=supportsTools,proto3,oneof" json:"supports_tools,omitempty"`
+	SupportsReasoning             *bool                  `protobuf:"varint,8,opt,name=supports_reasoning,json=supportsReasoning,proto3,oneof" json:"supports_reasoning,omitempty"`
+	SupportsVision                *bool                  `protobuf:"varint,9,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
+	EffortLevels                  *EffortLevels          `protobuf:"bytes,10,opt,name=effort_levels,json=effortLevels,proto3" json:"effort_levels,omitempty"`
+	DefaultEffort                 *string                `protobuf:"bytes,11,opt,name=default_effort,json=defaultEffort,proto3,oneof" json:"default_effort,omitempty"`
+	ServiceTiers                  *ServiceTierList       `protobuf:"bytes,12,opt,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
+}
+
+func (x *ModelOverrideSet) Reset() {
+	*x = ModelOverrideSet{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelOverrideSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelOverrideSet) ProtoMessage() {}
+
+func (x *ModelOverrideSet) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelOverrideSet.ProtoReflect.Descriptor instead.
+func (*ModelOverrideSet) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ModelOverrideSet) GetContextWindow() int64 {
+	if x != nil && x.ContextWindow != nil {
+		return *x.ContextWindow
+	}
+	return 0
+}
+
+func (x *ModelOverrideSet) GetInputTokenLimit() int64 {
+	if x != nil && x.InputTokenLimit != nil {
+		return *x.InputTokenLimit
+	}
+	return 0
+}
+
+func (x *ModelOverrideSet) GetMaxOutputTokens() int64 {
+	if x != nil && x.MaxOutputTokens != nil {
+		return *x.MaxOutputTokens
+	}
+	return 0
+}
+
+func (x *ModelOverrideSet) GetEffectiveContextWindowPercent() int32 {
+	if x != nil && x.EffectiveContextWindowPercent != nil {
+		return *x.EffectiveContextWindowPercent
+	}
+	return 0
+}
+
+func (x *ModelOverrideSet) GetAutoCompactionTokenLimit() int64 {
+	if x != nil && x.AutoCompactionTokenLimit != nil {
+		return *x.AutoCompactionTokenLimit
+	}
+	return 0
+}
+
+func (x *ModelOverrideSet) GetDisplayName() string {
+	if x != nil && x.DisplayName != nil {
+		return *x.DisplayName
+	}
+	return ""
+}
+
+func (x *ModelOverrideSet) GetSupportsTools() bool {
+	if x != nil && x.SupportsTools != nil {
+		return *x.SupportsTools
+	}
+	return false
+}
+
+func (x *ModelOverrideSet) GetSupportsReasoning() bool {
+	if x != nil && x.SupportsReasoning != nil {
+		return *x.SupportsReasoning
+	}
+	return false
+}
+
+func (x *ModelOverrideSet) GetSupportsVision() bool {
+	if x != nil && x.SupportsVision != nil {
+		return *x.SupportsVision
+	}
+	return false
+}
+
+func (x *ModelOverrideSet) GetEffortLevels() *EffortLevels {
+	if x != nil {
+		return x.EffortLevels
+	}
+	return nil
+}
+
+func (x *ModelOverrideSet) GetDefaultEffort() string {
+	if x != nil && x.DefaultEffort != nil {
+		return *x.DefaultEffort
+	}
+	return ""
+}
+
+func (x *ModelOverrideSet) GetServiceTiers() *ServiceTierList {
+	if x != nil {
+		return x.ServiceTiers
+	}
+	return nil
+}
+
+// ModelOverrideRule changes matched model metadata and optional catalog membership visibility.
 type ModelOverrideRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Case-sensitive full model ID. Only '*' is special, matching even across '/'.
+	// Case-sensitive full model ID. Only '*' is special, matching even across '/', unless literal is true.
 	Pattern         string       `protobuf:"bytes,1,opt,name=pattern,proto3" json:"pattern,omitempty"`
 	ContextWindow   *int64       `protobuf:"varint,2,opt,name=context_window,json=contextWindow,proto3,oneof" json:"context_window,omitempty"`
 	MaxOutputTokens *int64       `protobuf:"varint,3,opt,name=max_output_tokens,json=maxOutputTokens,proto3,oneof" json:"max_output_tokens,omitempty"`
 	Effort          *ModelEffort `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
 	// Nonempty lists replace the explicit OpenAI Responses service tiers.
-	ServiceTiers  []string `protobuf:"bytes,5,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
+	ServiceTiers []string `protobuf:"bytes,5,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
+	// When true, pattern is matched verbatim without '*' wildcard expansion.
+	Literal bool `protobuf:"varint,6,opt,name=literal,proto3" json:"literal,omitempty"`
+	// Explicit metadata field replacements applied in rule order.
+	Set *ModelOverrideSet `protobuf:"bytes,7,opt,name=set,proto3" json:"set,omitempty"`
+	// Metadata fields explicitly cleared by this rule.
+	Clear []ModelOverrideClearField `protobuf:"varint,8,rep,packed,name=clear,proto3,enum=memoh.llmrequests.v1.ModelOverrideClearField" json:"clear,omitempty"`
+	// Optional catalog membership action applied to matched models.
+	Member        ModelMemberAction `protobuf:"varint,9,opt,name=member,proto3,enum=memoh.llmrequests.v1.ModelMemberAction" json:"member,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelOverrideRule) Reset() {
 	*x = ModelOverrideRule{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1686,7 +2315,7 @@ func (x *ModelOverrideRule) String() string {
 func (*ModelOverrideRule) ProtoMessage() {}
 
 func (x *ModelOverrideRule) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[16]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1699,7 +2328,7 @@ func (x *ModelOverrideRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelOverrideRule.ProtoReflect.Descriptor instead.
 func (*ModelOverrideRule) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{16}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ModelOverrideRule) GetPattern() string {
@@ -1737,6 +2366,34 @@ func (x *ModelOverrideRule) GetServiceTiers() []string {
 	return nil
 }
 
+func (x *ModelOverrideRule) GetLiteral() bool {
+	if x != nil {
+		return x.Literal
+	}
+	return false
+}
+
+func (x *ModelOverrideRule) GetSet() *ModelOverrideSet {
+	if x != nil {
+		return x.Set
+	}
+	return nil
+}
+
+func (x *ModelOverrideRule) GetClear() []ModelOverrideClearField {
+	if x != nil {
+		return x.Clear
+	}
+	return nil
+}
+
+func (x *ModelOverrideRule) GetMember() ModelMemberAction {
+	if x != nil {
+		return x.Member
+	}
+	return ModelMemberAction_MODEL_MEMBER_ACTION_UNSPECIFIED
+}
+
 // ModelSettings augments one HTTP provider independently of discovery.
 type ModelSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1750,7 +2407,7 @@ type ModelSettings struct {
 
 func (x *ModelSettings) Reset() {
 	*x = ModelSettings{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1762,7 +2419,7 @@ func (x *ModelSettings) String() string {
 func (*ModelSettings) ProtoMessage() {}
 
 func (x *ModelSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[17]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1775,7 +2432,7 @@ func (x *ModelSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelSettings.ProtoReflect.Descriptor instead.
 func (*ModelSettings) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{17}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ModelSettings) GetExtraModelIds() []string {
@@ -1805,14 +2462,20 @@ type ModelSpec struct {
 	SupportsVision    *bool        `protobuf:"varint,7,opt,name=supports_vision,json=supportsVision,proto3,oneof" json:"supports_vision,omitempty"`
 	Effort            *ModelEffort `protobuf:"bytes,8,opt,name=effort,proto3" json:"effort,omitempty"`
 	// Raw service tier IDs advertised for this exact OpenAI Responses model, e.g. "priority".
-	ServiceTiers  []string `protobuf:"bytes,9,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ServiceTiers []string `protobuf:"bytes,9,rep,name=service_tiers,json=serviceTiers,proto3" json:"service_tiers,omitempty"`
+	// Dedicated maximum input token limit when distinct from context_window.
+	InputTokenLimit *int64 `protobuf:"varint,10,opt,name=input_token_limit,json=inputTokenLimit,proto3,oneof" json:"input_token_limit,omitempty"`
+	// Optional percentage cap of the usable context window for automatic compaction.
+	EffectiveContextWindowPercent *int32 `protobuf:"varint,11,opt,name=effective_context_window_percent,json=effectiveContextWindowPercent,proto3,oneof" json:"effective_context_window_percent,omitempty"`
+	// Optional explicit token threshold that triggers automatic compaction.
+	AutoCompactionTokenLimit *int64 `protobuf:"varint,12,opt,name=auto_compaction_token_limit,json=autoCompactionTokenLimit,proto3,oneof" json:"auto_compaction_token_limit,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *ModelSpec) Reset() {
 	*x = ModelSpec{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1824,7 +2487,7 @@ func (x *ModelSpec) String() string {
 func (*ModelSpec) ProtoMessage() {}
 
 func (x *ModelSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[18]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1837,7 +2500,7 @@ func (x *ModelSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelSpec.ProtoReflect.Descriptor instead.
 func (*ModelSpec) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{18}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ModelSpec) GetId() string {
@@ -1903,6 +2566,356 @@ func (x *ModelSpec) GetServiceTiers() []string {
 	return nil
 }
 
+func (x *ModelSpec) GetInputTokenLimit() int64 {
+	if x != nil && x.InputTokenLimit != nil {
+		return *x.InputTokenLimit
+	}
+	return 0
+}
+
+func (x *ModelSpec) GetEffectiveContextWindowPercent() int32 {
+	if x != nil && x.EffectiveContextWindowPercent != nil {
+		return *x.EffectiveContextWindowPercent
+	}
+	return 0
+}
+
+func (x *ModelSpec) GetAutoCompactionTokenLimit() int64 {
+	if x != nil && x.AutoCompactionTokenLimit != nil {
+		return *x.AutoCompactionTokenLimit
+	}
+	return 0
+}
+
+// ModelFieldProvenance records the winning layer source for each projected metadata field of one model.
+type ModelFieldProvenance struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	ModelId       string                      `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Fields        map[string]ModelFieldSource `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value,enum=memoh.llmrequests.v1.ModelFieldSource"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelFieldProvenance) Reset() {
+	*x = ModelFieldProvenance{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelFieldProvenance) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelFieldProvenance) ProtoMessage() {}
+
+func (x *ModelFieldProvenance) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelFieldProvenance.ProtoReflect.Descriptor instead.
+func (*ModelFieldProvenance) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ModelFieldProvenance) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *ModelFieldProvenance) GetFields() map[string]ModelFieldSource {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+// CatalogProjectionInfo describes catalog admission mode, management state, known models, and provenance.
+type CatalogProjectionInfo struct {
+	state           protoimpl.MessageState  `protogen:"open.v1"`
+	Admission       CatalogAdmissionMode    `protobuf:"varint,1,opt,name=admission,proto3,enum=memoh.llmrequests.v1.CatalogAdmissionMode" json:"admission,omitempty"`
+	ManagementState CatalogManagementState  `protobuf:"varint,2,opt,name=management_state,json=managementState,proto3,enum=memoh.llmrequests.v1.CatalogManagementState" json:"management_state,omitempty"`
+	KnownModels     []*ModelSpec            `protobuf:"bytes,3,rep,name=known_models,json=knownModels,proto3" json:"known_models,omitempty"`
+	Provenance      []*ModelFieldProvenance `protobuf:"bytes,4,rep,name=provenance,proto3" json:"provenance,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CatalogProjectionInfo) Reset() {
+	*x = CatalogProjectionInfo{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogProjectionInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogProjectionInfo) ProtoMessage() {}
+
+func (x *CatalogProjectionInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogProjectionInfo.ProtoReflect.Descriptor instead.
+func (*CatalogProjectionInfo) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *CatalogProjectionInfo) GetAdmission() CatalogAdmissionMode {
+	if x != nil {
+		return x.Admission
+	}
+	return CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED
+}
+
+func (x *CatalogProjectionInfo) GetManagementState() CatalogManagementState {
+	if x != nil {
+		return x.ManagementState
+	}
+	return CatalogManagementState_CATALOG_MANAGEMENT_STATE_UNSPECIFIED
+}
+
+func (x *CatalogProjectionInfo) GetKnownModels() []*ModelSpec {
+	if x != nil {
+		return x.KnownModels
+	}
+	return nil
+}
+
+func (x *CatalogProjectionInfo) GetProvenance() []*ModelFieldProvenance {
+	if x != nil {
+		return x.Provenance
+	}
+	return nil
+}
+
+// CatalogAdmissionChange wraps an explicit catalog admission mode update.
+type CatalogAdmissionChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mode          CatalogAdmissionMode   `protobuf:"varint,1,opt,name=mode,proto3,enum=memoh.llmrequests.v1.CatalogAdmissionMode" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CatalogAdmissionChange) Reset() {
+	*x = CatalogAdmissionChange{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogAdmissionChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogAdmissionChange) ProtoMessage() {}
+
+func (x *CatalogAdmissionChange) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogAdmissionChange.ProtoReflect.Descriptor instead.
+func (*CatalogAdmissionChange) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *CatalogAdmissionChange) GetMode() CatalogAdmissionMode {
+	if x != nil {
+		return x.Mode
+	}
+	return CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED
+}
+
+// CatalogTakeoverPreview summarizes changes required to transition a legacy catalog to layered management.
+type CatalogTakeoverPreview struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	PreviewToken         string                 `protobuf:"bytes,1,opt,name=preview_token,json=previewToken,proto3" json:"preview_token,omitempty"`
+	ExpectedUpdatedAt    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expected_updated_at,json=expectedUpdatedAt,proto3" json:"expected_updated_at,omitempty"`
+	RemovedModelIds      []string               `protobuf:"bytes,3,rep,name=removed_model_ids,json=removedModelIds,proto3" json:"removed_model_ids,omitempty"`
+	AddedModelIds        []string               `protobuf:"bytes,4,rep,name=added_model_ids,json=addedModelIds,proto3" json:"added_model_ids,omitempty"`
+	ChangedModelIds      []string               `protobuf:"bytes,5,rep,name=changed_model_ids,json=changedModelIds,proto3" json:"changed_model_ids,omitempty"`
+	LegacyManualModelIds []string               `protobuf:"bytes,6,rep,name=legacy_manual_model_ids,json=legacyManualModelIds,proto3" json:"legacy_manual_model_ids,omitempty"`
+	DefaultModelChanged  bool                   `protobuf:"varint,7,opt,name=default_model_changed,json=defaultModelChanged,proto3" json:"default_model_changed,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *CatalogTakeoverPreview) Reset() {
+	*x = CatalogTakeoverPreview{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogTakeoverPreview) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogTakeoverPreview) ProtoMessage() {}
+
+func (x *CatalogTakeoverPreview) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogTakeoverPreview.ProtoReflect.Descriptor instead.
+func (*CatalogTakeoverPreview) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *CatalogTakeoverPreview) GetPreviewToken() string {
+	if x != nil {
+		return x.PreviewToken
+	}
+	return ""
+}
+
+func (x *CatalogTakeoverPreview) GetExpectedUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpectedUpdatedAt
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverPreview) GetRemovedModelIds() []string {
+	if x != nil {
+		return x.RemovedModelIds
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverPreview) GetAddedModelIds() []string {
+	if x != nil {
+		return x.AddedModelIds
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverPreview) GetChangedModelIds() []string {
+	if x != nil {
+		return x.ChangedModelIds
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverPreview) GetLegacyManualModelIds() []string {
+	if x != nil {
+		return x.LegacyManualModelIds
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverPreview) GetDefaultModelChanged() bool {
+	if x != nil {
+		return x.DefaultModelChanged
+	}
+	return false
+}
+
+// CatalogTakeoverConfirmation carries reviewed choices to commit a legacy-to-layered catalog takeover.
+type CatalogTakeoverConfirmation struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	PreviewToken   string                 `protobuf:"bytes,1,opt,name=preview_token,json=previewToken,proto3" json:"preview_token,omitempty"`
+	ExtraModelIds  []string               `protobuf:"bytes,2,rep,name=extra_model_ids,json=extraModelIds,proto3" json:"extra_model_ids,omitempty"`
+	ModelOverrides []*ModelOverrideRule   `protobuf:"bytes,3,rep,name=model_overrides,json=modelOverrides,proto3" json:"model_overrides,omitempty"`
+	AdmissionMode  CatalogAdmissionMode   `protobuf:"varint,4,opt,name=admission_mode,json=admissionMode,proto3,enum=memoh.llmrequests.v1.CatalogAdmissionMode" json:"admission_mode,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CatalogTakeoverConfirmation) Reset() {
+	*x = CatalogTakeoverConfirmation{}
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogTakeoverConfirmation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogTakeoverConfirmation) ProtoMessage() {}
+
+func (x *CatalogTakeoverConfirmation) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogTakeoverConfirmation.ProtoReflect.Descriptor instead.
+func (*CatalogTakeoverConfirmation) Descriptor() ([]byte, []int) {
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *CatalogTakeoverConfirmation) GetPreviewToken() string {
+	if x != nil {
+		return x.PreviewToken
+	}
+	return ""
+}
+
+func (x *CatalogTakeoverConfirmation) GetExtraModelIds() []string {
+	if x != nil {
+		return x.ExtraModelIds
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverConfirmation) GetModelOverrides() []*ModelOverrideRule {
+	if x != nil {
+		return x.ModelOverrides
+	}
+	return nil
+}
+
+func (x *CatalogTakeoverConfirmation) GetAdmissionMode() CatalogAdmissionMode {
+	if x != nil {
+		return x.AdmissionMode
+	}
+	return CatalogAdmissionMode_CATALOG_ADMISSION_MODE_UNSPECIFIED
+}
+
 // ModelCatalog lists available HTTP models. An empty catalog permits no models.
 type ModelCatalog struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1913,7 +2926,7 @@ type ModelCatalog struct {
 
 func (x *ModelCatalog) Reset() {
 	*x = ModelCatalog{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1925,7 +2938,7 @@ func (x *ModelCatalog) String() string {
 func (*ModelCatalog) ProtoMessage() {}
 
 func (x *ModelCatalog) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[19]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1938,7 +2951,7 @@ func (x *ModelCatalog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCatalog.ProtoReflect.Descriptor instead.
 func (*ModelCatalog) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{19}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ModelCatalog) GetModels() []*ModelSpec {
@@ -1962,7 +2975,7 @@ type ProviderCapabilities struct {
 
 func (x *ProviderCapabilities) Reset() {
 	*x = ProviderCapabilities{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1974,7 +2987,7 @@ func (x *ProviderCapabilities) String() string {
 func (*ProviderCapabilities) ProtoMessage() {}
 
 func (x *ProviderCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[20]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1987,7 +3000,7 @@ func (x *ProviderCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderCapabilities.ProtoReflect.Descriptor instead.
 func (*ProviderCapabilities) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{20}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ProviderCapabilities) GetTransport() ProviderTransport {
@@ -2057,13 +3070,15 @@ type LlmProvider struct {
 	ReadOnly bool `protobuf:"varint,27,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
 	// Saved settings. The models above already include their effects.
 	ModelSettings *ModelSettings `protobuf:"bytes,28,opt,name=model_settings,json=modelSettings,proto3" json:"model_settings,omitempty"`
+	// Catalog management state for HTTP providers.
+	CatalogState  CatalogManagementState `protobuf:"varint,29,opt,name=catalog_state,json=catalogState,proto3,enum=memoh.llmrequests.v1.CatalogManagementState" json:"catalog_state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LlmProvider) Reset() {
 	*x = LlmProvider{}
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2075,7 +3090,7 @@ func (x *LlmProvider) String() string {
 func (*LlmProvider) ProtoMessage() {}
 
 func (x *LlmProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[21]
+	mi := &file_memoh_llmrequests_v1_types_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2088,7 +3103,7 @@ func (x *LlmProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LlmProvider.ProtoReflect.Descriptor instead.
 func (*LlmProvider) Descriptor() ([]byte, []int) {
-	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{21}
+	return file_memoh_llmrequests_v1_types_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *LlmProvider) GetId() string {
@@ -2257,6 +3272,13 @@ func (x *LlmProvider) GetModelSettings() *ModelSettings {
 	return nil
 }
 
+func (x *LlmProvider) GetCatalogState() CatalogManagementState {
+	if x != nil {
+		return x.CatalogState
+	}
+	return CatalogManagementState_CATALOG_MANAGEMENT_STATE_UNSPECIFIED
+}
+
 type isLlmProvider_ProtocolConfig interface {
 	isLlmProvider_ProtocolConfig()
 }
@@ -2415,18 +3437,50 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\fquota_groups\x18\x10 \x03(\v2#.memoh.llmrequests.v1.AcpQuotaGroupR\vquotaGroups\"]\n" +
 	"\vModelEffort\x12)\n" +
 	"\x10supported_levels\x18\x01 \x03(\tR\x0fsupportedLevels\x12#\n" +
-	"\rdefault_level\x18\x02 \x01(\tR\fdefaultLevel\"\x93\x02\n" +
+	"\rdefault_level\x18\x02 \x01(\tR\fdefaultLevel\"&\n" +
+	"\fEffortLevels\x12\x16\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\")\n" +
+	"\x0fServiceTierList\x12\x16\n" +
+	"\x06values\x18\x01 \x03(\tR\x06values\"\x8f\a\n" +
+	"\x10ModelOverrideSet\x12*\n" +
+	"\x0econtext_window\x18\x01 \x01(\x03H\x00R\rcontextWindow\x88\x01\x01\x12/\n" +
+	"\x11input_token_limit\x18\x02 \x01(\x03H\x01R\x0finputTokenLimit\x88\x01\x01\x12/\n" +
+	"\x11max_output_tokens\x18\x03 \x01(\x03H\x02R\x0fmaxOutputTokens\x88\x01\x01\x12L\n" +
+	" effective_context_window_percent\x18\x04 \x01(\x05H\x03R\x1deffectiveContextWindowPercent\x88\x01\x01\x12B\n" +
+	"\x1bauto_compaction_token_limit\x18\x05 \x01(\x03H\x04R\x18autoCompactionTokenLimit\x88\x01\x01\x12&\n" +
+	"\fdisplay_name\x18\x06 \x01(\tH\x05R\vdisplayName\x88\x01\x01\x12*\n" +
+	"\x0esupports_tools\x18\a \x01(\bH\x06R\rsupportsTools\x88\x01\x01\x122\n" +
+	"\x12supports_reasoning\x18\b \x01(\bH\aR\x11supportsReasoning\x88\x01\x01\x12,\n" +
+	"\x0fsupports_vision\x18\t \x01(\bH\bR\x0esupportsVision\x88\x01\x01\x12G\n" +
+	"\reffort_levels\x18\n" +
+	" \x01(\v2\".memoh.llmrequests.v1.EffortLevelsR\feffortLevels\x12*\n" +
+	"\x0edefault_effort\x18\v \x01(\tH\tR\rdefaultEffort\x88\x01\x01\x12J\n" +
+	"\rservice_tiers\x18\f \x01(\v2%.memoh.llmrequests.v1.ServiceTierListR\fserviceTiersB\x11\n" +
+	"\x0f_context_windowB\x14\n" +
+	"\x12_input_token_limitB\x14\n" +
+	"\x12_max_output_tokensB#\n" +
+	"!_effective_context_window_percentB\x1e\n" +
+	"\x1c_auto_compaction_token_limitB\x0f\n" +
+	"\r_display_nameB\x11\n" +
+	"\x0f_supports_toolsB\x15\n" +
+	"\x13_supports_reasoningB\x12\n" +
+	"\x10_supports_visionB\x11\n" +
+	"\x0f_default_effort\"\xed\x03\n" +
 	"\x11ModelOverrideRule\x12\x18\n" +
 	"\apattern\x18\x01 \x01(\tR\apattern\x12*\n" +
 	"\x0econtext_window\x18\x02 \x01(\x03H\x00R\rcontextWindow\x88\x01\x01\x12/\n" +
 	"\x11max_output_tokens\x18\x03 \x01(\x03H\x01R\x0fmaxOutputTokens\x88\x01\x01\x129\n" +
 	"\x06effort\x18\x04 \x01(\v2!.memoh.llmrequests.v1.ModelEffortR\x06effort\x12#\n" +
-	"\rservice_tiers\x18\x05 \x03(\tR\fserviceTiersB\x11\n" +
+	"\rservice_tiers\x18\x05 \x03(\tR\fserviceTiers\x12\x18\n" +
+	"\aliteral\x18\x06 \x01(\bR\aliteral\x128\n" +
+	"\x03set\x18\a \x01(\v2&.memoh.llmrequests.v1.ModelOverrideSetR\x03set\x12C\n" +
+	"\x05clear\x18\b \x03(\x0e2-.memoh.llmrequests.v1.ModelOverrideClearFieldR\x05clear\x12?\n" +
+	"\x06member\x18\t \x01(\x0e2'.memoh.llmrequests.v1.ModelMemberActionR\x06memberB\x11\n" +
 	"\x0f_context_windowB\x14\n" +
 	"\x12_max_output_tokens\"\x89\x01\n" +
 	"\rModelSettings\x12&\n" +
 	"\x0fextra_model_ids\x18\x01 \x03(\tR\rextraModelIds\x12P\n" +
-	"\x0fmodel_overrides\x18\x02 \x03(\v2'.memoh.llmrequests.v1.ModelOverrideRuleR\x0emodelOverrides\"\xf0\x03\n" +
+	"\x0fmodel_overrides\x18\x02 \x03(\v2'.memoh.llmrequests.v1.ModelOverrideRuleR\x0emodelOverrides\"\x8e\x06\n" +
 	"\tModelSpec\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12*\n" +
@@ -2436,12 +3490,47 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\x12supports_reasoning\x18\x06 \x01(\bH\x03R\x11supportsReasoning\x88\x01\x01\x12,\n" +
 	"\x0fsupports_vision\x18\a \x01(\bH\x04R\x0esupportsVision\x88\x01\x01\x129\n" +
 	"\x06effort\x18\b \x01(\v2!.memoh.llmrequests.v1.ModelEffortR\x06effort\x12#\n" +
-	"\rservice_tiers\x18\t \x03(\tR\fserviceTiersB\x11\n" +
+	"\rservice_tiers\x18\t \x03(\tR\fserviceTiers\x12/\n" +
+	"\x11input_token_limit\x18\n" +
+	" \x01(\x03H\x05R\x0finputTokenLimit\x88\x01\x01\x12L\n" +
+	" effective_context_window_percent\x18\v \x01(\x05H\x06R\x1deffectiveContextWindowPercent\x88\x01\x01\x12B\n" +
+	"\x1bauto_compaction_token_limit\x18\f \x01(\x03H\aR\x18autoCompactionTokenLimit\x88\x01\x01B\x11\n" +
 	"\x0f_context_windowB\x14\n" +
 	"\x12_max_output_tokensB\x11\n" +
 	"\x0f_supports_toolsB\x15\n" +
 	"\x13_supports_reasoningB\x12\n" +
-	"\x10_supports_vision\"G\n" +
+	"\x10_supports_visionB\x14\n" +
+	"\x12_input_token_limitB#\n" +
+	"!_effective_context_window_percentB\x1e\n" +
+	"\x1c_auto_compaction_token_limit\"\xe4\x01\n" +
+	"\x14ModelFieldProvenance\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12N\n" +
+	"\x06fields\x18\x02 \x03(\v26.memoh.llmrequests.v1.ModelFieldProvenance.FieldsEntryR\x06fields\x1aa\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12<\n" +
+	"\x05value\x18\x02 \x01(\x0e2&.memoh.llmrequests.v1.ModelFieldSourceR\x05value:\x028\x01\"\xca\x02\n" +
+	"\x15CatalogProjectionInfo\x12H\n" +
+	"\tadmission\x18\x01 \x01(\x0e2*.memoh.llmrequests.v1.CatalogAdmissionModeR\tadmission\x12W\n" +
+	"\x10management_state\x18\x02 \x01(\x0e2,.memoh.llmrequests.v1.CatalogManagementStateR\x0fmanagementState\x12B\n" +
+	"\fknown_models\x18\x03 \x03(\v2\x1f.memoh.llmrequests.v1.ModelSpecR\vknownModels\x12J\n" +
+	"\n" +
+	"provenance\x18\x04 \x03(\v2*.memoh.llmrequests.v1.ModelFieldProvenanceR\n" +
+	"provenance\"X\n" +
+	"\x16CatalogAdmissionChange\x12>\n" +
+	"\x04mode\x18\x01 \x01(\x0e2*.memoh.llmrequests.v1.CatalogAdmissionModeR\x04mode\"\xf4\x02\n" +
+	"\x16CatalogTakeoverPreview\x12#\n" +
+	"\rpreview_token\x18\x01 \x01(\tR\fpreviewToken\x12J\n" +
+	"\x13expected_updated_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x11expectedUpdatedAt\x12*\n" +
+	"\x11removed_model_ids\x18\x03 \x03(\tR\x0fremovedModelIds\x12&\n" +
+	"\x0fadded_model_ids\x18\x04 \x03(\tR\raddedModelIds\x12*\n" +
+	"\x11changed_model_ids\x18\x05 \x03(\tR\x0fchangedModelIds\x125\n" +
+	"\x17legacy_manual_model_ids\x18\x06 \x03(\tR\x14legacyManualModelIds\x122\n" +
+	"\x15default_model_changed\x18\a \x01(\bR\x13defaultModelChanged\"\x8f\x02\n" +
+	"\x1bCatalogTakeoverConfirmation\x12#\n" +
+	"\rpreview_token\x18\x01 \x01(\tR\fpreviewToken\x12&\n" +
+	"\x0fextra_model_ids\x18\x02 \x03(\tR\rextraModelIds\x12P\n" +
+	"\x0fmodel_overrides\x18\x03 \x03(\v2'.memoh.llmrequests.v1.ModelOverrideRuleR\x0emodelOverrides\x12Q\n" +
+	"\x0eadmission_mode\x18\x04 \x01(\x0e2*.memoh.llmrequests.v1.CatalogAdmissionModeR\radmissionMode\"G\n" +
 	"\fModelCatalog\x127\n" +
 	"\x06models\x18\x01 \x03(\v2\x1f.memoh.llmrequests.v1.ModelSpecR\x06models\"\xd2\x02\n" +
 	"\x14ProviderCapabilities\x12E\n" +
@@ -2449,8 +3538,7 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\x15supports_continuation\x18\x02 \x01(\bR\x14supportsContinuation\x12%\n" +
 	"\x0esupports_store\x18\x04 \x01(\bR\rsupportsStore\x12@\n" +
 	"\x1csupports_encrypted_reasoning\x18\x05 \x01(\bR\x1asupportsEncryptedReasoning\x126\n" +
-	"\x17supports_developer_role\x18\x06 \x01(\bR\x15supportsDeveloperRoleJ\x04\b\x03\x10\x04R\x17supports_native_compact\"\xef\n" +
-	"\n" +
+	"\x17supports_developer_role\x18\x06 \x01(\bR\x15supportsDeveloperRoleJ\x04\b\x03\x10\x04R\x17supports_native_compact\"\xc2\v\n" +
 	"\vLlmProvider\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12M\n" +
@@ -2478,7 +3566,8 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"ownerScope\x12\"\n" +
 	"\rowner_user_id\x18\x1a \x01(\tR\vownerUserId\x12\x1b\n" +
 	"\tread_only\x18\x1b \x01(\bR\breadOnly\x12J\n" +
-	"\x0emodel_settings\x18\x1c \x01(\v2#.memoh.llmrequests.v1.ModelSettingsR\rmodelSettingsB\x11\n" +
+	"\x0emodel_settings\x18\x1c \x01(\v2#.memoh.llmrequests.v1.ModelSettingsR\rmodelSettings\x12Q\n" +
+	"\rcatalog_state\x18\x1d \x01(\x0e2,.memoh.llmrequests.v1.CatalogManagementStateR\fcatalogStateB\x11\n" +
 	"\x0fprotocol_configJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\x11\x10\x12J\x04\b\x16\x10\x17R\x06vendorR\x06openaiR\tanthropicR\x06geminiR\bdeepseekR\n" +
 	"generationR\x17gemini_generate_content*\xf0\x01\n" +
 	"\bProtocol\x12\x18\n" +
@@ -2518,7 +3607,52 @@ const file_memoh_llmrequests_v1_types_proto_rawDesc = "" +
 	"\x16CompactionStrategyMode\x12(\n" +
 	"$COMPACTION_STRATEGY_MODE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCOMPACTION_STRATEGY_MODE_AUTO\x10\x01\x12%\n" +
-	"!COMPACTION_STRATEGY_MODE_DISABLED\x10\x04\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03*\x1fCOMPACTION_STRATEGY_MODE_NATIVE* COMPACTION_STRATEGY_MODE_SUMMARYBLZJgithub.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1b\x06proto3"
+	"!COMPACTION_STRATEGY_MODE_DISABLED\x10\x04\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03*\x1fCOMPACTION_STRATEGY_MODE_NATIVE* COMPACTION_STRATEGY_MODE_SUMMARY*\xa8\x01\n" +
+	"\x14CatalogAdmissionMode\x12&\n" +
+	"\"CATALOG_ADMISSION_MODE_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bCATALOG_ADMISSION_MODE_OPEN\x10\x01\x12 \n" +
+	"\x1cCATALOG_ADMISSION_MODE_EMPTY\x10\x02\x12%\n" +
+	"!CATALOG_ADMISSION_MODE_RESTRICTED\x10\x03*\x8d\x01\n" +
+	"\x16CatalogManagementState\x12(\n" +
+	"$CATALOG_MANAGEMENT_STATE_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fCATALOG_MANAGEMENT_STATE_LEGACY\x10\x01\x12$\n" +
+	" CATALOG_MANAGEMENT_STATE_LAYERED\x10\x02*\xf6\x01\n" +
+	"\x17CatalogRefreshOperation\x12)\n" +
+	"%CATALOG_REFRESH_OPERATION_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"CATALOG_REFRESH_OPERATION_DISCOVER\x10\x01\x12(\n" +
+	"$CATALOG_REFRESH_OPERATION_SUPPLEMENT\x10\x02\x12.\n" +
+	"*CATALOG_REFRESH_OPERATION_PREVIEW_TAKEOVER\x10\x03\x12.\n" +
+	"*CATALOG_REFRESH_OPERATION_CONFIRM_TAKEOVER\x10\x04*\xba\x01\n" +
+	"\x14CatalogRefreshStatus\x12&\n" +
+	"\"CATALOG_REFRESH_STATUS_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1eCATALOG_REFRESH_STATUS_APPLIED\x10\x01\x12,\n" +
+	"(CATALOG_REFRESH_STATUS_TAKEOVER_REQUIRED\x10\x02\x12(\n" +
+	"$CATALOG_REFRESH_STATUS_PREVIEW_READY\x10\x03*\x9f\x05\n" +
+	"\x17ModelOverrideClearField\x12*\n" +
+	"&MODEL_OVERRIDE_CLEAR_FIELD_UNSPECIFIED\x10\x00\x12-\n" +
+	")MODEL_OVERRIDE_CLEAR_FIELD_CONTEXT_WINDOW\x10\x01\x120\n" +
+	",MODEL_OVERRIDE_CLEAR_FIELD_INPUT_TOKEN_LIMIT\x10\x02\x120\n" +
+	",MODEL_OVERRIDE_CLEAR_FIELD_MAX_OUTPUT_TOKENS\x10\x03\x12?\n" +
+	";MODEL_OVERRIDE_CLEAR_FIELD_EFFECTIVE_CONTEXT_WINDOW_PERCENT\x10\x04\x12:\n" +
+	"6MODEL_OVERRIDE_CLEAR_FIELD_AUTO_COMPACTION_TOKEN_LIMIT\x10\x05\x12+\n" +
+	"'MODEL_OVERRIDE_CLEAR_FIELD_DISPLAY_NAME\x10\x06\x12-\n" +
+	")MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_TOOLS\x10\a\x121\n" +
+	"-MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_REASONING\x10\b\x12.\n" +
+	"*MODEL_OVERRIDE_CLEAR_FIELD_SUPPORTS_VISION\x10\t\x12,\n" +
+	"(MODEL_OVERRIDE_CLEAR_FIELD_EFFORT_LEVELS\x10\n" +
+	"\x12-\n" +
+	")MODEL_OVERRIDE_CLEAR_FIELD_DEFAULT_EFFORT\x10\v\x12,\n" +
+	"(MODEL_OVERRIDE_CLEAR_FIELD_SERVICE_TIERS\x10\f*Y\n" +
+	"\x11ModelMemberAction\x12#\n" +
+	"\x1fMODEL_MEMBER_ACTION_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bMODEL_MEMBER_ACTION_DISABLE\x10\x01*\xda\x01\n" +
+	"\x10ModelFieldSource\x12\"\n" +
+	"\x1eMODEL_FIELD_SOURCE_UNSPECIFIED\x10\x00\x12\x1f\n" +
+	"\x1bMODEL_FIELD_SOURCE_UPSTREAM\x10\x01\x12 \n" +
+	"\x1cMODEL_FIELD_SOURCE_REFERENCE\x10\x02\x12\x1e\n" +
+	"\x1aMODEL_FIELD_SOURCE_BUILTIN\x10\x03\x12\x1f\n" +
+	"\x1bMODEL_FIELD_SOURCE_OVERRIDE\x10\x04\x12\x1e\n" +
+	"\x1aMODEL_FIELD_SOURCE_CLEARED\x10\x05BLZJgithub.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1b\x06proto3"
 
 var (
 	file_memoh_llmrequests_v1_types_proto_rawDescOnce sync.Once
@@ -2532,8 +3666,8 @@ func file_memoh_llmrequests_v1_types_proto_rawDescGZIP() []byte {
 	return file_memoh_llmrequests_v1_types_proto_rawDescData
 }
 
-var file_memoh_llmrequests_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_memoh_llmrequests_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_memoh_llmrequests_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
+var file_memoh_llmrequests_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_memoh_llmrequests_v1_types_proto_goTypes = []any{
 	(Protocol)(0),                            // 0: memoh.llmrequests.v1.Protocol
 	(AuthMode)(0),                            // 1: memoh.llmrequests.v1.AuthMode
@@ -2542,74 +3676,106 @@ var file_memoh_llmrequests_v1_types_proto_goTypes = []any{
 	(AcpProbeHealth)(0),                      // 4: memoh.llmrequests.v1.AcpProbeHealth
 	(AcpUsageStatus)(0),                      // 5: memoh.llmrequests.v1.AcpUsageStatus
 	(CompactionStrategyMode)(0),              // 6: memoh.llmrequests.v1.CompactionStrategyMode
-	(*CompactionStrategy)(nil),               // 7: memoh.llmrequests.v1.CompactionStrategy
-	(*ResponsesProviderConfig)(nil),          // 8: memoh.llmrequests.v1.ResponsesProviderConfig
-	(*DeepSeekResponsesProviderConfig)(nil),  // 9: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	(*ChatCompletionsProviderConfig)(nil),    // 10: memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	(*MessagesProviderConfig)(nil),           // 11: memoh.llmrequests.v1.MessagesProviderConfig
-	(*GeminiInteractionsProviderConfig)(nil), // 12: memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	(*AcpConfigChoice)(nil),                  // 13: memoh.llmrequests.v1.AcpConfigChoice
-	(*AcpConfigOption)(nil),                  // 14: memoh.llmrequests.v1.AcpConfigOption
-	(*AcpProbedCapabilities)(nil),            // 15: memoh.llmrequests.v1.AcpProbedCapabilities
-	(*AcpProbeStatus)(nil),                   // 16: memoh.llmrequests.v1.AcpProbeStatus
-	(*AcpProviderConfig)(nil),                // 17: memoh.llmrequests.v1.AcpProviderConfig
-	(*AcpEnvironment)(nil),                   // 18: memoh.llmrequests.v1.AcpEnvironment
-	(*AcpQuotaBucket)(nil),                   // 19: memoh.llmrequests.v1.AcpQuotaBucket
-	(*AcpQuotaGroup)(nil),                    // 20: memoh.llmrequests.v1.AcpQuotaGroup
-	(*AcpClientUsage)(nil),                   // 21: memoh.llmrequests.v1.AcpClientUsage
-	(*ModelEffort)(nil),                      // 22: memoh.llmrequests.v1.ModelEffort
-	(*ModelOverrideRule)(nil),                // 23: memoh.llmrequests.v1.ModelOverrideRule
-	(*ModelSettings)(nil),                    // 24: memoh.llmrequests.v1.ModelSettings
-	(*ModelSpec)(nil),                        // 25: memoh.llmrequests.v1.ModelSpec
-	(*ModelCatalog)(nil),                     // 26: memoh.llmrequests.v1.ModelCatalog
-	(*ProviderCapabilities)(nil),             // 27: memoh.llmrequests.v1.ProviderCapabilities
-	(*LlmProvider)(nil),                      // 28: memoh.llmrequests.v1.LlmProvider
-	nil,                                      // 29: memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
-	(*timestamppb.Timestamp)(nil),            // 30: google.protobuf.Timestamp
+	(CatalogAdmissionMode)(0),                // 7: memoh.llmrequests.v1.CatalogAdmissionMode
+	(CatalogManagementState)(0),              // 8: memoh.llmrequests.v1.CatalogManagementState
+	(CatalogRefreshOperation)(0),             // 9: memoh.llmrequests.v1.CatalogRefreshOperation
+	(CatalogRefreshStatus)(0),                // 10: memoh.llmrequests.v1.CatalogRefreshStatus
+	(ModelOverrideClearField)(0),             // 11: memoh.llmrequests.v1.ModelOverrideClearField
+	(ModelMemberAction)(0),                   // 12: memoh.llmrequests.v1.ModelMemberAction
+	(ModelFieldSource)(0),                    // 13: memoh.llmrequests.v1.ModelFieldSource
+	(*CompactionStrategy)(nil),               // 14: memoh.llmrequests.v1.CompactionStrategy
+	(*ResponsesProviderConfig)(nil),          // 15: memoh.llmrequests.v1.ResponsesProviderConfig
+	(*DeepSeekResponsesProviderConfig)(nil),  // 16: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	(*ChatCompletionsProviderConfig)(nil),    // 17: memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	(*MessagesProviderConfig)(nil),           // 18: memoh.llmrequests.v1.MessagesProviderConfig
+	(*GeminiInteractionsProviderConfig)(nil), // 19: memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	(*AcpConfigChoice)(nil),                  // 20: memoh.llmrequests.v1.AcpConfigChoice
+	(*AcpConfigOption)(nil),                  // 21: memoh.llmrequests.v1.AcpConfigOption
+	(*AcpProbedCapabilities)(nil),            // 22: memoh.llmrequests.v1.AcpProbedCapabilities
+	(*AcpProbeStatus)(nil),                   // 23: memoh.llmrequests.v1.AcpProbeStatus
+	(*AcpProviderConfig)(nil),                // 24: memoh.llmrequests.v1.AcpProviderConfig
+	(*AcpEnvironment)(nil),                   // 25: memoh.llmrequests.v1.AcpEnvironment
+	(*AcpQuotaBucket)(nil),                   // 26: memoh.llmrequests.v1.AcpQuotaBucket
+	(*AcpQuotaGroup)(nil),                    // 27: memoh.llmrequests.v1.AcpQuotaGroup
+	(*AcpClientUsage)(nil),                   // 28: memoh.llmrequests.v1.AcpClientUsage
+	(*ModelEffort)(nil),                      // 29: memoh.llmrequests.v1.ModelEffort
+	(*EffortLevels)(nil),                     // 30: memoh.llmrequests.v1.EffortLevels
+	(*ServiceTierList)(nil),                  // 31: memoh.llmrequests.v1.ServiceTierList
+	(*ModelOverrideSet)(nil),                 // 32: memoh.llmrequests.v1.ModelOverrideSet
+	(*ModelOverrideRule)(nil),                // 33: memoh.llmrequests.v1.ModelOverrideRule
+	(*ModelSettings)(nil),                    // 34: memoh.llmrequests.v1.ModelSettings
+	(*ModelSpec)(nil),                        // 35: memoh.llmrequests.v1.ModelSpec
+	(*ModelFieldProvenance)(nil),             // 36: memoh.llmrequests.v1.ModelFieldProvenance
+	(*CatalogProjectionInfo)(nil),            // 37: memoh.llmrequests.v1.CatalogProjectionInfo
+	(*CatalogAdmissionChange)(nil),           // 38: memoh.llmrequests.v1.CatalogAdmissionChange
+	(*CatalogTakeoverPreview)(nil),           // 39: memoh.llmrequests.v1.CatalogTakeoverPreview
+	(*CatalogTakeoverConfirmation)(nil),      // 40: memoh.llmrequests.v1.CatalogTakeoverConfirmation
+	(*ModelCatalog)(nil),                     // 41: memoh.llmrequests.v1.ModelCatalog
+	(*ProviderCapabilities)(nil),             // 42: memoh.llmrequests.v1.ProviderCapabilities
+	(*LlmProvider)(nil),                      // 43: memoh.llmrequests.v1.LlmProvider
+	nil,                                      // 44: memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
+	nil,                                      // 45: memoh.llmrequests.v1.ModelFieldProvenance.FieldsEntry
+	(*timestamppb.Timestamp)(nil),            // 46: google.protobuf.Timestamp
 }
 var file_memoh_llmrequests_v1_types_proto_depIdxs = []int32{
 	6,  // 0: memoh.llmrequests.v1.CompactionStrategy.mode:type_name -> memoh.llmrequests.v1.CompactionStrategyMode
-	7,  // 1: memoh.llmrequests.v1.ResponsesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
-	7,  // 2: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
-	7,  // 3: memoh.llmrequests.v1.ChatCompletionsProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
-	7,  // 4: memoh.llmrequests.v1.MessagesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
-	7,  // 5: memoh.llmrequests.v1.GeminiInteractionsProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
-	13, // 6: memoh.llmrequests.v1.AcpConfigOption.choices:type_name -> memoh.llmrequests.v1.AcpConfigChoice
+	14, // 1: memoh.llmrequests.v1.ResponsesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
+	14, // 2: memoh.llmrequests.v1.DeepSeekResponsesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
+	14, // 3: memoh.llmrequests.v1.ChatCompletionsProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
+	14, // 4: memoh.llmrequests.v1.MessagesProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
+	14, // 5: memoh.llmrequests.v1.GeminiInteractionsProviderConfig.compaction_strategy:type_name -> memoh.llmrequests.v1.CompactionStrategy
+	20, // 6: memoh.llmrequests.v1.AcpConfigOption.choices:type_name -> memoh.llmrequests.v1.AcpConfigChoice
 	4,  // 7: memoh.llmrequests.v1.AcpProbeStatus.status:type_name -> memoh.llmrequests.v1.AcpProbeHealth
-	30, // 8: memoh.llmrequests.v1.AcpProbeStatus.probed_at:type_name -> google.protobuf.Timestamp
-	29, // 9: memoh.llmrequests.v1.AcpProviderConfig.default_config_overrides:type_name -> memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
-	14, // 10: memoh.llmrequests.v1.AcpProviderConfig.cached_config_options:type_name -> memoh.llmrequests.v1.AcpConfigOption
-	15, // 11: memoh.llmrequests.v1.AcpProviderConfig.probed_capabilities:type_name -> memoh.llmrequests.v1.AcpProbedCapabilities
-	16, // 12: memoh.llmrequests.v1.AcpProviderConfig.last_probe:type_name -> memoh.llmrequests.v1.AcpProbeStatus
-	30, // 13: memoh.llmrequests.v1.AcpQuotaBucket.resets_at:type_name -> google.protobuf.Timestamp
-	19, // 14: memoh.llmrequests.v1.AcpQuotaGroup.buckets:type_name -> memoh.llmrequests.v1.AcpQuotaBucket
+	46, // 8: memoh.llmrequests.v1.AcpProbeStatus.probed_at:type_name -> google.protobuf.Timestamp
+	44, // 9: memoh.llmrequests.v1.AcpProviderConfig.default_config_overrides:type_name -> memoh.llmrequests.v1.AcpProviderConfig.DefaultConfigOverridesEntry
+	21, // 10: memoh.llmrequests.v1.AcpProviderConfig.cached_config_options:type_name -> memoh.llmrequests.v1.AcpConfigOption
+	22, // 11: memoh.llmrequests.v1.AcpProviderConfig.probed_capabilities:type_name -> memoh.llmrequests.v1.AcpProbedCapabilities
+	23, // 12: memoh.llmrequests.v1.AcpProviderConfig.last_probe:type_name -> memoh.llmrequests.v1.AcpProbeStatus
+	46, // 13: memoh.llmrequests.v1.AcpQuotaBucket.resets_at:type_name -> google.protobuf.Timestamp
+	26, // 14: memoh.llmrequests.v1.AcpQuotaGroup.buckets:type_name -> memoh.llmrequests.v1.AcpQuotaBucket
 	5,  // 15: memoh.llmrequests.v1.AcpClientUsage.status:type_name -> memoh.llmrequests.v1.AcpUsageStatus
-	30, // 16: memoh.llmrequests.v1.AcpClientUsage.fetched_at:type_name -> google.protobuf.Timestamp
-	30, // 17: memoh.llmrequests.v1.AcpClientUsage.last_used_at:type_name -> google.protobuf.Timestamp
-	20, // 18: memoh.llmrequests.v1.AcpClientUsage.quota_groups:type_name -> memoh.llmrequests.v1.AcpQuotaGroup
-	22, // 19: memoh.llmrequests.v1.ModelOverrideRule.effort:type_name -> memoh.llmrequests.v1.ModelEffort
-	23, // 20: memoh.llmrequests.v1.ModelSettings.model_overrides:type_name -> memoh.llmrequests.v1.ModelOverrideRule
-	22, // 21: memoh.llmrequests.v1.ModelSpec.effort:type_name -> memoh.llmrequests.v1.ModelEffort
-	25, // 22: memoh.llmrequests.v1.ModelCatalog.models:type_name -> memoh.llmrequests.v1.ModelSpec
-	2,  // 23: memoh.llmrequests.v1.ProviderCapabilities.transport:type_name -> memoh.llmrequests.v1.ProviderTransport
-	8,  // 24: memoh.llmrequests.v1.LlmProvider.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
-	9,  // 25: memoh.llmrequests.v1.LlmProvider.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
-	10, // 26: memoh.llmrequests.v1.LlmProvider.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
-	11, // 27: memoh.llmrequests.v1.LlmProvider.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
-	12, // 28: memoh.llmrequests.v1.LlmProvider.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
-	17, // 29: memoh.llmrequests.v1.LlmProvider.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
-	30, // 30: memoh.llmrequests.v1.LlmProvider.created_at:type_name -> google.protobuf.Timestamp
-	30, // 31: memoh.llmrequests.v1.LlmProvider.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 32: memoh.llmrequests.v1.LlmProvider.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
-	25, // 33: memoh.llmrequests.v1.LlmProvider.models:type_name -> memoh.llmrequests.v1.ModelSpec
-	27, // 34: memoh.llmrequests.v1.LlmProvider.capabilities:type_name -> memoh.llmrequests.v1.ProviderCapabilities
-	3,  // 35: memoh.llmrequests.v1.LlmProvider.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
-	24, // 36: memoh.llmrequests.v1.LlmProvider.model_settings:type_name -> memoh.llmrequests.v1.ModelSettings
-	37, // [37:37] is the sub-list for method output_type
-	37, // [37:37] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	46, // 16: memoh.llmrequests.v1.AcpClientUsage.fetched_at:type_name -> google.protobuf.Timestamp
+	46, // 17: memoh.llmrequests.v1.AcpClientUsage.last_used_at:type_name -> google.protobuf.Timestamp
+	27, // 18: memoh.llmrequests.v1.AcpClientUsage.quota_groups:type_name -> memoh.llmrequests.v1.AcpQuotaGroup
+	30, // 19: memoh.llmrequests.v1.ModelOverrideSet.effort_levels:type_name -> memoh.llmrequests.v1.EffortLevels
+	31, // 20: memoh.llmrequests.v1.ModelOverrideSet.service_tiers:type_name -> memoh.llmrequests.v1.ServiceTierList
+	29, // 21: memoh.llmrequests.v1.ModelOverrideRule.effort:type_name -> memoh.llmrequests.v1.ModelEffort
+	32, // 22: memoh.llmrequests.v1.ModelOverrideRule.set:type_name -> memoh.llmrequests.v1.ModelOverrideSet
+	11, // 23: memoh.llmrequests.v1.ModelOverrideRule.clear:type_name -> memoh.llmrequests.v1.ModelOverrideClearField
+	12, // 24: memoh.llmrequests.v1.ModelOverrideRule.member:type_name -> memoh.llmrequests.v1.ModelMemberAction
+	33, // 25: memoh.llmrequests.v1.ModelSettings.model_overrides:type_name -> memoh.llmrequests.v1.ModelOverrideRule
+	29, // 26: memoh.llmrequests.v1.ModelSpec.effort:type_name -> memoh.llmrequests.v1.ModelEffort
+	45, // 27: memoh.llmrequests.v1.ModelFieldProvenance.fields:type_name -> memoh.llmrequests.v1.ModelFieldProvenance.FieldsEntry
+	7,  // 28: memoh.llmrequests.v1.CatalogProjectionInfo.admission:type_name -> memoh.llmrequests.v1.CatalogAdmissionMode
+	8,  // 29: memoh.llmrequests.v1.CatalogProjectionInfo.management_state:type_name -> memoh.llmrequests.v1.CatalogManagementState
+	35, // 30: memoh.llmrequests.v1.CatalogProjectionInfo.known_models:type_name -> memoh.llmrequests.v1.ModelSpec
+	36, // 31: memoh.llmrequests.v1.CatalogProjectionInfo.provenance:type_name -> memoh.llmrequests.v1.ModelFieldProvenance
+	7,  // 32: memoh.llmrequests.v1.CatalogAdmissionChange.mode:type_name -> memoh.llmrequests.v1.CatalogAdmissionMode
+	46, // 33: memoh.llmrequests.v1.CatalogTakeoverPreview.expected_updated_at:type_name -> google.protobuf.Timestamp
+	33, // 34: memoh.llmrequests.v1.CatalogTakeoverConfirmation.model_overrides:type_name -> memoh.llmrequests.v1.ModelOverrideRule
+	7,  // 35: memoh.llmrequests.v1.CatalogTakeoverConfirmation.admission_mode:type_name -> memoh.llmrequests.v1.CatalogAdmissionMode
+	35, // 36: memoh.llmrequests.v1.ModelCatalog.models:type_name -> memoh.llmrequests.v1.ModelSpec
+	2,  // 37: memoh.llmrequests.v1.ProviderCapabilities.transport:type_name -> memoh.llmrequests.v1.ProviderTransport
+	15, // 38: memoh.llmrequests.v1.LlmProvider.responses:type_name -> memoh.llmrequests.v1.ResponsesProviderConfig
+	16, // 39: memoh.llmrequests.v1.LlmProvider.deep_seek_responses:type_name -> memoh.llmrequests.v1.DeepSeekResponsesProviderConfig
+	17, // 40: memoh.llmrequests.v1.LlmProvider.chat_completions:type_name -> memoh.llmrequests.v1.ChatCompletionsProviderConfig
+	18, // 41: memoh.llmrequests.v1.LlmProvider.messages:type_name -> memoh.llmrequests.v1.MessagesProviderConfig
+	19, // 42: memoh.llmrequests.v1.LlmProvider.gemini_interactions:type_name -> memoh.llmrequests.v1.GeminiInteractionsProviderConfig
+	24, // 43: memoh.llmrequests.v1.LlmProvider.acp:type_name -> memoh.llmrequests.v1.AcpProviderConfig
+	46, // 44: memoh.llmrequests.v1.LlmProvider.created_at:type_name -> google.protobuf.Timestamp
+	46, // 45: memoh.llmrequests.v1.LlmProvider.updated_at:type_name -> google.protobuf.Timestamp
+	1,  // 46: memoh.llmrequests.v1.LlmProvider.auth_mode:type_name -> memoh.llmrequests.v1.AuthMode
+	35, // 47: memoh.llmrequests.v1.LlmProvider.models:type_name -> memoh.llmrequests.v1.ModelSpec
+	42, // 48: memoh.llmrequests.v1.LlmProvider.capabilities:type_name -> memoh.llmrequests.v1.ProviderCapabilities
+	3,  // 49: memoh.llmrequests.v1.LlmProvider.owner_scope:type_name -> memoh.llmrequests.v1.OwnerScope
+	34, // 50: memoh.llmrequests.v1.LlmProvider.model_settings:type_name -> memoh.llmrequests.v1.ModelSettings
+	8,  // 51: memoh.llmrequests.v1.LlmProvider.catalog_state:type_name -> memoh.llmrequests.v1.CatalogManagementState
+	13, // 52: memoh.llmrequests.v1.ModelFieldProvenance.FieldsEntry.value:type_name -> memoh.llmrequests.v1.ModelFieldSource
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_memoh_llmrequests_v1_types_proto_init() }
@@ -2620,9 +3786,10 @@ func file_memoh_llmrequests_v1_types_proto_init() {
 	file_memoh_llmrequests_v1_types_proto_msgTypes[5].OneofWrappers = []any{}
 	file_memoh_llmrequests_v1_types_proto_msgTypes[10].OneofWrappers = []any{}
 	file_memoh_llmrequests_v1_types_proto_msgTypes[12].OneofWrappers = []any{}
-	file_memoh_llmrequests_v1_types_proto_msgTypes[16].OneofWrappers = []any{}
 	file_memoh_llmrequests_v1_types_proto_msgTypes[18].OneofWrappers = []any{}
-	file_memoh_llmrequests_v1_types_proto_msgTypes[21].OneofWrappers = []any{
+	file_memoh_llmrequests_v1_types_proto_msgTypes[19].OneofWrappers = []any{}
+	file_memoh_llmrequests_v1_types_proto_msgTypes[21].OneofWrappers = []any{}
+	file_memoh_llmrequests_v1_types_proto_msgTypes[29].OneofWrappers = []any{
 		(*LlmProvider_Responses)(nil),
 		(*LlmProvider_DeepSeekResponses)(nil),
 		(*LlmProvider_ChatCompletions)(nil),
@@ -2635,8 +3802,8 @@ func file_memoh_llmrequests_v1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_llmrequests_v1_types_proto_rawDesc), len(file_memoh_llmrequests_v1_types_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   23,
+			NumEnums:      14,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

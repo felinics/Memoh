@@ -48,7 +48,11 @@ func (s *step) planTrim(ctx context.Context, records []domain.CommitRecord) (tri
 			return trimPlan{}, err
 		}
 	}
-	plan, err := candidate.encodeTrim(w)
+	limit, bounded, err := candidate.inputLimit()
+	if err != nil {
+		return trimPlan{}, err
+	}
+	plan, err := candidate.encodeTrim(w, limit, bounded)
 	if err != nil {
 		return trimPlan{}, invalidWork(err)
 	}
@@ -444,12 +448,12 @@ func (w *trimWindow) skipRetained(i, first int, handoff, summary bool) bool {
 	return !w.consumed && (handoff || i >= first) || i == 0 && summary
 }
 
-func (s *step) encodeTrim(w trimWindow) (trimPlan, error) {
+func (s *step) encodeTrim(w trimWindow, inputLimit int64, bounded bool) (trimPlan, error) {
 	old, fresh, err := w.candidates()
 	if err != nil {
 		return trimPlan{}, err
 	}
-	budget, freshShare := trimBudgetsForWindow(s.profile.Model.ContextWindow)
+	budget, freshShare := trimBudgetsForInputBudget(inputLimit, bounded)
 	sel := selectTrimPlanWithBudget(old, fresh, budget, freshShare)
 	plan := trimPlan{hasBusiness: len(old)+len(fresh) > 0, fresh: len(fresh) > 0, selection: sel}
 	p := &plan.point

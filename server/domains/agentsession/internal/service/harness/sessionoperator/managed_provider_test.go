@@ -12,7 +12,9 @@ import (
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/harness/turncontrol"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/service/provider"
+	"github.com/felinics/memoh/v2/server/domains/agentsession/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	llm "github.com/felinics/memoh/v2/server/domains/agentsession/public/llmprovider"
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
@@ -173,6 +175,82 @@ func TestManagedModelCatalogBoundsTerminalReply(t *testing.T) {
 	if err != nil || len(data) >= 64<<10 || json.Unmarshal(data, &page) != nil ||
 		page.Count != len(models) || len(page.Models) != managedModelLimit || !page.Truncated {
 		t.Fatalf("unbounded or silently truncated catalog: %d bytes, %v", len(data), err)
+	}
+}
+
+func TestManagedModelCatalogReflectsFullProjection(t *testing.T) {
+	t.Parallel()
+
+	id := llm.NewProviderID()
+	restrictedView := store.ProviderView{
+		ID:                 id,
+		Protocol:           llm.ProtocolResponses,
+		Enabled:            true,
+		ConfigJSON:         []byte(`{"default_model":"disabled-default"}`),
+		ModelsJSON:         []byte(`[{"id":"disabled-default","context_window":256000},{"id":"active-m","context_window":256000}]`),
+		ModelReferenceJSON: []byte(`{"version":1,"contributions":{"active-m":{"origin":"remote","input_token_limit":128000}}}`),
+		ExtraModelIDsJSON:  []byte(`["extra-m"]`),
+		ModelOverridesJSON: []byte(`[
+			{"pattern":"disabled-default","literal":true,"member":"disable"},
+			{"pattern":"extra-m","set":{"context_window":192000,"effective_context_window_percent":85,"auto_compaction_token_limit":150000}}
+		]`),
+	}
+	httpCatalog, err := turncontrol.HTTPModelCatalogFromView(restrictedView)
+	if err != nil {
+		t.Fatalf("HTTPModelCatalogFromView(restricted): %v", err)
+	}
+	data, err := managedModelCatalog(id, httpCatalog)
+	if err != nil {
+		t.Fatalf("managedModelCatalog(restricted): %v", err)
+	}
+	wantRestricted := `{"kind":"http","provider_id":"` + id.String() + `","custom_models_allowed":false,"model_count":2,"models":[{"id":"active-m","is_default":false,"context_window":256000,"input_token_limit":128000},{"id":"extra-m","is_default":false,"context_window":192000,"effective_context_window_percent":85,"auto_compaction_token_limit":150000}]}`
+	if string(data) != wantRestricted {
+		t.Fatalf("restricted catalog mismatch:\n got: %s\nwant: %s", data, wantRestricted)
+	}
+
+	emptyView := store.ProviderView{
+		ID:                 id,
+		Protocol:           llm.ProtocolResponses,
+		Enabled:            true,
+		ConfigJSON:         []byte(`{"default_model":"manual-1"}`),
+		ModelsJSON:         []byte(`[]`),
+		ModelReferenceJSON: []byte(`{"version":1}`),
+		ExtraModelIDsJSON:  []byte(`["manual-1"]`),
+	}
+	emptyCatalog, err := turncontrol.HTTPModelCatalogFromView(emptyView)
+	if err != nil {
+		t.Fatalf("HTTPModelCatalogFromView(empty): %v", err)
+	}
+	emptyData, err := managedModelCatalog(id, emptyCatalog)
+	if err != nil {
+		t.Fatalf("managedModelCatalog(empty): %v", err)
+	}
+	wantEmpty := `{"kind":"http","provider_id":"` + id.String() + `","custom_models_allowed":false,"model_count":0,"models":[]}`
+	if string(emptyData) != wantEmpty {
+		t.Fatalf("empty catalog mismatch:\n got: %s\nwant: %s", emptyData, wantEmpty)
+	}
+
+	openView := store.ProviderView{
+		ID:                 id,
+		Protocol:           llm.ProtocolResponses,
+		Enabled:            true,
+		ConfigJSON:         []byte(`{"default_model":"disabled-default"}`),
+		ModelsJSON:         []byte(`null`),
+		ModelReferenceJSON: []byte(`{"version":1}`),
+		ExtraModelIDsJSON:  []byte(`["known-extra"]`),
+		ModelOverridesJSON: []byte(`[{"pattern":"disabled-default","literal":true,"member":"disable"}]`),
+	}
+	openCatalog, err := turncontrol.HTTPModelCatalogFromView(openView)
+	if err != nil {
+		t.Fatalf("HTTPModelCatalogFromView(open): %v", err)
+	}
+	openData, err := managedModelCatalog(id, openCatalog)
+	if err != nil {
+		t.Fatalf("managedModelCatalog(open): %v", err)
+	}
+	wantOpen := `{"kind":"http","provider_id":"` + id.String() + `","custom_models_allowed":true,"model_count":0,"models":null}`
+	if string(openData) != wantOpen {
+		t.Fatalf("open catalog mismatch:\n got: %s\nwant: %s", openData, wantOpen)
 	}
 }
 

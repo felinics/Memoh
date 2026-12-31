@@ -46,6 +46,25 @@ type fencedAppendPrep struct {
 	toolInstanceIDs      []string
 }
 
+type optionalProviderViewRow struct {
+	ProviderID         *uuid.UUID
+	ProviderTenantID   *uuid.UUID
+	OwnerScope         *string
+	OwnerUserID        *uuid.UUID
+	DisplayName        *string
+	Protocol           *string
+	ConfigJSON         []byte
+	ModelsJSON         []byte
+	ModelReferenceJSON []byte
+	ExtraModelIDsJSON  []byte
+	ModelOverridesJSON []byte
+	AuthMode           *string
+	SecretHint         *string
+	Enabled            *bool
+	CreatedAt          *time.Time
+	UpdatedAt          *time.Time
+}
+
 func wrapStoreErr(ctx context.Context, err error, msg string) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -908,48 +927,54 @@ func decodeExistingSessionAdmissionRow(row sqlcgen.GetExistingSessionAdmissionRo
 			out.HasSettings = true
 		}
 	}
-	out.Provider, out.HasProvider = decodeOptionalProviderView(
-		row.ProviderID, row.ProviderTenantID, row.ProviderOwnerScope, row.ProviderOwnerUserID,
-		row.DisplayName, row.Protocol,
-		row.ConfigJson, row.ModelsJson, row.AuthMode, row.SecretHint, row.Enabled,
-		row.ProviderCreatedAt, row.ProviderUpdatedAt,
-	)
+	out.Provider, out.HasProvider = decodeOptionalProviderView(optionalProviderViewRow{
+		ProviderID:         row.ProviderID,
+		ProviderTenantID:   row.ProviderTenantID,
+		OwnerScope:         row.ProviderOwnerScope,
+		OwnerUserID:        row.ProviderOwnerUserID,
+		DisplayName:        row.DisplayName,
+		Protocol:           row.Protocol,
+		ConfigJSON:         row.ConfigJson,
+		ModelsJSON:         row.ModelsJson,
+		ModelReferenceJSON: row.ModelReferenceJson,
+		ExtraModelIDsJSON:  row.ExtraModelIdsJson,
+		ModelOverridesJSON: row.ModelOverridesJson,
+		AuthMode:           row.AuthMode,
+		SecretHint:         row.SecretHint,
+		Enabled:            row.Enabled,
+		CreatedAt:          row.ProviderCreatedAt,
+		UpdatedAt:          row.ProviderUpdatedAt,
+	})
 	return out, nil
 }
 
-func decodeOptionalProviderView(
-	providerID, providerTenantID *uuid.UUID,
-	ownerScope *string,
-	ownerUserID *uuid.UUID,
-	displayName, protocol *string,
-	configJSON, modelsJSON []byte,
-	authMode, secretHint *string,
-	enabled *bool,
-	createdAt, updatedAt *time.Time,
-) (ProviderView, bool) {
-	if providerID == nil || providerTenantID == nil || displayName == nil ||
-		protocol == nil || authMode == nil || secretHint == nil ||
-		enabled == nil || createdAt == nil || updatedAt == nil {
+func decodeOptionalProviderView(row optionalProviderViewRow) (ProviderView, bool) {
+	if row.ProviderID == nil || row.ProviderTenantID == nil || row.DisplayName == nil ||
+		row.Protocol == nil || row.AuthMode == nil || row.SecretHint == nil ||
+		row.Enabled == nil || row.CreatedAt == nil || row.UpdatedAt == nil {
 		return ProviderView{}, false
 	}
 	scope := llm.OwnerScopeTenant
-	if ownerScope != nil && *ownerScope != "" {
-		scope = llm.OwnerScope(*ownerScope)
+	if row.OwnerScope != nil && *row.OwnerScope != "" {
+		scope = llm.OwnerScope(*row.OwnerScope)
 	}
 	return ProviderView{
-		ID:          llm.ProviderIDFromUUID(*providerID),
-		TenantID:    *providerTenantID,
-		OwnerScope:  scope,
-		OwnerUserID: cloneOptionalUUID(ownerUserID),
-		DisplayName: *displayName,
-		Protocol:    llm.Protocol(*protocol),
-		ConfigJSON:  configJSON,
-		ModelsJSON:  modelsJSON,
-		AuthMode:    llm.AuthMode(*authMode),
-		SecretHint:  *secretHint,
-		Enabled:     *enabled,
-		CreatedAt:   createdAt.UTC(),
-		UpdatedAt:   updatedAt.UTC(),
+		ID:                 llm.ProviderIDFromUUID(*row.ProviderID),
+		TenantID:           *row.ProviderTenantID,
+		OwnerScope:         scope,
+		OwnerUserID:        cloneOptionalUUID(row.OwnerUserID),
+		DisplayName:        *row.DisplayName,
+		Protocol:           llm.Protocol(*row.Protocol),
+		ConfigJSON:         row.ConfigJSON,
+		ModelsJSON:         row.ModelsJSON,
+		ModelReferenceJSON: row.ModelReferenceJSON,
+		ExtraModelIDsJSON:  row.ExtraModelIDsJSON,
+		ModelOverridesJSON: row.ModelOverridesJSON,
+		AuthMode:           llm.AuthMode(*row.AuthMode),
+		SecretHint:         *row.SecretHint,
+		Enabled:            *row.Enabled,
+		CreatedAt:          row.CreatedAt.UTC(),
+		UpdatedAt:          row.UpdatedAt.UTC(),
 	}, true
 }
 
