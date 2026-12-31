@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -137,4 +137,27 @@ test("a failing test run keeps its exit code and removes the test stack", posixO
   assert.match(project, /^memoh-test-\d+-\d+$/);
   assert.equal(lines[0], `${project} up`);
   assert.deepEqual(lines.slice(-2), ["127.0.0.1:4321", `${project} down`]);
+});
+
+test("migration:new never reuses a version and rejects invalid names", async (t) => {
+  const cwd = tempDir(t);
+  const dir = join(cwd, "server/db/migrations");
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["add_a", "add_b"]) {
+    assert.equal((await task("migration/new.mjs", [name], {}, cwd)).code, 0);
+  }
+  const files = readdirSync(dir);
+  assert.equal(new Set(files.map((file) => file.slice(0, 14))).size, 2);
+  assert.match(readFileSync(join(dir, files[0]), "utf8"), /^-- \+goose Up\nSET lock_timeout/);
+  for (const args of [["Bad-Name"], [], ["a", "b"]]) {
+    assert.equal((await task("migration/new.mjs", args, {}, cwd)).code, 1);
+  }
+});
+
+test("migration:squawk lints only the Up section and keeps line numbers", posixOnly, async (t) => {
+  const cwd = tempDir(t);
+  writeFileSync(join(cwd, "1.sql"), "-- +goose NO TRANSACTION\n-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 2;\n");
+  const PATH = fakeCommands(t, { squawk: 'echo "$5"; cat; exit 1' });
+  const res = await task("migration/squawk.mjs", [cwd], { PATH });
+  assert.deepEqual([res.code, res.stdout], [1, "--no-assume-in-transaction\n\n\nSELECT 1;\n\n\n"]);
 });

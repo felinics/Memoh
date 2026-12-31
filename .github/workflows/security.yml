@@ -35,7 +35,7 @@ jobs:
 
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          install_args: aqua:gitleaks/gitleaks
+          install_args: node aqua:gitleaks/gitleaks
 
       - name: Scan PR commit range for leaked secrets
         if: github.event_name == 'pull_request'
