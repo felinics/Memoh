@@ -83,7 +83,7 @@ func launcherLocalCommands() []*clikit.Command {
 			Name:      setupCommand,
 			Short:     "Register this machine and start its background service",
 			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground]",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode with manual updates.",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).",
 			LocalOnly: true,
 		},
 		{
@@ -181,6 +181,9 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := daemonContext()
 	defer stop()
+	if args[0] == statusCommand && defaultHostingOps().nonSystemd {
+		return manageLinuxStatus(ctx, args, native, stdout, stderr)
+	}
 	local, err := localInstallation(native)
 	if err != nil {
 		return daemonFailure(stderr, err)
@@ -189,21 +192,25 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 	if local.hosting.nonSystemd {
 		return local.manageLinuxStartup(ctx, args, native, stdout, stderr)
 	}
+	return local.dispatchNonLinuxStartup(ctx, args, native, stdout, stderr)
+}
+
+func (i *installation) dispatchNonLinuxStartup(ctx context.Context, args []string, native string, stdout, stderr io.Writer) int {
 	if args[0] == registerCommand || args[0] == "start" || args[0] == restartCommand {
-		return local.resumeInstallation(ctx, args, stdout, stderr)
+		return i.resumeInstallation(ctx, args, stdout, stderr)
 	}
 	if args[0] == statusCommand && len(args) == 2 && args[1] == jsonFlag {
-		return local.statusJSON(ctx, native, stdout, stderr)
+		return i.statusJSON(ctx, native, stdout, stderr)
 	}
 	cmd, err := service.Parse(args[0], args[1:])
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
 	if args[0] == statusCommand {
-		local.describe(stdout)
-		local.describeUpdateState(stdout)
+		i.describe(stdout)
+		i.describeUpdateState(stdout)
 	}
-	if err = local.manage(cmd, ctx, native, stdout); err != nil {
+	if err = i.manage(cmd, ctx, native, stdout); err != nil {
 		return daemonFailure(stderr, err)
 	}
 	return clikit.ExitOK
@@ -246,4 +253,25 @@ func (i *installation) manageLinuxStartup(ctx context.Context, args []string, na
 	default:
 		return daemonFailure(stderr, clikit.Usagef("unsupported daemon command"))
 	}
+}
+
+func manageLinuxStatus(ctx context.Context, args []string, native string, stdout, stderr io.Writer) int {
+	if !clientcmd.CleanEnvironment() {
+		return daemonFailure(stderr, clikit.Configf("service management requires a clean user environment"))
+	}
+	local, err := openLinuxStatusInstallation(native)
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	defer local.close()
+	if len(args) == 2 && args[1] == jsonFlag {
+		return local.statusJSON(ctx, native, stdout, stderr)
+	}
+	if len(args) != 1 {
+		return daemonFailure(stderr, clikit.Usagef("unexpected argument for daemon status"))
+	}
+	if err = local.printLinuxStatus(ctx, stdout, os.LookupEnv); err != nil {
+		return daemonFailure(stderr, err)
+	}
+	return clikit.ExitOK
 }

@@ -151,6 +151,7 @@ func (s *Scheduler) RecordSuccess(version string) State {
 	s.state.State = StateHealthy
 	s.state.CurrentVersion = version
 	s.state.TargetVersion = ""
+	s.state.RejectedVersion = ""
 	s.state.ErrorCode = ""
 	s.state.FailureCount = 0
 	s.state.LastAttemptAt = now.Format(time.RFC3339)
@@ -204,6 +205,7 @@ func (s *Scheduler) beginCheck(currentVersion string) bool {
 	if s.inFlight {
 		return false
 	}
+	s.reconcileInstalledVersionLocked(currentVersion)
 	if s.state.State == StateBackoff && s.state.NextAttemptAt != "" {
 		if next, err := time.Parse(time.RFC3339, s.state.NextAttemptAt); err == nil && s.now().UTC().Before(next) {
 			return false
@@ -214,6 +216,24 @@ func (s *Scheduler) beginCheck(currentVersion string) bool {
 	s.state.CurrentVersion = currentVersion
 	s.state.LastCheckAt = s.now().UTC().Format(time.RFC3339)
 	return true
+}
+
+func (s *Scheduler) reconcileInstalledVersionLocked(currentVersion string) {
+	if s.state.CurrentVersion != "" && s.state.CurrentVersion != currentVersion {
+		s.state.RejectedVersion = ""
+		if s.state.State == StateBackoff {
+			s.state.State = StateIdle
+			s.state.FailureCount = 0
+			s.state.NextAttemptAt = ""
+			s.state.ErrorCode = ""
+		}
+		return
+	}
+	if s.state.RejectedVersion != "" {
+		if cmp, err := clientdist.CompareVersions(currentVersion, s.state.RejectedVersion); err != nil || cmp >= 0 {
+			s.state.RejectedVersion = ""
+		}
+	}
 }
 
 func (s *Scheduler) endCheck() {
@@ -238,8 +258,16 @@ func (s *Scheduler) decide(currentVersion string, currentRelease uint64, rel cli
 		s.resetIdleLocked(currentVersion)
 		return Decision{State: s.state}
 	}
-	if mandatory && (latestRelease < req || cmp <= 0) {
+	if mandatory && (latestRelease == 0 || latestRelease < req || cmp <= 0) {
 		s.recordMinNotPublishedLocked(latestVersion)
+		return Decision{State: s.state}
+	}
+	if s.isRejectedLocked(latestVersion) {
+		if mandatory {
+			s.recordRejectedBackoffLocked(currentVersion, latestVersion)
+		} else {
+			s.resetIdleLocked(currentVersion)
+		}
 		return Decision{State: s.state}
 	}
 	if s.state.TargetVersion != latestVersion {
@@ -258,6 +286,55 @@ func (s *Scheduler) decide(currentVersion string, currentRelease uint64, rel cli
 		Release:         rel,
 	}
 	return Decision{Plan: plan, State: s.state}
+}
+
+func (s *Scheduler) recordRollback(fromVersion, targetVersion, errorCode string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now().UTC()
+	if fromVersion != "" {
+		s.state.CurrentVersion = fromVersion
+	}
+	if targetVersion != "" {
+		s.state.RejectedVersion = targetVersion
+		if s.state.TargetVersion != targetVersion {
+			s.state.FailureCount = 0
+			s.state.TargetVersion = targetVersion
+		}
+	}
+	s.state.FailureCount++
+	s.state.State = StateBackoff
+	s.state.ErrorCode = errorCode
+	s.state.LastAttemptAt = now.Format(time.RFC3339)
+	s.state.NextAttemptAt = now.Add(BackoffDelay(s.state.FailureCount, s.jitter())).Format(time.RFC3339)
+	return s.state
+}
+
+func (s *Scheduler) isRejectedLocked(latestVersion string) bool {
+	if s.state.RejectedVersion == "" {
+		return false
+	}
+	if latestVersion == s.state.RejectedVersion {
+		return true
+	}
+	cmp, err := clientdist.CompareVersions(latestVersion, s.state.RejectedVersion)
+	return err == nil && cmp <= 0
+}
+
+func (s *Scheduler) recordRejectedBackoffLocked(currentVersion, latestVersion string) {
+	now := s.now().UTC()
+	if s.state.TargetVersion != latestVersion {
+		s.state.FailureCount = 0
+		s.state.TargetVersion = latestVersion
+	}
+	s.state.FailureCount++
+	s.state.State = StateBackoff
+	s.state.CurrentVersion = currentVersion
+	if s.state.ErrorCode == "" {
+		s.state.ErrorCode = ErrCodeRestartFailed
+	}
+	s.state.LastAttemptAt = now.Format(time.RFC3339)
+	s.state.NextAttemptAt = now.Add(BackoffDelay(s.state.FailureCount, s.jitter())).Format(time.RFC3339)
 }
 
 func (s *Scheduler) resetIdleLocked(currentVersion string) {

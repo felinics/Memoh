@@ -4,12 +4,14 @@ package cliapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/service"
 )
 
 func supportsForegroundSetup() bool {
@@ -45,4 +47,12 @@ func resolveRunPolicy(_ context.Context, native string, args []string, fromPipe 
 
 func resolveUpdateGate(_ string) func(context.Context, selfupdate.Transaction) error {
 	return nil
+}
+
+func runPlatformUpdater(ctx context.Context, serviceDir, txID string) error {
+	driver := service.UpdateDriver("")
+	if driver == nil {
+		return errors.New("user service updater is unavailable on this platform")
+	}
+	return selfupdate.RunUpdaterTransactionWithGate(ctx, serviceDir, txID, driver, selfupdate.DefaultVerifier, resolveUpdateGate(serviceDir))
 }

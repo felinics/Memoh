@@ -300,6 +300,9 @@ func (i *installation) enroll(ctx context.Context, mode hostingMode, plan servic
 	}
 	card.name = workspaceLabel(receipt.GetWorkspaceName(), r.Workspace)
 	card.mode = mode
+	if mode == hostingModeDetached {
+		card.updatePolicy = effectiveDetachedUpdatePolicy(i.root, os.LookupEnv)
+	}
 	return i.activateEnrolled(ctx, mode, plan, r, target, card, out, diagnostics)
 }
 

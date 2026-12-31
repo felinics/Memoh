@@ -4,13 +4,17 @@ package cliapp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 )
+
+var defaultProbeUserManager = linuxProbeUserManager
 
 func supportsForegroundSetup() bool {
 	return true
@@ -22,18 +26,19 @@ func platformDefaultHostingMode() string {
 
 func defaultHostingOps() hostingOps {
 	return hostingOps{
-		nonSystemd:       true,
-		currentUID:       os.Geteuid,
-		bootID:           linuxBootID,
-		probe:            linuxProbeUserManager,
-		inspectProc:      linuxInspectLiveProcess,
-		probeLock:        probeWorkspaceLock,
-		dialControl:      linuxDialControl,
-		peerCred:         linuxPeerCred,
-		startDetached:    spawnDetachedChild,
-		runForeground:    runLinuxForeground,
-		stopWaitTimeout:  stopWaitTimeout,
-		stopPollInterval: stopPollInterval,
+		nonSystemd:              true,
+		currentUID:              os.Geteuid,
+		bootID:                  linuxBootID,
+		probe:                   defaultProbeUserManager,
+		inspectProc:             linuxInspectLiveProcess,
+		probeLock:               probeWorkspaceLock,
+		dialControl:             linuxDialControl,
+		peerCred:                linuxPeerCred,
+		startDetached:           spawnDetachedChild,
+		startDetachedWithCommit: spawnDetachedChildWithCommit,
+		runForeground:           runLinuxForeground,
+		stopWaitTimeout:         stopWaitTimeout,
+		stopPollInterval:        stopPollInterval,
 	}
 }
 
@@ -105,8 +110,35 @@ func isVerifiedLinuxSystemdRun(ctx context.Context, native string) bool {
 
 func resolveUpdateGate(serviceDir string) func(context.Context, selfupdate.Transaction) error {
 	return func(ctx context.Context, tx selfupdate.Transaction) error {
-		return checkLinuxUpdaterEligibility(ctx, serviceDir, tx, linuxProbeUserManager, service.CheckOwnedActive)
+		return checkLinuxUpdaterEligibility(ctx, serviceDir, tx, defaultProbeUserManager, service.CheckOwnedActive)
 	}
+}
+
+func runPlatformUpdater(ctx context.Context, serviceDir, txID string) error {
+	root, err := openVerifiedServiceRootReadOnly(serviceDir)
+	if err != nil {
+		return err
+	}
+	host, hasHost, hostErr := readHostingRecord(root)
+	_, hasProc, procErr := readProcessRecord(root)
+	_ = root.Close()
+	if hostErr != nil || procErr != nil {
+		return clikit.Configf("cannot verify hosting mode for self-update")
+	}
+	if hasHost && host.Mode == hostingModeDetached {
+		return runLinuxDetachedUpdater(ctx, serviceDir, host.Launcher, txID)
+	}
+	if !hasHost || host.Mode == hostingModeSystemd {
+		if hasProc {
+			return clikit.Configf("automatic self-update refused while non-systemd runtime state is present")
+		}
+		driver := service.UpdateDriver("")
+		if driver == nil {
+			return errors.New("user service updater is unavailable on this platform")
+		}
+		return selfupdate.RunUpdaterTransactionWithGate(ctx, serviceDir, txID, driver, selfupdate.DefaultVerifier, resolveUpdateGate(serviceDir))
+	}
+	return clikit.Configf("automatic self-update is disabled for %s hosting mode", host.Mode)
 }
 
 func foregroundSignalContext() (context.Context, context.CancelFunc) {

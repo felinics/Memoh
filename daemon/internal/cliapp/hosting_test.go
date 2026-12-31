@@ -358,7 +358,7 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 			t.Fatalf("hosting.json = (%+v, ok=%t, err=%v), want detached ready", hostRec, ok, err)
 		}
 		text := out.String()
-		if !strings.Contains(text, "Detached") || !strings.Contains(text, "Disabled") || !strings.Contains(text, "Manual") {
+		if !strings.Contains(text, "Detached") || !strings.Contains(text, "Disabled") || !strings.Contains(text, "Automatic") {
 			t.Fatalf("setup output missing detached mode notice: %q", text)
 		}
 		if strings.Contains(text, rawCode) || strings.Contains(text, savedToken) {
@@ -641,8 +641,8 @@ func TestPIDIdentityVerificationAndCooperativeStop(t *testing.T) {
 		// Replace binary on disk (simulating manual upgrade / deleted old inode).
 		writeTestExecFile(t, f.launcher, []byte("upgraded-binary-v2"))
 		report, _, statusErr := f.local.linuxStatusReport(t.Context(), os.LookupEnv)
-		if statusErr != nil || report.Service != string(instanceStateRunning) || report.Mode != string(hostingModeDetached) || report.AutoStart || report.UpdatePolicy != string(updatePolicyManual) {
-			t.Fatalf("status with upgraded disk binary = (%+v, err=%v), want running detached manual", report, statusErr)
+		if statusErr != nil || report.Service != string(instanceStateRunning) || report.Mode != string(hostingModeDetached) || report.AutoStart || report.UpdatePolicy != string(updatePolicyAuto) {
+			t.Fatalf("status with upgraded disk binary = (%+v, err=%v), want running detached auto", report, statusErr)
 		}
 		if stopErr := f.local.linuxStop(t.Context(), io.Discard); stopErr != nil {
 			t.Fatalf("cooperative stop failed: %v", stopErr)
@@ -860,7 +860,7 @@ func TestLinuxLifecycleAndStatusJSONStates(t *testing.T) {
 	// 3. Detached running: start is idempotent, register does NOT auto-migrate even when systemd appears!
 	release := f.startFakeHostedDaemon(t, r, hostingModeDetached, instID, 6262, 500, 1, 2)
 	st, code = readStatusJSON(t)
-	if code != clikit.ExitOK || st.Service != "running" || st.Mode != "detached" || st.AutoStart || st.UpdatePolicy != "manual" {
+	if code != clikit.ExitOK || st.Service != "running" || st.Mode != "detached" || st.AutoStart || st.UpdatePolicy != "auto" {
 		t.Fatalf("detached running status = (%+v, code=%d)", st, code)
 	}
 	var out, diag bytes.Buffer

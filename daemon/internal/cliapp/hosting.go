@@ -3,6 +3,7 @@ package cliapp
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	json "encoding/json/v2"
 	"errors"
@@ -29,8 +30,9 @@ const (
 	hostingModeUnmanaged  hostingMode = "unmanaged"
 	hostingModeUnknown    hostingMode = "unknown"
 
-	updatePolicyAuto   updatePolicy = "auto"
-	updatePolicyManual updatePolicy = "manual"
+	updatePolicyAuto     updatePolicy = "auto"
+	updatePolicyDisabled updatePolicy = "disabled"
+	updatePolicyManual   updatePolicy = "manual"
 
 	userManagerAvailable   userManagerStatus = "available"
 	userManagerUnavailable userManagerStatus = "unavailable"
@@ -129,18 +131,26 @@ type runPolicy struct {
 }
 
 type hostingOps struct {
-	nonSystemd       bool
-	currentUID       func() int
-	bootID           func() (string, error)
-	probe            func(context.Context, string) userManagerProbeResult
-	inspectProc      func(int) (liveProcessInfo, error)
-	probeLock        func(string) (lockProbeState, uint64, uint64, error)
-	dialControl      func(context.Context, string) (net.Conn, error)
-	peerCred         func(net.Conn) (peerCredentials, error)
-	startDetached    func(context.Context, *installation, registration, string, string) error
-	runForeground    func(context.Context, *installation, registration, config, string, io.Writer, func(string) (string, bool)) error
-	stopWaitTimeout  time.Duration
-	stopPollInterval time.Duration
+	nonSystemd              bool
+	currentUID              func() int
+	bootID                  func() (string, error)
+	probe                   func(context.Context, string) userManagerProbeResult
+	inspectProc             func(int) (liveProcessInfo, error)
+	probeLock               func(string) (lockProbeState, uint64, uint64, error)
+	dialControl             func(context.Context, string) (net.Conn, error)
+	peerCred                func(net.Conn) (peerCredentials, error)
+	startDetached           func(context.Context, *installation, registration, string, string) error
+	startDetachedWithCommit func(context.Context, *installation, registration, string, string, detachedCommitMsg) error
+	runForeground           func(context.Context, *installation, registration, config, string, io.Writer, func(string) (string, bool)) error
+	stopWaitTimeout         time.Duration
+	stopPollInterval        time.Duration
+}
+
+type detachedEligibilityResult struct {
+	reg      registration
+	host     hostingRecord
+	proc     processRecord
+	stateDir string
 }
 
 type resolvedHosting struct {
@@ -198,13 +208,16 @@ func detachedChildEnv(lookup func(string) (string, bool)) []string {
 	if lookup == nil {
 		return nil
 	}
-	env := make([]string, 0, len(detachedEnvAllowlist))
+	env := make([]string, 0, len(detachedEnvAllowlist)+1)
 	for _, key := range detachedEnvAllowlist {
 		val, ok := lookup(key)
 		if !ok || val == "" || strings.ContainsRune(val, 0) || containsSecretMaterial(val) {
 			continue
 		}
 		env = append(env, key+"="+val)
+	}
+	if val, ok := lookup(selfupdate.NoAutoUpdateEnv); ok && val == "1" {
+		env = append(env, selfupdate.NoAutoUpdateEnv+"=1")
 	}
 	return env
 }
@@ -306,6 +319,9 @@ func validRuntimePath(p string) bool {
 }
 
 func readHostingRecord(serviceRoot *os.Root) (hostingRecord, bool, error) {
+	if serviceRoot == nil {
+		return hostingRecord{}, false, nil
+	}
 	rtRoot, exists, err := openRuntimeRoot(serviceRoot, false)
 	if err != nil || !exists {
 		return hostingRecord{}, false, err
@@ -360,6 +376,9 @@ func removeHostingRecord(serviceRoot *os.Root) error {
 }
 
 func readProcessRecord(serviceRoot *os.Root) (processRecord, bool, error) {
+	if serviceRoot == nil {
+		return processRecord{}, false, nil
+	}
 	rtRoot, exists, err := openRuntimeRoot(serviceRoot, false)
 	if err != nil || !exists {
 		return processRecord{}, false, err
@@ -459,6 +478,19 @@ func checkNoActiveUpdate(serviceRoot *os.Root) error {
 	if serviceRoot == nil {
 		return clikit.Configf("service directory is unavailable")
 	}
+	err := selfupdate.WithUpdateLock(serviceRoot, func() error {
+		return checkNoActiveUpdateStateAndTx(serviceRoot)
+	})
+	if errors.Is(err, selfupdate.ErrUpdateLocked) {
+		return clikit.Configf("a client update is currently in progress; wait for it to finish before continuing")
+	}
+	return err
+}
+
+func checkNoActiveUpdateStateAndTx(serviceRoot *os.Root) error {
+	if serviceRoot == nil {
+		return clikit.Configf("service directory is unavailable")
+	}
 	st, err := selfupdate.LoadState(serviceRoot)
 	if err != nil {
 		return clikit.Configf("cannot verify client update state; resolve pending update issues before continuing")
@@ -530,22 +562,30 @@ func recordManualUpdateRequiredIfOwned(serviceDir, instanceID string, mode hosti
 		return
 	}
 	defer func() { _ = serviceRoot.Close() }()
-	if instanceID != "" {
-		host, exists, hostErr := readHostingRecord(serviceRoot)
-		if hostErr != nil || !exists || host.InstanceID != instanceID || host.Mode != mode {
-			return
+	_ = selfupdate.WithUpdateLock(serviceRoot, func() error {
+		if lockStillHeld != nil && !lockStillHeld() {
+			return nil
 		}
-	}
-	if checkNoActiveUpdate(serviceRoot) != nil {
-		return
-	}
-	st, err := selfupdate.LoadState(serviceRoot)
-	if err != nil {
-		return
-	}
-	sched := selfupdate.NewScheduler(st, nil, nil)
-	next := sched.RecordManualRequired(clientversion.SemVer(), minimum)
-	_ = selfupdate.SaveState(serviceRoot, next)
+		if instanceID != "" {
+			host, exists, hostErr := readHostingRecord(serviceRoot)
+			if hostErr != nil {
+				return hostErr
+			}
+			if !exists || host.InstanceID != instanceID || host.Mode != mode {
+				return nil
+			}
+		}
+		if checkErr := checkNoActiveUpdateStateAndTx(serviceRoot); checkErr != nil {
+			return checkErr
+		}
+		st, loadErr := selfupdate.LoadState(serviceRoot)
+		if loadErr != nil {
+			return loadErr
+		}
+		sched := selfupdate.NewScheduler(st, nil, nil)
+		next := sched.RecordManualRequired(clientversion.SemVer(), minimum)
+		return selfupdate.SaveState(serviceRoot, next)
+	})
 }
 
 func checkLinuxUpdaterEligibility(
@@ -555,6 +595,9 @@ func checkLinuxUpdaterEligibility(
 	probe func(context.Context, string) userManagerProbeResult,
 	checkActive func(context.Context, string, int) error,
 ) error {
+	if tx.DetachedInstanceID != "" {
+		return clikit.Configf("systemd updater refused a detached update transaction")
+	}
 	serviceRoot, err := openVerifiedServiceRootReadOnly(serviceDir)
 	if err != nil {
 		return err
@@ -583,6 +626,204 @@ func checkLinuxUpdaterEligibility(
 		}
 	}
 	return nil
+}
+
+func checkLinuxDetachedUpdaterEligibility(
+	ctx context.Context,
+	serviceRoot *os.Root,
+	expectedLauncher string,
+	tx selfupdate.Transaction,
+	ops hostingOps,
+	lookupEnv func(string) (string, bool),
+	ppid int,
+) (detachedEligibilityResult, error) {
+	if serviceRoot == nil {
+		return detachedEligibilityResult{}, clikit.Configf("service directory is unavailable")
+	}
+	inst, err := validateDetachedTxInstallation(serviceRoot, tx, lookupEnv)
+	if err != nil {
+		return detachedEligibilityResult{}, err
+	}
+	res, err := validateDetachedTxRuntime(serviceRoot, expectedLauncher, inst, tx, ops.uid())
+	if err != nil {
+		return detachedEligibilityResult{}, err
+	}
+	if err = verifyDetachedTxManagerAndProcess(ctx, ops, inst, res, tx, ppid); err != nil {
+		return detachedEligibilityResult{}, err
+	}
+	return res, nil
+}
+
+func validateDetachedTxInstallation(
+	serviceRoot *os.Root,
+	tx selfupdate.Transaction,
+	lookupEnv func(string) (string, bool),
+) (selfupdate.Installation, error) {
+	if !validInstanceID(tx.DetachedInstanceID) || tx.ServiceDefPath != "" || tx.ServiceBackup != "" {
+		return selfupdate.Installation{}, clikit.Configf("invalid detached update transaction metadata")
+	}
+	if tx.OldPID <= 0 || tx.OldNativeDigest == "" {
+		return selfupdate.Installation{}, clikit.Configf("detached update transaction is missing old process or binary digest")
+	}
+	inst, hasInst, err := selfupdate.Load(serviceRoot)
+	if err != nil || !hasInst || inst != tx.Installation {
+		return selfupdate.Installation{}, clikit.Configf("installation metadata does not match detached update transaction")
+	}
+	if err = inst.Validate(""); err != nil || !strings.HasPrefix(inst.BaseURL, "https://") {
+		return selfupdate.Installation{}, clikit.Configf("detached update installation origin or binary is invalid")
+	}
+	if !selfupdate.AutoUpdateEnabled(inst, lookupEnv) {
+		return selfupdate.Installation{}, clikit.Configf("automatic updates are disabled for this detached installation")
+	}
+	return inst, nil
+}
+
+func validateDetachedTxRuntime(
+	serviceRoot *os.Root,
+	expectedLauncher string,
+	inst selfupdate.Installation,
+	tx selfupdate.Transaction,
+	uid int,
+) (detachedEligibilityResult, error) {
+	reg, hasReg, err := readRegistrationFromRoot(serviceRoot)
+	if err != nil || !hasReg || reg.Workspace == "" || reg.legacyNoFilesDisabled {
+		return detachedEligibilityResult{}, clikit.Configf("saved registration is missing or invalid for detached self-update")
+	}
+	host, err := validateDetachedTxHost(serviceRoot, expectedLauncher, inst, reg, tx)
+	if err != nil {
+		return detachedEligibilityResult{}, err
+	}
+	procRec, wsDir, err := validateDetachedTxProcess(serviceRoot, reg, tx, uid)
+	if err != nil {
+		return detachedEligibilityResult{}, err
+	}
+	return detachedEligibilityResult{reg: reg, host: host, proc: procRec, stateDir: wsDir}, nil
+}
+
+func validateDetachedTxHost(
+	serviceRoot *os.Root,
+	expectedLauncher string,
+	inst selfupdate.Installation,
+	reg registration,
+	tx selfupdate.Transaction,
+) (hostingRecord, error) {
+	host, hasHost, err := readHostingRecord(serviceRoot)
+	if err != nil || !hasHost || host.Mode != hostingModeDetached || host.Phase != hostingPhaseReady {
+		return hostingRecord{}, clikit.Configf("detached self-update requires ready detached hosting")
+	}
+	if host.InstanceID != tx.DetachedInstanceID || host.Launcher != inst.Native ||
+		(expectedLauncher != "" && host.Launcher != expectedLauncher) ||
+		host.Workspace != reg.Workspace || host.Connector != reg.Connector || host.Workdir != reg.Workdir {
+		return hostingRecord{}, clikit.Configf("hosting record does not match detached update transaction")
+	}
+	return host, nil
+}
+
+func validateDetachedTxProcess(
+	serviceRoot *os.Root,
+	reg registration,
+	tx selfupdate.Transaction,
+	uid int,
+) (processRecord, string, error) {
+	procRec, hasProc, err := readProcessRecord(serviceRoot)
+	if err != nil || !hasProc || procRec.Mode != hostingModeDetached ||
+		procRec.InstanceID != tx.DetachedInstanceID || procRec.PID != tx.OldPID || procRec.UID != uid {
+		return processRecord{}, "", clikit.Configf("process record does not match detached update transaction")
+	}
+	wsDir, err := canonicalWorkspaceStateDir(serviceRoot.Name(), reg.Workspace)
+	if err != nil || procRec.StateDir != wsDir {
+		return processRecord{}, "", clikit.Configf("process state directory does not match canonical workspace")
+	}
+	return procRec, wsDir, nil
+}
+
+func verifyDetachedTxManagerAndProcess(
+	ctx context.Context,
+	ops hostingOps,
+	inst selfupdate.Installation,
+	res detachedEligibilityResult,
+	tx selfupdate.Transaction,
+	ppid int,
+) error {
+	if ops.probe == nil {
+		return clikit.Configf("systemd user manager probe is unavailable")
+	}
+	probe := ops.probe(ctx, inst.Native)
+	if probe.unitOwnership != unitAbsent ||
+		(probe.status != userManagerAvailable && probe.status != userManagerUnavailable) {
+		return clikit.Configf("detached self-update requires confirmed absence of any systemd unit")
+	}
+	if err := verifyDetachedTxNativeImage(inst.Native, res.proc, tx.OldNativeDigest); err != nil {
+		return err
+	}
+	state, verifyErr := ops.verifyProcessIdentity(ctx, res.host, res.proc, res.stateDir)
+	if verifyErr != nil || state != instanceStateRunning {
+		if ppid == tx.OldPID && ops.verifyDirectParentIdentity(res.proc, res.stateDir) {
+			return nil
+		}
+		return clikit.Configf("live detached daemon identity verification failed for self-update")
+	}
+	return nil
+}
+
+func verifyDetachedTxNativeImage(nativePath string, procRec processRecord, expectedDigest string) error {
+	digest, err := fileSHA256Hex(nativePath)
+	if err != nil || digest != expectedDigest {
+		return clikit.Configf("installed native binary does not match pre-stage transaction digest")
+	}
+	if info, statErr := os.Stat(nativePath); statErr == nil {
+		if dev, ino, ok := fileDevIno(info); ok && procRec.ExeIno != 0 && (dev != procRec.ExeDev || ino != procRec.ExeIno) {
+			return clikit.Configf("installed native binary does not match running detached daemon image")
+		}
+	}
+	return nil
+}
+
+func (ops hostingOps) verifyDirectParentIdentity(procRec processRecord, stateDir string) bool {
+	if ops.bootID == nil || ops.inspectProc == nil {
+		return false
+	}
+	curBoot, err := ops.bootID()
+	if err != nil || curBoot != procRec.BootID {
+		return false
+	}
+	live, err := ops.inspectProc(procRec.PID)
+	if err != nil || !live.alive || !liveMatchesRecord(live, procRec) {
+		return false
+	}
+	lockState, lockDev, lockIno, lockErr := ops.checkLock(stateDir)
+	if lockErr != nil || lockState != lockProbeHeld {
+		return false
+	}
+	return procRec.LockDev == 0 || (lockDev == procRec.LockDev && lockIno == procRec.LockIno)
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // G304: verified installed native binary path.
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func effectiveDetachedUpdatePolicy(root *os.Root, lookupEnv func(string) (string, bool)) updatePolicy {
+	if lookupEnv != nil {
+		if val, ok := lookupEnv(selfupdate.NoAutoUpdateEnv); ok && val == "1" {
+			return updatePolicyDisabled
+		}
+	}
+	if root != nil {
+		inst, ok, err := selfupdate.Load(root)
+		if err == nil && ok && (!inst.AutoUpdate || inst.BaseURL == "") {
+			return updatePolicyDisabled
+		}
+	}
+	return updatePolicyAuto
 }
 
 func effectiveSystemUpdatePolicy(root *os.Root, lookupEnv func(string) (string, bool)) updatePolicy {
@@ -644,23 +885,34 @@ func (ops hostingOps) verifyProcessIdentity(
 	procRec processRecord,
 	stateDir string,
 ) (instanceCheckState, error) {
+	state, _, err := ops.verifyProcessIdentityDetailed(ctx, host, procRec, stateDir)
+	return state, err
+}
+
+func (ops hostingOps) verifyProcessIdentityDetailed(
+	ctx context.Context,
+	host hostingRecord,
+	procRec processRecord,
+	stateDir string,
+) (instanceCheckState, updatePolicy, error) {
 	if procRec.InstanceID != host.InstanceID || procRec.Mode != host.Mode ||
 		procRec.UID != ops.uid() || procRec.StateDir != stateDir {
-		return instanceStateUnknown, errIdentityMismatch
+		return instanceStateUnknown, "", errIdentityMismatch
 	}
 	lockState, lockDev, lockIno, lockErr := ops.checkLock(stateDir)
 	if lockErr != nil || lockState == lockProbeError {
-		return instanceStateUnknown, clikit.Configf("cannot inspect workspace lock state")
+		return instanceStateUnknown, "", clikit.Configf("cannot inspect workspace lock state")
 	}
 	if ops.bootID == nil || ops.inspectProc == nil {
-		return instanceStateUnknown, clikit.Configf("process identity inspection is unavailable")
+		return instanceStateUnknown, "", clikit.Configf("process identity inspection is unavailable")
 	}
 	curBoot, err := ops.bootID()
 	if err != nil || curBoot == "" {
-		return instanceStateUnknown, clikit.Configf("cannot read current boot identity")
+		return instanceStateUnknown, "", clikit.Configf("cannot read current boot identity")
 	}
 	if curBoot != procRec.BootID {
-		return staleOrUnknown(lockState)
+		state, staleErr := staleOrUnknown(lockState)
+		return state, "", staleErr
 	}
 	return ops.verifyLiveProcess(ctx, host, procRec, lockState, lockDev, lockIno)
 }
@@ -671,19 +923,20 @@ func (ops hostingOps) verifyLiveProcess(
 	procRec processRecord,
 	lockState lockProbeState,
 	lockDev, lockIno uint64,
-) (instanceCheckState, error) {
+) (instanceCheckState, updatePolicy, error) {
 	live, err := ops.inspectProc(procRec.PID)
 	if err != nil {
-		return instanceStateUnknown, clikit.Configf("cannot inspect recorded daemon process")
+		return instanceStateUnknown, "", clikit.Configf("cannot inspect recorded daemon process")
 	}
 	if !live.alive {
-		return staleOrUnknown(lockState)
+		state, staleErr := staleOrUnknown(lockState)
+		return state, "", staleErr
 	}
 	if !liveMatchesRecord(live, procRec) {
 		if lockState == lockProbeFree && (host.Phase == hostingPhaseStopped || procRec.ExitReason != "") {
-			return instanceStateStopped, nil
+			return instanceStateStopped, "", nil
 		}
-		return instanceStateUnknown, errIdentityMismatch
+		return instanceStateUnknown, "", errIdentityMismatch
 	}
 	return ops.verifyLockedProcess(ctx, host, procRec, lockState, lockDev, lockIno)
 }
@@ -702,12 +955,13 @@ func (ops hostingOps) verifyLockedProcess(
 	procRec processRecord,
 	lockState lockProbeState,
 	lockDev, lockIno uint64,
-) (instanceCheckState, error) {
+) (instanceCheckState, updatePolicy, error) {
 	if lockState != lockProbeHeld {
-		return unlockedLiveState(host.Phase)
+		state, unlockErr := unlockedLiveState(host.Phase)
+		return state, "", unlockErr
 	}
 	if procRec.LockDev != 0 && (lockDev != procRec.LockDev || lockIno != procRec.LockIno) {
-		return instanceStateUnknown, errIdentityMismatch
+		return instanceStateUnknown, "", errIdentityMismatch
 	}
 	return ops.verifyControlInspect(ctx, host, procRec)
 }
@@ -730,29 +984,29 @@ func staleOrUnknown(lockState lockProbeState) (instanceCheckState, error) {
 	return instanceStateUnknown, clikit.Configf("workspace lock is held without a matching verified daemon instance")
 }
 
-func (ops hostingOps) verifyControlInspect(ctx context.Context, host hostingRecord, procRec processRecord) (instanceCheckState, error) {
+func (ops hostingOps) verifyControlInspect(ctx context.Context, host hostingRecord, procRec processRecord) (instanceCheckState, updatePolicy, error) {
 	if ops.dialControl == nil || ops.peerCred == nil {
-		return instanceStateUnknown, errControlUnreachable
+		return instanceStateUnknown, "", errControlUnreachable
 	}
 	conn, err := ops.dialControl(ctx, procRec.InstanceID)
 	if err != nil {
-		return instanceStateUnknown, errControlUnreachable
+		return instanceStateUnknown, "", errControlUnreachable
 	}
 	resp, err := callControlConn(conn, procRec.UID, procRec.PID, ops.peerCred, controlRequest{
 		Command:    controlCmdInspect,
 		InstanceID: procRec.InstanceID,
 	})
 	if err != nil {
-		return instanceStateUnknown, err
+		return instanceStateUnknown, "", err
 	}
 	if !resp.OK || resp.InstanceID != procRec.InstanceID || resp.Mode != procRec.Mode ||
 		resp.PID != procRec.PID || resp.StateDir != procRec.StateDir {
-		return instanceStateUnknown, errIdentityMismatch
+		return instanceStateUnknown, "", errIdentityMismatch
 	}
 	if host.Phase == hostingPhaseStopping {
-		return instanceStateStopping, nil
+		return instanceStateStopping, resp.UpdatePolicy, nil
 	}
-	return instanceStateRunning, nil
+	return instanceStateRunning, resp.UpdatePolicy, nil
 }
 
 func (ops hostingOps) stopVerifiedDetached(ctx context.Context, host hostingRecord, procRec processRecord, stateDir string) error {

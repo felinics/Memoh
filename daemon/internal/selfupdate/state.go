@@ -73,6 +73,7 @@ type State struct {
 	State           string `json:"state"`
 	CurrentVersion  string `json:"current_version,omitzero"`
 	TargetVersion   string `json:"target_version,omitzero"`
+	RejectedVersion string `json:"rejected_version,omitzero"`
 	RequiredRelease string `json:"required_release,omitzero"`
 	LastCheckAt     string `json:"last_check_at,omitzero"`
 	LastAttemptAt   string `json:"last_attempt_at,omitzero"`

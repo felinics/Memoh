@@ -119,8 +119,12 @@ func (i *installation) close() {
 		return
 	}
 	i.closeOnce.Do(func() {
-		_ = i.lock.Release()
-		_ = i.root.Close()
+		if i.lock != nil {
+			_ = i.lock.Release()
+		}
+		if i.root != nil {
+			_ = i.root.Close()
+		}
 	})
 }
 
@@ -161,6 +165,9 @@ func decodeRegistration(raw []byte) (registration, error) {
 }
 
 func (i *installation) read() (registration, bool, error) {
+	if i == nil || i.root == nil {
+		return registration{}, false, nil
+	}
 	return readRegistrationFromRoot(i.root)
 }
 

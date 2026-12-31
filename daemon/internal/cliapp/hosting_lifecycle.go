@@ -121,6 +121,9 @@ func (i *installation) resolveHosting(ctx context.Context, reg registration, has
 }
 
 func (i *installation) resolveStateDir(reg registration, hasReg bool, host hostingRecord, hasHost bool) string {
+	if i == nil || i.root == nil {
+		return ""
+	}
 	workspace := ""
 	if hasReg && reg.Workspace != "" {
 		workspace = reg.Workspace
@@ -202,71 +205,103 @@ func (i *installation) resolveLegacyWithoutHost(
 }
 
 func (i *installation) inspectResolved(ctx context.Context, res resolvedHosting) (instanceCheckState, string, error) {
+	state, exitReason, _, err := i.inspectResolvedDetailed(ctx, res)
+	return state, exitReason, err
+}
+
+func (i *installation) inspectResolvedDetailed(ctx context.Context, res resolvedHosting) (instanceCheckState, string, updatePolicy, error) {
 	if res.conflict != nil {
-		return instanceStateUnknown, "", res.conflict
+		return instanceStateUnknown, "", "", res.conflict
 	}
 	switch res.mode {
 	case hostingModeUnmanaged:
-		return instanceStateStopped, "", nil
+		return instanceStateStopped, "", "", nil
 	case hostingModeSystemd:
-		return inspectSystemdProbe(res.probe)
+		state, err := inspectSystemdProbe(res.probe)
+		return state, "", "", err
 	case hostingModeDetached, hostingModeForeground:
-		return i.inspectNonSystemdHosting(ctx, res)
+		return i.inspectNonSystemdHostingDetailed(ctx, res)
 	default:
-		return instanceStateUnknown, "", clikit.Configf("cannot determine hosting state")
+		return instanceStateUnknown, "", "", clikit.Configf("cannot determine hosting state")
 	}
 }
 
-func inspectSystemdProbe(probe userManagerProbeResult) (instanceCheckState, string, error) {
+func inspectSystemdProbe(probe userManagerProbeResult) (instanceCheckState, error) {
 	if probe.status != userManagerAvailable {
-		return instanceStateUnknown, "", clikit.Configf("systemd user manager is unavailable (%s)", probe.reason)
+		return instanceStateUnknown, clikit.Configf("systemd user manager is unavailable (%s)", probe.reason)
 	}
 	if probe.unitOwnership == unitAbsent {
-		return instanceStateStopped, "", nil
+		return instanceStateStopped, nil
 	}
 	switch probe.activeState {
 	case "active":
 		if probe.mainPID != "" && probe.mainPID != "0" {
-			return instanceStateRunning, "", nil
+			return instanceStateRunning, nil
 		}
-		return instanceStateUnknown, "", clikit.Configf("systemd unit is active without a main process")
+		return instanceStateUnknown, clikit.Configf("systemd unit is active without a main process")
 	case "activating":
-		return instanceStateStarting, "", nil
+		return instanceStateStarting, nil
 	case "deactivating":
-		return instanceStateStopping, "", nil
+		return instanceStateStopping, nil
 	case "inactive", "failed":
-		return instanceStateStopped, "", nil
+		return instanceStateStopped, nil
 	default:
-		return instanceStateUnknown, "", clikit.Configf("systemd unit state could not be verified")
+		return instanceStateUnknown, clikit.Configf("systemd unit state could not be verified")
 	}
 }
 
-func (i *installation) inspectNonSystemdHosting(ctx context.Context, res resolvedHosting) (instanceCheckState, string, error) {
+func (i *installation) inspectNonSystemdHostingDetailed(ctx context.Context, res resolvedHosting) (instanceCheckState, string, updatePolicy, error) {
 	if res.foreign {
-		return instanceStateUnknown, "", clikit.Configf("existing %s hosting belongs to another installation", res.mode)
+		return instanceStateUnknown, "", "", clikit.Configf("existing %s hosting belongs to another installation", res.mode)
 	}
 	if res.stateDir == "" {
-		return instanceStateUnknown, "", clikit.Configf("cannot determine workspace state directory")
+		return instanceStateUnknown, "", "", clikit.Configf("cannot determine workspace state directory")
 	}
 	if res.hasProc {
-		st, err := i.hosting.verifyProcessIdentity(ctx, res.host, res.proc, res.stateDir)
-		return st, res.proc.ExitReason, err
+		st, livePolicy, err := i.hosting.verifyProcessIdentityDetailed(ctx, res.host, res.proc, res.stateDir)
+		return st, res.proc.ExitReason, livePolicy, err
 	}
 	lockState, _, _, lockErr := i.hosting.checkLock(res.stateDir)
 	if lockErr != nil || lockState == lockProbeError {
-		return instanceStateUnknown, "", clikit.Configf("cannot inspect workspace lock")
+		return instanceStateUnknown, "", "", clikit.Configf("cannot inspect workspace lock")
 	}
 	if lockState == lockProbeHeld {
-		return instanceStateUnknown, "", clikit.Configf("workspace lock is held without a matching process record")
+		return instanceStateUnknown, "", "", clikit.Configf("workspace lock is held without a matching process record")
 	}
 	switch res.host.Phase {
 	case hostingPhaseStarting:
-		return instanceStateStarting, "", nil
+		return instanceStateStarting, "", "", nil
 	case hostingPhaseStopping:
-		return instanceStateStopping, "", nil
+		return instanceStateStopping, "", "", nil
 	default:
-		return instanceStateStopped, "", nil
+		return instanceStateStopped, "", "", nil
 	}
+}
+
+func openLinuxStatusInstallation(native string) (*installation, error) {
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		return nil, err
+	}
+	exists, err := isExclusiveRegistrationDir(serviceDir)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return &installation{
+			launcher: native,
+			hosting:  defaultHostingOps(),
+		}, nil
+	}
+	root, err := openVerifiedServiceRootReadOnly(serviceDir)
+	if err != nil {
+		return nil, err
+	}
+	return &installation{
+		root:     root,
+		launcher: native,
+		hosting:  defaultHostingOps(),
+	}, nil
 }
 
 func (i *installation) linuxStatusReport(ctx context.Context, lookupEnv func(string) (string, bool)) (daemonStatusJSON, string, error) {
@@ -281,11 +316,20 @@ func (i *installation) linuxStatusReport(ctx context.Context, lookupEnv func(str
 		}, "", regErr
 	}
 	res := i.resolveHosting(ctx, reg, hasReg)
-	state, exitReason, err := i.inspectResolved(ctx, res)
+	state, exitReason, livePolicy, err := i.inspectResolvedDetailed(ctx, res)
 	autoStart := res.mode == hostingModeSystemd
-	policy := updatePolicyManual
-	if res.mode == hostingModeSystemd {
+	var policy updatePolicy
+	switch res.mode {
+	case hostingModeSystemd:
 		policy = effectiveSystemUpdatePolicy(i.root, lookupEnv)
+	case hostingModeDetached:
+		if livePolicy != "" {
+			policy = livePolicy
+		} else {
+			policy = effectiveDetachedUpdatePolicy(i.root, lookupEnv)
+		}
+	default:
+		policy = updatePolicyManual
 	}
 	report := daemonStatusJSON{
 		Service:      string(state),
@@ -321,7 +365,7 @@ func (i *installation) printLinuxStatus(ctx context.Context, stdout io.Writer, l
 }
 
 func (i *installation) launchDetached(ctx context.Context, r registration) error {
-	wsDir, err := i.prepareDetachedLaunch(ctx, r)
+	wsDir, err := i.prepareDetachedLaunchAuthorized(ctx, r, true)
 	if err != nil {
 		return err
 	}
@@ -338,15 +382,75 @@ func (i *installation) launchDetached(ctx context.Context, r registration) error
 	return nil
 }
 
-func (i *installation) prepareDetachedLaunch(ctx context.Context, r registration) (string, error) {
+func (i *installation) launchDetachedForUpdate(
+	ctx context.Context,
+	r registration,
+	tx selfupdate.Transaction,
+	restoring bool,
+) (hostingRecord, processRecord, error) {
+	if err := i.validateUpdateLaunchTx(tx); err != nil {
+		return hostingRecord{}, processRecord{}, err
+	}
+	wsDir, err := i.prepareDetachedLaunchAuthorized(ctx, r, false)
+	if err != nil {
+		return hostingRecord{}, processRecord{}, err
+	}
+	hostRec, err := i.recordDetachedStarting(r)
+	if err != nil {
+		return hostingRecord{}, processRecord{}, err
+	}
+	if i.hosting.startDetachedWithCommit == nil {
+		return hostRec, processRecord{}, clikit.Configf("detached update launcher is unavailable on this platform")
+	}
+	commit := detachedUpdateCommit(tx.ID, restoring)
+	if err = i.hosting.startDetachedWithCommit(ctx, i, r, hostRec.InstanceID, wsDir, commit); err != nil {
+		return hostRec, processRecord{}, i.handleDetachedLaunchError(err, hostRec, wsDir)
+	}
+	return i.readVerifiedDetachedLaunch(hostRec)
+}
+
+func (i *installation) validateUpdateLaunchTx(tx selfupdate.Transaction) error {
+	if !selfupdate.ValidTransactionID(tx.ID) || !validInstanceID(tx.DetachedInstanceID) ||
+		tx.ServiceDefPath != "" || tx.ServiceBackup != "" || i.launcher != tx.Installation.Native {
+		return clikit.Configf("unauthorized detached update launch")
+	}
+	return nil
+}
+
+func detachedUpdateCommit(txID string, restoring bool) detachedCommitMsg {
+	kind := activationKindUpdateTarget
+	if restoring {
+		kind = activationKindUpdateRollback
+	}
+	return detachedCommitMsg{
+		TransactionID:  txID,
+		ActivationKind: kind,
+	}
+}
+
+func (i *installation) readVerifiedDetachedLaunch(hostRec hostingRecord) (hostingRecord, processRecord, error) {
+	readyHost, hasHost, hostErr := readHostingRecord(i.root)
+	if hostErr != nil || !hasHost || readyHost.InstanceID != hostRec.InstanceID || readyHost.Phase != hostingPhaseReady {
+		return hostRec, processRecord{}, errIdentityMismatch
+	}
+	procRec, hasProc, procErr := readProcessRecord(i.root)
+	if procErr != nil || !hasProc || procRec.InstanceID != hostRec.InstanceID {
+		return hostRec, processRecord{}, errIdentityMismatch
+	}
+	return readyHost, procRec, nil
+}
+
+func (i *installation) prepareDetachedLaunchAuthorized(ctx context.Context, r registration, checkUpdate bool) (string, error) {
 	if r.legacyNoFilesDisabled {
 		return "", i.legacyNoFilesError(r)
 	}
 	if err := i.requireCredential(ctx, r); err != nil {
 		return "", err
 	}
-	if err := checkNoActiveUpdate(i.root); err != nil {
-		return "", err
+	if checkUpdate {
+		if err := checkNoActiveUpdate(i.root); err != nil {
+			return "", err
+		}
 	}
 	if !i.valid() {
 		return "", clikit.Configf("registration changed during startup")
@@ -436,6 +540,9 @@ func (i *installation) stopDetachedHosting(ctx context.Context, res resolvedHost
 }
 
 func (i *installation) linuxStop(ctx context.Context, stdout io.Writer) error {
+	if err := checkNoActiveUpdate(i.root); err != nil {
+		return err
+	}
 	reg, hasReg, err := i.read()
 	if err != nil {
 		return err
@@ -466,6 +573,9 @@ func (i *installation) linuxStop(ctx context.Context, stdout io.Writer) error {
 }
 
 func (i *installation) linuxUnregister(ctx context.Context, stdout io.Writer) error {
+	if err := checkNoActiveUpdate(i.root); err != nil {
+		return err
+	}
 	reg, hasReg, err := i.read()
 	if err != nil {
 		return err
@@ -660,12 +770,12 @@ func (i *installation) resumeLinuxDetached(
 		if err := i.launchDetached(ctx, r); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(out, "Memoh is running in detached mode (auto-start disabled, manual updates).")
+		_, _ = fmt.Fprintln(out, i.detachedRunningMessage(false))
 		return nil
 	}
 	if state == instanceStateRunning {
 		r.printDetails(out)
-		_, _ = fmt.Fprintln(out, "Memoh is already running in detached mode (auto-start disabled, manual updates).")
+		_, _ = fmt.Fprintln(out, i.detachedRunningMessage(true))
 		return nil
 	}
 	if state != instanceStateStopped {
@@ -678,7 +788,7 @@ func (i *installation) resumeLinuxDetached(
 	if err := i.launchDetached(ctx, r); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintln(out, "Memoh is running in detached mode (auto-start disabled, manual updates).")
+	_, _ = fmt.Fprintln(out, i.detachedRunningMessage(false))
 	return nil
 }
 
@@ -729,7 +839,7 @@ func (i *installation) resumeLinuxUnmanaged(
 		if err := i.launchDetached(ctx, r); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(out, "Memoh is running in detached mode (auto-start disabled, manual updates).")
+		_, _ = fmt.Fprintln(out, i.detachedRunningMessage(false))
 		return nil
 	default:
 		return clikit.ConfigWithHint(
@@ -808,4 +918,15 @@ func (i *installation) linuxResumeFromReuse(ctx context.Context, r registration,
 		return i.foreignServiceError(errors.New("foreign hosting installation"))
 	}
 	return i.dispatchLinuxResume(ctx, registerCommand, r, r.Workdir, plan, res, out)
+}
+
+func (i *installation) detachedRunningMessage(already bool) string {
+	prefix := "Memoh is running in detached mode"
+	if already {
+		prefix = "Memoh is already running in detached mode"
+	}
+	if effectiveDetachedUpdatePolicy(i.root, os.LookupEnv) == updatePolicyDisabled {
+		return prefix + " (auto-start disabled, automatic updates disabled)."
+	}
+	return prefix + " (auto-start disabled, automatic updates enabled)."
 }

@@ -3,6 +3,7 @@ package selfupdate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,6 +15,7 @@ const (
 	readyWaitTimeout   = 30 * time.Second
 	exitWaitTimeout    = 2 * time.Minute
 	receiptWaitTimeout = 2 * time.Minute
+	rollbackTimeout    = 2 * time.Minute
 	pollInterval       = 100 * time.Millisecond
 )
 
@@ -23,6 +25,32 @@ type HandoffDriver interface {
 	WaitOldExit(ctx context.Context, oldPID int) error
 	ActivateService(ctx context.Context, inst Installation, oldNative, newNative string) error
 	CleanupUpdater(ctx context.Context, txID string) error
+}
+
+// GuardedActivation is an optional extension of HandoffDriver for hosting modes
+// (such as Linux detached mode) that must verify live candidate identity after
+// health receipt and cooperatively stop and unlock a failed candidate before
+// restoring the backup binary.
+type GuardedActivation interface {
+	ConfirmActivation(ctx context.Context, tx Transaction) error
+	BeforeRollback(ctx context.Context, tx Transaction) error
+}
+
+// WithUpdateLock acquires the nonblocking per-installation update lock under
+// serviceRoot, executes fn while holding it, and releases it before returning.
+func WithUpdateLock(serviceRoot *os.Root, fn func() error) error {
+	if serviceRoot == nil {
+		return errors.New("service directory root is required")
+	}
+	lock, err := acquireUpdateLock(serviceRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	if fn == nil {
+		return nil
+	}
+	return fn()
 }
 
 // WriteReady signals to the old daemon that the independent updater task owns the transaction.
@@ -139,10 +167,10 @@ func executeLockedTransaction(
 	waiter := prepareOldProcessWait(tx.OldPID)
 	defer waiter.close()
 	if err := WriteReady(txDir, tx.ID); err != nil {
-		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed)
+		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed, false)
 	}
 	if err := waitForOldDaemonExit(ctx, waiter, driver, tx.OldPID); err != nil {
-		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed)
+		return failWithBackoff(serviceRoot, txDir, tx, ErrCodeHandoffFailed, false)
 	}
 	if err := checkBinaryWritable(tx.Installation.Native); err != nil {
 		if errors.Is(err, ErrBinaryBusy) {
@@ -212,15 +240,19 @@ func restartAndConfirm(
 	if err := SaveTransaction(txDir, *tx); err != nil {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
+	if driver == nil {
+		return rollbackAndReport(ctx, serviceRoot, txDir, tx, nil, ErrCodeRestartFailed)
+	}
 	if err := driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native); err != nil {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
 	if !waitHealthReceipt(ctx, txDir, tx.ID, tx.TargetVersion, receiptWaitTimeout) {
 		return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
 	}
-	tx.Phase = PhaseHealthy
-	if saveErr := SaveTransaction(txDir, *tx); saveErr != nil {
-		return saveErr
+	if ga, ok := driver.(GuardedActivation); ok {
+		if err := ga.ConfirmActivation(ctx, *tx); err != nil {
+			return rollbackAndReport(ctx, serviceRoot, txDir, tx, driver, ErrCodeRestartFailed)
+		}
 	}
 	if saveErr := Save(serviceRoot, tx.Installation); saveErr != nil {
 		return saveErr
@@ -229,24 +261,41 @@ func restartAndConfirm(
 	if saveErr := SaveState(serviceRoot, sched.RecordSuccess(tx.TargetVersion)); saveErr != nil {
 		return saveErr
 	}
+	tx.Phase = PhaseHealthy
+	if saveErr := SaveTransaction(txDir, *tx); saveErr != nil {
+		return saveErr
+	}
 	CleanupStaleArtifacts(tx.Installation.Native)
 	return nil
 }
 
-func failWithBackoff(serviceRoot *os.Root, txDir string, tx *Transaction, code string) error {
+func failWithBackoff(serviceRoot *os.Root, txDir string, tx *Transaction, code string, rejectTarget bool) error {
+	sched := newStateFromRoot(serviceRoot)
+	var st State
+	if rejectTarget {
+		st = sched.recordRollback(tx.FromVersion, tx.TargetVersion, code)
+	} else {
+		st = sched.RecordFailure(tx.TargetVersion, code)
+	}
+	if saveErr := SaveState(serviceRoot, st); saveErr != nil {
+		return errors.Join(errors.New(code), saveErr)
+	}
 	tx.Phase = PhaseRolledBack
 	_ = SaveTransaction(txDir, *tx)
-	sched := newStateFromRoot(serviceRoot)
-	_ = SaveState(serviceRoot, sched.RecordFailure(tx.TargetVersion, code))
 	CleanupStaleArtifacts(tx.Installation.Native)
 	return errors.New(code)
 }
 
 func failAndRestartOld(ctx context.Context, serviceRoot *os.Root, txDir string, tx *Transaction, driver HandoffDriver, code string) error {
 	if driver != nil {
-		_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		if actErr := driver.ActivateService(rollbackCtx, tx.Installation, tx.Installation.Native, tx.Installation.Native); actErr != nil {
+			persistRollbackRequired(serviceRoot, txDir, tx)
+			return fmt.Errorf("%s: %w", ErrCodeRollbackRequired, actErr)
+		}
 	}
-	return failWithBackoff(serviceRoot, txDir, tx, code)
+	return failWithBackoff(serviceRoot, txDir, tx, code, false)
 }
 
 func rollbackAndReport(
@@ -257,23 +306,44 @@ func rollbackAndReport(
 	driver HandoffDriver,
 	cause string,
 ) error {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+
+	if ga, ok := driver.(GuardedActivation); ok {
+		if beforeErr := ga.BeforeRollback(rollbackCtx, *tx); beforeErr != nil {
+			persistRollbackRequired(serviceRoot, txDir, tx)
+			return fmt.Errorf("%s: %w", ErrCodeRollbackRequired, beforeErr)
+		}
+	}
+
 	binErr := restoreBinaryAtomic(tx.Installation.Native, tx.BackupPath, tx.OldNativeDigest)
 	svcErr := restoreServiceDef(tx.ServiceDefPath, tx.ServiceBackup)
 	if binErr != nil || svcErr != nil {
-		tx.Phase = PhaseRollbackRequired
-		_ = SaveTransaction(txDir, *tx)
-		st, _ := LoadState(serviceRoot)
-		st.State = StateRollbackRequired
-		st.CurrentVersion = tx.FromVersion
-		st.TargetVersion = tx.TargetVersion
-		st.ErrorCode = ErrCodeRollbackRequired
-		_ = SaveState(serviceRoot, st)
-		return errors.New(ErrCodeRollbackRequired)
+		persistRollbackRequired(serviceRoot, txDir, tx)
+		return fmt.Errorf("%s: %w", ErrCodeRollbackRequired, errors.Join(binErr, svcErr))
 	}
 	if driver != nil {
-		_ = driver.ActivateService(ctx, tx.Installation, tx.Installation.Native, tx.Installation.Native)
+		if actErr := driver.ActivateService(rollbackCtx, tx.Installation, tx.Installation.Native, tx.Installation.Native); actErr != nil {
+			persistRollbackRequired(serviceRoot, txDir, tx)
+			return fmt.Errorf("%s: %w", ErrCodeRollbackRequired, actErr)
+		}
 	}
-	return failWithBackoff(serviceRoot, txDir, tx, cause)
+	return failWithBackoff(serviceRoot, txDir, tx, cause, true)
+}
+
+func persistRollbackRequired(serviceRoot *os.Root, txDir string, tx *Transaction) {
+	st, err := LoadState(serviceRoot)
+	if err != nil {
+		st = State{Schema: stateSchema}
+	}
+	st.State = StateRollbackRequired
+	st.CurrentVersion = tx.FromVersion
+	st.TargetVersion = tx.TargetVersion
+	st.ErrorCode = ErrCodeRollbackRequired
+	st.NextAttemptAt = ""
+	_ = SaveState(serviceRoot, st)
+	tx.Phase = PhaseRollbackRequired
+	_ = SaveTransaction(txDir, *tx)
 }
 
 func waitHealthReceipt(ctx context.Context, txDir, txID, version string, timeout time.Duration) bool {

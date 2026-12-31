@@ -9,6 +9,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 )
 
 const (
@@ -23,6 +25,9 @@ const (
 	handshakeTypeCommit = "commit"
 	handshakeTypeAck    = "ack"
 	handshakeTypeAbort  = "abort"
+
+	activationKindUpdateTarget   = "update_target"
+	activationKindUpdateRollback = "update_rollback"
 
 	controlCmdInspect = "inspect"
 	controlCmdStop    = "stop"
@@ -58,11 +63,18 @@ type lockProbeState int
 type instanceCheckState string
 
 type handshakeMessage struct {
-	Type       string `json:"type"`
-	InstanceID string `json:"instance_id"`
-	PID        int    `json:"pid,omitzero"`
-	StartTicks int64  `json:"start_ticks,omitzero"`
-	Error      string `json:"error,omitzero"`
+	Type           string `json:"type"`
+	InstanceID     string `json:"instance_id"`
+	PID            int    `json:"pid,omitzero"`
+	StartTicks     int64  `json:"start_ticks,omitzero"`
+	TransactionID  string `json:"transaction_id,omitzero"`
+	ActivationKind string `json:"activation_kind,omitzero"`
+	Error          string `json:"error,omitzero"`
+}
+
+type detachedCommitMsg struct {
+	TransactionID  string
+	ActivationKind string
 }
 
 type controlRequest struct {
@@ -71,12 +83,13 @@ type controlRequest struct {
 }
 
 type controlResponse struct {
-	OK         bool        `json:"ok"`
-	InstanceID string      `json:"instance_id,omitzero"`
-	Mode       hostingMode `json:"mode,omitzero"`
-	PID        int         `json:"pid,omitzero"`
-	StateDir   string      `json:"state_dir,omitzero"`
-	Error      string      `json:"error,omitzero"`
+	OK           bool         `json:"ok"`
+	InstanceID   string       `json:"instance_id,omitzero"`
+	Mode         hostingMode  `json:"mode,omitzero"`
+	PID          int          `json:"pid,omitzero"`
+	StateDir     string       `json:"state_dir,omitzero"`
+	UpdatePolicy updatePolicy `json:"update_policy,omitzero"`
+	Error        string       `json:"error,omitzero"`
 }
 
 type peerCredentials struct {
@@ -94,15 +107,16 @@ type liveProcessInfo struct {
 }
 
 type controlServerConfig struct {
-	listener   net.Listener
-	instanceID string
-	mode       hostingMode
-	pid        int
-	uid        int
-	stateDir   string
-	lockHeld   func() bool
-	peerCred   func(net.Conn) (peerCredentials, error)
-	onStop     func()
+	listener     net.Listener
+	instanceID   string
+	mode         hostingMode
+	pid          int
+	uid          int
+	stateDir     string
+	updatePolicy updatePolicy
+	lockHeld     func() bool
+	peerCred     func(net.Conn) (peerCredentials, error)
+	onStop       func()
 }
 
 type controlServer struct {
@@ -180,11 +194,12 @@ func (s *controlServer) dispatch(req controlRequest) (controlResponse, bool) {
 	switch req.Command {
 	case controlCmdInspect:
 		return controlResponse{
-			OK:         true,
-			InstanceID: s.cfg.instanceID,
-			Mode:       s.cfg.mode,
-			PID:        s.cfg.pid,
-			StateDir:   s.cfg.stateDir,
+			OK:           true,
+			InstanceID:   s.cfg.instanceID,
+			Mode:         s.cfg.mode,
+			PID:          s.cfg.pid,
+			StateDir:     s.cfg.stateDir,
+			UpdatePolicy: s.cfg.updatePolicy,
 		}, false
 	case controlCmdStop:
 		if s.cfg.mode != hostingModeDetached {
@@ -222,6 +237,17 @@ func callControlConn(conn net.Conn, expectedUID, expectedPID int, peerCred func(
 	return resp, nil
 }
 
+func validDetachedCommit(commit detachedCommitMsg) bool {
+	switch commit.ActivationKind {
+	case "":
+		return commit.TransactionID == ""
+	case activationKindUpdateTarget, activationKindUpdateRollback:
+		return selfupdate.ValidTransactionID(commit.TransactionID)
+	default:
+		return false
+	}
+}
+
 func runParentHandshake(
 	ctx context.Context,
 	conn net.Conn,
@@ -230,6 +256,21 @@ func runParentHandshake(
 	verifyReady func(handshakeMessage) error,
 	onBeforeCommit func() error,
 ) error {
+	return runParentHandshakeWithCommit(ctx, conn, instanceID, expectedPID, detachedCommitMsg{}, verifyReady, onBeforeCommit)
+}
+
+func runParentHandshakeWithCommit(
+	ctx context.Context,
+	conn net.Conn,
+	instanceID string,
+	expectedPID int,
+	commit detachedCommitMsg,
+	verifyReady func(handshakeMessage) error,
+	onBeforeCommit func() error,
+) error {
+	if !validDetachedCommit(commit) {
+		return errHandshakeAborted
+	}
 	_ = conn.SetDeadline(handshakeDeadline(ctx, detachedHandshakeTimeout))
 
 	var ready handshakeMessage
@@ -249,7 +290,12 @@ func runParentHandshake(
 			return err
 		}
 	}
-	if err := writeJSONLine(conn, handshakeMessage{Type: handshakeTypeCommit, InstanceID: instanceID}); err != nil {
+	if err := writeJSONLine(conn, handshakeMessage{
+		Type:           handshakeTypeCommit,
+		InstanceID:     instanceID,
+		TransactionID:  commit.TransactionID,
+		ActivationKind: commit.ActivationKind,
+	}); err != nil {
 		return errHandshakeAckLost
 	}
 	var ack handshakeMessage
@@ -274,8 +320,19 @@ func runChildHandshake(
 	pid int,
 	startTicks int64,
 ) error {
+	_, err := runChildHandshakeWithCommit(ctx, conn, instanceID, pid, startTicks)
+	return err
+}
+
+func runChildHandshakeWithCommit(
+	ctx context.Context,
+	conn net.Conn,
+	instanceID string,
+	pid int,
+	startTicks int64,
+) (detachedCommitMsg, error) {
 	if conn == nil || !validInstanceID(instanceID) || pid <= 0 || startTicks <= 0 {
-		return errHandshakeAborted
+		return detachedCommitMsg{}, errHandshakeAborted
 	}
 	deadline := handshakeDeadline(ctx, detachedHandshakeTimeout)
 	_ = conn.SetDeadline(deadline)
@@ -287,19 +344,26 @@ func runChildHandshake(
 		StartTicks: startTicks,
 	}
 	if err := writeJSONLine(conn, ready); err != nil {
-		return errHandshakeAborted
+		return detachedCommitMsg{}, errHandshakeAborted
 	}
 	var commit handshakeMessage
 	if err := readJSONLine(conn, maxHandshakeMsgBytes, &commit); err != nil {
-		return errHandshakeAborted
+		return detachedCommitMsg{}, errHandshakeAborted
 	}
 	if commit.Type != handshakeTypeCommit || commit.InstanceID != instanceID {
-		return errHandshakeAborted
+		return detachedCommitMsg{}, errHandshakeAborted
+	}
+	result := detachedCommitMsg{
+		TransactionID:  commit.TransactionID,
+		ActivationKind: commit.ActivationKind,
+	}
+	if !validDetachedCommit(result) {
+		return detachedCommitMsg{}, errHandshakeAborted
 	}
 	if err := writeJSONLine(conn, handshakeMessage{Type: handshakeTypeAck, InstanceID: instanceID}); err != nil {
-		return errHandshakeAborted
+		return detachedCommitMsg{}, errHandshakeAborted
 	}
-	return nil
+	return result, nil
 }
 
 func handshakeDeadline(ctx context.Context, maxWait time.Duration) time.Time {

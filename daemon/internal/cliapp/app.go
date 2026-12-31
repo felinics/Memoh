@@ -46,9 +46,10 @@ type credentialTransport struct {
 }
 
 type serveHooks struct {
-	onLocalReadyErr  func(context.Context, *statelock.Lock) error
-	onManualRequired func(uint64, func() bool)
-	onExit           func(error)
+	onLocalReadyErr    func(context.Context, *statelock.Lock) error
+	onManualRequired   func(uint64, func() bool)
+	onExit             func(error)
+	skipStartupReceipt bool
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -83,7 +84,40 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	ctx, stop := daemonContext()
 	defer stop()
 	policy := resolveRunPolicy(ctx, native, args, fromPipe)
+	if err = checkManualRunNoActiveUpdate(policy, cfg); err != nil {
+		return daemonFailure(stderr, err)
+	}
 	return serveWithUpdatesContext(ctx, native, policy, !fromPipe && native != "", cfg, stderr, lookupEnv)
+}
+
+func checkManualRunNoActiveUpdate(policy runPolicy, cfg config) error {
+	if !defaultHostingOps().nonSystemd || policy.mode != hostingModeForeground || cfg.workspaceID == "" || cfg.stateDir == "" {
+		return nil
+	}
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		return nil
+	}
+	canonicalDir, err := canonicalWorkspaceStateDir(serviceDir, cfg.workspaceID)
+	if err != nil {
+		return nil
+	}
+	if filepath.Clean(cfg.stateDir) != filepath.Clean(canonicalDir) && !sameDirectory(cfg.stateDir, canonicalDir) {
+		return nil
+	}
+	exists, err := isExclusiveRegistrationDir(serviceDir)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	root, err := openVerifiedServiceRootReadOnly(serviceDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return checkNoActiveUpdate(root)
 }
 
 func isPipeStdin(stdin *os.File) bool {
@@ -209,17 +243,9 @@ func serveWithUpdatesContext(ctx context.Context, native string, policy runPolic
 			return clikit.ExitOK
 		}
 		if errors.Is(err, daemon.ErrLocalUpdateDrain) && updater != nil {
-			if ctx.Err() != nil {
-				return clikit.ExitOK
+			if code, done := handlePeriodicUpdateDrain(ctx, updater, stderr); done {
+				return code
 			}
-			if plan, ok := updater.takePlan(); ok {
-				handoffErr := updater.handoff(ctx, plan)
-				if handoffErr == nil {
-					return clikit.ExitOK
-				}
-				_, _ = fmt.Fprintf(stderr, "memohd: scheduled update deferred (%s)\n", handoffErr)
-			}
-			updater.resetDrain()
 			continue
 		}
 		if required, ok := errors.AsType[*clientversion.RequiredError](err); ok && required != nil {
@@ -234,6 +260,27 @@ func serveWithUpdatesContext(ctx context.Context, native string, policy runPolic
 		}
 		return daemonFailure(stderr, err)
 	}
+}
+
+func handlePeriodicUpdateDrain(ctx context.Context, updater *daemonUpdater, stderr io.Writer) (int, bool) {
+	if ctx.Err() != nil {
+		return clikit.ExitOK, true
+	}
+	updater.stopPeriodic()
+	if plan, ok := updater.takePlan(); ok {
+		handoffErr := updater.handoff(ctx, plan)
+		if handoffErr == nil {
+			return clikit.ExitOK, true
+		}
+		if errors.Is(handoffErr, errHandoffUncertain) {
+			_, _ = fmt.Fprintf(stderr, "memohd: scheduled update handoff uncertain (%s)\n", handoffErr)
+			return clikit.ExitUnavailable, true
+		}
+		_, _ = fmt.Fprintf(stderr, "memohd: scheduled update deferred (%s)\n", handoffErr)
+	}
+	updater.resetDrain()
+	updater.startPeriodic(ctx)
+	return 0, false
 }
 
 func daemonFailure(stderr io.Writer, err error) int {
@@ -287,6 +334,10 @@ func serveWithHooks(ctx context.Context, native string, cfg config, logger *slog
 	defer func() {
 		result = afterClose(result, lock.Release())
 	}()
+	return serveWithHeldLock(ctx, native, cfg, lock, logger, updater, lookupEnv, hooks)
+}
+
+func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *statelock.Lock, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool), hooks serveHooks) (result error) {
 	st, err := store.Open(cfg.stateDir, cfg.profilePath)
 	if err != nil {
 		return err
@@ -329,7 +380,9 @@ func buildDaemonConfig(
 	}
 	if updater != nil {
 		dCfg.DrainSignal = updater.drainChan()
-		dCfg.OnLocalReady = updater.recordStartupReceipt
+		if !hooks.skipStartupReceipt {
+			dCfg.OnLocalReady = updater.recordStartupReceipt
+		}
 	}
 	if hooks.onLocalReadyErr != nil {
 		dCfg.OnLocalReadyErr = func(readyCtx context.Context) error {
@@ -426,7 +479,7 @@ func afterClose(result, closeErr error) error {
 	if closeErr == nil {
 		return result
 	}
-	if _, required := errors.AsType[*clientversion.RequiredError](result); required {
+	if _, required := errors.AsType[*clientversion.RequiredError](result); required || errors.Is(result, daemon.ErrLocalUpdateDrain) {
 		return fmt.Errorf("close daemon state before update: %w", closeErr)
 	}
 	return errors.Join(result, closeErr)

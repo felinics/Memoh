@@ -19,6 +19,7 @@ type setupCard struct {
 	name, dir, account string
 	team, online       bool
 	mode               hostingMode
+	updatePolicy       updatePolicy
 }
 
 func (c setupCard) warn(out io.Writer) {
@@ -83,7 +84,16 @@ func (c setupCard) printHostingFields(field func(string, string)) {
 	if c.mode == hostingModeDetached {
 		field("Mode", "Detached")
 		field("Auto-start", "Disabled")
-		field("Updates", "Manual")
+		var updates string
+		switch c.updatePolicy {
+		case updatePolicyDisabled:
+			updates = "Disabled"
+		case updatePolicyManual:
+			updates = "Manual"
+		default:
+			updates = "Automatic"
+		}
+		field("Updates", updates)
 		return
 	}
 	field("Auto-start", "Enabled")
@@ -92,7 +102,11 @@ func (c setupCard) printHostingFields(field func(string, string)) {
 func (c setupCard) printModeNote(out io.Writer) {
 	if c.mode == hostingModeDetached {
 		_, _ = fmt.Fprintln(out, "\nNote: systemd user services are unavailable, so Memoh is running in detached mode.")
-		_, _ = fmt.Fprintln(out, "It does not auto-start after reboot and requires manual updates via the official installer.")
+		if c.updatePolicy == updatePolicyDisabled {
+			_, _ = fmt.Fprintln(out, "It does not auto-start after reboot, and automatic updates are disabled (MEMOH_NO_AUTO_UPDATE=1). After a restart, run memoh daemon start or use external orchestration.")
+		} else {
+			_, _ = fmt.Fprintln(out, "It does not auto-start after reboot; automatic updates are enabled (set MEMOH_NO_AUTO_UPDATE=1 to opt out). After a restart, run memoh daemon start or use external orchestration.")
+		}
 	}
 }
 

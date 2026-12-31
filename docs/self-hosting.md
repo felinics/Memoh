@@ -505,7 +505,7 @@ Use the installed native `memoh` client, not a standalone source build. Check th
 | --- | --- | --- |
 | macOS | Each pairing uses a `0600` plaintext file in the `0700` directory `~/Library/Application Support/memoh/credentials`. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
 | Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
-| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | Uses `memohd.service` with your systemd user manager by default (without enabling lingering). When systemd user services are unavailable and no unit exists, setup runs in detached mode (no reboot auto-start, manual updates) or in explicit foreground mode with `--foreground`. |
+| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | Uses `memohd.service` with your systemd user manager by default (without enabling lingering). When systemd user services are unavailable and no unit exists, setup runs in detached mode (no reboot auto-start, automatic updates enabled unless `MEMOH_NO_AUTO_UPDATE=1` is set) or in explicit foreground mode with `--foreground`. |
 
 On Linux and macOS, setup checks the private credential directory with a temporary file before redeeming the code.
 On Windows, setup checks Credential Manager with a temporary item. Setup stops if the selected store is unavailable.
@@ -535,9 +535,10 @@ Use `memoh daemon status --json` to inspect machine-readable status fields inclu
 
 #### Run on Linux without systemd
 
-On Linux hosts where the systemd user manager is unavailable (such as containers or minimal shells) and no `memohd.service` unit exists, `memoh setup` automatically selects detached mode before redeeming the connection code. Detached mode runs the verified native binary directly in its own session without a shell, does not auto-start after reboot, and uses manual updates only.
+On Linux hosts where the systemd user manager is unavailable (such as containers or minimal shells) and no `memohd.service` unit exists, `memoh setup` automatically selects detached mode before redeeming the connection code. Detached mode runs the verified native binary directly in its own session without a shell, keeps `auto_start` disabled (after a host or workspace restart, run `memoh daemon start` or use external orchestration), and enables automatic updates by default (`update_policy: "auto"`; set `MEMOH_NO_AUTO_UPDATE=1` to opt out with `update_policy: "disabled"`).
 
 - Manage a detached daemon with `memoh daemon status`, `memoh daemon start`, `memoh daemon stop`, `memoh daemon restart`, and `memoh daemon unregister`.
+- `memoh daemon status` inspects local state read-only without blocking on an in-progress update and reports the running detached daemon's real `update_policy`.
 - If systemd user services become available later, `memoh daemon register` keeps detached hosting until you run `memoh daemon unregister` first.
 - If systemd probing reports an error, an unknown state, or an existing unit conflict, setup stops without consuming the code and never falls back to detached mode.
 
@@ -591,7 +592,9 @@ Set `MEMOH_NO_AUTO_UPDATE=1` during `setup`, `daemon register`, or daemon startu
 When a server minimum still blocks the current version, the daemon drains and enters `manual_update_required`.
 Re-run `memoh daemon register` after changing that setting so the service record reflects it.
 
-Linux detached and foreground hosting modes always use manual updates only. They do not run periodic release checks, write update health receipts, clean update transactions, or hand off to `memoh __self-update`. When the server requires a newer minimum release, the daemon drains active executions, records `manual_update_required`, and exits so you can upgrade manually with the official installer.
+Linux detached mode supports automatic updates (`update_policy: "auto"`) while keeping `auto_start: false` (no boot auto-start without a platform service manager; run `memoh daemon start` or external orchestration after a restart). Detached updates stage and verify the replacement before exiting, launch a direct one-shot updater session (`memoh __self-update --transaction <id>`) without a shell or systemd, wait for the old process identity to exit and release the workspace lock before swapping, require an explicit transaction-bound health receipt plus live identity confirmation, and cooperatively stop and roll back failed candidates while recording the rejected version and backoff. Set `MEMOH_NO_AUTO_UPDATE=1` to opt out (`update_policy: "disabled"`).
+
+Linux foreground mode always uses manual updates only (`update_policy: "manual"`). Foreground daemons and detached daemons started with `MEMOH_NO_AUTO_UPDATE=1` do not run periodic release checks, write update health receipts, clean update transactions, or hand off to `memoh __self-update`. When the server requires a newer minimum release, they drain active executions, record `manual_update_required`, and exit so you can upgrade manually with the official installer.
 
 Every download uses verified TLS with redirects disabled and checks file size, SHA-256 digest, and `version --json` before the old daemon exits.
 The updater stages the replacement beside the installed binary on the same volume, backs up the old binary, and hands off to a one-shot task (`memoh __self-update --transaction <id>`).

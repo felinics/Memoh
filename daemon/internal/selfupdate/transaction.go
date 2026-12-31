@@ -50,8 +50,9 @@ const (
 )
 
 var (
-	txIDPattern      = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
-	staleTempPattern = regexp.MustCompile(`^\.memoh\.[a-z0-9]{16,64}\.(?:new|old|prev)$`)
+	txIDPattern               = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
+	detachedInstanceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	staleTempPattern          = regexp.MustCompile(`^\.memoh\.[a-z0-9]{16,64}\.(?:new|old|prev)$`)
 )
 
 // HealthReceipt is written by the newly started daemon after initializing its local store.
@@ -65,23 +66,24 @@ type HealthReceipt struct {
 
 // Transaction captures durable recovery metadata for one native self-update attempt.
 type Transaction struct {
-	Schema          int          `json:"schema"`
-	ID              string       `json:"id"`
-	Phase           string       `json:"phase"`
-	FromVersion     string       `json:"from_version"`
-	TargetVersion   string       `json:"target_version"`
-	TargetRelease   string       `json:"target_release"`
-	RequiredRelease string       `json:"required_release"`
-	OldPID          int          `json:"old_pid"`
-	Installation    Installation `json:"installation"`
-	OldNativeDigest string       `json:"old_native_digest"`
-	NewNativeDigest string       `json:"new_native_digest,omitzero"`
-	NewNativeSize   int64        `json:"new_native_size,omitzero"`
-	StagedPath      string       `json:"staged_path,omitzero"`
-	BackupPath      string       `json:"backup_path,omitzero"`
-	ServiceDefPath  string       `json:"service_def_path,omitzero"`
-	ServiceBackup   string       `json:"service_backup,omitzero"`
-	CreatedAt       string       `json:"created_at"`
+	Schema             int          `json:"schema"`
+	ID                 string       `json:"id"`
+	Phase              string       `json:"phase"`
+	FromVersion        string       `json:"from_version"`
+	TargetVersion      string       `json:"target_version"`
+	TargetRelease      string       `json:"target_release"`
+	RequiredRelease    string       `json:"required_release"`
+	OldPID             int          `json:"old_pid"`
+	DetachedInstanceID string       `json:"detached_instance_id,omitzero"`
+	Installation       Installation `json:"installation"`
+	OldNativeDigest    string       `json:"old_native_digest"`
+	NewNativeDigest    string       `json:"new_native_digest,omitzero"`
+	NewNativeSize      int64        `json:"new_native_size,omitzero"`
+	StagedPath         string       `json:"staged_path,omitzero"`
+	BackupPath         string       `json:"backup_path,omitzero"`
+	ServiceDefPath     string       `json:"service_def_path,omitzero"`
+	ServiceBackup      string       `json:"service_backup,omitzero"`
+	CreatedAt          string       `json:"created_at"`
 }
 
 // ValidTransactionID checks that id is an opaque lowercase alphanumeric token.
@@ -166,7 +168,8 @@ func LoadTransaction(txDir string) (Transaction, error) {
 	if unmarshalErr := json.Unmarshal(raw, &tx, json.RejectUnknownMembers(true)); unmarshalErr != nil {
 		return Transaction{}, unmarshalErr
 	}
-	if tx.Schema != txSchema || !ValidTransactionID(tx.ID) || filepath.Base(txDir) != tx.ID {
+	if tx.Schema != txSchema || !ValidTransactionID(tx.ID) || filepath.Base(txDir) != tx.ID ||
+		validateTransactionRecord(tx) != nil {
 		return Transaction{}, errors.New("invalid transaction record")
 	}
 	return tx, nil
@@ -174,6 +177,9 @@ func LoadTransaction(txDir string) (Transaction, error) {
 
 // SaveTransaction atomically writes transaction.json inside txDir.
 func SaveTransaction(txDir string, tx Transaction) error {
+	if err := validateTransactionRecord(tx); err != nil {
+		return err
+	}
 	root, err := os.OpenRoot(txDir)
 	if err != nil {
 		return err
@@ -249,6 +255,9 @@ func matchesStageRelease(tx *Transaction, rel clientdist.ResolvedRelease, wantCh
 // Backup copies the verified existing native executable to a sibling .old file
 // and optionally snapshots the service definition file inside txDir.
 func Backup(txDir string, tx *Transaction) error {
+	if err := validateTransactionRecord(*tx); err != nil {
+		return err
+	}
 	backupPath := BackupBinaryPath(tx.Installation.Native, tx.ID)
 	if err := copySingleFile(tx.Installation.Native, backupPath, true); err != nil {
 		return err
@@ -438,7 +447,7 @@ func validateTransactionTarget(tx *Transaction) (string, uint64, error) {
 			return "", 0, err
 		}
 	}
-	if wantRel < reqRel {
+	if reqRel > 0 && (wantRel == 0 || wantRel < reqRel) {
 		return "", 0, errors.New("target release is below required minimum")
 	}
 	cmp, err := clientdist.CompareVersions(tx.TargetVersion, tx.FromVersion)
@@ -446,6 +455,19 @@ func validateTransactionTarget(tx *Transaction) (string, uint64, error) {
 		return "", 0, errors.New("target version must be greater than current version")
 	}
 	return channel, wantRel, nil
+}
+
+func validateTransactionRecord(tx Transaction) error {
+	if tx.DetachedInstanceID == "" {
+		return nil
+	}
+	if !detachedInstanceIDPattern.MatchString(tx.DetachedInstanceID) {
+		return errors.New("invalid detached instance id")
+	}
+	if tx.ServiceDefPath != "" || tx.ServiceBackup != "" {
+		return errors.New("detached transaction must not reference service definition files")
+	}
+	return nil
 }
 
 func verifyStagedFile(ctx context.Context, path, wantDigest string, wantSize int64, wantVersion string, wantRel uint64, verify Verifier) error {
