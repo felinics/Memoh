@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"unicode/utf8"
 	"uuid"
@@ -45,6 +46,10 @@ type submission struct {
 	// whose workspace access is checked in place of a customer login.
 	managedMember bool
 	requireACP    bool
+	// openingActor is the verified member for provider reads, including
+	// receipt lookups after a concurrent opening wins admission.
+	openingActor uuid.UUID
+	validatedACP bool
 }
 
 // SubmitControl acknowledges the queued intent, not the worker's result.
@@ -77,6 +82,9 @@ func (s *Operator) SubmitControl(ctx context.Context, req op.Submission) (op.Adm
 	// A failed wakeup cannot undo admission. An exact retry can repair the
 	// signal without adding another entry or resolving a different target.
 	admission := op.Admission{ConversationID: conversation.String(), MessageID: id}
+	if cmd.input != nil && req.ExpectedTurnClock == 0 {
+		admission.SessionID = key.SessionID.String()
+	}
 	if !wake {
 		return admission, nil
 	}
@@ -109,16 +117,28 @@ func newSubmission(id string, expected int64, action op.Command) (submission, er
 		if err := cmd.validateInput(); err != nil {
 			return submission{}, err
 		}
-		// Only the caller's selection is stable across retries. The worker
-		// receives the resolved model and predecessor of the first admission.
-		intent, err := json.Marshal(input)
+		intent, err := inputIntent(*input)
 		if err != nil {
 			return submission{}, err
 		}
-		cmd.control.Intent = string(intent)
+		cmd.control.Intent = intent
 		return cmd, nil
 	}
 	return controlSubmission(c, action)
+}
+
+// Only the caller's selection is stable across retries. The worker receives
+// the resolved model and predecessor of the first admission.
+func inputIntent(input op.InputCommand) (string, error) {
+	if len(input.ACPConfigOverrides) != 0 {
+		normalized, err := normalizeSpawnACPOverrides(input.ACPConfigOverrides)
+		if err != nil {
+			return "", err
+		}
+		input.ACPConfigOverrides = normalized
+	}
+	intent, err := json.Marshal(input, json.Deterministic(true))
+	return string(intent), err
 }
 
 func controlSubmission(c store.TurnControl, action op.Command) (submission, error) {
@@ -152,7 +172,7 @@ func (cmd *submission) validateInput() error {
 	if expected == 0 && input.ProviderID.IsZero() {
 		return turncontrol.Invalid("provider_id", apperr.ViolationInvalidFormat, "invalid provider identifier")
 	}
-	if expected != 0 && (!input.ProviderID.IsZero() || input.Model != "" || input.ReasoningEffort != nil ||
+	if expected != 0 && (!input.ProviderID.IsZero() || input.RequireACP || input.Model != "" || input.ReasoningEffort != nil ||
 		input.ServiceTier != nil || input.WorkspaceID != nil || input.WorkingDirectory != nil || len(input.ACPConfigOverrides) > 0) {
 		return turncontrol.Invalid("expected_turn_clock", apperr.ViolationConflict, "initial settings are only accepted on the first input")
 	}
@@ -187,6 +207,9 @@ func (cmd *submission) validateWorkspace() error {
 // PostgreSQL reads and release its connection before committing admission via
 // Redis CAS. The worker reconciles any concurrent turn transition under its PG lock.
 func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd submission) (bool, error) {
+	if cmd.input != nil && cmd.control.ExpectedTurnClock == 0 {
+		cmd.openingActor = actor
+	}
 	state, lookupErr := s.checkAdmission(ctx, key, cmd)
 	if lookupErr != nil {
 		return false, lookupErr
@@ -197,7 +220,7 @@ func (s *Operator) admit(ctx context.Context, key store.TurnKey, actor, conversa
 	if cmd.input == nil || cmd.control.ExpectedTurnClock != 0 {
 		return s.admitExisting(ctx, key, actor, state, cmd)
 	}
-	err := s.admitCreating(ctx, key, actor, conversation, &cmd)
+	err := s.admitCreating(ctx, key, conversation, &cmd)
 	return s.finishAdmission(ctx, key, state.Current, cmd, err)
 }
 
@@ -212,6 +235,23 @@ func (s *Operator) admitExisting(ctx context.Context, key store.TurnKey, actor u
 	return s.finishAdmission(ctx, key, state.Current, cmd, err)
 }
 
+// Bind the verified protocol to the receipt without changing the queue payload
+// or the caller's original intent used to reconcile a concurrent admission.
+func acpOpeningControl(c store.TurnControl) store.TurnControl {
+	c.Intent = "acp:" + c.Intent
+	return c
+}
+
+// Only an exact match may resolve the original conflict. A receipt that
+// expired between the two reads must not authorize a new admission.
+func (s *Operator) checkACPOpening(ctx context.Context, key store.TurnKey, lookup store.TurnControl) (store.AdmissionState, error) {
+	state, err := s.turns.CheckAdmission(ctx, key, acpOpeningControl(lookup))
+	if err == nil && !state.Admitted {
+		return store.AdmissionState{}, store.ErrTurnConflict
+	}
+	return state, err
+}
+
 // An exact receipt can outlive a revert. Check the revision, not whether
 // the form is still pending or the submitted turn is still current.
 func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd submission) (store.AdmissionState, error) {
@@ -222,8 +262,22 @@ func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd su
 		lookup.SessionScoped = true
 	}
 	state, err := s.turns.CheckAdmission(ctx, key, lookup)
+	if errors.Is(err, store.ErrTurnConflict) && cmd.input != nil && lookup.ExpectedTurnClock == 0 {
+		return s.checkACPOpening(ctx, key, lookup)
+	}
 	if err != nil || !state.Admitted {
 		return state, err
+	}
+	// An untagged receipt does not prove ACP. Older admissions also used
+	// this form for ACP providers, so check their immutable protocol.
+	if cmd.input != nil && cmd.input.RequireACP {
+		return state, db.SingleTenantActorRead(ctx, s.pool, key.TenantID, cmd.openingActor, func(ctx context.Context, r db.Reader) error {
+			view, readErr := s.store.GetProvider(ctx, r, key.TenantID, cmd.input.ProviderID)
+			if readErr != nil {
+				return readErr
+			}
+			return requireACPClient(view)
+		})
 	}
 	var revision int64
 	switch {
@@ -243,7 +297,11 @@ func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd su
 
 func (s *Operator) finishAdmission(ctx context.Context, key store.TurnKey, owner string, cmd submission, readErr error) (bool, error) {
 	if readErr == nil {
-		wake, admitErr := s.turns.AdmitControl(ctx, key, owner, cmd.control)
+		control := cmd.control
+		if cmd.validatedACP {
+			control = acpOpeningControl(control)
+		}
+		wake, admitErr := s.turns.AdmitControl(ctx, key, owner, control)
 		if admitErr == nil {
 			return wake, nil
 		}
@@ -260,7 +318,8 @@ func (s *Operator) finishAdmission(ctx context.Context, key store.TurnKey, owner
 	return false, readErr
 }
 
-func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, conversation uuid.UUID, cmd *submission) error {
+func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, conversation uuid.UUID, cmd *submission) error {
+	actor := cmd.openingActor
 	var adm store.SessionCreationAdmission
 	if err := db.SingleTenantActorRead(ctx, s.pool, key.TenantID, actor, func(rCtx context.Context, r db.Reader) error {
 		var readErr error
@@ -292,7 +351,7 @@ func (s *Operator) admitCreating(ctx context.Context, key store.TurnKey, actor, 
 
 func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversation uuid.UUID, cmd *submission) error {
 	input := cmd.input
-	model, err := resolveFirstSpawnModel(view, input, cmd.requireACP)
+	model, err := resolveFirstSpawnModel(view, input, input.RequireACP || cmd.requireACP)
 	if err != nil {
 		return err
 	}
@@ -317,6 +376,7 @@ func (s *Operator) prepareFirstFromView(view store.ProviderView, actor, conversa
 	if err = turncontrol.ValidateModelSettings(settings, spec); err != nil {
 		return err
 	}
+	cmd.validatedACP = settings.Protocol == llm.ProtocolACP
 	return cmd.encodeInput(turncontrol.Input{
 		Text:         input.Text,
 		Attachments:  input.Attachments,

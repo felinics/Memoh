@@ -60,6 +60,8 @@ type ExitError struct {
 	Code int
 	// Err is the underlying error.
 	Err error
+	// Hint provides recovery guidance independent of the server's message.
+	Hint string
 }
 
 // Error implements error.

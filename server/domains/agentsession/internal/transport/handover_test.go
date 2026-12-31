@@ -129,11 +129,11 @@ func (o *chatObserver) Observe(_ context.Context, _ string, emit func(op.Observa
 func TestSubmitControlAdmitsChatInput(t *testing.T) {
 	t.Parallel()
 	ac := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), public.PermChatUse)
-	svc := &chatOperator{admission: op.Admission{ConversationID: uuid.NewV7().String(), MessageID: uuid.NewV7().String()}}
+	svc := &chatOperator{admission: op.Admission{ConversationID: uuid.NewV7().String(), SessionID: public.NewSessionID().String(), MessageID: uuid.NewV7().String()}}
 	id := llm.NewProviderID()
 	workspaceID := workspace.NewWorkspaceID().String()
 	input := &agentsessionv1.ChatInput{
-		Text: "first", ProviderId: id.String(), Model: "selected", ReasoningEffort: new("high"), ServiceTier: new("priority"),
+		Text: "first", ProviderId: id.String(), RequireAcp: true, Model: "selected", ReasoningEffort: new("high"), ServiceTier: new("priority"),
 		WorkspaceId: &workspaceID, WorkingDirectory: new("./project"),
 	}
 	req := &agentsessionv1.SubmitControlRequest{
@@ -143,7 +143,8 @@ func TestSubmitControlAdmitsChatInput(t *testing.T) {
 	h := NewChatHandler(svc)
 	ctx := authctx.WithContext(t.Context(), ac)
 	resp, err := h.SubmitControl(ctx, req)
-	if err != nil || resp.GetConversationId() != svc.admission.ConversationID || resp.GetMessageId() != svc.admission.MessageID {
+	if err != nil || resp.GetConversationId() != svc.admission.ConversationID || resp.GetMessageId() != svc.admission.MessageID ||
+		resp.GetSessionId() != svc.admission.SessionID {
 		t.Fatalf("admission: %v, %v", resp, err)
 	}
 	got := svc.submitted
@@ -151,7 +152,7 @@ func TestSubmitControlAdmitsChatInput(t *testing.T) {
 		t.Fatalf("submission: %+v", got)
 	}
 	cmd, ok := got.Action.(*op.InputCommand)
-	if !ok || cmd.Text != "first" || cmd.ProviderID != id || cmd.Model != "selected" ||
+	if !ok || cmd.Text != "first" || cmd.ProviderID != id || !cmd.RequireACP || cmd.Model != "selected" ||
 		cmd.ReasoningEffort == nil || *cmd.ReasoningEffort != llm.ReasoningEffortHigh ||
 		cmd.ServiceTier == nil || *cmd.ServiceTier != llm.ServiceTierPriority {
 		t.Fatalf("initial input: %+v", got.Action)

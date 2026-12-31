@@ -118,6 +118,7 @@ func (h *ChatHandler) SubmitControl(
 	})
 	if err == nil {
 		return &agentsessionv1.SubmitControlResponse{
+			SessionId:      admission.SessionID,
 			ConversationId: admission.ConversationID, MessageId: admission.MessageID,
 			Receipt: toControlReceipt(admission.Receipt),
 		}, nil
@@ -192,7 +193,7 @@ func chatInputCommand(input *agentsessionv1.ChatInput) (sessionoperator.Command,
 	}
 	cmd := &sessionoperator.InputCommand{
 		Text: input.GetText(), Attachments: fromChatAttachments(input.GetAttachments()),
-		ProviderID: id, Model: input.GetModel(),
+		ProviderID: id, RequireACP: input.GetRequireAcp(), Model: input.GetModel(),
 		WorkspaceID: input.WorkspaceId, WorkingDirectory: input.WorkingDirectory,
 		ACPConfigOverrides: maps.Clone(input.GetAcpConfigOverrides()),
 	}

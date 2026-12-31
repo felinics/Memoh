@@ -261,6 +261,9 @@ func NewErrorReport(err error, meta ResponseMeta) ErrorReport {
 		RequestID: meta.RequestID,
 		TraceID:   meta.TraceID,
 	}
+	if ee, ok := errors.AsType[*ExitError](err); ok {
+		rep.Hint = ee.Hint
+	}
 	if ue, ok := errors.AsType[*UsageError](err); ok {
 		rep.Code = errCodeUsage
 		rep.Hint = ue.Hint

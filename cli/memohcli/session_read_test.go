@@ -1,32 +1,20 @@
 package memohcli_test
 
 import (
-	"bytes"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
-	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
-	"github.com/felinics/memoh/v2/cli/memohcli"
 )
 
 const readID = "0197a3a0-7c1e-7a53-9d5e-3f1f5a6b7c8d"
 
-type readServer struct {
-	agentsessionv1connect.UnimplementedAgentObservationServiceHandler
-	received chan proto.Message
-}
-
-func (s readServer) ListConversations(_ context.Context, req *pb.ListConversationsRequest) (*pb.ListConversationsResponse, error) {
+func (s sessionServer) ListConversations(_ context.Context, req *pb.ListConversationsRequest) (*pb.ListConversationsResponse, error) {
 	s.received <- req
 	res := &pb.ListConversationsResponse{Items: []*pb.ConversationSummary{{ConversationId: "page-" + req.GetPageToken()}}}
 	if req.GetPageToken() == "" {
@@ -35,58 +23,19 @@ func (s readServer) ListConversations(_ context.Context, req *pb.ListConversatio
 	return res, nil
 }
 
-func (s readServer) GetConversationState(_ context.Context, req *pb.GetConversationStateRequest) (*pb.GetConversationStateResponse, error) {
-	s.received <- req
-	return &pb.GetConversationStateResponse{State: &pb.ConversationState{
-		ConversationId: req.GetConversationId(), Stage: "await_pending", Phase: "parked",
-		Settings: &pb.ObservedSettings{Model: "model-a"},
-	}}, nil
-}
-
-func (s readServer) GetConversationHistory(_ context.Context, req *pb.GetConversationHistoryRequest) (*pb.GetConversationHistoryResponse, error) {
+func (s sessionServer) GetConversationHistory(_ context.Context, req *pb.GetConversationHistoryRequest) (*pb.GetConversationHistoryResponse, error) {
 	s.received <- req
 	return &pb.GetConversationHistoryResponse{}, nil
 }
 
-func (s readServer) CountConversationHistory(_ context.Context, req *pb.CountConversationHistoryRequest) (*pb.CountConversationHistoryResponse, error) {
+func (s sessionServer) CountConversationHistory(_ context.Context, req *pb.CountConversationHistoryRequest) (*pb.CountConversationHistoryResponse, error) {
 	s.received <- req
 	return &pb.CountConversationHistoryResponse{Count: 7}, nil
 }
 
-// newReadCLI runs one command line and returns its exit code, both outputs and the requests it sent.
-func newReadCLI(t *testing.T) func(line string) (int, string, string, []proto.Message) {
-	t.Helper()
-	server := readServer{received: make(chan proto.Message, 4)}
-	cs := connect.NewServer()
-	agentsessionv1connect.RegisterAgentObservationServiceHandler(cs, server)
-	mux := http.NewServeMux()
-	connecthttp.Mount(mux, cs)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	dir := t.TempDir()
-	base := []string{"--server", srv.URL, "--token", "mc_pat_test", "--team", "tnt_1", "--output", "table"}
-	return func(line string) (int, string, string, []proto.Message) {
-		app := memohcli.NewApp()
-		var out, diag bytes.Buffer
-		app.Stdout, app.Stderr = &out, &diag
-		app.Getenv = func(key string) string {
-			if key == "XDG_CONFIG_HOME" {
-				return dir
-			}
-			return ""
-		}
-		code := app.Run(t.Context(), slices.Concat(base, strings.Split(line, " ")))
-		var reqs []proto.Message
-		for len(server.received) > 0 {
-			reqs = append(reqs, <-server.received)
-		}
-		return code, out.String(), diag.String(), reqs
-	}
-}
-
 func TestSessionReadCommands(t *testing.T) {
 	t.Parallel()
-	run := newReadCLI(t)
+	run := newSessionCLI(t, "--output", "table")
 	state := &pb.GetConversationStateRequest{ConversationId: readID}
 	children := &pb.ListConversationsRequest{ParentConversationId: new(readID)}
 	rng := &pb.ConversationRange{
@@ -130,7 +79,7 @@ func TestSessionReadCommands(t *testing.T) {
 
 func TestSessionReadCommandsRejectInvalidTargets(t *testing.T) {
 	t.Parallel()
-	run := newReadCLI(t)
+	run := newSessionCLI(t, "--output", "table")
 	reject := func(line string) {
 		if code, out, diag, got := run(line); code != clikit.ExitUsage || len(got) != 0 {
 			t.Errorf("%q: exit %d, sent %v\nstdout=%s\nstderr=%s", line, code, got, out, diag)

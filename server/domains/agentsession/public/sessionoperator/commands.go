@@ -28,6 +28,8 @@ type Admission struct {
 	Receipt *ControlReceipt
 	// ConversationID identifies the conversation in the original customer scope.
 	ConversationID string
+	// SessionID is the session selected by the server for an opening input.
+	SessionID string
 	// MessageID identifies the accepted command for WatchTurn.
 	MessageID string
 }
@@ -101,6 +103,9 @@ type InputCommand struct {
 	Attachments []Attachment
 	// ProviderID is required on creation and must be zero on subsequent turns.
 	ProviderID llm.ProviderID
+	// RequireACP checks the provider's immutable protocol on creation and
+	// replay. Both selectors identify the same opening for an ACP provider.
+	RequireACP bool `json:"-"`
 	// Model selects an initial catalog entry. Empty uses the provider default.
 	Model string
 	// ReasoningEffort optionally selects an initial reasoning level.

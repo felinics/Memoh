@@ -982,8 +982,10 @@ type SubmitControlResponse struct {
 	ConversationId string                 `protobuf:"bytes,1,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
 	MessageId      string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	Receipt        *ControlReceipt        `protobuf:"bytes,3,opt,name=receipt,proto3" json:"receipt,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The session ID assigned to an accepted opening input.
+	SessionId     string `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SubmitControlResponse) Reset() {
@@ -1035,6 +1037,13 @@ func (x *SubmitControlResponse) GetReceipt() *ControlReceipt {
 		return x.Receipt
 	}
 	return nil
+}
+
+func (x *SubmitControlResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
 }
 
 // The original revision identifies the command even after a later revert.
@@ -1526,8 +1535,10 @@ type ChatInput struct {
 	Attachments []*ChatAttachment `protobuf:"bytes,8,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	// Optional ACP peer configuration option overrides for the first input of an ACP conversation.
 	AcpConfigOverrides map[string]string `protobuf:"bytes,9,rep,name=acp_config_overrides,json=acpConfigOverrides,proto3" json:"acp_config_overrides,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// On the first input only, require the selected provider to use ACP, including on retries.
+	RequireAcp    bool `protobuf:"varint,10,opt,name=require_acp,json=requireAcp,proto3" json:"require_acp,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatInput) Reset() {
@@ -1621,6 +1632,13 @@ func (x *ChatInput) GetAcpConfigOverrides() map[string]string {
 		return x.AcpConfigOverrides
 	}
 	return nil
+}
+
+func (x *ChatInput) GetRequireAcp() bool {
+	if x != nil {
+		return x.RequireAcp
+	}
+	return false
 }
 
 type ChatResume struct {
@@ -4939,12 +4957,14 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x1aa\n" +
 	"\fAnswersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12;\n" +
-	"\x05value\x18\x02 \x01(\v2%.memoh.agentsession.v1.QuestionAnswerR\x05value:\x028\x01\"\xa0\x01\n" +
+	"\x05value\x18\x02 \x01(\v2%.memoh.agentsession.v1.QuestionAnswerR\x05value:\x028\x01\"\xbf\x01\n" +
 	"\x15SubmitControlResponse\x12'\n" +
 	"\x0fconversation_id\x18\x01 \x01(\tR\x0econversationId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12?\n" +
-	"\areceipt\x18\x03 \x01(\v2%.memoh.agentsession.v1.ControlReceiptR\areceipt\"\xa0\x05\n" +
+	"\areceipt\x18\x03 \x01(\v2%.memoh.agentsession.v1.ControlReceiptR\areceipt\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x04 \x01(\tR\tsessionId\"\xa0\x05\n" +
 	"\x0eControlReceipt\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x12\n" +
@@ -4992,7 +5012,7 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\x15GetAttachmentResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1b\n" +
 	"\tmime_type\x18\x02 \x01(\tR\bmimeType\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"\xd1\x04\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"\xf2\x04\n" +
 	"\tChatInput\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1f\n" +
 	"\vprovider_id\x18\x02 \x01(\tR\n" +
@@ -5003,7 +5023,10 @@ const file_memoh_agentsession_v1_chat_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x06 \x01(\tH\x02R\vworkspaceId\x88\x01\x01\x120\n" +
 	"\x11working_directory\x18\a \x01(\tH\x03R\x10workingDirectory\x88\x01\x01\x12G\n" +
 	"\vattachments\x18\b \x03(\v2%.memoh.agentsession.v1.ChatAttachmentR\vattachments\x12j\n" +
-	"\x14acp_config_overrides\x18\t \x03(\v28.memoh.agentsession.v1.ChatInput.AcpConfigOverridesEntryR\x12acpConfigOverrides\x1aE\n" +
+	"\x14acp_config_overrides\x18\t \x03(\v28.memoh.agentsession.v1.ChatInput.AcpConfigOverridesEntryR\x12acpConfigOverrides\x12\x1f\n" +
+	"\vrequire_acp\x18\n" +
+	" \x01(\bR\n" +
+	"requireAcp\x1aE\n" +
 	"\x17AcpConfigOverridesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x13\n" +

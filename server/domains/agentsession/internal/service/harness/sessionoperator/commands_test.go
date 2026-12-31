@@ -199,6 +199,156 @@ func TestPendingOpeningRejectsPATCancellation(t *testing.T) {
 	}
 }
 
+func TestOpeningIntentBindsNormalizedSettings(t *testing.T) {
+	t.Parallel()
+	const paddedKey = " mode "
+	msg := uuid.NewV7().String()
+	intent := func(input op.InputCommand) string {
+		t.Helper()
+		cmd, err := newSubmission(msg, 0, &input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd.control.Intent
+	}
+	input := op.InputCommand{
+		Text: "start", ProviderID: llm.NewProviderID(),
+		ACPConfigOverrides: map[string]string{paddedKey: " plan ", "model": "m"},
+	}
+	first := intent(input)
+	if input.ACPConfigOverrides[paddedKey] != " plan " {
+		t.Fatal("normalization modified the caller's overrides")
+	}
+	input.ACPConfigOverrides = map[string]string{"model": "m", "mode": "plan"}
+	want, err := json.Marshal(input, json.Deterministic(true))
+	if err != nil || first != string(want) || intent(input) != first {
+		t.Fatalf("normalized retry changed intent: %s vs %s, %v", first, want, err)
+	}
+	for _, change := range []func(*op.InputCommand){
+		func(r *op.InputCommand) { r.Text = "changed" },
+		func(r *op.InputCommand) { r.Model = "m" },
+		func(r *op.InputCommand) { r.ACPConfigOverrides = map[string]string{"model": "m", "mode": "edit"} },
+	} {
+		next := input
+		change(&next)
+		if intent(next) == first {
+			t.Fatalf("different opening reused a receipt: %+v", next)
+		}
+	}
+	input.ACPConfigOverrides[paddedKey] = "edit"
+	_, err = newSubmission(msg, 0, &input)
+	_ = apperrtest.RequireViolation(t, err, "acp_config_overrides", apperr.ViolationConflict)
+}
+
+func TestACPOpeningRequiresMatchingProtocol(t *testing.T) {
+	t.Parallel()
+	http := httpProvider()
+	acp := acpProvider(t, workspace.NewWorkspaceID())
+	for _, provider := range []store.ProviderRecord{http, acp} {
+		input := &op.InputCommand{Text: "start", ProviderID: provider.ID, RequireACP: true}
+		cmd, err := newSubmission(uuid.NewV7().String(), 0, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := *input
+		plain.RequireACP = false
+		byProvider, err := newSubmission(cmd.control.MessageID, 0, &plain)
+		if err != nil || byProvider.control.Intent != cmd.control.Intent {
+			t.Fatalf("selector changed receipt identity: %v", err)
+		}
+		view := store.ProviderView{
+			ID: provider.ID, Protocol: provider.Protocol, ConfigJSON: provider.ConfigJSON, ModelsJSON: provider.ModelsJSON, Enabled: true,
+		}
+		err = new(Operator).prepareFirstFromView(view, uuid.NewV7(), uuid.NewV7(), &cmd)
+		if provider.Protocol == llm.ProtocolACP {
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+		}
+		if cmd.validatedACP != (provider.Protocol == llm.ProtocolACP) {
+			t.Fatalf("wrong protocol evidence for %s: %t", provider.Protocol, cmd.validatedACP)
+		}
+	}
+	_, err := newSubmission(uuid.NewV7().String(), 1, &op.InputCommand{Text: "follow-up", RequireACP: true})
+	_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+}
+
+func TestCustomerACPOpeningReplay(t *testing.T) {
+	t.Parallel()
+	m := newManagedTerminal(t)
+	http := m.save(m.tenant, m.member, httpProvider())
+	acp := m.save(m.tenant, m.member, acpProvider(t, m.home))
+	ctx := customerContext(t.Context(), m.tenant, m.member)
+	for _, provider := range []store.ProviderRecord{http, acp} {
+		msg := uuid.NewV7().String()
+		input := &op.InputCommand{Text: "start", ProviderID: provider.ID, RequireACP: true}
+		req := op.Submission{
+			TenantID: m.tenant, ActorID: m.member, ConversationID: op.OpeningConversationID(msg).String(),
+			MessageID: msg, Action: input,
+		}
+		reject := func() {
+			t.Helper()
+			before := m.wakes
+			got, err := m.svc.SubmitControl(ctx, req)
+			_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+			if got != (op.Admission{}) || m.wakes != before {
+				t.Fatalf("non-ACP opening accepted: %+v, wakes=%d", got, m.wakes-before)
+			}
+		}
+		if provider.Protocol != llm.ProtocolACP {
+			reject()
+		}
+		// Both calls miss the receipt. The provider selector wins admission
+		// while the stricter request is still reading the initial settings.
+		key := store.TurnKey{TenantID: m.tenant, SessionID: m.sessionID(req.ConversationID)}
+		strict := *input
+		concurrent, err := newSubmission(msg, 0, &strict)
+		if err != nil {
+			t.Fatal(err)
+		}
+		concurrent.openingActor = m.member
+		state, err := m.svc.checkAdmission(ctx, key, concurrent)
+		if err != nil || state.Admitted {
+			t.Fatalf("unexpected initial receipt: %+v, %v", state, err)
+		}
+		input.RequireACP = false
+		first, err := m.svc.SubmitControl(ctx, req)
+		if err != nil || first.MessageID != msg {
+			t.Fatalf("provider opening: %+v, %v", first, err)
+		}
+		wake, err := m.svc.finishAdmission(ctx, key, state.Current, concurrent, store.ErrTurnConflict)
+		if provider.Protocol != llm.ProtocolACP {
+			_ = apperrtest.RequireCode(t, err, public.CodeInvalidInput)
+			if wake {
+				t.Fatal("concurrent non-ACP replay requested a wakeup")
+			}
+		} else if err != nil || !wake {
+			t.Fatalf("concurrent ACP replay: wake=%t, %v", wake, err)
+		}
+		input.RequireACP = true
+		if provider.Protocol != llm.ProtocolACP {
+			reject()
+		} else if replay, retryErr := m.svc.SubmitControl(ctx, req); retryErr != nil || replay != first {
+			t.Fatalf("private ACP replay: %+v, %v", replay, retryErr)
+		}
+		input.RequireACP = false
+		if replay, retryErr := m.svc.SubmitControl(ctx, req); retryErr != nil || replay != first {
+			t.Fatalf("original receipt changed: %+v, %v", replay, retryErr)
+		}
+		m.consumeOpening(msg)
+		before := m.wakes
+		input.RequireACP = true
+		if provider.Protocol != llm.ProtocolACP {
+			reject()
+		} else if replay, retryErr := m.svc.SubmitControl(ctx, req); retryErr != nil || replay != first || m.wakes != before {
+			t.Fatalf("consumed ACP replay: %+v, %v, wakes=%d", replay, retryErr, m.wakes-before)
+		}
+	}
+	m.requireChecks("private ACP opening", "customer:"+m.home.String())
+}
+
 func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	t.Parallel()
 	turns := store.NewTurnStore(redistest.Connect(t).NewClient(t))
@@ -232,7 +382,7 @@ func TestRetryUsesOriginalInputBeforeResolvingTarget(t *testing.T) {
 	if _, err = turns.AdmitControl(ctx, key, "", first.control); err != nil {
 		t.Fatal(err)
 	}
-	want := op.Admission{ConversationID: req.ConversationID, MessageID: id}
+	want := op.Admission{ConversationID: req.ConversationID, SessionID: key.SessionID.String(), MessageID: id}
 	if got, wakeFailure := svc.SubmitControl(ctx, req); !errors.Is(wakeFailure, wakeErr) || got != want || wakes != 1 {
 		t.Fatalf("queued input lost its receipt after failed wake: %+v, %v, wakes=%d", got, wakeFailure, wakes)
 	}

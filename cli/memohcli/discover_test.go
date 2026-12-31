@@ -333,6 +333,8 @@ func TestDiscoveryMemberVsAdminProfilesAndTenantSwitching(t *testing.T) {
 		"memoh agent read --agent ID",
 		"memoh agent sql (--query SQL | --file PATH | --schema)",
 		"memoh session sql (--query SQL | --file PATH | --schema)",
+		"memoh session new (--provider ID | --acp-client ID)",
+		"memoh session stop <uuid>",
 		"memoh provider list",
 	} {
 		if !strings.Contains(memberRoot, want) {
@@ -364,7 +366,8 @@ func TestDiscoveryMemberVsAdminProfilesAndTenantSwitching(t *testing.T) {
 	if code := app.Run(t.Context(), []string{"--profile", "member", "--team", iampub.FormatTenantID(tenantB), "--help"}); code != clikit.ExitOK {
 		t.Fatalf("member tenant B help exit=%d stderr=%s", code, stderr.String())
 	}
-	if strings.Contains(stdout.String(), "memoh agent read") || !strings.Contains(stdout.String(), "memoh team get") {
+	if strings.Contains(stdout.String(), "memoh agent read") || strings.Contains(stdout.String(), "memoh session ") ||
+		!strings.Contains(stdout.String(), "memoh team get") {
 		t.Fatalf("tenant B help did not reflect narrowed tenant permissions:\n%s", stdout.String())
 	}
 

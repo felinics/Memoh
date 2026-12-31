@@ -868,46 +868,51 @@ func stopCommand(rt *runtime.Runtime) *clikit.Command {
 		},
 		Annotations: clikit.Annotations{RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			rpc, err := rt.RPC(ctx, inv, true)
-			if err != nil {
-				return err
-			}
-			convID := inv.String(flagAgent)
 			req := &agentsessionv1.StopTurnRequest{
-				ConversationId: convID,
+				ConversationId: inv.String(flagAgent),
 				MessageId:      strings.TrimSpace(inv.String(flagMessageID)),
 			}
 			if inv.FlagSet("failure-message") {
 				v := inv.String("failure-message")
 				req.FailureMessage = &v
 			}
-			if req.GetMessageId() == "" {
-				stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
-					ConversationId: convID,
-				})
-				if stErr != nil {
-					return stErr
-				}
-				st := stRes.GetState()
-				if st.GetActiveMessageId() != "" {
-					req.MessageId = st.GetActiveMessageId()
-				} else {
-					req.TargetTurn = &agentsessionv1.SessionTurnTarget{
-						RevertClock: st.GetRevertClock(),
-						TurnClock:   st.GetTurnClock(),
-					}
-				}
-			}
-			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
-			if err != nil {
-				return err
-			}
-			return inv.Print(clikit.Result{
-				Data: res,
-				View: clikit.Message("Stop requested for conversation " + convID),
-			})
+			return stopTurn(ctx, rt, inv, req)
 		},
 	}
+}
+
+// stopTurn sends req once. Without a message ID it targets the turn observed
+// now, so a turn that starts later is never stopped.
+func stopTurn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, req *agentsessionv1.StopTurnRequest) error {
+	rpc, err := rt.RPC(ctx, inv, true)
+	if err != nil {
+		return err
+	}
+	if req.GetMessageId() == "" {
+		stRes, stErr := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn()).GetConversationState(ctx, &agentsessionv1.GetConversationStateRequest{
+			ConversationId: req.GetConversationId(),
+		})
+		if stErr != nil {
+			return stErr
+		}
+		st := stRes.GetState()
+		if st.GetActiveMessageId() != "" {
+			req.MessageId = st.GetActiveMessageId()
+		} else {
+			req.TargetTurn = &agentsessionv1.SessionTurnTarget{
+				RevertClock: st.GetRevertClock(),
+				TurnClock:   st.GetTurnClock(),
+			}
+		}
+	}
+	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
+	if err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Message("Stop requested for conversation " + req.GetConversationId()),
+	})
 }
 
 func compactCommand(rt *runtime.Runtime) *clikit.Command {

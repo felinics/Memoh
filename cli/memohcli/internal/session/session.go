@@ -3,19 +3,26 @@ package session
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"uuid"
+
+	"connectrpc.com/connect/v2"
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/agent"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
+	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 )
 
 const (
 	maxFileInputBytes = 256 << 10
+	commandNew        = "new"
+	flagACPClient     = "acp-client"
 	flagAgent         = "agent"
+	flagMessageID     = "message-id"
 	flagParent        = "parent"
 	descConversation  = "Conversation UUID"
 	fieldConversation = "conversation_id"
@@ -43,6 +50,8 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		),
 		agent.NewSQLCommand(rt),
 		spawnCommand(rt),
+		newCommand(rt),
+		agent.SessionStopCommand(rt),
 		renameCommand(rt),
 		archiveCommand(rt, "archive", "Archive a conversation", true),
 		archiveCommand(rt, "unarchive", "Restore an archived conversation", false),
@@ -162,9 +171,9 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Start a new conversation session",
 		Flags: []clikit.FlagSpec{
 			{Name: flagAgent, Short: "a", Type: clikit.FlagString, Description: "Conversation UUID (auto-generated UUIDv7 when omitted)"},
-			{Name: "message-id", Type: clikit.FlagString, Description: "Idempotent message UUID (auto-generated UUIDv7 when omitted)"},
+			{Name: flagMessageID, Type: clikit.FlagString, Description: "Idempotent message UUID (auto-generated UUIDv7 when omitted)"},
 			{Name: "provider", Type: clikit.FlagString, Description: "LLM provider ID (llmp_...)"},
-			{Name: "acp-client", Type: clikit.FlagString, Description: "ACP client provider ID (llmp_...)"},
+			{Name: flagACPClient, Type: clikit.FlagString, Description: "ACP client provider ID (llmp_...)"},
 			{Name: "model", Type: clikit.FlagString, Description: "Model identifier"},
 			{Name: "acp-config", Type: clikit.FlagStringList, Description: "ACP config option override as KEY=VALUE (repeatable)"},
 			{Name: "reasoning-effort", Type: clikit.FlagString, Description: "Reasoning effort level"},
@@ -181,18 +190,72 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 	}
 }
 
-func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
-	text, err := readMessageInput(inv, true)
-	if err != nil {
+// newCommand derives the conversation from the opening message alone.
+func newCommand(rt *runtime.Runtime) *clikit.Command {
+	cmd := spawnCommand(rt)
+	cmd.Name = commandNew
+	cmd.Short = "Start a new independent conversation"
+	cmd.Flags = slices.DeleteFunc(cmd.Flags, func(f clikit.FlagSpec) bool { return f.Name == flagAgent })
+	for i := range cmd.Flags {
+		switch cmd.Flags[i].Name {
+		case flagMessageID:
+			cmd.Flags[i].Description = "Opening message UUID. Reuse it with the same input to retry, or omit for a fresh UUIDv7"
+		case flagACPClient:
+			cmd.Flags[i].Description = "Require an ACP provider (llmp_...), including on retries"
+		}
+	}
+	return cmd
+}
+
+func writeUUID(inv *clikit.Invocation, flag string) (string, error) {
+	if !inv.FlagSet(flag) {
+		return uuid.NewV7().String(), nil
+	}
+	id, err := uuid.Parse(strings.TrimSpace(inv.String(flag)))
+	if err != nil || id == uuid.Nil() {
+		return "", clikit.Usagef("--%s requires a nonzero UUID", flag)
+	}
+	return id.String(), nil
+}
+
+// Include only validated identities from the submitted request. A lost reply
+// cannot tell the caller whether another submission would duplicate the work.
+func writeReceiptError(err error, ids string) error {
+	switch code := clikit.ExitCode(err); code {
+	case clikit.ExitUnavailable, clikit.ExitTempFail, clikit.ExitFailure:
+		return &clikit.ExitError{Code: code, Err: err, Hint: "Check the outcome before retrying (" + ids + ")."}
+	default:
 		return err
+	}
+}
+
+func openingIDs(inv *clikit.Invocation) (string, string, error) {
+	if inv.Command.Name == commandNew {
+		msgID, err := writeUUID(inv, flagMessageID)
+		if err != nil {
+			return "", "", err
+		}
+		return op.OpeningConversationID(msgID).String(), msgID, nil
 	}
 	convID := strings.TrimSpace(inv.String(flagAgent))
 	if convID == "" {
 		convID = uuid.NewV7().String()
 	}
-	msgID := strings.TrimSpace(inv.String("message-id"))
+	msgID := strings.TrimSpace(inv.String(flagMessageID))
 	if msgID == "" {
 		msgID = uuid.NewV7().String()
+	}
+	return convID, msgID, nil
+}
+
+func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	text, err := readMessageInput(inv, true)
+	if err != nil {
+		return err
+	}
+	convID, msgID, err := openingIDs(inv)
+	if err != nil {
+		return err
 	}
 	rpc, err := rt.RPC(ctx, inv, true)
 	if err != nil {
@@ -208,21 +271,37 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 		ExpectedTurnClock: 0,
 		Action:            &agentsessionv1.SubmitControlRequest_Input{Input: input},
 	})
-	if err != nil {
-		return err
+	if inv.Command.Name == "spawn" {
+		if err != nil {
+			return err
+		}
+		// Keep the two-field receipt used by existing scripts.
+		res.SessionId = ""
+	} else {
+		if err == nil && (res.GetConversationId() != convID || res.GetMessageId() != msgID) {
+			err = connect.NewError(connect.CodeDataLoss, "session creation outcome unknown because the receipt IDs do not match the request")
+		}
+		if err != nil {
+			return writeReceiptError(err, "conversation_id="+convID+", message_id="+msgID)
+		}
 	}
-	return inv.Print(clikit.Result{
-		Data: res,
-		View: clikit.Fields{
-			{Key: fieldConversation, Value: res.GetConversationId()},
-			{Key: "message_id", Value: res.GetMessageId()},
-		},
-	})
+	fields := clikit.Fields{
+		{Key: fieldConversation, Value: res.GetConversationId()},
+		{Key: "message_id", Value: res.GetMessageId()},
+	}
+	if res.GetSessionId() != "" {
+		fields = append(fields, clikit.Field{Key: "session_id", Value: res.GetSessionId()})
+	}
+	return inv.Print(clikit.Result{Data: res, View: fields})
 }
 
 func buildSpawnInput(inv *clikit.Invocation, text string) (*agentsessionv1.ChatInput, error) {
 	providerID := strings.TrimSpace(inv.String("provider"))
-	acpClientID := strings.TrimSpace(inv.String("acp-client"))
+	acpClientID := strings.TrimSpace(inv.String(flagACPClient))
+	requireACP := inv.Command.Name == commandNew && inv.FlagSet(flagACPClient)
+	if requireACP && acpClientID == "" {
+		return nil, clikit.Usagef("--acp-client requires a provider ID")
+	}
 	if providerID != "" && acpClientID != "" {
 		return nil, clikit.Usagef("--provider and --acp-client cannot be combined")
 	}
@@ -239,6 +318,7 @@ func buildSpawnInput(inv *clikit.Invocation, text string) (*agentsessionv1.ChatI
 	input := &agentsessionv1.ChatInput{
 		Text:               text,
 		ProviderId:         providerID,
+		RequireAcp:         requireACP,
 		Model:              strings.TrimSpace(inv.String("model")),
 		AcpConfigOverrides: overrides,
 	}

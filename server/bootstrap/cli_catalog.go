@@ -250,6 +250,25 @@ var (
 			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
 		},
 		{
+			path:       []string{cliGroupSession, "new"},
+			group:      cliGroupSession,
+			summary:    "Start a new independent conversation",
+			forms:      []string{"memoh session new (--provider ID | --acp-client ID) (--message TEXT | --file PATH) [--message-id UUID] [--model MODEL] [--acp-config KEY=VALUE]... [--reasoning-effort LEVEL] [--service-tier TIER] [--workspace ID] [--workdir DIR]"},
+			detail:     "Reuse the opening message UUID and the same input to retry. Require an ACP provider with --acp-client, including on retries.",
+			procedures: []string{agentsessionv1connect.AgentChatServiceSubmitControlProcedure},
+		},
+		{
+			path:    []string{cliGroupSession, "stop"},
+			group:   cliGroupSession,
+			summary: "Request cancellation of a conversation's current turn",
+			forms:   []string{"memoh session stop <uuid>"},
+			detail:  "Targets the observed turn only. Check session status to confirm the result.",
+			procedures: []string{
+				agentsessionv1connect.AgentObservationServiceGetConversationStateProcedure,
+				agentsessionv1connect.AgentChatServiceStopTurnProcedure,
+			},
+		},
+		{
 			path:       []string{cliGroupSession, subCmdRename},
 			group:      cliGroupSession,
 			summary:    "Rename a conversation",

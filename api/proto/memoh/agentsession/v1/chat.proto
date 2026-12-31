@@ -99,6 +99,8 @@ message SubmitControlResponse {
   string conversation_id = 1;
   string message_id = 2;
   ControlReceipt receipt = 3;
+  // The session ID assigned to an accepted opening input.
+  string session_id = 4;
 }
 
 // The original revision identifies the command even after a later revert.
@@ -174,6 +176,8 @@ message ChatInput {
   repeated ChatAttachment attachments = 8;
   // Optional ACP peer configuration option overrides for the first input of an ACP conversation.
   map<string, string> acp_config_overrides = 9;
+  // On the first input only, require the selected provider to use ACP, including on retries.
+  bool require_acp = 10;
 }
 
 message ChatResume {}
