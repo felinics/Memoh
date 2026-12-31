@@ -59,7 +59,8 @@ run = "node .mise/lib/workspace-client.mjs"
 
 [tasks."up:all"]
 description = "Start local infra, seed fixtures, Air backend, and customer Web Portal (:3000)"
-run = "WEB=1 mise run up"
+env = { WEB = "1" }
+run = "mise run up"
 
 [tasks."redis:cli"]
 description = "Open interactive redis-cli against local Redis 8"
@@ -67,12 +68,13 @@ run = "docker compose -f deploy/dev/compose.yaml exec redis redis-cli"
 
 [tasks."build:memoh"]
 description = "Build the unified native memoh client binary"
-run = "go build -o ./bin/memoh ./cli/memoh"
+run = "go build -o ./bin/ ./cli/memoh"
 
 [tasks.memoh]
 description = "Run the unified customer CLI"
 depends = ["build:memoh"]
 run = "./bin/memoh"
+run_windows = "bin\\memoh.exe"
 
 [tasks."bench:smoke"]
 description = "Run self-contained embedded OSS open-loop smoke benchmark (S1/S4/S5 on real Docker PG18 fsync=on)"

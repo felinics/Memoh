@@ -161,3 +161,42 @@ test("migration:squawk lints only the Up section and keeps line numbers", posixO
   const res = await task("migration/squawk.mjs", [cwd], { PATH });
   assert.deepEqual([res.code, res.stdout], [1, "--no-assume-in-transaction\n\n\nSELECT 1;\n\n\n"]);
 });
+
+test("worktree:env keeps its slot on a rerun and SLOT selects another", async (t) => {
+  const cwd = tempDir(t);
+  const generate = async (slot) => {
+    const res = await task("worktree/env.mjs", [], { SLOT: slot }, cwd);
+    return { code: res.code, text: readFileSync(join(cwd, ".worktree.env"), "utf8") };
+  };
+  const first = await generate("");
+  assert.match(first.text, /^COMPOSE_PROJECT_NAME=memoh-wt-mise-tasks-.+-[0-9a-f]{8}-s([1-9]|1\d|2\d)$/m);
+  assert.deepEqual(await generate(""), first);
+  const third = await generate("3");
+  assert.match(third.text, /-s3$/m);
+  assert.match(third.text, /^DEV_PG_PORT=16032$/m);
+  assert.match(third.text, /^MEMOH_DB__DSN=postgres:\/\/role_app_tenant:app_tenant_dev@127\.0\.0\.1:16032\/memoh\?/m);
+  assert.deepEqual(await generate("30"), { code: 1, text: third.text });
+});
+
+test("cksum matches the POSIX utility", async () => {
+  const { cksum } = await import("../../.mise/lib/worktree-env.mjs");
+  assert.deepEqual([cksum(""), cksum("123456789")], [4294967295, 930766865]);
+});
+
+test("seed restarts Mock OIDC only when its configuration changes", posixOnly, async (t) => {
+  const cwd = tempDir(t);
+  const log = join(cwd, "log");
+  mkdirSync(join(cwd, "deploy/dev/mock-oidc"), { recursive: true });
+  const PATH = fakeCommands(t, {
+    go: 'echo "$*" >>"$LOG"; echo fixed >deploy/dev/mock-oidc/config.local.yaml',
+    docker: 'echo "docker $4" >>"$LOG"; [ "$4" != ps ] || echo id',
+  });
+  const env = { PATH, LOG: log, CONFIG: "c.yaml", SCALE: "2", EXTRA_USERS: "5" };
+  for (const expected of [["docker ps", "docker restart"], []]) {
+    assert.equal((await task("seed.mjs", ["-x"], env, cwd)).code, 0);
+    const [seed, ...docker] = readFileSync(log, "utf8").trim().split("\n");
+    assert.match(seed, /^run \.\/server\/cmd\/seed -config c\.yaml .*-scale=2 -extra-users=5 .*-x$/);
+    assert.deepEqual(docker, expected);
+    rmSync(log);
+  }
+});

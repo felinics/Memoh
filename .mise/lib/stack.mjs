@@ -34,8 +34,10 @@ const rolePasswords = {
   role_worker: "worker_dev",
 };
 
+export const composeArgs = (files, args) => ["compose", ...files.flatMap((file) => ["-f", file]), ...args];
+
 export function compose(files, args) {
-  return run("docker", ["compose", ...files.flatMap((file) => ["-f", file]), ...args]);
+  return run("docker", composeArgs(files, args));
 }
 
 export function composeLogs(files) {
@@ -111,7 +113,7 @@ export async function installWebDeps(workspaces = ["."]) {
   }
 }
 
-export async function startWeb(workspaces) {
+export async function startWeb(workspaces, app = "apps/web") {
   await installWebDeps(workspaces);
-  await run("pnpm", ["--dir", "apps/web", "run", "dev"]);
+  await run("pnpm", ["--dir", app, "run", "dev"]);
 }

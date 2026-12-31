@@ -28,7 +28,7 @@ fi
 cfg="$(resolve_oss_config)"
 export DEV_CONFIG="${cfg}"
 # Only the standalone server accepts client distribution settings.
-env -u MEMOH_WORKSPACE__CLI_ASSETS_DIR -u MEMOH_WORKSPACE__CLI_RELEASE_BASE_URL "${SCRIPT_DIR}/seed.sh" "$@"
+env -u MEMOH_WORKSPACE__CLI_ASSETS_DIR -u MEMOH_WORKSPACE__CLI_RELEASE_BASE_URL "${SCRIPT_DIR}/seed.mjs" "$@"
 
 bg_pids=()
 cleanup_bg() {
