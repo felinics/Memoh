@@ -29,7 +29,11 @@ const (
 type bindingAuthority uint8
 
 type submission struct {
-	control              store.TurnControl
+	control store.TurnControl
+	// legacyInputIntent preserves the pre-normalization opening JSON for
+	// untagged receipt lookups without changing the normalized intent written
+	// to new receipts or managed command wrappers.
+	legacyInputIntent    string
 	reason               domain.WakeupReason
 	input                *op.InputCommand
 	answer               *op.AnswerCommand
@@ -69,6 +73,9 @@ func (s *Operator) SubmitControl(ctx context.Context, req op.Submission) (op.Adm
 	}
 	cmd, err := newSubmission(id, req.ExpectedTurnClock, req.Action)
 	if err != nil {
+		return op.Admission{}, err
+	}
+	if err = setLegacyOpeningIntent(&cmd); err != nil {
 		return op.Admission{}, err
 	}
 	conversation, _ := uuid.Parse(req.ConversationID)
@@ -139,6 +146,18 @@ func inputIntent(input op.InputCommand) (string, error) {
 	}
 	intent, err := json.Marshal(input, json.Deterministic(true))
 	return string(intent), err
+}
+
+func setLegacyOpeningIntent(cmd *submission) error {
+	if cmd.input == nil || cmd.control.ExpectedTurnClock != 0 || len(cmd.input.ACPConfigOverrides) == 0 {
+		return nil
+	}
+	legacy, err := json.Marshal(cmd.input)
+	if err != nil {
+		return err
+	}
+	cmd.legacyInputIntent = string(legacy)
+	return nil
 }
 
 func controlSubmission(c store.TurnControl, action op.Command) (submission, error) {
@@ -252,26 +271,38 @@ func (s *Operator) checkACPOpening(ctx context.Context, key store.TurnKey, looku
 	return state, err
 }
 
-// An exact receipt can outlive a revert. Check the revision, not whether
-// the form is still pending or the submitted turn is still current.
-func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd submission) (store.AdmissionState, error) {
+func admissionLookup(cmd submission) store.TurnControl {
 	lookup := cmd.control
+	if cmd.legacyInputIntent != "" {
+		lookup.Intent = cmd.legacyInputIntent
+	}
 	// Only the receipt lookup may ignore a server-resolved clock. Keep the
 	// actual queue entry and its execution fences turn-scoped.
 	if cmd.managedImplicitClock && cmd.managedRevertClock != nil {
 		lookup.SessionScoped = true
 	}
+	return lookup
+}
+
+// An exact receipt can outlive a revert. Check the revision, not whether
+// the form is still pending or the submitted turn is still current.
+func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd submission) (store.AdmissionState, error) {
+	lookup := admissionLookup(cmd)
 	state, err := s.turns.CheckAdmission(ctx, key, lookup)
 	if errors.Is(err, store.ErrTurnConflict) && cmd.input != nil && lookup.ExpectedTurnClock == 0 {
-		return s.checkACPOpening(ctx, key, lookup)
+		return s.checkACPOpening(ctx, key, cmd.control)
 	}
 	if err != nil || !state.Admitted {
 		return state, err
 	}
+	return state, s.verifyAdmittedReceipt(ctx, key, cmd)
+}
+
+func (s *Operator) verifyAdmittedReceipt(ctx context.Context, key store.TurnKey, cmd submission) error {
 	// An untagged receipt does not prove ACP. Older admissions also used
 	// this form for ACP providers, so check their immutable protocol.
 	if cmd.input != nil && cmd.input.RequireACP {
-		return state, db.SingleTenantActorRead(ctx, s.pool, key.TenantID, cmd.openingActor, func(ctx context.Context, r db.Reader) error {
+		return db.SingleTenantActorRead(ctx, s.pool, key.TenantID, cmd.openingActor, func(ctx context.Context, r db.Reader) error {
 			view, readErr := s.store.GetProvider(ctx, r, key.TenantID, cmd.input.ProviderID)
 			if readErr != nil {
 				return readErr
@@ -288,9 +319,9 @@ func (s *Operator) checkAdmission(ctx context.Context, key store.TurnKey, cmd su
 	case cmd.control.SessionScoped:
 		revision = cmd.command.CreateAsk.ExpectedRevertClock
 	default:
-		return state, nil
+		return nil
 	}
-	return state, db.SingleTenantRead(ctx, s.pool, key.TenantID, func(ctx context.Context, r db.Reader) error {
+	return db.SingleTenantRead(ctx, s.pool, key.TenantID, func(ctx context.Context, r db.Reader) error {
 		return s.store.VerifyRevertClock(ctx, r, key.TenantID, key.SessionID, revision)
 	})
 }

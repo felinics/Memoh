@@ -11,6 +11,8 @@ import (
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	llmrequestsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1/llmrequestsv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/agent"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
@@ -265,6 +267,9 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 	if err != nil {
 		return err
 	}
+	if err = verifyACPProvider(ctx, rpc.Conn(), input); err != nil {
+		return err
+	}
 	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SubmitControl(ctx, &agentsessionv1.SubmitControlRequest{
 		ConversationId:    convID,
 		MessageId:         msgID,
@@ -293,6 +298,29 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 		fields = append(fields, clikit.Field{Key: "session_id", Value: res.GetSessionId()})
 	}
 	return inv.Print(clikit.Result{Data: res, View: fields})
+}
+
+// Confirm the provider's immutable ACP protocol before submitting so servers
+// without RequireAcp enforcement never admit a non-ACP opening.
+func verifyACPProvider(ctx context.Context, conn *connect.Client, input *agentsessionv1.ChatInput) error {
+	if !input.GetRequireAcp() {
+		return nil
+	}
+	providerID := input.GetProviderId()
+	res, err := llmrequestsv1connect.NewLlmProviderServiceClient(conn).GetProvider(ctx, &llmrequestsv1.GetProviderRequest{
+		ProviderId: providerID,
+	})
+	if err != nil {
+		return err
+	}
+	provider := res.GetProvider()
+	if provider == nil || provider.GetId() != providerID {
+		return connect.NewError(connect.CodeDataLoss, "provider lookup response did not match the requested provider")
+	}
+	if provider.GetAcp() == nil {
+		return connect.NewError(connect.CodeInvalidArgument, "specified provider is not an ACP client")
+	}
+	return nil
 }
 
 func buildSpawnInput(inv *clikit.Invocation, text string) (*agentsessionv1.ChatInput, error) {

@@ -20,6 +20,8 @@ import (
 
 	pb "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	llmrequestsv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1/llmrequestsv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/server/bootstrap"
@@ -41,7 +43,59 @@ const (
 type sessionServer struct {
 	agentsessionv1connect.UnimplementedAgentObservationServiceHandler
 	agentsessionv1connect.UnimplementedAgentChatServiceHandler
+	llmrequestsv1connect.UnimplementedLlmProviderServiceHandler
 	received chan proto.Message
+}
+
+func (s sessionServer) GetProvider(_ context.Context, req *llmrequestsv1.GetProviderRequest) (*llmrequestsv1.GetProviderResponse, error) {
+	s.received <- req
+	switch req.GetProviderId() {
+	case "llmp_1":
+		return &llmrequestsv1.GetProviderResponse{
+			Provider: &llmrequestsv1.LlmProvider{
+				Id: "llmp_1",
+				ProtocolConfig: &llmrequestsv1.LlmProvider_Responses{
+					Responses: &llmrequestsv1.ResponsesProviderConfig{},
+				},
+			},
+		}, nil
+	case "llmp_2":
+		return &llmrequestsv1.GetProviderResponse{
+			Provider: &llmrequestsv1.LlmProvider{
+				Id: "llmp_2",
+				ProtocolConfig: &llmrequestsv1.LlmProvider_Acp{
+					Acp: &llmrequestsv1.AcpProviderConfig{},
+				},
+			},
+		}, nil
+	case "llmp_empty":
+		return &llmrequestsv1.GetProviderResponse{}, nil
+	case "llmp_blank_id":
+		return &llmrequestsv1.GetProviderResponse{
+			Provider: &llmrequestsv1.LlmProvider{
+				ProtocolConfig: &llmrequestsv1.LlmProvider_Acp{
+					Acp: &llmrequestsv1.AcpProviderConfig{},
+				},
+			},
+		}, nil
+	case "llmp_wrong_id":
+		return &llmrequestsv1.GetProviderResponse{
+			Provider: &llmrequestsv1.LlmProvider{
+				Id: "llmp_other",
+				ProtocolConfig: &llmrequestsv1.LlmProvider_Acp{
+					Acp: &llmrequestsv1.AcpProviderConfig{},
+				},
+			},
+		}, nil
+	case "llmp_denied":
+		return nil, connect.NewError(connect.CodePermissionDenied, "permission denied")
+	case "llmp_unimplemented":
+		return nil, connect.NewError(connect.CodeUnimplemented, "provider lookup unimplemented")
+	case "llmp_unavailable":
+		return nil, connect.NewError(connect.CodeUnavailable, "provider lookup unavailable")
+	default:
+		return nil, connect.NewError(connect.CodeNotFound, "provider not found")
+	}
 }
 
 func (s sessionServer) GetConversationState(_ context.Context, req *pb.GetConversationStateRequest) (*pb.GetConversationStateResponse, error) {
@@ -167,6 +221,7 @@ func newSessionCLI(t *testing.T, flags ...string) func(line string) (int, string
 	cs := connect.NewServer()
 	agentsessionv1connect.RegisterAgentObservationServiceHandler(cs, server)
 	agentsessionv1connect.RegisterAgentChatServiceHandler(cs, server)
+	llmrequestsv1connect.RegisterLlmProviderServiceHandler(cs, server)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs)
 	srv := httptest.NewServer(mux)
@@ -227,12 +282,24 @@ func TestSessionNewStartsGeneratedConversation(t *testing.T) {
 		},
 	} {
 		code, out, diag, got := run(tc.line + " --output json")
-		if code != 0 || len(got) != 1 {
+		wantCount := 1
+		if tc.input.GetRequireAcp() {
+			wantCount = 2
+		}
+		if code != 0 || len(got) != wantCount {
 			t.Fatalf("%s: exit %d, sent %v\nstdout=%s\nstderr=%s", tc.line, code, got, out, diag)
 		}
-		req, ok := got[0].(*pb.SubmitControlRequest)
+		submitIdx := 0
+		if tc.input.GetRequireAcp() {
+			wantLookup := &llmrequestsv1.GetProviderRequest{ProviderId: tc.input.GetProviderId()}
+			if !proto.Equal(got[0], wantLookup) {
+				t.Fatalf("%s: preflight sent %v, want %v", tc.line, got[0], wantLookup)
+			}
+			submitIdx = 1
+		}
+		req, ok := got[submitIdx].(*pb.SubmitControlRequest)
 		if !ok {
-			t.Fatalf("%s: sent %T", tc.line, got[0])
+			t.Fatalf("%s: sent %T", tc.line, got[submitIdx])
 		}
 		want := &pb.SubmitControlRequest{
 			ConversationId: tc.conversation, MessageId: tc.message, Action: &pb.SubmitControlRequest_Input{Input: tc.input},
