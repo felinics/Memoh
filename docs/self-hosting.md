@@ -492,6 +492,7 @@ Before redeeming the code, `setup` checks your OS account, native binary install
 For a personal workspace (`--scope user`, the default), `memoh setup` prompts on your controlling terminal to sign in and bind the workspace after startup.
 
 - Confirmation reads from your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows), even when the enrollment code arrives over a pipe.
+- Pressing Enter accepts `[Y/n]` prompts (signing in or replacing a local registration) and declines `[y/N]` prompts (binding an already active session); only valid `y`/`yes`/`n`/`no` option prefixes are echoed.
 - On SSH or headless hosts, no local browser is required. Open the printed verification URL and user code in any browser, verify the device, account, and team ID (`tnt_*`), and approve sign-in.
 - Team workspaces (`--scope tenant`), foreground setups (`--foreground`), and non-interactive runs (`MEMOH_NO_INPUT=1` or no controlling terminal) skip this prompt. Those workspaces continue running with their saved machine credentials.
 - An online workspace does not mean your personal account is signed in. If you decline, cancel, or skip the prompt, the workspace stays online. Run `memoh config login` and `memoh workspace bind-session` later to sign in and bind it.

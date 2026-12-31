@@ -25,6 +25,7 @@ import (
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
@@ -1701,4 +1702,136 @@ func TestSetupReplacementRecordStrictSchemaAndNoSecrets(t *testing.T) {
 	if parsed["schema"] != float64(1) {
 		t.Fatalf("unexpected schema: %v", parsed["schema"])
 	}
+}
+
+func TestSetupReplacementInterruptAndConfirmErrorClassification(t *testing.T) {
+	t.Run("post_confirm_cancel_in_verifyNoSetupDrift_returns_130_not_declined_and_zero_redeem", func(t *testing.T) {
+		f := newReplaceFixture(t)
+		svc, srv := newSequencedPairingServer(t, replaceNewWS)
+		oldReg := registration{
+			Server:    srv.URL,
+			Connector: "https://connector.example",
+			Workspace: replaceOldWS,
+			Workdir:   f.project,
+		}
+		f.seedBoundRegistration(oldReg, true, true)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.local.confirm = func(context.Context, replacementSummary) error {
+			cancel()
+			return nil
+		}
+		p := pairing{
+			scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+			server:    srv.URL,
+			connector: oldReg.Connector,
+			name:      "cancel-box",
+			workdir:   f.otherProj,
+		}
+		err := f.local.setup(ctx, p, credentialPipe(t, enrollmentToken(t)+"\n"), io.Discard, io.Discard)
+		if !errors.Is(err, context.Canceled) || clikit.ExitCode(err) != exitCodeInterrupted || errors.Is(err, ErrReplacementDeclined) {
+			t.Fatalf("post-confirm cancel err = %v (exit=%d), want ExitError(130, context.Canceled) without ErrReplacementDeclined", err, clikit.ExitCode(err))
+		}
+		if svc.calls.Load() != 0 {
+			t.Fatalf("canceled replacement redeemed %d times, want 0", svc.calls.Load())
+		}
+		if got, ok, rErr := f.local.read(); rErr != nil || !ok || got != oldReg {
+			t.Fatalf("old registration mutated after cancel: (%+v, %t, %v)", got, ok, rErr)
+		}
+	})
+
+	t.Run("post_confirm_cancel_in_resumeReplacementSetup_returns_130_not_declined", func(t *testing.T) {
+		f := newReplaceFixture(t)
+		oldReg := registration{
+			Server:    "https://api.example",
+			Connector: "https://connector.example",
+			Workspace: replaceOldWS,
+			Workdir:   f.project,
+		}
+		f.seedBoundRegistration(oldReg, true, true)
+		newTarget, err := vault.NewTarget(oldReg.Connector, replaceNewWS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saveErr := f.local.save(newTarget, t.Context(), machineCredential(t)); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		staged := setupReplacementRecord{
+			Schema:             setupReplacementSchema,
+			Previous:           buildPreviousRecord(oldReg, true, true),
+			RequestedServer:    oldReg.Server,
+			RequestedConnector: oldReg.Connector,
+			RequestedWorkdir:   f.otherProj,
+			RequestedScope:     scopeUserValue,
+			RequestedHosting:   platformDefaultHostingMode(),
+			NewWorkspaceID:     replaceNewWS,
+			CredentialSaved:    true,
+		}
+		if wErr := f.local.writeReplacement(staged); wErr != nil {
+			t.Fatal(wErr)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		f.local.confirm = func(context.Context, replacementSummary) error {
+			cancel()
+			return nil
+		}
+		resumeErr := f.local.setup(ctx, pairing{resumeReplacement: replaceNewWS}, nil, io.Discard, io.Discard)
+		if !errors.Is(resumeErr, context.Canceled) || clikit.ExitCode(resumeErr) != exitCodeInterrupted || errors.Is(resumeErr, ErrReplacementDeclined) {
+			t.Fatalf("resume post-confirm cancel err = %v (exit=%d), want ExitError(130, context.Canceled) without ErrReplacementDeclined", resumeErr, clikit.ExitCode(resumeErr))
+		}
+		if got, ok, rErr := f.local.read(); rErr != nil || !ok || got != oldReg {
+			t.Fatalf("old registration mutated after resume cancel: (%+v, %t, %v)", got, ok, rErr)
+		}
+	})
+
+	t.Run("verifyNoSetupDrift_canceled_ctx_returns_130_not_declined", func(t *testing.T) {
+		f := newReplaceFixture(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := f.local.verifyNoSetupDrift(ctx, setupInspection{}, false)
+		if !errors.Is(err, context.Canceled) || clikit.ExitCode(err) != exitCodeInterrupted || errors.Is(err, ErrReplacementDeclined) {
+			t.Fatalf("verifyNoSetupDrift canceled err = %v (exit=%d), want ExitError(130, context.Canceled)", err, clikit.ExitCode(err))
+		}
+	})
+
+	t.Run("confirm_eof_invalid_input_and_tty_error_never_redeem_or_wrap_declined", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			rawErr error
+			wantIs error
+		}{
+			{"eof", io.EOF, io.EOF},
+			{"invalid_input", memohcli.ErrConfirmationInvalidInput, memohcli.ErrConfirmationInvalidInput},
+			{"tty_io", errTTYIO, errTTYIO},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newReplaceFixture(t)
+				svc, srv := newSequencedPairingServer(t, replaceNewWS)
+				oldReg := registration{
+					Server:    srv.URL,
+					Connector: "https://connector.example",
+					Workspace: replaceOldWS,
+					Workdir:   f.project,
+				}
+				f.seedBoundRegistration(oldReg, true, true)
+				f.confirmErr = mapReplacementPromptError(tc.rawErr)
+				rawCode := enrollmentToken(t)
+				stdin := credentialPipe(t, rawCode+"\n")
+				p := pairing{
+					scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+					server:    srv.URL,
+					connector: oldReg.Connector,
+					name:      "err-box",
+					workdir:   f.otherProj,
+				}
+				err := f.local.setup(t.Context(), p, stdin, io.Discard, io.Discard)
+				if !errors.Is(err, tc.wantIs) || errors.Is(err, ErrReplacementDeclined) {
+					t.Fatalf("%s setup err = %v, want %v without ErrReplacementDeclined", tc.name, err, tc.wantIs)
+				}
+				unread, _ := io.ReadAll(stdin)
+				if string(unread) != rawCode+"\n" || svc.calls.Load() != 0 {
+					t.Fatalf("%s side effects: unreadMatch=%t calls=%d", tc.name, string(unread) == rawCode+"\n", svc.calls.Load())
+				}
+			})
+		}
+	})
 }

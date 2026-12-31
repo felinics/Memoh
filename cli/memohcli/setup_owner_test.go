@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -270,42 +271,171 @@ func TestRunSetupOwnerGuidance_FullSignedOutToBoundFlow(t *testing.T) {
 func TestRunSetupOwnerGuidance_DeclineCancelDeniedAndTimeout(t *testing.T) {
 	t.Parallel()
 
-	t.Run("confirm_declined_eof_and_nil", func(t *testing.T) {
+	t.Run("confirm_outcome_classification_strict_order", func(t *testing.T) {
 		t.Parallel()
 		const server = "https://api.example.test"
+		const secretErrText = "mc_enr_secret_tty_error_must_not_leak"
 		cases := []struct {
-			name    string
-			confirm func(memohcli.SetupOwnerPrompt) (bool, error)
+			name            string
+			activeSession   bool
+			ctxMutate       func(context.Context) (context.Context, context.CancelFunc)
+			confirm         func(memohcli.SetupOwnerPrompt) (bool, error)
+			wantReason      string
+			wantErr         bool
+			wantErrTarget   error
+			wantInterrupted bool
 		}{
-			{name: "declined", confirm: func(memohcli.SetupOwnerPrompt) (bool, error) { return false, nil }},
-			{name: "eof", confirm: func(memohcli.SetupOwnerPrompt) (bool, error) { return false, io.EOF }},
-			{name: "nil_confirm", confirm: nil},
+			{
+				name:       "signed_out_declined",
+				confirm:    func(memohcli.SetupOwnerPrompt) (bool, error) { return false, nil },
+				wantReason: memohcli.SetupOwnerReasonDeclined,
+			},
+			{
+				name:       "signed_out_nil_confirm_is_tty_error",
+				confirm:    nil,
+				wantReason: memohcli.SetupOwnerReasonTTYError,
+				wantErr:    true,
+			},
+			{
+				name:            "signed_out_canceled",
+				confirm:         func(memohcli.SetupOwnerPrompt) (bool, error) { return false, context.Canceled },
+				wantReason:      memohcli.SetupOwnerReasonCanceled,
+				wantErr:         true,
+				wantErrTarget:   context.Canceled,
+				wantInterrupted: true,
+			},
+			{
+				name:          "signed_out_deadline_exceeded",
+				confirm:       func(memohcli.SetupOwnerPrompt) (bool, error) { return false, context.DeadlineExceeded },
+				wantReason:    memohcli.SetupOwnerReasonTimeout,
+				wantErr:       true,
+				wantErrTarget: context.DeadlineExceeded,
+			},
+			{
+				name:          "signed_out_eof",
+				confirm:       func(memohcli.SetupOwnerPrompt) (bool, error) { return false, io.EOF },
+				wantReason:    memohcli.SetupOwnerReasonEOF,
+				wantErr:       true,
+				wantErrTarget: io.EOF,
+			},
+			{
+				name: "signed_out_invalid_input",
+				confirm: func(memohcli.SetupOwnerPrompt) (bool, error) {
+					return false, fmt.Errorf("wrapped: %w", memohcli.ErrConfirmationInvalidInput)
+				},
+				wantReason:    memohcli.SetupOwnerReasonInvalidInput,
+				wantErr:       true,
+				wantErrTarget: memohcli.ErrConfirmationInvalidInput,
+			},
+			{
+				name:       "signed_out_other_err_is_secret_free_tty_error",
+				confirm:    func(memohcli.SetupOwnerPrompt) (bool, error) { return false, errors.New(secretErrText) },
+				wantReason: memohcli.SetupOwnerReasonTTYError,
+				wantErr:    true,
+			},
+			{
+				name:          "signed_in_nil_confirm_preserves_signed_in_recovery",
+				activeSession: true,
+				confirm:       nil,
+				wantReason:    memohcli.SetupOwnerReasonTTYError,
+				wantErr:       true,
+			},
+			{
+				name:          "signed_in_eof_preserves_signed_in_recovery",
+				activeSession: true,
+				confirm:       func(memohcli.SetupOwnerPrompt) (bool, error) { return false, io.EOF },
+				wantReason:    memohcli.SetupOwnerReasonEOF,
+				wantErr:       true,
+				wantErrTarget: io.EOF,
+			},
+			{
+				name:          "signed_in_invalid_input_preserves_signed_in_recovery",
+				activeSession: true,
+				confirm:       func(memohcli.SetupOwnerPrompt) (bool, error) { return false, memohcli.ErrConfirmationInvalidInput },
+				wantReason:    memohcli.SetupOwnerReasonInvalidInput,
+				wantErr:       true,
+				wantErrTarget: memohcli.ErrConfirmationInvalidInput,
+			},
+			{
+				name:          "signed_in_tty_error_preserves_signed_in_recovery",
+				activeSession: true,
+				confirm:       func(memohcli.SetupOwnerPrompt) (bool, error) { return false, errors.New(secretErrText) },
+				wantReason:    memohcli.SetupOwnerReasonTTYError,
+				wantErr:       true,
+			},
+			{
+				name:            "signed_in_ctx_canceled_takes_precedence_over_other_err",
+				activeSession:   true,
+				ctxMutate:       context.WithCancel,
+				confirm:         func(memohcli.SetupOwnerPrompt) (bool, error) { return false, io.EOF },
+				wantReason:      memohcli.SetupOwnerReasonCanceled,
+				wantErr:         true,
+				wantErrTarget:   context.Canceled,
+				wantInterrupted: true,
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+				statusResp := ownercontract.StatusResponse{
 					Mode:           ownercontract.ModeSignedOut,
 					LocalWorkspace: newLocalWorkspaceInfo(server, false, ""),
-				})
-				res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
+				}
+				wantOwnerStatus := memohcli.OwnerStatusNotSignedIn
+				wantRecovery := "memoh config login --bind-workspace"
+				if tc.activeSession {
+					statusResp = ownercontract.StatusResponse{
+						Mode:           ownercontract.ModeActive,
+						Server:         server,
+						Connector:      server,
+						UserID:         testSetupUserID,
+						TeamID:         testSetupTenantID,
+						SessionID:      testSetupSessionID,
+						Revision:       4,
+						LocalWorkspace: newLocalWorkspaceInfo(server, false, ""),
+					}
+					wantOwnerStatus = memohcli.OwnerStatusSignedIn
+					wantRecovery = "memoh workspace bind-session"
+				}
+				owner := newFakeOwnerDaemon(statusResp)
+				runCtx := t.Context()
+				confirmFn := tc.confirm
+				if tc.ctxMutate != nil {
+					var cancel context.CancelFunc
+					runCtx, cancel = tc.ctxMutate(runCtx)
+					defer cancel()
+					origConfirm := confirmFn
+					confirmFn = func(p memohcli.SetupOwnerPrompt) (bool, error) {
+						cancel()
+						return origConfirm(p)
+					}
+				}
+				res, err := memohcli.RunSetupOwnerGuidance(runCtx, memohcli.SetupOwnerOptions{
 					Provider: owner,
 					Target:   newSetupTarget(server),
-					Confirm:  tc.confirm,
+					Confirm:  confirmFn,
 				})
-				if err != nil {
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("expected non-nil error on %s", tc.name)
+					}
+					if tc.wantErrTarget != nil && !errors.Is(err, tc.wantErrTarget) {
+						t.Fatalf("expected errors.Is(%v, %v) on %s", err, tc.wantErrTarget, tc.name)
+					}
+				} else if err != nil {
 					t.Fatalf("expected nil error on %s, got %v", tc.name, err)
 				}
-				if res.OwnerStatus != memohcli.OwnerStatusNotSignedIn ||
+				if res.OwnerStatus != wantOwnerStatus ||
 					res.BindingStatus != memohcli.BindingStatusNotBound ||
-					res.Reason != memohcli.SetupOwnerReasonDeclined ||
-					res.RecoveryCommand != "memoh config login --bind-workspace" ||
-					res.Interrupted {
-					t.Fatalf("unexpected result for %s: %+v", tc.name, res)
+					res.Reason != tc.wantReason ||
+					res.RecoveryCommand != wantRecovery ||
+					res.Interrupted != tc.wantInterrupted {
+					t.Fatalf("unexpected result for %s: %+v (err=%v)", tc.name, res, err)
 				}
-				if owner.counts().login != 0 || owner.counts().bindLink != 0 {
+				if owner.counts().login != 0 || owner.counts().access != 0 || owner.counts().bindLink != 0 {
 					t.Fatalf("decline must not start login or bind: %+v", owner.counts())
 				}
+				assertNoSecretsLeaked(t, []string{secretErrText}, res, err, "", "")
 			})
 		}
 	})

@@ -17,6 +17,7 @@ import (
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/cli/memohcli/ownercontract"
 	memohcliruntime "github.com/felinics/memoh/v2/cli/memohcli/runtime"
 	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
@@ -258,7 +259,10 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY: func(context.Context, string) (bool, error) {
+			confirmTTY: func(_ context.Context, cp confirmationPrompt) (bool, error) {
+				if !cp.DefaultYes || cp.questionLine() != "Sign in and bind this workspace now? [Y/n]: " {
+					t.Errorf("unexpected login prompt default: %+v", cp)
+				}
 				root, err := os.OpenRoot(h.serviceDir)
 				if err != nil {
 					return false, err
@@ -297,7 +301,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		code := runPostSetupOwnerGuidance(ctx, h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 			pollIntervalFloor: 20 * time.Millisecond,
 		})
 		if code != clikit.ExitOK {
@@ -333,7 +337,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 			pollIntervalFloor: 20 * time.Millisecond,
 		})
 		if code != clikit.ExitOK {
@@ -376,7 +380,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 			pollIntervalFloor: 20 * time.Millisecond,
 		})
 		if code != clikit.ExitOK {
@@ -428,7 +432,7 @@ func TestSetupOwnerGuidanceExistingSessionsUnconfirmedAndReconnecting(t *testing
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY: func(context.Context, string) (bool, error) {
+			confirmTTY: func(context.Context, confirmationPrompt) (bool, error) {
 				confirmCalled = true
 				return true, nil
 			},
@@ -477,9 +481,9 @@ func TestSetupOwnerGuidanceExistingSessionsUnconfirmedAndReconnecting(t *testing
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &declOut, &declDiag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY: func(_ context.Context, prompt string) (bool, error) {
-				if !strings.Contains(prompt, "Bind this workspace to the current personal session? [y/N]:") {
-					t.Errorf("unexpected existing-session prompt:\n%s", prompt)
+			confirmTTY: func(_ context.Context, cp confirmationPrompt) (bool, error) {
+				if cp.DefaultYes || !strings.Contains(cp.fullText(), "Bind this workspace to the current personal session? [y/N]: ") {
+					t.Errorf("unexpected existing-session prompt: %+v\n%s", cp, cp.fullText())
 				}
 				return false, nil
 			},
@@ -496,7 +500,7 @@ func TestSetupOwnerGuidanceExistingSessionsUnconfirmedAndReconnecting(t *testing
 		code = runPostSetupOwnerGuidance(t.Context(), h.outcome, &accOut, &accDiag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 		})
 		if code != clikit.ExitOK ||
 			!strings.Contains(accOut.String(), "Machine: Online · Personal session: Signed in · Workspace: Bound") ||
@@ -523,7 +527,7 @@ func TestSetupOwnerGuidanceExistingSessionsUnconfirmedAndReconnecting(t *testing
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 			pollIntervalFloor: 20 * time.Millisecond,
 			providerFactory: func(ctx context.Context, outcome setupMachineOutcome, waitTimeout, pollInterval time.Duration) (memohcliruntime.OwnerProvider, error) {
 				realProvider, err := waitForPinnedOwnerProvider(ctx, outcome, waitTimeout, pollInterval)
@@ -569,7 +573,7 @@ func TestSetupOwnerGuidanceExistingSessionsUnconfirmedAndReconnecting(t *testing
 		code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+			confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 			nativeAckTimeout:  300 * time.Millisecond,
 			pollIntervalFloor: 20 * time.Millisecond,
 		})
@@ -611,7 +615,7 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 		code := runPostSetupOwnerGuidance(t.Context(), hTenant.outcome, &out, &out, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY: func(context.Context, string) (bool, error) {
+			confirmTTY: func(context.Context, confirmationPrompt) (bool, error) {
 				called = true
 				return true, nil
 			},
@@ -634,7 +638,7 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 				c := runPostSetupOwnerGuidance(t.Context(), hLegacy.outcome, &legacyOut, &legacyOut, setupOwnerGuidanceDeps{
 					lookupEnv:         func(string) (string, bool) { return "", false },
 					hasControllingTTY: func() bool { return true },
-					confirmTTY: func(context.Context, string) (bool, error) {
+					confirmTTY: func(context.Context, confirmationPrompt) (bool, error) {
 						legacyCalled = true
 						return true, nil
 					},
@@ -876,7 +880,7 @@ func TestSetupOwnerGuidanceWithHistoricalLinkMigratedTombstone(t *testing.T) {
 	code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &declOut, &declDiag, setupOwnerGuidanceDeps{
 		lookupEnv:         func(string) (string, bool) { return "", false },
 		hasControllingTTY: func() bool { return true },
-		confirmTTY:        func(context.Context, string) (bool, error) { return false, nil },
+		confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return false, nil },
 	})
 	if code != clikit.ExitOK ||
 		!strings.Contains(declOut.String(), "Machine: Connecting · Personal session: Not signed in (declined)") {
@@ -902,7 +906,7 @@ func TestSetupOwnerGuidanceWithHistoricalLinkMigratedTombstone(t *testing.T) {
 	code = runPostSetupOwnerGuidance(t.Context(), h.outcome, &accOut, &accDiag, setupOwnerGuidanceDeps{
 		lookupEnv:         func(string) (string, bool) { return "", false },
 		hasControllingTTY: func() bool { return true },
-		confirmTTY:        func(context.Context, string) (bool, error) { return true, nil },
+		confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return true, nil },
 		pollIntervalFloor: 20 * time.Millisecond,
 	})
 	if code != clikit.ExitOK ||
@@ -914,4 +918,161 @@ func TestSetupOwnerGuidanceWithHistoricalLinkMigratedTombstone(t *testing.T) {
 			h.stack.staticLinkConnects.Load(), h.stack.nativeLinkConnects.Load(), h.stack.redeemCalls.Load(), h.stack.bindCalls.Load())
 	}
 	assertNoSetupSecretLeak(t, "tombstone output", accOut.String()+accDiag.String())
+}
+
+func TestSetupOwnerGuidancePromptDefaultsAndConfirmErrorSummaries(t *testing.T) {
+	t.Run("buildSetupOwnerPrompt_default_boundaries_and_unknown_kind_fail_closed", func(t *testing.T) {
+		loginPrompt, err := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{
+			Kind:        memohcli.PromptLoginAndBind,
+			Server:      "https://api.example.com",
+			WorkspaceID: "wks_123",
+			TenantID:    "tnt_456",
+		})
+		if err != nil || !loginPrompt.DefaultYes || loginPrompt.questionLine() != "Sign in and bind this workspace now? [Y/n]: " {
+			t.Fatalf("PromptLoginAndBind = (%+v, %v), want DefaultYes=true [Y/n]", loginPrompt, err)
+		}
+
+		bindPrompt, err := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{
+			Kind:          memohcli.PromptBindExisting,
+			Server:        "https://api.example.com",
+			WorkspaceID:   "wks_123",
+			TenantID:      "tnt_456",
+			CurrentUserID: "usr_123",
+			CurrentTeamID: "tnt_456",
+		})
+		if err != nil || bindPrompt.DefaultYes || bindPrompt.questionLine() != "Bind this workspace to the current personal session? [y/N]: " {
+			t.Fatalf("PromptBindExisting = (%+v, %v), want DefaultYes=false [y/N]", bindPrompt, err)
+		}
+
+		if _, err := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{Kind: "unknown_kind"}); err == nil {
+			t.Fatal("expected error for unknown SetupOwnerPrompt kind")
+		}
+	})
+
+	t.Run("confirm_errors_preserve_signed_out_and_signed_in_identities", func(t *testing.T) {
+		h := newGuidanceHarness(t, "", nil, nil)
+		postReplaceOutcome := h.outcome
+		postReplaceOutcome.wasReplacement = true
+
+		for _, tc := range []struct {
+			name      string
+			confirmFn func(context.Context, confirmationPrompt) (bool, error)
+			wantLabel string
+			wantExit  int
+		}{
+			{
+				name:      "eof",
+				confirmFn: func(context.Context, confirmationPrompt) (bool, error) { return false, io.EOF },
+				wantLabel: "input closed",
+				wantExit:  clikit.ExitOK,
+			},
+			{
+				name: "invalid_input",
+				confirmFn: func(context.Context, confirmationPrompt) (bool, error) {
+					return false, memohcli.ErrConfirmationInvalidInput
+				},
+				wantLabel: "invalid input",
+				wantExit:  clikit.ExitOK,
+			},
+			{
+				name:      "no_controlling_tty",
+				confirmFn: func(context.Context, confirmationPrompt) (bool, error) { return false, errNoControllingTerminal },
+				wantLabel: "terminal error",
+				wantExit:  clikit.ExitOK,
+			},
+			{
+				name:      "tty_io",
+				confirmFn: func(context.Context, confirmationPrompt) (bool, error) { return false, errTTYIO },
+				wantLabel: "terminal error",
+				wantExit:  clikit.ExitOK,
+			},
+			{
+				name:      "canceled",
+				confirmFn: func(context.Context, confirmationPrompt) (bool, error) { return false, context.Canceled },
+				wantLabel: "canceled",
+				wantExit:  exitCodeInterrupted,
+			},
+		} {
+			t.Run("not_signed_in_post_replace_"+tc.name, func(t *testing.T) {
+				var out, diag bytes.Buffer
+				var gotPrompt confirmationPrompt
+				code := runPostSetupOwnerGuidance(t.Context(), postReplaceOutcome, &out, &diag, setupOwnerGuidanceDeps{
+					lookupEnv:         func(string) (string, bool) { return "", false },
+					hasControllingTTY: func() bool { return true },
+					confirmTTY: func(ctx context.Context, cp confirmationPrompt) (bool, error) {
+						gotPrompt = cp
+						return tc.confirmFn(ctx, cp)
+					},
+				})
+				if !gotPrompt.DefaultYes || gotPrompt.questionLine() != "Sign in and bind this workspace now? [Y/n]: " {
+					t.Fatalf("post-replacement login prompt must also default yes [Y/n], got %+v", gotPrompt)
+				}
+				if code != tc.wantExit ||
+					!strings.Contains(out.String(), "Personal session: Not signed in ("+tc.wantLabel+")") ||
+					!strings.Contains(out.String(), "Next: memoh config login --bind-workspace") {
+					t.Fatalf("unexpected signed-out %s summary (code=%d):\n%s", tc.name, code, out.String())
+				}
+			})
+		}
+
+		// Sign in owner session (unbound) and verify errNoControllingTerminal / io.EOF / invalid_input
+		// NEVER downgrade OwnerStatusSignedIn to "Not signed in" and preserve memoh workspace bind-session.
+		provider, err := waitForPinnedOwnerProvider(t.Context(), h.outcome, 5*time.Second, 25*time.Millisecond)
+		if err != nil {
+			t.Fatalf("waitForPinnedOwnerProvider: %v", err)
+		}
+		browserCli, withAuth := h.stack.newBrowserClient(h.stack.issueBrowserToken(h.stack.userID))
+		beg, err := provider.Login(t.Context(), owneripc.LoginRequest{
+			Action: owneripc.LoginActionBegin,
+			Server: h.stack.url,
+		})
+		if err != nil {
+			t.Fatalf("pre-login begin: %v", err)
+		}
+		if _, err = browserCli.ApproveNativeLogin(withAuth(t.Context()), &iamv1.ApproveNativeLoginRequest{
+			UserCode: beg.UserCode,
+			TenantId: iampub.FormatTenantID(h.stack.teamA),
+		}); err != nil {
+			t.Fatalf("pre-login approve: %v", err)
+		}
+		if polled, pollErr := provider.Login(t.Context(), owneripc.LoginRequest{
+			Action:        owneripc.LoginActionPoll,
+			TransactionID: beg.TransactionID,
+		}); pollErr != nil || polled.Status != "approved" {
+			t.Fatalf("pre-login poll = (%+v, %v)", polled, pollErr)
+		}
+
+		for _, tc := range []struct {
+			name      string
+			err       error
+			wantLabel string
+		}{
+			{"eof", io.EOF, "input closed"},
+			{"invalid_input", memohcli.ErrConfirmationInvalidInput, "invalid input"},
+			{"no_controlling_tty", errNoControllingTerminal, "terminal error"},
+			{"tty_io", errTTYIO, "terminal error"},
+		} {
+			t.Run("signed_in_unbound_"+tc.name, func(t *testing.T) {
+				var out, diag bytes.Buffer
+				var gotPrompt confirmationPrompt
+				code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &out, &diag, setupOwnerGuidanceDeps{
+					lookupEnv:         func(string) (string, bool) { return "", false },
+					hasControllingTTY: func() bool { return true },
+					confirmTTY: func(_ context.Context, cp confirmationPrompt) (bool, error) {
+						gotPrompt = cp
+						return false, tc.err
+					},
+				})
+				if gotPrompt.DefaultYes || gotPrompt.questionLine() != "Bind this workspace to the current personal session? [y/N]: " {
+					t.Fatalf("PromptBindExisting must stay [y/N], got %+v", gotPrompt)
+				}
+				if code != clikit.ExitOK ||
+					strings.Contains(out.String(), "Not signed in") ||
+					!strings.Contains(out.String(), "Personal session: Signed in · Workspace: Not bound ("+tc.wantLabel+")") ||
+					!strings.Contains(out.String(), "Next: memoh workspace bind-session") {
+					t.Fatalf("signed-in unbound %s downgraded or lost recovery (code=%d):\n%s", tc.name, code, out.String())
+				}
+			})
+		}
+	})
 }

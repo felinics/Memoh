@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strings"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -16,9 +18,9 @@ import (
 )
 
 const (
-	ttyDevicePath      = "/dev/tty"
-	ttyPollInterval    = 100 * time.Millisecond
-	ttyDrainIdleWindow = 50 * time.Millisecond
+	ttyDevicePath          = "/dev/tty"
+	ttyPollInterval        = 100 * time.Millisecond
+	ttyTrailingCRLFTimeout = 100 * time.Millisecond
 )
 
 func confirmReplacement(ctx context.Context, s replacementSummary) error {
@@ -26,7 +28,7 @@ func confirmReplacement(ctx context.Context, s replacementSummary) error {
 }
 
 func confirmOnTTYFile(ctx context.Context, ttyPath string, s replacementSummary) error {
-	accepted, err := promptControllingTerminalYesNoAt(ctx, ttyPath, formatReplacementPrompt(s))
+	accepted, err := promptControllingTerminalYesNoAt(ctx, ttyPath, buildReplacementPrompt(s))
 	if err != nil {
 		return mapReplacementPromptError(err)
 	}
@@ -49,13 +51,13 @@ func hasControllingTerminalAt(ttyPath string) bool {
 	return verifyForegroundTTY(fd) == nil
 }
 
-func promptControllingTerminalYesNo(ctx context.Context, prompt string) (bool, error) {
+func promptControllingTerminalYesNo(ctx context.Context, prompt confirmationPrompt) (bool, error) {
 	return promptControllingTerminalYesNoAt(ctx, ttyDevicePath, prompt)
 }
 
-func promptControllingTerminalYesNoAt(ctx context.Context, ttyPath, prompt string) (bool, error) {
-	if ctx.Err() != nil {
-		return false, context.Canceled
+func promptControllingTerminalYesNoAt(ctx context.Context, ttyPath string, prompt confirmationPrompt) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	fd, err := unix.Open(ttyPath, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -66,21 +68,6 @@ func promptControllingTerminalYesNoAt(ctx context.Context, ttyPath, prompt strin
 		return false, errNoControllingTerminal
 	}
 	return readPromptAnswerFromFD(ctx, fd, prompt)
-}
-
-func mapReplacementPromptError(err error) error {
-	switch {
-	case errors.Is(err, errNoControllingTerminal):
-		return nonInteractiveConfirmationError()
-	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
-	case errors.Is(err, io.EOF):
-		return fmt.Errorf("%w: terminal closed before confirmation", ErrReplacementDeclined)
-	case errors.Is(err, errConfirmationOverflow):
-		return fmt.Errorf("%w: response too long", ErrReplacementDeclined)
-	default:
-		return fmt.Errorf("%w: %w", ErrReplacementDeclined, err)
-	}
 }
 
 func verifyForegroundTTY(fd int) error {
@@ -94,34 +81,244 @@ func verifyForegroundTTY(fd int) error {
 	return nil
 }
 
-func readPromptAnswerFromFD(ctx context.Context, fd int, prompt string) (bool, error) {
-	if ctx.Err() != nil {
-		return false, context.Canceled
+func readPromptAnswerFromFD(ctx context.Context, fd int, prompt confirmationPrompt) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
+	hupCh, stopHUP := installSIGHUPTrap()
+	defer stopHUP()
+
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
 		return false, errNoControllingTerminal
 	}
+	restored := false
+	needTrailingCRLF := false
 	defer func() {
-		_, _ = unix.Write(fd, []byte("\r\n"))
-		_ = term.Restore(fd, oldState)
+		if !restored {
+			_ = term.Restore(fd, oldState)
+		}
+	}()
+	defer func() {
+		if needTrailingCRLF {
+			writeBoundedTrailingCRLF(fd)
+		}
 	}()
 
-	rawPrompt := strings.ReplaceAll(prompt, "\n", "\r\n")
-	if writeErr := writeAllTTY(ctx, fd, []byte(rawPrompt)); writeErr != nil {
-		return false, writeErr
+	accepted, runErr := runPOSIXConfirmationSession(ctx, fd, hupCh, prompt, &needTrailingCRLF)
+	if needTrailingCRLF {
+		writeBoundedTrailingCRLF(fd)
+		needTrailingCRLF = false
 	}
-	line, err := readConfirmationLinePOSIX(ctx, fd)
+	restoreErr := term.Restore(fd, oldState)
+	restored = true
+	if runErr != nil {
+		return false, runErr
+	}
+	if restoreErr != nil {
+		return false, fmt.Errorf("terminal restore failed: %w", errTTYIO)
+	}
+	return accepted, nil
+}
+
+func installSIGHUPTrap() (<-chan os.Signal, func()) {
+	wasHUPIgnored := signal.Ignored(syscall.SIGHUP)
+	hupCh := make(chan os.Signal, 1)
+	signal.Notify(hupCh, syscall.SIGHUP)
+	return hupCh, func() {
+		signal.Stop(hupCh)
+		if wasHUPIgnored {
+			signal.Ignore(syscall.SIGHUP)
+		}
+	}
+}
+
+func runPOSIXConfirmationSession(
+	ctx context.Context,
+	fd int,
+	hupCh <-chan os.Signal,
+	prompt confirmationPrompt,
+	needTrailingCRLF *bool,
+) (bool, error) {
+	if prompt.Body != "" {
+		*needTrailingCRLF = true
+		if err := writeAllTTY(ctx, fd, hupCh, []byte(normalizeCRLF(prompt.Body))); err != nil {
+			return false, err
+		}
+	}
+	discardEndedCR, err := drainPrePromptTTY(ctx, fd, hupCh, needTrailingCRLF)
 	if err != nil {
 		return false, err
 	}
-	return parseConfirmationAnswer(line), nil
+	*needTrailingCRLF = true
+	if err := writeAllTTY(ctx, fd, hupCh, []byte(prompt.questionLine())); err != nil {
+		return false, err
+	}
+	return readConfirmationEditorPOSIX(ctx, fd, hupCh, prompt, discardEndedCR)
 }
 
-func writeAllTTY(ctx context.Context, fd int, data []byte) error {
+// drainPrePromptTTY drains already-queued bytes non-blockingly before printing
+// the question line so prior newlines or typed-ahead text cannot trigger the
+// default option. It never invokes TIOCFLUSH or tcflush.
+func drainPrePromptTTY(
+	ctx context.Context,
+	fd int,
+	hupCh <-chan os.Signal,
+	needTrailingCRLF *bool,
+) (bool, error) {
+	var one [1]byte
+	defer clear(one[:])
+
+	drainedAny := false
+	sawCompleteLine := false
+	openHalfLine := false
+	for range maxConfirmationDrainBytes {
+		b, gotByte, err := tryReadTTYByteNonBlocking(ctx, fd, hupCh, one[:])
+		if err != nil {
+			return false, err
+		}
+		if !gotByte {
+			return finalizePrePromptDrainTTY(ctx, fd, hupCh, drainedAny, sawCompleteLine, openHalfLine, needTrailingCRLF)
+		}
+		if b == 0x03 {
+			return false, context.Canceled
+		}
+		if b == 0x04 {
+			return false, io.EOF
+		}
+		drainedAny = true
+		if b == '\r' || b == '\n' {
+			sawCompleteLine = true
+			openHalfLine = false
+		} else {
+			openHalfLine = true
+		}
+	}
+	return false, fmt.Errorf("pre-prompt terminal input flood: %w", errTTYIO)
+}
+
+func finalizePrePromptDrainTTY(
+	ctx context.Context,
+	fd int,
+	hupCh <-chan os.Signal,
+	drainedAny, sawCompleteLine, openHalfLine bool,
+	needTrailingCRLF *bool,
+) (bool, error) {
+	if !drainedAny {
+		return false, nil
+	}
+	*needTrailingCRLF = true
+	if openHalfLine {
+		if err := writeAllTTY(ctx, fd, hupCh, []byte(confirmationPreInputPartMsg)); err != nil {
+			return false, err
+		}
+		return discardUntilLineEndTTY(ctx, fd, hupCh)
+	}
+	if sawCompleteLine {
+		if err := writeAllTTY(ctx, fd, hupCh, []byte(confirmationPreInputLineMsg)); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func discardUntilLineEndTTY(ctx context.Context, fd int, hupCh <-chan os.Signal) (bool, error) {
+	var one [1]byte
+	defer clear(one[:])
+
+	for range maxConfirmationDrainBytes {
+		b, err := readTTYByteBlocking(ctx, fd, hupCh, one[:])
+		if err != nil {
+			return false, err
+		}
+		if b == 0x03 {
+			return false, context.Canceled
+		}
+		if b == 0x04 {
+			return false, io.EOF
+		}
+		if b == '\r' {
+			return true, nil
+		}
+		if b == '\n' {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("pre-prompt discard exceeded limit: %w", errTTYIO)
+}
+
+func readConfirmationEditorPOSIX(
+	ctx context.Context,
+	fd int,
+	hupCh <-chan os.Signal,
+	prompt confirmationPrompt,
+	discardEndedCR bool,
+) (bool, error) {
+	ed := newConfirmationEditor(prompt)
+	defer ed.resetMemory()
+	if discardEndedCR {
+		ed.setPendingCR()
+	}
+	var one [1]byte
+	defer clear(one[:])
+
+	for {
+		b, gotByte, err := tryReadTTYByteNonBlocking(ctx, fd, hupCh, one[:])
+		if err != nil {
+			return false, err
+		}
+		if !gotByte {
+			if echo := ed.syncEcho(); len(echo) > 0 {
+				if writeErr := writeAllTTY(ctx, fd, hupCh, echo); writeErr != nil {
+					return false, writeErr
+				}
+			}
+			if waitErr := waitTTYReady(ctx, fd, hupCh, false, ttyPollInterval); waitErr != nil {
+				return false, waitErr
+			}
+			continue
+		}
+		done, accepted, err := applyPOSIXEditorByte(ctx, fd, hupCh, prompt, &ed, b)
+		if err != nil || done {
+			return accepted, err
+		}
+	}
+}
+
+func applyPOSIXEditorByte(
+	ctx context.Context,
+	fd int,
+	hupCh <-chan os.Signal,
+	prompt confirmationPrompt,
+	ed *confirmationEditor,
+	b byte,
+) (bool, bool, error) {
+	step := ed.feed(b)
+	if step.err != nil {
+		return true, false, step.err
+	}
+	if step.retry {
+		out := formatRetryOutput(prompt, step.eraseCount)
+		if err := writeAllTTY(ctx, fd, hupCh, []byte(out)); err != nil {
+			return true, false, err
+		}
+		return false, false, nil
+	}
+	if step.decision != confirmPending {
+		if echo := ed.syncEcho(); len(echo) > 0 {
+			if err := writeAllTTY(ctx, fd, hupCh, echo); err != nil {
+				return true, false, err
+			}
+		}
+		return true, step.decision == confirmAccepted, nil
+	}
+	return false, false, nil
+}
+
+func writeAllTTY(ctx context.Context, fd int, hupCh <-chan os.Signal, data []byte) error {
 	for len(data) > 0 {
-		if ctx.Err() != nil {
-			return context.Canceled
+		if err := checkTTYSignalOrCtx(ctx, hupCh); err != nil {
+			return err
 		}
 		n, err := unix.Write(fd, data)
 		if n > 0 {
@@ -132,113 +329,97 @@ func writeAllTTY(ctx context.Context, fd int, data []byte) error {
 			continue
 		}
 		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
-			if waitErr := waitTTYReady(ctx, fd, true, ttyPollInterval); waitErr != nil {
-				return wrapTTYReadErr(waitErr)
+			if waitErr := waitTTYReady(ctx, fd, hupCh, true, ttyPollInterval); waitErr != nil {
+				return waitErr
 			}
 			continue
 		}
-		return errors.New("terminal write failed")
+		return fmt.Errorf("terminal write failed: %w", errTTYIO)
 	}
 	return nil
 }
 
-func readConfirmationLinePOSIX(ctx context.Context, fd int) (string, error) {
-	buf := make([]byte, 0, maxConfirmationLineBytes)
-	defer clear(buf)
-	var one [1]byte
-	defer clear(one[:])
-
-	for {
-		b, err := readTTYByte(ctx, fd, one[:])
-		if err != nil {
-			return "", err
-		}
-		switch b {
-		case 0x03:
-			return "", context.Canceled
-		case 0x04:
-			return "", io.EOF
-		case '\r', '\n':
-			return string(buf), nil
-		case 0x7f, 0x08:
-			if len(buf) > 0 {
-				buf[len(buf)-1] = 0
-				buf = buf[:len(buf)-1]
-			}
-		default:
-			if len(buf) >= maxConfirmationLineBytes {
-				clear(buf)
-				drainOverflowTTY(ctx, fd, one[:])
-				return "", errConfirmationOverflow
-			}
-			buf = append(buf, b)
-		}
-	}
-}
-
-func readTTYByte(ctx context.Context, fd int, one []byte) (byte, error) {
-	for {
-		if ctx.Err() != nil {
-			return 0, context.Canceled
-		}
-		n, err := unix.Read(fd, one)
+func writeBoundedTrailingCRLF(fd int) {
+	data := []byte("\r\n")
+	deadline := time.Now().Add(ttyTrailingCRLFTimeout)
+	for len(data) > 0 {
+		n, err := unix.Write(fd, data)
 		if n > 0 {
-			return one[0], nil
+			data = data[n:]
+			continue
 		}
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
-		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
-			if waitErr := waitTTYReady(ctx, fd, false, ttyPollInterval); waitErr != nil {
-				return 0, wrapTTYReadErr(waitErr)
-			}
-			continue
+		if !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EWOULDBLOCK) {
+			return
 		}
-		return 0, io.EOF
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return
+		}
+		ready, hangup, waitErr := pollTTYOnce(fd, true, remaining)
+		if waitErr != nil || hangup || !ready {
+			return
+		}
 	}
 }
 
-// drainOverflowTTY silently consumes the remainder of an overlong line so an
-// accidentally pasted secret does not spill back to the caller's shell.
-func drainOverflowTTY(ctx context.Context, fd int, one []byte) {
-	for range maxConfirmationDrainBytes {
-		if ctx.Err() != nil {
-			return
+func readTTYByteBlocking(ctx context.Context, fd int, hupCh <-chan os.Signal, one []byte) (byte, error) {
+	for {
+		b, gotByte, err := tryReadTTYByteNonBlocking(ctx, fd, hupCh, one)
+		if err != nil {
+			return 0, err
+		}
+		if gotByte {
+			return b, nil
+		}
+		if waitErr := waitTTYReady(ctx, fd, hupCh, false, ttyPollInterval); waitErr != nil {
+			return 0, waitErr
+		}
+	}
+}
+
+func tryReadTTYByteNonBlocking(ctx context.Context, fd int, hupCh <-chan os.Signal, one []byte) (byte, bool, error) {
+	for {
+		if err := checkTTYSignalOrCtx(ctx, hupCh); err != nil {
+			return 0, false, err
 		}
 		n, err := unix.Read(fd, one)
 		if n > 0 {
 			b := one[0]
 			one[0] = 0
-			if b == '\r' || b == '\n' || b == 0x03 || b == 0x04 {
-				return
-			}
-			continue
+			return b, true, nil
+		}
+		if n == 0 && err == nil {
+			return 0, false, io.EOF
 		}
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
-			ready, hangup, waitErr := pollTTYOnce(fd, false, ttyDrainIdleWindow)
-			if waitErr != nil || hangup || !ready {
-				return
-			}
-			continue
+			return 0, false, nil
 		}
-		return
+		return 0, false, fmt.Errorf("terminal read failed: %w", errTTYIO)
 	}
 }
 
-func wrapTTYReadErr(err error) error {
-	if errors.Is(err, context.Canceled) {
-		return context.Canceled
+func checkTTYSignalOrCtx(ctx context.Context, hupCh <-chan os.Signal) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return io.EOF
+	select {
+	case <-hupCh:
+		return io.EOF
+	default:
+		return nil
+	}
 }
 
-func waitTTYReady(ctx context.Context, fd int, forWrite bool, slice time.Duration) error {
+func waitTTYReady(ctx context.Context, fd int, hupCh <-chan os.Signal, forWrite bool, slice time.Duration) error {
 	for {
-		if ctx.Err() != nil {
-			return context.Canceled
+		if err := checkTTYSignalOrCtx(ctx, hupCh); err != nil {
+			return err
 		}
 		ready, hangup, err := pollTTYOnce(fd, forWrite, slice)
 		if err != nil {
@@ -255,7 +436,7 @@ func waitTTYReady(ctx context.Context, fd int, forWrite bool, slice time.Duratio
 
 func pollTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, error) {
 	if fd < 0 || fd > math.MaxInt32 {
-		return false, false, io.EOF
+		return false, false, fmt.Errorf("terminal descriptor out of range: %w", errTTYIO)
 	}
 	events := int16(unix.POLLIN)
 	if forWrite {
@@ -267,7 +448,7 @@ func pollTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, erro
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("terminal poll failed: %w", errTTYIO)
 	}
 	if n == 0 {
 		return false, false, nil
@@ -280,17 +461,20 @@ func pollTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, erro
 	if revents&events != 0 {
 		return true, false, nil
 	}
-	if revents&(unix.POLLERR|unix.POLLHUP) != 0 {
+	if revents&unix.POLLHUP != 0 {
 		return false, true, nil
+	}
+	if revents&unix.POLLERR != 0 {
+		return false, false, fmt.Errorf("terminal poll error: %w", errTTYIO)
 	}
 	return false, false, nil
 }
 
 func selectTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, error) {
 	if fd < 0 || fd >= unix.FD_SETSIZE {
-		return false, false, io.EOF
+		return false, false, fmt.Errorf("terminal descriptor exceeds select limit: %w", errTTYIO)
 	}
-	var readSet, writeSet, errSet unix.FdSet
+	var readSet, writeSet unix.FdSet
 	var rPtr, wPtr *unix.FdSet
 	if forWrite {
 		writeSet.Set(fd)
@@ -299,14 +483,13 @@ func selectTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, er
 		readSet.Set(fd)
 		rPtr = &readSet
 	}
-	errSet.Set(fd)
 	tv := unix.NsecToTimeval(timeout.Nanoseconds())
-	n, err := unix.Select(fd+1, rPtr, wPtr, &errSet, &tv)
+	n, err := unix.Select(fd+1, rPtr, wPtr, nil, &tv)
 	if errors.Is(err, unix.EINTR) {
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("terminal select failed: %w", errTTYIO)
 	}
 	if n == 0 {
 		return false, false, nil
@@ -316,9 +499,6 @@ func selectTTYOnce(fd int, forWrite bool, timeout time.Duration) (bool, bool, er
 	}
 	if !forWrite && readSet.IsSet(fd) {
 		return true, false, nil
-	}
-	if errSet.IsSet(fd) {
-		return false, true, nil
 	}
 	return false, false, nil
 }

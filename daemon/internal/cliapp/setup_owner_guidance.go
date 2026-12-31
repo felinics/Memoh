@@ -52,7 +52,7 @@ type setupOwnerSkipDecision struct {
 type setupOwnerGuidanceDeps struct {
 	lookupEnv         func(string) (string, bool)
 	hasControllingTTY func() bool
-	confirmTTY        func(context.Context, string) (bool, error)
+	confirmTTY        func(context.Context, confirmationPrompt) (bool, error)
 	ipcWaitTimeout    time.Duration
 	ipcPollInterval   time.Duration
 	nativeAckTimeout  time.Duration
@@ -113,11 +113,11 @@ func executePinnedSetupOwnerGuidance(
 	defer watcher.close()
 
 	confirmFn := func(prompt memohcli.SetupOwnerPrompt) (bool, error) {
-		accepted, confirmErr := deps.confirmTTY(ctx, formatSetupOwnerPrompt(prompt))
-		if errors.Is(confirmErr, errConfirmationOverflow) {
-			return false, nil
+		cp, err := buildSetupOwnerPrompt(prompt)
+		if err != nil {
+			return false, err
 		}
-		return accepted, confirmErr
+		return deps.confirmTTY(ctx, cp)
 	}
 
 	res, guideErr := memohcli.RunSetupOwnerGuidance(ctx, memohcli.SetupOwnerOptions{
@@ -135,14 +135,10 @@ func executePinnedSetupOwnerGuidance(
 		AppName:           memohcliruntime.AppName,
 		PollIntervalFloor: deps.pollIntervalFloor,
 	})
-	if errors.Is(guideErr, errNoControllingTerminal) {
-		writeNotSignedInSummary(stdout, outcome.machineOnline, "no interactive terminal", setupLoginBindHint)
-		return clikit.ExitOK
-	}
 
 	ackState, interrupted := finalizeNativeLinkConfirmation(ctx, outcome, provider, watcher, res, deps.nativeAckTimeout)
 	writeSetupOwnerSummary(stdout, outcome, res, ackState)
-	if interrupted || res.Interrupted || errors.Is(ctx.Err(), context.Canceled) {
+	if interrupted || res.Interrupted || errors.Is(guideErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return exitCodeInterrupted
 	}
 	return clikit.ExitOK
@@ -389,12 +385,13 @@ func newSetupOwnerHTTPClient(serverOrigin string) *http.Client {
 	}
 }
 
-func formatSetupOwnerPrompt(p memohcli.SetupOwnerPrompt) string {
+func buildSetupOwnerPrompt(p memohcli.SetupOwnerPrompt) (confirmationPrompt, error) {
 	var b strings.Builder
 	server := sanitizeConfirmationField(p.Server, confirmationUnknown)
 	workspaceID := sanitizeConfirmationField(p.WorkspaceID, confirmationUnknown)
 	tenantID := sanitizeConfirmationField(p.TenantID, confirmationUnknown)
-	if p.Kind == memohcli.PromptBindExisting {
+	switch p.Kind {
+	case memohcli.PromptBindExisting:
 		userID := sanitizeConfirmationField(p.CurrentUserID, confirmationUnknown)
 		teamID := sanitizeConfirmationField(p.CurrentTeamID, tenantID)
 		b.WriteString("\nAn active personal session is already signed in on this machine:\n")
@@ -403,16 +400,25 @@ func formatSetupOwnerPrompt(p memohcli.SetupOwnerPrompt) string {
 		fmt.Fprintf(&b, "  Server:       %s\n", server)
 		fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
 		b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
-		b.WriteString("Bind this workspace to the current personal session? [y/N]: ")
-		return b.String()
+		return confirmationPrompt{
+			Body:       b.String(),
+			Question:   "Bind this workspace to the current personal session?",
+			DefaultYes: false,
+		}, nil
+	case memohcli.PromptLoginAndBind:
+		b.WriteString("\nSign in with your personal account and bind this workspace?\n")
+		fmt.Fprintf(&b, "  Server:       %s\n", server)
+		fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
+		fmt.Fprintf(&b, "  Team:         %s\n", tenantID)
+		b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
+		return confirmationPrompt{
+			Body:       b.String(),
+			Question:   "Sign in and bind this workspace now?",
+			DefaultYes: true,
+		}, nil
+	default:
+		return confirmationPrompt{}, errors.New("unsupported setup owner confirmation prompt kind")
 	}
-	b.WriteString("\nSign in with your personal account and bind this workspace?\n")
-	fmt.Fprintf(&b, "  Server:       %s\n", server)
-	fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
-	fmt.Fprintf(&b, "  Team:         %s\n", tenantID)
-	b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
-	b.WriteString("Sign in and bind this workspace now? [y/N]: ")
-	return b.String()
 }
 
 func writeSetupOwnerSummary(
@@ -510,6 +516,12 @@ func notSignedInReasonLabel(reason string) string {
 		memohcli.SetupOwnerReasonDenied,
 		memohcli.SetupOwnerReasonExpired:
 		return reason
+	case memohcli.SetupOwnerReasonEOF:
+		return "input closed"
+	case memohcli.SetupOwnerReasonInvalidInput:
+		return "invalid input"
+	case memohcli.SetupOwnerReasonTTYError:
+		return "terminal error"
 	case memohcli.SetupOwnerReasonTimeout:
 		return "timed out"
 	case memohcli.SetupOwnerReasonInvalidVerificationURL:
@@ -525,6 +537,14 @@ func signedInUnboundReasonLabel(reason string) string {
 	switch reason {
 	case memohcli.SetupOwnerReasonDeclined, memohcli.SetupOwnerReasonCanceled:
 		return reason
+	case memohcli.SetupOwnerReasonTimeout:
+		return "timed out"
+	case memohcli.SetupOwnerReasonEOF:
+		return "input closed"
+	case memohcli.SetupOwnerReasonInvalidInput:
+		return "invalid input"
+	case memohcli.SetupOwnerReasonTTYError:
+		return "terminal error"
 	case memohcli.SetupOwnerReasonStaticCredentialMissing:
 		return "static credential missing"
 	case memohcli.SetupOwnerReasonCASConflict:

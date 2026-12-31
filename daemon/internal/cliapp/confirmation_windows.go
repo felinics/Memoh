@@ -4,22 +4,21 @@ package cliapp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"unicode/utf16"
-	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/felinics/memoh/v2/cli/memohcli"
 )
 
 const (
 	winConsoleKeyEvent      uint16 = 0x0001
 	winConsoleWriteChunkMax int    = 1024
 	winConsolePollMS        uint32 = 100
-	winConsoleDrainIdleMS   uint32 = 50
+	maxConsoleDrainEvents   int    = maxConfirmationDrainBytes * 4
 )
 
 var (
@@ -39,10 +38,51 @@ type consoleInputRecord struct {
 	controlKeyState uint32
 }
 
-func confirmReplacement(ctx context.Context, s replacementSummary) error {
-	accepted, err := promptControllingTerminalYesNo(ctx, formatReplacementPrompt(s))
+type windowsConsoleIO interface {
+	writeText(text string) error
+	pollReady(timeoutMS uint32) (bool, error)
+	readRecord(rec *consoleInputRecord) (uint32, error)
+}
+
+type win32ConsoleIO struct {
+	conIn  windows.Handle
+	conOut windows.Handle
+}
+
+func (c win32ConsoleIO) writeText(text string) error {
+	if err := writeConsoleText(c.conOut, text); err != nil {
+		return fmt.Errorf("console write failed: %w", errTTYIO)
+	}
+	return nil
+}
+
+func (c win32ConsoleIO) pollReady(timeoutMS uint32) (bool, error) {
+	state, err := windows.WaitForSingleObject(c.conIn, timeoutMS)
 	if err != nil {
-		return mapReplacementPromptErrorWindows(err)
+		return false, fmt.Errorf("console wait failed: %w", errTTYIO)
+	}
+	switch state {
+	case windows.WAIT_OBJECT_0:
+		return true, nil
+	case uint32(windows.WAIT_TIMEOUT):
+		return false, nil
+	default:
+		return false, fmt.Errorf("console wait failed: %w", errTTYIO)
+	}
+}
+
+func (c win32ConsoleIO) readRecord(rec *consoleInputRecord) (uint32, error) {
+	count, err := readConsoleInputRecord(c.conIn, rec)
+	if err != nil {
+		return 0, fmt.Errorf("console read failed: %w", errTTYIO)
+	}
+	return count, nil
+}
+
+func confirmReplacement(ctx context.Context, s replacementSummary) error {
+	accepted, err := promptControllingTerminalYesNo(ctx, buildReplacementPrompt(s))
+	if err != nil {
+		return mapReplacementPromptError(err)
 	}
 	if !accepted {
 		return ErrReplacementDeclined
@@ -64,9 +104,9 @@ func hasControllingTerminal() bool {
 	return true
 }
 
-func promptControllingTerminalYesNo(ctx context.Context, prompt string) (bool, error) {
-	if ctx.Err() != nil {
-		return false, context.Canceled
+func promptControllingTerminalYesNo(ctx context.Context, prompt confirmationPrompt) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	conIn, oldInMode, err := openConsoleHandle("CONIN$")
 	if err != nil {
@@ -80,39 +120,47 @@ func promptControllingTerminalYesNo(ctx context.Context, prompt string) (bool, e
 	}
 	defer func() { _ = windows.CloseHandle(conOut) }()
 
-	newInMode := oldInMode &^ windows.ENABLE_ECHO_INPUT
+	return runPromptWithConsoleHandles(ctx, conIn, conOut, oldInMode, prompt)
+}
+
+func runPromptWithConsoleHandles(
+	ctx context.Context,
+	conIn, conOut windows.Handle,
+	oldInMode uint32,
+	prompt confirmationPrompt,
+) (bool, error) {
+	newInMode := oldInMode &^ (windows.ENABLE_ECHO_INPUT | windows.ENABLE_LINE_INPUT | windows.ENABLE_PROCESSED_INPUT)
 	if modeErr := windows.SetConsoleMode(conIn, newInMode); modeErr != nil {
 		return false, errNoControllingTerminal
 	}
+	restored := false
+	needTrailingCRLF := false
 	defer func() {
-		_ = writeConsoleText(conOut, "\r\n")
-		_ = windows.SetConsoleMode(conIn, oldInMode)
+		if !restored {
+			_ = windows.SetConsoleMode(conIn, oldInMode)
+		}
+	}()
+	defer func() {
+		if needTrailingCRLF {
+			_ = writeConsoleText(conOut, "\r\n")
+		}
 	}()
 
-	rawPrompt := strings.ReplaceAll(prompt, "\n", "\r\n")
-	if writeErr := writeConsoleText(conOut, rawPrompt); writeErr != nil {
-		return false, errors.New("console write failed")
+	cio := win32ConsoleIO{conIn: conIn, conOut: conOut}
+	accepted, runErr := runWindowsConfirmationSession(ctx, cio, prompt, &needTrailingCRLF)
+	if needTrailingCRLF {
+		_ = writeConsoleText(conOut, "\r\n")
+		needTrailingCRLF = false
 	}
-	line, err := readConfirmationLineWindows(ctx, conIn)
-	if err != nil {
-		return false, err
+	restoreErr := windows.SetConsoleMode(conIn, oldInMode)
+	restored = true
+	if runErr != nil {
+		return false, runErr
 	}
-	return parseConfirmationAnswer(line), nil
-}
-
-func mapReplacementPromptErrorWindows(err error) error {
-	switch {
-	case errors.Is(err, errNoControllingTerminal):
-		return nonInteractiveConfirmationError()
-	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
-	case errors.Is(err, io.EOF):
-		return fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
-	case errors.Is(err, errConfirmationOverflow):
-		return fmt.Errorf("%w: response too long", ErrReplacementDeclined)
-	default:
-		return fmt.Errorf("%w: %w", ErrReplacementDeclined, err)
+	if restoreErr != nil {
+		return false, fmt.Errorf("console restore failed: %w", errTTYIO)
 	}
+	return accepted, nil
 }
 
 func openConsoleHandle(name string) (windows.Handle, uint32, error) {
@@ -156,111 +204,261 @@ func writeConsoleText(h windows.Handle, text string) error {
 	return nil
 }
 
-func readConfirmationLineWindows(ctx context.Context, conIn windows.Handle) (string, error) {
-	buf := make([]byte, 0, maxConfirmationLineBytes)
-	defer clear(buf)
+func runWindowsConfirmationSession(
+	ctx context.Context,
+	cio windowsConsoleIO,
+	prompt confirmationPrompt,
+	needTrailingCRLF *bool,
+) (bool, error) {
+	if prompt.Body != "" {
+		*needTrailingCRLF = true
+		if err := cio.writeText(normalizeCRLF(prompt.Body)); err != nil {
+			return false, err
+		}
+	}
+	discardEndedCR, err := drainPrePromptWindows(ctx, cio, needTrailingCRLF)
+	if err != nil {
+		return false, err
+	}
+	*needTrailingCRLF = true
+	if err := cio.writeText(prompt.questionLine()); err != nil {
+		return false, err
+	}
+	return readConfirmationEditorWindows(ctx, cio, prompt, discardEndedCR)
+}
+
+// drainPrePromptWindows drains already-queued console key events with a zero
+// timeout without invoking FlushConsoleInputBuffer.
+func drainPrePromptWindows(ctx context.Context, cio windowsConsoleIO, needTrailingCRLF *bool) (bool, error) {
+	var rec consoleInputRecord
+	defer func() { rec = consoleInputRecord{} }()
+
+	drainedAny := false
+	sawCompleteLine := false
+	openHalfLine := false
+	for range maxConsoleDrainEvents {
+		b, hasKey, queueEmpty, err := readPrePromptConsoleKey(ctx, cio, &rec)
+		if err != nil {
+			return false, err
+		}
+		if queueEmpty {
+			return finalizePrePromptDrainWindows(ctx, cio, drainedAny, sawCompleteLine, openHalfLine, needTrailingCRLF)
+		}
+		if !hasKey {
+			continue
+		}
+		drainedAny = true
+		if b == '\r' || b == '\n' {
+			sawCompleteLine = true
+			openHalfLine = false
+		} else {
+			openHalfLine = true
+		}
+	}
+	return false, fmt.Errorf("pre-prompt console input flood: %w", errTTYIO)
+}
+
+func readPrePromptConsoleKey(
+	ctx context.Context,
+	cio windowsConsoleIO,
+	rec *consoleInputRecord,
+) (byte, bool, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, false, err
+	}
+	ready, err := cio.pollReady(0)
+	if err != nil {
+		return 0, false, false, err
+	}
+	if !ready {
+		return 0, false, true, nil
+	}
+	count, err := cio.readRecord(rec)
+	if err != nil {
+		return 0, false, false, err
+	}
+	if count == 0 {
+		return 0, false, true, nil
+	}
+	if !isActionableConsoleKey(*rec) {
+		return 0, false, false, nil
+	}
+	if int(rec.repeatCount) > maxConfirmationDrainBytes {
+		return 0, false, false, memohcli.ErrConfirmationInvalidInput
+	}
+	b, err := translateConsoleChar(rec.unicodeChar)
+	if err != nil {
+		return 0, false, false, err
+	}
+	return b, true, false, nil
+}
+
+func finalizePrePromptDrainWindows(
+	ctx context.Context,
+	cio windowsConsoleIO,
+	drainedAny, sawCompleteLine, openHalfLine bool,
+	needTrailingCRLF *bool,
+) (bool, error) {
+	if !drainedAny {
+		return false, nil
+	}
+	*needTrailingCRLF = true
+	if openHalfLine {
+		if err := cio.writeText(confirmationPreInputPartMsg); err != nil {
+			return false, err
+		}
+		return discardUntilLineEndWindows(ctx, cio)
+	}
+	if sawCompleteLine {
+		if err := cio.writeText(confirmationPreInputLineMsg); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func discardUntilLineEndWindows(ctx context.Context, cio windowsConsoleIO) (bool, error) {
+	var rec consoleInputRecord
+	defer func() { rec = consoleInputRecord{} }()
+
+	for range maxConsoleDrainEvents {
+		if err := waitConsoleInput(ctx, cio); err != nil {
+			return false, err
+		}
+		count, err := cio.readRecord(&rec)
+		if err != nil {
+			return false, err
+		}
+		if count == 0 || !isActionableConsoleKey(rec) {
+			continue
+		}
+		b, err := translateConsoleChar(rec.unicodeChar)
+		if err != nil {
+			return false, err
+		}
+		if b == '\r' {
+			return true, nil
+		}
+		if b == '\n' {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("pre-prompt console discard exceeded limit: %w", errTTYIO)
+}
+
+func readConfirmationEditorWindows(
+	ctx context.Context,
+	cio windowsConsoleIO,
+	prompt confirmationPrompt,
+	discardEndedCR bool,
+) (bool, error) {
+	ed := newConfirmationEditor(prompt)
+	defer ed.resetMemory()
+	if discardEndedCR {
+		ed.setPendingCR()
+	}
 	var rec consoleInputRecord
 	defer func() { rec = consoleInputRecord{} }()
 
 	for {
-		if err := waitConsoleInput(ctx, conIn); err != nil {
-			return "", err
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
-		count, err := readConsoleInputRecord(conIn, &rec)
+		ready, err := cio.pollReady(0)
 		if err != nil {
-			return "", io.EOF
+			return false, err
 		}
-		if count == 0 || rec.eventType != winConsoleKeyEvent || rec.keyDown == 0 || rec.unicodeChar == 0 {
+		if !ready {
+			if echo := ed.syncEcho(); len(echo) > 0 {
+				if writeErr := cio.writeText(string(echo)); writeErr != nil {
+					return false, writeErr
+				}
+			}
+			if waitErr := waitConsoleInput(ctx, cio); waitErr != nil {
+				return false, waitErr
+			}
 			continue
 		}
-		line, done, overflow, err := applyConsoleKey(&buf, rec)
+		count, err := cio.readRecord(&rec)
 		if err != nil {
-			return "", err
+			return false, err
 		}
-		if overflow {
-			clear(buf)
-			drainOverflowConsole(ctx, conIn)
-			return "", errConfirmationOverflow
+		if count == 0 || !isActionableConsoleKey(rec) {
+			continue
 		}
-		if done {
-			return line, nil
+		done, accepted, err := applyConsoleRecord(cio, prompt, &ed, rec)
+		if err != nil || done {
+			return accepted, err
 		}
 	}
 }
 
-func applyConsoleKey(buf *[]byte, rec consoleInputRecord) (string, bool, bool, error) {
+func applyConsoleRecord(
+	cio windowsConsoleIO,
+	prompt confirmationPrompt,
+	ed *confirmationEditor,
+	rec consoleInputRecord,
+) (bool, bool, error) {
 	repeat := max(int(rec.repeatCount), 1)
-	if repeat > maxConfirmationLineBytes+1 {
-		return "", false, true, nil
+	if repeat > maxConfirmationDrainBytes {
+		return true, false, memohcli.ErrConfirmationInvalidInput
 	}
-	ch := rec.unicodeChar
+	b, err := translateConsoleChar(rec.unicodeChar)
+	if err != nil {
+		return true, false, err
+	}
+	for range repeat {
+		step := ed.feed(b)
+		if step.err != nil {
+			return true, false, step.err
+		}
+		if step.retry {
+			if writeErr := cio.writeText(formatRetryOutput(prompt, step.eraseCount)); writeErr != nil {
+				return true, false, writeErr
+			}
+			continue
+		}
+		if step.decision != confirmPending {
+			if echo := ed.syncEcho(); len(echo) > 0 {
+				if writeErr := cio.writeText(string(echo)); writeErr != nil {
+					return true, false, writeErr
+				}
+			}
+			return true, step.decision == confirmAccepted, nil
+		}
+	}
+	return false, false, nil
+}
+
+func isActionableConsoleKey(rec consoleInputRecord) bool {
+	return rec.eventType == winConsoleKeyEvent && rec.keyDown != 0 && rec.unicodeChar != 0
+}
+
+func translateConsoleChar(ch uint16) (byte, error) {
 	switch ch {
 	case 0x03:
-		return "", false, false, context.Canceled
-	case 0x1a:
-		return "", false, false, io.EOF
-	case '\r', '\n':
-		return string(*buf), true, false, nil
-	case '\b':
-		for range repeat {
-			if len(*buf) > 0 {
-				(*buf)[len(*buf)-1] = 0
-				*buf = (*buf)[:len(*buf)-1]
-			}
-		}
-		return "", false, false, nil
+		return 0, context.Canceled
+	case 0x04, 0x1a:
+		return 0, io.EOF
 	default:
-		var encoded [utf8.UTFMax]byte
-		n := utf8.EncodeRune(encoded[:], rune(ch))
-		for range repeat {
-			if len(*buf)+n > maxConfirmationLineBytes {
-				return "", false, true, nil
-			}
-			*buf = append(*buf, encoded[:n]...)
+		if ch < 0x80 {
+			return byte(ch), nil
 		}
-		return "", false, false, nil
+		return 0xff, nil
 	}
 }
 
-func waitConsoleInput(ctx context.Context, conIn windows.Handle) error {
+func waitConsoleInput(ctx context.Context, cio windowsConsoleIO) error {
 	for {
-		if ctx.Err() != nil {
-			return context.Canceled
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		state, err := windows.WaitForSingleObject(conIn, winConsolePollMS)
+		ready, err := cio.pollReady(winConsolePollMS)
 		if err != nil {
-			return io.EOF
+			return err
 		}
-		switch state {
-		case windows.WAIT_OBJECT_0:
+		if ready {
 			return nil
-		case uint32(windows.WAIT_TIMEOUT):
-			continue
-		default:
-			return io.EOF
-		}
-	}
-}
-
-func drainOverflowConsole(ctx context.Context, conIn windows.Handle) {
-	var rec consoleInputRecord
-	defer func() { rec = consoleInputRecord{} }()
-	for range maxConfirmationDrainBytes {
-		if ctx.Err() != nil {
-			return
-		}
-		state, err := windows.WaitForSingleObject(conIn, winConsoleDrainIdleMS)
-		if err != nil || state != windows.WAIT_OBJECT_0 {
-			return
-		}
-		count, err := readConsoleInputRecord(conIn, &rec)
-		if err != nil || count == 0 {
-			return
-		}
-		if rec.eventType == winConsoleKeyEvent && rec.keyDown != 0 {
-			if rec.unicodeChar == '\r' || rec.unicodeChar == '\n' || rec.unicodeChar == 0x03 || rec.unicodeChar == 0x1a {
-				return
-			}
 		}
 	}
 }

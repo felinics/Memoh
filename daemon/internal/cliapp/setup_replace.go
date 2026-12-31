@@ -352,8 +352,8 @@ func (i *installation) runFreshSetup(
 	if readErr != nil || parseErr != nil {
 		return setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
-	if ctx.Err() != nil {
-		return setupMachineOutcome{}, ctx.Err()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return setupMachineOutcome{}, mapSetupContextError(ctxErr)
 	}
 	if !i.valid() {
 		return setupMachineOutcome{}, clikit.Configf("registration lock lost before enrollment")
@@ -774,7 +774,13 @@ func (i *installation) executeReplacementSetup(
 	if err := i.confirmState(ctx, summary); err != nil {
 		return setupMachineOutcome{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return setupMachineOutcome{}, mapSetupContextError(err)
+	}
 	if err := i.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return setupMachineOutcome{}, mapSetupContextError(ctxErr)
+		}
 		return setupMachineOutcome{}, err
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
@@ -808,8 +814,8 @@ func (i *installation) preflightReplacement(ctx context.Context, requestedMode h
 }
 
 func (i *installation) verifyNoSetupDrift(ctx context.Context, insp setupInspection, foreground bool) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+	if err := ctx.Err(); err != nil {
+		return mapSetupContextError(err)
 	}
 	if !i.valid() {
 		return clikit.Configf("registration lock lost before enrollment")
@@ -1539,17 +1545,30 @@ func (i *installation) resumeReplacementSetup(
 	if err = i.confirmState(ctx, summary); err != nil {
 		return setupMachineOutcome{}, err
 	}
+	if err = ctx.Err(); err != nil {
+		return setupMachineOutcome{}, mapSetupContextError(err)
+	}
 	if err = i.preflightReplacement(ctx, reqMode, insp.priorSnap, plan); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return setupMachineOutcome{}, mapSetupContextError(ctxErr)
+		}
 		return setupMachineOutcome{}, err
 	}
-	if ctx.Err() != nil {
-		return setupMachineOutcome{}, fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+	if err := ctx.Err(); err != nil {
+		return setupMachineOutcome{}, mapSetupContextError(err)
 	}
 	if !i.valid() || checkNoActiveUpdate(i.root) != nil {
 		return setupMachineOutcome{}, clikit.Configf("local registration or update state changed after confirmation")
 	}
 	rc := buildResumeContext(staged, newReg, newTarget, plan, reqMode, insp, alreadyPublished, card)
 	return i.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
+}
+
+func mapSetupContextError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return &clikit.ExitError{Code: exitCodeInterrupted, Err: context.Canceled}
+	}
+	return err
 }
 
 func (i *installation) loadResumeCandidate(

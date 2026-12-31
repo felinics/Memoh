@@ -47,8 +47,14 @@ const (
 	// BindingStatusFailed reports that binding failed before remote binding could complete.
 	BindingStatusFailed = "failed"
 
-	// SetupOwnerReasonDeclined indicates the user declined or closed the confirmation prompt.
+	// SetupOwnerReasonDeclined indicates the user explicitly declined the confirmation prompt.
 	SetupOwnerReasonDeclined = "declined"
+	// SetupOwnerReasonEOF indicates the confirmation terminal reached EOF before a decision.
+	SetupOwnerReasonEOF = "eof"
+	// SetupOwnerReasonInvalidInput indicates confirmation attempts were exhausted without a valid yes/no answer.
+	SetupOwnerReasonInvalidInput = "invalid_input"
+	// SetupOwnerReasonTTYError indicates the confirmation prompt failed to interact with a controlling terminal.
+	SetupOwnerReasonTTYError = "tty_error"
 	// SetupOwnerReasonCanceled indicates the operation was canceled or interrupted.
 	SetupOwnerReasonCanceled = "canceled"
 	// SetupOwnerReasonTimeout indicates device authorization or a daemon call timed out.
@@ -97,6 +103,10 @@ const (
 	verifyUserCodeParam     = "user_code"
 	defaultSetupHTTPTimeout = time.Minute
 )
+
+// ErrConfirmationInvalidInput indicates confirmation input failed validation
+// or exhausted retry attempts without a valid yes/no response.
+var ErrConfirmationInvalidInput = errors.New("confirmation input invalid")
 
 // SetupOwnerTarget identifies the exact workspace and endpoints enrolled by setup.
 type SetupOwnerTarget struct {
@@ -167,10 +177,11 @@ type sessionIdentity struct {
 // workspace native-session binding against a pinned local owner daemon provider.
 //
 // It returns a populated SetupOwnerResult on every path. Expected non-error outcomes
-// (bound, already_bound, user decline/EOF, and non-destructive conflict/team_mismatch
-// guards) return a nil error; operational failures, target mismatches, invalid URLs,
-// bind failures, unconfirmed IPC states, and Ctrl+C interruptions return both the
-// classified SetupOwnerResult and a secret-free error.
+// (bound, already_bound, explicit user decline, and non-destructive conflict/team_mismatch
+// guards) return a nil error; terminal EOF, invalid confirmation input, confirmation
+// terminal errors, operational failures, target mismatches, invalid URLs, bind failures,
+// unconfirmed IPC states, and Ctrl+C interruptions return both the classified
+// SetupOwnerResult and a secret-free error.
 func RunSetupOwnerGuidance(ctx context.Context, opts SetupOwnerOptions) (SetupOwnerResult, error) {
 	cfg, failRes, err := normalizeSetupOptions(opts)
 	if err != nil {
@@ -489,28 +500,48 @@ func runSetupConfirm(
 		RecoveryCommand: recovery,
 	}
 	if cfg.confirm == nil {
-		base.Reason = SetupOwnerReasonDeclined
-		return false, base, nil
+		base.Reason = SetupOwnerReasonTTYError
+		return false, base, clikit.Configf("interactive confirmation is unavailable")
 	}
 	ok, err := cfg.confirm(prompt)
 	if err != nil {
-		if errors.Is(err, io.EOF) {
-			base.Reason = SetupOwnerReasonDeclined
-			return false, base, nil
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			base.Reason = SetupOwnerReasonCanceled
-			base.Interrupted = true
-			return false, base, context.Canceled
-		}
-		base.Reason = SetupOwnerReasonDeclined
-		return false, base, err
+		return classifySetupConfirmError(ctx, base, err)
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		base.Reason = SetupOwnerReasonCanceled
+		base.Interrupted = true
+		return false, base, context.Canceled
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		base.Reason = SetupOwnerReasonTimeout
+		return false, base, context.DeadlineExceeded
 	}
 	if !ok {
 		base.Reason = SetupOwnerReasonDeclined
 		return false, base, nil
 	}
 	return true, SetupOwnerResult{}, nil
+}
+
+func classifySetupConfirmError(ctx context.Context, base SetupOwnerResult, err error) (bool, SetupOwnerResult, error) {
+	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
+		base.Reason = SetupOwnerReasonCanceled
+		base.Interrupted = true
+		return false, base, context.Canceled
+	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+		base.Reason = SetupOwnerReasonTimeout
+		return false, base, context.DeadlineExceeded
+	case errors.Is(err, io.EOF):
+		base.Reason = SetupOwnerReasonEOF
+		return false, base, io.EOF
+	case errors.Is(err, ErrConfirmationInvalidInput):
+		base.Reason = SetupOwnerReasonInvalidInput
+		return false, base, ErrConfirmationInvalidInput
+	default:
+		base.Reason = SetupOwnerReasonTTYError
+		return false, base, clikit.Configf("interactive confirmation terminal failed")
+	}
 }
 
 func handleSetupPollError(
