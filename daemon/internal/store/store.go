@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 )
@@ -191,6 +193,23 @@ func validField(v string) bool {
 
 // WriteAtomicPrivate publishes a complete record in a locked private directory.
 func WriteAtomicPrivate(root *os.Root, name string, data []byte) error {
+	if err := writeAtomicPrivateFile(root, name, data); err != nil {
+		return err
+	}
+	syncDir(root)
+	return nil
+}
+
+// WriteAtomicPrivateDurable publishes a complete private record and checks that
+// the parent directory entry sync succeeds on POSIX filesystems that support it.
+func WriteAtomicPrivateDurable(root *os.Root, name string, data []byte) error {
+	if err := writeAtomicPrivateFile(root, name, data); err != nil {
+		return err
+	}
+	return syncDirChecked(root)
+}
+
+func writeAtomicPrivateFile(root *os.Root, name string, data []byte) error {
 	tmp := ".memoh.tmp." + rand.Text()
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -217,7 +236,6 @@ func WriteAtomicPrivate(root *os.Root, name string, data []byte) error {
 		return err
 	}
 	cleanup = false
-	syncDir(root)
 	return nil
 }
 
@@ -226,4 +244,29 @@ func syncDir(root *os.Root) {
 		_ = d.Sync()
 		_ = d.Close()
 	}
+}
+
+func syncDirChecked(root *os.Root) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("store: open directory for sync: %w", err)
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil && !ignorableDirSyncError(syncErr) {
+		return fmt.Errorf("store: sync directory: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("store: close directory after sync: %w", closeErr)
+	}
+	return nil
+}
+
+func ignorableDirSyncError(err error) bool {
+	return errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.EROFS) ||
+		errors.Is(err, syscall.EBADF)
 }

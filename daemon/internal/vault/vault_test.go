@@ -98,4 +98,21 @@ func TestInvalidTargetAndTokenRejectedBeforeStorage(t *testing.T) {
 	if removeErr := emptyTarget.Remove(ctx); !errors.Is(removeErr, ErrInvalid) {
 		t.Fatalf("empty Target.Remove = %v; want ErrInvalid", removeErr)
 	}
+	if removeErr := emptyTarget.RemoveIfUnchanged(ctx, Version{fingerprint: "v"}); !errors.Is(removeErr, ErrInvalid) {
+		t.Fatalf("empty Target.RemoveIfUnchanged = %v; want ErrInvalid", removeErr)
+	}
+	if removeErr := target.RemoveIfUnchanged(ctx, Version{}); !errors.Is(removeErr, ErrInvalid) {
+		t.Fatalf("zero Version Target.RemoveIfUnchanged = %v; want ErrInvalid", removeErr)
+	}
+
+	var emptyInv Inventory
+	if emptyInv.Count() != 0 {
+		t.Fatalf("empty Inventory.Count() = %d; want 0", emptyInv.Count())
+	}
+	if ver, ok := emptyInv.Lookup(target); ok || ver != (Version{}) {
+		t.Fatalf("empty Inventory.Lookup(target) = (%+v, %t); want zero, false", ver, ok)
+	}
+	if ver, ok := emptyInv.Lookup(emptyTarget); ok || ver != (Version{}) {
+		t.Fatalf("empty Inventory.Lookup(empty) = (%+v, %t); want zero, false", ver, ok)
+	}
 }

@@ -583,3 +583,167 @@ func TestLegacyLaunchAgentWithoutFileRootCanInspectStopUnregisterButNotActivate(
 		})
 	}
 }
+
+func TestLaunchAgentInspectSnapshotReplacingAndUnregister(t *testing.T) {
+	ctx := t.Context()
+	a, args, root := agentFixture(t)
+
+	// Absent plist and absent launchd job returns SnapshotAbsent.
+	snap, err := a.inspectSnapshot(ctx)
+	if err != nil || snap.State != SnapshotAbsent || snap.Running {
+		t.Fatalf("inspectSnapshot(absent) = (%+v, %v); want absent, nil", snap, err)
+	}
+
+	// Launchctl domain unavailable returns SnapshotUnknown + error.
+	unavail := filepath.Join(root, "unavailable")
+	writeAgentFile(t, unavail, "")
+	if uSnap, uErr := a.inspectSnapshot(ctx); uErr == nil || uSnap.State != SnapshotUnknown {
+		t.Fatalf("inspectSnapshot(unavailable) = (%+v, %v); want unknown, err", uSnap, uErr)
+	}
+	if err = os.Remove(unavail); err != nil {
+		t.Fatal(err)
+	}
+
+	// Install service 1 and verify owned running snapshot and MatchesBinding.
+	ws1 := args[3]
+	ws2 := "wks_01j9bjq7rkf0tbgt3a5c7w2nce"
+	project1 := args[5]
+	stateBase := filepath.Join(root, "service-state")
+	if err = os.MkdirAll(stateBase, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state1 := filepath.Join(stateBase, ws1)
+	plan1, err := Prepare(args[1], project1, stateBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg1, err := plan1.Bind(ws1, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Update fake launchctl running template for state1.
+	runningPath := filepath.Join(root, "running")
+	writeAgentFile(t, runningPath, strings.ReplaceAll(readAgentFile(t, runningPath), args[9], state1))
+
+	if err = a.execute(ctx, reg1, io.Discard); err != nil {
+		t.Fatalf("initial LaunchAgent register failed: %v", err)
+	}
+	snap1, err := a.inspectSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("inspectSnapshot(running) error: %v", err)
+	}
+	if snap1.State != SnapshotOwned || !snap1.Running || snap1.Launcher != a.launcher ||
+		snap1.Server != args[1] || snap1.WorkspaceID != ws1 || snap1.Workdir != project1 ||
+		snap1.FileRoot != project1 || snap1.StateDir != state1 || snap1.LegacyNoFiles {
+		t.Fatalf("unexpected darwin owned snapshot: %+v", snap1)
+	}
+	if !snap1.MatchesBinding(args[1], ws1, project1, state1, false) {
+		t.Fatal("MatchesBinding rejected exact darwin match")
+	}
+	if snap1.MatchesBinding(args[1], ws2, project1, state1, false) ||
+		snap1.MatchesBinding(args[1], ws1, project1, state1, true) {
+		t.Fatal("MatchesBinding accepted mismatched darwin binding")
+	}
+
+	// Stopped/unloaded LaunchAgent still inspects as owned with Running=false.
+	if err = a.run(ctx, stop, nil, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	stoppedSnap, err := a.inspectSnapshot(ctx)
+	if err != nil || stoppedSnap.State != SnapshotOwned || stoppedSnap.Running {
+		t.Fatalf("inspectSnapshot(stopped) = (%+v, %v); want owned/not-running", stoppedSnap, err)
+	}
+	// Restart service 1 for replacement test.
+	if err = a.execute(ctx, reg1, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	// Preflight with Replacing(snap1) accepts exact prior service and rejects invalid snapshots.
+	project2 := filepath.Join(root, "project two")
+	if err = os.Mkdir(project2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan2, err := Prepare("https://replacement.invalid", project2, stateBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.execute(ctx, plan2, io.Discard); !errors.Is(err, errExisting) {
+		t.Fatalf("plain preflight = %v; want errExisting", err)
+	}
+	if err = a.execute(ctx, plan2.Replacing(snap1), io.Discard); err != nil {
+		t.Fatalf("Replacing(snap1) preflight failed: %v", err)
+	}
+	if err = a.execute(ctx, plan2.Replacing(Snapshot{State: SnapshotForeign, Err: errAgent}), io.Discard); err == nil {
+		t.Fatal("Replacing(foreign) preflight unexpectedly succeeded")
+	}
+	if err = a.execute(ctx, (Snapshot{State: SnapshotForeign}).Unregister(), io.Discard); err == nil {
+		t.Fatal("foreign Snapshot.Unregister unexpectedly succeeded")
+	}
+
+	// Update fake launchctl running template for ws2, then replace via Bind(ws2, register).
+	state2 := filepath.Join(stateBase, ws2)
+	reg2Args := []string{
+		serverFlag, "https://replacement.invalid", workspaceFlag, ws2,
+		workdirFlag, project2, fileRootFlag, project2, stateFlag, state2,
+	}
+	argv2 := append([]string{a.launcher, "daemon", "run"}, reg2Args...)
+	running2 := fmt.Sprintf("gui/501/ai.memoh.client = {\n\tactive count = 1\n\tpath = %s\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n}\n",
+		a.plist, a.launcher, strings.Join(argv2, "\n\t\t"))
+	writeAgentFile(t, runningPath, running2)
+
+	reg2, err := plan2.Replacing(snap1).Bind(ws2, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.execute(ctx, reg2, io.Discard); err != nil {
+		t.Fatalf("Replacing(snap1) register ws2 failed: %v", err)
+	}
+	snap2, err := a.inspectSnapshot(ctx)
+	if err != nil || snap2.State != SnapshotOwned || !snap2.Running ||
+		!snap2.MatchesBinding("https://replacement.invalid", ws2, project2, state2, false) {
+		t.Fatalf("inspectSnapshot(ws2) = (%+v, %v)", snap2, err)
+	}
+
+	// Stale snap1 is rejected by Replacing preflight and Unregister.
+	if err = a.execute(ctx, plan2.Replacing(snap1), io.Discard); !errors.Is(err, errExisting) {
+		t.Fatalf("stale Replacing(snap1) preflight = %v; want errExisting", err)
+	}
+	if err = a.execute(ctx, snap1.Unregister(), io.Discard); !errors.Is(err, errAgent) {
+		t.Fatalf("stale snap1.Unregister() = %v; want errAgent", err)
+	}
+	if _, statErr := os.Lstat(a.plist); statErr != nil {
+		t.Fatalf("stale snap1.Unregister deleted replacement plist: %v", statErr)
+	}
+
+	// Exact snap2.Unregister removes the plist and is idempotent on repeat.
+	if err = a.execute(ctx, snap2.Unregister(), io.Discard); err != nil {
+		t.Fatalf("exact snap2.Unregister() failed: %v", err)
+	}
+	if _, statErr := os.Lstat(a.plist); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("plist remained after exact Unregister: %v", statErr)
+	}
+	if err = a.execute(ctx, snap2.Unregister(), io.Discard); err != nil {
+		t.Fatalf("repeat snap2.Unregister() on absent plist = %v; want nil", err)
+	}
+
+	// Legacy no-files plist inspects as owned with LegacyNoFiles=true; edited plist inspects as foreign.
+	legacyReg := registration{server: args[1], workspace: ws1, workdir: project1, stateDir: state1}
+	legacyPlist, err := encodePlist(a.command(legacyReg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeAgentFile(t, a.plist, legacyPlist)
+	legacySnap, err := a.inspectSnapshot(ctx)
+	if err != nil || legacySnap.State != SnapshotOwned || !legacySnap.LegacyNoFiles || legacySnap.Running {
+		t.Fatalf("inspectSnapshot(legacy) = (%+v, %v); want owned/LegacyNoFiles/not-running", legacySnap, err)
+	}
+	if !legacySnap.MatchesBinding(args[1], ws1, project1, state1, true) {
+		t.Fatal("MatchesBinding rejected legacy darwin binding")
+	}
+
+	writeAgentFile(t, a.plist, "<plist version=\"1.0\"><dict><key>Label</key><string>other</string></dict></plist>\n")
+	foreignSnap, err := a.inspectSnapshot(ctx)
+	if err != nil || foreignSnap.State != SnapshotForeign || !errors.Is(foreignSnap.Err, errAgent) {
+		t.Fatalf("inspectSnapshot(foreign) = (%+v, %v); want foreign/errAgent, nil", foreignSnap, err)
+	}
+}

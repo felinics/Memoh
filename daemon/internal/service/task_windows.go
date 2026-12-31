@@ -43,3 +43,46 @@ func (t *scheduledTask) accepts(raw string) bool {
 	_, _, ok := t.parseRegistration(raw, false)
 	return ok
 }
+
+func (t *scheduledTask) snapshotFromXML(raw, state string) Snapshot {
+	r, args, ok := t.parseRegistration(raw, false)
+	if !ok {
+		return Snapshot{State: SnapshotForeign, Err: errForeign}
+	}
+	return Snapshot{
+		State:         SnapshotOwned,
+		Running:       state == running,
+		Launcher:      t.launcher,
+		Server:        r.server,
+		WorkspaceID:   r.workspace,
+		Workdir:       r.workdir,
+		FileRoot:      r.fileRoot,
+		StateDir:      r.stateDir,
+		LegacyNoFiles: r.fileRoot == "",
+		definition:    args,
+	}
+}
+
+func (t *scheduledTask) matchesPriorXML(raw string) bool {
+	if !t.prior.validOwned(t.launcher) {
+		return false
+	}
+	_, args, ok := t.parseRegistration(raw, false)
+	return ok && args == t.prior.definition
+}
+
+func (t *scheduledTask) preflightExisting(rawXML string, hasXML bool) error {
+	if !t.prior.active || t.prior.absent {
+		return errExisting
+	}
+	if !hasXML {
+		return errForeign
+	}
+	if t.matchesPriorXML(rawXML) {
+		return nil
+	}
+	if _, _, owned := t.parseRegistration(rawXML, false); owned {
+		return errExisting
+	}
+	return errForeign
+}

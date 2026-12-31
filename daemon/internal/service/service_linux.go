@@ -19,6 +19,18 @@ func (cmd Command) run(ctx context.Context, launcher string, stdout io.Writer) e
 	return m.execute(ctx, cmd, stdout)
 }
 
+func inspectService(ctx context.Context, launcher string) (Snapshot, error) {
+	m, runtimeDir, err := linuxUserManager(launcher)
+	if err != nil {
+		return Snapshot{State: SnapshotUnknown, Err: err}, err
+	}
+	return probeSpec{
+		manager:    m,
+		runtimeDir: runtimeDir,
+		dbusAddr:   os.Getenv("DBUS_SESSION_BUS_ADDRESS"),
+	}.inspectSnapshot(ctx)
+}
+
 func linuxUserManager(launcher string) (manager, string, error) {
 	config, err := os.UserConfigDir()
 	if err != nil || !filepath.IsAbs(config) {

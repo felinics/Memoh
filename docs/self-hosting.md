@@ -557,21 +557,36 @@ Running `memoh daemon run </dev/null` without flags reuses the verified saved re
 **If setup failed, do not issue another command until you know which step failed.**
 
 - Before redemption, fix the local problem and use the unexpired code.
-- After an uncertain exchange, check the workspace list and revoke any issued credential. Only then clear an unresolved attempt with `memoh unpair --server "$connector_origin" --pending`.
-- If the credential could not be saved, revoke it on the server before unpairing locally.
-- If registration or startup failed after saving the credential, run `memoh daemon register` to repair the service without a new token. Running setup again never silently changes the destination.
-- If your saved registration has no local credential file, setup will not replace it or use a new code. Restore the original private file and run `memoh daemon register`. If you cannot restore it, revoke the old machine credential in Settings > Workspaces. Unregister the service, explicitly unpair the workspace, and run setup with a new code. The client does not import or remove credentials from previous storage.
+- After an uncertain exchange, check the workspace list and revoke any issued credential. For a first-time setup, clear the pending state with `memoh unpair --server "$connector_origin" --pending`. For a replacement attempt, your previous local binding stays intact until you confirm another attempt.
+- If the new credential could not be saved, your previous service stays untouched; revoke the issued credential on the server before trying again.
+- If replacement stops after the new credential is saved (for example, stopping the old service or starting the new one fails), resume without a new code:
 
-- If an older machine registration explicitly disabled file access (`no_files: true`), newer clients refuse to start or silently escalate it. Revoke the old machine credential on the server, run `memoh daemon unregister` and `memoh unpair --server "$connector_origin" --workspace "$workspace_id"`, and re-enroll with a new connection code.
+```sh
+memoh setup --resume-replacement "$workspace_id"
+```
 
-The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and keeps the file root bound to the registered project directory. To change the workspace or team, explicitly remove the existing local binding before using a new command:
+- If service registration or startup failed on a normal installation after saving the credential, run `memoh daemon register` to repair the service without a new code.
+- If your saved registration has no local credential file, `memoh daemon register`, `start`, `restart`, and `run` keep the registration intact and refuse to start. Restore the original private file and run `memoh daemon register`, or run `memoh setup` interactively to confirm a replacement (revoke the old credential on the server separately).
+- If an older machine registration disabled file access (`no_files: true`), normal daemon commands refuse to start or escalate it. Confirm a replacement through `memoh setup`, or unregister and unpair locally before enrolling again, and revoke the old credential on the server.
+
+#### Replace an existing local registration
+
+Fresh machines enroll with no confirmation prompt. If `memoh setup` detects an existing local registration (pending, active, missing local credential, or legacy `no_files: true`), an unresolved staged replacement record, or saved local credentials without a registration file, it prints the current state, new target, and impact, then asks for confirmation directly on your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows).
+
+- Confirmation never reads from standard input and has no bypass flag. Declining, pressing Enter, closing the terminal, or running without an interactive terminal exits without reading stdin, redeeming a code, or changing local files or services.
+- Setup refuses replacement before confirmation if a client update transaction or `rollback_required` state is active, if an unrecognized or mismatched service exists, or if an externally supervised foreground daemon is still running.
+- After confirmation, setup redeems once, saves and verifies the new credential before stopping the verified old service, fences the old workspace lock while publishing `registration.json`, and activates the new instance.
+- Setup removes only the replaced old local credential after confirming the new workspace is online and that the old entry did not change. Unmatched orphan credentials are retained, and online timeout or cleanup errors keep the new connection running with a warning.
+- Normal daemon lifecycle commands (`memoh daemon register`, `start`, `restart`, `run`, `status`, `unregister`) never prompt for replacement and never activate from staged replacement state.
+
+The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and keeps the file root bound to the registered project directory. To switch workspaces or teams, run `memoh setup` interactively to confirm replacement, or remove the existing local binding manually first:
 
 ```sh
 memoh daemon unregister
 memoh unpair --server "$connector_origin" --workspace "$workspace_id"
 ```
 
-Neither command revokes the credential on the server or deletes workspace data. Revoke the machine credential on the server to disconnect permanently.
+Neither interactive replacement nor `unpair` revokes the old credential on the server or deletes workspace data. Revoke the old machine credential on the server to disconnect it permanently.
 
 ### Update the workspace client
 

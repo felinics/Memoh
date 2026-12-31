@@ -166,3 +166,61 @@ func TestConcurrentBindRaceSafe(t *testing.T) {
 		t.Fatal(bindErr)
 	}
 }
+
+func TestWriteAtomicPrivateDurable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	const name = "record.json"
+	first := []byte(`{"version":1,"state":"first"}`)
+	if err = store.WriteAtomicPrivateDurable(root, name, first); err != nil {
+		t.Fatalf("WriteAtomicPrivateDurable(first): %v", err)
+	}
+	got, err := root.ReadFile(name)
+	if err != nil || string(got) != string(first) {
+		t.Fatalf("ReadFile(first) = (%q, %v); want %q", got, err, first)
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("file perm = %v; want 0600", info.Mode().Perm())
+	}
+
+	// Overwrite atomically and verify no temp files remain.
+	second := []byte(`{"version":1,"state":"second"}`)
+	if err = store.WriteAtomicPrivateDurable(root, name, second); err != nil {
+		t.Fatalf("WriteAtomicPrivateDurable(second): %v", err)
+	}
+	got, err = root.ReadFile(name)
+	if err != nil || string(got) != string(second) {
+		t.Fatalf("ReadFile(second) = (%q, %v); want %q", got, err, second)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != name {
+		t.Fatalf("unexpected directory entries after durable write: %v (%v)", entries, err)
+	}
+
+	// Writing to an invalid nested target fails and leaves no temporary file behind.
+	if err = store.WriteAtomicPrivateDurable(root, filepath.Join("missing", name), second); err == nil {
+		t.Fatal("WriteAtomicPrivateDurable accepted missing subdirectory")
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != name {
+		t.Fatalf("failed durable write left residual entries: %v (%v)", entries, err)
+	}
+
+	// Closed root fails closed.
+	if err = root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.WriteAtomicPrivateDurable(root, name, first); err == nil {
+		t.Fatal("WriteAtomicPrivateDurable succeeded on closed root")
+	}
+}

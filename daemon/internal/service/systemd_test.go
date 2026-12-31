@@ -1443,3 +1443,335 @@ func TestProbeLiveDBusSocket(t *testing.T) {
 		t.Fatalf("probe = %+v, want error when DBUS unix socket exists", res)
 	}
 }
+
+func TestInspectSnapshotSystemd(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("absent-with-available-manager", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		snap, err := spec.inspectSnapshot(ctx)
+		if err != nil || snap.State != SnapshotAbsent || snap.Running {
+			t.Fatalf("inspectSnapshot(absent) = (%+v, %v); want absent, nil", snap, err)
+		}
+	})
+
+	t.Run("absent-with-unavailable-manager", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			setup func(*testing.T, probeSpec)
+		}{
+			{
+				name: "missing-systemctl",
+				setup: func(t *testing.T, spec probeSpec) {
+					t.Helper()
+					if err := os.Remove(spec.manager.systemctl); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "no-systemd-pid1",
+				setup: func(t *testing.T, spec probeSpec) {
+					t.Helper()
+					writeFixture(t, spec.manager.systemctl, "#!/bin/sh\necho \"System has not been booted with systemd as init system (PID 1). Can't operate.\" >&2\nexit 1\n")
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				spec, _, _ := probeFixture(t)
+				tc.setup(t, spec)
+				snap, err := spec.inspectSnapshot(ctx)
+				if err != nil || snap.State != SnapshotAbsent {
+					t.Fatalf("inspectSnapshot(%s) = (%+v, %v); want absent, nil", tc.name, snap, err)
+				}
+			})
+		}
+	})
+
+	t.Run("absent-with-manager-error-returns-unknown", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		writeFixture(t, spec.manager.systemctl, "#!/bin/sh\necho 'Failed to connect to bus: Permission denied' >&2\nexit 1\n")
+		snap, err := spec.inspectSnapshot(ctx)
+		if err == nil || snap.State != SnapshotUnknown || snap.Err == nil {
+			t.Fatalf("inspectSnapshot(permission denied) = (%+v, %v); want unknown, err", snap, err)
+		}
+	})
+
+	t.Run("invalid-launcher-returns-unknown", func(t *testing.T) {
+		spec, _, root := probeFixture(t)
+		spec.manager.launcher = filepath.Join(root, "bin", "not-memoh")
+		snap, err := spec.inspectSnapshot(ctx)
+		if !errors.Is(err, errInvalid) || snap.State != SnapshotUnknown {
+			t.Fatalf("inspectSnapshot(invalid launcher) = (%+v, %v); want unknown, errInvalid", snap, err)
+		}
+	})
+
+	t.Run("owned-running-stopped-and-matches-binding", func(t *testing.T) {
+		spec, args, root := probeFixture(t)
+		stateDir := filepath.Join(root, "service-state", args[3])
+		fullArgs := append(slices.Clone(args), stateFlag, stateDir)
+		if err := spec.manager.run(ctx, register, fullArgs, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := spec.inspectSnapshot(ctx)
+		if err != nil {
+			t.Fatalf("inspectSnapshot(running) error: %v", err)
+		}
+		if snap.State != SnapshotOwned || !snap.Running || snap.Launcher != spec.manager.launcher ||
+			snap.Server != args[1] || snap.WorkspaceID != args[3] || snap.Workdir != args[5] ||
+			snap.FileRoot != args[5] || snap.StateDir != stateDir || snap.LegacyNoFiles {
+			t.Fatalf("unexpected owned running snapshot: %+v", snap)
+		}
+		if !snap.MatchesBinding(args[1], args[3], args[5], stateDir, false) {
+			t.Fatal("MatchesBinding rejected exact match")
+		}
+		if !snap.MatchesBinding("https://example.invalid:443", args[3], args[5], stateDir, false) {
+			t.Fatal("MatchesBinding rejected equivalent normalized connector")
+		}
+		if snap.MatchesBinding("https://other.invalid", args[3], args[5], stateDir, false) ||
+			snap.MatchesBinding(args[1], "wks_01j9bjq7rkf0tbgt3a5c7w2nce", args[5], stateDir, false) ||
+			snap.MatchesBinding(args[1], args[3], filepath.Dir(args[5]), stateDir, false) ||
+			snap.MatchesBinding(args[1], args[3], args[5], filepath.Join(root, "other-state"), false) ||
+			snap.MatchesBinding(args[1], args[3], args[5], "", false) ||
+			snap.MatchesBinding(args[1], args[3], args[5], stateDir, true) {
+			t.Fatal("MatchesBinding accepted mismatched binding")
+		}
+
+		if err = os.Remove(filepath.Join(root, "enabled")); err != nil {
+			t.Fatal(err)
+		}
+		stoppedSnap, err := spec.inspectSnapshot(ctx)
+		if err != nil || stoppedSnap.State != SnapshotOwned || stoppedSnap.Running {
+			t.Fatalf("inspectSnapshot(stopped) = (%+v, %v); want owned/not-running", stoppedSnap, err)
+		}
+	})
+
+	t.Run("owned-legacy-no-files-and-parent-file-root", func(t *testing.T) {
+		spec, args, root := probeFixture(t)
+		stateDir := filepath.Join(root, "service-state", args[3])
+		legacy := registration{
+			server:    args[1],
+			workspace: args[3],
+			workdir:   args[5],
+			stateDir:  stateDir,
+		}
+		if err := publishUnit(spec.manager.unit, legacy.text(spec.manager.launcher)); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := spec.inspectSnapshot(ctx)
+		if err != nil || snap.State != SnapshotOwned || !snap.LegacyNoFiles || snap.FileRoot != "" {
+			t.Fatalf("inspectSnapshot(legacy no-files) = (%+v, %v); want owned LegacyNoFiles=true", snap, err)
+		}
+		if !snap.MatchesBinding(args[1], args[3], args[5], stateDir, true) {
+			t.Fatal("MatchesBinding rejected matching legacy no-files binding")
+		}
+		if snap.MatchesBinding(args[1], args[3], args[5], stateDir, false) {
+			t.Fatal("MatchesBinding accepted legacy no-files when active binding expected")
+		}
+
+		// Mismatched parent file root is owned, not LegacyNoFiles, and never matches active workdir binding.
+		subProject := filepath.Join(args[5], "sub")
+		if err = os.Mkdir(subProject, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		parentRoot := registration{
+			server:    args[1],
+			workspace: args[3],
+			workdir:   subProject,
+			fileRoot:  args[5],
+			stateDir:  stateDir,
+		}
+		if err = os.WriteFile(spec.manager.unit, []byte(parentRoot.text(spec.manager.launcher)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		parentSnap, err := spec.inspectSnapshot(ctx)
+		if err != nil || parentSnap.State != SnapshotOwned || parentSnap.LegacyNoFiles || parentSnap.FileRoot != args[5] {
+			t.Fatalf("inspectSnapshot(parent file-root) = (%+v, %v)", parentSnap, err)
+		}
+		if parentSnap.MatchesBinding(args[1], args[3], subProject, stateDir, false) ||
+			parentSnap.MatchesBinding(args[1], args[3], subProject, stateDir, true) {
+			t.Fatal("MatchesBinding accepted mismatched parent file-root")
+		}
+	})
+
+	t.Run("foreign-conditions", func(t *testing.T) {
+		for _, tc := range []string{"edited", "symlink", "drop-in", "foreign-fragment", "need-reload", "loaded-without-file"} {
+			t.Run(tc, func(t *testing.T) {
+				spec, args, root := probeFixture(t)
+				if err := spec.manager.run(ctx, register, args, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				switch tc {
+				case "edited":
+					writeFixture(t, spec.manager.unit, "[Service]\nExecStart=/bin/true\n")
+				case "symlink":
+					if err := os.Rename(spec.manager.unit, spec.manager.unit+".other"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(spec.manager.unit+".other", spec.manager.unit); err != nil {
+						t.Fatal(err)
+					}
+				case "drop-in":
+					writeFixture(t, filepath.Join(root, "override"), "")
+				case "foreign-fragment":
+					writeFixture(t, filepath.Join(root, "foreign"), "")
+				case "need-reload":
+					writeFixture(t, filepath.Join(root, "missing-state"),
+						fmt.Sprintf("LoadState=loaded\nFragmentPath=%s\nNeedDaemonReload=yes\nActiveState=active\nMainPID=42\n", spec.manager.unit))
+				case "loaded-without-file":
+					if err := os.Remove(spec.manager.unit); err != nil {
+						t.Fatal(err)
+					}
+					writeFixture(t, filepath.Join(root, "missing-state"),
+						fmt.Sprintf("LoadState=loaded\nFragmentPath=%s\nNeedDaemonReload=no\nActiveState=active\nMainPID=42\n", spec.manager.unit))
+				}
+				snap, err := spec.inspectSnapshot(ctx)
+				if err != nil || snap.State != SnapshotForeign || !errors.Is(snap.Err, errUnit) {
+					t.Fatalf("inspectSnapshot(%s) = (%+v, %v); want foreign/errUnit, nil", tc, snap, err)
+				}
+				if snap.MatchesBinding(args[1], args[3], args[5], "", false) {
+					t.Fatal("foreign snapshot matched binding")
+				}
+			})
+		}
+	})
+}
+
+func TestReplacingAndSnapshotUnregisterSystemd(t *testing.T) {
+	ctx := t.Context()
+	spec, args, root := probeFixture(t)
+	m := spec.manager
+	stateBase := filepath.Join(root, "service-state")
+	if err := os.MkdirAll(stateBase, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// CheckAbsent remains directly comparable.
+	absentA, absentB := CheckAbsent(), CheckAbsent()
+	if absentA != absentB {
+		t.Fatal("CheckAbsent() is not comparable")
+	}
+
+	ws1 := args[3]
+	ws2 := "wks_01j9bjq7rkf0tbgt3a5c7w2nce"
+	project1 := args[5]
+	project2 := filepath.Join(root, "project-two")
+	if err := os.Mkdir(project2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	plan1, err := Prepare(args[1], project1, stateBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg1, err := plan1.Bind(ws1, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.execute(ctx, reg1, io.Discard); err != nil {
+		t.Fatalf("initial register failed: %v", err)
+	}
+	snap1, err := spec.inspectSnapshot(ctx)
+	if err != nil || snap1.State != SnapshotOwned {
+		t.Fatalf("inspectSnapshot(ws1) = (%+v, %v)", snap1, err)
+	}
+
+	plan2, err := Prepare("https://replacement.invalid", project2, stateBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain preflight rejects existing service; Replacing(snap1) accepts exact owned match.
+	if err = m.execute(ctx, plan2, io.Discard); !errors.Is(err, errExisting) {
+		t.Fatalf("plain preflight = %v; want errExisting", err)
+	}
+	if err = m.execute(ctx, plan2.Replacing(snap1), io.Discard); err != nil {
+		t.Fatalf("Replacing(snap1) preflight failed: %v", err)
+	}
+
+	// Non-owned, absent, foreign, unknown, zero, or forged snapshots are rejected by Replacing and Unregister.
+	for _, bad := range []struct {
+		name string
+		snap Snapshot
+	}{
+		{"zero", Snapshot{}},
+		{"foreign", Snapshot{State: SnapshotForeign, Err: errUnit}},
+		{"unknown", Snapshot{State: SnapshotUnknown, Err: errManager}},
+		{"forged-owned", Snapshot{State: SnapshotOwned, Launcher: m.launcher, Server: args[1], WorkspaceID: ws1, Workdir: project1}},
+	} {
+		if execErr := m.execute(ctx, plan2.Replacing(bad.snap), io.Discard); execErr == nil {
+			t.Fatalf("preflight Replacing(%s) unexpectedly succeeded", bad.name)
+		}
+		if execErr := m.execute(ctx, bad.snap.Unregister(), io.Discard); execErr == nil {
+			t.Fatalf("%s.Unregister() unexpectedly succeeded", bad.name)
+		}
+	}
+	if execErr := m.execute(ctx, (Snapshot{State: SnapshotAbsent}).Unregister(), io.Discard); execErr == nil {
+		t.Fatal("SnapshotAbsent.Unregister() unexpectedly succeeded")
+	}
+	if execErr := m.execute(ctx, plan2.Replacing(Snapshot{State: SnapshotAbsent}), io.Discard); !errors.Is(execErr, errExisting) {
+		t.Fatalf("preflight Replacing(absent) while unit present = %v; want errExisting", execErr)
+	}
+
+	// Bind(ws2, register) inherits Replacing(snap1) and atomically replaces ws1 with ws2.
+	reg2, err := plan2.Replacing(snap1).Bind(ws2, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.execute(ctx, reg2, io.Discard); err != nil {
+		t.Fatalf("Replacing(snap1) register ws2 failed: %v", err)
+	}
+	snap2, err := spec.inspectSnapshot(ctx)
+	if err != nil || snap2.State != SnapshotOwned || !snap2.Running ||
+		!snap2.MatchesBinding("https://replacement.invalid", ws2, project2, filepath.Join(stateBase, ws2), false) {
+		t.Fatalf("inspectSnapshot after replace = (%+v, %v)", snap2, err)
+	}
+
+	// Stale snap1 must now be rejected by both Replacing preflight and Unregister (refusing drift).
+	if err = m.execute(ctx, plan2.Replacing(snap1), io.Discard); !errors.Is(err, errExisting) {
+		t.Fatalf("stale Replacing(snap1) preflight = %v; want errExisting", err)
+	}
+	if err = m.execute(ctx, snap1.Unregister(), io.Discard); !errors.Is(err, errUnit) {
+		t.Fatalf("stale snap1.Unregister() = %v; want errUnit", err)
+	}
+	if _, statErr := os.Lstat(m.unit); statErr != nil {
+		t.Fatalf("stale snap1.Unregister deleted replacement unit: %v", statErr)
+	}
+
+	// Same content copied onto a new inode is also rejected as drift.
+	unitBytes, err := os.ReadFile(m.unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyFile, err := os.CreateTemp(filepath.Dir(m.unit), ".copy-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = copyFile.Write(unitBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err = copyFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(copyFile.Name(), m.unit); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.execute(ctx, snap2.Unregister(), io.Discard); !errors.Is(err, errUnit) {
+		t.Fatalf("inode-drifted snap2.Unregister() = %v; want errUnit", err)
+	}
+	snap2Fresh, err := spec.inspectSnapshot(ctx)
+	if err != nil || snap2Fresh.State != SnapshotOwned {
+		t.Fatalf("re-inspect after inode swap = (%+v, %v)", snap2Fresh, err)
+	}
+
+	// Exact-match Unregister removes the unit and is idempotent once absent.
+	if err = m.execute(ctx, snap2Fresh.Unregister(), io.Discard); err != nil {
+		t.Fatalf("exact snap2Fresh.Unregister() failed: %v", err)
+	}
+	if _, statErr := os.Lstat(m.unit); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unit remained after exact Unregister: %v", statErr)
+	}
+	if err = m.execute(ctx, snap2Fresh.Unregister(), io.Discard); err != nil {
+		t.Fatalf("repeat snap2Fresh.Unregister() on absent unit = %v; want nil", err)
+	}
+}

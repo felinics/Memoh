@@ -43,11 +43,12 @@ const (
 
 // config is the validated configuration of one run.
 type config struct {
-	fileRoot, workdir, profilePath string
-	server                         string
-	workspaceID                    string
-	token                          string
-	stateDir                       string
+	fileRoot, workdir, profilePath, serviceDir string
+	server                                     string
+	workspaceID                                string
+	token                                      string
+	stateDir                                   string
+	savedRegistration                          bool
 }
 
 // A pipe is an explicit one-shot handoff, including after a verified upgrade.
@@ -151,7 +152,7 @@ func savedConfigForLauncher(ctx context.Context, launcher string, args []string,
 	if cfg.server, err = pairingOrigin(cfg.server); err != nil {
 		return config{}, err
 	}
-	r, err := loadVerifiedSavedRegistration(launcher)
+	serviceDir, r, err := loadVerifiedSavedRegistrationWithDir(launcher)
 	if err != nil {
 		return config{}, err
 	}
@@ -172,6 +173,8 @@ func savedConfigForLauncher(ctx context.Context, launcher string, args []string,
 	if err != nil {
 		return config{}, err
 	}
+	cfg.serviceDir = serviceDir
+	cfg.savedRegistration = true
 	return cfg, nil
 }
 
@@ -213,12 +216,14 @@ func buildRegisteredConfig(ctx context.Context, launcher string, r registration)
 		return config{}, err
 	}
 	return config{
-		server:      origin,
-		workspaceID: r.Workspace,
-		workdir:     r.Workdir,
-		fileRoot:    r.Workdir,
-		stateDir:    stateDir,
-		token:       token,
+		server:            origin,
+		workspaceID:       r.Workspace,
+		workdir:           r.Workdir,
+		fileRoot:          r.Workdir,
+		stateDir:          stateDir,
+		serviceDir:        serviceDir,
+		token:             token,
+		savedRegistration: true,
 	}, nil
 }
 
@@ -246,21 +251,26 @@ func validateSavedFileRoot(raw string) error {
 }
 
 func loadVerifiedSavedRegistration(launcher string) (registration, error) {
+	_, r, err := loadVerifiedSavedRegistrationWithDir(launcher)
+	return r, err
+}
+
+func loadVerifiedSavedRegistrationWithDir(launcher string) (string, registration, error) {
 	serviceDir, err := defaultServiceDir()
 	if err != nil {
-		return registration{}, err
+		return "", registration{}, err
 	}
 	r, ok, err := readSavedRegistration(serviceDir)
 	if err != nil {
-		return registration{}, err
+		return "", registration{}, err
 	}
 	if ok && r.legacyNoFilesDisabled {
-		return registration{}, legacyNoFilesError(launcher, r)
+		return "", registration{}, legacyNoFilesError(launcher, r)
 	}
 	if !ok || r.Workspace == "" {
-		return registration{}, clikit.ConfigWithHint("no confirmed local registration", startupHint)
+		return "", registration{}, clikit.ConfigWithHint("no confirmed local registration", startupHint)
 	}
-	return r, nil
+	return serviceDir, r, nil
 }
 
 func matchSavedRegistration(cfg config, r registration) error {

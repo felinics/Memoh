@@ -82,8 +82,8 @@ func launcherLocalCommands() []*clikit.Command {
 		{
 			Name:      setupCommand,
 			Short:     "Register this machine and start its background service",
-			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground]",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).",
+			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground] | --resume-replacement WORKSPACE_ID",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nWhen a local registration or saved credential already exists, setup requires interactive terminal confirmation before replacing it and never revokes the old credential on the server.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose new credential is already saved.\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).",
 			LocalOnly: true,
 		},
 		{

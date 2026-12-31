@@ -196,6 +196,12 @@ func TestDarwinACLEnforcement(t *testing.T) {
 					t.Fatalf("Store() = %v; want ErrUnavailable", storeErr)
 				}
 			}
+			if inv, inspectErr := Inspect(ctx); !errors.Is(inspectErr, ErrUnavailable) || inv.Count() != 0 {
+				t.Fatalf("Inspect() with ACL = (%d, %v); want (0, ErrUnavailable)", inv.Count(), inspectErr)
+			}
+			if removeErr := target.RemoveIfUnchanged(ctx, Version{fingerprint: "posix:v1:0:0:0:0:0"}); !errors.Is(removeErr, ErrUnavailable) {
+				t.Fatalf("RemoveIfUnchanged() with ACL = %v; want ErrUnavailable", removeErr)
+			}
 		})
 	}
 }

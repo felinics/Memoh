@@ -164,6 +164,11 @@ func testInstallation(t *testing.T) (*installation, string) {
 		t.Fatal(err)
 	}
 	i.hosting = hostingOps{nonSystemd: false}
+	i.confirm = func(context.Context, replacementSummary) error { return nonInteractiveConfirmationError() }
+	i.inspectVault = func(context.Context) (vault.Inventory, error) { return vault.Inventory{}, nil }
+	i.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
 	t.Cleanup(i.close)
 	return i, project
 }
@@ -293,17 +298,13 @@ func TestSetupKeepsBindingAcrossFailureAndRepair(t *testing.T) {
 					t.Fatal(err)
 				}
 				out.Reset()
-				if err = local.setup(t.Context(), p, nil, &out, &out); err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(out.String(), "new setup code was not used") ||
-					strings.Count(out.String(), testWorkspace) != 1 || strings.Contains(out.String(), "Registered workspace:") {
-					t.Fatal("repeat setup did not clearly identify the original registration")
+				if err = local.setup(t.Context(), p, nil, &out, &out); clikit.ExitCode(err) != clikit.ExitConfig {
+					t.Fatalf("repeat setup without interactive confirmation = %v, want config error", err)
 				}
 				p.connector = "https://other.example"
 				err = local.setup(t.Context(), p, nil, &out, &out)
-				if err == nil || !strings.Contains(hintOf(err), "unpair --server '"+record.Connector+"' --workspace "+testWorkspace) {
-					t.Fatal("switching servers must require unpairing the original workspace")
+				if clikit.ExitCode(err) != clikit.ExitConfig {
+					t.Fatalf("switching servers without interactive confirmation = %v, want config error", err)
 				}
 			}
 			if svc.calls.Load() != 1 {
@@ -494,6 +495,13 @@ func openHomeInstallation(t *testing.T, home string) (*installation, string, str
 		t.Fatal(err)
 	}
 	local.hosting = hostingOps{nonSystemd: false}
+	local.confirm = func(context.Context, replacementSummary) error { return nonInteractiveConfirmationError() }
+	local.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
+	if !usesCredentialFile() {
+		local.inspectVault = func(context.Context) (vault.Inventory, error) { return vault.Inventory{}, nil }
+	}
 	t.Cleanup(local.close)
 	return local, serviceDir, bin
 }
@@ -619,11 +627,11 @@ func TestSetupAllowsHomeDirectoryWorkflow(t *testing.T) {
 	}
 
 	out.Reset()
-	if repeatErr := local.setup(t.Context(), p, nil, &out, &out); repeatErr != nil {
-		t.Fatalf("repeat setup failed: %v", repeatErr)
+	if repeatErr := local.setup(t.Context(), p, nil, &out, &out); clikit.ExitCode(repeatErr) != clikit.ExitConfig {
+		t.Fatalf("repeat setup without interactive confirmation = %v, want config error", repeatErr)
 	}
-	if !strings.Contains(out.String(), "new setup code was not used") || svc.calls.Load() != 1 {
-		t.Fatalf("repeat setup replayed exchange or lost notice: %s (calls=%d)", out.String(), svc.calls.Load())
+	if svc.calls.Load() != 1 {
+		t.Fatalf("repeat setup replayed exchange (calls=%d)", svc.calls.Load())
 	}
 
 	switches := map[string]pairing{
@@ -778,15 +786,6 @@ func TestMissingAndDamagedCredentialRecovery(t *testing.T) {
 		t.Fatalf("repeat setup with missing file = %v, want config error", setupErr)
 	}
 	hint := hintOf(setupErr)
-	for _, want := range []string{
-		"memoh daemon register",
-		"daemon unregister",
-		"unpair --server '" + r.Connector + "' --workspace " + r.Workspace,
-	} {
-		if !strings.Contains(hint, want) {
-			t.Fatalf("missing recovery guidance %q in hint %q", want, hint)
-		}
-	}
 	unread, readErr := io.ReadAll(input)
 	if readErr != nil || string(unread) != rawCode+"\n" || svc.calls.Load() != 0 {
 		t.Fatalf("repeat setup consumed or redeemed code: readErr=%v calls=%d", readErr, svc.calls.Load())
@@ -803,6 +802,15 @@ func TestMissingAndDamagedCredentialRecovery(t *testing.T) {
 		code := local.resumeInstallation(ctx, args, &out, &stderr)
 		if code != clikit.ExitConfig {
 			t.Fatalf("resumeInstallation(%v) = (code=%d stderr=%q), want ExitConfig", args, code, stderr.String())
+		}
+		for _, want := range []string{
+			"memoh daemon register",
+			"daemon unregister",
+			"unpair --server '" + r.Connector + "' --workspace " + r.Workspace,
+		} {
+			if !strings.Contains(stderr.String(), want) {
+				t.Fatalf("resumeInstallation(%v) missing recovery guidance %q in stderr %q", args, want, stderr.String())
+			}
 		}
 		assertNoSecretOrKeychainText(t, stderr.String(), rawCode)
 	}
@@ -1112,15 +1120,16 @@ func TestRegistrationJSONSchemaAndStrictLegacyDecode(t *testing.T) {
 				t.Fatalf("read(%s) = (%+v, %t, %v), want active compatible registration", name, got, ok, readErr)
 			}
 			var out bytes.Buffer
-			if setupErr := local.setup(ctx, pairing{server: r.Server, connector: r.Connector}, nil, &out, &out); setupErr != nil || lastRoot != project {
-				t.Fatalf("setup reuse(%s) = (err=%v root=%q), want nil and %q", name, setupErr, lastRoot, project)
-			}
-			if strings.Contains(out.String(), "File tools") {
-				t.Fatalf("normal details output still showed File tools toggle: %q", out.String())
+			if setupErr := local.setup(ctx, pairing{server: r.Server, connector: r.Connector}, nil, &out, &out); clikit.ExitCode(setupErr) != clikit.ExitConfig {
+				t.Fatalf("setup without confirmation(%s) = %v, want config error", name, setupErr)
 			}
 			for _, action := range []string{registerCommand, "start", "restart"} {
-				if resumeErr := local.resume(ctx, action, "", io.Discard); resumeErr != nil || lastRoot != project {
+				out.Reset()
+				if resumeErr := local.resume(ctx, action, "", &out); resumeErr != nil || lastRoot != project {
 					t.Fatalf("resume(%s, %s) = (err=%v root=%q)", name, action, resumeErr, lastRoot)
+				}
+				if strings.Contains(out.String(), "File tools") {
+					t.Fatalf("normal details output still showed File tools toggle: %q", out.String())
 				}
 			}
 			if moveErr := local.resume(ctx, registerCommand, otherProject, io.Discard); moveErr != nil || lastRoot != otherProject {
@@ -1235,7 +1244,12 @@ func TestLegacyNoFilesRegistrationRefusedAcrossActivationPathsAndAllowsSafeExit(
 		}
 	}
 
-	// Repeat setup must refuse before reading stdin or touching credentials/services.
+	// Repeat setup without interactive confirmation must refuse before reading stdin or touching credentials/services.
+	var seenLegacyConfirm bool
+	local.confirm = func(_ context.Context, s replacementSummary) error {
+		seenLegacyConfirm = s.Kind == existingKindRegistered && s.CurrentLegacyNoFiles && s.CurrentWorkspace == testWorkspace
+		return nonInteractiveConfirmationError()
+	}
 	rawCode := enrollmentToken(t)
 	input := credentialPipe(t, rawCode+"\n")
 	var out bytes.Buffer
@@ -1243,16 +1257,14 @@ func TestLegacyNoFilesRegistrationRefusedAcrossActivationPathsAndAllowsSafeExit(
 	if clikit.ExitCode(setupErr) != clikit.ExitConfig {
 		t.Fatalf("setup reuse on legacy no_files = %v, want config error", setupErr)
 	}
+	if !seenLegacyConfirm {
+		t.Fatal("setup on legacy no_files did not pass legacy flag to replacement confirmation")
+	}
 	unread, readErr := io.ReadAll(input)
 	if readErr != nil || string(unread) != rawCode+"\n" {
 		t.Fatalf("setup reuse consumed enrollment code: err=%v", readErr)
 	}
 	combined := out.String() + setupErr.Error() + hintOf(setupErr)
-	for _, want := range []string{"daemon unregister", "unpair", testWorkspace} {
-		if !strings.Contains(combined, want) {
-			t.Fatalf("missing recovery guidance %q in %q", want, combined)
-		}
-	}
 	assertNoSecretOrKeychainText(t, combined, rawCode, machine)
 	assertUnchanged(t)
 

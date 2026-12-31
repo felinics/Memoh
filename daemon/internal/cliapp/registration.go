@@ -52,16 +52,21 @@ type strictLegacyBool struct {
 }
 
 type installation struct {
-	root        *os.Root
-	lock        *statelock.Lock
-	closeOnce   sync.Once
-	launcher    string
-	installMeta *selfupdate.Installation
-	check       func(context.Context) error
-	save        func(vault.Target, context.Context, string) error
-	load        func(vault.Target, context.Context) (string, error)
-	manage      func(service.Command, context.Context, string, io.Writer) error
-	hosting     hostingOps
+	root                        *os.Root
+	lock                        *statelock.Lock
+	closeOnce                   sync.Once
+	launcher                    string
+	installMeta                 *selfupdate.Installation
+	check                       func(context.Context) error
+	save                        func(vault.Target, context.Context, string) error
+	load                        func(vault.Target, context.Context) (string, error)
+	manage                      func(service.Command, context.Context, string, io.Writer) error
+	confirm                     func(context.Context, replacementSummary) error
+	inspectVault                func(context.Context) (vault.Inventory, error)
+	inspectService              func(context.Context, string) (service.Snapshot, error)
+	removeCredentialIfUnchanged func(context.Context, vault.Target, vault.Version) error
+	foregroundOnFirstOnline     func()
+	hosting                     hostingOps
 }
 
 func localInstallation(launcher string) (*installation, error) {
@@ -89,20 +94,28 @@ func openInstallation(launcher, dir string) (*installation, error) {
 		return nil, clikit.Configf("cannot lock registration; check for another setup or service change")
 	}
 	local := &installation{
-		root:     root,
-		lock:     lock,
-		launcher: launcher,
-		check:    vault.CheckAvailable,
-		save:     vault.Target.Store,
-		load:     vault.Target.Load,
-		manage:   service.Command.Run,
-		hosting:  defaultHostingOps(),
+		root:                        root,
+		lock:                        lock,
+		launcher:                    launcher,
+		check:                       vault.CheckAvailable,
+		save:                        vault.Target.Store,
+		load:                        vault.Target.Load,
+		manage:                      service.Command.Run,
+		confirm:                     confirmReplacement,
+		inspectVault:                vault.Inspect,
+		inspectService:              service.Inspect,
+		removeCredentialIfUnchanged: removeVaultCredentialIfUnchanged,
+		hosting:                     defaultHostingOps(),
 	}
 	if !local.valid() {
 		local.close()
 		return nil, clikit.Configf("unsafe registration lock")
 	}
 	return local, nil
+}
+
+func removeVaultCredentialIfUnchanged(ctx context.Context, target vault.Target, expected vault.Version) error {
+	return target.RemoveIfUnchanged(ctx, expected)
 }
 
 func (i *installation) valid() bool {
@@ -245,7 +258,7 @@ func (i *installation) write(r registration) error {
 		return clikit.Configf("cannot save local registration")
 	}
 	data, err := json.Marshal(r)
-	if err != nil || !i.valid() || !r.valid() || store.WriteAtomicPrivate(i.root, registrationFile, data) != nil {
+	if err != nil || !i.valid() || !r.valid() || store.WriteAtomicPrivateDurable(i.root, registrationFile, data) != nil {
 		return clikit.Configf("cannot save local registration")
 	}
 	got, ok, err := i.read()

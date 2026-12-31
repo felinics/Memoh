@@ -28,6 +28,11 @@ const (
 	workdirFlag   = "--workdir"
 	stateFlag     = "--state-dir"
 	fileRootFlag  = "--file-root"
+
+	SnapshotAbsent  SnapshotState = "absent"
+	SnapshotOwned   SnapshotState = "owned"
+	SnapshotForeign SnapshotState = "foreign"
+	SnapshotUnknown SnapshotState = "unknown"
 )
 
 var (
@@ -36,10 +41,41 @@ var (
 	credentialWord = regexp.MustCompile(`(?i)\b(?:mc_wk|mc_enr|wt)_`)
 )
 
+// SnapshotState classifies the verified state of the user's local system service.
+type SnapshotState string
+
+// Snapshot describes the verified local system service state and exact binding
+// metadata parsed from the installed service definition.
+type Snapshot struct {
+	State         SnapshotState
+	Running       bool
+	Launcher      string
+	Server        string
+	WorkspaceID   string
+	Workdir       string
+	FileRoot      string
+	StateDir      string
+	LegacyNoFiles bool
+	Err           error
+
+	definition string
+	fileID     string
+}
+
+type snapshotMatch struct {
+	active     bool
+	absent     bool
+	invalid    bool
+	launcher   string
+	definition string
+	fileID     string
+}
+
 // Command is a validated user service operation. It contains no credentials.
 type Command struct {
 	action string
 	registration
+	prior snapshotMatch
 }
 
 type registration struct {
@@ -81,10 +117,25 @@ func (cmd Command) Bind(id, action string) (Command, error) {
 	}
 	cmd.action, cmd.workspace = action, id
 	cmd.stateDir = filepath.Join(cmd.stateDir, id)
+	if action != register && !cmd.prior.invalid {
+		cmd.prior = snapshotMatch{}
+	}
 	if _, ok := cmd.validatedActive(); !ok {
 		return Command{}, errInvalid
 	}
 	return cmd, nil
+}
+
+// Replacing marks a preflight/register Command as replacing an exact verified
+// prior owned service snapshot, while still rejecting foreign, modified, or
+// mismatched services.
+func (cmd Command) Replacing(prior Snapshot) Command {
+	if cmd.action != preflight && cmd.action != register {
+		cmd.prior = snapshotMatch{active: true, invalid: true}
+		return cmd
+	}
+	cmd.prior = priorFromSnapshot(prior)
+	return cmd
 }
 
 // CheckAbsent requires positive evidence that no installed service is present.
@@ -93,6 +144,62 @@ func CheckAbsent() Command { return Command{action: absent} }
 // Pairing returns the normalized origin, workspace ID and file root, in that order.
 func (cmd Command) Pairing() (string, string, string) {
 	return cmd.server, cmd.workspace, cmd.fileRoot
+}
+
+// MatchesBinding reports whether an owned snapshot matches the exact expected
+// connector, workspace, workdir, canonical state dir, and legacy file-root state.
+func (s Snapshot) MatchesBinding(connector, workspaceID, workdir, stateDir string, legacyNoFiles bool) bool {
+	if s.State != SnapshotOwned || workspaceID == "" || workdir == "" {
+		return false
+	}
+	origin, err := clikit.ParseWorkspaceOrigin(connector)
+	if err != nil {
+		return false
+	}
+	if s.Server != origin || s.WorkspaceID != workspaceID || s.Workdir != workdir || s.StateDir != stateDir {
+		return false
+	}
+	if legacyNoFiles {
+		return s.LegacyNoFiles && s.FileRoot == ""
+	}
+	return !s.LegacyNoFiles && s.FileRoot == workdir
+}
+
+// Unregister returns a Command that unregisters only if the currently installed
+// service still matches this verified Snapshot.
+func (s Snapshot) Unregister() Command {
+	if s.State != SnapshotOwned {
+		return Command{action: unregister, prior: snapshotMatch{active: true, invalid: true}}
+	}
+	return Command{action: unregister, prior: priorFromSnapshot(s)}
+}
+
+func priorFromSnapshot(s Snapshot) snapshotMatch {
+	switch s.State {
+	case SnapshotAbsent:
+		return snapshotMatch{active: true, absent: true}
+	case SnapshotOwned:
+		if s.Launcher == "" || s.definition == "" {
+			return snapshotMatch{active: true, invalid: true}
+		}
+		return snapshotMatch{
+			active:     true,
+			launcher:   s.Launcher,
+			definition: s.definition,
+			fileID:     s.fileID,
+		}
+	default:
+		return snapshotMatch{active: true, invalid: true}
+	}
+}
+
+func (m snapshotMatch) validOwned(launcher string) bool {
+	return m.active && !m.invalid && !m.absent &&
+		m.launcher != "" && m.launcher == launcher && m.definition != ""
+}
+
+func (m snapshotMatch) validReplace(launcher string) bool {
+	return !m.active || (m.absent && !m.invalid) || m.validOwned(launcher)
 }
 
 // CanonicalStateDir returns the canonical per-workspace daemon state directory

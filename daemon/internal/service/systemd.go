@@ -24,6 +24,8 @@ const (
 	activeState                  = "ActiveState"
 	systemdActive                = "active"
 	systemdInactive              = "inactive"
+	loadStateLoaded              = "loaded"
+	loadStateNotFound            = "not-found"
 	userFlag                     = "--user"
 	stateHomeEnv                 = "XDG_STATE_HOME"
 	maxUnitSize                  = 64 << 10
@@ -113,6 +115,16 @@ type cappedBuffer struct {
 	buf bytes.Buffer
 }
 
+type unitFileCheck struct {
+	owned bool
+	done  bool
+	reg   registration
+	text  string
+	info  os.FileInfo
+	snap  Snapshot
+	err   error
+}
+
 func (b *cappedBuffer) Write(p []byte) (int, error) {
 	if remain := maxProbeOutputSize - b.buf.Len(); remain > 0 {
 		_, _ = b.buf.Write(p[:min(len(p), remain)])
@@ -124,33 +136,40 @@ func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) err
 	if !validLauncher(m.launcher) {
 		return errInvalid
 	}
+	if cmd.prior.active && cmd.action != preflight && cmd.action != register && cmd.action != unregister {
+		return errInvalid
+	}
 	if cmd.action == absent {
 		return m.requireAbsent(ctx)
 	}
 	switch cmd.action {
 	case register, preflight, start, restart:
-		r, ok := cmd.validatedForAction(cmd.action)
-		if !ok {
-			return errInvalid
-		}
-		r.xdgStateHome = m.resolveStateHome()
-		if !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
-			return errInvalid
-		}
-		switch cmd.action {
-		case preflight:
-			return m.preflight(ctx)
-		case register:
-			return m.install(ctx, r)
-		default:
-			return m.change(ctx, cmd.action, r.text(m.launcher))
-		}
+		return m.executeConfigured(ctx, cmd)
 	case stop:
 		return m.change(ctx, stop, "")
 	case status, unregister:
-		return m.inspect(ctx, cmd.action, stdout)
+		return m.inspect(ctx, cmd.action, cmd.prior, stdout)
 	default:
 		return errInvalid
+	}
+}
+
+func (m manager) executeConfigured(ctx context.Context, cmd Command) error {
+	r, ok := cmd.validatedForAction(cmd.action)
+	if !ok {
+		return errInvalid
+	}
+	r.xdgStateHome = m.resolveStateHome()
+	if !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
+		return errInvalid
+	}
+	switch cmd.action {
+	case preflight:
+		return m.preflight(ctx, cmd.prior)
+	case register:
+		return m.install(ctx, r, cmd.prior)
+	default:
+		return m.change(ctx, cmd.action, r.text(m.launcher))
 	}
 }
 
@@ -194,7 +213,7 @@ func (m manager) loaded(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if state["LoadState"] != "loaded" || state["FragmentPath"] != m.unit || state["NeedDaemonReload"] != "no" {
+	if state["LoadState"] != loadStateLoaded || state["FragmentPath"] != m.unit || state["NeedDaemonReload"] != "no" {
 		return nil, errUnit
 	}
 	return state, nil
@@ -205,7 +224,7 @@ func (m manager) absent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if state["LoadState"] != "not-found" || state["FragmentPath"] != "" || state[activeState] != systemdInactive || state["MainPID"] != "0" {
+	if state["LoadState"] != loadStateNotFound || state["FragmentPath"] != "" || state[activeState] != systemdInactive || state["MainPID"] != "0" {
 		return errUnit
 	}
 	return nil
@@ -224,9 +243,15 @@ func (m manager) requireAbsent(ctx context.Context) error {
 
 // Exercise the same exclusive publication as registration without creating a
 // service. A trusted directory may still be read-only or disallow hard links.
-func (m manager) preflight(ctx context.Context) error {
-	if err := m.requireAbsent(ctx); err != nil {
-		return err
+func (m manager) preflight(ctx context.Context, prior snapshotMatch) error {
+	if !prior.active || (prior.absent && !prior.invalid) {
+		if err := m.requireAbsent(ctx); err != nil {
+			return err
+		}
+	} else {
+		if err := m.requireReplacing(ctx, prior); err != nil {
+			return err
+		}
 	}
 	probe := filepath.Join(filepath.Dir(m.unit), ".memoh-probe-"+rand.Text())
 	if err := publishUnit(probe, "# directory check\n"); err != nil {
@@ -236,6 +261,48 @@ func (m manager) preflight(ctx context.Context) error {
 		return errUnitWrite
 	}
 	return nil
+}
+
+func (m manager) requireReplacing(ctx context.Context, prior snapshotMatch) error {
+	if !validPOSIXPrior(prior, m.launcher) {
+		return errUnit
+	}
+	current, info, err := m.read()
+	if err != nil {
+		return err
+	}
+	if current == "" {
+		return m.absent(ctx)
+	}
+	if !m.matchesPrior(prior, current, info) {
+		return errExisting
+	}
+	if _, err = m.loaded(ctx); err != nil {
+		return err
+	}
+	if !m.unchanged(current, info) {
+		return errUnit
+	}
+	return nil
+}
+
+func (m manager) matchesPrior(prior snapshotMatch, current string, info os.FileInfo) bool {
+	if !validPOSIXPrior(prior, m.launcher) || info == nil || current != prior.definition {
+		return false
+	}
+	id, ok := fileIdentity(info)
+	return ok && id == prior.fileID
+}
+
+func validPOSIXPrior(prior snapshotMatch, launcher string) bool {
+	return prior.validOwned(launcher) && prior.fileID != ""
+}
+
+func validPOSIXReplace(prior snapshotMatch, launcher string) bool {
+	if !prior.validReplace(launcher) {
+		return false
+	}
+	return !prior.active || prior.absent || prior.fileID != ""
 }
 
 func (m manager) change(ctx context.Context, action, want string) error {
@@ -253,21 +320,14 @@ func (m manager) change(ctx context.Context, action, want string) error {
 	return err
 }
 
-func (m manager) install(ctx context.Context, r registration) error {
+func (m manager) install(ctx context.Context, r registration, prior snapshotMatch) error {
+	if !validPOSIXReplace(prior, m.launcher) {
+		return errUnit
+	}
 	want := r.text(m.launcher)
-	current, original, err := m.read()
+	original, err := m.prepareInstallUnit(ctx, want, prior)
 	if err != nil {
 		return err
-	}
-	if current == "" {
-		if err = m.absent(ctx); err != nil {
-			return err
-		}
-		if err = publishUnit(m.unit, want); err != nil {
-			return err
-		}
-	} else if current != want {
-		return errors.New("unregister the existing service before changing its settings")
 	}
 	if _, err = m.control(ctx, reload); err != nil {
 		return err
@@ -286,7 +346,43 @@ func (m manager) install(ctx context.Context, r registration) error {
 	return err
 }
 
-func (m manager) inspect(ctx context.Context, action string, stdout io.Writer) error {
+func (m manager) prepareInstallUnit(ctx context.Context, want string, prior snapshotMatch) (os.FileInfo, error) {
+	current, original, err := m.read()
+	if err != nil {
+		return nil, err
+	}
+	if current != "" && current != want {
+		if !m.matchesPrior(prior, current, original) {
+			return nil, errors.New("unregister the existing service before changing its settings")
+		}
+		if _, err = m.loaded(ctx); err != nil {
+			return nil, err
+		}
+		if err = m.remove(ctx, current, original); err != nil {
+			return nil, err
+		}
+		current, original = "", nil
+	}
+	if current != "" {
+		return original, nil
+	}
+	if err = m.absent(ctx); err != nil {
+		return nil, err
+	}
+	if err = publishUnit(m.unit, want); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(m.unit)
+	if err != nil {
+		return nil, errUnit
+	}
+	return info, nil
+}
+
+func (m manager) inspect(ctx context.Context, action string, prior snapshotMatch, stdout io.Writer) error {
+	if action == unregister && prior.active && !validPOSIXPrior(prior, m.launcher) {
+		return errUnit
+	}
 	current, original, err := m.read()
 	if err != nil {
 		return err
@@ -296,6 +392,9 @@ func (m manager) inspect(ctx context.Context, action string, stdout io.Writer) e
 			return m.absent(ctx)
 		}
 		return errors.New("daemon service is not registered")
+	}
+	if action == unregister && prior.active && !m.matchesPrior(prior, current, original) {
+		return errUnit
 	}
 	state, err := m.loaded(ctx)
 	if err != nil {
@@ -436,6 +535,115 @@ func (s probeSpec) probe(ctx context.Context) UserManagerProbe {
 	return s.probeShowOutput(ownership, unitText, unitInfo, stdout)
 }
 
+func (s probeSpec) inspectSnapshot(ctx context.Context) (Snapshot, error) {
+	if !validLauncher(s.manager.launcher) {
+		return Snapshot{State: SnapshotUnknown, Err: errInvalid}, errInvalid
+	}
+	check := s.manager.inspectUnitFile()
+	if check.done {
+		return check.snap, check.err
+	}
+	ownership := UnitAbsent
+	if check.owned {
+		ownership = UnitOwned
+	}
+	if statProbe := s.probeSystemctlBinary(ownership); statProbe != nil {
+		if !check.owned && statProbe.Status == UserManagerUnavailable {
+			return Snapshot{State: SnapshotAbsent}, nil
+		}
+		return Snapshot{State: SnapshotUnknown, Err: statProbe.Err}, statProbe.Err
+	}
+	stdout, stderr, err := s.manager.controlWithOutput(ctx, "show", showProperties, unitName)
+	if err != nil {
+		res := s.probeShowError(ctx, ownership, stderr, err)
+		if !check.owned && res.Status == UserManagerUnavailable {
+			return Snapshot{State: SnapshotAbsent}, nil
+		}
+		return Snapshot{State: SnapshotUnknown, Err: res.Err}, res.Err
+	}
+	return s.snapshotFromShow(check, stdout)
+}
+
+func (m manager) inspectUnitFile() unitFileCheck {
+	linfo, lstatErr := os.Lstat(m.unit)
+	if errors.Is(lstatErr, os.ErrNotExist) {
+		return unitFileCheck{}
+	}
+	if lstatErr != nil {
+		return unitFileCheck{done: true, snap: Snapshot{State: SnapshotUnknown, Err: lstatErr}, err: lstatErr}
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return unitFileCheck{done: true, snap: Snapshot{State: SnapshotForeign, Err: errUnit}}
+	}
+	text, info, err := m.read()
+	if err != nil || info == nil {
+		return unitFileCheck{done: true, snap: Snapshot{State: SnapshotForeign, Err: errUnit}}
+	}
+	reg, ok := parseUnit(text, m.launcher)
+	if !ok {
+		return unitFileCheck{done: true, snap: Snapshot{State: SnapshotForeign, Err: errUnit}}
+	}
+	return unitFileCheck{owned: true, reg: reg, text: text, info: info}
+}
+
+func (s probeSpec) snapshotFromShow(check unitFileCheck, stdout string) (Snapshot, error) {
+	state := parseShowProperties(stdout)
+	if state["DropInPaths"] != "" {
+		return Snapshot{State: SnapshotForeign, Err: errUnit}, nil
+	}
+	switch state["LoadState"] {
+	case loadStateNotFound:
+		return snapshotFromNotFound(check.owned, state)
+	case loadStateLoaded:
+		return s.snapshotFromLoaded(check, state)
+	default:
+		return Snapshot{State: SnapshotForeign, Err: errUnit}, nil
+	}
+}
+
+func snapshotFromNotFound(owned bool, state map[string]string) (Snapshot, error) {
+	needReload := state["NeedDaemonReload"] != "" && state["NeedDaemonReload"] != "no"
+	if owned || needReload || state["FragmentPath"] != "" || state[activeState] != systemdInactive || state["MainPID"] != "0" {
+		return Snapshot{State: SnapshotForeign, Err: errUnit}, nil
+	}
+	return Snapshot{State: SnapshotAbsent}, nil
+}
+
+func (s probeSpec) snapshotFromLoaded(check unitFileCheck, state map[string]string) (Snapshot, error) {
+	if !check.owned || state["FragmentPath"] != s.manager.unit || state["NeedDaemonReload"] != "no" ||
+		!s.manager.unchanged(check.text, check.info) {
+		return Snapshot{State: SnapshotForeign, Err: errUnit}, nil
+	}
+	fileID, ok := fileIdentity(check.info)
+	if !ok {
+		return Snapshot{State: SnapshotUnknown, Err: errUnit}, errUnit
+	}
+	return Snapshot{
+		State:         SnapshotOwned,
+		Running:       state[activeState] == systemdActive,
+		Launcher:      s.manager.launcher,
+		Server:        check.reg.server,
+		WorkspaceID:   check.reg.workspace,
+		Workdir:       check.reg.workdir,
+		FileRoot:      check.reg.fileRoot,
+		StateDir:      check.reg.stateDir,
+		LegacyNoFiles: check.reg.fileRoot == "",
+		definition:    check.text,
+		fileID:        fileID,
+	}, nil
+}
+
+func fileIdentity(info os.FileInfo) (string, bool) {
+	if info == nil {
+		return "", false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), true
+}
+
 func (m manager) probeUnitFile() (UnitOwnership, string, os.FileInfo, *UserManagerProbe) {
 	linfo, lstatErr := os.Lstat(m.unit)
 	if errors.Is(lstatErr, os.ErrNotExist) {
@@ -534,7 +742,7 @@ func (s probeSpec) probeShowOutput(ownership UnitOwnership, unitText string, uni
 	}
 	loadState := state["LoadState"]
 	switch loadState {
-	case "not-found":
+	case loadStateNotFound:
 		if state["NeedDaemonReload"] != "" && state["NeedDaemonReload"] != "no" {
 			return UserManagerProbe{Status: UserManagerError, Reason: "unit_needs_daemon_reload", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
 		}
@@ -545,7 +753,7 @@ func (s probeSpec) probeShowOutput(ownership UnitOwnership, unitText string, uni
 			return UserManagerProbe{Status: UserManagerError, Reason: "unit_not_loaded", UnitOwnership: ownership, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
 		}
 		return UserManagerProbe{Status: UserManagerAvailable, Reason: "available", UnitOwnership: UnitAbsent, ActiveState: state[activeState], MainPID: state["MainPID"]}
-	case "loaded":
+	case loadStateLoaded:
 		if state["FragmentPath"] != s.manager.unit {
 			return UserManagerProbe{Status: UserManagerError, Reason: "unit_foreign_fragment", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
 		}

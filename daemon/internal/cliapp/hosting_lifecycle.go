@@ -899,27 +899,6 @@ func (i *installation) verifyLinuxUnpairReady(ctx context.Context, r registratio
 	return i.acquireWorkspaceLockForUnpair(r)
 }
 
-func (i *installation) linuxResumeFromReuse(ctx context.Context, r registration, out io.Writer) error {
-	if err := checkNoActiveUpdate(i.root); err != nil {
-		return err
-	}
-	plan, err := i.prepare(r)
-	if err != nil {
-		return err
-	}
-	if err = i.requireCredential(ctx, r); err != nil {
-		return err
-	}
-	res := i.resolveHosting(ctx, r, true)
-	if res.conflict != nil {
-		return res.conflict
-	}
-	if res.foreign {
-		return i.foreignServiceError(errors.New("foreign hosting installation"))
-	}
-	return i.dispatchLinuxResume(ctx, registerCommand, r, r.Workdir, plan, res, out)
-}
-
 func (i *installation) detachedRunningMessage(already bool) string {
 	prefix := "Memoh is running in detached mode"
 	if already {

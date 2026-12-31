@@ -37,6 +37,10 @@ func openDarwinHomeFixture(t *testing.T) (*installation, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	local.confirm = func(context.Context, replacementSummary) error { return nonInteractiveConfirmationError() }
+	local.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
 	t.Cleanup(local.close)
 	return local, home, serviceDir
 }
@@ -188,8 +192,8 @@ func TestDarwinSetupUnsafeStoreAndSingleRedemption(t *testing.T) {
 		if err := local.setup(t.Context(), p, credentialPipe(t, rawCode+"\n"), &out, &out); err != nil {
 			t.Fatalf("initial setup failed: %v", err)
 		}
-		if err := local.setup(t.Context(), p, nil, &out, &out); err != nil {
-			t.Fatalf("repeat setup failed: %v", err)
+		if err := local.setup(t.Context(), p, nil, &out, &out); clikit.ExitCode(err) != clikit.ExitConfig {
+			t.Fatalf("repeat setup without confirmation = %v, want config error", err)
 		}
 		for _, action := range []string{registerCommand, "start", "restart"} {
 			if err := local.resume(t.Context(), action, "", &out); err != nil {

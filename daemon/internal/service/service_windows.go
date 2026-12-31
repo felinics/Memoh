@@ -25,6 +25,7 @@ const (
 type scheduledTask struct {
 	folder                        *ole.IDispatch
 	name, sid, launcher, expected string
+	prior                         snapshotMatch
 }
 
 // run uses the signed launcher, not the current versioned core, as the action.
@@ -36,9 +37,34 @@ func (cmd Command) run(ctx context.Context, launcher string, stdout io.Writer) e
 	return task.manage(ctx, cmd.action, stdout)
 }
 
+func inspectService(ctx context.Context, launcher string) (Snapshot, error) {
+	if !validLauncher(launcher) {
+		return Snapshot{State: SnapshotUnknown, Err: errInvalid}, errInvalid
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return Snapshot{State: SnapshotUnknown, Err: errTask}, errTask
+	}
+	sid := user.User.Sid.String()
+	task := &scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher}
+	var snap Snapshot
+	err = task.withFolder(ctx, func() error {
+		var inspectErr error
+		snap, inspectErr = task.inspectCurrent()
+		return inspectErr
+	})
+	if err != nil {
+		return Snapshot{State: SnapshotUnknown, Err: err}, err
+	}
+	return snap, nil
+}
+
 func (cmd Command) logonTask(launcher string) (*scheduledTask, error) {
 	if !validLauncher(launcher) {
 		return nil, errors.New("use the installed native executable as the signed-in user without elevation")
+	}
+	if cmd.prior.active && cmd.action != preflight && cmd.action != register && cmd.action != unregister {
+		return nil, errInvalid
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -47,13 +73,30 @@ func (cmd Command) logonTask(launcher string) (*scheduledTask, error) {
 	sid := user.User.Sid.String()
 	task := &scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher}
 	switch cmd.action {
-	case status, unregister, stop, absent:
+	case status, stop, absent:
 		return task, nil
+	case unregister:
+		return cmd.configureUnregisterTask(task)
 	case register, start, restart, preflight:
+		if !cmd.prior.validReplace(launcher) {
+			return nil, errForeign
+		}
+		task.prior = cmd.prior
 		return cmd.configureTask(task)
 	default:
 		return nil, errTask
 	}
+}
+
+func (cmd Command) configureUnregisterTask(task *scheduledTask) (*scheduledTask, error) {
+	if !cmd.prior.active {
+		return task, nil
+	}
+	if !cmd.prior.validOwned(task.launcher) {
+		return nil, errForeign
+	}
+	task.expected = cmd.prior.definition
+	return task, nil
 }
 
 func (cmd Command) configureTask(task *scheduledTask) (*scheduledTask, error) {
@@ -78,6 +121,12 @@ func (cmd Command) configureTask(task *scheduledTask) (*scheduledTask, error) {
 
 // All COM references belong to this thread, including status polling.
 func (t *scheduledTask) manage(ctx context.Context, action string, out io.Writer) error {
+	return t.withFolder(ctx, func() error {
+		return t.ensure(ctx, action, out)
+	})
+}
+
+func (t *scheduledTask) withFolder(ctx context.Context, fn func() error) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil && !hasCode(err, 1) {
@@ -106,16 +155,15 @@ func (t *scheduledTask) manage(ctx context.Context, action string, out io.Writer
 	if t.folder == nil || ctx.Err() != nil {
 		return errTask
 	}
-	return t.ensure(ctx, action, out)
+	return fn()
 }
 
 func (t *scheduledTask) ensure(ctx context.Context, action string, out io.Writer) error {
 	current, err := t.open()
 	switch {
 	case err == nil:
-		clearVariant(current)
-		if action == preflight || action == absent {
-			return errExisting
+		if done, existingErr := t.handleExisting(ctx, action, current); done {
+			return existingErr
 		}
 	case !errors.Is(err, errMissing):
 		return errTask
@@ -124,15 +172,85 @@ func (t *scheduledTask) ensure(ctx context.Context, action string, out io.Writer
 	case action != register:
 		return control(ctx, nil, action, out)
 	default:
-		data, encodeErr := taskXML(t.launcher, filepath.Dir(t.launcher), t.sid, t.expected)
-		if encodeErr != nil || ctx.Err() != nil {
-			return errTask
-		}
-		if invoke(t.folder, "RegisterTask", t.name, data, taskCreate, t.sid, nil, interactiveToken) != nil {
-			return errTask
+		if regErr := t.registerNew(ctx); regErr != nil {
+			return regErr
 		}
 	}
 	return control(ctx, t, action, out)
+}
+
+func (t *scheduledTask) handleExisting(ctx context.Context, action string, current *ole.VARIANT) (bool, error) {
+	rawXML, hasXML := readTaskXML(current)
+	clearVariant(current)
+	if action == absent {
+		return true, errExisting
+	}
+	if action == preflight {
+		return true, t.preflightExisting(rawXML, hasXML)
+	}
+	if action == register && hasXML && !t.accepts(rawXML) && t.matchesPriorXML(rawXML) {
+		if err := t.replacePrior(ctx); err != nil {
+			return true, err
+		}
+		if err := t.registerNew(ctx); err != nil {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+func (t *scheduledTask) registerNew(ctx context.Context) error {
+	data, encodeErr := taskXML(t.launcher, filepath.Dir(t.launcher), t.sid, t.expected)
+	if encodeErr != nil || ctx.Err() != nil {
+		return errTask
+	}
+	if invoke(t.folder, "RegisterTask", t.name, data, taskCreate, t.sid, nil, interactiveToken) != nil {
+		return errTask
+	}
+	return nil
+}
+
+func (t *scheduledTask) replacePrior(ctx context.Context) error {
+	old := &scheduledTask{
+		folder:   t.folder,
+		name:     t.name,
+		sid:      t.sid,
+		launcher: t.launcher,
+		expected: t.prior.definition,
+	}
+	return control(ctx, old, unregister, io.Discard)
+}
+
+func (t *scheduledTask) inspectCurrent() (Snapshot, error) {
+	v, err := t.open()
+	if errors.Is(err, errMissing) {
+		return Snapshot{State: SnapshotAbsent}, nil
+	}
+	if err != nil {
+		return Snapshot{State: SnapshotUnknown, Err: errTask}, errTask
+	}
+	defer clearVariant(v)
+	rawXML, hasXML := readTaskXML(v)
+	if !hasXML {
+		return Snapshot{State: SnapshotForeign, Err: errForeign}, nil
+	}
+	state, err := taskStateOf(v.ToIDispatch())
+	if err != nil {
+		return Snapshot{State: SnapshotUnknown, Err: errTask}, errTask
+	}
+	return t.snapshotFromXML(rawXML, state), nil
+}
+
+func readTaskXML(v *ole.VARIANT) (string, bool) {
+	if v == nil || v.ToIDispatch() == nil {
+		return "", false
+	}
+	desc, err := oleutil.GetProperty(v.ToIDispatch(), "Xml")
+	defer clearVariant(desc)
+	if err != nil || desc == nil {
+		return "", false
+	}
+	return desc.ToString(), true
 }
 
 func clearVariant(v *ole.VARIANT) {
@@ -202,7 +320,11 @@ func (t *scheduledTask) state() (string, error) {
 		return "", err
 	}
 	defer clearVariant(task)
-	st, err := oleutil.GetProperty(task.ToIDispatch(), "State")
+	return taskStateOf(task.ToIDispatch())
+}
+
+func taskStateOf(task *ole.IDispatch) (string, error) {
+	st, err := oleutil.GetProperty(task, "State")
 	if err != nil {
 		return "", errTask
 	}

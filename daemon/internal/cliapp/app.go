@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -47,6 +48,7 @@ type credentialTransport struct {
 
 type serveHooks struct {
 	onLocalReadyErr    func(context.Context, *statelock.Lock) error
+	onFirstOnline      func()
 	onManualRequired   func(uint64, func() bool)
 	onExit             func(error)
 	skipStartupReceipt bool
@@ -338,6 +340,11 @@ func serveWithHooks(ctx context.Context, native string, cfg config, logger *slog
 }
 
 func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *statelock.Lock, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool), hooks serveHooks) (result error) {
+	if cfg.savedRegistration {
+		if err := revalidateSavedRegistration(native, cfg); err != nil {
+			return err
+		}
+	}
 	st, err := store.Open(cfg.stateDir, cfg.profilePath)
 	if err != nil {
 		return err
@@ -354,6 +361,28 @@ func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *sta
 	return err
 }
 
+func revalidateSavedRegistration(launcher string, cfg config) error {
+	serviceDir := cfg.serviceDir
+	if serviceDir == "" {
+		var err error
+		serviceDir, err = defaultServiceDir()
+		if err != nil {
+			return err
+		}
+	}
+	r, ok, err := readSavedRegistration(serviceDir)
+	if err != nil {
+		return err
+	}
+	if ok && r.legacyNoFilesDisabled {
+		return legacyNoFilesError(launcher, r)
+	}
+	if !ok || r.Workspace == "" {
+		return clikit.ConfigWithHint("no confirmed local registration", startupHint)
+	}
+	return matchSavedRegistration(cfg, r)
+}
+
 func buildDaemonConfig(
 	native string,
 	cfg config,
@@ -365,7 +394,7 @@ func buildDaemonConfig(
 	hooks serveHooks,
 ) daemon.Config {
 	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
-	dialer.OnReady = setupConfirmation(cfg)
+	dialer.OnReady = combineOnReadyCallbacks(setupConfirmation(cfg), hooks.onFirstOnline)
 	dCfg := daemon.Config{
 		WorkDir:     cfg.workdir,
 		FileRoot:    cfg.fileRoot,
@@ -390,6 +419,20 @@ func buildDaemonConfig(
 		}
 	}
 	return dCfg
+}
+
+func combineOnReadyCallbacks(primary, extra func()) func() {
+	if extra == nil {
+		return primary
+	}
+	onceExtra := sync.OnceFunc(extra)
+	if primary == nil {
+		return onceExtra
+	}
+	return sync.OnceFunc(func() {
+		primary()
+		onceExtra()
+	})
 }
 
 func finishServeCallbacks(ctx context.Context, stateDir string, lock *statelock.Lock, err error, hooks serveHooks) {

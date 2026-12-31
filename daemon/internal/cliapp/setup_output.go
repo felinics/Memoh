@@ -181,14 +181,6 @@ func quoteShellValue(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func (i *installation) switchHint(r registration) string {
-	cmd := i.launcherCommand()
-	return fmt.Sprintf("to switch servers, finish any running work, then remove the local pairing:\n"+
-		"  %s daemon unregister\n  %s unpair --server '%s' --workspace %s\n"+
-		"Then run a new setup command. This does not revoke the old credential on the server.",
-		cmd, cmd, r.Connector, r.Workspace)
-}
-
 func (i *installation) legacyNoFilesError(r registration) error {
 	return legacyNoFilesError(i.launcher, r)
 }

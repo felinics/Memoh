@@ -15,3 +15,12 @@ func (cmd Command) Run(ctx context.Context, launcher string, out io.Writer) erro
 	}
 	return cmd.run(ctx, launcher, out)
 }
+
+// Inspect reads the current user's service definition and live manager status
+// strictly read-only, reusing the platform service parsers.
+func Inspect(ctx context.Context, launcher string) (Snapshot, error) {
+	if !clientcmd.CleanEnvironment() || !clientcmd.PersonalAccount() {
+		return Snapshot{State: SnapshotUnknown, Err: errInvalid}, errInvalid
+	}
+	return inspectService(ctx, launcher)
+}

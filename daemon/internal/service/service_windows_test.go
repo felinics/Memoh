@@ -160,3 +160,115 @@ func TestWindowsConfigureTaskAllowsHomeWorkdir(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsSnapshotReplacingAndUnregister(t *testing.T) {
+	const (
+		sid      = "S-1-5-21-11-22-33-1001"
+		launcher = `C:\Users\Alice\Memoh App\bin\memoh.exe`
+		ws2      = "wks_01j9bjq7rkf0tbgt3a5c7w2nce"
+	)
+	activeReg := registration{
+		server:    "https://example.test",
+		workspace: workspaceID,
+		workdir:   projectDir,
+		fileRoot:  projectDir,
+		stateDir:  stateDir,
+	}
+	otherReg := registration{
+		server:    "https://other.test",
+		workspace: ws2,
+		workdir:   projectDir,
+		fileRoot:  projectDir,
+		stateDir:  stateDir,
+	}
+	legacyReg := registration{
+		server:    "https://example.test",
+		workspace: workspaceID,
+		workdir:   projectDir,
+		stateDir:  stateDir,
+	}
+	activeXML, err := taskXML(launcher, filepath.Dir(launcher), sid, taskArguments(activeReg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherXML, err := taskXML(launcher, filepath.Dir(launcher), sid, taskArguments(otherReg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyXML, err := taskXML(launcher, filepath.Dir(launcher), sid, taskArguments(legacyReg))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	task := &scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher}
+	snap := task.snapshotFromXML(activeXML, running)
+	if snap.State != SnapshotOwned || !snap.Running || snap.Launcher != launcher ||
+		snap.Server != activeReg.server || snap.WorkspaceID != workspaceID ||
+		snap.Workdir != projectDir || snap.FileRoot != projectDir || snap.StateDir != stateDir || snap.LegacyNoFiles {
+		t.Fatalf("unexpected active windows snapshot: %+v", snap)
+	}
+	if !snap.MatchesBinding(activeReg.server, workspaceID, projectDir, stateDir, false) {
+		t.Fatal("MatchesBinding rejected exact windows match")
+	}
+	if snap.MatchesBinding(activeReg.server, ws2, projectDir, stateDir, false) ||
+		snap.MatchesBinding(activeReg.server, workspaceID, projectDir, stateDir, true) {
+		t.Fatal("MatchesBinding accepted mismatched windows binding")
+	}
+
+	stoppedSnap := task.snapshotFromXML(activeXML, stopped)
+	if stoppedSnap.State != SnapshotOwned || stoppedSnap.Running {
+		t.Fatalf("stopped windows snapshot = %+v; want owned/not-running", stoppedSnap)
+	}
+
+	legacySnap := task.snapshotFromXML(legacyXML, stopped)
+	if legacySnap.State != SnapshotOwned || !legacySnap.LegacyNoFiles || legacySnap.FileRoot != "" {
+		t.Fatalf("legacy windows snapshot = %+v; want owned/LegacyNoFiles", legacySnap)
+	}
+	if !legacySnap.MatchesBinding(legacyReg.server, workspaceID, projectDir, stateDir, true) {
+		t.Fatal("MatchesBinding rejected legacy windows binding")
+	}
+
+	foreignSnap := task.snapshotFromXML("<Task/>", running)
+	if foreignSnap.State != SnapshotForeign || !errors.Is(foreignSnap.Err, errForeign) {
+		t.Fatalf("foreign windows snapshot = %+v; want foreign/errForeign", foreignSnap)
+	}
+
+	// Preflight replacing accepts exact prior XML, rejects different owned or foreign XML.
+	replacingTask := &scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher, prior: priorFromSnapshot(snap)}
+	if err = replacingTask.preflightExisting(activeXML, true); err != nil {
+		t.Fatalf("preflightExisting(exact prior) = %v; want nil", err)
+	}
+	if err = replacingTask.preflightExisting(otherXML, true); !errors.Is(err, errExisting) {
+		t.Fatalf("preflightExisting(different owned) = %v; want errExisting", err)
+	}
+	if err = replacingTask.preflightExisting("<Task/>", true); !errors.Is(err, errForeign) {
+		t.Fatalf("preflightExisting(foreign) = %v; want errForeign", err)
+	}
+	plainTask := &scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher}
+	if err = plainTask.preflightExisting(activeXML, true); !errors.Is(err, errExisting) {
+		t.Fatalf("plain preflightExisting = %v; want errExisting", err)
+	}
+
+	// Snapshot.Unregister configures exact-match expected arguments and refuses drift or non-owned snapshots.
+	unregCmd := snap.Unregister()
+	configured, err := unregCmd.configureUnregisterTask(&scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher})
+	if err != nil {
+		t.Fatalf("configureUnregisterTask(owned) = %v", err)
+	}
+	if !configured.accepts(activeXML) {
+		t.Fatal("configured exact unregister task rejected matching XML")
+	}
+	if configured.accepts(otherXML) {
+		t.Fatal("configured exact unregister task accepted drifted XML")
+	}
+	for _, bad := range []Snapshot{
+		{},
+		{State: SnapshotAbsent},
+		foreignSnap,
+		{State: SnapshotOwned, Launcher: launcher, Server: activeReg.server, WorkspaceID: workspaceID},
+	} {
+		if _, badErr := bad.Unregister().configureUnregisterTask(&scheduledTask{sid: sid, name: taskLabel + "-" + sid, launcher: launcher}); !errors.Is(badErr, errForeign) {
+			t.Fatalf("configureUnregisterTask(%+v) = %v; want errForeign", bad, badErr)
+		}
+	}
+}

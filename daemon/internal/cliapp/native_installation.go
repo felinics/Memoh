@@ -518,6 +518,9 @@ func (u *daemonUpdater) prepareTransaction(ctx context.Context, plan selfupdate.
 }
 
 func (u *daemonUpdater) reserveTransactionLocked(plan selfupdate.Plan) (selfupdate.Transaction, string, error) {
+	if hasActiveReplacementInDir(u.serviceRoot) {
+		return selfupdate.Transaction{}, "", errUpdateDeferred
+	}
 	if err := checkNoActiveUpdateStateAndTx(u.serviceRoot); err != nil {
 		return selfupdate.Transaction{}, "", err
 	}

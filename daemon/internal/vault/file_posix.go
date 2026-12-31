@@ -9,17 +9,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-const (
-	keySize   = sha256.Size * 2
-	maxRecord = keySize + 1 + maxSecret
-)
+const maxRecord = keySize + 1 + maxSecret
 
 // Exercise the same filesystem operations before spending a single-use code.
 // The probe contains no credentials.
@@ -67,6 +66,40 @@ func get(ctx context.Context, key string) ([]byte, error) {
 	return data, err
 }
 
+func inspect(ctx context.Context) (Inventory, error) {
+	dir, err := openVaultDir(ctx, false)
+	if errors.Is(err, ErrNotFound) {
+		return Inventory{}, nil
+	}
+	if err != nil {
+		return Inventory{}, err
+	}
+	f := os.NewFile(uintptr(dir), "vault")
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(-1)
+	if err != nil || ctx.Err() != nil {
+		return Inventory{}, ErrUnavailable
+	}
+	entries := make(map[string]Version)
+	for _, name := range names {
+		if !isHex64(name) {
+			continue
+		}
+		ver, statErr := statEntry(ctx, dir, name)
+		if errors.Is(statErr, ErrNotFound) {
+			continue
+		}
+		if statErr != nil {
+			return Inventory{}, statErr
+		}
+		entries[name] = ver
+	}
+	if len(entries) == 0 {
+		return Inventory{}, nil
+	}
+	return Inventory{entries: entries}, nil
+}
+
 func readRecord(dir int, key string) ([]byte, unix.Stat_t, error) {
 	data, info, err := readFile(dir, key)
 	if err != nil {
@@ -105,6 +138,65 @@ func remove(ctx context.Context, key string) error {
 	return nil
 }
 
+func removeIfUnchanged(ctx context.Context, key string, expected Version) error {
+	dir, err := openVault(ctx, key, false)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = unix.Close(dir) }()
+	if unix.Flock(dir, unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return ErrUnavailable
+	}
+	ver, err := statEntry(ctx, dir, key)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if ver != expected {
+		return ErrChanged
+	}
+	if err = unix.Unlinkat(dir, key, 0); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		return ErrUnavailable
+	}
+	if unix.Fsync(dir) != nil {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func statEntry(ctx context.Context, dir int, key string) (Version, error) {
+	fd, err := unix.Openat(dir, key, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return Version{}, lookupError(err)
+	}
+	f := os.NewFile(uintptr(fd), key)
+	defer func() { _ = f.Close() }()
+	var st unix.Stat_t
+	if ctx.Err() != nil || unix.Fstat(fd, &st) != nil || !privateFile(st) || !secureFileFD(fd) {
+		return Version{}, ErrUnavailable
+	}
+	info, err := f.Stat()
+	if err != nil || info.Size() != st.Size {
+		return Version{}, ErrUnavailable
+	}
+	return posixVersion(st, info.ModTime()), nil
+}
+
+func posixVersion(st unix.Stat_t, modTime time.Time) Version {
+	return Version{
+		fingerprint: fmt.Sprintf("posix:v1:%d:%d:%d:%d:%d",
+			st.Dev, st.Ino, st.Size, modTime.Unix(), modTime.Nanosecond()),
+	}
+}
+
 func verifyTargetFD(ctx context.Context, dir int, key string, original unix.Stat_t) bool {
 	fd, err := unix.Openat(dir, key, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
@@ -121,13 +213,13 @@ func verifyTargetFD(ctx context.Context, dir int, key string, original unix.Stat
 // Walk from / with pinned descriptors. A sticky ancestor (e.g. /tmp) protects
 // an already checked child owned by this user or root. Never follow links.
 func openVault(ctx context.Context, key string, create bool) (int, error) {
-	if len(key) != keySize {
+	if !isHex64(key) {
 		return -1, ErrInvalid
 	}
-	// Only a canonical lower-case digest may name a credential file.
-	if _, err := hex.DecodeString(key); err != nil || key != strings.ToLower(key) {
-		return -1, ErrInvalid
-	}
+	return openVaultDir(ctx, create)
+}
+
+func openVaultDir(ctx context.Context, create bool) (int, error) {
 	base, err := FileDirectory()
 	if err != nil || base == "" ||
 		os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() || ctx.Err() != nil {

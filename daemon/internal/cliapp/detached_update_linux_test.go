@@ -274,7 +274,10 @@ func writeE2EExecFile(t *testing.T, dstPath string, data []byte) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(filepath.Base(dstPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	base := filepath.Base(dstPath)
+	tmpName := "." + base + ".tmp"
+	_ = root.Remove(tmpName)
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +287,11 @@ func writeE2EExecFile(t *testing.T, dstPath string, data []byte) {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil {
+		err = root.Rename(tmpName, base)
+	}
 	if err != nil {
+		_ = root.Remove(tmpName)
 		t.Fatal(err)
 	}
 }

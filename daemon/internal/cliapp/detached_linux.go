@@ -678,6 +678,7 @@ func runLinuxForeground(
 	var ctrl *controlServer
 	defer func() { ctrl.close() }()
 	releasedG := false
+	onFirstOnline := local.takeForegroundOnFirstOnline()
 	hooks := serveHooks{
 		onLocalReadyErr: func(readyCtx context.Context, lock *statelock.Lock) error {
 			srv, _, readyErr := publishHostedProcess(readyCtx, serviceDir, instanceID, hostingModeForeground, cfg.stateDir, lock, updatePolicyManual, nil)
@@ -694,6 +695,7 @@ func runLinuxForeground(
 			releasedG = true
 			return nil
 		},
+		onFirstOnline: onFirstOnline,
 		onManualRequired: func(minimum uint64, lockStillHeld func() bool) {
 			recordManualUpdateRequiredIfOwned(serviceDir, instanceID, hostingModeForeground, minimum, lockStillHeld)
 			recordProcessExitReason(serviceDir, instanceID, exitReasonManualUpdateRequired)

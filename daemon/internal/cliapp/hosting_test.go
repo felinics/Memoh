@@ -132,6 +132,13 @@ func newLinuxHostingFixture(t *testing.T) *linuxHostingFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	local.confirm = func(context.Context, replacementSummary) error { return nonInteractiveConfirmationError() }
+	local.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
+	if !usesCredentialFile() {
+		local.inspectVault = func(context.Context) (vault.Inventory, error) { return vault.Inventory{}, nil }
+	}
 	t.Cleanup(local.close)
 
 	uid := os.Geteuid()
@@ -508,15 +515,15 @@ func TestLinuxPreRedemptionChecksAndExistingRegistrationNeverConsumeToken(t *tes
 		stdin := credentialPipe(t, rawCode+"\n")
 		var out bytes.Buffer
 		p := pairing{server: r.Server, connector: r.Connector, workdir: r.Workdir}
-		if err := f.local.setup(t.Context(), p, stdin, &out, &out); err != nil {
-			t.Fatalf("setup reuse failed: %v", err)
+		if err := f.local.setup(t.Context(), p, stdin, &out, &out); clikit.ExitCode(err) != clikit.ExitConfig {
+			t.Fatalf("setup on existing registration without confirmation = %v, want config error", err)
 		}
 		unread, _ := io.ReadAll(stdin)
 		if string(unread) != rawCode+"\n" {
 			t.Fatalf("existing registration setup consumed stdin: %q", string(unread))
 		}
-		if f.detachedRuns != 1 {
-			t.Fatalf("detachedRuns = %d, want 1", f.detachedRuns)
+		if f.detachedRuns != 0 {
+			t.Fatalf("detachedRuns = %d, want 0", f.detachedRuns)
 		}
 	})
 }
