@@ -75,6 +75,9 @@ func TestDarwinAllowsHomeWithExcludedCredentials(t *testing.T) {
 	if err = target.Store(ctx, token); err != nil {
 		t.Fatalf("target.Store() = %v", err)
 	}
+	if err = local.write(registration{Server: server, Connector: server, Workspace: testWorkspace, Workdir: home}); err != nil {
+		t.Fatalf("local.write() = %v", err)
+	}
 
 	stateDir := filepath.Join(serviceDir, testWorkspace)
 	args := []string{"--server", server, "--workspace", testWorkspace, "--state-dir", stateDir, "--workdir", home, "--file-root", home}
@@ -201,7 +204,7 @@ func TestDarwinSetupUnsafeStoreAndSingleRedemption(t *testing.T) {
 		}
 	})
 
-	t.Run("no-files keeps credential directory unchanged", func(t *testing.T) {
+	t.Run("project under home keeps credential directory unchanged", func(t *testing.T) {
 		local, home, serviceDir := openDarwinHomeFixture(t)
 		project := filepath.Join(home, "project")
 		if err := os.MkdirAll(project, 0o700); err != nil {
@@ -215,7 +218,7 @@ func TestDarwinSetupUnsafeStoreAndSingleRedemption(t *testing.T) {
 		svc := &fakePairingServer{onRedeem: func(*workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
 			return &workspacev1.RedeemConnectTokenResponse{
 				WorkspaceId:     testWorkspace,
-				WorkspaceName:   "No Files Mac",
+				WorkspaceName:   "Project Mac",
 				CredentialToken: machine,
 			}, nil
 		}}
@@ -224,13 +227,16 @@ func TestDarwinSetupUnsafeStoreAndSingleRedemption(t *testing.T) {
 			scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
 			server:    srv.URL,
 			connector: "https://connector.example",
-			name:      "No Files Mac",
+			name:      "Project Mac",
 			workdir:   project,
-			noFiles:   true,
 		}
 		local.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
 		if setupErr := local.setup(t.Context(), p, credentialPipe(t, enrollmentToken(t)+"\n"), io.Discard, io.Discard); setupErr != nil {
-			t.Fatalf("no-files setup failed: %v", setupErr)
+			t.Fatalf("project setup failed: %v", setupErr)
+		}
+		rawReg, rawErr := local.root.ReadFile(registrationFile)
+		if rawErr != nil || bytes.Contains(rawReg, []byte("no_files")) {
+			t.Fatalf("unexpected registration file content: err=%v body=%q", rawErr, rawReg)
 		}
 		target, err := vault.NewTarget(p.connector, testWorkspace)
 		if err != nil {

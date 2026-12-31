@@ -3,15 +3,22 @@ package cliapp
 import (
 	"errors"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/felinics/memoh/v2/cli/clientdist"
+	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/store"
+	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
@@ -270,7 +277,15 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	}
 
 	const missingWorkspace = "wks_01j9bjq7rkf0tbgt3a5c7w2nce"
-	if _, loadErr := loadSavedCredential(t.Context(), "https://connector.example", missingWorkspace, base); loadErr == nil {
+	project := filepath.Join(base, "project")
+	if err = os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missingReg := []byte(`{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + missingWorkspace + `","workdir":` + jsonQuote(t, project) + `}`)
+	if err = store.WriteAtomicPrivate(root, registrationFile, missingReg); err != nil {
+		t.Fatal(err)
+	}
+	if _, loadErr := loadSavedCredential(t.Context(), "https://connector.example", missingWorkspace, project); loadErr == nil {
 		t.Fatal("expected loadSavedCredential with missing credential to fail")
 	}
 	nonPipe, err := os.CreateTemp(base, "stdin")
@@ -281,6 +296,8 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	cfg, fromPipe, startErr := startupConfig(native, []string{
 		"--server", "https://connector.example",
 		"--workspace", missingWorkspace,
+		"--workdir", project,
+		"--file-root", project,
 		"--state-dir", filepath.Join(base, "daemon-state"),
 	}, nonPipe, io.Discard, os.LookupEnv)
 	if startErr == nil || fromPipe || cfg.token != "" {
@@ -291,5 +308,174 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(filepath.Join(txDir, selfupdate.HealthReceiptFile)); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected no health receipt file after failed startup, got: %v", statErr)
+	}
+}
+
+func TestStartupHealthReceiptRequiresReadyFileRootAndRejectsLegacyNoFiles(t *testing.T) {
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	project := filepath.Join(base, "project")
+	binDir := filepath.Join(base, "bin")
+	for _, dir := range []string{home, project, binDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(serviceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	platform, binName, ok := selfupdate.PlatformID(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatalf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	native := filepath.Join(binDir, binName)
+	binRoot, err := os.OpenRoot(binDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binFile, err := binRoot.OpenFile(binName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		_ = binRoot.Close()
+		t.Fatal(err)
+	}
+	if _, err = binFile.WriteString("bin"); err == nil {
+		err = binFile.Chmod(0o700)
+	}
+	if closeErr := binFile.Close(); err == nil {
+		err = closeErr
+	}
+	if closeErr := binRoot.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := os.OpenRoot(serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+
+	prevBuild := clientversion.Build
+	clientversion.Build = "0.0.1-SNAPSHOT.3"
+	t.Cleanup(func() { clientversion.Build = prevBuild })
+
+	inst := selfupdate.Installation{
+		Schema:     1,
+		Source:     selfupdate.SourceOSSHTTPS,
+		BaseURL:    "https://cdn.example.com/cli",
+		Channel:    clientdist.ChannelSnapshot,
+		Platform:   platform,
+		Native:     native,
+		AutoUpdate: true,
+	}
+	if err = selfupdate.Save(root, inst); err != nil {
+		t.Fatal(err)
+	}
+	u := openDaemonUpdater(native, false, nil)
+	if u == nil {
+		t.Fatal("expected openDaemonUpdater to succeed")
+	}
+	t.Cleanup(u.close)
+
+	txID := selfupdate.NewTransactionID()
+	txDir := selfupdate.TxDir(serviceDir, txID)
+	if err = os.MkdirAll(txDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	version := clientversion.SemVer()
+	tx := selfupdate.Transaction{
+		Schema:        1,
+		ID:            txID,
+		Phase:         selfupdate.PhaseRestarting,
+		TargetVersion: version,
+	}
+	if err = selfupdate.SaveTransaction(txDir, tx); err != nil {
+		t.Fatal(err)
+	}
+
+	assertNoReceipt := func(t *testing.T) {
+		t.Helper()
+		if selfupdate.VerifyHealthReceipt(txDir, txID, version) {
+			t.Fatal("unexpected valid health receipt after failed startup")
+		}
+		if _, statErr := os.Lstat(filepath.Join(txDir, selfupdate.HealthReceiptFile)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected no health receipt file, got: %v", statErr)
+		}
+	}
+
+	var authRequests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		authRequests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+
+	stateDir := filepath.Join(serviceDir, testWorkspace)
+	for name, badRoot := range map[string]string{
+		"empty file root":     "",
+		"missing file root":   filepath.Join(base, "missing-root"),
+		"state dir as root":   stateDir,
+		"service dir as root": serviceDir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := config{
+				server:      srv.URL,
+				workspaceID: testWorkspace,
+				token:       machineCredential(t),
+				fileRoot:    badRoot,
+				workdir:     badRoot,
+				stateDir:    stateDir,
+			}
+			serveErr := serve(t.Context(), native, cfg, slog.New(slog.DiscardHandler), u, os.LookupEnv)
+			if serveErr == nil {
+				t.Fatalf("serve with %s succeeded, want error", name)
+			}
+			if authRequests.Load() != 0 {
+				t.Fatalf("serve with %s contacted upstream before opening file root", name)
+			}
+			assertNoReceipt(t)
+		})
+	}
+
+	legacyJSON := []byte(`{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":true}`)
+	if err = store.WriteAtomicPrivate(root, registrationFile, legacyJSON); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--server", "https://connector.example", "--workspace", testWorkspace, "--workdir", project, "--file-root", project, "--state-dir", stateDir},
+		{"--server", "https://connector.example", "--workspace", testWorkspace, "--workdir", project, "--state-dir", stateDir},
+	} {
+		cfg, cfgErr := savedConfig(t.Context(), args, io.Discard)
+		if clikit.ExitCode(cfgErr) != clikit.ExitConfig || cfg.token != "" {
+			t.Fatalf("savedConfig on legacy no_files(%v) = (tokenEmpty=%t err=%v), want config error", args, cfg.token == "", cfgErr)
+		}
+		assertNoReceipt(t)
+	}
+
+	validCfg := config{
+		server:      srv.URL,
+		workspaceID: testWorkspace,
+		token:       machineCredential(t),
+		fileRoot:    project,
+		workdir:     project,
+		stateDir:    stateDir,
+	}
+	serveErr := serve(t.Context(), native, validCfg, slog.New(slog.DiscardHandler), u, os.LookupEnv)
+	if !errors.Is(serveErr, upstream.ErrUnauthorized) {
+		t.Fatalf("serve with valid file root = %v, want ErrUnauthorized from test server", serveErr)
+	}
+	if !selfupdate.VerifyHealthReceipt(txDir, txID, version) {
+		t.Fatal("expected valid health receipt once file root opened, even before online authentication succeeds")
 	}
 }

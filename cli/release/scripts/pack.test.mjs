@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   loadPlatforms,
   packRelease,
+  renderPosixInstaller,
   renderPowerShellInstaller,
 } from "./pack.mjs";
 import { verifyRelease } from "./verify.mjs";
@@ -180,4 +181,25 @@ test("packRelease emits a PowerShell installer passing verifyRelease with safe r
   assert.match(psScript, /Move-Item -LiteralPath \$StagedBin -Destination \$TargetBin -Force/);
   assert.match(psScript, /The existing installation and configuration were left untouched\./);
   assert.doesNotMatch(psScript, /\b(?:Stop-Process|taskkill|Stop-ScheduledTask|Unregister-ScheduledTask)\b/i);
+});
+
+test("renderPosixInstaller cleans up temporary download directory and clears traps before exec", () => {
+  const allPlatforms = loadPlatforms();
+  const script = renderPosixInstaller({
+    version: TEST_VERSION,
+    baseURL: TEST_BASE_URL,
+    artifacts: {
+      "linux-amd64": { sha256: WIN_AMD64_SHA },
+      "darwin-arm64": { sha256: WIN_ARM64_SHA },
+    },
+    allPlatforms,
+  });
+
+  const cleanupIdx = script.lastIndexOf("\ncleanup\n");
+  const clearTrapIdx = script.lastIndexOf("\ntrap - EXIT HUP INT TERM\n");
+  const execIdx = script.lastIndexOf('\nexec "${TARGET_BIN}" "$@"\n');
+
+  assert.ok(cleanupIdx >= 0, "POSIX installer must call cleanup before exec");
+  assert.ok(clearTrapIdx > cleanupIdx, "POSIX installer must clear exit/signal traps after cleanup");
+  assert.ok(execIdx > clearTrapIdx, "POSIX installer must exec target binary only after cleanup");
 });

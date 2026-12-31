@@ -18,6 +18,7 @@ const maxPlistSize = 64 << 10
 type agentPlist struct {
 	info os.FileInfo
 	argv []string
+	reg  registration
 }
 
 // Run at login, but never put an intentionally exited daemon (e.g. after
@@ -99,7 +100,7 @@ func (a launchAgent) decode(info os.FileInfo, data []byte) (agentPlist, error) {
 	if xml.Unmarshal(data, &document) != nil || len(document.Args) < 3 {
 		return agentPlist{}, errAgent
 	}
-	r, ok := parseRegistration(document.Args[3:])
+	r, ok := parseInstalledRegistration(document.Args[3:])
 	if !ok {
 		return agentPlist{}, errAgent
 	}
@@ -108,7 +109,7 @@ func (a launchAgent) decode(info os.FileInfo, data []byte) (agentPlist, error) {
 	if err != nil || string(data) != want {
 		return agentPlist{}, errAgent
 	}
-	return agentPlist{info: info, argv: argv}, nil
+	return agentPlist{info: info, argv: argv, reg: r}, nil
 }
 
 func (a launchAgent) unchanged(p agentPlist) bool {
@@ -148,5 +149,5 @@ func (a launchAgent) create(r registration) (agentPlist, error) {
 	if f.Close() != nil || statErr != nil || err != nil || unix.RenameatxNp(unix.AT_FDCWD, f.Name(), unix.AT_FDCWD, a.plist, unix.RENAME_EXCL) != nil {
 		return agentPlist{}, errAgent
 	}
-	return agentPlist{info: info, argv: argv}, nil
+	return agentPlist{info: info, argv: argv, reg: r}, nil
 }

@@ -19,19 +19,20 @@ import (
 
 func TestFileWireRequiresCurrentFileCapability(t *testing.T) {
 	t.Parallel()
-	d := &Dialer{SupportsFiles: true, workspaceID: "workspace"}
+	d := &Dialer{workspaceID: "workspace"}
 	id := &linkv1.Identity{InstallationId: "installation", TenantId: "tenant", WorkspaceId: d.workspaceID}
 	if _, err := d.checkSelection(protocolVersion, []string{"files_v3"}, id); err != nil {
 		t.Fatal(err)
 	}
-	for _, old := range []string{"files", "files_v2"} {
-		if _, err := d.checkSelection(protocolVersion, []string{"pty", old}, id); !errors.Is(err, upstream.ErrIncompatible) {
-			t.Fatalf("accepted %s: %v", old, err)
+	for _, bad := range [][]string{
+		{"pty", "files"},
+		{"pty", "files_v2"},
+		{"pty", "unknown"},
+		{"files_v3", "files_v3"},
+	} {
+		if _, err := d.checkSelection(protocolVersion, bad, id); !errors.Is(err, upstream.ErrIncompatible) {
+			t.Fatalf("accepted %v: %v", bad, err)
 		}
-	}
-	d.SupportsFiles = false
-	if _, err := d.checkSelection(protocolVersion, []string{"files_v3"}, id); !errors.Is(err, upstream.ErrIncompatible) {
-		t.Fatal("accepted unconfigured files")
 	}
 }
 

@@ -195,12 +195,14 @@ func checkAgentPlist(t *testing.T, a launchAgent, args []string) {
 func TestLaunchAgentRejectsUnsafeRegistration(t *testing.T) {
 	a, args, root := agentFixture(t)
 	for _, bad := range [][]string{
-		args[:4], append(slices.Clone(args), "--server", "https://another.invalid"),
+		args[:4], args[:6],
+		append(slices.Clone(args[:6]), "--file-root", filepath.Dir(args[5])),
+		append(slices.Clone(args), "--server", "https://another.invalid"),
 		append(slices.Clone(args), "--token", "mc_wk_private-value"),
 		append(slices.Clone(args), "--external-helper", a.launcher),
-		append(slices.Clone(args[:4]), "--workdir", root),
-		append(slices.Clone(args[:4]), "--workdir", filepath.Join(root, "Library")),
-		append(slices.Clone(args[:4]), "--workdir", root+"/bad\n</string>"),
+		append(slices.Clone(args[:4]), "--workdir", root, "--file-root", root),
+		append(slices.Clone(args[:4]), "--workdir", filepath.Join(root, "Library"), "--file-root", filepath.Join(root, "Library")),
+		append(slices.Clone(args[:4]), "--workdir", root+"/bad\n</string>", "--file-root", root+"/bad\n</string>"),
 		append(slices.Clone(args[:8]), "--state-dir", root+"/mc_enr_private-value"),
 	} {
 		if err := a.run(t.Context(), register, bad, io.Discard); err == nil || strings.Contains(err.Error(), "private-value") {
@@ -447,7 +449,7 @@ func TestLaunchAgentAllowsHomeWorkdirAndFutureState(t *testing.T) {
 		}
 	}
 
-	if _, err = Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/")); err == nil {
+	if _, err = Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/", fileRootFlag, "/")); err == nil {
 		t.Fatal("accepted root as workdir")
 	}
 	if _, err = Parse(register, append(slices.Clone(args[:6]), fileRootFlag, "/")); err == nil {
@@ -469,5 +471,115 @@ func TestLaunchAgentAllowsHomeWorkdirAndFutureState(t *testing.T) {
 	}
 	if err = rootLauncher.run(t.Context(), register, args, io.Discard); err == nil {
 		t.Fatal("accepted launcher directly in home root")
+	}
+}
+
+func TestLegacyLaunchAgentWithoutFileRootCanInspectStopUnregisterButNotActivate(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		legacyRoot   func(project string) string
+		wantFileRoot func(project string) string
+	}{
+		{
+			name:         "missing file root",
+			legacyRoot:   func(string) string { return "" },
+			wantFileRoot: func(string) string { return "" },
+		},
+		{
+			name:         "mismatched file root",
+			legacyRoot:   filepath.Dir,
+			wantFileRoot: filepath.Dir,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, args, root := agentFixture(t)
+			ctx := t.Context()
+			subProject := filepath.Join(args[5], "sub")
+			if err := os.Mkdir(subProject, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			legacyReg := registration{
+				server:    args[1],
+				workspace: args[3],
+				workdir:   subProject,
+				fileRoot:  tc.legacyRoot(subProject),
+				stateDir:  args[9],
+			}
+			if err := os.MkdirAll(filepath.Dir(a.plist), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			legacyArgv := a.command(legacyReg)
+			legacyPlist, err := encodePlist(legacyArgv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeAgentFile(t, a.plist, legacyPlist)
+			loadedDump := fmt.Sprintf("gui/501/ai.memoh.client = {\n\tactive count = 1\n\tpath = %s\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n\t\t%s\n\t}\n}\n",
+				a.plist, a.launcher, strings.Join(legacyArgv, "\n\t\t"))
+			writeAgentFile(t, filepath.Join(root, "loaded"), loadedDump)
+
+			gotPlist, err := a.read()
+			if err != nil || gotPlist.info == nil || gotPlist.reg.fileRoot != tc.wantFileRoot(subProject) {
+				t.Fatalf("read altered legacy file root: err=%v fileRoot=%q", err, gotPlist.reg.fileRoot)
+			}
+
+			var out bytes.Buffer
+			if err = a.run(ctx, status, nil, &out); err != nil || out.String() != "ai.memoh.client: running\n" {
+				t.Fatalf("legacy status failed: %q (%v)", out.String(), err)
+			}
+
+			plan, err := Prepare(args[1], subProject, filepath.Join(root, "service-state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, pairingRoot := plan.Pairing(); pairingRoot != subProject {
+				t.Fatalf("Prepare file root = %q, want %q", pairingRoot, subProject)
+			}
+			if err = a.execute(ctx, plan, io.Discard); !errors.Is(err, errExisting) {
+				t.Fatalf("preflight accepted legacy LaunchAgent: %v", err)
+			}
+			if err = a.execute(ctx, CheckAbsent(), io.Discard); !errors.Is(err, errExisting) {
+				t.Fatalf("CheckAbsent accepted legacy LaunchAgent: %v", err)
+			}
+			activeArgs := []string{serverFlag, args[1], workspaceFlag, args[3], workdirFlag, subProject, fileRootFlag, subProject, stateFlag, args[9]}
+			if err = a.run(ctx, register, activeArgs, io.Discard); err == nil {
+				t.Fatal("register overwrote legacy LaunchAgent")
+			}
+			for _, action := range []string{register, start, restart} {
+				cmd, bindErr := plan.Bind(args[3], action)
+				if bindErr != nil {
+					t.Fatal(action, bindErr)
+				}
+				if execErr := a.execute(ctx, cmd, io.Discard); execErr == nil {
+					t.Fatalf("active %s succeeded against legacy LaunchAgent", action)
+				}
+			}
+			for _, action := range []string{preflight, register, start, restart} {
+				if execErr := a.execute(ctx, Command{action: action, registration: legacyReg}, io.Discard); !errors.Is(execErr, errInvalid) {
+					t.Fatalf("legacy %s was not rejected as invalid: %v", action, execErr)
+				}
+			}
+			if readAgentFile(t, a.plist) != legacyPlist {
+				t.Fatal("rejected activation modified legacy plist")
+			}
+
+			if err = a.run(ctx, stop, nil, io.Discard); err != nil {
+				t.Fatalf("legacy stop failed: %v", err)
+			}
+			if _, err = os.Lstat(filepath.Join(root, "loaded")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("legacy stop did not unload service: %v", err)
+			}
+			if readAgentFile(t, a.plist) != legacyPlist {
+				t.Fatal("stop modified legacy plist")
+			}
+
+			writeAgentFile(t, filepath.Join(root, "loaded"), loadedDump)
+			if err = a.run(ctx, unregister, nil, io.Discard); err != nil {
+				t.Fatalf("legacy unregister failed: %v", err)
+			}
+			if _, err = os.Lstat(a.plist); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("legacy plist remained after unregister: %v", err)
+			}
+		})
 	}
 }

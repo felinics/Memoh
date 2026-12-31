@@ -73,7 +73,7 @@ func fixture(t *testing.T) (manager, []string, string) {
 	}
 	writeFixture(t, m.launcher, "#!/bin/sh\nexit 1\n")
 	writeFixture(t, m.systemctl, fakeManager)
-	return m, []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", "--workdir", project}, root
+	return m, []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", workdirFlag, project, fileRootFlag, project}, root
 }
 
 func TestUserServiceLifecycle(t *testing.T) {
@@ -121,18 +121,20 @@ func TestUserServiceRefusesUnsafeInputBeforeWriting(t *testing.T) {
 	m, args, root := fixture(t)
 	ctx := t.Context()
 	for _, bad := range [][]string{
-		args[2:], args[:4], append(slices.Clone(args), "--file-root", "relative"),
+		args[2:], args[:4], args[:6],
+		append(slices.Clone(args[:6]), "--file-root", "relative"),
+		append(slices.Clone(args[:6]), "--file-root", filepath.Dir(args[5])),
 		append(slices.Clone(args), "--state-dir", root+"/state --flag"),
 		append(slices.Clone(args), "--state-dir", root+"/mc_enr_dummy"),
 		append(slices.Clone(args), "--token", "mc_wk_dummy"),
 		append(slices.Clone(args), "--state-dir=/tmp/mc_wk_dummy"),
 		append(slices.Clone(args), "--launcher", m.launcher),
 		append(slices.Clone(args), serverFlag, "https://duplicate.invalid"),
-		append(slices.Clone(args), "--file-root=/tmp/x\nExecStart=/other"),
-		append(slices.Clone(args), "--file-root=/tmp/%h"),
-		append(slices.Clone(args), "--file-root=/tmp/${HOME}"),
-		{"--server=https://user@example.invalid", "--workspace=wks_one", "--workdir", args[5]},
-		{"--server=https://example.invalid/?key=value", "--workspace=wks_one", "--workdir", args[5]},
+		append(slices.Clone(args[:6]), "--file-root=/tmp/x\nExecStart=/other"),
+		append(slices.Clone(args[:6]), "--file-root=/tmp/%h"),
+		append(slices.Clone(args[:6]), "--file-root=/tmp/${HOME}"),
+		{"--server=https://user@example.invalid", "--workspace=wks_one", "--workdir", args[5], "--file-root", args[5]},
+		{"--server=https://example.invalid/?key=value", "--workspace=wks_one", "--workdir", args[5], "--file-root", args[5]},
 	} {
 		if err := m.run(ctx, register, bad, io.Discard); err == nil || strings.Contains(err.Error(), "mc_wk_dummy") {
 			t.Fatal("accepted or disclosed an unsafe option")
@@ -227,14 +229,15 @@ func TestServiceRejectsProjectControlledFiles(t *testing.T) {
 			m, args, root := fixture(t)
 			switch name {
 			case "workdir":
-				args[5] = root
+				args[5], args[7] = root, root
 			case "file-root":
-				args = append(args, "--file-root", root)
+				args[7] = root
 			case "directory alias":
-				args[5] = filepath.Join(root, "alias")
-				if err := os.Symlink(root, args[5]); err != nil {
+				alias := filepath.Join(root, "alias")
+				if err := os.Symlink(root, alias); err != nil {
 					t.Fatal(err)
 				}
+				args[5], args[7] = alias, alias
 			case "hard link":
 				if err := os.Link(m.launcher, filepath.Join(args[5], "alias")); err != nil {
 					t.Fatal(err)
@@ -282,7 +285,7 @@ func TestRegistrationRejectsImplicitStateInsideProject(t *testing.T) {
 	if err := os.Mkdir(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args[5] = project
+	args[5], args[7] = project, project
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, "config"))
 	if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errInvalid) {
@@ -343,7 +346,7 @@ func TestUserServiceAllowsHomeWorkdirAndFutureState(t *testing.T) {
 	t.Run("explicit future state", func(t *testing.T) {
 		m, home := homeSystemdFixture(t)
 		stateBase := filepath.Join(home, ".config", "memohd", "service")
-		plan, err := Prepare("https://example.invalid", home, stateBase, true)
+		plan, err := Prepare("https://example.invalid", home, stateBase)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -376,7 +379,7 @@ func TestUserServiceAllowsHomeWorkdirAndFutureState(t *testing.T) {
 	t.Run("rejects unsafe home paths", func(t *testing.T) {
 		m, home := homeSystemdFixture(t)
 		args := []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", workdirFlag, home, fileRootFlag, home}
-		if _, err := Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/")); err == nil {
+		if _, err := Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/", fileRootFlag, "/")); err == nil {
 			t.Fatal("accepted root as workdir")
 		}
 		if _, err := Parse(register, append(slices.Clone(args[:6]), fileRootFlag, "/")); err == nil {
@@ -419,7 +422,7 @@ func TestRegistrationUsesOneNormalizedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, id, root := cmd.Pairing()
-	if origin != args[1] || id != args[3] || root != "" {
+	if origin != args[1] || id != args[3] || root != args[5] {
 		t.Fatal("credential target differs from the canonical registration")
 	}
 	if err = m.execute(t.Context(), cmd, io.Discard); err != nil {
@@ -438,7 +441,7 @@ func TestRegistrationUsesOneNormalizedTarget(t *testing.T) {
 
 func TestSetupChecksSystemdBeforeRegistration(t *testing.T) {
 	m, args, root := fixture(t)
-	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"), true)
+	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +519,7 @@ func TestUserServiceCustomXDGStateHome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, workdir, stateBase, custom := tc.prep(t)
 			t.Setenv("XDG_STATE_HOME", custom)
-			plan, err := Prepare("https://example.invalid", workdir, stateBase, true)
+			plan, err := Prepare("https://example.invalid", workdir, stateBase)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -619,7 +622,7 @@ func TestUserServiceRejectsInvalidXDGStateHome(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"), true)
+	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -705,6 +708,120 @@ func TestUserServiceReadRejectsTamperedEnvironment(t *testing.T) {
 			}
 			if statusErr := m.run(ctx, status, nil, io.Discard); !errors.Is(statusErr, errUnit) {
 				t.Fatalf("status accepted tampered unit %s: %v", tc.name, statusErr)
+			}
+		})
+	}
+}
+
+func TestLegacyUnitWithoutFileRootCanInspectStopUnregisterButNotActivate(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		legacyRoot   func(project string) string
+		wantFileRoot func(project string) string
+	}{
+		{
+			name:         "missing file root",
+			legacyRoot:   func(string) string { return "" },
+			wantFileRoot: func(string) string { return "" },
+		},
+		{
+			name:         "mismatched file root",
+			legacyRoot:   filepath.Dir,
+			wantFileRoot: filepath.Dir,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, args, root := fixture(t)
+			ctx := t.Context()
+			subProject := filepath.Join(args[5], "sub")
+			if err := os.Mkdir(subProject, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			legacyReg := registration{
+				server:    args[1],
+				workspace: args[3],
+				workdir:   subProject,
+				fileRoot:  tc.legacyRoot(subProject),
+			}
+			legacyText := legacyReg.text(m.launcher)
+			if err := publishUnit(m.unit, legacyText); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "enabled"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			parsed, valid := parseUnit(legacyText, m.launcher)
+			if !valid || parsed.fileRoot != tc.wantFileRoot(subProject) {
+				t.Fatalf("parseUnit altered legacy file root: valid=%t fileRoot=%q", valid, parsed.fileRoot)
+			}
+
+			var out bytes.Buffer
+			if err := m.run(ctx, status, nil, &out); err != nil || !strings.Contains(out.String(), ": active (enabled)") {
+				t.Fatalf("legacy status failed: %q (%v)", out.String(), err)
+			}
+
+			plan, err := Prepare(args[1], subProject, filepath.Join(root, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, pairingRoot := plan.Pairing(); pairingRoot != subProject {
+				t.Fatalf("Prepare file root = %q, want %q", pairingRoot, subProject)
+			}
+			if err = m.execute(ctx, plan, io.Discard); !errors.Is(err, errExisting) {
+				t.Fatalf("preflight accepted legacy unit: %v", err)
+			}
+			if err = m.execute(ctx, CheckAbsent(), io.Discard); !errors.Is(err, errExisting) {
+				t.Fatalf("CheckAbsent accepted legacy unit: %v", err)
+			}
+			activeArgs := []string{serverFlag, args[1], workspaceFlag, args[3], workdirFlag, subProject, fileRootFlag, subProject}
+			if err = m.run(ctx, register, activeArgs, io.Discard); err == nil {
+				t.Fatal("register overwrote legacy unit")
+			}
+			for _, action := range []string{register, start, restart} {
+				cmd, bindErr := plan.Bind(args[3], action)
+				if bindErr != nil {
+					t.Fatal(action, bindErr)
+				}
+				if execErr := m.execute(ctx, cmd, io.Discard); execErr == nil {
+					t.Fatalf("active %s succeeded against legacy unit", action)
+				}
+			}
+			for _, action := range []string{preflight, register, start, restart} {
+				if execErr := m.execute(ctx, Command{action: action, registration: legacyReg}, io.Discard); !errors.Is(execErr, errInvalid) {
+					t.Fatalf("legacy %s was not rejected as invalid: %v", action, execErr)
+				}
+			}
+			if _, parseErr := Parse(register, []string{serverFlag, args[1], workspaceFlag, args[3], workdirFlag, subProject}); !errors.Is(parseErr, errInvalid) {
+				t.Fatalf("Parse accepted missing file root: %v", parseErr)
+			}
+			if _, parseErr := Parse(register, []string{serverFlag, args[1], workspaceFlag, args[3], workdirFlag, subProject, fileRootFlag, args[5]}); !errors.Is(parseErr, errInvalid) {
+				t.Fatalf("Parse accepted mismatched file root: %v", parseErr)
+			}
+
+			current, err := os.ReadFile(m.unit)
+			if err != nil || string(current) != legacyText {
+				t.Fatalf("legacy unit was modified: %q (%v)", current, err)
+			}
+
+			if err = m.run(ctx, stop, nil, io.Discard); err != nil {
+				t.Fatalf("legacy stop failed: %v", err)
+			}
+			if _, err = os.Lstat(filepath.Join(root, "enabled")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("legacy stop did not clear active state: %v", err)
+			}
+			if current, err = os.ReadFile(m.unit); err != nil || string(current) != legacyText {
+				t.Fatalf("legacy stop modified unit: %q (%v)", current, err)
+			}
+			// Re-arm the fake manager's enabled marker because fake disable expects it.
+			if err = os.WriteFile(filepath.Join(root, "enabled"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err = m.run(ctx, unregister, nil, io.Discard); err != nil {
+				t.Fatalf("legacy unregister failed: %v", err)
+			}
+			if _, err = os.Lstat(m.unit); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("legacy unit remained after unregister: %v", err)
 			}
 		})
 	}

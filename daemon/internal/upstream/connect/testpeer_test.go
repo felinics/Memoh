@@ -727,7 +727,7 @@ func eventually(t *testing.T, what string, done func() bool) {
 	}
 }
 
-func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateDir string, dialer upstream.Dialer, fileRoot string) <-chan error {
+func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateDir string, dialer upstream.Dialer) <-chan error {
 	t.Helper()
 	st, err := store.Open(stateDir, "")
 	if err != nil {
@@ -735,12 +735,11 @@ func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateD
 	}
 	if dialer == nil {
 		d := w.NewDialer()
-		d.SupportsFiles = fileRoot != ""
 		d.SetHeartbeat(100*time.Millisecond, time.Second)
 		dialer = d
 	}
 	d := daemon.New(daemon.Config{
-		Store: st, Dialer: dialer, FileRoot: fileRoot,
+		Store: st, Dialer: dialer, FileRoot: t.TempDir(),
 		StateDir: stateDir, WorkspaceID: w.WorkspaceID,
 		RedialDelay: 20 * time.Millisecond,
 	})
@@ -754,7 +753,7 @@ func runDaemonContext(ctx context.Context, t *testing.T, w testWorkspace, stateD
 
 func runDaemon(t *testing.T, srv *testLinkServer, stateDir string) <-chan error {
 	t.Helper()
-	return runDaemonContext(t.Context(), t, srv.testWorkspace, stateDir, nil, "")
+	return runDaemonContext(t.Context(), t, srv.testWorkspace, stateDir, nil)
 }
 
 func runDaemonUntil(t *testing.T, w testWorkspace, stateDir string) func() {
@@ -765,7 +764,7 @@ func runDaemonUntil(t *testing.T, w testWorkspace, stateDir string) func() {
 func runWithDialer(t *testing.T, w testWorkspace, stateDir string, dialer upstream.Dialer) func() {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	done := runDaemonContext(ctx, t, w, stateDir, dialer, "")
+	done := runDaemonContext(ctx, t, w, stateDir, dialer)
 	return func() {
 		t.Helper()
 		cancel()

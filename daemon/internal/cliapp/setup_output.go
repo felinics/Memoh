@@ -16,8 +16,8 @@ import (
 const cardWidth = 44
 
 type setupCard struct {
-	name, dir, account    string
-	team, noFiles, online bool
+	name, dir, account string
+	team, online       bool
 }
 
 func (c setupCard) warn(out io.Writer) {
@@ -72,9 +72,6 @@ func (c setupCard) print(out io.Writer) {
 	field("Directory", displayValue(c.dir))
 	field("Access", access)
 	field("Run as", displayValue(c.account))
-	if c.noFiles {
-		field("File tools", "Disabled")
-	}
 	field("Auto-start", "Enabled")
 	line(blank)
 	_, _ = fmt.Fprintf(out, "  ╰%s╯\n", edge)
@@ -106,11 +103,7 @@ func (r registration) printDetails(out io.Writer) {
 	if r.Connector != r.Server {
 		_, _ = fmt.Fprintf(out, "  Connector   %s\n", r.Connector)
 	}
-	files := "Enabled"
-	if r.NoFiles {
-		files = "Disabled"
-	}
-	_, _ = fmt.Fprintf(out, "  Folder      %s\n  File tools  %s\n", displayValue(r.Workdir), files)
+	_, _ = fmt.Fprintf(out, "  Folder      %s\n", displayValue(r.Workdir))
 }
 
 func displayValue(s string) string {
@@ -134,13 +127,20 @@ func workspaceLabel(name, id string) string {
 // The installed launcher might not be on PATH. Quote it for the same shell
 // as the installer, and use only the validated local binding for unpairing.
 func (i *installation) launcherCommand() string {
-	if displayValue(i.launcher) != i.launcher {
+	if i == nil || i.launcher == "" || displayValue(i.launcher) != i.launcher {
 		return "memoh"
 	}
-	if runtime.GOOS == "windows" {
-		return "& '" + strings.ReplaceAll(i.launcher, "'", "''") + "'"
+	if runtime.GOOS == windowsOS {
+		return "& " + quoteShellValue(i.launcher)
 	}
-	return "'" + strings.ReplaceAll(i.launcher, "'", `'\''`) + "'"
+	return quoteShellValue(i.launcher)
+}
+
+func quoteShellValue(s string) string {
+	if runtime.GOOS == windowsOS {
+		return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (i *installation) switchHint(r registration) string {
@@ -149,4 +149,48 @@ func (i *installation) switchHint(r registration) string {
 		"  %s daemon unregister\n  %s unpair --server '%s' --workspace %s\n"+
 		"Then run a new setup command. This does not revoke the old credential on the server.",
 		cmd, cmd, r.Connector, r.Workspace)
+}
+
+func (i *installation) legacyNoFilesError(r registration) error {
+	return legacyNoFilesError(i.launcher, r)
+}
+
+func (i *installation) legacyNoFilesSummary() string {
+	cmd := i.launcherCommand()
+	return fmt.Sprintf(
+		"This local registration disabled file access and cannot be activated. "+
+			"Revoke the old credential in Settings > Workspaces, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
+		cmd, cmd,
+	)
+}
+
+func legacyNoFilesError(launcher string, r registration) error {
+	cmd := (&installation{launcher: launcher}).launcherCommand()
+	serverNote := "Settings > Workspaces"
+	if r.Server != "" && displayValue(r.Server) == r.Server {
+		serverNote = "Settings > Workspaces on " + r.Server
+	}
+	var hint string
+	switch {
+	case r.valid() && r.Workspace != "" && displayValue(r.Connector) == r.Connector && displayValue(r.Workspace) == r.Workspace:
+		hint = fmt.Sprintf(
+			"The existing registration and credential were not changed. Finish any running work, revoke the old machine credential in %s, then remove the local service and pairing before running setup with a new setup code:\n"+
+				"  %s daemon unregister\n"+
+				"  %s unpair --server %s --workspace %s",
+			serverNote, cmd, cmd, quoteShellValue(r.Connector), r.Workspace,
+		)
+	case r.valid() && r.Workspace == "" && displayValue(r.Connector) == r.Connector:
+		hint = fmt.Sprintf(
+			"The existing registration and credential were not changed. Revoke any credential issued in %s, then unregister any service and clear the pending pairing before running setup with a new setup code:\n"+
+				"  %s daemon unregister\n"+
+				"  %s unpair --server %s --pending",
+			serverNote, cmd, cmd, quoteShellValue(r.Connector),
+		)
+	default:
+		hint = fmt.Sprintf(
+			"The existing registration and credential were not changed. Finish any running work, revoke the old machine credential in %s, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
+			serverNote, cmd, cmd,
+		)
+	}
+	return clikit.ConfigWithHint("this local registration disabled file access and cannot be activated", hint)
 }

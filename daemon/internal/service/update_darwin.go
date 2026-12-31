@@ -91,7 +91,7 @@ func (d darwinUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error {
 func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
 	a := launchAgent{launcher: oldNative, plist: d.plist, domain: d.domain, launchctl: d.launchctl}
 	p, err := a.read()
-	if err != nil || p.info == nil {
+	if err != nil || p.info == nil || !p.reg.activeFileRoot() || !a.safePaths(p.reg) {
 		return errAgent
 	}
 	if newNative != oldNative {
@@ -100,7 +100,7 @@ func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.In
 		}
 		a.launcher = newNative
 		p, err = a.read()
-		if err != nil || p.info == nil {
+		if err != nil || p.info == nil || !p.reg.activeFileRoot() || !a.safePaths(p.reg) {
 			return errAgent
 		}
 	}
@@ -128,10 +128,10 @@ func (d darwinUpdateDriver) updatePlistPath(txID string) string {
 }
 
 func (d darwinUpdateDriver) replaceAgentBinary(ctx context.Context, a launchAgent, p agentPlist, newNative string) error {
-	if !validLauncher(newNative) {
+	if !validLauncher(newNative) || len(p.argv) < 3 {
 		return errAgent
 	}
-	r, ok := parseRegistration(p.argv[3:])
+	r, ok := parseActiveRegistration(p.argv[3:])
 	if !ok {
 		return errAgent
 	}

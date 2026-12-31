@@ -66,17 +66,21 @@ func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) err
 	}
 	switch cmd.action {
 	case register, preflight, start, restart:
-		cmd.xdgStateHome = m.resolveStateHome()
-		if !cmd.systemdSafe(m.launcher) || !cmd.safeTarget(m.launcher, m.unit) {
+		r, ok := cmd.validatedForAction(cmd.action)
+		if !ok {
+			return errInvalid
+		}
+		r.xdgStateHome = m.resolveStateHome()
+		if !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
 			return errInvalid
 		}
 		switch cmd.action {
 		case preflight:
 			return m.preflight(ctx)
 		case register:
-			return m.install(ctx, cmd.registration)
+			return m.install(ctx, r)
 		default:
-			return m.change(ctx, cmd.action, cmd.text(m.launcher))
+			return m.change(ctx, cmd.action, r.text(m.launcher))
 		}
 	case stop:
 		return m.change(ctx, stop, "")
@@ -363,7 +367,7 @@ func parseUnit(text, launcher string) (registration, bool) {
 	if !ok {
 		return registration{}, false
 	}
-	r, valid := parseRegistration(strings.Fields(args))
+	r, valid := parseInstalledRegistration(strings.Fields(args))
 	if !valid {
 		return registration{}, false
 	}

@@ -23,14 +23,14 @@ const (
 	setupCommand  = "setup"
 	unpairCommand = "unpair"
 	setupHint     = "paste one enrollment code at the hidden terminal prompt or pipe it on stdin"
-	setupUsage    = "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--connector <connector-origin>] [--workdir <project>] [--no-files]\nUse this workspace name unless preset at issuance (default: system hostname).\n" + setupHint
+	setupUsage    = "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--connector <connector-origin>] [--workdir <project>]\nUse this workspace name unless preset at issuance (default: system hostname).\n" + setupHint
 	unpairUsage   = "Usage: memoh unpair --server <connector-origin> (--workspace <id> | --pending)\nRemoves the local registration and credential. Revoke it on the server separately."
 )
 
 type pairing struct {
 	scope                                       workspacev1.WorkspaceOwnerScope
 	server, connector, name, workspace, workdir string
-	noFiles, noFilesSet, pending                bool
+	pending                                     bool
 }
 
 // Stored credentials require TLS, except for a local development server.
@@ -79,7 +79,6 @@ func parsePairing(action string, args []string) (pairing, error) {
 		option("name", &p.name)
 		option("scope", &scope)
 		option("workdir", &p.workdir)
-		fs.BoolVar(&p.noFiles, "no-files", false, "")
 	} else {
 		option("workspace", &p.workspace)
 		fs.BoolVar(&p.pending, "pending", false, "")
@@ -87,11 +86,6 @@ func parsePairing(action string, args []string) (pairing, error) {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return pairing{}, vault.ErrInvalid
 	}
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "no-files" {
-			p.noFilesSet = true
-		}
-	})
 	var err error
 	p.server, err = pairingOrigin(p.server)
 	if err != nil {
@@ -213,7 +207,7 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 	if err != nil {
 		return err
 	}
-	r := registration{Server: p.server, Connector: p.connector, Workdir: dir, NoFiles: p.noFiles}
+	r := registration{Server: p.server, Connector: p.connector, Workdir: dir}
 	plan, err := i.prepare(r)
 	if err != nil {
 		return err
@@ -222,7 +216,7 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 	if err != nil {
 		return clikit.Configf("cannot identify the current user")
 	}
-	card := setupCard{dir: dir, account: account.Username, team: p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT, noFiles: p.noFiles}
+	card := setupCard{dir: dir, account: account.Username, team: p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT}
 	card.warn(diagnostics)
 	if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
 		return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Check the login service and try again.")
@@ -238,9 +232,19 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 	return i.enroll(ctx, plan, r, p, code, card, out)
 }
 
-func (i *installation) uncertainExchange(r registration) error {
-	return &clikit.ExitError{Code: clikit.ExitUnavailable, Err: clikit.ConfigWithHint(
-		"registration was not confirmed. Do not repeat the setup command.",
+func (i *installation) uncertainExchange(r registration, cause error) error {
+	msg := "registration was not confirmed. Do not repeat the setup command."
+	code := clikit.ExitUnavailable
+	if pe, ok := errors.AsType[*pairingExchangeError](cause); ok {
+		if tag := pe.failure.tag(); tag != "" {
+			msg = fmt.Sprintf("registration was not confirmed %s. Do not repeat the setup command.", tag)
+		}
+		if pe.code != 0 {
+			code = pe.code
+		}
+	}
+	return &clikit.ExitError{Code: code, Err: clikit.ConfigWithHint(
+		msg,
 		fmt.Sprintf("check Settings > Workspaces on %s and revoke any credential issued for this attempt.\n"+
 			"Only then clear the pending registration:\n  %s unpair --server '%s' --pending", r.Server, i.launcherCommand(), r.Connector),
 	)}
@@ -256,7 +260,7 @@ func (i *installation) enroll(ctx context.Context, plan service.Command, r regis
 		if errors.Is(err, errEnrollmentRefused) && i.valid() && i.root.Remove(registrationFile) == nil {
 			return err
 		}
-		return i.uncertainExchange(r)
+		return i.uncertainExchange(r, err)
 	}
 	r.Workspace = receipt.GetWorkspaceId()
 	if err = i.write(r); err != nil {
@@ -284,9 +288,16 @@ func (i *installation) enroll(ctx context.Context, plan service.Command, r regis
 
 func (i *installation) reuse(ctx context.Context, previous registration, p pairing, out io.Writer) error {
 	if previous.Workspace == "" {
-		return i.uncertainExchange(previous)
+		if previous.legacyNoFilesDisabled {
+			return i.legacyNoFilesError(previous)
+		}
+		return i.uncertainExchange(previous, nil)
 	}
 	_, _ = fmt.Fprintln(out, "This device is already registered. Your new setup code was not used.")
+	if previous.legacyNoFilesDisabled {
+		previous.printDetails(out)
+		return i.legacyNoFilesError(previous)
+	}
 	if err := i.checkExisting(previous, p); err != nil {
 		previous.printDetails(out)
 		return err
@@ -307,9 +318,6 @@ func (i *installation) checkExisting(previous registration, p pairing) error {
 			return clikit.ConfigWithHint("this setup command targets a different folder. The current workspace was not changed.",
 				"to change folders, first run memoh daemon unregister, then memoh daemon register --workdir <folder>.")
 		}
-	}
-	if p.noFilesSet && p.noFiles != previous.NoFiles {
-		return clikit.Configf("the file access setting differs from the saved one. Nothing was changed.")
 	}
 	return nil
 }

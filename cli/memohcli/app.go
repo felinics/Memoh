@@ -100,7 +100,7 @@ func NewApp(opts ...Option) *clikit.App {
 		&clikit.Command{
 			Name:  "setup",
 			Short: "Register this machine and start its background service",
-			Long:  "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--workdir <dir>] [--no-files] [--connector <connector-origin>]",
+			Long:  "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--workdir <dir>] [--connector <connector-origin>]",
 		},
 		&clikit.Command{
 			Name:  "unpair",

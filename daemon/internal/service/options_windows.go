@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -38,17 +39,36 @@ func inside(dir, path string) bool {
 
 func separate(a, b string) bool { return !inside(a, b) && !inside(b, a) }
 
+func validLauncher(path string) bool {
+	return validPath(path) && filepath.Base(path) == "memoh.exe" && trustedpath.TrustedFile(path, true)
+}
+
 // Persist the resolved user state directory so changes to the logon
 // environment cannot silently switch the installed task to a different one.
 func taskRegistration(args []string, defaultState string) (registration, bool) {
-	r, ok := parseRegistration(args)
+	r, ok := parseActiveRegistration(args)
 	if !ok {
 		return registration{}, false
 	}
 	return r.forTask(defaultState)
 }
 
+func installedTaskRegistration(args []string, defaultState string) (registration, bool) {
+	r, ok := parseInstalledRegistration(args)
+	if !ok {
+		return registration{}, false
+	}
+	return r.forInstalledTask(defaultState)
+}
+
 func (r registration) forTask(defaultState string) (registration, bool) {
+	if !r.activeFileRoot() {
+		return registration{}, false
+	}
+	return r.forInstalledTask(defaultState)
+}
+
+func (r registration) forInstalledTask(defaultState string) (registration, bool) {
 	if r.stateDir == "" {
 		if !validPath(defaultState) {
 			return registration{}, false

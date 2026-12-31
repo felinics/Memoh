@@ -26,6 +26,7 @@ func TestWindowsRejectsWorkspaceToolBeforeStart(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- daemon.New(daemon.Config{
+			FileRoot:    t.TempDir(),
 			StateDir:    dir,
 			Store:       st,
 			Dialer:      srv,

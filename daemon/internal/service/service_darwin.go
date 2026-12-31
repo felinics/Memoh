@@ -54,8 +54,14 @@ func (a launchAgent) execute(ctx context.Context, cmd Command, stdout io.Writer)
 	}
 	switch cmd.action {
 	case preflight, absent:
-		if cmd.action == preflight && !a.safePaths(cmd.registration) {
-			return errAgent
+		if cmd.action == preflight {
+			r, ok := cmd.validatedForAction(preflight)
+			if !ok {
+				return errInvalid
+			}
+			if !a.safePaths(r) {
+				return errAgent
+			}
 		}
 		p, err := a.read()
 		if err != nil {
@@ -76,7 +82,10 @@ func (a launchAgent) execute(ctx context.Context, cmd Command, stdout io.Writer)
 }
 
 func (a launchAgent) install(ctx context.Context, cmd Command) error {
-	r := cmd.registration
+	r, ok := cmd.validatedForAction(cmd.action)
+	if !ok {
+		return errInvalid
+	}
 	if !a.safePaths(r) {
 		return errors.New("unsafe daemon registration paths")
 	}

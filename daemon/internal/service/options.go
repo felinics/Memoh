@@ -52,7 +52,7 @@ func Parse(action string, args []string) (Command, error) {
 	}
 	switch action {
 	case register:
-		if r, ok := parseRegistration(args); ok {
+		if r, ok := parseActiveRegistration(args); ok {
 			return Command{action: action, registration: r}, nil
 		}
 	case unregister, status, stop:
@@ -65,12 +65,9 @@ func Parse(action string, args []string) (Command, error) {
 
 // Prepare checks settings known before redemption. No registration is created
 // until the server assigns a workspace and the client saves its credential.
-func Prepare(server, workdir, stateDir string, files bool) (Command, error) {
-	r := registration{server: server, workdir: workdir, stateDir: stateDir}
-	if files {
-		r.fileRoot = workdir
-	}
-	if !clientcmd.CleanEnvironment() || !normalizeSettings(&r) || !validPath(stateDir) {
+func Prepare(server, workdir, stateDir string) (Command, error) {
+	r := registration{server: server, workdir: workdir, fileRoot: workdir, stateDir: stateDir}
+	if !clientcmd.CleanEnvironment() || !normalizeActiveSettings(&r) || !validPath(stateDir) {
 		return Command{}, errInvalid
 	}
 	return Command{action: preflight, registration: r}, nil
@@ -83,7 +80,7 @@ func (cmd Command) Bind(id, action string) (Command, error) {
 	}
 	cmd.action, cmd.workspace = action, id
 	cmd.stateDir = filepath.Join(cmd.stateDir, id)
-	if _, ok := cmd.validated(); !ok {
+	if _, ok := cmd.validatedActive(); !ok {
 		return Command{}, errInvalid
 	}
 	return cmd, nil
@@ -99,7 +96,7 @@ func (cmd Command) Pairing() (string, string, string) {
 
 // Only these settings can appear in the startup command. No profile, environment
 // expansion, positional arguments or outside helpers.
-func parseRegistration(args []string) (registration, bool) {
+func parseRegistrationFlags(args []string) (registration, bool) {
 	var r registration
 	fields := map[string]*string{
 		serverFlag: &r.server, workspaceFlag: &r.workspace, workdirFlag: &r.workdir,
@@ -120,15 +117,57 @@ func parseRegistration(args []string) (registration, bool) {
 		}
 		*dst = value
 	}
-	return r.validated()
+	return r, true
 }
 
-func (r registration) validated() (registration, bool) {
+func parseActiveRegistration(args []string) (registration, bool) {
+	r, ok := parseRegistrationFlags(args)
+	if !ok {
+		return registration{}, false
+	}
+	return r.validatedActive()
+}
+
+// parseInstalledRegistration recognizes historically valid persisted service
+// definitions for read-only inspection, stop, and unregister without filling
+// in missing file roots.
+func parseInstalledRegistration(args []string) (registration, bool) {
+	r, ok := parseRegistrationFlags(args)
+	if !ok {
+		return registration{}, false
+	}
+	return r.validatedInstalled()
+}
+
+func (r registration) activeFileRoot() bool {
+	return r.fileRoot != "" && r.fileRoot == r.workdir
+}
+
+func (r registration) validatedInstalled() (registration, bool) {
 	if !normalizeSettings(&r) {
 		return registration{}, false
 	}
 	prefix, _, err := typeid.ParseAny(r.workspace)
 	return r, err == nil && prefix == "wks"
+}
+
+func (r registration) validatedActive() (registration, bool) {
+	r, ok := r.validatedInstalled()
+	return r, ok && r.activeFileRoot()
+}
+
+func (r registration) validatedForAction(action string) (registration, bool) {
+	switch action {
+	case preflight:
+		if !normalizeActiveSettings(&r) {
+			return registration{}, false
+		}
+		return r, true
+	case register, start, restart:
+		return r.validatedActive()
+	default:
+		return registration{}, false
+	}
 }
 
 // LocalOrigin only allows cleartext for development on this host. The HTTP
@@ -140,6 +179,10 @@ func LocalOrigin(origin string) bool {
 	}
 	addr, _ := netip.ParseAddr(u.Hostname())
 	return u.Hostname() == "localhost" || addr.IsLoopback()
+}
+
+func normalizeActiveSettings(r *registration) bool {
+	return normalizeSettings(r) && r.activeFileRoot()
 }
 
 func normalizeSettings(r *registration) bool {

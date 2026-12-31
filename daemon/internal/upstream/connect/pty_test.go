@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,8 @@ type ptyPeer struct {
 	welcome        *linkv1.Welcome
 	minimumRelease uint64
 	refusal        *linkv1.ConnectResponse
+	identifyCalls  atomic.Int32
+	connectCalls   atomic.Int32
 }
 
 type ptyLink struct {
@@ -53,13 +56,14 @@ func newPTYPeer(ctx context.Context, version linkv1.ProtocolVersion) *ptyPeer {
 		done:         ctx.Done(),
 		version:      version,
 		identity:     identity(),
-		offered:      []string{"pty", "exec_v1", "acp_v1", "cli_v3"},
+		offered:      []string{"pty", "exec_v1", "acp_v1", "files_v3", "cli_v3"},
 		capabilities: []string{"pty", "exec_v1"},
 		welcome:      &linkv1.Welcome{StartSequence: ptyBoot, Epoch: 1, Identity: identity(), ProtocolVersion: version, Capabilities: []string{"pty", "exec_v1"}},
 	}
 }
 
 func (p *ptyPeer) GetIdentity(_ context.Context, req *linkv1.GetIdentityRequest) (*linkv1.GetIdentityResponse, error) {
+	p.identifyCalls.Add(1)
 	if req.GetMinProtocolVersion() != uint32(peerVersion) || req.GetProtocolVersion() != peerVersion || !slices.Equal(req.GetCapabilities(), p.offered) {
 		return nil, errors.New("unexpected identity request range or capabilities")
 	}
@@ -70,6 +74,7 @@ func (p *ptyPeer) GetIdentity(_ context.Context, req *linkv1.GetIdentityRequest)
 }
 
 func (p *ptyPeer) Connect(ctx context.Context, stream linkv1connect.LinkServiceConnectServerStream) error {
+	p.connectCalls.Add(1)
 	first, err := stream.Receive()
 	if err != nil {
 		return err

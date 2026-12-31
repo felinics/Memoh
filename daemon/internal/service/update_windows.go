@@ -46,7 +46,7 @@ func (d windowsUpdateDriver) taskName(txID string) string {
 }
 
 func (d windowsUpdateDriver) StartUpdater(ctx context.Context, tx selfupdate.Transaction, updaterExe string) error {
-	if !selfupdate.ValidTransactionID(tx.ID) || !validPath(updaterExe) || filepath.Base(updaterExe) != "memoh.exe" || !trustedpath.TrustedFile(updaterExe, true) {
+	if !selfupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
 		return errInvalid
 	}
 	args := "__self-update --transaction " + tx.ID
@@ -74,31 +74,37 @@ func (d windowsUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error 
 }
 
 func (d windowsUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
+	if !validLauncher(oldNative) {
+		return errInvalid
+	}
 	if newNative == oldNative {
-		task := &scheduledTask{sid: d.sid, name: taskLabel + "-" + d.sid, launcher: oldNative}
-		return task.manage(ctx, start, io.Discard)
+		return d.withFolder(ctx, func(folder *ole.IDispatch) error {
+			task := &scheduledTask{folder: folder, sid: d.sid, name: taskLabel + "-" + d.sid, launcher: oldNative}
+			r, args, err := task.readActive()
+			if err != nil {
+				return err
+			}
+			if !separate(filepath.Dir(oldNative), r.stateDir) || !trustedpath.ServicePathAllowed(oldNative, r.workdir, r.fileRoot) {
+				return errForeign
+			}
+			task.expected = args
+			return control(ctx, task, start, io.Discard)
+		})
 	}
 	return d.replaceTaskBinary(ctx, oldNative, newNative)
 }
 
 func (d windowsUpdateDriver) replaceTaskBinary(ctx context.Context, oldNative, newNative string) error {
-	if !validPath(newNative) || filepath.Base(newNative) != "memoh.exe" || !trustedpath.TrustedFile(newNative, true) {
+	if !validLauncher(newNative) {
 		return errInvalid
 	}
 	return d.withFolder(ctx, func(folder *ole.IDispatch) error {
 		oldTask := &scheduledTask{folder: folder, sid: d.sid, name: taskLabel + "-" + d.sid, launcher: oldNative}
-		v, err := oldTask.owned()
+		r, args, err := oldTask.readActive()
 		if err != nil {
 			return err
 		}
-		desc, err := oleutil.GetProperty(v.ToIDispatch(), "Xml")
-		clearVariant(v)
-		if err != nil || desc == nil {
-			return errForeign
-		}
-		args, ok := checkedTaskArguments(desc.ToString(), oldNative, filepath.Dir(oldNative), d.sid)
-		clearVariant(desc)
-		if !ok {
+		if !separate(filepath.Dir(newNative), r.stateDir) || !trustedpath.ServicePathAllowed(newNative, r.workdir, r.fileRoot) {
 			return errForeign
 		}
 		data, err := taskXML(newNative, filepath.Dir(newNative), d.sid, args)
@@ -111,6 +117,24 @@ func (d windowsUpdateDriver) replaceTaskBinary(ctx context.Context, oldNative, n
 		newTask := &scheduledTask{folder: folder, sid: d.sid, name: oldTask.name, launcher: newNative, expected: args}
 		return control(ctx, newTask, start, io.Discard)
 	})
+}
+
+func (t *scheduledTask) readActive() (registration, string, error) {
+	v, err := t.open()
+	if err != nil {
+		return registration{}, "", err
+	}
+	desc, err := oleutil.GetProperty(v.ToIDispatch(), "Xml")
+	clearVariant(v)
+	defer clearVariant(desc)
+	if err != nil || desc == nil {
+		return registration{}, "", errForeign
+	}
+	r, args, ok := t.activeRegistration(desc.ToString())
+	if !ok {
+		return registration{}, "", errForeign
+	}
+	return r, args, nil
 }
 
 func (d windowsUpdateDriver) CleanupUpdater(ctx context.Context, txID string) error {

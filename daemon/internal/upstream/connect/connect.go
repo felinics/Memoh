@@ -58,8 +58,6 @@ var (
 
 // Dialer opens links for one Workspace.
 type Dialer struct {
-	// SupportsFiles advertises an explicitly configured local root.
-	SupportsFiles bool
 	// OnReady requests a heartbeat immediately after Hello and reports its
 	// reply. A Welcome alone does not mean the server adopted this link.
 	OnReady     func()
@@ -150,10 +148,7 @@ func (d *Dialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, er
 }
 
 func (d *Dialer) capabilities() []string {
-	offered := []string{capabilityPTY, capabilityExec, capabilityACP}
-	if d.SupportsFiles {
-		offered = append(offered, capabilityFiles)
-	}
+	offered := []string{capabilityPTY, capabilityExec, capabilityACP, capabilityFiles}
 	if upstream.SupportsCLI {
 		offered = append(offered, capabilityCLI)
 	}

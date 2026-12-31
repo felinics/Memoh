@@ -5,7 +5,9 @@ package connect_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,12 +56,13 @@ func TestDialerRequiresTerminalProtocolVersion(t *testing.T) {
 func TestDialerRejectsInvalidIdentityAndUnadvertisedCapabilities(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*ptyPeer){
-		"incomplete identity": func(p *ptyPeer) { p.identity.TenantId = "" },
-		"wrong workspace":     func(p *ptyPeer) { p.identity.WorkspaceId = "other" },
-		"extra capability":    func(p *ptyPeer) { p.capabilities = []string{"unknown"} },
-		"unconfigured files":  func(p *ptyPeer) { p.capabilities = []string{"files_v3"} },
-		"old cli capability":  func(p *ptyPeer) { p.capabilities = []string{"cli_v2"} },
-		"wrong case":          func(p *ptyPeer) { p.capabilities = []string{"PTY"} },
+		"incomplete identity":  func(p *ptyPeer) { p.identity.TenantId = "" },
+		"wrong workspace":      func(p *ptyPeer) { p.identity.WorkspaceId = "other" },
+		"extra capability":     func(p *ptyPeer) { p.capabilities = []string{"unknown"} },
+		"old files capability": func(p *ptyPeer) { p.capabilities = []string{"files_v2"} },
+		"duplicate files":      func(p *ptyPeer) { p.capabilities = []string{"files_v3", "files_v3"} },
+		"old cli capability":   func(p *ptyPeer) { p.capabilities = []string{"cli_v2"} },
+		"wrong case":           func(p *ptyPeer) { p.capabilities = []string{"PTY"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -77,15 +80,16 @@ func TestDialerRejectsInvalidIdentityAndUnadvertisedCapabilities(t *testing.T) {
 func TestDialerRejectsWelcomeThatChangesSelection(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*linkv1.Welcome){
-		"installation":       func(w *linkv1.Welcome) { w.GetIdentity().InstallationId = "other" },
-		"tenant":             func(w *linkv1.Welcome) { w.GetIdentity().TenantId = "other" },
-		"workspace":          func(w *linkv1.Welcome) { w.GetIdentity().WorkspaceId = "other" },
-		"missing identity":   func(w *linkv1.Welcome) { w.Identity = nil },
-		"missing epoch":      func(w *linkv1.Welcome) { w.Epoch = 0 },
-		"downgrade":          func(w *linkv1.Welcome) { w.ProtocolVersion = 7 },
-		"extra capability":   func(w *linkv1.Welcome) { w.Capabilities = []string{"unknown"} },
-		"unconfigured files": func(w *linkv1.Welcome) { w.Capabilities = []string{"pty", "files_v3"} },
-		"duplicate":          func(w *linkv1.Welcome) { w.Capabilities = []string{"pty", "pty"} },
+		"installation":         func(w *linkv1.Welcome) { w.GetIdentity().InstallationId = "other" },
+		"tenant":               func(w *linkv1.Welcome) { w.GetIdentity().TenantId = "other" },
+		"workspace":            func(w *linkv1.Welcome) { w.GetIdentity().WorkspaceId = "other" },
+		"missing identity":     func(w *linkv1.Welcome) { w.Identity = nil },
+		"missing epoch":        func(w *linkv1.Welcome) { w.Epoch = 0 },
+		"downgrade":            func(w *linkv1.Welcome) { w.ProtocolVersion = 7 },
+		"extra capability":     func(w *linkv1.Welcome) { w.Capabilities = []string{"unknown"} },
+		"old files capability": func(w *linkv1.Welcome) { w.Capabilities = []string{"pty", "files_v2"} },
+		"duplicate files":      func(w *linkv1.Welcome) { w.Capabilities = []string{"files_v3", "files_v3"} },
+		"duplicate":            func(w *linkv1.Welcome) { w.Capabilities = []string{"pty", "pty"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -120,10 +124,8 @@ func TestFileRequestsRequireNegotiation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			peer := newPTYPeer(ctx, peerVersion)
-			peer.offered = []string{"pty", "exec_v1", "acp_v1", "files_v3", "cli_v3"}
 			peer.capabilities, peer.welcome.Capabilities = selected, selected
 			dialer := peer.start(t)
-			dialer.SupportsFiles = true
 			if _, err := dialer.Identify(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +177,7 @@ func TestEchoCommandRunsEndToEndOverWebSocket(t *testing.T) {
 	runCtx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	d := daemon.New(daemon.Config{
-		Store: st, Dialer: dialer, StateDir: stateDir, WorkspaceID: srv.WorkspaceID,
+		Store: st, Dialer: dialer, FileRoot: t.TempDir(), StateDir: stateDir, WorkspaceID: srv.WorkspaceID,
 		RedialDelay: 20 * time.Millisecond,
 	})
 	go func() { done <- d.Run(runCtx) }()
@@ -226,11 +228,59 @@ func TestDaemonRefusesDowngradeBeforeBinding(t *testing.T) {
 	rpc := connect.NewServer()
 	linkv1connect.RegisterLinkServiceHandler(rpc, peer)
 	dialer := upstreamconnect.NewDialer(connect.NewClient(connectinprocess.New(rpc)), ptyWorkspaceID)
-	d := daemon.New(daemon.Config{Store: st, Dialer: dialer, StateDir: dir, WorkspaceID: ptyWorkspaceID})
+	d := daemon.New(daemon.Config{Store: st, Dialer: dialer, FileRoot: t.TempDir(), StateDir: dir, WorkspaceID: ptyWorkspaceID})
 	if err = d.Run(ctx); !errors.Is(err, upstream.ErrIncompatible) {
 		t.Fatalf("daemon returned %v, want ErrIncompatible", err)
 	}
 	if _, bound := st.Identity(); bound {
 		t.Fatal("incompatible server bound the state directory")
+	}
+}
+
+func TestDaemonWithInvalidFileRootNeverAdvertisesFilesOrCallsIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		fileRoot func(stateDir string) string
+	}{
+		{name: "empty", fileRoot: func(string) string { return "" }},
+		{name: "missing", fileRoot: func(string) string { return filepath.Join(t.TempDir(), "missing") }},
+		{name: "overlapping state dir", fileRoot: func(stateDir string) string { return stateDir }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			peer := newPTYPeer(ctx, peerVersion)
+			stateDir := t.TempDir()
+			st, err := store.Open(stateDir, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = st.Close() }()
+			rpc := connect.NewServer()
+			linkv1connect.RegisterLinkServiceHandler(rpc, peer)
+			dialer := upstreamconnect.NewDialer(connect.NewClient(connectinprocess.New(rpc)), ptyWorkspaceID)
+			var localReady atomic.Int32
+			d := daemon.New(daemon.Config{
+				Store:        st,
+				Dialer:       dialer,
+				FileRoot:     tc.fileRoot(stateDir),
+				StateDir:     stateDir,
+				WorkspaceID:  ptyWorkspaceID,
+				OnLocalReady: func() { localReady.Add(1) },
+			})
+			if err = d.Run(ctx); err == nil {
+				t.Fatal("daemon started without a valid file root")
+			}
+			if localReady.Load() != 0 {
+				t.Fatalf("OnLocalReady called %d times, want 0", localReady.Load())
+			}
+			if peer.identifyCalls.Load() != 0 || peer.connectCalls.Load() != 0 {
+				t.Fatalf("dialer contacted server before project root opened: identify=%d connect=%d", peer.identifyCalls.Load(), peer.connectCalls.Load())
+			}
+			if _, bound := st.Identity(); bound {
+				t.Fatal("state directory bound despite invalid file root")
+			}
+		})
 	}
 }

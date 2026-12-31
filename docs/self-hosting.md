@@ -488,9 +488,9 @@ Run the command in your target project directory (or home directory) outside any
 Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. The dialog shows **Workspace connected** once the workspace is online.
 
 Setup uses your current directory unless you specify `--workdir`. You can run the installation command from your home directory.
-File tools can access ordinary project files. They cannot access protected credentials, client installation files, or private daemon state.
+File access is always enabled for newly enrolled clients; server-side authorization controls who can use file operations. File tools can access ordinary project files and cannot access protected credentials, client installation files, or private daemon state.
 Do not select a filesystem root, the client installation directory, or a private state directory.
-`--no-files` disables file tools. It does not sandbox shell commands.
+File root isolation does not sandbox shell commands; commands run as your OS account.
 On Linux, use a project path without spaces or systemd expansion characters.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
@@ -539,7 +539,9 @@ Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh d
 - If registration or startup failed after saving the credential, run `memoh daemon register` to repair the service without a new token. Running setup again never silently changes the destination.
 - If your saved registration has no local credential file, setup will not replace it or use a new code. Restore the original private file and run `memoh daemon register`. If you cannot restore it, revoke the old machine credential in Settings > Workspaces. Unregister the service, explicitly unpair the workspace, and run setup with a new code. The client does not import or remove credentials from previous storage.
 
-The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and file access setting. To change the workspace or team, explicitly remove the existing local binding before using a new command:
+- If an older machine registration explicitly disabled file access (`no_files: true`), newer clients refuse to start or silently escalate it. Revoke the old machine credential on the server, run `memoh daemon unregister` and `memoh unpair --server "$connector_origin" --workspace "$workspace_id"`, and re-enroll with a new connection code.
+
+The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and keeps the file root bound to the registered project directory. To change the workspace or team, explicitly remove the existing local binding before using a new command:
 
 ```sh
 memoh daemon unregister
@@ -772,7 +774,7 @@ An offline machine is not a disabled registration.
 | --- | --- |
 | Registered but offline | Check the server URL, workspace ID, matching server and daemon versions, Link v8 support, and WebSocket support. Offline commands are not queued. |
 | Chat offers file edits but no command start | Check the target OS and capabilities (`exec_v1`, plus `pty` for terminals). Agent starts require Linux or macOS and process support. |
-| Chat offers commands but no file edits | Check the file root, `environment.files` and `files_v3` support on both peers. |
+| Chat offers commands but no file edits | Check the saved registration, active service file root, `environment.files`, and Link v8 `files_v3` negotiation on both peers (an older client that did not advertise `files_v3` must be upgraded and re-enrolled if it previously disabled file access). |
 | `workspace.start_failed` RPC error | The program did not start. Check the script, executor and working directory. |
 | `UNKNOWN`, `workspace.outcome_unknown` or no startup reply | Do not retry the start. Check the original execution if you have its ID. Otherwise, verify the command's effects on the machine. |
 | Partial or unknown `apply_patch` result | Inspect the files in the selected directory. A move can succeed before an edit fails. Do not send the patch again. Revoking access cannot undo a request already sent. |

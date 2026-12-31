@@ -266,7 +266,7 @@ func TestMemohdWorkspaceExecutionContract(t *testing.T) {
 	})
 }
 
-func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
+func TestMemohdFileAccessIsRequiredAndBoundToTheOriginalMachine(t *testing.T) {
 	f := newMemohdFixture(t)
 	tenant, id := f.workspaceIDs(t)
 	ctx := authctxtest.WithCustomer(t.Context(), f.actorID, tenant.UUID(), workspace.PermUse)
@@ -287,47 +287,12 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 		t.Fatal(env)
 	}
 	initial := t.TempDir()
-	plain := f.startAt(t, f.app.Public.URL, "--workdir", initial)
-	waitFor(t, "machine availability without a probe", func() bool {
-		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE
-	})
-	listed, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
-	items := harness.Must(t, listed, listErr).GetItems()
-	if len(items) != 1 || items[0].GetId() != f.workspaceID || len(items[0].GetEnvironment().GetInterpreters()) == 0 {
-		t.Fatal("the list did not reflect the connected machine's capabilities")
+	missingRoot := f.startRawAtWithHome(t, t.TempDir(), f.app.Public.URL, "--workdir", initial)
+	if code := missingRoot.wait(t); code != memohdExitConfig {
+		t.Fatalf("daemon run without --file-root exited %d, want %d\n%s", code, memohdExitConfig, missingRoot.stderr)
 	}
-	onlineEnv := &workspacev1.Environment{
-		Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE, Os: runtime.GOOS, Arch: runtime.GOARCH, Process: true, Pty: true,
-		ProcessInspection: true, OutputHistory: true, Interpreters: items[0].GetEnvironment().GetInterpreters(),
-	}
-	if !proto.Equal(items[0].GetEnvironment(), onlineEnv) {
-		t.Fatal("the list did not reflect the connected machine's capabilities")
-	}
-	if env := observe(); !proto.Equal(env, onlineEnv) || f.processCount(t) != 0 {
-		t.Fatal(env)
-	}
-	if err = ws.Command("touch working").Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = os.Stat(filepath.Join(initial, "working")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = ws.Files().ReadDir(ctx, "."); !errors.Is(err, workspace.ErrUnsupported) {
-		t.Fatalf("default access: %v", err)
-	}
-	if code := plain.stop(t); code != 0 {
-		t.Fatal(code)
-	}
-	waitFor(t, "disconnected machine without stale capabilities", func() bool {
-		return observe().GetAvailability() == workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE
-	})
-	offline, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
-	remaining := harness.Must(t, offline, listErr).GetItems()
-	if len(remaining) != 1 || remaining[0].GetId() != f.workspaceID || remaining[0].GetLifecycle() != workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED {
-		t.Fatal("disconnect changed the registration")
-	}
-	if env := remaining[0].GetEnvironment(); !proto.Equal(env, offlineEnv) {
-		t.Fatal("list retained capabilities of the disconnected machine", env)
+	if env := observe(); !proto.Equal(env, offlineEnv) {
+		t.Fatal("daemon without --file-root must stay offline", env)
 	}
 	project := t.TempDir()
 	sub := filepath.Join(project, "sub")
@@ -336,12 +301,20 @@ func TestMemohdFileAccessIsOptInAndBoundToTheOriginalMachine(t *testing.T) {
 	}
 	first := f.startAt(t, f.app.Public.URL, "--file-root", project, "--workdir", sub)
 	waitFor(t, "machine offering files", func() bool { return observe().GetFiles() })
-	if _, err = ws.Files().ReadDir(ctx, "."); !errors.Is(err, workspace.ErrWorkspaceRestarted) {
-		t.Fatalf("process to file binding lost: %v", err)
+	listed, listErr := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
+	items := harness.Must(t, listed, listErr).GetItems()
+	if len(items) != 1 || items[0].GetId() != f.workspaceID || len(items[0].GetEnvironment().GetInterpreters()) == 0 {
+		t.Fatal("the list did not reflect the connected machine's capabilities")
 	}
-	ws, err = f.app.Assembly.Workspace.API().Open(ctx, id)
-	if err != nil {
-		t.Fatal(err)
+	onlineEnv := &workspacev1.Environment{
+		Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE, Os: runtime.GOOS, Arch: runtime.GOARCH, Process: true, Pty: true, Files: true,
+		ProcessInspection: true, OutputHistory: true, Interpreters: items[0].GetEnvironment().GetInterpreters(),
+	}
+	if !proto.Equal(items[0].GetEnvironment(), onlineEnv) {
+		t.Fatal("the list did not reflect the connected machine's capabilities")
+	}
+	if env := observe(); !proto.Equal(env, onlineEnv) || f.processCount(t) != 0 {
+		t.Fatal(env)
 	}
 	if env, envErr := requireProcessCapability[workspace.EnvironmentReader](t, ws).Environment(ctx); envErr != nil || !env.Files || !env.Process || !env.PTY || env.OS != runtime.GOOS || !env.ProcessInspection || !env.OutputHistory {
 		t.Fatal(env, envErr)

@@ -623,11 +623,7 @@ func workspaceOperationMachine(t *testing.T, connector *harness.OSSApp, browser 
 	if mkdirErr := os.Mkdir(project, 0o700); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
-	option := "--workdir"
-	if files {
-		option = "--file-root"
-	}
-	daemon := f.startAt(t, connector.Public.URL, option, root)
+	daemon := f.startAt(t, connector.Public.URL, "--file-root", root)
 
 	// Only the connector can see the live Link. Check readiness with the
 	// signed-in browser's principal, without spawning a probe process.

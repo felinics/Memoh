@@ -41,15 +41,15 @@ func (code enrollmentCode) redeem(ctx context.Context, client workspacev1connect
 		return nil, formatPairingRPCError("connect workspace", err)
 	}
 	if resp == nil {
-		return nil, errors.New("server returned an empty connect response")
+		return nil, pairingResponseError(errors.New("server returned an empty connect response"))
 	}
 	wsID, err := wspub.ParseWorkspaceID(resp.GetWorkspaceId())
 	if err != nil || wsID.String() != resp.GetWorkspaceId() {
-		return nil, errors.New("server returned an invalid workspace ID")
+		return nil, pairingResponseError(errors.New("server returned an invalid workspace ID"))
 	}
 	cred := resp.GetCredentialToken()
 	if prefix, ok := crypto.VerifyStructuredTokenCRC32(cred); !ok || prefix != "mc_wk_"+code.environment || len(cred) > maxCredentialBytes {
-		return nil, errors.New("server returned an invalid machine credential")
+		return nil, pairingResponseError(errors.New("server returned an invalid machine credential"))
 	}
 	return resp, nil
 }

@@ -14,12 +14,29 @@ import (
 
 func TestLinuxRejectsExposedPairingBeforeExchangeAndOnRestart(t *testing.T) {
 	const server = "https://connector.example"
-	local, project := testInstallation(t)
+	base := connectTestRoot(t)
+	project := filepath.Join(base, "project")
+	separate := filepath.Join(base, "separate")
+	bin := filepath.Join(base, "install", "bin")
+	configHome := filepath.Join(base, "config")
+	serviceDir := filepath.Join(configHome, appName, "service")
+	for _, dir := range []string{project, separate, bin} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	local, err := openInstallation(filepath.Join(bin, "memoh"+exeSuffix), serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(local.close)
+
 	t.Setenv("XDG_STATE_HOME", project)
-	if _, err := local.prepare(registration{Connector: server, Workdir: project}); err == nil || !strings.Contains(err.Error(), "credential directory") {
+	if _, prepErr := local.prepare(registration{Connector: server, Workdir: project}); prepErr == nil || !strings.Contains(prepErr.Error(), "credential directory") {
 		t.Fatal("expected a safe refusal before redeeming the enrollment code")
 	}
-	if err := os.MkdirAll(filepath.Join(project, "memoh"), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Join(project, "memoh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	target, err := vault.NewTarget(server, testWorkspace)
@@ -30,12 +47,18 @@ func TestLinuxRejectsExposedPairingBeforeExchangeAndOnRestart(t *testing.T) {
 	if err = target.Store(t.Context(), token); err != nil {
 		t.Fatal(err)
 	}
+	if err = local.write(registration{Server: server, Connector: server, Workspace: testWorkspace, Workdir: separate}); err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"--server", server, "--workspace", testWorkspace, "--state-dir", t.TempDir(), "--file-root", project}
 	cfg, err := savedConfig(t.Context(), args, io.Discard)
 	if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" {
 		t.Fatal("accepted a file root containing the saved credential")
 	}
-	args[len(args)-1] = t.TempDir()
+	if omittedCfg, omitErr := savedConfig(t.Context(), args[:len(args)-2], io.Discard); clikit.ExitCode(omitErr) != clikit.ExitConfig || omittedCfg.token != "" {
+		t.Fatal("accepted savedConfig without --file-root")
+	}
+	args[len(args)-1] = separate
 	if cfg, err = savedConfig(t.Context(), args, io.Discard); err != nil || cfg.token != token {
 		t.Fatal("could not resume with a separate project", err)
 	}
@@ -52,6 +75,7 @@ func TestLinuxAllowsHomeWithExcludedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", xdgState)
 
 	local, err := openInstallation(filepath.Join(bin, "memoh"+exeSuffix), serviceDir)
@@ -81,6 +105,9 @@ func TestLinuxAllowsHomeWithExcludedCredentials(t *testing.T) {
 	}
 	token := machineCredential(t)
 	if err = target.Store(t.Context(), token); err != nil {
+		t.Fatal(err)
+	}
+	if err = local.write(registration{Server: server, Connector: server, Workspace: testWorkspace, Workdir: home}); err != nil {
 		t.Fatal(err)
 	}
 

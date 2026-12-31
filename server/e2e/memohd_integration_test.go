@@ -410,6 +410,19 @@ func (f *memohdFixture) startAt(t *testing.T, server string, options ...string) 
 
 func (f *memohdFixture) startAtWithHome(t *testing.T, home, server string, options ...string) *workspaceTestProcess {
 	t.Helper()
+	args := append([]string(nil), options...)
+	if !hasDaemonFlag(args, "--file-root") {
+		root := daemonFlagValue(args, "--workdir")
+		if root == "" {
+			root = t.TempDir()
+		}
+		args = append(args, "--file-root", root)
+	}
+	return f.startRawAtWithHome(t, home, server, args...)
+}
+
+func (f *memohdFixture) startRawAtWithHome(t *testing.T, home, server string, options ...string) *workspaceTestProcess {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), f.bin, "daemon", "run") //nolint:gosec // G204: the test runs the binary it built.
 	cmd.Args = append(cmd.Args, options...)
 	cmd.Stdin = strings.NewReader(f.credential.GetToken())
@@ -418,6 +431,29 @@ func (f *memohdFixture) startAtWithHome(t *testing.T, home, server string, optio
 		"MEMOHD_SERVER=" + server, "MEMOHD_WORKSPACE=" + f.workspaceID, "MEMOHD_STATE_DIR=" + f.stateDir,
 	}
 	return startWorkspaceBinary(t, cmd)
+}
+
+func hasDaemonFlag(args []string, name string) bool {
+	prefix := name + "="
+	for _, arg := range args {
+		if arg == name || strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func daemonFlagValue(args []string, name string) string {
+	prefix := name + "="
+	for i, arg := range args {
+		if arg == name && i+1 < len(args) {
+			return args[i+1]
+		}
+		if val, ok := strings.CutPrefix(arg, prefix); ok {
+			return val
+		}
+	}
+	return ""
 }
 
 func startWorkspaceBinary(t *testing.T, cmd *exec.Cmd) *workspaceTestProcess {

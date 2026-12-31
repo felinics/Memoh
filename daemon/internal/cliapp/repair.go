@@ -149,6 +149,9 @@ func (i *installation) preflightResume(ctx context.Context, workdir string, out 
 	if err != nil {
 		return registration{}, "", service.Command{}, err
 	}
+	if ok && r.legacyNoFilesDisabled {
+		return registration{}, "", service.Command{}, i.legacyNoFilesError(r)
+	}
 	if !ok || r.Workspace == "" {
 		return registration{}, "", service.Command{}, clikit.Configf("no confirmed local registration; check Workspaces before setup")
 	}
@@ -228,8 +231,15 @@ func (i *installation) describe(out io.Writer) {
 		return
 	}
 	if r.Workspace == "" {
+		if r.legacyNoFilesDisabled {
+			_, _ = fmt.Fprintln(out, i.legacyNoFilesSummary())
+			return
+		}
 		_, _ = fmt.Fprintln(out, "Registration not confirmed; check Workspaces before retrying.")
 		return
 	}
 	r.printDetails(out)
+	if r.legacyNoFilesDisabled {
+		_, _ = fmt.Fprintln(out, i.legacyNoFilesSummary())
+	}
 }

@@ -48,6 +48,9 @@ func TestSetupRefusesUnsafeDestinationsBeforeReadingStdin(t *testing.T) {
 		{"setup-token flag", append(args, "--setup-token=mc_enr_private"), clikit.ExitUsage},
 		{"code flag", append(args, "--code=mc_enr_private"), clikit.ExitUsage},
 		{"secret in name", append(args[:3:3], "mc_wk_private"), clikit.ExitUsage},
+		{"removed no-files flag", append(args, "--no-files"), clikit.ExitUsage},
+		{"removed no-files=true", append(args, "--no-files=true"), clikit.ExitUsage},
+		{"removed no-files=false", append(args, "--no-files=false"), clikit.ExitUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) { expectSetupRejected(t, tc.args, tc.code) })
 	}
@@ -121,7 +124,7 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 	base := []string{"--server", "https://api.example"}
 	p, err := parsePairing(setupCommand, base)
 	host, e := os.Hostname()
-	if err != nil || e != nil || p.name != strings.TrimSpace(host) || p.connector != p.server || p.noFiles || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER {
+	if err != nil || e != nil || p.name != strings.TrimSpace(host) || p.connector != p.server || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER {
 		t.Fatal("unexpected setup defaults", err, e)
 	}
 	root := connectTestRoot(t)
@@ -129,11 +132,15 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 	if dir, dirErr := projectDir(p.workdir); dirErr != nil || dir != root {
 		t.Fatal("did not preserve original project", dir, dirErr)
 	}
-	p, err = parsePairing(setupCommand, append(base, "--name", "Build host", "--scope", "tenant", "--workdir", root, "--no-files", "--connector", "https://link.example"))
-	if err != nil || p.workdir != root || p.name != "Build host" || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT || !p.noFiles || p.connector != "https://link.example" {
+	p, err = parsePairing(setupCommand, append(base, "--name", "Build host", "--scope", "tenant", "--workdir", root, "--connector", "https://link.example"))
+	if err != nil || p.workdir != root || p.name != "Build host" || p.scope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT || p.connector != "https://link.example" {
 		t.Fatal("lost explicit setup options", err)
 	}
-	for _, flag := range []string{"--workspace=untrusted", "--token=mc_enr_private", "--foreground", "--workdir=", "--scope=other"} {
+	var helpOut bytes.Buffer
+	if code := runPairing(setupCommand, []string{"--help"}, nil, &helpOut, &helpOut); code != clikit.ExitOK || strings.Contains(helpOut.String(), "--no-files") {
+		t.Fatalf("unexpected setup --help output (exit %d): %q", code, helpOut.String())
+	}
+	for _, flag := range []string{"--workspace=untrusted", "--token=mc_enr_private", "--foreground", "--workdir=", "--scope=other", "--no-files", "--no-files=true", "--no-files=false"} {
 		expectSetupRejected(t, []string{"--server", "https://api.example", flag}, clikit.ExitUsage)
 	}
 	t.Run("allows home and rejects invalid workdirs", func(t *testing.T) {
@@ -150,7 +157,7 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 		t.Chdir(home)
 
 		defaults, parseErr := parsePairing(setupCommand, []string{"--server", "https://api.example"})
-		if parseErr != nil || defaults.workdir != "" || defaults.noFiles || defaults.noFilesSet {
+		if parseErr != nil || defaults.workdir != "" {
 			t.Fatalf("unexpected default home setup options: %+v %v", defaults, parseErr)
 		}
 		if dir, dirErr := projectDir(defaults.workdir); dirErr != nil || dir != home {
@@ -206,22 +213,11 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 			}
 		}
 		explicit, explicitErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--workdir", home})
-		if explicitErr != nil || explicit.noFiles || explicit.workdir != home {
+		if explicitErr != nil || explicit.workdir != home {
 			t.Fatalf("unexpected explicit home setup options: %+v %v", explicit, explicitErr)
 		}
 		if dir, dirErr := projectDir(explicit.workdir); dirErr != nil || dir != home {
 			t.Fatalf("projectDir(explicit home) = (%q, %v), want %q", dir, dirErr, home)
-		}
-		noFiles, noFilesErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--workdir", "~", "--no-files"})
-		if noFilesErr != nil || !noFiles.noFiles || !noFiles.noFilesSet {
-			t.Fatalf("expected --no-files to stay disabled: %+v %v", noFiles, noFilesErr)
-		}
-		if dir, dirErr := projectDir(noFiles.workdir); dirErr != nil || dir != home {
-			t.Fatalf("projectDir(\"~\") with --no-files = (%q, %v), want %q", dir, dirErr, home)
-		}
-		explicitFalse, falseErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--no-files=false"})
-		if falseErr != nil || explicitFalse.noFiles || !explicitFalse.noFilesSet {
-			t.Fatalf("expected explicit --no-files=false to record noFilesSet: %+v %v", explicitFalse, falseErr)
 		}
 		sysRoot := filepath.VolumeName(home) + string(filepath.Separator)
 		for name, bad := range map[string]string{

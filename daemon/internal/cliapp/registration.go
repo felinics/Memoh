@@ -2,6 +2,7 @@ package cliapp
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -28,11 +29,24 @@ const (
 // The current user's default login service, not an identity of the physical
 // machine. An empty workspace means the exchange could have been committed.
 type registration struct {
-	Server    string `json:"server"`
-	Connector string `json:"connector"`
-	Workspace string `json:"workspace_id"`
-	Workdir   string `json:"workdir"`
-	NoFiles   bool   `json:"no_files"`
+	Server                string `json:"server"`
+	Connector             string `json:"connector"`
+	Workspace             string `json:"workspace_id"`
+	Workdir               string `json:"workdir"`
+	legacyNoFilesDisabled bool
+}
+
+type registrationRecord struct {
+	Server    string           `json:"server"`
+	Connector string           `json:"connector"`
+	Workspace string           `json:"workspace_id"`
+	Workdir   string           `json:"workdir"`
+	NoFiles   strictLegacyBool `json:"no_files"`
+}
+
+type strictLegacyBool struct {
+	present bool
+	value   bool
 }
 
 type installation struct {
@@ -92,20 +106,100 @@ func (i *installation) close() {
 	_ = i.root.Close()
 }
 
+func (b *strictLegacyBool) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if b.present {
+		return errors.New("duplicate no_files field")
+	}
+	switch dec.PeekKind() {
+	case 't', 'f':
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		b.present = true
+		b.value = tok.Bool()
+		return nil
+	default:
+		return errors.New("no_files must be a boolean")
+	}
+}
+
+func decodeRegistration(raw []byte) (registration, error) {
+	var rec registrationRecord
+	if err := json.Unmarshal(raw, &rec, json.RejectUnknownMembers(true)); err != nil {
+		return registration{}, err
+	}
+	r := registration{
+		Server:                rec.Server,
+		Connector:             rec.Connector,
+		Workspace:             rec.Workspace,
+		Workdir:               rec.Workdir,
+		legacyNoFilesDisabled: rec.NoFiles.present && rec.NoFiles.value,
+	}
+	if !r.valid() {
+		return registration{}, errors.New("invalid registration")
+	}
+	return r, nil
+}
+
 func (i *installation) read() (registration, bool, error) {
-	var r registration
-	info, err := i.root.Lstat(registrationFile)
+	return readRegistrationFromRoot(i.root)
+}
+
+func readRegistrationFromRoot(root *os.Root) (registration, bool, error) {
+	info, err := root.Lstat(registrationFile)
 	if errors.Is(err, os.ErrNotExist) {
-		return r, false, nil
+		return registration{}, false, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 || !statelock.PrivateToUser(filepath.Join(i.root.Name(), registrationFile), info) {
-		return r, false, clikit.Configf("unsafe local registration; refusing to replace it")
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 || !statelock.PrivateToUser(filepath.Join(root.Name(), registrationFile), info) {
+		return registration{}, false, clikit.Configf("unsafe local registration; refusing to replace it")
 	}
-	raw, err := i.root.ReadFile(registrationFile)
-	if err != nil || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.valid() {
+	raw, err := root.ReadFile(registrationFile)
+	if err != nil {
+		return registration{}, false, clikit.Configf("invalid local registration; refusing to replace it")
+	}
+	r, err := decodeRegistration(raw)
+	if err != nil {
 		return registration{}, false, clikit.Configf("invalid local registration; refusing to replace it")
 	}
 	return r, true, nil
+}
+
+func isExclusiveRegistrationDir(dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !verifyExclusivePrivateDir(dir) {
+		return false, clikit.Configf("unsafe registration directory")
+	}
+	return true, nil
+}
+
+// readSavedRegistration reads registration.json without mutating directories
+// or acquiring the exclusive setup lock held while a service starts.
+func readSavedRegistration(dir string) (registration, bool, error) {
+	if !filepath.IsAbs(dir) {
+		return registration{}, false, clikit.Configf("cannot locate user configuration directory")
+	}
+	exists, err := isExclusiveRegistrationDir(dir)
+	if err != nil || !exists {
+		return registration{}, false, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return registration{}, false, nil
+		}
+		return registration{}, false, clikit.Configf("cannot open the registration directory")
+	}
+	defer func() { _ = root.Close() }()
+	opened, err := root.Stat(".")
+	current, pathErr := os.Lstat(dir)
+	if err != nil || pathErr != nil || !os.SameFile(opened, current) || current.Mode()&os.ModeSymlink != 0 || !verifyExclusivePrivateDir(dir) {
+		return registration{}, false, clikit.Configf("unsafe registration directory")
+	}
+	return readRegistrationFromRoot(root)
 }
 
 func (r registration) valid() bool {
@@ -122,6 +216,9 @@ func (r registration) valid() bool {
 }
 
 func (i *installation) write(r registration) error {
+	if r.legacyNoFilesDisabled {
+		return clikit.Configf("cannot save local registration")
+	}
 	data, err := json.Marshal(r)
 	if err != nil || !i.valid() || !r.valid() || store.WriteAtomicPrivate(i.root, registrationFile, data) != nil {
 		return clikit.Configf("cannot save local registration")
@@ -207,19 +304,20 @@ func checkNotHomeAncestor(dir string) error {
 }
 
 func (i *installation) prepare(r registration) (service.Command, error) {
+	if r.legacyNoFilesDisabled {
+		return service.Command{}, i.legacyNoFilesError(r)
+	}
 	dir, err := projectDir(r.Workdir)
 	if err != nil || dir != r.Workdir || !projectAllowedWithPrivateDirs(dir, i.root.Name(), filepath.Dir(i.launcher)) {
 		return service.Command{}, clikit.Configf("the working directory cannot be the installation or private state directory")
 	}
-	if !r.NoFiles {
-		if filesystem.CheckCredentialBoundary(dir) != nil {
-			return service.Command{}, clikit.Configf("cannot safely exclude the credential directory from file access")
-		}
-		if filesystem.CheckPrivateDirBoundary(dir, managedPrivateFileDirs(i.launcher, i.root.Name(), "", "", os.LookupEnv)...) != nil {
-			return service.Command{}, clikit.Configf("cannot safely exclude client configuration or service directories from file access")
-		}
+	if filesystem.CheckCredentialBoundary(dir) != nil {
+		return service.Command{}, clikit.Configf("cannot safely exclude the credential directory from file access")
 	}
-	return service.Prepare(r.Connector, dir, i.root.Name(), !r.NoFiles)
+	if filesystem.CheckPrivateDirBoundary(dir, managedPrivateFileDirs(i.launcher, i.root.Name(), "", "", os.LookupEnv)...) != nil {
+		return service.Command{}, clikit.Configf("cannot safely exclude client configuration or service directories from file access")
+	}
+	return service.Prepare(r.Connector, dir, i.root.Name())
 }
 
 func usesCredentialFile() bool {
@@ -266,6 +364,9 @@ func (i *installation) requireCredential(ctx context.Context, r registration) er
 }
 
 func (i *installation) activate(ctx context.Context, r registration, plan service.Command, action string) error {
+	if r.legacyNoFilesDisabled {
+		return i.legacyNoFilesError(r)
+	}
 	if err := i.requireCredential(ctx, r); err != nil {
 		return err
 	}

@@ -31,6 +31,8 @@ const (
 
 	maxCredentialBytes = 256
 	startupHint        = "use memoh setup to register the background service"
+	fileRootHint       = "set --file-root to the project directory"
+	reregisterHint     = "run memoh daemon register to update the background service"
 
 	// workspaceKey and stateDirKey are the keys in the extra settings of a
 	// profile.
@@ -63,7 +65,7 @@ func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Wri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 	defer cancel()
-	cfg, err := savedConfig(ctx, args, stderr)
+	cfg, err := savedConfigForLauncher(ctx, launcher, args, stderr)
 	return cfg, false, err
 }
 
@@ -115,6 +117,9 @@ func daemonSettings(args []string, stderr io.Writer, lookupEnv func(string) (str
 	if cfg.workspaceID == "" {
 		return config{}, clikit.ConfigWithHint("no Workspace configured", "set --workspace or "+workspaceEnv)
 	}
+	if err = requireFileRoot(cfg.fileRoot); err != nil {
+		return config{}, err
+	}
 	if cfg.stateDir == "" {
 		configDir, dirErr := os.UserConfigDir()
 		if dirErr != nil {
@@ -128,6 +133,10 @@ func daemonSettings(args []string, stderr io.Writer, lookupEnv func(string) (str
 // A saved credential is never selected by profile contents. Explicit service
 // arguments also avoid depending on the startup environment of a user service.
 func savedConfig(ctx context.Context, args []string, stderr io.Writer) (config, error) {
+	return savedConfigForLauncher(ctx, "", args, stderr)
+}
+
+func savedConfigForLauncher(ctx context.Context, launcher string, args []string, stderr io.Writer) (config, error) {
 	cfg, profile, err := daemonFlags(args, stderr)
 	if err != nil {
 		return config{}, err
@@ -136,6 +145,16 @@ func savedConfig(ctx context.Context, args []string, stderr io.Writer) (config, 
 		return config{}, clikit.Configf("saved credentials require explicit flags outside a tool session")
 	}
 	if cfg.server, err = pairingOrigin(cfg.server); err != nil {
+		return config{}, err
+	}
+	r, err := loadVerifiedSavedRegistration(launcher)
+	if err != nil {
+		return config{}, err
+	}
+	if err = validateSavedFileRoot(cfg.fileRoot); err != nil {
+		return config{}, err
+	}
+	if err = matchSavedRegistration(cfg, r); err != nil {
 		return config{}, err
 	}
 	if cfg.stateDir == "" {
@@ -152,7 +171,81 @@ func savedConfig(ctx context.Context, args []string, stderr io.Writer) (config, 
 	return cfg, nil
 }
 
+func requireFileRoot(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return clikit.ConfigWithHint("no file root configured", fileRootHint)
+	}
+	if _, err := filesystem.WorkingDirectory(raw); err != nil {
+		return clikit.ConfigWithHint("file root must be an accessible non-root directory", fileRootHint)
+	}
+	return nil
+}
+
+func validateSavedFileRoot(raw string) error {
+	if err := requireFileRoot(raw); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(raw) {
+		return clikit.ConfigWithHint("file root must be an absolute directory path", fileRootHint)
+	}
+	if err := filesystem.CheckCredentialBoundary(raw); err != nil {
+		return clikit.Configf("cannot safely exclude machine credentials from file access")
+	}
+	return nil
+}
+
+func loadVerifiedSavedRegistration(launcher string) (registration, error) {
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		return registration{}, err
+	}
+	r, ok, err := readSavedRegistration(serviceDir)
+	if err != nil {
+		return registration{}, err
+	}
+	if ok && r.legacyNoFilesDisabled {
+		return registration{}, legacyNoFilesError(launcher, r)
+	}
+	if !ok || r.Workspace == "" {
+		return registration{}, clikit.ConfigWithHint("no confirmed local registration", startupHint)
+	}
+	return r, nil
+}
+
+func matchSavedRegistration(cfg config, r registration) error {
+	if r.Connector != cfg.server || r.Workspace != cfg.workspaceID {
+		return clikit.ConfigWithHint("daemon startup target does not match the local registration", reregisterHint)
+	}
+	if !sameDirectory(cfg.fileRoot, r.Workdir) {
+		return clikit.ConfigWithHint("file root does not match the local registration", reregisterHint)
+	}
+	if cfg.workdir != "" && (!filepath.IsAbs(cfg.workdir) || !sameDirectory(cfg.workdir, r.Workdir)) {
+		return clikit.ConfigWithHint("working directory does not match the local registration", reregisterHint)
+	}
+	return nil
+}
+
+func sameDirectory(a, b string) bool {
+	resolvedA, err := filesystem.WorkingDirectory(a)
+	if err != nil {
+		return false
+	}
+	resolvedB, err := filesystem.WorkingDirectory(b)
+	if err != nil {
+		return false
+	}
+	if resolvedA != resolvedB {
+		return false
+	}
+	infoA, errA := os.Stat(resolvedA)
+	infoB, errB := os.Stat(resolvedB)
+	return errA == nil && errB == nil && infoA.IsDir() && infoB.IsDir() && os.SameFile(infoA, infoB)
+}
+
 func loadSavedCredential(ctx context.Context, origin, workspaceID, fileRoot string) (string, error) {
+	if err := requireFileRoot(fileRoot); err != nil {
+		return "", err
+	}
 	target, err := vault.NewTarget(origin, workspaceID)
 	if err != nil {
 		return "", clikit.Configf("set --workspace to the paired workspace ID")
@@ -211,8 +304,8 @@ func daemonFlags(args []string, stderr io.Writer) (config, string, error) {
 	var opts config
 	fs := flag.NewFlagSet(appName, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&opts.workdir, "workdir", "", "initial working directory for commands and files (does not enable file access)")
-	fs.StringVar(&opts.fileRoot, "file-root", "", "enable file access within this directory (also the default workdir, does not sandbox commands)")
+	fs.StringVar(&opts.workdir, "workdir", "", "initial working directory for commands and files within --file-root (defaults to --file-root)")
+	fs.StringVar(&opts.fileRoot, "file-root", "", "required root directory for file access (also the default workdir; does not sandbox commands)")
 	fs.StringVar(&opts.server, "server", "", "server URL (required unless "+serverEnv+" is set); use https unless the server is on this machine")
 	fs.StringVar(&opts.workspaceID, "workspace", "", "ID of the Workspace this machine serves ("+workspaceEnv+")")
 	fs.StringVar(&opts.stateDir, "state-dir", "", "directory of the local daemon lock and identity binding ("+stateDirEnv+"; default: the user config directory)")

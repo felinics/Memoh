@@ -3,6 +3,7 @@ package cliapp
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
+	"github.com/felinics/memoh/v2/daemon/internal/store"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
@@ -323,7 +325,7 @@ func TestSetupIgnoresStaleReceipt(t *testing.T) {
 		}, nil
 	}}
 	server := enrollmentServer(t, svc, false).URL
-	p := pairing{server: server, connector: server, workdir: project, name: "Requested name", noFiles: true, scope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER}
+	p := pairing{server: server, connector: server, workdir: project, name: "Requested name", scope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER}
 	if err := local.root.MkdirAll(filepath.Join(setupNotice(server, testWorkspace), "online"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -337,10 +339,13 @@ func TestSetupIgnoresStaleReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"Installation complete", "◌ Connecting", "Studio Mac", "Personal", "File tools    Disabled"} {
+	for _, want := range []string{"Installation complete", "◌ Connecting", "Studio Mac", "Personal"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in the installation summary", want)
 		}
+	}
+	if strings.Contains(text, "File tools") {
+		t.Fatalf("unexpected file tools toggle in setup summary: %q", text)
 	}
 	if !strings.Contains(text, "│  ◌ Connecting                      Studio Mac  │") || strings.Contains(text, "● Online") ||
 		strings.Contains(text, "Requested name") || !strings.HasSuffix(text, "╯\n") {
@@ -391,12 +396,15 @@ func TestSetupBoundaries(t *testing.T) {
 			t.Fatalf("accepted project %s", dir)
 		}
 	}
-	cmd, err := i.prepare(registration{Connector: "https://example.org", Workdir: project, NoFiles: true})
+	cmd, err := i.prepare(registration{Connector: "https://example.org", Workdir: project})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, root := cmd.Pairing(); root != "" {
-		t.Fatal("enabled file access for --no-files")
+	if _, _, root := cmd.Pairing(); root != project {
+		t.Fatalf("prepare paired root %q, want %q", root, project)
+	}
+	if _, legacyErr := i.prepare(registration{Connector: "https://example.org", Workdir: project, legacyNoFilesDisabled: true}); clikit.ExitCode(legacyErr) != clikit.ExitConfig {
+		t.Fatalf("prepare accepted legacy no_files registration: %v", legacyErr)
 	}
 	if runtime.GOOS != "windows" {
 		alias := filepath.Join(project, "alias")
@@ -589,8 +597,12 @@ func TestSetupAllowsHomeDirectoryWorkflow(t *testing.T) {
 		t.Fatalf("unexpected state after startup failure: saved=%t calls=%d root=%q", saved, svc.calls.Load(), lastRoot)
 	}
 	record, exists, readErr := local.read()
-	if readErr != nil || !exists || record.Workdir != home || record.Workspace != testWorkspace || record.NoFiles {
+	if readErr != nil || !exists || record.Workdir != home || record.Workspace != testWorkspace || record.legacyNoFilesDisabled {
 		t.Fatalf("registration lost after startup failure: %+v exists=%t err=%v", record, exists, readErr)
+	}
+	rawReg, rawErr := local.root.ReadFile(registrationFile)
+	if rawErr != nil || bytes.Contains(rawReg, []byte("no_files")) || bytes.Contains(rawReg, []byte("files_enabled")) {
+		t.Fatalf("new registration serialized unexpected file toggle: err=%v body=%q", rawErr, rawReg)
 	}
 
 	failStartup = false
@@ -615,7 +627,6 @@ func TestSetupAllowsHomeDirectoryWorkflow(t *testing.T) {
 	switches := map[string]pairing{
 		"server":    {scope: p.scope, server: "https://other.example", connector: p.connector, name: p.name},
 		"connector": {scope: p.scope, server: p.server, connector: "https://other.example", name: p.name},
-		"no-files":  {scope: p.scope, server: p.server, connector: p.connector, name: p.name, noFiles: true, noFilesSet: true},
 		"project":   {scope: p.scope, server: p.server, connector: p.connector, name: p.name, workdir: otherProject},
 	}
 	for name, changed := range switches {
@@ -985,13 +996,8 @@ func TestSetupRejectsPrivateDirOverlapBeforeRedeem(t *testing.T) {
 		t.Fatalf("rejected setup wrote registration: exists=%t err=%v", exists, regErr)
 	}
 
-	// Minimal counter-examples: same path with --no-files and physical HOME with files.
-	noFilesCmd, noFilesErr := local.prepare(registration{Connector: p.connector, Workdir: cfgDir, NoFiles: true})
-	if noFilesErr != nil {
-		t.Fatalf("prepare(.config with --no-files) = %v, want nil", noFilesErr)
-	}
-	if _, _, root := noFilesCmd.Pairing(); root != "" {
-		t.Fatalf("prepare(.config with --no-files) enabled file root %q, want empty", root)
+	if _, cfgErr := local.prepare(registration{Connector: p.connector, Workdir: cfgDir}); clikit.ExitCode(cfgErr) != clikit.ExitConfig {
+		t.Fatalf("prepare(.config) = %v, want config error", cfgErr)
 	}
 	homeCmd, homeErr := local.prepare(registration{Connector: p.connector, Workdir: home})
 	if homeErr != nil {
@@ -1002,69 +1008,317 @@ func TestSetupRejectsPrivateDirOverlapBeforeRedeem(t *testing.T) {
 	}
 }
 
-func TestSetupReusePreservesNoFilesWithoutEscalation(t *testing.T) {
+func TestRegistrationJSONSchemaAndStrictLegacyDecode(t *testing.T) {
 	local, project := testInstallation(t)
+	otherProject := connectTestRoot(t)
 	ctx := t.Context()
-	svc := &fakePairingServer{}
-	srv := enrollmentServer(t, svc, false)
+
 	r := registration{
-		Server:    srv.URL,
+		Server:    "https://api.example",
 		Connector: "https://connector.example",
 		Workspace: testWorkspace,
 		Workdir:   project,
-		NoFiles:   true,
 	}
 	if err := local.write(r); err != nil {
 		t.Fatal(err)
 	}
+	raw, err := local.root.ReadFile(registrationFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 4 {
+		t.Fatalf("expected exactly 4 registration fields, got %v", fields)
+	}
+	for _, key := range []string{"server", "connector", "workspace_id", "workdir"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("missing expected key %q in %s", key, raw)
+		}
+	}
+	for _, forbidden := range []string{"no_files", "files_enabled"} {
+		if _, ok := fields[forbidden]; ok {
+			t.Fatalf("unexpected key %q serialized in %s", forbidden, raw)
+		}
+	}
+
+	// Read-only lock-free helper must succeed while local still holds the exclusive lock.
+	gotSaved, exists, savedErr := readSavedRegistration(local.root.Name())
+	if savedErr != nil || !exists || gotSaved != r {
+		t.Fatalf("readSavedRegistration while locked = (%+v, %t, %v), want %+v", gotSaved, exists, savedErr, r)
+	}
+	missingDir := filepath.Join(filepath.Dir(local.root.Name()), "missing-service")
+	if _, missExists, missErr := readSavedRegistration(missingDir); missErr != nil || missExists {
+		t.Fatalf("readSavedRegistration(missing) = (exists=%t err=%v), want (false, nil)", missExists, missErr)
+	}
+	if _, statErr := os.Lstat(missingDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("readSavedRegistration created missing directory: %v", statErr)
+	}
+	if runtime.GOOS != "windows" {
+		alias := filepath.Join(project, "service-alias")
+		if linkErr := os.Symlink(local.root.Name(), alias); linkErr != nil {
+			t.Fatal(linkErr)
+		}
+		if _, _, aliasErr := readSavedRegistration(alias); clikit.ExitCode(aliasErr) != clikit.ExitConfig {
+			t.Fatalf("readSavedRegistration accepted symlink dir: %v", aliasErr)
+		}
+	}
+
+	// Strict decoding must reject null, non-boolean, duplicate, and unknown fields.
+	for name, body := range map[string]string{
+		"null no_files":        `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":null}`,
+		"string no_files":      `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":"true"}`,
+		"number no_files":      `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":1}`,
+		"object no_files":      `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":{}}`,
+		"array no_files":       `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":[]}`,
+		"duplicate no_files":   `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":false,"no_files":true}`,
+		"unknown field":        `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"files_enabled":true}`,
+		"case mismatch toggle": `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"NO_FILES":false}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if writeErr := store.WriteAtomicPrivate(local.root, registrationFile, []byte(body)); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			if _, _, readErr := local.read(); clikit.ExitCode(readErr) != clikit.ExitConfig {
+				t.Fatalf("read() accepted invalid registration %s: %v", name, readErr)
+			}
+		})
+	}
+
+	// Legacy no_files: false and omitted no_files both remain compatible and rewrite clean on update.
 	machine := machineCredential(t)
 	local.load = func(vault.Target, context.Context) (string, error) { return machine, nil }
-	lastRoot := "unset"
+	var lastRoot string
 	local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
 		if server, _, root := cmd.Pairing(); server != "" {
 			lastRoot = root
 		}
 		return nil
 	}
-
-	omitted, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector})
-	if err != nil || omitted.noFiles || omitted.noFilesSet {
-		t.Fatalf("parsePairing without --no-files = (%+v, %v)", omitted, err)
+	for name, body := range map[string]string{
+		"legacy false": `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":false}`,
+		"missing key":  `{"server":"https://api.example","connector":"https://connector.example","workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if writeErr := store.WriteAtomicPrivate(local.root, registrationFile, []byte(body)); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			got, ok, readErr := local.read()
+			if readErr != nil || !ok || got.legacyNoFilesDisabled {
+				t.Fatalf("read(%s) = (%+v, %t, %v), want active compatible registration", name, got, ok, readErr)
+			}
+			var out bytes.Buffer
+			if setupErr := local.setup(ctx, pairing{server: r.Server, connector: r.Connector}, nil, &out, &out); setupErr != nil || lastRoot != project {
+				t.Fatalf("setup reuse(%s) = (err=%v root=%q), want nil and %q", name, setupErr, lastRoot, project)
+			}
+			if strings.Contains(out.String(), "File tools") {
+				t.Fatalf("normal details output still showed File tools toggle: %q", out.String())
+			}
+			for _, action := range []string{registerCommand, "start", "restart"} {
+				if resumeErr := local.resume(ctx, action, "", io.Discard); resumeErr != nil || lastRoot != project {
+					t.Fatalf("resume(%s, %s) = (err=%v root=%q)", name, action, resumeErr, lastRoot)
+				}
+			}
+			if moveErr := local.resume(ctx, registerCommand, otherProject, io.Discard); moveErr != nil || lastRoot != otherProject {
+				t.Fatalf("workdir move(%s) = (err=%v root=%q)", name, moveErr, lastRoot)
+			}
+			updatedRaw, rawReadErr := local.root.ReadFile(registrationFile)
+			if rawReadErr != nil || bytes.Contains(updatedRaw, []byte("no_files")) {
+				t.Fatalf("updated registration still contained no_files: err=%v body=%q", rawReadErr, updatedRaw)
+			}
+		})
 	}
+
+	// Regular write() must never wash a legacy disabled registration.
+	legacy := r
+	legacy.legacyNoFilesDisabled = true
+	if writeErr := local.write(legacy); clikit.ExitCode(writeErr) != clikit.ExitConfig {
+		t.Fatalf("write() allowed washing legacy no_files registration: %v", writeErr)
+	}
+}
+
+func jsonQuote(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestLegacyNoFilesRegistrationRefusedAcrossActivationPathsAndAllowsSafeExit(t *testing.T) {
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	project := filepath.Join(base, "project")
+	otherProject := filepath.Join(base, "other-project")
+	for _, dir := range []string{home, project, otherProject} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	local, serviceDir, _ := openHomeInstallation(t, home)
+	ctx := t.Context()
+
+	svc := &fakePairingServer{}
+	srv := enrollmentServer(t, svc, false)
+	const connector = "https://connector.example"
+
+	var credFile string
+	var origCred []byte
+	machine := machineCredential(t)
+	if usesCredentialFile() {
+		target, targetErr := vault.NewTarget(connector, testWorkspace)
+		if targetErr != nil {
+			t.Fatal(targetErr)
+		}
+		if storeErr := target.Store(ctx, machine); storeErr != nil {
+			t.Fatal(storeErr)
+		}
+		credDir, dirErr := vault.FileDirectory()
+		if dirErr != nil {
+			t.Fatal(dirErr)
+		}
+		entries, listErr := os.ReadDir(credDir)
+		if listErr != nil || len(entries) != 1 {
+			t.Fatalf("expected 1 credential file in %q, got %v %v", credDir, entries, listErr)
+		}
+		credFile = filepath.Join(credDir, entries[0].Name())
+		var readCredErr error
+		origCred, readCredErr = os.ReadFile(credFile)
+		if readCredErr != nil {
+			t.Fatal(readCredErr)
+		}
+	}
+
+	legacyJSON := []byte(`{"server":` + jsonQuote(t, srv.URL) + `,"connector":` + jsonQuote(t, connector) + `,"workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":true}`)
+	if err := store.WriteAtomicPrivate(local.root, registrationFile, legacyJSON); err != nil {
+		t.Fatal(err)
+	}
+
+	loadCalls := 0
+	saveCalls := 0
+	manageCalls := 0
+	local.save = func(vault.Target, context.Context, string) error {
+		saveCalls++
+		return errors.New("unexpected credential write")
+	}
+	local.load = func(vault.Target, context.Context) (string, error) {
+		loadCalls++
+		return "", errors.New("unexpected credential read")
+	}
+	local.manage = func(service.Command, context.Context, string, io.Writer) error {
+		manageCalls++
+		return errors.New("unexpected service call")
+	}
+
+	assertUnchanged := func(t *testing.T) {
+		t.Helper()
+		rawAfter, readErr := local.root.ReadFile(registrationFile)
+		if readErr != nil || !bytes.Equal(rawAfter, legacyJSON) {
+			t.Fatalf("legacy registration mutated: err=%v got=%q want=%q", readErr, rawAfter, legacyJSON)
+		}
+		if credFile != "" {
+			credAfter, credErr := os.ReadFile(credFile)
+			if credErr != nil || !bytes.Equal(credAfter, origCred) {
+				t.Fatalf("credential file mutated: err=%v", credErr)
+			}
+		}
+		if _, statErr := os.Lstat(filepath.Join(serviceDir, selfupdate.InstallationFile)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("legacy refusal wrote installation metadata: %v", statErr)
+		}
+		if svc.calls.Load() != 0 || loadCalls != 0 || saveCalls != 0 || manageCalls != 0 {
+			t.Fatalf("unexpected side effects: redeem=%d load=%d save=%d manage=%d", svc.calls.Load(), loadCalls, saveCalls, manageCalls)
+		}
+	}
+
+	// Repeat setup must refuse before reading stdin or touching credentials/services.
+	rawCode := enrollmentToken(t)
+	input := credentialPipe(t, rawCode+"\n")
 	var out bytes.Buffer
-	if setupErr := local.setup(ctx, omitted, nil, &out, &out); setupErr != nil {
-		t.Fatalf("repeat setup without --no-files failed: %v", setupErr)
+	setupErr := local.setup(ctx, pairing{server: srv.URL, connector: connector}, input, &out, &out)
+	if clikit.ExitCode(setupErr) != clikit.ExitConfig {
+		t.Fatalf("setup reuse on legacy no_files = %v, want config error", setupErr)
 	}
-	if lastRoot != "" || svc.calls.Load() != 0 {
-		t.Fatalf("repeat setup escalated file access or redeemed code: root=%q calls=%d", lastRoot, svc.calls.Load())
+	unread, readErr := io.ReadAll(input)
+	if readErr != nil || string(unread) != rawCode+"\n" {
+		t.Fatalf("setup reuse consumed enrollment code: err=%v", readErr)
 	}
-	if got, ok, readErr := local.read(); readErr != nil || !ok || !got.NoFiles {
-		t.Fatalf("repeat setup did not preserve NoFiles=true: %+v ok=%t err=%v", got, ok, readErr)
+	combined := out.String() + setupErr.Error() + hintOf(setupErr)
+	for _, want := range []string{"daemon unregister", "unpair", testWorkspace} {
+		if !strings.Contains(combined, want) {
+			t.Fatalf("missing recovery guidance %q in %q", want, combined)
+		}
+	}
+	assertNoSecretOrKeychainText(t, combined, rawCode, machine)
+	assertUnchanged(t)
+
+	// register, workdir rebind, start, and restart must all refuse at preflight.
+	for _, args := range [][]string{
+		{registerCommand},
+		{registerCommand, "--workdir", otherProject},
+		{"start"},
+		{"restart"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := local.resumeInstallation(ctx, args, &stdout, &stderr)
+		if code != clikit.ExitConfig {
+			t.Fatalf("resumeInstallation(%v) = (code=%d stderr=%q), want ExitConfig", args, code, stderr.String())
+		}
+		for _, want := range []string{"daemon unregister", "unpair"} {
+			if !strings.Contains(stderr.String(), want) {
+				t.Fatalf("resumeInstallation(%v) missing %q in stderr: %q", args, want, stderr.String())
+			}
+		}
+		assertNoSecretOrKeychainText(t, stdout.String()+stderr.String(), rawCode, machine)
+		assertUnchanged(t)
 	}
 
-	explicitFalse, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector, "--no-files=false"})
-	if err != nil || explicitFalse.noFiles || !explicitFalse.noFilesSet {
-		t.Fatalf("parsePairing with --no-files=false = (%+v, %v)", explicitFalse, err)
+	// Safe exit: describe (used by daemon status) and unpair must remain usable.
+	var statusOut bytes.Buffer
+	local.describe(&statusOut)
+	if strings.Contains(statusOut.String(), "File tools") || !strings.Contains(statusOut.String(), "daemon unregister") {
+		t.Fatalf("unexpected describe output for legacy registration: %q", statusOut.String())
 	}
-	if setupErr := local.setup(ctx, explicitFalse, nil, io.Discard, io.Discard); clikit.ExitCode(setupErr) != clikit.ExitConfig {
-		t.Fatalf("explicit --no-files=false against NoFiles=true = %v, want config error", setupErr)
+	assertNoSecretOrKeychainText(t, statusOut.String(), rawCode, machine)
+
+	local.manage = func(service.Command, context.Context, string, io.Writer) error {
+		return errors.New("service exists")
+	}
+	if err := local.unpair(ctx, pairing{connector: connector, workspace: testWorkspace}); err == nil {
+		t.Fatal("unpair succeeded while service was still registered")
+	}
+	local.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
+	if err := local.unpair(ctx, pairing{connector: connector, workspace: testWorkspace}); err != nil {
+		t.Fatalf("unpair failed on legacy no_files registration: %v", err)
+	}
+	if _, exists, postErr := local.read(); postErr != nil || exists {
+		t.Fatalf("legacy registration remained after unpair: exists=%t err=%v", exists, postErr)
 	}
 
-	explicitTrue, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector, "--no-files"})
-	if err != nil || !explicitTrue.noFiles || !explicitTrue.noFilesSet {
-		t.Fatalf("parsePairing with --no-files = (%+v, %v)", explicitTrue, err)
+	// Pending legacy no_files registration refuses activation and clears via --pending unpair.
+	pendingJSON := []byte(`{"server":` + jsonQuote(t, srv.URL) + `,"connector":` + jsonQuote(t, connector) + `,"workspace_id":"","workdir":` + jsonQuote(t, project) + `,"no_files":true}`)
+	if err := store.WriteAtomicPrivate(local.root, registrationFile, pendingJSON); err != nil {
+		t.Fatal(err)
 	}
-	lastRoot = "unset"
-	if setupErr := local.setup(ctx, explicitTrue, nil, io.Discard, io.Discard); setupErr != nil || lastRoot != "" {
-		t.Fatalf("explicit --no-files against NoFiles=true = (err=%v root=%q), want nil and empty root", setupErr, lastRoot)
+	pendingInput := credentialPipe(t, rawCode+"\n")
+	if pendingErr := local.setup(ctx, pairing{server: srv.URL, connector: connector}, pendingInput, io.Discard, io.Discard); clikit.ExitCode(pendingErr) != clikit.ExitConfig {
+		t.Fatalf("pending legacy setup = %v, want config error", pendingErr)
 	}
-
-	r.NoFiles = false
-	if writeErr := local.write(r); writeErr != nil {
-		t.Fatal(writeErr)
+	if pendingUnread, pErr := io.ReadAll(pendingInput); pErr != nil || string(pendingUnread) != rawCode+"\n" {
+		t.Fatalf("pending legacy setup consumed code: err=%v", pErr)
 	}
-	if setupErr := local.setup(ctx, explicitTrue, nil, io.Discard, io.Discard); clikit.ExitCode(setupErr) != clikit.ExitConfig {
-		t.Fatalf("explicit --no-files against NoFiles=false = %v, want config error", setupErr)
+	for _, args := range [][]string{{registerCommand}, {"start"}, {"restart"}} {
+		if code := local.resumeInstallation(ctx, args, io.Discard, io.Discard); code != clikit.ExitConfig {
+			t.Fatalf("pending legacy resumeInstallation(%v) = %d, want ExitConfig", args, code)
+		}
+	}
+	if err := local.unpair(ctx, pairing{connector: connector, pending: true}); err != nil {
+		t.Fatalf("pending legacy unpair failed: %v", err)
+	}
+	if _, exists, postErr := local.read(); postErr != nil || exists {
+		t.Fatalf("pending legacy registration remained after unpair: exists=%t err=%v", exists, postErr)
 	}
 }
 

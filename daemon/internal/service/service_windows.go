@@ -37,7 +37,7 @@ func (cmd Command) run(ctx context.Context, launcher string, stdout io.Writer) e
 }
 
 func (cmd Command) logonTask(launcher string) (*scheduledTask, error) {
-	if !validPath(launcher) || filepath.Base(launcher) != "memoh.exe" || !trustedpath.TrustedFile(launcher, true) {
+	if !validLauncher(launcher) {
 		return nil, errors.New("use the installed native executable as the signed-in user without elevation")
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -62,7 +62,10 @@ func (cmd Command) configureTask(task *scheduledTask) (*scheduledTask, error) {
 	if err != nil {
 		return nil, errTask
 	}
-	r, ok := cmd.forTask(filepath.Join(base, "memohd"))
+	r, ok := cmd.validatedForAction(cmd.action)
+	if ok {
+		r, ok = r.forTask(filepath.Join(base, "memohd"))
+	}
 	if !ok || !separate(filepath.Dir(launcher), r.stateDir) || !trustedpath.ServicePathAllowed(launcher, r.workdir, r.fileRoot) {
 		return nil, errors.New("expected a trusted server and a safe absolute local working directory")
 	}

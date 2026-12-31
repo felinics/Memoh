@@ -99,17 +99,35 @@ func TestWindowsStatusOnlyReportsState(t *testing.T) {
 }
 
 func TestWindowsRegistrationRejectsSecretsAndAmbiguousPaths(t *testing.T) {
-	args := []string{"--server=https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, projectDir}
+	legacyArgs := []string{"--server=https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, projectDir}
+	if _, ok := taskRegistration(legacyArgs, stateDir); ok {
+		t.Fatal("active taskRegistration accepted missing file root")
+	}
+	legacy, ok := installedTaskRegistration(legacyArgs, stateDir)
+	if !ok || legacy.fileRoot != "" || !slices.Equal(legacy.flags(), []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, projectDir, stateFlag, stateDir}) {
+		t.Fatalf("unexpected legacy stored flags: ok=%t fileRoot=%q flags=%v", ok, legacy.fileRoot, legacy.flags())
+	}
+	parentRoot := append(slices.Clone(legacyArgs), fileRootFlag, `C:\Projects`, stateFlag, `D:\State`)
+	if _, ok = taskRegistration(parentRoot, stateDir); ok {
+		t.Fatal("active taskRegistration accepted mismatched parent file root")
+	}
+	legacyParent, ok := installedTaskRegistration(parentRoot, stateDir)
+	if !ok || legacyParent.fileRoot != `C:\Projects` || legacyParent.stateDir != `D:\State` {
+		t.Fatal("legacy installedTaskRegistration lost explicit state or parent file root")
+	}
+
+	args := append(slices.Clone(legacyArgs), fileRootFlag, projectDir)
 	r, ok := taskRegistration(args, stateDir)
-	if !ok || !slices.Equal(r.flags(), []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, projectDir, stateFlag, stateDir}) {
+	if !ok || !slices.Equal(r.flags(), []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, projectDir, fileRootFlag, projectDir, stateFlag, stateDir}) {
 		t.Fatalf("unexpected stored flags: %v", r.flags())
 	}
-	custom := append(slices.Clone(args), fileRootFlag, `C:\Projects`, stateFlag, `D:\State`)
+	custom := append(slices.Clone(args), stateFlag, `D:\State`)
 	r, ok = taskRegistration(custom, stateDir)
-	if !ok || r.fileRoot != `C:\Projects` || r.stateDir != `D:\State` {
+	if !ok || r.fileRoot != projectDir || r.stateDir != `D:\State` {
 		t.Fatal("lost explicit state or file root")
 	}
-	if _, ok = taskRegistration(append(slices.Clone(args[:4]), `C:\Projects\amc_enr_tools\jwt_tools`), stateDir); !ok {
+	ordinary := `C:\Projects\amc_enr_tools\jwt_tools`
+	if _, ok = taskRegistration(append(slices.Clone(legacyArgs[:4]), ordinary, fileRootFlag, ordinary), stateDir); !ok {
 		t.Fatal("rejected ordinary project name")
 	}
 	for _, tail := range [][]string{
@@ -124,11 +142,20 @@ func TestWindowsRegistrationRejectsSecretsAndAmbiguousPaths(t *testing.T) {
 		{stateFlag, ""},
 		{stateFlag, projectDir + `\state`},
 		{stateFlag, `c:\projects`},
-		{fileRootFlag, `C:\Project`},
-		{fileRootFlag, `C:\Projects`, stateFlag, `C:\Projects\sibling`},
 	} {
 		if _, ok = taskRegistration(append(slices.Clone(args), tail...), stateDir); ok {
 			t.Fatalf("accepted invalid service flags: %q", tail)
+		}
+	}
+	for _, tail := range [][]string{
+		{fileRootFlag, `C:\Project`},
+		{fileRootFlag, `C:\Projects`, stateFlag, `C:\Projects\sibling`},
+	} {
+		if _, ok = taskRegistration(append(slices.Clone(legacyArgs), tail...), stateDir); ok {
+			t.Fatalf("accepted invalid file-root flags: %q", tail)
+		}
+		if _, ok = installedTaskRegistration(append(slices.Clone(legacyArgs), tail...), stateDir); ok {
+			t.Fatalf("installedTaskRegistration accepted invalid file-root flags: %q", tail)
 		}
 	}
 	for _, bad := range []string{
@@ -136,7 +163,7 @@ func TestWindowsRegistrationRejectsSecretsAndAmbiguousPaths(t *testing.T) {
 		`C:\temp\NUL.txt`, `C:\temp\con`, `C:\COM1`, `C:\app:stream`, `C:\short~1`, `\\server\share`, `\\?\C:\path`,
 		`C:\%USERPROFILE%`, `C:\a" --token`, `D:\mc_enr_secret`, `C:\mc_wk_secret`, "C:\\bad\nnext",
 	} {
-		if _, ok = taskRegistration(append(slices.Clone(args[:4]), bad), stateDir); ok {
+		if _, ok = taskRegistration(append(slices.Clone(legacyArgs[:4]), bad, fileRootFlag, bad), stateDir); ok {
 			t.Fatalf("accepted unsafe path %q", bad)
 		}
 	}
@@ -145,7 +172,7 @@ func TestWindowsRegistrationRejectsSecretsAndAmbiguousPaths(t *testing.T) {
 			t.Fatalf("accepted unsafe origin %q", bad)
 		}
 	}
-	for _, omitted := range [][]string{args[1:], args[:3], {args[0], workdirFlag, projectDir}, {args[0], workspaceFlag, "wks_invalid", workdirFlag, projectDir}} {
+	for _, omitted := range [][]string{args[1:], args[:3], {args[0], workdirFlag, projectDir, fileRootFlag, projectDir}, {args[0], workspaceFlag, "wks_invalid", workdirFlag, projectDir, fileRootFlag, projectDir}} {
 		if _, ok = taskRegistration(omitted, stateDir); ok {
 			t.Fatal("accepted incomplete service registration")
 		}
@@ -169,22 +196,35 @@ func TestWindowsRegistrationAllowsHomeState(t *testing.T) {
 	}
 	t.Setenv("USERPROFILE", home)
 
-	args := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home}
+	legacyArgs := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home}
+	if _, ok := taskRegistration(legacyArgs, appData); ok {
+		t.Fatal("active taskRegistration accepted home registration without file root")
+	}
+	legacy, ok := installedTaskRegistration(legacyArgs, appData)
+	wantLegacy := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home, stateFlag, appData}
+	if !ok || legacy.fileRoot != "" || !slices.Equal(legacy.flags(), wantLegacy) {
+		t.Fatalf("unexpected legacy home flags: ok=%v flags=%v", ok, legacy.flags())
+	}
+
+	args := append(slices.Clone(legacyArgs), fileRootFlag, home)
 	r, ok := taskRegistration(args, appData)
-	want := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home, stateFlag, appData}
+	want := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home, fileRootFlag, home, stateFlag, appData}
 	if !ok || !slices.Equal(r.flags(), want) {
 		t.Fatalf("unexpected default home flags: ok=%v flags=%v", ok, r.flags())
 	}
 	if r, ok = taskRegistration(args, futureState); !ok || r.stateDir != futureState {
 		t.Fatalf("rejected future state dir inside home: ok=%v state=%q", ok, r.stateDir)
 	}
-	withRoot := append(slices.Clone(args), fileRootFlag, home, stateFlag, appData)
-	if r, ok = taskRegistration(withRoot, futureState); !ok || r.fileRoot != home || r.stateDir != appData {
+	withState := append(slices.Clone(args), stateFlag, appData)
+	if r, ok = taskRegistration(withState, futureState); !ok || r.fileRoot != home || r.stateDir != appData {
 		t.Fatalf("rejected explicit home file root and state: ok=%v root=%q state=%q", ok, r.fileRoot, r.stateDir)
 	}
 	repoInsideHome := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, filepath.Join(home, "repo"), fileRootFlag, home, stateFlag, appData}
-	if _, ok = taskRegistration(repoInsideHome, futureState); !ok {
-		t.Fatal("rejected repo workdir inside home file root with home state")
+	if _, ok = taskRegistration(repoInsideHome, futureState); ok {
+		t.Fatal("active taskRegistration accepted mismatched workdir and file root")
+	}
+	if _, ok = installedTaskRegistration(repoInsideHome, futureState); !ok {
+		t.Fatal("legacy installedTaskRegistration rejected repo workdir inside home file root with home state")
 	}
 	if _, ok = taskRegistration(append(slices.Clone(args), stateFlag, otherState), futureState); !ok {
 		t.Fatal("rejected separate state dir with home workdir")
@@ -192,12 +232,12 @@ func TestWindowsRegistrationAllowsHomeState(t *testing.T) {
 
 	volumeRoot := filepath.VolumeName(home) + `\`
 	for _, bad := range [][]string{
-		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, volumeRoot, stateFlag, otherState},
+		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, volumeRoot, fileRootFlag, volumeRoot, stateFlag, otherState},
 		append(slices.Clone(args), stateFlag, home),
 		append(slices.Clone(args), stateFlag, strings.ToLower(home)),
 		append(slices.Clone(args), stateFlag, filepath.Dir(home)),
-		append(slices.Clone(args), fileRootFlag, nonHome, stateFlag, appData),
-		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, nonHome, stateFlag, filepath.Join(nonHome, "state")},
+		append(slices.Clone(legacyArgs), fileRootFlag, nonHome, stateFlag, appData),
+		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, nonHome, fileRootFlag, nonHome, stateFlag, filepath.Join(nonHome, "state")},
 	} {
 		if _, ok = taskRegistration(bad, futureState); ok {
 			t.Fatalf("accepted invalid home registration: %q", bad)

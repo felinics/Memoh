@@ -38,7 +38,8 @@ var ErrLocalUpdateDrain = errors.New("daemon: draining for scheduled local updat
 type Config struct {
 	// WorkDir sets the default command directory independently of file access.
 	WorkDir string
-	// FileRoot opts in to scoped file operations. When enabled, WorkDir must be inside it.
+	// FileRoot pins the directory exposed to scoped file operations. It is
+	// required; when WorkDir is also set, WorkDir must remain inside FileRoot.
 	FileRoot string
 	// ProfilePath keeps the daemon configuration inaccessible through file
 	// operations; it does not need to live physically outside the home directory.
@@ -66,12 +67,14 @@ type Config struct {
 	AnswerTimeout time.Duration
 	// DrainSignal requests a local idle drain for periodic updates when closed.
 	DrainSignal <-chan struct{}
+	// OnLocalReady runs once after the local project root and private boundaries
+	// are pinned, before any server identity check or link handshake.
+	OnLocalReady func()
 }
 
 // Daemon supervises in-memory terminal executions for one daemon boot.
 type Daemon struct {
 	files      *filesystem.Files
-	initialDir os.FileInfo
 	cfg        Config
 	log        *slog.Logger
 	mgr        *execution.Manager
@@ -109,9 +112,9 @@ func New(cfg Config) *Daemon {
 	return d
 }
 
-// Run verifies the directory binding with the server, opens the configured
-// working directory and optional file root, then connects and serves commands
-// until ctx ends or a terminal error occurs.
+// Run pins the configured project root and private boundaries, notifies
+// OnLocalReady, verifies the directory binding with the server, and then
+// connects and serves commands until ctx ends or a terminal error occurs.
 //
 // A required upgrade stops dispatch and drains running executions without
 // signaling them before returning *clientversion.RequiredError. Revocation and takeover
@@ -125,17 +128,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.log.ErrorContext(ctx, "execution failed", slog.String("execution_id", executionID), slog.Any("error", err))
 		},
 	})
+	defer func() {
+		if d.files != nil {
+			_ = d.files.Close()
+			d.files = nil
+		}
+	}()
 	defer d.mgr.Close(ctx)
 	defer d.acpMgr.CloseAll()
-	if err := d.confirmIdentity(ctx); err != nil {
-		return err
-	}
 	if err := d.openProject(); err != nil {
 		return err
 	}
 	d.acpMgr.SetWorkDir(d.cfg.WorkDir)
-	if d.files != nil {
-		defer func() { _ = d.files.Close() }()
+	if d.cfg.OnLocalReady != nil {
+		d.cfg.OnLocalReady()
+	}
+	if err := d.confirmIdentity(ctx); err != nil {
+		return err
 	}
 
 	sweepCtx, stopSweep := context.WithCancel(ctx)
@@ -185,28 +194,26 @@ func (d *Daemon) sendFinalEvent(ctx context.Context, ev upstream.Event) {
 }
 
 func (d *Daemon) openProject() error {
+	if d.cfg.FileRoot == "" {
+		return errors.New("daemon: no project root configured")
+	}
 	if d.cfg.WorkDir != "" {
 		path, err := filesystem.WorkingDirectory(d.cfg.WorkDir)
 		if err != nil {
 			return fmt.Errorf("daemon: open working directory: %w", err)
 		}
 		d.cfg.WorkDir = path
-		d.initialDir, err = os.Stat(path)
-		if err != nil {
-			return err
-		}
 	}
-	if d.cfg.FileRoot != "" {
-		files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.PrivateDirs...)
-		if err != nil {
-			return fmt.Errorf("daemon: open project root: %w", err)
-		}
-		d.cfg.WorkDir, err = files.Base()
-		if err != nil {
-			return errors.Join(err, files.Close())
-		}
-		d.files = files
+	files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.PrivateDirs...)
+	if err != nil {
+		return fmt.Errorf("daemon: open project root: %w", err)
 	}
+	base, err := files.Base()
+	if err != nil {
+		return errors.Join(err, files.Close())
+	}
+	d.cfg.WorkDir = base
+	d.files = files
 	return nil
 }
 
@@ -482,15 +489,11 @@ func (d *Daemon) execute(ctx context.Context, cmd upstream.Command) upstream.Rep
 }
 
 func (d *Daemon) start(ctx context.Context, spec proc.Spec) (execution.Process, error) {
-	if d.files != nil {
-		if _, err := d.files.Base(); err != nil {
-			return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: err}
-		}
-	} else if d.initialDir != nil {
-		now, err := os.Stat(d.cfg.WorkDir)
-		if err != nil || !os.SameFile(d.initialDir, now) {
-			return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: os.ErrPermission}
-		}
+	if d.files == nil {
+		return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: os.ErrPermission}
+	}
+	if _, err := d.files.Base(); err != nil {
+		return nil, &proc.StartError{Reason: proc.ReasonPermissionDenied, Err: err}
 	}
 	return d.cfg.Start(ctx, spec)
 }

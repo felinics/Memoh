@@ -154,25 +154,26 @@ func serve(ctx context.Context, native string, cfg config, logger *slog.Logger, 
 		result = afterClose(result, st.Close())
 	}()
 	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
-	dialer.SupportsFiles = cfg.fileRoot != ""
 	dialer.OnReady = setupConfirmation(cfg)
 	var drainSignal <-chan struct{}
+	var onLocalReady func()
 	if updater != nil {
-		updater.recordStartupReceipt()
 		drainSignal = updater.drainChan()
+		onLocalReady = updater.recordStartupReceipt
 	}
 	err = daemon.New(daemon.Config{
-		WorkDir:     cfg.workdir,
-		FileRoot:    cfg.fileRoot,
-		ProfilePath: cfg.profilePath,
-		PrivateDirs: privateFileDirs(native, cfg, lookupEnv),
-		StateDir:    cfg.stateDir,
-		ServerURL:   cfg.server,
-		Store:       st,
-		Dialer:      dialer,
-		WorkspaceID: cfg.workspaceID,
-		Logger:      logger,
-		DrainSignal: drainSignal,
+		WorkDir:      cfg.workdir,
+		FileRoot:     cfg.fileRoot,
+		ProfilePath:  cfg.profilePath,
+		PrivateDirs:  privateFileDirs(native, cfg, lookupEnv),
+		StateDir:     cfg.stateDir,
+		ServerURL:    cfg.server,
+		Store:        st,
+		Dialer:       dialer,
+		WorkspaceID:  cfg.workspaceID,
+		Logger:       logger,
+		DrainSignal:  drainSignal,
+		OnLocalReady: onLocalReady,
 	}).Run(ctx)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil

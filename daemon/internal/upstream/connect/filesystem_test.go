@@ -59,7 +59,6 @@ func serveProject(t *testing.T, srv *testLinkServer, dir string) *fileWire {
 		t.Fatal(err)
 	}
 	d := srv.NewDialer()
-	d.SupportsFiles = true
 	w := &fileWire{Dialer: d, srv: srv}
 	run := daemon.New(daemon.Config{
 		WorkspaceID: srv.WorkspaceID, Store: st, FileRoot: dir,

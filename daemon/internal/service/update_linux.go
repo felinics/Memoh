@@ -90,6 +90,8 @@ func (d linuxUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Ins
 			return err
 		}
 		m.launcher = newNative
+	} else if _, err := m.readActive(); err != nil {
+		return err
 	}
 	if _, err := m.control(ctx, reload); err != nil {
 		return err
@@ -118,6 +120,18 @@ func (d linuxUpdateDriver) CleanupUpdater(ctx context.Context, txID string) erro
 	return nil
 }
 
+func (m manager) readActive() (registration, error) {
+	current, info, err := m.read()
+	if err != nil || info == nil {
+		return registration{}, errUnit
+	}
+	r, valid := parseUnit(current, m.launcher)
+	if !valid || !r.activeFileRoot() || !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
+		return registration{}, errUnit
+	}
+	return r, nil
+}
+
 func (m manager) replaceExecutable(ctx context.Context, newNative string) error {
 	if !validLauncher(newNative) {
 		return errUnit
@@ -127,7 +141,7 @@ func (m manager) replaceExecutable(ctx context.Context, newNative string) error 
 		return errUnit
 	}
 	r, valid := parseUnit(current, m.launcher)
-	if !valid || !r.systemdSafe(newNative) || !r.safeTarget(newNative, m.unit) {
+	if !valid || !r.activeFileRoot() || !r.systemdSafe(newNative) || !r.safeTarget(newNative, m.unit) {
 		return errUnit
 	}
 	if !m.unchanged(current, info) {

@@ -405,6 +405,8 @@ if [ -n "\${SCOPE}" ]; then
   set -- "$@" --scope "\${SCOPE}"
 fi
 
+cleanup
+trap - EXIT HUP INT TERM
 exec "\${TARGET_BIN}" "$@"
 `;
 }

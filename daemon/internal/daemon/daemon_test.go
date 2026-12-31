@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -40,13 +41,22 @@ type runningDaemon struct {
 	stopOnce sync.Once
 }
 
+type spyDialer struct {
+	identify func(context.Context) (upstream.Identity, error)
+	dial     func(context.Context, string) (upstream.Conn, error)
+	idCalls  atomic.Int32
+	dCalls   atomic.Int32
+}
+
 type daemonOptions struct {
 	workDir       string
+	fileRoot      string
 	serverURL     string
 	start         execution.StartFunc
 	dialer        upstream.Dialer
 	workspaceID   string
 	answerTimeout time.Duration
+	onLocalReady  func()
 }
 
 type dialFunc func(ctx context.Context, instanceID string) (upstream.Conn, error)
@@ -80,9 +90,14 @@ func startDaemon(t *testing.T, srv *upstreamtest.Server, dir string, opts daemon
 	if wsID == "" {
 		wsID = upstreamtest.DefaultIdentity.WorkspaceID
 	}
+	fileRoot := opts.fileRoot
+	if fileRoot == "" {
+		fileRoot = t.TempDir()
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	d := daemon.New(daemon.Config{
 		WorkDir:       opts.workDir,
+		FileRoot:      fileRoot,
 		StateDir:      dir,
 		ServerURL:     opts.serverURL,
 		Store:         st,
@@ -91,6 +106,7 @@ func startDaemon(t *testing.T, srv *upstreamtest.Server, dir string, opts daemon
 		Start:         opts.start,
 		RedialDelay:   20 * time.Millisecond,
 		AnswerTimeout: opts.answerTimeout,
+		OnLocalReady:  opts.onLocalReady,
 	})
 	done := make(chan struct{})
 	r := &runningDaemon{t: t, dir: dir, st: st, cancel: cancel, done: done}
@@ -122,6 +138,7 @@ func runOnce(t *testing.T, srv *upstreamtest.Server, dir, wsID string) error {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	return daemon.New(daemon.Config{
+		FileRoot:    t.TempDir(),
 		StateDir:    dir,
 		Store:       st,
 		Dialer:      srv,
@@ -475,4 +492,203 @@ func TestRevokedOrSupersededMidRunKillsLiveTerminals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (s *spyDialer) Identify(ctx context.Context) (upstream.Identity, error) {
+	s.idCalls.Add(1)
+	if s.identify != nil {
+		return s.identify(ctx)
+	}
+	return upstreamtest.DefaultIdentity, nil
+}
+
+func (s *spyDialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, error) {
+	s.dCalls.Add(1)
+	if s.dial != nil {
+		return s.dial(ctx, instanceID)
+	}
+	return nil, upstream.ErrClosed
+}
+
+func TestRunRequiresValidFileRootBeforeLocalReadyOrUpstream(t *testing.T) {
+	t.Parallel()
+	regularFile := filepath.Join(t.TempDir(), "not-a-dir")
+	writeFile(t, regularFile, "x", 0o600)
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+
+	for _, tc := range []struct {
+		name     string
+		fileRoot func(stateDir string) string
+		workDir  string
+	}{
+		{name: "empty file root", fileRoot: func(string) string { return "" }},
+		{name: "missing file root", fileRoot: func(string) string { return filepath.Join(t.TempDir(), "missing") }},
+		{name: "regular file", fileRoot: func(string) string { return regularFile }},
+		{name: "overlapping state dir", fileRoot: func(stateDir string) string { return stateDir }},
+		{name: "workdir outside file root", fileRoot: func(string) string { return projectA }, workDir: projectB},
+		{name: "system root", fileRoot: func(string) string { return "/" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			st, err := store.Open(stateDir, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = st.Close() }()
+
+			dialer := &spyDialer{}
+			var localReadyCalls atomic.Int32
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			err = daemon.New(daemon.Config{
+				WorkDir:      tc.workDir,
+				FileRoot:     tc.fileRoot(stateDir),
+				StateDir:     stateDir,
+				Store:        st,
+				Dialer:       dialer,
+				WorkspaceID:  upstreamtest.DefaultIdentity.WorkspaceID,
+				RedialDelay:  20 * time.Millisecond,
+				OnLocalReady: func() { localReadyCalls.Add(1) },
+			}).Run(ctx)
+			if err == nil {
+				t.Fatal("Run succeeded without a valid file root")
+			}
+			if localReadyCalls.Load() != 0 {
+				t.Fatalf("OnLocalReady called %d times, want 0", localReadyCalls.Load())
+			}
+			if dialer.idCalls.Load() != 0 || dialer.dCalls.Load() != 0 {
+				t.Fatalf("upstream called before valid file root: identify=%d dial=%d", dialer.idCalls.Load(), dialer.dCalls.Load())
+			}
+			if _, bound := st.Identity(); bound {
+				t.Fatal("state directory bound despite invalid file root")
+			}
+		})
+	}
+}
+
+func TestRunTriggersOnLocalReadyAfterOpenProjectAndBeforeIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ordering", func(t *testing.T) {
+		srv := upstreamtest.NewServer(firstSeq)
+		var (
+			mu     sync.Mutex
+			events []string
+		)
+		record := func(event string) {
+			mu.Lock()
+			events = append(events, event)
+			mu.Unlock()
+		}
+		dialer := &spyDialer{
+			identify: func(ctx context.Context) (upstream.Identity, error) {
+				record("identify")
+				return srv.Identify(ctx)
+			},
+			dial: func(ctx context.Context, instanceID string) (upstream.Conn, error) {
+				record("dial")
+				return srv.Dial(ctx, instanceID)
+			},
+		}
+		r := startDaemon(t, srv, t.TempDir(), daemonOptions{
+			dialer: dialer,
+			onLocalReady: func() {
+				record("local_ready")
+			},
+		})
+		_ = srv.WaitConn(t, 0, settleTimeout)
+		r.stop()
+
+		mu.Lock()
+		got := slices.Clone(events)
+		mu.Unlock()
+		wantPrefix := []string{"local_ready", "identify", "dial"}
+		if len(got) < len(wantPrefix) || !slices.Equal(got[:len(wantPrefix)], wantPrefix) {
+			t.Fatalf("startup order = %v, want prefix %v", got, wantPrefix)
+		}
+	})
+
+	t.Run("offline without network prerequisite", func(t *testing.T) {
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		st, err := store.Open(stateDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ready := make(chan struct{})
+		dialer := &spyDialer{
+			identify: func(ctx context.Context) (upstream.Identity, error) {
+				<-ctx.Done()
+				return upstream.Identity{}, ctx.Err()
+			},
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- daemon.New(daemon.Config{
+				FileRoot:    projectDir,
+				StateDir:    stateDir,
+				Store:       st,
+				Dialer:      dialer,
+				WorkspaceID: upstreamtest.DefaultIdentity.WorkspaceID,
+				RedialDelay: 20 * time.Millisecond,
+				OnLocalReady: func() {
+					close(ready)
+				},
+			}).Run(ctx)
+		}()
+		waitClosed(t, ready, "OnLocalReady while offline")
+		cancel()
+		select {
+		case runErr := <-done:
+			if !errors.Is(runErr, context.Canceled) {
+				t.Fatalf("Run = %v, want context.Canceled", runErr)
+			}
+		case <-time.After(settleTimeout):
+			t.Fatal("daemon did not exit after cancellation")
+		}
+		if err = os.RemoveAll(projectDir); err != nil {
+			t.Fatalf("project root handle remained held after Run exit: %v", err)
+		}
+	})
+
+	t.Run("identity failure releases project root", func(t *testing.T) {
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		st, err := store.Open(stateDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+
+		var localReadyCalls atomic.Int32
+		dialer := &spyDialer{
+			identify: func(context.Context) (upstream.Identity, error) {
+				return upstream.Identity{}, upstream.ErrRevoked
+			},
+		}
+		err = daemon.New(daemon.Config{
+			FileRoot:     projectDir,
+			StateDir:     stateDir,
+			Store:        st,
+			Dialer:       dialer,
+			WorkspaceID:  upstreamtest.DefaultIdentity.WorkspaceID,
+			RedialDelay:  20 * time.Millisecond,
+			OnLocalReady: func() { localReadyCalls.Add(1) },
+		}).Run(t.Context())
+		if !errors.Is(err, upstream.ErrRevoked) {
+			t.Fatalf("Run = %v, want ErrRevoked", err)
+		}
+		if localReadyCalls.Load() != 1 || dialer.idCalls.Load() != 1 || dialer.dCalls.Load() != 0 {
+			t.Fatalf("unexpected startup counts: localReady=%d identify=%d dial=%d", localReadyCalls.Load(), dialer.idCalls.Load(), dialer.dCalls.Load())
+		}
+		if err = os.RemoveAll(projectDir); err != nil {
+			t.Fatalf("project root handle remained held after identity failure: %v", err)
+		}
+	})
 }
