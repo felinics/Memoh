@@ -91,6 +91,10 @@ func (s *Service) resolveInstallTarget(ctx context.Context) (clientdist.InstallT
 		!clientdist.ValidateSHA256Hex(target.WindowsScriptSHA) {
 		return clientdist.InstallTarget{}, apperr.New(apperr.KindDependency, public.CodeStoreFailed, "client release metadata is invalid").WithRetryable(true)
 	}
+	if !clientdist.SupportsSessionOnlyEnrollment(target.Version) {
+		return clientdist.InstallTarget{}, apperr.New(apperr.KindPrecondition, public.CodeClientUpgradeRequired,
+			"publish a session-only Memoh CLI release (0.0.2-SNAPSHOT.11 or newer) before workspace enrollment")
+	}
 	target.BaseURL = normBase
 	target.POSIXScriptSHA = strings.ToLower(target.POSIXScriptSHA)
 	target.WindowsScriptSHA = strings.ToLower(target.WindowsScriptSHA)

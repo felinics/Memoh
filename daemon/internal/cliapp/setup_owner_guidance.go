@@ -84,7 +84,7 @@ func runPostSetupOwnerGuidance(
 	skip, eligible := evaluateSetupOwnerEligibility(outcome, deps.lookupEnv, deps.hasControllingTTY)
 	if !eligible {
 		if !skip.silent {
-			writeNotSignedInSummary(stdout, outcome.machineOnline, skip.reason, skip.recovery)
+			writeStandbyAwaitingBindSummary(stdout, outcome, skip.reason, skip.recovery)
 		}
 		return clikit.ExitOK
 	}
@@ -92,10 +92,10 @@ func runPostSetupOwnerGuidance(
 	provider, err := deps.providerFactory(ctx, outcome, deps.ipcWaitTimeout, deps.ipcPollInterval)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			writeNotSignedInSummary(stdout, outcome.machineOnline, memohcli.SetupOwnerReasonCanceled, setupLoginBindHint)
+			writeStandbyAwaitingBindSummary(stdout, outcome, memohcli.SetupOwnerReasonCanceled, setupLoginBindHint)
 			return exitCodeInterrupted
 		}
-		writeNotSignedInSummary(stdout, outcome.machineOnline, "owner daemon IPC unavailable", setupLoginBindHint)
+		writeStandbyAwaitingBindSummary(stdout, outcome, "owner daemon IPC unavailable", setupLoginBindHint)
 		return clikit.ExitOK
 	}
 
@@ -109,9 +109,6 @@ func executePinnedSetupOwnerGuidance(
 	stdout, stderr io.Writer,
 	deps setupOwnerGuidanceDeps,
 ) int {
-	watcher, _ := newNativeLinkAckWatcher(outcome.serviceDir, outcome.connector, outcome.workspaceID)
-	defer watcher.close()
-
 	confirmFn := func(prompt memohcli.SetupOwnerPrompt) (bool, error) {
 		cp, err := buildSetupOwnerPrompt(prompt)
 		if err != nil {
@@ -123,10 +120,13 @@ func executePinnedSetupOwnerGuidance(
 	res, guideErr := memohcli.RunSetupOwnerGuidance(ctx, memohcli.SetupOwnerOptions{
 		Provider: provider,
 		Target: memohcli.SetupOwnerTarget{
-			Server:      outcome.server,
-			Connector:   outcome.connector,
-			WorkspaceID: outcome.workspaceID,
-			TenantID:    outcome.tenantID,
+			Server:                     outcome.server,
+			Connector:                  outcome.connector,
+			WorkspaceID:                outcome.workspaceID,
+			TenantID:                   outcome.tenantID,
+			OwnerScope:                 scopeString(outcome.ownerScope),
+			ReplaceSessionWorkspaceID:  outcome.replaceSessionWorkspaceID,
+			ReplaceSessionCredentialID: outcome.replaceSessionCredentialID,
 		},
 		Confirm:           confirmFn,
 		HTTPClient:        deps.httpClientFactory(outcome.server),
@@ -136,7 +136,7 @@ func executePinnedSetupOwnerGuidance(
 		PollIntervalFloor: deps.pollIntervalFloor,
 	})
 
-	ackState, interrupted := finalizeNativeLinkConfirmation(ctx, outcome, provider, watcher, res, deps.nativeAckTimeout)
+	ackState, interrupted := finalizeNativeLinkConfirmation(ctx, outcome, provider, res, deps.nativeAckTimeout)
 	writeSetupOwnerSummary(stdout, outcome, res, ackState)
 	if interrupted || res.Interrupted || errors.Is(guideErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		return exitCodeInterrupted
@@ -148,50 +148,76 @@ func finalizeNativeLinkConfirmation(
 	ctx context.Context,
 	outcome setupMachineOutcome,
 	provider memohcliruntime.OwnerProvider,
-	watcher *nativeLinkAckWatcher,
 	res memohcli.SetupOwnerResult,
 	ackTimeout time.Duration,
 ) (uint8, bool) {
 	switch res.BindingStatus {
-	case memohcli.BindingStatusBound:
-		acked, waitErr := watcher.wait(ctx, res.CredentialID, ackTimeout)
-		if errors.Is(waitErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			return nativeAckReconnecting, true
-		}
-		return verifyPinnedBoundStatus(ctx, outcome, provider, res.CredentialID, acked), false
-	case memohcli.BindingStatusAlreadyBound:
-		return verifyPinnedBoundStatus(ctx, outcome, provider, res.CredentialID, outcome.machineOnline), false
+	case memohcli.BindingStatusBound, memohcli.BindingStatusAlreadyBound:
+		state, interrupted := waitForNativeWorkspaceReady(ctx, outcome, provider, res.CredentialID, ackTimeout)
+		return state, interrupted
 	default:
 		return nativeAckNotApplicable, false
 	}
 }
 
-func verifyPinnedBoundStatus(
+func waitForNativeWorkspaceReady(
 	ctx context.Context,
 	outcome setupMachineOutcome,
 	provider memohcliruntime.OwnerProvider,
 	credentialID string,
-	linkOnline bool,
-) uint8 {
+	ackTimeout time.Duration,
+) (uint8, bool) {
+	if state, done := probeNativeWorkspaceReady(ctx, outcome, provider, credentialID); done {
+		return state, false
+	}
+	if ackTimeout <= 0 {
+		return nativeAckReconnecting, false
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, ackTimeout)
+	defer cancel()
+	tick := time.NewTicker(nativeAckPollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nativeAckReconnecting, true
+		case <-waitCtx.Done():
+			state, _ := probeNativeWorkspaceReady(ctx, outcome, provider, credentialID)
+			return state, false
+		case <-tick.C:
+			if state, done := probeNativeWorkspaceReady(ctx, outcome, provider, credentialID); done {
+				return state, false
+			}
+		}
+	}
+}
+
+func probeNativeWorkspaceReady(
+	ctx context.Context,
+	outcome setupMachineOutcome,
+	provider memohcliruntime.OwnerProvider,
+	credentialID string,
+) (uint8, bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, defaultOwnerIPCProbeTimeout)
 	defer cancel()
 	st, err := provider.Status(probeCtx, owneripc.StatusRequest{})
 	if err != nil {
-		return nativeAckReconnecting
+		return nativeAckReconnecting, false
 	}
 	if st.Mode != owneripc.ModeActive {
-		return nativeAckSessionChanged
+		return nativeAckSessionChanged, true
 	}
-	if !localWorkspaceMatchesOutcome(st.LocalWorkspace, outcome) || !st.LocalWorkspace.Bound {
-		return nativeAckReconnecting
+	ws, wsErr := provider.WorkspaceStatus(probeCtx)
+	if wsErr != nil || !ws.Bound || strings.TrimSpace(ws.WorkspaceID) != strings.TrimSpace(outcome.workspaceID) {
+		return nativeAckReconnecting, false
 	}
-	if strings.TrimSpace(credentialID) != "" && strings.TrimSpace(st.LocalWorkspace.CredentialID) != strings.TrimSpace(credentialID) {
-		return nativeAckReconnecting
+	if strings.TrimSpace(credentialID) != "" && strings.TrimSpace(ws.CredentialID) != strings.TrimSpace(credentialID) {
+		return nativeAckReconnecting, false
 	}
-	if linkOnline {
-		return nativeAckConfirmed
+	if ws.Ready && ws.ConnectionGeneration > 0 {
+		return nativeAckConfirmed, true
 	}
-	return nativeAckReconnecting
+	return nativeAckReconnecting, false
 }
 
 func normalizeSetupOwnerGuidanceDeps(deps setupOwnerGuidanceDeps) setupOwnerGuidanceDeps {
@@ -229,9 +255,8 @@ func evaluateSetupOwnerEligibility(
 	hasTTY func() bool,
 ) (setupOwnerSkipDecision, bool) {
 	if outcome.wasForeground ||
-		outcome.wasResumeReplacement ||
-		!outcome.stagedCleanupComplete ||
-		outcome.ownerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER ||
+		(outcome.ownerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER &&
+			outcome.ownerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT) ||
 		strings.TrimSpace(outcome.tenantID) == "" ||
 		strings.TrimSpace(outcome.serviceDir) == "" {
 		return setupOwnerSkipDecision{silent: true}, false
@@ -386,38 +411,57 @@ func newSetupOwnerHTTPClient(serverOrigin string) *http.Client {
 }
 
 func buildSetupOwnerPrompt(p memohcli.SetupOwnerPrompt) (confirmationPrompt, error) {
-	var b strings.Builder
 	server := sanitizeConfirmationField(p.Server, confirmationUnknown)
 	workspaceID := sanitizeConfirmationField(p.WorkspaceID, confirmationUnknown)
 	tenantID := sanitizeConfirmationField(p.TenantID, confirmationUnknown)
+	isTeam := strings.EqualFold(strings.TrimSpace(p.OwnerScope), scopeTenantValue)
 	switch p.Kind {
 	case memohcli.PromptBindExisting:
-		userID := sanitizeConfirmationField(p.CurrentUserID, confirmationUnknown)
-		teamID := sanitizeConfirmationField(p.CurrentTeamID, tenantID)
-		b.WriteString("\nAn active personal session is already signed in on this machine:\n")
-		fmt.Fprintf(&b, "  Account:      %s\n", userID)
-		fmt.Fprintf(&b, "  Team:         %s\n", teamID)
-		fmt.Fprintf(&b, "  Server:       %s\n", server)
-		fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
-		b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
-		return confirmationPrompt{
-			Body:       b.String(),
-			Question:   "Bind this workspace to the current personal session?",
-			DefaultYes: false,
-		}, nil
+		return buildBindExistingPrompt(p, server, workspaceID, tenantID, isTeam), nil
 	case memohcli.PromptLoginAndBind:
-		b.WriteString("\nSign in with your personal account and bind this workspace?\n")
-		fmt.Fprintf(&b, "  Server:       %s\n", server)
-		fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
-		fmt.Fprintf(&b, "  Team:         %s\n", tenantID)
-		b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
-		return confirmationPrompt{
-			Body:       b.String(),
-			Question:   "Sign in and bind this workspace now?",
-			DefaultYes: true,
-		}, nil
+		return buildLoginAndBindPrompt(server, workspaceID, tenantID, isTeam), nil
 	default:
 		return confirmationPrompt{}, errors.New("unsupported setup owner confirmation prompt kind")
+	}
+}
+
+func buildBindExistingPrompt(p memohcli.SetupOwnerPrompt, server, workspaceID, tenantID string, isTeam bool) confirmationPrompt {
+	var b strings.Builder
+	userID := sanitizeConfirmationField(p.CurrentUserID, confirmationUnknown)
+	teamID := sanitizeConfirmationField(p.CurrentTeamID, tenantID)
+	b.WriteString("\nAn active personal session is already signed in on this machine:\n")
+	fmt.Fprintf(&b, "  Account:      %s\n", userID)
+	fmt.Fprintf(&b, "  Team:         %s\n", teamID)
+	fmt.Fprintf(&b, "  Server:       %s\n", server)
+	fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
+	if isTeam {
+		fmt.Fprintf(&b, "  Scope:        team (shared with active members of team %s; requires workspace:manage)\n", tenantID)
+	}
+	if strings.TrimSpace(p.ReplaceSessionWorkspaceID) != "" {
+		fmt.Fprintf(&b, "  Replaces:     active session binding on %s\n", sanitizeConfirmationField(p.ReplaceSessionWorkspaceID, confirmationUnknown))
+	}
+	b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
+	return confirmationPrompt{
+		Body:       b.String(),
+		Question:   "Bind this workspace to the current personal session?",
+		DefaultYes: false,
+	}
+}
+
+func buildLoginAndBindPrompt(server, workspaceID, tenantID string, isTeam bool) confirmationPrompt {
+	var b strings.Builder
+	b.WriteString("\nSign in with your personal account and bind this workspace?\n")
+	fmt.Fprintf(&b, "  Server:       %s\n", server)
+	fmt.Fprintf(&b, "  Workspace:    %s\n", workspaceID)
+	fmt.Fprintf(&b, "  Team:         %s\n", tenantID)
+	if isTeam {
+		fmt.Fprintf(&b, "  Scope:        team (shared with active members of team %s; requires workspace:manage)\n", tenantID)
+	}
+	b.WriteString("Note: Signing out of this device will disconnect this workspace.\n")
+	return confirmationPrompt{
+		Body:       b.String(),
+		Question:   "Sign in and bind this workspace now?",
+		DefaultYes: true,
 	}
 }
 
@@ -430,20 +474,8 @@ func writeSetupOwnerSummary(
 	if out == nil {
 		return
 	}
-	switch ackState {
-	case nativeAckConfirmed:
-		_, _ = fmt.Fprintln(out, "\nMachine: Online · Personal session: Signed in · Workspace: Bound")
-		_, _ = fmt.Fprintln(out, "You can now run 'memoh --help' in any terminal. Signing out of this device will disconnect this workspace.")
+	if writeAckSetupSummary(out, ackState) {
 		return
-	case nativeAckReconnecting:
-		_, _ = fmt.Fprintln(out, "\nMachine: Connecting · Personal session: Signed in · Workspace: Bound (reconnecting)")
-		_, _ = fmt.Fprintf(out, "Next: %s\n", setupDaemonStatusHint)
-		return
-	case nativeAckSessionChanged:
-		_, _ = fmt.Fprintln(out, "\nMachine: Connecting · Personal session: Not signed in (session changed) · Workspace: Not bound")
-		_, _ = fmt.Fprintf(out, "Next: %s\n", setupBothStatusHint)
-		return
-	case nativeAckNotApplicable:
 	}
 	if res.BindingStatus == memohcli.BindingStatusUnconfirmed {
 		writeUnconfirmedBindSummary(out, res.RecoveryCommand)
@@ -453,20 +485,47 @@ func writeSetupOwnerSummary(
 	case memohcli.OwnerStatusSignedIn:
 		writeSignedInUnboundSummary(out, outcome, res)
 	case memohcli.OwnerStatusConflict:
-		writeConflictSummary(out, outcome.machineOnline, res)
+		writeConflictSummary(out, res)
 	case memohcli.OwnerStatusUnavailable:
-		writeNotSignedInSummary(out, outcome.machineOnline, "owner daemon IPC unavailable", pickRecovery(res.RecoveryCommand, setupBothStatusHint))
+		reason := "owner daemon IPC unavailable"
+		if res.Reason == memohcli.SetupOwnerReasonDaemonUpgradeRequired {
+			reason = "daemon upgrade or restart required"
+		}
+		writeStandbyAwaitingBindSummary(out, outcome, reason, pickRecovery(res.RecoveryCommand, setupBothStatusHint))
 	default:
-		writeNotSignedInSummary(out, outcome.machineOnline, notSignedInReasonLabel(res.Reason), pickRecovery(res.RecoveryCommand, setupLoginBindHint))
+		writeStandbyAwaitingBindSummary(out, outcome, notSignedInReasonLabel(res.Reason), pickRecovery(res.RecoveryCommand, setupLoginBindHint))
 	}
 }
 
-func writeNotSignedInSummary(out io.Writer, machineOnline bool, reason, recovery string) {
+func writeAckSetupSummary(out io.Writer, ackState uint8) bool {
+	switch ackState {
+	case nativeAckConfirmed:
+		_, _ = fmt.Fprintln(out, "\nMachine: Online · Personal session: Signed in · Workspace: Bound")
+		_, _ = fmt.Fprintln(out, "You can now run 'memoh --help' in any terminal. Signing out of this device will disconnect this workspace.")
+		return true
+	case nativeAckReconnecting:
+		_, _ = fmt.Fprintln(out, "\nMachine: Connecting · Personal session: Signed in · Workspace: Bound (reconnecting)")
+		_, _ = fmt.Fprintf(out, "Next: %s\n", setupDaemonStatusHint)
+		return true
+	case nativeAckSessionChanged:
+		_, _ = fmt.Fprintln(out, "\nMachine: Connecting · Personal session: Not signed in (session changed) · Workspace: Not bound")
+		_, _ = fmt.Fprintf(out, "Next: %s\n", setupBothStatusHint)
+		return true
+	default:
+		return false
+	}
+}
+
+func writeStandbyAwaitingBindSummary(out io.Writer, outcome setupMachineOutcome, reason, recovery string) {
 	if out == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(out, "\nMachine: %s · Personal session: Not signed in (%s)\n",
-		machineStatusText(machineOnline), sanitizeSummaryText(reason, "skipped"))
+	_, _ = fmt.Fprintf(out, "\nMachine: Standby (awaiting bind) · Personal session: Not signed in (%s)\n",
+		sanitizeSummaryText(reason, "skipped"))
+	_, _ = fmt.Fprintf(out, "Workspace: %s · Team: %s · Scope: %s\n",
+		sanitizeSummaryText(outcome.workspaceID, confirmationUnknown),
+		sanitizeSummaryText(outcome.tenantID, confirmationUnknown),
+		scopeString(outcome.ownerScope))
 	_, _ = fmt.Fprintf(out, "Next: %s\n", pickRecovery(recovery, setupLoginBindHint))
 }
 
@@ -477,7 +536,7 @@ func writeUnconfirmedBindSummary(out io.Writer, recovery string) {
 }
 
 func writeSignedInUnboundSummary(out io.Writer, outcome setupMachineOutcome, res memohcli.SetupOwnerResult) {
-	machine := machineStatusText(outcome.machineOnline)
+	const machine = "Standby"
 	switch res.Reason {
 	case memohcli.SetupOwnerReasonTeamMismatch:
 		actualTeam := sanitizeSummaryText(res.TeamID, confirmationUnknown)
@@ -496,17 +555,10 @@ func writeSignedInUnboundSummary(out io.Writer, outcome setupMachineOutcome, res
 	}
 }
 
-func writeConflictSummary(out io.Writer, machineOnline bool, res memohcli.SetupOwnerResult) {
+func writeConflictSummary(out io.Writer, res memohcli.SetupOwnerResult) {
 	_, _ = fmt.Fprintf(out, "\nMachine: %s · Personal session: Conflict (%s) · Workspace: Not bound\n",
-		machineStatusText(machineOnline), conflictReasonLabel(res.Reason))
+		"Standby", conflictReasonLabel(res.Reason))
 	_, _ = fmt.Fprintf(out, "Next: %s\n", pickRecovery(res.RecoveryCommand, setupConfigStatusHint))
-}
-
-func machineStatusText(online bool) string {
-	if online {
-		return "Online"
-	}
-	return "Connecting"
 }
 
 func notSignedInReasonLabel(reason string) string {
@@ -545,8 +597,10 @@ func signedInUnboundReasonLabel(reason string) string {
 		return "invalid input"
 	case memohcli.SetupOwnerReasonTTYError:
 		return "terminal error"
-	case memohcli.SetupOwnerReasonStaticCredentialMissing:
-		return "static credential missing"
+	case memohcli.SetupOwnerReasonActiveBindingConflict:
+		return "workspace already bound to another session"
+	case memohcli.SetupOwnerReasonDaemonUpgradeRequired:
+		return "daemon upgrade or restart required"
 	case memohcli.SetupOwnerReasonCASConflict:
 		return "credential changed concurrently"
 	case memohcli.SetupOwnerReasonRevisionMismatch:

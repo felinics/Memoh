@@ -105,6 +105,25 @@ func (c *Client) Status(ctx context.Context, req StatusRequest) (StatusResponse,
 	return resp, nil
 }
 
+// WorkspaceStatus calls GET /v1/workspace-status to read the local workspace
+// registration, binding, and in-memory link readiness state.
+func (c *Client) WorkspaceStatus(ctx context.Context) (WorkspaceStatusResponse, error) {
+	callCtx, cancel := withBoundedTimeout(ctx, c.requestTimeout)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodGet, ipcLocalAuthority+PathWorkspaceStatus, nil)
+	if err != nil {
+		return WorkspaceStatusResponse{}, ErrInvalidRequest
+	}
+	var resp WorkspaceStatusResponse
+	if doErr := c.do(callCtx, httpReq, &resp); doErr != nil {
+		if errors.Is(doErr, ErrInvalidRequest) {
+			return WorkspaceStatusResponse{}, NewProtocolError(CodeDaemonUpgradeRequired)
+		}
+		return WorkspaceStatusResponse{}, doErr
+	}
+	return resp, nil
+}
+
 // Logout calls POST /v1/logout to clear local auth state and revoke the active session.
 func (c *Client) Logout(ctx context.Context, req LogoutRequest) (LogoutResponse, error) {
 	if err := validateLogoutRequest(req); err != nil {
@@ -127,6 +146,19 @@ func (c *Client) BindLink(ctx context.Context, req LinkBindingRequest) (LinkBind
 		return LinkBindingResponse{}, err
 	}
 	return resp, nil
+}
+
+// Handoff requests a running owner-only daemon to release owner.lock cleanly
+// so a newly registered workspace daemon can take over.
+func (c *Client) Handoff(ctx context.Context) error {
+	var resp HandoffResponse
+	if err := c.doPOST(ctx, PathHandoff, HandoffRequest{}, &resp); err != nil {
+		return err
+	}
+	if !resp.Accepted {
+		return ErrConflict
+	}
+	return nil
 }
 
 func (c *Client) doPOST(ctx context.Context, path string, reqBody, out any) error {
@@ -161,9 +193,15 @@ func (c *Client) do(ctx context.Context, req *http.Request, out any) error {
 		return NewProtocolError(CodeInternal)
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return NewProtocolError(CodeDaemonUpgradeRequired)
+		}
 		return decodeWireError(raw)
 	}
 	if unmarshalErr := json.Unmarshal(raw, out, json.RejectUnknownMembers(true)); unmarshalErr != nil {
+		if errors.Is(unmarshalErr, json.ErrUnknownName) {
+			return NewProtocolError(CodeDaemonUpgradeRequired)
+		}
 		return NewProtocolError(CodeInternal)
 	}
 	return nil
@@ -254,7 +292,13 @@ func classifyTransportError(ctx context.Context, err error) error {
 
 func decodeWireError(raw []byte) error {
 	var env errorEnvelope
-	if err := json.Unmarshal(raw, &env, json.RejectUnknownMembers(true)); err != nil || env.Error.Code == "" {
+	if err := json.Unmarshal(raw, &env, json.RejectUnknownMembers(true)); err != nil {
+		if errors.Is(err, json.ErrUnknownName) {
+			return NewProtocolError(CodeDaemonUpgradeRequired)
+		}
+		return NewProtocolError(CodeInternal)
+	}
+	if env.Error.Code == "" {
 		return NewProtocolError(CodeInternal)
 	}
 	spec := specForCode(env.Error.Code)

@@ -23,7 +23,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/daemon/owneripc"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	wspub "github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -157,9 +156,6 @@ func newGuidanceHarness(t *testing.T, scopeFlag string, extraStackCfg func(*synt
 	}
 	t.Cleanup(func() {
 		h.stopDaemon(t)
-		if target, tErr := vault.NewTarget(reg.Connector, reg.Workspace); tErr == nil {
-			_ = target.Remove(context.WithoutCancel(t.Context()))
-		}
 	})
 	h.outcome = outcome
 	h.reg = reg
@@ -282,7 +278,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		if code != clikit.ExitOK || !lockGVerified {
 			t.Fatalf("deny path code=%d lockGVerified=%t\nstdout:\n%s\nstderr:\n%s", code, lockGVerified, out.String(), diag.String())
 		}
-		if !strings.Contains(out.String(), "Machine: Online · Personal session: Not signed in (denied)") ||
+		if !strings.Contains(out.String(), "Machine: Standby (awaiting bind) · Personal session: Not signed in (denied)") ||
 			!strings.Contains(out.String(), "Next: memoh config login --bind-workspace") {
 			t.Fatalf("unexpected deny summary:\n%s", out.String())
 		}
@@ -307,7 +303,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		if code != clikit.ExitOK {
 			t.Fatalf("timeout path exit=%d, want 0\nstdout:\n%s\nstderr:\n%s", code, out.String(), diag.String())
 		}
-		if !strings.Contains(out.String(), "Machine: Online · Personal session: Not signed in (timed out)") ||
+		if !strings.Contains(out.String(), "Machine: Standby (awaiting bind) · Personal session: Not signed in (timed out)") ||
 			!strings.Contains(out.String(), "Next: memoh config login --bind-workspace") {
 			t.Fatalf("unexpected timeout summary:\n%s", out.String())
 		}
@@ -345,7 +341,7 @@ func TestSetupOwnerGuidanceReleasesLockGBeforeConfirmAndHandlesBrowserOutcomes(t
 		}
 		got := out.String()
 		for _, want := range []string{
-			"Machine: Online · Personal session: Signed in",
+			"Machine: Standby · Personal session: Signed in",
 			wrongTeamID,
 			targetTeamID,
 			"Workspace: Not bound",
@@ -603,50 +599,37 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 		workspaceID:           wspub.NewWorkspaceID().String(),
 		tenantID:              iampub.FormatTenantID(uuid.NewV7()),
 		ownerScope:            workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
-		machineOnline:         true,
+		localReady:            true,
 		stagedCleanupComplete: true,
 		serviceDir:            t.TempDir(),
 	}
 
-	t.Run("tenant_scope_and_legacy_receipts_never_trigger", func(t *testing.T) {
+	t.Run("tenant_scope_prompts_with_team_warning_and_legacy_missing_tenant_skips", func(t *testing.T) {
 		hTenant := newGuidanceHarness(t, "tenant", nil, nil)
 		var out bytes.Buffer
 		called := false
+		var gotPrompt confirmationPrompt
 		code := runPostSetupOwnerGuidance(t.Context(), hTenant.outcome, &out, &out, setupOwnerGuidanceDeps{
 			lookupEnv:         func(string) (string, bool) { return "", false },
 			hasControllingTTY: func() bool { return true },
-			confirmTTY: func(context.Context, confirmationPrompt) (bool, error) {
+			confirmTTY: func(_ context.Context, p confirmationPrompt) (bool, error) {
 				called = true
-				return true, nil
+				gotPrompt = p
+				return false, nil
 			},
 		})
-		if code != clikit.ExitOK || called || out.Len() != 0 || hTenant.stack.bindCalls.Load() != 0 {
-			t.Fatalf("tenant scope must skip silently: code=%d called=%t out=%q", code, called, out.String())
+		if code != clikit.ExitOK || !called || hTenant.stack.bindCalls.Load() != 0 {
+			t.Fatalf("tenant scope must prompt interactively: code=%d called=%t binds=%d out=%q", code, called, hTenant.stack.bindCalls.Load(), out.String())
+		}
+		if !strings.Contains(gotPrompt.Body, "workspace:manage") || !strings.Contains(gotPrompt.Body, hTenant.outcome.tenantID) || !gotPrompt.DefaultYes {
+			t.Fatalf("tenant prompt missing team scope / workspace:manage warning or default yes: %+v", gotPrompt)
 		}
 
-		for _, tc := range []struct {
-			name string
-			cfg  func(*syntheticNativeStack)
-		}{
-			{"missing_scope", func(s *syntheticNativeStack) { s.omitScope = true }},
-			{"missing_tenant", func(s *syntheticNativeStack) { s.omitTenant = true }},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				hLegacy := newGuidanceHarness(t, "", tc.cfg, nil)
-				var legacyOut bytes.Buffer
-				legacyCalled := false
-				c := runPostSetupOwnerGuidance(t.Context(), hLegacy.outcome, &legacyOut, &legacyOut, setupOwnerGuidanceDeps{
-					lookupEnv:         func(string) (string, bool) { return "", false },
-					hasControllingTTY: func() bool { return true },
-					confirmTTY: func(context.Context, confirmationPrompt) (bool, error) {
-						legacyCalled = true
-						return true, nil
-					},
-				})
-				if c != clikit.ExitOK || legacyCalled || legacyOut.Len() != 0 {
-					t.Fatalf("legacy receipt %s must skip silently: code=%d called=%t out=%q", tc.name, c, legacyCalled, legacyOut.String())
-				}
-			})
+		// Missing tenant_id in an outcome still skips guidance silently.
+		missingTenantOutcome := baseOutcome
+		missingTenantOutcome.tenantID = ""
+		if dec, elig := evaluateSetupOwnerEligibility(missingTenantOutcome, func(string) (string, bool) { return "", false }, func() bool { return true }); elig || !dec.silent {
+			t.Fatalf("missing tenant outcome must skip silently: elig=%t dec=%+v", elig, dec)
 		}
 	})
 
@@ -715,7 +698,7 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 					if eligible || decision.silent {
 						t.Fatalf("expected override skip for %s, got eligible=%t decision=%+v", tc.name, eligible, decision)
 					}
-					writeNotSignedInSummary(&out, true, decision.reason, decision.recovery)
+					writeStandbyAwaitingBindSummary(&out, baseOutcome, decision.reason, decision.recovery)
 					if !strings.Contains(out.String(), tc.wantVarName) ||
 						!strings.Contains(out.String(), "unset") ||
 						!strings.Contains(out.String(), "memoh config login --bind-workspace") ||
@@ -729,21 +712,22 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 		}
 	})
 
-	t.Run("resume_replacement_and_uncleaned_staged_skip_without_deleting_cred", func(t *testing.T) {
+	t.Run("resume_replacement_and_uncleaned_staged_remain_eligible_while_foreground_skips", func(t *testing.T) {
 		for _, tc := range []struct {
-			name   string
-			mutate func(*setupMachineOutcome)
+			name         string
+			mutate       func(*setupMachineOutcome)
+			wantEligible bool
 		}{
-			{"resume_replacement", func(o *setupMachineOutcome) { o.wasResumeReplacement = true }},
-			{"staged_incomplete", func(o *setupMachineOutcome) { o.stagedCleanupComplete = false }},
-			{"foreground", func(o *setupMachineOutcome) { o.wasForeground = true }},
+			{"resume_replacement", func(o *setupMachineOutcome) { o.wasResumeReplacement = true }, true},
+			{"staged_incomplete", func(o *setupMachineOutcome) { o.stagedCleanupComplete = false }, true},
+			{"foreground", func(o *setupMachineOutcome) { o.wasForeground = true }, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				o := baseOutcome
 				tc.mutate(&o)
 				decision, eligible := evaluateSetupOwnerEligibility(o, func(string) (string, bool) { return "", false }, func() bool { return true })
-				if eligible || !decision.silent {
-					t.Fatalf("%s must silently skip personal guidance, got eligible=%t decision=%+v", tc.name, eligible, decision)
+				if eligible != tc.wantEligible || (!tc.wantEligible && !decision.silent) {
+					t.Fatalf("%s eligibility = (%t, %+v), want eligible=%t", tc.name, eligible, decision, tc.wantEligible)
 				}
 			})
 		}
@@ -794,7 +778,7 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 			ipcPollInterval:   20 * time.Millisecond,
 		})
 		if code != clikit.ExitOK ||
-			!strings.Contains(out.String(), "Machine: Online · Personal session: Not signed in (owner daemon IPC unavailable)") ||
+			!strings.Contains(out.String(), "Machine: Standby (awaiting bind) · Personal session: Not signed in (owner daemon IPC unavailable)") ||
 			!strings.Contains(out.String(), "Next: memoh config login --bind-workspace") {
 			t.Fatalf("unexpected IPC unavailable result: code=%d\n%s", code, out.String())
 		}
@@ -807,8 +791,8 @@ func TestSetupOwnerGuidanceTriggerMatrixAndEnvGuardrails(t *testing.T) {
 		if !strings.Contains(personalOut.String(), "memoh config login --bind-workspace") {
 			t.Fatalf("personal foreground notice missing personal login hint:\n%s", personalOut.String())
 		}
-		if strings.Contains(teamOut.String(), "memoh config login") {
-			t.Fatalf("team foreground notice must not suggest personal login:\n%s", teamOut.String())
+		if !strings.Contains(teamOut.String(), "memoh config login --bind-workspace") {
+			t.Fatalf("team foreground notice must also guide native session binding:\n%s", teamOut.String())
 		}
 	})
 }
@@ -867,15 +851,15 @@ func TestSetupOwnerGuidanceWithHistoricalLinkMigratedTombstone(t *testing.T) {
 	h := newGuidanceHarness(t, "", nil, func(serviceDir string) {
 		seedTombstone(t, serviceDir)
 	})
-	// Because link_migrated=true, the daemon MUST NOT revive/dial static Link; machineOnline is false (Connecting).
-	if h.outcome.machineOnline {
-		t.Fatal("expected machineOnline=false under historical link_migrated tombstone")
+	// Under session-only mode, unbound daemon stays in local standby (zero static Link dial).
+	if !h.outcome.localReady {
+		t.Fatal("expected localReady=true for started standby daemon")
 	}
 	if h.stack.staticLinkConnects.Load() != 0 {
 		t.Fatalf("historical link_migrated tombstone must not dial static Link (staticLinkConnects=%d)", h.stack.staticLinkConnects.Load())
 	}
 
-	// 1. Declining guidance honestly reports Machine: Connecting (not Online) and keeps tombstone intact.
+	// 1. Declining guidance honestly reports Machine: Standby (not Online) and keeps tombstone intact.
 	var declOut, declDiag bytes.Buffer
 	code := runPostSetupOwnerGuidance(t.Context(), h.outcome, &declOut, &declDiag, setupOwnerGuidanceDeps{
 		lookupEnv:         func(string) (string, bool) { return "", false },
@@ -883,7 +867,7 @@ func TestSetupOwnerGuidanceWithHistoricalLinkMigratedTombstone(t *testing.T) {
 		confirmTTY:        func(context.Context, confirmationPrompt) (bool, error) { return false, nil },
 	})
 	if code != clikit.ExitOK ||
-		!strings.Contains(declOut.String(), "Machine: Connecting · Personal session: Not signed in (declined)") {
+		!strings.Contains(declOut.String(), "Machine: Standby (awaiting bind) · Personal session: Not signed in (declined)") {
 		t.Fatalf("unexpected tombstone decline output (code=%d):\n%s", code, declOut.String())
 	}
 	if h.stack.staticLinkConnects.Load() != 0 {

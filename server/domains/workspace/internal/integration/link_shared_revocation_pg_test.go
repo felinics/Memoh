@@ -10,11 +10,11 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/revocation"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
@@ -144,7 +144,7 @@ func TestRevocationSignalsCannotReplaceDatabaseEvidence(t *testing.T) {
 	}
 	srv.StartRevocationHolder(t, second)
 	srv.Events.Err = errors.New("transaction rolled back")
-	_, err := srv.API.RevokeCredential(srv.Member(ctx), credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: srv.CredentialID})
+	err := srv.Revoke(ctx)
 	if err == nil {
 		t.Fatal("revocation committed without the exit event")
 	}
@@ -159,10 +159,13 @@ func TestRevocationSignalsCannotReplaceDatabaseEvidence(t *testing.T) {
 	p.finishAndWait(t, srv, srv.WorkspaceID, exitReport(execution.ID.String(), 0, 0))
 	linkRevoke(t, srv, srv.linkWorkspace)
 	p.requireClosedAs(t, linkv1.CloseReason_CLOSE_REASON_REVOKED)
-	replacement := srv.IssueCredential(t, srv.WorkspaceID)
+	replacement := srv.BindDevice(t, srv.WorkspaceID)
 	connectLinkDaemon(t, srv, replacement)
 	waitForCredentialCheck(t, srv.Checked, replacement.CredentialID)
-	linkRevoke(t, srv, srv.linkWorkspace)
+	_ = apperrtest.RequireCode(t, srv.Revoke(ctx), public.CodeConflict)
+	if err = srv.API.NotifyRevocation(ctx, domain.WorkspaceCredential{ID: srv.CredentialID, TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID}); err != nil {
+		t.Fatal(err)
+	}
 	linkLaunchExecution(t, srv, srv.WorkspaceID)
 }
 
@@ -194,7 +197,7 @@ func revokeWithUnavailablePublisher(t *testing.T, srv *linkServer, second *redis
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, err := srv.API.RevokeCredential(srv.Member(t.Context()), credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: srv.CredentialID})
+	err := srv.Revoke(t.Context())
 	if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeDaemonFailed || !ae.Retryable {
 		t.Fatalf("expected a retryable notification error, got %v", err)
 	}
@@ -213,7 +216,10 @@ func TestRetryAfterRedisFailurePublishesOnlyTheMissingNotice(t *testing.T) {
 		t.Fatal("notification failure lost the committed revocation")
 	}
 	srv.StartRevocationHolder(t, first)
-	linkRevoke(t, srv, srv.linkWorkspace)
+	_ = apperrtest.RequireCode(t, srv.Revoke(t.Context()), public.CodeConflict)
+	if err := srv.API.NotifyRevocation(t.Context(), domain.WorkspaceCredential{ID: srv.CredentialID, TenantID: srv.TenantID, WorkspaceID: srv.WorkspaceID}); err != nil {
+		t.Fatal(err)
+	}
 	p.requireClosedAs(t, linkv1.CloseReason_CLOSE_REASON_REVOKED)
 	if got := srv.Events.Len(); got != 1 {
 		t.Fatalf("retry produced %d access events, want one", got)

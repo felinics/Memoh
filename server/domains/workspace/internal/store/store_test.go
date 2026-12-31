@@ -3,15 +3,28 @@ package store
 import (
 	"errors"
 	"testing"
+	"uuid"
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 )
+
+func TestBindingReadRequiresNonzeroParent(t *testing.T) {
+	t.Parallel()
+	for _, parent := range []*uuid.UUID{nil, new(uuid.UUID)} {
+		binding, err := toCredential(sqlcgen.GetCredentialRow{ID: uuid.NewV7(), NativeSessionID: parent})
+		_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+		if !binding.ID.IsZero() {
+			t.Fatal("invalid binding leaked through conversion")
+		}
+	}
+}
 
 func TestTranslateError(t *testing.T) {
 	t.Parallel()

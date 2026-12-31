@@ -27,7 +27,18 @@ func (s *Store) InsertWorkspace(ctx context.Context, tx db.Tx, workspace domain.
 	row, err := s.q.InsertWorkspace(ctx, raw.UnwrapTx(tx), sqlcgen.InsertWorkspaceParams{
 		ID: workspace.ID.UUID(), TenantID: workspace.TenantID, Name: workspace.Name,
 		RegisteredAt: workspace.CreatedAt, OwnerScope: string(workspace.OwnerScope),
-		OwnerUserID: nullableUUID(workspace.OwnerUserID),
+		OwnerUserID:           nullableUUID(workspace.OwnerUserID),
+		RegistrationAttemptID: workspace.RegistrationAttemptID,
+	})
+	if err != nil {
+		return domain.Registration{}, translateError(err)
+	}
+	return toRegistration(row), nil
+}
+
+func (s *Store) GetWorkspaceByRegistrationAttempt(ctx context.Context, r db.Reader, tenant, attemptID uuid.UUID) (domain.Registration, error) {
+	row, err := s.q.GetWorkspaceByRegistrationAttempt(ctx, raw.UnwrapReader(r), sqlcgen.GetWorkspaceByRegistrationAttemptParams{
+		TenantID: tenant, RegistrationAttemptID: &attemptID,
 	})
 	if err != nil {
 		return domain.Registration{}, translateError(err)
@@ -68,34 +79,42 @@ func (s *Store) UpdateRegistration(ctx context.Context, tx db.Tx, w domain.Regis
 
 func (s *Store) ListWorkspaces(ctx context.Context, r db.Reader, tenantID uuid.UUID, caller domain.Caller, cursor *uuid.UUID, backward bool, limit int32) ([]domain.Registration, error) {
 	conn := raw.UnwrapReader(r)
-	var rows []sqlcgen.WsWorkspace
-	var err error
 	if caller.TenantKey || caller.MemberID == uuid.Nil() {
 		switch {
 		case cursor == nil:
-			rows, err = s.q.ListTenantWorkspacesFirst(ctx, conn, sqlcgen.ListTenantWorkspacesFirstParams{TenantID: tenantID, PageLimit: limit})
+			return workspacePage(s.q.ListTenantWorkspacesFirst(ctx, conn, sqlcgen.ListTenantWorkspacesFirstParams{TenantID: tenantID, PageLimit: limit}))
 		case backward:
-			rows, err = s.q.ListTenantWorkspacesAscSeek(ctx, conn, sqlcgen.ListTenantWorkspacesAscSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit})
+			return workspacePage(s.q.ListTenantWorkspacesAscSeek(ctx, conn, sqlcgen.ListTenantWorkspacesAscSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit}))
 		default:
-			rows, err = s.q.ListTenantWorkspacesDescSeek(ctx, conn, sqlcgen.ListTenantWorkspacesDescSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit})
-		}
-	} else {
-		memberID := caller.MemberID
-		switch {
-		case cursor == nil:
-			rows, err = s.q.ListWorkspacesFirst(ctx, conn, sqlcgen.ListWorkspacesFirstParams{TenantID: tenantID, OwnerUserID: &memberID, PageLimit: limit})
-		case backward:
-			rows, err = s.q.ListWorkspacesAscSeek(ctx, conn, sqlcgen.ListWorkspacesAscSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit})
-		default:
-			rows, err = s.q.ListWorkspacesDescSeek(ctx, conn, sqlcgen.ListWorkspacesDescSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit})
+			return workspacePage(s.q.ListTenantWorkspacesDescSeek(ctx, conn, sqlcgen.ListTenantWorkspacesDescSeekParams{TenantID: tenantID, CursorID: *cursor, PageLimit: limit}))
 		}
 	}
+	memberID := caller.MemberID
+	switch {
+	case cursor == nil:
+		return workspacePage(s.q.ListWorkspacesFirst(ctx, conn, sqlcgen.ListWorkspacesFirstParams{TenantID: tenantID, OwnerUserID: &memberID, PageLimit: limit}))
+	case backward:
+		return workspacePage(s.q.ListWorkspacesAscSeek(ctx, conn, sqlcgen.ListWorkspacesAscSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit}))
+	default:
+		return workspacePage(s.q.ListWorkspacesDescSeek(ctx, conn, sqlcgen.ListWorkspacesDescSeekParams{TenantID: tenantID, OwnerUserID: &memberID, CursorID: *cursor, PageLimit: limit}))
+	}
+}
+
+func workspacePage[R interface {
+	sqlcgen.ListWorkspacesFirstRow | sqlcgen.ListWorkspacesAscSeekRow | sqlcgen.ListWorkspacesDescSeekRow |
+		sqlcgen.ListTenantWorkspacesFirstRow | sqlcgen.ListTenantWorkspacesAscSeekRow | sqlcgen.ListTenantWorkspacesDescSeekRow
+}](rows []R, err error) ([]domain.Registration, error) {
 	if err != nil {
 		return nil, translateError(err)
 	}
 	items := make([]domain.Registration, len(rows))
-	for i, row := range rows {
-		items[i] = toRegistration(row)
+	for i, result := range rows {
+		row := sqlcgen.ListWorkspacesFirstRow(result)
+		items[i] = toRegistration(sqlcgen.WsWorkspace{
+			ID: row.ID, TenantID: row.TenantID, Name: row.Name, RegisteredAt: row.RegisteredAt,
+			Lifecycle: row.Lifecycle, AccessRevision: row.AccessRevision,
+			OwnerScope: row.OwnerScope, OwnerUserID: row.OwnerUserID,
+		})
 	}
 	return items, nil
 }
@@ -122,6 +141,7 @@ func toRegistration(row sqlcgen.WsWorkspace) domain.Registration {
 		ID: public.WorkspaceIDFromUUID(row.ID), TenantID: row.TenantID, Name: row.Name, CreatedAt: row.RegisteredAt,
 		Lifecycle: domain.Lifecycle(row.Lifecycle), AccessRevision: row.AccessRevision,
 		OwnerScope: domain.OwnerScope(row.OwnerScope), OwnerUserID: derefUUID(row.OwnerUserID),
+		RegistrationAttemptID: row.RegistrationAttemptID,
 	}
 }
 

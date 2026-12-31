@@ -63,36 +63,6 @@ message ListWorkspacesResponse {
   string next_page_token = 2;
   string prev_page_token = 3;
 }
-// WorkspaceCredential describes the credential a Workspace's daemon connects with.
-message WorkspaceCredential {
-  string id = 1;
-  string workspace_id = 2;
-  // Leading characters of the token, for display only.
-  string token_prefix = 3;
-  google.protobuf.Timestamp created_at = 4;
-  optional google.protobuf.Timestamp revoked_at = 5;
-}
-message IssueWorkspaceCredentialRequest {
-  string workspace_id = 1;
-}
-message IssueWorkspaceCredentialResponse {
-  WorkspaceCredential credential = 1;
-  // The secret token. It is returned only here and cannot be read again.
-  string token = 2;
-}
-message GetWorkspaceCredentialRequest {
-  string workspace_id = 1;
-}
-message GetWorkspaceCredentialResponse {
-  WorkspaceCredential credential = 1;
-}
-message RevokeWorkspaceCredentialRequest {
-  string credential_id = 1;
-}
-message RevokeWorkspaceCredentialResponse {
-  WorkspaceCredential credential = 1;
-}
-
 message RenameWorkspaceRequest {
   string workspace_id = 1;
   string name = 2;
@@ -209,7 +179,7 @@ service WorkspaceService {
       permission: "workspace:use"
     };
   }
-  // Pause user access. Keep credentials, daemon connections and running processes.
+  // Pause access without deleting the registration or terminating running processes.
   rpc DisableWorkspace(DisableWorkspaceRequest) returns (DisableWorkspaceResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
@@ -217,7 +187,7 @@ service WorkspaceService {
       permission: "workspace:use"
     };
   }
-  // Require new handles. Existing valid credentials need not be reissued.
+  // Require new handles and recheck the current session binding.
   rpc EnableWorkspace(EnableWorkspaceRequest) returns (EnableWorkspaceResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
@@ -312,37 +282,6 @@ service WorkspaceService {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
       allow_machine: true
-      permission: "workspace:use"
-    };
-  }
-}
-
-service MachineCredentialService {
-  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
-
-  // IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
-  rpc IssueWorkspaceCredential(IssueWorkspaceCredentialRequest) returns (IssueWorkspaceCredentialResponse) {
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      permission: "workspace:use"
-    };
-  }
-  // GetWorkspaceCredential returns the active credential of a Workspace.
-  rpc GetWorkspaceCredential(GetWorkspaceCredentialRequest) returns (GetWorkspaceCredentialResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
-      permission: "workspace:use"
-    };
-  }
-  // RevokeWorkspaceCredential disables the credential and requests termination.
-  // An offline process may still run after this request succeeds.
-  rpc RevokeWorkspaceCredential(RevokeWorkspaceCredentialRequest) returns (RevokeWorkspaceCredentialResponse) {
-    option (memoh.common.v1.method_auth) = {
-      auth: AUTH_REQUIREMENT_REQUIRED
-      scope: AUTH_SCOPE_TENANT
       permission: "workspace:use"
     };
   }

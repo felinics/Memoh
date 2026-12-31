@@ -21,6 +21,33 @@ func (stubLinkCredChecker) VerifyNativeLinkCredentialTx(context.Context, db.Read
 	return true, nil
 }
 
+func TestNativeSessionAuthSnapshotIsActiveAt(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	snap := iamspi.NativeSessionAuthSnapshot{
+		SessionID: iampub.NewSessionID(), UserID: iampub.NewUserID(), SessionSource: "native",
+		LinkTenantID: iampub.NewTenantID(), UserStatus: iampub.UserActive,
+		Role: iampub.RoleMember, CanUse: true, ExpiresAt: now.Add(time.Second),
+	}
+	if !snap.IsActiveAt(now) || snap.IsActiveAt(snap.ExpiresAt) || snap.IsActiveAt(now.Add(time.Minute)) {
+		t.Fatal("session must be active only strictly before expiration")
+	}
+	for name, mutate := range map[string]func(*iamspi.NativeSessionAuthSnapshot){
+		"browser":    func(s *iamspi.NativeSessionAuthSnapshot) { s.SessionSource = "browser" },
+		"revoked":    func(s *iamspi.NativeSessionAuthSnapshot) { s.RevokedAt = &now },
+		"suspended":  func(s *iamspi.NativeSessionAuthSnapshot) { s.UserStatus = iampub.UserSuspended },
+		"no session": func(s *iamspi.NativeSessionAuthSnapshot) { s.SessionID = iampub.SessionID{} },
+		"no user":    func(s *iamspi.NativeSessionAuthSnapshot) { s.UserID = iampub.UserID{} },
+	} {
+		invalid := snap
+		mutate(&invalid)
+		if invalid.IsActiveAt(now) {
+			t.Errorf("%s: unexpected active snapshot", name)
+		}
+	}
+}
+
 func TestNativeSessionSnapshotIsActiveAt(t *testing.T) {
 	t.Parallel()
 

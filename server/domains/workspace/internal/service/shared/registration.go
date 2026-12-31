@@ -16,7 +16,11 @@ func (b *Base) VisibleRegistrationTx(ctx context.Context, r db.Reader, tenant uu
 	if err := b.CheckMember(ctx, r, tenant, caller); err != nil {
 		return domain.Registration{}, err
 	}
-	record, err := b.Store.GetWorkspace(ctx, r, tenant, id)
+	registrations, err := b.credentialLockStore()
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	record, err := registrations.GetWorkspace(ctx, r, tenant, id)
 	if err != nil {
 		return domain.Registration{}, err
 	}
@@ -103,7 +107,7 @@ func (b *Base) LockForManage(ctx context.Context, tx db.Tx, tenant uuid.UUID, id
 }
 
 // CheckTenantManageReadTx checks that a caller reading sensitive management metadata
-// (such as machine credentials) for a tenant-scoped workspace holds workspace:manage.
+// (such as session bindings) for a tenant-scoped workspace holds workspace:manage.
 func (b *Base) CheckTenantManageReadTx(ctx context.Context, r db.Reader, tenant uuid.UUID, record domain.Registration, caller domain.Caller) error {
 	if record.OwnerScope != domain.OwnerScopeTenant {
 		return nil
@@ -142,7 +146,11 @@ func (b *Base) requireTenantManagerTx(ctx context.Context, r db.Reader, tenant u
 // The tenant lock serializes membership changes, but an account can still be
 // suspended while waiting. Recheck before revealing lifecycle or route state.
 func (b *Base) lockRegistrationForMember(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, caller domain.Caller) (domain.Registration, error) {
-	record, err := b.Store.LockRegistration(ctx, tx, tenant, id)
+	registrations, err := b.credentialLockStore()
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	record, err := registrations.LockRegistration(ctx, tx, tenant, id)
 	if err != nil {
 		return domain.Registration{}, err
 	}

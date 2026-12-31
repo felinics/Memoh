@@ -18,10 +18,14 @@ import (
 )
 
 const (
-	ownerDirName       = "owner"
-	ownerStateFileName = "state.json"
-	serviceDirName     = "service"
-	leaseRefreshMargin = 5 * time.Second
+	ownerDirName         = "owner"
+	ownerStateFileName   = "state.json"
+	registrationFileName = "registration.json"
+	replacementFileName  = "setup-replacement.json"
+	enrollmentFileName   = "setup-enrollment.json"
+	daemonConfigDirName  = "memohd"
+	serviceDirName       = "service"
+	leaseRefreshMargin   = 5 * time.Second
 )
 
 var (
@@ -51,15 +55,16 @@ func (rt *Runtime) HasExplicitOwnerProvider() bool {
 	return rt.ownerProvider != nil
 }
 
-// OwnerClient returns the local owner IPC client for inv and whether a local
-// native owner state selection record (<serviceDir>/owner/state.json) exists.
+// OwnerClient returns the local owner IPC client for inv and whether local
+// native owner state, a local workspace registration, or a pending enrollment/
+// replacement attempt exists under the daemon service directory.
 func (rt *Runtime) OwnerClient(inv *clikit.Invocation) (OwnerProvider, bool) {
-	serviceDir := rt.resolveServiceDir(inv)
-	hasState := hasOwnerStateRecord(serviceDir)
+	serviceDirs := rt.resolveServiceDirs(inv)
+	hasState := hasOwnerSelectionRecord(serviceDirs)
 	if rt.ownerProvider != nil {
 		return rt.ownerProvider, hasState
 	}
-	if hasState || hasOwnerEndpointRecord(serviceDir) {
+	if hasState || hasAnyOwnerEndpointRecord(serviceDirs) {
 		return nil, true
 	}
 	return nil, false
@@ -390,11 +395,11 @@ func (rt *Runtime) buildOwnerRPC(
 	return inv.NewRPC(cfg)
 }
 
-func (rt *Runtime) resolveServiceDir(inv *clikit.Invocation) string {
+func (rt *Runtime) resolveServiceDirs(inv *clikit.Invocation) []string {
 	if rt.ownerServiceDir != "" {
-		return rt.ownerServiceDir
+		return []string{rt.ownerServiceDir}
 	}
-	return defaultServiceDir(inv)
+	return defaultServiceDirs(inv)
 }
 
 func (rt *Runtime) effectiveWatchTimeout() time.Duration {
@@ -614,50 +619,77 @@ func isReadOnlyProcedure(procedure string) bool {
 	return strings.HasPrefix(method, "Get") || strings.HasPrefix(method, "List")
 }
 
-func defaultServiceDir(inv *clikit.Invocation) string {
+func defaultServiceDirs(inv *clikit.Invocation) []string {
 	if inv == nil || inv.App == nil || inv.App.Getenv == nil {
 		dir, err := os.UserConfigDir()
 		if err != nil || !filepath.IsAbs(dir) {
-			return ""
+			return nil
 		}
-		return filepath.Join(dir, AppName, serviceDirName)
+		return []string{
+			filepath.Join(dir, daemonConfigDirName, serviceDirName),
+			filepath.Join(dir, AppName, serviceDirName),
+		}
 	}
-	return serviceDirFromGetenv(inv.Getenv)
+	return serviceDirsFromGetenv(inv.Getenv)
 }
 
-func serviceDirFromGetenv(getenv func(string) string) string {
+func serviceDirsFromGetenv(getenv func(string) string) []string {
+	var base string
 	switch stdruntime.GOOS {
 	case "darwin":
 		if home := strings.TrimSpace(getenv("HOME")); home != "" && filepath.IsAbs(home) {
-			return filepath.Join(home, "Library", "Application Support", AppName, serviceDirName)
+			base = filepath.Join(home, "Library", "Application Support")
 		}
 	case "windows":
 		if appData := strings.TrimSpace(getenv("AppData")); appData != "" && filepath.IsAbs(appData) {
-			return filepath.Join(appData, AppName, serviceDirName)
+			base = appData
 		}
 	}
-	if xdg := strings.TrimSpace(getenv("XDG_CONFIG_HOME")); xdg != "" && filepath.IsAbs(xdg) {
-		return filepath.Join(xdg, AppName, serviceDirName)
+	if base == "" {
+		if xdg := strings.TrimSpace(getenv("XDG_CONFIG_HOME")); xdg != "" && filepath.IsAbs(xdg) {
+			base = xdg
+		} else if home := strings.TrimSpace(getenv("HOME")); home != "" && filepath.IsAbs(home) {
+			base = filepath.Join(home, ".config")
+		}
 	}
-	if home := strings.TrimSpace(getenv("HOME")); home != "" && filepath.IsAbs(home) {
-		return filepath.Join(home, ".config", AppName, serviceDirName)
+	if base == "" {
+		return nil
 	}
-	return ""
+	return []string{
+		filepath.Join(base, daemonConfigDirName, serviceDirName),
+		filepath.Join(base, AppName, serviceDirName),
+	}
 }
 
-func hasOwnerStateRecord(serviceDir string) bool {
-	if serviceDir == "" {
-		return false
+func hasOwnerSelectionRecord(serviceDirs []string) bool {
+	for _, serviceDir := range serviceDirs {
+		if hasPathRecord(filepath.Join(serviceDir, ownerDirName, ownerStateFileName)) ||
+			hasPathRecord(filepath.Join(serviceDir, registrationFileName)) ||
+			hasPathRecord(filepath.Join(serviceDir, replacementFileName)) ||
+			hasPathRecord(filepath.Join(serviceDir, enrollmentFileName)) {
+			return true
+		}
 	}
-	_, err := os.Lstat(filepath.Join(serviceDir, ownerDirName, ownerStateFileName))
-	return err == nil || !errors.Is(err, os.ErrNotExist)
+	return false
 }
 
-func hasOwnerEndpointRecord(serviceDir string) bool {
-	if serviceDir == "" {
+func hasAnyOwnerEndpointRecord(serviceDirs []string) bool {
+	for _, serviceDir := range serviceDirs {
+		if serviceDir == "" {
+			continue
+		}
+		if hasPathRecord(ownercontract.EndpointRecordPath(serviceDir)) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasPathRecord(path string) bool {
+	if strings.TrimSpace(path) == "" {
 		return false
 	}
-	_, err := os.Lstat(ownercontract.EndpointRecordPath(serviceDir))
+	_, err := os.Lstat(path)
 	return err == nil || !errors.Is(err, os.ErrNotExist)
 }
 
@@ -697,6 +729,12 @@ func mapOwnerAuthSentinel(err error) error {
 			Code: clikit.ExitUnavailable,
 			Err:  fmt.Errorf("local %s daemon is unavailable: %w", AppName, err),
 			Hint: fmt.Sprintf("start the daemon with '%s daemon start' or check '%s daemon status'", AppName, AppName),
+		}
+	case errors.Is(err, ownercontract.ErrDaemonUpgradeRequired):
+		return &clikit.ExitError{
+			Code: clikit.ExitUnavailable,
+			Err:  fmt.Errorf("local %s daemon must be upgraded or restarted: %w", AppName, err),
+			Hint: fmt.Sprintf("upgrade or restart the local daemon with '%s daemon restart'", AppName),
 		}
 	case errors.Is(err, ownercontract.ErrSignedOut):
 		return &clikit.ExitError{

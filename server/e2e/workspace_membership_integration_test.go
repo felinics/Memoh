@@ -31,7 +31,7 @@ func TestWorkspaceMembersShareMachinesUntilRemoval(t *testing.T) {
 	asBob := harness.BrowserTenantContext(t.Context(), bob, f.tenant)
 	rpc := rpckit.NewClient(bob.Client, f.app.Public.URL)
 	catalog := workspacev1connect.NewWorkspaceServiceClient(rpc)
-	credentials := workspacev1connect.NewMachineCredentialServiceClient(rpc)
+	credentials := workspacev1connect.NewWorkspaceNativeBindingServiceClient(rpc)
 	processes := workspacev1connect.NewProcessControlServiceClient(rpc)
 	executions := workspacev1connect.NewExecutionServiceClient(rpc)
 	a := f.workspaceID
@@ -67,10 +67,9 @@ func TestWorkspaceMembersShareMachinesUntilRemoval(t *testing.T) {
 	start(f, "A")
 	second := *f
 	second.workspaceID, second.stateDir = b, t.TempDir()
-	_, err = credentials.IssueWorkspaceCredential(asBob, &pb.IssueWorkspaceCredentialRequest{WorkspaceId: b})
+	second.home = ""
+	_, err = credentials.GetWorkspaceNativeBinding(asBob, &pb.GetWorkspaceNativeBindingRequest{WorkspaceId: b})
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
-	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: b})
-	second.credential = harness.Must(t, issued, err)
 	start(&second, "B")
 	ctx, cancel := context.WithTimeout(authctxtest.WithCustomer(t.Context(), uid.UUID(), tenant.UUID(), ws.PermUse), 20*time.Second)
 	defer cancel()

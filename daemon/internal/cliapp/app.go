@@ -22,7 +22,6 @@ import (
 	"time"
 
 	connectrpc "connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
@@ -41,16 +40,7 @@ import (
 
 // requestTimeout bounds one exchange with the server; for the link, it
 // bounds only the WebSocket handshake.
-const (
-	requestTimeout      = 30 * time.Second
-	linkBindGraceWindow = 5 * time.Second
-)
-
-// credentialTransport authenticates every request to the server.
-type credentialTransport struct {
-	next  http.RoundTripper
-	token string
-}
+const requestTimeout = 30 * time.Second
 
 type serveHooks struct {
 	onLocalReadyErr    func(context.Context, *statelock.Lock) error
@@ -69,6 +59,7 @@ type ownerLinkLoop struct {
 	cfg                config
 	st                 *store.Store
 	lock               *statelock.Lock
+	project            *daemon.Project
 	ownerHost          *ownerRuntimeHost
 	logger             *slog.Logger
 	updater            *daemonUpdater
@@ -78,13 +69,6 @@ type ownerLinkLoop struct {
 	localReadyDone     bool
 	standbyUntilReload bool
 	lastStandbyGen     uint64
-}
-
-// RoundTrip implements http.RoundTripper.
-func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+t.token)
-	return t.next.RoundTrip(req)
 }
 
 func daemonContext() (context.Context, context.CancelFunc) {
@@ -320,11 +304,11 @@ func handlePeriodicUpdateDrain(ctx context.Context, updater *daemonUpdater, stde
 
 func daemonFailure(stderr io.Writer, err error) int {
 	if errors.Is(err, upstream.ErrRevoked) {
-		_, _ = fmt.Fprintln(stderr, "memoh: machine credential revoked; authorize this machine again")
+		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session binding revoked; sign in and bind this workspace again")
 		return clikit.ExitNoPerm
 	}
 	if errors.Is(err, upstream.ErrUnauthorized) {
-		_, _ = fmt.Fprintln(stderr, "memoh: machine credential rejected; check the registration and authorize this machine again")
+		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session authorization rejected; sign in and bind this workspace again")
 		return clikit.ExitNoPerm
 	}
 	return commandFailure(stderr, "memohd", err)
@@ -378,7 +362,19 @@ func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *sta
 			return err
 		}
 	}
-	ownerHost, closeOwner, err := startOptionalOwnerHost(ctx, cfg, logger, hooks)
+	// Open and validate the local project root and private directory boundaries
+	// before publishing owner IPC or emitting any local readiness / update health
+	// receipt, and hold the handle open across both standby and connected cycles.
+	proj, err := daemon.OpenProject(cfg.fileRoot, cfg.stateDir, cfg.workdir, cfg.profilePath, privateFileDirs(native, cfg, lookupEnv)...)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		result = afterClose(result, proj.Close())
+	}()
+	cfg.workdir = proj.WorkDir()
+
+	ownerHost, closeOwner, err := startOwnerHost(ctx, cfg, logger, hooks)
 	if err != nil {
 		return err
 	}
@@ -392,24 +388,20 @@ func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *sta
 	defer func() {
 		result = afterClose(result, st.Close())
 	}()
-	if ownerHost != nil {
-		loop := &ownerLinkLoop{
-			native:          native,
-			cfg:             cfg,
-			st:              st,
-			lock:            lock,
-			ownerHost:       ownerHost,
-			logger:          logger,
-			updater:         updater,
-			lookupEnv:       lookupEnv,
-			hooks:           hooks,
-			onceFirstOnline: combineOnReadyCallbacks(setupConfirmation(cfg), hooks.onFirstOnline),
-		}
-		err = loop.run(ctx)
-	} else {
-		dCfg := buildDaemonConfig(native, cfg, st, lock, nil, logger, updater, lookupEnv, hooks)
-		err = daemon.New(dCfg).Run(ctx)
+	loop := &ownerLinkLoop{
+		native:          native,
+		cfg:             cfg,
+		st:              st,
+		lock:            lock,
+		project:         proj,
+		ownerHost:       ownerHost,
+		logger:          logger,
+		updater:         updater,
+		lookupEnv:       lookupEnv,
+		hooks:           hooks,
+		onceFirstOnline: hooks.onFirstOnline,
 	}
+	err = loop.run(ctx)
 	finishServeCallbacks(ctx, cfg.stateDir, lock, err, hooks)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
@@ -418,12 +410,17 @@ func serveWithHeldLock(ctx context.Context, native string, cfg config, lock *sta
 }
 
 func (l *ownerLinkLoop) run(ctx context.Context) error {
+	defer l.ownerHost.markLinkStopped()
+	if err := l.ensureLocalReady(ctx); err != nil {
+		return err
+	}
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		reloadGen, reloadCh := l.ownerHost.LinkBindingState()
 		if l.standbyUntilReload && reloadGen == l.lastStandbyGen {
+			l.ownerHost.markLinkStandby()
 			if err := l.waitStandby(ctx, reloadCh); err != nil {
 				return err
 			}
@@ -435,13 +432,8 @@ func (l *ownerLinkLoop) run(ctx context.Context) error {
 			}
 			continue
 		}
-		if l.ownerHost.Service().LinkMigrated() || l.cfg.token == "" {
-			if err := l.waitStandby(ctx, reloadCh); err != nil {
-				return err
-			}
-			continue
-		}
-		if done, err := l.runLegacyStatic(ctx, reloadCh); done {
+		l.ownerHost.markLinkStandby()
+		if err := l.waitStandby(ctx, reloadCh); err != nil {
 			return err
 		}
 	}
@@ -452,36 +444,24 @@ func (l *ownerLinkLoop) runNativeLink(ctx context.Context, binding ownerauth.Lin
 	stopCh := l.ownerHost.AuthStopChan()
 	linkClient := newOwnerLinkClient(l.cfg.server, l.ownerHost.Service(), binding.CredentialID, stopCh)
 	nativeReady := nativeLinkAckCallback(l.cfg, binding.CredentialID)
-	reloaded, runErr := l.runDaemonOnce(ctx, linkClient, stopCh, reloadCh, nativeReady)
+	reloaded, runErr := l.runDaemonOnce(ctx, linkClient, binding.CredentialID, stopCh, reloadCh, nativeReady)
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
 	if reloaded {
+		l.ownerHost.markLinkStandby()
 		return false, nil
 	}
-	if errors.Is(runErr, upstream.ErrRevoked) || errors.Is(runErr, upstream.ErrUnauthorized) {
+	if errors.Is(runErr, upstream.ErrRevoked) ||
+		errors.Is(runErr, upstream.ErrUnauthorized) ||
+		errors.Is(runErr, ownerauth.ErrLinkCredentialInvalid) {
+		// Clear only this single revoked workspace binding; never clear a valid
+		// user root grant when only the workspace link binding was revoked.
+		_, _ = l.ownerHost.Service().ClearLinkBindingIfMatch(binding.WorkspaceID, binding.CredentialID)
+		l.ownerHost.markLinkStandby()
 		l.standbyUntilReload = true
 		l.lastStandbyGen = reloadGen
 		return false, nil
-	}
-	return true, runErr
-}
-
-func (l *ownerLinkLoop) runLegacyStatic(ctx context.Context, reloadCh <-chan struct{}) (bool, error) {
-	reloaded, runErr := l.runDaemonOnce(ctx, newClient(l.cfg), nil, reloadCh, nil)
-	if ctx.Err() != nil {
-		return true, ctx.Err()
-	}
-	if reloaded {
-		return false, nil
-	}
-	if errors.Is(runErr, upstream.ErrRevoked) || errors.Is(runErr, upstream.ErrUnauthorized) {
-		if l.waitForPendingBind(ctx, reloadCh) {
-			return false, nil
-		}
-		if ctx.Err() != nil {
-			return true, ctx.Err()
-		}
 	}
 	return true, runErr
 }
@@ -521,25 +501,10 @@ func (l *ownerLinkLoop) ensureLocalReady(ctx context.Context) error {
 	return nil
 }
 
-func (l *ownerLinkLoop) waitForPendingBind(ctx context.Context, reloadCh <-chan struct{}) bool {
-	if l.ownerHost.Service().Mode() != owneripc.ModeActive {
-		return false
-	}
-	timer := time.NewTimer(linkBindGraceWindow)
-	defer timer.Stop()
-	select {
-	case <-reloadCh:
-		return true
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return false
-	}
-}
-
 func (l *ownerLinkLoop) runDaemonOnce(
 	ctx context.Context,
 	linkClient *connectrpc.Client,
+	credentialID string,
 	authStopCh, reloadCh <-chan struct{},
 	extraOnReady func(),
 ) (bool, error) {
@@ -558,16 +523,21 @@ func (l *ownerLinkLoop) runDaemonOnce(
 		case <-runCtx.Done():
 		}
 	}()
-	dCfg := l.buildConfig(linkClient, authStopCh, extraOnReady)
+	dCfg := l.buildConfig(linkClient, credentialID, authStopCh, extraOnReady)
 	err := daemon.New(dCfg).Run(runCtx)
 	close(stopWatch)
 	<-watchDone
 	return reloaded.Load(), err
 }
 
-func (l *ownerLinkLoop) buildConfig(linkClient *connectrpc.Client, authStopCh <-chan struct{}, extraOnReady func()) daemon.Config {
-	dialer := upstreamconnect.NewDialer(linkClient, l.cfg.workspaceID)
-	dialer.OnReady = combineOnReadyCallbacks(l.onceFirstOnline, extraOnReady)
+func (l *ownerLinkLoop) buildConfig(linkClient *connectrpc.Client, credentialID string, authStopCh <-chan struct{}, extraOnReady func()) daemon.Config {
+	rawDialer := upstreamconnect.NewDialer(linkClient, l.cfg.workspaceID)
+	dialer := &trackedLinkDialer{
+		inner:        rawDialer,
+		host:         l.ownerHost,
+		credentialID: credentialID,
+		extraOnReady: combineOnReadyCallbacks(l.onceFirstOnline, extraOnReady),
+	}
 	dCfg := daemon.Config{
 		WorkDir:        l.cfg.workdir,
 		FileRoot:       l.cfg.fileRoot,
@@ -580,43 +550,44 @@ func (l *ownerLinkLoop) buildConfig(linkClient *connectrpc.Client, authStopCh <-
 		WorkspaceID:    l.cfg.workspaceID,
 		Logger:         l.logger,
 		AuthStopSignal: authStopCh,
+		Project:        l.project,
 	}
 	if l.updater != nil {
 		dCfg.DrainSignal = l.updater.drainChan()
 	}
-	if !l.localReadyDone {
-		if l.updater != nil && !l.hooks.skipStartupReceipt {
-			dCfg.OnLocalReady = l.updater.recordStartupReceipt
-		}
-		dCfg.OnLocalReadyErr = func(readyCtx context.Context) error {
-			if l.hooks.onLocalReadyErr != nil {
-				if err := l.hooks.onLocalReadyErr(readyCtx, l.lock); err != nil {
-					return err
-				}
-			}
-			l.localReadyDone = true
-			return nil
-		}
-	}
 	return dCfg
 }
 
-func startOptionalOwnerHost(ctx context.Context, cfg config, logger *slog.Logger, hooks serveHooks) (*ownerRuntimeHost, func() error, error) {
-	if !validateOwnerLinkConfig(cfg) {
-		return nil, func() error { return nil }, nil
+func startOwnerHost(ctx context.Context, cfg config, logger *slog.Logger, hooks serveHooks) (*ownerRuntimeHost, func() error, error) {
+	serviceDir := strings.TrimSpace(cfg.serviceDir)
+	if serviceDir == "" {
+		var err error
+		serviceDir, err = defaultServiceDir()
+		if err != nil {
+			serviceDir = filepath.Dir(cfg.stateDir)
+		}
+	}
+	apiServer := strings.TrimSpace(cfg.apiServer)
+	if apiServer == "" {
+		apiServer = strings.TrimSpace(cfg.server)
 	}
 	var localWS *owneripc.LocalWorkspaceInfo
-	if cfg.workspaceID != "" && cfg.apiServer != "" && cfg.server != "" {
+	regState := owneripc.RegistrationStateNone
+	if cfg.workspaceID != "" && apiServer != "" && cfg.server != "" {
+		regState = owneripc.RegistrationStateRegistered
 		localWS = &owneripc.LocalWorkspaceInfo{
 			WorkspaceID:   cfg.workspaceID,
-			APIBase:       cfg.apiServer,
+			APIBase:       apiServer,
 			ConnectorBase: cfg.server,
 		}
 	}
 	ownerHost, err := acquireOwnerRuntime(ownerRuntimeConfig{
-		serviceDir:     cfg.serviceDir,
+		serviceDir:     serviceDir,
 		instanceID:     hooks.ownerInstanceID,
-		defaultServer:  cfg.apiServer,
+		defaultServer:  apiServer,
+		regState:       regState,
+		tenantID:       cfg.tenantID,
+		ownerScope:     cfg.ownerScope,
 		localWorkspace: localWS,
 		remote:         hooks.ownerRemote,
 		logger:         logger,
@@ -655,47 +626,6 @@ func revalidateSavedRegistration(launcher string, cfg config) error {
 		return clikit.ConfigWithHint("no confirmed local registration", startupHint)
 	}
 	return matchSavedRegistration(cfg, r)
-}
-
-func buildDaemonConfig(
-	native string,
-	cfg config,
-	st *store.Store,
-	lock *statelock.Lock,
-	ownerHost *ownerRuntimeHost,
-	logger *slog.Logger,
-	updater *daemonUpdater,
-	lookupEnv func(string) (string, bool),
-	hooks serveHooks,
-) daemon.Config {
-	linkClient, authStopCh, _ := newLinkClientForRun(cfg, ownerHost)
-	dialer := upstreamconnect.NewDialer(linkClient, cfg.workspaceID)
-	dialer.OnReady = combineOnReadyCallbacks(setupConfirmation(cfg), hooks.onFirstOnline)
-	dCfg := daemon.Config{
-		WorkDir:        cfg.workdir,
-		FileRoot:       cfg.fileRoot,
-		ProfilePath:    cfg.profilePath,
-		PrivateDirs:    privateFileDirs(native, cfg, lookupEnv),
-		StateDir:       cfg.stateDir,
-		ServerURL:      cfg.server,
-		Store:          st,
-		Dialer:         dialer,
-		WorkspaceID:    cfg.workspaceID,
-		Logger:         logger,
-		AuthStopSignal: authStopCh,
-	}
-	if updater != nil {
-		dCfg.DrainSignal = updater.drainChan()
-		if !hooks.skipStartupReceipt {
-			dCfg.OnLocalReady = updater.recordStartupReceipt
-		}
-	}
-	if hooks.onLocalReadyErr != nil {
-		dCfg.OnLocalReadyErr = func(readyCtx context.Context) error {
-			return hooks.onLocalReadyErr(readyCtx, lock)
-		}
-	}
-	return dCfg
 }
 
 func combineOnReadyCallbacks(primary, extra func()) func() {
@@ -803,16 +733,6 @@ func afterClose(result, closeErr error) error {
 		return fmt.Errorf("close daemon state before update: %w", closeErr)
 	}
 	return errors.Join(result, closeErr)
-}
-
-func newClient(cfg config) *connectrpc.Client {
-	client := &http.Client{
-		Timeout:   requestTimeout,
-		Transport: credentialTransport{next: newTransport(cfg.server), token: cfg.token},
-		// Following a redirect would send the credential to another server.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	return connectrpc.NewClient(connecthttp.NewTransport(client, cfg.server, connecthttp.WithWebSocket()))
 }
 
 // newTransport returns a cloned transport with TLS 1.3 and Go's standard hybrid

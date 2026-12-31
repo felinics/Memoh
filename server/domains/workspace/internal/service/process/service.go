@@ -18,7 +18,6 @@ import (
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -195,7 +194,7 @@ func (s *Service) RecordExit(ctx context.Context, in RecordExitInput) (domain.Ex
 	var workspace public.WorkspaceID
 	if err := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
 		var err error
-		workspace, err = connection.LockDaemon(txCtx, tx, s.Base, in.TenantID, in.CredentialID)
+		workspace, err = s.LockCredentialForExit(txCtx, tx, in.TenantID, in.CredentialID)
 		return err
 	}); err != nil {
 		return domain.Execution{}, err

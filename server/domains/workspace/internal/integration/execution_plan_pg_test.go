@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"uuid"
@@ -14,8 +15,10 @@ import (
 )
 
 type sourceTrace struct {
-	query pgx.TraceQueryStartData
-	reads int
+	query     pgx.TraceQueryStartData
+	reads     int
+	sources   int
+	snapshots int
 }
 
 type executionTrace struct{ sourceTrace }
@@ -39,6 +42,12 @@ func (*sourceTrace) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndD
 
 func (q *sourceTrace) capture(sql string, args []any) {
 	if strings.HasPrefix(sql, "-- name: ") {
+		switch {
+		case strings.HasPrefix(sql, "-- name: ListActiveSources "):
+			q.sources++
+		case strings.HasPrefix(sql, "-- name: ListNativeSessionAuthSnapshots "):
+			q.snapshots++
+		}
 		q.query = pgx.TraceQueryStartData{SQL: sql, Args: args}
 		q.reads++
 	}
@@ -61,7 +70,9 @@ func (q *sourceTrace) sourcePlan(t *testing.T, role *db.Pool, tenant uuid.UUID, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(lines, "\n")
+	plan := strings.Join(lines, "\n")
+	t.Logf("%s:\n%s", name, plan)
+	return plan
 }
 
 func executionRoleTx(ctx context.Context, t *testing.T, pool *db.Pool, tenant uuid.UUID) pgx.Tx {
@@ -91,14 +102,14 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 	ctx, tenant := t.Context(), p.tenantID
 	admin := p.db.OpenSuperuser(t)
 	_, err := admin.Exec(ctx, `WITH registrations AS (
-		INSERT INTO public.ws_workspaces (id, tenant_id, name,owner_scope)
-		SELECT uuidv7(), $1, i::text,'tenant'
+		INSERT INTO public.ws_workspaces (id, tenant_id, name,owner_scope,registration_attempt_id)
+		SELECT uuidv7(), $1, i::text,'tenant',uuidv7()
 		FROM generate_series(1, 100000) i RETURNING id, tenant_id
 	),
 	creds AS (
 		INSERT INTO public.ws_workspace_credentials
-			(id, tenant_id, workspace_id, token_prefix, token_sha256, environment, created_by_actor_id)
-		SELECT uuidv7(), tenant_id, id, 'test', sha256(uuid_send(id)), 'test', uuidv7()
+			(id, tenant_id, workspace_id, native_session_id, environment, created_by_actor_id)
+		SELECT uuidv7(), tenant_id, id, uuidv7(), 'test', uuidv7()
 		FROM registrations
 	),
 	instances AS (
@@ -116,10 +127,10 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 	trace := &executionTrace{}
 	reads := trace.pool(t, p.pools.App)
 	err = reads.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
-		routes, e := p.store.ActiveRoutes(c, r, tenant, []uuid.UUID{other.ID.UUID(), p.ID.UUID()})
-		wantP := store.RouteSource{CredentialID: p.credentialID, StartSequence: pBoot, Epoch: pEpoch}
-		wantOther := store.RouteSource{CredentialID: other.credentialID, StartSequence: otherBoot, Epoch: otherEpoch}
-		if e != nil || len(routes) != 2 || routes[p.ID] != wantP || routes[other.ID] != wantOther {
+		routes, e := p.store.ListActiveSources(c, r, tenant, []uuid.UUID{other.ID.UUID(), p.ID.UUID()})
+		wantP := store.RouteSource{CredentialID: p.credentialID, StartSequence: pBoot, Epoch: pEpoch, OwnerScope: p.OwnerScope, CreatedBy: p.device.user.UUID(), NativeSessionID: new(p.device.input.NativeSessionID.UUID())}
+		wantOther := store.RouteSource{CredentialID: other.credentialID, StartSequence: otherBoot, Epoch: otherEpoch, OwnerScope: other.OwnerScope, CreatedBy: other.device.user.UUID(), NativeSessionID: new(other.device.input.NativeSessionID.UUID())}
+		if e != nil || len(routes) != 2 || !reflect.DeepEqual(routes[p.ID], wantP) || !reflect.DeepEqual(routes[other.ID], wantOther) {
 			t.Fatalf("expected user machine page (%+v, %+v), got %+v: %v", wantP, wantOther, routes, e)
 		}
 		return nil
@@ -140,5 +151,38 @@ func TestActiveSourcesPageUsesTenantIndexes(t *testing.T) {
 	}
 	if strings.Contains(plan, "Seq Scan") {
 		t.Fatalf("unexpected sequential scan in source plan:\n%s", plan)
+	}
+	var attempt uuid.UUID
+	if err = admin.QueryRow(ctx, `SELECT registration_attempt_id FROM public.ws_workspaces WHERE tenant_id=$1 AND name='50000'`, tenant).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	for name, index := range map[string]string{
+		"GetWorkspaceByRegistrationAttempt":  "uq_ws_workspaces_registration_attempt",
+		"GetActiveCredential":                "uq_ws_workspace_credentials_active",
+		"GetActiveCredentialByNativeSession": "uq_ws_workspace_credentials_active_native_session",
+	} {
+		trace.sourceTrace = sourceTrace{}
+		if err = reads.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
+			switch name {
+			case "GetWorkspaceByRegistrationAttempt":
+				row, e := p.store.GetWorkspaceByRegistrationAttempt(c, r, tenant, attempt)
+				if e == nil && row.Name != "50000" {
+					t.Fatal("receipt lookup returned another registration")
+				}
+				return e
+			case "GetActiveCredential":
+				_, e := p.store.GetActiveCredential(c, r, tenant, p.ID)
+				return e
+			default:
+				_, e := p.store.GetActiveCredentialByNativeSession(c, r, tenant, p.device.input.NativeSessionID.UUID())
+				return e
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		observed := trace.sourcePlan(t, reads, tenant, name)
+		if !strings.Contains(observed, index) || strings.Contains(observed, "Seq Scan") || strings.Contains(observed, "Sort Key") {
+			t.Fatalf("expected %s without scan or sort:\n%s", index, observed)
+		}
 	}
 }

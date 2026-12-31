@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
@@ -40,13 +39,12 @@ func newStaticCredBackend(
 	onBind func(context.Context, *workspacev1.BindWorkspaceNativeSessionRequest) (*workspacev1.BindWorkspaceNativeSessionResponse, error),
 ) *unifiedBackend {
 	return &unifiedBackend{
-		onGetCred: func(_ context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-			return &workspacev1.GetWorkspaceCredentialResponse{
-				Credential: &workspacev1.WorkspaceCredential{
-					Id:          testSetupStaticID,
-					WorkspaceId: req.GetWorkspaceId(),
-					TokenPrefix: "mc_wk_live_abc123",
-				},
+		onGetBinding: func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+			return &workspacev1.GetWorkspaceNativeBindingResponse{
+				Bound:          false,
+				WorkspaceId:    req.GetWorkspaceId(),
+				OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+				AccessRevision: 0,
 			}, nil
 		},
 		onBindSession: onBind,
@@ -244,19 +242,22 @@ func TestRunSetupOwnerGuidance_FullSignedOutToBoundFlow(t *testing.T) {
 			}
 			if gotBindReq == nil ||
 				gotBindReq.GetWorkspaceId() != testSetupWorkspaceID ||
-				gotBindReq.GetExpectedCredentialId() != testSetupStaticID ||
-				gotBindReq.GetNativeSessionId() != testSetupSessionID {
+				gotBindReq.GetExpectedCredentialId() != "" ||
+				gotBindReq.GetNativeSessionId() != testSetupSessionID ||
+				gotBindReq.ExpectedAccessRevision == nil ||
+				gotBindReq.GetExpectedAccessRevision() != 0 ||
+				gotBindReq.GetExpectedOwnerScope() != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER {
 				t.Fatalf("unexpected BindWorkspaceNativeSessionRequest: %+v", gotBindReq)
 			}
 			if !customUsed.Load() {
 				t.Fatal("expected injected HTTPClient to be used for bind RPCs")
 			}
-			if backend.getCredCalls.Load() != 1 || backend.bindCalls.Load() != 1 || owner.counts().bindLink != 1 {
-				t.Fatalf("unexpected call counts: getCred=%d bind=%d bindLink=%d",
-					backend.getCredCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
+			if backend.getBindCalls.Load() != 1 || backend.bindCalls.Load() != 1 || owner.counts().bindLink != 1 {
+				t.Fatalf("unexpected call counts: getBind=%d bind=%d bindLink=%d",
+					backend.getBindCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
 			}
 			reqs := backend.recorded()
-			if len(reqs) != 2 || reqs[0].Auth != "Bearer "+secretAccessToken || reqs[1].Tenant != testSetupTenantID {
+			if len(reqs) != 3 || reqs[0].Auth != "Bearer "+secretAccessToken || reqs[2].Tenant != testSetupTenantID {
 				t.Fatalf("unexpected backend requests: %+v", reqs)
 			}
 			if !strings.Contains(stderr.String(), "MEMO-1234") ||
@@ -377,6 +378,9 @@ func TestRunSetupOwnerGuidance_DeclineCancelDeniedAndTimeout(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
+				targetServer := server
+				var httpCli *http.Client
+				var backend *unifiedBackend
 				statusResp := ownercontract.StatusResponse{
 					Mode:           ownercontract.ModeSignedOut,
 					LocalWorkspace: newLocalWorkspaceInfo(server, false, ""),
@@ -384,15 +388,19 @@ func TestRunSetupOwnerGuidance_DeclineCancelDeniedAndTimeout(t *testing.T) {
 				wantOwnerStatus := memohcli.OwnerStatusNotSignedIn
 				wantRecovery := "memoh config login --bind-workspace"
 				if tc.activeSession {
+					backend = newStaticCredBackend(nil)
+					srv := newUnifiedTestServer(t, backend, nil)
+					targetServer = srv.URL
+					httpCli = srv.Client()
 					statusResp = ownercontract.StatusResponse{
 						Mode:           ownercontract.ModeActive,
-						Server:         server,
-						Connector:      server,
+						Server:         targetServer,
+						Connector:      targetServer,
 						UserID:         testSetupUserID,
 						TeamID:         testSetupTenantID,
 						SessionID:      testSetupSessionID,
 						Revision:       4,
-						LocalWorkspace: newLocalWorkspaceInfo(server, false, ""),
+						LocalWorkspace: newLocalWorkspaceInfo(targetServer, false, ""),
 					}
 					wantOwnerStatus = memohcli.OwnerStatusSignedIn
 					wantRecovery = "memoh workspace bind-session"
@@ -411,9 +419,10 @@ func TestRunSetupOwnerGuidance_DeclineCancelDeniedAndTimeout(t *testing.T) {
 					}
 				}
 				res, err := memohcli.RunSetupOwnerGuidance(runCtx, memohcli.SetupOwnerOptions{
-					Provider: owner,
-					Target:   newSetupTarget(server),
-					Confirm:  confirmFn,
+					Provider:   owner,
+					Target:     newSetupTarget(targetServer),
+					Confirm:    confirmFn,
+					HTTPClient: httpCli,
 				})
 				if tc.wantErr {
 					if err == nil {
@@ -432,7 +441,7 @@ func TestRunSetupOwnerGuidance_DeclineCancelDeniedAndTimeout(t *testing.T) {
 					res.Interrupted != tc.wantInterrupted {
 					t.Fatalf("unexpected result for %s: %+v (err=%v)", tc.name, res, err)
 				}
-				if owner.counts().login != 0 || owner.counts().access != 0 || owner.counts().bindLink != 0 {
+				if owner.counts().login != 0 || owner.counts().bindLink != 0 || (backend != nil && backend.bindCalls.Load() != 0) {
 					t.Fatalf("decline must not start login or bind: %+v", owner.counts())
 				}
 				assertNoSecretsLeaked(t, []string{secretErrText}, res, err, "", "")
@@ -691,9 +700,9 @@ func TestRunSetupOwnerGuidance_TeamMismatchPermissionDeniedCASAndRevisionDrift(t
 			t.Fatalf("unexpected team_mismatch result: %+v", res)
 		}
 		if owner.counts().logout != 0 || owner.counts().team != 0 || owner.counts().bindLink != 0 ||
-			backend.getCredCalls.Load() != 0 || backend.bindCalls.Load() != 0 {
-			t.Fatalf("team mismatch must preserve login with zero team switch/bind/logout: owner=%+v getCred=%d bind=%d",
-				owner.counts(), backend.getCredCalls.Load(), backend.bindCalls.Load())
+			backend.getBindCalls.Load() != 0 || backend.bindCalls.Load() != 0 {
+			t.Fatalf("team mismatch must preserve login with zero team switch/bind/logout: owner=%+v getBind=%d bind=%d",
+				owner.counts(), backend.getBindCalls.Load(), backend.bindCalls.Load())
 		}
 	})
 
@@ -788,9 +797,9 @@ func TestRunSetupOwnerGuidance_TeamMismatchPermissionDeniedCASAndRevisionDrift(t
 			res.Reason != memohcli.SetupOwnerReasonRevisionMismatch {
 			t.Fatalf("unexpected revision drift result: %+v", res)
 		}
-		if backend.getCredCalls.Load() != 0 || backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
-			t.Fatalf("access drift must abort before GetWorkspaceCredential: getCred=%d bind=%d ipc=%d",
-				backend.getCredCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
+		if backend.getBindCalls.Load() != 0 || backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("access drift must abort before GetWorkspaceNativeBinding: getBind=%d bind=%d ipc=%d",
+				backend.getBindCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
 		}
 	})
 
@@ -809,7 +818,7 @@ func TestRunSetupOwnerGuidance_TeamMismatchPermissionDeniedCASAndRevisionDrift(t
 			Revision:       4,
 			LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
 		})
-		backend.onGetCred = func(_ context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
+		backend.onGetBinding = func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
 			owner.setStatus(ownercontract.StatusResponse{
 				Mode:           ownercontract.ModeActive,
 				Server:         srv.URL,
@@ -820,12 +829,11 @@ func TestRunSetupOwnerGuidance_TeamMismatchPermissionDeniedCASAndRevisionDrift(t
 				Revision:       5,
 				LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
 			})
-			return &workspacev1.GetWorkspaceCredentialResponse{
-				Credential: &workspacev1.WorkspaceCredential{
-					Id:          testSetupStaticID,
-					WorkspaceId: req.GetWorkspaceId(),
-					TokenPrefix: "mc_wk_live_abc123",
-				},
+			return &workspacev1.GetWorkspaceNativeBindingResponse{
+				Bound:          false,
+				WorkspaceId:    req.GetWorkspaceId(),
+				OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+				AccessRevision: 0,
 			}, nil
 		}
 
@@ -842,9 +850,9 @@ func TestRunSetupOwnerGuidance_TeamMismatchPermissionDeniedCASAndRevisionDrift(t
 			res.Reason != memohcli.SetupOwnerReasonRevisionMismatch {
 			t.Fatalf("unexpected VerifyRevision drift result: %+v", res)
 		}
-		if backend.getCredCalls.Load() != 1 || backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
-			t.Fatalf("VerifyRevision drift must abort before BindWorkspaceNativeSession: getCred=%d bind=%d ipc=%d",
-				backend.getCredCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
+		if backend.getBindCalls.Load() != 1 || backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("VerifyRevision drift must abort before BindWorkspaceNativeSession: getBind=%d bind=%d ipc=%d",
+				backend.getBindCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
 		}
 	})
 
@@ -1147,103 +1155,93 @@ func TestRunSetupOwnerGuidance_ExistingSessionStatesAndTargetMismatch(t *testing
 	})
 }
 
-func TestRunSetupOwnerGuidance_StaticCredentialGuardAndManualBindCompat(t *testing.T) {
+func TestRunSetupOwnerGuidance_NativeBindingConflictUpgradeAndReconcile(t *testing.T) {
 	t.Parallel()
 
-	badCredCases := []struct {
-		name      string
-		onGetCred func(context.Context, *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error)
-	}{
-		{
-			name: "not_found",
-			onGetCred: func(context.Context, *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return nil, connect.NewError(connect.CodeNotFound, "no active credential")
-			},
-		},
-		{
-			name: "empty_id",
-			onGetCred: func(_ context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return &workspacev1.GetWorkspaceCredentialResponse{
-					Credential: &workspacev1.WorkspaceCredential{Id: "", WorkspaceId: req.GetWorkspaceId(), TokenPrefix: "mc_wk_live_1"},
-				}, nil
-			},
-		},
-		{
-			name: "workspace_mismatch",
-			onGetCred: func(context.Context, *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return &workspacev1.GetWorkspaceCredentialResponse{
-					Credential: &workspacev1.WorkspaceCredential{Id: testSetupStaticID, WorkspaceId: "wks_other", TokenPrefix: "mc_wk_live_1"},
-				}, nil
-			},
-		},
-		{
-			name: "revoked_credential",
-			onGetCred: func(_ context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return &workspacev1.GetWorkspaceCredentialResponse{
-					Credential: &workspacev1.WorkspaceCredential{
-						Id:          testSetupStaticID,
-						WorkspaceId: req.GetWorkspaceId(),
-						TokenPrefix: "mc_wk_live_1",
-						RevokedAt:   timestamppb.Now(),
-					},
-				}, nil
-			},
-		},
-		{
-			name: "non_static_prefix",
-			onGetCred: func(_ context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return &workspacev1.GetWorkspaceCredentialResponse{
-					Credential: &workspacev1.WorkspaceCredential{
-						Id:          testSetupStaticID,
-						WorkspaceId: req.GetWorkspaceId(),
-						TokenPrefix: "mc_ns_live_other",
-					},
-				}, nil
-			},
-		},
-	}
-
-	for _, tc := range badCredCases {
-		t.Run("setup_rejects_"+tc.name, func(t *testing.T) {
-			t.Parallel()
-			backend := &unifiedBackend{onGetCred: tc.onGetCred}
-			srv := newUnifiedTestServer(t, backend, nil)
-			owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
-				Mode:           ownercontract.ModeActive,
-				Server:         srv.URL,
-				Connector:      srv.URL,
-				UserID:         testSetupUserID,
-				TeamID:         testSetupTenantID,
-				SessionID:      testSetupSessionID,
-				Revision:       5,
-				LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
-			})
-
-			res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
-				Provider: owner,
-				Target:   newSetupTarget(srv.URL),
-				Confirm:  func(memohcli.SetupOwnerPrompt) (bool, error) { return true, nil },
-			})
-			if err == nil {
-				t.Fatalf("expected static_credential_missing error for %s", tc.name)
-			}
-			if res.OwnerStatus != memohcli.OwnerStatusSignedIn ||
-				res.BindingStatus != memohcli.BindingStatusFailed ||
-				res.Reason != memohcli.SetupOwnerReasonStaticCredentialMissing {
-				t.Fatalf("unexpected result for %s: %+v", tc.name, res)
-			}
-			if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
-				t.Fatalf("setup static guard must stop before BindWorkspaceNativeSession: bind=%d ipc=%d",
-					backend.bindCalls.Load(), owner.counts().bindLink)
-			}
-		})
-	}
-
-	t.Run("manual_bind_session_still_allows_not_found_and_non_static_prefix", func(t *testing.T) {
+	t.Run("rejects_active_binding_owned_by_other_session", func(t *testing.T) {
 		t.Parallel()
 		backend := &unifiedBackend{
-			onGetCred: func(context.Context, *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return nil, connect.NewError(connect.CodeNotFound, "no active credential")
+			onGetBinding: func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+				return &workspacev1.GetWorkspaceNativeBindingResponse{
+					Bound:                true,
+					CredentialId:         "wcr_other_session",
+					WorkspaceId:          req.GetWorkspaceId(),
+					BoundToCallerSession: false,
+					OwnerScope:           workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+					AccessRevision:       1,
+				}, nil
+			},
+		}
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:           ownercontract.ModeActive,
+			Server:         srv.URL,
+			Connector:      srv.URL,
+			UserID:         testSetupUserID,
+			TeamID:         testSetupTenantID,
+			SessionID:      testSetupSessionID,
+			Revision:       5,
+			LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
+		})
+
+		res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
+			Provider: owner,
+			Target:   newSetupTarget(srv.URL),
+			Confirm:  func(memohcli.SetupOwnerPrompt) (bool, error) { return true, nil },
+		})
+		if err == nil || res.Reason != memohcli.SetupOwnerReasonActiveBindingConflict {
+			t.Fatalf("expected active_binding_conflict, got (%+v, %v)", res, err)
+		}
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("active binding conflict must stop before remote bind: bind=%d ipc=%d",
+				backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
+
+	t.Run("daemon_upgrade_required_stops_before_remote_bind", func(t *testing.T) {
+		t.Parallel()
+		backend := newStaticCredBackend(nil)
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:           ownercontract.ModeActive,
+			Server:         srv.URL,
+			Connector:      srv.URL,
+			UserID:         testSetupUserID,
+			TeamID:         testSetupTenantID,
+			SessionID:      testSetupSessionID,
+			Revision:       5,
+			LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
+		})
+		owner.wsStatusFn = func(context.Context) (ownercontract.WorkspaceStatusResponse, error) {
+			return ownercontract.WorkspaceStatusResponse{}, ownercontract.ErrDaemonUpgradeRequired
+		}
+
+		res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
+			Provider: owner,
+			Target:   newSetupTarget(srv.URL),
+			Confirm:  func(memohcli.SetupOwnerPrompt) (bool, error) { return true, nil },
+		})
+		if !errors.Is(err, ownercontract.ErrDaemonUpgradeRequired) || res.Reason != memohcli.SetupOwnerReasonDaemonUpgradeRequired {
+			t.Fatalf("expected ErrDaemonUpgradeRequired, got (%+v, %v)", res, err)
+		}
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("daemon upgrade required must abort before remote bind: bind=%d ipc=%d",
+				backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
+
+	t.Run("reconciles_caller_session_remote_binding_without_replaying_remote_bind", func(t *testing.T) {
+		t.Parallel()
+		backend := &unifiedBackend{
+			onGetBinding: func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+				return &workspacev1.GetWorkspaceNativeBindingResponse{
+					Bound:                true,
+					CredentialId:         "wcr_already_caller",
+					WorkspaceId:          req.GetWorkspaceId(),
+					BoundToCallerSession: true,
+					OwnerScope:           workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+					AccessRevision:       0,
+				}, nil
 			},
 		}
 		srv := newUnifiedTestServer(t, backend, nil)
@@ -1258,13 +1256,41 @@ func TestRunSetupOwnerGuidance_StaticCredentialGuardAndManualBindCompat(t *testi
 			LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
 		})
 		app := memohcli.NewApp(memohcli.WithOwnerProvider(owner))
-		app.Stdout, app.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+		var stderrBuf bytes.Buffer
+		app.Stdout, app.Stderr = &bytes.Buffer{}, &stderrBuf
 		app.Getenv = func(string) string { return "" }
 		if code := app.Run(t.Context(), []string{"workspace", "bind-session", "--yes"}); code != clikit.ExitOK {
-			t.Fatalf("manual workspace bind-session regressed: exit=%d", code)
+			t.Fatalf("reconcile bind-session exit=%d stderr=%s", code, stderrBuf.String())
 		}
-		if backend.bindCalls.Load() != 1 || owner.counts().bindLink != 1 {
-			t.Fatalf("expected 1 manual bind, got remote=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 1 {
+			t.Fatalf("expected 0 remote binds and 1 local BindLink reconcile, got remote=%d ipc=%d",
+				backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
+
+	t.Run("manual_bind_session_yes_never_overwrites_other_active_workspace_or_session", func(t *testing.T) {
+		t.Parallel()
+		backend := newStaticCredBackend(nil)
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:           ownercontract.ModeActive,
+			Server:         srv.URL,
+			Connector:      srv.URL,
+			UserID:         testSetupUserID,
+			TeamID:         testSetupTenantID,
+			SessionID:      testSetupSessionID,
+			Revision:       6,
+			LinkBound:      true,
+			LocalWorkspace: newLocalWorkspaceInfo(srv.URL, false, ""),
+		})
+		app := memohcli.NewApp(memohcli.WithOwnerProvider(owner))
+		app.Stdout, app.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+		app.Getenv = func(string) string { return "" }
+		if code := app.Run(t.Context(), []string{"workspace", "bind-session", "--yes"}); code == clikit.ExitOK {
+			t.Fatalf("--yes must not silently overwrite another workspace bound on this session")
+		}
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("expected 0 mutations, got remote=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
 		}
 	})
 }
@@ -1579,4 +1605,100 @@ func TestRunSetupOwnerGuidance_VerificationURLSecurity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunSetupOwnerGuidance_RejectsPostConfirmationIdentityAndRemoteDrift(t *testing.T) {
+	t.Parallel()
+
+	t.Run("session_switch_during_confirmation_aborts_before_bind", func(t *testing.T) {
+		t.Parallel()
+		backend := newStaticCredBackend(nil)
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:              ownercontract.ModeActive,
+			Server:            srv.URL,
+			Connector:         srv.URL,
+			UserID:            testSetupUserID,
+			TeamID:            testSetupTenantID,
+			SessionID:         "ses_before_confirm",
+			Revision:          4,
+			ContextGeneration: 2,
+			LocalWorkspace:    newLocalWorkspaceInfo(srv.URL, false, ""),
+		})
+		res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
+			Provider:   owner,
+			Target:     newSetupTarget(srv.URL),
+			HTTPClient: srv.Client(),
+			Confirm: func(memohcli.SetupOwnerPrompt) (bool, error) {
+				// Simulate logout + re-login as a different user/session during confirmation.
+				owner.setStatus(ownercontract.StatusResponse{
+					Mode:              ownercontract.ModeActive,
+					Server:            srv.URL,
+					Connector:         srv.URL,
+					UserID:            "usr_other_99",
+					TeamID:            testSetupTenantID,
+					SessionID:         "ses_after_confirm",
+					Revision:          9,
+					ContextGeneration: 5,
+					LocalWorkspace:    newLocalWorkspaceInfo(srv.URL, false, ""),
+				})
+				return true, nil
+			},
+		})
+		if err == nil {
+			t.Fatal("expected drift error when session changes during confirmation")
+		}
+		if res.Reason != memohcli.SetupOwnerReasonRevisionMismatch || res.BindingStatus == memohcli.BindingStatusBound {
+			t.Fatalf("unexpected drift result: %+v (err=%v)", res, err)
+		}
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("session drift must abort before remote bind or local BindLink: bind=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
+
+	t.Run("remote_access_revision_or_scope_drift_during_confirmation_aborts_before_bind", func(t *testing.T) {
+		t.Parallel()
+		var remoteAccessRev atomic.Int64
+		remoteAccessRev.Store(1)
+		backend := newStaticCredBackend(nil)
+		backend.onGetBinding = func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+			return &workspacev1.GetWorkspaceNativeBindingResponse{
+				Bound:          false,
+				WorkspaceId:    req.GetWorkspaceId(),
+				OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+				AccessRevision: remoteAccessRev.Load(),
+			}, nil
+		}
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:              ownercontract.ModeActive,
+			Server:            srv.URL,
+			Connector:         srv.URL,
+			UserID:            testSetupUserID,
+			TeamID:            testSetupTenantID,
+			SessionID:         testSetupSessionID,
+			Revision:          4,
+			ContextGeneration: 2,
+			LocalWorkspace:    newLocalWorkspaceInfo(srv.URL, false, ""),
+		})
+		res, err := memohcli.RunSetupOwnerGuidance(t.Context(), memohcli.SetupOwnerOptions{
+			Provider:   owner,
+			Target:     newSetupTarget(srv.URL),
+			HTTPClient: srv.Client(),
+			Confirm: func(memohcli.SetupOwnerPrompt) (bool, error) {
+				// Simulate remote authorization revision bumping while user reads prompt.
+				remoteAccessRev.Store(2)
+				return true, nil
+			},
+		})
+		if err == nil {
+			t.Fatal("expected drift error when remote access_revision changes during confirmation")
+		}
+		if res.Reason != memohcli.SetupOwnerReasonRevisionMismatch || res.BindingStatus == memohcli.BindingStatusBound {
+			t.Fatalf("unexpected drift result: %+v (err=%v)", res, err)
+		}
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("remote access_revision drift must abort before bind: bind=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
 }

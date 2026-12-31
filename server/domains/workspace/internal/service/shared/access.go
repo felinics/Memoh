@@ -43,11 +43,9 @@ func PersonalCaller(ctx context.Context, tenant uuid.UUID) (domain.Caller, error
 }
 
 // NativeBindingCaller authorizes explicit workspace native-session binding for an authenticated
-// human customer holding either an interactive browser session or a short-lived native API ticket
-// bound to an IAM session. Static machine credentials (mc_wk_*), tenant API keys, and legacy PATs
-// without a bound session are always rejected.
+// customer session. A binding write additionally locks this exact session as a native session.
 func NativeBindingCaller(ctx context.Context, tenant uuid.UUID) (domain.Caller, error) {
-	if err := authctx.AuthorizeTenant(ctx, true, public.PermUse); err != nil {
+	if err := authctx.AuthorizeTenant(ctx, false, public.PermUse); err != nil {
 		return domain.Caller{}, err
 	}
 	ac, err := authctx.RequireTenant(ctx)
@@ -57,17 +55,11 @@ func NativeBindingCaller(ctx context.Context, tenant uuid.UUID) (domain.Caller, 
 	if ac.TenantID != tenant || ac.TenantSuspended || ac.ActorID == uuid.Nil() {
 		return domain.Caller{}, Forbidden()
 	}
-	switch {
-	case ac.Plane == authctx.PlaneCustomer && ac.CredentialKind == authctx.CredentialSession:
-		return domain.Caller{MemberID: ac.ActorID, Session: true}, nil
-	case ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialPAT && ac.SessionID != "":
-		if _, parseErr := iampub.ParseSessionID(ac.SessionID); parseErr != nil {
-			return domain.Caller{}, Forbidden()
-		}
-		return domain.Caller{MemberID: ac.ActorID, Session: true}, nil
-	default:
+	id, err := iampub.ParseSessionID(ac.SessionID)
+	if err != nil || id.IsZero() || ac.Plane != authctx.PlaneCustomer || ac.CredentialKind != authctx.CredentialSession {
 		return domain.Caller{}, Forbidden()
 	}
+	return domain.Caller{MemberID: ac.ActorID, Session: true, SessionID: id}, nil
 }
 
 // ExecutionActor keeps the member to recheck separate from the submitting principal.

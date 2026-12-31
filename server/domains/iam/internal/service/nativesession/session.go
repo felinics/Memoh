@@ -306,6 +306,32 @@ func (s *Service) GetNativeSessionTx(ctx context.Context, r db.GlobalReader, ses
 	return toSPISnapshot(rec, true), nil
 }
 
+// ListNativeSessionAuthSnapshots resolves workspace permissions in the caller's read scope.
+func (s *Service) ListNativeSessionAuthSnapshots(
+	ctx context.Context, r db.Reader, tenantID public.TenantID, sessionIDs []public.SessionID,
+) (map[public.SessionID]iamspi.NativeSessionAuthSnapshot, error) {
+	if tenantID.IsZero() {
+		return nil, domain.FieldError("tenant_id", apperr.ViolationRequired, "tenant_id is required")
+	}
+	ids := shared.DedupeIDs(sessionIDs, public.SessionID.IsZero)
+	if len(ids) == 0 {
+		return map[public.SessionID]iamspi.NativeSessionAuthSnapshot{}, nil
+	}
+	if s.store == nil || s.policy == nil {
+		return nil, shared.NotConfigured("native session authorization")
+	}
+	rows, err := s.store.ListNativeSessionAuthSnapshots(ctx, r, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[public.SessionID]iamspi.NativeSessionAuthSnapshot, len(rows))
+	for _, row := range rows {
+		row.CanUse, row.CanManage = shared.WorkspacePermissions(s.policy, row.Role)
+		out[row.SessionID] = row
+	}
+	return out, nil
+}
+
 // LockAndSetNativeLinkTenantTx implements iamspi.NativeSessionLinkCoordinator, strictly preserving
 // iam_users -> iam_sessions lock order before peer domains lock workspace tables.
 func (s *Service) LockAndSetNativeLinkTenantTx(
@@ -343,12 +369,18 @@ func (s *Service) LockAndSetNativeLinkTenantTx(
 	if activeErr := requireActiveNativeSession(sess, now); activeErr != nil {
 		return iamspi.NativeSessionSnapshot{}, activeErr
 	}
+	var previous public.TenantID
+	if sess.LinkTenantID != nil {
+		previous = *sess.LinkTenantID
+	}
 	updated, err := s.store.UpdateNativeSessionLinkTenant(ctx, tx, sess.ID, expectedUserID, tenantID)
 	if err != nil {
 		return iamspi.NativeSessionSnapshot{}, err
 	}
 	updated.UserStatus = user.Status
-	return toSPISnapshot(updated, true), nil
+	snap := toSPISnapshot(updated, true)
+	snap.PreviousLinkTenantID = previous
+	return snap, nil
 }
 
 func validateLinkCoordinatorInputs(sessionID public.SessionID, expectedUserID public.UserID) error {
@@ -476,7 +508,7 @@ func (s *Service) verifyLinkCredentialTx(
 	workspaceCredentialID uuid.UUID,
 ) error {
 	if s.linkCredChecker == nil {
-		return nil
+		return shared.NotConfigured("native link credential checker")
 	}
 	var valid bool
 	if err := db.WithTenantReadScope(ctx, tx, tenantID.UUID(), func(tenantCtx context.Context, r db.Reader) error {

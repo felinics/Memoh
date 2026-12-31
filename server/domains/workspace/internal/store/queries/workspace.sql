@@ -1,19 +1,25 @@
 -- name: InsertWorkspace :one
-INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at, owner_scope, owner_user_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING ws_workspaces.*;
+INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at, owner_scope, owner_user_id, registration_attempt_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id;
 
 -- name: GetWorkspace :one
-SELECT ws_workspaces.*
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted';
 
+-- name: GetWorkspaceByRegistrationAttempt :one
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
+FROM public.ws_workspaces
+WHERE tenant_id = $1 AND registration_attempt_id = $2 AND lifecycle <> 'deleted';
+
 -- name: LockRegistration :one
-SELECT ws_workspaces.*
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted'
 FOR NO KEY UPDATE;
 
+-- Keep page projections covered by both scope indexes. Load enrollment metadata only on recheck.
 -- name: ListWorkspacesFirst :many
 (
     SELECT u.id, u.tenant_id, u.name, u.registered_at, u.lifecycle, u.access_revision, u.owner_scope, u.owner_user_id
@@ -127,11 +133,11 @@ SET name = sqlc.arg(name),
     owner_scope = sqlc.arg(owner_scope),
     owner_user_id = sqlc.arg(owner_user_id)
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = sqlc.arg(id) AND lifecycle <> 'deleted'
-RETURNING ws_workspaces.*;
+RETURNING id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id;
 
 -- Recheck only the registrations selected before route discovery.
 -- name: RecheckWorkspacePage :many
-SELECT ws_workspaces.*
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = sqlc.arg(tenant_id) AND id = ANY(sqlc.arg(workspace_ids)::uuid[])
   AND lifecycle <> 'deleted'

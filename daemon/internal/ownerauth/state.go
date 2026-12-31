@@ -28,6 +28,7 @@ type LinkBinding struct {
 	CredentialID   string `json:"credential_id"`
 	APIBase        string `json:"api_base"`
 	ConnectorBase  string `json:"connector_base"`
+	LinkTenantID   string `json:"link_tenant_id,omitempty"`
 	BindingVersion uint64 `json:"binding_version"`
 }
 
@@ -57,6 +58,7 @@ type PersistedStateSummary struct {
 	LinkBinding  *LinkBinding
 	Server       string
 	Connector    string
+	UserID       string
 	SessionID    string
 }
 
@@ -80,6 +82,10 @@ func (b LinkBinding) normalized() (LinkBinding, error) {
 	if err != nil {
 		return LinkBinding{}, fmt.Errorf("%w: invalid link binding connector_base", ErrInvalidState)
 	}
+	linkTenantID := strings.TrimSpace(b.LinkTenantID)
+	if hasControlChars(linkTenantID) {
+		return LinkBinding{}, fmt.Errorf("%w: invalid link binding tenant_id", ErrInvalidState)
+	}
 	ver := b.BindingVersion
 	if ver == 0 {
 		ver = 1
@@ -89,6 +95,7 @@ func (b LinkBinding) normalized() (LinkBinding, error) {
 		CredentialID:   credID,
 		APIBase:        apiBase,
 		ConnectorBase:  connBase,
+		LinkTenantID:   linkTenantID,
 		BindingVersion: ver,
 	}, nil
 }
@@ -164,6 +171,7 @@ func ReadStateSummary(serviceDir string) (PersistedStateSummary, bool, error) {
 		LinkBinding:  bindingCopy,
 		Server:       st.Server,
 		Connector:    st.Connector,
+		UserID:       st.UserID,
 		SessionID:    st.SessionID,
 	}, true, nil
 }

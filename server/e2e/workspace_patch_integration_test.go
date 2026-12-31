@@ -16,6 +16,7 @@ import (
 
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public/patch"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
@@ -362,10 +363,11 @@ func TestMemohdPatchChecksOriginalMachineAtWriteTime(t *testing.T) {
 					return
 				}
 				replacement := *f
-				replacement.stateDir = t.TempDir()
+				replacement.stateDir, replacement.home = t.TempDir(), t.TempDir()
 				secondDaemon := replacement.startAt(t, f.app.Public.URL, "--file-root", other)
-				if code := firstDaemon.wait(t); code != 65 {
-					t.Fatalf("superseded daemon exit = %d, want 65", code)
+				workspacedevice.Standby(t, firstDaemon.owner)
+				if replacement.binding == f.binding {
+					t.Fatal("replacement did not rotate the binding")
 				}
 				replacement.runToEnd(t, secondDaemon, "true")
 			}}

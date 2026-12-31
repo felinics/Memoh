@@ -9,7 +9,6 @@ import (
 	"time"
 	"uuid"
 
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -24,6 +23,9 @@ import (
 type CredentialLockStore interface {
 	LockCredentialDetail(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id domain.CredentialID) (store.LockedCredential, error)
 	GetCredential(ctx context.Context, r db.Reader, tenantID uuid.UUID, id domain.CredentialID) (domain.WorkspaceCredential, error)
+	LockRegistration(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id public.WorkspaceID) (domain.Registration, error)
+	GetWorkspace(ctx context.Context, r db.Reader, tenantID uuid.UUID, id public.WorkspaceID) (domain.Registration, error)
+	ListActiveSources(ctx context.Context, r db.Reader, tenantID uuid.UUID, ids []uuid.UUID) (map[public.WorkspaceID]store.RouteSource, error)
 }
 
 type nativeVerifierBox struct {
@@ -112,114 +114,63 @@ func (b *Base) NativeSessionVerifier() spi.NativeSessionVerifier {
 	return box.verifier
 }
 
-// LockCredential share-locks an active credential and, when it is bound to a parent IAM native
-// session, revalidates that parent session read-only on tx without taking any IAM write lock.
+// LockCredential resolves the registration before locking it. Only the binding
+// re-read under the subsequent share lock can authorize the connection.
 func (b *Base) LockCredential(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id domain.CredentialID) (public.WorkspaceID, error) {
-	cs := b.credentialLockStore()
-	if cs == nil {
-		return public.WorkspaceID{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace persistence is not configured")
-	}
-	locked, err := cs.LockCredentialDetail(ctx, tx, tenantID, id)
-	if err != nil {
-		return public.WorkspaceID{}, err
-	}
-	if locked.NativeSessionID != nil {
-		active, verifyErr := b.VerifyNativeSessionActiveTx(ctx, tx, tenantID, locked.CreatedBy, *locked.NativeSessionID)
-		if verifyErr != nil {
-			return public.WorkspaceID{}, verifyErr
-		}
-		if !active {
-			return public.WorkspaceID{}, public.ErrCredentialRevoked()
-		}
-	}
-	return locked.WorkspaceID, nil
+	return b.lockCredential(ctx, tx, tenantID, id, false)
 }
 
-// LockSource verifies an active credential for the target workspace (including read-only parent
-// native session liveness when bound) before locking the runtime.
+// LockCredentialForExit share-locks an active native binding for reporting the
+// final exit of an already-started execution, allowing paused (disabled)
+// workspaces while still rejecting deleted, revoked, or unauthorized bindings.
+func (b *Base) LockCredentialForExit(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id domain.CredentialID) (public.WorkspaceID, error) {
+	return b.lockCredential(ctx, tx, tenantID, id, true)
+}
+
+// LockSource locks the target registration before the binding, then checks IAM
+// read-only on the same transaction before the caller takes any runtime lock.
 func (b *Base) LockSource(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, credential domain.CredentialID) error {
 	if credential.IsZero() {
 		return public.ErrWorkspaceOffline
 	}
-	bound, err := b.LockCredential(ctx, tx, tenant, credential)
+	cs, err := b.credentialLockStore()
 	if err != nil {
 		return err
 	}
-	if bound != id {
-		return apperr.New(apperr.KindPermissionDenied, public.CodeWorkspaceMismatch, "credential is not bound to this Workspace")
-	}
-	return nil
+	return b.lockBinding(ctx, tx, cs, tenant, id, credential, false)
 }
 
-// CredentialRevoked reports whether id is explicitly revoked for workspace, or (for native-session
-// bindings) whether its parent IAM native session is no longer active and bound to tenant.
+// CredentialRevoked checks the exact connection's binding and current authority.
+// An unavailable dependency is not evidence of revocation.
 func (b *Base) CredentialRevoked(ctx context.Context, r db.Reader, tenant uuid.UUID, workspace public.WorkspaceID, id domain.CredentialID) (bool, error) {
-	cs := b.credentialLockStore()
-	if cs == nil {
-		return false, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace persistence is not configured")
+	cs, err := b.credentialLockStore()
+	if err != nil {
+		return false, err
 	}
 	cred, err := cs.GetCredential(ctx, r, tenant, id)
 	if err != nil {
 		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeNotFound {
-			return false, nil
+			// The connection no longer has a native binding. This also covers
+			// historical rows excluded by the native-only lookup.
+			return true, nil
 		}
 		return false, err
 	}
 	if cred.WorkspaceID != workspace {
-		return false, nil
-	}
-	if cred.RevokedAt != nil {
 		return true, nil
 	}
-	if cred.IsNativeBinding() {
-		active, verifyErr := b.VerifyNativeSessionActiveTx(ctx, r, tenant, cred.CreatedBy, *cred.NativeSessionID)
-		if verifyErr != nil {
-			return false, verifyErr
-		}
-		return !active, nil
+	if cred.RevokedAt != nil || !cred.IsNativeBinding() {
+		return true, nil
 	}
-	return false, nil
-}
-
-// VerifyNativeSessionActiveTx checks read-only parent IAM native session liveness and tenant/user
-// ownership on r without opening a nested transaction or acquiring any IAM write lock.
-func (b *Base) VerifyNativeSessionActiveTx(
-	ctx context.Context,
-	r db.GlobalReader,
-	tenantID, expectedUserID, nativeSessionID uuid.UUID,
-) (bool, error) {
-	if tenantID == uuid.Nil() || nativeSessionID == uuid.Nil() {
-		return false, nil
-	}
-	verifier := b.NativeSessionVerifier()
-	if verifier == nil {
-		return false, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "native session verifier is not configured")
-	}
-	now := b.Now()
-	state, err := verifier.GetNativeSessionTx(ctx, r, iampub.SessionIDFromUUID(nativeSessionID), now)
+	ws, err := cs.GetWorkspace(ctx, r, tenant, workspace)
 	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeNotFound {
+			return true, nil
+		}
 		return false, err
 	}
-	return nativeSessionMatches(state, tenantID, expectedUserID, nativeSessionID, now), nil
-}
-
-func nativeSessionMatches(state spi.NativeSessionState, tenantID, expectedUserID, nativeSessionID uuid.UUID, now time.Time) bool {
-	if !state.Found || !state.Active {
-		return false
-	}
-	if state.SessionID.UUID() != nativeSessionID {
-		return false
-	}
-	if state.UserID.UUID() == uuid.Nil() || (expectedUserID != uuid.Nil() && state.UserID.UUID() != expectedUserID) {
-		return false
-	}
-	if state.LinkTenantID.UUID() != tenantID {
-		return false
-	}
-	if !state.ExpiresAt.IsZero() && !now.Before(state.ExpiresAt) {
-		return false
-	}
-	return true
+	active, err := b.VerifyBindingForConnectedExitTx(ctx, r, tenant, cred, ws)
+	return !active && err == nil, err
 }
 
 // PublishResultEvent publishes a process result wakeup with a caller-supplied
@@ -265,7 +216,7 @@ func (b *Base) ReadTx(ctx context.Context, tenantID uuid.UUID, fn func(context.C
 
 // AccessTx reads membership and registration in one snapshot.
 func (b *Base) AccessTx(ctx context.Context, tenant uuid.UUID, fn func(context.Context, db.Tx) error) error {
-	if b.Tx == nil || b.Store == nil {
+	if b.Tx == nil || (b.Store == nil && b.CredStore == nil) {
 		return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace persistence is not configured")
 	}
 	return b.Tx.WithinTenantTx(ctx, tenant, &db.TxOptions{IsoLevel: db.IsoRepeatableRead}, fn)
@@ -295,15 +246,30 @@ func (b *Base) MemberPermissionTx(ctx context.Context, tenant uuid.UUID, caller 
 	})
 }
 
-func (b *Base) credentialLockStore() CredentialLockStore {
-	if b == nil {
-		return nil
+func (b *Base) credentialLockStore() (CredentialLockStore, error) {
+	if b != nil && b.CredStore != nil {
+		return b.CredStore, nil
 	}
-	if b.CredStore != nil {
-		return b.CredStore
+	if b != nil && b.Store != nil {
+		return b.Store, nil
 	}
-	if b.Store != nil {
-		return b.Store
+	return nil, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace persistence is not configured")
+}
+
+func (b *Base) lockCredential(ctx context.Context, tx db.Tx, tenantID uuid.UUID, id domain.CredentialID, allowDisabled bool) (public.WorkspaceID, error) {
+	cs, err := b.credentialLockStore()
+	if err != nil {
+		return public.WorkspaceID{}, err
 	}
-	return nil
+	cred, err := cs.GetCredential(ctx, tx, tenantID, id)
+	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeNotFound {
+			return public.WorkspaceID{}, public.ErrCredentialRevoked()
+		}
+		return public.WorkspaceID{}, err
+	}
+	if err = b.lockBinding(ctx, tx, cs, tenantID, cred.WorkspaceID, id, allowDisabled); err != nil {
+		return public.WorkspaceID{}, err
+	}
+	return cred.WorkspaceID, nil
 }

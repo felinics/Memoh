@@ -86,20 +86,22 @@ func TestListWorkspacesBatchesRemoteDiscovery(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	routes := routing.Table{Client: client}
 	sql := &executionTrace{}
-	base := *srv.executions.Base
-	base.Tx = sql.pool(t, srv.app)
+	base := shared.New(shared.Deps{
+		Members: srv.tenants, Store: srv.executions.Store, TenantTx: sql.pool(t, srv.app),
+		NativeSessions: &sessionReader{pool: sql.pool(t, srv.devices.pool)},
+	})
 	peer := &callPeer{HolderServiceClient: cfg.client(t)}
 	remote := link.Forwarder{
-		Base: &base, Keyring: srv.keyring, RouteCurrent: routes.Current,
+		Base: base, Keyring: srv.keyring, RouteCurrent: routes.Current,
 		Peers: map[uuid.UUID]forwardingv1connect.HolderServiceClient{cfg.Holder: peer},
 	}
 	forward := &terminalForwarder{Forwarder: remote}
 	catalog := registry.New(registry.Dependencies{
-		Base: &base, Machines: remoteDaemon(routes, forward), CursorSealer: catalogSealer(t, fixture{keyring: srv.keyring}),
+		Base: base, Machines: remoteDaemon(routes, forward), CursorSealer: catalogSealer(t, fixture{keyring: srv.keyring}),
 	})
 	for _, limit := range []int32{1, size} {
 		trace.ResetSpans()
-		sql.reads = 0
+		sql.sourceTrace = sourceTrace{}
 		page, listErr := catalog.ListWorkspaces(ctx, limit, "")
 		if listErr != nil || len(page.Items) != int(limit) {
 			t.Fatalf("list %d: got %d registrations: %v", limit, len(page.Items), listErr)
@@ -120,8 +122,9 @@ func TestListWorkspacesBatchesRemoteDiscovery(t *testing.T) {
 			}
 		}
 		t.Logf("visible=%d SQL=%d Redis pipelines=%d individual reads=%d probes=%d holder RPCs=%d", limit, sql.reads, batches, singles, forward.probes, peer.calls)
-		// One seek, one batch registration recheck, one source lookup.
-		if sql.reads != 3 || !strings.HasPrefix(sql.query.SQL, "-- name: ListActiveSources ") ||
+		// One seek, one registration recheck, one source batch and one IAM batch.
+		if sql.reads != 4 || sql.sources != 1 || sql.snapshots != 1 || !strings.HasPrefix(sql.query.SQL, "-- name: ListNativeSessionAuthSnapshots ") ||
+			!strings.Contains(sql.query.SQL, "LIMIT cardinality(") ||
 			batches != 1 || singles != 0 || forward.probes != 0 || peer.calls != 0 {
 			t.Fatal("expected one discovery batch and no holder probes")
 		}

@@ -150,6 +150,29 @@ func TestValidateVersionAndPlatforms(t *testing.T) {
 	}
 }
 
+func TestSupportsSessionOnlyEnrollment(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{
+		"", "v0.0.3", "0.0.3-", "0.0.2-SNAPSHOT.011", "0.0.2-SNAPSHOT.11 ",
+		"0.0.1", "0.0.1-SNAPSHOT.100", "0.0.2-SNAPSHOT", "0.0.2-SNAPSHOT.1",
+		"0.0.2-SNAPSHOT.8", "0.0.2-SNAPSHOT.9", "0.0.2-SNAPSHOT.10",
+		"0.0.2-SNAPSHOT.10.1", "0.0.2-SNAPSHOT.text", "0.0.2-beta.1",
+		"0.0.2",
+	} {
+		if SupportsSessionOnlyEnrollment(version) {
+			t.Errorf("accepted invalid or outdated client %q", version)
+		}
+	}
+	for _, version := range []string{
+		"0.0.2-SNAPSHOT.11", "0.0.2-SNAPSHOT.100",
+		"0.0.3-SNAPSHOT.1", "0.0.3", "0.1.0", "1.0.0-rc.1", "1.0.0",
+	} {
+		if !SupportsSessionOnlyEnrollment(version) {
+			t.Errorf("rejected newer client %q", version)
+		}
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	cases := []struct {
 		a, b string

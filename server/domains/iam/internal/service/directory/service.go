@@ -40,6 +40,7 @@ type Deps struct {
 	GlobalTx         db.GlobalTransactor
 	Store            *store.Store
 	NativeRevoker    *shared.NativeRevocationCoordinator
+	MemberRevoker    shared.MemberAccessRevoker
 	Events           events.Publisher
 	Mailer           *shared.OutboundMailer
 	Locale           *i18n.Matcher
@@ -55,6 +56,7 @@ type Service struct {
 	globalTx         db.GlobalTransactor
 	store            *store.Store
 	nativeRevoker    *shared.NativeRevocationCoordinator
+	memberRevoker    shared.MemberAccessRevoker
 	events           events.Publisher
 	mailer           *shared.OutboundMailer
 	locale           *i18n.Matcher
@@ -83,6 +85,7 @@ func New(d Deps) *Service {
 		globalTx:         d.GlobalTx,
 		store:            d.Store,
 		nativeRevoker:    nativeRevoker,
+		memberRevoker:    d.MemberRevoker,
 		events:           d.Events,
 		mailer:           d.Mailer,
 		locale:           locale,

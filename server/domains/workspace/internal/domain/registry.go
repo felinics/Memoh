@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
@@ -35,13 +36,14 @@ type OwnerScope string
 
 // Registration holds durable facts about a tenant's workspace.
 type Registration struct {
-	ID             public.WorkspaceID
-	TenantID       uuid.UUID
-	Lifecycle      Lifecycle
-	AccessRevision int64
-	Name           string
-	CreatedAt      time.Time
-	OwnerScope     OwnerScope
+	RegistrationAttemptID *uuid.UUID
+	ID                    public.WorkspaceID
+	TenantID              uuid.UUID
+	Lifecycle             Lifecycle
+	AccessRevision        int64
+	Name                  string
+	CreatedAt             time.Time
+	OwnerScope            OwnerScope
 	// OwnerUserID holds the owning member UUID when OwnerScope is OwnerScopeUser, or uuid.Nil() for tenant scope.
 	OwnerUserID uuid.UUID
 }
@@ -54,7 +56,8 @@ type WorkspaceInfo struct {
 
 // Caller identifies the member to recheck, not the credential acting for them.
 type Caller struct {
-	MemberID uuid.UUID
+	SessionID iampub.SessionID
+	MemberID  uuid.UUID
 	// Session identifies a login or a verified agent session, never a token or key.
 	Session bool
 	// TenantKey identifies a tenant-scoped API key, which may access only tenant-scoped workspaces.

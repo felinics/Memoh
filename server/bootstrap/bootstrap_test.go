@@ -284,32 +284,55 @@ func TestOfflineRouterRegistrarAndWorkerContracts(t *testing.T) {
 	}
 }
 
+func TestRetiredRedemptionNeverConsumesRequest(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrap.DefaultAPIConfig()
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+	handler := bootstrap.NewHTTPServers(cfg, asm, nil).Public.Handler
+	const path = "/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken"
+	body := strings.NewReader(`{"token":"unused"}`)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, body)
+	req.Header.Set(httpkit.HeaderContentType, httpkit.MediaTypeJSON)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if int64(body.Len()) != req.ContentLength || rec.Header().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore ||
+		rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), connect.CodeFailedPrecondition.String()) ||
+		!strings.Contains(rec.Body.String(), "client upgrade required") {
+		t.Fatalf("retired RPC: status=%d unread=%d response=%s", rec.Code, body.Len(), rec.Body)
+	}
+}
+
 func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.ServiceRegistrar) {
 	t.Helper()
 	for procedure, allowMachine := range map[string]bool{
-		workspacev1connect.WorkspaceServiceRenameWorkspaceProcedure:                   false,
-		workspacev1connect.WorkspaceServiceDisableWorkspaceProcedure:                  false,
-		workspacev1connect.WorkspaceServiceEnableWorkspaceProcedure:                   false,
-		workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure:                   false,
-		workspacev1connect.WorkspaceServiceGetWorkspaceProcedure:                      true,
-		workspacev1connect.WorkspaceServiceListWorkspacesProcedure:                    true,
-		workspacev1connect.WorkspaceServiceRegisterMachineProcedure:                   true,
-		workspacev1connect.WorkspaceServiceListWorkspaceScriptsProcedure:              true,
-		workspacev1connect.WorkspaceServiceUpsertWorkspaceScriptProcedure:             true,
-		workspacev1connect.WorkspaceServiceDeleteWorkspaceScriptProcedure:             true,
-		workspacev1connect.WorkspaceServiceRefreshWorkspaceExecutorsProcedure:         true,
-		workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure:  false,
-		workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure:    false,
-		workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure: false,
-		workspacev1connect.WorkspacePairingServiceCreateConnectTokenProcedure:         true,
-		workspacev1connect.WorkspacePairingServiceGetConnectStatusProcedure:           true,
-		workspacev1connect.ExecutionServiceListExecutionsProcedure:                    true,
-		workspacev1connect.ExecutionServiceGetExecutionProcedure:                      true,
-		workspacev1connect.ProcessControlServiceSpawnProcessProcedure:                 true,
-		workspacev1connect.ProcessControlServiceGetProcessProcedure:                   true,
-		workspacev1connect.ProcessControlServiceKillProcessProcedure:                  true,
-		workspacev1connect.ProcessControlServiceSendInputProcedure:                    true,
-		workspacev1connect.ProcessControlServiceReadOutputProcedure:                   true,
+		workspacev1connect.WorkspaceServiceRenameWorkspaceProcedure:                           false,
+		workspacev1connect.WorkspaceServiceDisableWorkspaceProcedure:                          false,
+		workspacev1connect.WorkspaceServiceEnableWorkspaceProcedure:                           false,
+		workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure:                           false,
+		workspacev1connect.WorkspaceServiceGetWorkspaceProcedure:                              true,
+		workspacev1connect.WorkspaceServiceListWorkspacesProcedure:                            true,
+		workspacev1connect.WorkspaceServiceRegisterMachineProcedure:                           true,
+		workspacev1connect.WorkspaceServiceListWorkspaceScriptsProcedure:                      true,
+		workspacev1connect.WorkspaceServiceUpsertWorkspaceScriptProcedure:                     true,
+		workspacev1connect.WorkspaceServiceDeleteWorkspaceScriptProcedure:                     true,
+		workspacev1connect.WorkspaceServiceRefreshWorkspaceExecutorsProcedure:                 true,
+		workspacev1connect.WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure:   false,
+		workspacev1connect.WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure:    false,
+		workspacev1connect.WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure: false,
+		workspacev1connect.WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure:      false,
+		workspacev1connect.WorkspacePairingServiceCreateConnectTokenProcedure:                 true,
+		workspacev1connect.WorkspacePairingServiceGetConnectStatusProcedure:                   true,
+		workspacev1connect.ExecutionServiceListExecutionsProcedure:                            true,
+		workspacev1connect.ExecutionServiceGetExecutionProcedure:                              true,
+		workspacev1connect.ProcessControlServiceSpawnProcessProcedure:                         true,
+		workspacev1connect.ProcessControlServiceGetProcessProcedure:                           true,
+		workspacev1connect.ProcessControlServiceKillProcessProcedure:                          true,
+		workspacev1connect.ProcessControlServiceSendInputProcedure:                            true,
+		workspacev1connect.ProcessControlServiceReadOutputProcedure:                           true,
 	} {
 		rule, ok := registrar.RuleForProcedure(procedure)
 		if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
@@ -317,7 +340,7 @@ func checkWorkspaceCustomerRPCPermissions(t *testing.T, registrar *rpckit.Servic
 			t.Errorf("%s: got public rule %+v (mounted=%t), want tenant permission %s, allow_machine=%t", procedure, rule, ok, workspacepub.PermUse, allowMachine)
 		}
 	}
-	const redemption = workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure
+	const redemption = workspacev1connect.WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure
 	rule, ok := registrar.RuleForProcedure(redemption)
 	if !ok || rule.Plane != commonv1.Plane_PLANE_CUSTOMER || rule.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
 		rule.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED || rule.Permission != "" || rule.AllowMachine || rule.SkipSessionRenewal {

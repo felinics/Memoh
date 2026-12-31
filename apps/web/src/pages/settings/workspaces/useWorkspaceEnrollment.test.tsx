@@ -253,6 +253,9 @@ describe('useWorkspaceEnrollment safety invariants', () => {
     expect(written).toHaveLength(0)
     expect(onRegistered).toHaveBeenCalledTimes(1)
     expect(hook.current.status?.workspaceId).toBe('wrk_123')
+    expect(hook.current.currentStatus).toBe(ConnectTokenStatus.REDEEMED)
+    expect(hook.current.secretAvailable).toBe(false)
+    expect(hook.current.issued).toBeNull()
   })
 
   it('fences synchronous A -> B -> A tenant switch within one tick and immediately invalidates held secret', async () => {

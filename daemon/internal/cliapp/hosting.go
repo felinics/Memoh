@@ -118,11 +118,18 @@ type processRecord struct {
 }
 
 type daemonStatusJSON struct {
-	Service      string           `json:"service"`
-	Mode         string           `json:"mode"`
-	AutoStart    bool             `json:"auto_start"`
-	UpdatePolicy string           `json:"update_policy"`
-	Update       selfupdate.State `json:"update"`
+	Service           string           `json:"service"`
+	Mode              string           `json:"mode"`
+	AutoStart         bool             `json:"auto_start"`
+	UpdatePolicy      string           `json:"update_policy"`
+	Update            selfupdate.State `json:"update"`
+	OwnerMode         string           `json:"owner_mode"`
+	Authenticated     bool             `json:"authenticated"`
+	WorkspaceID       string           `json:"workspace_id,omitempty"`
+	RegistrationState string           `json:"registration_state"`
+	LinkBound         bool             `json:"link_bound"`
+	LinkState         string           `json:"link_state"`
+	Ready             bool             `json:"ready"`
 }
 
 type runPolicy struct {

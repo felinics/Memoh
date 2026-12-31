@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/workspace"
@@ -191,20 +194,23 @@ func loginNativeOrLegacy(
 ) error {
 	provider, hasState := rt.OwnerClient(inv)
 	if provider == nil {
-		if hasState {
-			return runtime.MapOwnerError(ownercontract.ErrDaemonUnavailable)
-		}
-		if inv.Bool(flagBindWorkspace) {
-			return clikit.UsageWithHint(
-				"--bind-workspace requires a running local owner daemon",
-				fmt.Sprintf("start the local daemon with '%s daemon start' or omit --bind-workspace", runtime.AppName),
-			)
-		}
-		return loginDevice(ctx, rt, inv, backendOverride, noBrowser, clientName, scopes, scopedTenantID)
+		return loginWithoutOwnerProvider(ctx, rt, inv, hasState, backendOverride, noBrowser, clientName, scopes, scopedTenantID)
 	}
 	serverArg := backendOverride
 	if serverArg == "" {
 		serverArg = rt.ExplicitServerURL(inv)
+	}
+	st, statusErr := provider.Status(ctx, ownercontract.StatusRequest{})
+	if statusErr != nil {
+		return handleNativeLoginStatusError(ctx, rt, inv, hasState, statusErr, backendOverride, noBrowser, clientName, scopes, scopedTenantID)
+	}
+	if st.Mode == ownercontract.ModeActive {
+		return handleAlreadyActiveLogin(ctx, rt, inv, provider, st, serverArg)
+	}
+	if noBrowser {
+		if chanErr := requireTrustedNoBrowserChannel(inv); chanErr != nil {
+			return chanErr
+		}
 	}
 	beginResp, err := provider.Login(ctx, ownercontract.LoginRequest{
 		Action:     ownercontract.LoginActionBegin,
@@ -221,6 +227,142 @@ func loginNativeOrLegacy(
 		return mapNativeLoginBeginError(err)
 	}
 	return completeNativeLogin(ctx, rt, inv, provider, beginResp, noBrowser)
+}
+
+func loginWithoutOwnerProvider(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	hasState bool,
+	backendOverride string,
+	noBrowser bool,
+	clientName string,
+	scopes []string,
+	scopedTenantID string,
+) error {
+	if hasState {
+		return runtime.MapOwnerError(ownercontract.ErrDaemonUnavailable)
+	}
+	if inv.Bool(flagBindWorkspace) {
+		return clikit.UsageWithHint(
+			"--bind-workspace requires a running local owner daemon",
+			fmt.Sprintf("start the local daemon with '%s daemon start' or omit --bind-workspace", runtime.AppName),
+		)
+	}
+	if noBrowser {
+		if chanErr := requireTrustedNoBrowserChannel(inv); chanErr != nil {
+			return chanErr
+		}
+	}
+	return loginDevice(ctx, rt, inv, backendOverride, noBrowser, clientName, scopes, scopedTenantID)
+}
+
+func handleNativeLoginStatusError(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	hasState bool,
+	statusErr error,
+	backendOverride string,
+	noBrowser bool,
+	clientName string,
+	scopes []string,
+	scopedTenantID string,
+) error {
+	if !errors.Is(statusErr, ownercontract.ErrDaemonUnavailable) || hasState || rt.HasExplicitOwnerProvider() {
+		return runtime.MapOwnerError(statusErr)
+	}
+	if inv.Bool(flagBindWorkspace) {
+		return runtime.MapOwnerError(statusErr)
+	}
+	if noBrowser {
+		if chanErr := requireTrustedNoBrowserChannel(inv); chanErr != nil {
+			return chanErr
+		}
+	}
+	return loginDevice(ctx, rt, inv, backendOverride, noBrowser, clientName, scopes, scopedTenantID)
+}
+
+func handleAlreadyActiveLogin(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	provider runtime.OwnerProvider,
+	st ownercontract.StatusResponse,
+	serverArg string,
+) error {
+	if serverArg != "" {
+		if err := runtime.CheckOwnerServerMatch(serverArg, st.Server); err != nil {
+			return err
+		}
+	}
+	hasUnboundLocal := st.LocalWorkspace != nil &&
+		strings.TrimSpace(st.LocalWorkspace.WorkspaceID) != "" &&
+		!st.LocalWorkspace.Bound &&
+		runtime.CheckOwnerServerMatch(st.LocalWorkspace.APIBase, st.Server) == nil
+	if !hasUnboundLocal {
+		return mapNativeLoginBeginError(ownercontract.ErrConflict)
+	}
+	res := nativeLoginResult{
+		AuthSource:        string(runtime.AuthSourceOwnerDaemon),
+		Mode:              string(st.Mode),
+		Server:            st.Server,
+		Connector:         st.Connector,
+		UserID:            st.UserID,
+		TeamID:            st.TeamID,
+		SessionID:         st.SessionID,
+		Revision:          st.Revision,
+		ContextGeneration: st.ContextGeneration,
+	}
+	var err error
+	res, err = maybeBindWorkspaceAfterLogin(ctx, rt, inv, provider, res)
+	if err != nil {
+		return err
+	}
+	return inv.Print(clikit.Result{Data: res, View: nativeLoginFields(res)})
+}
+
+func requireTrustedNoBrowserChannel(inv *clikit.Invocation) error {
+	if hasTrustedNoBrowserChannel(inv) {
+		return nil
+	}
+	return clikit.ConfigWithHint(
+		"refusing to print a browser verification URL or device code without a trusted terminal or private output channel",
+		"run '"+runtime.AppName+" config login --no-browser' from an interactive SSH/local terminal outside CI (with MEMOH_NO_INPUT unset) or redirect stderr to a private 0600 file",
+	)
+}
+
+func hasTrustedNoBrowserChannel(inv *clikit.Invocation) bool {
+	if inv == nil || isEnvTruthy(inv.Getenv(runtime.EnvNoInput)) {
+		return false
+	}
+	if inv.FlagSet("no-input") && inv.NoInput {
+		return false
+	}
+	f, ok := inv.Stderr.(*os.File)
+	if !ok || f == nil {
+		return false
+	}
+	if term.IsTerminal(int(f.Fd())) {
+		return !inv.NoInput && !isEnvTruthy(inv.Getenv("CI"))
+	}
+	return isPrivateRegularStderrFile(f)
+}
+
+func isEnvTruthy(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if b, err := strconv.ParseBool(trimmed); err == nil {
+		return b
+	}
+	switch strings.ToLower(trimmed) {
+	case "yes", "y", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func mapNativeLoginBeginError(err error) error {
@@ -311,22 +453,43 @@ func maybeBindWorkspaceAfterLogin(
 		return res, nil
 	}
 	if bindFlag {
-		return runPostLoginWorkspaceBind(ctx, rt, inv, res)
+		return runPostLoginWorkspaceBind(ctx, rt, inv, provider, st, res)
 	}
 	sameOrigin := runtime.CheckOwnerServerMatch(st.LocalWorkspace.APIBase, st.Server) == nil
 	if !sameOrigin {
 		return res, nil
 	}
+	return promptOrHintWorkspaceBindAfterLogin(ctx, rt, inv, provider, st, res)
+}
+
+func promptOrHintWorkspaceBindAfterLogin(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	_ runtime.OwnerProvider,
+	st ownercontract.StatusResponse,
+	res nativeLoginResult,
+) (nativeLoginResult, error) {
 	if workspace.IsInteractiveInput(inv) && !inv.JSON() {
-		confirmed, promptErr := workspace.PromptBindConfirmation(inv, st.LocalWorkspace.WorkspaceID, st.Server, st.UserID, st.TeamID)
-		if promptErr != nil {
-			return res, promptErr
+		rev := st.Revision
+		ctxGen := st.ContextGeneration
+		bindRes, bindErr := workspace.BindLocalWorkspace(ctx, rt, inv, workspace.BindOptions{
+			Yes:                       false,
+			ExpectedWorkspaceID:       st.LocalWorkspace.WorkspaceID,
+			ExpectedServer:            st.Server,
+			ExpectedUserID:            st.UserID,
+			ExpectedSessionID:         st.SessionID,
+			ExpectedRevision:          &rev,
+			ExpectedContextGeneration: &ctxGen,
+		})
+		if bindErr != nil {
+			if errors.Is(bindErr, workspace.ErrBindCanceled) {
+				inv.Infof("Run '%s workspace bind-session' to bind this workspace later.", runtime.AppName)
+				return res, nil
+			}
+			return res, bindErr
 		}
-		if confirmed {
-			return runPostLoginWorkspaceBind(ctx, rt, inv, res)
-		}
-		inv.Infof("Run '%s workspace bind-session' to bind this workspace later.", runtime.AppName)
-		return res, nil
+		return applyBindResultToLogin(res, bindRes), nil
 	}
 	inv.Infof("Local workspace %s is not bound to this session. Run '%s workspace bind-session --yes' to bind it explicitly.", st.LocalWorkspace.WorkspaceID, runtime.AppName)
 	return res, nil
@@ -336,19 +499,43 @@ func runPostLoginWorkspaceBind(
 	ctx context.Context,
 	rt *runtime.Runtime,
 	inv *clikit.Invocation,
+	provider runtime.OwnerProvider,
+	st ownercontract.StatusResponse,
 	res nativeLoginResult,
 ) (nativeLoginResult, error) {
-	bindRes, err := workspace.BindLocalWorkspace(ctx, rt, inv, workspace.BindOptions{Yes: true})
+	// When a pending workspace binding migration exists from an earlier setup
+	// replacement, require interactive confirmation instead of silently migrating.
+	useYes := true
+	if wsSt, wsErr := provider.WorkspaceStatus(ctx); wsErr == nil &&
+		strings.TrimSpace(wsSt.PendingReplaceWorkspaceID) != "" &&
+		strings.TrimSpace(wsSt.PendingReplaceCredentialID) != "" {
+		useYes = false
+	}
+	rev := st.Revision
+	ctxGen := st.ContextGeneration
+	bindRes, err := workspace.BindLocalWorkspace(ctx, rt, inv, workspace.BindOptions{
+		Yes:                       useYes,
+		ExpectedWorkspaceID:       st.LocalWorkspace.WorkspaceID,
+		ExpectedServer:            st.Server,
+		ExpectedUserID:            st.UserID,
+		ExpectedSessionID:         st.SessionID,
+		ExpectedRevision:          &rev,
+		ExpectedContextGeneration: &ctxGen,
+	})
 	if err != nil {
 		return res, err
 	}
+	return applyBindResultToLogin(res, bindRes), nil
+}
+
+func applyBindResultToLogin(res nativeLoginResult, bindRes workspace.BindSessionResult) nativeLoginResult {
 	res.LinkBound = bindRes.Bound
 	res.WorkspaceID = bindRes.WorkspaceID
 	res.CredentialID = bindRes.CredentialID
 	if bindRes.Revision > 0 {
 		res.Revision = bindRes.Revision
 	}
-	return res, nil
+	return res
 }
 
 func pollNativeLogin(

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1077,6 +1078,18 @@ func TestBindLinkStatusLocalWorkspaceTombstonesAndReadStateSummary(t *testing.T)
 	}
 
 	remote := &fakeRemote{}
+	remote.issueFn = func(_ context.Context, req IssueTicketParams) (IssuedTicket, error) {
+		if req.Audience == TicketAudienceLink {
+			return IssuedTicket{
+				AccessToken:       "tok_verify_" + req.WorkspaceCredentialID,
+				TicketID:          "tkt_verify_" + req.WorkspaceCredentialID,
+				TeamID:            "team_1",
+				ContextGeneration: req.ExpectedContextGeneration,
+				ExpiresAt:         clk.Now().Add(2 * time.Minute),
+			}, nil
+		}
+		return IssuedTicket{}, errors.New("unexpected audience")
+	}
 	localWS := &owneripc.LocalWorkspaceInfo{
 		WorkspaceID:   "wks_local_1",
 		APIBase:       "https://api.example.com",
@@ -1241,5 +1254,417 @@ func TestBindLinkStatusLocalWorkspaceTombstonesAndReadStateSummary(t *testing.T)
 	sumRevoked, found, err := ReadStateSummary(serviceDir)
 	if err != nil || !found || sumRevoked.Mode != owneripc.ModeRevoked || !sumRevoked.LinkMigrated || sumRevoked.LinkBinding != nil {
 		t.Fatalf("ReadStateSummary(revoked) = (%+v, %t, %v)", sumRevoked, found, err)
+	}
+}
+
+func TestLinkTenantSeparationAndTeamSwitchPreservesLinkTicket(t *testing.T) {
+	serviceDir := newTestServiceDir(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC))
+
+	var (
+		mu          sync.Mutex
+		issuedReqs  []IssueTicketParams
+		linkCounter int
+		apiCounter  int
+	)
+	remote := &fakeRemote{
+		issueFn: func(_ context.Context, req IssueTicketParams) (IssuedTicket, error) {
+			mu.Lock()
+			issuedReqs = append(issuedReqs, req)
+			if req.Audience == TicketAudienceLink {
+				linkCounter++
+				n := linkCounter
+				mu.Unlock()
+				return IssuedTicket{
+					AccessToken:       fmt.Sprintf("link_tok_%d", n),
+					TicketID:          fmt.Sprintf("link_tkt_%d", n),
+					TeamID:            "tnt_link_fixed",
+					ContextGeneration: req.ExpectedContextGeneration,
+					ExpiresAt:         clk.Now().Add(5 * time.Minute),
+				}, nil
+			}
+			apiCounter++
+			n := apiCounter
+			mu.Unlock()
+			return IssuedTicket{
+				AccessToken:       fmt.Sprintf("api_tok_%d", n),
+				TicketID:          fmt.Sprintf("api_tkt_%d", n),
+				TeamID:            req.TeamID,
+				ContextGeneration: req.ExpectedContextGeneration,
+				ExpiresAt:         clk.Now().Add(5 * time.Minute),
+			}, nil
+		},
+		switchFn: func(_ context.Context, req SwitchTeamParams) (SwitchedTeam, error) {
+			return SwitchedTeam{
+				TeamID:            req.TargetTeamID,
+				ContextGeneration: req.ExpectedContextGeneration + 1,
+			}, nil
+		},
+	}
+
+	svc, err := NewService(Config{
+		ServiceDir:    serviceDir,
+		Remote:        remote,
+		DefaultServer: "https://api.example.com",
+		Clock:         clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	loginTestService(t, svc, remote, clk)
+	st, err := svc.Status(t.Context(), owneripc.StatusRequest{})
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	if _, bindErr := svc.BindLink(t.Context(), owneripc.LinkBindingRequest{
+		WorkspaceID:      "wks_1",
+		CredentialID:     "wcr_1",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://connector.example.com",
+		ExpectedRevision: st.Revision,
+		LinkTenantID:     "tnt_link_fixed",
+	}); bindErr != nil {
+		t.Fatalf("BindLink: %v", bindErr)
+	}
+	binding, ok := svc.LinkBinding()
+	if !ok || binding.LinkTenantID != "tnt_link_fixed" {
+		t.Fatalf("LinkBinding = (%+v, %t), want LinkTenantID=tnt_link_fixed", binding, ok)
+	}
+
+	apiBefore, err := svc.Access(t.Context(), owneripc.AccessRequest{Audience: owneripc.AudienceAPI})
+	if err != nil || apiBefore.TeamID != "team_1" {
+		t.Fatalf("Access before switch = (%+v, %v)", apiBefore, err)
+	}
+	linkBefore, err := svc.IssueLinkTicket(t.Context(), "wcr_1")
+	if err != nil || linkBefore.TeamID != "tnt_link_fixed" {
+		t.Fatalf("IssueLinkTicket before switch = (%+v, %v)", linkBefore, err)
+	}
+
+	st2, err := svc.Status(t.Context(), owneripc.StatusRequest{})
+	if err != nil {
+		t.Fatalf("Status before team switch: %v", err)
+	}
+	if _, teamErr := svc.Team(t.Context(), owneripc.TeamRequest{
+		TargetTeamID:     "team_2",
+		ExpectedRevision: st2.Revision,
+	}); teamErr != nil {
+		t.Fatalf("Team switch: %v", teamErr)
+	}
+
+	linkAfter, err := svc.IssueLinkTicket(t.Context(), "wcr_1")
+	if err != nil || linkAfter.AccessToken != linkBefore.AccessToken || linkAfter.TeamID != "tnt_link_fixed" {
+		t.Fatalf("LINK ticket not preserved across team switch: before=%+v after=%+v err=%v", linkBefore, linkAfter, err)
+	}
+	apiAfter, err := svc.Access(t.Context(), owneripc.AccessRequest{Audience: owneripc.AudienceAPI})
+	if err != nil || apiAfter.TeamID != "team_2" || apiAfter.AccessToken == apiBefore.AccessToken {
+		t.Fatalf("API ticket not refreshed for team_2: before=%+v after=%+v err=%v", apiBefore, apiAfter, err)
+	}
+
+	linkRefreshed, err := svc.RefreshLinkTicket(t.Context(), "wcr_1", linkAfter.TicketID)
+	if err != nil || linkRefreshed.TeamID != "tnt_link_fixed" {
+		t.Fatalf("RefreshLinkTicket after team switch = (%+v, %v)", linkRefreshed, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, req := range issuedReqs {
+		if req.Audience == TicketAudienceLink && req.TeamID == "team_2" {
+			t.Fatalf("LINK ticket erroneously fell back to active CLI team_2: %+v", req)
+		}
+	}
+}
+
+func TestBindLinkFreshVerificationAndClearBindingPreservesRootGrant(t *testing.T) {
+	serviceDir := newTestServiceDir(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC))
+
+	var (
+		mu         sync.Mutex
+		linkCalls  int
+		returnTeam = "tnt_link"
+	)
+	remote := &fakeRemote{
+		issueFn: func(_ context.Context, req IssueTicketParams) (IssuedTicket, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if req.Audience == TicketAudienceLink {
+				linkCalls++
+				return IssuedTicket{
+					AccessToken:       fmt.Sprintf("link_tok_%d", linkCalls),
+					TicketID:          fmt.Sprintf("link_tkt_%d", linkCalls),
+					TeamID:            returnTeam,
+					ContextGeneration: req.ExpectedContextGeneration,
+					ExpiresAt:         clk.Now().Add(5 * time.Minute),
+				}, nil
+			}
+			return IssuedTicket{
+				AccessToken:       "api_tok_keep",
+				TicketID:          "api_tkt_keep",
+				TeamID:            req.TeamID,
+				ContextGeneration: req.ExpectedContextGeneration,
+				ExpiresAt:         clk.Now().Add(5 * time.Minute),
+			}, nil
+		},
+	}
+
+	svc, err := NewService(Config{
+		ServiceDir:    serviceDir,
+		Remote:        remote,
+		DefaultServer: "https://api.example.com",
+		Clock:         clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	loginTestService(t, svc, remote, clk)
+	st, err := svc.Status(t.Context(), owneripc.StatusRequest{})
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+
+	mu.Lock()
+	returnTeam = "tnt_other"
+	mu.Unlock()
+	if _, bindErr := svc.BindLink(t.Context(), owneripc.LinkBindingRequest{
+		WorkspaceID:      "wks_1",
+		CredentialID:     "wcr_1",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://connector.example.com",
+		ExpectedRevision: st.Revision,
+		LinkTenantID:     "tnt_link",
+	}); !errors.Is(bindErr, owneripc.ErrConflict) {
+		t.Fatalf("BindLink with mismatched tenant = %v, want ErrConflict", bindErr)
+	}
+	if _, ok := svc.LinkBinding(); ok {
+		t.Fatal("failed BindLink must not persist binding")
+	}
+
+	mu.Lock()
+	returnTeam = "tnt_link"
+	mu.Unlock()
+	if _, tktErr := svc.IssueLinkTicket(t.Context(), "wcr_1"); tktErr != nil {
+		t.Fatalf("pre-seed LINK cache: %v", tktErr)
+	}
+	mu.Lock()
+	beforeBindCalls := linkCalls
+	mu.Unlock()
+	if _, bindErr := svc.BindLink(t.Context(), owneripc.LinkBindingRequest{
+		WorkspaceID:      "wks_1",
+		CredentialID:     "wcr_1",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://connector.example.com",
+		ExpectedRevision: st.Revision,
+		LinkTenantID:     "tnt_link",
+		ForceVerify:      true,
+	}); bindErr != nil {
+		t.Fatalf("BindLink: %v", bindErr)
+	}
+	mu.Lock()
+	afterBindCalls := linkCalls
+	mu.Unlock()
+	if afterBindCalls != beforeBindCalls+1 {
+		t.Fatalf("BindLink did not perform fresh uncached LINK ticket verification: before=%d after=%d", beforeBindCalls, afterBindCalls)
+	}
+
+	apiBefore, err := svc.Access(t.Context(), owneripc.AccessRequest{Audience: owneripc.AudienceAPI})
+	if err != nil {
+		t.Fatalf("Access before ClearLinkBinding: %v", err)
+	}
+	cleared, err := svc.ClearLinkBindingIfMatch("wks_other", "wcr_1")
+	if err != nil || cleared {
+		t.Fatalf("ClearLinkBindingIfMatch mismatched workspace = (%t, %v), want (false, nil)", cleared, err)
+	}
+	cleared, err = svc.ClearLinkBindingIfMatch("wks_1", "wcr_1")
+	if err != nil || !cleared {
+		t.Fatalf("ClearLinkBindingIfMatch matching workspace = (%t, %v), want (true, nil)", cleared, err)
+	}
+	if svc.Mode() != owneripc.ModeActive {
+		t.Fatalf("Mode after ClearLinkBinding = %s, want active (root grant must remain valid)", svc.Mode())
+	}
+	if _, ok := svc.LinkBinding(); ok {
+		t.Fatal("expected LinkBinding cleared")
+	}
+	apiAfter, err := svc.Access(t.Context(), owneripc.AccessRequest{Audience: owneripc.AudienceAPI})
+	if err != nil || apiAfter.AccessToken != apiBefore.AccessToken {
+		t.Fatalf("API access broken after ClearLinkBinding: before=%+v after=%+v err=%v", apiBefore, apiAfter, err)
+	}
+}
+
+func TestLegacyOwnerStateWithoutLinkTenantIDLoadsCleanly(t *testing.T) {
+	serviceDir := newTestServiceDir(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC))
+	ownerDir := OwnerDir(serviceDir)
+	if err := os.MkdirAll(ownerDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	legacyJSON := `{
+  "schema": 1,
+  "mode": "active",
+  "revision": 4,
+  "server": "https://api.example.com",
+  "connector": "https://connector.example.com",
+  "session_id": "ses_legacy",
+  "user_id": "usr_legacy",
+  "team_id": "tnt_active_cli",
+  "context_generation": 2,
+  "grant": "mc_ng_legacy_valid_grant",
+  "link_binding": {
+    "workspace_id": "wks_legacy",
+    "credential_id": "wcr_legacy",
+    "api_base": "https://api.example.com",
+    "connector_base": "https://connector.example.com",
+    "binding_version": 1
+  },
+  "link_migrated": true
+}`
+	if err := os.WriteFile(StateFilePath(serviceDir), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	var gotReq IssueTicketParams
+	remote := &fakeRemote{
+		issueFn: func(_ context.Context, req IssueTicketParams) (IssuedTicket, error) {
+			gotReq = req
+			return IssuedTicket{
+				AccessToken:       "link_tok_legacy",
+				TicketID:          "link_tkt_legacy",
+				TeamID:            "tnt_server_pinned",
+				ContextGeneration: req.ExpectedContextGeneration,
+				ExpiresAt:         clk.Now().Add(5 * time.Minute),
+			}, nil
+		},
+	}
+	svc, err := NewService(Config{
+		ServiceDir: serviceDir,
+		Remote:     remote,
+		Clock:      clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewService on legacy state.json: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	if svc.Mode() != owneripc.ModeActive {
+		t.Fatalf("Mode = %s, want active", svc.Mode())
+	}
+	tkt, err := svc.IssueLinkTicket(t.Context(), "wcr_legacy")
+	if err != nil {
+		t.Fatalf("IssueLinkTicket: %v", err)
+	}
+	if gotReq.TeamID != "" {
+		t.Fatalf("legacy LINK ticket must omit TeamID rather than falling back to active CLI team, got %q", gotReq.TeamID)
+	}
+	if tkt.TeamID != "tnt_server_pinned" {
+		t.Fatalf("returned ticket TeamID = %q, want tnt_server_pinned", tkt.TeamID)
+	}
+}
+
+func TestLinkCredentialInvalidClearsOnlyBindingPreservingRootGrant(t *testing.T) {
+	serviceDir := newTestServiceDir(t)
+	clk := newFakeClock(time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC))
+	var nextErr error
+	remote := &fakeRemote{
+		issueFn: func(_ context.Context, req IssueTicketParams) (IssuedTicket, error) {
+			if nextErr != nil {
+				return IssuedTicket{}, nextErr
+			}
+			return IssuedTicket{
+				AccessToken:       "tok_" + string(req.Audience),
+				TicketID:          "tkt_" + string(req.Audience),
+				TeamID:            "tnt_1",
+				ContextGeneration: req.ExpectedContextGeneration,
+				ExpiresAt:         clk.Now().Add(5 * time.Minute),
+			}, nil
+		},
+	}
+	svc, err := NewService(Config{
+		ServiceDir:    serviceDir,
+		Remote:        remote,
+		DefaultServer: "https://api.example.com",
+		Clock:         clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+	authCtx := loginTestService(t, svc, remote, clk)
+
+	var clearedBindings []LinkBinding
+	svc.AddLinkBindingClearedHook(func(_ context.Context, b LinkBinding) {
+		clearedBindings = append(clearedBindings, b)
+	})
+
+	if _, bindErr := svc.BindLink(t.Context(), owneripc.LinkBindingRequest{
+		WorkspaceID:      "ws_offline",
+		CredentialID:     "wcr_offline",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://connector.example.com",
+		ExpectedRevision: authCtx.Revision,
+		LinkTenantID:     "tnt_1",
+		ForceVerify:      true,
+	}); bindErr != nil {
+		t.Fatalf("BindLink: %v", bindErr)
+	}
+
+	// Transient outage or workspace disabled/forbidden must NEVER clear LinkBinding.
+	nextErr = errors.New("upstream unavailable")
+	if _, tktErr := svc.IssueLinkTicket(t.Context(), "wcr_offline"); !errors.Is(tktErr, owneripc.ErrInternal) {
+		t.Fatalf("transient IssueLinkTicket err = %v, want ErrInternal", tktErr)
+	}
+	if _, ok := svc.LinkBinding(); !ok {
+		t.Fatal("transient error must preserve LinkBinding")
+	}
+	nextErr = ErrRemoteTeamForbidden
+	if _, tktErr := svc.IssueLinkTicket(t.Context(), "wcr_offline"); !errors.Is(tktErr, owneripc.ErrTeamForbidden) {
+		t.Fatalf("forbidden IssueLinkTicket err = %v, want ErrTeamForbidden", tktErr)
+	}
+	if _, ok := svc.LinkBinding(); !ok {
+		t.Fatal("team forbidden error must preserve LinkBinding")
+	}
+	if len(clearedBindings) != 0 {
+		t.Fatalf("cleared hook must not fire on non-invalid errors, got %d", len(clearedBindings))
+	}
+
+	// Offline single-binding revocation returns ErrRemoteLinkCredentialInvalid:
+	// must clear LinkBinding, keep ModeActive root grant, and fire cleared hook.
+	nextErr = ErrRemoteLinkCredentialInvalid
+	if _, invErr := svc.IssueLinkTicket(t.Context(), "wcr_offline"); !errors.Is(invErr, ErrLinkCredentialInvalid) {
+		t.Fatalf("revoked IssueLinkTicket err = %v, want ErrLinkCredentialInvalid", invErr)
+	}
+	if svc.Mode() != owneripc.ModeActive {
+		t.Fatalf("Mode = %s, want active root grant preserved", svc.Mode())
+	}
+	if _, ok := svc.LinkBinding(); ok {
+		t.Fatal("expected LinkBinding to be cleared after ErrRemoteLinkCredentialInvalid")
+	}
+	if len(clearedBindings) != 1 || clearedBindings[0].CredentialID != "wcr_offline" {
+		t.Fatalf("clearedBindings = %+v, want [wcr_offline]", clearedBindings)
+	}
+
+	// Root grant still works for API tickets and re-binding a new credential.
+	nextErr = nil
+	if _, accErr := svc.Access(t.Context(), owneripc.AccessRequest{Audience: owneripc.AudienceAPI}); accErr != nil {
+		t.Fatalf("API Access after single link revocation must succeed: %v", accErr)
+	}
+	stAfter, err := svc.Status(t.Context(), owneripc.StatusRequest{})
+	if err != nil {
+		t.Fatalf("Status after clear: %v", err)
+	}
+	if _, rebindErr := svc.BindLink(t.Context(), owneripc.LinkBindingRequest{
+		WorkspaceID:      "ws_offline",
+		CredentialID:     "wcr_rebound",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://connector.example.com",
+		ExpectedRevision: stAfter.Revision,
+		LinkTenantID:     "tnt_1",
+		ForceVerify:      true,
+	}); rebindErr != nil {
+		t.Fatalf("re-BindLink after offline revocation: %v", rebindErr)
+	}
+	sum, found, err := ReadStateSummary(serviceDir)
+	if err != nil || !found || sum.UserID == "" || sum.LinkBinding == nil || sum.LinkBinding.CredentialID != "wcr_rebound" {
+		t.Fatalf("ReadStateSummary = (%+v, found=%t, err=%v), want rebound credential + UserID", sum, found, err)
 	}
 }

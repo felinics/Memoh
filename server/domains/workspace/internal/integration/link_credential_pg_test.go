@@ -62,7 +62,7 @@ func TestAReissuedCredentialConnectsAgain(t *testing.T) {
 	srv := newLinkServer(t)
 	connectLinkDaemon(t, srv, srv.linkWorkspace)
 	linkRevoke(t, srv, srv.linkWorkspace)
-	connectLinkDaemon(t, srv, srv.IssueCredential(t, srv.WorkspaceID))
+	connectLinkDaemon(t, srv, srv.BindDevice(t, srv.WorkspaceID))
 	linkLaunchExecution(t, srv, srv.WorkspaceID)
 }
 

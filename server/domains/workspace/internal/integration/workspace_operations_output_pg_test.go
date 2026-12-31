@@ -14,7 +14,6 @@ import (
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/clientops"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -154,7 +153,7 @@ func TestWorkspaceOperationOutputRejectsStaleAccess(t *testing.T) {
 					next.request.WorkerFence = strings.Repeat("b", 64)
 					authority.publish(next)
 				case "finished credential":
-					_, err := p.workspaceCase.svc.RevokeCredential(tenantMember(t.Context(), p.tenantID), credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID})
+					_, err := p.workspaceCase.svc.RevokeNativeBinding(p.device.ctx, p.tenantID, p.ID, p.credentialID)
 					if err != nil {
 						t.Fatal(err)
 					}

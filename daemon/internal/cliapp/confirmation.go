@@ -587,7 +587,7 @@ func writeReplacementImpact(b *strings.Builder, s replacementSummary) {
 	if shouldWarnRunningWork(s) {
 		b.WriteString("  - Running work may be interrupted when the old service stops.\n")
 	}
-	b.WriteString("  - This does not revoke the old machine credential on the server.\n")
+	b.WriteString("  - This does not revoke any previous workspace binding on the server.\n")
 	if replacementScopeLabel(s.NewScope) == confirmationScopeTeam {
 		b.WriteString("  - Active team members can run commands as your local account. Commands are not sandboxed and can access files outside the selected folder.\n")
 		return
@@ -605,9 +605,9 @@ func shouldWarnRunningWork(s replacementSummary) bool {
 
 func replacementScopeLabel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case confirmationScopePersonal, "user":
+	case confirmationScopePersonal, scopeUserValue:
 		return confirmationScopePersonal
-	case confirmationScopeTeam, "tenant":
+	case confirmationScopeTeam, scopeTenantValue:
 		return confirmationScopeTeam
 	default:
 		return sanitizeConfirmationField(raw, confirmationUnknown)

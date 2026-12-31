@@ -15,6 +15,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
@@ -27,11 +28,21 @@ type nativeHookLog struct {
 	postCommits []public.SessionID
 }
 
+type expectedBinding struct {
+	tenant     public.TenantID
+	session    public.SessionID
+	credential uuid.UUID
+}
+
+func (b *expectedBinding) VerifyNativeLinkCredentialTx(_ context.Context, r db.Reader, tenant public.TenantID, session public.SessionID, id uuid.UUID) (bool, error) {
+	return r != nil && tenant == b.tenant && session == b.session && id == b.credential, nil
+}
+
 func newNativeSessionForHarness(
 	h *iamServiceHarness,
 	hooks []iamspi.NativeSessionRevocationHook,
 	linkChecker iamspi.NativeLinkCredentialChecker,
-) (*nativesession.Service, *shared.NativeRevocationCoordinator) {
+) *nativesession.Service {
 	revoker := shared.NewNativeRevocationCoordinator(h.store, hooks, h.negCache, nil)
 	svc := nativesession.New(nativesession.Deps{
 		Store:            h.store,
@@ -45,7 +56,7 @@ func newNativeSessionForHarness(
 		CustomerSettings: h.settings,
 		FedSettings:      h.fedSettings,
 	})
-	return svc, revoker
+	return svc
 }
 
 func TestNativeSessionLifecycleIsolationTicketsTeamSwitchAndRevocationHooksPG18(t *testing.T) {
@@ -64,7 +75,8 @@ func TestNativeSessionLifecycleIsolationTicketsTeamSwitchAndRevocationHooksPG18(
 			return nil
 		}, nil
 	}
-	nativeSvc, _ := newNativeSessionForHarness(h, []iamspi.NativeSessionRevocationHook{hook}, nil)
+	checker := &expectedBinding{}
+	nativeSvc := newNativeSessionForHarness(h, []iamspi.NativeSessionRevocationHook{hook}, checker)
 
 	owner := h.seedUser(func(u *public.User) {
 		u.Email, u.EmailNormalized = "native-owner@example.com", "native-owner@example.com"
@@ -181,10 +193,28 @@ func TestNativeSessionLifecycleIsolationTicketsTeamSwitchAndRevocationHooksPG18(
 	}); bindErr != nil {
 		t.Fatalf("LockAndSetNativeLinkTenantTx: %v", bindErr)
 	}
-	linkTicket, err := nativeSvc.IssueNativeTicket(ctx, public.IssueNativeTicketInput{
+	*checker = expectedBinding{tenant: teamA.ID, session: pollRes.SessionID, credential: wsCredID}
+	linkInput := public.IssueNativeTicketInput{
 		UserID: member.ID, SessionID: pollRes.SessionID, Audience: public.NativeTicketAudienceLink,
 		ExpectedContextGeneration: 1, TenantID: &teamA.ID, WorkspaceCredentialID: &wsCredID,
+	}
+	t.Run("missing checker fails closed only for link", func(t *testing.T) {
+		unwired := newNativeSessionForHarness(h, nil, nil)
+		denied, issueErr := unwired.IssueNativeTicket(ctx, linkInput)
+		_ = apperrtest.RequireError(t, issueErr, apperr.KindInternal, public.CodeStoreFailed)
+		if denied.AccessToken != "" {
+			t.Fatal("unwired service issued a link ticket")
+		}
+		for _, audience := range []public.NativeTicketAudience{public.NativeTicketAudienceAPI, public.NativeTicketAudienceConnector} {
+			ticket, ticketErr := unwired.IssueNativeTicket(ctx, public.IssueNativeTicketInput{
+				UserID: member.ID, SessionID: pollRes.SessionID, Audience: audience, ExpectedContextGeneration: 1,
+			})
+			if ticketErr != nil || ticket.AccessToken == "" {
+				t.Fatalf("issue %v: %v", audience, ticketErr)
+			}
+		}
 	})
+	linkTicket, err := nativeSvc.IssueNativeTicket(ctx, linkInput)
 	if err != nil {
 		t.Fatalf("IssueNativeTicket(LINK): %v", err)
 	}
@@ -239,5 +269,69 @@ func TestNativeSessionLifecycleIsolationTicketsTeamSwitchAndRevocationHooksPG18(
 	browserAfter := h.getSession(member.ID, browserSess.ID)
 	if d2After.RevokedAt != nil || browserAfter.RevokedAt != nil {
 		t.Fatalf("single-device revoke must not affect other sessions: d2=%v browser=%v", d2After.RevokedAt, browserAfter.RevokedAt)
+	}
+}
+
+func TestNativeSnapshotsAndMemberAccessHooksPG18(t *testing.T) {
+	t.Parallel()
+	var called, committed []bool
+	var target public.TenantMemberInput
+	hook := func(_ context.Context, _ db.Tx, tenant public.TenantID, user public.UserID, sharedOnly bool) (iamspi.PostCommitFunc, error) {
+		if tenant != target.TenantID || user != target.UserID {
+			return nil, shared.NotConfigured("expected revocation scope")
+		}
+		called = append(called, sharedOnly)
+		return func(context.Context) error {
+			committed = append(committed, sharedOnly)
+			return nil
+		}, nil
+	}
+	h := newIAMServiceHarness(t, withPermContributors(iamspi.FromRolePermissionSet(app.RolePermissionSet{
+		TenantRoles: map[string][]authctx.Permission{
+			"OWNER": {"workspace:use", "workspace:manage"}, "ADMIN": {"workspace:use", "workspace:manage"}, "MEMBER": {"workspace:use"},
+		},
+	})), func(c *harnessConfig) { c.memberAccessHooks = []iamspi.MemberAccessRevocationHook{hook} })
+	ctx, now := t.Context(), h.currentNow()
+	owner := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "owner@example.org", "owner@example.org" })
+	admin := h.seedUser(func(u *public.User) { u.Email, u.EmailNormalized = "admin@example.org", "admin@example.org" })
+	tenant := h.seedTenant(owner.ID, func(tm *public.Tenant) { tm.Slug, tm.DisplayName = "snapshots", "Snapshots" })
+	target = public.TenantMemberInput{TenantID: tenant.ID, ActorID: owner.ID, UserID: admin.ID}
+	h.seedMember(tenant.ID, owner.ID, public.RoleOwner, now)
+	h.seedMember(tenant.ID, admin.ID, public.RoleAdmin, now)
+	native := newNativeSessionForHarness(h, nil, nil)
+	ids := []public.SessionID{public.NewSessionID(), public.NewSessionID(), public.NewSessionID()}
+	for i, user := range []public.UserID{owner.ID, admin.ID} {
+		digest := sha256.Sum256([]byte(ids[i].String()))
+		okResult(t, h.appPool.WithinGlobalTx(ctx, nil, func(c context.Context, tx db.GlobalTx) error {
+			_, err := h.store.CreateNativeSession(c, tx, ids[i].UUID(), user, digest[:], "device", "198.51.100.0/24",
+				&tenant.ID, now, now.Add(time.Hour), now.Add(2*time.Hour))
+			return err
+		}))
+	}
+	check := func(present, manage bool) {
+		t.Helper()
+		okResult(t, h.appPool.WithinTenantRead(ctx, tenant.ID.UUID(), func(c context.Context, r db.Reader) error {
+			rows, err := native.ListNativeSessionAuthSnapshots(c, r, tenant.ID, append(slices.Clone(ids), ids[1]))
+			if err != nil {
+				return err
+			}
+			row, found := rows[ids[1]]
+			if found != present || row.CanUse != present || row.CanManage != manage ||
+				!rows[ids[0]].CanManage || !rows[ids[0]].CanUse || rows[ids[2]].SessionID != (public.SessionID{}) {
+				t.Fatalf("unexpected snapshot grants: %+v", rows)
+			}
+			return nil
+		}))
+	}
+	check(true, true)
+	for _, role := range []public.Role{public.RoleMember, public.RoleAdmin} {
+		_, err := h.tenantSvc.UpdateMemberRole(ctx, public.UpdateMemberRoleInput{TenantMemberInput: target, Role: role})
+		okResult(t, err)
+		check(true, role == public.RoleAdmin)
+	}
+	okResult(t, h.tenantSvc.RemoveMember(ctx, target))
+	check(false, false)
+	if !slices.Equal(called, []bool{true, false}) || !slices.Equal(committed, called) {
+		t.Fatalf("revocation scopes: transaction=%v post-commit=%v", called, committed)
 	}
 }

@@ -24,6 +24,7 @@ import (
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/cli/clientdist"
@@ -34,7 +35,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 type linuxHostingFixture struct {
@@ -135,9 +135,6 @@ func newLinuxHostingFixture(t *testing.T) *linuxHostingFixture {
 	local.confirm = func(context.Context, replacementSummary) error { return nonInteractiveConfirmationError() }
 	local.inspectService = func(context.Context, string) (service.Snapshot, error) {
 		return service.Snapshot{State: service.SnapshotAbsent}, nil
-	}
-	if !usesCredentialFile() {
-		local.inspectVault = func(context.Context) (vault.Inventory, error) { return vault.Inventory{}, nil }
 	}
 	t.Cleanup(local.close)
 
@@ -324,10 +321,6 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 		f.setProbe(userManagerProbeResult{status: userManagerUnavailable, reason: "no_systemd_pid1", unitOwnership: unitAbsent})
 		svc := &fakePairingServer{}
 		srv := enrollmentServer(t, svc, false)
-		var savedToken string
-		f.local.check = func(context.Context) error { return nil }
-		f.local.save = func(_ vault.Target, _ context.Context, tok string) error { savedToken = tok; return nil }
-		f.local.load = func(vault.Target, context.Context) (string, error) { return savedToken, nil }
 		f.local.manage = func(service.Command, context.Context, string, io.Writer) error {
 			f.manageCalls++
 			return errors.New("systemd manage must not be called in detached mode")
@@ -368,7 +361,7 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 		if !strings.Contains(text, "Detached") || !strings.Contains(text, "Disabled") || !strings.Contains(text, "Automatic") {
 			t.Fatalf("setup output missing detached mode notice: %q", text)
 		}
-		if strings.Contains(text, rawCode) || strings.Contains(text, savedToken) {
+		if strings.Contains(text, rawCode) {
 			t.Fatal("setup output leaked secret material")
 		}
 	})
@@ -390,7 +383,6 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 				f.setProbe(tc.probe)
 				svc := &fakePairingServer{}
 				srv := enrollmentServer(t, svc, false)
-				f.local.check = func(context.Context) error { return nil }
 				f.local.hosting.startDetached = func(context.Context, *installation, registration, string, string) error {
 					f.detachedRuns++
 					return nil
@@ -417,10 +409,6 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 		f.setProbe(userManagerProbeResult{status: userManagerAvailable, reason: "available", unitOwnership: unitAbsent})
 		svc := &fakePairingServer{}
 		srv := enrollmentServer(t, svc, false)
-		var savedToken string
-		f.local.check = func(context.Context) error { return nil }
-		f.local.save = func(_ vault.Target, _ context.Context, tok string) error { savedToken = tok; return nil }
-		f.local.load = func(vault.Target, context.Context) (string, error) { return savedToken, nil }
 		calls := 0
 		f.local.manage = func(service.Command, context.Context, string, io.Writer) error {
 			calls++
@@ -447,10 +435,6 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 		f.setProbe(userManagerProbeResult{status: userManagerUnavailable, reason: "no_systemd_pid1", unitOwnership: unitAbsent})
 		svc := &fakePairingServer{}
 		srv := enrollmentServer(t, svc, false)
-		var savedToken string
-		f.local.check = func(context.Context) error { return nil }
-		f.local.save = func(_ vault.Target, _ context.Context, tok string) error { savedToken = tok; return nil }
-		f.local.load = func(vault.Target, context.Context) (string, error) { return savedToken, nil }
 		f.local.manage = func(service.Command, context.Context, string, io.Writer) error {
 			f.manageCalls++
 			return errors.New("manage must not run for foreground")
@@ -472,8 +456,8 @@ func TestLinuxSetupModeSelectionAndNoFallback(t *testing.T) {
 			t.Fatalf("manage=%d fg=%d redeem=%d instance=%q", f.manageCalls, f.fgRuns, svc.calls.Load(), gotInstance)
 		}
 		wantStateDir, _ := canonicalWorkspaceStateDir(f.serviceDir, testWorkspace)
-		if gotCfg.stateDir != wantStateDir || gotCfg.fileRoot != f.project || gotCfg.token != savedToken {
-			t.Fatalf("foreground cfg mismatch: stateDir=%q fileRoot=%q tokenMatch=%t", gotCfg.stateDir, gotCfg.fileRoot, gotCfg.token == savedToken)
+		if gotCfg.stateDir != wantStateDir || gotCfg.fileRoot != f.project || gotCfg.workspaceID != testWorkspace {
+			t.Fatalf("foreground cfg mismatch: stateDir=%q fileRoot=%q workspace=%q", gotCfg.stateDir, gotCfg.fileRoot, gotCfg.workspaceID)
 		}
 	})
 }
@@ -506,7 +490,6 @@ func TestLinuxPreRedemptionChecksAndExistingRegistrationNeverConsumeToken(t *tes
 		if err := f.local.write(r); err != nil {
 			t.Fatal(err)
 		}
-		f.local.load = func(vault.Target, context.Context) (string, error) { return machineCredential(t), nil }
 		f.local.hosting.startDetached = func(context.Context, *installation, registration, string, string) error {
 			f.detachedRuns++
 			return nil
@@ -552,11 +535,12 @@ func TestDetachedHandshakeAbortBeforeCommitAndLostAck(t *testing.T) {
 		}
 		cfg := config{
 			server:      srv.URL,
+			apiServer:   srv.URL,
 			workspaceID: testWorkspace,
 			workdir:     f.project,
 			fileRoot:    f.project,
 			stateDir:    wsDir,
-			token:       machineCredential(t),
+			serviceDir:  f.serviceDir,
 		}
 
 		// Parent reads READY then disconnects without sending COMMIT.
@@ -592,7 +576,6 @@ func TestDetachedHandshakeAbortBeforeCommitAndLostAck(t *testing.T) {
 		if err := f.local.write(r); err != nil {
 			t.Fatal(err)
 		}
-		f.local.load = func(vault.Target, context.Context) (string, error) { return machineCredential(t), nil }
 
 		var recordedInstance string
 		f.local.hosting.startDetached = func(ctx context.Context, inst *installation, reg registration, instanceID, _ string) error {
@@ -821,7 +804,6 @@ func TestLinuxLifecycleAndStatusJSONStates(t *testing.T) {
 	if err := f.local.write(r); err != nil {
 		t.Fatal(err)
 	}
-	f.local.load = func(vault.Target, context.Context) (string, error) { return machineCredential(t), nil }
 	prevDiscover := discoverInstallationFunc
 	t.Cleanup(func() { discoverInstallationFunc = prevDiscover })
 	platform, _, _ := selfupdate.PlatformID(runtime.GOOS, runtime.GOARCH)
@@ -978,15 +960,11 @@ func TestLinuxLifecycleAndStatusJSONStates(t *testing.T) {
 	}
 	_ = heldW.Release()
 
-	if usesCredentialFile() {
-		target, _ := vault.NewTarget(r.Connector, r.Workspace)
-		_ = target.Store(t.Context(), machineCredential(t))
-		if unpairErr := f.local.unpair(t.Context(), pairing{connector: r.Connector, workspace: r.Workspace}); unpairErr != nil {
-			t.Fatalf("unpair after unregister failed: %v", unpairErr)
-		}
-		if _, hasReg, _ := f.local.read(); hasReg {
-			t.Fatal("registration.json remained after unpair")
-		}
+	if unpairErr := f.local.unpair(t.Context(), pairing{connector: r.Connector, workspace: r.Workspace}); unpairErr != nil {
+		t.Fatalf("unpair after unregister failed: %v", unpairErr)
+	}
+	if _, hasReg, _ := f.local.read(); hasReg {
+		t.Fatal("registration.json remained after unpair")
 	}
 
 	// 5. Legacy --pending unpair preserved on Linux when systemd is unavailable.
@@ -1091,11 +1069,13 @@ func TestUpdatePolicyBoundariesAndSelfUpdateEligibilityGate(t *testing.T) {
 
 		rpc := connectrpc.NewServer()
 		linkv1connect.RegisterLinkServiceHandler(rpc, requiredVersionServer{minimum: clientversion.Number() + 1})
+		iamv1connect.RegisterNativeSessionServiceHandler(rpc, &detachedFakeIAMServer{})
 		mux := http.NewServeMux()
 		connecthttp.Mount(mux, rpc, connecthttp.WithWebSocket())
 		srv := httptest.NewServer(mux)
 		t.Cleanup(srv.Close)
 
+		seedTestOwnerLinkBinding(t, f.serviceDir, srv.URL, testWorkspace, "wcr_hosting_1")
 		wsDir, _ := canonicalWorkspaceStateDir(f.serviceDir, testWorkspace)
 		instID, _ := newInstanceID()
 		if err := writeHostingRecord(f.local.root, hostingRecord{
@@ -1105,8 +1085,8 @@ func TestUpdatePolicyBoundariesAndSelfUpdateEligibilityGate(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := config{
-			server: srv.URL, workspaceID: testWorkspace, workdir: f.project, fileRoot: f.project,
-			stateDir: wsDir, token: machineCredential(t),
+			server: srv.URL, apiServer: srv.URL, workspaceID: testWorkspace, workdir: f.project, fileRoot: f.project,
+			stateDir: wsDir, serviceDir: f.serviceDir,
 		}
 		hooks := serveHooks{
 			onManualRequired: func(minimum uint64, lockStillHeld func() bool) {

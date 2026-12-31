@@ -407,6 +407,65 @@ func (q *Queries) InsertNativeTicket(ctx context.Context, db DBTX, arg InsertNat
 	return err
 }
 
+const listNativeSessionAuthSnapshots = `-- name: ListNativeSessionAuthSnapshots :many
+SELECT s.id, s.user_id, s.session_source, s.revoked_at, s.expires_at, s.link_tenant_id,
+       u.status AS user_status, tm.role
+FROM public.iam_sessions AS s
+JOIN public.iam_users AS u ON u.id = s.user_id
+JOIN public.iam_tenant_members AS tm
+    ON tm.tenant_id = $1 AND tm.user_id = s.user_id
+WHERE s.id = ANY($2::uuid[])
+  AND s.session_source = 'native'
+LIMIT cardinality($2::uuid[])
+`
+
+type ListNativeSessionAuthSnapshotsParams struct {
+	TenantID   uuid.UUID
+	SessionIds []uuid.UUID
+}
+
+type ListNativeSessionAuthSnapshotsRow struct {
+	ID            uuid.UUID
+	UserID        uuid.UUID
+	SessionSource string
+	RevokedAt     *time.Time
+	ExpiresAt     time.Time
+	LinkTenantID  *uuid.UUID
+	UserStatus    string
+	Role          string
+}
+
+// Missing sessions or memberships confer no authority. Check the returned session
+// state and role against each binding in the same read transaction.
+func (q *Queries) ListNativeSessionAuthSnapshots(ctx context.Context, db DBTX, arg ListNativeSessionAuthSnapshotsParams) ([]ListNativeSessionAuthSnapshotsRow, error) {
+	rows, err := db.Query(ctx, listNativeSessionAuthSnapshots, arg.TenantID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNativeSessionAuthSnapshotsRow{}
+	for rows.Next() {
+		var i ListNativeSessionAuthSnapshotsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.SessionSource,
+			&i.RevokedAt,
+			&i.ExpiresAt,
+			&i.LinkTenantID,
+			&i.UserStatus,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockNativeAuthorizationByHash = `-- name: LockNativeAuthorizationByHash :one
 SELECT id, device_code_sha256, user_code_normalized, client_name, verifier_challenge_sha256,
        status, approved_user_id, approved_tenant_id, poll_interval_seconds, last_polled_at,

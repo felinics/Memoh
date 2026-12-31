@@ -5,6 +5,7 @@ package cliapp
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/creack/pty"
@@ -36,6 +37,19 @@ func runCLIWithInteractiveTTY(t *testing.T, input string, args []string, opts ..
 		}
 	}
 	var out, diag bytes.Buffer
-	code := Run(args, &out, &diag, opts...)
+	diagPath := filepath.Join(t.TempDir(), "tty-stderr.log")
+	diagFile, err := os.OpenFile(diagPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatalf("open private stderr file: %v", err)
+	}
+	if chmodErr := diagFile.Chmod(0o600); chmodErr != nil {
+		_ = diagFile.Close()
+		t.Fatalf("chmod private stderr file: %v", chmodErr)
+	}
+	code := Run(args, &out, diagFile, opts...)
+	_ = diagFile.Close()
+	if raw, readErr := os.ReadFile(diagPath); readErr == nil {
+		diag.Write(raw)
+	}
 	return code, out.String(), diag.String()
 }

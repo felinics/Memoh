@@ -71,6 +71,14 @@ type (
 	}
 )
 
+func (s *stubNativeLinkCoordinator) ListNativeSessionAuthSnapshots(_ context.Context, _ db.Reader, tenant iampub.TenantID, _ []iampub.SessionID) (map[iampub.SessionID]iamspi.NativeSessionAuthSnapshot, error) {
+	s.readCalls++
+	return map[iampub.SessionID]iamspi.NativeSessionAuthSnapshot{s.snap.SessionID: {
+		SessionID: s.snap.SessionID, UserID: s.snap.UserID, UserStatus: s.snap.UserStatus, SessionSource: "native",
+		LinkTenantID: tenant, ExpiresAt: s.snap.ExpiresAt, CanUse: true,
+	}}, s.returnErr
+}
+
 func (s *stubNativeLinkCoordinator) GetNativeSessionTx(_ context.Context, _ db.GlobalReader, _ iampub.SessionID) (iamspi.NativeSessionSnapshot, error) {
 	s.readCalls++
 	if s.returnErr != nil {
@@ -95,6 +103,17 @@ func (s *stubNativeLinkCoordinator) LockAndSetNativeLinkTenantTx(
 	out := s.snap
 	out.LinkTenantID = tenantID
 	return out, nil
+}
+
+func (s *stubNativeBindingRevoker) RevokeMemberBindingsTx(_ context.Context, _ db.Tx, _ iampub.TenantID, _ iampub.UserID, sharedOnly bool) ([]wsspi.RevokedNativeBinding, error) {
+	var out []wsspi.RevokedNativeBinding
+	for id, row := range s.revokedBySession {
+		s.txCalls = append(s.txCalls, id)
+		if !sharedOnly || row.Revoked {
+			out = append(out, row)
+		}
+	}
+	return out, s.txErr
 }
 
 func (s *stubNativeBindingRevoker) RevokeNativeBindingTx(
@@ -397,9 +416,6 @@ func TestRoleBasedNativeTicketAudienceEnforcementAndLinkHandshakeIsolation(t *te
 	if !asm.Workspace.NativeLinkCredentialAuthenticator().Matches(linkTicket) {
 		t.Fatal("NativeLinkCredentialAuthenticator must match mc_ntl_* tokens when wired to IAM resolver")
 	}
-	if !asm.Workspace.CredentialAuthenticator().Matches(staticMachine) {
-		t.Fatal("CredentialAuthenticator must still match legacy static mc_wk_* tokens")
-	}
 	// Business API host must not expose NativeLinkCredentialAuthenticator.
 	bizAsm := assembleTestHost(t, cfg, Extension{Role: app.RoleBusinessAPI})
 	if bizAsm.Workspace.NativeLinkCredentialAuthenticator() != nil {
@@ -441,7 +457,7 @@ func TestRoleBasedNativeTicketAudienceEnforcementAndLinkHandshakeIsolation(t *te
 	}
 	for _, entry := range catResp.GetEntries() {
 		joined := strings.ToLower(strings.Join(entry.GetPath(), " "))
-		if strings.Contains(joined, "native") {
+		if strings.Contains(joined, "native") || strings.Contains(joined, "workspace credential") {
 			t.Errorf("catalog must not expose internal native session root commands, found %q", joined)
 		}
 	}

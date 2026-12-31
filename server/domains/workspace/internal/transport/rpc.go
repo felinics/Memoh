@@ -14,7 +14,6 @@ import (
 	op "github.com/felinics/memoh/v2/server/domains/agentsession/public/sessionoperator"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
@@ -31,18 +30,16 @@ const (
 )
 
 var (
-	_ workspacev1connect.WorkspaceServiceHandler         = (*Handler)(nil)
-	_ workspacev1connect.MachineCredentialServiceHandler = (*Handler)(nil)
-	_ workspacev1connect.ExecutionServiceHandler         = (*Handler)(nil)
-	_ workspacev1connect.ProcessControlServiceHandler    = (*Handler)(nil)
-	_ workspacev1connect.ToolServiceHandler              = (*Handler)(nil)
+	_ workspacev1connect.WorkspaceServiceHandler      = (*Handler)(nil)
+	_ workspacev1connect.ExecutionServiceHandler      = (*Handler)(nil)
+	_ workspacev1connect.ProcessControlServiceHandler = (*Handler)(nil)
+	_ workspacev1connect.ToolServiceHandler           = (*Handler)(nil)
 )
 
 type (
 	Service interface {
 		registryService
 		executionService
-		credentialService
 	}
 	registryService interface {
 		ChangeWorkspace(context.Context, public.WorkspaceID, domain.Change, string) (domain.WorkspaceInfo, error)
@@ -58,11 +55,6 @@ type (
 	executionService interface {
 		ListExecutions(context.Context, public.WorkspaceID, int32, string) (pagination.PageResult[domain.ExecutionSummary], error)
 		GetExecution(context.Context, public.WorkspaceID, string) (domain.ExecutionSummary, error)
-	}
-	credentialService interface {
-		IssueCredential(context.Context, credential.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error)
-		GetCredential(context.Context, credential.GetCredentialInput) (domain.WorkspaceCredential, error)
-		RevokeCredential(context.Context, credential.RevokeCredentialInput) (domain.WorkspaceCredential, error)
 	}
 )
 
@@ -111,9 +103,6 @@ func (h *Handler) RegisterBusiness(publicReg *rpckit.ServiceRegistrar, router *h
 	workspaces := workspacev1.File_memoh_workspace_v1_workspace_proto.Services()
 	publicReg.MountRouter(router, workspaces.ByName("WorkspaceService"), func(srv *connect.Server) {
 		workspacev1connect.RegisterWorkspaceServiceHandler(srv, h)
-	})
-	publicReg.MountRouter(router, workspaces.ByName("MachineCredentialService"), func(srv *connect.Server) {
-		workspacev1connect.RegisterMachineCredentialServiceHandler(srv, h)
 	})
 	executions := workspacev1.File_memoh_workspace_v1_execution_proto.Services()
 	publicReg.MountRouter(router, executions.ByName("ExecutionService"), func(srv *connect.Server) {
@@ -179,17 +168,6 @@ func fromProtoOwnerScope(scope workspacev1.WorkspaceOwnerScope, allowDefault boo
 		return domain.OwnerScopeTenant, nil
 	}
 	return "", apperr.FieldError(public.CodeInvalidInput, "invalid workspace owner scope", field, apperr.ViolationInvalidEnum, "must be user or tenant")
-}
-
-func toProtoCredential(cred domain.WorkspaceCredential) *workspacev1.WorkspaceCredential {
-	out := &workspacev1.WorkspaceCredential{
-		Id: cred.ID.String(), WorkspaceId: cred.WorkspaceID.String(),
-		TokenPrefix: cred.TokenPrefix, CreatedAt: timestamppb.New(cred.CreatedAt),
-	}
-	if cred.RevokedAt != nil {
-		out.RevokedAt = timestamppb.New(*cred.RevokedAt)
-	}
-	return out
 }
 
 func toProtoProcess(info spi.ProcessInfo) *workspacev1.Process {

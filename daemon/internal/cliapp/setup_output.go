@@ -16,10 +16,10 @@ import (
 const cardWidth = 44
 
 type setupCard struct {
-	name, dir, account string
-	team, online       bool
-	mode               hostingMode
-	updatePolicy       updatePolicy
+	name, workspaceID, tenantID, dir, account string
+	team, localReady                          bool
+	mode                                      hostingMode
+	updatePolicy                              updatePolicy
 }
 
 func (c setupCard) warn(out io.Writer) {
@@ -32,9 +32,9 @@ func (c setupCard) warn(out io.Writer) {
 }
 
 func (c setupCard) heading(style func(string, string) string) string {
-	status, color := "◌ Connecting", "33"
-	if c.online {
-		status, color = "● Online", "32"
+	status, color := "◌ Starting", "33"
+	if c.localReady {
+		status, color = "◌ Standby (awaiting bind)", "33"
 	}
 	room := cardWidth - utf8.RuneCountInString(status)
 	name, rest, n := takeColumns(c.name, room-3)
@@ -112,10 +112,19 @@ func (c setupCard) printModeNote(out io.Writer) {
 
 func (c setupCard) printForegroundNotice(out io.Writer) {
 	_, _ = fmt.Fprintf(out, "Registered workspace %s in %s.\n", displayValue(c.name), displayValue(c.dir))
-	_, _ = fmt.Fprintln(out, "Running in foreground mode (auto-start disabled, manual updates). Keep this process managed by your terminal or supervisor.")
-	if !c.team {
-		_, _ = fmt.Fprintln(out, "For personal terminal commands, run 'memoh config login --bind-workspace' in another terminal.")
+	if c.tenantID != "" {
+		_, _ = fmt.Fprintf(out, "Workspace ID: %s · Team: %s · Scope: %s\n",
+			displayValue(c.workspaceID), displayValue(c.tenantID), scopeLabelForTeam(c.team))
 	}
+	_, _ = fmt.Fprintln(out, "Running in foreground standby mode (auto-start disabled, manual updates). Keep this process managed by your terminal or supervisor.")
+	_, _ = fmt.Fprintln(out, "To bring this workspace online, run 'memoh config login --bind-workspace' in another terminal under the same OS account.")
+}
+
+func scopeLabelForTeam(team bool) string {
+	if team {
+		return scopeTenantValue
+	}
+	return scopeUserValue
 }
 
 // Keep wide characters and combining marks aligned without hiding any of the path.
@@ -169,7 +178,7 @@ func workspaceLabel(name, id string) string {
 // as the installer, and use only the validated local binding for unpairing.
 func (i *installation) launcherCommand() string {
 	if i == nil || i.launcher == "" || displayValue(i.launcher) != i.launcher {
-		return "memoh"
+		return cliAppName
 	}
 	if runtime.GOOS == windowsOS {
 		return "& " + quoteShellValue(i.launcher)
@@ -192,7 +201,7 @@ func (i *installation) legacyNoFilesSummary() string {
 	cmd := i.launcherCommand()
 	return fmt.Sprintf(
 		"This local registration disabled file access and cannot be activated. "+
-			"Revoke the old credential in Settings > Workspaces, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
+			"Review the old workspace in Settings > Workspaces, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
 		cmd, cmd,
 	)
 }
@@ -207,21 +216,21 @@ func legacyNoFilesError(launcher string, r registration) error {
 	switch {
 	case r.valid() && r.Workspace != "" && displayValue(r.Connector) == r.Connector && displayValue(r.Workspace) == r.Workspace:
 		hint = fmt.Sprintf(
-			"The existing registration and credential were not changed. Finish any running work, revoke the old machine credential in %s, then remove the local service and pairing before running setup with a new setup code:\n"+
+			"The existing registration was not changed. Finish any running work, revoke any old workspace binding in %s, then remove the local service and pairing before running setup with a new setup code:\n"+
 				"  %s daemon unregister\n"+
 				"  %s unpair --server %s --workspace %s",
 			serverNote, cmd, cmd, quoteShellValue(r.Connector), r.Workspace,
 		)
 	case r.valid() && r.Workspace == "" && displayValue(r.Connector) == r.Connector:
 		hint = fmt.Sprintf(
-			"The existing registration and credential were not changed. Revoke any credential issued in %s, then unregister any service and clear the pending pairing before running setup with a new setup code:\n"+
+			"The existing registration was not changed. Check %s, then unregister any service and clear the pending pairing before running setup with a new setup code:\n"+
 				"  %s daemon unregister\n"+
 				"  %s unpair --server %s --pending",
 			serverNote, cmd, cmd, quoteShellValue(r.Connector),
 		)
 	default:
 		hint = fmt.Sprintf(
-			"The existing registration and credential were not changed. Finish any running work, revoke the old machine credential in %s, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
+			"The existing registration was not changed. Finish any running work, review %s, run %s daemon unregister and %s unpair, then run setup with a new setup code.",
 			serverNote, cmd, cmd,
 		)
 	}

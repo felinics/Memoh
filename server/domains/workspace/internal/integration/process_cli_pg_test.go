@@ -135,7 +135,7 @@ func TestProcessCLIProofIsPrivateAndPerExecution(t *testing.T) {
 	peer.barrier(t)
 
 	srv.RevokeElsewhere(t)
-	srv.linkWorkspace = srv.IssueCredential(t, w)
+	srv.linkWorkspace = srv.BindDevice(t, w)
 	fresh := connectManual("original", first.id, second.id)
 	requireToolDenied(t, srv.executions, first.proof)
 	requireToolDenied(t, srv.executions, second.proof)

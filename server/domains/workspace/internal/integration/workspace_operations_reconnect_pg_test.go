@@ -39,7 +39,7 @@ func TestWorkspaceOperationStartHealsWhenOfflineBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine := srv.issueFor(registrar, t, ws.ID)
+	machine := srv.bindForUser(t, registrarID(registrar, t), ws.ID)
 	id := public.NewExecutionID()
 	r := reserveClientAttempt(srv.TenantID, ws.ID, id)
 	r.intent.ActorID = actor.ActorID
@@ -81,7 +81,7 @@ func TestWorkspaceOperationPatchHealsWhenOfflineBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine := srv.issueFor(registrar, t, ws.ID)
+	machine := srv.bindForUser(t, registrarID(registrar, t), ws.ID)
 	authority := patchAuthority{clientLease: new(clientLease[patchReservation])}
 	h := patchHolder{patchAuthority: authority}
 	operations := clientops.New(srv.executions, srv.intercepted.Client, &h)
@@ -132,7 +132,7 @@ func TestWorkspaceOperationPatchNeverReplaysAfterDisconnectMidFlight(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine := srv.issueFor(registrar, t, ws.ID)
+	machine := srv.bindForUser(t, registrarID(registrar, t), ws.ID)
 	authority := patchAuthority{clientLease: new(clientLease[patchReservation])}
 	h := patchHolder{patchAuthority: authority}
 	operations := clientops.New(srv.executions, srv.intercepted.Client, &h)

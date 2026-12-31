@@ -502,3 +502,101 @@ func TestClosePreservesNewerEndpointRecord(t *testing.T) {
 		t.Fatalf("expected newer endpoint record preserved, got %+v, err = %v", got, err)
 	}
 }
+
+func TestUnixTransportWorkspaceStatusAndBindLinkRoundTrip(t *testing.T) {
+	serviceDir := privateTestServiceDir(t, "svc-ws-status")
+
+	var (
+		mu   sync.Mutex
+		snap = WorkspaceStatusResponse{
+			WorkspaceID:          "wks_01j9bjq7rkf0tbgt3a5c7w2ncd",
+			TenantID:             "tnt_01j9bjq7rkf0tbgt3a5c7w2nce",
+			OwnerScope:           "tenant",
+			ServerOrigin:         "https://api.example.com",
+			ConnectorOrigin:      "https://conn.example.com",
+			RegistrationState:    RegistrationStateRegistered,
+			Bound:                false,
+			LinkState:            LinkStateStandby,
+			ConnectionGeneration: 0,
+			Ready:                false,
+			SessionID:            "sess_1",
+			Revision:             2,
+		}
+		gotBindReq LinkBindingRequest
+	)
+
+	h := &stubHandler{
+		workspaceStatusFn: func(_ context.Context) (WorkspaceStatusResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return snap, nil
+		},
+		bindLinkFn: func(_ context.Context, req LinkBindingRequest) (LinkBindingResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			gotBindReq = req
+			snap.Bound = true
+			snap.CredentialID = req.CredentialID
+			snap.LinkTenantID = req.LinkTenantID
+			snap.LinkState = LinkStateReady
+			snap.ConnectionGeneration = 1
+			snap.Ready = true
+			snap.Revision = 3
+			return LinkBindingResponse{
+				Bound:        true,
+				WorkspaceID:  req.WorkspaceID,
+				CredentialID: req.CredentialID,
+				Revision:     3,
+			}, nil
+		},
+	}
+
+	srv, err := StartServer(ServerConfig{
+		ServiceDir: serviceDir,
+		InstanceID: "inst-ws",
+		Handler:    h,
+	})
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	defer func() { _ = srv.Close(t.Context()) }()
+
+	client := NewClient(ClientConfig{ServiceDir: serviceDir})
+
+	before, err := client.WorkspaceStatus(t.Context())
+	if err != nil {
+		t.Fatalf("WorkspaceStatus before bind: %v", err)
+	}
+	if before.Bound || before.Ready || before.RegistrationState != RegistrationStateRegistered || before.LinkState != LinkStateStandby {
+		t.Fatalf("unexpected status before bind: %+v", before)
+	}
+
+	bindReq := LinkBindingRequest{
+		WorkspaceID:      "wks_01j9bjq7rkf0tbgt3a5c7w2ncd",
+		CredentialID:     "wcr_01j9bjq7rkf0tbgt3a5c7w2ncf",
+		APIBase:          "https://api.example.com",
+		ConnectorBase:    "https://conn.example.com",
+		ExpectedRevision: 2,
+		LinkTenantID:     "tnt_01j9bjq7rkf0tbgt3a5c7w2nce",
+		ForceVerify:      true,
+	}
+	bindResp, err := client.BindLink(t.Context(), bindReq)
+	if err != nil || !bindResp.Bound || bindResp.Revision != 3 {
+		t.Fatalf("BindLink = (%+v, %v)", bindResp, err)
+	}
+
+	mu.Lock()
+	recorded := gotBindReq
+	mu.Unlock()
+	if recorded != bindReq {
+		t.Fatalf("handler received bindReq = %+v, want %+v", recorded, bindReq)
+	}
+
+	after, err := client.WorkspaceStatus(t.Context())
+	if err != nil {
+		t.Fatalf("WorkspaceStatus after bind: %v", err)
+	}
+	if !after.Bound || !after.Ready || after.LinkTenantID != bindReq.LinkTenantID || after.ConnectionGeneration != 1 || after.Revision != 3 {
+		t.Fatalf("unexpected status after bind: %+v", after)
+	}
+}

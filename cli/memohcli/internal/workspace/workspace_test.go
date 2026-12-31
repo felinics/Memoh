@@ -52,6 +52,7 @@ func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 		cmd + "\n\n" +
 		"When prompted, paste this one-time connection code:\n\n" +
 		code + "\n\n" +
+		"After registration, sign in on the target machine and approve native session binding to bring the workspace online.\n" +
 		"Expires at: " + expires + "\n" +
 		"Do not share the code or paste it into a command.\n"
 	if out != want {

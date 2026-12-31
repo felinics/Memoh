@@ -24,6 +24,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -65,11 +66,11 @@ func TestWorkspaceStandaloneEnrollment(t *testing.T) {
 		t.Fatal("new registration must be discoverable before connecting")
 	}
 	f := &memohdFixture{
-		workspaces:  owner,
-		credentials: workspacev1connect.NewMachineCredentialServiceClient(rpc),
-		processes:   workspacev1connect.NewProcessControlServiceClient(rpc),
-		executions:  workspacev1connect.NewExecutionServiceClient(rpc),
-		asOwner:     asOwner, workspaceID: items[0].GetId(),
+		workspaces: owner,
+		browser:    browser, tenant: tenant,
+		processes:  workspacev1connect.NewProcessControlServiceClient(rpc),
+		executions: workspacev1connect.NewExecutionServiceClient(rpc),
+		asOwner:    asOwner, workspaceID: items[0].GetId(),
 		bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	f.checkReenrollment(t, base)
@@ -98,7 +99,6 @@ func TestWorkspaceStandaloneWithoutRedis(t *testing.T) {
 	browser := harness.Browser{PublicClients: harness.NewPublicClients(client, base), Client: client, Cookies: jar, Origin: origin}
 	rpc := rpckit.NewClient(client, base)
 	owner := workspacev1connect.NewWorkspaceServiceClient(rpc)
-	credentials := workspacev1connect.NewMachineCredentialServiceClient(rpc)
 	processes := workspacev1connect.NewProcessControlServiceClient(rpc)
 	executions := workspacev1connect.NewExecutionServiceClient(rpc)
 	start := standaloneWorkspaceServer(t, stack, origin, nil)
@@ -110,10 +110,9 @@ func TestWorkspaceStandaloneWithoutRedis(t *testing.T) {
 	asOwner := func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) }
 	created, err := owner.RegisterMachine(asOwner(), &workspacev1.RegisterMachineRequest{Name: "files-only"})
 	wsID := harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := credentials.IssueWorkspaceCredential(asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: wsID})
 	f := &memohdFixture{
-		workspaces: owner, credentials: credentials, processes: processes, executions: executions,
-		asOwner: asOwner, workspaceID: wsID, credential: harness.Must(t, issued, err),
+		workspaces: owner, browser: browser, tenant: tenant, processes: processes, executions: executions,
+		asOwner: asOwner, workspaceID: wsID,
 		bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(), pg: stack.DB.OpenSuperuser(t),
 	}
 	project := t.TempDir()
@@ -223,8 +222,6 @@ func (f *memohdFixture) checkReenrollment(t *testing.T, base string) {
 	project := t.TempDir()
 	connectMachine := func() *workspaceTestProcess {
 		t.Helper()
-		issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
-		f.credential = harness.Must(t, issued, err)
 		daemon := f.startAt(t, base, "--workdir", project, "--file-root", project)
 		waitFor(t, "registered machine capabilities", func() bool {
 			details, err := f.workspaces.GetWorkspace(f.asOwner(), &workspacev1.GetWorkspaceRequest{WorkspaceId: f.workspaceID})
@@ -237,10 +234,15 @@ func (f *memohdFixture) checkReenrollment(t *testing.T, base string) {
 	first := connectMachine()
 	before := f.runToEnd(t, first, "echo first >> runs; exit 7")
 	requireProcessExit(t, before, 7)
-	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
-	if first.wait(t) != memohdExitNoPerm || f.startAt(t, base).wait(t) != memohdExitNoPerm {
-		t.Fatal("revoked machine stayed connected or reconnected")
+	f.binding.Revoke(t, f.browser, f.tenant)
+	workspacedevice.Standby(t, first.owner)
+	if first.stop(t) != 0 {
+		t.Fatal("shutdown after revoke")
+	}
+	restart := f.startRawAtWithHome(t, f.home, base, "--file-root", project)
+	workspacedevice.Standby(t, workspacedevice.Owner(t, f.home, restart.cmd.Process.Pid))
+	if restart.stop(t) != 0 {
+		t.Fatal("unbound restart failed")
 	}
 	offline, err := f.workspaces.ListWorkspaces(f.asOwner(), &workspacev1.ListWorkspacesRequest{})
 	if items := harness.Must(t, offline, err).GetItems(); len(items) != 1 || items[0].GetId() != f.workspaceID || items[0].GetEnvironment().GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {

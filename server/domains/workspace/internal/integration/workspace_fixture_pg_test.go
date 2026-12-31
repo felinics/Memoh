@@ -28,7 +28,7 @@ func newWorkspaceCase(t *testing.T) *workspaceCase {
 	t.Helper()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	p := &workspaceCase{fixture: f, workspaceFixture: f.createWorkspace(t, tenantID), tenantID: tenantID, now: createdAt}
-	p.connections = connection.New(shared.New(shared.Deps{Members: f.tenants, TenantTx: f.pools.App, Store: f.store, Now: func() time.Time { return p.now }}), f.events)
+	p.connections = connection.New(shared.New(shared.Deps{Members: f.tenants, TenantTx: f.pools.App, Store: f.store, NativeSessions: f.devices, Now: func() time.Time { return p.now }}), f.events)
 	return p
 }
 

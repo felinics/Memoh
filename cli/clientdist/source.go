@@ -139,6 +139,20 @@ func LatestURL(baseURL string) (string, error) {
 	return base + "/" + latestFileName, nil
 }
 
+// SupportsSessionOnlyEnrollment accepts versions above 0.0.2. Within the
+// 0.0.2 line only numbered snapshots starting at 11 support this flow.
+func SupportsSessionOnlyEnrollment(version string) bool {
+	order, err := CompareVersions(version, "0.0.2")
+	if err != nil {
+		return false
+	}
+	if order > 0 {
+		return true
+	}
+	number, snapshot := strings.CutPrefix(version, "0.0.2-SNAPSHOT.")
+	return snapshot && isAllASCIIDigits(number) && comparePrereleaseID(number, "11") >= 0
+}
+
 // CompareVersions compares two canonical SemVer versions using SemVer 2.0.0
 // precedence. It returns -1 if a < b, 0 if a == b, and 1 if a > b.
 func CompareVersions(a, b string) (int, error) {

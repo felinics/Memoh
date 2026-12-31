@@ -57,7 +57,7 @@ var (
 	_ app.BackgroundRunner          = (*Module)(nil)
 	_ app.DrainHook                 = (*Module)(nil)
 	_ app.Closer                    = (*Module)(nil)
-	_ transport.Service             = api{}
+	_ transport.Service             = (*registry.Service)(nil)
 )
 
 // CredentialAuthenticator matches and authenticates daemon or restricted tool bearer credentials.
@@ -117,10 +117,8 @@ type Module struct {
 	registry         *registry.Service
 	credentialSvc    *credential.Service
 	execution        public.API
-	credentials      CredentialAuthenticator
 	toolAuth         ScopedCredentialAuthenticator
 	nativeLinkAuth   CredentialAuthenticator
-	nativeLinkEnv    string
 	nativeLinkRes    atomic.Pointer[nativeLinkResolverBox]
 	handler          *transport.Handler
 	pairing          *transport.PairingHandler
@@ -133,24 +131,14 @@ type Module struct {
 	operations       atomic.Pointer[clientops.Handler]
 }
 
-type (
-	registryService   = registry.Service
-	credentialService = credential.Service
-)
-
-type machineAuthenticator struct {
-	svc *credential.Service
-}
-
 type nativeLinkResolverBox struct {
 	resolver iampub.NativeLinkTicketResolver
 }
 
 type nativeLinkAuthenticator struct {
-	base     *shared.Base
+	bindings *credential.Service
 	tenants  wsspi.TenantReader
 	resolver *atomic.Pointer[nativeLinkResolverBox]
-	env      string
 }
 
 type toolFileReader struct {
@@ -163,20 +151,6 @@ type toolFileReader struct {
 // service or resource management methods escape through a type assertion.
 type executionAPI struct {
 	open func(context.Context, public.WorkspaceID) (public.Workspace, error)
-}
-
-// api exposes resource and credential management, not process dispatch.
-type api struct {
-	*registryService
-	*credentialService
-}
-
-func (a machineAuthenticator) Matches(token string) bool {
-	return IsCredentialToken(token)
-}
-
-func (a machineAuthenticator) Authenticate(ctx context.Context, token string) (authctx.AuthContext, error) {
-	return a.svc.AuthenticateCredential(ctx, token)
 }
 
 func (a nativeLinkAuthenticator) Matches(token string) bool {
@@ -211,7 +185,7 @@ func (a nativeLinkAuthenticator) Authenticate(ctx context.Context, token string)
 }
 
 func (a nativeLinkAuthenticator) resolveTicket(ctx context.Context, token string) (iampub.ResolvedNativeLinkTicket, error) {
-	if a.resolver == nil || a.base == nil || a.tenants == nil {
+	if a.resolver == nil || a.bindings == nil || a.tenants == nil {
 		return iampub.ResolvedNativeLinkTicket{}, invalidNativeLinkError()
 	}
 	box := a.resolver.Load()
@@ -231,18 +205,15 @@ func (a nativeLinkAuthenticator) resolveTicket(ctx context.Context, token string
 func (a nativeLinkAuthenticator) loadVerifiedBinding(ctx context.Context, resolved iampub.ResolvedNativeLinkTicket) (domain.WorkspaceCredential, error) {
 	credID := domain.CredentialIDFromUUID(resolved.WorkspaceCredentialID)
 	var cred domain.WorkspaceCredential
-	readErr := a.base.ReadTx(ctx, resolved.TenantID.UUID(), func(readCtx context.Context, r db.Reader) error {
+	readErr := a.bindings.ReadTx(ctx, resolved.TenantID.UUID(), func(readCtx context.Context, r db.Reader) error {
 		var getErr error
-		cred, getErr = a.base.Store.GetCredential(readCtx, r, resolved.TenantID.UUID(), credID)
+		cred, getErr = a.bindings.VerifiedBindingTx(readCtx, r, resolved.TenantID.UUID(), credID, resolved.SessionID)
 		return getErr
 	})
 	if readErr != nil {
 		return domain.WorkspaceCredential{}, normalizeNativeLinkLookupErr(readErr)
 	}
-	if cred.RevokedAt != nil {
-		return domain.WorkspaceCredential{}, public.ErrCredentialRevoked()
-	}
-	if !cred.IsNativeBinding() || *cred.NativeSessionID != resolved.SessionID.UUID() || cred.Environment != a.env {
+	if cred.CreatedBy != resolved.UserID.UUID() {
 		return domain.WorkspaceCredential{}, invalidNativeLinkError()
 	}
 	return cred, nil
@@ -273,9 +244,6 @@ func normalizeNativeLinkLookupErr(err error) error {
 func (a executionAPI) Open(ctx context.Context, id public.WorkspaceID) (public.Workspace, error) {
 	return a.open(ctx, id)
 }
-
-// IsCredentialToken selects the daemon authentication path before verification.
-func IsCredentialToken(token string) bool { _, ok := credential.TokenEnvironment(token); return ok }
 
 func (d Dependencies) forwardingNodes() (*linktransport.Nodes, error) {
 	if d.Pool == nil || d.Keyring == nil || !d.Redis.Enabled() || d.Tenants == nil || d.Events == nil {
@@ -375,30 +343,17 @@ func (m *Module) NativeLinkCredentialAuthenticator() CredentialAuthenticator {
 	return m.nativeLinkAuth
 }
 
-// VerifyNativeLinkCredential reports whether credentialID in tenantID is an active, unrevoked
-// workspace native-session binding owned by sessionID in this module's active credential environment.
-func (m *Module) VerifyNativeLinkCredential(
-	ctx context.Context,
-	tenantID iampub.TenantID,
-	sessionID iampub.SessionID,
-	credentialID uuid.UUID,
-) (bool, error) {
-	if m == nil || m.base == nil || m.base.Store == nil || tenantID.IsZero() || sessionID.IsZero() || credentialID == uuid.Nil() {
-		return false, nil
+// NativeLinkReady reports whether this host can authenticate and revalidate LINK tickets.
+func (m *Module) NativeLinkReady() bool {
+	return m != nil && m.nativeLinkAuth != nil && m.nativeLinkRes.Load() != nil && m.base.NativeSessionVerifier() != nil
+}
+
+// NativeLinkCredentialChecker exposes same-transaction authorization only through the SPI.
+func (m *Module) NativeLinkCredentialChecker() wsspi.NativeLinkCredentialChecker {
+	if m == nil || m.credentialSvc == nil {
+		return nil
 	}
-	var cred domain.WorkspaceCredential
-	err := m.base.ReadTx(ctx, tenantID.UUID(), func(readCtx context.Context, r db.Reader) error {
-		var getErr error
-		cred, getErr = m.base.Store.GetCredential(readCtx, r, tenantID.UUID(), domain.CredentialIDFromUUID(credentialID))
-		return getErr
-	})
-	if err != nil {
-		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindNotFound {
-			return false, nil
-		}
-		return false, err
-	}
-	return cred.RevokedAt == nil && cred.IsNativeBinding() && *cred.NativeSessionID == sessionID.UUID() && cred.Environment == m.nativeLinkEnv, nil
+	return m.credentialSvc
 }
 
 // NativeBindingHandler returns the public mounter for WorkspaceNativeBindingService on business
@@ -490,9 +445,6 @@ func (m *Module) IssueAgentConnectCommand(ctx context.Context, req sessionpub.Wo
 		Name:         guide.Name,
 	}, nil
 }
-
-// CredentialAuthenticator resolves daemon tokens on connection hosts only.
-func (m *Module) CredentialAuthenticator() CredentialAuthenticator { return m.credentials }
 
 // ToolCredentialAuthenticator resolves restricted terminal tool tokens only on
 // connector and combined hosts when Redis terminal storage is enabled.
@@ -595,14 +547,11 @@ func (m *Module) assemble(cfg Config, deps Dependencies, base *shared.Base, glob
 		Base:        base,
 		GlobalTx:    globalTx,
 		Revocations: notifications,
-		GlobalRead:  globalRead,
-		Tenants:     deps.Tenants,
 		Connections: credentialConnections,
 		Events:      deps.Events,
 		Environment: env,
 	})
 	m.credentialSvc = credentials
-	m.nativeLinkEnv = env
 	if m.business {
 		m.nativeBinding = transport.NewNativeBindingHandler(credentials)
 	}
@@ -614,10 +563,10 @@ func (m *Module) assemble(cfg Config, deps Dependencies, base *shared.Base, glob
 		Executions:   termAdapter,
 	})
 	m.execution = executionAPI{open: m.processes.Open}
-	m.handler = transport.NewHandler(api{registryService: m.registry, credentialService: credentials}, m.processes)
+	m.handler = transport.NewHandler(m.registry, m.processes)
 	m.handler.SetToolAuthorizer(m.processes)
 	m.assemblePairing(cfg, deps, base, globalRead, env)
-	m.assembleSockets(deps, base, sockets, local, client, credentials, env)
+	m.assembleSockets(deps, base, sockets, local, client)
 }
 
 func (m *Module) assembleSockets(
@@ -626,15 +575,12 @@ func (m *Module) assembleSockets(
 	sockets *connections.Registry,
 	local *daemon.Client,
 	client *daemon.Client,
-	credentials *credential.Service,
-	env string,
 ) {
 	if sockets == nil {
 		return
 	}
 	m.files = client
-	m.credentials = machineAuthenticator{svc: credentials}
-	m.nativeLinkAuth = nativeLinkAuthenticator{base: base, tenants: deps.Tenants, resolver: &m.nativeLinkRes, env: env}
+	m.nativeLinkAuth = nativeLinkAuthenticator{bindings: m.credentialSvc, tenants: deps.Tenants, resolver: &m.nativeLinkRes}
 	m.assembleConnector(deps, base, sockets, local)
 	if m.terminalsEnabled {
 		m.toolAuth = toolAuthenticator{processes: m.processes, tenants: deps.Tenants}

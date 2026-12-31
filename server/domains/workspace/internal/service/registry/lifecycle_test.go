@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -15,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
+	"github.com/felinics/memoh/v2/server/kernel/events/eventstest"
 )
 
 type changeDiscovery struct {
@@ -26,6 +29,72 @@ type changeDiscovery struct {
 type failedObservation struct {
 	*dbtest.FakeTransactor
 	failure error
+}
+
+type transferBindings struct {
+	credential.NativeBindingStore
+	revoked domain.WorkspaceCredential
+	closed  domain.CredentialID
+}
+
+func (b *transferBindings) RevokeActiveCredentialByWorkspace(_ context.Context, _ db.Tx, tenant uuid.UUID, id public.WorkspaceID, at time.Time) (domain.WorkspaceCredential, bool, error) {
+	b.revoked = domain.WorkspaceCredential{
+		ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: id, NativeSessionID: new(uuid.NewV7()), RevokedAt: &at,
+	}
+	return b.revoked, true, nil
+}
+
+func (b *transferBindings) CloseCredential(id domain.CredentialID) {
+	b.closed = id
+}
+
+func TestScopeTransferDoesNotDisconnectOnNoOpOrRollback(t *testing.T) {
+	t.Parallel()
+	owner := uuid.NewV7()
+	for _, tc := range []struct {
+		from, to domain.OwnerScope
+	}{
+		{domain.OwnerScopeUser, domain.OwnerScopeUser},
+		{domain.OwnerScopeTenant, domain.OwnerScopeTenant},
+		{domain.OwnerScopeUser, domain.OwnerScopeTenant},
+		{domain.OwnerScopeTenant, domain.OwnerScopeUser},
+	} {
+		t.Run(string(tc.from)+" to "+string(tc.to), func(t *testing.T) {
+			t.Parallel()
+			base := shared.New(shared.Deps{TenantTx: dbtest.NewFakeTransactor(), Store: store.New()})
+			bindings := &transferBindings{}
+			failure := errors.New("cannot publish transactional access event")
+			svc := New(Dependencies{Base: base, Credentials: credential.New(credential.Dependencies{
+				Base: base, NativeStore: bindings, Connections: bindings, Events: &eventstest.FakePublisher{Err: failure},
+			})})
+			before, err := domain.NewRegistration(uuid.NewV7(), "work", tc.from, owner, base.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var targetOwner uuid.UUID
+			if tc.to == domain.OwnerScopeUser {
+				targetOwner = owner
+			}
+			got, err := svc.changeRegistration(t.Context(), before.TenantID, func(context.Context, db.Tx) (domain.Registration, error) {
+				return before, nil
+			}, func(record *domain.Registration) error {
+				return record.TransferScope(tc.to, targetOwner)
+			})
+			if !bindings.closed.IsZero() {
+				t.Fatal("disconnected a binding without a committed change")
+			}
+			if tc.from == tc.to {
+				if err != nil || got.Registration != before || !bindings.revoked.ID.IsZero() {
+					t.Fatalf("no-op transfer changed registration or revoked a binding: %+v, %v", got, err)
+				}
+				return
+			}
+			if !errors.Is(err, failure) || got != (domain.WorkspaceInfo{}) ||
+				bindings.revoked.WorkspaceID != before.ID || bindings.revoked.TenantID != before.TenantID {
+				t.Fatalf("transfer did not require transactional revocation for the locked registration: %+v, %v", got, err)
+			}
+		})
+	}
 }
 
 func (d *changeDiscovery) Machine(context.Context, uuid.UUID, public.WorkspaceID) (shared.Machine, error) {

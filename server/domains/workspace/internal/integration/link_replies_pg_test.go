@@ -150,7 +150,7 @@ func TestAResultFromAnotherSourceDoesNotRecordOutcome(t *testing.T) {
 	connectLinkDaemon(t, srv, srv.linkWorkspace)
 	execution := linkLaunchExecution(t, srv, srv.WorkspaceID)
 	linkRevoke(t, srv, srv.linkWorkspace)
-	p := connectLinkDaemon(t, srv, srv.IssueCredential(t, srv.WorkspaceID))
+	p := connectLinkDaemon(t, srv, srv.BindDevice(t, srv.WorkspaceID))
 
 	p.sendExit(t, execution.ID)
 	p.barrier(t)
@@ -337,7 +337,7 @@ func TestIdentitySurvivesCredentialRotationAndMatchesTheWelcome(t *testing.T) {
 		t.Fatalf("identity = %+v, want the credential's tenant and Workspace and an installation ID", first)
 	}
 	linkRevoke(t, srv, srv.linkWorkspace)
-	reissued := srv.IssueCredential(t, srv.WorkspaceID)
+	reissued := srv.BindDevice(t, srv.WorkspaceID)
 	if again := linkGetIdentity(t, srv, reissued); !proto.Equal(first, again) {
 		t.Fatalf("identity after rotation = %+v, want %+v", again, first)
 	}

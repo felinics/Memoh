@@ -17,11 +17,13 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db/dbtest"
 )
 
 func testInstallTarget() clientdist.InstallTarget {
@@ -87,7 +89,7 @@ func TestNormalizeConnectOriginAndFormatCommand(t *testing.T) {
 	}
 }
 
-func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
+func TestEnrollmentInputGuards(t *testing.T) {
 	t.Parallel()
 	tenantID := uuid.NewV7()
 	userID := uuid.NewV7()
@@ -143,15 +145,63 @@ func TestCreateAndRedeemConnectTokenInputGuards(t *testing.T) {
 	}
 
 	// Redeem rejects identified callers and malformed tokens.
-	if _, err := svc.RedeemConnectToken(ctx, "mc_enr_live_invalid", ""); err == nil {
+	if _, err := svc.RedeemWorkspaceEnrollment(ctx, "mc_enr_live_invalid", "", domain.OwnerScopeUser, uuid.NewV7()); err == nil {
 		t.Fatal("expected identified caller rejection on redeem")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	}
-	if _, err := svc.RedeemConnectToken(t.Context(), "not-a-valid-token", ""); err == nil {
+	if _, err := svc.RedeemWorkspaceEnrollment(t.Context(), "not-a-valid-token", "", domain.OwnerScopeUser, uuid.NewV7()); err == nil {
 		t.Fatal("expected malformed token rejection on redeem")
 	} else {
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
+	}
+	_, err := svc.RedeemWorkspaceEnrollment(t.Context(), "invalid", "", domain.OwnerScopeUser, uuid.Nil())
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+	_, err = svc.RedeemWorkspaceEnrollment(t.Context(), "invalid", "", "", uuid.NewV7())
+	_ = apperrtest.RequireError(t, err, apperr.KindInvalidInput, public.CodeInvalidInput)
+}
+
+func TestEnrollmentWaitsForCompatibleManifest(t *testing.T) {
+	t.Parallel()
+	tenant, member := uuid.NewV7(), uuid.NewV7()
+	ctx := authctxtest.WithCustomer(t.Context(), member, tenant, public.PermUse)
+	manifest := func(version string) []byte {
+		return newTestManifestJSON(t, clientdist.ChannelSnapshot, version, "0", strings.Repeat("a", 64), strings.Repeat("b", 64))
+	}
+	old, current := manifest("0.0.2-SNAPSHOT.10"), manifest("0.0.2-SNAPSHOT.11")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			_, _ = w.Write(old)
+		} else {
+			_, _ = w.Write(current)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	now := time.Now()
+	tx := dbtest.NewFakeTransactor()
+	svc := New(Dependencies{
+		Base: shared.New(shared.Deps{
+			Now: func() time.Time { return now }, TenantTx: tx, Store: store.New(), Members: receiptMember{use: true},
+		}),
+		Environment: iampub.EnvTest, Limiter: &recordingLimiter{allowed: true},
+		PublicBaseURL: "https://example.org", ClientDownloadBaseURL: srv.URL,
+	})
+	issued, err := svc.CreateConnectToken(ctx, tenant, "", "", "", domain.OwnerScopeUser)
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeClientUpgradeRequired)
+	if issued != (IssuedConnectToken{}) || len(tx.WriteCalls) != 0 {
+		t.Fatal("outdated installer must block issuance before the enrollment transaction")
+	}
+	guide, err := svc.BuildAgentConnectGuide(ctx, tenant, member, "", "")
+	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeClientUpgradeRequired)
+	if guide != (AgentConnectGuide{}) || hits.Load() != 1 {
+		t.Fatal("cached outdated installer must not produce a guide")
+	}
+	now = now.Add(defaultReleaseCacheTTL)
+	guide, err = svc.BuildAgentConnectGuide(ctx, tenant, member, "", "")
+	if err != nil || hits.Load() != 2 || !strings.Contains(guide.Command, "install-0.0.2-SNAPSHOT.11.sh") ||
+		!strings.Contains(guide.PowerShellCommand, "install-0.0.2-SNAPSHOT.11.ps1") {
+		t.Fatalf("expected updated guide after refresh, got %+v, %v", guide, err)
 	}
 }
 

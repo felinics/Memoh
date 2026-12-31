@@ -156,10 +156,14 @@ func (h *httpHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleTeam(w, r)
 	case PathStatus:
 		h.handleStatus(w, r)
+	case PathWorkspaceStatus:
+		h.handleWorkspaceStatus(w, r)
 	case PathLogout:
 		h.handleLogout(w, r)
 	case PathLinkBinding:
 		h.handleLinkBinding(w, r)
+	case PathHandoff:
+		h.handleHandoff(w, r)
 	default:
 		writeError(w, ErrInvalidRequest)
 	}
@@ -253,6 +257,25 @@ func (h *httpHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (h *httpHandler) handleWorkspaceStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" {
+		writeError(w, ErrInvalidRequest)
+		return
+	}
+	if err := rejectNonEmptyBody(r); err != nil {
+		writeError(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), DefaultRequestTimeout)
+	defer cancel()
+	resp, err := h.handler.WorkspaceStatus(ctx)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func (h *httpHandler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	var req LogoutRequest
 	if err := decodePOSTRequest(r, &req); err != nil {
@@ -291,6 +314,26 @@ func (h *httpHandler) handleLinkBinding(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *httpHandler) handleHandoff(w http.ResponseWriter, r *http.Request) {
+	var req HandoffRequest
+	if err := decodePOSTRequest(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	hh, ok := h.handler.(HandoffHandler)
+	if !ok {
+		writeError(w, ErrConflict)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), DefaultRequestTimeout)
+	defer cancel()
+	if err := hh.Handoff(ctx); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, HandoffResponse{Accepted: true})
 }
 
 func startHTTPServer(serviceDir string, rec EndpointRecord, pl *platformListener, handler Handler) *Server {

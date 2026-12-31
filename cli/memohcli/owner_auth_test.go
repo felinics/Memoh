@@ -50,6 +50,7 @@ type fakeOwnerDaemon struct {
 	teamFn        func(context.Context, ownercontract.TeamRequest) (ownercontract.TeamResponse, error)
 	logoutFn      func(context.Context, ownercontract.LogoutRequest) (ownercontract.LogoutResponse, error)
 	bindLinkFn    func(context.Context, ownercontract.LinkBindingRequest) (ownercontract.LinkBindingResponse, error)
+	wsStatusFn    func(context.Context) (ownercontract.WorkspaceStatusResponse, error)
 	watchCh       chan struct{}
 	watchStarted  chan struct{}
 	watchOnce     sync.Once
@@ -64,7 +65,8 @@ type unifiedBackend struct {
 	agentsessionv1connect.UnimplementedMcpServiceHandler
 	workspacev1connect.UnimplementedProcessControlServiceHandler
 	workspacev1connect.UnimplementedExecutionServiceHandler
-	workspacev1connect.UnimplementedMachineCredentialServiceHandler
+	workspacev1connect.UnimplementedWorkspaceServiceHandler
+	workspacev1connect.UnimplementedWorkspacePairingServiceHandler
 	workspacev1connect.UnimplementedWorkspaceNativeBindingServiceHandler
 
 	mu             sync.Mutex
@@ -72,12 +74,15 @@ type unifiedBackend struct {
 	onGetConvState func()
 	onReadOutput   func(context.Context) (*workspacev1.ReadOutputResponse, error)
 	onAwaitEvent   func(context.Context) (*agentsessionv1.AwaitEventResponse, error)
-	onGetCred      func(context.Context, *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error)
+	onGetWorkspace func(context.Context, *workspacev1.GetWorkspaceRequest) (*workspacev1.GetWorkspaceResponse, error)
+	onGetBinding   func(context.Context, *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error)
+	onRevokeBind   func(context.Context, *workspacev1.RevokeWorkspaceNativeBindingRequest) (*workspacev1.RevokeWorkspaceNativeBindingResponse, error)
+	onGetReceipt   func(context.Context, *workspacev1.GetWorkspaceEnrollmentReceiptRequest) (*workspacev1.GetWorkspaceEnrollmentReceiptResponse, error)
 	onBindSession  func(context.Context, *workspacev1.BindWorkspaceNativeSessionRequest) (*workspacev1.BindWorkspaceNativeSessionResponse, error)
 	submitCalls    atomic.Int32
 	deleteCalls    atomic.Int32
 	sendInputCalls atomic.Int32
-	getCredCalls   atomic.Int32
+	getBindCalls   atomic.Int32
 	bindCalls      atomic.Int32
 }
 
@@ -216,6 +221,41 @@ func (f *fakeOwnerDaemon) Logout(ctx context.Context, req ownercontract.LogoutRe
 		LinkClosed:       st.LinkBound,
 		SessionID:        st.SessionID,
 	}, nil
+}
+
+func (f *fakeOwnerDaemon) WorkspaceStatus(ctx context.Context) (ownercontract.WorkspaceStatusResponse, error) {
+	f.mu.Lock()
+	fn := f.wsStatusFn
+	st := f.status
+	statusErr := f.statusErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	if statusErr != nil {
+		return ownercontract.WorkspaceStatusResponse{}, statusErr
+	}
+	resp := ownercontract.WorkspaceStatusResponse{
+		RegistrationState: ownercontract.RegistrationStateNone,
+		LinkState:         ownercontract.LinkStateStandby,
+		SessionID:         st.SessionID,
+		Revision:          int64(st.Revision),
+	}
+	if st.LocalWorkspace != nil {
+		resp.WorkspaceID = st.LocalWorkspace.WorkspaceID
+		resp.ServerOrigin = st.LocalWorkspace.APIBase
+		resp.ConnectorOrigin = st.LocalWorkspace.ConnectorBase
+		resp.RegistrationState = ownercontract.RegistrationStateRegistered
+		resp.Bound = st.LocalWorkspace.Bound
+		resp.CredentialID = st.LocalWorkspace.CredentialID
+		if st.LocalWorkspace.Bound {
+			resp.LinkTenantID = st.TeamID
+			resp.LinkState = ownercontract.LinkStateReady
+			resp.ConnectionGeneration = 1
+			resp.Ready = true
+		}
+	}
+	return resp, nil
 }
 
 func (f *fakeOwnerDaemon) BindLink(ctx context.Context, req ownercontract.LinkBindingRequest) (ownercontract.LinkBindingResponse, error) {
@@ -375,16 +415,51 @@ func (b *unifiedBackend) SendInput(_ context.Context, _ *workspacev1.SendInputRe
 	return &workspacev1.SendInputResponse{Outcome: workspacev1.OperationOutcome_OPERATION_OUTCOME_OK}, nil
 }
 
-func (b *unifiedBackend) GetWorkspaceCredential(ctx context.Context, req *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-	b.getCredCalls.Add(1)
-	if b.onGetCred != nil {
-		return b.onGetCred(ctx, req)
+func (b *unifiedBackend) GetWorkspace(ctx context.Context, req *workspacev1.GetWorkspaceRequest) (*workspacev1.GetWorkspaceResponse, error) {
+	if b.onGetWorkspace != nil {
+		return b.onGetWorkspace(ctx, req)
 	}
-	return &workspacev1.GetWorkspaceCredentialResponse{
-		Credential: &workspacev1.WorkspaceCredential{
-			Id:          "wcr_old_static_1",
-			WorkspaceId: req.GetWorkspaceId(),
+	return &workspacev1.GetWorkspaceResponse{
+		Workspace: &workspacev1.Workspace{
+			Id:         req.GetWorkspaceId(),
+			Name:       "local-machine",
+			Lifecycle:  workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED,
+			OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
 		},
+	}, nil
+}
+
+func (b *unifiedBackend) GetWorkspaceNativeBinding(ctx context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+	b.getBindCalls.Add(1)
+	if b.onGetBinding != nil {
+		return b.onGetBinding(ctx, req)
+	}
+	return &workspacev1.GetWorkspaceNativeBindingResponse{
+		Bound:          false,
+		WorkspaceId:    req.GetWorkspaceId(),
+		OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		AccessRevision: 0,
+	}, nil
+}
+
+func (b *unifiedBackend) RevokeWorkspaceNativeBinding(ctx context.Context, req *workspacev1.RevokeWorkspaceNativeBindingRequest) (*workspacev1.RevokeWorkspaceNativeBindingResponse, error) {
+	if b.onRevokeBind != nil {
+		return b.onRevokeBind(ctx, req)
+	}
+	return &workspacev1.RevokeWorkspaceNativeBindingResponse{Revoked: true}, nil
+}
+
+func (b *unifiedBackend) GetWorkspaceEnrollmentReceipt(ctx context.Context, req *workspacev1.GetWorkspaceEnrollmentReceiptRequest) (*workspacev1.GetWorkspaceEnrollmentReceiptResponse, error) {
+	if b.onGetReceipt != nil {
+		return b.onGetReceipt(ctx, req)
+	}
+	return &workspacev1.GetWorkspaceEnrollmentReceiptResponse{
+		WorkspaceId:    "wks_recovered_1",
+		WorkspaceName:  "recovered",
+		TenantId:       "tnt_alpha",
+		OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		AttemptId:      req.GetAttemptId(),
+		AccessRevision: 0,
 	}, nil
 }
 
@@ -417,7 +492,8 @@ func newUnifiedTestServer(t *testing.T, b *unifiedBackend, middleware func(http.
 	agentsessionv1connect.RegisterMcpServiceHandler(cs, b)
 	workspacev1connect.RegisterProcessControlServiceHandler(cs, b)
 	workspacev1connect.RegisterExecutionServiceHandler(cs, b)
-	workspacev1connect.RegisterMachineCredentialServiceHandler(cs, b)
+	workspacev1connect.RegisterWorkspaceServiceHandler(cs, b)
+	workspacev1connect.RegisterWorkspacePairingServiceHandler(cs, b)
 	workspacev1connect.RegisterWorkspaceNativeBindingServiceHandler(cs, b)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs)
@@ -439,8 +515,9 @@ func newUnifiedTestServer(t *testing.T, b *unifiedBackend, middleware func(http.
 	return srv
 }
 
-func writeLegacyProfile(t *testing.T, xdgDir, name, serverURL, token, tenantID string) {
+func writeLegacyProfile(t *testing.T, xdgDir, serverURL, token, tenantID string) {
 	t.Helper()
+	const name = "default"
 	store, err := clikit.NewStore("memoh", func(k string) string {
 		if k == "XDG_CONFIG_HOME" {
 			return xdgDir
@@ -485,7 +562,7 @@ func TestFourLevelIdentityPrecedenceAndFailClosedIsolation(t *testing.T) {
 	legacySrv := newUnifiedTestServer(t, legacyBackend, nil)
 
 	xdgDir := t.TempDir()
-	writeLegacyProfile(t, xdgDir, "default", legacySrv.URL, "mc_pat_legacy_default", "tnt_legacy")
+	writeLegacyProfile(t, xdgDir, legacySrv.URL, "mc_pat_legacy_default", "tnt_legacy")
 
 	// Priority 1: managed markers strictly bypass owner IPC and legacy profiles.
 	for _, tc := range []struct {
@@ -587,7 +664,7 @@ func TestFourLevelIdentityPrecedenceAndFailClosedIsolation(t *testing.T) {
 			freshLegacy := &unifiedBackend{}
 			freshLegacySrv := newUnifiedTestServer(t, freshLegacy, nil)
 			localXDG := t.TempDir()
-			writeLegacyProfile(t, localXDG, "default", freshLegacySrv.URL, "mc_pat_must_not_use", "tnt_legacy")
+			writeLegacyProfile(t, localXDG, freshLegacySrv.URL, "mc_pat_must_not_use", "tnt_legacy")
 			serviceDir := t.TempDir()
 			if tc.withState {
 				writeOwnerStateMarker(t, serviceDir)
@@ -701,7 +778,7 @@ func TestFourLevelIdentityPrecedenceAndFailClosedIsolation(t *testing.T) {
 		unmigBackend := &unifiedBackend{}
 		unmigSrv := newUnifiedTestServer(t, unmigBackend, nil)
 		localXDG := t.TempDir()
-		writeLegacyProfile(t, localXDG, "default", unmigSrv.URL, "mc_pat_unmigrated", "tnt_unmig")
+		writeLegacyProfile(t, localXDG, unmigSrv.URL, "mc_pat_unmigrated", "tnt_unmig")
 		emptyServiceDir := t.TempDir()
 
 		var out, diag bytes.Buffer
@@ -1548,17 +1625,14 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 				t.Fatalf("expected summary & disconnect warning in stderr: %s", diag.String())
 			}
 		}
-		if backend.getCredCalls.Load() != 0 || backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
-			t.Fatalf("unexpected RPCs after refusals: getCred=%d bind=%d ipc=%d", backend.getCredCalls.Load(), backend.bindCalls.Load(), owner.counts().bindLink)
+		if backend.bindCalls.Load() != 0 || owner.counts().bindLink != 0 {
+			t.Fatalf("unexpected mutating RPCs after refusals: bind=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
 		}
 	})
 
 	t.Run("origin_mismatch_and_revision_drift_and_not_found_cas", func(t *testing.T) {
 		var gotBindReq *workspacev1.BindWorkspaceNativeSessionRequest
 		backend := &unifiedBackend{
-			onGetCred: func(_ context.Context, _ *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-				return nil, connect.NewError(connect.CodeNotFound, "no active credential")
-			},
 			onBindSession: func(_ context.Context, req *workspacev1.BindWorkspaceNativeSessionRequest) (*workspacev1.BindWorkspaceNativeSessionResponse, error) {
 				gotBindReq = req
 				return &workspacev1.BindWorkspaceNativeSessionResponse{
@@ -1590,11 +1664,11 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 		if code := appMismatch.Run(t.Context(), []string{"workspace", "bind-session", "--yes"}); code != clikit.ExitConfig {
 			t.Fatalf("origin mismatch exit=%d want %d", code, clikit.ExitConfig)
 		}
-		if backend.getCredCalls.Load() != 0 || backend.bindCalls.Load() != 0 {
+		if backend.getBindCalls.Load() != 0 || backend.bindCalls.Load() != 0 {
 			t.Fatalf("origin mismatch must not call backend")
 		}
 
-		// Revision drift after GetWorkspaceCredential aborts before BindWorkspaceNativeSession!
+		// Revision drift after GetWorkspaceNativeBinding aborts before BindWorkspaceNativeSession!
 		driftOwner := newFakeOwnerDaemon(ownercontract.StatusResponse{
 			Mode:      ownercontract.ModeActive,
 			Server:    srv.URL,
@@ -1608,7 +1682,7 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 				ConnectorBase: srv.URL,
 			},
 		})
-		backend.onGetCred = func(_ context.Context, _ *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
+		backend.onGetBinding = func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
 			driftOwner.setStatus(ownercontract.StatusResponse{
 				Mode:      ownercontract.ModeActive,
 				Server:    srv.URL,
@@ -1617,8 +1691,11 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 				SessionID: "ses_1",
 				Revision:  6,
 			})
-			return &workspacev1.GetWorkspaceCredentialResponse{
-				Credential: &workspacev1.WorkspaceCredential{Id: "wcr_old", WorkspaceId: "wks_local_1"},
+			return &workspacev1.GetWorkspaceNativeBindingResponse{
+				Bound:          false,
+				WorkspaceId:    req.GetWorkspaceId(),
+				OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+				AccessRevision: 0,
 			}, nil
 		}
 		appDrift := memohcli.NewApp(memohcli.WithOwnerProvider(driftOwner))
@@ -1631,10 +1708,8 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 			t.Fatalf("revision drift must abort before write: bind=%d ipc=%d", backend.bindCalls.Load(), driftOwner.counts().bindLink)
 		}
 
-		// Happy path with CodeNotFound -> expected_credential_id="" + idempotent repeat call.
-		backend.onGetCred = func(_ context.Context, _ *workspacev1.GetWorkspaceCredentialRequest) (*workspacev1.GetWorkspaceCredentialResponse, error) {
-			return nil, connect.NewError(connect.CodeNotFound, "no active credential")
-		}
+		// Happy path with unbound workspace -> expected_credential_id="" + idempotent repeat call.
+		backend.onGetBinding = nil
 		okOwner := newFakeOwnerDaemon(ownercontract.StatusResponse{
 			Mode:      ownercontract.ModeActive,
 			Server:    srv.URL,
@@ -1731,57 +1806,60 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 
 		// 1. Non-interactive config login without --bind-workspace does NOT bind.
 		owner1 := newLoginOwner()
-		var out1, diag1 bytes.Buffer
+		var out1 bytes.Buffer
+		diag1File, diag1Path := openPrivateStderrFile(t)
 		app1 := memohcli.NewApp(
 			memohcli.WithOwnerProvider(owner1),
 			memohcli.WithPollInterval(time.Millisecond),
 			memohcli.WithBrowserOpener(func(context.Context, string) error { return nil }),
 		)
-		app1.Stdout, app1.Stderr = &out1, &diag1
+		app1.Stdout, app1.Stderr = &out1, diag1File
 		app1.Getenv = func(string) string { return "" }
 		if code := app1.Run(t.Context(), []string{"config", "login", "--no-browser"}); code != clikit.ExitOK {
-			t.Fatalf("config login exit=%d stderr=%s", code, diag1.String())
+			t.Fatalf("config login exit=%d stderr=%s", code, readFileString(t, diag1Path))
 		}
 		if owner1.counts().bindLink != 0 || backend.bindCalls.Load() != 0 {
 			t.Fatalf("non-interactive login without --bind-workspace must not bind")
 		}
-		if !strings.Contains(diag1.String(), "memoh workspace bind-session --yes") {
-			t.Fatalf("expected bind-session --yes hint in stderr: %s", diag1.String())
+		if diag1Str := readFileString(t, diag1Path); !strings.Contains(diag1Str, "memoh workspace bind-session --yes") {
+			t.Fatalf("expected bind-session --yes hint in stderr: %s", diag1Str)
 		}
 
 		// 2. Interactive config login answering 'n' keeps legacy untouched and prints hint.
 		owner2 := newLoginOwner()
-		var out2, diag2 bytes.Buffer
+		var out2 bytes.Buffer
+		diag2File, diag2Path := openPrivateStderrFile(t)
 		app2 := memohcli.NewApp(
 			memohcli.WithOwnerProvider(owner2),
 			memohcli.WithPollInterval(time.Millisecond),
 			memohcli.WithBrowserOpener(func(context.Context, string) error { return nil }),
 		)
 		app2.Stdin = strings.NewReader("n\n")
-		app2.Stdout, app2.Stderr = &out2, &diag2
+		app2.Stdout, app2.Stderr = &out2, diag2File
 		app2.Getenv = func(string) string { return "" }
 		if code := app2.Run(t.Context(), []string{"--no-input=false", "config", "login", "--no-browser"}); code != clikit.ExitOK {
-			t.Fatalf("interactive login decline exit=%d stderr=%s", code, diag2.String())
+			t.Fatalf("interactive login decline exit=%d stderr=%s", code, readFileString(t, diag2Path))
 		}
 		if owner2.counts().bindLink != 0 || backend.bindCalls.Load() != 0 {
 			t.Fatalf("declined interactive login must not bind")
 		}
-		if !strings.Contains(diag2.String(), "Run 'memoh workspace bind-session' to bind this workspace later.") {
-			t.Fatalf("expected decline hint in stderr: %s", diag2.String())
+		if diag2Str := readFileString(t, diag2Path); !strings.Contains(diag2Str, "Run 'memoh workspace bind-session' to bind this workspace later.") {
+			t.Fatalf("expected decline hint in stderr: %s", diag2Str)
 		}
 
 		// 3. Explicit --bind-workspace binds immediately and returns bound metadata.
 		owner3 := newLoginOwner()
-		var out3, diag3 bytes.Buffer
+		var out3 bytes.Buffer
+		diag3File, diag3Path := openPrivateStderrFile(t)
 		app3 := memohcli.NewApp(
 			memohcli.WithOwnerProvider(owner3),
 			memohcli.WithPollInterval(time.Millisecond),
 			memohcli.WithBrowserOpener(func(context.Context, string) error { return nil }),
 		)
-		app3.Stdout, app3.Stderr = &out3, &diag3
+		app3.Stdout, app3.Stderr = &out3, diag3File
 		app3.Getenv = func(string) string { return "" }
 		if code := app3.Run(t.Context(), []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}); code != clikit.ExitOK {
-			t.Fatalf("config login --bind-workspace exit=%d stderr=%s", code, diag3.String())
+			t.Fatalf("config login --bind-workspace exit=%d stderr=%s", code, readFileString(t, diag3Path))
 		}
 		if owner3.counts().bindLink != 1 || backend.bindCalls.Load() != 1 {
 			t.Fatalf("expected exactly 1 bind call, got ipc=%d backend=%d", owner3.counts().bindLink, backend.bindCalls.Load())
@@ -1794,4 +1872,338 @@ func TestWorkspaceBindSessionAndLoginBindingFlows(t *testing.T) {
 			t.Fatalf("unexpected login --bind-workspace JSON: %v", decoded)
 		}
 	})
+}
+
+func TestSessionOnlyOwnerSelectionAlreadyActiveLoginAndNoBrowserGuard(t *testing.T) {
+	t.Run("local_registration_or_pending_attempt_forces_owner_daemon_never_legacy_fallback", func(t *testing.T) {
+		for _, fileName := range []string{"registration.json", "setup-enrollment.json", "setup-replacement.json"} {
+			t.Run(fileName, func(t *testing.T) {
+				xdgDir := t.TempDir()
+				serviceDir := filepath.Join(t.TempDir(), "service")
+				if err := os.MkdirAll(serviceDir, 0o700); err != nil {
+					t.Fatalf("MkdirAll: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(serviceDir, fileName), []byte(`{}`), 0o600); err != nil {
+					t.Fatalf("WriteFile: %v", err)
+				}
+				backend := &unifiedBackend{}
+				srv := newUnifiedTestServer(t, backend, nil)
+				writeLegacyProfile(t, xdgDir, srv.URL, "mc_pat_legacy_token", "tnt_legacy")
+
+				app := memohcli.NewApp(memohcli.WithOwnerServiceDir(serviceDir))
+				var out, diag bytes.Buffer
+				app.Stdout, app.Stderr = &out, &diag
+				app.Getenv = func(k string) string {
+					if k == "XDG_CONFIG_HOME" {
+						return xdgDir
+					}
+					return ""
+				}
+				code := app.Run(t.Context(), []string{"config", "status"})
+				if code != clikit.ExitUnavailable {
+					t.Fatalf("%s: config status exit=%d want ExitUnavailable (must not fall back to legacy profile); out=%s diag=%s",
+						fileName, code, out.String(), diag.String())
+				}
+				if len(backend.recorded()) != 0 {
+					t.Fatalf("%s: legacy backend was erroneously called: %+v", fileName, backend.recorded())
+				}
+			})
+		}
+	})
+
+	t.Run("already_active_login_with_unbound_local_workspace_binds_without_begin_conflict", func(t *testing.T) {
+		backend := &unifiedBackend{}
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:      ownercontract.ModeActive,
+			Server:    srv.URL,
+			Connector: srv.URL,
+			UserID:    "usr_owner",
+			TeamID:    "tnt_alpha",
+			SessionID: "ses_active_1",
+			Revision:  4,
+			LocalWorkspace: &ownercontract.LocalWorkspaceInfo{
+				WorkspaceID:   "wks_unbound_1",
+				APIBase:       srv.URL,
+				ConnectorBase: srv.URL,
+				Bound:         false,
+			},
+		})
+		var out, diag bytes.Buffer
+		app := memohcli.NewApp(memohcli.WithOwnerProvider(owner))
+		app.Stdout, app.Stderr = &out, &diag
+		app.Getenv = func(string) string { return "" }
+		code := app.Run(t.Context(), []string{"config", "login", "--bind-workspace", "--json"})
+		if code != clikit.ExitOK {
+			t.Fatalf("config login --bind-workspace on active session exit=%d stderr=%s", code, diag.String())
+		}
+		if owner.counts().login != 0 {
+			t.Fatalf("expected 0 LoginActionBegin calls when already active with unbound workspace, got %d", owner.counts().login)
+		}
+		if backend.bindCalls.Load() != 1 || owner.counts().bindLink != 1 {
+			t.Fatalf("expected 1 bind call, got backend=%d ipc=%d", backend.bindCalls.Load(), owner.counts().bindLink)
+		}
+	})
+
+	t.Run("no_browser_refuses_ci_no_input_and_pipe_before_login_begin", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			env        map[string]string
+			stderrKind string
+			args       []string
+		}{
+			{name: "ci_env_buffer_stderr", env: map[string]string{"CI": "true"}, stderrKind: "buffer", args: []string{"config", "login", "--no-browser"}},
+			{name: "buffer_stderr_fail_closed", stderrKind: "buffer", args: []string{"config", "login", "--no-browser"}},
+			{name: "memoh_no_input", env: map[string]string{"MEMOH_NO_INPUT": "1"}, stderrKind: "private", args: []string{"config", "login", "--no-browser"}},
+			{name: "pipe_stderr", stderrKind: "pipe", args: []string{"config", "login", "--no-browser"}},
+			{name: "world_readable_0644_stderr", stderrKind: "0644", args: []string{"config", "login", "--no-browser"}},
+			{name: "symlink_to_0600_stderr", stderrKind: "symlink", args: []string{"config", "login", "--no-browser"}},
+			{name: "legacy_pat_no_browser_buffer_stderr", stderrKind: "buffer", args: []string{"config", "login", "--pat", "--no-browser"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				xdgDir := t.TempDir()
+				owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+					Mode:   ownercontract.ModeSignedOut,
+					Server: "https://api.example.com",
+				})
+				app := memohcli.NewApp(memohcli.WithOwnerProvider(owner))
+				var out, diag bytes.Buffer
+				app.Stdout = &out
+				switch tc.stderrKind {
+				case "pipe":
+					r, w, err := os.Pipe()
+					if err != nil {
+						t.Fatalf("os.Pipe: %v", err)
+					}
+					defer func() {
+						_ = r.Close()
+						_ = w.Close()
+					}()
+					app.Stderr = w
+				case "0644":
+					p := filepath.Join(t.TempDir(), "public.log")
+					f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+					if err != nil {
+						t.Fatalf("open 0644: %v", err)
+					}
+					if chmodErr := f.Chmod(0o644); chmodErr != nil {
+						_ = f.Close()
+						t.Fatalf("chmod 0644: %v", chmodErr)
+					}
+					t.Cleanup(func() { _ = f.Close() })
+					app.Stderr = f
+				case "symlink":
+					dir := t.TempDir()
+					realPath := filepath.Join(dir, "real.log")
+					rf, err := os.OpenFile(realPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+					if err != nil {
+						t.Fatalf("open real: %v", err)
+					}
+					_ = rf.Close()
+					linkPath := filepath.Join(dir, "link.log")
+					if symErr := os.Symlink(realPath, linkPath); symErr != nil {
+						t.Fatalf("symlink: %v", symErr)
+					}
+					lf, err := os.OpenFile(linkPath, os.O_RDWR, 0o600)
+					if err != nil {
+						t.Fatalf("open symlink: %v", err)
+					}
+					t.Cleanup(func() { _ = lf.Close() })
+					app.Stderr = lf
+				case "private":
+					f, _ := openPrivateStderrFile(t)
+					app.Stderr = f
+				default:
+					app.Stderr = &diag
+				}
+				app.Getenv = func(k string) string {
+					if k == "XDG_CONFIG_HOME" {
+						return xdgDir
+					}
+					return tc.env[k]
+				}
+				code := app.Run(t.Context(), tc.args)
+				if code == clikit.ExitOK {
+					t.Fatalf("%s: expected --no-browser refusal without trusted channel", tc.name)
+				}
+				if owner.counts().login != 0 {
+					t.Fatalf("%s: LoginActionBegin must not be called before trusted channel check, got %d", tc.name, owner.counts().login)
+				}
+			})
+		}
+	})
+
+	t.Run("interactive_bind_session_rejects_post_confirmation_drift_and_migrates_pending_replace", func(t *testing.T) {
+		var remoteAccessRev atomic.Int64
+		remoteAccessRev.Store(3)
+		var gotBindReq *workspacev1.BindWorkspaceNativeSessionRequest
+		backend := &unifiedBackend{
+			onGetBinding: func(_ context.Context, req *workspacev1.GetWorkspaceNativeBindingRequest) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
+				return &workspacev1.GetWorkspaceNativeBindingResponse{
+					Bound:          false,
+					WorkspaceId:    req.GetWorkspaceId(),
+					OwnerScope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+					AccessRevision: remoteAccessRev.Load(),
+				}, nil
+			},
+			onBindSession: func(_ context.Context, req *workspacev1.BindWorkspaceNativeSessionRequest) (*workspacev1.BindWorkspaceNativeSessionResponse, error) {
+				gotBindReq = req
+				return &workspacev1.BindWorkspaceNativeSessionResponse{
+					CredentialId: "wcr_migrated_new",
+					WorkspaceId:  req.GetWorkspaceId(),
+					Bound:        true,
+				}, nil
+			},
+		}
+		srv := newUnifiedTestServer(t, backend, nil)
+
+		// 1. Access revision drift during interactive confirmation rejects before BindWorkspaceNativeSession.
+		ownerDrift := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:              ownercontract.ModeActive,
+			Server:            srv.URL,
+			Connector:         srv.URL,
+			UserID:            "usr_owner",
+			TeamID:            "tnt_alpha",
+			SessionID:         "ses_1",
+			Revision:          5,
+			ContextGeneration: 2,
+			LocalWorkspace: &ownercontract.LocalWorkspaceInfo{
+				WorkspaceID:   "wks_local_new",
+				APIBase:       srv.URL,
+				ConnectorBase: srv.URL,
+			},
+		})
+		appDrift := memohcli.NewApp(
+			memohcli.WithOwnerProvider(ownerDrift),
+			memohcli.WithConfirm(func(_ context.Context, _ runtime.ConfirmPrompt) (bool, error) {
+				remoteAccessRev.Store(4)
+				return true, nil
+			}),
+		)
+		appDrift.Stdin = strings.NewReader("y\n")
+		appDrift.Stdout, appDrift.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+		appDrift.Getenv = func(string) string { return "" }
+		if code := appDrift.Run(t.Context(), []string{"--no-input=false", "workspace", "bind-session"}); code != clikit.ExitDataErr {
+			t.Fatalf("interactive remote drift exit=%d want %d", code, clikit.ExitDataErr)
+		}
+		if backend.bindCalls.Load() != 0 || ownerDrift.counts().bindLink != 0 {
+			t.Fatalf("drift must abort before write: bind=%d ipc=%d", backend.bindCalls.Load(), ownerDrift.counts().bindLink)
+		}
+
+		// 2. Pending migration CAS from WorkspaceStatus refuses --yes and confirms interactively.
+		ownerMig := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:              ownercontract.ModeActive,
+			Server:            srv.URL,
+			Connector:         srv.URL,
+			UserID:            "usr_owner",
+			TeamID:            "tnt_alpha",
+			SessionID:         "ses_1",
+			Revision:          6,
+			ContextGeneration: 2,
+			LocalWorkspace: &ownercontract.LocalWorkspaceInfo{
+				WorkspaceID:   "wks_local_new",
+				APIBase:       srv.URL,
+				ConnectorBase: srv.URL,
+			},
+		})
+		ownerMig.wsStatusFn = func(context.Context) (ownercontract.WorkspaceStatusResponse, error) {
+			return ownercontract.WorkspaceStatusResponse{
+				WorkspaceID:                "wks_local_new",
+				TenantID:                   "tnt_alpha",
+				OwnerScope:                 "user",
+				ServerOrigin:               srv.URL,
+				ConnectorOrigin:            srv.URL,
+				RegistrationState:          ownercontract.RegistrationStateRegistered,
+				LinkState:                  ownercontract.LinkStateStandby,
+				PendingReplaceWorkspaceID:  "wks_local_old",
+				PendingReplaceCredentialID: "wcr_old_1",
+				PendingReplaceLinkTenantID: "tnt_alpha",
+			}, nil
+		}
+		appYes := memohcli.NewApp(memohcli.WithOwnerProvider(ownerMig))
+		appYes.Stdout, appYes.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+		appYes.Getenv = func(string) string { return "" }
+		if code := appYes.Run(t.Context(), []string{"workspace", "bind-session", "--yes"}); code == clikit.ExitOK {
+			t.Fatal("expected --yes to refuse silent migration when pending replacement CAS exists")
+		}
+		if backend.bindCalls.Load() != 0 {
+			t.Fatalf("--yes migration refusal must not call BindWorkspaceNativeSession, got %d", backend.bindCalls.Load())
+		}
+
+		var sawPromptBody string
+		appMig := memohcli.NewApp(
+			memohcli.WithOwnerProvider(ownerMig),
+			memohcli.WithConfirm(func(_ context.Context, p runtime.ConfirmPrompt) (bool, error) {
+				sawPromptBody = p.Body
+				return true, nil
+			}),
+		)
+		appMig.Stdin = strings.NewReader("y\n")
+		appMig.Stdout, appMig.Stderr = &bytes.Buffer{}, &bytes.Buffer{}
+		appMig.Getenv = func(string) string { return "" }
+		if code := appMig.Run(t.Context(), []string{"--no-input=false", "workspace", "bind-session"}); code != clikit.ExitOK {
+			t.Fatalf("interactive pending migration bind-session exit=%d", code)
+		}
+		if !strings.Contains(sawPromptBody, "wks_local_old") || !strings.Contains(sawPromptBody, "wcr_old_1") {
+			t.Fatalf("expected migration prompt to display replaced workspace & credential, got:\n%s", sawPromptBody)
+		}
+		if gotBindReq == nil || gotBindReq.GetReplaceSessionWorkspaceId() != "wks_local_old" || gotBindReq.GetReplaceSessionCredentialId() != "wcr_old_1" {
+			t.Fatalf("BindWorkspaceNativeSession missing replace_session CAS: %+v", gotBindReq)
+		}
+	})
+
+	t.Run("fetch_enrollment_receipt_and_revoke_workspace_binding", func(t *testing.T) {
+		backend := &unifiedBackend{}
+		srv := newUnifiedTestServer(t, backend, nil)
+		owner := newFakeOwnerDaemon(ownercontract.StatusResponse{
+			Mode:      ownercontract.ModeActive,
+			Server:    srv.URL,
+			Connector: srv.URL,
+			UserID:    "usr_owner",
+			TeamID:    "tnt_alpha",
+			SessionID: "ses_1",
+			Revision:  2,
+		})
+		receipt, err := memohcli.FetchEnrollmentReceipt(t.Context(), memohcli.EnrollmentReceiptOptions{
+			Provider:  owner,
+			Server:    srv.URL,
+			AttemptID: "0194b1e2-0000-7000-8000-000000000001",
+		})
+		if err != nil || receipt.WorkspaceID != "wks_recovered_1" || receipt.TenantID != "tnt_alpha" {
+			t.Fatalf("FetchEnrollmentReceipt = (%+v, %v)", receipt, err)
+		}
+		revoked, err := memohcli.RevokeWorkspaceBinding(t.Context(), memohcli.RevokeBindingOptions{
+			Provider:             owner,
+			Server:               srv.URL,
+			WorkspaceID:          "wks_recovered_1",
+			ExpectedCredentialID: "wcr_1",
+		})
+		if err != nil || !revoked {
+			t.Fatalf("RevokeWorkspaceBinding = (%t, %v)", revoked, err)
+		}
+	})
+}
+
+func openPrivateStderrFile(t *testing.T) (*os.File, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stderr-private.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatalf("open private stderr file: %v", err)
+	}
+	if chmodErr := f.Chmod(0o600); chmodErr != nil {
+		_ = f.Close()
+		t.Fatalf("chmod private stderr file: %v", chmodErr)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, path
+}
+
+func readFileString(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(raw)
 }

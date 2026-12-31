@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -39,6 +40,7 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/memohcli"
+	memohcliruntime "github.com/felinics/memoh/v2/cli/memohcli/runtime"
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
 	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
@@ -47,7 +49,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/store"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/daemon/owneripc"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -65,10 +66,19 @@ import (
 // syntheticNativeStack hosts a real ConnectRPC NativeSessionService, WorkspaceNativeBindingService,
 // SiteService.GetCliCatalog, and LinkService (WebSocket Link v8) behind IAM's real
 // PublicAuthenticator, with in-memory synthetic state and zero external DB/network dependencies.
+type synthWorkspaceRec struct {
+	workspaceID    wspub.WorkspaceID
+	tenantID       uuid.UUID
+	name           string
+	ownerScope     workspacev1.WorkspaceOwnerScope
+	attemptID      string
+	accessRevision int64
+}
+
 type syntheticNativeStack struct {
 	agentsessionv1connect.UnimplementedAgentObservationServiceHandler
 	agentsessionv1connect.UnimplementedAgentChatServiceHandler
-	workspacev1connect.UnimplementedMachineCredentialServiceHandler
+	workspacev1connect.UnimplementedWorkspaceServiceHandler
 	workspacev1connect.UnimplementedWorkspacePairingServiceHandler
 
 	t              *testing.T
@@ -98,9 +108,13 @@ type syntheticNativeStack struct {
 	staticCreds   map[wspub.WorkspaceID]*synthStaticCred
 	staticByTok   map[string]*synthStaticCred
 	enrollCodes   map[string]uuid.UUID // mc_enr_... -> tenantID
+	workspaces    map[wspub.WorkspaceID]*synthWorkspaceRec
+	attempts      map[string]wspub.WorkspaceID
 
 	rejectNextLinkTicket     atomic.Bool
 	suppressNativeHeartbeats atomic.Bool
+	workspaceDisabled        atomic.Bool
+	linkTicketDisabledCalls  atomic.Int32
 	linkIdentifyCalls        atomic.Int32
 	linkConnectCalls         atomic.Int32
 	staticLinkConnects       atomic.Int32
@@ -217,6 +231,20 @@ func newSyntheticNativeStack(t *testing.T) *syntheticNativeStack {
 		staticCreds:    make(map[wspub.WorkspaceID]*synthStaticCred),
 		staticByTok:    make(map[string]*synthStaticCred),
 		enrollCodes:    make(map[string]uuid.UUID),
+		workspaces:     make(map[wspub.WorkspaceID]*synthWorkspaceRec),
+		attempts:       make(map[string]wspub.WorkspaceID),
+	}
+	s.workspaces[s.workspaceA] = &synthWorkspaceRec{
+		workspaceID: s.workspaceA,
+		tenantID:    s.teamA,
+		name:        "workspace-a",
+		ownerScope:  workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+	}
+	s.workspaces[s.workspaceB] = &synthWorkspaceRec{
+		workspaceID: s.workspaceB,
+		tenantID:    s.teamA,
+		name:        "workspace-b",
+		ownerScope:  workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
 	}
 
 	cfg := bootstrap.DefaultAPIConfig()
@@ -244,9 +272,9 @@ func newSyntheticNativeStack(t *testing.T) *syntheticNativeStack {
 	reg.MountRouter(router, pairSD, func(srv *connectrpc.Server) {
 		workspacev1connect.RegisterWorkspacePairingServiceHandler(srv, s)
 	})
-	credSD := workspacev1.File_memoh_workspace_v1_workspace_proto.Services().ByName("MachineCredentialService")
-	reg.MountRouter(router, credSD, func(srv *connectrpc.Server) {
-		workspacev1connect.RegisterMachineCredentialServiceHandler(srv, s)
+	wsSD := workspacev1.File_memoh_workspace_v1_workspace_proto.Services().ByName("WorkspaceService")
+	reg.MountRouter(router, wsSD, func(srv *connectrpc.Server) {
+		workspacev1connect.RegisterWorkspaceServiceHandler(srv, s)
 	})
 	obsSD := agentsessionv1.File_memoh_agentsession_v1_observe_proto.Services().ByName("AgentObservationService")
 	reg.MountRouter(router, obsSD, func(srv *connectrpc.Server) {
@@ -618,6 +646,10 @@ func (s *syntheticNativeStack) IssueNativeTicket(ctx context.Context, req *iamv1
 		if bind == nil || bind.revoked || bind.sessionID != sess.id {
 			return nil, apperr.New(apperr.KindPermissionDenied, iampub.CodeNativeLinkCredentialInvalid, "credential not bound")
 		}
+		if s.workspaceDisabled.Load() {
+			s.linkTicketDisabledCalls.Add(1)
+			return nil, apperr.New(apperr.KindPrecondition, wspub.CodeWorkspaceDisabled, "workspace is disabled")
+		}
 		tenant = bind.tenantID
 		credID = parsedCred
 	default:
@@ -765,11 +797,48 @@ func (s *syntheticNativeStack) BindWorkspaceNativeSession(
 	}, nil
 }
 
-// MachineCredentialServiceHandler implementation.
-func (s *syntheticNativeStack) GetWorkspaceCredential(
+// WorkspaceServiceHandler implementation.
+func (s *syntheticNativeStack) GetWorkspace(
 	ctx context.Context,
-	req *workspacev1.GetWorkspaceCredentialRequest,
-) (*workspacev1.GetWorkspaceCredentialResponse, error) {
+	req *workspacev1.GetWorkspaceRequest,
+) (*workspacev1.GetWorkspaceResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ac.ActorID != s.userID {
+		return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+	}
+	wsID, err := wspub.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, apperr.New(apperr.KindInvalidInput, wspub.CodeInvalidInput, "invalid workspace id")
+	}
+	s.mu.Lock()
+	rec := s.workspaces[wsID]
+	s.mu.Unlock()
+	if rec == nil {
+		rec = &synthWorkspaceRec{
+			workspaceID: wsID,
+			tenantID:    ac.TenantID,
+			name:        wsID.String(),
+			ownerScope:  workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		}
+	}
+	return &workspacev1.GetWorkspaceResponse{
+		Workspace: &workspacev1.Workspace{
+			Id:         wsID.String(),
+			Name:       rec.name,
+			Lifecycle:  workspacev1.WorkspaceLifecycle_WORKSPACE_LIFECYCLE_REGISTERED,
+			OwnerScope: rec.ownerScope,
+		},
+	}, nil
+}
+
+// WorkspaceNativeBindingServiceHandler read/revoke implementations.
+func (s *syntheticNativeStack) GetWorkspaceNativeBinding(
+	ctx context.Context,
+	req *workspacev1.GetWorkspaceNativeBindingRequest,
+) (*workspacev1.GetWorkspaceNativeBindingResponse, error) {
 	s.getCredCalls.Add(1)
 	ac, err := authctx.RequireTenant(ctx)
 	if err != nil {
@@ -783,43 +852,105 @@ func (s *syntheticNativeStack) GetWorkspaceCredential(
 		return nil, apperr.New(apperr.KindInvalidInput, wspub.CodeInvalidInput, "invalid workspace id")
 	}
 	s.mu.Lock()
-	curID, tokenPrefix := s.currentActiveCredentialInfoLocked(wsID)
-	s.mu.Unlock()
-	if curID == "" {
-		return nil, apperr.New(apperr.KindNotFound, wspub.CodeCredentialRequired, "no active workspace credential")
+	defer s.mu.Unlock()
+	scope := workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
+	accessRev := int64(0)
+	if rec := s.workspaces[wsID]; rec != nil {
+		if rec.ownerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED {
+			scope = rec.ownerScope
+		}
+		accessRev = rec.accessRevision
 	}
-	return &workspacev1.GetWorkspaceCredentialResponse{
-		Credential: &workspacev1.WorkspaceCredential{
-			Id:          curID,
-			WorkspaceId: wsID.String(),
-			TokenPrefix: tokenPrefix,
-		},
+	for id, bind := range s.bindings {
+		if bind.workspaceID == wsID && !bind.revoked {
+			return &workspacev1.GetWorkspaceNativeBindingResponse{
+				Bound:                true,
+				CredentialId:         "wcr_" + id.String(),
+				WorkspaceId:          wsID.String(),
+				BoundToCallerSession: bind.sessionID == ac.SessionID,
+				OwnerScope:           scope,
+				AccessRevision:       accessRev,
+			}, nil
+		}
+	}
+	return &workspacev1.GetWorkspaceNativeBindingResponse{
+		Bound:          false,
+		WorkspaceId:    wsID.String(),
+		OwnerScope:     scope,
+		AccessRevision: accessRev,
 	}, nil
 }
 
-// WorkspacePairingServiceHandler implementation for fresh setup redemption.
-func (s *syntheticNativeStack) RedeemConnectToken(
+func (s *syntheticNativeStack) RevokeWorkspaceNativeBinding(
+	ctx context.Context,
+	req *workspacev1.RevokeWorkspaceNativeBindingRequest,
+) (*workspacev1.RevokeWorkspaceNativeBindingResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ac.ActorID != s.userID {
+		return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+	}
+	wsID, err := wspub.ParseWorkspaceID(req.GetWorkspaceId())
+	if err != nil {
+		return nil, apperr.New(apperr.KindInvalidInput, wspub.CodeInvalidInput, "invalid workspace id")
+	}
+	s.mu.Lock()
+	var toClose []func()
+	revoked := false
+	for id, bind := range s.bindings {
+		if bind.workspaceID == wsID && !bind.revoked && ("wcr_"+id.String() == req.GetExpectedCredentialId()) {
+			bind.revoked = true
+			revoked = true
+			toClose = append(toClose, s.activeStreams[id]...)
+			delete(s.activeStreams, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, fn := range toClose {
+		fn()
+	}
+	return &workspacev1.RevokeWorkspaceNativeBindingResponse{Revoked: revoked}, nil
+}
+
+// WorkspacePairingServiceHandler implementation for session-only enrollment.
+func (s *syntheticNativeStack) RedeemWorkspaceEnrollment(
 	_ context.Context,
-	req *workspacev1.RedeemConnectTokenRequest,
-) (*workspacev1.RedeemConnectTokenResponse, error) {
+	req *workspacev1.RedeemWorkspaceEnrollmentRequest,
+) (*workspacev1.RedeemWorkspaceEnrollmentResponse, error) {
 	s.mu.Lock()
 	tenantID, ok := s.enrollCodes[req.GetToken()]
 	if ok {
 		delete(s.enrollCodes, req.GetToken())
 	}
-	s.mu.Unlock()
 	if !ok {
+		s.mu.Unlock()
 		return nil, apperr.New(apperr.KindUnauthenticated, wspub.CodeInvalidInput, "invalid or already redeemed enrollment token")
 	}
 	wsID := wspub.NewWorkspaceID()
-	sc := s.registerStaticWorkspace(wsID, tenantID)
+	scope := req.GetOwnerScope()
+	if scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED {
+		scope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
+	}
+	s.workspaces[wsID] = &synthWorkspaceRec{
+		workspaceID: wsID,
+		tenantID:    tenantID,
+		name:        req.GetName(),
+		ownerScope:  scope,
+		attemptID:   req.GetAttemptId(),
+	}
+	if req.GetAttemptId() != "" {
+		s.attempts[req.GetAttemptId()] = wsID
+	}
+	s.mu.Unlock()
 	s.redeemCalls.Add(1)
-	resp := &workspacev1.RedeemConnectTokenResponse{
-		WorkspaceId:     wsID.String(),
-		WorkspaceName:   req.GetName(),
-		TenantId:        iampub.FormatTenantID(tenantID),
-		CredentialToken: sc.token,
-		OwnerScope:      req.GetOwnerScope(),
+	resp := &workspacev1.RedeemWorkspaceEnrollmentResponse{
+		WorkspaceId:   wsID.String(),
+		WorkspaceName: req.GetName(),
+		TenantId:      iampub.FormatTenantID(tenantID),
+		OwnerScope:    req.GetOwnerScope(),
+		AttemptId:     req.GetAttemptId(),
 	}
 	if s.omitScope {
 		resp.OwnerScope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
@@ -828,6 +959,37 @@ func (s *syntheticNativeStack) RedeemConnectToken(
 		resp.TenantId = ""
 	}
 	return resp, nil
+}
+
+func (s *syntheticNativeStack) GetWorkspaceEnrollmentReceipt(
+	ctx context.Context,
+	req *workspacev1.GetWorkspaceEnrollmentReceiptRequest,
+) (*workspacev1.GetWorkspaceEnrollmentReceiptResponse, error) {
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ac.ActorID != s.userID {
+		return nil, apperr.New(apperr.KindNotFound, wspub.CodeNotFound, "receipt not found")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wsID, ok := s.attempts[req.GetAttemptId()]
+	if !ok {
+		return nil, apperr.New(apperr.KindNotFound, wspub.CodeNotFound, "receipt not found")
+	}
+	rec := s.workspaces[wsID]
+	if rec == nil || rec.tenantID != ac.TenantID || rec.accessRevision != 0 {
+		return nil, apperr.New(apperr.KindNotFound, wspub.CodeNotFound, "receipt not found")
+	}
+	return &workspacev1.GetWorkspaceEnrollmentReceiptResponse{
+		WorkspaceId:    rec.workspaceID.String(),
+		WorkspaceName:  rec.name,
+		TenantId:       iampub.FormatTenantID(rec.tenantID),
+		OwnerScope:     rec.ownerScope,
+		AttemptId:      rec.attemptID,
+		AccessRevision: rec.accessRevision,
+	}, nil
 }
 
 // AgentObservationServiceHandler sample read-only business RPC.
@@ -1000,9 +1162,6 @@ func (s *syntheticNativeStack) currentActiveCredentialInfoLocked(wsID wspub.Work
 			return "wcr_" + id.String(), "native_session"
 		}
 	}
-	if sc := s.staticCreds[wsID]; sc != nil && !sc.revoked {
-		return "wcr_" + sc.credentialID.String(), sc.tokenPrefix
-	}
 	return "", ""
 }
 
@@ -1041,15 +1200,6 @@ func (s *syntheticNativeStack) issueEnrollCode(tenantID uuid.UUID) string {
 	s.enrollCodes[tok] = tenantID
 	s.mu.Unlock()
 	return tok
-}
-
-func (s *syntheticNativeStack) staticCredentialID(wsID wspub.WorkspaceID) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sc := s.staticCreds[wsID]; sc != nil {
-		return "wcr_" + sc.credentialID.String()
-	}
-	return ""
 }
 
 func (s *syntheticNativeStack) authenticateLinkTicket(_ context.Context, raw string) (authctx.AuthContext, error) {
@@ -1308,25 +1458,21 @@ func TestFullStackOwnerIPCAuthAudienceIsolationTeamSwitchAndSingleDeviceLogout(t
 
 	readyA := make(chan struct{})
 	readyB := make(chan struct{})
-	linkClientA, stopChA, isNativeA := newLinkClientForRun(config{
-		apiServer:   stack.url,
-		server:      stack.url,
-		workspaceID: stack.workspaceA.String(),
-	}, hostA)
-	if !isNativeA {
+	bindingA, okA := resolveOwnerLinkBinding(hostA, stack.url, stack.url, stack.workspaceA.String())
+	if !okA {
 		t.Fatal("expected Device A to use native owner link client")
 	}
+	stopChA := hostA.AuthStopChan()
+	linkClientA := newOwnerLinkClient(stack.url, hostA.Service(), bindingA.CredentialID, stopChA)
 	dialerA := upstreamconnect.NewDialer(linkClientA, stack.workspaceA.String())
 	dialerA.OnReady = func() { close(readyA) }
 
-	linkClientB, stopChB, isNativeB := newLinkClientForRun(config{
-		apiServer:   stack.url,
-		server:      stack.url,
-		workspaceID: stack.workspaceB.String(),
-	}, hostB)
-	if !isNativeB {
+	bindingB, okB := resolveOwnerLinkBinding(hostB, stack.url, stack.url, stack.workspaceB.String())
+	if !okB {
 		t.Fatal("expected Device B to use native owner link client")
 	}
+	stopChB := hostB.AuthStopChan()
+	linkClientB := newOwnerLinkClient(stack.url, hostB.Service(), bindingB.CredentialID, stopChB)
 	dialerB := upstreamconnect.NewDialer(linkClientB, stack.workspaceB.String())
 	dialerB.OnReady = func() { close(readyB) }
 
@@ -1462,24 +1608,9 @@ func TestFullStackOwnerIPCAuthAudienceIsolationTeamSwitchAndSingleDeviceLogout(t
 		t.Fatalf("Device B shutdown err = %v", errB)
 	}
 
-	// 6. Legacy static mc_wk_* connection keeps working unchanged and never escalates to owner login.
-	_, _, isNativeLegacy := newLinkClientForRun(config{
-		apiServer:   stack.url,
-		server:      stack.url,
-		workspaceID: stack.workspaceA.String(),
-		token:       stack.staticToken,
-	}, restartedA)
-	if isNativeLegacy {
-		t.Fatal("signed-out owner host must never escalate legacy static credential to native owner link")
-	}
-	legacyDialer := upstreamconnect.NewDialer(newClient(config{
-		server:      stack.url,
-		workspaceID: stack.workspaceA.String(),
-		token:       stack.staticToken,
-	}), stack.workspaceA.String())
-	legacyID, err := legacyDialer.Identify(t.Context())
-	if err != nil || legacyID.WorkspaceID != stack.workspaceA.String() {
-		t.Fatalf("legacy static mc_wk_* Identify = (%+v, %v)", legacyID, err)
+	// 6. Signed-out owner host never resolves a link binding and has zero static fallback.
+	if _, ok := resolveOwnerLinkBinding(restartedA, stack.url, stack.url, stack.workspaceA.String()); ok {
+		t.Fatal("signed-out owner host must never resolve a link binding")
 	}
 }
 
@@ -1600,7 +1731,7 @@ func TestOwnerOnlyModeLockOrderAndTargetChangeFreeze(t *testing.T) {
 	if closeErr := host.Close(t.Context()); closeErr != nil {
 		t.Fatalf("close host before freeze: %v", closeErr)
 	}
-	if freezeErr := freezeOwnerContextForTargetChange(serviceDir, stack.url, stack.url, "https://other.example.com", "https://other.example.com"); freezeErr != nil {
+	if _, _, freezeErr := freezeOwnerContextForTargetChange(t.Context(), serviceDir, stack.url, stack.url, stack.workspaceA.String(), "https://other.example.com", "https://other.example.com", stack.workspaceA.String(), nil, nil); freezeErr != nil {
 		t.Fatalf("freezeOwnerContextForTargetChange: %v", freezeErr)
 	}
 	hostAfter, err := acquireOwnerRuntime(ownerRuntimeConfig{
@@ -1827,16 +1958,7 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		}
 		_ = root.Close()
 
-		target, err := vault.NewTarget(stack.url, wsID.String())
-		if err != nil {
-			t.Fatalf("vault.NewTarget: %v", err)
-		}
-		if storeErr := target.Store(t.Context(), staticCred.token); storeErr != nil {
-			t.Fatalf("vault.Target.Store: %v", storeErr)
-		}
-		t.Cleanup(func() {
-			_ = target.Remove(context.WithoutCancel(t.Context()))
-		})
+		_ = staticCred
 		return stack, wsID, serviceDir, reg
 	}
 
@@ -1907,7 +2029,7 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 	t.Run("setup_login_bind_session_catalog_logout_restart", func(t *testing.T) {
 		stack, wsID, serviceDir, reg := setupIsolatedHost(t)
 
-		// 2. Start real daemon via buildRegisteredConfig + serveWithHeldLock; static mc_wk_* comes online.
+		// 2. Start real daemon via buildRegisteredConfig + serveWithHeldLock; unbound daemon stays in standby with zero dials.
 		cancelDaemon, doneDaemon := startRealDaemon(t, reg)
 		firstDaemonStopped := false
 		defer func() {
@@ -1918,51 +2040,46 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 				}
 			}
 		}()
-		waitUntil(t, "initial static mc_wk_* link online", func() bool {
-			return stack.staticLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
-		})
+		time.Sleep(100 * time.Millisecond)
+		if stack.linkIdentifyCalls.Load() != 0 || stack.linkConnectCalls.Load() != 0 {
+			t.Fatalf("unbound daemon must dial zero upstream Link calls: identify=%d connect=%d",
+				stack.linkIdentifyCalls.Load(), stack.linkConnectCalls.Load())
+		}
 
 		// 3. Negative case: non-interactive `memoh config login` without --bind-workspace signs in
-		//    but NEVER silently binds, revokes static mc_wk_*, or switches Link.
-		var loginOut, loginDiag bytes.Buffer
-		if code := Run([]string{"config", "login", "--no-browser"}, &loginOut, &loginDiag, cliOpts...); code != clikit.ExitOK {
-			t.Fatalf("Run(config login) exit=%d stderr=%s", code, loginDiag.String())
+		//    but NEVER silently binds or connects Link.
+		var loginOut bytes.Buffer
+		loginDiagFile, loginDiagPath := openTestPrivateStderr(t)
+		if code := Run([]string{"config", "login", "--no-browser"}, &loginOut, loginDiagFile, cliOpts...); code != clikit.ExitOK {
+			t.Fatalf("Run(config login) exit=%d stderr=%s", code, readTestFile(t, loginDiagPath))
 		}
 		if stack.getCredCalls.Load() != 0 || stack.bindCalls.Load() != 0 {
 			t.Fatalf("config login without --bind-workspace must not call bind RPCs: getCred=%d bind=%d",
 				stack.getCredCalls.Load(), stack.bindCalls.Load())
 		}
-		if stack.isStaticRevoked(wsID) || stack.nativeLinkConnects.Load() != 0 {
-			t.Fatalf("unconfirmed login must preserve static mc_wk_* (revoked=%t nativeConnects=%d)",
-				stack.isStaticRevoked(wsID), stack.nativeLinkConnects.Load())
-		}
-		target, err := vault.NewTarget(stack.url, wsID.String())
-		if err != nil {
-			t.Fatalf("vault.NewTarget: %v", err)
-		}
-		if _, loadErr := target.Load(t.Context()); loadErr != nil {
-			t.Fatalf("static vault credential unexpectedly removed on unconfirmed login: %v", loadErr)
+		if stack.nativeLinkConnects.Load() != 0 || stack.staticLinkConnects.Load() != 0 {
+			t.Fatalf("unconfirmed login must keep daemon in standby (static=%d native=%d)",
+				stack.staticLinkConnects.Load(), stack.nativeLinkConnects.Load())
 		}
 
 		// 4. Production explicit binding via `memoh workspace bind-session --yes --json`:
-		//    GetWorkspaceCredential -> VerifyRevision -> BindWorkspaceNativeSession -> POST /v1/link-binding
-		//    -> deletes local static mc_wk_* -> hot-switches live daemon to ownerLinkTransport!
+		//    GetWorkspace -> GetWorkspaceNativeBinding -> VerifyRevision -> BindWorkspaceNativeSession
+		//    -> POST /v1/link-binding -> hot-connects live daemon via ownerLinkTransport!
 		bindJSON := runJSONCommand(t, []string{"workspace", "bind-session", "--yes", "--json"}, cliOpts...)
 		if bindJSON["bound"] != true || bindJSON["workspace_id"] != wsID.String() || bindJSON["credential_id"] == "" {
 			t.Fatalf("unexpected workspace bind-session JSON: %v", bindJSON)
 		}
 		if stack.getCredCalls.Load() != 1 || stack.bindCalls.Load() != 1 {
-			t.Fatalf("expected 1 GetWorkspaceCredential + 1 BindWorkspaceNativeSession, got getCred=%d bind=%d",
+			t.Fatalf("expected 1 GetWorkspaceNativeBinding + 1 BindWorkspaceNativeSession, got getBind=%d bind=%d",
 				stack.getCredCalls.Load(), stack.bindCalls.Load())
-		}
-		if !stack.isStaticRevoked(wsID) {
-			t.Fatal("expected server to revoke old static mc_wk_* during BindWorkspaceNativeSession")
-		}
-		if _, loadErr := target.Load(t.Context()); !errors.Is(loadErr, vault.ErrNotFound) {
-			t.Fatalf("expected local static mc_wk_* deleted from vault after bind, got err=%v", loadErr)
 		}
 		waitUntil(t, "live daemon switch to native owner LINK ticket", func() bool {
 			return stack.nativeLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
+		})
+		ipcStatusCli := owneripc.NewClient(owneripc.ClientConfig{ServiceDir: serviceDir})
+		waitUntil(t, "workspace-status reports Ready=true for current generation", func() bool {
+			ws, wsErr := ipcStatusCli.WorkspaceStatus(t.Context())
+			return wsErr == nil && ws.Bound && ws.Ready && ws.ConnectionGeneration >= 1 && ws.LinkState == owneripc.LinkStateReady
 		})
 
 		// 5. Ordinary terminal CLI without second login or PAT:
@@ -2024,25 +2141,12 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		idCallsBeforeRestart := stack.linkIdentifyCalls.Load()
 		connCallsBeforeRestart := stack.linkConnectCalls.Load()
 
-		// Even if a leftover static token existed in the vault, link_migrated=true must never load or revive it.
-		leftoverTok, _, _, tokErr := crypto.GenerateStructuredToken("mc_wk_live", 32)
-		if tokErr != nil {
-			t.Fatalf("generate leftover static token: %v", tokErr)
-		}
-		if storeErr := target.Store(t.Context(), leftoverTok); storeErr != nil {
-			t.Fatalf("store leftover static token: %v", storeErr)
-		}
 		restartedCfg, err := buildRegisteredConfig(t.Context(), "", reg)
 		if err != nil {
 			t.Fatalf("buildRegisteredConfig after logout tombstone failed: %v", err)
 		}
-		if restartedCfg.token != "" {
-			t.Fatalf("expected empty static token after link_migrated tombstone, got non-empty token")
-		}
-		_ = target.Remove(t.Context())
-		restartedCfgNoVault, err := buildRegisteredConfig(t.Context(), "", reg)
-		if err != nil || restartedCfgNoVault.token != "" {
-			t.Fatalf("buildRegisteredConfig with deleted static vault = (%+v, %v), want empty token and nil err", restartedCfgNoVault, err)
+		if restartedCfg.workspaceID != reg.Workspace {
+			t.Fatalf("restartedCfg = %+v", restartedCfg)
 		}
 		cancelRestarted, doneRestarted := startRealDaemon(t, reg)
 		defer func() {
@@ -2077,23 +2181,9 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 				t.Errorf("daemon stop err: %v", stopErr)
 			}
 		}()
-		waitUntil(t, "static link online", func() bool {
-			return stack.staticLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
-		})
-
-		loginOut := runJSONCommand(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
+		loginOut := runJSONCommandPrivateStderr(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
 		if loginOut["link_bound"] != true || loginOut["workspace_id"] != wsID.String() || loginOut["credential_id"] == "" {
 			t.Fatalf("unexpected login --bind-workspace output: %v", loginOut)
-		}
-		if !stack.isStaticRevoked(wsID) {
-			t.Fatal("expected static mc_wk_* revoked by --bind-workspace")
-		}
-		target, err := vault.NewTarget(stack.url, wsID.String())
-		if err != nil {
-			t.Fatalf("vault.NewTarget: %v", err)
-		}
-		if _, loadErr := target.Load(t.Context()); !errors.Is(loadErr, vault.ErrNotFound) {
-			t.Fatalf("expected static vault credential deleted, got err=%v", loadErr)
 		}
 		waitUntil(t, "native link online after --bind-workspace", func() bool {
 			return stack.nativeLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
@@ -2109,11 +2199,8 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 				t.Errorf("daemon stop err: %v", stopErr)
 			}
 		}()
-		waitUntil(t, "static link online", func() bool {
-			return stack.staticLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
-		})
 
-		// Interactive `config login` answering 'n' keeps legacy registration untouched.
+		// Interactive `config login` answering 'n' signs in without binding and keeps daemon in standby.
 		code, _, diag := runCLIWithInteractiveTTY(t, "n\n", []string{"config", "login", "--no-browser"}, cliOpts...)
 		if code != clikit.ExitOK {
 			t.Fatalf("interactive config login (answer n) exit=%d stderr=%s", code, diag)
@@ -2121,9 +2208,9 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		if !strings.Contains(diag, "Run 'memoh workspace bind-session' to bind this workspace later.") {
 			t.Fatalf("missing decline hint on interactive login: %s", diag)
 		}
-		if stack.bindCalls.Load() != 0 || stack.isStaticRevoked(wsID) || stack.nativeLinkConnects.Load() != 0 {
-			t.Fatalf("declined interactive login must not bind (binds=%d revoked=%t native=%d)",
-				stack.bindCalls.Load(), stack.isStaticRevoked(wsID), stack.nativeLinkConnects.Load())
+		if stack.bindCalls.Load() != 0 || stack.nativeLinkConnects.Load() != 0 || stack.staticLinkConnects.Load() != 0 {
+			t.Fatalf("declined interactive login must not bind (binds=%d static=%d native=%d)",
+				stack.bindCalls.Load(), stack.staticLinkConnects.Load(), stack.nativeLinkConnects.Load())
 		}
 
 		// Interactive `workspace bind-session` answering 'n' cancels with zero side effects.
@@ -2131,9 +2218,9 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		if code == clikit.ExitOK {
 			t.Fatalf("expected interactive bind-session (answer n) to cancel, got exit 0 (stderr=%s)", diag)
 		}
-		if stack.bindCalls.Load() != 0 || stack.isStaticRevoked(wsID) {
-			t.Fatalf("declined interactive bind-session must have zero side effects (binds=%d revoked=%t)",
-				stack.bindCalls.Load(), stack.isStaticRevoked(wsID))
+		if stack.bindCalls.Load() != 0 {
+			t.Fatalf("declined interactive bind-session must have zero side effects (binds=%d)",
+				stack.bindCalls.Load())
 		}
 
 		// Interactive `workspace bind-session` answering 'y' binds and hot-switches Link.
@@ -2141,10 +2228,11 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		if code != clikit.ExitOK {
 			t.Fatalf("interactive bind-session (answer y) exit=%d stdout=%s stderr=%s", code, out, diag)
 		}
-		if stack.bindCalls.Load() != 1 || !stack.isStaticRevoked(wsID) {
-			t.Fatalf("accepted interactive bind-session failed to bind (binds=%d revoked=%t)",
-				stack.bindCalls.Load(), stack.isStaticRevoked(wsID))
+		if stack.bindCalls.Load() != 1 {
+			t.Fatalf("accepted interactive bind-session failed to bind (binds=%d)",
+				stack.bindCalls.Load())
 		}
+		_ = wsID
 		waitUntil(t, "native link online after interactive bind-session y", func() bool {
 			return stack.nativeLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
 		})
@@ -2231,22 +2319,8 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseWorkspaceID(%q): %v", reg.Workspace, err)
 		}
-		redeemedCredID := stack.staticCredentialID(wsID)
-		if redeemedCredID == "" {
-			t.Fatalf("synthetic stack missing redeemed static credential for %s", wsID)
-		}
-		target, err := vault.NewTarget(reg.Connector, reg.Workspace)
-		if err != nil {
-			t.Fatalf("vault.NewTarget: %v", err)
-		}
-		t.Cleanup(func() {
-			_ = target.Remove(context.WithoutCancel(t.Context()))
-		})
-		if _, loadErr := target.Load(t.Context()); loadErr != nil {
-			t.Fatalf("vault missing static credential written by production setup: %v", loadErr)
-		}
 
-		// 2. Start real daemon from production setup artifacts; initial Link uses static mc_wk_*.
+		// 2. Start real daemon from production setup artifacts; stays in standby with zero upstream dials.
 		cancelDaemon, doneDaemon := startRealDaemon(t, reg)
 		firstDaemonStopped := false
 		defer func() {
@@ -2257,22 +2331,21 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 				}
 			}
 		}()
-		waitUntil(t, "redeemed static mc_wk_* link online", func() bool {
-			return stack.staticLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
-		})
+		time.Sleep(100 * time.Millisecond)
+		if stack.staticLinkConnects.Load() != 0 || stack.nativeLinkConnects.Load() != 0 {
+			t.Fatalf("unbound daemon dialed upstream before login/bind: static=%d native=%d",
+				stack.staticLinkConnects.Load(), stack.nativeLinkConnects.Load())
+		}
 
-		// 3. Explicit production login + bind-workspace -> GetWorkspaceCredential (redeemed wcr_...)
-		//    -> CAS BindWorkspaceNativeSession -> POST /v1/link-binding -> hot switch + vault cleanup.
-		loginOut := runJSONCommand(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
-		if loginOut["link_bound"] != true || loginOut["workspace_id"] != wsID.String() || loginOut["credential_id"] == "" || loginOut["credential_id"] == redeemedCredID {
-			t.Fatalf("unexpected login --bind-workspace output: %v (redeemed=%s)", loginOut, redeemedCredID)
+		// 3. Explicit production login + bind-workspace -> GetWorkspaceNativeBinding
+		//    -> CAS BindWorkspaceNativeSession -> POST /v1/link-binding -> native Link online.
+		loginOut := runJSONCommandPrivateStderr(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
+		if loginOut["link_bound"] != true || loginOut["workspace_id"] != wsID.String() || loginOut["credential_id"] == "" {
+			t.Fatalf("unexpected login --bind-workspace output: %v", loginOut)
 		}
-		if stack.getCredCalls.Load() != 1 || stack.bindCalls.Load() != 1 || !stack.isStaticRevoked(wsID) {
-			t.Fatalf("expected CAS bind revoking redeemed static cred (getCred=%d bind=%d revoked=%t)",
-				stack.getCredCalls.Load(), stack.bindCalls.Load(), stack.isStaticRevoked(wsID))
-		}
-		if _, loadErr := target.Load(t.Context()); !errors.Is(loadErr, vault.ErrNotFound) {
-			t.Fatalf("expected redeemed static vault credential deleted after bind, got err=%v", loadErr)
+		if stack.getCredCalls.Load() != 1 || stack.bindCalls.Load() != 1 {
+			t.Fatalf("expected 1 GetWorkspaceNativeBinding + 1 BindWorkspaceNativeSession (getBind=%d bind=%d)",
+				stack.getCredCalls.Load(), stack.bindCalls.Load())
 		}
 		waitUntil(t, "live daemon switch to native owner LINK ticket", func() bool {
 			return stack.nativeLinkConnects.Load() >= 1 && stack.activeLinkStreams.Load() == 1
@@ -2319,8 +2392,8 @@ func TestProductionEndToEndSetupLoginBindCatalogLogoutRestart(t *testing.T) {
 		connCallsBeforeRestart := stack.linkConnectCalls.Load()
 
 		restartedCfg, err := buildRegisteredConfig(t.Context(), launcher, reg)
-		if err != nil || restartedCfg.token != "" {
-			t.Fatalf("buildRegisteredConfig after logout tombstone = (%+v, %v), want empty token and nil err", restartedCfg, err)
+		if err != nil || restartedCfg.workspaceID != reg.Workspace {
+			t.Fatalf("buildRegisteredConfig after logout tombstone = (%+v, %v)", restartedCfg, err)
 		}
 		cancelRestarted, doneRestarted := startRealDaemon(t, reg)
 		defer func() {
@@ -2353,4 +2426,554 @@ func runJSONCommand(t *testing.T, args []string, opts ...memohcli.Option) map[st
 		t.Fatalf("unmarshal JSON from %v: %v\nraw=%s", args, err, out.String())
 	}
 	return decoded
+}
+
+func runJSONCommandPrivateStderr(t *testing.T, args []string, opts ...memohcli.Option) map[string]any {
+	t.Helper()
+	var out bytes.Buffer
+	diagFile, diagPath := openTestPrivateStderr(t)
+	if code := Run(args, &out, diagFile, opts...); code != clikit.ExitOK {
+		t.Fatalf("Run(%v) exit=%d stderr=%s", args, code, readTestFile(t, diagPath))
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+		t.Fatalf("unmarshal JSON from %v: %v\nraw=%s", args, err, out.String())
+	}
+	return decoded
+}
+
+func openTestPrivateStderr(t *testing.T) (*os.File, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "private-stderr.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatalf("open private stderr file: %v", err)
+	}
+	if chmodErr := f.Chmod(0o600); chmodErr != nil {
+		_ = f.Close()
+		t.Fatalf("chmod private stderr file: %v", chmodErr)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	return f, path
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(raw)
+}
+
+func waitTestCond(t *testing.T, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func TestSetupResumeEnrollmentRecoversLostReplyWithoutRePOST(t *testing.T) {
+	stack := newSyntheticNativeStack(t)
+	base := connectTestRoot(t)
+	project := filepath.Join(base, "project")
+	binDir := filepath.Join(base, "bin")
+	serviceDir := filepath.Join(base, "service")
+	for _, d := range []string{project, binDir, serviceDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launcher := filepath.Join(binDir, "memoh"+exeSuffix)
+	writeTestExecFile(t, launcher, []byte("native-memoh"))
+
+	code := stack.issueEnrollCode(stack.teamA)
+	attemptID := newAttemptID()
+	redResp, err := stack.RedeemWorkspaceEnrollment(t.Context(), &workspacev1.RedeemWorkspaceEnrollmentRequest{
+		Token:      code,
+		Name:       "lost-reply-box",
+		OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		AttemptId:  attemptID,
+	})
+	if err != nil || redResp.GetWorkspaceId() == "" {
+		t.Fatalf("synthetic RedeemWorkspaceEnrollment = (%+v, %v)", redResp, err)
+	}
+	redeemsBefore := stack.redeemCalls.Load()
+
+	local, err := openInstallation(launcher, serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.close()
+	local.hosting = hostingOps{nonSystemd: false}
+	local.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
+	if writeErr := local.writePendingEnrollment(pendingEnrollmentRecord{
+		Schema:          pendingEnrollmentSchema,
+		AttemptID:       attemptID,
+		ServerOrigin:    stack.url,
+		ConnectorOrigin: stack.url,
+		OwnerScope:      scopeUserValue,
+		Workdir:         project,
+		Hosting:         platformDefaultHostingMode(),
+	}); writeErr != nil {
+		t.Fatalf("writePendingEnrollment: %v", writeErr)
+	}
+
+	startOwnerOnly := func() (context.CancelFunc, <-chan error) {
+		ownerCtx, cancelOwner := context.WithCancel(t.Context())
+		doneCh := make(chan error, 1)
+		go func() {
+			doneCh <- runOwnerOnlyDaemon(ownerCtx, ownerRuntimeConfig{
+				serviceDir:    serviceDir,
+				defaultServer: stack.url,
+				remote:        newNativeSessionRemoteClient(),
+			})
+		}()
+		waitTestCond(t, "owner-only IPC ready", func() bool {
+			rec, rErr := owneripc.ReadEndpointRecord(serviceDir)
+			if rErr != nil {
+				return false
+			}
+			cli, cErr := owneripc.NewClientForRecord(rec, owneripc.ClientConfig{ServiceDir: serviceDir})
+			if cErr != nil {
+				return false
+			}
+			ws, wsErr := cli.WorkspaceStatus(t.Context())
+			return wsErr == nil && ws.RegistrationState == owneripc.RegistrationStateNone
+		})
+		return cancelOwner, doneCh
+	}
+
+	cancelOwner1, doneOwner1 := startOwnerOnly()
+	ipcCli := owneripc.NewClient(owneripc.ClientConfig{ServiceDir: serviceDir})
+	beg, err := ipcCli.Login(t.Context(), owneripc.LoginRequest{
+		Action: owneripc.LoginActionBegin,
+		Server: stack.url,
+	})
+	if err != nil {
+		t.Fatalf("Login begin: %v", err)
+	}
+	stack.approveByUserCode(beg.UserCode, stack.teamA)
+	if polled, pollErr := ipcCli.Login(t.Context(), owneripc.LoginRequest{
+		Action:        owneripc.LoginActionPoll,
+		TransactionID: beg.TransactionID,
+	}); pollErr != nil || polled.Status != "approved" {
+		t.Fatalf("Login poll = (%+v, %v)", polled, pollErr)
+	}
+
+	// 1. First --resume-enrollment recovers receipt from the running owner-only
+	//    daemon, persists registration.json, hands off owner-only (releasing O lock),
+	//    then times out waiting for the formal workspace daemon: must return an error
+	//    (never fake success) and keep pending_enrollment.json intact.
+	defer cancelOwner1()
+	local.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
+	var failOut bytes.Buffer
+	if _, failErr := local.setupMachine(t.Context(), pairing{resumeEnrollment: true}, nil, &failOut, &failOut); failErr == nil {
+		t.Fatal("expected resume-enrollment to fail when formal workspace daemon never takes over IPC")
+	}
+	select {
+	case ownerErr := <-doneOwner1:
+		if ownerErr != nil {
+			t.Fatalf("owner-only daemon handoff exit err: %v", ownerErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("owner-only daemon did not exit cleanly after handoff")
+	}
+	if _, stillPending, pErr := local.readPendingEnrollment(); pErr != nil || !stillPending {
+		t.Fatalf("pending_enrollment.json must be preserved on takeover failure: stillPending=%t err=%v", stillPending, pErr)
+	}
+
+	// 2. Consecutive recovery without deleting registration.json and with no
+	//    owner-only daemon running: second --resume-enrollment reuses the matching
+	//    persisted registration.json, launches the formal workspace daemon, confirms
+	//    IPC takeover, and removes pending_enrollment.json with zero re-POSTs.
+
+	wsDaemonCtx, wsDaemonCancel := context.WithCancel(t.Context())
+	defer wsDaemonCancel()
+	var wsDaemonDone chan error
+	defer func() {
+		wsDaemonCancel()
+		if wsDaemonDone != nil {
+			if dErr := <-wsDaemonDone; dErr != nil {
+				t.Errorf("formal workspace daemon stop err: %v", dErr)
+			}
+		}
+	}()
+	local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+		server, id, _ := cmd.Pairing()
+		if server == "" || id == "" {
+			return nil
+		}
+		reg, ok, readErr := readSavedRegistration(serviceDir)
+		if readErr != nil || !ok {
+			return fmt.Errorf("expected saved registration before start (ok=%t): %w", ok, readErr)
+		}
+		wsDir, dirErr := canonicalWorkspaceStateDir(serviceDir, reg.Workspace)
+		if dirErr != nil {
+			return dirErr
+		}
+		wsDaemonDone = make(chan error, 1)
+		go func() {
+			wsDaemonDone <- serveWithHooks(wsDaemonCtx, launcher, config{
+				server:      reg.Connector,
+				apiServer:   reg.Server,
+				workspaceID: reg.Workspace,
+				tenantID:    reg.TenantID,
+				ownerScope:  reg.OwnerScope,
+				workdir:     reg.Workdir,
+				fileRoot:    reg.Workdir,
+				stateDir:    wsDir,
+				serviceDir:  serviceDir,
+			}, slog.New(slog.DiscardHandler), nil, os.LookupEnv, serveHooks{
+				skipStartupReceipt: true,
+			})
+		}()
+		return nil
+	}
+
+	var out bytes.Buffer
+	outcome, err := local.setupMachine(t.Context(), pairing{resumeEnrollment: true}, nil, &out, &out)
+	if err != nil {
+		t.Fatalf("resumeEnrollment setup failed: %v", err)
+	}
+	if stack.redeemCalls.Load() != redeemsBefore {
+		t.Fatalf("--resume-enrollment replayed RedeemWorkspaceEnrollment: %d -> %d", redeemsBefore, stack.redeemCalls.Load())
+	}
+	if !outcome.localReady || outcome.workspaceID != redResp.GetWorkspaceId() || outcome.tenantID != redResp.GetTenantId() {
+		t.Fatalf("recovered outcome = %+v, want localReady=true workspace=%s tenant=%s", outcome, redResp.GetWorkspaceId(), redResp.GetTenantId())
+	}
+	reg, ok, readErr := readSavedRegistration(serviceDir)
+	if readErr != nil || !ok || reg.Workspace != redResp.GetWorkspaceId() || reg.TenantID != redResp.GetTenantId() {
+		t.Fatalf("recovered registration.json = (%+v, %t, %v)", reg, ok, readErr)
+	}
+	if _, stillPending, _ := local.readPendingEnrollment(); stillPending {
+		t.Fatal("setup-enrollment.json was not cleaned up after recovery")
+	}
+	wsAfter, wsErr := ipcCli.WorkspaceStatus(t.Context())
+	if wsErr != nil || wsAfter.RegistrationState != owneripc.RegistrationStateRegistered || wsAfter.WorkspaceID != redResp.GetWorkspaceId() {
+		t.Fatalf("formal daemon WorkspaceStatus after takeover = (%+v, %v)", wsAfter, wsErr)
+	}
+}
+
+func TestSetupReplacementPersistsPendingBindingMigrationAndManualBindMigrates(t *testing.T) {
+	stack := newSyntheticNativeStack(t)
+	stack.autoApproveFor = stack.teamA
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	project := filepath.Join(base, "project")
+	binDir := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{home, project, binDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mkErr := os.MkdirAll(serviceDir, 0o700); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	launcher := filepath.Join(binDir, "memoh"+exeSuffix)
+	writeTestExecFile(t, launcher, []byte("native-memoh"))
+
+	oldWS := stack.workspaceA.String()
+	oldReg := registration{
+		Server:     stack.url,
+		Connector:  stack.url,
+		Workspace:  oldWS,
+		Workdir:    project,
+		TenantID:   iampub.FormatTenantID(stack.teamA),
+		OwnerScope: scopeUserValue,
+	}
+	local, err := openInstallation(launcher, serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writeErr := local.write(oldReg); writeErr != nil {
+		local.close()
+		t.Fatal(writeErr)
+	}
+	local.close()
+
+	oldDir, err := canonicalWorkspaceStateDir(serviceDir, oldWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1Ctx, d1Cancel := context.WithCancel(t.Context())
+	d1Done := make(chan error, 1)
+	go func() {
+		d1Done <- serveWithHooks(d1Ctx, launcher, config{
+			server: oldReg.Connector, apiServer: oldReg.Server, workspaceID: oldWS,
+			tenantID: oldReg.TenantID, ownerScope: oldReg.OwnerScope,
+			workdir: project, fileRoot: project, stateDir: oldDir, serviceDir: serviceDir,
+		}, slog.New(slog.DiscardHandler), nil, os.LookupEnv, serveHooks{skipStartupReceipt: true})
+	}()
+	waitTestCond(t, "old daemon IPC ready", func() bool {
+		_, rErr := owneripc.ReadEndpointRecord(serviceDir)
+		return rErr == nil
+	})
+	cliOpts := []memohcli.Option{
+		memohcli.WithPollInterval(5 * time.Millisecond),
+	}
+	oldBind := runJSONCommandPrivateStderr(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
+	oldCredID, _ := oldBind["credential_id"].(string)
+	if oldCredID == "" {
+		t.Fatalf("expected old credential_id from bind, got %v", oldBind)
+	}
+	d1Cancel()
+	if dErr := <-d1Done; dErr != nil {
+		t.Fatalf("stop old daemon: %v", dErr)
+	}
+
+	repLocal, err := openInstallation(launcher, serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repLocal.hosting = hostingOps{nonSystemd: false}
+	repLocal.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
+	repLocal.inspectService = func(context.Context, string) (service.Snapshot, error) {
+		return service.Snapshot{State: service.SnapshotAbsent}, nil
+	}
+	repLocal.confirm = func(context.Context, replacementSummary) error { return nil }
+	enrollCode := stack.issueEnrollCode(stack.teamA)
+	var setupOut bytes.Buffer
+	outcome, err := repLocal.setupMachine(t.Context(), pairing{
+		scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		server:    stack.url,
+		connector: stack.url,
+		name:      "replacement-box",
+		workdir:   project,
+	}, credentialPipe(t, enrollCode+"\n"), &setupOut, &setupOut)
+	repLocal.close()
+	if err != nil {
+		t.Fatalf("replacement setup failed: %v", err)
+	}
+	newWS := outcome.workspaceID
+	if newWS == "" || newWS == oldWS {
+		t.Fatalf("expected distinct new workspace ID, got %q (old=%q)", newWS, oldWS)
+	}
+	mig, hasMig, migErr := readPendingBindingMigration(serviceDir)
+	if migErr != nil || !hasMig || mig.TargetWorkspaceID != newWS || mig.PreviousWorkspaceID != oldWS || mig.PreviousCredentialID != oldCredID {
+		t.Fatalf("pending_binding_migration = (%+v, ok=%t, err=%v)", mig, hasMig, migErr)
+	}
+
+	newDir, err := canonicalWorkspaceStateDir(serviceDir, newWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2Ctx, d2Cancel := context.WithCancel(t.Context())
+	d2Done := make(chan error, 1)
+	go func() {
+		d2Done <- serveWithHooks(d2Ctx, launcher, config{
+			server: stack.url, apiServer: stack.url, workspaceID: newWS,
+			tenantID: outcome.tenantID, ownerScope: scopeUserValue,
+			workdir: project, fileRoot: project, stateDir: newDir, serviceDir: serviceDir,
+		}, slog.New(slog.DiscardHandler), nil, os.LookupEnv, serveHooks{skipStartupReceipt: true})
+	}()
+	defer func() {
+		d2Cancel()
+		if dErr := <-d2Done; dErr != nil {
+			t.Errorf("stop new daemon: %v", dErr)
+		}
+	}()
+	ipcCli := owneripc.NewClient(owneripc.ClientConfig{ServiceDir: serviceDir})
+	waitTestCond(t, "new daemon WorkspaceStatus exposes pending migration", func() bool {
+		ws, wErr := ipcCli.WorkspaceStatus(t.Context())
+		return wErr == nil && ws.WorkspaceID == newWS &&
+			ws.PendingReplaceWorkspaceID == oldWS && ws.PendingReplaceCredentialID == oldCredID
+	})
+
+	var sawPrompt string
+	migOpts := []memohcli.Option{
+		memohcli.WithPollInterval(5 * time.Millisecond),
+		memohcli.WithConfirm(func(_ context.Context, p memohcliruntime.ConfirmPrompt) (bool, error) {
+			sawPrompt = p.Body
+			return true, nil
+		}),
+	}
+	var bindOut, bindDiag bytes.Buffer
+	if code := Run([]string{"--no-input=false", "workspace", "bind-session"}, &bindOut, &bindDiag, migOpts...); code != clikit.ExitOK {
+		t.Fatalf("manual bind-session after replacement exit=%d stderr=%s", code, bindDiag.String())
+	}
+	if !strings.Contains(sawPrompt, oldWS) || !strings.Contains(sawPrompt, oldCredID) {
+		t.Fatalf("expected migration confirmation to include old workspace & credential, got:\n%s", sawPrompt)
+	}
+	waitTestCond(t, "pending_binding_migration.json cleared after bind", func() bool {
+		_, exists, _ := readPendingBindingMigration(serviceDir)
+		return !exists
+	})
+	wsAfter, err := ipcCli.WorkspaceStatus(t.Context())
+	if err != nil || !wsAfter.Bound || wsAfter.WorkspaceID != newWS || wsAfter.PendingReplaceWorkspaceID != "" {
+		t.Fatalf("WorkspaceStatus after migration = (%+v, %v)", wsAfter, err)
+	}
+}
+
+func TestOfflineLinkRevocationClearsOnlyBindingPreservingRootGrantAndRebinds(t *testing.T) {
+	stack := newSyntheticNativeStack(t)
+	stack.autoApproveFor = stack.teamA
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	project := filepath.Join(base, "project")
+	binDir := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{home, project, binDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mkErr := os.MkdirAll(serviceDir, 0o700); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	launcher := filepath.Join(binDir, "memoh"+exeSuffix)
+	writeTestExecFile(t, launcher, []byte("native-memoh"))
+
+	wsID := stack.workspaceA.String()
+	wsDir, err := canonicalWorkspaceStateDir(serviceDir, wsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := registration{
+		Server:     stack.url,
+		Connector:  stack.url,
+		Workspace:  wsID,
+		Workdir:    project,
+		TenantID:   iampub.FormatTenantID(stack.teamA),
+		OwnerScope: scopeUserValue,
+	}
+	local, err := openInstallation(launcher, serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writeErr := local.write(reg); writeErr != nil {
+		local.close()
+		t.Fatal(writeErr)
+	}
+	local.close()
+
+	startDaemon := func() (context.CancelFunc, <-chan error) {
+		dCtx, dCancel := context.WithCancel(t.Context())
+		doneCh := make(chan error, 1)
+		go func() {
+			doneCh <- serveWithHooks(dCtx, launcher, config{
+				server: reg.Connector, apiServer: reg.Server, workspaceID: wsID,
+				tenantID: reg.TenantID, ownerScope: reg.OwnerScope,
+				workdir: project, fileRoot: project, stateDir: wsDir, serviceDir: serviceDir,
+			}, slog.New(slog.DiscardHandler), nil, os.LookupEnv, serveHooks{skipStartupReceipt: true})
+		}()
+		waitTestCond(t, "daemon IPC ready", func() bool {
+			_, rErr := owneripc.ReadEndpointRecord(serviceDir)
+			return rErr == nil
+		})
+		return dCancel, doneCh
+	}
+
+	cliOpts := []memohcli.Option{
+		memohcli.WithPollInterval(5 * time.Millisecond),
+	}
+
+	cancel1, done1 := startDaemon()
+	bind1 := runJSONCommandPrivateStderr(t, []string{"config", "login", "--no-browser", "--bind-workspace", "--json"}, cliOpts...)
+	cred1, _ := bind1["credential_id"].(string)
+	if cred1 == "" {
+		t.Fatalf("expected initial credential_id, got %v", bind1)
+	}
+	waitTestCond(t, "initial native link online", func() bool {
+		return stack.nativeLinkConnects.Load() >= 1
+	})
+	cancel1()
+	if dErr := <-done1; dErr != nil {
+		t.Fatalf("stop daemon 1: %v", dErr)
+	}
+
+	// 1b. Temporarily disable workspace while offline: real ConnectRPC
+	//     FailedPrecondition + workspace.disabled must NEVER clear local LinkBinding
+	//     or root grant, and re-enabling must reconnect using the exact same cred1.
+	stack.workspaceDisabled.Store(true)
+	cancelDis, doneDis := startDaemon()
+	ipcCli := owneripc.NewClient(owneripc.ClientConfig{ServiceDir: serviceDir})
+	waitTestCond(t, "daemon receives real workspace.disabled FailedPrecondition on LINK ticket", func() bool {
+		return stack.linkTicketDisabledCalls.Load() >= 1
+	})
+	time.Sleep(100 * time.Millisecond)
+	stDis, sErr := ipcCli.Status(t.Context(), owneripc.StatusRequest{})
+	wsDis, wErr := ipcCli.WorkspaceStatus(t.Context())
+	if sErr != nil || wErr != nil || stDis.Mode != owneripc.ModeActive || !wsDis.Bound || wsDis.CredentialID != cred1 {
+		cancelDis()
+		if stopErr := <-doneDis; stopErr != nil {
+			t.Logf("stop disabled daemon: %v", stopErr)
+		}
+		t.Fatalf("workspace.disabled must preserve LinkBinding & root grant: st=(%+v,%v) ws=(%+v,%v)", stDis, sErr, wsDis, wErr)
+	}
+	stack.workspaceDisabled.Store(false)
+	waitTestCond(t, "re-enabled workspace reconnects without re-binding using same cred1", func() bool {
+		ws, reErr := ipcCli.WorkspaceStatus(t.Context())
+		return reErr == nil && ws.Bound && ws.CredentialID == cred1 && ws.Ready
+	})
+	cancelDis()
+	if dErr := <-doneDis; dErr != nil {
+		t.Fatalf("stop disabled-recovery daemon: %v", dErr)
+	}
+
+	credUUID, err := uuid.Parse(strings.TrimPrefix(cred1, "wcr_"))
+	if err != nil {
+		t.Fatalf("parse cred1 %q: %v", cred1, err)
+	}
+	stack.mu.Lock()
+	if b := stack.bindings[credUUID]; b != nil {
+		b.revoked = true
+	}
+	stack.mu.Unlock()
+
+	cancel2, done2 := startDaemon()
+	defer func() {
+		cancel2()
+		if dErr := <-done2; dErr != nil {
+			t.Errorf("stop daemon 2: %v", dErr)
+		}
+	}()
+	waitTestCond(t, "offline-revoked binding auto-cleared while root grant stays active", func() bool {
+		st, sErr := ipcCli.Status(t.Context(), owneripc.StatusRequest{})
+		ws, wErr := ipcCli.WorkspaceStatus(t.Context())
+		return sErr == nil && wErr == nil &&
+			st.Mode == owneripc.ModeActive &&
+			!ws.Bound && ws.LinkState == owneripc.LinkStateStandby
+	})
+
+	rebind := runJSONCommand(t, []string{"workspace", "bind-session", "--yes", "--json"}, cliOpts...)
+	cred2, _ := rebind["credential_id"].(string)
+	if rebind["bound"] != true || rebind["already_bound"] == true || cred2 == "" || cred2 == cred1 {
+		t.Fatalf("expected fresh rebind after offline revocation, got %v (old=%s)", rebind, cred1)
+	}
+	waitTestCond(t, "rebound native link ready", func() bool {
+		ws, wErr := ipcCli.WorkspaceStatus(t.Context())
+		return wErr == nil && ws.Bound && ws.CredentialID == cred2 && ws.Ready
+	})
+}
+
+func TestMapNativeSessionErrorPreservesWorkspaceDisabled(t *testing.T) {
+	rawErr := rpckit.ToConnectError(t.Context(), apperr.New(apperr.KindPrecondition, wspub.CodeWorkspaceDisabled, "workspace is disabled"))
+	mapped := mapNativeSessionError(rawErr)
+	if errors.Is(mapped, ownerauth.ErrRemoteLinkCredentialInvalid) ||
+		errors.Is(mapped, ownerauth.ErrRemoteSessionRevoked) ||
+		errors.Is(mapped, ownerauth.ErrRemoteSessionExpired) ||
+		errors.Is(mapped, ownerauth.ErrRemoteTeamForbidden) {
+		t.Fatalf("workspace.disabled must not map to revocation/invalid/forbidden sentinel, got %v", mapped)
+	}
 }

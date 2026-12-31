@@ -330,8 +330,10 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	ceremonies := store.NewCeremonyStore(ephemeral, w.clock.Now)
 
 	tenantAvatars, identityAvatars := resolveAvatarStorePorts(w.avatars)
+	memberRevoker := shared.MemberAccessRevoker{Policy: w.policy, Hooks: w.deps.Extension.MemberAccessRevocationHooks}
 	tenantSvc := tenant.New(tenant.Deps{
 		MemberRemovalHooks: w.deps.Extension.MemberRemovalHooks,
+		MemberRevoker:      memberRevoker,
 		Tx:                 w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
 		Store: w.store, Avatars: tenantAvatars,
 		SignupAdmission: w.deps.Extension.SignupAdmission, Events: w.deps.Events, Jobs: w.deps.Jobs, Flags: w.deps.Flags, Mailer: w.mailer,
@@ -367,7 +369,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		identity:      identitySvc,
 		federation:    wireFederationService(w, ceremonies, factorSvc, credSvc, identitySvc),
 		nativeSession: wireNativeSessionService(w),
-		directory:     wireDirectoryService(w),
+		directory:     wireDirectoryService(w, memberRevoker),
 	}
 }
 
@@ -409,10 +411,10 @@ func wireNativeSessionService(w serviceWiringDeps) *nativesession.Service {
 	})
 }
 
-func wireDirectoryService(w serviceWiringDeps) *directory.Service {
+func wireDirectoryService(w serviceWiringDeps, memberRevoker shared.MemberAccessRevoker) *directory.Service {
 	return directory.New(directory.Deps{
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
-		Store: w.store, NativeRevoker: w.nativeRevoker,
+		Store: w.store, NativeRevoker: w.nativeRevoker, MemberRevoker: memberRevoker,
 		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
 		SecurityAlertTTL: w.custSettings.SecurityAlertTTLOrDefault(),
 		NegCache:         w.infra.negCache, Security: w.security,

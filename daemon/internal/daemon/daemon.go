@@ -79,11 +79,23 @@ type Config struct {
 	// delegations and executions, and exits the reconnect loop when closed (used when
 	// a native owner session logs out or is revoked).
 	AuthStopSignal <-chan struct{}
+	// Project optionally supplies a pre-opened, private-boundary-verified local
+	// project root held open across standby and reconnect cycles by the caller.
+	// When non-nil, Run reuses Project without closing it on exit.
+	Project *Project
+}
+
+// Project holds an opened and private-boundary-verified local project root
+// handle shared across daemon standby and connected lifecycles.
+type Project struct {
+	files   *filesystem.Files
+	workDir string
 }
 
 // Daemon supervises in-memory terminal executions for one daemon boot.
 type Daemon struct {
 	files      *filesystem.Files
+	ownsFiles  bool
 	cfg        Config
 	log        *slog.Logger
 	mgr        *execution.Manager
@@ -94,6 +106,52 @@ type Daemon struct {
 	mu       sync.Mutex
 	startSeq int64
 	conn     upstream.Conn
+}
+
+// OpenProject opens fileRoot, validates private directory boundaries, and
+// resolves the canonical working directory before local readiness or update
+// health receipts are emitted. Callers must call Close when exiting.
+func OpenProject(fileRoot, stateDir, workDir, profilePath string, privateDirs ...string) (*Project, error) {
+	if fileRoot == "" {
+		return nil, errors.New("daemon: no project root configured")
+	}
+	if workDir != "" {
+		path, err := filesystem.WorkingDirectory(workDir)
+		if err != nil {
+			return nil, fmt.Errorf("daemon: open working directory: %w", err)
+		}
+		workDir = path
+	}
+	files, err := filesystem.Open(fileRoot, stateDir, workDir, profilePath, privateDirs...)
+	if err != nil {
+		return nil, fmt.Errorf("daemon: open project root: %w", err)
+	}
+	base, err := files.Base()
+	if err != nil {
+		return nil, errors.Join(err, files.Close())
+	}
+	return &Project{
+		files:   files,
+		workDir: base,
+	}, nil
+}
+
+// WorkDir returns the verified canonical working directory inside the project root.
+func (p *Project) WorkDir() string {
+	if p == nil {
+		return ""
+	}
+	return p.workDir
+}
+
+// Close releases the pinned project root handle.
+func (p *Project) Close() error {
+	if p == nil || p.files == nil {
+		return nil
+	}
+	err := p.files.Close()
+	p.files = nil
+	return err
 }
 
 // New returns a Daemon for cfg.
@@ -138,10 +196,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 		},
 	})
 	defer func() {
-		if d.files != nil {
+		if d.ownsFiles && d.files != nil {
 			_ = d.files.Close()
-			d.files = nil
 		}
+		d.files = nil
+		d.ownsFiles = false
 	}()
 	defer d.mgr.Close(ctx)
 	defer d.acpMgr.CloseAll()
@@ -211,26 +270,26 @@ func (d *Daemon) sendFinalEvent(ctx context.Context, ev upstream.Event) {
 }
 
 func (d *Daemon) openProject() error {
-	if d.cfg.FileRoot == "" {
-		return errors.New("daemon: no project root configured")
-	}
-	if d.cfg.WorkDir != "" {
-		path, err := filesystem.WorkingDirectory(d.cfg.WorkDir)
-		if err != nil {
-			return fmt.Errorf("daemon: open working directory: %w", err)
+	if d.cfg.Project != nil {
+		if d.cfg.Project.files == nil {
+			return errors.New("daemon: project root handle is closed")
 		}
-		d.cfg.WorkDir = path
+		base, err := d.cfg.Project.files.Base()
+		if err != nil {
+			return fmt.Errorf("daemon: verify pre-opened project root: %w", err)
+		}
+		d.cfg.WorkDir = base
+		d.files = d.cfg.Project.files
+		d.ownsFiles = false
+		return nil
 	}
-	files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.PrivateDirs...)
+	proj, err := OpenProject(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.PrivateDirs...)
 	if err != nil {
-		return fmt.Errorf("daemon: open project root: %w", err)
+		return err
 	}
-	base, err := files.Base()
-	if err != nil {
-		return errors.Join(err, files.Close())
-	}
-	d.cfg.WorkDir = base
-	d.files = files
+	d.cfg.WorkDir = proj.workDir
+	d.files = proj.files
+	d.ownsFiles = true
 	return nil
 }
 

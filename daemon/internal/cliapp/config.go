@@ -13,9 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
-	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 const (
@@ -48,19 +46,25 @@ type config struct {
 	server                                     string
 	apiServer                                  string
 	workspaceID                                string
-	token                                      string
+	tenantID                                   string
+	ownerScope                                 string
 	stateDir                                   string
 	savedRegistration                          bool
-	disableOwnerHost                           bool
 }
 
-// A pipe is an explicit one-shot handoff, including after a verified upgrade.
-// No failure while reading it may fall back to a different saved credential.
+// startupConfig loads non-secret daemon configuration from either explicit
+// local flags or the verified saved registration. Static machine credentials
+// via MEMOHD_TOKEN or stdin pipes are strictly rejected.
 func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, bool, error) {
-	info, err := stdin.Stat()
-	if launcher == "" || (err == nil && info.Mode()&os.ModeNamedPipe != 0) {
-		cfg, loadErr := loadConfig(args, stdin, stderr, lookupEnv)
-		return cfg, true, loadErr
+	if _, present := lookupEnv(tokenEnv); present {
+		return config{}, false, clikit.ConfigWithHint(tokenEnv+" must not be set", startupHint)
+	}
+	if isPipeStdin(stdin) {
+		return config{}, false, clikit.ConfigWithHint("static machine credentials on stdin are no longer supported", startupHint)
+	}
+	if launcher == "" {
+		cfg, loadErr := daemonSettings(args, stderr, lookupEnv)
+		return cfg, false, loadErr
 	}
 	if !clientcmd.PersonalAccount() {
 		return config{}, false, clikit.Configf("run the paired machine from your unelevated user account")
@@ -72,18 +76,6 @@ func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Wri
 	defer cancel()
 	cfg, err := savedConfigForLauncher(ctx, launcher, args, stderr)
 	return cfg, false, err
-}
-
-// Only non-secret settings come from flags, the environment or a profile.
-func loadConfig(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, error) {
-	cfg, err := daemonSettings(args, stderr, lookupEnv)
-	if err != nil {
-		return config{}, err
-	}
-	if cfg.token, err = readCredential(stdin); err != nil {
-		return config{}, err
-	}
-	return cfg, nil
 }
 
 func daemonSettings(args []string, stderr io.Writer, lookupEnv func(string) (string, bool)) (config, error) {
@@ -132,7 +124,21 @@ func daemonSettings(args []string, stderr io.Writer, lookupEnv func(string) (str
 		}
 		cfg.stateDir = filepath.Join(configDir, appName)
 	}
+	fillDaemonSettingDefaults(&cfg)
 	return cfg, nil
+}
+
+func fillDaemonSettingDefaults(cfg *config) {
+	if cfg.serviceDir == "" {
+		if serviceDir, dirErr := defaultServiceDir(); dirErr == nil {
+			cfg.serviceDir = serviceDir
+		} else {
+			cfg.serviceDir = filepath.Dir(cfg.stateDir)
+		}
+	}
+	if cfg.apiServer == "" {
+		cfg.apiServer = cfg.server
+	}
 }
 
 // A saved credential is never selected by profile contents. Explicit service
@@ -172,11 +178,10 @@ func savedConfigForLauncher(ctx context.Context, launcher string, args []string,
 		}
 		cfg.stateDir = stateDir
 	}
-	cfg.token, err = loadRegisteredToken(ctx, serviceDir, cfg.server, cfg.workspaceID, cfg.fileRoot)
-	if err != nil {
-		return config{}, err
-	}
+	_ = ctx
 	cfg.apiServer = r.Server
+	cfg.tenantID = r.TenantID
+	cfg.ownerScope = r.OwnerScope
 	cfg.serviceDir = serviceDir
 	cfg.savedRegistration = true
 	return cfg, nil
@@ -215,19 +220,17 @@ func buildRegisteredConfig(ctx context.Context, launcher string, r registration)
 	if err != nil {
 		return config{}, clikit.Configf("cannot locate the daemon state directory")
 	}
-	token, err := loadRegisteredToken(ctx, serviceDir, origin, r.Workspace, r.Workdir)
-	if err != nil {
-		return config{}, err
-	}
+	_ = ctx
 	return config{
 		server:            origin,
 		apiServer:         r.Server,
 		workspaceID:       r.Workspace,
+		tenantID:          r.TenantID,
+		ownerScope:        r.OwnerScope,
 		workdir:           r.Workdir,
 		fileRoot:          r.Workdir,
 		stateDir:          stateDir,
 		serviceDir:        serviceDir,
-		token:             token,
 		savedRegistration: true,
 	}, nil
 }
@@ -308,71 +311,26 @@ func sameDirectory(a, b string) bool {
 	return errA == nil && errB == nil && infoA.IsDir() && infoB.IsDir() && os.SameFile(infoA, infoB)
 }
 
-func loadSavedCredential(ctx context.Context, origin, workspaceID, fileRoot string) (string, error) {
-	if err := requireFileRoot(fileRoot); err != nil {
-		return "", err
-	}
-	target, err := vault.NewTarget(origin, workspaceID)
-	if err != nil {
-		return "", clikit.Configf("set --workspace to the paired workspace ID")
-	}
-	if err = filesystem.CheckCredentialBoundary(fileRoot); err != nil {
-		return "", clikit.Configf("cannot safely exclude machine credentials from file access")
-	}
-	token, err := target.Load(ctx)
-	if err != nil {
-		var fallback error
-		if errors.Is(err, vault.ErrNotFound) {
-			fallback = clikit.ConfigWithHint("machine is not paired with this workspace and connector", startupHint)
-		} else {
-			fallback = clikit.ConfigWithHint("cannot load the saved machine credential", startupHint)
-		}
-		return "", credentialLoadError(err, "", nil, fallback)
-	}
-	return token, nil
-}
-
-func loadRegisteredToken(ctx context.Context, serviceDir, origin, workspaceID, fileRoot string) (string, error) {
-	summary, found, err := ownerauth.ReadStateSummary(serviceDir)
-	if err != nil {
-		return "", clikit.Configf("cannot read owner auth state: %v", err)
-	}
-	if found && summary.LinkMigrated {
-		return "", nil
-	}
-	return loadSavedCredential(ctx, origin, workspaceID, fileRoot)
-}
-
-func readCredential(stdin *os.File) (string, error) {
-	token, err := readTokenPipe(stdin, startupHint)
-	if err != nil {
-		return "", err
-	}
-	if !vault.Valid(token) {
-		return "", clikit.ConfigWithHint("invalid machine credential", startupHint)
-	}
-	return token, nil
-}
-
-// Require EOF before serving commands. Never prompt on a terminal or accept
+// readTokenPipe reads a single bounded one-time enrollment code (mc_enr_*) from
+// a pipe. Require EOF before continuing. Never prompt on a terminal or accept
 // a redirected file that a command running as the same user could reopen.
-func readTokenPipe(stdin *os.File, hint string) (string, error) {
+func readTokenPipe(stdin *os.File) (string, error) {
 	info, err := stdin.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return "", clikit.ConfigWithHint("standard input must be a pipe", hint)
+		return "", clikit.ConfigWithHint("standard input must be a pipe", setupHint)
 	}
 	// Allow one optional LF or CRLF and read one more byte to detect overflow.
 	raw, err := io.ReadAll(io.LimitReader(stdin, maxCredentialBytes+3))
 	closeErr := stdin.Close()
 	if err != nil || closeErr != nil {
-		return "", clikit.ConfigWithHint("cannot read the credential", hint)
+		return "", clikit.ConfigWithHint("cannot read the credential", setupHint)
 	}
 	token := string(raw)
 	if line, ok := strings.CutSuffix(token, "\n"); ok {
 		token = strings.TrimSuffix(line, "\r")
 	}
 	if len(token) > maxCredentialBytes {
-		return "", clikit.ConfigWithHint("credential is too long", hint)
+		return "", clikit.ConfigWithHint("credential is too long", setupHint)
 	}
 	return token, nil
 }

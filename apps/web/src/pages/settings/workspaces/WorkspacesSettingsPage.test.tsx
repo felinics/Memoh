@@ -336,10 +336,12 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     expect(document.body.innerHTML).not.toContain('mc_enr_')
 
     // Advance timer so GetConnectStatus poll observes REDEEMED -> transitions to Connecting view.
+    // REDEEMED must NOT report connected while the registered workspace is still OFFLINE.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_100)
     })
     expect(document.body.textContent).toContain(m.workspaces_connectConnecting())
+    expect(document.body.textContent).not.toContain(m.workspaces_connectSuccess())
     expect(document.body.textContent).toContain('Lab Studio')
 
     // Advance timer so getWorkspace poll observes ONLINE -> confirms Workspace connected and refreshes list.
@@ -375,5 +377,54 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     })
     expect(formatLocalizedApiError(apiError, 'Request failed', { m }).message).not.toContain(VALID_TOKEN)
     expect(formatLocalizedApiError(new UserFacingError(`raw ${VALID_TOKEN}`), 'Safe fallback', { m }).message).toBe('Safe fallback')
+  })
+
+  it('localizes session-only enrollment guidance and upgrade/binding error messages across all three locales', async () => {
+    await Promise.all([preloadLocale('en'), preloadLocale('zh'), preloadLocale('ja')])
+
+    const makeApiErr = (code: string) =>
+      new MemohApiError({
+        code,
+        kind: 'failed_precondition',
+        status: 412,
+        message: 'raw backend message',
+        retryable: false,
+        retryAfterMs: null,
+        requestId: 'req_2',
+        traceId: null,
+        fieldViolations: [],
+        metadata: {},
+        cause: null,
+      })
+
+    const en = getMessages('en')
+    expect(en.workspaces_connectConnecting()).toContain('Workspace registered')
+    expect(en.workspaces_disableDescription()).toContain('native session bindings')
+    expect(en.workspaces_deleteDescription()).toContain('native session binding')
+    expect(en.errors_workspace_credential_required()).not.toContain('machine credential')
+    expect(en.errors_workspace_credential_revoked()).not.toContain('machine credential')
+
+    for (const locale of ['zh', 'ja'] as const) {
+      const localized = getMessages(locale)
+      expect(localized.workspaces_connectConnecting()).not.toBe(en.workspaces_connectConnecting())
+      expect(localized.workspaces_disableDescription()).not.toBe(en.workspaces_disableDescription())
+      expect(localized.workspaces_deleteDescription()).not.toBe(en.workspaces_deleteDescription())
+      expect(localized.errors_workspace_client_upgrade_required()).not.toBe(
+        en.errors_workspace_client_upgrade_required(),
+      )
+    }
+
+    for (const locale of ['en', 'zh', 'ja'] as const) {
+      const m = getMessages(locale)
+      expect(
+        formatLocalizedApiError(makeApiErr('workspace.client_upgrade_required'), 'fallback', { m }).message,
+      ).toBe(m.errors_workspace_client_upgrade_required())
+      expect(
+        formatLocalizedApiError(makeApiErr('workspace.credential_required'), 'fallback', { m }).message,
+      ).toBe(m.errors_workspace_credential_required())
+      expect(
+        formatLocalizedApiError(makeApiErr('workspace.credential_revoked'), 'fallback', { m }).message,
+      ).toBe(m.errors_workspace_credential_revoked())
+    }
   })
 })

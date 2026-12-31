@@ -8,6 +8,8 @@ import (
 const (
 	// CodeDaemonUnavailable indicates the local daemon IPC endpoint is unreachable.
 	CodeDaemonUnavailable ErrorCode = "daemon_unavailable"
+	// CodeDaemonUpgradeRequired indicates the local daemon does not support the current owner IPC schema and must be upgraded or restarted.
+	CodeDaemonUpgradeRequired ErrorCode = "daemon_upgrade_required"
 	// CodeSignedOut indicates no active owner session is signed in.
 	CodeSignedOut ErrorCode = "signed_out"
 	// CodeExpired indicates the active owner session has expired.
@@ -37,6 +39,8 @@ const (
 var (
 	// ErrDaemonUnavailable reports that the local daemon IPC endpoint is not running or unreachable.
 	ErrDaemonUnavailable = errors.New("owneripc: daemon unavailable")
+	// ErrDaemonUpgradeRequired reports that the local daemon must be upgraded or restarted to match the CLI IPC contract.
+	ErrDaemonUpgradeRequired = errors.New("owneripc: daemon upgrade or restart required")
 	// ErrSignedOut reports that the daemon has no signed-in owner session.
 	ErrSignedOut = errors.New("owneripc: signed out")
 	// ErrExpired reports that the daemon owner session has expired.
@@ -121,6 +125,7 @@ func (e *ProtocolError) Unwrap() error {
 func codeSpecs() []codeSpec {
 	return []codeSpec{
 		{CodeDaemonUnavailable, ErrDaemonUnavailable, "daemon is unavailable"},
+		{CodeDaemonUpgradeRequired, ErrDaemonUpgradeRequired, "local daemon must be upgraded or restarted"},
 		{CodeSignedOut, ErrSignedOut, "owner session is signed out"},
 		{CodeExpired, ErrExpired, "owner session has expired"},
 		{CodeRevoked, ErrRevoked, "owner session has been revoked"},

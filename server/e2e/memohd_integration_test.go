@@ -24,9 +24,11 @@ import (
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
@@ -34,32 +36,31 @@ import (
 
 const (
 	memohdTimeout = 30 * time.Second
-	// memohdExitNoPerm is the exit status for a refused credential.
-	memohdExitNoPerm = 77
 	// memohdExitConfig is the exit status for an unavailable state directory.
 	memohdExitConfig = 78
 )
 
-// memohdFixture is a server with one Workspace and its credential.
+// memohdFixture pairs one registration with an isolated owner home.
 type memohdFixture struct {
 	browser     harness.Browser
 	app         *harness.OSSApp
 	pg          *pgx.Conn
 	workspaces  workspacev1connect.WorkspaceServiceClient
-	credentials workspacev1connect.MachineCredentialServiceClient
 	processes   workspacev1connect.ProcessControlServiceClient
 	executions  workspacev1connect.ExecutionServiceClient
 	asOwner     func() context.Context
 	tenant      string
 	actorID     uuid.UUID
 	workspaceID string
-	credential  *workspacev1.IssueWorkspaceCredentialResponse
+	binding     workspacedevice.Binding
+	home        string
 	bin         string
 	stateDir    string
 }
 
 // workspaceTestProcess tracks a locally built server or daemon.
 type workspaceTestProcess struct {
+	owner  *owneripc.Client
 	cmd    *exec.Cmd
 	stderr *lockedBuffer
 	done   chan struct{}
@@ -108,7 +109,7 @@ func TestMemohdRunsACommandForTheServer(t *testing.T) {
 	if code := daemon.stop(t); code != 0 {
 		t.Fatalf("exit status after SIGTERM = %d, want 0\n%s", code, daemon.stderr)
 	}
-	if strings.Contains(daemon.stderr.String(), f.credential.GetToken()) {
+	if containsNativeSecret(daemon.stderr.String()) {
 		t.Fatal("memohd logged its credential")
 	}
 }
@@ -152,7 +153,7 @@ func TestMemohdRefusesToAdoptAnUnrelatedDirectory(t *testing.T) {
 	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	proc := f.start(t)
+	proc := f.startRawAtWithHome(t, t.TempDir(), f.app.Public.URL, "--file-root", t.TempDir())
 	if code := proc.wait(t); code != memohdExitConfig || !strings.Contains(proc.stderr.String(), "--state-dir") {
 		t.Fatalf("unexpected exit %d or missing configuration hint: %s", code, proc.stderr)
 	}
@@ -243,15 +244,17 @@ func TestMemohdKillsACommandOnRequest(t *testing.T) {
 	}
 }
 
-func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
+func TestMemohdReturnsToStandbyWhenBindingIsRevoked(t *testing.T) {
 	f := newMemohdFixture(t)
 	daemon := f.start(t)
 	pid, executionID := f.startLoop(t, daemon)
 
-	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
-	if code := daemon.wait(t); code != memohdExitNoPerm {
-		t.Fatalf("exit status after revocation = %d, want %d", code, memohdExitNoPerm)
+	previous := f.binding
+	f.binding.Revoke(t, f.browser, f.tenant)
+	workspacedevice.Standby(t, daemon.owner)
+	status, err := daemon.owner.Status(t.Context(), owneripc.StatusRequest{})
+	if err != nil || status.Mode != owneripc.ModeActive || status.LinkBound {
+		t.Fatal("binding revocation affected owner session", err)
 	}
 	waitFor(t, "the command to end", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
 	// Local termination is not a confirmed exit on the server.
@@ -262,58 +265,55 @@ func TestMemohdStopsWhenItsCredentialIsRevoked(t *testing.T) {
 	_, err = f.processes.ReadOutput(f.asOwner(), &workspacev1.ReadOutputRequest{WorkspaceId: f.workspaceID, ExecutionId: executionID, MaxBytes: 1})
 	rpckittest.RequireCode(t, err, connect.CodeFailedPrecondition, workspacepub.CodeAccessRevoked)
 
-	// Reuse the revoked original credential as the pre-rotation credential.
-	previous := *f
+	// Neither a stale confirmation nor a different workspace may change local identity.
 	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "other"})
 	otherID := harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: otherID})
-	other := *f
-	other.credential = harness.Must(t, issued, err)
-	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: other.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
-
-	issued, err = f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
-	f.credential = harness.Must(t, issued, err)
-	replacement := f.start(t)
-	pid, _ = f.startLoop(t, replacement)
-	if code := replacement.stop(t); code != 0 {
-		t.Fatalf("stop replacement memohd: status %d", code)
-	}
-	waitFor(t, "daemon shutdown to terminate the replacement PTY", func() bool {
-		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
-	})
+	other, _ := workspacedevice.LinkTicket(t, f.browser, f.tenant, otherID)
 
 	identityPath := filepath.Join(f.stateDir, "identity.json")
 	identityBefore, err := os.ReadFile(identityPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireRefused := func(name string, client *memohdFixture, origin string) {
+	requireRefused := func(name string, binding workspacedevice.Binding, origin string) {
 		t.Helper()
-		if code := client.startAt(t, origin).wait(t); code != memohdExitNoPerm {
-			t.Fatalf("%s: exit status = %d, want %d", name, code, memohdExitNoPerm)
+		s, e := daemon.owner.Status(t.Context(), owneripc.StatusRequest{})
+		if e != nil || s.Mode != owneripc.ModeActive || s.LinkBound {
+			t.Fatal("expected signed-in standby", e)
 		}
+		if _, e = daemon.owner.BindLink(t.Context(), owneripc.LinkBindingRequest{
+			WorkspaceID: binding.WorkspaceID, CredentialID: binding.CredentialID, LinkTenantID: f.tenant,
+			APIBase: origin, ConnectorBase: origin, ExpectedRevision: s.Revision,
+		}); e == nil {
+			t.Fatalf("%s: invalid binding accepted", name)
+		}
+		workspacedevice.Standby(t, daemon.owner)
 		if data, readErr := os.ReadFile(identityPath); readErr != nil || !bytes.Equal(identityBefore, data) {
 			t.Fatalf("%s: identity.json changed or missing: %v", name, readErr)
 		}
 	}
 
-	requireRefused("other Workspace", &other, f.app.Public.URL)
-	requireRefused("before rotation", &previous, f.app.Public.URL)
-
-	revoked, err = f.credentials.RevokeWorkspaceCredential(f.asOwner(), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
+	requireRefused("other Workspace", other, f.app.Public.URL)
+	requireRefused("before rotation", previous, f.app.Public.URL)
 	otherOrigin := httptest.NewServer(f.app.Public.Config.Handler)
 	t.Cleanup(otherOrigin.Close)
-	requireRefused("original origin", f, f.app.Public.URL)
-	requireRefused("another origin", f, otherOrigin.URL)
+	requireRefused("another origin", previous, otherOrigin.URL)
+	f.binding = workspacedevice.Connect(t, daemon.owner, f.browser, f.tenant, f.workspaceID, f.app.Public.URL, previous)
+	if f.binding == previous {
+		t.Fatal("revoked binding reused")
+	}
+	pid, _ = f.startLoop(t, daemon)
+	if code := daemon.stop(t); code != 0 {
+		t.Fatalf("stop rebound daemon: %d", code)
+	}
+	waitFor(t, "daemon shutdown to terminate the replacement PTY", func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
 }
 
 func TestMemohdRefusesAStateDirectoryInUse(t *testing.T) {
 	f := newMemohdFixture(t)
 	first := f.start(t)
 	f.runToEnd(t, first, "echo hi")
-	second := f.start(t)
+	second := f.startRawAtWithHome(t, t.TempDir(), f.app.Public.URL, "--file-root", t.TempDir())
 	if code := second.wait(t); code != memohdExitConfig || !strings.Contains(second.stderr.String(), "in use") {
 		t.Fatalf("second daemon: exit status %d, want %d and the reason\n%s", code, memohdExitConfig, second.stderr)
 	}
@@ -335,7 +335,7 @@ exec /usr/bin/env`)
 	env := normalizePTY(out.data)
 	if out.sawGap || !out.eof || terminal.GetOutcome().GetOutputMayBeIncomplete() ||
 		!strings.Contains(env, "ID="+terminal.GetExecutionId()+"\n") ||
-		!strings.Contains(env, "HOME=") || strings.Contains(env, f.credential.GetToken()) || strings.Contains(env, "wt_") {
+		!strings.Contains(env, "HOME=") || containsNativeSecret(env) || strings.Contains(env, "wt_") {
 		t.Fatal("the command's environment is incomplete, missed execution ID, or contains the credential")
 	}
 	for line := range strings.Lines(env) {
@@ -359,23 +359,29 @@ func newMemohdFixture(t *testing.T, options ...harness.OSSAppOption) *memohdFixt
 	}
 	rpc := rpckit.NewClient(browser.Client, app.Public.URL)
 	f := &memohdFixture{
-		app:         app,
-		pg:          app.Stack.DB.OpenSuperuser(t),
-		tenant:      tenant,
-		browser:     browser,
-		actorID:     user.UUID(),
-		workspaces:  workspacev1connect.NewWorkspaceServiceClient(rpc),
-		credentials: workspacev1connect.NewMachineCredentialServiceClient(rpc),
-		processes:   workspacev1connect.NewProcessControlServiceClient(rpc),
-		executions:  workspacev1connect.NewExecutionServiceClient(rpc),
-		asOwner:     func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
-		bin:         buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
+		app:        app,
+		pg:         app.Stack.DB.OpenSuperuser(t),
+		tenant:     tenant,
+		browser:    browser,
+		actorID:    user.UUID(),
+		workspaces: workspacev1connect.NewWorkspaceServiceClient(rpc),
+		processes:  workspacev1connect.NewProcessControlServiceClient(rpc),
+		executions: workspacev1connect.NewExecutionServiceClient(rpc),
+		asOwner:    func() context.Context { return harness.BrowserTenantContext(t.Context(), browser, tenant) },
+		bin:        buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
 	}
 	created, err := f.workspaces.RegisterMachine(f.asOwner(), &workspacev1.RegisterMachineRequest{Name: "laptop", OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
 	f.workspaceID = harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID})
-	f.credential = harness.Must(t, issued, err)
 	return f
+}
+
+func containsNativeSecret(s string) bool {
+	for _, prefix := range []string{iampub.NativeRootGrantTokenPrefix, iampub.NativeAPITicketTokenPrefix, iampub.NativeConnectorTicketTokenPrefix, iampub.NativeLinkTicketTokenPrefix, "mc_wk_"} {
+		if strings.Contains(s, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *memohdFixture) requireNoSpawnTask(t *testing.T) {
@@ -388,7 +394,9 @@ func (f *memohdFixture) requireNoSpawnTask(t *testing.T) {
 
 func buildWorkspaceBinary(t *testing.T, pkg string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), filepath.Base(pkg))
+	// A trusted executable named memoh is an installation and requires
+	// the account's real HOME. Exercise direct mode in a private test home.
+	bin := filepath.Join(workspacedevice.PrivateDir(t, t.TempDir()), filepath.Base(pkg)+"-test")
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, pkg) //nolint:gosec // G204: the test builds the binary into its own directory.
 	cmd.Dir = filepath.Join("..", "..")
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -405,7 +413,10 @@ func (f *memohdFixture) start(t *testing.T) *workspaceTestProcess {
 
 func (f *memohdFixture) startAt(t *testing.T, server string, options ...string) *workspaceTestProcess {
 	t.Helper()
-	return f.startAtWithHome(t, t.TempDir(), server, options...)
+	if f.home == "" {
+		f.home = t.TempDir()
+	}
+	return f.startAtWithHome(t, f.home, server, options...)
 }
 
 func (f *memohdFixture) startAtWithHome(t *testing.T, home, server string, options ...string) *workspaceTestProcess {
@@ -418,16 +429,18 @@ func (f *memohdFixture) startAtWithHome(t *testing.T, home, server string, optio
 		}
 		args = append(args, "--file-root", root)
 	}
-	return f.startRawAtWithHome(t, home, server, args...)
+	p := f.startRawAtWithHome(t, home, server, args...)
+	p.owner = workspacedevice.Owner(t, home, p.cmd.Process.Pid)
+	f.binding = workspacedevice.Connect(t, p.owner, f.browser, f.tenant, f.workspaceID, server, f.binding)
+	return p
 }
 
 func (f *memohdFixture) startRawAtWithHome(t *testing.T, home, server string, options ...string) *workspaceTestProcess {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), f.bin, "daemon", "run") //nolint:gosec // G204: the test runs the binary it built.
 	cmd.Args = append(cmd.Args, options...)
-	cmd.Stdin = strings.NewReader(f.credential.GetToken())
 	cmd.Env = []string{
-		"PATH=/usr/bin:/bin", "HOME=" + home,
+		"PATH=/usr/bin:/bin", "HOME=" + workspacedevice.PrivateDir(t, home),
 		"MEMOHD_SERVER=" + server, "MEMOHD_WORKSPACE=" + f.workspaceID, "MEMOHD_STATE_DIR=" + f.stateDir,
 	}
 	return startWorkspaceBinary(t, cmd)

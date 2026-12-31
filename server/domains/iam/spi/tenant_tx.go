@@ -15,6 +15,12 @@ import (
 // error rolls back the membership removal.
 type MemberRemovalHook func(ctx context.Context, tx db.Tx, tenantID iampub.TenantID, userID iampub.UserID) error
 
+// MemberAccessRevocationHook revokes a member's bindings under the tenant lock.
+// sharedOnly is false on removal and true on loss of workspace management permission.
+// Reuse tx without external I/O. An error aborts the transaction; the returned
+// notification runs only after the transaction commits.
+type MemberAccessRevocationHook func(ctx context.Context, tx db.Tx, tenantID iampub.TenantID, userID iampub.UserID, sharedOnly bool) (PostCommitFunc, error)
+
 // MembershipGuard checks live role permissions in the caller's tenant transaction.
 // Both checks require a visible tenant, an active member and a nonempty permission.
 // Callers must enforce credential scopes separately.

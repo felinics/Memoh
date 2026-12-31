@@ -48,6 +48,7 @@ type api struct {
 // workspaceFixture is a Workspace with an active credential.
 type workspaceFixture struct {
 	domain.WorkspaceInfo
+	device       approvedDevice
 	credentialID domain.CredentialID
 	token        string
 }
@@ -89,6 +90,7 @@ type fakeDaemon struct {
 }
 
 type fixture struct {
+	devices     *nativeDevices
 	memberID    uuid.UUID
 	db          *dbtest.TestDatabase
 	redis       *redis.Client
@@ -236,17 +238,18 @@ func newFixture(t *testing.T) fixture {
 	if f.keyring, err = crypto.NewKeyringFromSecret("test", "0123456789abcdef0123456789abcdef", nil); err != nil {
 		t.Fatalf("NewKeyring: %v", err)
 	}
+	f.devices = newDevices(t, database, pools.App, f.tenants)
 	f.svc = f.buildAPI()
 	return f
 }
 
 func (f fixture) buildAPI() api {
 	base := shared.New(shared.Deps{
-		Members: f.tenants, TenantTx: f.pools.App, Store: f.store,
+		Members: f.tenants, TenantTx: f.pools.App, Store: f.store, NativeSessions: f.devices,
 		Now: func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
 	})
 	credentials := credential.New(credential.Dependencies{
-		Base: base, GlobalRead: f.pools.App, Tenants: f.tenants, Connections: f.closed, Events: f.events, Environment: iampub.EnvTest,
+		Base: base, GlobalTx: f.pools.App, Connections: f.closed, Events: f.events, Environment: iampub.EnvTest,
 	})
 	resources := registry.New(registry.Dependencies{Base: base, Credentials: credentials, Executions: f.termAdapter})
 	return api{
@@ -283,7 +286,7 @@ func (f fixture) terminalRecord(t *testing.T, tenantID uuid.UUID, workspaceID pu
 func (f fixture) createWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFixture {
 	t.Helper()
 	w := f.registerWorkspace(t, tenantID)
-	connSvc := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
+	connSvc := connection.New(f.svc.processService.Base, f.events)
 	boot, err := connSvc.Allocate(t.Context(), connection.AllocateInput{TenantID: tenantID, WorkspaceID: w.ID, CredentialID: w.credentialID, InstanceID: "first"})
 	if err != nil {
 		t.Fatal(err)
@@ -305,12 +308,10 @@ func (f fixture) registerWorkspace(t *testing.T, tenantID uuid.UUID) workspaceFi
 	if err != nil {
 		t.Fatalf("RegisterMachine: %v", err)
 	}
-	issued, err := f.svc.IssueCredential(tenantMember(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
-	if err != nil {
-		t.Fatalf("IssueCredential: %v", err)
-	}
-	f.daemon.credentials[w.ID] = issued.Credential.ID
-	return workspaceFixture{WorkspaceInfo: w, credentialID: issued.Credential.ID, token: issued.Token}
+	bound := f.devices.bind(t, f.svc.credentialService, f.devices.approve(t, tenantID, uuid.NewV7()), w.ID)
+	f.daemon.credentials[w.ID] = bound.credentialID
+	bound.WorkspaceInfo = w
+	return bound
 }
 
 func (f fixture) launchExecution(t *testing.T, tenantID uuid.UUID, workspaceID public.WorkspaceID, executionID domain.ExecutionID) domain.Execution {

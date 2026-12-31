@@ -1,20 +1,31 @@
 package vault
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
-
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-func TestPairingBindsWorkspaceAndConnector(t *testing.T) {
+func TestLegacyTargetKeyBindsWorkspaceAndConnector(t *testing.T) {
 	t.Parallel()
 	const origin = "https://connector.example"
 	const id = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
-	first, err := NewTarget(origin, id)
+	first, err := legacyTargetKey(origin, id)
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantSum := sha256.Sum256([]byte("memoh.workspace.v1\x00" + origin + "\x00" + id))
+	wantHex := hex.EncodeToString(wantSum[:])
+	if !isHex64(first) || first != wantHex {
+		t.Fatalf("legacyTargetKey = %q, want %q", first, wantHex)
 	}
 	for _, tc := range []struct {
 		server, workspace string
@@ -25,15 +36,17 @@ func TestPairingBindsWorkspaceAndConnector(t *testing.T) {
 		{origin, "usr_01j9bjq7rkf0tbgt3a5c7w2ncd", false},
 		{origin, "wks_00000000000000000000000000", false},
 		{"", id, false},
+		{" https://connector.example", id, false},
+		{"https://connector.example\n", id, false},
 	} {
-		other, e := NewTarget(tc.server, tc.workspace)
+		other, e := legacyTargetKey(tc.server, tc.workspace)
 		if (e == nil) != tc.valid || other == first {
-			t.Error("invalid pairing scope")
+			t.Errorf("legacyTargetKey(%q, %q) = (%q, %v); valid=%t", tc.server, tc.workspace, other, e, tc.valid)
 		}
 	}
 }
 
-func TestInvalidTargetAndTokenRejectedBeforeStorage(t *testing.T) {
+func TestPurgeLegacyTargetRejectsInvalidInputsBeforeStorage(t *testing.T) {
 	// Point storage env vars at an invalid path so any premature filesystem
 	// access surfaces as ErrUnavailable rather than ErrInvalid.
 	t.Setenv("HOME", "relative/home")
@@ -42,77 +55,76 @@ func TestInvalidTargetAndTokenRejectedBeforeStorage(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	validToken, _, _, err := crypto.GenerateStructuredToken("mc_wk_test", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !Valid(validToken) {
-		t.Fatal("rejected valid workspace credential token")
-	}
-
-	enrollmentToken, _, _, err := crypto.GenerateStructuredToken("mc_enr_test", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherKindToken, _, _, err := crypto.GenerateStructuredToken("org_pat", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	oversizedToken, _, _, err := crypto.GenerateStructuredToken("mc_wk_test", maxSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	target, err := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	for _, tc := range []struct {
-		name  string
-		token string
+		name      string
+		origin    string
+		workspace string
 	}{
-		{"empty", ""},
-		{"enrollment-code", enrollmentToken},
-		{"other-token-kind", otherKindToken},
-		{"bad-checksum", "mc_wk_invalid"},
-		{"oversized", oversizedToken},
+		{"empty-origin", "", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"},
+		{"whitespace-origin", " https://connector.example ", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"},
+		{"control-origin", "https://connector.example\x00", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"},
+		{"empty-workspace", "https://connector.example", ""},
+		{"wrong-prefix", "https://connector.example", "usr_01j9bjq7rkf0tbgt3a5c7w2ncd"},
+		{"zero-typeid", "https://connector.example", "wks_00000000000000000000000000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if Valid(tc.token) {
-				t.Fatalf("Valid accepted %s token", tc.name)
-			}
-			if storeErr := target.Store(ctx, tc.token); !errors.Is(storeErr, ErrInvalid) {
-				t.Fatalf("Store(%s) = %v; want ErrInvalid", tc.name, storeErr)
+			res, err := PurgeLegacyTarget(ctx, tc.origin, tc.workspace)
+			if res.Removed || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("PurgeLegacyTarget(%s) = (%+v, %v); want (false, ErrInvalid)", tc.name, res, err)
 			}
 		})
 	}
+}
 
-	var emptyTarget Target
-	if storeErr := emptyTarget.Store(ctx, validToken); !errors.Is(storeErr, ErrInvalid) {
-		t.Fatalf("empty Target.Store = %v; want ErrInvalid", storeErr)
+// TestVaultSourceContainsNoSecretReadWriteAPIs verifies structurally that the
+// vault package cannot store, load, enumerate, or read static credentials.
+func TestVaultSourceContainsNoSecretReadWriteAPIs(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
 	}
-	if _, loadErr := emptyTarget.Load(ctx); !errors.Is(loadErr, ErrInvalid) {
-		t.Fatalf("empty Target.Load = %v; want ErrInvalid", loadErr)
+	forbiddenTokens := []string{
+		"wincred",
+		"CredReadW",
+		"CredEnumerateW",
+		"CredWrite",
+		"CredentialBlob",
+		"mc_wk_",
+		"io.ReadAll",
+		"os.ReadFile",
+		"os.OpenFile",
 	}
-	if removeErr := emptyTarget.Remove(ctx); !errors.Is(removeErr, ErrInvalid) {
-		t.Fatalf("empty Target.Remove = %v; want ErrInvalid", removeErr)
-	}
-	if removeErr := emptyTarget.RemoveIfUnchanged(ctx, Version{fingerprint: "v"}); !errors.Is(removeErr, ErrInvalid) {
-		t.Fatalf("empty Target.RemoveIfUnchanged = %v; want ErrInvalid", removeErr)
-	}
-	if removeErr := target.RemoveIfUnchanged(ctx, Version{}); !errors.Is(removeErr, ErrInvalid) {
-		t.Fatalf("zero Version Target.RemoveIfUnchanged = %v; want ErrInvalid", removeErr)
-	}
-
-	var emptyInv Inventory
-	if emptyInv.Count() != 0 {
-		t.Fatalf("empty Inventory.Count() = %d; want 0", emptyInv.Count())
-	}
-	if ver, ok := emptyInv.Lookup(target); ok || ver != (Version{}) {
-		t.Fatalf("empty Inventory.Lookup(target) = (%+v, %t); want zero, false", ver, ok)
-	}
-	if ver, ok := emptyInv.Lookup(emptyTarget); ok || ver != (Version{}) {
-		t.Fatalf("empty Inventory.Lookup(empty) = (%+v, %t); want zero, false", ver, ok)
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, parseErr := parser.ParseFile(fset, filepath.Clean(name), nil, 0)
+		if parseErr != nil {
+			t.Fatalf("ParseFile(%s): %v", name, parseErr)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			var text string
+			switch x := n.(type) {
+			case *ast.Ident:
+				text = x.Name
+			case *ast.BasicLit:
+				text = x.Value
+			case *ast.ImportSpec:
+				if x.Path != nil {
+					text = x.Path.Value
+				}
+			default:
+				return true
+			}
+			for _, tok := range forbiddenTokens {
+				if strings.Contains(text, tok) {
+					t.Fatalf("vault production file %s unexpectedly references forbidden symbol %q in %q", name, tok, text)
+				}
+			}
+			return true
+		})
 	}
 }

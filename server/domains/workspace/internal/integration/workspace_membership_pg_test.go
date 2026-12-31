@@ -11,7 +11,6 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -127,8 +126,8 @@ func TestWorkspaceAccessRequiresCurrentMemberAndCredentialScope(t *testing.T) {
 		memberID  uuid.UUID
 	}{{pat, "pat", user}, {key, "key", issuer}} {
 		ctx := authctx.WithContext(t.Context(), tc.principal)
-		_, err := f.svc.GetCredential(ctx, credential.GetCredentialInput{TenantID: tenant, WorkspaceID: a.ID})
-		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+		_, err := f.svc.GetNativeBinding(ctx, tenant, a.ID)
+		_ = apperrtest.RequireCode(t, err, authctx.CodeCustomerOnly)
 		_, err = f.svc.ChangeWorkspace(ctx, a.ID, domain.Rename, "forbidden")
 		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 		f.tenants.removeMember(tenant, tc.memberID)

@@ -14,6 +14,13 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 )
 
+func rejectionCode(ac authctx.AuthContext) string {
+	if ac.Plane == authctx.PlaneMachine {
+		return authctx.CodeCustomerOnly
+	}
+	return authctx.CodeForbidden
+}
+
 func TestCredentialManagementRequiresLoginBeforeLookup(t *testing.T) {
 	t.Parallel()
 	tenant, user, workspace := uuid.NewV7(), uuid.NewV7(), public.NewWorkspaceID()
@@ -32,12 +39,12 @@ func TestCredentialManagementRequiresLoginBeforeLookup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := authctx.WithContext(t.Context(), ac)
-			_, err := svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: workspace})
-			_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-			_, err = svc.GetCredential(ctx, credential.GetCredentialInput{TenantID: tenant, WorkspaceID: workspace})
-			_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-			_, err = svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: tenant, CredentialID: domain.NewCredentialID()})
-			_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
+			_, err := svc.BindNativeSession(ctx, credential.BindNativeSessionInput{TenantID: tenant, WorkspaceID: workspace})
+			_ = apperrtest.RequireCode(t, err, rejectionCode(ac))
+			_, err = svc.GetNativeBinding(ctx, tenant, workspace)
+			_ = apperrtest.RequireCode(t, err, rejectionCode(ac))
+			_, err = svc.RevokeNativeBinding(ctx, tenant, workspace, domain.NewCredentialID())
+			_ = apperrtest.RequireCode(t, err, rejectionCode(ac))
 		})
 	}
 }

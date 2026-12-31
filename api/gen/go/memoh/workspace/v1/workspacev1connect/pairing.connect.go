@@ -33,12 +33,21 @@ const (
 	// WorkspacePairingServiceGetConnectStatusProcedure is the procedure name of the
 	// WorkspacePairingService's GetConnectStatus RPC.
 	WorkspacePairingServiceGetConnectStatusProcedure = "/memoh.workspace.v1.WorkspacePairingService/GetConnectStatus"
-	// WorkspacePairingServiceRedeemConnectTokenProcedure is the procedure name of the
-	// WorkspacePairingService's RedeemConnectToken RPC.
-	WorkspacePairingServiceRedeemConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken"
+	// WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's RedeemWorkspaceEnrollment RPC.
+	WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/RedeemWorkspaceEnrollment"
+	// WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure is the procedure name of the
+	// WorkspacePairingService's GetWorkspaceEnrollmentReceipt RPC.
+	WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure = "/memoh.workspace.v1.WorkspacePairingService/GetWorkspaceEnrollmentReceipt"
 	// WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure is the procedure name of the
 	// WorkspaceNativeBindingService's BindWorkspaceNativeSession RPC.
 	WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure = "/memoh.workspace.v1.WorkspaceNativeBindingService/BindWorkspaceNativeSession"
+	// WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure is the procedure name of the
+	// WorkspaceNativeBindingService's GetWorkspaceNativeBinding RPC.
+	WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure = "/memoh.workspace.v1.WorkspaceNativeBindingService/GetWorkspaceNativeBinding"
+	// WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure is the procedure name of the
+	// WorkspaceNativeBindingService's RevokeWorkspaceNativeBinding RPC.
+	WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure = "/memoh.workspace.v1.WorkspaceNativeBindingService/RevokeWorkspaceNativeBinding"
 )
 
 var (
@@ -57,11 +66,19 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
-	workspacePairingServiceRedeemConnectTokenSpec = sync.OnceValue(func() connect.Spec {
+	workspacePairingServiceRedeemWorkspaceEnrollmentSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("RedeemConnectToken"),
-			Procedure:  WorkspacePairingServiceRedeemConnectTokenProcedure,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("RedeemWorkspaceEnrollment"),
+			Procedure:  WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure,
+		}
+	})
+	workspacePairingServiceGetWorkspaceEnrollmentReceiptSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("GetWorkspaceEnrollmentReceipt"),
+			Procedure:        WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
 )
@@ -73,8 +90,10 @@ type WorkspacePairingServiceClient interface {
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
 	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)
-	// Exchange a single-use enrollment token for a registered workspace and machine credential.
-	RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error)
+	// Consume the token and return only the registration receipt.
+	RedeemWorkspaceEnrollment(context.Context, *v1.RedeemWorkspaceEnrollmentRequest) (*v1.RedeemWorkspaceEnrollmentResponse, error)
+	// Recover a lost receipt after checking current ownership and permissions.
+	GetWorkspaceEnrollmentReceipt(context.Context, *v1.GetWorkspaceEnrollmentReceiptRequest) (*v1.GetWorkspaceEnrollmentReceiptResponse, error)
 }
 
 // NewWorkspacePairingServiceClient constructs a client for the
@@ -91,8 +110,10 @@ type WorkspacePairingServiceHandler interface {
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
 	GetConnectStatus(context.Context, *v1.GetConnectStatusRequest) (*v1.GetConnectStatusResponse, error)
-	// Exchange a single-use enrollment token for a registered workspace and machine credential.
-	RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error)
+	// Consume the token and return only the registration receipt.
+	RedeemWorkspaceEnrollment(context.Context, *v1.RedeemWorkspaceEnrollmentRequest) (*v1.RedeemWorkspaceEnrollmentResponse, error)
+	// Recover a lost receipt after checking current ownership and permissions.
+	GetWorkspaceEnrollmentReceipt(context.Context, *v1.GetWorkspaceEnrollmentReceiptRequest) (*v1.GetWorkspaceEnrollmentReceiptResponse, error)
 }
 
 // RegisterWorkspacePairingServiceHandler registers svc as the
@@ -102,7 +123,8 @@ func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc Workspac
 	server.Register(
 		connect.Method{Spec: workspacePairingServiceCreateConnectTokenSpec(), Handler: adapter.createConnectToken},
 		connect.Method{Spec: workspacePairingServiceGetConnectStatusSpec(), Handler: adapter.getConnectStatus},
-		connect.Method{Spec: workspacePairingServiceRedeemConnectTokenSpec(), Handler: adapter.redeemConnectToken},
+		connect.Method{Spec: workspacePairingServiceRedeemWorkspaceEnrollmentSpec(), Handler: adapter.redeemWorkspaceEnrollment},
+		connect.Method{Spec: workspacePairingServiceGetWorkspaceEnrollmentReceiptSpec(), Handler: adapter.getWorkspaceEnrollmentReceipt},
 	)
 }
 
@@ -117,8 +139,12 @@ func (UnimplementedWorkspacePairingServiceHandler) GetConnectStatus(context.Cont
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.GetConnectStatus is not implemented")
 }
 
-func (UnimplementedWorkspacePairingServiceHandler) RedeemConnectToken(context.Context, *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken is not implemented")
+func (UnimplementedWorkspacePairingServiceHandler) RedeemWorkspaceEnrollment(context.Context, *v1.RedeemWorkspaceEnrollmentRequest) (*v1.RedeemWorkspaceEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) GetWorkspaceEnrollmentReceipt(context.Context, *v1.GetWorkspaceEnrollmentReceiptRequest) (*v1.GetWorkspaceEnrollmentReceiptResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt is not implemented")
 }
 
 type workspacePairingServiceClient struct {
@@ -141,9 +167,17 @@ func (c *workspacePairingServiceClient) GetConnectStatus(ctx context.Context, re
 	return &res, nil
 }
 
-func (c *workspacePairingServiceClient) RedeemConnectToken(ctx context.Context, req *v1.RedeemConnectTokenRequest) (*v1.RedeemConnectTokenResponse, error) {
-	var res v1.RedeemConnectTokenResponse
-	if err := c.client.CallUnary(ctx, workspacePairingServiceRedeemConnectTokenSpec(), req, &res); err != nil {
+func (c *workspacePairingServiceClient) RedeemWorkspaceEnrollment(ctx context.Context, req *v1.RedeemWorkspaceEnrollmentRequest) (*v1.RedeemWorkspaceEnrollmentResponse, error) {
+	var res v1.RedeemWorkspaceEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceRedeemWorkspaceEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) GetWorkspaceEnrollmentReceipt(ctx context.Context, req *v1.GetWorkspaceEnrollmentReceiptRequest) (*v1.GetWorkspaceEnrollmentReceiptResponse, error) {
+	var res v1.GetWorkspaceEnrollmentReceiptResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceGetWorkspaceEnrollmentReceiptSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -177,12 +211,24 @@ func (h workspacePairingServiceHandler) getConnectStatus(ctx context.Context, _ 
 	return stream.Send(res)
 }
 
-func (h workspacePairingServiceHandler) redeemConnectToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RedeemConnectTokenRequest
+func (h workspacePairingServiceHandler) redeemWorkspaceEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RedeemWorkspaceEnrollmentRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.RedeemConnectToken(ctx, &req)
+	res, err := h.svc.RedeemWorkspaceEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) getWorkspaceEnrollmentReceipt(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetWorkspaceEnrollmentReceiptRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetWorkspaceEnrollmentReceipt(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -197,15 +243,32 @@ var (
 			Procedure:  WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure,
 		}
 	})
+	workspaceNativeBindingServiceGetWorkspaceNativeBindingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspaceNativeBindingService").Methods().ByName("GetWorkspaceNativeBinding"),
+			Procedure:        WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	workspaceNativeBindingServiceRevokeWorkspaceNativeBindingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspaceNativeBindingService").Methods().ByName("RevokeWorkspaceNativeBinding"),
+			Procedure:  WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure,
+		}
+	})
 )
 
 // WorkspaceNativeBindingServiceClient is a client for the
 // memoh.workspace.v1.WorkspaceNativeBindingService service.
 type WorkspaceNativeBindingServiceClient interface {
-	// BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
-	// workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
-	// Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+	// Bind the caller's live native session only if the confirmed state still matches.
 	BindWorkspaceNativeSession(context.Context, *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error)
+	// Inspect the current binding and registration even if the workspace is unbound.
+	GetWorkspaceNativeBinding(context.Context, *v1.GetWorkspaceNativeBindingRequest) (*v1.GetWorkspaceNativeBindingResponse, error)
+	// Revoke only the confirmed binding, retaining the workspace and parent session.
+	RevokeWorkspaceNativeBinding(context.Context, *v1.RevokeWorkspaceNativeBindingRequest) (*v1.RevokeWorkspaceNativeBindingResponse, error)
 }
 
 // NewWorkspaceNativeBindingServiceClient constructs a client for the
@@ -218,10 +281,12 @@ func NewWorkspaceNativeBindingServiceClient(client *connect.Client) WorkspaceNat
 // WorkspaceNativeBindingServiceHandler is an implementation of the
 // memoh.workspace.v1.WorkspaceNativeBindingService service.
 type WorkspaceNativeBindingServiceHandler interface {
-	// BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
-	// workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
-	// Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+	// Bind the caller's live native session only if the confirmed state still matches.
 	BindWorkspaceNativeSession(context.Context, *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error)
+	// Inspect the current binding and registration even if the workspace is unbound.
+	GetWorkspaceNativeBinding(context.Context, *v1.GetWorkspaceNativeBindingRequest) (*v1.GetWorkspaceNativeBindingResponse, error)
+	// Revoke only the confirmed binding, retaining the workspace and parent session.
+	RevokeWorkspaceNativeBinding(context.Context, *v1.RevokeWorkspaceNativeBindingRequest) (*v1.RevokeWorkspaceNativeBindingResponse, error)
 }
 
 // RegisterWorkspaceNativeBindingServiceHandler registers svc as the
@@ -230,6 +295,8 @@ func RegisterWorkspaceNativeBindingServiceHandler(server *connect.Server, svc Wo
 	adapter := workspaceNativeBindingServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: workspaceNativeBindingServiceBindWorkspaceNativeSessionSpec(), Handler: adapter.bindWorkspaceNativeSession},
+		connect.Method{Spec: workspaceNativeBindingServiceGetWorkspaceNativeBindingSpec(), Handler: adapter.getWorkspaceNativeBinding},
+		connect.Method{Spec: workspaceNativeBindingServiceRevokeWorkspaceNativeBindingSpec(), Handler: adapter.revokeWorkspaceNativeBinding},
 	)
 }
 
@@ -240,6 +307,14 @@ func (UnimplementedWorkspaceNativeBindingServiceHandler) BindWorkspaceNativeSess
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession is not implemented")
 }
 
+func (UnimplementedWorkspaceNativeBindingServiceHandler) GetWorkspaceNativeBinding(context.Context, *v1.GetWorkspaceNativeBindingRequest) (*v1.GetWorkspaceNativeBindingResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding is not implemented")
+}
+
+func (UnimplementedWorkspaceNativeBindingServiceHandler) RevokeWorkspaceNativeBinding(context.Context, *v1.RevokeWorkspaceNativeBindingRequest) (*v1.RevokeWorkspaceNativeBindingResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding is not implemented")
+}
+
 type workspaceNativeBindingServiceClient struct {
 	client *connect.Client
 }
@@ -247,6 +322,22 @@ type workspaceNativeBindingServiceClient struct {
 func (c *workspaceNativeBindingServiceClient) BindWorkspaceNativeSession(ctx context.Context, req *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error) {
 	var res v1.BindWorkspaceNativeSessionResponse
 	if err := c.client.CallUnary(ctx, workspaceNativeBindingServiceBindWorkspaceNativeSessionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceNativeBindingServiceClient) GetWorkspaceNativeBinding(ctx context.Context, req *v1.GetWorkspaceNativeBindingRequest) (*v1.GetWorkspaceNativeBindingResponse, error) {
+	var res v1.GetWorkspaceNativeBindingResponse
+	if err := c.client.CallUnary(ctx, workspaceNativeBindingServiceGetWorkspaceNativeBindingSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspaceNativeBindingServiceClient) RevokeWorkspaceNativeBinding(ctx context.Context, req *v1.RevokeWorkspaceNativeBindingRequest) (*v1.RevokeWorkspaceNativeBindingResponse, error) {
+	var res v1.RevokeWorkspaceNativeBindingResponse
+	if err := c.client.CallUnary(ctx, workspaceNativeBindingServiceRevokeWorkspaceNativeBindingSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -262,6 +353,30 @@ func (h workspaceNativeBindingServiceHandler) bindWorkspaceNativeSession(ctx con
 		return err
 	}
 	res, err := h.svc.BindWorkspaceNativeSession(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceNativeBindingServiceHandler) getWorkspaceNativeBinding(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetWorkspaceNativeBindingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetWorkspaceNativeBinding(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspaceNativeBindingServiceHandler) revokeWorkspaceNativeBinding(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RevokeWorkspaceNativeBindingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeWorkspaceNativeBinding(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,8 @@ type NativeSessionSnapshot struct {
 	ActiveTenantID iampub.TenantID
 	// LinkTenantID is the tenant currently bound to a workspace native link credential, or zero when unbound.
 	LinkTenantID iampub.TenantID
+	// PreviousLinkTenantID is the locked value before LockAndSetNativeLinkTenantTx, zero on reads.
+	PreviousLinkTenantID iampub.TenantID
 	// ContextGeneration is the monotonically increasing team-context generation counter (>= 1).
 	ContextGeneration int64
 	// ExpiresAt records the current expiration timestamp of the native session in UTC.
@@ -33,6 +35,31 @@ type NativeSessionSnapshot struct {
 	AbsoluteExpiresAt time.Time
 	// RevokedAt records when the native session was revoked, or nil while active.
 	RevokedAt *time.Time
+}
+
+// NativeSessionAuthSnapshot combines parent session state with the user's live role
+// and exact workspace permissions in the requested tenant. It contains no grant material.
+type NativeSessionAuthSnapshot struct {
+	// SessionID identifies the parent native session.
+	SessionID iampub.SessionID
+	// UserID is the parent session owner, who must also be the binding creator.
+	UserID iampub.UserID
+	// SessionSource is the persisted session kind, which must be native.
+	SessionSource string
+	// RevokedAt is nil until the parent session is revoked.
+	RevokedAt *time.Time
+	// ExpiresAt is the exclusive session expiry in UTC.
+	ExpiresAt time.Time
+	// LinkTenantID is the bound tenant, independent of the active API tenant, or zero if unset.
+	LinkTenantID iampub.TenantID
+	// UserStatus is the current account status of the session owner.
+	UserStatus iampub.UserStatus
+	// Role is the owner's current membership role in the requested tenant.
+	Role iampub.Role
+	// CanUse reports whether Role grants workspace:use.
+	CanUse bool
+	// CanManage reports whether Role grants workspace:manage.
+	CanManage bool
 }
 
 // NativeSessionTxReader reads authoritative parent native session state inside the caller's active
@@ -47,6 +74,9 @@ type NativeSessionTxReader interface {
 // link_tenant_id updates when a peer domain binds or unbinds a workspace native link.
 type NativeSessionLinkCoordinator interface {
 	NativeSessionTxReader
+	// ListNativeSessionAuthSnapshots uses r for one batch lookup. Missing parent sessions
+	// and missing memberships are omitted; a lookup error must not be treated as absence.
+	ListNativeSessionAuthSnapshots(ctx context.Context, r db.Reader, tenantID iampub.TenantID, sessionIDs []iampub.SessionID) (map[iampub.SessionID]NativeSessionAuthSnapshot, error)
 	// LockAndSetNativeLinkTenantTx locks iam_users -> iam_sessions inside tx, verifies that
 	// sessionID belongs to expectedUserID and is active at now, updates link_tenant_id to tenantID
 	// (or clears it when tenantID is zero), and returns the authoritative updated snapshot.
@@ -85,7 +115,7 @@ type PostCommitFunc func(ctx context.Context) error
 // returning an error rolls back the IAM revocation transaction.
 type NativeSessionRevocationHook func(ctx context.Context, tx db.GlobalTx, target NativeSessionRevocationTarget) (PostCommitFunc, error)
 
-// NativeLinkCredentialChecker optionally verifies inside IAM's ticket-issuance transaction that
+// NativeLinkCredentialChecker must verify inside IAM's LINK ticket-issuance transaction that
 // workspaceCredentialID is an active native-session credential bound to sessionID in tenantID.
 type NativeLinkCredentialChecker interface {
 	// VerifyNativeLinkCredentialTx checks on tenant-scoped reader r whether workspaceCredentialID
@@ -135,6 +165,13 @@ func (c *PostCommitCollector) Callbacks() []PostCommitFunc {
 	out := c.callbacks
 	c.callbacks = nil
 	return out
+}
+
+// IsActiveAt checks the parent session and user. Callers must also match the link
+// tenant and creator and enforce the permissions required by the workspace scope.
+func (s NativeSessionAuthSnapshot) IsActiveAt(now time.Time) bool {
+	return !s.SessionID.IsZero() && !s.UserID.IsZero() && s.SessionSource == "native" &&
+		s.UserStatus == iampub.UserActive && s.RevokedAt == nil && now.Before(s.ExpiresAt)
 }
 
 // IsActiveAt reports whether s represents an existing, unrevoked, unexpired native session owned

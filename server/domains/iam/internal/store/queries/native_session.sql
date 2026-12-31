@@ -119,6 +119,19 @@ JOIN public.iam_users AS u ON u.id = s.user_id
 WHERE s.id = $1
   AND s.session_source = 'native';
 
+-- Missing sessions or memberships confer no authority. Check the returned session
+-- state and role against each binding in the same read transaction.
+-- name: ListNativeSessionAuthSnapshots :many
+SELECT s.id, s.user_id, s.session_source, s.revoked_at, s.expires_at, s.link_tenant_id,
+       u.status AS user_status, tm.role
+FROM public.iam_sessions AS s
+JOIN public.iam_users AS u ON u.id = s.user_id
+JOIN public.iam_tenant_members AS tm
+    ON tm.tenant_id = sqlc.arg(tenant_id) AND tm.user_id = s.user_id
+WHERE s.id = ANY(sqlc.arg(session_ids)::uuid[])
+  AND s.session_source = 'native'
+LIMIT cardinality(sqlc.arg(session_ids)::uuid[]);
+
 -- name: LockNativeSessionByID :one
 SELECT id, user_id, active_tenant_id, link_tenant_id, context_generation,
        expires_at, absolute_expires_at, revoked_at, token_sha256

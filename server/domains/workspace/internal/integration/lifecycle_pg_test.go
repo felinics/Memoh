@@ -11,7 +11,6 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	routes "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
@@ -56,7 +55,7 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	if err != nil || info.Environment.Availability != public.Online || !info.Environment.Process || !info.Environment.Files {
 		t.Fatal("pause discarded a valid route", info, err)
 	}
-	if _, err = p.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID}); err != nil {
+	if _, err = p.svc.RevokeNativeBinding(p.device.ctx, p.tenantID, p.ID, p.credentialID); err != nil {
 		t.Fatal(err)
 	}
 	info, err = p.svc.GetWorkspace(ctx, get)
@@ -77,11 +76,8 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	if _, e := opened.Command("true").Spawn(ctx); e == nil || len(p.daemon.spawns) != 0 {
 		t.Fatal("sent to revoked route", e)
 	}
-	replacement, err := p.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.route.Credential = replacement.Credential.ID
+	replacement := p.devices.bind(t, p.svc.credentialService, p.device, p.ID)
+	m.route.Credential = replacement.credentialID
 	if env, e := reader.Environment(ctx); e != nil || env.Availability != public.Online || !env.Process {
 		t.Fatal("fresh machine did not bind", env, e)
 	}
@@ -92,13 +88,13 @@ func TestWorkspaceLifecycleDoesNotReuseClosingRoute(t *testing.T) {
 	}
 	// A fresh daemon run accepted in PostgreSQL cannot replace the one bound to this handle.
 	next, err := p.connections.Allocate(ctx, connection.AllocateInput{
-		TenantID: p.tenantID, CredentialID: replacement.Credential.ID, WorkspaceID: p.ID, InstanceID: "second",
+		TenantID: p.tenantID, CredentialID: replacement.credentialID, WorkspaceID: p.ID, InstanceID: "second",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ok, actErr := p.connections.Activate(ctx, connection.ActivateInput{
-		TenantID: p.tenantID, CredentialID: replacement.Credential.ID, Epoch: next.Epoch,
+		TenantID: p.tenantID, CredentialID: replacement.credentialID, Epoch: next.Epoch,
 	}); actErr != nil || !ok {
 		t.Fatal("failed to activate second run", actErr)
 	}
@@ -116,12 +112,13 @@ func TestInactiveRegistrationRejectsCredentialInserts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	device := f.devices.approve(t, tenant, item.OwnerUserID)
 	for _, op := range []domain.Change{domain.Disable, domain.Delete} {
 		if _, err = f.svc.ChangeWorkspace(ctx, item.ID, op, ""); err != nil {
 			t.Fatal(err)
 		}
 		err = f.pools.App.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
-			_, insertErr := f.store.InsertCredential(c, tx, domain.WorkspaceCredential{ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: item.ID, TokenPrefix: "old", Environment: "test", CreatedBy: uuid.NewV7(), CreatedAt: time.Now()}, make([]byte, 32))
+			_, insertErr := f.store.InsertNativeBindingCredential(c, tx, domain.WorkspaceCredential{ID: domain.NewCredentialID(), TenantID: tenant, WorkspaceID: item.ID, Environment: "test", CreatedBy: item.OwnerUserID, CreatedAt: time.Now()}, device.input.NativeSessionID.UUID())
 			return insertErr
 		})
 		dbtest.AssertSQLState(t, err, pgerrcode.InsufficientPrivilege)
@@ -151,7 +148,8 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 					}
 				}
 				revision = 1
-				p.connectRun(t, "first")
+				_, denied := p.devices.Authenticate(ctx, p.token)
+				_ = apperrtest.RequireCode(t, denied, public.CodeWorkspaceDisabled)
 			}
 			if _, err := p.svc.ChangeWorkspace(ctx, p.ID, domain.Delete, ""); !errors.Is(err, p.events.Err) {
 				t.Fatal("expected publication failure", err)
@@ -160,7 +158,10 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			if err != nil || info.Lifecycle != initial || info.AccessRevision != revision || len(p.closed.ids) != 0 {
 				t.Fatal("partially committed registration change", info, err)
 			}
-			if _, err = p.svc.AuthenticateCredential(ctx, p.token); err != nil {
+			if row := p.bindingRow(t, p.tenantID, p.credentialID); row.RevokedAt != nil {
+				t.Fatal("rollback left a revoked binding")
+			}
+			if _, err = p.devices.Authenticate(ctx, p.token); initial != domain.Disabled && err != nil {
 				t.Fatal("credential lost on rollback", err)
 			}
 			if got := p.storedExecution(t, p.tenantID, running); got.Result != nil {
@@ -180,8 +181,8 @@ func TestWorkspaceLifecycleRollsBackWithRevocation(t *testing.T) {
 			if len(p.closed.ids) != 1 || p.closed.ids[0] != p.credentialID || p.events.Len() != 1 {
 				t.Fatal("wrong revocation side effects")
 			}
-			_, err = p.svc.AuthenticateCredential(ctx, p.token)
-			_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
+			_, err = p.devices.Authenticate(ctx, p.token)
+			_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 			_, err = p.svc.ChangeWorkspace(ctx, p.ID, domain.Delete, "")
 			_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 			if p.events.Len() != 1 || len(p.closed.ids) != 1 {
@@ -227,7 +228,8 @@ func TestWorkspaceLifecycleSharedBetweenMembers(t *testing.T) {
 	}
 	_, err = f.svc.Open(reader, item.ID)
 	_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceDisabled)
-	_, err = f.svc.IssueCredential(manager, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: item.ID})
+	device := f.devices.approve(t, tenant, uuid.NewV7())
+	_, err = f.svc.BindNativeSession(device.ctx, device.target(item.ID, item.OwnerScope, disabled.AccessRevision))
 	_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceDisabled)
 	_ = apperrtest.RequireCode(t, f.svc.CheckWorkspaceBinding(reader, item.ID), public.CodeWorkspaceDisabled)
 
@@ -303,31 +305,35 @@ func TestWorkspaceLifecycleSerializesWithIssuance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			device := f.devices.approve(t, tenant, item.OwnerUserID)
 			start := make(chan struct{})
 			changed := make(chan error, 1)
 			go func() { <-start; _, e := f.svc.ChangeWorkspace(ctx, item.ID, op, ""); changed <- e }()
 			close(start)
-			issued, issueErr := f.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: item.ID})
+			issued, issueErr := f.svc.BindNativeSession(device.ctx, device.target(item.ID, item.OwnerScope, item.AccessRevision))
 			if err = <-changed; err != nil {
 				t.Fatal(err)
 			}
 			switch {
 			case issueErr == nil:
-				_, err = f.svc.AuthenticateCredential(ctx, issued.Token)
+				err = f.pools.App.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
+					_, e := f.svc.VerifiedBindingTx(c, r, tenant, issued.ID, device.input.NativeSessionID)
+					return e
+				})
 				if op == domain.Delete {
-					_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
-				} else if err != nil {
-					t.Fatal("committed credential was invalidated by pause", err)
+					_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+				} else {
+					_ = apperrtest.RequireCode(t, err, public.CodeWorkspaceDisabled)
 				}
 			case op == domain.Delete:
 				_ = apperrtest.RequireCode(t, issueErr, public.CodeNotFound)
 			default:
-				_ = apperrtest.RequireCode(t, issueErr, public.CodeWorkspaceDisabled)
+				_ = apperrtest.RequireCode(t, issueErr, public.CodeConflict)
 			}
 			if err = f.pools.App.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
 				got, e := f.store.GetActiveCredential(c, r, tenant, item.ID)
 				if op == domain.Disable && issueErr == nil {
-					if e != nil || got.ID != issued.Credential.ID {
+					if e != nil || got.ID != issued.ID {
 						t.Fatal("wrong active credential", e)
 					}
 				} else {

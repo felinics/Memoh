@@ -206,6 +206,12 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.NativeSessionService?.method?.switchNativeTeam);
   assert.ok(customerSdk.NativeSessionService?.method?.revokeNativeSession);
   assert.ok(customerSdk.WorkspaceNativeBindingService?.method?.bindWorkspaceNativeSession);
+  assert.ok(customerSdk.WorkspaceNativeBindingService?.method?.getWorkspaceNativeBinding);
+  assert.ok(customerSdk.WorkspaceNativeBindingService?.method?.revokeWorkspaceNativeBinding);
+  assert.ok(customerSdk.WorkspacePairingService?.method?.createConnectToken);
+  assert.ok(customerSdk.WorkspacePairingService?.method?.getConnectStatus);
+  assert.ok(customerSdk.WorkspacePairingService?.method?.redeemWorkspaceEnrollment);
+  assert.ok(customerSdk.WorkspacePairingService?.method?.getWorkspaceEnrollmentReceipt);
   assert.ok(customerSdk.AccountService?.method?.getMe);
   assert.ok(customerSdk.AccountService?.method?.uploadMyAvatar);
   assert.ok(customerSdk.AccountService?.method?.deleteMyAvatar);
@@ -567,6 +573,16 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "DeliverResponseSchema",
     "EventScope",
     "EventScopeSchema",
+    "MachineCredentialService",
+    "WorkspaceCredentialSchema",
+    "IssueWorkspaceCredentialRequestSchema",
+    "IssueWorkspaceCredentialResponseSchema",
+    "GetWorkspaceCredentialRequestSchema",
+    "GetWorkspaceCredentialResponseSchema",
+    "RevokeWorkspaceCredentialRequestSchema",
+    "RevokeWorkspaceCredentialResponseSchema",
+    "RedeemConnectTokenRequestSchema",
+    "RedeemConnectTokenResponseSchema",
   ]) {
     assert.equal(forbidden in customerSdk, false, `customer barrel must not expose ${forbidden}`);
   }
@@ -582,7 +598,6 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "CredentialService",
     "ExecutionService",
     "LlmProviderService",
-    "MachineCredentialService",
     "McpService",
     "NativeSessionService",
     "NotificationService",
@@ -606,7 +621,6 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.CredentialService",
       "memoh.workspace.v1.ExecutionService",
     "memoh.llmrequests.v1.LlmProviderService",
-    "memoh.workspace.v1.MachineCredentialService",
     "memoh.agentsession.v1.McpService",
       "memoh.iam.v1.NativeSessionService",
     "memoh.notifications.v1.NotificationService",
@@ -829,9 +843,62 @@ test("workspace registration has explicit ownership and independent of live capa
 test("process control exposes five unary RPCs, separate from enrollment, credentials and tools", () => {
   assert.equal(customerSdk.WorkspaceService.method.registerMachine.input, customerSdk.RegisterMachineRequestSchema);
   assert.equal(customerSdk.WorkspaceService.method.issueWorkspaceCredential, undefined);
+  assert.equal(customerSdk.MachineCredentialService, undefined);
+  assert.equal(customerSdk.WorkspacePairingService.method.redeemConnectToken, undefined);
+  assert.deepEqual(Object.keys(customerSdk.WorkspacePairingService.method).sort(), [
+    "createConnectToken",
+    "getConnectStatus",
+    "getWorkspaceEnrollmentReceipt",
+    "redeemWorkspaceEnrollment",
+  ]);
   assert.equal(
-    customerSdk.MachineCredentialService.method.issueWorkspaceCredential.output,
-    customerSdk.IssueWorkspaceCredentialResponseSchema,
+    customerSdk.WorkspacePairingService.method.redeemWorkspaceEnrollment.input,
+    customerSdk.RedeemWorkspaceEnrollmentRequestSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspacePairingService.method.redeemWorkspaceEnrollment.output,
+    customerSdk.RedeemWorkspaceEnrollmentResponseSchema,
+  );
+  assert.equal(
+    customerSdk.RedeemWorkspaceEnrollmentResponseSchema.field.credentialToken,
+    undefined,
+  );
+  assert.equal(
+    customerSdk.WorkspacePairingService.method.getWorkspaceEnrollmentReceipt.input,
+    customerSdk.GetWorkspaceEnrollmentReceiptRequestSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspacePairingService.method.getWorkspaceEnrollmentReceipt.output,
+    customerSdk.GetWorkspaceEnrollmentReceiptResponseSchema,
+  );
+  assert.deepEqual(Object.keys(customerSdk.WorkspaceNativeBindingService.method).sort(), [
+    "bindWorkspaceNativeSession",
+    "getWorkspaceNativeBinding",
+    "revokeWorkspaceNativeBinding",
+  ]);
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.bindWorkspaceNativeSession.input,
+    customerSdk.BindWorkspaceNativeSessionRequestSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.bindWorkspaceNativeSession.output,
+    customerSdk.BindWorkspaceNativeSessionResponseSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.getWorkspaceNativeBinding.input,
+    customerSdk.GetWorkspaceNativeBindingRequestSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.getWorkspaceNativeBinding.output,
+    customerSdk.GetWorkspaceNativeBindingResponseSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.revokeWorkspaceNativeBinding.input,
+    customerSdk.RevokeWorkspaceNativeBindingRequestSchema,
+  );
+  assert.equal(
+    customerSdk.WorkspaceNativeBindingService.method.revokeWorkspaceNativeBinding.output,
+    customerSdk.RevokeWorkspaceNativeBindingResponseSchema,
   );
   const processMethods = customerSdk.ProcessControlService.method;
   assert.deepEqual(Object.keys(processMethods).sort(), [

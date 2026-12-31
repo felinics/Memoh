@@ -10,9 +10,10 @@ import (
 	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
 )
 
 func (i *installation) resumeInstallation(ctx context.Context, args []string, out, stderr io.Writer) int {
@@ -166,9 +167,6 @@ func (i *installation) preflightResume(ctx context.Context, workdir string, out 
 	if err != nil {
 		return registration{}, "", service.Command{}, err
 	}
-	if err = i.requireCredential(ctx, r); err != nil {
-		return registration{}, "", service.Command{}, err
-	}
 	if r.Workdir != previous {
 		// Never take a running service down implicitly to change its project.
 		if err = i.manage(plan, ctx, i.launcher, out); err != nil {
@@ -193,6 +191,14 @@ func (i *installation) commitResume(ctx context.Context, action string, r regist
 }
 
 func (i *installation) unpair(ctx context.Context, p pairing) error {
+	if p.pending {
+		if pending, hasPending, pErr := i.readPendingEnrollment(); pErr == nil && hasPending {
+			if pending.ConnectorOrigin != p.connector {
+				return clikit.Configf("target does not match the pending enrollment")
+			}
+			return i.removePendingEnrollment()
+		}
+	}
 	r, ok, err := i.read()
 	if err != nil {
 		return err
@@ -209,16 +215,48 @@ func (i *installation) unpair(ctx context.Context, p pairing) error {
 	}
 	defer func() { _ = releaseW() }()
 	if r.Workspace != "" {
-		target, e := vault.NewTarget(r.Connector, r.Workspace)
-		if e != nil {
-			return vault.ErrInvalid
+		if e := i.purgeLegacyCredential(ctx, r.Connector, r.Workspace); e != nil {
+			return clikit.Configf("cannot remove legacy local credential")
 		}
-		if e = target.Remove(ctx); e != nil && !errors.Is(e, vault.ErrNotFound) {
-			return clikit.Configf("cannot remove the local credential")
+		// Clear only the matching local link binding reference; preserve the
+		// user's root session and never delete project files or directories.
+		if clearErr := clearOwnerLinkBindingForWorkspace(i.root.Name(), r.Workspace); clearErr != nil {
+			return clikit.Configf("cannot clear local workspace link binding")
 		}
 	}
 	if !i.valid() || i.root.Remove(registrationFile) != nil {
 		return clikit.Configf("cannot remove the local registration")
+	}
+	removePendingBindingMigrationInRoot(i.root)
+	return nil
+}
+
+func clearOwnerLinkBindingForWorkspace(serviceDir, workspaceID string) error {
+	if strings.TrimSpace(serviceDir) == "" || strings.TrimSpace(workspaceID) == "" {
+		return nil
+	}
+	if _, err := os.Lstat(ownerauth.StateFilePath(serviceDir)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	lock, err := ownerauth.AcquireOwnerInstanceLock(serviceDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	svc, err := ownerauth.NewService(ownerauth.Config{
+		ServiceDir: serviceDir,
+		Remote:     newNativeSessionRemoteClient(),
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = svc.Close() }()
+	_, clearErr := svc.ClearLinkBindingIfMatch(workspaceID, "")
+	if clearErr != nil &&
+		!errors.Is(clearErr, owneripc.ErrSignedOut) &&
+		!errors.Is(clearErr, owneripc.ErrExpired) &&
+		!errors.Is(clearErr, owneripc.ErrRevoked) {
+		return clearErr
 	}
 	return nil
 }

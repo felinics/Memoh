@@ -2,9 +2,7 @@ package cliapp
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/felinics/memoh/v2/daemon/internal/statelock"
+	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
 )
 
 const (
 	nativeAckSchema       = 1
 	nativeAckFileName     = "ack.json"
-	maxNativeAckBytes     = 4096
 	maxNativeAckScanItems = 256
 	nativeAckPollInterval = 50 * time.Millisecond
 )
@@ -31,149 +29,6 @@ type nativeLinkAckRecord struct {
 	CredentialID string    `json:"credential_id"`
 	WorkspaceID  string    `json:"workspace_id"`
 	ConfirmedAt  time.Time `json:"confirmed_at"`
-}
-
-// nativeLinkAckWatcher owns one private per-setup rendezvous directory beneath
-// serviceDir used to confirm that the daemon's new native LINK connection
-// received its first heartbeat ACK for the newly bound credential_id.
-type nativeLinkAckWatcher struct {
-	serviceDir   string
-	workspaceID  string
-	dirName      string
-	originalInfo os.FileInfo
-}
-
-func newNativeLinkAckWatcher(serviceDir, connector, workspaceID string) (*nativeLinkAckWatcher, error) {
-	if strings.TrimSpace(serviceDir) == "" || strings.TrimSpace(connector) == "" || strings.TrimSpace(workspaceID) == "" {
-		return nil, errors.New("invalid native link ack target")
-	}
-	root, err := openVerifiedPrivateServiceRoot(serviceDir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-
-	var nonce [16]byte
-	if _, randErr := rand.Read(nonce[:]); randErr != nil {
-		return nil, randErr
-	}
-	dirName := nativeAckNoticePrefix(connector, workspaceID) + hex.EncodeToString(nonce[:])
-	if mkErr := root.Mkdir(dirName, 0o700); mkErr != nil {
-		return nil, mkErr
-	}
-	info, statErr := root.Lstat(dirName)
-	dirPath := filepath.Join(serviceDir, dirName)
-	if statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !verifyExclusivePrivateDir(dirPath) {
-		_ = root.Remove(dirName)
-		return nil, errors.New("cannot verify native link ack directory")
-	}
-	return &nativeLinkAckWatcher{
-		serviceDir:   serviceDir,
-		workspaceID:  workspaceID,
-		dirName:      dirName,
-		originalInfo: info,
-	}, nil
-}
-
-func (w *nativeLinkAckWatcher) wait(ctx context.Context, credentialID string, timeout time.Duration) (bool, error) {
-	if w == nil || strings.TrimSpace(credentialID) == "" {
-		return false, nil
-	}
-	if w.checkAck(credentialID) {
-		return true, nil
-	}
-	if timeout <= 0 {
-		return false, ctx.Err()
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	ticker := time.NewTicker(nativeAckPollInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false, ctx.Err()
-		case <-waitCtx.Done():
-			return w.checkAck(credentialID), nil
-		case <-ticker.C:
-			if w.checkAck(credentialID) {
-				return true, nil
-			}
-		}
-	}
-}
-
-func (w *nativeLinkAckWatcher) checkAck(credentialID string) bool {
-	root, err := openVerifiedPrivateServiceRoot(w.serviceDir)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = root.Close() }()
-
-	ackRoot, ok := w.openOwnedAckDir(root)
-	if !ok {
-		return false
-	}
-	defer func() { _ = ackRoot.Close() }()
-
-	info, err := ackRoot.Lstat(nativeAckFileName)
-	fullPath := filepath.Join(w.serviceDir, w.dirName, nativeAckFileName)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxNativeAckBytes ||
-		!statelock.PrivateToUser(fullPath, info) {
-		return false
-	}
-	raw, err := ackRoot.ReadFile(nativeAckFileName)
-	if err != nil || containsConfirmationSecret(string(raw)) {
-		return false
-	}
-	var rec nativeLinkAckRecord
-	if unmarshalErr := json.Unmarshal(raw, &rec, json.RejectUnknownMembers(true)); unmarshalErr != nil {
-		return false
-	}
-	return rec.Schema == nativeAckSchema &&
-		rec.CredentialID == credentialID &&
-		rec.WorkspaceID == w.workspaceID &&
-		!rec.ConfirmedAt.IsZero()
-}
-
-func (w *nativeLinkAckWatcher) close() {
-	if w == nil || w.originalInfo == nil {
-		return
-	}
-	root, err := openVerifiedPrivateServiceRoot(w.serviceDir)
-	if err != nil {
-		return
-	}
-	defer func() { _ = root.Close() }()
-
-	if ackRoot, ok := w.openOwnedAckDir(root); ok {
-		_ = ackRoot.Remove(nativeAckFileName)
-		_ = ackRoot.Close()
-	}
-	info, statErr := root.Lstat(w.dirName)
-	if statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !os.SameFile(w.originalInfo, info) {
-		return
-	}
-	_ = root.Remove(w.dirName)
-}
-
-func (w *nativeLinkAckWatcher) openOwnedAckDir(serviceRoot *os.Root) (*os.Root, bool) {
-	info, err := serviceRoot.Lstat(w.dirName)
-	dirPath := filepath.Join(w.serviceDir, w.dirName)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 ||
-		!os.SameFile(w.originalInfo, info) || !verifyExclusivePrivateDir(dirPath) {
-		return nil, false
-	}
-	ackRoot, err := serviceRoot.OpenRoot(w.dirName)
-	if err != nil {
-		return nil, false
-	}
-	opened, statErr := ackRoot.Stat(".")
-	if statErr != nil || !os.SameFile(w.originalInfo, opened) {
-		_ = ackRoot.Close()
-		return nil, false
-	}
-	return ackRoot, true
 }
 
 // The service manager starts a separate process. Give that process a
@@ -191,33 +46,69 @@ func nativeAckNoticePrefix(connector, workspace string) string {
 }
 
 func (i *installation) startAndConfirm(ctx context.Context, r registration, start func() error) (bool, error) {
-	dir := setupNotice(r.Connector, r.Workspace)
-	if err := i.root.Mkdir(dir, 0o700); err != nil {
-		// A missing or stale notice must not block the service or imply success.
-		return false, start()
-	}
-	ready := filepath.Join(dir, "online")
-	defer func() {
-		_ = i.root.Remove(ready)
-		_ = i.root.Remove(dir)
-	}()
+	return i.startAndConfirmWithRequirement(ctx, r, false, start)
+}
+
+func (i *installation) startAndConfirmWithRequirement(ctx context.Context, r registration, requireReady bool, start func() error) (bool, error) {
 	if err := start(); err != nil {
 		return false, err
 	}
-	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	serviceDir := ""
+	if i != nil && i.root != nil {
+		serviceDir = i.root.Name()
+	}
+	if serviceDir == "" {
+		if requireReady {
+			return false, clikit.Configf("cannot verify local workspace daemon takeover without a service directory")
+		}
+		return false, nil
+	}
+	timeout := 3 * time.Second
+	if requireReady {
+		timeout = 5 * time.Second
+	}
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	tick := time.NewTicker(100 * time.Millisecond)
+	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if info, err := i.root.Lstat(ready); err == nil && info.IsDir() {
+		if probeLocalDaemonReady(wait, serviceDir, r) {
 			return true, nil
 		}
 		select {
 		case <-wait.Done():
+			if requireReady {
+				return false, clikit.ConfigWithHint(
+					fmt.Sprintf("workspace daemon did not take over local IPC for %s before timeout", r.Workspace),
+					fmt.Sprintf("Inspect '%s daemon status' and retry '%s setup --resume-enrollment'.", i.launcherCommand(), i.launcherCommand()),
+				)
+			}
 			return false, nil
 		case <-tick.C:
 		}
 	}
+}
+
+func probeLocalDaemonReady(ctx context.Context, serviceDir string, r registration) bool {
+	rec, err := owneripc.ReadEndpointRecord(serviceDir)
+	if err != nil {
+		return false
+	}
+	client, err := owneripc.NewClientForRecord(rec, owneripc.ClientConfig{
+		ServiceDir:     serviceDir,
+		RequestTimeout: 500 * time.Millisecond,
+	})
+	if err != nil {
+		return false
+	}
+	ws, err := client.WorkspaceStatus(ctx)
+	if err != nil {
+		return false
+	}
+	return ws.RegistrationState == owneripc.RegistrationStateRegistered &&
+		strings.TrimSpace(ws.WorkspaceID) == strings.TrimSpace(r.Workspace) &&
+		sameNormalizedOrigin(ws.ServerOrigin, r.Server) &&
+		sameNormalizedOrigin(ws.ConnectorOrigin, r.Connector)
 }
 
 func setupConfirmation(cfg config) func() {

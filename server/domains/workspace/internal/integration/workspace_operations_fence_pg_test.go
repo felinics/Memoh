@@ -10,7 +10,6 @@ import (
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/clientops"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -246,7 +245,7 @@ func TestWorkspaceOperationRevokedDuringDeliveryCheck(t *testing.T) {
 					}
 				}
 			case "credential":
-				if _, err := p.workspaceCase.svc.RevokeCredential(manager, credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID}); err != nil {
+				if _, err := p.workspaceCase.svc.RevokeNativeBinding(p.device.ctx, p.tenantID, p.ID, p.credentialID); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -16,10 +16,6 @@ func secureDirectoryFD(int, bool) bool {
 	return true
 }
 
-func secureFileFD(int) bool {
-	return true
-}
-
-func publishExclusive(dir int, temporary, target string) error {
-	return unix.Renameat2(dir, temporary, dir, target, unix.RENAME_NOREPLACE)
+func secureEntryAt(string, string) error {
+	return nil
 }

@@ -479,23 +479,25 @@ Run `memoh version --json` to inspect the SemVer version and its base-1,000,000 
 
 **Connect from the portal in one copy on macOS/Linux, or use two-step setup.** Open **Connect workspace** in `/settings/workspaces`, run `memoh workspace connect` (add `--powershell` for Windows), or ask the agent for `workspace_connect` (set `powershell` to `true` for Windows). Server responses, CLI JSON/non-interactive output, and agent `workspace_connect` always return secret-free native installer commands that download an immutable versioned installer over HTTPS without redirects, verify its pinned SHA-256 digest, and run setup.
 
-In `/settings/workspaces`, after generating an enrollment explicitly, macOS and Linux users can click **Copy command with one-time code** once and paste it once into a trusted terminal on the target machine to verify, install, redeem anonymously, save the local machine credential, and start the background service without pre-logging in on the target machine. The portal composes that command in memory only on click, pipes the single-use short-lived code via shell built-in `printf` to stdin (never as a CLI argument, URL, environment variable, or temporary file), and never displays the code in the page. Because pasting a command containing a single-use code can leave it in your clipboard, terminal display, or shell history, do not share it or send it to an agent; use the manual two-step setup option instead if you want to enter the code at a hidden prompt.
+In `/settings/workspaces`, after generating an enrollment explicitly, macOS and Linux users can click **Copy command with one-time code** once and paste it once into a trusted terminal on the target machine to verify, install, redeem the one-time code anonymously, record the non-secret registration, and start the background service in local standby. The portal composes that command in memory only on click, pipes the single-use short-lived code via shell built-in `printf` to stdin (never as a CLI argument, URL, environment variable, or temporary file), and never displays the code in the page. Because pasting a command containing a single-use code can leave it in your clipboard, terminal display, or shell history, do not share it or send it to an agent; use the manual two-step setup option instead if you want to enter the code at a hidden prompt.
 
 Windows PowerShell installers that do not forward pipeline input to `memoh.exe setup` remain on two-step setup (copy the secret-free install command, then copy the single-use code for the hidden prompt). Agent `workspace_connect` returns setup instructions only and never issues a code.
 
 Run the command in your target project directory (or home directory) outside any managed shell. `memoh setup` prompts for the one-time code on a hidden TTY input or accepts a single code over a pipe. It rejects regular-file redirects, secret CLI arguments, and secret environment variables.
 
-Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. The dialog shows **Workspace connected** once the workspace is online.
+Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, and user service manager, and persists a non-secret enrollment attempt ID locally. Redemption returns a non-secret registration receipt only (no static machine credential is issued or stored). After redemption, `setup` registers and starts the background service in local standby until you sign in and approve native session binding. The dialog shows **Workspace connected** only after the bound native session establishes Link v8 and receives its initial heartbeat acknowledgement.
 
-#### Personal device sign-in after setup
+#### Native session sign-in and binding after setup
 
-For a personal workspace (`--scope user`, the default), `memoh setup` prompts on your controlling terminal to sign in and bind the workspace after startup.
+Every workspace (both personal `--scope user` and team `--scope tenant`) connects exclusively through an explicitly approved native user session on the local daemon. There is no static machine credential fallback.
 
 - Confirmation reads from your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows), even when the enrollment code arrives over a pipe.
 - Pressing Enter accepts `[Y/n]` prompts (signing in or replacing a local registration) and declines `[y/N]` prompts (binding an already active session); only valid `y`/`yes`/`n`/`no` option prefixes are echoed.
 - On SSH or headless hosts, no local browser is required. Open the printed verification URL and user code in any browser, verify the device, account, and team ID (`tnt_*`), and approve sign-in.
-- Team workspaces (`--scope tenant`), foreground setups (`--foreground`), and non-interactive runs (`MEMOH_NO_INPUT=1` or no controlling terminal) skip this prompt. Those workspaces continue running with their saved machine credentials.
-- An online workspace does not mean your personal account is signed in. If you decline, cancel, or skip the prompt, the workspace stays online. Run `memoh config login` and `memoh workspace bind-session` later to sign in and bind it.
+- Binding a team workspace (`--scope tenant`) requires `workspace:manage` in that team, and the confirmation prompt displays the shared team scope and team ID before binding.
+- Foreground setups (`--foreground`) and non-interactive runs (`CI`, `MEMOH_NO_INPUT=1`, or no controlling terminal) skip interactive prompts and leave the daemon running in local standby with zero upstream Link dials. On a headless machine, run `memoh config login --bind-workspace --no-browser` from a trusted interactive terminal under the same OS account to sign in and bind it.
+- If you decline, cancel, or skip the prompt, the workspace remains registered in local standby (offline). Run `memoh config login --bind-workspace` or `memoh workspace bind-session` later to bring it online.
+- Switching the CLI's active team (`memoh team switch`) does not transfer or disconnect an already bound workspace link. Signing out of the device, revoking the session, or losing `workspace:manage` on a team workspace disconnects the workspace immediately.
 
 Setup uses your current directory unless you specify `--workdir`. You can run the installation command from your home directory.
 File access is always enabled for newly enrolled clients; server-side authorization controls who can use file operations. File tools can access ordinary project files and cannot access protected credentials, client installation files, or private daemon state.
@@ -511,20 +513,13 @@ Reopen it later from execution history by `execution_id`.
 
 Use the installed native `memoh` client, not a standalone source build. Check the active team before issuing a code. Sign in from your own terminal. Do not sign in from a managed shell. Enrollment defaults to private. A team administrator can explicitly select team access with `--scope tenant`. The device must assert the same scope when redeeming the code. If piping a shared code locally, pass `--scope tenant` to both commands.
 
-| Platform | Prerequisites and storage | Service startup |
+| Platform | Local state storage | Service startup |
 | --- | --- | --- |
-| macOS | Each pairing uses a `0600` plaintext file in the `0700` directory `~/Library/Application Support/memoh/credentials`. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
-| Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
-| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | Uses `memohd.service` with your systemd user manager by default (without enabling lingering). When systemd user services are unavailable and no unit exists, setup runs in detached mode (no reboot auto-start, automatic updates enabled unless `MEMOH_NO_AUTO_UPDATE=1` is set) or in explicit foreground mode with `--foreground`. |
+| macOS | Non-secret registration metadata and private native owner session state under `~/Library/Application Support/memohd/service` (`0700`/`0600`). | The `ai.memoh.client` LaunchAgent starts at graphical login. |
+| Windows | Non-secret registration metadata and private native owner session state under `%AppData%\memohd\service`. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
+| Linux | Non-secret registration metadata and private native owner session state under `~/.config/memohd/service` (`XDG_CONFIG_HOME` when set). No desktop session is required. | Uses `memohd.service` with your systemd user manager by default (without enabling lingering). When systemd user services are unavailable and no unit exists, setup runs in detached mode (no reboot auto-start, automatic updates enabled unless `MEMOH_NO_AUTO_UPDATE=1` is set) or in explicit foreground mode with `--foreground`. |
 
-On Linux and macOS, setup checks the private credential directory with a temporary file before redeeming the code.
-On Windows, setup checks Credential Manager with a temporary item. Setup stops if the selected store is unavailable.
-
-**File permissions do not encrypt machine credentials on Linux or macOS.** Processes running under your account can read them. Keep these directories out of repositories and shared backups. Revoke the credential on the server if anyone obtains a copy.
-
-On Linux, `XDG_STATE_HOME` selects the user state directory. The default is `~/.local/state`.
-On macOS, the client uses your account's Application Support directory independently of shell settings.
-`--state-dir` does not move machine credentials. File tools cannot access them, even when your home directory is the file root.
+Keep private daemon state directories out of repositories and shared backups. File tools exclude the private service directory, CLI config directory, client installation directory, and legacy credential directories, even when your home directory is the file root.
 Use the same location for setup, the user service, and unpairing. Unsafe links and permissions remain invalid.
 
 ### Manage the background service
@@ -539,9 +534,9 @@ memoh workspace connect --server "$api_origin" --for-setup |
   memoh setup --server "$api_origin" --name 'Build laptop' --workdir "$PWD"
 ```
 
-Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering. Restarting or registering the service again reuses the saved working directory and machine credential.
+Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering. Restarting or registering the service again reuses the saved working directory and starts in standby until a valid native session binding is active.
 
-Use `memoh daemon status --json` to inspect machine-readable status fields including `service` (`running`, `stopped`, `starting`, `stopping`, or `unknown`), `mode`, `auto_start`, `update_policy`, and `update`.
+Use `memoh daemon status --json` to inspect machine-readable status fields including `service` (`running`, `stopped`, `starting`, `stopping`, or `unknown`), `mode`, `auto_start`, `update_policy`, `update`, `owner_mode`, `authenticated`, `workspace_id`, `registration_state`, `link_bound`, `link_state`, and `ready`.
 
 #### Run on Linux without systemd
 
@@ -562,41 +557,43 @@ memoh setup --server "$api_origin" --workdir "$PWD" --foreground
 exec "$HOME/.local/bin/memoh" daemon run </dev/null
 ```
 
-Running `memoh daemon run </dev/null` without flags reuses the verified saved registration, project file root, canonical workspace state directory (`<UserConfigDir>/memohd/service/<workspace-id>`), and saved machine credential in the foreground. Stop or restart foreground processes through your supervisor; `memoh daemon stop` and `memoh daemon restart` refuse to manage foreground processes remotely.
+Running `memoh daemon run </dev/null` without flags reuses the verified saved registration, project file root, and canonical workspace state directory (`<UserConfigDir>/memohd/service/<workspace-id>`) in foreground standby mode. Bind the workspace from another terminal under the same OS account with `memoh config login --bind-workspace`. Stop or restart foreground processes through your supervisor; `memoh daemon stop` and `memoh daemon restart` refuse to manage foreground processes remotely.
 
 **If setup failed, do not issue another command until you know which step failed.**
 
 - Before redemption, fix the local problem and use the unexpired code.
-- After an uncertain exchange, check the workspace list and revoke any issued credential. For a first-time setup, clear the pending state with `memoh unpair --server "$connector_origin" --pending`. For a replacement attempt, your previous local binding stays intact until you confirm another attempt.
-- If the new credential could not be saved, your previous service stays untouched; revoke the issued credential on the server before trying again.
-- If replacement stops after the new credential is saved (for example, stopping the old service or starting the new one fails), resume without a new code:
+- After an uncertain exchange (network drop or lost response), your non-secret enrollment attempt ID is preserved locally. Sign in on this machine and recover the exact same registration without consuming a new code:
+
+```sh
+memoh setup --resume-enrollment
+```
+
+- If replacement stops after the new registration receipt is confirmed (for example, stopping the old service or starting the new one fails), resume without a new code:
 
 ```sh
 memoh setup --resume-replacement "$workspace_id"
 ```
 
-- If service registration or startup failed on a normal installation after saving the credential, run `memoh daemon register` to repair the service without a new code.
-- If your saved registration has no local credential file, `memoh daemon register`, `start`, `restart`, and `run` keep the registration intact and refuse to start. Restore the original private file and run `memoh daemon register`, or run `memoh setup` interactively to confirm a replacement (revoke the old credential on the server separately).
-- If an older machine registration disabled file access (`no_files: true`), normal daemon commands refuse to start or escalate it. Confirm a replacement through `memoh setup`, or unregister and unpair locally before enrolling again, and revoke the old credential on the server.
+- If service registration or startup failed on a normal installation after saving the registration, run `memoh daemon register` to repair the service without a new code.
+- If an older machine registration disabled file access (`no_files: true`), normal daemon commands refuse to start or escalate it. Confirm a replacement through `memoh setup`, or unregister and unpair locally before enrolling again.
 
 #### Replace an existing local registration
 
-Fresh machines enroll with no confirmation prompt. If `memoh setup` detects an existing local registration (pending, active, missing local credential, or legacy `no_files: true`), an unresolved staged replacement record, or saved local credentials without a registration file, it prints the current state, new target, and impact, then asks for confirmation directly on your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows).
+Fresh machines enroll with no confirmation prompt. If `memoh setup` detects an existing local registration (pending, active, or legacy `no_files: true`) or an unresolved staged replacement or enrollment record, it prints the current state, new target, and impact, then asks for confirmation directly on your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows).
 
-- Confirmation never reads from standard input and has no bypass flag. Declining, pressing Enter, closing the terminal, or running without an interactive terminal exits without reading stdin, redeeming a code, or changing local files or services.
+- Confirmation never reads from standard input and has no bypass flag. Declining, closing the terminal, or running without an interactive terminal exits without reading stdin, redeeming a code, or changing local files or services.
 - Setup refuses replacement before confirmation if a client update transaction or `rollback_required` state is active, if an unrecognized or mismatched service exists, or if an externally supervised foreground daemon is still running.
-- After confirmation, setup redeems once, saves and verifies the new credential before stopping the verified old service, fences the old workspace lock while publishing `registration.json`, and activates the new instance.
-- Setup removes only the replaced old local credential after confirming the new workspace is online and that the old entry did not change. Unmatched orphan credentials are retained, and online timeout or cleanup errors keep the new connection running with a warning.
+- After confirmation, setup redeems once, saves and verifies the non-secret registration receipt before stopping the verified old service, freezes any mismatched local link binding (preserving your valid root session), fences the old workspace lock while publishing `registration.json`, and activates the new instance in standby before guiding native session binding.
 - Normal daemon lifecycle commands (`memoh daemon register`, `start`, `restart`, `run`, `status`, `unregister`) never prompt for replacement and never activate from staged replacement state.
 
-The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and keeps the file root bound to the registered project directory. To switch workspaces or teams, run `memoh setup` interactively to confirm replacement, or remove the existing local binding manually first:
+The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. To switch workspaces or teams, run `memoh setup` interactively to confirm replacement, or remove the existing local registration manually first:
 
 ```sh
 memoh daemon unregister
 memoh unpair --server "$connector_origin" --workspace "$workspace_id"
 ```
 
-Neither interactive replacement nor `unpair` revokes the old credential on the server or deletes workspace data. Revoke the old machine credential on the server to disconnect it permanently.
+Neither interactive replacement nor `unpair` deletes project files or signs out your personal session. Revoke any unwanted server-side workspace binding separately in Settings > Workspaces.
 
 ### Update the workspace client
 

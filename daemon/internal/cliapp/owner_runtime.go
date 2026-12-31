@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
+	"github.com/felinics/memoh/v2/daemon/internal/upstream"
+	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/daemon/owneripc"
 )
@@ -26,7 +29,10 @@ const (
 	ownerTokenHeader        = "Authorization"
 )
 
-var errOwnerLinkAuthEnded = errors.New("ownerauth: link session logged out or revoked")
+var (
+	errOwnerLinkAuthEnded = errors.New("ownerauth: link session logged out or revoked")
+	errOwnerBindingDrift  = errors.New("ownerauth: owner session binding changed before freeze")
+)
 
 // ownerRuntimeHost manages the single-host OwnerInstanceLock (O), ownerauth.Service,
 // and owneripc.Server for one canonical daemon process.
@@ -43,14 +49,23 @@ type ownerRuntimeHost struct {
 	svc            *ownerauth.Service
 	ipcServer      *owneripc.Server
 
-	mu         sync.Mutex
-	started    bool
-	closed     bool
-	closeErr   error
-	stopCh     chan struct{}
-	stopClosed bool
-	reloadCh   chan struct{}
-	reloadGen  uint64
+	mu             sync.Mutex
+	started        bool
+	closed         bool
+	closeErr       error
+	stopCh         chan struct{}
+	stopClosed     bool
+	reloadCh       chan struct{}
+	reloadGen      uint64
+	handoffCh      chan struct{}
+	handoffOnce    sync.Once
+	regState       string
+	regTenantID    string
+	regOwnerScope  string
+	linkState      string
+	connGeneration int64
+	ready          bool
+	activeCredID   string
 }
 
 // ownerRuntimeConfig configures an ownerRuntimeHost instance.
@@ -58,11 +73,38 @@ type ownerRuntimeConfig struct {
 	serviceDir     string
 	instanceID     string
 	defaultServer  string
+	regState       string
+	tenantID       string
+	ownerScope     string
 	localWorkspace *owneripc.LocalWorkspaceInfo
 	remote         ownerauth.RemoteClient
 	logger         *slog.Logger
 	clock          func() time.Time
 	peerValidator  func(owneripc.Peer) error
+}
+
+// frozenOwnerBinding captures non-secret metadata from a prior native binding
+// cleared during a target replacement so post-setup guidance can explicitly
+// confirm and migrate the session binding.
+type frozenOwnerBinding struct {
+	WorkspaceID   string
+	CredentialID  string
+	LinkTenantID  string
+	SessionID     string
+	APIBase       string
+	ConnectorBase string
+}
+
+type ownerIPCHandler struct {
+	*ownerauth.Service
+	host *ownerRuntimeHost
+}
+
+type trackedLinkDialer struct {
+	inner        *upstreamconnect.Dialer
+	host         *ownerRuntimeHost
+	credentialID string
+	extraOnReady func()
 }
 
 // ownerLinkTransport authenticates Link v8 GetIdentity and Connect requests using
@@ -73,6 +115,10 @@ type ownerLinkTransport struct {
 	svc          *ownerauth.Service
 	credentialID string
 	stopCh       <-chan struct{}
+}
+
+func (h ownerIPCHandler) Handoff(ctx context.Context) error {
+	return h.host.handleHandoff(ctx)
 }
 
 func acquireOwnerRuntime(cfg ownerRuntimeConfig) (*ownerRuntimeHost, error) {
@@ -97,37 +143,63 @@ func acquireOwnerRuntime(cfg ownerRuntimeConfig) (*ownerRuntimeHost, error) {
 			return &snap
 		}
 	}
-	svc, err := ownerauth.NewService(ownerauth.Config{
-		ServiceDir:             cfg.serviceDir,
-		Remote:                 remote,
-		DefaultServer:          cfg.defaultServer,
-		Logger:                 cfg.logger,
-		Clock:                  cfg.clock,
-		LocalWorkspaceProvider: localProvider,
-	})
-	if err != nil {
-		return nil, errors.Join(err, lock.Release())
-	}
 	host := &ownerRuntimeHost{
 		serviceDir:     cfg.serviceDir,
 		instanceID:     cfg.instanceID,
 		localWorkspace: localWS,
 		lock:           lock,
-		svc:            svc,
 		stopCh:         make(chan struct{}),
 		reloadCh:       make(chan struct{}),
+		handoffCh:      make(chan struct{}),
+		regState:       resolveInitialRegState(cfg.regState, localWS),
+		regTenantID:    strings.TrimSpace(cfg.tenantID),
+		regOwnerScope:  strings.TrimSpace(cfg.ownerScope),
+		linkState:      owneripc.LinkStateStandby,
 	}
+	svc, err := ownerauth.NewService(ownerauth.Config{
+		ServiceDir:              cfg.serviceDir,
+		Remote:                  remote,
+		DefaultServer:           cfg.defaultServer,
+		Logger:                  cfg.logger,
+		Clock:                   cfg.clock,
+		LocalWorkspaceProvider:  localProvider,
+		WorkspaceStatusProvider: host.workspaceStatus,
+	})
+	if err != nil {
+		return nil, errors.Join(err, lock.Release())
+	}
+	host.svc = svc
+	registerOwnerRuntimeHooks(host, svc, cfg.logger)
+	return host, nil
+}
+
+func resolveInitialRegState(raw string, localWS *owneripc.LocalWorkspaceInfo) string {
+	if s := strings.TrimSpace(raw); s != "" {
+		return s
+	}
+	if localWS != nil && strings.TrimSpace(localWS.WorkspaceID) != "" {
+		return owneripc.RegistrationStateRegistered
+	}
+	return owneripc.RegistrationStateNone
+}
+
+func registerOwnerRuntimeHooks(host *ownerRuntimeHost, svc *ownerauth.Service, logger *slog.Logger) {
 	svc.AddLogoutHook(func(_ context.Context, _ ownerauth.LogoutEvent) {
+		removePendingBindingMigration(host.serviceDir)
 		host.signalAuthStop()
 	})
 	svc.AddRevokedHook(func(_ context.Context, _ ownerauth.RevokedEvent) {
+		removePendingBindingMigration(host.serviceDir)
 		host.signalAuthStop()
 	})
 	svc.AddLinkBindingHook(func(hookCtx context.Context, binding ownerauth.LinkBinding) {
-		removeLocalStaticCredentialBestEffort(hookCtx, binding.ConnectorBase, binding.WorkspaceID, cfg.logger)
+		removePendingBindingMigration(host.serviceDir)
+		purgeLegacyStaticCredentialBestEffort(hookCtx, binding.ConnectorBase, binding.WorkspaceID, logger)
 		host.notifyLinkBindingChanged()
 	})
-	return host, nil
+	svc.AddLinkBindingClearedHook(func(_ context.Context, _ ownerauth.LinkBinding) {
+		host.notifyLinkBindingChanged()
+	})
 }
 
 // PublishIPC binds the local owner IPC listener and atomically publishes owner-endpoint.json.
@@ -147,7 +219,7 @@ func (h *ownerRuntimeHost) PublishIPC(peerValidator func(owneripc.Peer) error) e
 	srv, err := owneripc.StartServer(owneripc.ServerConfig{
 		ServiceDir:    h.serviceDir,
 		InstanceID:    h.instanceID,
-		Handler:       h.svc,
+		Handler:       ownerIPCHandler{Service: h.svc, host: h},
 		PeerValidator: peerValidator,
 	})
 	if err != nil {
@@ -225,6 +297,15 @@ func (h *ownerRuntimeHost) Close(ctx context.Context) error {
 	return err
 }
 
+// HandoffChan returns a channel closed when a newly registered workspace daemon
+// requests an owner-only daemon to cleanly release owner.lock.
+func (h *ownerRuntimeHost) HandoffChan() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	return h.handoffCh
+}
+
 func (h *ownerRuntimeHost) beginClose() (*owneripc.Server, *ownerauth.Service, *ownerauth.OwnerInstanceLock, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -232,6 +313,8 @@ func (h *ownerRuntimeHost) beginClose() (*owneripc.Server, *ownerauth.Service, *
 		return nil, nil, nil, true, h.closeErr
 	}
 	h.closed = true
+	h.ready = false
+	h.linkState = owneripc.LinkStateStopped
 	ipcSrv := h.ipcServer
 	h.ipcServer = nil
 	return ipcSrv, h.svc, h.lock, false, nil
@@ -266,6 +349,9 @@ func (h *ownerRuntimeHost) signalAuthStop() {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.ready = false
+	h.linkState = owneripc.LinkStateStandby
+	h.activeCredID = ""
 	if !h.stopClosed {
 		close(h.stopCh)
 		h.stopClosed = true
@@ -278,6 +364,8 @@ func (h *ownerRuntimeHost) notifyLinkBindingChanged() {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.ready = false
+	h.linkState = owneripc.LinkStateStandby
 	if h.stopClosed {
 		h.stopCh = make(chan struct{})
 		h.stopClosed = false
@@ -287,16 +375,12 @@ func (h *ownerRuntimeHost) notifyLinkBindingChanged() {
 	h.reloadCh = make(chan struct{})
 }
 
-func removeLocalStaticCredentialBestEffort(ctx context.Context, origin, workspaceID string, logger *slog.Logger) {
+func purgeLegacyStaticCredentialBestEffort(ctx context.Context, origin, workspaceID string, logger *slog.Logger) {
 	if origin == "" || workspaceID == "" {
 		return
 	}
-	target, err := vault.NewTarget(origin, workspaceID)
-	if err != nil {
-		return
-	}
-	if rmErr := target.Remove(ctx); rmErr != nil && !errors.Is(rmErr, vault.ErrNotFound) && logger != nil {
-		logger.WarnContext(ctx, "remove replaced static machine credential failed",
+	if _, rmErr := vault.PurgeLegacyTarget(ctx, origin, workspaceID); rmErr != nil && logger != nil {
+		logger.WarnContext(ctx, "purge legacy static machine credential failed",
 			slog.String("workspace_id", workspaceID),
 		)
 	}
@@ -385,6 +469,20 @@ func resolveOwnerLinkBinding(host *ownerRuntimeHost, apiBase, connectorBase, wor
 // runOwnerOnlyDaemon runs the canonical daemon in owner-only mode when no workspace
 // registration.json exists yet, acquiring OwnerInstanceLock (O) and serving owneripc
 // for local CLI login, short-lived tickets, team switching, and logout until ctx ends.
+func (h *ownerRuntimeHost) handleHandoff(_ context.Context) error {
+	if h == nil || h.localWorkspace != nil {
+		return owneripc.ErrConflict
+	}
+	r, ok, err := readSavedRegistration(h.serviceDir)
+	if err != nil || !ok || strings.TrimSpace(r.Workspace) == "" {
+		return owneripc.ErrConflict
+	}
+	h.handoffOnce.Do(func() {
+		close(h.handoffCh)
+	})
+	return nil
+}
+
 func runOwnerOnlyDaemon(ctx context.Context, cfg ownerRuntimeConfig) error {
 	host, err := acquireOwnerRuntime(cfg)
 	if err != nil {
@@ -394,7 +492,10 @@ func runOwnerOnlyDaemon(ctx context.Context, cfg ownerRuntimeConfig) error {
 	if err := publishOwnerIPC(host, cfg.peerValidator); err != nil { //nolint:contextcheck // owneripc.StartServer binds the local Unix socket/pipe synchronously without a context parameter.
 		return err
 	}
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-host.HandoffChan():
+	}
 	return nil
 }
 
@@ -421,24 +522,35 @@ func runOwnerOnlyForeground(ctx context.Context, serviceDir string, stderr io.Wr
 
 // freezeOwnerContextForTargetChange clears any mismatched owner link binding when
 // setup replaces a registration with a different server, connector, or workspace so
-// the old owner grant is never lent to a new target.
+// the old owner binding is never lent to a new target while preserving a valid
+// active user root grant.
 // Caller holds G and has already ensured any previous daemon released W and O;
-// this acquires O non-blocking (G -> O, preserving G -> U -> W -> O) and never
-// revives a logout tombstone or modifies active sessions targeting the same server.
-func freezeOwnerContextForTargetChange(serviceDir, oldServer, oldConnector, newServer, newConnector string) error {
-	if strings.TrimSpace(serviceDir) == "" {
-		return nil
+// this acquires O non-blocking (G -> O, preserving G -> U -> W -> O), performs a
+// final CAS verification against expectedSnap under O lock before any mutation,
+// invokes beforeClear (e.g. to durably persist pending_binding_migration.json)
+// BEFORE clearing the link binding, and never clears an unconfirmed new binding.
+func freezeOwnerContextForTargetChange(
+	ctx context.Context,
+	serviceDir, oldServer, oldConnector, oldWorkspace, newServer, newConnector, newWorkspace string,
+	expectedSnap *ownerBindingSnapshot,
+	beforeClear func(frozenOwnerBinding) error,
+) (frozenOwnerBinding, bool, error) {
+	if !freezeTargetChanged(serviceDir, oldServer, oldConnector, oldWorkspace, newServer, newConnector, newWorkspace) {
+		return frozenOwnerBinding{}, false, nil
 	}
-	targetChanged := !sameNormalizedOrigin(oldServer, newServer) || !sameNormalizedOrigin(oldConnector, newConnector)
-	if !targetChanged {
-		return nil
+	stateExists, err := ownerStateFileExists(serviceDir)
+	if err != nil {
+		return frozenOwnerBinding{}, false, err
 	}
-	if _, err := os.Lstat(ownerauth.StateFilePath(serviceDir)); errors.Is(err, os.ErrNotExist) {
-		return nil
+	if !stateExists {
+		if expectedSnap != nil && expectedSnap.hasState {
+			return frozenOwnerBinding{}, false, errOwnerBindingDrift
+		}
+		return frozenOwnerBinding{}, false, nil
 	}
 	lock, err := ownerauth.AcquireOwnerInstanceLock(serviceDir)
 	if err != nil {
-		return err
+		return frozenOwnerBinding{}, false, err
 	}
 	defer func() { _ = lock.Release() }()
 
@@ -447,19 +559,86 @@ func freezeOwnerContextForTargetChange(serviceDir, oldServer, oldConnector, newS
 		Remote:     newNativeSessionRemoteClient(),
 	})
 	if err != nil {
-		return err
+		return frozenOwnerBinding{}, false, err
 	}
 	defer func() { _ = svc.Close() }()
 
-	if _, hasBinding := svc.LinkBinding(); hasBinding {
-		if clearErr := svc.ClearLinkBinding(); clearErr != nil &&
-			!errors.Is(clearErr, owneripc.ErrSignedOut) &&
-			!errors.Is(clearErr, owneripc.ErrExpired) &&
-			!errors.Is(clearErr, owneripc.ErrRevoked) {
-			return clearErr
+	return clearFrozenOwnerBindingLocked(ctx, svc, expectedSnap, beforeClear)
+}
+
+func freezeTargetChanged(serviceDir, oldServer, oldConnector, oldWorkspace, newServer, newConnector, newWorkspace string) bool {
+	if strings.TrimSpace(serviceDir) == "" {
+		return false
+	}
+	return !sameNormalizedOrigin(oldServer, newServer) ||
+		!sameNormalizedOrigin(oldConnector, newConnector) ||
+		strings.TrimSpace(oldWorkspace) != strings.TrimSpace(newWorkspace)
+}
+
+func ownerStateFileExists(serviceDir string) (bool, error) {
+	_, err := os.Lstat(ownerauth.StateFilePath(serviceDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func clearFrozenOwnerBindingLocked(
+	ctx context.Context,
+	svc *ownerauth.Service,
+	expectedSnap *ownerBindingSnapshot,
+	beforeClear func(frozenOwnerBinding) error,
+) (frozenOwnerBinding, bool, error) {
+	curSnap, err := snapshotOwnerServiceState(ctx, svc)
+	if err != nil {
+		return frozenOwnerBinding{}, false, err
+	}
+	if expectedSnap != nil && curSnap != *expectedSnap {
+		return frozenOwnerBinding{}, false, errOwnerBindingDrift
+	}
+	if !curSnap.hasBinding {
+		return frozenOwnerBinding{}, false, nil
+	}
+	frozen := frozenOwnerBinding{
+		WorkspaceID:   curSnap.binding.WorkspaceID,
+		CredentialID:  curSnap.binding.CredentialID,
+		LinkTenantID:  curSnap.binding.LinkTenantID,
+		SessionID:     curSnap.sessionID,
+		APIBase:       curSnap.binding.APIBase,
+		ConnectorBase: curSnap.binding.ConnectorBase,
+	}
+	if beforeClear != nil {
+		if cbErr := beforeClear(frozen); cbErr != nil {
+			return frozenOwnerBinding{}, false, cbErr
 		}
 	}
-	return nil
+	if clearErr := svc.ClearLinkBinding(); clearErr != nil &&
+		!errors.Is(clearErr, owneripc.ErrSignedOut) &&
+		!errors.Is(clearErr, owneripc.ErrExpired) &&
+		!errors.Is(clearErr, owneripc.ErrRevoked) {
+		return frozenOwnerBinding{}, false, clearErr
+	}
+	return frozen, true, nil
+}
+
+func snapshotOwnerServiceState(ctx context.Context, svc *ownerauth.Service) (ownerBindingSnapshot, error) {
+	st, err := svc.Status(ctx, owneripc.StatusRequest{})
+	if err != nil {
+		return ownerBindingSnapshot{}, err
+	}
+	snap := ownerBindingSnapshot{
+		hasState:  true,
+		mode:      st.Mode,
+		userID:    strings.TrimSpace(st.UserID),
+		sessionID: strings.TrimSpace(st.SessionID),
+		server:    strings.TrimSpace(st.Server),
+		connector: strings.TrimSpace(st.Connector),
+	}
+	if binding, hasBinding := svc.LinkBinding(); hasBinding {
+		snap.hasBinding = true
+		snap.binding = binding
+	}
+	return snap, nil
 }
 
 func sameNormalizedOrigin(a, b string) bool {
@@ -479,18 +658,6 @@ func canRunOwnerOnlyRegistration(serviceDir string) (bool, error) {
 	return !ok || r.Workspace == "", nil
 }
 
-func newLinkClientForRun(cfg config, ownerHost *ownerRuntimeHost) (*connectrpc.Client, <-chan struct{}, bool) {
-	if binding, ok := resolveOwnerLinkBinding(ownerHost, cfg.apiServer, cfg.server, cfg.workspaceID); ok {
-		stopCh := ownerHost.AuthStopChan()
-		return newOwnerLinkClient(cfg.server, ownerHost.Service(), binding.CredentialID, stopCh), stopCh, true
-	}
-	return newClient(cfg), nil, false
-}
-
-func validateOwnerLinkConfig(cfg config) bool {
-	return cfg.savedRegistration && cfg.serviceDir != "" && !cfg.disableOwnerHost
-}
-
 func ensureOwnerOnlyServiceDir() (string, error) {
 	serviceDir, err := defaultServiceDir()
 	if err != nil {
@@ -507,4 +674,267 @@ func formatOwnerLockConflict(err error) error {
 		return clikit.Configf("owner daemon lock is already held by another instance")
 	}
 	return fmt.Errorf("acquire owner runtime: %w", err)
+}
+
+func (h *ownerRuntimeHost) workspaceStatus(ctx context.Context) (owneripc.WorkspaceStatusResponse, error) {
+	if h == nil || h.svc == nil {
+		return owneripc.WorkspaceStatusResponse{}, owneripc.ErrDaemonUnavailable
+	}
+	st, err := h.svc.Status(ctx, owneripc.StatusRequest{})
+	if err != nil {
+		return owneripc.WorkspaceStatusResponse{}, err
+	}
+	binding, hasBinding := h.svc.LinkBinding()
+
+	h.mu.Lock()
+	closed := h.closed
+	regState := h.regState
+	tenantID := h.regTenantID
+	ownerScope := h.regOwnerScope
+	linkState := h.linkState
+	connGen := h.connGeneration
+	ready := h.ready
+	activeCredID := h.activeCredID
+	localWS := h.localWorkspace
+	h.mu.Unlock()
+
+	if closed {
+		return owneripc.WorkspaceStatusResponse{}, owneripc.ErrDaemonUnavailable
+	}
+	resp := buildBaseWorkspaceStatus(regState, tenantID, ownerScope, linkState, connGen, st, localWS)
+	applyBoundWorkspaceStatus(&resp, st, binding, hasBinding, ready, activeCredID, connGen)
+	h.applyPendingMigrationStatus(&resp, st)
+	return resp, nil
+}
+
+func buildBaseWorkspaceStatus(
+	regState, tenantID, ownerScope, linkState string,
+	connGen int64,
+	st owneripc.StatusResponse,
+	localWS *owneripc.LocalWorkspaceInfo,
+) owneripc.WorkspaceStatusResponse {
+	rev := int64(math.MaxInt64)
+	if st.Revision <= math.MaxInt64 {
+		rev = int64(st.Revision)
+	}
+	resp := owneripc.WorkspaceStatusResponse{
+		TenantID:             tenantID,
+		OwnerScope:           ownerScope,
+		RegistrationState:    regState,
+		LinkState:            linkState,
+		ConnectionGeneration: connGen,
+		SessionID:            st.SessionID,
+		Revision:             rev,
+	}
+	if localWS != nil {
+		resp.WorkspaceID = strings.TrimSpace(localWS.WorkspaceID)
+		resp.ServerOrigin = strings.TrimSpace(localWS.APIBase)
+		resp.ConnectorOrigin = strings.TrimSpace(localWS.ConnectorBase)
+	}
+	return resp
+}
+
+func (h *ownerRuntimeHost) applyPendingMigrationStatus(resp *owneripc.WorkspaceStatusResponse, st owneripc.StatusResponse) {
+	if resp.Bound || resp.WorkspaceID == "" || resp.ServerOrigin == "" {
+		return
+	}
+	mig, hasMig, migErr := readPendingBindingMigration(h.serviceDir)
+	if migErr != nil || !hasMig || !pendingMigrationMatchesStatus(mig, *resp, st) {
+		return
+	}
+	resp.PendingReplaceWorkspaceID = mig.PreviousWorkspaceID
+	resp.PendingReplaceCredentialID = mig.PreviousCredentialID
+	resp.PendingReplaceLinkTenantID = mig.PreviousLinkTenantID
+}
+
+func pendingMigrationMatchesStatus(
+	mig pendingBindingMigrationRecord,
+	resp owneripc.WorkspaceStatusResponse,
+	st owneripc.StatusResponse,
+) bool {
+	if mig.TargetWorkspaceID != resp.WorkspaceID ||
+		!sameNormalizedOrigin(mig.TargetServerOrigin, resp.ServerOrigin) ||
+		!sameNormalizedOrigin(mig.PreviousServerOrigin, resp.ServerOrigin) {
+		return false
+	}
+	if mig.PreviousSessionID != "" && st.Mode == owneripc.ModeActive &&
+		strings.TrimSpace(st.SessionID) != mig.PreviousSessionID {
+		return false
+	}
+	return true
+}
+
+func handoffOwnerOnlyDaemon(ctx context.Context, serviceDir string) error {
+	if strings.TrimSpace(serviceDir) == "" {
+		return nil
+	}
+	rec, err := owneripc.ReadEndpointRecord(serviceDir)
+	if err != nil {
+		return nil
+	}
+	client, err := owneripc.NewClientForRecord(rec, owneripc.ClientConfig{
+		ServiceDir:     serviceDir,
+		RequestTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		return nil
+	}
+	ws, wsErr := client.WorkspaceStatus(ctx)
+	if wsErr != nil || ws.RegistrationState != owneripc.RegistrationStateNone {
+		return nil
+	}
+	if handoffErr := client.Handoff(ctx); handoffErr != nil && !errors.Is(handoffErr, owneripc.ErrDaemonUnavailable) {
+		return handoffErr
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		lock, lockErr := ownerauth.AcquireOwnerInstanceLock(serviceDir)
+		if lockErr == nil {
+			_ = lock.Release()
+			return nil
+		}
+		if !errors.Is(lockErr, ownerauth.ErrLockHeld) {
+			return lockErr
+		}
+		select {
+		case <-waitCtx.Done():
+			return clikit.Configf("timed out waiting for owner-only daemon to release owner.lock")
+		case <-tick.C:
+		}
+	}
+}
+
+func applyBoundWorkspaceStatus(
+	resp *owneripc.WorkspaceStatusResponse,
+	st owneripc.StatusResponse,
+	binding ownerauth.LinkBinding,
+	hasBinding bool,
+	ready bool,
+	activeCredID string,
+	connGen int64,
+) {
+	if st.Mode != owneripc.ModeActive || st.LocalWorkspace == nil || !st.LocalWorkspace.Bound || !hasBinding {
+		return
+	}
+	if binding.WorkspaceID != strings.TrimSpace(st.LocalWorkspace.WorkspaceID) ||
+		binding.CredentialID != strings.TrimSpace(st.LocalWorkspace.CredentialID) {
+		return
+	}
+	resp.Bound = true
+	resp.CredentialID = binding.CredentialID
+	resp.LinkTenantID = binding.LinkTenantID
+	if resp.TenantID == "" {
+		resp.TenantID = binding.LinkTenantID
+	}
+	if ready && activeCredID == binding.CredentialID && connGen > 0 {
+		resp.Ready = true
+	}
+}
+
+func (h *ownerRuntimeHost) markLinkStandby() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.linkState = owneripc.LinkStateStandby
+	h.ready = false
+	h.activeCredID = ""
+	h.mu.Unlock()
+}
+
+func (h *ownerRuntimeHost) markLinkStopped() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.linkState = owneripc.LinkStateStopped
+	h.ready = false
+	h.activeCredID = ""
+	h.mu.Unlock()
+}
+
+func (h *ownerRuntimeHost) beginLinkAttempt(credID string) int64 {
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.connGeneration++
+	gen := h.connGeneration
+	h.activeCredID = strings.TrimSpace(credID)
+	h.ready = false
+	if gen > 1 {
+		h.linkState = owneripc.LinkStateReconnecting
+	} else {
+		h.linkState = owneripc.LinkStateConnecting
+	}
+	return gen
+}
+
+func (h *ownerRuntimeHost) markLinkConnected(gen int64) {
+	if h == nil || gen <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if h.connGeneration == gen {
+		h.linkState = owneripc.LinkStateConnected
+		h.ready = false
+	}
+	h.mu.Unlock()
+}
+
+func (h *ownerRuntimeHost) markLinkReady(gen int64, credID string) {
+	if h == nil || gen <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if h.connGeneration == gen && h.activeCredID == strings.TrimSpace(credID) {
+		h.linkState = owneripc.LinkStateReady
+		h.ready = true
+	}
+	h.mu.Unlock()
+}
+
+func (h *ownerRuntimeHost) markLinkDisconnected(gen int64) {
+	if h == nil || gen <= 0 {
+		return
+	}
+	h.mu.Lock()
+	if h.connGeneration == gen {
+		h.ready = false
+		if h.linkState != owneripc.LinkStateStandby && h.linkState != owneripc.LinkStateStopped {
+			h.linkState = owneripc.LinkStateReconnecting
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (d *trackedLinkDialer) Identify(ctx context.Context) (upstream.Identity, error) {
+	return d.inner.Identify(ctx)
+}
+
+func (d *trackedLinkDialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, error) {
+	gen := d.host.beginLinkAttempt(d.credentialID)
+	d.inner.OnReady = func() {
+		d.host.markLinkReady(gen, d.credentialID)
+		if d.extraOnReady != nil {
+			d.extraOnReady()
+		}
+	}
+	conn, err := d.inner.Dial(ctx, instanceID)
+	if err != nil {
+		d.host.markLinkDisconnected(gen)
+		return nil, err
+	}
+	d.host.markLinkConnected(gen)
+	if connCtx := conn.Context(); connCtx != nil {
+		go func(done <-chan struct{}) {
+			<-done
+			d.host.markLinkDisconnected(gen)
+		}(connCtx.Done())
+	}
+	return conn, nil
 }

@@ -14,7 +14,6 @@ import (
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
@@ -48,9 +47,9 @@ func (env configEnv) lookup(name string) (string, bool) {
 	return value, ok
 }
 
-func (env configEnv) load(t *testing.T, input string, args ...string) (config, error) {
+func (env configEnv) load(t *testing.T, args ...string) (config, error) {
 	t.Helper()
-	return loadConfig(args, credentialPipe(t, input), io.Discard, env.lookup)
+	return daemonSettings(args, io.Discard, env.lookup)
 }
 
 func startupEnv(t *testing.T) configEnv {
@@ -98,73 +97,43 @@ func TestLauncherSetsServerAndCanOverrideWorkspaceAndState(t *testing.T) {
 	project := connectTestRoot(t)
 	writeProfile(t, home, "")
 	env := configEnv{"XDG_CONFIG_HOME": home, serverEnv: "https://env.example.com"}
-	first, second := machineCredential(t), machineCredential(t)
 
-	got, err := env.load(t, first, "--file-root", project)
+	got, err := env.load(t, "--file-root", project)
 	path := filepath.Join(home, appName, "config.json")
-	want := config{fileRoot: project, server: "https://env.example.com", workspaceID: "wrk_profile", token: first, stateDir: "/profile", profilePath: path}
-	if err != nil || got != want {
-		t.Fatal("expected profile settings and the supplied credential")
+	if err != nil || got.fileRoot != project || got.server != "https://env.example.com" ||
+		got.workspaceID != "wrk_profile" || got.stateDir != "/profile" || got.profilePath != path {
+		t.Fatalf("expected profile settings, got %+v err=%v", got, err)
 	}
 
 	env[workspaceEnv], env[stateDirEnv] = "wrk_env", "/env"
-	got, err = env.load(t, second, "--server", "http://127.0.0.1:18080/", "--state-dir", "/flag", "--file-root", project)
-	want = config{fileRoot: project, server: "http://127.0.0.1:18080", workspaceID: "wrk_env", token: second, stateDir: "/flag", profilePath: path}
-	if err != nil || got != want {
-		t.Fatal("expected flag and environment overrides with a new credential")
+	got, err = env.load(t, "--server", "http://127.0.0.1:18080/", "--state-dir", "/flag", "--file-root", project)
+	if err != nil || got.fileRoot != project || got.server != "http://127.0.0.1:18080" ||
+		got.workspaceID != "wrk_env" || got.stateDir != "/flag" || got.profilePath != path {
+		t.Fatalf("expected flag and environment overrides, got %+v err=%v", got, err)
 	}
 }
 
-func TestModifiedProfileCannotDirectTheFirstCredentialRequest(t *testing.T) {
+func TestDaemonRunRejectsPipedStaticCredentialAndNeverContactsUpstream(t *testing.T) {
 	home := t.TempDir()
-	writeProfile(t, home, "")
-	file := clikit.Store{Path: filepath.Join(home, appName, "config.json")}
-	if err := file.Update(func(c *clikit.Config) error {
-		c.Profile("").Server = "https://changed.example.com"
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	project := connectTestRoot(t)
+	env := configEnv{
+		"XDG_CONFIG_HOME": home,
+		serverEnv:         "https://env.example.com",
+		workspaceEnv:      testWorkspace,
+		stateDirEnv:       privateStateDir(t),
 	}
-
-	for _, tc := range []struct {
-		name, server, wantOrigin string
-		args                     []string
-	}{
-		{name: "profile only"},
-		{name: "blank settings", server: " ", args: []string{"--server="}},
-		{name: "environment", server: "https://env.example.com", wantOrigin: "https://env.example.com"},
-		{name: "flag", args: []string{"--server=https://flag.example.com"}, wantOrigin: "https://flag.example.com"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			project := connectTestRoot(t)
-			env := configEnv{"XDG_CONFIG_HOME": home, stateDirEnv: privateStateDir(t)}
-			if tc.server != "" {
-				env[serverEnv] = tc.server
-			}
-			probe := &identityProbe{token: machineCredential(t)}
-			previous := http.DefaultTransport
-			t.Cleanup(func() { http.DefaultTransport = previous })
-			http.DefaultTransport = probe
-			stdin := credentialPipe(t, probe.token)
-			var stderr strings.Builder
-			args := append([]string{"--file-root", project}, tc.args...)
-			code := runDaemon(args, stdin, &stderr, env.lookup)
-			if strings.Contains(stderr.String(), probe.token) {
-				t.Fatal("startup disclosed the credential")
-			}
-			if tc.wantOrigin == "" {
-				if code != clikit.ExitConfig || !strings.Contains(stderr.String(), serverEnv) || probe.requests != 0 {
-					t.Fatal("expected a missing server error before any request")
-				}
-				if raw, err := io.ReadAll(stdin); err != nil || string(raw) != probe.token {
-					t.Fatal("startup consumed the credential without a launcher-supplied server")
-				}
-				return
-			}
-			if code != clikit.ExitNoPerm || probe.requests != 1 || probe.authenticatedOrigin != tc.wantOrigin {
-				t.Fatalf("expected one authenticated identity request to the launcher server, got exit %d and %d requests", code, probe.requests)
-			}
-		})
+	probe := &identityProbe{token: machineCredential(t)}
+	previous := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	http.DefaultTransport = probe
+	stdin := credentialPipe(t, probe.token)
+	var stderr strings.Builder
+	code := runDaemon([]string{"--file-root", project}, stdin, &stderr, env.lookup)
+	if code != clikit.ExitConfig || probe.requests != 0 {
+		t.Fatalf("piped static credential must be rejected with zero upstream requests: code=%d reqs=%d stderr=%s", code, probe.requests, stderr.String())
+	}
+	if strings.Contains(stderr.String(), probe.token) {
+		t.Fatal("startup disclosed the piped token")
 	}
 }
 
@@ -177,17 +146,12 @@ func TestUnselectedProfileCredentialBlocksStartupBeforeReadingThePipe(t *testing
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	token := machineCredential(t)
-	stdin := credentialPipe(t, token)
-	cfg, err := loadConfig([]string{"--profile=clean", "--file-root", project}, stdin, io.Discard, env.lookup)
-	if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" || !strings.Contains(err.Error(), "stored credentials") {
+	cfg, err := daemonSettings([]string{"--profile=clean", "--file-root", project}, io.Discard, env.lookup)
+	if clikit.ExitCode(err) != clikit.ExitConfig || cfg.workspaceID != "" || !strings.Contains(err.Error(), "stored credentials") {
 		t.Fatal("expected the credential in the unselected profile to block startup")
 	}
-	if message := err.Error() + hintOf(err); strings.Contains(message, privateDetail) || strings.Contains(message, token) {
+	if message := err.Error() + hintOf(err); strings.Contains(message, privateDetail) {
 		t.Fatal("the error disclosed a credential")
-	}
-	if raw, err := io.ReadAll(stdin); err != nil || string(raw) != token {
-		t.Fatal("startup consumed the piped credential despite a stored credential")
 	}
 }
 
@@ -196,18 +160,17 @@ func TestProfileCredentialIsRefusedForEveryServer(t *testing.T) {
 	project := connectTestRoot(t)
 	writeProfile(t, home, privateDetail)
 	for name, tc := range map[string]struct {
-		flag, server, input string
+		flag, server string
 	}{
 		"new host by flag":        {flag: "https://other.example.com"},
 		"new port by environment": {server: "https://profile.example.com:9443"},
 		"local server":            {server: "http://127.0.0.1:18080"},
 		"same origin":             {flag: "https://PROFILE.example.com:443/"},
-		"explicit new credential": {server: "https://other.example.com", input: machineCredential(t)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := configEnv{"XDG_CONFIG_HOME": home, serverEnv: tc.server}
-			cfg, err := env.load(t, tc.input, "--server", tc.flag, "--file-root", project)
-			if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" || !strings.Contains(err.Error(), "stored credentials") ||
+			cfg, err := env.load(t, "--server", tc.flag, "--file-root", project)
+			if clikit.ExitCode(err) != clikit.ExitConfig || cfg.workspaceID != "" || !strings.Contains(err.Error(), "stored credentials") ||
 				strings.Contains(err.Error()+hintOf(err), privateDetail) {
 				t.Fatal("expected a profile error without the credential")
 			}
@@ -216,20 +179,16 @@ func TestProfileCredentialIsRefusedForEveryServer(t *testing.T) {
 }
 
 func TestIncompleteConfigurationIsRefused(t *testing.T) {
-	for _, missing := range []string{serverEnv, workspaceEnv, "file-root", "credential"} {
+	for _, missing := range []string{serverEnv, workspaceEnv, "file-root"} {
 		t.Run(missing, func(t *testing.T) {
 			env := startupEnv(t)
 			project := connectTestRoot(t)
 			delete(env, missing)
-			input := machineCredential(t)
-			if missing == "credential" {
-				input = ""
-			}
 			var args []string
 			if missing != "file-root" {
 				args = []string{"--file-root", project}
 			}
-			_, err := env.load(t, input, args...)
+			_, err := env.load(t, args...)
 			if clikit.ExitCode(err) != clikit.ExitConfig {
 				t.Fatal("expected a configuration error")
 			}
@@ -243,8 +202,8 @@ func TestEnvironmentCredentialBlocksStartupEvenWithAPipe(t *testing.T) {
 	token := machineCredential(t)
 	for _, value := range []string{"", " ", privateDetail} {
 		env[tokenEnv] = value
-		cfg, err := env.load(t, token, "--file-root", project)
-		if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" || !strings.Contains(err.Error(), tokenEnv) {
+		cfg, err := env.load(t, "--file-root", project)
+		if clikit.ExitCode(err) != clikit.ExitConfig || cfg.workspaceID != "" || !strings.Contains(err.Error(), tokenEnv) {
 			t.Fatal("expected a configuration error naming the forbidden variable")
 		}
 		if message := err.Error() + hintOf(err); strings.Contains(message, privateDetail) || strings.Contains(message, token) {
@@ -253,18 +212,16 @@ func TestEnvironmentCredentialBlocksStartupEvenWithAPipe(t *testing.T) {
 	}
 }
 
-func TestStartupConsumesOneMachineCredentialAndClosesThePipe(t *testing.T) {
-	env := startupEnv(t)
-	project := connectTestRoot(t)
-	token := machineCredential(t)
+func TestEnrollmentTokenPipeConsumesOnceAndCloses(t *testing.T) {
+	code := enrollmentToken(t)
 	for _, ending := range []string{"", "\n", "\r\n"} {
-		stdin := credentialPipe(t, token+ending)
-		cfg, err := loadConfig([]string{"--file-root", project}, stdin, io.Discard, env.lookup)
-		if err != nil || cfg.token != token {
-			t.Fatal("the credential did not reach the daemon intact")
+		stdin := credentialPipe(t, code+ending)
+		got, err := readTokenPipe(stdin)
+		if err != nil || got != code {
+			t.Fatalf("readTokenPipe(%q) = (%q, %v), want %q", ending, got, err, code)
 		}
 		if _, err := stdin.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatal("the credential pipe is still open after startup")
+			t.Fatal("the enrollment pipe is still open after read")
 		}
 	}
 }
@@ -276,13 +233,18 @@ func TestInvalidCredentialInputFailsWithoutEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, input := range map[string]string{
-		"empty": "", "blank": " \n", "truncated": token[:len(token)-1], "wrong kind": other,
+		"empty": "", "blank": " \n", "machine_cred": token, "wrong kind": other,
 		"second line": token + "\n" + token, "extra newline": token + "\n\r\n", "nul": token + "\x00",
 		"overflow": token + strings.Repeat(" ", maxCredentialBytes),
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := readCredential(credentialPipe(t, input))
-			if clikit.ExitCode(err) != clikit.ExitConfig || got != "" {
+			raw, pipeErr := readTokenPipe(credentialPipe(t, input))
+			if pipeErr == nil {
+				_, err = parseEnrollmentCode(raw)
+			} else {
+				err = pipeErr
+			}
+			if err == nil {
 				t.Fatal("invalid input was not rejected")
 			}
 			if message := err.Error() + hintOf(err); strings.Contains(message, "mc_wk_") || strings.Contains(message, other) {
@@ -298,7 +260,7 @@ func TestCredentialCannotComeFromARedirectedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
-	if _, err := readCredential(file); clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "pipe") {
+	if _, err := readTokenPipe(file); clikit.ExitCode(err) != clikit.ExitConfig || !strings.Contains(err.Error(), "pipe") {
 		t.Fatal("expected a pipe requirement before reading the file")
 	}
 }
@@ -307,11 +269,11 @@ func TestCredentialIsNotAcceptedAsAnArgument(t *testing.T) {
 	env := startupEnv(t)
 	project := connectTestRoot(t)
 	token := machineCredential(t)
-	if _, err := env.load(t, token, "--file-root", project); err != nil {
+	if _, err := env.load(t, "--file-root", project); err != nil {
 		t.Fatal("startup without extra arguments failed", err)
 	}
 	for _, args := range [][]string{{"--token", token}, {"--token=" + token}, {token}} {
-		_, err := env.load(t, token, append([]string{"--file-root", project}, args...)...)
+		_, err := env.load(t, append([]string{"--file-root", project}, args...)...)
 		if clikit.ExitCode(err) != clikit.ExitUsage || strings.Contains(err.Error(), token) {
 			t.Fatal("expected a usage error without the credential")
 		}
@@ -393,15 +355,9 @@ func TestPipeStartupRequiresExplicitValidFileRoot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := startupEnv(t)
-			token := machineCredential(t)
-			stdin := credentialPipe(t, token)
-			cfg, err := loadConfig(args, stdin, io.Discard, env.lookup)
-			if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" {
-				t.Fatalf("loadConfig(%v) = (tokenEmpty=%t err=%v), want config error", args, cfg.token == "", err)
-			}
-			raw, readErr := io.ReadAll(stdin)
-			if readErr != nil || string(raw) != token {
-				t.Fatalf("invalid file-root consumed piped credential: err=%v", readErr)
+			cfg, err := daemonSettings(args, io.Discard, env.lookup)
+			if clikit.ExitCode(err) != clikit.ExitConfig || cfg.workspaceID != "" {
+				t.Fatalf("daemonSettings(%v) = (cfg=%+v err=%v), want config error", args, cfg, err)
 			}
 		})
 	}
@@ -450,17 +406,6 @@ func TestSavedConfigRequiresMatchingRegistrationAndFileRoot(t *testing.T) {
 	t.Cleanup(local.close)
 
 	ctx := t.Context()
-	token := machineCredential(t)
-	if usesCredentialFile() {
-		target, targetErr := vault.NewTarget(connector, testWorkspace)
-		if targetErr != nil {
-			t.Fatal(targetErr)
-		}
-		if storeErr := target.Store(ctx, token); storeErr != nil {
-			t.Fatal(storeErr)
-		}
-	}
-
 	validArgs := []string{
 		"--server", connector,
 		"--workspace", testWorkspace,
@@ -468,8 +413,8 @@ func TestSavedConfigRequiresMatchingRegistrationAndFileRoot(t *testing.T) {
 		"--file-root", project,
 		"--state-dir", stateDir,
 	}
-	if cfg, noRegErr := savedConfig(ctx, validArgs, io.Discard); clikit.ExitCode(noRegErr) != clikit.ExitConfig || cfg.token != "" {
-		t.Fatalf("savedConfig without registration.json = (tokenEmpty=%t err=%v), want config error", cfg.token == "", noRegErr)
+	if cfg, noRegErr := savedConfig(ctx, validArgs, io.Discard); clikit.ExitCode(noRegErr) != clikit.ExitConfig || cfg.workspaceID != "" {
+		t.Fatalf("savedConfig without registration.json = (cfg=%+v err=%v), want config error", cfg, noRegErr)
 	}
 
 	r := registration{
@@ -495,25 +440,23 @@ func TestSavedConfigRequiresMatchingRegistrationAndFileRoot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, rejErr := savedConfig(ctx, args, io.Discard)
-			if clikit.ExitCode(rejErr) != clikit.ExitConfig || cfg.token != "" {
-				t.Fatalf("savedConfig(%s) = (tokenEmpty=%t err=%v), want config error", name, cfg.token == "", rejErr)
+			if clikit.ExitCode(rejErr) != clikit.ExitConfig || cfg.workspaceID != "" {
+				t.Fatalf("savedConfig(%s) = (cfg=%+v err=%v), want config error", name, cfg, rejErr)
 			}
 		})
 	}
 
-	if usesCredentialFile() {
-		cfg, okErr := savedConfig(ctx, validArgs, io.Discard)
-		if okErr != nil || cfg.token != token || cfg.fileRoot != project {
-			t.Fatalf("savedConfig with matching registration while lock held failed: err=%v tokenMatch=%t root=%q", okErr, cfg.token == token, cfg.fileRoot)
-		}
-		legacyFalse := []byte(`{"server":` + jsonQuote(t, server) + `,"connector":` + jsonQuote(t, connector) + `,"workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":false}`)
-		if writeErr := store.WriteAtomicPrivate(local.root, registrationFile, legacyFalse); writeErr != nil {
-			t.Fatal(writeErr)
-		}
-		cfg, okErr = savedConfig(ctx, validArgs, io.Discard)
-		if okErr != nil || cfg.token != token {
-			t.Fatalf("savedConfig rejected legacy no_files=false registration: err=%v tokenMatch=%t", okErr, cfg.token == token)
-		}
+	cfg, okErr := savedConfig(ctx, validArgs, io.Discard)
+	if okErr != nil || cfg.workspaceID != testWorkspace || cfg.fileRoot != project {
+		t.Fatalf("savedConfig with matching registration while lock held failed: err=%v cfg=%+v", okErr, cfg)
+	}
+	legacyFalse := []byte(`{"server":` + jsonQuote(t, server) + `,"connector":` + jsonQuote(t, connector) + `,"workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":false}`)
+	if writeErr := store.WriteAtomicPrivate(local.root, registrationFile, legacyFalse); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	cfg, okErr = savedConfig(ctx, validArgs, io.Discard)
+	if okErr != nil || cfg.workspaceID != testWorkspace {
+		t.Fatalf("savedConfig rejected legacy no_files=false registration: err=%v cfg=%+v", okErr, cfg)
 	}
 
 	legacyTrue := []byte(`{"server":` + jsonQuote(t, server) + `,"connector":` + jsonQuote(t, connector) + `,"workspace_id":"` + testWorkspace + `","workdir":` + jsonQuote(t, project) + `,"no_files":true}`)
@@ -526,11 +469,11 @@ func TestSavedConfigRequiresMatchingRegistrationAndFileRoot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, legacyErr := savedConfig(ctx, args, io.Discard)
-			if clikit.ExitCode(legacyErr) != clikit.ExitConfig || cfg.token != "" {
-				t.Fatalf("savedConfig(%s) = (tokenEmpty=%t err=%v), want config error", name, cfg.token == "", legacyErr)
+			if clikit.ExitCode(legacyErr) != clikit.ExitConfig || cfg.workspaceID != "" {
+				t.Fatalf("savedConfig(%s) = (cfg=%+v err=%v), want config error", name, cfg, legacyErr)
 			}
 			msg := legacyErr.Error() + hintOf(legacyErr)
-			if !strings.Contains(msg, "daemon unregister") || !strings.Contains(msg, "unpair") || strings.Contains(msg, token) {
+			if !strings.Contains(msg, "daemon unregister") || !strings.Contains(msg, "unpair") {
 				t.Fatalf("unexpected legacy error/hint: %q", msg)
 			}
 		})

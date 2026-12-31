@@ -21,7 +21,7 @@ import (
 func TestWorkspaceHostSurfaces(t *testing.T) {
 	t.Parallel()
 	business := []string{
-		workspacev1connect.ExecutionServiceName, workspacev1connect.MachineCredentialServiceName,
+		workspacev1connect.ExecutionServiceName,
 		workspacev1connect.WorkspaceNativeBindingServiceName, workspacev1connect.WorkspacePairingServiceName,
 		workspacev1connect.WorkspaceServiceName,
 	}
@@ -46,7 +46,7 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 			checkWorkspaceMounts(t, m.RegisterPublic, slices.Concat(tc.business, tc.streams))
 			checkWorkspaceMounts(t, m.RegisterBusiness, tc.business)
 			checkWorkspaceMounts(t, m.RegisterStreams, tc.streams)
-			if (m.link != nil) != (tc.streams != nil) || (m.CredentialAuthenticator() != nil) != (tc.streams != nil) {
+			if (m.link != nil) != (tc.streams != nil) || (m.NativeLinkCredentialAuthenticator() != nil) != (tc.streams != nil) {
 				t.Fatal("daemon links and authentication belong only to stream hosts")
 			}
 			if m.ToolCredentialAuthenticator() != nil {
@@ -80,7 +80,7 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			t.Fatalf("duplicate procedure %s", method.Procedure)
 		}
 		seen[method.Procedure] = true
-		if method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemConnectTokenProcedure {
+		if method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure {
 			if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
 				method.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
 				method.Permission != "" || method.AllowMachine || method.SkipSessionRenewal {
@@ -99,9 +99,10 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			workspacev1connect.WorkspaceServiceEnableWorkspaceProcedure,
 			workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure,
 			workspacev1connect.WorkspaceServiceBrowseDirectoryProcedure,
-			workspacev1connect.MachineCredentialServiceIssueWorkspaceCredentialProcedure,
-			workspacev1connect.MachineCredentialServiceGetWorkspaceCredentialProcedure,
-			workspacev1connect.MachineCredentialServiceRevokeWorkspaceCredentialProcedure:
+			workspacev1connect.WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure,
+			workspacev1connect.WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure,
+			workspacev1connect.WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure,
+			workspacev1connect.WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure:
 			machine = false
 		}
 		if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED || method.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT ||

@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store/sqlcgen"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/db/raw"
@@ -197,6 +198,39 @@ func (s *Store) GetNativeSessionSnapshot(ctx context.Context, r db.GlobalReader,
 		AbsoluteExpiresAt: row.AbsoluteExpiresAt,
 		RevokedAt:         row.RevokedAt,
 	}, true, nil
+}
+
+// ListNativeSessionAuthSnapshots reads only session, user and membership facts.
+// The service resolves permissions from the live IAM role registry.
+func (s *Store) ListNativeSessionAuthSnapshots(
+	ctx context.Context, r db.Reader, tenantID public.TenantID, sessionIDs []public.SessionID,
+) ([]iamspi.NativeSessionAuthSnapshot, error) {
+	ids := make([]uuid.UUID, len(sessionIDs))
+	for i, id := range sessionIDs {
+		ids[i] = id.UUID()
+	}
+	rows, err := s.q.ListNativeSessionAuthSnapshots(ctx, raw.UnwrapReader(r), sqlcgen.ListNativeSessionAuthSnapshotsParams{
+		TenantID: tenantID.UUID(), SessionIds: ids,
+	})
+	if err != nil {
+		return nil, storeError(err, "failed to list native session authorization snapshots")
+	}
+	out := make([]iamspi.NativeSessionAuthSnapshot, len(rows))
+	for i, row := range rows {
+		out[i] = iamspi.NativeSessionAuthSnapshot{
+			SessionID:     public.SessionIDFromUUID(row.ID),
+			UserID:        public.UserIDFromUUID(row.UserID),
+			SessionSource: row.SessionSource,
+			RevokedAt:     row.RevokedAt,
+			ExpiresAt:     row.ExpiresAt.UTC(),
+			UserStatus:    public.UserStatus(row.UserStatus),
+			Role:          public.Role(row.Role),
+		}
+		if row.LinkTenantID != nil {
+			out[i].LinkTenantID = public.TenantIDFromUUID(*row.LinkTenantID)
+		}
+	}
+	return out, nil
 }
 
 // LockNativeSessionByID locks a session_source='native' row FOR UPDATE.

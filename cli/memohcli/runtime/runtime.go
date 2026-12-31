@@ -72,9 +72,23 @@ type OwnerProvider interface {
 	Access(ctx context.Context, req ownercontract.AccessRequest) (ownercontract.AccessResponse, error)
 	Team(ctx context.Context, req ownercontract.TeamRequest) (ownercontract.TeamResponse, error)
 	Status(ctx context.Context, req ownercontract.StatusRequest) (ownercontract.StatusResponse, error)
+	WorkspaceStatus(ctx context.Context) (ownercontract.WorkspaceStatusResponse, error)
 	Logout(ctx context.Context, req ownercontract.LogoutRequest) (ownercontract.LogoutResponse, error)
 	BindLink(ctx context.Context, req ownercontract.LinkBindingRequest) (ownercontract.LinkBindingResponse, error)
 }
+
+// ConfirmPrompt describes a sanitized yes/no confirmation prompt rendered via
+// the injected controlling-terminal confirmer.
+type ConfirmPrompt struct {
+	Body       string
+	Question   string
+	DefaultYes bool
+}
+
+// ConfirmFunc prompts the user on a hardened controlling terminal and returns
+// true when accepted, false when explicitly declined, or an error on EOF,
+// cancellation, invalid input exhaustion, or missing controlling terminal.
+type ConfirmFunc func(ctx context.Context, prompt ConfirmPrompt) (bool, error)
 
 // ResolvedContext is the immutable per-invocation authentication and endpoint snapshot
 // resolved once per command execution.
@@ -122,6 +136,8 @@ type Config struct {
 	OwnerServiceDir string
 	// StatusWatchTimeout bounds each long-poll wait when watching auth revisions.
 	StatusWatchTimeout time.Duration
+	// Confirm optionally injects a hardened controlling-terminal confirmer.
+	Confirm ConfirmFunc
 }
 
 // Runtime holds immutable configuration and stateless RPC/profile helpers shared across all commands.
@@ -135,6 +151,7 @@ type Runtime struct {
 	ownerProvider      OwnerProvider
 	ownerServiceDir    string
 	statusWatchTimeout time.Duration
+	confirm            ConfirmFunc
 	env                clikit.ProfileEnv
 }
 
@@ -157,6 +174,7 @@ func New(cfg Config) *Runtime {
 		ownerProvider:      cfg.OwnerProvider,
 		ownerServiceDir:    strings.TrimSpace(cfg.OwnerServiceDir),
 		statusWatchTimeout: cfg.StatusWatchTimeout,
+		confirm:            cfg.Confirm,
 		env: clikit.ProfileEnv{
 			ProfileFlag:   FlagProfile,
 			ProfileEnv:    EnvProfile,
@@ -212,6 +230,9 @@ func (rt *Runtime) Transport() http.RoundTripper { return rt.transport }
 
 // PollInterval returns the optional device authorization polling interval override.
 func (rt *Runtime) PollInterval() time.Duration { return rt.pollInterval }
+
+// ConfirmFunc returns the injected controlling-terminal confirmer, or nil if none was configured.
+func (rt *Runtime) ConfirmFunc() ConfirmFunc { return rt.confirm }
 
 // Store opens the XDG multi-profile credential store for the customer CLI.
 func (rt *Runtime) Store(inv *clikit.Invocation) (*clikit.Store, error) {

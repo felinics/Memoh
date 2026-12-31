@@ -11,6 +11,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -117,6 +118,9 @@ func (s *Service) UpdateMemberRole(ctx context.Context, in public.UpdateMemberRo
 		changed, err = s.store.UpdateTenantMemberRole(txCtx, tx, in.TenantID, in.UserID, updated.Role)
 		if err != nil {
 			return err
+		}
+		if revokeErr := s.memberRevoker.RoleChangedTx(txCtx, tx, existing.Role, changed); revokeErr != nil {
+			return revokeErr
 		}
 		return s.security.RecordTenantAudit(txCtx, tx, in.TenantID, in.ActorID, shared.AuditMemberUpdateRole, shared.AuditTargetUser, in.UserID.String(), map[string]any{
 			"old_role": existing.Role,
@@ -255,6 +259,13 @@ func (s *Service) TransferOwnership(ctx context.Context, in public.TenantMemberI
 	}
 
 	var owner public.TenantMember
+	var collector iamspi.PostCommitCollector
+	transfer := func(txCtx context.Context, tx db.Tx, targetUser public.User, targetErr error) error {
+		collector = iamspi.PostCommitCollector{}
+		var txErr error
+		owner, txErr = s.transferOwnershipTx(iamspi.WithPostCommitCollector(txCtx, &collector), tx, in, targetUser, targetErr)
+		return txErr
+	}
 	if needsStepUp {
 		err = s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
 			actorUser, actorErr, targetUser, targetErr, lockErr := s.lockTransferParticipants(txCtx, tx, in.ActorID, in.UserID)
@@ -265,9 +276,7 @@ func (s *Service) TransferOwnership(ctx context.Context, in public.TenantMemberI
 				return stepErr
 			}
 			return db.WithTenantScope(txCtx, tx, in.TenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
-				var txErr error
-				owner, txErr = s.transferOwnershipTx(tenantCtx, tenantTx, in, targetUser, targetErr)
-				return txErr
+				return transfer(tenantCtx, tenantTx, targetUser, targetErr)
 			})
 		})
 	} else {
@@ -276,14 +285,13 @@ func (s *Service) TransferOwnership(ctx context.Context, in public.TenantMemberI
 			if lockErr != nil {
 				return lockErr
 			}
-			var txErr error
-			owner, txErr = s.transferOwnershipTx(txCtx, tx, in, targetUser, targetErr)
-			return txErr
+			return transfer(txCtx, tx, targetUser, targetErr)
 		})
 	}
 	if err != nil {
 		return public.TenantMember{}, err
 	}
+	shared.ExecutePostCommits(ctx, s.logger, collector.Callbacks())
 	return owner, nil
 }
 
@@ -398,6 +406,9 @@ func (s *Service) persistOwnershipTransferTx(
 	}
 	if _, demoteErr := s.store.UpdateTenantMemberRole(txCtx, tx, in.TenantID, demoted.UserID, demoted.Role); demoteErr != nil {
 		return public.TenantMember{}, demoteErr
+	}
+	if revokeErr := s.memberRevoker.RoleChangedTx(txCtx, tx, public.RoleOwner, demoted); revokeErr != nil {
+		return public.TenantMember{}, revokeErr
 	}
 	if s.events != nil {
 		if pubErr := s.events.PublishTx(txCtx, tx, events.Envelope{

@@ -28,14 +28,15 @@ import (
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
+	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 const (
@@ -362,7 +363,7 @@ func startE2EReleaseServer(t *testing.T, serviceDir, version, platform string, b
 }
 
 func setupDetachedE2EWorkspace(t *testing.T, v1Version, v2Version, v2Behavior string, minRelease uint64) (
-	string, string, string, registration, *e2eLinkServer, string, []byte, []byte,
+	string, string, registration, *e2eLinkServer, string, []byte,
 ) {
 	t.Helper()
 	prevProbe := defaultProbeUserManager
@@ -405,6 +406,7 @@ func setupDetachedE2EWorkspace(t *testing.T, v1Version, v2Version, v2Behavior st
 	linkHandler := &e2eLinkServer{minimumRelease: minRelease, workspaceID: testWorkspace}
 	rpc := connectrpc.NewServer()
 	linkv1connect.RegisterLinkServiceHandler(rpc, linkHandler)
+	iamv1connect.RegisterNativeSessionServiceHandler(rpc, &detachedFakeIAMServer{})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc, connecthttp.WithWebSocket())
 	linkSrv := httptest.NewServer(mux)
@@ -424,15 +426,6 @@ func setupDetachedE2EWorkspace(t *testing.T, v1Version, v2Version, v2Behavior st
 		local.close()
 		t.Fatal(err)
 	}
-	target, err := vault.NewTarget(reg.Connector, reg.Workspace)
-	if err != nil {
-		local.close()
-		t.Fatal(err)
-	}
-	if err = target.Store(t.Context(), machineCredential(t)); err != nil {
-		local.close()
-		t.Fatal(err)
-	}
 	inst := selfupdate.Installation{
 		Schema:     1,
 		Source:     selfupdate.SourceOSSHTTPS,
@@ -447,21 +440,9 @@ func setupDetachedE2EWorkspace(t *testing.T, v1Version, v2Version, v2Behavior st
 		t.Fatal(err)
 	}
 	local.close()
+	seedTestOwnerLinkBinding(t, serviceDir, linkSrv.URL, testWorkspace, "wcr_detached_e2e")
 
-	credDir, err := vault.FileDirectory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(credDir)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("expected 1 credential file in %q: %v %v", credDir, entries, err)
-	}
-	credPath := filepath.Join(credDir, entries[0].Name())
-	origCred, err := os.ReadFile(credPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return serviceDir, launcher, credPath, reg, linkHandler, v2SHA, v1Data, origCred
+	return serviceDir, launcher, reg, linkHandler, v2SHA, v1Data
 }
 
 func stopDetachedE2ECleanup(t *testing.T, launcher, serviceDir string) {
@@ -480,12 +461,16 @@ func TestLinuxDetachedSelfUpdateEndToEndSuccess(t *testing.T) {
 		v2Version = "1.0.1"
 	)
 	_, v2Release, _ := clientdist.ValidateVersion(v2Version)
-	serviceDir, launcher, credPath, reg, linkHandler, v2SHA, _, origCred := setupDetachedE2EWorkspace(
+	serviceDir, launcher, reg, linkHandler, v2SHA, _ := setupDetachedE2EWorkspace(
 		t, v1Version, v2Version, e2eBehaviorOK, v2Release,
 	)
 	t.Cleanup(func() { stopDetachedE2ECleanup(t, launcher, serviceDir) })
 
 	origRegBytes, err := os.ReadFile(filepath.Join(serviceDir, registrationFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origOwnerBytes, err := os.ReadFile(ownerauth.StateFilePath(serviceDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,9 +534,9 @@ func TestLinuxDetachedSelfUpdateEndToEndSuccess(t *testing.T) {
 		t.Fatalf("workspace lock W must be held by single live v2 daemon, got %v", lockErr)
 	}
 	afterReg, _ := os.ReadFile(filepath.Join(serviceDir, registrationFile))
-	afterCred, _ := os.ReadFile(credPath)
-	if !bytes.Equal(afterReg, origRegBytes) || !bytes.Equal(afterCred, origCred) {
-		t.Fatal("registration or credential file was mutated during detached self-update")
+	afterOwner, _ := os.ReadFile(ownerauth.StateFilePath(serviceDir))
+	if !bytes.Equal(afterReg, origRegBytes) || !bytes.Equal(afterOwner, origOwnerBytes) {
+		t.Fatal("registration or owner state file was mutated during detached self-update")
 	}
 }
 
@@ -562,10 +547,18 @@ func TestLinuxDetachedSelfUpdateFailedCandidateRollsBackAndRejectsVersion(t *tes
 			v2Version = "1.0.1"
 		)
 		_, v2Release, _ := clientdist.ValidateVersion(v2Version)
-		serviceDir, launcher, credPath, reg, _, _, v1Data, origCred := setupDetachedE2EWorkspace(
+		serviceDir, launcher, reg, _, _, v1Data := setupDetachedE2EWorkspace(
 			t, v1Version, v2Version, e2eBehaviorFail, v2Release,
 		)
 		t.Cleanup(func() { stopDetachedE2ECleanup(t, launcher, serviceDir) })
+		origRegBytes, err := os.ReadFile(filepath.Join(serviceDir, registrationFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		origOwnerBytes, err := os.ReadFile(ownerauth.StateFilePath(serviceDir))
+		if err != nil {
+			t.Fatal(err)
+		}
 		v1Sum := sha256.Sum256(v1Data)
 		v1SHA := hex.EncodeToString(v1Sum[:])
 
@@ -616,9 +609,10 @@ func TestLinuxDetachedSelfUpdateFailedCandidateRollsBackAndRejectsVersion(t *tes
 		if laterProc.PID != restoredProc.PID || laterProc.InstanceID != restoredProc.InstanceID {
 			t.Fatalf("restored v1 entered restart loop: before=%+v after=%+v", restoredProc, laterProc)
 		}
-		afterCred, _ := os.ReadFile(credPath)
-		if !bytes.Equal(afterCred, origCred) {
-			t.Fatal("credential file mutated during rollback")
+		afterReg, _ := os.ReadFile(filepath.Join(serviceDir, registrationFile))
+		afterOwner, _ := os.ReadFile(ownerauth.StateFilePath(serviceDir))
+		if !bytes.Equal(afterReg, origRegBytes) || !bytes.Equal(afterOwner, origOwnerBytes) {
+			t.Fatal("registration or owner state file mutated during rollback")
 		}
 	})
 
@@ -627,7 +621,7 @@ func TestLinuxDetachedSelfUpdateFailedCandidateRollsBackAndRejectsVersion(t *tes
 			v1Version = "1.0.0"
 			v2Version = "1.0.1"
 		)
-		serviceDir, launcher, _, reg, _, _, v1Data, _ := setupDetachedE2EWorkspace(
+		serviceDir, launcher, reg, _, _, v1Data := setupDetachedE2EWorkspace(
 			t, v1Version, v2Version, e2eBehaviorHold, 0,
 		)
 		t.Cleanup(func() { stopDetachedE2ECleanup(t, launcher, serviceDir) })

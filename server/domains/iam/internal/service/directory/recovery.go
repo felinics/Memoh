@@ -144,6 +144,9 @@ func (s *Service) applyForcedOwnershipRoleChangesTx(
 		if _, demoteErr := s.store.UpdateTenantMemberRole(tenantCtx, tenantTx, tenantID, prev.UserID, prev.Role); demoteErr != nil {
 			return public.TenantMember{}, nil, nil, demoteErr
 		}
+		if revokeErr := s.memberRevoker.RoleChangedTx(tenantCtx, tenantTx, public.RoleOwner, prev); revokeErr != nil {
+			return public.TenantMember{}, nil, nil, revokeErr
+		}
 		demotedIDs = append(demotedIDs, prev.UserID)
 		if u, found := lockedUsers[prev.UserID]; found && u.Status == public.UserActive {
 			alertTargets = append(alertTargets, u)

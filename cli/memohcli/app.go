@@ -39,6 +39,7 @@ type options struct {
 	ownerProvider      runtime.OwnerProvider
 	ownerServiceDir    string
 	statusWatchTimeout time.Duration
+	confirm            runtime.ConfirmFunc
 }
 
 // WithVersion sets the version string reported by --version and the version command.
@@ -90,6 +91,11 @@ func WithStatusWatchTimeout(d time.Duration) Option {
 	return func(o *options) { o.statusWatchTimeout = d }
 }
 
+// WithConfirm injects a hardened controlling-terminal confirmation prompt implementation.
+func WithConfirm(fn runtime.ConfirmFunc) Option {
+	return func(o *options) { o.confirm = fn }
+}
+
 // WithLocalCommands mounts additional local-only commands onto the root command
 // (for example launcher-dispatched commands when invoked through the unified binary).
 func WithLocalCommands(cmds ...*clikit.Command) Option {
@@ -121,6 +127,7 @@ func NewApp(opts ...Option) *clikit.App {
 		OwnerProvider:      cfg.ownerProvider,
 		OwnerServiceDir:    cfg.ownerServiceDir,
 		StatusWatchTimeout: cfg.statusWatchTimeout,
+		Confirm:            cfg.confirm,
 	})
 	app := clikit.NewApp(runtime.AppName, "Unified Memoh CLI and Workspace Daemon")
 	app.Root.Long = "Teams map to API tenants (tnt_...)."

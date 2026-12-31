@@ -274,7 +274,8 @@ func (s *Service) deleteAccountInTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	soleOwned, deletedTenantAvatars, err := s.removeCustomerMemberships(ctx, tx, user.ID, now)
+	var memberCallbacks iamspi.PostCommitCollector
+	soleOwned, deletedTenantAvatars, err := s.removeCustomerMemberships(iamspi.WithPostCommitCollector(ctx, &memberCallbacks), tx, user.ID, now)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -307,7 +308,7 @@ func (s *Service) deleteAccountInTx(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return avatarKeys, revokedNative, postCommits, nil
+	return avatarKeys, revokedNative, append(memberCallbacks.Callbacks(), postCommits...), nil
 }
 
 func (s *Service) finalizeAccountErasureTx(ctx context.Context, tx db.GlobalTx, user, tombstoned public.User, now time.Time) error {

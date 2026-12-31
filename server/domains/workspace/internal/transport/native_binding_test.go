@@ -25,6 +25,14 @@ type fakeNativeBindingRPCService struct {
 	err    error
 }
 
+func (f *fakeNativeBindingRPCService) GetNativeBinding(_ context.Context, _ uuid.UUID, id public.WorkspaceID) (credential.NativeBindingInfo, error) {
+	return credential.NativeBindingInfo{WorkspaceID: id, OwnerScope: domain.OwnerScopeUser, AccessRevision: 2}, f.err
+}
+
+func (f *fakeNativeBindingRPCService) RevokeNativeBinding(_ context.Context, tenant uuid.UUID, id public.WorkspaceID, expected domain.CredentialID) (bool, error) {
+	return tenant == f.result.TenantID && id == f.result.WorkspaceID && expected == f.result.ID, f.err
+}
+
 func (f *fakeNativeBindingRPCService) BindNativeSession(_ context.Context, in credential.BindNativeSessionInput) (domain.WorkspaceCredential, error) {
 	f.lastIn = in
 	return f.result, f.err
@@ -67,11 +75,17 @@ func TestNativeBindingHandlerEdgeContract(t *testing.T) {
 	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 
 	// Valid request passes typed IDs, returns bound=true, and sets Cache-Control: no-store.
+	const scope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
+	_, err = client.BindWorkspaceNativeSession(t.Context(), &workspacev1.BindWorkspaceNativeSessionRequest{
+		WorkspaceId: wsID.String(), NativeSessionId: sessionID.String(), ExpectedOwnerScope: scope, ExpectedContextGeneration: 1,
+	})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
 	callCtx, callInfo := connect.NewClientContext(t.Context())
 	resp, err := client.BindWorkspaceNativeSession(callCtx, &workspacev1.BindWorkspaceNativeSessionRequest{
 		WorkspaceId:          wsID.String(),
 		ExpectedCredentialId: expectedCredID.String(),
 		NativeSessionId:      sessionID.String(),
+		ExpectedOwnerScope:   scope, ExpectedContextGeneration: 1, ExpectedAccessRevision: new(int64),
 	})
 	if err != nil {
 		t.Fatalf("BindWorkspaceNativeSession failed: %v", err)
@@ -82,8 +96,17 @@ func TestNativeBindingHandlerEdgeContract(t *testing.T) {
 	if !resp.GetBound() || resp.GetCredentialId() != newCredID.String() || resp.GetWorkspaceId() != wsID.String() {
 		t.Fatalf("unexpected response: %+v", resp)
 	}
-	if fakeSvc.lastIn.TenantID != tenantID || fakeSvc.lastIn.WorkspaceID != wsID ||
+	if fakeSvc.lastIn.ExpectedAccessRevision == nil || *fakeSvc.lastIn.ExpectedAccessRevision != 0 || fakeSvc.lastIn.ExpectedContextGeneration != 1 ||
+		fakeSvc.lastIn.ExpectedOwnerScope != domain.OwnerScopeUser || fakeSvc.lastIn.TenantID != tenantID || fakeSvc.lastIn.WorkspaceID != wsID ||
 		fakeSvc.lastIn.ExpectedCredentialID != expectedCredID || fakeSvc.lastIn.NativeSessionID != sessionID {
 		t.Fatalf("unexpected service input: %+v", fakeSvc.lastIn)
+	}
+	info, err := client.GetWorkspaceNativeBinding(t.Context(), &workspacev1.GetWorkspaceNativeBindingRequest{WorkspaceId: wsID.String()})
+	if err != nil || info.GetBound() || info.GetCreatedAt() != nil || info.GetCredentialId() != "" || info.GetWorkspaceId() != wsID.String() || info.GetAccessRevision() != 2 || info.GetOwnerScope() != scope {
+		t.Fatalf("unbound metadata = %v, %v", info, err)
+	}
+	revoked, err := client.RevokeWorkspaceNativeBinding(t.Context(), &workspacev1.RevokeWorkspaceNativeBindingRequest{WorkspaceId: wsID.String(), ExpectedCredentialId: newCredID.String()})
+	if err != nil || !revoked.GetRevoked() {
+		t.Fatalf("revoke = %v, %v", revoked, err)
 	}
 }

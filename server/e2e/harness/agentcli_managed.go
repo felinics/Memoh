@@ -344,7 +344,7 @@ func (sh *agentCLIShell) prepareProviders(ctx context.Context, admin Browser, te
 	sh.healthy = responses("Healthy probe", stub.OKBaseURL())
 	sh.failing = responses("Failing probe", stub.FailBaseURL())
 	sh.private = []string{
-		sh.foreign, "environment-canary", "mc_wk_", "wt_", "invalid api key", upstream.URL, stub.url,
+		sh.foreign, "environment-canary", "mc_wk_", "mc_ng_", "mc_nta_", "mc_ntc_", "mc_ntl_", "wt_", "invalid api key", upstream.URL, stub.url,
 	}
 }
 
@@ -470,6 +470,7 @@ stty -echo -opost
 test -S "$MEMOHD_TOOL_SOCKET"
 test "$MEMOH_NO_PROFILE" = 1
 test -z "${MEMOH_TOKEN+x}${MEMOHD_TOKEN+x}"
+if /usr/bin/env | /usr/bin/grep -Eq 'mc_(wk|ng|nta|ntc|ntl)_'; then exit 91; fi
 export MEMOH_SERVER=%s MEMOH_TOKEN=environment-canary
 provider=%s
 healthy=%s

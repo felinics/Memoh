@@ -183,11 +183,14 @@ func (w *workspaceHandle) probeMachine(ctx context.Context, link shared.MachineR
 		if !target.Route().Valid() {
 			return public.ErrWorkspaceOffline
 		}
-		active, e := w.service.Store.ActiveSource(c, r, w.tenant, w.id)
-		if hasCode(e, public.CodeNotFound) || (e == nil && !active.Matches(target.Credential, target.Start, target.Epoch)) {
+		active, e := w.service.ActiveVerifiedRoutes(c, r, w.tenant, []uuid.UUID{w.id.UUID()})
+		if e != nil {
+			return e
+		}
+		if !active[w.id].Matches(target.Credential, target.Start, target.Epoch) {
 			return public.ErrWorkspaceOffline
 		}
-		return e
+		return nil
 	})
 	if err != nil {
 		return shared.Machine{}, err

@@ -1,6 +1,7 @@
 package cliapp
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,9 +18,8 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
+	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
-	"github.com/felinics/memoh/v2/daemon/internal/upstream"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 func TestOpenDaemonUpdaterVersionAndChannelPolicy(t *testing.T) {
@@ -187,33 +187,9 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	var origCred []byte
 	var origMode os.FileMode
 	secret := machineCredential(t)
-	if usesCredentialFile() {
-		target, targetErr := vault.NewTarget("https://connector.example", testWorkspace)
-		if targetErr != nil {
-			t.Fatal(targetErr)
-		}
-		if storeErr := target.Store(t.Context(), secret); storeErr != nil {
-			t.Fatal(storeErr)
-		}
-		credDir, dirErr := vault.FileDirectory()
-		if dirErr != nil {
-			t.Fatal(dirErr)
-		}
-		entries, readErr := os.ReadDir(credDir)
-		if readErr != nil || len(entries) != 1 {
-			t.Fatalf("expected 1 credential file in %q, got %v %v", credDir, entries, readErr)
-		}
-		credFile = filepath.Join(credDir, entries[0].Name())
-		origCred, err = os.ReadFile(credFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, statErr := os.Stat(credFile)
-		if statErr != nil {
-			t.Fatal(statErr)
-		}
-		origMode = info.Mode().Perm()
-	}
+	_ = credFile
+	_ = origCred
+	_ = origMode
 
 	inst := selfupdate.Installation{
 		Schema:     1,
@@ -285,9 +261,6 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	if err = store.WriteAtomicPrivate(root, registrationFile, missingReg); err != nil {
 		t.Fatal(err)
 	}
-	if _, loadErr := loadSavedCredential(t.Context(), "https://connector.example", missingWorkspace, project); loadErr == nil {
-		t.Fatal("expected loadSavedCredential with missing credential to fail")
-	}
 	nonPipe, err := os.CreateTemp(base, "stdin")
 	if err != nil {
 		t.Fatal(err)
@@ -299,9 +272,14 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 		"--workdir", project,
 		"--file-root", project,
 		"--state-dir", filepath.Join(base, "daemon-state"),
-	}, nonPipe, io.Discard, os.LookupEnv)
-	if startErr == nil || fromPipe || cfg.token != "" {
-		t.Fatalf("expected startupConfig with missing credential to fail: fromPipe=%t err=%v", fromPipe, startErr)
+	}, nonPipe, io.Discard, func(k string) (string, bool) {
+		if k == tokenEnv {
+			return "mc_wk_forbidden", true
+		}
+		return os.LookupEnv(k)
+	})
+	if startErr == nil || fromPipe || cfg.workspaceID != "" {
+		t.Fatalf("expected startupConfig with MEMOHD_TOKEN to fail: fromPipe=%t err=%v", fromPipe, startErr)
 	}
 	if selfupdate.VerifyHealthReceipt(txDir, txID, version) {
 		t.Fatal("missing-credential startup produced a valid health receipt")
@@ -431,11 +409,12 @@ func TestStartupHealthReceiptRequiresReadyFileRootAndRejectsLegacyNoFiles(t *tes
 		t.Run(name, func(t *testing.T) {
 			cfg := config{
 				server:      srv.URL,
+				apiServer:   srv.URL,
 				workspaceID: testWorkspace,
-				token:       machineCredential(t),
 				fileRoot:    badRoot,
 				workdir:     badRoot,
 				stateDir:    stateDir,
+				serviceDir:  serviceDir,
 			}
 			serveErr := serve(t.Context(), native, cfg, slog.New(slog.DiscardHandler), u, os.LookupEnv)
 			if serveErr == nil {
@@ -457,25 +436,35 @@ func TestStartupHealthReceiptRequiresReadyFileRootAndRejectsLegacyNoFiles(t *tes
 		{"--server", "https://connector.example", "--workspace", testWorkspace, "--workdir", project, "--state-dir", stateDir},
 	} {
 		cfg, cfgErr := savedConfig(t.Context(), args, io.Discard)
-		if clikit.ExitCode(cfgErr) != clikit.ExitConfig || cfg.token != "" {
-			t.Fatalf("savedConfig on legacy no_files(%v) = (tokenEmpty=%t err=%v), want config error", args, cfg.token == "", cfgErr)
+		if clikit.ExitCode(cfgErr) != clikit.ExitConfig || cfg.workspaceID != "" {
+			t.Fatalf("savedConfig on legacy no_files(%v) = (cfg=%+v err=%v), want config error", args, cfg, cfgErr)
 		}
 		assertNoReceipt(t)
 	}
 
+	runCtx, cancelRun := context.WithCancel(t.Context())
 	validCfg := config{
 		server:      srv.URL,
+		apiServer:   srv.URL,
 		workspaceID: testWorkspace,
-		token:       machineCredential(t),
 		fileRoot:    project,
 		workdir:     project,
 		stateDir:    stateDir,
+		serviceDir:  serviceDir,
 	}
-	serveErr := serve(t.Context(), native, validCfg, slog.New(slog.DiscardHandler), u, os.LookupEnv)
-	if !errors.Is(serveErr, upstream.ErrUnauthorized) {
-		t.Fatalf("serve with valid file root = %v, want ErrUnauthorized from test server", serveErr)
+	serveErr := serveWithHooks(runCtx, native, validCfg, slog.New(slog.DiscardHandler), u, os.LookupEnv, serveHooks{
+		onLocalReadyErr: func(context.Context, *statelock.Lock) error {
+			cancelRun()
+			return nil
+		},
+	})
+	if serveErr != nil {
+		t.Fatalf("serve with valid file root in standby = %v, want nil on clean cancel", serveErr)
+	}
+	if authRequests.Load() != 0 {
+		t.Fatalf("unbound standby daemon contacted upstream (%d requests)", authRequests.Load())
 	}
 	if !selfupdate.VerifyHealthReceipt(txDir, txID, version) {
-		t.Fatal("expected valid health receipt once file root opened, even before online authentication succeeds")
+		t.Fatal("expected valid health receipt once file root opened and verified before standby")
 	}
 }

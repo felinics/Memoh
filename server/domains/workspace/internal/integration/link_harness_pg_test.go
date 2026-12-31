@@ -68,6 +68,7 @@ type linkBearerTransport struct {
 }
 
 type linkServer struct {
+	devices *nativeDevices
 	tenants *fakeTenants
 	linkWorkspace
 	TenantID    uuid.UUID
@@ -113,6 +114,7 @@ type linkInterceptedDaemon struct {
 }
 
 type linkWorkspace struct {
+	device       approvedDevice
 	WorkspaceID  public.WorkspaceID
 	CredentialID domain.CredentialID
 
@@ -259,8 +261,8 @@ func (s *linkServer) InterceptSpawn(fn func(send func() error) error) {
 
 func (s *linkServer) RevokeElsewhere(t *testing.T) {
 	t.Helper()
-	other := credential.New(credential.Dependencies{Base: s.executions.Base, Events: s.Events})
-	if _, err := other.RevokeCredential(s.Member(t.Context()), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID}); err != nil {
+	other := credential.New(credential.Dependencies{Base: s.executions.Base, Events: s.Events, Environment: iampub.EnvTest})
+	if _, err := other.RevokeNativeBinding(s.device.ctx, s.TenantID, s.WorkspaceID, s.CredentialID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -297,12 +299,12 @@ func (s *linkServer) NewWorkspace(t *testing.T) linkWorkspace {
 	if err != nil {
 		t.Fatalf("RegisterMachine: %v", err)
 	}
-	return s.IssueCredential(t, workspace.ID)
+	return s.BindDevice(t, workspace.ID)
 }
 
-func (s *linkServer) IssueCredential(t *testing.T, workspaceID public.WorkspaceID) linkWorkspace {
+func (s *linkServer) BindDevice(t *testing.T, workspaceID public.WorkspaceID) linkWorkspace {
 	t.Helper()
-	return s.issueFor(s.Member(t.Context()), t, workspaceID)
+	return s.bindForUser(t, uuid.NewV7(), workspaceID)
 }
 
 func (w linkWorkspace) HTTPClient() *http.Client { return w.client }
@@ -332,7 +334,7 @@ func (s *linkServer) Attempt(script string) process.LaunchInput {
 }
 
 func (s *linkServer) Revoke(ctx context.Context) error {
-	_, err := s.API.RevokeCredential(s.Member(ctx), credential.RevokeCredentialInput{TenantID: s.TenantID, CredentialID: s.CredentialID})
+	_, err := s.API.RevokeNativeBinding(s.device.caller(ctx), s.TenantID, s.WorkspaceID, s.CredentialID)
 	return err
 }
 
@@ -383,16 +385,21 @@ func (s *linkServer) RemoteCaller(routes routing.Table, forwarder linktransport.
 	return s.caller(s.remoteClient(routes, forwarder))
 }
 
-func (s *linkServer) issueFor(issuer context.Context, t *testing.T, workspaceID public.WorkspaceID) linkWorkspace {
+func registrarID(issuer context.Context, t *testing.T) uuid.UUID {
 	t.Helper()
-	issued, err := s.API.IssueCredential(issuer, credential.IssueCredentialInput{
-		TenantID: s.TenantID, WorkspaceID: workspaceID,
-	})
+	ac, err := authctx.RequireTenant(issuer)
 	if err != nil {
-		t.Fatalf("IssueCredential: %v", err)
+		t.Fatal(err)
 	}
-	client := &http.Client{Transport: linkBearerTransport{next: s.transport, token: issued.Token}}
-	return linkWorkspace{WorkspaceID: workspaceID, CredentialID: issued.Credential.ID, client: client}
+	return ac.ActorID
+}
+
+func (s *linkServer) bindForUser(t *testing.T, user uuid.UUID, workspaceID public.WorkspaceID) linkWorkspace {
+	t.Helper()
+	device := s.devices.approve(t, s.TenantID, user)
+	bound := s.devices.bind(t, s.API.linkCredentialService, device, workspaceID)
+	client := &http.Client{Transport: linkBearerTransport{next: s.transport, token: bound.token}}
+	return linkWorkspace{WorkspaceID: workspaceID, CredentialID: bound.credentialID, client: client, device: device}
 }
 
 func (s *linkServer) remoteClient(routes routing.Table, forwarder linktransport.Forwarder) *daemon.Client {
@@ -416,9 +423,12 @@ func (s *linkServer) serve(t *testing.T, table linktransport.RouteTable) {
 	routes := connections.NewRegistry()
 	s.intercepted = &linkInterceptedDaemon{server: s, Client: daemon.NewClient(routes)}
 	s.Daemon = s.intercepted
-	base := shared.New(shared.Deps{Members: s.tenants, TenantTx: s.app, Store: store.New()})
+	if s.devices == nil {
+		s.devices = newDevices(t, s.db, s.app, s.tenants)
+	}
+	base := shared.New(shared.Deps{Members: s.tenants, TenantTx: s.app, Store: store.New(), NativeSessions: s.devices})
 	deps := credential.Dependencies{
-		Base: base, GlobalRead: s.app, Tenants: s.tenants, Connections: routes, Events: s.Events, Environment: iampub.EnvTest,
+		Base: base, GlobalTx: s.app, Connections: routes, Events: s.Events, Environment: iampub.EnvTest,
 	}
 	source := revocation.Notifier{Routes: routing.Table{Client: s.revocationRedis}}
 	if s.revocationRedis != nil {
@@ -446,7 +456,7 @@ func (s *linkServer) serve(t *testing.T, table linktransport.RouteTable) {
 	}
 	authenticate := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 		token := strings.TrimPrefix(r.Header.Get(httpkit.HeaderAuthorization), httpkit.AuthSchemeBearerPrefix)
-		return credentials.AuthenticateCredential(r.Context(), token)
+		return s.devices.Authenticate(r.Context(), token)
 	})
 	s.edge = rpckittest.NewEdgeServer(t, linkService.RegisterPublic, rpckittest.WithAuthenticator(authenticate))
 }
@@ -706,8 +716,8 @@ func linkGetExecutionRecord(t *testing.T, srv *linkServer, workspaceID public.Wo
 
 func linkRevoke(t *testing.T, srv *linkServer, w linkWorkspace) {
 	t.Helper()
-	if _, err := srv.API.RevokeCredential(srv.Member(t.Context()), credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: w.CredentialID}); err != nil {
-		t.Fatalf("RevokeCredential: %v", err)
+	if _, err := srv.API.RevokeNativeBinding(w.device.ctx, srv.TenantID, w.WorkspaceID, w.CredentialID); err != nil {
+		t.Fatalf("RevokeNativeBinding: %v", err)
 	}
 }
 

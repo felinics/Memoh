@@ -11,14 +11,15 @@ import (
 )
 
 type WsWorkspace struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	Name           string
-	RegisteredAt   time.Time
-	Lifecycle      string
-	AccessRevision int64
-	OwnerScope     string
-	OwnerUserID    *uuid.UUID
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	Name                  string
+	RegisteredAt          time.Time
+	Lifecycle             string
+	AccessRevision        int64
+	OwnerScope            string
+	OwnerUserID           *uuid.UUID
+	RegistrationAttemptID *uuid.UUID
 }
 
 type WsWorkspaceScript struct {

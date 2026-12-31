@@ -28,7 +28,7 @@ func readEnrollmentInput(stdin *os.File, stderr io.Writer) (string, error) {
 	if isTerminalFunc(fd) {
 		return readHiddenEnrollment(fd, stderr)
 	}
-	return readTokenPipe(stdin, setupHint)
+	return readTokenPipe(stdin)
 }
 
 func readHiddenEnrollment(fd int, stderr io.Writer) (string, error) {

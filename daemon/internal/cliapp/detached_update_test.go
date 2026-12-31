@@ -21,7 +21,10 @@ import (
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
+	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
 	"github.com/felinics/memoh/v2/cli/clientdist"
 	"github.com/felinics/memoh/v2/cli/clikit"
@@ -29,7 +32,6 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
 type fakeWatcherDriver struct {
@@ -42,6 +44,10 @@ type fakeWatcherDriver struct {
 	lastTx       selfupdate.Transaction
 	lastUpdater  string
 	onStart      func(selfupdate.Transaction, string)
+}
+
+type detachedFakeIAMServer struct {
+	iamv1connect.UnimplementedNativeSessionServiceHandler
 }
 
 func (d *fakeWatcherDriver) StartUpdater(_ context.Context, tx selfupdate.Transaction, updaterExe string) error {
@@ -501,16 +507,8 @@ func TestLifecycleCommandsRejectActiveUpdateWithoutMutation(t *testing.T) {
 
 			var credFile string
 			var origCred []byte
-			if usesCredentialFile() {
-				target, _ := vault.NewTarget(r.Connector, r.Workspace)
-				_ = target.Store(t.Context(), machineCredential(t))
-				credDir, _ := vault.FileDirectory()
-				entries, _ := os.ReadDir(credDir)
-				if len(entries) == 1 {
-					credFile = filepath.Join(credDir, entries[0].Name())
-					origCred, _ = os.ReadFile(credFile)
-				}
-			}
+			_ = credFile
+			_ = origCred
 
 			origHost, _ := os.ReadFile(filepath.Join(f.serviceDir, runtimeDirName, hostingFileName))
 			origProc, _ := os.ReadFile(filepath.Join(f.serviceDir, runtimeDirName, processFileName))
@@ -663,14 +661,16 @@ func TestDetachedNoAutoUpdateStatusPolicyAndMandatoryExit(t *testing.T) {
 	}
 	rpc := connectrpc.NewServer()
 	linkv1connect.RegisterLinkServiceHandler(rpc, requiredVersionServer{minimum: clientversion.Number() + 1})
+	iamv1connect.RegisterNativeSessionServiceHandler(rpc, &detachedFakeIAMServer{})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc, connecthttp.WithWebSocket())
 	reqSrv := httptest.NewServer(mux)
 	t.Cleanup(reqSrv.Close)
 
+	seedTestOwnerLinkBinding(t, f.serviceDir, reqSrv.URL, testWorkspace, "wcr_detached_1")
 	cfg := config{
-		server: reqSrv.URL, workspaceID: testWorkspace, workdir: f.project, fileRoot: f.project,
-		stateDir: wsDir, token: machineCredential(t),
+		server: reqSrv.URL, apiServer: reqSrv.URL, workspaceID: testWorkspace, workdir: f.project, fileRoot: f.project,
+		stateDir: wsDir, serviceDir: f.serviceDir,
 	}
 	var errBuf bytes.Buffer
 	doneCh := make(chan int, 1)
@@ -696,7 +696,7 @@ func TestDetachedNoAutoUpdateStatusPolicyAndMandatoryExit(t *testing.T) {
 	var cardOut bytes.Buffer
 	setupCard{
 		name: "detached-optout", dir: f.project, account: "alice",
-		online: true, mode: hostingModeDetached, updatePolicy: updatePolicyDisabled,
+		localReady: true, mode: hostingModeDetached, updatePolicy: updatePolicyDisabled,
 	}.print(&cardOut)
 	if !strings.Contains(cardOut.String(), "Disabled") || !strings.Contains(cardOut.String(), selfupdate.NoAutoUpdateEnv+"=1") {
 		t.Fatalf("setupCard disabled output missing notice: %q", cardOut.String())
@@ -866,7 +866,6 @@ func TestLaunchDetachedForUpdateValidationAndCommitKind(t *testing.T) {
 	if err := f.local.write(r); err != nil {
 		t.Fatal(err)
 	}
-	f.local.load = func(vault.Target, context.Context) (string, error) { return machineCredential(t), nil }
 
 	txID := selfupdate.NewTransactionID()
 	oldInstID, _ := newInstanceID()
@@ -914,4 +913,14 @@ func TestAfterCloseBlocksHandoffOnDrainStoreCloseError(t *testing.T) {
 	if !errors.Is(got, closeErr) || errors.Is(got, daemon.ErrLocalUpdateDrain) {
 		t.Fatalf("afterClose(ErrLocalUpdateDrain, closeErr) = %v, want closeErr without ErrLocalUpdateDrain", got)
 	}
+}
+
+func (*detachedFakeIAMServer) IssueNativeTicket(_ context.Context, req *iamv1.IssueNativeTicketRequest) (*iamv1.IssueNativeTicketResponse, error) {
+	return &iamv1.IssueNativeTicketResponse{
+		AccessToken:       "mc_ntl_test_ticket",
+		TicketId:          "tkt_detached_1",
+		TenantId:          req.GetTenantId(),
+		ContextGeneration: req.GetExpectedContextGeneration(),
+		ExpiresAt:         timestamppb.New(time.Now().Add(5 * time.Minute)),
+	}, nil
 }

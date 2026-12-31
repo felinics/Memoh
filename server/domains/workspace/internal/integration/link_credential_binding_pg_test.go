@@ -33,7 +33,7 @@ func TestOfflineAttachPinsTheOriginalCredentialEvenOnTheSameBoot(t *testing.T) {
 	if err = srv.Revoke(ctx); err != nil {
 		t.Fatal(err)
 	}
-	srv.linkWorkspace = srv.IssueCredential(t, srv.WorkspaceID)
+	srv.linkWorkspace = srv.BindDevice(t, srv.WorkspaceID)
 	var leaked atomic.Int32
 	connectLinkAnswering(t, srv, "same-run", func(cmd *linkv1.Command) *linkv1.CommandReply {
 		if cmd.GetKill() == nil {
@@ -81,7 +81,7 @@ func TestReplacementCredentialCannotSupplyOriginalHistory(t *testing.T) {
 	first.sendExit(t, record.ID)
 	first.barrier(t)
 	linkRevoke(t, srv, srv.linkWorkspace)
-	next := connectLinkDaemon(t, srv, srv.IssueCredential(t, srv.WorkspaceID))
+	next := connectLinkDaemon(t, srv, srv.BindDevice(t, srv.WorkspaceID))
 	report := exitReport(record.ID.String(), 9, 5)
 	next.send(t, report)
 	next.barrier(t)

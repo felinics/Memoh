@@ -44,6 +44,7 @@ type AvatarStore interface {
 // Deps bundles the dependencies required by the tenant service.
 type Deps struct {
 	MemberRemovalHooks []iamspi.MemberRemovalHook
+	MemberRevoker      shared.MemberAccessRevoker
 	Tx                 db.TenantTransactor
 	SystemReader       db.SystemReadRunner
 	GlobalReader       db.GlobalReader
@@ -71,6 +72,7 @@ type Deps struct {
 // Service orchestrates tenant creation, queries, membership management, invitations, and tenant deletion lifecycle.
 type Service struct {
 	memberRemovalHooks []iamspi.MemberRemovalHook
+	memberRevoker      shared.MemberAccessRevoker
 	tx                 db.TenantTransactor
 	crossRead          db.CrossTenantReader
 	store              *store.Store
@@ -114,8 +116,12 @@ func New(d Deps) *Service {
 			removalHooks = append(removalHooks, h)
 		}
 	}
+	if len(d.MemberRevoker.Hooks) != 0 {
+		removalHooks = append(removalHooks, d.MemberRevoker.RemovedTx)
+	}
 	return &Service{
 		memberRemovalHooks: removalHooks,
+		memberRevoker:      d.MemberRevoker,
 		tx:                 d.Tx,
 		crossRead:          shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
 		store:              d.Store,
@@ -188,13 +194,19 @@ func (s *Service) withLockedTenant(ctx context.Context, in public.TenantActor, f
 	if err := s.checkTenantActor(in); err != nil {
 		return err
 	}
-	return s.tx.WithinTenantTx(ctx, in.TenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+	var collector iamspi.PostCommitCollector
+	err := s.tx.WithinTenantTx(ctx, in.TenantID.UUID(), nil, func(txCtx context.Context, tx db.Tx) error {
+		collector = iamspi.PostCommitCollector{}
 		tenant, err := s.lockTenant(txCtx, tx, in.TenantID)
 		if err != nil {
 			return err
 		}
-		return fn(txCtx, tx, tenant)
+		return fn(iamspi.WithPostCommitCollector(txCtx, &collector), tx, tenant)
 	})
+	if err == nil {
+		shared.ExecutePostCommits(ctx, s.logger, collector.Callbacks())
+	}
+	return err
 }
 
 // withLockedActorTenant share-locks the acting customer (and locks any interactive browser

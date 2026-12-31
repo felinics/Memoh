@@ -67,8 +67,8 @@ func (ext Extension) validateRole(cfg APIConfig) error {
 }
 
 func (a *Assembly) mountConnector(cfg APIConfig, listenerCfg clientconnector.ServerConfig, deps InfraDeps) error {
-	if a.IAM == nil || a.Workspace == nil || a.Workspace.CredentialAuthenticator() == nil {
-		return errors.New("bootstrap: client connector requires customer and machine credential resolvers")
+	if a.IAM == nil || !a.Workspace.NativeLinkReady() {
+		return errors.New("bootstrap: client connector requires customer and native link resolvers")
 	}
 	// Keep the container for authorization, event topology and drain hooks.
 	// Mounting the whole container would also expose business and overlay RPCs.

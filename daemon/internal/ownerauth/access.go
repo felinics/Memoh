@@ -3,6 +3,8 @@ package ownerauth
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +55,12 @@ type ticketFlightSnap struct {
 	sessionID         string
 	revision          uint64
 	contextGeneration uint64
+	bindingVersion    uint64
+}
+
+type linkClearedDispatch struct {
+	binding LinkBinding
+	hooks   []func(context.Context, LinkBinding)
 }
 
 // Access issues or serves a cached short-lived ticket for api or connector
@@ -168,17 +176,7 @@ func (s *Service) lookupOrStartTicketFlight(ctx context.Context, req ticketReque
 	if req.expectedRevision != nil && *req.expectedRevision != s.revision {
 		return cachedTicket{}, nil, revokedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
 	}
-	teamID := req.teamID
-	if teamID == "" {
-		teamID = s.state.TeamID
-	}
-	key := ticketCacheKey{
-		sessionID:             s.state.SessionID,
-		revision:              s.revision,
-		audience:              req.audience,
-		teamID:                teamID,
-		workspaceCredentialID: req.workspaceCredentialID,
-	}
+	key := s.buildTicketCacheKeyLocked(req)
 	if hit, ok := s.tryCachedTicketLocked(key, req.rejectedLeaseID); ok {
 		return hit, nil, revokedDispatch{}, nil
 	}
@@ -187,6 +185,36 @@ func (s *Service) lookupOrStartTicketFlight(ctx context.Context, req ticketReque
 	}
 	flight := s.startTicketFlightLocked(ctx, key)
 	return cachedTicket{}, flight, revokedDispatch{}, nil
+}
+
+func (s *Service) buildTicketCacheKeyLocked(req ticketRequest) ticketCacheKey {
+	teamID := req.teamID
+	keyRevision := s.revision
+	if req.audience == TicketAudienceLink {
+		if teamID == "" {
+			teamID = s.bindingLinkTenantLocked(req.workspaceCredentialID)
+		}
+		keyRevision = 0
+	} else if teamID == "" {
+		teamID = s.state.TeamID
+	}
+	return ticketCacheKey{
+		sessionID:             s.state.SessionID,
+		revision:              keyRevision,
+		audience:              req.audience,
+		teamID:                teamID,
+		workspaceCredentialID: req.workspaceCredentialID,
+	}
+}
+
+func (s *Service) bindingLinkTenantLocked(credID string) string {
+	if s.state.LinkBinding == nil {
+		return ""
+	}
+	if credID != "" && s.state.LinkBinding.CredentialID != credID {
+		return ""
+	}
+	return s.state.LinkBinding.LinkTenantID
 }
 
 func (s *Service) tryCachedTicketLocked(key ticketCacheKey, rejectedLeaseID string) (cachedTicket, bool) {
@@ -232,6 +260,7 @@ func (s *Service) startTicketFlightLocked(ctx context.Context, key ticketCacheKe
 		sessionID:         s.state.SessionID,
 		revision:          s.revision,
 		contextGeneration: s.state.ContextGeneration,
+		bindingVersion:    s.currentLinkBindingVersionLocked(),
 	}
 	go s.runTicketFlight(fctx, hookCtx, key, flight, params, snap)
 	return flight
@@ -243,9 +272,12 @@ func (s *Service) runTicketFlight(fctx, hookCtx context.Context, key ticketCache
 	issued, remoteErr := s.remote.IssueNativeTicket(fctx, params)
 	params.GrantToken = ""
 
-	ticket, dispatch, err := s.finishTicketFlight(key, flight, snap, issued, remoteErr)
+	ticket, dispatch, cleared, err := s.finishTicketFlight(key, flight, snap, issued, remoteErr)
 	if len(dispatch.hooks) > 0 {
 		invokeRevokedHooks(hookCtx, dispatch)
+	}
+	if len(cleared.hooks) > 0 {
+		invokeLinkClearedHooks(hookCtx, cleared)
 	}
 	flight.ticket = ticket
 	flight.err = err
@@ -258,7 +290,7 @@ func (s *Service) finishTicketFlight(
 	snap ticketFlightSnap,
 	issued IssuedTicket,
 	remoteErr error,
-) (cachedTicket, revokedDispatch, error) {
+) (cachedTicket, revokedDispatch, linkClearedDispatch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.inflight[key] == flight {
@@ -266,34 +298,90 @@ func (s *Service) finishTicketFlight(
 	}
 	if s.closed {
 		issued.AccessToken = ""
-		return cachedTicket{}, revokedDispatch{}, owneripc.ErrDaemonUnavailable
+		return cachedTicket{}, revokedDispatch{}, linkClearedDispatch{}, owneripc.ErrDaemonUnavailable
 	}
 	// Strict fencing: discard any response whose session, revision, or mode moved.
-	if s.mode != owneripc.ModeActive || s.state.SessionID != snap.sessionID || s.revision != snap.revision {
+	if !s.flightStillValidLocked(key.audience, snap) {
 		issued.AccessToken = ""
-		return cachedTicket{}, revokedDispatch{}, s.staleFlightErrorLocked()
+		return cachedTicket{}, revokedDispatch{}, linkClearedDispatch{}, s.staleFlightErrorLocked()
 	}
 	if remoteErr != nil {
 		issued.AccessToken = ""
-		dispatch, err := s.handleRemoteTicketErrorLocked(remoteErr)
-		return cachedTicket{}, dispatch, err
+		dispatch, cleared, err := s.handleRemoteTicketErrorLocked(key, remoteErr)
+		return cachedTicket{}, dispatch, cleared, err
 	}
 	ticket, err := s.storeIssuedTicketLocked(key, snap, issued)
-	return ticket, revokedDispatch{}, err
+	return ticket, revokedDispatch{}, linkClearedDispatch{}, err
 }
 
-func (s *Service) handleRemoteTicketErrorLocked(remoteErr error) (revokedDispatch, error) {
+func (s *Service) flightStillValidLocked(aud TicketAudience, snap ticketFlightSnap) bool {
+	if s.state.SessionID != snap.sessionID {
+		return false
+	}
+	if aud == TicketAudienceLink {
+		if s.mode != owneripc.ModeActive && s.mode != modeSwitching {
+			return false
+		}
+		return s.currentLinkBindingVersionLocked() == snap.bindingVersion
+	}
+	if s.mode != owneripc.ModeActive {
+		return false
+	}
+	return s.revision == snap.revision
+}
+
+func (s *Service) handleRemoteTicketErrorLocked(key ticketCacheKey, remoteErr error) (revokedDispatch, linkClearedDispatch, error) {
 	switch {
 	case errors.Is(remoteErr, ErrRemoteSessionExpired):
-		return s.transitionTerminalLocked(owneripc.ModeExpired), owneripc.ErrExpired
+		return s.transitionTerminalLocked(owneripc.ModeExpired), linkClearedDispatch{}, owneripc.ErrExpired
 	case errors.Is(remoteErr, ErrRemoteSessionRevoked):
-		return s.transitionTerminalLocked(owneripc.ModeRevoked), owneripc.ErrRevoked
+		return s.transitionTerminalLocked(owneripc.ModeRevoked), linkClearedDispatch{}, owneripc.ErrRevoked
+	case key.audience == TicketAudienceLink && errors.Is(remoteErr, ErrRemoteLinkCredentialInvalid):
+		// Only this workspace link binding was revoked/invalidated; clear local
+		// LinkBinding and LINK tickets while preserving the valid user root grant.
+		cleared := s.clearInvalidatedLinkBindingLocked(key.workspaceCredentialID)
+		return revokedDispatch{}, cleared, ErrLinkCredentialInvalid
 	case errors.Is(remoteErr, ErrRemoteTeamForbidden):
-		return revokedDispatch{}, owneripc.ErrTeamForbidden
+		return revokedDispatch{}, linkClearedDispatch{}, owneripc.ErrTeamForbidden
 	case errors.Is(remoteErr, ErrRemoteRevisionConflict):
-		return revokedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
+		return revokedDispatch{}, linkClearedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
 	default:
-		return revokedDispatch{}, owneripc.ErrInternal
+		return revokedDispatch{}, linkClearedDispatch{}, owneripc.ErrInternal
+	}
+}
+
+func (s *Service) clearInvalidatedLinkBindingLocked(credID string) linkClearedDispatch {
+	credID = strings.TrimSpace(credID)
+	s.deleteLinkTicketsLocked()
+	s.linkActive = false
+	if s.state.LinkBinding == nil {
+		return linkClearedDispatch{}
+	}
+	if credID != "" && s.state.LinkBinding.CredentialID != credID {
+		return linkClearedDispatch{}
+	}
+	old := *s.state.LinkBinding
+	next := s.state
+	next.LinkBinding = nil
+	next.Revision = s.revision + 1
+	if writeErr := writePersistedState(s.root, next); writeErr != nil {
+		if s.logger != nil {
+			s.logger.Warn("failed to persist cleared invalidated link binding", slog.Any("error", writeErr))
+		}
+		return linkClearedDispatch{}
+	}
+	s.state = next
+	s.revision = next.Revision
+	s.broadcastRevisionLocked()
+	return linkClearedDispatch{
+		binding: old,
+		hooks:   slices.Clone(s.linkClearedHooks),
+	}
+}
+
+func invokeLinkClearedHooks(ctx context.Context, d linkClearedDispatch) {
+	for _, hook := range d.hooks {
+		hook(ctx, d.binding)
 	}
 }
 
@@ -309,9 +397,9 @@ func (s *Service) storeIssuedTicketLocked(key ticketCacheKey, snap ticketFlightS
 			return cachedTicket{}, owneripc.ErrInternal
 		}
 	}
-	teamID := strings.TrimSpace(issued.TeamID)
-	if teamID == "" {
-		teamID = key.teamID
+	teamID, teamErr := s.resolveIssuedTicketTeamLocked(key, issued.TeamID)
+	if teamErr != nil {
+		return cachedTicket{}, teamErr
 	}
 	ctxGen := issued.ContextGeneration
 	if ctxGen == 0 {
@@ -344,4 +432,32 @@ func (s *Service) staleFlightErrorLocked() error {
 		return owneripc.NewRevisionMismatchError(s.revision)
 	}
 	return s.errorForNonActiveModeLocked()
+}
+
+func (s *Service) resolveIssuedTicketTeamLocked(key ticketCacheKey, rawIssuedTeam string) (string, error) {
+	teamID := strings.TrimSpace(rawIssuedTeam)
+	if key.audience != TicketAudienceLink {
+		if teamID == "" {
+			teamID = key.teamID
+		}
+		return teamID, nil
+	}
+	expectedTenant := key.teamID
+	if expectedTenant == "" {
+		expectedTenant = s.bindingLinkTenantLocked(key.workspaceCredentialID)
+	}
+	if expectedTenant != "" && teamID != "" && teamID != expectedTenant {
+		return "", owneripc.ErrConflict
+	}
+	if teamID == "" {
+		teamID = expectedTenant
+	}
+	return teamID, nil
+}
+
+func (s *Service) currentLinkBindingVersionLocked() uint64 {
+	if s.state.LinkBinding == nil {
+		return 0
+	}
+	return s.state.LinkBinding.BindingVersion
 }

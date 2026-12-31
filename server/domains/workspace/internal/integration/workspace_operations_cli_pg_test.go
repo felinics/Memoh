@@ -176,7 +176,7 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			machine := srv.issueFor(registrar, t, ws.ID)
+			machine := srv.bindForUser(t, registrarID(registrar, t), ws.ID)
 			capabilities := []string{"pty", "exec_v1", "cli_v3"}
 			if change == "unsupported" {
 				capabilities = []string{"pty", "exec_v1"}
@@ -251,12 +251,12 @@ func TestWorkspaceOperationSharedMachineCLI(t *testing.T) {
 			case "exit":
 				peer.finishAndWait(t, srv, ws.ID, exitReport(id.String(), 0, 0))
 			case "credential":
-				other := credential.New(credential.Dependencies{Base: srv.executions.Base, Events: srv.Events})
-				if _, err = other.RevokeCredential(registrar, credential.RevokeCredentialInput{TenantID: srv.TenantID, CredentialID: machine.CredentialID}); err != nil {
+				other := credential.New(credential.Dependencies{Base: srv.executions.Base, Events: srv.Events, Environment: iampub.EnvTest})
+				if _, err = other.RevokeNativeBinding(machine.device.ctx, srv.TenantID, machine.WorkspaceID, machine.CredentialID); err != nil {
 					t.Fatal(err)
 				}
 				requireToolDenied(t, srv.executions, run.proof)
-				replacement := srv.issueFor(registrar, t, ws.ID)
+				replacement := srv.bindForUser(t, registrarID(registrar, t), ws.ID)
 				_, w := connectOperationPeer(t, srv, replacement, "original", linkDefaultReply, "pty", "exec_v1", "cli_v3")
 				if replacement.CredentialID == machine.CredentialID || w.GetStartSequence() != welcome.GetStartSequence() || w.GetEpoch() <= welcome.GetEpoch() {
 					t.Fatal("expected another credential on the original boot")

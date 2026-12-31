@@ -70,7 +70,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 8 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+	if len(sources) != 10 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+		!strings.HasSuffix(sources[8], "_workspace_session_only.sql") ||
+		!strings.HasSuffix(sources[9], "_workspace_session_only_validate.sql") ||
 		!strings.HasSuffix(sources[6], "_workspace_native_session_binding.sql") ||
 		!strings.HasSuffix(sources[7], "_workspace_native_session_binding_validate.sql") ||
 		!strings.HasSuffix(corePath, "_workspace_core.sql") ||
@@ -143,6 +145,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}
 	}
 
+	// Session-only grants require the IAM native session columns.
+	applySessionOnlySchema(t, provider)
 	// Seed only after the last Up, using the runtime roles.
 	pools := testDB.OpenRolePools(t)
 	mustSucceed(t, pools.App.RegisterExtraResetGUCs(gucEnrollmentDigest))
@@ -166,8 +170,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 
 	credA := domain.NewCredentialID()
 	credB := domain.NewCredentialID()
-	digestA := sha256.Sum256([]byte("ws-token-tenant-a"))
-	digestB := sha256.Sum256([]byte("ws-token-tenant-b"))
+	sessionA, sessionB := uuid.NewV7(), uuid.NewV7()
 	enrollA, enrollB := uuid.NewV7(), uuid.NewV7()
 	codeA := sha256.Sum256([]byte("ws-enrollment-a"))
 	codeB := sha256.Sum256([]byte("ws-enrollment-b"))
@@ -269,10 +272,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			t.Fatalf("stale LockSpawnTarget = (%t, %v), want (false, nil)", staleTarget, staleTargetErr)
 		}
 
-		if _, credErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
+		if _, credErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: credA, TenantID: tenantA, WorkspaceID: wsA,
-			TokenPrefix: "mws_live_aaaa", Environment: "live", CreatedBy: memberA, CreatedAt: now,
-		}, digestA[:]); credErr != nil {
+			Environment: "live", CreatedBy: memberA, CreatedAt: now,
+		}, sessionA); credErr != nil {
 			return credErr
 		}
 		activeCred, getCredErr := s.GetActiveCredential(txCtx, tx, tenantA, wsA)
@@ -454,10 +457,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		}); allocErr != nil {
 			return allocErr
 		}
-		_, credErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
+		_, credErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: credB, TenantID: tenantB, WorkspaceID: wsB,
-			TokenPrefix: "mws_live_bbbb", Environment: "live", CreatedBy: memberB, CreatedAt: now,
-		}, digestB[:])
+			Environment: "live", CreatedBy: memberB, CreatedAt: now,
+		}, sessionB)
 		if credErr != nil {
 			return credErr
 		}
@@ -481,17 +484,16 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		t.Fatalf("bare role_app_tenant ws_installation count = %d, want 1", instCount)
 	}
 
-	// A global digest lookup finds only the matching credential.
-	mustSucceed(t, pools.App.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
-		found, findErr := s.FindCredential(txCtx, tx, digestA[:])
+	// Native lookups must remain tenant scoped, even given the exact session ID.
+	mustSucceed(t, pools.App.WithinTenantRead(ctx, tenantA, func(txCtx context.Context, tx db.Reader) error {
+		found, findErr := s.GetActiveCredentialByNativeSession(txCtx, tx, tenantA, sessionA)
 		if findErr != nil {
 			return findErr
 		}
 		if found.ID != credA || found.TenantID != tenantA || found.WorkspaceID != wsA {
-			t.Fatalf("FindCredential(digestA) = %+v, want credA in tenantA", found)
+			t.Fatalf("binding = %+v, want credA in tenantA", found)
 		}
-		missingDigest := sha256.Sum256([]byte("ws-token-unknown"))
-		_, missErr := s.FindCredential(txCtx, tx, missingDigest[:])
+		_, missErr := s.GetActiveCredentialByNativeSession(txCtx, tx, tenantB, sessionB)
 		_ = apperrtest.RequireCode(t, missErr, public.CodeNotFound)
 		return nil
 	}))
@@ -595,11 +597,10 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{
 			name: "credential on disabled workspace denied by restrictive RLS",
 			fn: func(txCtx context.Context, tx db.Tx) error {
-				d := sha256.Sum256([]byte("disabled-cred"))
-				_, insErr := s.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
+				_, insErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 					ID: domain.NewCredentialID(), TenantID: tenantA, WorkspaceID: wsADisabled,
-					TokenPrefix: "mws_live_disa", Environment: "live", CreatedBy: memberA, CreatedAt: now,
-				}, d[:])
+					Environment: "live", CreatedBy: memberA, CreatedAt: now,
+				}, uuid.NewV7())
 				return insErr
 			},
 		},
@@ -666,9 +667,9 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		if lockErr == nil {
 			t.Fatal("LockCredential succeeded after revocation")
 		}
-		routes, routesErr := s.ActiveRoutes(txCtx, tx, tenantA, []uuid.UUID{wsA.UUID()})
+		routes, routesErr := s.ListActiveSources(txCtx, tx, tenantA, []uuid.UUID{wsA.UUID()})
 		if routesErr != nil || len(routes) != 0 {
-			t.Fatalf("ActiveRoutes after revoke = (%v, %v), want empty", routes, routesErr)
+			t.Fatalf("ListActiveSources after revoke = (%v, %v), want empty", routes, routesErr)
 		}
 		return nil
 	}))
@@ -681,7 +682,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
 		inserted, insErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
 			ID: nativeCredA, TenantID: tenantA, WorkspaceID: wsA,
-			TokenPrefix: "native_session", Environment: "live", CreatedBy: memberA, CreatedAt: now,
+			Environment: "live", CreatedBy: memberA, CreatedAt: now,
 		}, nativeSessionA)
 		if insErr != nil {
 			return insErr

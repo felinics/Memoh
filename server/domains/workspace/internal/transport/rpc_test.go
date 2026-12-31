@@ -22,7 +22,6 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	credsvc "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/transport"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -50,23 +49,19 @@ type staticAuth struct {
 }
 
 type fakeService struct {
-	tenantID         uuid.UUID
-	workspace        domain.WorkspaceInfo
-	registration     registry.RegisterMachineInput
-	getWorkspaceID   public.WorkspaceID
-	execution        domain.ExecutionSummary
-	executionID      string
-	pageSize         int32
-	pageToken        string
-	credential       domain.WorkspaceCredential
-	issueCredential  credsvc.IssueCredentialInput
-	getCredential    credsvc.GetCredentialInput
-	revokeCredential credsvc.RevokeCredentialInput
-	scriptCatalog    registry.ScriptCatalog
-	upsertScriptIn   registry.UpsertScriptInput
-	upsertScriptOut  domain.WorkspaceScript
-	deletedScript    string
-	refreshedWS      public.WorkspaceID
+	tenantID        uuid.UUID
+	workspace       domain.WorkspaceInfo
+	registration    registry.RegisterMachineInput
+	getWorkspaceID  public.WorkspaceID
+	execution       domain.ExecutionSummary
+	executionID     string
+	pageSize        int32
+	pageToken       string
+	scriptCatalog   registry.ScriptCatalog
+	upsertScriptIn  registry.UpsertScriptInput
+	upsertScriptOut domain.WorkspaceScript
+	deletedScript   string
+	refreshedWS     public.WorkspaceID
 }
 
 type processCall struct {
@@ -134,21 +129,6 @@ func testProcessKey(t *testing.T, workspace public.WorkspaceID) spi.ProcessKey {
 		t.Fatal(err)
 	}
 	return spi.ProcessKey{WorkspaceID: workspace, ExecutionID: id}
-}
-
-func (f *fakeService) IssueCredential(_ context.Context, in credsvc.IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
-	f.tenantID, f.issueCredential = in.TenantID, in
-	return domain.IssuedWorkspaceCredential{Credential: f.credential, Token: "secret-token"}, nil
-}
-
-func (f *fakeService) GetCredential(_ context.Context, in credsvc.GetCredentialInput) (domain.WorkspaceCredential, error) {
-	f.tenantID, f.getCredential = in.TenantID, in
-	return f.credential, nil
-}
-
-func (f *fakeService) RevokeCredential(_ context.Context, in credsvc.RevokeCredentialInput) (domain.WorkspaceCredential, error) {
-	f.tenantID, f.revokeCredential = in.TenantID, in
-	return f.credential, nil
 }
 
 func (f *fakeService) TransferWorkspaceScope(context.Context, registry.TransferWorkspaceScopeInput) (domain.WorkspaceInfo, error) {
@@ -452,39 +432,24 @@ func TestKillProcessRequiresWorkspaceScopeAndUsesTheCallersTenant(t *testing.T) 
 	}
 }
 
-func TestCredentialRPCsAreInteractiveAndScopedToTheCaller(t *testing.T) {
+func TestBindingRPCsRequireCustomerSessions(t *testing.T) {
 	t.Parallel()
 	tenantID, actorID := uuid.NewV7(), uuid.NewV7()
-	revokedAt := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	credential := domain.WorkspaceCredential{
-		ID: domain.NewCredentialID(), TenantID: tenantID, WorkspaceID: public.NewWorkspaceID(),
-		TokenPrefix: "mc_wk_live_AB", CreatedAt: revokedAt.Add(-time.Hour), RevokedAt: &revokedAt,
-	}
-	svc := &fakeService{credential: credential}
-	srv := customerClient(t, transport.NewHandler(svc, nil), rpckittest.HeaderAuth(httpkit.HeaderAuthorization, map[string]authctx.AuthContext{
-		"Bearer member":   authctxtest.Customer(actorID, tenantID, public.PermUse),
+	handler := transport.NewNativeBindingHandler(&fakeNativeBindingRPCService{})
+	srv := rpckittest.NewEdgeServer(t, handler.RegisterPublic, rpckittest.WithAuthenticator(rpckittest.HeaderAuth(httpkit.HeaderAuthorization, map[string]authctx.AuthContext{
 		"Bearer unscoped": authctxtest.Customer(actorID, tenantID),
 		"Bearer api-key":  authctxtest.Machine(uuid.NewV7(), tenantID, authctx.CredentialTenantAPIKey, public.PermUse),
 		"Bearer pat":      authctxtest.Machine(actorID, tenantID, authctx.CredentialPAT, public.PermUse),
 		"Bearer daemon":   authctxtest.Machine(uuid.NewV7(), tenantID, authctx.CredentialMachine, public.PermConnect),
-	}))
-	client := workspacev1connect.NewMachineCredentialServiceClient(srv)
+	})))
+	client := workspacev1connect.NewWorkspaceNativeBindingServiceClient(srv.ConnectClient())
 	for _, principal := range []string{"unscoped", "api-key", "pat", "daemon"} {
-		_, err := client.IssueWorkspaceCredential(rpcAs(t, principal), &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: credential.WorkspaceID.String()})
+		_, err := client.BindWorkspaceNativeSession(rpcAs(t, principal), &workspacev1.BindWorkspaceNativeSessionRequest{})
 		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
-		_, err = client.GetWorkspaceCredential(rpcAs(t, principal), &workspacev1.GetWorkspaceCredentialRequest{WorkspaceId: credential.WorkspaceID.String()})
+		_, err = client.GetWorkspaceNativeBinding(rpcAs(t, principal), &workspacev1.GetWorkspaceNativeBindingRequest{})
 		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
-		_, err = client.RevokeWorkspaceCredential(rpcAs(t, principal), &workspacev1.RevokeWorkspaceCredentialRequest{CredentialId: credential.ID.String()})
+		_, err = client.RevokeWorkspaceNativeBinding(rpcAs(t, principal), &workspacev1.RevokeWorkspaceNativeBindingRequest{})
 		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
-	}
-	issueCtx, issueInfo := connect.NewClientContext(t.Context())
-	issueInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer member")
-	issued, err := client.IssueWorkspaceCredential(issueCtx, &workspacev1.IssueWorkspaceCredentialRequest{WorkspaceId: credential.WorkspaceID.String()})
-	if err != nil || issued.GetToken() != "secret-token" || issueInfo.ResponseHeader().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore {
-		t.Fatalf("IssueWorkspaceCredential = (%+v, %v)", issued, err)
-	}
-	if want := (credsvc.IssueCredentialInput{TenantID: tenantID, WorkspaceID: credential.WorkspaceID}); svc.issueCredential != want {
-		t.Fatalf("issue input = %+v, want %+v", svc.issueCredential, want)
 	}
 }
 

@@ -28,10 +28,19 @@ type RevokedNativeBinding struct {
 	RevokedAt time.Time
 }
 
+// NativeLinkCredentialChecker authorizes ticket issuance on the caller's scoped reader.
+type NativeLinkCredentialChecker interface {
+	// VerifyNativeLinkCredentialTx checks the exact binding without acquiring a second connection.
+	VerifyNativeLinkCredentialTx(context.Context, db.Reader, iampub.TenantID, iampub.SessionID, uuid.UUID) (bool, error)
+}
+
 // NativeBindingRevoker revokes the exact active workspace native-session credential bound to a
 // parent IAM native session inside the caller's active database transaction, and triggers local
 // CloseCredential plus cross-replica NotifyRevocation only after the transaction commits.
 type NativeBindingRevoker interface {
+	// RevokeMemberBindingsTx revokes the departing member's bindings, or only shared
+	// bindings when the member lost management rights.
+	RevokeMemberBindingsTx(ctx context.Context, tx db.Tx, tenantID iampub.TenantID, userID iampub.UserID, sharedOnly bool) ([]RevokedNativeBinding, error)
 	// RevokeNativeBindingTx revokes the active ws_workspace_credentials row bound to sessionID
 	// within tenantID inside tx without opening a second database connection or performing network I/O,
 	// preserving global lock order (iam_users -> iam_sessions -> ws_workspaces -> ws_workspace_credentials).
@@ -52,6 +61,10 @@ type NativeBindingRevoker interface {
 // NativeSessionState captures the read-only parent IAM native session state consumed by Workspace
 // during explicit native binding, Link v8 ticket authentication, and liveness revalidation.
 type NativeSessionState struct {
+	// PreviousLinkTenantID is captured under the session lock before changing link ownership.
+	PreviousLinkTenantID iampub.TenantID
+	// CanUse and CanManage reflect the current member role in the requested tenant.
+	CanUse, CanManage bool
 	// Found reports whether the referenced session exists with session_source = 'native'.
 	Found bool
 	// SessionID identifies the parent native session.
@@ -73,6 +86,8 @@ type NativeSessionState struct {
 // NativeSessionVerifier reads and coordinates parent IAM native session state on behalf of
 // Workspace without cross-domain SQL or nested database transactions.
 type NativeSessionVerifier interface {
+	// ListNativeSessionAuthSnapshots checks all parents and memberships on the supplied reader.
+	ListNativeSessionAuthSnapshots(ctx context.Context, r db.Reader, tenantID iampub.TenantID, sessionIDs []iampub.SessionID, now time.Time) (map[iampub.SessionID]NativeSessionState, error)
 	// GetNativeSessionTx reads the authoritative parent native session state on r at now.
 	// When sessionID does not exist or is not a native session, it returns Found=false and a nil error.
 	GetNativeSessionTx(

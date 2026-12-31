@@ -40,6 +40,7 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	workspace "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/config"
@@ -319,8 +320,8 @@ func runWorkspaceOperation(t *testing.T, model *workspaceOperationModel, stdout,
 	adminRPC := rpckit.NewClient(admin.Client, api.Public.URL)
 	bin := buildWorkspaceBinary(t, "./cli/memoh")
 	files := model.steps[0].name == "apply_patch"
-	other, untouched := workspaceOperationMachine(t, connector, admin, tenant, bin, "other", files)
-	target, project := workspaceOperationMachine(t, connector, admin, tenant, bin, "target", files)
+	other, untouched := workspaceOperationMachine(t, api, connector, admin, tenant, bin, "other", files)
+	target, project := workspaceOperationMachine(t, api, connector, admin, tenant, bin, "target", files)
 	// Keep the unpredictable bytes out of both the prompt and the command.
 	for name, data := range map[string]string{"result": stdout, "diagnostic": stderr} {
 		if writeErr := os.WriteFile(filepath.Join(project, name), []byte(data), 0o600); writeErr != nil {
@@ -608,7 +609,7 @@ func workspaceBrowserActor(t *testing.T, connector *harness.OSSApp, browser harn
 	return authctx.WithContext(t.Context(), principal.Context)
 }
 
-func workspaceOperationMachine(t *testing.T, connector *harness.OSSApp, browser harness.Browser, tenant, bin, name string, files bool) (string, string) {
+func workspaceOperationMachine(t *testing.T, api, connector *harness.OSSApp, browser harness.Browser, tenant, bin, name string, files bool) (string, string) {
 	t.Helper()
 	rpc := rpckit.NewClient(browser.Client, browser.Origin.String())
 	ctx := harness.BrowserTenantContext(t.Context(), browser, tenant)
@@ -616,14 +617,15 @@ func workspaceOperationMachine(t *testing.T, connector *harness.OSSApp, browser 
 		Name: name, OwnerScope: ws.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT,
 	})
 	id := harness.Must(t, created, err).GetWorkspace().GetId()
-	issued, err := workspacev1connect.NewMachineCredentialServiceClient(rpc).IssueWorkspaceCredential(ctx, &ws.IssueWorkspaceCredentialRequest{WorkspaceId: id})
-	f := memohdFixture{workspaceID: id, credential: harness.Must(t, issued, err), bin: bin, stateDir: t.TempDir()}
+	f := memohdFixture{workspaceID: id, browser: browser, tenant: tenant, bin: bin, stateDir: t.TempDir()}
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	if mkdirErr := os.Mkdir(project, 0o700); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
-	daemon := f.startAt(t, connector.Public.URL, "--file-root", root)
+	gateway := httptest.NewTestServer(t, workspacedevice.Gateway(api.Public.Config.Handler, connector.Public.Config.Handler))
+	gateway.Start()
+	daemon := f.startAt(t, gateway.URL, "--file-root", root)
 
 	// Only the connector can see the live Link. Check readiness with the
 	// signed-in browser's principal, without spawning a probe process.

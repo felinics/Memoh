@@ -171,7 +171,8 @@ func (c callerConfig) call(t *testing.T) {
 	database := dbtest.TestDatabase{App: c.AppDSN}
 	app := database.OpenRolePool(t, dbtest.RoleAppTenant, 2)
 	peer := &observedPeer{HolderServiceClient: c.client(t)}
-	base := shared.New(shared.Deps{Members: newActiveTenants(), TenantTx: app, Store: store.New()})
+	members := newActiveTenants()
+	base := shared.New(shared.Deps{Members: members, TenantTx: app, Store: store.New(), NativeSessions: newDevices(t, &database, app, members)})
 	table := routing.Table{Client: client}
 	forwarder := &link.Forwarder{
 		Base: base, Keyring: keys, RouteCurrent: table.Current,

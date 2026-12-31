@@ -38,11 +38,20 @@ func newEnrollmentTestDB(t *testing.T) (*dbtest.TestDatabase, dbtest.RolePools) 
 
 	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
 	mustSucceed(t, err)
-	for _, ver := range []int64{20261225204635, 20261229090000, 20261229180000, 20261229180001, 20261229180002} {
+	for _, ver := range []int64{20261225204635, 20261229090000, 20261229180000, 20261229180001, 20261229180002, 20261231093040, 20261231093041} {
 		_, applyErr := provider.ApplyVersion(ctx, ver, true)
 		mustSucceed(t, applyErr)
 	}
+	applySessionOnlySchema(t, provider)
 	return testDB, testDB.OpenRolePools(t)
+}
+
+func applySessionOnlySchema(t *testing.T, provider *goose.Provider) {
+	t.Helper()
+	for _, ver := range []int64{20261204083201, 20261204083202, 20261231093038, 20261231190735, 20261231190736} {
+		_, err := provider.ApplyVersion(t.Context(), ver, true)
+		mustSucceed(t, err)
+	}
 }
 
 func createTestEnrollment(ctx context.Context, pool *db.Pool, tenant, id uuid.UUID) error {
@@ -111,6 +120,7 @@ func TestEnrollmentExpiryAndReceiptWindow(t *testing.T) {
 	s := New()
 	tenant, expired, used := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	ws := public.NewWorkspaceID()
+	attempt := uuid.NewV7()
 	for _, id := range []uuid.UUID{expired, used} {
 		mustSucceed(t, createTestEnrollment(ctx, pools.App, tenant, id))
 	}
@@ -118,6 +128,7 @@ func TestEnrollmentExpiryAndReceiptWindow(t *testing.T) {
 	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
 		if _, err := s.InsertWorkspace(c, tx, domain.Registration{
 			ID: ws, TenantID: tenant, OwnerScope: domain.OwnerScopeTenant, Name: "receipt", CreatedAt: time.Now().UTC(),
+			RegistrationAttemptID: &attempt,
 		}); err != nil {
 			return err
 		}
@@ -153,6 +164,50 @@ func TestEnrollmentExpiryAndReceiptWindow(t *testing.T) {
 		for _, id := range []uuid.UUID{expired, used} {
 			_, getErr := s.GetEnrollment(c, r, tenant, id)
 			_ = apperrtest.RequireCode(t, getErr, public.CodeNotFound)
+		}
+		receipt, getErr := s.GetWorkspaceByRegistrationAttempt(c, r, tenant, attempt)
+		if getErr != nil || receipt.ID != ws || receipt.RegistrationAttemptID == nil || *receipt.RegistrationAttemptID != attempt {
+			t.Fatalf("lost registration after enrollment expiry: %+v, %v", receipt, getErr)
+		}
+		return nil
+	}))
+}
+
+func TestDuplicateAttemptPreservesSecondEnrollment(t *testing.T) {
+	t.Parallel()
+	_, pools := newEnrollmentTestDB(t)
+	s := New()
+	ctx := t.Context()
+	tenant, attempt, first, second := uuid.NewV7(), uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
+	redeem := func(id uuid.UUID, ws public.WorkspaceID) error {
+		mustSucceed(t, createTestEnrollment(ctx, pools.App, tenant, id))
+		return pools.App.WithinTenantTx(ctx, tenant, nil, func(c context.Context, tx db.Tx) error {
+			enrollment, err := s.LockEnrollmentForRedeem(c, tx, tenant, id)
+			if err != nil {
+				return err
+			}
+			_, err = s.InsertWorkspace(c, tx, domain.Registration{
+				ID: ws, TenantID: tenant, Name: "test", OwnerScope: enrollment.OwnerScope, OwnerUserID: enrollment.CreatedByActorID,
+				RegistrationAttemptID: &attempt, CreatedAt: time.Now().UTC(),
+			})
+			if err != nil {
+				return err
+			}
+			_, err = s.RedeemEnrollment(c, tx, tenant, id, ws.UUID())
+			return err
+		})
+	}
+	ws := public.NewWorkspaceID()
+	mustSucceed(t, redeem(first, ws))
+	_ = apperrtest.RequireCode(t, redeem(second, public.NewWorkspaceID()), public.CodeConflict)
+	mustSucceed(t, pools.App.WithinTenantRead(ctx, tenant, func(c context.Context, r db.Reader) error {
+		pending, err := s.GetEnrollment(c, r, tenant, second)
+		if err != nil || pending.Status != EnrollmentStatusPending || pending.RedeemedAt != nil || pending.WorkspaceID != uuid.Nil() {
+			t.Fatalf("duplicate attempt consumed enrollment: %+v, %v", pending, err)
+		}
+		receipt, err := s.GetWorkspaceByRegistrationAttempt(c, r, tenant, attempt)
+		if err != nil || receipt.ID != ws {
+			t.Fatalf("original receipt changed: %+v, %v", receipt, err)
 		}
 		return nil
 	}))

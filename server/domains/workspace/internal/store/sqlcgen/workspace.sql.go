@@ -13,7 +13,7 @@ import (
 )
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT ws_workspaces.id, ws_workspaces.tenant_id, ws_workspaces.name, ws_workspaces.registered_at, ws_workspaces.lifecycle, ws_workspaces.access_revision, ws_workspaces.owner_scope, ws_workspaces.owner_user_id
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted'
 `
@@ -35,23 +35,53 @@ func (q *Queries) GetWorkspace(ctx context.Context, db DBTX, arg GetWorkspacePar
 		&i.AccessRevision,
 		&i.OwnerScope,
 		&i.OwnerUserID,
+		&i.RegistrationAttemptID,
+	)
+	return i, err
+}
+
+const getWorkspaceByRegistrationAttempt = `-- name: GetWorkspaceByRegistrationAttempt :one
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
+FROM public.ws_workspaces
+WHERE tenant_id = $1 AND registration_attempt_id = $2 AND lifecycle <> 'deleted'
+`
+
+type GetWorkspaceByRegistrationAttemptParams struct {
+	TenantID              uuid.UUID
+	RegistrationAttemptID *uuid.UUID
+}
+
+func (q *Queries) GetWorkspaceByRegistrationAttempt(ctx context.Context, db DBTX, arg GetWorkspaceByRegistrationAttemptParams) (WsWorkspace, error) {
+	row := db.QueryRow(ctx, getWorkspaceByRegistrationAttempt, arg.TenantID, arg.RegistrationAttemptID)
+	var i WsWorkspace
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.RegisteredAt,
+		&i.Lifecycle,
+		&i.AccessRevision,
+		&i.OwnerScope,
+		&i.OwnerUserID,
+		&i.RegistrationAttemptID,
 	)
 	return i, err
 }
 
 const insertWorkspace = `-- name: InsertWorkspace :one
-INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at, owner_scope, owner_user_id)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING ws_workspaces.id, ws_workspaces.tenant_id, ws_workspaces.name, ws_workspaces.registered_at, ws_workspaces.lifecycle, ws_workspaces.access_revision, ws_workspaces.owner_scope, ws_workspaces.owner_user_id
+INSERT INTO public.ws_workspaces (id, tenant_id, name, registered_at, owner_scope, owner_user_id, registration_attempt_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 `
 
 type InsertWorkspaceParams struct {
-	ID           uuid.UUID
-	TenantID     uuid.UUID
-	Name         string
-	RegisteredAt time.Time
-	OwnerScope   string
-	OwnerUserID  *uuid.UUID
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	Name                  string
+	RegisteredAt          time.Time
+	OwnerScope            string
+	OwnerUserID           *uuid.UUID
+	RegistrationAttemptID *uuid.UUID
 }
 
 func (q *Queries) InsertWorkspace(ctx context.Context, db DBTX, arg InsertWorkspaceParams) (WsWorkspace, error) {
@@ -62,6 +92,7 @@ func (q *Queries) InsertWorkspace(ctx context.Context, db DBTX, arg InsertWorksp
 		arg.RegisteredAt,
 		arg.OwnerScope,
 		arg.OwnerUserID,
+		arg.RegistrationAttemptID,
 	)
 	var i WsWorkspace
 	err := row.Scan(
@@ -73,6 +104,7 @@ func (q *Queries) InsertWorkspace(ctx context.Context, db DBTX, arg InsertWorksp
 		&i.AccessRevision,
 		&i.OwnerScope,
 		&i.OwnerUserID,
+		&i.RegistrationAttemptID,
 	)
 	return i, err
 }
@@ -94,15 +126,26 @@ type ListTenantWorkspacesAscSeekParams struct {
 	PageLimit int32
 }
 
-func (q *Queries) ListTenantWorkspacesAscSeek(ctx context.Context, db DBTX, arg ListTenantWorkspacesAscSeekParams) ([]WsWorkspace, error) {
+type ListTenantWorkspacesAscSeekRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+func (q *Queries) ListTenantWorkspacesAscSeek(ctx context.Context, db DBTX, arg ListTenantWorkspacesAscSeekParams) ([]ListTenantWorkspacesAscSeekRow, error) {
 	rows, err := db.Query(ctx, listTenantWorkspacesAscSeek, arg.TenantID, arg.CursorID, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListTenantWorkspacesAscSeekRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListTenantWorkspacesAscSeekRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -140,15 +183,26 @@ type ListTenantWorkspacesDescSeekParams struct {
 	PageLimit int32
 }
 
-func (q *Queries) ListTenantWorkspacesDescSeek(ctx context.Context, db DBTX, arg ListTenantWorkspacesDescSeekParams) ([]WsWorkspace, error) {
+type ListTenantWorkspacesDescSeekRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+func (q *Queries) ListTenantWorkspacesDescSeek(ctx context.Context, db DBTX, arg ListTenantWorkspacesDescSeekParams) ([]ListTenantWorkspacesDescSeekRow, error) {
 	rows, err := db.Query(ctx, listTenantWorkspacesDescSeek, arg.TenantID, arg.CursorID, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListTenantWorkspacesDescSeekRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListTenantWorkspacesDescSeekRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -184,15 +238,26 @@ type ListTenantWorkspacesFirstParams struct {
 	PageLimit int32
 }
 
-func (q *Queries) ListTenantWorkspacesFirst(ctx context.Context, db DBTX, arg ListTenantWorkspacesFirstParams) ([]WsWorkspace, error) {
+type ListTenantWorkspacesFirstRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+func (q *Queries) ListTenantWorkspacesFirst(ctx context.Context, db DBTX, arg ListTenantWorkspacesFirstParams) ([]ListTenantWorkspacesFirstRow, error) {
 	rows, err := db.Query(ctx, listTenantWorkspacesFirst, arg.TenantID, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListTenantWorkspacesFirstRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListTenantWorkspacesFirstRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -247,7 +312,18 @@ type ListWorkspacesAscSeekParams struct {
 	CursorID    uuid.UUID
 }
 
-func (q *Queries) ListWorkspacesAscSeek(ctx context.Context, db DBTX, arg ListWorkspacesAscSeekParams) ([]WsWorkspace, error) {
+type ListWorkspacesAscSeekRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+func (q *Queries) ListWorkspacesAscSeek(ctx context.Context, db DBTX, arg ListWorkspacesAscSeekParams) ([]ListWorkspacesAscSeekRow, error) {
 	rows, err := db.Query(ctx, listWorkspacesAscSeek,
 		arg.PageLimit,
 		arg.TenantID,
@@ -258,9 +334,9 @@ func (q *Queries) ListWorkspacesAscSeek(ctx context.Context, db DBTX, arg ListWo
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListWorkspacesAscSeekRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListWorkspacesAscSeekRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -315,7 +391,18 @@ type ListWorkspacesDescSeekParams struct {
 	CursorID    uuid.UUID
 }
 
-func (q *Queries) ListWorkspacesDescSeek(ctx context.Context, db DBTX, arg ListWorkspacesDescSeekParams) ([]WsWorkspace, error) {
+type ListWorkspacesDescSeekRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+func (q *Queries) ListWorkspacesDescSeek(ctx context.Context, db DBTX, arg ListWorkspacesDescSeekParams) ([]ListWorkspacesDescSeekRow, error) {
 	rows, err := db.Query(ctx, listWorkspacesDescSeek,
 		arg.PageLimit,
 		arg.TenantID,
@@ -326,9 +413,9 @@ func (q *Queries) ListWorkspacesDescSeek(ctx context.Context, db DBTX, arg ListW
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListWorkspacesDescSeekRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListWorkspacesDescSeekRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -380,15 +467,27 @@ type ListWorkspacesFirstParams struct {
 	OwnerUserID *uuid.UUID
 }
 
-func (q *Queries) ListWorkspacesFirst(ctx context.Context, db DBTX, arg ListWorkspacesFirstParams) ([]WsWorkspace, error) {
+type ListWorkspacesFirstRow struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Name           string
+	RegisteredAt   time.Time
+	Lifecycle      string
+	AccessRevision int64
+	OwnerScope     string
+	OwnerUserID    *uuid.UUID
+}
+
+// Keep page projections covered by both scope indexes. Load enrollment metadata only on recheck.
+func (q *Queries) ListWorkspacesFirst(ctx context.Context, db DBTX, arg ListWorkspacesFirstParams) ([]ListWorkspacesFirstRow, error) {
 	rows, err := db.Query(ctx, listWorkspacesFirst, arg.PageLimit, arg.TenantID, arg.OwnerUserID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []WsWorkspace{}
+	items := []ListWorkspacesFirstRow{}
 	for rows.Next() {
-		var i WsWorkspace
+		var i ListWorkspacesFirstRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -410,7 +509,7 @@ func (q *Queries) ListWorkspacesFirst(ctx context.Context, db DBTX, arg ListWork
 }
 
 const lockRegistration = `-- name: LockRegistration :one
-SELECT ws_workspaces.id, ws_workspaces.tenant_id, ws_workspaces.name, ws_workspaces.registered_at, ws_workspaces.lifecycle, ws_workspaces.access_revision, ws_workspaces.owner_scope, ws_workspaces.owner_user_id
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted'
 FOR NO KEY UPDATE
@@ -433,12 +532,13 @@ func (q *Queries) LockRegistration(ctx context.Context, db DBTX, arg LockRegistr
 		&i.AccessRevision,
 		&i.OwnerScope,
 		&i.OwnerUserID,
+		&i.RegistrationAttemptID,
 	)
 	return i, err
 }
 
 const recheckWorkspacePage = `-- name: RecheckWorkspacePage :many
-SELECT ws_workspaces.id, ws_workspaces.tenant_id, ws_workspaces.name, ws_workspaces.registered_at, ws_workspaces.lifecycle, ws_workspaces.access_revision, ws_workspaces.owner_scope, ws_workspaces.owner_user_id
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = ANY($2::uuid[])
   AND lifecycle <> 'deleted'
@@ -469,6 +569,7 @@ func (q *Queries) RecheckWorkspacePage(ctx context.Context, db DBTX, arg Recheck
 			&i.AccessRevision,
 			&i.OwnerScope,
 			&i.OwnerUserID,
+			&i.RegistrationAttemptID,
 		); err != nil {
 			return nil, err
 		}
@@ -488,7 +589,7 @@ SET name = $1,
     owner_scope = $4,
     owner_user_id = $5
 WHERE tenant_id = $6 AND id = $7 AND lifecycle <> 'deleted'
-RETURNING ws_workspaces.id, ws_workspaces.tenant_id, ws_workspaces.name, ws_workspaces.registered_at, ws_workspaces.lifecycle, ws_workspaces.access_revision, ws_workspaces.owner_scope, ws_workspaces.owner_user_id
+RETURNING id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 `
 
 type UpdateRegistrationParams struct {
@@ -521,6 +622,7 @@ func (q *Queries) UpdateRegistration(ctx context.Context, db DBTX, arg UpdateReg
 		&i.AccessRevision,
 		&i.OwnerScope,
 		&i.OwnerUserID,
+		&i.RegistrationAttemptID,
 	)
 	return i, err
 }

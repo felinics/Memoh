@@ -246,12 +246,21 @@ func (c *NativeRevocationCoordinator) EvictRevokedSessions(ctx context.Context, 
 
 // ExecutePostCommits invokes every callback best-effort strictly after commit, logging errors without aborting peers.
 func (c *NativeRevocationCoordinator) ExecutePostCommits(ctx context.Context, callbacks []iamspi.PostCommitFunc) {
+	var logger *slog.Logger
+	if c != nil {
+		logger = c.logger
+	}
+	ExecutePostCommits(ctx, logger, callbacks)
+}
+
+// ExecutePostCommits runs revocation notifications without aborting peers on failure.
+func ExecutePostCommits(ctx context.Context, logger *slog.Logger, callbacks []iamspi.PostCommitFunc) {
 	for _, cb := range callbacks {
 		if cb == nil {
 			continue
 		}
-		if err := cb(ctx); err != nil && c != nil && c.logger != nil {
-			c.logger.WarnContext(ctx, "iam native session post-commit revocation callback failed",
+		if err := cb(ctx); err != nil && logger != nil {
+			logger.WarnContext(ctx, "iam post-commit revocation callback failed",
 				slog.String("error", err.Error()),
 			)
 		}

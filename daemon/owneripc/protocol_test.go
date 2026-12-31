@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,16 +16,23 @@ import (
 )
 
 type stubHandler struct {
-	mu         sync.Mutex
-	calls      int
-	lastPeer   Peer
-	hasPeer    bool
-	loginFn    func(context.Context, LoginRequest) (LoginResponse, error)
-	accessFn   func(context.Context, AccessRequest) (AccessResponse, error)
-	teamFn     func(context.Context, TeamRequest) (TeamResponse, error)
-	statusFn   func(context.Context, StatusRequest) (StatusResponse, error)
-	logoutFn   func(context.Context, LogoutRequest) (LogoutResponse, error)
-	bindLinkFn func(context.Context, LinkBindingRequest) (LinkBindingResponse, error)
+	mu                sync.Mutex
+	calls             int
+	lastPeer          Peer
+	hasPeer           bool
+	loginFn           func(context.Context, LoginRequest) (LoginResponse, error)
+	accessFn          func(context.Context, AccessRequest) (AccessResponse, error)
+	teamFn            func(context.Context, TeamRequest) (TeamResponse, error)
+	statusFn          func(context.Context, StatusRequest) (StatusResponse, error)
+	workspaceStatusFn func(context.Context) (WorkspaceStatusResponse, error)
+	logoutFn          func(context.Context, LogoutRequest) (LogoutResponse, error)
+	bindLinkFn        func(context.Context, LinkBindingRequest) (LinkBindingResponse, error)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
 func (s *stubHandler) Login(ctx context.Context, req LoginRequest) (LoginResponse, error) {
@@ -57,6 +65,17 @@ func (s *stubHandler) Status(ctx context.Context, req StatusRequest) (StatusResp
 		return s.statusFn(ctx, req)
 	}
 	return StatusResponse{Mode: ModeSignedOut}, nil
+}
+
+func (s *stubHandler) WorkspaceStatus(ctx context.Context) (WorkspaceStatusResponse, error) {
+	s.record(ctx)
+	if s.workspaceStatusFn != nil {
+		return s.workspaceStatusFn(ctx)
+	}
+	return WorkspaceStatusResponse{
+		RegistrationState: RegistrationStateNone,
+		LinkState:         LinkStateStandby,
+	}, nil
 }
 
 func (s *stubHandler) Logout(ctx context.Context, req LogoutRequest) (LogoutResponse, error) {
@@ -172,6 +191,24 @@ func TestEndpointsDTOAndExactWireSchema(t *testing.T) {
 				},
 			}, nil
 		},
+		workspaceStatusFn: func(_ context.Context) (WorkspaceStatusResponse, error) {
+			return WorkspaceStatusResponse{
+				WorkspaceID:          "wks_1",
+				TenantID:             "tnt_1",
+				OwnerScope:           "tenant",
+				ServerOrigin:         "https://api.example.com",
+				ConnectorOrigin:      "https://conn.example.com",
+				RegistrationState:    RegistrationStateRegistered,
+				Bound:                true,
+				CredentialID:         "wcr_1",
+				LinkTenantID:         "tnt_1",
+				LinkState:            LinkStateReady,
+				ConnectionGeneration: 4,
+				Ready:                true,
+				SessionID:            "sess_1",
+				Revision:             5,
+			}, nil
+		},
 		logoutFn: func(_ context.Context, req LogoutRequest) (LogoutResponse, error) {
 			if req.ExpectedRevision != 5 {
 				t.Fatalf("unexpected logout request: %+v", req)
@@ -184,7 +221,7 @@ func TestEndpointsDTOAndExactWireSchema(t *testing.T) {
 			}, nil
 		},
 		bindLinkFn: func(_ context.Context, req LinkBindingRequest) (LinkBindingResponse, error) {
-			if req.WorkspaceID != "wks_1" || req.CredentialID != "wcr_1" || req.APIBase != "https://api.example.com" || req.ConnectorBase != "https://conn.example.com" || req.ExpectedRevision != 5 {
+			if req.WorkspaceID != "wks_1" || req.CredentialID != "wcr_1" || req.APIBase != "https://api.example.com" || req.ConnectorBase != "https://conn.example.com" || req.ExpectedRevision != 5 || req.LinkTenantID != "tnt_1" || !req.ForceVerify {
 				t.Fatalf("unexpected bind link request: %+v", req)
 			}
 			return LinkBindingResponse{
@@ -233,6 +270,12 @@ func TestEndpointsDTOAndExactWireSchema(t *testing.T) {
 			wantFields: []string{"mode", "server", "connector", "session_id", "user_id", "team_id", "revision", "context_generation", "expires_at", "link_bound", "local_workspace"},
 		},
 		{
+			name:       "workspace_status",
+			method:     http.MethodGet,
+			target:     PathWorkspaceStatus,
+			wantFields: []string{"workspace_id", "tenant_id", "owner_scope", "server_origin", "connector_origin", "registration_state", "bound", "credential_id", "link_tenant_id", "link_state", "connection_generation", "ready", "session_id", "revision"},
+		},
+		{
 			name:       "logout",
 			method:     http.MethodPost,
 			target:     PathLogout,
@@ -243,7 +286,7 @@ func TestEndpointsDTOAndExactWireSchema(t *testing.T) {
 			name:       "link_binding",
 			method:     http.MethodPost,
 			target:     PathLinkBinding,
-			body:       `{"workspace_id":"wks_1","credential_id":"wcr_1","api_base":"https://api.example.com","connector_base":"https://conn.example.com","expected_revision":5}`,
+			body:       `{"workspace_id":"wks_1","credential_id":"wcr_1","api_base":"https://api.example.com","connector_base":"https://conn.example.com","expected_revision":5,"link_tenant_id":"tnt_1","force_verify":true}`,
 			wantFields: []string{"bound", "workspace_id", "credential_id", "revision"},
 		},
 	}
@@ -347,6 +390,39 @@ func TestDisallowUnknownFieldsAndStrictBounds(t *testing.T) {
 			body:        `{"credential_id":"wcr_1","api_base":"https://api.example.com","connector_base":"https://conn.example.com","expected_revision":1}`,
 			wantStatus:  http.StatusBadRequest,
 			wantCode:    CodeInvalidRequest,
+		},
+		{
+			name:        "blank link_tenant_id on link binding",
+			method:      http.MethodPost,
+			target:      PathLinkBinding,
+			contentType: "application/json",
+			body:        `{"workspace_id":"wks_1","credential_id":"wcr_1","api_base":"https://api.example.com","connector_base":"https://conn.example.com","expected_revision":1,"link_tenant_id":"   "}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    CodeInvalidRequest,
+		},
+		{
+			name:        "wrong method on workspace status",
+			method:      http.MethodPost,
+			target:      PathWorkspaceStatus,
+			contentType: "application/json",
+			body:        `{}`,
+			wantStatus:  http.StatusBadRequest,
+			wantCode:    CodeInvalidRequest,
+		},
+		{
+			name:       "query string rejected on workspace status",
+			method:     http.MethodGet,
+			target:     PathWorkspaceStatus + "?foo=bar",
+			wantStatus: http.StatusBadRequest,
+			wantCode:   CodeInvalidRequest,
+		},
+		{
+			name:       "non-empty body rejected on workspace status",
+			method:     http.MethodGet,
+			target:     PathWorkspaceStatus,
+			body:       `{}`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   CodeInvalidRequest,
 		},
 		{
 			name:       "unknown query on status",
@@ -663,4 +739,81 @@ func TestEndpointRecordValidation(t *testing.T) {
 	if !ok || gotPeer.PID != 42 || gotPeer.UID != 1000 || gotPeer.SID != "S-1-5-21-1" {
 		t.Fatalf("peer() = %+v (ok=%v)", gotPeer, ok)
 	}
+}
+
+func TestClientWorkspaceStatusUpgradeDetectionAndStrictDecode(t *testing.T) {
+	makeClient := func(status int, body string) *Client {
+		return &Client{
+			requestTimeout: DefaultRequestTimeout,
+			httpClient: &http.Client{
+				Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: status,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(body)),
+					}, nil
+				}),
+			},
+		}
+	}
+
+	t.Run("404 from old daemon maps to ErrDaemonUpgradeRequired", func(t *testing.T) {
+		cli := makeClient(http.StatusNotFound, "404 page not found\n")
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrDaemonUpgradeRequired) {
+			t.Fatalf("WorkspaceStatus(404) = %v, want ErrDaemonUpgradeRequired", err)
+		}
+		pe, ok := errors.AsType[*ProtocolError](err)
+		if !ok || pe.Code != CodeDaemonUpgradeRequired {
+			t.Fatalf("WorkspaceStatus(404) protocol error = %#v", err)
+		}
+	})
+
+	t.Run("400 invalid_request from legacy daemon maps to ErrDaemonUpgradeRequired", func(t *testing.T) {
+		cli := makeClient(http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"invalid request"}}`)
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrDaemonUpgradeRequired) {
+			t.Fatalf("WorkspaceStatus(400 invalid_request) = %v, want ErrDaemonUpgradeRequired", err)
+		}
+	})
+
+	t.Run("200 with unknown JSON field maps to ErrDaemonUpgradeRequired", func(t *testing.T) {
+		cli := makeClient(http.StatusOK, `{"registration_state":"registered","bound":true,"link_state":"ready","connection_generation":1,"ready":true,"revision":2,"future_field":"x"}`)
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrDaemonUpgradeRequired) {
+			t.Fatalf("WorkspaceStatus(unknown field) = %v, want ErrDaemonUpgradeRequired", err)
+		}
+	})
+
+	t.Run("status with unknown JSON field maps to ErrDaemonUpgradeRequired", func(t *testing.T) {
+		cli := makeClient(http.StatusOK, `{"mode":"active","revision":1,"context_generation":1,"link_bound":false,"extra":true}`)
+		_, err := cli.Status(t.Context(), StatusRequest{})
+		if !errors.Is(err, ErrDaemonUpgradeRequired) {
+			t.Fatalf("Status(unknown field) = %v, want ErrDaemonUpgradeRequired", err)
+		}
+	})
+
+	t.Run("error envelope with unknown JSON field maps to ErrDaemonUpgradeRequired", func(t *testing.T) {
+		cli := makeClient(http.StatusConflict, `{"error":{"code":"conflict","message":"conflict","extra":"v"}}`)
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrDaemonUpgradeRequired) {
+			t.Fatalf("WorkspaceStatus(unknown error field) = %v, want ErrDaemonUpgradeRequired", err)
+		}
+	})
+
+	t.Run("200 malformed JSON remains ErrInternal", func(t *testing.T) {
+		cli := makeClient(http.StatusOK, `{not-json`)
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrInternal) {
+			t.Fatalf("WorkspaceStatus(malformed json) = %v, want ErrInternal", err)
+		}
+	})
+
+	t.Run("503 daemon_unavailable is not misclassified", func(t *testing.T) {
+		cli := makeClient(http.StatusServiceUnavailable, `{"error":{"code":"daemon_unavailable","message":"daemon is unavailable"}}`)
+		_, err := cli.WorkspaceStatus(t.Context())
+		if !errors.Is(err, ErrDaemonUnavailable) {
+			t.Fatalf("WorkspaceStatus(503) = %v, want ErrDaemonUnavailable", err)
+		}
+	})
 }

@@ -38,6 +38,8 @@ const (
 	CodeSuperseded = "workspace.superseded"
 	// CodeProtocolUnsupported indicates that a daemon and the server do not share a link protocol version.
 	CodeProtocolUnsupported = "workspace.protocol_unsupported"
+	// CodeClientUpgradeRequired indicates that enrollment needs a newer client.
+	CodeClientUpgradeRequired = "workspace.client_upgrade_required"
 )
 
 // ErrNotFound constructs a safe terminal resource not-found error.

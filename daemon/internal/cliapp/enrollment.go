@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"uuid"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
@@ -15,8 +16,21 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
-// Bind the returned credential to the environment named by the token.
+// enrollmentCode holds a validated single-use mc_enr_* token and its environment.
 type enrollmentCode struct{ raw, environment string }
+
+func newAttemptID() string {
+	return uuid.NewV4().String()
+}
+
+func validAttemptID(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed != raw {
+		return false
+	}
+	id, err := uuid.Parse(trimmed)
+	return err == nil && id != uuid.Nil()
+}
 
 func parseEnrollmentCode(raw string) (enrollmentCode, error) {
 	if len(raw) > maxCredentialBytes {
@@ -30,12 +44,23 @@ func parseEnrollmentCode(raw string) (enrollmentCode, error) {
 	return enrollmentCode{raw: raw, environment: env}, nil
 }
 
-func (code enrollmentCode) redeem(ctx context.Context, client workspacev1connect.WorkspacePairingServiceClient, workspaceName string, scope workspacev1.WorkspaceOwnerScope) (*workspacev1.RedeemConnectTokenResponse, error) {
+func (code enrollmentCode) redeem(
+	ctx context.Context,
+	client workspacev1connect.WorkspacePairingServiceClient,
+	workspaceName string,
+	scope workspacev1.WorkspaceOwnerScope,
+	attemptID string,
+) (*workspacev1.RedeemWorkspaceEnrollmentResponse, error) {
+	if !validAttemptID(attemptID) {
+		return nil, pairingResponseError(errors.New("invalid enrollment attempt ID"))
+	}
 	redeemCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	resp, err := client.RedeemConnectToken(redeemCtx, &workspacev1.RedeemConnectTokenRequest{
-		Token: code.raw, OwnerScope: scope,
-		Name: workspaceName,
+	resp, err := client.RedeemWorkspaceEnrollment(redeemCtx, &workspacev1.RedeemWorkspaceEnrollmentRequest{
+		Token:      code.raw,
+		Name:       workspaceName,
+		OwnerScope: scope,
+		AttemptId:  attemptID,
 	})
 	if err != nil {
 		return nil, formatPairingRPCError("connect workspace", err)
@@ -47,9 +72,12 @@ func (code enrollmentCode) redeem(ctx context.Context, client workspacev1connect
 	if err != nil || wsID.String() != resp.GetWorkspaceId() {
 		return nil, pairingResponseError(errors.New("server returned an invalid workspace ID"))
 	}
-	cred := resp.GetCredentialToken()
-	if prefix, ok := crypto.VerifyStructuredTokenCRC32(cred); !ok || prefix != "mc_wk_"+code.environment || len(cred) > maxCredentialBytes {
-		return nil, pairingResponseError(errors.New("server returned an invalid machine credential"))
+	tenantID := strings.TrimSpace(resp.GetTenantId())
+	if tenantID == "" || displayValue(tenantID) != tenantID || containsConfirmationSecret(tenantID) {
+		return nil, pairingResponseError(errors.New("server returned an invalid tenant ID"))
+	}
+	if resp.GetAttemptId() != attemptID {
+		return nil, pairingResponseError(errors.New("server returned a mismatched enrollment attempt ID"))
 	}
 	return resp, nil
 }

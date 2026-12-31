@@ -476,6 +476,7 @@ export const ERROR_MESSAGES: Record<string, ErrorMessageFormatter> = {
   workspace_archive_invalid: (_args, m = getMessages()) => m.errors_workspace_archive_invalid(),
   workspace_busy: (_args, m = getMessages()) => m.errors_workspace_busy(),
   workspace_cleanup_backlog_full: (_args, m = getMessages()) => m.errors_workspace_cleanup_backlog_full(),
+  workspace_client_upgrade_required: (_args, m = getMessages()) => m.errors_workspace_client_upgrade_required(),
   workspace_conflict: (_args, m = getMessages()) => m.errors_workspace_conflict(),
   workspace_credential_required: (_args, m = getMessages()) => m.errors_workspace_credential_required(),
   workspace_credential_revoked: (_args, m = getMessages()) => m.errors_workspace_credential_revoked(),

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"net/http"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
@@ -39,6 +40,20 @@ func (h *PairingHandler) RegisterBusiness(publicReg *rpckit.ServiceRegistrar, ro
 	pairings := workspacev1.File_memoh_workspace_v1_pairing_proto.Services()
 	publicReg.MountRouter(router, pairings.ByName("WorkspacePairingService"), func(srv *connect.Server) {
 		workspacev1connect.RegisterWorkspacePairingServiceHandler(srv, h)
+	})
+	if router == nil {
+		return
+	}
+	// Retired clients must fail before the token is read or redemption is attempted.
+	router.RegisterRawHTTP(httpkit.RawRouteSpec{
+		OperationID:    "workspace-reject-legacy-redemption",
+		Method:         http.MethodPost,
+		Path:           "/" + workspacev1connect.WorkspacePairingServiceName + "/RedeemConnectToken",
+		SkipCookieAuth: true,
+	}, authctx.Public, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(httpkit.HeaderCacheControl, httpkit.CacheControlNoStore)
+		httpkit.WriteConnectError(r.Context(), w, r, apperr.New(apperr.KindPrecondition, public.CodeClientUpgradeRequired,
+			"client upgrade required: static machine credentials have been retired; upgrade memoh CLI and re-run setup"), 0)
 	})
 }
 
@@ -113,7 +128,7 @@ func (h *PairingHandler) GetConnectStatus(ctx context.Context, req *workspacev1.
 	return out, nil
 }
 
-func (h *PairingHandler) RedeemConnectToken(ctx context.Context, req *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+func (h *PairingHandler) RedeemWorkspaceEnrollment(ctx context.Context, req *workspacev1.RedeemWorkspaceEnrollmentRequest) (*workspacev1.RedeemWorkspaceEnrollmentResponse, error) {
 	setNoStoreHeader(ctx)
 	if err := requireAnonymousPairing(ctx); err != nil {
 		return nil, err
@@ -121,21 +136,61 @@ func (h *PairingHandler) RedeemConnectToken(ctx context.Context, req *workspacev
 	if err := h.requireConfigured(); err != nil {
 		return nil, err
 	}
-	scope, err := fromProtoOwnerScope(req.GetOwnerScope(), true, "owner_scope")
+	scope, err := fromProtoOwnerScope(req.GetOwnerScope(), false, "owner_scope")
 	if err != nil {
 		return nil, err
 	}
-	redeemed, err := h.svc.RedeemScoped(ctx, req.GetToken(), req.GetName(), scope)
+	attemptID, err := parseEnrollmentAttempt(req.GetAttemptId())
 	if err != nil {
 		return nil, err
 	}
-	return &workspacev1.RedeemConnectTokenResponse{
-		WorkspaceId:     redeemed.WorkspaceID.String(),
-		WorkspaceName:   redeemed.WorkspaceName,
-		TenantId:        iampub.TenantIDFromUUID(redeemed.TenantID).String(),
-		CredentialToken: redeemed.CredentialToken,
-		OwnerScope:      toProtoOwnerScope(redeemed.OwnerScope),
+	receipt, err := h.svc.RedeemWorkspaceEnrollment(ctx, req.GetToken(), req.GetName(), scope, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.RedeemWorkspaceEnrollmentResponse{
+		WorkspaceId:   receipt.WorkspaceID.String(),
+		WorkspaceName: receipt.WorkspaceName,
+		TenantId:      iampub.TenantIDFromUUID(receipt.TenantID).String(),
+		OwnerScope:    toProtoOwnerScope(receipt.OwnerScope),
+		AttemptId:     receipt.AttemptID.String(),
 	}, nil
+}
+
+func (h *PairingHandler) GetWorkspaceEnrollmentReceipt(ctx context.Context, req *workspacev1.GetWorkspaceEnrollmentReceiptRequest) (*workspacev1.GetWorkspaceEnrollmentReceiptResponse, error) {
+	setNoStoreHeader(ctx)
+	ac, err := authctx.RequireTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = h.requireConfigured(); err != nil {
+		return nil, err
+	}
+	attemptID, err := parseEnrollmentAttempt(req.GetAttemptId())
+	if err != nil {
+		return nil, err
+	}
+	receipt, err := h.svc.GetWorkspaceEnrollmentReceipt(ctx, ac.TenantID, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	return &workspacev1.GetWorkspaceEnrollmentReceiptResponse{
+		WorkspaceId:    receipt.WorkspaceID.String(),
+		WorkspaceName:  receipt.WorkspaceName,
+		TenantId:       iampub.TenantIDFromUUID(receipt.TenantID).String(),
+		OwnerScope:     toProtoOwnerScope(receipt.OwnerScope),
+		AttemptId:      receipt.AttemptID.String(),
+		AccessRevision: receipt.AccessRevision,
+	}, nil
+}
+
+func parseEnrollmentAttempt(raw string) (uuid.UUID, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil || id == uuid.Nil() {
+		return uuid.Nil(), apperr.FieldError(public.CodeInvalidInput, "invalid attempt_id", "attempt_id",
+			apperr.ViolationInvalidFormat, "attempt_id must be a nonzero UUID")
+	}
+	return id, nil
 }
 
 func (h *PairingHandler) requireConfigured() error {

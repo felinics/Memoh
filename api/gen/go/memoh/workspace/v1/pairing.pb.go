@@ -388,33 +388,35 @@ func (x *GetConnectStatusResponse) GetOwnerScope() WorkspaceOwnerScope {
 	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
-// RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
-type RedeemConnectTokenRequest struct {
+// RedeemWorkspaceEnrollmentRequest registers a workspace without binding a session.
+type RedeemWorkspaceEnrollmentRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One-time enrollment token issued by CreateConnectToken.
 	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// Optional display name or hostname used when no name was preset at issuance.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Assertion only; the anonymous device cannot override the token scope.
-	OwnerScope    WorkspaceOwnerScope `protobuf:"varint,3,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	OwnerScope WorkspaceOwnerScope `protobuf:"varint,3,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	// Random nonzero UUID saved before redemption for authenticated recovery.
+	AttemptId     string `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RedeemConnectTokenRequest) Reset() {
-	*x = RedeemConnectTokenRequest{}
+func (x *RedeemWorkspaceEnrollmentRequest) Reset() {
+	*x = RedeemWorkspaceEnrollmentRequest{}
 	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RedeemConnectTokenRequest) String() string {
+func (x *RedeemWorkspaceEnrollmentRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RedeemConnectTokenRequest) ProtoMessage() {}
+func (*RedeemWorkspaceEnrollmentRequest) ProtoMessage() {}
 
-func (x *RedeemConnectTokenRequest) ProtoReflect() protoreflect.Message {
+func (x *RedeemWorkspaceEnrollmentRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -426,59 +428,65 @@ func (x *RedeemConnectTokenRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RedeemConnectTokenRequest.ProtoReflect.Descriptor instead.
-func (*RedeemConnectTokenRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use RedeemWorkspaceEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*RedeemWorkspaceEnrollmentRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *RedeemConnectTokenRequest) GetToken() string {
+func (x *RedeemWorkspaceEnrollmentRequest) GetToken() string {
 	if x != nil {
 		return x.Token
 	}
 	return ""
 }
 
-func (x *RedeemConnectTokenRequest) GetName() string {
+func (x *RedeemWorkspaceEnrollmentRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *RedeemConnectTokenRequest) GetOwnerScope() WorkspaceOwnerScope {
+func (x *RedeemWorkspaceEnrollmentRequest) GetOwnerScope() WorkspaceOwnerScope {
 	if x != nil {
 		return x.OwnerScope
 	}
 	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
-// RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
-type RedeemConnectTokenResponse struct {
+func (x *RedeemWorkspaceEnrollmentRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+// RedeemWorkspaceEnrollmentResponse returns a non-secret registration receipt.
+type RedeemWorkspaceEnrollmentResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	WorkspaceName string                 `protobuf:"bytes,2,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
 	TenantId      string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	// Machine credential token (mc_wk_<env>_...) returned once to the daemon.
-	CredentialToken string              `protobuf:"bytes,4,opt,name=credential_token,json=credentialToken,proto3" json:"credential_token,omitempty"`
-	OwnerScope      WorkspaceOwnerScope `protobuf:"varint,5,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	OwnerScope    WorkspaceOwnerScope    `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,5,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RedeemConnectTokenResponse) Reset() {
-	*x = RedeemConnectTokenResponse{}
+func (x *RedeemWorkspaceEnrollmentResponse) Reset() {
+	*x = RedeemWorkspaceEnrollmentResponse{}
 	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RedeemConnectTokenResponse) String() string {
+func (x *RedeemWorkspaceEnrollmentResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RedeemConnectTokenResponse) ProtoMessage() {}
+func (*RedeemWorkspaceEnrollmentResponse) ProtoMessage() {}
 
-func (x *RedeemConnectTokenResponse) ProtoReflect() protoreflect.Message {
+func (x *RedeemWorkspaceEnrollmentResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -490,64 +498,201 @@ func (x *RedeemConnectTokenResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RedeemConnectTokenResponse.ProtoReflect.Descriptor instead.
-func (*RedeemConnectTokenResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use RedeemWorkspaceEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*RedeemWorkspaceEnrollmentResponse) Descriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *RedeemConnectTokenResponse) GetWorkspaceId() string {
+func (x *RedeemWorkspaceEnrollmentResponse) GetWorkspaceId() string {
 	if x != nil {
 		return x.WorkspaceId
 	}
 	return ""
 }
 
-func (x *RedeemConnectTokenResponse) GetWorkspaceName() string {
+func (x *RedeemWorkspaceEnrollmentResponse) GetWorkspaceName() string {
 	if x != nil {
 		return x.WorkspaceName
 	}
 	return ""
 }
 
-func (x *RedeemConnectTokenResponse) GetTenantId() string {
+func (x *RedeemWorkspaceEnrollmentResponse) GetTenantId() string {
 	if x != nil {
 		return x.TenantId
 	}
 	return ""
 }
 
-func (x *RedeemConnectTokenResponse) GetCredentialToken() string {
-	if x != nil {
-		return x.CredentialToken
-	}
-	return ""
-}
-
-func (x *RedeemConnectTokenResponse) GetOwnerScope() WorkspaceOwnerScope {
+func (x *RedeemWorkspaceEnrollmentResponse) GetOwnerScope() WorkspaceOwnerScope {
 	if x != nil {
 		return x.OwnerScope
 	}
 	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
 }
 
-// BindWorkspaceNativeSessionRequest explicitly binds an existing workspace to an active parent
-// IAM native session, optionally fencing replacement of a prior active credential.
+func (x *RedeemWorkspaceEnrollmentResponse) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+// GetWorkspaceEnrollmentReceiptRequest locates a registration in the caller's tenant.
+type GetWorkspaceEnrollmentReceiptRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Correlation only. Knowing this UUID does not grant access.
+	AttemptId     string `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWorkspaceEnrollmentReceiptRequest) Reset() {
+	*x = GetWorkspaceEnrollmentReceiptRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkspaceEnrollmentReceiptRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkspaceEnrollmentReceiptRequest) ProtoMessage() {}
+
+func (x *GetWorkspaceEnrollmentReceiptRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkspaceEnrollmentReceiptRequest.ProtoReflect.Descriptor instead.
+func (*GetWorkspaceEnrollmentReceiptRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *GetWorkspaceEnrollmentReceiptRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+// GetWorkspaceEnrollmentReceiptResponse reports the current registration without binding it.
+type GetWorkspaceEnrollmentReceiptResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId    string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	WorkspaceName  string                 `protobuf:"bytes,2,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	TenantId       string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	OwnerScope     WorkspaceOwnerScope    `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	AttemptId      string                 `protobuf:"bytes,5,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	AccessRevision int64                  `protobuf:"varint,6,opt,name=access_revision,json=accessRevision,proto3" json:"access_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) Reset() {
+	*x = GetWorkspaceEnrollmentReceiptResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkspaceEnrollmentReceiptResponse) ProtoMessage() {}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkspaceEnrollmentReceiptResponse.ProtoReflect.Descriptor instead.
+func (*GetWorkspaceEnrollmentReceiptResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *GetWorkspaceEnrollmentReceiptResponse) GetAccessRevision() int64 {
+	if x != nil {
+		return x.AccessRevision
+	}
+	return 0
+}
+
+// BindWorkspaceNativeSessionRequest binds a workspace to the caller's native session.
 type BindWorkspaceNativeSessionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target workspace TypeID (wks_<base32>) within the caller's active tenant.
 	WorkspaceId string `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	// Optional expected currently active credential TypeID (wcr_<base32>) for compare-and-swap replacement.
-	// Must be empty when the workspace currently has no active credential.
+	// Expected binding TypeID (wcr_<base32>). Empty asserts that the target is unbound.
 	ExpectedCredentialId string `protobuf:"bytes,2,opt,name=expected_credential_id,json=expectedCredentialId,proto3" json:"expected_credential_id,omitempty"`
-	// Parent IAM native session TypeID (ses_<base32>) owned by the authenticated customer.
+	// Must match the authenticated native session TypeID (ses_<base32>).
 	NativeSessionId string `protobuf:"bytes,3,opt,name=native_session_id,json=nativeSessionId,proto3" json:"native_session_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Scope, session context and access revision confirmed by the caller.
+	ExpectedOwnerScope        WorkspaceOwnerScope `protobuf:"varint,4,opt,name=expected_owner_scope,json=expectedOwnerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"expected_owner_scope,omitempty"`
+	ExpectedContextGeneration int64               `protobuf:"varint,5,opt,name=expected_context_generation,json=expectedContextGeneration,proto3" json:"expected_context_generation,omitempty"`
+	// Required even for the initial revision (zero).
+	ExpectedAccessRevision *int64 `protobuf:"varint,6,opt,name=expected_access_revision,json=expectedAccessRevision,proto3,oneof" json:"expected_access_revision,omitempty"`
+	// Supply both IDs only to move this session from a confirmed prior binding.
+	ReplaceSessionWorkspaceId  string `protobuf:"bytes,7,opt,name=replace_session_workspace_id,json=replaceSessionWorkspaceId,proto3" json:"replace_session_workspace_id,omitempty"`
+	ReplaceSessionCredentialId string `protobuf:"bytes,8,opt,name=replace_session_credential_id,json=replaceSessionCredentialId,proto3" json:"replace_session_credential_id,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *BindWorkspaceNativeSessionRequest) Reset() {
 	*x = BindWorkspaceNativeSessionRequest{}
-	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[6]
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +704,7 @@ func (x *BindWorkspaceNativeSessionRequest) String() string {
 func (*BindWorkspaceNativeSessionRequest) ProtoMessage() {}
 
 func (x *BindWorkspaceNativeSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[6]
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +717,7 @@ func (x *BindWorkspaceNativeSessionRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use BindWorkspaceNativeSessionRequest.ProtoReflect.Descriptor instead.
 func (*BindWorkspaceNativeSessionRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{6}
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *BindWorkspaceNativeSessionRequest) GetWorkspaceId() string {
@@ -596,6 +741,41 @@ func (x *BindWorkspaceNativeSessionRequest) GetNativeSessionId() string {
 	return ""
 }
 
+func (x *BindWorkspaceNativeSessionRequest) GetExpectedOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.ExpectedOwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *BindWorkspaceNativeSessionRequest) GetExpectedContextGeneration() int64 {
+	if x != nil {
+		return x.ExpectedContextGeneration
+	}
+	return 0
+}
+
+func (x *BindWorkspaceNativeSessionRequest) GetExpectedAccessRevision() int64 {
+	if x != nil && x.ExpectedAccessRevision != nil {
+		return *x.ExpectedAccessRevision
+	}
+	return 0
+}
+
+func (x *BindWorkspaceNativeSessionRequest) GetReplaceSessionWorkspaceId() string {
+	if x != nil {
+		return x.ReplaceSessionWorkspaceId
+	}
+	return ""
+}
+
+func (x *BindWorkspaceNativeSessionRequest) GetReplaceSessionCredentialId() string {
+	if x != nil {
+		return x.ReplaceSessionCredentialId
+	}
+	return ""
+}
+
 // BindWorkspaceNativeSessionResponse returns the active native-session credential binding.
 type BindWorkspaceNativeSessionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -608,7 +788,7 @@ type BindWorkspaceNativeSessionResponse struct {
 
 func (x *BindWorkspaceNativeSessionResponse) Reset() {
 	*x = BindWorkspaceNativeSessionResponse{}
-	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[7]
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -620,7 +800,7 @@ func (x *BindWorkspaceNativeSessionResponse) String() string {
 func (*BindWorkspaceNativeSessionResponse) ProtoMessage() {}
 
 func (x *BindWorkspaceNativeSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[7]
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -633,7 +813,7 @@ func (x *BindWorkspaceNativeSessionResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use BindWorkspaceNativeSessionResponse.ProtoReflect.Descriptor instead.
 func (*BindWorkspaceNativeSessionResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{7}
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *BindWorkspaceNativeSessionResponse) GetCredentialId() string {
@@ -653,6 +833,244 @@ func (x *BindWorkspaceNativeSessionResponse) GetWorkspaceId() string {
 func (x *BindWorkspaceNativeSessionResponse) GetBound() bool {
 	if x != nil {
 		return x.Bound
+	}
+	return false
+}
+
+// GetWorkspaceNativeBindingRequest identifies a workspace in the caller's tenant.
+type GetWorkspaceNativeBindingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWorkspaceNativeBindingRequest) Reset() {
+	*x = GetWorkspaceNativeBindingRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkspaceNativeBindingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkspaceNativeBindingRequest) ProtoMessage() {}
+
+func (x *GetWorkspaceNativeBindingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkspaceNativeBindingRequest.ProtoReflect.Descriptor instead.
+func (*GetWorkspaceNativeBindingRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GetWorkspaceNativeBindingRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+// GetWorkspaceNativeBindingResponse never discloses another session's identity.
+type GetWorkspaceNativeBindingResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Bound bool                   `protobuf:"varint,1,opt,name=bound,proto3" json:"bound,omitempty"`
+	// Binding TypeID, empty when unbound.
+	CredentialId         string                 `protobuf:"bytes,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	WorkspaceId          string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	CreatedAt            *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	BoundToCallerSession bool                   `protobuf:"varint,5,opt,name=bound_to_caller_session,json=boundToCallerSession,proto3" json:"bound_to_caller_session,omitempty"`
+	OwnerScope           WorkspaceOwnerScope    `protobuf:"varint,6,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	// Current registration revision, whether bound or not.
+	AccessRevision int64 `protobuf:"varint,7,opt,name=access_revision,json=accessRevision,proto3" json:"access_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetWorkspaceNativeBindingResponse) Reset() {
+	*x = GetWorkspaceNativeBindingResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWorkspaceNativeBindingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWorkspaceNativeBindingResponse) ProtoMessage() {}
+
+func (x *GetWorkspaceNativeBindingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWorkspaceNativeBindingResponse.ProtoReflect.Descriptor instead.
+func (*GetWorkspaceNativeBindingResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetBound() bool {
+	if x != nil {
+		return x.Bound
+	}
+	return false
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetBoundToCallerSession() bool {
+	if x != nil {
+		return x.BoundToCallerSession
+	}
+	return false
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *GetWorkspaceNativeBindingResponse) GetAccessRevision() int64 {
+	if x != nil {
+		return x.AccessRevision
+	}
+	return 0
+}
+
+// RevokeWorkspaceNativeBindingRequest targets one exact binding.
+type RevokeWorkspaceNativeBindingRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId          string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ExpectedCredentialId string                 `protobuf:"bytes,2,opt,name=expected_credential_id,json=expectedCredentialId,proto3" json:"expected_credential_id,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *RevokeWorkspaceNativeBindingRequest) Reset() {
+	*x = RevokeWorkspaceNativeBindingRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeWorkspaceNativeBindingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeWorkspaceNativeBindingRequest) ProtoMessage() {}
+
+func (x *RevokeWorkspaceNativeBindingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeWorkspaceNativeBindingRequest.ProtoReflect.Descriptor instead.
+func (*RevokeWorkspaceNativeBindingRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RevokeWorkspaceNativeBindingRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *RevokeWorkspaceNativeBindingRequest) GetExpectedCredentialId() string {
+	if x != nil {
+		return x.ExpectedCredentialId
+	}
+	return ""
+}
+
+// RevokeWorkspaceNativeBindingResponse reports revocation without ending the parent session.
+type RevokeWorkspaceNativeBindingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revoked       bool                   `protobuf:"varint,1,opt,name=revoked,proto3" json:"revoked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeWorkspaceNativeBindingResponse) Reset() {
+	*x = RevokeWorkspaceNativeBindingResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeWorkspaceNativeBindingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeWorkspaceNativeBindingResponse) ProtoMessage() {}
+
+func (x *RevokeWorkspaceNativeBindingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeWorkspaceNativeBindingResponse.ProtoReflect.Descriptor instead.
+func (*RevokeWorkspaceNativeBindingResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RevokeWorkspaceNativeBindingResponse) GetRevoked() bool {
+	if x != nil {
+		return x.Revoked
 	}
 	return false
 }
@@ -689,38 +1107,79 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eworkspace_name\x18\x05 \x01(\tR\rworkspaceName\x12H\n" +
 	"\vowner_scope\x18\x06 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
-	"ownerScope\"\x8f\x01\n" +
-	"\x19RedeemConnectTokenRequest\x12\x14\n" +
+	"ownerScope\"\xb5\x01\n" +
+	" RedeemWorkspaceEnrollmentRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12H\n" +
 	"\vowner_scope\x18\x03 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
-	"ownerScope\"\xf8\x01\n" +
-	"\x1aRedeemConnectTokenResponse\x12!\n" +
+	"ownerScope\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x04 \x01(\tR\tattemptId\"\xf3\x01\n" +
+	"!RedeemWorkspaceEnrollmentResponse\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eworkspace_name\x18\x02 \x01(\tR\rworkspaceName\x12\x1b\n" +
-	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12)\n" +
-	"\x10credential_token\x18\x04 \x01(\tR\x0fcredentialToken\x12H\n" +
-	"\vowner_scope\x18\x05 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
-	"ownerScope\"\xa8\x01\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x05 \x01(\tR\tattemptId\"E\n" +
+	"$GetWorkspaceEnrollmentReceiptRequest\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\"\xa0\x02\n" +
+	"%GetWorkspaceEnrollmentReceiptResponse\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
+	"\x0eworkspace_name\x18\x02 \x01(\tR\rworkspaceName\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x05 \x01(\tR\tattemptId\x12'\n" +
+	"\x0faccess_revision\x18\x06 \x01(\x03R\x0eaccessRevision\"\xa3\x04\n" +
 	"!BindWorkspaceNativeSessionRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x124\n" +
 	"\x16expected_credential_id\x18\x02 \x01(\tR\x14expectedCredentialId\x12*\n" +
-	"\x11native_session_id\x18\x03 \x01(\tR\x0fnativeSessionId\"\x82\x01\n" +
+	"\x11native_session_id\x18\x03 \x01(\tR\x0fnativeSessionId\x12Y\n" +
+	"\x14expected_owner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\x12expectedOwnerScope\x12>\n" +
+	"\x1bexpected_context_generation\x18\x05 \x01(\x03R\x19expectedContextGeneration\x12=\n" +
+	"\x18expected_access_revision\x18\x06 \x01(\x03H\x00R\x16expectedAccessRevision\x88\x01\x01\x12?\n" +
+	"\x1creplace_session_workspace_id\x18\a \x01(\tR\x19replaceSessionWorkspaceId\x12A\n" +
+	"\x1dreplace_session_credential_id\x18\b \x01(\tR\x1areplaceSessionCredentialIdB\x1b\n" +
+	"\x19_expected_access_revision\"\x82\x01\n" +
 	"\"BindWorkspaceNativeSessionResponse\x12#\n" +
 	"\rcredential_id\x18\x01 \x01(\tR\fcredentialId\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x14\n" +
-	"\x05bound\x18\x03 \x01(\bR\x05bound*\xa1\x01\n" +
+	"\x05bound\x18\x03 \x01(\bR\x05bound\"E\n" +
+	" GetWorkspaceNativeBindingRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\"\xe6\x02\n" +
+	"!GetWorkspaceNativeBindingResponse\x12\x14\n" +
+	"\x05bound\x18\x01 \x01(\bR\x05bound\x12#\n" +
+	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x12!\n" +
+	"\fworkspace_id\x18\x03 \x01(\tR\vworkspaceId\x129\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x125\n" +
+	"\x17bound_to_caller_session\x18\x05 \x01(\bR\x14boundToCallerSession\x12H\n" +
+	"\vowner_scope\x18\x06 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12'\n" +
+	"\x0faccess_revision\x18\a \x01(\x03R\x0eaccessRevision\"~\n" +
+	"#RevokeWorkspaceNativeBindingRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x124\n" +
+	"\x16expected_credential_id\x18\x02 \x01(\tR\x14expectedCredentialId\"@\n" +
+	"$RevokeWorkspaceNativeBindingResponse\x12\x18\n" +
+	"\arevoked\x18\x01 \x01(\bR\arevoked*\xa1\x01\n" +
 	"\x12ConnectTokenStatus\x12$\n" +
 	" CONNECT_TOKEN_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCONNECT_TOKEN_STATUS_PENDING\x10\x01\x12!\n" +
 	"\x1dCONNECT_TOKEN_STATUS_REDEEMED\x10\x02\x12 \n" +
-	"\x1cCONNECT_TOKEN_STATUS_EXPIRED\x10\x032\xbd\x03\n" +
+	"\x1cCONNECT_TOKEN_STATUS_EXPIRED\x10\x032\x86\x05\n" +
 	"\x17WorkspacePairingService\x12\x8e\x01\n" +
 	"\x12CreateConnectToken\x12-.memoh.workspace.v1.CreateConnectTokenRequest\x1a..memoh.workspace.v1.CreateConnectTokenResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\x8b\x01\n" +
-	"\x10GetConnectStatus\x12+.memoh.workspace.v1.GetConnectStatusRequest\x1a,.memoh.workspace.v1.GetConnectStatusResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12{\n" +
-	"\x12RedeemConnectToken\x12-.memoh.workspace.v1.RedeemConnectTokenRequest\x1a..memoh.workspace.v1.RedeemConnectTokenResponse\"\x06\x8a\xb5\x18\x02\b\x01\x1a\x06\x8a\xb5\x18\x02\b\x012\xd0\x01\n" +
-	"\x1dWorkspaceNativeBindingService\x12\xa6\x01\n" +
-	"\x1aBindWorkspaceNativeSession\x125.memoh.workspace.v1.BindWorkspaceNativeSessionRequest\x1a6.memoh.workspace.v1.BindWorkspaceNativeSessionResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x1a\x06\x8a\xb5\x18\x02\b\x01BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
+	"\x10GetConnectStatus\x12+.memoh.workspace.v1.GetConnectStatusRequest\x1a,.memoh.workspace.v1.GetConnectStatusResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12\x90\x01\n" +
+	"\x19RedeemWorkspaceEnrollment\x124.memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest\x1a5.memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\xb0\x01\n" +
+	"\x1dGetWorkspaceEnrollmentReceipt\x128.memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest\x1a9.memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x012\xa2\x04\n" +
+	"\x1dWorkspaceNativeBindingService\x12\xa4\x01\n" +
+	"\x1aBindWorkspaceNativeSession\x125.memoh.workspace.v1.BindWorkspaceNativeSessionRequest\x1a6.memoh.workspace.v1.BindWorkspaceNativeSessionResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\xa4\x01\n" +
+	"\x19GetWorkspaceNativeBinding\x124.memoh.workspace.v1.GetWorkspaceNativeBindingRequest\x1a5.memoh.workspace.v1.GetWorkspaceNativeBindingResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x12\xaa\x01\n" +
+	"\x1cRevokeWorkspaceNativeBinding\x127.memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest\x1a8.memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x1a\x06\x8a\xb5\x18\x02\b\x01BHZFgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1;workspacev1b\x06proto3"
 
 var (
 	file_memoh_workspace_v1_pairing_proto_rawDescOnce sync.Once
@@ -735,42 +1194,58 @@ func file_memoh_workspace_v1_pairing_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_workspace_v1_pairing_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_memoh_workspace_v1_pairing_proto_goTypes = []any{
-	(ConnectTokenStatus)(0),                    // 0: memoh.workspace.v1.ConnectTokenStatus
-	(*CreateConnectTokenRequest)(nil),          // 1: memoh.workspace.v1.CreateConnectTokenRequest
-	(*CreateConnectTokenResponse)(nil),         // 2: memoh.workspace.v1.CreateConnectTokenResponse
-	(*GetConnectStatusRequest)(nil),            // 3: memoh.workspace.v1.GetConnectStatusRequest
-	(*GetConnectStatusResponse)(nil),           // 4: memoh.workspace.v1.GetConnectStatusResponse
-	(*RedeemConnectTokenRequest)(nil),          // 5: memoh.workspace.v1.RedeemConnectTokenRequest
-	(*RedeemConnectTokenResponse)(nil),         // 6: memoh.workspace.v1.RedeemConnectTokenResponse
-	(*BindWorkspaceNativeSessionRequest)(nil),  // 7: memoh.workspace.v1.BindWorkspaceNativeSessionRequest
-	(*BindWorkspaceNativeSessionResponse)(nil), // 8: memoh.workspace.v1.BindWorkspaceNativeSessionResponse
-	(WorkspaceOwnerScope)(0),                   // 9: memoh.workspace.v1.WorkspaceOwnerScope
-	(*timestamppb.Timestamp)(nil),              // 10: google.protobuf.Timestamp
+	(ConnectTokenStatus)(0),                       // 0: memoh.workspace.v1.ConnectTokenStatus
+	(*CreateConnectTokenRequest)(nil),             // 1: memoh.workspace.v1.CreateConnectTokenRequest
+	(*CreateConnectTokenResponse)(nil),            // 2: memoh.workspace.v1.CreateConnectTokenResponse
+	(*GetConnectStatusRequest)(nil),               // 3: memoh.workspace.v1.GetConnectStatusRequest
+	(*GetConnectStatusResponse)(nil),              // 4: memoh.workspace.v1.GetConnectStatusResponse
+	(*RedeemWorkspaceEnrollmentRequest)(nil),      // 5: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
+	(*RedeemWorkspaceEnrollmentResponse)(nil),     // 6: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
+	(*GetWorkspaceEnrollmentReceiptRequest)(nil),  // 7: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
+	(*GetWorkspaceEnrollmentReceiptResponse)(nil), // 8: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
+	(*BindWorkspaceNativeSessionRequest)(nil),     // 9: memoh.workspace.v1.BindWorkspaceNativeSessionRequest
+	(*BindWorkspaceNativeSessionResponse)(nil),    // 10: memoh.workspace.v1.BindWorkspaceNativeSessionResponse
+	(*GetWorkspaceNativeBindingRequest)(nil),      // 11: memoh.workspace.v1.GetWorkspaceNativeBindingRequest
+	(*GetWorkspaceNativeBindingResponse)(nil),     // 12: memoh.workspace.v1.GetWorkspaceNativeBindingResponse
+	(*RevokeWorkspaceNativeBindingRequest)(nil),   // 13: memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
+	(*RevokeWorkspaceNativeBindingResponse)(nil),  // 14: memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
+	(WorkspaceOwnerScope)(0),                      // 15: memoh.workspace.v1.WorkspaceOwnerScope
+	(*timestamppb.Timestamp)(nil),                 // 16: google.protobuf.Timestamp
 }
 var file_memoh_workspace_v1_pairing_proto_depIdxs = []int32{
-	9,  // 0: memoh.workspace.v1.CreateConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	10, // 1: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	9,  // 2: memoh.workspace.v1.CreateConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	15, // 0: memoh.workspace.v1.CreateConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	16, // 1: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	15, // 2: memoh.workspace.v1.CreateConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
 	0,  // 3: memoh.workspace.v1.GetConnectStatusResponse.status:type_name -> memoh.workspace.v1.ConnectTokenStatus
-	10, // 4: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
-	9,  // 5: memoh.workspace.v1.GetConnectStatusResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	9,  // 6: memoh.workspace.v1.RedeemConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	9,  // 7: memoh.workspace.v1.RedeemConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	1,  // 8: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
-	3,  // 9: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
-	5,  // 10: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:input_type -> memoh.workspace.v1.RedeemConnectTokenRequest
-	7,  // 11: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:input_type -> memoh.workspace.v1.BindWorkspaceNativeSessionRequest
-	2,  // 12: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
-	4,  // 13: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
-	6,  // 14: memoh.workspace.v1.WorkspacePairingService.RedeemConnectToken:output_type -> memoh.workspace.v1.RedeemConnectTokenResponse
-	8,  // 15: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:output_type -> memoh.workspace.v1.BindWorkspaceNativeSessionResponse
-	12, // [12:16] is the sub-list for method output_type
-	8,  // [8:12] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	16, // 4: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	15, // 5: memoh.workspace.v1.GetConnectStatusResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	15, // 6: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	15, // 7: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	15, // 8: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	15, // 9: memoh.workspace.v1.BindWorkspaceNativeSessionRequest.expected_owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	16, // 10: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.created_at:type_name -> google.protobuf.Timestamp
+	15, // 11: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	1,  // 12: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
+	3,  // 13: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
+	5,  // 14: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:input_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
+	7,  // 15: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:input_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
+	9,  // 16: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:input_type -> memoh.workspace.v1.BindWorkspaceNativeSessionRequest
+	11, // 17: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:input_type -> memoh.workspace.v1.GetWorkspaceNativeBindingRequest
+	13, // 18: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:input_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
+	2,  // 19: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
+	4,  // 20: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
+	6,  // 21: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:output_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
+	8,  // 22: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:output_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
+	10, // 23: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:output_type -> memoh.workspace.v1.BindWorkspaceNativeSessionResponse
+	12, // 24: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:output_type -> memoh.workspace.v1.GetWorkspaceNativeBindingResponse
+	14, // 25: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:output_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
+	19, // [19:26] is the sub-list for method output_type
+	12, // [12:19] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_pairing_proto_init() }
@@ -779,13 +1254,14 @@ func file_memoh_workspace_v1_pairing_proto_init() {
 		return
 	}
 	file_memoh_workspace_v1_types_proto_init()
+	file_memoh_workspace_v1_pairing_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_pairing_proto_rawDesc), len(file_memoh_workspace_v1_pairing_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   8,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

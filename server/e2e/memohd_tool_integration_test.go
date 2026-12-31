@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	ws "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
@@ -68,7 +69,9 @@ exec memoh tool list --token=argument-canary`
 	machine := workspacev1connect.NewProcessControlServiceClient(rpckit.NewClient(f.app.Public.Client(), f.app.Public.URL))
 	toolClient := workspacev1connect.NewToolServiceClient(rpckit.NewClient(f.app.Public.Client(), f.app.Public.URL))
 	before := f.processCount(t)
-	_, err := machine.SpawnProcess(harness.MachineContext(t.Context(), f.credential.GetToken(), ""), req)
+	peer, err := f.workspaces.RegisterMachine(f.asOwner(), &pb.RegisterMachineRequest{Name: "tool-boundary"})
+	_, ticket := workspacedevice.LinkTicket(t, f.browser, f.tenant, harness.Must(t, peer, err).GetWorkspace().GetId())
+	_, err = machine.SpawnProcess(harness.MachineContext(t.Context(), ticket, ""), req)
 	harness.AssertCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
 	if f.processCount(t) != before {
 		t.Fatal("a machine credential registered a customer command")
@@ -79,7 +82,7 @@ exec memoh tool list --token=argument-canary`
 
 	// Neither the machine credential nor ordinary customer credentials may call ToolService directly.
 	runReq := &pb.RunRequest{ExecutionId: id, Args: []string{"list"}, WorkspaceId: f.workspaceID, TenantId: f.tenant}
-	if _, err = toolClient.Run(harness.MachineContext(t.Context(), f.credential.GetToken(), ""), runReq); err == nil {
+	if _, err = toolClient.Run(harness.MachineContext(t.Context(), ticket, ""), runReq); err == nil {
 		t.Fatal("machine credential called ToolService.Run directly")
 	}
 	ownerTool := workspacev1connect.NewToolServiceClient(rpckit.NewClient(f.browser.Client, f.app.Public.URL))
@@ -121,14 +124,14 @@ exec memoh ask list`)
 	if !ok || exit.ExitCode != clikit.ExitUnavailable || len(out) == 0 {
 		t.Fatal("a Go command without session evidence did not refuse tool access")
 	}
-	requireToolDiagnostic(t, []byte(normalizePTY(out)), f.workspaceID, f.credential.GetToken())
+	requireToolDiagnostic(t, []byte(normalizePTY(out)), f.workspaceID, ticket)
 	if f.processCount(t) != 4 {
 		t.Fatal("tool calls registered additional executions")
 	}
 	if daemon.stop(t) != 0 {
 		t.Fatal("daemon failed to stop cleanly")
 	}
-	if log := daemon.stderr.String(); strings.Contains(log, f.credential.GetToken()) || strings.Contains(log, "mc_pat_") || strings.Contains(log, "wt_") || strings.Contains(log, "-canary") {
+	if log := daemon.stderr.String(); containsNativeSecret(log) || strings.Contains(log, "mc_pat_") || strings.Contains(log, "wt_") || strings.Contains(log, "-canary") {
 		t.Fatal("daemon exposed a credential or argument")
 	}
 }
@@ -190,7 +193,7 @@ func (f *memohdFixture) requireToolOutput(t *testing.T, id string, code int32, p
 		}
 		return
 	}
-	requireToolDiagnostic(t, []byte(rest), f.tenant, f.actorID.String(), f.workspaceID, id, f.credential.GetToken())
+	requireToolDiagnostic(t, []byte(rest), f.tenant, f.actorID.String(), f.workspaceID, id)
 }
 
 func TestMemohdToolCLIReconnect(t *testing.T) {
@@ -338,7 +341,7 @@ func requireToolDiagnostic(t *testing.T, data []byte, private ...string) {
 	if len(bytes.TrimSpace(data)) == 0 || len(data) > 512 {
 		t.Fatal("expected a short nonempty CLI diagnostic")
 	}
-	for _, value := range append(private, "-canary", "mc_pat_", "mc_wk_", "wt_", "MEMOHD_", "MEMOH_TOKEN", "/tmp/", "http://", "https://", "exec_", "ws_", "ses_", "usr_", "pat_", "tak_", "@example.com") {
+	for _, value := range append(private, "-canary", "mc_pat_", "mc_wk_", "mc_ng_", "mc_nta_", "mc_ntc_", "mc_ntl_", "wt_", "MEMOHD_", "MEMOH_TOKEN", "/tmp/", "http://", "https://", "exec_", "ws_", "ses_", "usr_", "pat_", "tak_", "@example.com") {
 		if bytes.Contains(data, []byte(value)) {
 			t.Fatal("CLI diagnostic exposed input or private context")
 		}

@@ -456,6 +456,11 @@ func loginDevice(
 	scopes []string,
 	scopedTenantID string,
 ) error {
+	if noBrowser {
+		if chanErr := requireTrustedNoBrowserChannel(inv); chanErr != nil {
+			return chanErr
+		}
+	}
 	store, err := rt.Store(inv)
 	if err != nil {
 		return err

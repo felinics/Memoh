@@ -2,6 +2,8 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,7 +24,6 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
@@ -94,27 +95,27 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 	}
 
 	// Identified caller cannot redeem on the public endpoint.
-	if _, redeemErr := svc.RedeemConnectToken(memberCtx, issued.Token, "ignored"); redeemErr == nil {
+	if _, redeemErr := svc.RedeemWorkspaceEnrollment(memberCtx, issued.Token, "ignored", domain.OwnerScopeUser, uuid.NewV7()); redeemErr == nil {
 		t.Fatal("identified caller must not redeem connect token")
 	} else {
 		_ = apperrtest.RequireError(t, redeemErr, apperr.KindPermissionDenied, authctx.CodeForbidden)
 	}
 
-	// Anonymous redemption creates the workspace and machine credential atomically.
-	redeemed, err := svc.RedeemConnectToken(ctx, issued.Token, "fallback-host")
+	// Redemption persists only a registration; a separate device must bind.
+	attempt := uuid.NewV7()
+	redeemed, err := svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "fallback-host", domain.OwnerScopeUser, attempt)
 	if err != nil {
-		t.Fatalf("RedeemConnectToken: %v", err)
+		t.Fatalf("RedeemWorkspaceEnrollment: %v", err)
 	}
 	if redeemed.TenantID != tenantID || redeemed.WorkspaceName != "Mac Studio" || redeemed.WorkspaceID.IsZero() {
 		t.Fatal("unexpected redeemed workspace")
 	}
-	prefix, ok := crypto.VerifyStructuredTokenCRC32(redeemed.CredentialToken)
-	if !ok || prefix != "mc_wk_"+iampub.EnvTest {
-		t.Fatalf("invalid machine credential prefix=%q ok=%t", prefix, ok)
+	if receipt, e := svc.GetWorkspaceEnrollmentReceipt(memberCtx, tenantID, attempt); e != nil || receipt != redeemed || receipt.AttemptID != attempt {
+		t.Fatalf("recover receipt: %+v %v", receipt, e)
 	}
 
 	// Single-use: second redemption must fail.
-	if _, replayErr := svc.RedeemConnectToken(ctx, issued.Token, "replay"); replayErr == nil {
+	if _, replayErr := svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "replay", domain.OwnerScopeUser, uuid.NewV7()); replayErr == nil {
 		t.Fatal("replaying redeemed connect token must fail")
 	} else {
 		_ = apperrtest.RequireError(t, replayErr, apperr.KindUnauthenticated, authctx.CodeInvalidToken)
@@ -126,10 +127,15 @@ func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {
 		t.Fatalf("redeemed status = (%+v, %v)", status, err)
 	}
 
-	// Issued machine credential authenticates as PlaneMachine for Link v8.
-	ac, err := env.svc.AuthenticateCredential(ctx, redeemed.CredentialToken)
+	device := env.devices.approve(t, tenantID, memberID)
+	info, err := env.svc.GetNativeBinding(device.ctx, tenantID, redeemed.WorkspaceID)
+	if err != nil || !info.CredentialID.IsZero() {
+		t.Fatal("anonymous enrollment created a binding", err)
+	}
+	bound := env.devices.bind(t, env.svc.credentialService, device, redeemed.WorkspaceID)
+	ac, err := env.devices.Authenticate(ctx, bound.token)
 	if err != nil || ac.Plane != authctx.PlaneMachine || ac.TenantID != tenantID {
-		t.Fatalf("AuthenticateCredential = (%+v, %v)", ac, err)
+		t.Fatalf("authenticate LINK = (%+v, %v)", ac, err)
 	}
 
 	// Registered workspace is visible in the tenant registry.
@@ -218,11 +224,16 @@ func TestOneLineConnectTokenEdgeRPC(t *testing.T) {
 			if _, parseErr := domain.ParseEnrollmentID(created.GetEnrollmentId()); parseErr != nil {
 				t.Fatalf("invalid enrollment ID %q: %v", created.GetEnrollmentId(), parseErr)
 			}
-			redeemed, err := anonClient.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{
-				Token: created.GetToken(),
+			requireUpgrade(ctx, t, edge.URL(), created.GetToken())
+			pending, e := tc.client.GetConnectStatus(ctx, &workspacev1.GetConnectStatusRequest{EnrollmentId: created.GetEnrollmentId()})
+			if e != nil || pending.GetStatus() != workspacev1.ConnectTokenStatus_CONNECT_TOKEN_STATUS_PENDING {
+				t.Fatal("retired method consumed code", e)
+			}
+			redeemed, err := anonClient.RedeemWorkspaceEnrollment(ctx, &workspacev1.RedeemWorkspaceEnrollmentRequest{
+				Token: created.GetToken(), AttemptId: uuid.NewV7().String(), OwnerScope: created.GetOwnerScope(),
 			})
 			if err != nil {
-				t.Fatalf("RedeemConnectToken(%s): %v", tc.name, err)
+				t.Fatalf("RedeemWorkspaceEnrollment(%s): %v", tc.name, err)
 			}
 			if redeemed.GetWorkspaceName() != "Box-"+tc.name {
 				t.Fatalf("workspace_name = %q", redeemed.GetWorkspaceName())
@@ -234,6 +245,76 @@ func TestOneLineConnectTokenEdgeRPC(t *testing.T) {
 				t.Fatalf("GetConnectStatus = (%+v, %v)", statusResp, err)
 			}
 		})
+	}
+}
+
+func TestEnrollmentAttemptAndTransferFence(t *testing.T) {
+	t.Parallel()
+	f, svc := enrollmentFixture(t)
+	tenant, attempt := uuid.NewV7(), uuid.NewV7()
+	device := f.devices.approve(t, tenant, uuid.NewV7())
+	issue := func() string {
+		t.Helper()
+		code, err := svc.CreateConnectToken(device.ctx, tenant, "box", "", "", domain.OwnerScopeUser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code.Token
+	}
+	first, second := issue(), issue()
+	receipt, err := svc.RedeemWorkspaceEnrollment(t.Context(), first, "", domain.OwnerScopeUser, attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.RedeemWorkspaceEnrollment(t.Context(), second, "", domain.OwnerScopeUser, attempt)
+	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
+	if _, err = svc.RedeemWorkspaceEnrollment(t.Context(), second, "", domain.OwnerScopeUser, uuid.NewV7()); err != nil {
+		t.Fatal(err)
+	}
+	peer := tenantMember(t.Context(), tenant)
+	_, err = svc.GetWorkspaceEnrollmentReceipt(peer, tenant, attempt)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+	bound := f.devices.bind(t, f.svc.credentialService, device, receipt.WorkspaceID)
+	change := registry.TransferWorkspaceScopeInput{WorkspaceID: receipt.WorkspaceID, TargetScope: domain.OwnerScopeTenant}
+	f.events.Err = errors.New("outbox failed")
+	_, err = f.svc.TransferWorkspaceScope(device.ctx, change)
+	if !errors.Is(err, f.events.Err) || len(f.closed.ids) != 0 || f.bindingRow(t, tenant, bound.credentialID).RevokedAt != nil {
+		t.Fatal("partial transfer", err)
+	}
+	f.events.Err = nil
+	if got, e := svc.GetWorkspaceEnrollmentReceipt(device.ctx, tenant, attempt); e != nil || got != receipt {
+		t.Fatal(got, e)
+	}
+	moved, err := f.svc.TransferWorkspaceScope(device.ctx, change)
+	if err != nil || moved.AccessRevision <= 0 || len(f.closed.ids) != 1 || f.closed.ids[0] != bound.credentialID || f.bindingRow(t, tenant, bound.credentialID).RevokedAt == nil {
+		t.Fatal("transfer did not revoke", err)
+	}
+	for _, caller := range []context.Context{device.ctx, peer} {
+		_, err = svc.GetWorkspaceEnrollmentReceipt(caller, tenant, attempt)
+		_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
+	}
+	_, err = f.devices.Authenticate(t.Context(), bound.token)
+	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
+}
+
+func requireUpgrade(ctx context.Context, t *testing.T, origin, token string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken", strings.NewReader(`{"token":"`+token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	if err = json.UnmarshalRead(resp.Body, &envelope); err != nil || resp.StatusCode != http.StatusBadRequest || envelope.Code != "failed_precondition" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("legacy endpoint: HTTP %d code=%s err=%v", resp.StatusCode, envelope.Code, err)
 	}
 }
 
@@ -253,7 +334,7 @@ func TestEnrollmentIsTenantScopedAndRequiresCurrentMembership(t *testing.T) {
 
 	// Anonymous redemption must not distinguish an unavailable tenant from a bad token.
 	now := time.Now()
-	_, err = svc.RedeemConnectToken(ctx, "invalid", "")
+	_, err = svc.RedeemWorkspaceEnrollment(ctx, "invalid", "", domain.OwnerScopeUser, uuid.NewV7())
 	invalid := apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 	for _, record := range []iampub.Tenant{
 		{Status: iampub.TenantPendingDeletion},
@@ -261,14 +342,14 @@ func TestEnrollmentIsTenantScopedAndRequiresCurrentMembership(t *testing.T) {
 		{Status: iampub.TenantActive, ID: iampub.TenantIDFromUUID(other)},
 	} {
 		f.tenants.tenant = record
-		_, err = svc.RedeemConnectToken(ctx, issued.Token, "")
+		_, err = svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "", domain.OwnerScopeUser, uuid.NewV7())
 		denied := apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 		if denied.Message != invalid.Message {
 			t.Fatal("redemption disclosed tenant state")
 		}
 	}
 	f.tenants.tenant = iampub.Tenant{Status: iampub.TenantActive}
-	redeemed, err := svc.RedeemConnectToken(ctx, issued.Token, "host")
+	redeemed, err := svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "host", domain.OwnerScopeUser, uuid.NewV7())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,15 +363,14 @@ func TestEnrollmentIsTenantScopedAndRequiresCurrentMembership(t *testing.T) {
 	input := registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: redeemed.WorkspaceID}
 	_, err = f.svc.GetWorkspace(owner, input)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	if _, err = f.svc.AuthenticateCredential(ctx, redeemed.CredentialToken); err != nil {
-		t.Fatalf("issuer departure revoked the machine credential: %v", err)
-	}
+	_, err = svc.GetWorkspaceEnrollmentReceipt(owner, tenant, redeemed.AttemptID)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	peer := authctxtest.WithCustomer(ctx, uuid.NewV7(), tenant, public.PermUse)
 	_, err = f.svc.GetWorkspace(peer, input)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 }
 
-func TestConcurrentEnrollmentCreatesOneWorkspaceAndCredential(t *testing.T) {
+func TestConcurrentEnrollmentCreatesOneUnboundWorkspace(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f, svc := enrollmentFixture(t)
@@ -306,7 +386,7 @@ func TestConcurrentEnrollmentCreatesOneWorkspaceAndCredential(t *testing.T) {
 	for range attempts {
 		go func() {
 			<-start
-			_, redeemErr := svc.RedeemConnectToken(ctx, issued.Token, "host")
+			_, redeemErr := svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "host", domain.OwnerScopeUser, uuid.NewV7())
 			results <- redeemErr
 		}()
 	}
@@ -323,7 +403,7 @@ func TestConcurrentEnrollmentCreatesOneWorkspaceAndCredential(t *testing.T) {
 	err = f.db.OpenSuperuser(t).QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM public.ws_workspaces WHERE tenant_id = $1),
 		(SELECT count(*) FROM public.ws_workspace_credentials WHERE tenant_id = $1)`, tenant).Scan(&workspaces, &credentials)
-	if err != nil || successes != 1 || workspaces != 1 || credentials != 1 {
+	if err != nil || successes != 1 || workspaces != 1 || credentials != 0 {
 		t.Fatalf("successes=%d workspaces=%d credentials=%d err=%v", successes, workspaces, credentials, err)
 	}
 }
@@ -341,16 +421,21 @@ func TestSharedEnrollmentRequiresMatchingScopeAndCurrentIssuer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.RedeemConnectToken(ctx, issued.Token, "")
+	_, err = svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "", domain.OwnerScopeUser, uuid.NewV7())
 	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 	f.tenants.removeMember(tenant, issuer)
-	_, err = svc.RedeemScoped(ctx, issued.Token, "", domain.OwnerScopeTenant)
+	_, err = svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "", domain.OwnerScopeTenant, uuid.NewV7())
 	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 	f.tenants.restoreMember(tenant, issuer)
-	redeemed, err := svc.RedeemScoped(ctx, issued.Token, "", domain.OwnerScopeTenant)
+	redeemed, err := svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "", domain.OwnerScopeTenant, uuid.NewV7())
 	if err != nil || redeemed.OwnerScope != domain.OwnerScopeTenant {
 		t.Fatal("shared enrollment failed", err)
 	}
+	if receipt, e := svc.GetWorkspaceEnrollmentReceipt(admin, tenant, redeemed.AttemptID); e != nil || receipt != redeemed {
+		t.Fatal(receipt, e)
+	}
+	_, err = svc.GetWorkspaceEnrollmentReceipt(member, tenant, redeemed.AttemptID)
+	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	f.tenants.removeMember(tenant, issuer)
 	ws, err := f.svc.GetWorkspace(member, registry.GetWorkspaceInput{TenantID: tenant, WorkspaceID: redeemed.WorkspaceID})
 	if err != nil || ws.ID != redeemed.WorkspaceID {

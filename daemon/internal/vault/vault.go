@@ -1,6 +1,7 @@
-// Package vault stores a daemon credential under its exact connection target.
-// The connector origin must come from local flags, never an API response,
-// profile or redirect. Redemption supplies the newly assigned public workspace ID.
+// Package vault defines the legacy local credential directory boundary for
+// filesystem exclusion and provides zero-read cleanup of legacy machine
+// credential entries. It does not store, load, validate, or enumerate static
+// machine credentials.
 package vault
 
 import (
@@ -8,72 +9,33 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/typeid"
 )
 
 const (
-	maxSecret = 256
-	keySize   = sha256.Size * 2
+	// PrivateDirMode is the required permission mode for the legacy private credential directory on POSIX.
+	PrivateDirMode fs.FileMode = 0o700
+	// PrivateFileMode is the required permission mode for legacy credential files on POSIX.
+	PrivateFileMode fs.FileMode = 0o600
+
+	keySize = sha256.Size * 2
 )
 
 var (
-	ErrUnavailable = errors.New("local credential store unavailable")
-	ErrNotFound    = errors.New("machine is not paired with this workspace and connector")
-	ErrExists      = errors.New("machine is already paired; revoke the old credential and unpair locally before pairing again")
-	ErrInvalid     = errors.New("invalid machine credential or target")
-	ErrChanged     = errors.New("machine credential changed since inspection")
+	ErrUnavailable = errors.New("local legacy credential storage unavailable")
+	ErrInvalid     = errors.New("invalid legacy credential target")
 )
 
-// Target scopes one entry independently of the selected project and state directory.
-type Target struct{ key string }
-
-// Version is an opaque comparable token representing one local credential
-// entry's observed identity/revision at inspection time (never contains secrets).
-type Version struct {
-	fingerprint string
-}
-
-// Inventory summarizes local machine credentials owned by this account's vault
-// without reading or returning any secret bytes.
-type Inventory struct {
-	entries map[string]Version
-}
-
-func NewTarget(origin, workspace string) (Target, error) {
-	prefix, _, err := typeid.ParseAny(workspace)
-	if err != nil || prefix != "wks" || origin == "" {
-		return Target{}, ErrInvalid
-	}
-	digest := sha256.Sum256([]byte("memoh.workspace.v1\x00" + origin + "\x00" + workspace))
-	return Target{key: hex.EncodeToString(digest[:])}, nil
-}
-
-// Inspect enumerates non-secret metadata of local machine credential entries
-// without reading any secret contents. A missing vault directory returns an
-// empty Inventory and nil error. Unsafe permissions, ownership, symlinks, or
-// unreadable storage fail closed.
-func Inspect(ctx context.Context) (Inventory, error) {
-	return inspect(ctx)
-}
-
-// Count returns the number of observed credential entries in the inventory.
-func (inv Inventory) Count() int {
-	return len(inv.entries)
-}
-
-// Lookup returns the observed non-secret version for target, if present.
-func (inv Inventory) Lookup(target Target) (Version, bool) {
-	if target.key == "" {
-		return Version{}, false
-	}
-	ver, ok := inv.entries[target.key]
-	return ver, ok
+// PurgeResult reports the outcome of a legacy credential purge without reading
+// or returning any secret bytes.
+type PurgeResult struct {
+	Removed bool
 }
 
 // FileDirectory identifies the private directory that must remain inaccessible
@@ -113,63 +75,41 @@ func validBase(path string) bool {
 	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != "/"
 }
 
-// CheckAvailable tests the local store before spending a one-time token.
-// The server allocates the workspace ID during redemption, so Store must
-// atomically refuse an existing item rather than overwrite a pairing.
-func CheckAvailable(ctx context.Context) error {
-	return available(ctx)
-}
-
-func (t Target) Store(ctx context.Context, token string) error {
-	if t.key == "" || !Valid(token) {
-		return ErrInvalid
-	}
-	secret := []byte(token)
-	defer clear(secret)
-	return put(ctx, t.key, secret)
-}
-
-func (t Target) Load(ctx context.Context) (string, error) {
-	if t.key == "" {
-		return "", ErrInvalid
-	}
-	secret, err := get(ctx, t.key)
-	defer clear(secret)
+// PurgeLegacyTarget deletes the exact legacy machine credential slot for the
+// given connector origin and workspace ID without opening, reading, or parsing
+// any secret bytes. Missing directories or targets return Removed=false, nil.
+// Unsafe paths, symlinks, ownership, or permissions fail closed without
+// modifying or recursively deleting any files.
+func PurgeLegacyTarget(ctx context.Context, origin, workspaceID string) (PurgeResult, error) {
+	key, err := legacyTargetKey(origin, workspaceID)
 	if err != nil {
-		return "", err
+		return PurgeResult{}, err
 	}
-	token := string(secret)
-	if !Valid(token) {
+	if ctx == nil || ctx.Err() != nil {
+		return PurgeResult{}, ErrUnavailable
+	}
+	return purgeLegacyKey(ctx, key)
+}
+
+func legacyTargetKey(origin, workspaceID string) (string, error) {
+	prefix, _, err := typeid.ParseAny(workspaceID)
+	if err != nil || prefix != "wks" || !validOrigin(origin) {
 		return "", ErrInvalid
 	}
-	return token, nil
+	digest := sha256.Sum256([]byte("memoh.workspace.v1\x00" + origin + "\x00" + workspaceID))
+	return hex.EncodeToString(digest[:]), nil
 }
 
-// Remove only affects this host. It cannot revoke a server credential.
-func (t Target) Remove(ctx context.Context) error {
-	if t.key == "" {
-		return ErrInvalid
-	}
-	return remove(ctx, t.key)
-}
-
-// RemoveIfUnchanged deletes target only if its current metadata still matches
-// expected. A missing entry is idempotent and returns nil. Mismatched metadata
-// returns ErrChanged without deleting the entry.
-func (t Target) RemoveIfUnchanged(ctx context.Context, expected Version) error {
-	if t.key == "" || expected.fingerprint == "" {
-		return ErrInvalid
-	}
-	return removeIfUnchanged(ctx, t.key, expected)
-}
-
-// Valid rejects setup tokens and other bearer kinds before use or storage.
-func Valid(secret string) bool {
-	if len(secret) > maxSecret {
+func validOrigin(origin string) bool {
+	if origin == "" || strings.TrimSpace(origin) != origin {
 		return false
 	}
-	prefix, ok := crypto.VerifyStructuredTokenCRC32(secret)
-	return ok && strings.HasPrefix(prefix, "mc_wk_")
+	for i := range len(origin) {
+		if b := origin[i]; b < 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func isHex64(s string) bool {

@@ -2,10 +2,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
-	"uuid"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
@@ -18,10 +18,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
-var (
-	_ wsspi.NativeSessionVerifier        = nativeSessionVerifierAdapter{}
-	_ iamspi.NativeLinkCredentialChecker = workspaceNativeLinkCredentialChecker{}
-)
+var _ wsspi.NativeSessionVerifier = nativeSessionVerifierAdapter{}
 
 // nativeSessionVerifierAdapter bridges IAM's NativeSessionLinkCoordinator SPI to Workspace's
 // NativeSessionVerifier SPI without introducing any cross-domain imports or SQL.
@@ -29,10 +26,22 @@ type nativeSessionVerifierAdapter struct {
 	coordinator iamspi.NativeSessionLinkCoordinator
 }
 
-// workspaceNativeLinkCredentialChecker verifies read-only workspace credential ownership during
-// IAM's IssueNativeTicket(LINK) flow so IAM never mints a LINK ticket for an unowned or revoked binding.
-type workspaceNativeLinkCredentialChecker struct {
-	mod *workspace.Module
+func (a nativeSessionVerifierAdapter) ListNativeSessionAuthSnapshots(ctx context.Context, r db.Reader, tenant iampub.TenantID, ids []iampub.SessionID, now time.Time) (map[iampub.SessionID]wsspi.NativeSessionState, error) {
+	if a.coordinator == nil {
+		return nil, errors.New("bootstrap: native session coordinator is not configured")
+	}
+	rows, err := a.coordinator.ListNativeSessionAuthSnapshots(ctx, r, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[iampub.SessionID]wsspi.NativeSessionState, len(rows))
+	for id, row := range rows {
+		out[id] = wsspi.NativeSessionState{
+			Found: true, SessionID: row.SessionID, UserID: row.UserID, Active: row.IsActiveAt(now),
+			LinkTenantID: row.LinkTenantID, ExpiresAt: row.ExpiresAt, CanUse: row.CanUse, CanManage: row.CanManage,
+		}
+	}
+	return out, nil
 }
 
 func (a nativeSessionVerifierAdapter) GetNativeSessionTx(
@@ -71,14 +80,15 @@ func (a nativeSessionVerifierAdapter) LockAndBindLinkTenantTx(
 
 func toWorkspaceNativeSessionState(snap iamspi.NativeSessionSnapshot, now time.Time) wsspi.NativeSessionState {
 	return wsspi.NativeSessionState{
-		Found:             snap.Found,
-		SessionID:         snap.SessionID,
-		UserID:            snap.UserID,
-		Active:            snap.IsActiveAt(now),
-		ActiveTenantID:    snap.ActiveTenantID,
-		LinkTenantID:      snap.LinkTenantID,
-		ContextGeneration: snap.ContextGeneration,
-		ExpiresAt:         snap.ExpiresAt,
+		Found:                snap.Found,
+		SessionID:            snap.SessionID,
+		UserID:               snap.UserID,
+		Active:               snap.IsActiveAt(now),
+		ActiveTenantID:       snap.ActiveTenantID,
+		LinkTenantID:         snap.LinkTenantID,
+		PreviousLinkTenantID: snap.PreviousLinkTenantID,
+		ContextGeneration:    snap.ContextGeneration,
+		ExpiresAt:            snap.ExpiresAt,
 	}
 }
 
@@ -113,17 +123,20 @@ func buildWorkspaceNativeRevocationHook(revoker wsspi.NativeBindingRevoker) iams
 	}
 }
 
-func (c workspaceNativeLinkCredentialChecker) VerifyNativeLinkCredentialTx(
-	ctx context.Context,
-	_ db.Reader,
-	tenantID iampub.TenantID,
-	sessionID iampub.SessionID,
-	workspaceCredentialID uuid.UUID,
-) (bool, error) {
-	if c.mod == nil {
-		return false, nil
+func buildWorkspaceMemberRevocationHook(revoker wsspi.NativeBindingRevoker) iamspi.MemberAccessRevocationHook {
+	return func(ctx context.Context, tx db.Tx, tenant iampub.TenantID, user iampub.UserID, sharedOnly bool) (iamspi.PostCommitFunc, error) {
+		rows, err := revoker.RevokeMemberBindingsTx(ctx, tx, tenant, user, sharedOnly)
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return func(postCtx context.Context) error {
+			var notifyErr error
+			for _, row := range rows {
+				notifyErr = errors.Join(notifyErr, revoker.NotifyNativeBindingRevoked(postCtx, row))
+			}
+			return notifyErr
+		}, nil
 	}
-	return c.mod.VerifyNativeLinkCredential(ctx, tenantID, sessionID, workspaceCredentialID)
 }
 
 func attachWorkspaceNativeHooks(iamExt *iamspi.Extension, workspaceMod *workspace.Module) {
@@ -131,13 +144,14 @@ func attachWorkspaceNativeHooks(iamExt *iamspi.Extension, workspaceMod *workspac
 		return
 	}
 	if hook := buildWorkspaceNativeRevocationHook(workspaceMod.NativeBindingRevoker()); hook != nil {
+		iamExt.MemberAccessRevocationHooks = append([]iamspi.MemberAccessRevocationHook{buildWorkspaceMemberRevocationHook(workspaceMod.NativeBindingRevoker())}, iamExt.MemberAccessRevocationHooks...)
 		hooks := make([]iamspi.NativeSessionRevocationHook, 0, len(iamExt.NativeSessionRevocationHooks)+1)
 		hooks = append(hooks, hook)
 		hooks = append(hooks, iamExt.NativeSessionRevocationHooks...)
 		iamExt.NativeSessionRevocationHooks = hooks
 	}
 	if iamExt.NativeLinkCredentialChecker == nil {
-		iamExt.NativeLinkCredentialChecker = workspaceNativeLinkCredentialChecker{mod: workspaceMod}
+		iamExt.NativeLinkCredentialChecker = workspaceMod.NativeLinkCredentialChecker()
 	}
 }
 

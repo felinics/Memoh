@@ -321,9 +321,9 @@ func runWebOneLinerPTYSetupScenario(t *testing.T, spec webOneLinerScenarioSpec) 
 	run := h.startOneLinerPTY(t, h.formatOneLiner(t, enrollCode))
 	const loginPrompt = "Sign in and bind this workspace now? [Y/n]: "
 
-	// 1. Wait for machine setup card Online + controlling-PTY [Y/n] confirmation prompt.
-	run.waitForOutput(t, h.serviceDir, "machine online and [Y/n] confirmation prompt", func(out string) bool {
-		return strings.Contains(out, "● Online") && strings.Contains(out, loginPrompt)
+	// 1. Wait for machine setup card Standby + controlling-PTY [Y/n] confirmation prompt.
+	run.waitForOutput(t, h.serviceDir, "machine standby and [Y/n] confirmation prompt", func(out string) bool {
+		return strings.Contains(out, "◌ Standby (awaiting bind)") && strings.Contains(out, loginPrompt)
 	})
 	if h.stack.RedeemCalls() != 1 {
 		t.Fatalf("RedeemConnectToken calls before confirmation = %d, want 1", h.stack.RedeemCalls())
@@ -414,20 +414,18 @@ func runWebOneLinerPTYSetupScenario(t *testing.T, spec webOneLinerScenarioSpec) 
 		t.Fatalf("unexpected RPC counts: redeem=%d getCred=%d bind=%d",
 			h.stack.RedeemCalls(), h.stack.GetCredCalls(), h.stack.BindCalls())
 	}
-	if !h.stack.IsStaticRevoked(wsID) {
-		t.Fatal("expected static machine credential to be revoked on server after binding")
-	}
 	waitUntilCond(t, "single active native Link stream", func() bool {
 		return h.stack.NativeLinkConnects() >= 1 && h.stack.ActiveLinkStreams() == 1
 	})
-	// Local static vault entry must be deleted after native bind.
-	target, err := vault.NewTarget(regConnector, regWorkspace)
-	if err != nil {
-		t.Fatalf("vault.NewTarget: %v", err)
+	// Session-only setup must never write any legacy static credential file.
+	if credDir, dirErr := vault.FileDirectory(); dirErr == nil && credDir != "" {
+		if entries, readErr := os.ReadDir(credDir); readErr == nil && len(entries) != 0 {
+			t.Fatalf("unexpected static credential files in %s: %v", credDir, entries)
+		}
 	}
-	if _, loadErr := target.Load(t.Context()); !errors.Is(loadErr, vault.ErrNotFound) {
-		t.Fatalf("expected static vault credential deleted after bind, got err=%v", loadErr)
-	}
+	_ = wsID
+	_ = regConnector
+	_ = regWorkspace
 	assertNoLeftoverNativeAckDirs(t, h.serviceDir)
 	assertNoSecretMarkers(t, "PTY output", finalOut)
 	assertNoSecretMarkers(t, "daemon log", readHelperDaemonLog(h.serviceDir))
@@ -561,8 +559,8 @@ func runWebOneLinerPTYReplaceThenLoginScenario(t *testing.T) {
 	// 1. Seed initial local registration via one-liner, declining personal sign-in.
 	firstCode := h.stack.IssueEnrollCode(h.stack.TeamA())
 	firstRun := h.startOneLinerPTY(t, h.formatOneLiner(t, firstCode))
-	firstRun.waitForOutput(t, h.serviceDir, "first setup online and login prompt", func(out string) bool {
-		return strings.Contains(out, "● Online") && strings.Contains(out, loginPrompt)
+	firstRun.waitForOutput(t, h.serviceDir, "first setup standby and login prompt", func(out string) bool {
+		return strings.Contains(out, "◌ Standby (awaiting bind)") && strings.Contains(out, loginPrompt)
 	})
 	if _, wErr := firstRun.ptmx.WriteString("n\r"); wErr != nil {
 		t.Fatalf("write n to first setup PTY: %v", wErr)
@@ -793,19 +791,19 @@ func TestControllingPTYNegativePathsAndNonInteractiveTerminal(t *testing.T) {
 	}
 
 	t.Run("decline_n", func(t *testing.T) {
-		runPTYScenario(t, true, [][]byte{[]byte("n\r")}, clikit.ExitOK, "Machine: Online · Personal session: Not signed in (declined)")
+		runPTYScenario(t, true, [][]byte{[]byte("n\r")}, clikit.ExitOK, "Machine: Standby (awaiting bind) · Personal session: Not signed in (declined)")
 	})
 	t.Run("eof_ctrl_d", func(t *testing.T) {
-		runPTYScenario(t, true, [][]byte{{0x04}}, clikit.ExitOK, "Machine: Online · Personal session: Not signed in (input closed)")
+		runPTYScenario(t, true, [][]byte{{0x04}}, clikit.ExitOK, "Machine: Standby (awaiting bind) · Personal session: Not signed in (input closed)")
 	})
 	t.Run("invalid_input_exhausted", func(t *testing.T) {
-		runPTYScenario(t, true, [][]byte{[]byte("yy\r"), []byte("foo\r"), []byte("bar\r")}, clikit.ExitOK, "Machine: Online · Personal session: Not signed in (invalid input)")
+		runPTYScenario(t, true, [][]byte{[]byte("yy\r"), []byte("foo\r"), []byte("bar\r")}, clikit.ExitOK, "Machine: Standby (awaiting bind) · Personal session: Not signed in (invalid input)")
 	})
 	t.Run("ctrl_c_interrupt_130", func(t *testing.T) {
-		runPTYScenario(t, true, [][]byte{{0x03}}, cliapp.ExternalExitInterrupted, "Machine: Online · Personal session: Not signed in (canceled)")
+		runPTYScenario(t, true, [][]byte{{0x03}}, cliapp.ExternalExitInterrupted, "Machine: Standby (awaiting bind) · Personal session: Not signed in (canceled)")
 	})
 	t.Run("no_controlling_terminal", func(t *testing.T) {
-		runPTYScenario(t, false, nil, clikit.ExitOK, "Machine: Online · Personal session: Not signed in (no interactive terminal)")
+		runPTYScenario(t, false, nil, clikit.ExitOK, "Machine: Standby (awaiting bind) · Personal session: Not signed in (no interactive terminal)")
 	})
 }
 

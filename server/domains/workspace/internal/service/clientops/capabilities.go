@@ -277,11 +277,14 @@ func (h *Handler) verifyCatalogRoutes(
 		return nil
 	}
 	var activeRoutes map[public.WorkspaceID]store.RouteSource
-	_ = h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
+	err := h.base.ReadTx(ctx, tenant, func(rCtx context.Context, r db.Reader) error {
 		var routeErr error
-		activeRoutes, routeErr = h.base.Store.ActiveRoutes(rCtx, r, tenant, verifyIDs)
+		activeRoutes, routeErr = h.base.ActiveVerifiedRoutes(rCtx, r, tenant, verifyIDs)
 		return routeErr
 	})
+	if err != nil {
+		return nil
+	}
 	return activeRoutes
 }
 

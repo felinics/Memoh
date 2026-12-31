@@ -23,7 +23,7 @@ func TestWorkspaceOperationManagedAsk(t *testing.T) {
 	tenant := owner.GetActiveTenantId()
 	member, _ := inviteWorkspaceMember(t, api, admin, tenant, "ask-member")
 	bin := buildWorkspaceBinary(t, "./cli/memoh")
-	target, project := workspaceOperationMachine(t, connector, admin, tenant, bin, "target", false)
+	target, project := workspaceOperationMachine(t, api, connector, admin, tenant, bin, "target", false)
 	start(false, false)
 	harness.CheckManagedAsk(t, admin, member, connector.Public, tenant, target, project)
 }
@@ -43,7 +43,7 @@ test "${PATH%%:*}" = "${MEMOHD_TOOL_SOCKET%/*}"
 test "$(command -v memoh)" = "${MEMOHD_TOOL_SOCKET%/*}/memoh"
 test "$MEMOH_NO_PROFILE" = 1
 test -z "${MEMOHD_TOKEN+x}${MEMOH_TOKEN+x}"
-if /usr/bin/env | /usr/bin/grep -Eq 'mc_wk_|wt_[A-Za-z0-9_-]{43}'; then exit 91; fi
+if /usr/bin/env | /usr/bin/grep -Eq 'mc_(wk|ng|nta|ntc|ntl)_|wt_[A-Za-z0-9_-]{43}'; then exit 91; fi
 export MEMOH_TOKEN=environment-canary
 memoh tool list
 rc=0

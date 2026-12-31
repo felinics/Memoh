@@ -76,7 +76,7 @@ func TestModuleCredentialAuthenticatorMatches(t *testing.T) {
 	tenant := uuid.NewV7()
 	mod := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
 
-	auth := mod.CredentialAuthenticator()
+	auth := mod.NativeLinkCredentialAuthenticator()
 	if auth == nil {
 		t.Fatal("expected non-nil CredentialAuthenticator")
 	}
@@ -88,8 +88,8 @@ func TestModuleCredentialAuthenticatorMatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateStructuredToken(tenant_key): %v", err)
 	}
-	if !auth.Matches(wsToken) {
-		t.Fatal("expected workspace structured token to match")
+	if auth.Matches(wsToken) {
+		t.Fatal("retired workspace token matched native link authenticator")
 	}
 	if auth.Matches(tkToken) || auth.Matches("") {
 		t.Fatal("expected non-workspace token not to match")
@@ -99,6 +99,10 @@ func TestModuleCredentialAuthenticatorMatches(t *testing.T) {
 	memberCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermUse)
 	_, err = mod.API().Open(memberCtx, public.NewWorkspaceID())
 	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+}
+
+func (noopNativeSessionVerifier) ListNativeSessionAuthSnapshots(context.Context, db.Reader, iampub.TenantID, []iampub.SessionID, time.Time) (map[iampub.SessionID]wsspi.NativeSessionState, error) {
+	return map[iampub.SessionID]wsspi.NativeSessionState{}, nil
 }
 
 func (noopNativeSessionVerifier) GetNativeSessionTx(context.Context, db.GlobalReader, iampub.SessionID, time.Time) (wsspi.NativeSessionState, error) {

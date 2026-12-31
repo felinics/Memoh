@@ -39,33 +39,15 @@ func (s *Service) TransferWorkspaceScope(ctx context.Context, in TransferWorkspa
 	if in.TargetScope == domain.OwnerScopeUser {
 		targetOwnerID = caller.MemberID
 	}
-	var saved domain.Registration
-	err = s.WriteTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {
-		record, lockErr := s.LockForScopeTransfer(c, tx, ac.TenantID, in.WorkspaceID, caller)
-		if lockErr != nil {
-			return lockErr
-		}
-		previous := record
-		if applyErr := record.TransferScope(in.TargetScope, targetOwnerID); applyErr != nil {
-			return applyErr
-		}
-		if record != previous {
-			record, lockErr = s.Store.UpdateRegistration(c, tx, record)
-			if lockErr != nil {
-				return lockErr
-			}
-		}
-		saved = record
-		return nil
+	return s.changeRegistration(ctx, ac.TenantID, func(c context.Context, tx db.Tx) (domain.Registration, error) {
+		return s.LockForScopeTransfer(c, tx, ac.TenantID, in.WorkspaceID, caller)
+	}, func(record *domain.Registration) error {
+		return record.TransferScope(in.TargetScope, targetOwnerID)
 	})
-	if err != nil {
-		return empty, err
-	}
-	return s.describeChange(ctx, saved)
 }
 
 // ChangeWorkspace serializes registration changes with membership changes
-// and credential issuance. A revoked credential stays revoked after enabling.
+// and binding writes. A revoked binding stays revoked after enabling.
 func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, change domain.Change, name string) (domain.WorkspaceInfo, error) {
 	var empty domain.WorkspaceInfo
 	ac, err := authctx.RequireTenant(ctx)
@@ -76,47 +58,56 @@ func (s *Service) ChangeWorkspace(ctx context.Context, id public.WorkspaceID, ch
 	if err != nil {
 		return empty, err
 	}
+	return s.changeRegistration(ctx, ac.TenantID, func(c context.Context, tx db.Tx) (domain.Registration, error) {
+		return s.LockForChange(c, tx, ac.TenantID, id, caller)
+	}, func(record *domain.Registration) error {
+		return record.Apply(change, name)
+	})
+}
+
+// A change of ownership or deletion invalidates the binding even when the
+// creator would still be authorized to create a new one.
+func (s *Service) changeRegistration(ctx context.Context, tenant uuid.UUID,
+	lock func(context.Context, db.Tx) (domain.Registration, error),
+	apply func(*domain.Registration) error,
+) (domain.WorkspaceInfo, error) {
 	var saved domain.Registration
 	var revoked domain.WorkspaceCredential
-	err = s.WriteTx(ctx, ac.TenantID, func(c context.Context, tx db.Tx) error {
+	err := s.WriteTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
 		// Discard the notification from any rolled-back attempt.
 		revoked = domain.WorkspaceCredential{}
-		record, e := s.LockForChange(c, tx, ac.TenantID, id, caller)
+		record, e := lock(c, tx)
 		if e != nil {
 			return e
 		}
 		previous := record
-		if e = record.Apply(change, name); e != nil {
+		if e = apply(&record); e != nil {
 			return e
 		}
-		if change == domain.Delete {
-			// Revoke unfinished processes even when there is no machine
-			// credential. A stop request does not destroy the environment.
+		if record == previous {
+			saved = record
+			return nil
+		}
+		if record.Lifecycle == domain.Deleted || record.OwnerScope != previous.OwnerScope || record.OwnerUserID != previous.OwnerUserID {
 			if s.credentials == nil {
 				return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace revocation unavailable")
 			}
-			revoked, e = s.credentials.RevokeForDeletionTx(c, tx, record)
+			revoked, e = s.credentials.RevokeForWorkspaceChangeTx(c, tx, record)
 			if e != nil {
 				return e
 			}
 		}
-		if record != previous {
-			record, e = s.Store.UpdateRegistration(c, tx, record)
-			if e != nil {
-				return e
-			}
-		}
-		saved = record
-		return nil
+		saved, e = s.Store.UpdateRegistration(c, tx, record)
+		return e
 	})
 	if err != nil {
-		return empty, err
+		return domain.WorkspaceInfo{}, err
 	}
 	if !revoked.ID.IsZero() {
 		// Durable revocation is authoritative. Remote holders also poll for it;
 		// a missed hint must not invite replaying a committed lifecycle change.
 		if err = s.credentials.NotifyRevocation(ctx, revoked); err != nil {
-			s.Logger.WarnContext(ctx, "workspace_revocation_notification_failed", slog.String("workspace_id", id.String()))
+			s.Logger.WarnContext(ctx, "workspace_revocation_notification_failed", slog.String("workspace_id", saved.ID.String()))
 		}
 	}
 	return s.describeChange(ctx, saved)

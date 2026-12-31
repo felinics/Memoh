@@ -15,10 +15,13 @@ import (
 
 	connectrpc "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
 
+	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
+	wspub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
 const (
@@ -38,6 +41,7 @@ const (
 
 var (
 	errEnrollmentRefused = errors.New("the setup code was rejected. Generate a new code in Settings > Workspaces > Connect workspace")
+	errClientUpgradeReq  = errors.New("this client version is no longer supported for workspace enrollment; download and run the official installer for your platform")
 	errExchangeOrigin    = errors.New("pairing: exchange requires a POST to its configured origin")
 )
 
@@ -233,6 +237,13 @@ func pairingResponseError(err error) error {
 func formatPairingRPCError(op string, err error) error {
 	failure := classifyPairingRPCError(err)
 	if ce, ok := errors.AsType[*connectrpc.Error](err); ok {
+		if hasPairingErrorCode(ce, wspub.CodeClientUpgradeRequired) {
+			return &pairingExchangeError{
+				code:    clikit.ExitUnavailable,
+				failure: pairingFailure{stage: pairingStageRedeemRPC, category: "client_upgrade_required", outcome: pairingOutcomeRejected},
+				err:     errClientUpgradeReq,
+			}
+		}
 		if ce.Code() == connectrpc.CodeUnauthenticated || ce.Code() == connectrpc.CodeInvalidArgument {
 			return &pairingExchangeError{
 				code:    clikit.ConnectExitCode(ce.Code()),
@@ -251,4 +262,17 @@ func formatPairingRPCError(op string, err error) error {
 		failure: failure,
 		err:     fmt.Errorf("%s failed", op),
 	}
+}
+
+func hasPairingErrorCode(ce *connectrpc.Error, code string) bool {
+	for _, detail := range ce.Details() {
+		val, err := connectproto.UnmarshalErrorDetail(detail)
+		if err != nil {
+			continue
+		}
+		if info, ok := val.(*commonv1.ErrorDetail); ok && info.GetCode() == code {
+			return true
+		}
+	}
+	return false
 }

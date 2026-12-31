@@ -338,6 +338,7 @@ func (i *installation) linuxStatusReport(ctx context.Context, lookupEnv func(str
 		UpdatePolicy: string(policy),
 		Update:       loadStatusUpdateState(i.root),
 	}
+	i.populateOwnerWorkspaceStatus(ctx, &report)
 	return report, exitReason, err
 }
 
@@ -354,6 +355,9 @@ func (i *installation) printLinuxStatus(ctx context.Context, stdout io.Writer, l
 	} else {
 		_, _ = fmt.Fprintf(stdout, "Service state: %s\n", report.Service)
 	}
+	_, _ = fmt.Fprintf(stdout, "Owner mode: %s (authenticated: %t)\n", report.OwnerMode, report.Authenticated)
+	_, _ = fmt.Fprintf(stdout, "Registration: %s · Link bound: %t · Link state: %s · Ready: %t\n",
+		report.RegistrationState, report.LinkBound, report.LinkState, report.Ready)
 	i.describeUpdateState(stdout)
 	if report.Service == string(instanceStateRunning) {
 		return nil
@@ -440,12 +444,9 @@ func (i *installation) readVerifiedDetachedLaunch(hostRec hostingRecord) (hostin
 	return readyHost, procRec, nil
 }
 
-func (i *installation) prepareDetachedLaunchAuthorized(ctx context.Context, r registration, checkUpdate bool) (string, error) {
+func (i *installation) prepareDetachedLaunchAuthorized(_ context.Context, r registration, checkUpdate bool) (string, error) {
 	if r.legacyNoFilesDisabled {
 		return "", i.legacyNoFilesError(r)
-	}
-	if err := i.requireCredential(ctx, r); err != nil {
-		return "", err
 	}
 	if checkUpdate {
 		if err := checkNoActiveUpdate(i.root); err != nil {
@@ -659,7 +660,7 @@ func (i *installation) linuxResumeInstallation(ctx context.Context, args []strin
 	return clikit.ExitOK
 }
 
-func (i *installation) preflightLinuxResume(ctx context.Context, workdir string) (registration, string, service.Command, error) {
+func (i *installation) preflightLinuxResume(_ context.Context, workdir string) (registration, string, service.Command, error) {
 	r, ok, err := i.read()
 	if err != nil {
 		return registration{}, "", service.Command{}, err
@@ -679,9 +680,6 @@ func (i *installation) preflightLinuxResume(ctx context.Context, workdir string)
 	}
 	plan, err := i.prepare(r)
 	if err != nil {
-		return registration{}, "", service.Command{}, err
-	}
-	if err = i.requireCredential(ctx, r); err != nil {
 		return registration{}, "", service.Command{}, err
 	}
 	return r, previous, plan, nil

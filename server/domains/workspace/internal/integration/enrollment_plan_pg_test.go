@@ -96,7 +96,7 @@ func TestEnrollmentQueriesUseTenantIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = svc.RedeemConnectToken(ctx, issued.Token, ""); err != nil {
+	if _, err = svc.RedeemWorkspaceEnrollment(ctx, issued.Token, "", domain.OwnerScopeUser, uuid.NewV7()); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range indexes {

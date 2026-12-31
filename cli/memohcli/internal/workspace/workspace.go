@@ -289,7 +289,7 @@ func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.C
 func printInteractiveConnect(w io.Writer, command, token, expiresAt string) error {
 	_, err := fmt.Fprintf(
 		w,
-		"Run this command on the target machine:\n\n%s\n\nWhen prompted, paste this one-time connection code:\n\n%s\n\nExpires at: %s\nDo not share the code or paste it into a command.\n",
+		"Run this command on the target machine:\n\n%s\n\nWhen prompted, paste this one-time connection code:\n\n%s\n\nAfter registration, sign in on the target machine and approve native session binding to bring the workspace online.\nExpires at: %s\nDo not share the code or paste it into a command.\n",
 		command,
 		token,
 		expiresAt,

@@ -18,6 +18,14 @@ type teamSwitchSnap struct {
 	switchCtx  context.Context
 }
 
+type bindVerifySnap struct {
+	server     string
+	grant      string
+	sessionID  string
+	revision   uint64
+	contextGen uint64
+}
+
 type bindLinkPlan struct {
 	resp   owneripc.LinkBindingResponse
 	onBind func(context.Context, LinkBinding) error
@@ -76,6 +84,9 @@ func (s *Service) SetLinkBinding(binding LinkBinding) error {
 	if err := matchSessionEndpoints(s.state, norm.APIBase, norm.ConnectorBase); err != nil {
 		return err
 	}
+	if s.state.LinkBinding != nil && norm.BindingVersion <= s.state.LinkBinding.BindingVersion {
+		norm.BindingVersion = s.state.LinkBinding.BindingVersion + 1
+	}
 	next := s.state
 	next.LinkBinding = &norm
 	next.LinkMigrated = true
@@ -85,20 +96,23 @@ func (s *Service) SetLinkBinding(binding LinkBinding) error {
 	}
 	s.state = next
 	s.revision = next.Revision
-	clear(s.tickets)
+	s.deleteLinkTicketsLocked()
+	s.cancelLinkInflightLocked()
 	s.broadcastRevisionLocked()
 	return nil
 }
 
 // BindLink validates expected_revision, local workspace registration match,
-// and active parent session endpoints before atomically persisting the workspace
-// link binding and invoking registered bind hooks.
+// active parent session endpoints, and a fresh uncached LINK ticket exchange
+// outside the state lock before atomically persisting the workspace link
+// binding and invoking registered bind hooks.
 func (s *Service) BindLink(ctx context.Context, req owneripc.LinkBindingRequest) (owneripc.LinkBindingResponse, error) {
 	norm, err := (LinkBinding{
 		WorkspaceID:    req.WorkspaceID,
 		CredentialID:   req.CredentialID,
 		APIBase:        req.APIBase,
 		ConnectorBase:  req.ConnectorBase,
+		LinkTenantID:   req.LinkTenantID,
 		BindingVersion: 1,
 	}).normalized()
 	if err != nil {
@@ -107,7 +121,29 @@ func (s *Service) BindLink(ctx context.Context, req owneripc.LinkBindingRequest)
 	if targetErr := s.validateLocalWorkspaceTarget(norm); targetErr != nil {
 		return owneripc.LinkBindingResponse{}, targetErr
 	}
-	plan, dispatch, err := s.commitBindLink(norm, req.ExpectedRevision)
+	snap, prepDispatch, err := s.prepareBindLinkVerify(norm, req.ExpectedRevision)
+	if len(prepDispatch.hooks) > 0 {
+		invokeRevokedHooks(ctx, prepDispatch)
+	}
+	if err != nil {
+		return owneripc.LinkBindingResponse{}, err
+	}
+
+	confirmedTenant, verifyDispatch, verifyErr := s.verifyFreshLinkTicket(ctx, snap, norm.CredentialID, norm.LinkTenantID)
+	if len(verifyDispatch.hooks) > 0 {
+		invokeRevokedHooks(ctx, verifyDispatch)
+	}
+	if verifyErr != nil {
+		return owneripc.LinkBindingResponse{}, verifyErr
+	}
+	if norm.LinkTenantID == "" && confirmedTenant != "" {
+		norm.LinkTenantID = confirmedTenant
+	}
+	if targetErr := s.validateLocalWorkspaceTarget(norm); targetErr != nil {
+		return owneripc.LinkBindingResponse{}, targetErr
+	}
+
+	plan, dispatch, err := s.commitBindLink(norm, snap.sessionID, req.ExpectedRevision)
 	if len(dispatch.hooks) > 0 {
 		invokeRevokedHooks(ctx, dispatch)
 	}
@@ -126,31 +162,47 @@ func (s *Service) BindLink(ctx context.Context, req owneripc.LinkBindingRequest)
 }
 
 // ClearLinkBinding removes the recorded workspace link binding and invalidates
-// any cached internal link tickets.
+// any cached internal link tickets without disturbing the active root session
+// or API/connector access leases.
 func (s *Service) ClearLinkBinding() error {
+	_, err := s.ClearLinkBindingIfMatch("", "")
+	return err
+}
+
+// ClearLinkBindingIfMatch removes the recorded workspace link binding when it
+// matches the optional workspaceID and credentialID filters, invalidating only
+// internal LINK tickets and preserving the active user root grant.
+func (s *Service) ClearLinkBindingIfMatch(workspaceID, credentialID string) (bool, error) {
+	wsFilter := strings.TrimSpace(workspaceID)
+	credFilter := strings.TrimSpace(credentialID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return owneripc.ErrDaemonUnavailable
+		return false, owneripc.ErrDaemonUnavailable
 	}
 	if s.state.LinkBinding == nil {
 		s.deleteLinkTicketsLocked()
+		s.cancelLinkInflightLocked()
 		s.linkActive = false
-		return nil
+		return false, nil
+	}
+	if (wsFilter != "" && s.state.LinkBinding.WorkspaceID != wsFilter) ||
+		(credFilter != "" && s.state.LinkBinding.CredentialID != credFilter) {
+		return false, nil
 	}
 	next := s.state
 	next.LinkBinding = nil
 	next.Revision = s.revision + 1
 	if writeErr := writePersistedState(s.root, next); writeErr != nil {
-		return writeErr
+		return false, writeErr
 	}
 	s.state = next
 	s.revision = next.Revision
 	s.linkActive = false
 	s.deleteLinkTicketsLocked()
-	clear(s.tickets)
+	s.cancelLinkInflightLocked()
 	s.broadcastRevisionLocked()
-	return nil
+	return true, nil
 }
 
 // CheckLinkBinding verifies that the active session has an explicit link
@@ -279,8 +331,8 @@ func (s *Service) commitTeamSwitchLocked(targetTeamID string, switched SwitchedT
 	s.state = next
 	s.revision = next.Revision
 	s.mode = owneripc.ModeActive
-	clear(s.tickets)
-	s.cancelInflightLocked()
+	s.deleteNonLinkTicketsLocked()
+	s.cancelNonLinkInflightLocked()
 	s.broadcastRevisionLocked()
 	return owneripc.TeamResponse{
 		UserID:            next.UserID,
@@ -320,6 +372,32 @@ func (s *Service) deleteLinkTicketsLocked() {
 	}
 }
 
+func (s *Service) deleteNonLinkTicketsLocked() {
+	for k := range s.tickets {
+		if k.audience != TicketAudienceLink {
+			delete(s.tickets, k)
+		}
+	}
+}
+
+func (s *Service) cancelLinkInflightLocked() {
+	for k, fl := range s.inflight {
+		if k.audience == TicketAudienceLink {
+			fl.cancel()
+			delete(s.inflight, k)
+		}
+	}
+}
+
+func (s *Service) cancelNonLinkInflightLocked() {
+	for k, fl := range s.inflight {
+		if k.audience != TicketAudienceLink {
+			fl.cancel()
+			delete(s.inflight, k)
+		}
+	}
+}
+
 func (s *Service) validateLocalWorkspaceTarget(norm LinkBinding) error {
 	if s.localWorkspaceProvider == nil {
 		return nil
@@ -334,7 +412,91 @@ func (s *Service) validateLocalWorkspaceTarget(norm LinkBinding) error {
 	return nil
 }
 
-func (s *Service) commitBindLink(norm LinkBinding, expectedRev uint64) (bindLinkPlan, revokedDispatch, error) {
+func (s *Service) prepareBindLinkVerify(norm LinkBinding, expectedRev uint64) (bindVerifySnap, revokedDispatch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return bindVerifySnap{}, revokedDispatch{}, owneripc.ErrDaemonUnavailable
+	}
+	if s.mode != owneripc.ModeActive {
+		if s.mode == modeSwitching && expectedRev != s.revision {
+			return bindVerifySnap{}, revokedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
+		}
+		return bindVerifySnap{}, revokedDispatch{}, s.errorForNonActiveModeLocked()
+	}
+	if s.state.ExpiresAt != nil && !s.now().Before(*s.state.ExpiresAt) {
+		return bindVerifySnap{}, s.transitionTerminalLocked(owneripc.ModeExpired), owneripc.ErrExpired
+	}
+	if expectedRev != s.revision {
+		return bindVerifySnap{}, revokedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
+	}
+	if err := matchSessionEndpoints(s.state, norm.APIBase, norm.ConnectorBase); err != nil {
+		return bindVerifySnap{}, revokedDispatch{}, owneripc.ErrConflict
+	}
+	return bindVerifySnap{
+		server:     s.state.Server,
+		grant:      s.state.Grant,
+		sessionID:  s.state.SessionID,
+		revision:   s.revision,
+		contextGen: s.state.ContextGeneration,
+	}, revokedDispatch{}, nil
+}
+
+func (s *Service) verifyFreshLinkTicket(
+	ctx context.Context,
+	snap bindVerifySnap,
+	credID, linkTenantID string,
+) (string, revokedDispatch, error) {
+	callCtx, cancel := linkContext(ctx, s.lifecycleCtx)
+	defer cancel()
+	callCtx, timeoutCancel := context.WithTimeout(callCtx, defaultRemoteCallTimeout)
+	defer timeoutCancel()
+
+	params := IssueTicketParams{
+		ServerBaseURL:             snap.server,
+		GrantToken:                snap.grant,
+		SessionID:                 snap.sessionID,
+		Audience:                  TicketAudienceLink,
+		ExpectedContextGeneration: snap.contextGen,
+		TeamID:                    linkTenantID,
+		WorkspaceCredentialID:     credID,
+	}
+	issued, remoteErr := s.remote.IssueNativeTicket(callCtx, params)
+	params.GrantToken = ""
+	_ = issued.AccessToken
+
+	if remoteErr != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return "", revokedDispatch{}, owneripc.ErrDaemonUnavailable
+		}
+		if s.state.SessionID != snap.sessionID {
+			return "", revokedDispatch{}, s.staleFlightErrorLocked()
+		}
+		if errors.Is(remoteErr, context.Canceled) || errors.Is(remoteErr, context.DeadlineExceeded) {
+			return "", revokedDispatch{}, remoteErr
+		}
+		if errors.Is(remoteErr, ErrRemoteLinkCredentialInvalid) {
+			return "", revokedDispatch{}, owneripc.ErrTeamForbidden
+		}
+		dispatch, _, err := s.handleRemoteTicketErrorLocked(ticketCacheKey{}, remoteErr)
+		return "", dispatch, err
+	}
+	if issued.ExpiresAt.IsZero() {
+		return "", revokedDispatch{}, owneripc.ErrInternal
+	}
+	gotTenant := strings.TrimSpace(issued.TeamID)
+	if linkTenantID != "" && gotTenant != "" && gotTenant != linkTenantID {
+		return "", revokedDispatch{}, owneripc.ErrConflict
+	}
+	if gotTenant == "" {
+		gotTenant = linkTenantID
+	}
+	return gotTenant, revokedDispatch{}, nil
+}
+
+func (s *Service) commitBindLink(norm LinkBinding, expectedSessionID string, expectedRev uint64) (bindLinkPlan, revokedDispatch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -349,11 +511,16 @@ func (s *Service) commitBindLink(norm LinkBinding, expectedRev uint64) (bindLink
 	if s.state.ExpiresAt != nil && !s.now().Before(*s.state.ExpiresAt) {
 		return bindLinkPlan{}, s.transitionTerminalLocked(owneripc.ModeExpired), owneripc.ErrExpired
 	}
-	if expectedRev != s.revision {
+	if expectedRev != s.revision || s.state.SessionID != expectedSessionID {
 		return bindLinkPlan{}, revokedDispatch{}, owneripc.NewRevisionMismatchError(s.revision)
 	}
 	if err := matchSessionEndpoints(s.state, norm.APIBase, norm.ConnectorBase); err != nil {
 		return bindLinkPlan{}, revokedDispatch{}, owneripc.ErrConflict
+	}
+	if s.state.LinkBinding != nil {
+		norm.BindingVersion = s.state.LinkBinding.BindingVersion + 1
+	} else if norm.BindingVersion == 0 {
+		norm.BindingVersion = 1
 	}
 	next := s.state
 	next.LinkBinding = &norm
@@ -364,7 +531,8 @@ func (s *Service) commitBindLink(norm LinkBinding, expectedRev uint64) (bindLink
 	}
 	s.state = next
 	s.revision = next.Revision
-	clear(s.tickets)
+	s.deleteLinkTicketsLocked()
+	s.cancelLinkInflightLocked()
 	s.broadcastRevisionLocked()
 	return bindLinkPlan{
 		resp: owneripc.LinkBindingResponse{

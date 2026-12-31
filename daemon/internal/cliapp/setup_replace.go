@@ -9,17 +9,18 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
-	"github.com/felinics/memoh/v2/daemon/internal/vault"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
+	wspub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
 const (
@@ -30,33 +31,50 @@ const (
 	hostingNoneLabel     = "none"
 	scopeUserValue       = "user"
 	scopeTenantValue     = "tenant"
-	vaultStoreFileLabel  = "local private file store"
-	vaultStoreWinLabel   = "Windows Credential Manager"
-	vaultStoreSysLabel   = "system credential store"
 	codeUnusedUpdateHint = "your setup code was not used. Resolve the pending update before running setup."
 	codeUnusedSvcHint    = "your setup code was not used. Check the login service and try again."
 )
 
 type replacementPreviousRecord struct {
-	Server        string `json:"server"`
-	Connector     string `json:"connector"`
-	Workspace     string `json:"workspace_id"`
-	Workdir       string `json:"workdir"`
-	NoFiles       bool   `json:"no_files,omitzero"`
-	HasCredential bool   `json:"has_credential"`
+	Server             string `json:"server"`
+	Connector          string `json:"connector"`
+	Workspace          string `json:"workspace_id"`
+	Workdir            string `json:"workdir"`
+	TenantID           string `json:"tenant_id,omitempty"`
+	OwnerScope         string `json:"owner_scope,omitempty"`
+	NoFiles            bool   `json:"no_files,omitzero"`
+	HasCredential      bool   `json:"has_credential,omitzero"`
+	NativeCredentialID string `json:"native_credential_id,omitempty"`
+	NativeLinkTenantID string `json:"native_link_tenant_id,omitempty"`
 }
 
 type setupReplacementRecord struct {
 	Schema             int                        `json:"schema"`
 	Previous           *replacementPreviousRecord `json:"previous,omitzero"`
+	AttemptID          string                     `json:"attempt_id,omitempty"`
 	RequestedServer    string                     `json:"requested_server"`
 	RequestedConnector string                     `json:"requested_connector"`
 	RequestedWorkdir   string                     `json:"requested_workdir"`
 	RequestedScope     string                     `json:"requested_scope"`
 	RequestedHosting   string                     `json:"requested_hosting"`
-	NewWorkspaceID     string                     `json:"new_workspace_id"`
-	CredentialSaved    bool                       `json:"credential_saved"`
-	OldCleanupPending  bool                       `json:"old_cleanup_pending"`
+	NewWorkspaceID     string                     `json:"new_workspace_id,omitempty"`
+	NewTenantID        string                     `json:"new_tenant_id,omitempty"`
+	NewOwnerScope      string                     `json:"new_owner_scope,omitempty"`
+	ReceiptConfirmed   bool                       `json:"receipt_confirmed,omitzero"`
+	CredentialSaved    bool                       `json:"credential_saved,omitzero"`
+	OldBindingFrozen   bool                       `json:"old_binding_frozen,omitzero"`
+	OldCleanupPending  bool                       `json:"old_cleanup_pending,omitzero"`
+}
+
+type ownerBindingSnapshot struct {
+	hasState   bool
+	mode       owneripc.Mode
+	userID     string
+	sessionID  string
+	server     string
+	connector  string
+	hasBinding bool
+	binding    ownerauth.LinkBinding
 }
 
 type setupInspection struct {
@@ -64,10 +82,10 @@ type setupInspection struct {
 	hasReg              bool
 	priorRec            setupReplacementRecord
 	hasPrior            bool
-	inv                 vault.Inventory
-	oldTarget           vault.Target
-	oldVersion          vault.Version
-	hasOldVersion       bool
+	pendingEnroll       pendingEnrollmentRecord
+	hasPendingEnroll    bool
+	ownerSnap           ownerBindingSnapshot
+	oldNativeBinding    *ownerauth.LinkBinding
 	priorSnap           service.Snapshot
 	priorHosting        resolvedHosting
 	priorState          instanceCheckState
@@ -78,24 +96,22 @@ type setupInspection struct {
 }
 
 type replacementContext struct {
-	staged           setupReplacementRecord
-	newReg           registration
-	newTarget        vault.Target
-	plan             service.Command
-	requestedMode    hostingMode
-	priorSnap        service.Snapshot
-	priorHosting     resolvedHosting
-	priorRunning     bool
-	oldReg           registration
-	hasOldReg        bool
-	oldTarget        vault.Target
-	oldVersion       vault.Version
-	hasOldVersion    bool
-	alreadyPublished bool
-	isResume         bool
-	tenantID         string
-	ownerScope       workspacev1.WorkspaceOwnerScope
-	card             setupCard
+	staged            setupReplacementRecord
+	newReg            registration
+	plan              service.Command
+	requestedMode     hostingMode
+	priorSnap         service.Snapshot
+	priorHosting      resolvedHosting
+	priorRunning      bool
+	oldReg            registration
+	hasOldReg         bool
+	expectedOwnerSnap *ownerBindingSnapshot
+	oldNativeBinding  *frozenOwnerBinding
+	alreadyPublished  bool
+	isResume          bool
+	tenantID          string
+	ownerScope        workspacev1.WorkspaceOwnerScope
+	card              setupCard
 }
 
 func (p replacementPreviousRecord) toRegistration() registration {
@@ -104,21 +120,24 @@ func (p replacementPreviousRecord) toRegistration() registration {
 		Connector:             p.Connector,
 		Workspace:             p.Workspace,
 		Workdir:               p.Workdir,
+		TenantID:              p.TenantID,
+		OwnerScope:            p.OwnerScope,
 		legacyNoFilesDisabled: p.NoFiles,
 	}
 }
 
-func buildPreviousRecord(r registration, hasReg, hasCred bool) *replacementPreviousRecord {
+func buildPreviousRecord(r registration, hasReg bool) *replacementPreviousRecord {
 	if !hasReg {
 		return nil
 	}
 	return &replacementPreviousRecord{
-		Server:        r.Server,
-		Connector:     r.Connector,
-		Workspace:     r.Workspace,
-		Workdir:       r.Workdir,
-		NoFiles:       r.legacyNoFilesDisabled,
-		HasCredential: r.Workspace != "" && hasCred,
+		Server:     r.Server,
+		Connector:  r.Connector,
+		Workspace:  r.Workspace,
+		Workdir:    r.Workdir,
+		TenantID:   r.TenantID,
+		OwnerScope: r.OwnerScope,
+		NoFiles:    r.legacyNoFilesDisabled,
 	}
 }
 
@@ -132,18 +151,31 @@ func (r setupReplacementRecord) valid() bool {
 	if !validReplacementScope(r.RequestedScope) || !validReplacementHosting(r.RequestedHosting) {
 		return false
 	}
-	if r.CredentialSaved && r.NewWorkspaceID == "" {
+	if !r.validReceiptFields() {
 		return false
-	}
-	if r.NewWorkspaceID != "" {
-		if _, err := vault.NewTarget(r.RequestedConnector, r.NewWorkspaceID); err != nil {
-			return false
-		}
 	}
 	if r.OldCleanupPending && (r.Previous == nil || r.Previous.Workspace == "") {
 		return false
 	}
 	return validReplacementPrevious(r.Previous)
+}
+
+func (r setupReplacementRecord) validReceiptFields() bool {
+	if r.AttemptID != "" && !validAttemptID(r.AttemptID) {
+		return false
+	}
+	if (r.ReceiptConfirmed || r.CredentialSaved) && r.NewWorkspaceID == "" {
+		return false
+	}
+	if r.NewWorkspaceID != "" {
+		if wsID, err := wspub.ParseWorkspaceID(r.NewWorkspaceID); err != nil || wsID.String() != r.NewWorkspaceID {
+			return false
+		}
+	}
+	if r.NewTenantID != "" && (displayValue(r.NewTenantID) != r.NewTenantID || containsConfirmationSecret(r.NewTenantID)) {
+		return false
+	}
+	return r.NewOwnerScope == "" || validReplacementScope(r.NewOwnerScope)
 }
 
 func validReplacementOrigins(server, connector string) bool {
@@ -180,7 +212,9 @@ func validReplacementPrevious(prev *replacementPreviousRecord) bool {
 		return false
 	}
 	if containsConfirmationSecret(prev.Server) || containsConfirmationSecret(prev.Connector) ||
-		containsConfirmationSecret(prev.Workspace) || containsConfirmationSecret(prev.Workdir) {
+		containsConfirmationSecret(prev.Workspace) || containsConfirmationSecret(prev.Workdir) ||
+		containsConfirmationSecret(prev.TenantID) || containsConfirmationSecret(prev.NativeCredentialID) ||
+		containsConfirmationSecret(prev.NativeLinkTenantID) {
 		return false
 	}
 	return prev.toRegistration().valid()
@@ -283,13 +317,6 @@ func (i *installation) confirmState(ctx context.Context, s replacementSummary) e
 	return confirmReplacement(ctx, s)
 }
 
-func (i *installation) inspectVaultState(ctx context.Context) (vault.Inventory, error) {
-	if i.inspectVault != nil {
-		return i.inspectVault(ctx)
-	}
-	return vault.Inspect(ctx)
-}
-
 func (i *installation) inspectServiceState(ctx context.Context) (service.Snapshot, error) {
 	if i.inspectService != nil {
 		return i.inspectService(ctx, i.launcher)
@@ -297,29 +324,20 @@ func (i *installation) inspectServiceState(ctx context.Context) (service.Snapsho
 	return service.Inspect(ctx, i.launcher)
 }
 
-func (i *installation) removeOldCredential(ctx context.Context, target vault.Target, expected vault.Version) error {
-	if i.removeCredentialIfUnchanged != nil {
-		return i.removeCredentialIfUnchanged(ctx, target, expected)
+func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (*installation, setupMachineOutcome, error) {
+	if p.resumeEnrollment {
+		return i.resumeEnrollmentSetup(ctx, stdin, out, diagnostics)
 	}
-	return target.RemoveIfUnchanged(ctx, expected)
-}
-
-func (i *installation) takeForegroundOnFirstOnline() func() {
-	fn := i.foregroundOnFirstOnline
-	i.foregroundOnFirstOnline = nil
-	return fn
-}
-
-func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (setupMachineOutcome, error) {
 	if p.resumeReplacement != "" {
 		return i.resumeReplacementSetup(ctx, p.resumeReplacement, stdin, out, diagnostics)
 	}
 	insp, targetReg, plan, card, err := i.inspectForSetup(ctx, p)
 	if err != nil {
-		return setupMachineOutcome{}, err
+		return i, setupMachineOutcome{}, err
 	}
 	if !insp.needsReplace {
-		return i.runFreshSetup(ctx, plan, targetReg, p, card, stdin, out, diagnostics)
+		outcome, runErr := i.runFreshSetup(ctx, plan, targetReg, p, card, stdin, out, diagnostics)
+		return i, outcome, runErr
 	}
 	return i.executeReplacementSetup(ctx, insp, p, targetReg, plan, card, stdin, out, diagnostics)
 }
@@ -343,9 +361,6 @@ func (i *installation) runFreshSetup(
 		}
 	} else if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
 		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
-	}
-	if err = i.check(ctx); err != nil {
-		return setupMachineOutcome{}, clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
@@ -391,7 +406,65 @@ func (i *installation) inspectForSetup(
 	if err != nil {
 		return setupInspection{}, registration{}, service.Command{}, setupCard{}, err
 	}
+	if migErr := i.checkPendingBindingMigration(nil); migErr != nil {
+		return setupInspection{}, registration{}, service.Command{}, setupCard{}, migErr
+	}
 	return insp, targetReg, plan, card, nil
+}
+
+func (i *installation) checkPendingBindingMigration(resumeTarget *setupReplacementRecord) error {
+	if i == nil || i.root == nil {
+		return nil
+	}
+	mig, hasMig, err := readPendingBindingMigration(i.root.Name())
+	if err != nil {
+		return clikit.ConfigWithHint(
+			"cannot inspect pending workspace binding migration state",
+			"Your setup code was not used. Inspect service directory permissions or resolve the pending migration before running setup again.",
+		)
+	}
+	if !hasMig {
+		return nil
+	}
+	if resumeTarget != nil && pendingBindingMigrationMatchesStaged(mig, *resumeTarget) {
+		return nil
+	}
+	return clikit.ConfigWithHint(
+		fmt.Sprintf(
+			"cannot replace local registration while a previous workspace binding migration (%s -> %s) is still pending",
+			displayValue(mig.PreviousWorkspaceID),
+			displayValue(mig.TargetWorkspaceID),
+		),
+		"Your setup code was not used. Complete the migration with 'memoh workspace bind-session' or run 'memoh config logout' before replacing again.",
+	)
+}
+
+func pendingBindingMigrationMatchesStaged(mig pendingBindingMigrationRecord, staged setupReplacementRecord) bool {
+	if !staged.OldBindingFrozen || staged.Previous == nil {
+		return false
+	}
+	if staged.NewWorkspaceID == "" || staged.Previous.Workspace == "" || staged.Previous.NativeCredentialID == "" {
+		return false
+	}
+	return mig.TargetWorkspaceID == staged.NewWorkspaceID &&
+		sameNormalizedOrigin(mig.TargetServerOrigin, staged.RequestedServer) &&
+		sameNormalizedOrigin(mig.TargetConnectorOrigin, staged.RequestedConnector) &&
+		mig.PreviousWorkspaceID == staged.Previous.Workspace &&
+		mig.PreviousCredentialID == staged.Previous.NativeCredentialID &&
+		mig.PreviousLinkTenantID == staged.Previous.NativeLinkTenantID &&
+		sameNormalizedOrigin(mig.PreviousServerOrigin, staged.Previous.Server) &&
+		sameNormalizedOrigin(mig.PreviousConnectorOrigin, staged.Previous.Connector)
+}
+
+// finalizeForegroundLocalReady clears any pending enrollment record while
+// local.root and registration lock G are still valid, then closes local to
+// release G for the running foreground daemon.
+func finalizeForegroundLocalReady(local *installation) error {
+	if err := local.removePendingEnrollment(); err != nil {
+		return err
+	}
+	local.close()
+	return nil
 }
 
 func newSetupCard(dir string, scope workspacev1.WorkspaceOwnerScope) (setupCard, error) {
@@ -415,22 +488,41 @@ func (i *installation) inspectExistingState(ctx context.Context, foreground bool
 	if err != nil {
 		return setupInspection{}, err
 	}
-	inv, err := i.inspectVaultState(ctx)
+	pendingEnroll, hasPendingEnroll, err := i.readPendingEnrollment()
 	if err != nil {
-		return setupInspection{}, clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
+		return setupInspection{}, err
+	}
+	sum, found, sumErr := ownerauth.ReadStateSummary(i.root.Name())
+	if sumErr != nil {
+		return setupInspection{}, clikit.ConfigWithHint(
+			"cannot inspect existing owner session binding state",
+			"Your setup code was not used. Check owner state permissions or run memoh daemon status before trying again.",
+		)
+	}
+	ownerSnap := ownerBindingSnapshot{
+		hasState:  found,
+		mode:      sum.Mode,
+		userID:    sum.UserID,
+		sessionID: sum.SessionID,
+		server:    sum.Server,
+		connector: sum.Connector,
+	}
+	var oldNativeBinding *ownerauth.LinkBinding
+	if found && sum.LinkBinding != nil {
+		cp := *sum.LinkBinding
+		oldNativeBinding = &cp
+		ownerSnap.hasBinding = true
+		ownerSnap.binding = cp
 	}
 	insp := setupInspection{
-		prevReg:  prevReg,
-		hasReg:   hasReg,
-		priorRec: priorRec,
-		hasPrior: hasPrior,
-		inv:      inv,
-	}
-	if hasReg && prevReg.Workspace != "" {
-		if target, tErr := vault.NewTarget(prevReg.Connector, prevReg.Workspace); tErr == nil {
-			insp.oldTarget = target
-			insp.oldVersion, insp.hasOldVersion = inv.Lookup(target)
-		}
+		prevReg:          prevReg,
+		hasReg:           hasReg,
+		priorRec:         priorRec,
+		hasPrior:         hasPrior,
+		pendingEnroll:    pendingEnroll,
+		hasPendingEnroll: hasPendingEnroll,
+		ownerSnap:        ownerSnap,
+		oldNativeBinding: oldNativeBinding,
 	}
 	if i.hosting.nonSystemd {
 		if err = i.inspectLinuxHostingForSetup(ctx, &insp, foreground); err != nil {
@@ -439,7 +531,7 @@ func (i *installation) inspectExistingState(ctx context.Context, foreground bool
 	} else if err = i.inspectPlatformServiceForSetup(ctx, &insp); err != nil {
 		return setupInspection{}, err
 	}
-	insp.needsReplace = hasReg || hasPrior || inv.Count() > 0 ||
+	insp.needsReplace = hasReg || hasPrior || hasPendingEnroll ||
 		insp.priorSnap.State == service.SnapshotOwned ||
 		(i.hosting.nonSystemd && insp.priorHosting.mode != hostingModeUnmanaged)
 	return insp, nil
@@ -674,16 +766,6 @@ func formatOwnedServiceLabel(mode string, running bool) string {
 	return mode + " (stopped)"
 }
 
-func vaultStoreLabel() string {
-	if usesCredentialFile() {
-		return vaultStoreFileLabel
-	}
-	if runtime.GOOS == windowsOS {
-		return vaultStoreWinLabel
-	}
-	return vaultStoreSysLabel
-}
-
 func scopeString(scope workspacev1.WorkspaceOwnerScope) string {
 	if scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
 		return scopeTenantValue
@@ -697,15 +779,18 @@ func formatPriorPendingAttempt(rec *setupReplacementRecord) string {
 	}
 	if rec.OldCleanupPending {
 		if rec.Previous != nil && rec.Previous.Workspace != "" {
-			return "previous local credential cleanup pending for " + rec.Previous.Workspace
+			return "previous local cleanup pending for " + rec.Previous.Workspace
 		}
-		return "previous local credential cleanup pending"
+		return "previous local cleanup pending"
+	}
+	if rec.NewWorkspaceID != "" && rec.ReceiptConfirmed {
+		return fmt.Sprintf("staged workspace %s confirmed locally for %s (not activated)", rec.NewWorkspaceID, rec.RequestedConnector)
 	}
 	if rec.NewWorkspaceID != "" && rec.CredentialSaved {
-		return fmt.Sprintf("staged workspace %s saved locally for %s (not activated)", rec.NewWorkspaceID, rec.RequestedConnector)
+		return fmt.Sprintf("legacy staged workspace %s for %s (cannot be automatically resumed)", rec.NewWorkspaceID, rec.RequestedConnector)
 	}
-	if rec.NewWorkspaceID != "" {
-		return fmt.Sprintf("workspace %s issued for %s but local credential save was not confirmed", rec.NewWorkspaceID, rec.RequestedConnector)
+	if rec.AttemptID != "" {
+		return fmt.Sprintf("unconfirmed replacement attempt %s for %s (run --resume-enrollment)", rec.AttemptID, rec.RequestedConnector)
 	}
 	return fmt.Sprintf("unresolved replacement attempt for %s (outcome unknown)", rec.RequestedConnector)
 }
@@ -720,6 +805,8 @@ func buildReplacementSummary(insp setupInspection, newScope, newServer, newConne
 	}
 	if insp.hasPrior {
 		s.PriorPendingAttempt = formatPriorPendingAttempt(&insp.priorRec)
+	} else if insp.hasPendingEnroll {
+		s.PriorPendingAttempt = fmt.Sprintf("unconfirmed enrollment attempt %s for %s", insp.pendingEnroll.AttemptID, insp.pendingEnroll.ConnectorOrigin)
 	}
 	populateExistingSummary(&s, insp)
 	return s
@@ -730,34 +817,32 @@ func populateExistingSummary(s *replacementSummary, insp setupInspection) {
 	case insp.hasReg && insp.prevReg.Workspace != "":
 		s.Kind = existingKindRegistered
 		s.CurrentWorkspace = insp.prevReg.Workspace
-		s.CurrentServer = insp.prevReg.Server
-		s.CurrentConnector = insp.prevReg.Connector
-		s.CurrentWorkdir = insp.prevReg.Workdir
+		setExistingTargets(s, insp.prevReg.Server, insp.prevReg.Connector, insp.prevReg.Workdir)
 		s.CurrentHosting = insp.currentHostingLabel
 		s.CurrentLegacyNoFiles = insp.prevReg.legacyNoFilesDisabled
 	case insp.hasReg:
 		s.Kind = existingKindPending
-		s.CurrentServer = insp.prevReg.Server
-		s.CurrentConnector = insp.prevReg.Connector
-		s.CurrentWorkdir = insp.prevReg.Workdir
+		setExistingTargets(s, insp.prevReg.Server, insp.prevReg.Connector, insp.prevReg.Workdir)
 		s.CurrentLegacyNoFiles = insp.prevReg.legacyNoFilesDisabled
-	case insp.inv.Count() > 0:
-		s.Kind = existingKindOrphan
-		s.CurrentOrphanCount = insp.inv.Count()
-		s.CurrentVaultStore = vaultStoreLabel()
+	case insp.hasPendingEnroll:
+		s.Kind = existingKindPending
+		setExistingTargets(s, insp.pendingEnroll.ServerOrigin, insp.pendingEnroll.ConnectorOrigin, insp.pendingEnroll.Workdir)
 	case insp.hasPrior:
 		s.Kind = existingKindPending
-		s.CurrentServer = insp.priorRec.RequestedServer
-		s.CurrentConnector = insp.priorRec.RequestedConnector
-		s.CurrentWorkdir = insp.priorRec.RequestedWorkdir
 		if insp.priorRec.Previous != nil {
-			s.CurrentServer = insp.priorRec.Previous.Server
-			s.CurrentConnector = insp.priorRec.Previous.Connector
-			s.CurrentWorkdir = insp.priorRec.Previous.Workdir
+			setExistingTargets(s, insp.priorRec.Previous.Server, insp.priorRec.Previous.Connector, insp.priorRec.Previous.Workdir)
+		} else {
+			setExistingTargets(s, insp.priorRec.RequestedServer, insp.priorRec.RequestedConnector, insp.priorRec.RequestedWorkdir)
 		}
 	default:
 		s.Kind = existingKindPending
 	}
+}
+
+func setExistingTargets(s *replacementSummary, server, connector, workdir string) {
+	s.CurrentServer = server
+	s.CurrentConnector = connector
+	s.CurrentWorkdir = workdir
 }
 
 func (i *installation) executeReplacementSetup(
@@ -769,35 +854,39 @@ func (i *installation) executeReplacementSetup(
 	card setupCard,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) (setupMachineOutcome, error) {
+) (*installation, setupMachineOutcome, error) {
 	summary := buildReplacementSummary(insp, scopeString(p.scope), targetReg.Server, targetReg.Connector, targetReg.Workdir, insp.requestedHosting)
-	if err := i.confirmState(ctx, summary); err != nil {
-		return setupMachineOutcome{}, err
+	// Release lock G before blocking on interactive human confirmation, then
+	// acquire a brand-new installation instance (never reusing closed closeOnce)
+	// and verify zero state drift before consuming the enrollment code.
+	reopened, err := i.reopenFresh(func() error {
+		return i.confirmState(ctx, summary)
+	})
+	if err != nil {
+		return nil, setupMachineOutcome{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return setupMachineOutcome{}, mapSetupContextError(err)
+		return reopened, setupMachineOutcome{}, mapSetupContextError(err)
 	}
-	if err := i.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); err != nil {
+	if err := reopened.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return setupMachineOutcome{}, mapSetupContextError(ctxErr)
+			return reopened, setupMachineOutcome{}, mapSetupContextError(ctxErr)
 		}
-		return setupMachineOutcome{}, err
+		return reopened, setupMachineOutcome{}, err
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
 	if readErr != nil || parseErr != nil {
-		return setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+		return reopened, setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
-	if err := i.verifyNoSetupDrift(ctx, insp, p.foreground); err != nil {
-		return setupMachineOutcome{}, err
+	if err := reopened.verifyNoSetupDrift(ctx, insp, p.foreground, nil); err != nil {
+		return reopened, setupMachineOutcome{}, err
 	}
-	return i.redeemAndStageReplacement(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
+	outcome, runErr := reopened.redeemAndStageReplacement(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
+	return reopened, outcome, runErr
 }
 
 func (i *installation) preflightReplacement(ctx context.Context, requestedMode hostingMode, priorSnap service.Snapshot, plan service.Command) error {
-	if err := i.check(ctx); err != nil {
-		return clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
-	}
 	if !i.hosting.nonSystemd || requestedMode == hostingModeSystemd {
 		if err := i.manage(plan.Replacing(priorSnap), ctx, i.launcher, io.Discard); err != nil {
 			return clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
@@ -813,7 +902,7 @@ func (i *installation) preflightReplacement(ctx context.Context, requestedMode h
 	return nil
 }
 
-func (i *installation) verifyNoSetupDrift(ctx context.Context, insp setupInspection, foreground bool) error {
+func (i *installation) verifyNoSetupDrift(ctx context.Context, insp setupInspection, foreground bool, resumeTarget *setupReplacementRecord) error {
 	if err := ctx.Err(); err != nil {
 		return mapSetupContextError(err)
 	}
@@ -833,6 +922,9 @@ func (i *installation) verifyNoSetupDrift(ctx context.Context, insp setupInspect
 			"Your setup code was not used. Re-run setup to inspect and confirm the current state.",
 		)
 	}
+	if migErr := i.checkPendingBindingMigration(resumeTarget); migErr != nil {
+		return migErr
+	}
 	return nil
 }
 
@@ -843,10 +935,10 @@ func inspectionsConsistent(before, after setupInspection) bool {
 	if before.hasPrior != after.hasPrior || (before.hasPrior && !before.priorRec.equal(after.priorRec)) {
 		return false
 	}
-	if before.hasOldVersion != after.hasOldVersion || before.oldVersion != after.oldVersion {
+	if before.hasPendingEnroll != after.hasPendingEnroll || (before.hasPendingEnroll && before.pendingEnroll != after.pendingEnroll) {
 		return false
 	}
-	if before.inv.Count() != after.inv.Count() {
+	if before.ownerSnap != after.ownerSnap {
 		return false
 	}
 	return hostingInspectionsConsistent(before, after)
@@ -865,7 +957,7 @@ func hostingInspectionsConsistent(before, after setupInspection) bool {
 }
 
 func isConfirmedExchangeRefusal(err error) bool {
-	if errors.Is(err, errEnrollmentRefused) {
+	if errors.Is(err, errEnrollmentRefused) || errors.Is(err, errClientUpgradeReq) {
 		return true
 	}
 	pe, ok := errors.AsType[*pairingExchangeError](err)
@@ -882,9 +974,11 @@ func (i *installation) redeemAndStageReplacement(
 	card setupCard,
 	out, diagnostics io.Writer,
 ) (setupMachineOutcome, error) {
+	attemptID := newAttemptID()
 	staged := setupReplacementRecord{
 		Schema:             setupReplacementSchema,
-		Previous:           buildPreviousRecord(insp.prevReg, insp.hasReg, insp.hasOldVersion),
+		Previous:           buildPreviousRecord(insp.prevReg, insp.hasReg),
+		AttemptID:          attemptID,
 		RequestedServer:    targetReg.Server,
 		RequestedConnector: targetReg.Connector,
 		RequestedWorkdir:   targetReg.Workdir,
@@ -894,40 +988,69 @@ func (i *installation) redeemAndStageReplacement(
 	if err := i.writeReplacement(staged); err != nil {
 		return setupMachineOutcome{}, err
 	}
-	receipt, err := code.redeem(ctx, newPairingClient(targetReg.Server, newTransport), p.name, p.scope)
+	receipt, err := code.redeem(ctx, newPairingClient(targetReg.Server, newTransport), p.name, p.scope, attemptID)
 	if err != nil {
-		return setupMachineOutcome{}, i.handleReplacementRedeemError(insp, targetReg, err)
+		return setupMachineOutcome{}, i.handleReplacementRedeemError(insp, targetReg, attemptID, err)
 	}
-	newTarget, err := i.validateAndSaveReplacementCredential(ctx, insp, &staged, targetReg, p.scope, receipt)
+	gotScope, err := i.validateAndStageReplacementReceipt(insp, &staged, p.scope, receipt)
 	if err != nil {
 		return setupMachineOutcome{}, err
 	}
-	newReg := targetReg
-	newReg.Workspace = receipt.GetWorkspaceId()
-	card.name = workspaceLabel(receipt.GetWorkspaceName(), newReg.Workspace)
-	card.mode = insp.requestedMode
-	rc := replacementContext{
-		staged:        staged,
-		newReg:        newReg,
-		newTarget:     newTarget,
-		plan:          plan,
-		requestedMode: insp.requestedMode,
-		priorSnap:     insp.priorSnap,
-		priorHosting:  insp.priorHosting,
-		priorRunning:  insp.priorSnap.Running || insp.priorState == instanceStateRunning,
-		oldReg:        insp.prevReg,
-		hasOldReg:     insp.hasReg,
-		oldTarget:     insp.oldTarget,
-		oldVersion:    insp.oldVersion,
-		hasOldVersion: insp.hasOldVersion,
-		tenantID:      strings.TrimSpace(receipt.GetTenantId()),
-		ownerScope:    receipt.GetOwnerScope(),
-		card:          card,
-	}
+	rc := i.buildRedeemedReplacementContext(insp, staged, targetReg, plan, receipt, gotScope, card)
 	return i.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
 }
 
-func (i *installation) handleReplacementRedeemError(insp setupInspection, targetReg registration, cause error) error {
+func (i *installation) buildRedeemedReplacementContext(
+	insp setupInspection,
+	staged setupReplacementRecord,
+	targetReg registration,
+	plan service.Command,
+	receipt *workspacev1.RedeemWorkspaceEnrollmentResponse,
+	gotScope workspacev1.WorkspaceOwnerScope,
+	card setupCard,
+) replacementContext {
+	newReg := targetReg
+	newReg.Workspace = receipt.GetWorkspaceId()
+	newReg.TenantID = strings.TrimSpace(receipt.GetTenantId())
+	newReg.OwnerScope = scopeString(gotScope)
+	card.name = workspaceLabel(receipt.GetWorkspaceName(), newReg.Workspace)
+	card.workspaceID = newReg.Workspace
+	card.tenantID = newReg.TenantID
+	card.mode = insp.requestedMode
+	if insp.requestedMode == hostingModeDetached {
+		card.updatePolicy = effectiveDetachedUpdatePolicy(i.root, os.LookupEnv)
+	}
+	var oldNative *frozenOwnerBinding
+	if insp.oldNativeBinding != nil {
+		oldNative = &frozenOwnerBinding{
+			WorkspaceID:   insp.oldNativeBinding.WorkspaceID,
+			CredentialID:  insp.oldNativeBinding.CredentialID,
+			LinkTenantID:  insp.oldNativeBinding.LinkTenantID,
+			SessionID:     insp.ownerSnap.sessionID,
+			APIBase:       insp.oldNativeBinding.APIBase,
+			ConnectorBase: insp.oldNativeBinding.ConnectorBase,
+		}
+	}
+	ownerSnapCopy := insp.ownerSnap
+	return replacementContext{
+		staged:            staged,
+		newReg:            newReg,
+		plan:              plan,
+		requestedMode:     insp.requestedMode,
+		priorSnap:         insp.priorSnap,
+		priorHosting:      insp.priorHosting,
+		priorRunning:      insp.priorSnap.Running || insp.priorState == instanceStateRunning,
+		oldReg:            insp.prevReg,
+		hasOldReg:         insp.hasReg,
+		expectedOwnerSnap: &ownerSnapCopy,
+		oldNativeBinding:  oldNative,
+		tenantID:          newReg.TenantID,
+		ownerScope:        gotScope,
+		card:              card,
+	}
+}
+
+func (i *installation) handleReplacementRedeemError(insp setupInspection, targetReg registration, attemptID string, cause error) error {
 	if isConfirmedExchangeRefusal(cause) && i.valid() {
 		if insp.hasPrior {
 			if i.writeReplacement(insp.priorRec) == nil {
@@ -937,10 +1060,10 @@ func (i *installation) handleReplacementRedeemError(insp setupInspection, target
 			return cause
 		}
 	}
-	return i.uncertainReplacementExchange(targetReg, cause)
+	return i.uncertainReplacementExchange(targetReg, attemptID, cause)
 }
 
-func (i *installation) uncertainReplacementExchange(r registration, cause error) error {
+func (i *installation) uncertainReplacementExchange(r registration, attemptID string, cause error) error {
 	msg := "replacement registration was not confirmed. Do not repeat the setup command."
 	code := clikit.ExitUnavailable
 	if pe, ok := errors.AsType[*pairingExchangeError](cause); ok {
@@ -954,94 +1077,52 @@ func (i *installation) uncertainReplacementExchange(r registration, cause error)
 	return &clikit.ExitError{Code: code, Err: clikit.ConfigWithHint(
 		msg,
 		fmt.Sprintf("The existing local registration and service were not changed. "+
-			"The server may have issued a new credential; check Settings > Workspaces on %s and revoke any unexpected workspace before trying again.", r.Server),
+			"Recover the enrollment receipt for attempt %s after signing in without a new code:\n  %s setup --resume-enrollment\n"+
+			"Or inspect Settings > Workspaces on %s before trying again.",
+			displayValue(attemptID), i.launcherCommand(), r.Server),
 	)}
 }
 
-func (i *installation) validateAndSaveReplacementCredential(
-	ctx context.Context,
+func (i *installation) validateAndStageReplacementReceipt(
 	insp setupInspection,
 	staged *setupReplacementRecord,
-	targetReg registration,
 	requestedScope workspacev1.WorkspaceOwnerScope,
-	receipt *workspacev1.RedeemConnectTokenResponse,
-) (vault.Target, error) {
+	receipt *workspacev1.RedeemWorkspaceEnrollmentResponse,
+) (workspacev1.WorkspaceOwnerScope, error) {
 	newWS := receipt.GetWorkspaceId()
-	newTarget, err := i.validateReplacementReceipt(insp, targetReg, requestedScope, receipt)
-	if err != nil {
-		staged.NewWorkspaceID = newWS
-		staged.CredentialSaved = false
-		_ = i.writeReplacement(*staged)
-		return vault.Target{}, err
+	gotScope := receipt.GetOwnerScope()
+	if gotScope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED {
+		gotScope = requestedScope
 	}
-	staged.NewWorkspaceID = newWS
-	staged.CredentialSaved = false
-	if writeErr := i.writeReplacement(*staged); writeErr != nil {
-		return vault.Target{}, clikit.Configf(
-			"could not record the issued replacement workspace %s. The existing local registration was not changed; revoke %s in Settings > Workspaces before trying again.",
-			newWS, newWS,
-		)
-	}
-	token := receipt.GetCredentialToken()
-	if saveErr := i.save(newTarget, ctx, token); saveErr != nil {
-		return vault.Target{}, clikit.Configf(
-			"could not confirm that the new credential for %s was saved. The existing local registration and service were not changed; revoke %s in Settings > Workspaces before trying again.",
-			newWS, newWS,
-		)
-	}
-	loaded, loadErr := i.load(newTarget, ctx)
-	if loadErr != nil || loaded != token {
-		return vault.Target{}, clikit.Configf(
-			"could not verify the saved credential for %s. The existing local registration and service were not changed; revoke %s in Settings > Workspaces before trying again.",
-			newWS, newWS,
-		)
-	}
-	staged.CredentialSaved = true
-	if writeErr := i.writeReplacement(*staged); writeErr != nil {
-		return vault.Target{}, clikit.Configf(
-			"saved the new credential for %s locally, but could not record staged replacement progress. The existing local registration and service were not changed.",
+	if gotScope != requestedScope {
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED, clikit.Configf(
+			"server returned an unexpected workspace scope for %s. The existing local registration was not changed.",
 			newWS,
-		)
-	}
-	return newTarget, nil
-}
-
-func (i *installation) validateReplacementReceipt(
-	insp setupInspection,
-	targetReg registration,
-	requestedScope workspacev1.WorkspaceOwnerScope,
-	receipt *workspacev1.RedeemConnectTokenResponse,
-) (vault.Target, error) {
-	newWS := receipt.GetWorkspaceId()
-	if gotScope := receipt.GetOwnerScope(); gotScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED && gotScope != requestedScope {
-		return vault.Target{}, clikit.Configf(
-			"server returned an unexpected workspace scope for %s. The existing local registration was not changed; revoke %s in Settings > Workspaces.",
-			newWS, newWS,
 		)
 	}
 	if insp.hasReg && insp.prevReg.Workspace != "" && newWS == insp.prevReg.Workspace {
-		return vault.Target{}, clikit.Configf(
-			"server returned the existing workspace ID %s; refusing to overwrite the local credential",
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED, clikit.Configf(
+			"server returned the existing workspace ID %s; refusing to overwrite the current registration",
 			newWS,
 		)
 	}
-	newTarget, err := vault.NewTarget(targetReg.Connector, newWS)
-	if err != nil {
-		return vault.Target{}, clikit.Configf("server returned an invalid workspace target for %s", newWS)
-	}
-	if _, exists := insp.inv.Lookup(newTarget); exists {
-		return vault.Target{}, clikit.Configf(
-			"a local credential already exists for %s; refusing to overwrite it. The existing local registration was not changed.",
+	if err := ensureFreshWorkspaceStateDir(i.root, newWS, i.hosting.checkLock); err != nil {
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED, clikit.Configf(
+			"state directory for new workspace %s is not clean. The existing local registration was not changed.",
 			newWS,
 		)
 	}
-	if err = ensureFreshWorkspaceStateDir(i.root, newWS, i.hosting.checkLock); err != nil {
-		return vault.Target{}, clikit.Configf(
-			"state directory for new workspace %s is not clean. The existing local registration was not changed; revoke %s in Settings > Workspaces.",
-			newWS, newWS,
+	staged.NewWorkspaceID = newWS
+	staged.NewTenantID = strings.TrimSpace(receipt.GetTenantId())
+	staged.NewOwnerScope = scopeString(gotScope)
+	staged.ReceiptConfirmed = true
+	if writeErr := i.writeReplacement(*staged); writeErr != nil {
+		return workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED, clikit.Configf(
+			"could not record the confirmed replacement workspace %s. The existing local registration was not changed.",
+			newWS,
 		)
 	}
-	return newTarget, nil
+	return gotScope, nil
 }
 
 func ensureFreshWorkspaceStateDir(
@@ -1104,44 +1185,64 @@ func (i *installation) handoffAndActivateReplacement(
 	defer releaseWOld()
 
 	if !rc.alreadyPublished {
-		if err = i.publishNewRegistration(ctx, rc, releaseWOld); err != nil {
+		if err = i.publishNewRegistration(ctx, &rc, releaseWOld); err != nil {
 			return setupMachineOutcome{}, err
 		}
+	} else if migErr := i.ensurePendingBindingMigrationForReplacement(&rc); migErr != nil {
+		return setupMachineOutcome{}, i.resumeReplacementError(
+			"could not persist pending binding migration record before cleanup",
+			rc.staged.NewWorkspaceID,
+		)
 	}
+	_ = i.removePendingEnrollment()
+
 	if i.hosting.nonSystemd && rc.requestedMode == hostingModeForeground {
-		if fgErr := i.activateForegroundReplacement(ctx, rc, releaseWOld, out, diagnostics); fgErr != nil {
+		// Perform zero-read legacy cleanup and remove replacement record while
+		// still holding G and before starting the foreground daemon (which holds
+		// new W/O). Never re-acquire G/W from an onFirstOnline callback.
+		if rc.hasOldReg && rc.oldReg.Workspace != "" && rc.oldReg.Workspace != rc.newReg.Workspace {
+			if purgeErr := i.purgeLegacyCredential(ctx, rc.oldReg.Connector, rc.oldReg.Workspace); purgeErr != nil {
+				writeCleanupWarning(diagnostics, rc.oldReg.Workspace, purgeErr.Error())
+			}
+		}
+		_ = i.removeReplacement()
+		releaseWOld()
+		if fgErr := i.activateSetupForeground(ctx, rc.newReg, rc.card, out, diagnostics); fgErr != nil {
 			return setupMachineOutcome{}, fgErr
 		}
-		return setupMachineOutcome{
-			server:               rc.newReg.Server,
-			connector:            rc.newReg.Connector,
-			workspaceID:          rc.newReg.Workspace,
-			tenantID:             rc.tenantID,
-			ownerScope:           rc.ownerScope,
-			wasReplacement:       true,
-			wasResumeReplacement: rc.isResume,
-			wasForeground:        true,
-		}, nil
+		return buildReplacementOutcome(rc, false, true, true, ""), nil
 	}
-	online, err := i.activateBackgroundReplacement(ctx, rc)
+
+	localReady, err := i.activateBackgroundReplacement(ctx, rc)
 	if err != nil {
 		return setupMachineOutcome{}, err
 	}
-	rc.card.online = online
+	rc.card.localReady = localReady
 	i.finalizeReplacementCleanup(ctx, rc, out, diagnostics)
-	return setupMachineOutcome{
+	return buildReplacementOutcome(rc, localReady, false, i.stagedCleanupComplete(), i.root.Name()), nil
+}
+
+func buildReplacementOutcome(rc replacementContext, localReady, wasForeground, cleanupComplete bool, serviceDir string) setupMachineOutcome {
+	outcome := setupMachineOutcome{
 		server:                rc.newReg.Server,
 		connector:             rc.newReg.Connector,
 		workspaceID:           rc.newReg.Workspace,
 		tenantID:              rc.tenantID,
 		ownerScope:            rc.ownerScope,
-		machineOnline:         rc.card.online,
+		localReady:            localReady,
 		wasReplacement:        true,
 		wasResumeReplacement:  rc.isResume,
-		wasForeground:         false,
-		stagedCleanupComplete: i.stagedCleanupComplete(),
-		serviceDir:            i.root.Name(),
-	}, nil
+		wasForeground:         wasForeground,
+		stagedCleanupComplete: cleanupComplete,
+		serviceDir:            serviceDir,
+	}
+	if rc.oldNativeBinding != nil && rc.oldNativeBinding.WorkspaceID != "" && rc.oldNativeBinding.CredentialID != "" {
+		if sameNormalizedOrigin(rc.oldNativeBinding.APIBase, rc.newReg.Server) {
+			outcome.replaceSessionWorkspaceID = rc.oldNativeBinding.WorkspaceID
+			outcome.replaceSessionCredentialID = rc.oldNativeBinding.CredentialID
+		}
+	}
+	return outcome
 }
 
 func (i *installation) handoffOldInstance(ctx context.Context, rc replacementContext) (func(), error) {
@@ -1250,45 +1351,133 @@ func acquireWorkspaceLockOnce(serviceRoot *os.Root, workspaceID, wsDir string) (
 	return statelock.Acquire(wsDir)
 }
 
-func (i *installation) publishNewRegistration(ctx context.Context, rc replacementContext, releaseWOld func()) error {
+func (i *installation) publishNewRegistration(ctx context.Context, rc *replacementContext, releaseWOld func()) error {
 	if i.installMeta != nil {
 		if err := i.writeInstallation(*i.installMeta); err != nil {
 			releaseWOld()
-			restored := i.tryRestoreOldService(ctx, rc)
+			restored := i.tryRestoreOldService(ctx, *rc)
 			return i.publishFailureError("cannot save installation metadata", rc.staged.NewWorkspaceID, restored, false)
 		}
 	}
 	if err := i.write(rc.newReg); err != nil {
-		got, ok, readErr := i.read()
-		if readErr == nil && ok && got == rc.newReg {
-			return i.publishFailureError(
-				"registration file was updated to the new workspace, but durability sync failed",
-				rc.staged.NewWorkspaceID, false, true,
+		return i.handlePublishWriteFailure(ctx, *rc, releaseWOld)
+	}
+	return i.freezePreviousOwnerBindingForReplacement(ctx, rc)
+}
+
+func (i *installation) handlePublishWriteFailure(ctx context.Context, rc replacementContext, releaseWOld func()) error {
+	got, ok, readErr := i.read()
+	if readErr == nil && ok && got == rc.newReg {
+		return i.publishFailureError(
+			"registration file was updated to the new workspace, but durability sync failed",
+			rc.staged.NewWorkspaceID, false, true,
+		)
+	}
+	restored := false
+	if readErr == nil && ok && rc.hasOldReg && got == rc.oldReg {
+		releaseWOld()
+		restored = i.tryRestoreOldService(ctx, rc)
+	}
+	return i.publishFailureError("could not durably write the new registration", rc.staged.NewWorkspaceID, restored, false)
+}
+
+func (i *installation) freezePreviousOwnerBindingForReplacement(ctx context.Context, rc *replacementContext) error {
+	oldServer, oldConn, oldWS := "", "", ""
+	if rc.hasOldReg {
+		oldServer, oldConn, oldWS = rc.oldReg.Server, rc.oldReg.Connector, rc.oldReg.Workspace
+	}
+	beforeClear := func(frozen frozenOwnerBinding) error {
+		if err := i.persistPendingBindingMigrationIfSameServer(rc, &frozen); err != nil {
+			return err
+		}
+		rc.staged.OldBindingFrozen = true
+		if rc.staged.Previous != nil && rc.staged.Previous.Workspace == frozen.WorkspaceID {
+			rc.staged.Previous.NativeCredentialID = frozen.CredentialID
+			rc.staged.Previous.NativeLinkTenantID = frozen.LinkTenantID
+		}
+		return i.writeReplacement(rc.staged)
+	}
+	frozen, hadFrozen, freezeErr := freezeOwnerContextForTargetChange(
+		ctx,
+		i.root.Name(),
+		oldServer,
+		oldConn,
+		oldWS,
+		rc.newReg.Server,
+		rc.newReg.Connector,
+		rc.newReg.Workspace,
+		rc.expectedOwnerSnap,
+		beforeClear,
+	)
+	if freezeErr != nil {
+		if errors.Is(freezeErr, errOwnerBindingDrift) {
+			// Clear any stale pre-freeze binding metadata so a subsequent
+			// --resume-replacement never fabricates a migration record from it.
+			rc.staged.OldBindingFrozen = false
+			if rc.staged.Previous != nil {
+				rc.staged.Previous.NativeCredentialID = ""
+				rc.staged.Previous.NativeLinkTenantID = ""
+			}
+			_ = i.writeReplacement(rc.staged)
+			return clikit.ConfigWithHint(
+				"owner session binding changed after confirmation; refusing to clear the updated binding",
+				fmt.Sprintf("Inspect 'memoh config status' and resume replacement with '%s setup --resume-replacement %s'.", i.launcherCommand(), rc.staged.NewWorkspaceID),
 			)
 		}
-		restored := false
-		if readErr == nil && ok && rc.hasOldReg && got == rc.oldReg {
-			releaseWOld()
-			restored = i.tryRestoreOldService(ctx, rc)
-		}
-		return i.publishFailureError("could not durably write the new registration", rc.staged.NewWorkspaceID, restored, false)
+		return i.resumeReplacementError("could not freeze previous owner link binding for new target", rc.staged.NewWorkspaceID)
 	}
-	if rc.hasOldReg {
-		if freezeErr := freezeOwnerContextForTargetChange(
-			i.root.Name(),
-			rc.oldReg.Server,
-			rc.oldReg.Connector,
-			rc.newReg.Server,
-			rc.newReg.Connector,
-		); freezeErr != nil {
-			return i.resumeReplacementError("could not freeze previous owner link binding for new target", rc.staged.NewWorkspaceID)
-		}
+	if hadFrozen {
+		cp := frozen
+		rc.oldNativeBinding = &cp
+		return nil
 	}
 	return nil
 }
 
+func (i *installation) persistPendingBindingMigrationIfSameServer(rc *replacementContext, old *frozenOwnerBinding) error {
+	if rc == nil || i == nil || i.root == nil {
+		return nil
+	}
+	if old != nil && old.WorkspaceID != "" && old.CredentialID != "" &&
+		old.WorkspaceID != rc.newReg.Workspace &&
+		sameNormalizedOrigin(old.APIBase, rc.newReg.Server) {
+		return writePendingBindingMigration(i.root, pendingBindingMigrationRecord{
+			Schema:                  pendingBindingMigrationSchema,
+			TargetWorkspaceID:       rc.newReg.Workspace,
+			TargetServerOrigin:      rc.newReg.Server,
+			TargetConnectorOrigin:   rc.newReg.Connector,
+			PreviousWorkspaceID:     old.WorkspaceID,
+			PreviousCredentialID:    old.CredentialID,
+			PreviousLinkTenantID:    old.LinkTenantID,
+			PreviousSessionID:       old.SessionID,
+			PreviousServerOrigin:    old.APIBase,
+			PreviousConnectorOrigin: old.ConnectorBase,
+		})
+	}
+	return nil
+}
+
+func (i *installation) ensurePendingBindingMigrationForReplacement(rc *replacementContext) error {
+	if rc == nil || i == nil || i.root == nil {
+		return nil
+	}
+	old := rc.oldNativeBinding
+	if old == nil || old.WorkspaceID == "" || old.CredentialID == "" ||
+		old.WorkspaceID == rc.newReg.Workspace ||
+		!sameNormalizedOrigin(old.APIBase, rc.newReg.Server) {
+		return nil
+	}
+	if existing, ok, err := readPendingBindingMigration(i.root.Name()); err == nil && ok &&
+		existing.TargetWorkspaceID == rc.newReg.Workspace &&
+		existing.PreviousWorkspaceID == old.WorkspaceID &&
+		existing.PreviousCredentialID == old.CredentialID {
+		return nil
+	}
+	return i.persistPendingBindingMigrationIfSameServer(rc, old)
+}
+
 func (i *installation) tryRestoreOldService(ctx context.Context, rc replacementContext) bool {
-	if !rc.hasOldReg || rc.oldReg.Workspace == "" || rc.oldReg.legacyNoFilesDisabled || !rc.hasOldVersion {
+	if !rc.hasOldReg || rc.oldReg.Workspace == "" || rc.oldReg.legacyNoFilesDisabled {
 		return false
 	}
 	if !rc.priorRunning && rc.priorSnap.State != service.SnapshotOwned && rc.priorHosting.mode != hostingModeDetached {
@@ -1319,11 +1508,11 @@ func (i *installation) publishFailureError(reason, newWorkspaceID string, restor
 	var detail string
 	switch {
 	case publishedNew:
-		detail = fmt.Sprintf("Both credentials remain saved locally. Resume activation without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
+		detail = fmt.Sprintf("The replacement registration receipt is saved locally. Resume activation without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
 	case restoredOld:
-		detail = fmt.Sprintf("The previous service was restored and both credentials remain saved locally. Resume replacement without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
+		detail = fmt.Sprintf("The previous service was restored and the new registration receipt remains saved locally. Resume replacement without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
 	default:
-		detail = fmt.Sprintf("Both credentials remain saved locally and the old credential was not removed. Resume replacement without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
+		detail = fmt.Sprintf("The new registration receipt remains saved locally. Resume replacement without a new code:\n  %s setup --resume-replacement %s", cmd, newWorkspaceID)
 	}
 	return clikit.ConfigWithHint(reason, detail)
 }
@@ -1331,7 +1520,7 @@ func (i *installation) publishFailureError(reason, newWorkspaceID string, restor
 func (i *installation) resumeReplacementError(reason, newWorkspaceID string) error {
 	cmd := i.launcherCommand()
 	hint := fmt.Sprintf(
-		"The new credential for %s is saved locally and the previous credential was not removed. "+
+		"The confirmed replacement registration for %s is saved locally. "+
 			"Resolve the local service issue, then resume without a new code:\n  %s setup --resume-replacement %s",
 		newWorkspaceID, cmd, newWorkspaceID,
 	)
@@ -1346,7 +1535,7 @@ func (i *installation) activateBackgroundReplacement(ctx context.Context, rc rep
 	if rc.alreadyPublished && rc.priorSnap.State == service.SnapshotOwned {
 		activatePlan = rc.plan.Replacing(rc.priorSnap)
 	}
-	online, err := i.startAndConfirm(ctx, rc.newReg, func() error {
+	localReady, err := i.startAndConfirm(ctx, rc.newReg, func() error {
 		if actErr := i.activate(ctx, rc.newReg, activatePlan, registerCommand); actErr != nil {
 			return actErr
 		}
@@ -1358,7 +1547,7 @@ func (i *installation) activateBackgroundReplacement(ctx context.Context, rc rep
 	if err != nil {
 		return false, i.activationFailureError(err, rc.staged.NewWorkspaceID)
 	}
-	return online, nil
+	return localReady, nil
 }
 
 func (i *installation) activateDetachedReplacement(ctx context.Context, rc replacementContext) (bool, error) {
@@ -1369,143 +1558,40 @@ func (i *installation) activateDetachedReplacement(ctx context.Context, rc repla
 			}
 		}
 	}
-	online, err := i.startAndConfirm(ctx, rc.newReg, func() error {
+	localReady, err := i.startAndConfirm(ctx, rc.newReg, func() error {
 		return i.launchDetached(ctx, rc.newReg)
 	})
 	if err != nil {
 		return false, i.activationFailureError(err, rc.staged.NewWorkspaceID)
 	}
-	return online, nil
+	return localReady, nil
 }
 
 func (i *installation) activationFailureError(err error, newWorkspaceID string) error {
 	cmd := i.launcherCommand()
 	hint := fmt.Sprintf(
-		"Your new registration and credential for %s are saved locally; the previous credential was retained. "+
+		"Your new registration for %s is saved locally. "+
 			"Fix the service issue, then resume activation without a new code:\n  %s setup --resume-replacement %s\n  %s daemon register",
 		newWorkspaceID, cmd, newWorkspaceID, cmd,
 	)
 	return clikit.ConfigWithHint(err.Error(), hint)
 }
 
-func (i *installation) activateForegroundReplacement(
-	ctx context.Context,
-	rc replacementContext,
-	releaseWOld func(),
-	out, diagnostics io.Writer,
-) error {
-	releaseWOld()
-	i.foregroundOnFirstOnline = i.makeForegroundCleanupCallback(ctx, rc, diagnostics)
-	defer func() { _ = i.takeForegroundOnFirstOnline() }()
-	return i.activateSetupForeground(ctx, rc.newReg, rc.newTarget, rc.card, out, diagnostics)
-}
-
-func (i *installation) makeForegroundCleanupCallback(
-	parentCtx context.Context,
-	rc replacementContext,
-	diagnostics io.Writer,
-) func() {
-	launcher := i.launcher
-	serviceDir := i.root.Name()
-	removeFn := i.removeCredentialIfUnchanged
-	if removeFn == nil {
-		removeFn = removeVaultCredentialIfUnchanged
-	}
-	return sync.OnceFunc(func() {
-		runForegroundDeferredCleanup(parentCtx, launcher, serviceDir, rc, removeFn, diagnostics)
-	})
-}
-
-func runForegroundDeferredCleanup(
-	parentCtx context.Context,
-	launcher, serviceDir string,
-	rc replacementContext,
-	removeFn func(context.Context, vault.Target, vault.Version) error,
-	diagnostics io.Writer,
-) {
-	local, err := openInstallation(launcher, serviceDir)
-	if err != nil {
-		writeCleanupWarning(diagnostics, rc.oldReg.Workspace, "could not acquire registration lock")
-		return
-	}
-	defer local.close()
-	gotReg, ok, err := local.read()
-	if err != nil || !ok || gotReg != rc.newReg {
-		return
-	}
-	gotRec, recOK, recErr := local.readReplacement()
-	if recErr != nil || !recOK || gotRec.NewWorkspaceID != rc.newReg.Workspace {
-		return
-	}
-	if !rc.hasOldVersion || rc.oldReg.Workspace == "" {
-		_ = local.removeReplacement()
-		return
-	}
-	if err = removeOldCredUnderLock(parentCtx, local, rc, removeFn); err != nil {
-		gotRec.OldCleanupPending = true
-		_ = local.writeReplacement(gotRec)
-		writeCleanupWarning(diagnostics, rc.oldReg.Workspace, err.Error())
-		return
-	}
-	_ = local.removeReplacement()
-}
-
-func removeOldCredUnderLock(
-	parentCtx context.Context,
-	local *installation,
-	rc replacementContext,
-	removeFn func(context.Context, vault.Target, vault.Version) error,
-) error {
-	if rc.oldTarget == rc.newTarget || rc.oldReg.Workspace == rc.newReg.Workspace {
-		return errors.New("refusing to remove the active replacement credential")
-	}
-	oldStateDir, err := canonicalWorkspaceStateDir(local.root.Name(), rc.oldReg.Workspace)
-	if err != nil {
-		return err
-	}
-	wOld, err := acquireWorkspaceLockOnce(local.root, rc.oldReg.Workspace, oldStateDir)
-	if err != nil {
-		return errors.New("previous workspace lock is busy")
-	}
-	defer func() { _ = wOld.Release() }()
-	rmCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), requestTimeout)
-	defer cancel()
-	return removeFn(rmCtx, rc.oldTarget, rc.oldVersion)
-}
-
 func writeCleanupWarning(w io.Writer, oldWorkspace, reason string) {
 	if w == nil || oldWorkspace == "" {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "Warning: the new workspace is online, but the previous local credential for %s could not be removed (%s) and may remain locally. Revoke it on the server separately.\n",
+	_, _ = fmt.Fprintf(w, "Warning: legacy static credential cleanup for %s did not complete (%s). The new workspace stays in native standby mode.\n",
 		displayValue(oldWorkspace), reason)
 }
 
 func (i *installation) finalizeReplacementCleanup(ctx context.Context, rc replacementContext, out, diagnostics io.Writer) {
-	if !rc.hasOldVersion || rc.oldTarget == rc.newTarget || rc.oldReg.Workspace == rc.newReg.Workspace {
+	if !rc.hasOldReg || rc.oldReg.Workspace == "" || rc.oldReg.Workspace == rc.newReg.Workspace {
 		_ = i.removeReplacement()
 		rc.card.print(out)
 		return
 	}
-	if !rc.card.online {
-		rc.staged.OldCleanupPending = true
-		_ = i.writeReplacement(rc.staged)
-		rc.card.print(out)
-		if diagnostics != nil {
-			_, _ = fmt.Fprintf(diagnostics, "Note: online confirmation was not received yet, so the previous local credential for %s was retained. Revoke it on the server separately.\n",
-				displayValue(rc.oldReg.Workspace))
-		}
-		return
-	}
-	got, ok, err := i.read()
-	if !i.valid() || err != nil || !ok || got != rc.newReg {
-		rc.staged.OldCleanupPending = true
-		_ = i.writeReplacement(rc.staged)
-		rc.card.print(out)
-		writeCleanupWarning(diagnostics, rc.oldReg.Workspace, "registration could not be re-verified")
-		return
-	}
-	if rmErr := i.removeOldCredential(ctx, rc.oldTarget, rc.oldVersion); rmErr != nil {
+	if rmErr := i.purgeLegacyCredential(ctx, rc.oldReg.Connector, rc.oldReg.Workspace); rmErr != nil {
 		rc.staged.OldCleanupPending = true
 		_ = i.writeReplacement(rc.staged)
 		rc.card.print(out)
@@ -1518,50 +1604,78 @@ func (i *installation) finalizeReplacementCleanup(ctx context.Context, rc replac
 	rc.card.print(out)
 }
 
+func (i *installation) resumeReplacementEnrollmentAttempt(
+	ctx context.Context,
+	staged setupReplacementRecord,
+	stdin *os.File,
+	out, diagnostics io.Writer,
+) (*installation, setupMachineOutcome, error) {
+	receipt, err := i.fetchEnrollmentReceiptViaOwner(ctx, staged.RequestedServer, staged.AttemptID)
+	if err != nil {
+		return i, setupMachineOutcome{}, err
+	}
+	if receipt.AttemptID != staged.AttemptID || receipt.AccessRevision != 0 {
+		return i, setupMachineOutcome{}, clikit.Configf("replacement enrollment receipt is no longer eligible for automatic recovery")
+	}
+	reqScope := parseScopeValue(staged.RequestedScope)
+	if receipt.OwnerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED && receipt.OwnerScope != reqScope {
+		return i, setupMachineOutcome{}, clikit.Configf("recovered replacement scope does not match the staged attempt")
+	}
+	staged.NewWorkspaceID = receipt.WorkspaceID
+	staged.NewTenantID = receipt.TenantID
+	staged.NewOwnerScope = scopeString(reqScope)
+	staged.ReceiptConfirmed = true
+	if err := i.writeReplacement(staged); err != nil {
+		return i, setupMachineOutcome{}, err
+	}
+	return i.resumeReplacementSetup(ctx, receipt.WorkspaceID, stdin, out, diagnostics)
+}
+
 func (i *installation) resumeReplacementSetup(
 	ctx context.Context,
 	workspaceID string,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) (setupMachineOutcome, error) {
+) (*installation, setupMachineOutcome, error) {
 	if isPipeStdin(stdin) {
-		return setupMachineOutcome{}, clikit.Usagef("cannot pass an enrollment code on stdin with --resume-replacement")
+		return i, setupMachineOutcome{}, clikit.Usagef("cannot pass an enrollment code on stdin with --resume-replacement")
 	}
 	if !i.valid() {
-		return setupMachineOutcome{}, clikit.Configf("unsafe registration lock")
+		return i, setupMachineOutcome{}, clikit.Configf("unsafe registration lock")
 	}
 	if err := checkNoActiveUpdate(i.root); err != nil {
-		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), "Resolve the pending update before resuming replacement.")
+		return i, setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), "Resolve the pending update before resuming replacement.")
 	}
-	staged, newTarget, newReg, plan, reqMode, card, err := i.loadResumeCandidate(ctx, workspaceID)
+	staged, newReg, plan, reqMode, card, err := i.loadResumeCandidate(workspaceID)
 	if err != nil {
-		return setupMachineOutcome{}, err
+		return i, setupMachineOutcome{}, err
 	}
 	insp, alreadyPublished, err := i.inspectForResume(ctx, staged, newReg, reqMode)
 	if err != nil {
-		return setupMachineOutcome{}, err
+		return i, setupMachineOutcome{}, err
 	}
 	summary := buildReplacementSummary(insp, staged.RequestedScope, staged.RequestedServer, staged.RequestedConnector, staged.RequestedWorkdir, staged.RequestedHosting)
-	if err = i.confirmState(ctx, summary); err != nil {
-		return setupMachineOutcome{}, err
+	reopened, err := i.reopenFresh(func() error {
+		return i.confirmState(ctx, summary)
+	})
+	if err != nil {
+		return nil, setupMachineOutcome{}, err
 	}
 	if err = ctx.Err(); err != nil {
-		return setupMachineOutcome{}, mapSetupContextError(err)
+		return reopened, setupMachineOutcome{}, mapSetupContextError(err)
 	}
-	if err = i.preflightReplacement(ctx, reqMode, insp.priorSnap, plan); err != nil {
+	if err = reopened.preflightReplacement(ctx, reqMode, insp.priorSnap, plan); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return setupMachineOutcome{}, mapSetupContextError(ctxErr)
+			return reopened, setupMachineOutcome{}, mapSetupContextError(ctxErr)
 		}
-		return setupMachineOutcome{}, err
+		return reopened, setupMachineOutcome{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return setupMachineOutcome{}, mapSetupContextError(err)
+	if err := reopened.verifyNoSetupDrift(ctx, insp, reqMode == hostingModeForeground, &staged); err != nil {
+		return reopened, setupMachineOutcome{}, err
 	}
-	if !i.valid() || checkNoActiveUpdate(i.root) != nil {
-		return setupMachineOutcome{}, clikit.Configf("local registration or update state changed after confirmation")
-	}
-	rc := buildResumeContext(staged, newReg, newTarget, plan, reqMode, insp, alreadyPublished, card)
-	return i.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
+	rc := buildResumeContext(staged, newReg, plan, reqMode, insp, alreadyPublished, card)
+	outcome, runErr := reopened.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
+	return reopened, outcome, runErr
 }
 
 func mapSetupContextError(err error) error {
@@ -1572,51 +1686,59 @@ func mapSetupContextError(err error) error {
 }
 
 func (i *installation) loadResumeCandidate(
-	ctx context.Context,
 	workspaceID string,
-) (setupReplacementRecord, vault.Target, registration, service.Command, hostingMode, setupCard, error) {
+) (setupReplacementRecord, registration, service.Command, hostingMode, setupCard, error) {
 	staged, hasPrior, err := i.readReplacement()
 	if err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{}, err
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{}, err
 	}
-	if !hasPrior || staged.NewWorkspaceID != workspaceID || !staged.CredentialSaved {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{},
+	if !hasPrior || staged.NewWorkspaceID != workspaceID {
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{},
 			clikit.Configf("no saved staged replacement candidate matches workspace %s", workspaceID)
 	}
-	newTarget, err := vault.NewTarget(staged.RequestedConnector, staged.NewWorkspaceID)
-	if err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{},
-			clikit.Configf("staged replacement target is invalid")
-	}
-	if _, err = i.load(newTarget, ctx); err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{},
-			clikit.Configf("staged replacement credential for %s is missing or unreadable in the local store", workspaceID)
+	if !staged.ReceiptConfirmed {
+		if staged.CredentialSaved && staged.AttemptID == "" {
+			return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{},
+				clikit.ConfigWithHint(
+					"legacy staged replacement record cannot be automatically resumed without a session-only registration receipt",
+					"Re-run memoh setup with a fresh one-time enrollment code.",
+				)
+		}
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{},
+			clikit.ConfigWithHint(
+				"staged replacement receipt has not been confirmed yet",
+				fmt.Sprintf("Run '%s setup --resume-enrollment' after signing in to recover the receipt.", i.launcherCommand()),
+			)
 	}
 	reqMode, err := resolveResumeHostingMode(staged.RequestedHosting, i.hosting.nonSystemd)
 	if err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{}, err
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{}, err
+	}
+	scope := parseScopeValue(staged.NewOwnerScope)
+	if staged.NewOwnerScope == "" {
+		scope = parseScopeValue(staged.RequestedScope)
 	}
 	newReg := registration{
-		Server:    staged.RequestedServer,
-		Connector: staged.RequestedConnector,
-		Workspace: staged.NewWorkspaceID,
-		Workdir:   staged.RequestedWorkdir,
+		Server:     staged.RequestedServer,
+		Connector:  staged.RequestedConnector,
+		Workspace:  staged.NewWorkspaceID,
+		Workdir:    staged.RequestedWorkdir,
+		TenantID:   staged.NewTenantID,
+		OwnerScope: scopeString(scope),
 	}
 	plan, err := i.prepare(newReg)
 	if err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{}, err
-	}
-	scope := workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER
-	if staged.RequestedScope == scopeTenantValue {
-		scope = workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{}, err
 	}
 	card, err := newSetupCard(newReg.Workdir, scope)
 	if err != nil {
-		return setupReplacementRecord{}, vault.Target{}, registration{}, service.Command{}, "", setupCard{}, err
+		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{}, err
 	}
 	card.name = newReg.Workspace
+	card.workspaceID = newReg.Workspace
+	card.tenantID = newReg.TenantID
 	card.mode = reqMode
-	return staged, newTarget, newReg, plan, reqMode, card, nil
+	return staged, newReg, plan, reqMode, card, nil
 }
 
 func resolveResumeHostingMode(requested string, nonSystemd bool) (hostingMode, error) {
@@ -1656,17 +1778,6 @@ func (i *installation) inspectForResume(
 			"current local registration does not match the staged replacement record; refusing to resume",
 		)
 	}
-	if alreadyPublished {
-		insp.oldTarget = vault.Target{}
-		insp.oldVersion = vault.Version{}
-		insp.hasOldVersion = false
-		if staged.Previous != nil && staged.Previous.Workspace != "" && staged.Previous.HasCredential {
-			if oldTarget, tErr := vault.NewTarget(staged.Previous.Connector, staged.Previous.Workspace); tErr == nil {
-				insp.oldTarget = oldTarget
-				insp.oldVersion, insp.hasOldVersion = insp.inv.Lookup(oldTarget)
-			}
-		}
-	}
 	return insp, alreadyPublished, nil
 }
 
@@ -1680,7 +1791,6 @@ func matchesStagedPrevious(prev *replacementPreviousRecord, cur registration, ha
 func buildResumeContext(
 	staged setupReplacementRecord,
 	newReg registration,
-	newTarget vault.Target,
 	plan service.Command,
 	reqMode hostingMode,
 	insp setupInspection,
@@ -1693,22 +1803,56 @@ func buildResumeContext(
 		oldReg = staged.Previous.toRegistration()
 		hasOldReg = true
 	}
-	return replacementContext{
-		staged:           staged,
-		newReg:           newReg,
-		newTarget:        newTarget,
-		plan:             plan,
-		requestedMode:    reqMode,
-		priorSnap:        insp.priorSnap,
-		priorHosting:     insp.priorHosting,
-		priorRunning:     insp.priorSnap.Running || insp.priorState == instanceStateRunning,
-		oldReg:           oldReg,
-		hasOldReg:        hasOldReg,
-		oldTarget:        insp.oldTarget,
-		oldVersion:       insp.oldVersion,
-		hasOldVersion:    insp.hasOldVersion,
-		alreadyPublished: alreadyPublished,
-		isResume:         true,
-		card:             card,
+	oldNative := resumeOldNativeBinding(staged, insp, alreadyPublished)
+	scope := parseScopeValue(staged.NewOwnerScope)
+	if staged.NewOwnerScope == "" {
+		scope = parseScopeValue(staged.RequestedScope)
 	}
+	var expectedOwnerSnap *ownerBindingSnapshot
+	if !alreadyPublished {
+		snapCopy := insp.ownerSnap
+		expectedOwnerSnap = &snapCopy
+	}
+	return replacementContext{
+		staged:            staged,
+		newReg:            newReg,
+		plan:              plan,
+		requestedMode:     reqMode,
+		priorSnap:         insp.priorSnap,
+		priorHosting:      insp.priorHosting,
+		priorRunning:      insp.priorSnap.Running || insp.priorState == instanceStateRunning,
+		oldReg:            oldReg,
+		hasOldReg:         hasOldReg,
+		expectedOwnerSnap: expectedOwnerSnap,
+		oldNativeBinding:  oldNative,
+		alreadyPublished:  alreadyPublished,
+		isResume:          true,
+		tenantID:          staged.NewTenantID,
+		ownerScope:        scope,
+		card:              card,
+	}
+}
+
+func resumeOldNativeBinding(staged setupReplacementRecord, insp setupInspection, alreadyPublished bool) *frozenOwnerBinding {
+	if staged.OldBindingFrozen && staged.Previous != nil &&
+		staged.Previous.NativeCredentialID != "" && staged.Previous.Workspace != "" {
+		return &frozenOwnerBinding{
+			WorkspaceID:   staged.Previous.Workspace,
+			CredentialID:  staged.Previous.NativeCredentialID,
+			LinkTenantID:  staged.Previous.NativeLinkTenantID,
+			APIBase:       staged.Previous.Server,
+			ConnectorBase: staged.Previous.Connector,
+		}
+	}
+	if !alreadyPublished && insp.oldNativeBinding != nil {
+		return &frozenOwnerBinding{
+			WorkspaceID:   insp.oldNativeBinding.WorkspaceID,
+			CredentialID:  insp.oldNativeBinding.CredentialID,
+			LinkTenantID:  insp.oldNativeBinding.LinkTenantID,
+			SessionID:     insp.ownerSnap.sessionID,
+			APIBase:       insp.oldNativeBinding.APIBase,
+			ConnectorBase: insp.oldNativeBinding.ConnectorBase,
+		}
+	}
+	return nil
 }

@@ -193,9 +193,6 @@ func buildPublicAuthenticator(cfg APIConfig, asm *Assembly) httpkit.Authenticato
 	}
 	authCfg.DefaultTenantID = asm.IAM.DefaultTenantID
 	if asm.Workspace != nil {
-		if auth := asm.Workspace.CredentialAuthenticator(); auth != nil {
-			authCfg.MachineAuths = append(authCfg.MachineAuths, auth)
-		}
 		if auth := asm.Workspace.NativeLinkCredentialAuthenticator(); auth != nil {
 			authCfg.MachineAuths = append(authCfg.MachineAuths, auth)
 		}

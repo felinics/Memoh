@@ -24,12 +24,11 @@ import (
 const (
 	// ConnectStatusPending indicates an unredeemed, unexpired connect token.
 	ConnectStatusPending = store.EnrollmentStatusPending
-	// ConnectStatusRedeemed indicates a connect token exchanged for a workspace credential.
+	// ConnectStatusRedeemed means the workspace was registered, not necessarily connected.
 	ConnectStatusRedeemed = store.EnrollmentStatusRedeemed
 	// ConnectStatusExpired indicates an expired connect token.
 	ConnectStatusExpired = store.EnrollmentStatusExpired
 
-	credentialTokenPrefix = "mc_wk_"
 	enrollmentTokenPrefix = "mc_enr_"
 	maxConnectNameRunes   = 120
 
@@ -81,15 +80,6 @@ type ConnectStatus struct {
 	WorkspaceID   uuid.UUID
 	WorkspaceName string
 	OwnerScope    domain.OwnerScope
-}
-
-// RedeemedConnectToken carries the newly registered workspace and one-time machine credential.
-type RedeemedConnectToken struct {
-	WorkspaceID     public.WorkspaceID
-	WorkspaceName   string
-	TenantID        uuid.UUID
-	CredentialToken string
-	OwnerScope      domain.OwnerScope
 }
 
 // CreateConnectToken issues a short-lived single-use enrollment token alongside
@@ -290,28 +280,28 @@ func (s *Service) GetConnectStatus(ctx context.Context, tenant, enrollmentID uui
 	}, nil
 }
 
-// RedeemConnectToken exchanges a single-use enrollment token for a newly registered
-// workspace and one-time machine credential token.
-func (s *Service) RedeemConnectToken(ctx context.Context, rawToken, rawName string) (RedeemedConnectToken, error) {
-	return s.RedeemScoped(ctx, rawToken, rawName, domain.OwnerScopeUser)
-}
-
-// RedeemScoped compares the requested scope before consuming the token.
-func (s *Service) RedeemScoped(ctx context.Context, rawToken, rawName string, scope domain.OwnerScope) (RedeemedConnectToken, error) {
+// RedeemWorkspaceEnrollment registers a workspace without granting connection authority.
+func (s *Service) RedeemWorkspaceEnrollment(ctx context.Context, rawToken, rawName string, scope domain.OwnerScope, attemptID uuid.UUID) (EnrollmentReceipt, error) {
+	if err := rejectIdentified(ctx); err != nil {
+		return EnrollmentReceipt{}, err
+	}
+	if attemptID == uuid.Nil() {
+		return EnrollmentReceipt{}, invalidAttemptID()
+	}
+	if !scope.Valid() {
+		return EnrollmentReceipt{}, fieldInvalid("owner_scope", apperr.ViolationInvalidEnum, "owner_scope must be user or tenant")
+	}
 	found, err := s.lookupPendingEnrollment(ctx, rawToken)
 	if err != nil {
-		return RedeemedConnectToken{}, err
+		return EnrollmentReceipt{}, err
 	}
 	if found.OwnerScope != scope {
-		return RedeemedConnectToken{}, invalidConnectToken()
+		return EnrollmentReceipt{}, invalidConnectToken()
 	}
-	return s.commitEnrollmentRedemption(ctx, found, sanitizeFallbackName(rawName))
+	return s.commitEnrollmentRedemption(ctx, found, sanitizeFallbackName(rawName), attemptID)
 }
 
 func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) (store.Enrollment, error) {
-	if err := rejectIdentified(ctx); err != nil {
-		return store.Enrollment{}, err
-	}
 	if !iampub.ValidEnvironment(s.environment) {
 		return store.Enrollment{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace connect environment is not configured")
 	}
@@ -352,20 +342,14 @@ func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) 
 	return found, nil
 }
 
-func (s *Service) commitEnrollmentRedemption(ctx context.Context, found store.Enrollment, fallbackName string) (RedeemedConnectToken, error) {
-	credToken, credPrefix, credDigest, err := crypto.GenerateStructuredToken(credentialTokenPrefix+s.environment, 0)
-	if err != nil {
-		return RedeemedConnectToken{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate machine credential")
-	}
-	now := s.Now().UTC()
-	var result RedeemedConnectToken
-	err = s.WriteTx(ctx, found.TenantID, func(txCtx context.Context, tx db.Tx) error {
+func (s *Service) commitEnrollmentRedemption(ctx context.Context, found store.Enrollment, fallbackName string, attemptID uuid.UUID) (EnrollmentReceipt, error) {
+	var result EnrollmentReceipt
+	err := s.WriteTx(ctx, found.TenantID, func(txCtx context.Context, tx db.Tx) error {
 		locked, lockErr := s.lockRedeemable(txCtx, tx, found)
 		if lockErr != nil {
 			return lockErr
 		}
-		displayName := resolveRedeemDisplayName(locked, fallbackName)
-		candidate, regErr := domain.NewRegistration(locked.TenantID, displayName, locked.OwnerScope, locked.CreatedByActorID, now)
+		candidate, regErr := registrationFromEnrollment(locked, fallbackName, attemptID, s.Now())
 		if regErr != nil {
 			return regErr
 		}
@@ -373,44 +357,32 @@ func (s *Service) commitEnrollmentRedemption(ctx context.Context, found store.En
 		if wsErr != nil {
 			return wsErr
 		}
-		cred := domain.WorkspaceCredential{
-			ID:          domain.NewCredentialID(),
-			TenantID:    locked.TenantID,
-			WorkspaceID: ws.ID,
-			TokenPrefix: credPrefix,
-			Environment: s.environment,
-			CreatedBy:   locked.CreatedByActorID,
-			CreatedAt:   now,
-		}
-		if _, credErr := s.Store.InsertCredential(txCtx, tx, cred, credDigest[:]); credErr != nil {
-			return credErr
-		}
 		if _, redeemErr := s.Store.RedeemEnrollment(txCtx, tx, locked.TenantID, locked.ID, ws.ID.UUID()); redeemErr != nil {
 			return invalidConnectToken()
 		}
-		result = RedeemedConnectToken{
-			WorkspaceID:     ws.ID,
-			WorkspaceName:   ws.Name,
-			TenantID:        locked.TenantID,
-			CredentialToken: credToken,
-			OwnerScope:      ws.OwnerScope,
-		}
+		result = receiptFromRegistration(ws, attemptID)
 		return nil
 	})
 	if err != nil {
-		return RedeemedConnectToken{}, err
+		return EnrollmentReceipt{}, err
 	}
 	return result, nil
 }
 
-func resolveRedeemDisplayName(locked store.Enrollment, fallbackName string) string {
-	if locked.DisplayName != "" {
-		return locked.DisplayName
+func registrationFromEnrollment(locked store.Enrollment, fallbackName string, attemptID uuid.UUID, now time.Time) (domain.Registration, error) {
+	name := locked.DisplayName
+	if name == "" {
+		name = fallbackName
 	}
-	if fallbackName != "" {
-		return fallbackName
+	if name == "" {
+		name = "workspace-" + locked.ID.String()[:8]
 	}
-	return "workspace-" + locked.ID.String()[:8]
+	ws, err := domain.NewRegistration(locked.TenantID, name, locked.OwnerScope, locked.CreatedByActorID, now)
+	if err != nil {
+		return domain.Registration{}, err
+	}
+	ws.RegistrationAttemptID = &attemptID
+	return ws, nil
 }
 
 // FormatOneLineConnectCommand builds the secret-free POSIX native installer and setup command.

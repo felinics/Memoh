@@ -14,10 +14,13 @@ import (
 	"connectrpc.com/connect/v2"
 
 	pb "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	ws "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
 func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
@@ -85,9 +88,11 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	_ = apperrtest.RequireCode(t, err, ws.CodeWorkspaceDisabled)
 	_, err = files.ReadFile(ctx, "kept")
 	_ = apperrtest.RequireCode(t, err, ws.CodeWorkspaceDisabled)
-	issue := &pb.IssueWorkspaceCredentialRequest{WorkspaceId: f.workspaceID}
-	_, err = f.credentials.IssueWorkspaceCredential(f.asOwner(), issue)
-	harness.AssertCode(t, err, connect.CodeFailedPrecondition, ws.CodeWorkspaceDisabled)
+	bindings := workspacev1connect.NewWorkspaceNativeBindingServiceClient(rpckit.NewClient(f.browser.Client, f.app.Public.URL))
+	paused, err := bindings.GetWorkspaceNativeBinding(f.asOwner(), &pb.GetWorkspaceNativeBindingRequest{WorkspaceId: f.workspaceID})
+	if harness.Must(t, paused, err).GetBound() || paused.GetAccessRevision() != 1 {
+		t.Fatal("disabled registration advertised an active binding")
+	}
 	_, err = f.processes.SpawnProcess(f.asOwner(), &pb.SpawnProcessRequest{WorkspaceId: f.workspaceID, Script: "true"})
 	harness.AssertCode(t, err, connect.CodeFailedPrecondition, ws.CodeWorkspaceDisabled)
 	lookup := &pb.GetProcessRequest{WorkspaceId: f.workspaceID, ExecutionId: final.GetExecutionId()}
@@ -133,31 +138,33 @@ func TestWorkspaceLifecycleThroughPublicListener(t *testing.T) {
 	victim, _ := f.startLoop(t, daemon)
 	disabled, err := f.workspaces.DisableWorkspace(f.asOwner(), &pb.DisableWorkspaceRequest{WorkspaceId: f.workspaceID})
 	harness.Must(t, disabled, err)
-	revoked, err := f.credentials.RevokeWorkspaceCredential(f.asOwner(), &pb.RevokeWorkspaceCredentialRequest{CredentialId: f.credential.GetCredential().GetId()})
-	harness.Must(t, revoked, err)
-	if code := daemon.wait(t); code != memohdExitNoPerm {
-		t.Fatal("explicit revocation retained daemon", code)
+	previous := f.binding
+	previous.Revoke(t, f.browser, f.tenant)
+	workspacedevice.Standby(t, daemon.owner)
+	if daemon.stop(t) != 0 {
+		t.Fatal("shutdown after revoke")
 	}
 	waitFor(t, "the revoked machine to terminate the child", func() bool { return errors.Is(syscall.Kill(victim, 0), syscall.ESRCH) })
 	enabled, err := f.workspaces.EnableWorkspace(f.asOwner(), &pb.EnableWorkspaceRequest{WorkspaceId: f.workspaceID})
 	if item := harness.Must(t, enabled, err).GetWorkspace(); item.GetEnvironment().GetAvailability() != pb.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_OFFLINE {
 		t.Fatal("revoked route restored", item)
 	}
-	_, _, err = openWorkspaceLink(t, f.app, f.credential.GetToken(), f.workspaceID)
-	harness.AssertCode(t, err, connect.CodeUnauthenticated, ws.CodeCredentialRevoked)
-	fresh, err := f.credentials.IssueWorkspaceCredential(f.asOwner(), issue)
-	f.credential = harness.Must(t, fresh, err)
+	currentBinding, err := bindings.GetWorkspaceNativeBinding(f.asOwner(), &pb.GetWorkspaceNativeBindingRequest{WorkspaceId: f.workspaceID})
+	if harness.Must(t, currentBinding, err).GetBound() {
+		t.Fatal("revoked binding restored")
+	}
 	f.stateDir = t.TempDir()
 	replacement := f.startAt(t, f.app.Public.URL, "--file-root", root, "--workdir", root)
+	if f.binding == previous {
+		t.Fatal("reused revoked binding")
+	}
 	deletedPID, _ := f.startLoop(t, replacement)
 	if n := f.processCount(t); n != 5 {
 		t.Fatalf("executions before delete = %d, want 5", n)
 	}
 	deleted, err := f.workspaces.DeleteWorkspace(f.asOwner(), &pb.DeleteWorkspaceRequest{WorkspaceId: f.workspaceID})
 	harness.Must(t, deleted, err)
-	if code := replacement.wait(t); code != memohdExitNoPerm {
-		t.Fatal("deleted resource remained connected", code)
-	}
+	workspacedevice.Standby(t, replacement.owner)
 	waitFor(t, "deletion to stop the child", func() bool { return errors.Is(syscall.Kill(deletedPID, 0), syscall.ESRCH) })
 	_, err = current.Files().ReadFile(ctx, "kept")
 	_ = apperrtest.RequireCode(t, err, ws.CodeNotFound)

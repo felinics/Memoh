@@ -7,7 +7,6 @@ import (
 
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -18,7 +17,7 @@ import (
 func TestPrivateRegistrationAndScopeTransfer(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	reg := registry.New(registry.Dependencies{Base: f.svc.registryService.Base, CursorSealer: catalogSealer(t, f)})
+	reg := registry.New(registry.Dependencies{Base: f.svc.registryService.Base, CursorSealer: catalogSealer(t, f), Credentials: f.svc.credentialService})
 	tenant, a, b := uuid.NewV7(), uuid.NewV7(), uuid.NewV7()
 	owner := authctxtest.WithCustomer(t.Context(), a, tenant, public.PermUse, public.PermManage)
 	admin := authctxtest.WithCustomer(t.Context(), b, tenant, public.PermUse, public.PermManage)
@@ -53,7 +52,8 @@ func TestPrivateRegistrationAndScopeTransfer(t *testing.T) {
 			t.Fatal("transferred a different member's private workspace")
 		}
 	}
-	_, err = f.svc.IssueCredential(admin, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: w.ID})
+	device := f.devices.approve(t, tenant, b)
+	_, err = f.svc.BindNativeSession(device.ctx, device.target(w.ID, w.OwnerScope, 0))
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	_, err = reg.RegisterMachine(member, registry.RegisterMachineInput{TenantID: tenant, Name: "shared", OwnerScope: domain.OwnerScopeTenant})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)

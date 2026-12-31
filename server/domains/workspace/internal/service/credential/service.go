@@ -1,10 +1,9 @@
-// Package credential issues, authenticates, and revokes Workspace credentials.
+// Package credential manages workspace bindings to native IAM sessions.
 package credential
 
 import (
+	"cmp"
 	"context"
-	"errors"
-	"log/slog"
 	"time"
 	"uuid"
 
@@ -12,269 +11,145 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
-	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
 )
 
-// TenantReader returns the current tenant record.
-type TenantReader interface {
-	GetTenantByIDGlobal(context.Context, iampub.TenantID) (iampub.Tenant, error)
-}
+var _ spi.NativeBindingRevoker = (*Service)(nil)
 
-// Connections closes daemon connections held by this process.
 type Connections interface {
-	// CloseCredential closes every connection authenticated with the credential, without waiting for the daemon.
 	CloseCredential(domain.CredentialID)
 }
 
-// RevocationPublisher notifies other holders after the database commits the revocation.
 type RevocationPublisher interface {
 	PublishRevocation(context.Context, uuid.UUID, public.WorkspaceID, domain.CredentialID) error
 }
 
-// Dependencies carries the credential feature collaborators.
+type NativeBindingStore interface {
+	LockRegistration(context.Context, db.Tx, uuid.UUID, public.WorkspaceID) (domain.Registration, error)
+	GetActiveCredential(context.Context, db.Reader, uuid.UUID, public.WorkspaceID) (domain.WorkspaceCredential, error)
+	GetActiveCredentialByNativeSession(context.Context, db.Reader, uuid.UUID, uuid.UUID) (domain.WorkspaceCredential, error)
+	InsertNativeBindingCredential(context.Context, db.Tx, domain.WorkspaceCredential, uuid.UUID) (domain.WorkspaceCredential, error)
+	RevokeCredential(context.Context, db.Tx, uuid.UUID, domain.CredentialID, time.Time) (domain.WorkspaceCredential, bool, error)
+	RevokeActiveCredentialByNativeSession(context.Context, db.Tx, uuid.UUID, uuid.UUID, time.Time) (domain.WorkspaceCredential, bool, error)
+	RevokeActiveCredentialByWorkspace(context.Context, db.Tx, uuid.UUID, public.WorkspaceID, time.Time) (domain.WorkspaceCredential, bool, error)
+	RevokeActiveCredentialsByCreator(context.Context, db.Tx, uuid.UUID, uuid.UUID, bool, time.Time) ([]domain.WorkspaceCredential, error)
+	RevokeLegacyStaticActiveCredentialByWorkspace(context.Context, db.Tx, uuid.UUID, public.WorkspaceID, time.Time) error
+}
+
 type Dependencies struct {
 	*shared.Base
-	// GlobalTx executes cross-domain same-transaction native session binding (iam_users -> iam_sessions -> ws_*).
-	GlobalTx db.GlobalTransactor
-	// NativeStore optionally overrides native binding persistence queries for unit tests.
+	GlobalTx    db.GlobalTransactor
 	NativeStore NativeBindingStore
-	// GlobalRead looks a credential up before its tenant is known.
-	GlobalRead  db.GlobalReadRunner
-	Tenants     TenantReader
 	Connections Connections
 	Revocations RevocationPublisher
 	Events      events.Publisher
-	// Environment is stamped into issued tokens; tokens of other environments are rejected.
 	Environment string
 }
 
-// IssueCredentialInput identifies the Workspace that receives a credential.
-type IssueCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// WorkspaceID identifies the Workspace.
-	WorkspaceID public.WorkspaceID
-}
-
-// GetCredentialInput identifies the Workspace whose active credential is read.
-type GetCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// WorkspaceID identifies the Workspace.
-	WorkspaceID public.WorkspaceID
-}
-
-// RevokeCredentialInput identifies a credential to revoke.
-type RevokeCredentialInput struct {
-	// TenantID identifies the owning tenant.
-	TenantID uuid.UUID
-	// CredentialID identifies the credential.
-	CredentialID domain.CredentialID
-}
-
-// Service manages the credentials daemons connect with.
 type Service struct {
 	*shared.Base
 	globalTx    db.GlobalTransactor
 	nativeStore NativeBindingStore
-	globalRead  db.GlobalReadRunner
-	tenants     TenantReader
 	connections Connections
 	revocations RevocationPublisher
 	events      events.Publisher
 	environment string
 }
 
-// New returns a credential service.
 func New(deps Dependencies) *Service {
-	nativeStore := deps.NativeStore
-	if nativeStore == nil && deps.Base != nil && deps.Store != nil {
-		nativeStore = deps.Store
+	if deps.NativeStore == nil && deps.Base != nil && deps.Store != nil {
+		deps.NativeStore = deps.Store
 	}
 	return &Service{
-		Base: deps.Base, globalTx: deps.GlobalTx, nativeStore: nativeStore,
-		globalRead: deps.GlobalRead, tenants: deps.Tenants,
-		connections: deps.Connections, revocations: deps.Revocations, events: deps.Events, environment: deps.Environment,
+		Base: deps.Base, globalTx: deps.GlobalTx, nativeStore: deps.NativeStore,
+		connections: deps.Connections, revocations: deps.Revocations, events: deps.Events,
+		environment: cmp.Or(deps.Environment, iampub.EnvLive),
 	}
 }
 
-// IssueCredential creates the credential of a Workspace that has no active one.
-func (s *Service) IssueCredential(ctx context.Context, in IssueCredentialInput) (domain.IssuedWorkspaceCredential, error) {
-	caller, err := shared.SessionCaller(ctx, in.TenantID)
-	if err != nil {
-		return domain.IssuedWorkspaceCredential{}, err
-	}
-	token, prefix, digest, err := crypto.GenerateStructuredToken(tokenPrefix(s.environment), 0)
-	if err != nil {
-		return domain.IssuedWorkspaceCredential{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate Workspace credential")
-	}
-	var stored domain.WorkspaceCredential
-	err = s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		w, getErr := s.LockForChange(txCtx, tx, in.TenantID, in.WorkspaceID, caller)
-		if getErr != nil {
-			return getErr
-		}
-		if e := w.RequireActive(); e != nil {
-			return e
-		}
-		var insertErr error
-		stored, insertErr = s.Store.InsertCredential(txCtx, tx, domain.WorkspaceCredential{
-			ID: domain.NewCredentialID(), TenantID: in.TenantID, WorkspaceID: in.WorkspaceID, TokenPrefix: prefix,
-			Environment: s.environment, CreatedBy: caller.MemberID, CreatedAt: s.Now(),
-		}, digest[:])
-		return insertErr
-	})
-	if err != nil {
-		return domain.IssuedWorkspaceCredential{}, err
-	}
-	return domain.IssuedWorkspaceCredential{Credential: stored, Token: token}, nil
-}
-
-// GetCredential returns the active credential of a Workspace.
-func (s *Service) GetCredential(ctx context.Context, in GetCredentialInput) (domain.WorkspaceCredential, error) {
-	caller, err := shared.SessionCaller(ctx, in.TenantID)
-	if err != nil {
-		return domain.WorkspaceCredential{}, err
-	}
-	var credential domain.WorkspaceCredential
-	err = s.AccessTx(ctx, in.TenantID, func(readCtx context.Context, r db.Tx) error {
-		record, accessErr := s.VisibleRegistrationTx(readCtx, r, in.TenantID, in.WorkspaceID, caller)
-		if accessErr != nil {
-			return accessErr
-		}
-		if manageErr := s.CheckTenantManageReadTx(readCtx, r, in.TenantID, record, caller); manageErr != nil {
-			return manageErr
-		}
-		var getErr error
-		credential, getErr = s.Store.GetActiveCredential(readCtx, r, in.TenantID, in.WorkspaceID)
-		return getErr
-	})
-	return credential, err
-}
-
-// RevokeCredential closes access in the credential transaction. A disconnected
-// process can keep running. Only the machine can confirm termination.
-func (s *Service) RevokeCredential(ctx context.Context, in RevokeCredentialInput) (domain.WorkspaceCredential, error) {
-	caller, err := shared.SessionCaller(ctx, in.TenantID)
-	if err != nil {
-		return domain.WorkspaceCredential{}, err
-	}
-	var revoked domain.WorkspaceCredential
-	var revokedNow bool
-	writeErr := s.WriteTx(ctx, in.TenantID, func(txCtx context.Context, tx db.Tx) error {
-		id, err := s.Store.CredentialWorkspace(txCtx, tx, in.TenantID, in.CredentialID)
-		if err != nil {
-			return err
-		}
-		if _, err = s.LockForChange(txCtx, tx, in.TenantID, id, caller); err != nil {
-			return err
-		}
-		now := s.Now()
-		credential, changed, err := s.Store.RevokeCredential(txCtx, tx, in.TenantID, in.CredentialID, now)
-		if err != nil {
-			return err
-		}
-		revoked, revokedNow = credential, changed
-		if !changed {
-			return nil
-		}
-		return s.publishAccessRevoked(txCtx, tx, in.TenantID, credential.WorkspaceID, now)
-	})
-	if writeErr != nil {
-		return domain.WorkspaceCredential{}, writeErr
-	}
-
-	if revokedNow {
-		s.Logger.InfoContext(ctx, "workspace_credential_revoked",
-			slog.String("credential_id", revoked.ID.String()), slog.String("workspace_id", revoked.WorkspaceID.String()))
-	}
-	return revoked, s.NotifyRevocation(ctx, revoked)
-}
-
-// NotifyRevocation closes the exact credential only after the caller commits.
+// NotifyRevocation closes only the committed binding, even if the request was canceled.
 func (s *Service) NotifyRevocation(ctx context.Context, revoked domain.WorkspaceCredential) error {
 	if s.connections != nil {
 		s.connections.CloseCredential(revoked.ID)
 	}
 	if s.revocations != nil {
-		// A caller can disconnect after commit. Repeating a committed request
-		// must also retry a missed notification without duplicating the access event.
 		notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
-		if notifyErr := s.revocations.PublishRevocation(notifyCtx, revoked.TenantID, revoked.WorkspaceID, revoked.ID); notifyErr != nil {
-			return apperr.Wrap(notifyErr, apperr.KindDependency, public.CodeDaemonFailed, "credential revoked, retry to notify other connections").WithRetryable(true)
+		if err := s.revocations.PublishRevocation(notifyCtx, revoked.TenantID, revoked.WorkspaceID, revoked.ID); err != nil {
+			return apperr.Wrap(err, apperr.KindDependency, public.CodeDaemonFailed, "binding revoked, failed to notify other connections").WithRetryable(true)
 		}
 	}
 	return nil
 }
 
-// RevokeForDeletionTx invalidates the current credential and emits the revocation
-// event in the caller's transaction. The caller must not close a connection before commit.
-func (s *Service) RevokeForDeletionTx(ctx context.Context, tx db.Tx, w domain.Registration) (domain.WorkspaceCredential, error) {
-	var revoked domain.WorkspaceCredential
-	current, err := s.Store.GetActiveCredential(ctx, tx, w.TenantID, w.ID)
+func (s *Service) RevokeForWorkspaceChangeTx(ctx context.Context, tx db.Tx, w domain.Registration) (domain.WorkspaceCredential, error) {
 	now := s.Now()
-	if err == nil {
-		revoked, _, err = s.Store.RevokeCredential(ctx, tx, w.TenantID, current.ID, now)
-		if err != nil {
-			return revoked, err
-		}
-	} else if ae, ok := errors.AsType[*apperr.Error](err); !ok || ae.Code != public.CodeNotFound {
-		return revoked, err
+	revoked, _, err := s.nativeStore.RevokeActiveCredentialByWorkspace(ctx, tx, w.TenantID, w.ID, now)
+	if err != nil {
+		return domain.WorkspaceCredential{}, err
 	}
 	return revoked, s.publishAccessRevoked(ctx, tx, w.TenantID, w.ID, now)
 }
 
-// AuthenticateCredential resolves the connecting daemon. Only the
-// holder of a revoked token is told that it was revoked; every other rejection
-// is reported as an invalid token.
-func (s *Service) AuthenticateCredential(ctx context.Context, token string) (authctx.AuthContext, error) {
-	if environment, ok := TokenEnvironment(token); !ok || environment != s.environment {
-		return authctx.AuthContext{}, invalidCredential()
+func (s *Service) RevokeNativeBindingTx(ctx context.Context, tx db.Tx, tenantID iampub.TenantID, sessionID iampub.SessionID, at time.Time) (spi.RevokedNativeBinding, error) {
+	if s == nil || s.nativeStore == nil {
+		return spi.RevokedNativeBinding{}, notConfigured()
 	}
-	if s.globalRead == nil || s.Store == nil || s.tenants == nil {
-		return authctx.AuthContext{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace credential authentication is not configured")
+	if tenantID.IsZero() || sessionID.IsZero() {
+		return spi.RevokedNativeBinding{}, nil
 	}
-	digest := crypto.SHA256Sum(token)
-	var credential domain.WorkspaceCredential
-	err := s.globalRead.WithinGlobalRead(ctx, nil, func(readCtx context.Context, r db.GlobalReader) error {
-		var findErr error
-		credential, findErr = s.Store.FindCredential(readCtx, r, digest[:])
-		return findErr
+	if at.IsZero() {
+		at = s.Now()
+	}
+	revoked, changed, err := s.nativeStore.RevokeActiveCredentialByNativeSession(ctx, tx, tenantID.UUID(), sessionID.UUID(), at)
+	if err != nil || !changed {
+		return spi.RevokedNativeBinding{}, err
+	}
+	return s.recordRevocation(ctx, tx, revoked)
+}
+
+func (s *Service) RevokeMemberBindingsTx(ctx context.Context, tx db.Tx, tenant iampub.TenantID, user iampub.UserID, sharedOnly bool) ([]spi.RevokedNativeBinding, error) {
+	if s == nil || s.nativeStore == nil || tenant.IsZero() || user.IsZero() {
+		return nil, notConfigured()
+	}
+	rows, err := s.nativeStore.RevokeActiveCredentialsByCreator(ctx, tx, tenant.UUID(), user.UUID(), sharedOnly, s.Now())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]spi.RevokedNativeBinding, len(rows))
+	for i, row := range rows {
+		out[i], err = s.recordRevocation(ctx, tx, row)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) NotifyNativeBindingRevoked(ctx context.Context, binding spi.RevokedNativeBinding) error {
+	if !binding.Revoked || binding.CredentialID == uuid.Nil() {
+		return nil
+	}
+	return s.NotifyRevocation(ctx, domain.WorkspaceCredential{
+		ID: domain.CredentialIDFromUUID(binding.CredentialID), TenantID: binding.TenantID.UUID(), WorkspaceID: binding.WorkspaceID,
+		NativeSessionID: new(binding.NativeSessionID.UUID()), RevokedAt: &binding.RevokedAt,
 	})
-	if err != nil {
-		return authctx.AuthContext{}, lookupError(err)
+}
+
+func (s *Service) recordRevocation(ctx context.Context, tx db.Tx, row domain.WorkspaceCredential) (spi.RevokedNativeBinding, error) {
+	if !row.IsNativeBinding() || row.RevokedAt == nil {
+		return spi.RevokedNativeBinding{}, apperr.New(apperr.KindInternal, public.CodeStoreFailed, "missing revoked binding metadata")
 	}
-	if credential.RevokedAt != nil {
-		return authctx.AuthContext{}, public.ErrCredentialRevoked()
+	if err := s.publishAccessRevoked(ctx, tx, row.TenantID, row.WorkspaceID, *row.RevokedAt); err != nil {
+		return spi.RevokedNativeBinding{}, err
 	}
-	tenant, err := s.tenants.GetTenantByIDGlobal(ctx, iampub.TenantIDFromUUID(credential.TenantID))
-	if err != nil {
-		return authctx.AuthContext{}, lookupError(err)
-	}
-	if tenant.Status != iampub.TenantActive || tenant.IsSuspended() {
-		return authctx.AuthContext{}, invalidCredential()
-	}
-	return authctx.AuthContext{
-		Plane: authctx.PlaneMachine, CredentialKind: authctx.CredentialMachine,
-		CredentialID: credential.ID.String(), ActorID: credential.ID.UUID(), TenantID: credential.TenantID,
-		Permissions: []authctx.Permission{public.PermConnect},
+	return spi.RevokedNativeBinding{
+		Revoked: true, TenantID: iampub.TenantIDFromUUID(row.TenantID), WorkspaceID: row.WorkspaceID,
+		CredentialID: row.ID.UUID(), NativeSessionID: iampub.SessionIDFromUUID(*row.NativeSessionID), RevokedAt: *row.RevokedAt,
 	}, nil
-}
-
-func lookupError(err error) error {
-	if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Kind == apperr.KindNotFound {
-		return invalidCredential()
-	}
-	return apperr.Wrap(err, apperr.KindDependency, public.CodeStoreFailed, "credential store unavailable").WithRetryable(true)
-}
-
-func invalidCredential() error {
-	return apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
 }
 
 func (s *Service) publishAccessRevoked(ctx context.Context, tx db.Tx, tenant uuid.UUID, id public.WorkspaceID, now time.Time) error {
@@ -285,4 +160,8 @@ func (s *Service) publishAccessRevoked(ctx context.Context, tx db.Tx, tenant uui
 		ID: uuid.NewV7(), Source: public.EventSource, Type: public.EventAccessRevokedV1, Subject: id.String(), Scope: events.ScopeTenant, TenantID: tenant, Time: now,
 		Data: public.AccessRevokedV1{TenantID: tenant, WorkspaceID: id.UUID(), RevokedAt: now},
 	})
+}
+
+func notConfigured() error {
+	return apperr.New(apperr.KindInternal, public.CodeStoreFailed, "workspace native session binding is not configured")
 }

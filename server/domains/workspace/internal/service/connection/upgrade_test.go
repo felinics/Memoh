@@ -13,13 +13,6 @@ import (
 func TestOutdatedHandshakeChecksBoundInstance(t *testing.T) {
 	t.Parallel()
 	in := AllocateInput{TenantID: uuid.NewV7(), WorkspaceID: public.NewWorkspaceID(), CredentialID: domain.NewCredentialID(), InstanceID: "new"}
-	other := public.NewWorkspaceID()
-	_ = apperrtest.RequireCode(t, in.checkBinding(other, other), public.CodeWorkspaceMismatch)
-	_ = apperrtest.RequireCode(t, in.checkBinding(in.WorkspaceID, other), public.CodeWorkspaceMismatch)
-	_ = apperrtest.RequireCode(t, in.checkBinding(other, in.WorkspaceID), public.CodeWorkspaceMismatch)
-	if err := in.checkBinding(in.WorkspaceID, in.WorkspaceID); err != nil {
-		t.Fatal(err)
-	}
 	missing := in
 	missing.CredentialID = domain.CredentialID{}
 	_, err := missing.machineInstance()

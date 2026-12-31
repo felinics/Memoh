@@ -14,8 +14,6 @@ import (
 const (
 	// WorkspaceServiceName is the fully-qualified name of the WorkspaceService service.
 	WorkspaceServiceName = "memoh.workspace.v1.WorkspaceService"
-	// MachineCredentialServiceName is the fully-qualified name of the MachineCredentialService service.
-	MachineCredentialServiceName = "memoh.workspace.v1.MachineCredentialService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -65,15 +63,6 @@ const (
 	// WorkspaceServiceRefreshWorkspaceExecutorsProcedure is the procedure name of the
 	// WorkspaceService's RefreshWorkspaceExecutors RPC.
 	WorkspaceServiceRefreshWorkspaceExecutorsProcedure = "/memoh.workspace.v1.WorkspaceService/RefreshWorkspaceExecutors"
-	// MachineCredentialServiceIssueWorkspaceCredentialProcedure is the procedure name of the
-	// MachineCredentialService's IssueWorkspaceCredential RPC.
-	MachineCredentialServiceIssueWorkspaceCredentialProcedure = "/memoh.workspace.v1.MachineCredentialService/IssueWorkspaceCredential"
-	// MachineCredentialServiceGetWorkspaceCredentialProcedure is the procedure name of the
-	// MachineCredentialService's GetWorkspaceCredential RPC.
-	MachineCredentialServiceGetWorkspaceCredentialProcedure = "/memoh.workspace.v1.MachineCredentialService/GetWorkspaceCredential"
-	// MachineCredentialServiceRevokeWorkspaceCredentialProcedure is the procedure name of the
-	// MachineCredentialService's RevokeWorkspaceCredential RPC.
-	MachineCredentialServiceRevokeWorkspaceCredentialProcedure = "/memoh.workspace.v1.MachineCredentialService/RevokeWorkspaceCredential"
 )
 
 var (
@@ -178,9 +167,9 @@ var (
 type WorkspaceServiceClient interface {
 	// Change the display name without changing access or interrupting execution.
 	RenameWorkspace(context.Context, *v1.RenameWorkspaceRequest) (*v1.RenameWorkspaceResponse, error)
-	// Pause user access. Keep credentials, daemon connections and running processes.
+	// Pause access without deleting the registration or terminating running processes.
 	DisableWorkspace(context.Context, *v1.DisableWorkspaceRequest) (*v1.DisableWorkspaceResponse, error)
-	// Require new handles. Existing valid credentials need not be reissued.
+	// Require new handles and recheck the current session binding.
 	EnableWorkspace(context.Context, *v1.EnableWorkspaceRequest) (*v1.EnableWorkspaceResponse, error)
 	// Remove the registration from discovery and access. Never erase target files.
 	DeleteWorkspace(context.Context, *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error)
@@ -212,9 +201,9 @@ func NewWorkspaceServiceClient(client *connect.Client) WorkspaceServiceClient {
 type WorkspaceServiceHandler interface {
 	// Change the display name without changing access or interrupting execution.
 	RenameWorkspace(context.Context, *v1.RenameWorkspaceRequest) (*v1.RenameWorkspaceResponse, error)
-	// Pause user access. Keep credentials, daemon connections and running processes.
+	// Pause access without deleting the registration or terminating running processes.
 	DisableWorkspace(context.Context, *v1.DisableWorkspaceRequest) (*v1.DisableWorkspaceResponse, error)
-	// Require new handles. Existing valid credentials need not be reissued.
+	// Require new handles and recheck the current session binding.
 	EnableWorkspace(context.Context, *v1.EnableWorkspaceRequest) (*v1.EnableWorkspaceResponse, error)
 	// Remove the registration from discovery and access. Never erase target files.
 	DeleteWorkspace(context.Context, *v1.DeleteWorkspaceRequest) (*v1.DeleteWorkspaceResponse, error)
@@ -572,156 +561,6 @@ func (h workspaceServiceHandler) refreshWorkspaceExecutors(ctx context.Context, 
 		return err
 	}
 	res, err := h.svc.RefreshWorkspaceExecutors(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-var (
-	machineCredentialServiceIssueWorkspaceCredentialSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("MachineCredentialService").Methods().ByName("IssueWorkspaceCredential"),
-			Procedure:  MachineCredentialServiceIssueWorkspaceCredentialProcedure,
-		}
-	})
-	machineCredentialServiceGetWorkspaceCredentialSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType:       connect.StreamTypeUnary,
-			Schema:           v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("MachineCredentialService").Methods().ByName("GetWorkspaceCredential"),
-			Procedure:        MachineCredentialServiceGetWorkspaceCredentialProcedure,
-			IdempotencyLevel: connect.IdempotencyNoSideEffects,
-		}
-	})
-	machineCredentialServiceRevokeWorkspaceCredentialSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_memoh_workspace_v1_workspace_proto.Services().ByName("MachineCredentialService").Methods().ByName("RevokeWorkspaceCredential"),
-			Procedure:  MachineCredentialServiceRevokeWorkspaceCredentialProcedure,
-		}
-	})
-)
-
-// MachineCredentialServiceClient is a client for the memoh.workspace.v1.MachineCredentialService
-// service.
-type MachineCredentialServiceClient interface {
-	// IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
-	IssueWorkspaceCredential(context.Context, *v1.IssueWorkspaceCredentialRequest) (*v1.IssueWorkspaceCredentialResponse, error)
-	// GetWorkspaceCredential returns the active credential of a Workspace.
-	GetWorkspaceCredential(context.Context, *v1.GetWorkspaceCredentialRequest) (*v1.GetWorkspaceCredentialResponse, error)
-	// RevokeWorkspaceCredential disables the credential and requests termination.
-	// An offline process may still run after this request succeeds.
-	RevokeWorkspaceCredential(context.Context, *v1.RevokeWorkspaceCredentialRequest) (*v1.RevokeWorkspaceCredentialResponse, error)
-}
-
-// NewMachineCredentialServiceClient constructs a client for the
-// memoh.workspace.v1.MachineCredentialService service. Multiple service clients may share a single
-// connect.Client.
-func NewMachineCredentialServiceClient(client *connect.Client) MachineCredentialServiceClient {
-	return &machineCredentialServiceClient{client: client}
-}
-
-// MachineCredentialServiceHandler is an implementation of the
-// memoh.workspace.v1.MachineCredentialService service.
-type MachineCredentialServiceHandler interface {
-	// IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
-	IssueWorkspaceCredential(context.Context, *v1.IssueWorkspaceCredentialRequest) (*v1.IssueWorkspaceCredentialResponse, error)
-	// GetWorkspaceCredential returns the active credential of a Workspace.
-	GetWorkspaceCredential(context.Context, *v1.GetWorkspaceCredentialRequest) (*v1.GetWorkspaceCredentialResponse, error)
-	// RevokeWorkspaceCredential disables the credential and requests termination.
-	// An offline process may still run after this request succeeds.
-	RevokeWorkspaceCredential(context.Context, *v1.RevokeWorkspaceCredentialRequest) (*v1.RevokeWorkspaceCredentialResponse, error)
-}
-
-// RegisterMachineCredentialServiceHandler registers svc as the
-// memoh.workspace.v1.MachineCredentialService implementation on server.
-func RegisterMachineCredentialServiceHandler(server *connect.Server, svc MachineCredentialServiceHandler) {
-	adapter := machineCredentialServiceHandler{svc: svc}
-	server.Register(
-		connect.Method{Spec: machineCredentialServiceIssueWorkspaceCredentialSpec(), Handler: adapter.issueWorkspaceCredential},
-		connect.Method{Spec: machineCredentialServiceGetWorkspaceCredentialSpec(), Handler: adapter.getWorkspaceCredential},
-		connect.Method{Spec: machineCredentialServiceRevokeWorkspaceCredentialSpec(), Handler: adapter.revokeWorkspaceCredential},
-	)
-}
-
-// UnimplementedMachineCredentialServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedMachineCredentialServiceHandler struct{}
-
-func (UnimplementedMachineCredentialServiceHandler) IssueWorkspaceCredential(context.Context, *v1.IssueWorkspaceCredentialRequest) (*v1.IssueWorkspaceCredentialResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential is not implemented")
-}
-
-func (UnimplementedMachineCredentialServiceHandler) GetWorkspaceCredential(context.Context, *v1.GetWorkspaceCredentialRequest) (*v1.GetWorkspaceCredentialResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential is not implemented")
-}
-
-func (UnimplementedMachineCredentialServiceHandler) RevokeWorkspaceCredential(context.Context, *v1.RevokeWorkspaceCredentialRequest) (*v1.RevokeWorkspaceCredentialResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential is not implemented")
-}
-
-type machineCredentialServiceClient struct {
-	client *connect.Client
-}
-
-func (c *machineCredentialServiceClient) IssueWorkspaceCredential(ctx context.Context, req *v1.IssueWorkspaceCredentialRequest) (*v1.IssueWorkspaceCredentialResponse, error) {
-	var res v1.IssueWorkspaceCredentialResponse
-	if err := c.client.CallUnary(ctx, machineCredentialServiceIssueWorkspaceCredentialSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *machineCredentialServiceClient) GetWorkspaceCredential(ctx context.Context, req *v1.GetWorkspaceCredentialRequest) (*v1.GetWorkspaceCredentialResponse, error) {
-	var res v1.GetWorkspaceCredentialResponse
-	if err := c.client.CallUnary(ctx, machineCredentialServiceGetWorkspaceCredentialSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *machineCredentialServiceClient) RevokeWorkspaceCredential(ctx context.Context, req *v1.RevokeWorkspaceCredentialRequest) (*v1.RevokeWorkspaceCredentialResponse, error) {
-	var res v1.RevokeWorkspaceCredentialResponse
-	if err := c.client.CallUnary(ctx, machineCredentialServiceRevokeWorkspaceCredentialSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-type machineCredentialServiceHandler struct {
-	svc MachineCredentialServiceHandler
-}
-
-func (h machineCredentialServiceHandler) issueWorkspaceCredential(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.IssueWorkspaceCredentialRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.IssueWorkspaceCredential(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h machineCredentialServiceHandler) getWorkspaceCredential(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.GetWorkspaceCredentialRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.GetWorkspaceCredential(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h machineCredentialServiceHandler) revokeWorkspaceCredential(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.RevokeWorkspaceCredentialRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.RevokeWorkspaceCredential(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -64,7 +64,7 @@ Only the first chat input can specify `workspaceId` and an optional `workingDire
 
 ### Workspace terminals
 
-Use `WorkspaceService` for registrations and `MachineCredentialService` for user machine credentials.
+Use `WorkspaceService` for registrations, `WorkspacePairingService` for one-time enrollment, and `WorkspaceNativeBindingService` for native session bindings.
 All active team members share the team's workspaces. Workspace requests require `workspace:use`. A token or API key must also include this scope for methods that accept it.
 
 Check `workspace.lifecycle` and `workspace.environment?.availability` separately. You can select any registered workspace for chat, even when it is offline.
@@ -95,7 +95,7 @@ Each `SpawnProcessRequest` runs a single `script`. By default it gets separate s
 
 Read output with `ReadOutput` using `byteOffset` and `maxBytes`. `ReadOutputResponse.byteOffset` reports the actual starting offset of `data`; a value greater than the requested `byteOffset` indicates a gap and must not be treated as contiguous output. All streams share this offset in arrival order. `segments` split `data` into runs with a `stream` (`OutputStream.STDOUT`, `STDERR` or `TERMINAL` for PTY output) and a `length`; the lengths sum to the size of `data`. Copy each run to its stream and continue from `nextByteOffset`.
 
-`ToolService.Run` (`POST /memoh.workspace.v1.ToolService/Run`) is a restricted connector and combined-host endpoint invoked directly by running terminals with `Bearer wt_<rawURLBase64>`. Disable redirects and automatic retries. Ordinary customer credentials and workspace machine credentials must never hold `workspace:tool`.
+`ToolService.Run` (`POST /memoh.workspace.v1.ToolService/Run`) is a restricted connector and combined-host endpoint invoked directly by running terminals with `Bearer wt_<rawURLBase64>`. Disable redirects and automatic retries. Ordinary customer credentials and workspace native bindings must never hold `workspace:tool`.
 
 ## Subpath Entrypoints by Plane
 

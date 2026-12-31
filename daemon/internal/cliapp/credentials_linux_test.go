@@ -39,27 +39,19 @@ func TestLinuxRejectsExposedPairingBeforeExchangeAndOnRestart(t *testing.T) {
 	if err = os.MkdirAll(filepath.Join(project, "memoh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	target, err := vault.NewTarget(server, testWorkspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := machineCredential(t)
-	if err = target.Store(t.Context(), token); err != nil {
-		t.Fatal(err)
-	}
 	if err = local.write(registration{Server: server, Connector: server, Workspace: testWorkspace, Workdir: separate}); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--server", server, "--workspace", testWorkspace, "--state-dir", t.TempDir(), "--file-root", project}
 	cfg, err := savedConfig(t.Context(), args, io.Discard)
-	if clikit.ExitCode(err) != clikit.ExitConfig || cfg.token != "" {
+	if clikit.ExitCode(err) != clikit.ExitConfig || cfg.workspaceID != "" {
 		t.Fatal("accepted a file root containing the saved credential")
 	}
-	if omittedCfg, omitErr := savedConfig(t.Context(), args[:len(args)-2], io.Discard); clikit.ExitCode(omitErr) != clikit.ExitConfig || omittedCfg.token != "" {
+	if omittedCfg, omitErr := savedConfig(t.Context(), args[:len(args)-2], io.Discard); clikit.ExitCode(omitErr) != clikit.ExitConfig || omittedCfg.workspaceID != "" {
 		t.Fatal("accepted savedConfig without --file-root")
 	}
 	args[len(args)-1] = separate
-	if cfg, err = savedConfig(t.Context(), args, io.Discard); err != nil || cfg.token != token {
+	if cfg, err = savedConfig(t.Context(), args, io.Discard); err != nil || cfg.workspaceID != testWorkspace {
 		t.Fatal("could not resume with a separate project", err)
 	}
 }
@@ -99,14 +91,6 @@ func TestLinuxAllowsHomeWithExcludedCredentials(t *testing.T) {
 		t.Fatalf("prepare paired root %q, want %q", root, home)
 	}
 
-	target, err := vault.NewTarget(server, testWorkspace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	token := machineCredential(t)
-	if err = target.Store(t.Context(), token); err != nil {
-		t.Fatal(err)
-	}
 	if err = local.write(registration{Server: server, Connector: server, Workspace: testWorkspace, Workdir: home}); err != nil {
 		t.Fatal(err)
 	}
@@ -114,8 +98,8 @@ func TestLinuxAllowsHomeWithExcludedCredentials(t *testing.T) {
 	stateDir := filepath.Join(serviceDir, testWorkspace)
 	args := []string{"--server", server, "--workspace", testWorkspace, "--state-dir", stateDir, "--workdir", home, "--file-root", home}
 	cfg, err := savedConfig(t.Context(), args, io.Discard)
-	if err != nil || cfg.token != token {
-		t.Fatalf("savedConfig rejected home workdir/file-root: err=%v tokenMatch=%t", err, cfg.token == token)
+	if err != nil || cfg.workspaceID != testWorkspace {
+		t.Fatalf("savedConfig rejected home workdir/file-root: err=%v cfg=%+v", err, cfg)
 	}
 
 	credSub := filepath.Join(credDir, "nested")
@@ -125,7 +109,7 @@ func TestLinuxAllowsHomeWithExcludedCredentials(t *testing.T) {
 	for _, badRoot := range []string{credDir, credSub} {
 		args[len(args)-1] = badRoot
 		rejected, rejErr := savedConfig(t.Context(), args, io.Discard)
-		if clikit.ExitCode(rejErr) != clikit.ExitConfig || rejected.token != "" || strings.Contains(rejErr.Error(), token) {
+		if clikit.ExitCode(rejErr) != clikit.ExitConfig || rejected.workspaceID != "" {
 			t.Fatalf("savedConfig accepted credential file root %q: err=%v", badRoot, rejErr)
 		}
 	}

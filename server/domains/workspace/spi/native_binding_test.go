@@ -22,6 +22,14 @@ type stubNativeSessionVerifier struct {
 	state wsspi.NativeSessionState
 }
 
+func (s *stubNativeBindingRevoker) RevokeMemberBindingsTx(context.Context, db.Tx, iampub.TenantID, iampub.UserID, bool) ([]wsspi.RevokedNativeBinding, error) {
+	return []wsspi.RevokedNativeBinding{s.revoked}, nil
+}
+
+func (s *stubNativeSessionVerifier) ListNativeSessionAuthSnapshots(context.Context, db.Reader, iampub.TenantID, []iampub.SessionID, time.Time) (map[iampub.SessionID]wsspi.NativeSessionState, error) {
+	return map[iampub.SessionID]wsspi.NativeSessionState{s.state.SessionID: s.state}, nil
+}
+
 func (s *stubNativeBindingRevoker) RevokeNativeBindingTx(
 	_ context.Context,
 	_ db.Tx,

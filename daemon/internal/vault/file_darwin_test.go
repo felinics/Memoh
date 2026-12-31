@@ -9,8 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 func TestDarwinDirectoryResolutionAndIsolation(t *testing.T) {
@@ -48,8 +46,8 @@ func TestDarwinDirectoryResolutionAndIsolation(t *testing.T) {
 			if dir != "" || !errors.Is(dirErr, ErrUnavailable) {
 				t.Fatalf("FileDirectory() = %q, %v; want ErrUnavailable", dir, dirErr)
 			}
-			if checkErr := CheckAvailable(t.Context()); !errors.Is(checkErr, ErrUnavailable) {
-				t.Fatalf("CheckAvailable() = %v; want ErrUnavailable", checkErr)
+			if _, purgeErr := PurgeLegacyTarget(t.Context(), "https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"); !errors.Is(purgeErr, ErrUnavailable) {
+				t.Fatalf("PurgeLegacyTarget() = %v; want ErrUnavailable", purgeErr)
 			}
 		})
 	}
@@ -64,60 +62,18 @@ func TestDarwinDirectoryResolutionAndIsolation(t *testing.T) {
 			t.Fatal(linkErr)
 		}
 		t.Setenv("HOME", alias)
-		if checkErr := CheckAvailable(t.Context()); !errors.Is(checkErr, ErrUnavailable) {
-			t.Fatalf("CheckAvailable() on symlink HOME = %v; want ErrUnavailable", checkErr)
-		}
-		target, targetErr := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-		if targetErr != nil {
-			t.Fatal(targetErr)
-		}
-		if storeErr := target.Store(t.Context(), pairingToken(t)); !errors.Is(storeErr, ErrUnavailable) {
-			t.Fatalf("Store() on symlink HOME = %v; want ErrUnavailable", storeErr)
+		if res, purgeErr := PurgeLegacyTarget(t.Context(), "https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"); res.Removed || !errors.Is(purgeErr, ErrUnavailable) {
+			t.Fatalf("PurgeLegacyTarget() on symlink HOME = (%+v, %v); want (false, ErrUnavailable)", res, purgeErr)
 		}
 	})
 }
 
-func TestDarwinExclusivePublishAndTargetReopen(t *testing.T) {
-	dir := fileState(t)
-	ctx := t.Context()
-	first, err := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := NewTarget("https://other.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstToken := pairingToken(t)
-	secondToken := pairingToken(t)
-	if err = first.Store(ctx, firstToken); err != nil {
-		t.Fatal(err)
-	}
-	if err = first.Store(ctx, secondToken); !errors.Is(err, ErrExists) {
-		t.Fatalf("duplicate Store() = %v; want ErrExists", err)
-	}
-	if _, err = second.Load(ctx); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("unpaired target Load() = %v; want ErrNotFound", err)
-	}
-	if err = second.Store(ctx, secondToken); err != nil {
-		t.Fatal(err)
-	}
-	gotFirst, err := first.Load(ctx)
-	if err != nil || gotFirst != firstToken {
-		t.Fatalf("first Load() = %v", err)
-	}
-	gotSecond, err := second.Load(ctx)
-	if err != nil || gotSecond != secondToken {
-		t.Fatalf("second Load() = %v", err)
-	}
-	names, err := os.ReadDir(dir)
-	if err != nil || len(names) != 2 {
-		t.Fatalf("unexpected entries in %s: %v", dir, err)
-	}
-}
-
 func TestDarwinACLEnforcement(t *testing.T) {
-	token, _, _, err := crypto.GenerateStructuredToken("mc_wk_test", 0)
+	const (
+		origin    = "https://connector.example"
+		workspace = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
+	)
+	key, err := legacyTargetKey(origin, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,27 +81,21 @@ func TestDarwinACLEnforcement(t *testing.T) {
 	t.Run("deny-only-ancestor-allowed", func(t *testing.T) {
 		dir := fileState(t)
 		parent := filepath.Dir(dir)
-		if e := os.MkdirAll(parent, 0o700); e != nil {
+		if e := os.MkdirAll(dir, PrivateDirMode); e != nil {
+			t.Fatal(e)
+		}
+		targetPath := filepath.Join(dir, key)
+		if e := os.WriteFile(targetPath, []byte("legacy-entry"), PrivateFileMode); e != nil {
 			t.Fatal(e)
 		}
 		setVaultTestACL(t, parent, "group:everyone deny delete")
 		ctx := t.Context()
-		if e := CheckAvailable(ctx); e != nil {
-			t.Fatalf("CheckAvailable() rejected deny-only ancestor ACL: %v", e)
+		res, e := PurgeLegacyTarget(ctx, origin, workspace)
+		if e != nil || !res.Removed {
+			t.Fatalf("PurgeLegacyTarget() rejected deny-only ancestor ACL: (%+v, %v)", res, e)
 		}
-		target, e := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = target.Store(ctx, token); e != nil {
-			t.Fatalf("Store() rejected deny-only ancestor ACL: %v", e)
-		}
-		got, e := target.Load(ctx)
-		if e != nil || got != token {
-			t.Fatalf("Load() rejected deny-only ancestor ACL: %v", e)
-		}
-		if e = target.Remove(ctx); e != nil {
-			t.Fatalf("Remove() rejected deny-only ancestor ACL: %v", e)
+		if _, statErr := os.Lstat(targetPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("target remained after purge: %v", statErr)
 		}
 	})
 
@@ -163,15 +113,13 @@ func TestDarwinACLEnforcement(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := fileState(t)
-			ctx := t.Context()
-			target, e := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
-			if e != nil {
+			if e := os.MkdirAll(dir, PrivateDirMode); e != nil {
 				t.Fatal(e)
 			}
-			if e = target.Store(ctx, token); e != nil {
+			path := filepath.Join(dir, key)
+			if e := os.WriteFile(path, []byte("legacy-entry"), PrivateFileMode); e != nil {
 				t.Fatal(e)
 			}
-			path := filepath.Join(dir, target.key)
 			aclPath := path
 			switch tc.target {
 			case "parent":
@@ -187,21 +135,7 @@ func TestDarwinACLEnforcement(t *testing.T) {
 			if st.Mode() != tc.mode {
 				t.Fatalf("expected mode %v with ACL attached, got %v", tc.mode, st.Mode())
 			}
-			assertRejectedSlot(t, target.key, path, ErrUnavailable)
-			if tc.target != "file" {
-				if checkErr := CheckAvailable(ctx); !errors.Is(checkErr, ErrUnavailable) {
-					t.Fatalf("CheckAvailable() = %v; want ErrUnavailable", checkErr)
-				}
-				if storeErr := target.Store(ctx, token); !errors.Is(storeErr, ErrUnavailable) {
-					t.Fatalf("Store() = %v; want ErrUnavailable", storeErr)
-				}
-			}
-			if inv, inspectErr := Inspect(ctx); !errors.Is(inspectErr, ErrUnavailable) || inv.Count() != 0 {
-				t.Fatalf("Inspect() with ACL = (%d, %v); want (0, ErrUnavailable)", inv.Count(), inspectErr)
-			}
-			if removeErr := target.RemoveIfUnchanged(ctx, Version{fingerprint: "posix:v1:0:0:0:0:0"}); !errors.Is(removeErr, ErrUnavailable) {
-				t.Fatalf("RemoveIfUnchanged() with ACL = %v; want ErrUnavailable", removeErr)
-			}
+			assertRejectedPurge(t, origin, workspace, path, ErrUnavailable)
 		})
 	}
 }

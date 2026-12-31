@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -60,32 +61,34 @@ type LinkTicket struct {
 
 // Config configures an ownerauth Service instance.
 type Config struct {
-	ServiceDir             string
-	Remote                 RemoteClient
-	DefaultServer          string
-	DefaultClientName      string
-	PreRefreshWindow       time.Duration
-	Clock                  func() time.Time
-	Logger                 *slog.Logger
-	LocalWorkspaceProvider func() *owneripc.LocalWorkspaceInfo
-	OnLogout               func(context.Context, LogoutEvent)
-	OnRevoked              func(context.Context, RevokedEvent)
-	OnBindLink             func(context.Context, LinkBinding) error
+	ServiceDir              string
+	Remote                  RemoteClient
+	DefaultServer           string
+	DefaultClientName       string
+	PreRefreshWindow        time.Duration
+	Clock                   func() time.Time
+	Logger                  *slog.Logger
+	LocalWorkspaceProvider  func() *owneripc.LocalWorkspaceInfo
+	WorkspaceStatusProvider func(context.Context) (owneripc.WorkspaceStatusResponse, error)
+	OnLogout                func(context.Context, LogoutEvent)
+	OnRevoked               func(context.Context, RevokedEvent)
+	OnBindLink              func(context.Context, LinkBinding) error
 }
 
 // Service implements the unified single-host daemon owner auth state machine
 // and satisfies owneripc.Handler.
 type Service struct {
-	root                   *os.Root
-	ownerDir               string
-	remote                 RemoteClient
-	defaultServer          string
-	defaultClientName      string
-	preRefreshWindow       time.Duration
-	clock                  func() time.Time
-	logger                 *slog.Logger
-	localWorkspaceProvider func() *owneripc.LocalWorkspaceInfo
-	onBindLink             func(context.Context, LinkBinding) error
+	root                    *os.Root
+	ownerDir                string
+	remote                  RemoteClient
+	defaultServer           string
+	defaultClientName       string
+	preRefreshWindow        time.Duration
+	clock                   func() time.Time
+	logger                  *slog.Logger
+	localWorkspaceProvider  func() *owneripc.LocalWorkspaceInfo
+	workspaceStatusProvider func(context.Context) (owneripc.WorkspaceStatusResponse, error)
+	onBindLink              func(context.Context, LinkBinding) error
 
 	lifecycleCtx    context.Context
 	lifecycleCancel context.CancelFunc
@@ -104,6 +107,7 @@ type Service struct {
 	logoutHooks      []func(context.Context, LogoutEvent)
 	revokedHooks     []func(context.Context, RevokedEvent)
 	linkBindingHooks []func(context.Context, LinkBinding)
+	linkClearedHooks []func(context.Context, LinkBinding)
 }
 
 type logoutPlan struct {
@@ -207,6 +211,17 @@ func (s *Service) AddLinkBindingHook(fn func(context.Context, LinkBinding)) {
 	s.linkBindingHooks = append(s.linkBindingHooks, fn)
 }
 
+// AddLinkBindingClearedHook registers a callback invoked after an invalidated
+// single workspace link binding is cleared while preserving the active root grant.
+func (s *Service) AddLinkBindingClearedHook(fn func(context.Context, LinkBinding)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.linkClearedHooks = append(s.linkClearedHooks, fn)
+}
+
 // LinkMigrated reports whether this host's workspace link has been explicitly
 // migrated to native owner-session authorization.
 func (s *Service) LinkMigrated() bool {
@@ -223,6 +238,37 @@ func (s *Service) Mode() owneripc.Mode {
 		return owneripc.ModeActive
 	}
 	return s.mode
+}
+
+// WorkspaceStatus reports the local workspace registration, native binding, and
+// in-memory link readiness snapshot.
+func (s *Service) WorkspaceStatus(ctx context.Context) (owneripc.WorkspaceStatusResponse, error) {
+	if s.workspaceStatusProvider != nil {
+		return s.workspaceStatusProvider(ctx)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return owneripc.WorkspaceStatusResponse{}, owneripc.ErrDaemonUnavailable
+	}
+	rev := int64(math.MaxInt64)
+	if s.revision <= math.MaxInt64 {
+		rev = int64(s.revision)
+	}
+	resp := owneripc.WorkspaceStatusResponse{
+		RegistrationState: owneripc.RegistrationStateNone,
+		LinkState:         owneripc.LinkStateStandby,
+		SessionID:         s.state.SessionID,
+		Revision:          rev,
+	}
+	if s.mode == owneripc.ModeActive && s.state.LinkBinding != nil {
+		resp.WorkspaceID = s.state.LinkBinding.WorkspaceID
+		resp.ServerOrigin = s.state.LinkBinding.APIBase
+		resp.ConnectorOrigin = s.state.LinkBinding.ConnectorBase
+		resp.CredentialID = s.state.LinkBinding.CredentialID
+		resp.LinkTenantID = s.state.LinkBinding.LinkTenantID
+	}
+	return resp, nil
 }
 
 // Status returns sanitized owner auth status, optionally blocking until the
@@ -565,24 +611,25 @@ func newServiceInstance(cfg Config, root *os.Root, ownerDir, defaultServer strin
 	}
 	lctx, lcancel := context.WithCancel(context.Background())
 	svc := &Service{
-		root:                   root,
-		ownerDir:               ownerDir,
-		remote:                 cfg.Remote,
-		defaultServer:          defaultServer,
-		defaultClientName:      clientName,
-		preRefreshWindow:       preRefresh,
-		clock:                  clock,
-		logger:                 logger,
-		localWorkspaceProvider: cfg.LocalWorkspaceProvider,
-		onBindLink:             cfg.OnBindLink,
-		lifecycleCtx:           lctx,
-		lifecycleCancel:        lcancel,
-		mode:                   st.Mode,
-		revision:               st.Revision,
-		state:                  st,
-		tickets:                make(map[ticketCacheKey]cachedTicket),
-		inflight:               make(map[ticketCacheKey]*ticketFlight),
-		revCh:                  make(chan struct{}),
+		root:                    root,
+		ownerDir:                ownerDir,
+		remote:                  cfg.Remote,
+		defaultServer:           defaultServer,
+		defaultClientName:       clientName,
+		preRefreshWindow:        preRefresh,
+		clock:                   clock,
+		logger:                  logger,
+		localWorkspaceProvider:  cfg.LocalWorkspaceProvider,
+		workspaceStatusProvider: cfg.WorkspaceStatusProvider,
+		onBindLink:              cfg.OnBindLink,
+		lifecycleCtx:            lctx,
+		lifecycleCancel:         lcancel,
+		mode:                    st.Mode,
+		revision:                st.Revision,
+		state:                   st,
+		tickets:                 make(map[ticketCacheKey]cachedTicket),
+		inflight:                make(map[ticketCacheKey]*ticketFlight),
+		revCh:                   make(chan struct{}),
 	}
 	if cfg.OnLogout != nil {
 		svc.logoutHooks = append(svc.logoutHooks, cfg.OnLogout)

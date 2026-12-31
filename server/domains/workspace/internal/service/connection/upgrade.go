@@ -2,7 +2,6 @@ package connection
 
 import (
 	"context"
-	"errors"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
@@ -32,30 +31,19 @@ func (s *Service) CheckMachineUpgrade(ctx context.Context, in AllocateInput) err
 	})
 }
 
-// lockMachine locks the registration before the credential so handshakes follow
-// the same lock order as deletion and revocation. Disabled workspaces stay
-// connectable so daemons can report outcomes for existing terminals.
+// lockMachine requires an authorized binding for the claimed workspace before
+// either allocating an epoch or checking an outdated handshake.
 func (s *Service) lockMachine(ctx context.Context, tx db.Tx, in AllocateInput) (store.AllocateDaemonInput, error) {
 	instance, err := in.machineInstance()
 	if err != nil {
-		return store.AllocateDaemonInput{}, err
-	}
-	bound, err := s.Store.CredentialWorkspace(ctx, tx, in.TenantID, in.CredentialID)
-	if err != nil {
-		if ae, ok := errors.AsType[*apperr.Error](err); ok && ae.Code == public.CodeNotFound {
-			return store.AllocateDaemonInput{}, public.ErrCredentialRevoked()
-		}
-		return store.AllocateDaemonInput{}, err
-	}
-	if _, err = s.Store.LockRegistration(ctx, tx, in.TenantID, bound); err != nil {
 		return store.AllocateDaemonInput{}, err
 	}
 	locked, err := LockDaemon(ctx, tx, s.Base, in.TenantID, in.CredentialID)
 	if err != nil {
 		return store.AllocateDaemonInput{}, err
 	}
-	if err = in.checkBinding(bound, locked); err != nil {
-		return store.AllocateDaemonInput{}, err
+	if locked != in.WorkspaceID {
+		return store.AllocateDaemonInput{}, apperr.New(apperr.KindPermissionDenied, public.CodeWorkspaceMismatch, "connection is not bound to this Workspace")
 	}
 	return instance, nil
 }
@@ -69,11 +57,4 @@ func (in AllocateInput) machineInstance() (store.AllocateDaemonInput, error) {
 		return store.AllocateDaemonInput{}, err
 	}
 	return store.AllocateDaemonInput{TenantID: in.TenantID, WorkspaceID: in.WorkspaceID, InstanceID: id}, nil
-}
-
-func (in AllocateInput) checkBinding(bound, locked public.WorkspaceID) error {
-	if locked != bound || locked != in.WorkspaceID {
-		return apperr.New(apperr.KindPermissionDenied, public.CodeWorkspaceMismatch, "connection is not bound to this Workspace")
-	}
-	return nil
 }

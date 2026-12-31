@@ -25,7 +25,7 @@ func TestDaemonBootAllocationIsStablePerInstanceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.registerWorkspace(t, tenantID)
-	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
+	allocator := connection.New(f.svc.processService.Base, f.events)
 	allocate := func(instanceID string) (connection.Assignment, error) {
 		return allocator.Allocate(ctx, connection.AllocateInput{TenantID: tenantID, CredentialID: w.credentialID, WorkspaceID: w.ID, InstanceID: instanceID})
 	}
@@ -101,13 +101,18 @@ func TestAllocateAndUpgradeFollowRegistrationCredentialRuntimeLockOrder(t *testi
 		t.Fatal(err)
 	}
 	t.Cleanup(rawPool.Close)
-	svc := connection.New(shared.New(shared.Deps{Members: p.tenants, TenantTx: db.NewPool(rawPool), Store: p.store}), p.events)
+	snapshots, err := pgxpool.NewWithConfig(ctx, orderCfg.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(snapshots.Close)
+	svc := connection.New(shared.New(shared.Deps{Members: p.tenants, TenantTx: db.NewPool(rawPool), Store: p.store, NativeSessions: &sessionReader{pool: db.NewPool(snapshots)}}), p.events)
 
 	in := connection.AllocateInput{TenantID: p.tenantID, CredentialID: p.credentialID, WorkspaceID: p.ID, InstanceID: "first"}
 	if _, err = svc.Allocate(ctx, in); err != nil {
 		t.Fatalf("Allocate(active): %v", err)
 	}
-	wantPrefix := []string{"GetCredential", "LockRegistration", "ShareLockCredential", "EnsureWorkspaceRuntime", "LockWorkspaceRuntime"}
+	wantPrefix := []string{"GetCredential", "LockRegistration", "ShareLockCredential", "ListNativeSessionAuthSnapshots", "EnsureWorkspaceRuntime", "LockWorkspaceRuntime"}
 	if len(order.names) < len(wantPrefix) || !slices.Equal(order.names[:len(wantPrefix)], wantPrefix) {
 		t.Fatalf("Allocate query order = %v, want prefix %v", order.names, wantPrefix)
 	}
@@ -116,21 +121,24 @@ func TestAllocateAndUpgradeFollowRegistrationCredentialRuntimeLockOrder(t *testi
 	if err = svc.CheckMachineUpgrade(ctx, in); err != nil {
 		t.Fatalf("CheckMachineUpgrade(active): %v", err)
 	}
-	wantUpgradePrefix := []string{"GetCredential", "LockRegistration", "ShareLockCredential", "ShareLockCurrentInstance"}
+	wantUpgradePrefix := []string{"GetCredential", "LockRegistration", "ShareLockCredential", "ListNativeSessionAuthSnapshots", "ShareLockCurrentInstance"}
 	if len(order.names) < len(wantUpgradePrefix) || !slices.Equal(order.names[:len(wantUpgradePrefix)], wantUpgradePrefix) {
 		t.Fatalf("CheckMachineUpgrade query order = %v, want prefix %v", order.names, wantUpgradePrefix)
 	}
 
-	// Disabled registrations stay connectable for outcome reporting and kill delivery.
+	// A paused registration retains its binding but cannot authorize a new handshake.
 	manager := tenantMember(ctx, p.tenantID)
 	if _, err = p.svc.ChangeWorkspace(manager, p.ID, domain.Disable, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = svc.Allocate(ctx, in); err != nil {
-		t.Fatalf("Allocate(disabled) failed: %v", err)
+	_, err = svc.Allocate(ctx, in)
+	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
+	_ = apperrtest.RequireCode(t, svc.CheckMachineUpgrade(ctx, in), public.CodeCredentialRevoked)
+	if _, err = p.svc.ChangeWorkspace(manager, p.ID, domain.Enable, ""); err != nil {
+		t.Fatal(err)
 	}
 	if err = svc.CheckMachineUpgrade(ctx, in); err != nil {
-		t.Fatalf("CheckMachineUpgrade(disabled) failed: %v", err)
+		t.Fatal(err)
 	}
 
 	// Concurrent revocation holding the registration lock forces Allocate to wait and observe revocation.

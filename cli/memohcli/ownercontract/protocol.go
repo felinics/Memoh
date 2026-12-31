@@ -16,6 +16,8 @@ const (
 
 	// PathLinkBinding is the bounded local workspace link-binding endpoint.
 	PathLinkBinding = "/v1/link-binding"
+	// PathWorkspaceStatus is the bounded read-only local workspace and link status endpoint.
+	PathWorkspaceStatus = "/v1/workspace-status"
 
 	// RuntimeDirName is the private runtime subdirectory under the daemon service directory.
 	RuntimeDirName = "runtime"
@@ -55,6 +57,28 @@ const (
 	RemoteRevocationUnconfirmed RemoteRevocation = "unconfirmed"
 	// RemoteRevocationNotApplicable reports that no remote session required revocation.
 	RemoteRevocationNotApplicable RemoteRevocation = "not_applicable"
+
+	// RegistrationStateNone reports no local workspace registration or pending enrollment.
+	RegistrationStateNone = "none"
+	// RegistrationStateRegistered reports a valid local workspace registration.
+	RegistrationStateRegistered = "registered"
+	// RegistrationStatePendingEnrollment reports an unconfirmed enrollment or replacement attempt.
+	RegistrationStatePendingEnrollment = "pending_enrollment"
+	// RegistrationStateLegacyNoFiles reports an unsupported legacy no-files registration.
+	RegistrationStateLegacyNoFiles = "legacy_no_files"
+
+	// LinkStateStandby reports that the daemon is running locally without an active link connection.
+	LinkStateStandby = "standby"
+	// LinkStateConnecting reports that the daemon is establishing a native link connection.
+	LinkStateConnecting = "connecting"
+	// LinkStateConnected reports that the link transport is connected and awaiting initial readiness ACK.
+	LinkStateConnected = "connected"
+	// LinkStateReady reports that the active link generation has received its initial heartbeat ACK.
+	LinkStateReady = "ready"
+	// LinkStateReconnecting reports that the daemon is reconnecting the link after a disconnect.
+	LinkStateReconnecting = "reconnecting"
+	// LinkStateStopped reports that the link runner is stopped.
+	LinkStateStopped = "stopped"
 )
 
 // LoginAction selects the login lifecycle operation.
@@ -170,6 +194,32 @@ type StatusResponse struct {
 	LocalWorkspace    *LocalWorkspaceInfo `json:"local_workspace,omitempty"`
 }
 
+// WorkspaceStatusResponse is the read-only response DTO for GET /v1/workspace-status.
+// Ready reflects only the current in-memory link generation after receiving its
+// initial heartbeat ACK and must be cleared immediately on disconnect, reload, or logout.
+type WorkspaceStatusResponse struct {
+	WorkspaceID          string `json:"workspace_id,omitempty"`
+	TenantID             string `json:"tenant_id,omitempty"`
+	OwnerScope           string `json:"owner_scope,omitempty"`
+	ServerOrigin         string `json:"server_origin,omitempty"`
+	ConnectorOrigin      string `json:"connector_origin,omitempty"`
+	RegistrationState    string `json:"registration_state"`
+	Bound                bool   `json:"bound"`
+	CredentialID         string `json:"credential_id,omitempty"`
+	LinkTenantID         string `json:"link_tenant_id,omitempty"`
+	LinkState            string `json:"link_state"`
+	ConnectionGeneration int64  `json:"connection_generation"`
+	Ready                bool   `json:"ready"`
+	SessionID            string `json:"session_id,omitempty"`
+	Revision             int64  `json:"revision"`
+	// PendingReplace* carry non-secret CAS identifiers for an unmigrated previous
+	// workspace binding on the same server/session after setup replacement so
+	// subsequent bind-session or login --bind-workspace can confirm and migrate it.
+	PendingReplaceWorkspaceID  string `json:"pending_replace_workspace_id,omitempty"`
+	PendingReplaceCredentialID string `json:"pending_replace_credential_id,omitempty"`
+	PendingReplaceLinkTenantID string `json:"pending_replace_link_tenant_id,omitempty"`
+}
+
 // LinkBindingRequest is the request DTO for binding the daemon's local workspace link.
 type LinkBindingRequest struct {
 	WorkspaceID      string `json:"workspace_id"`
@@ -177,6 +227,8 @@ type LinkBindingRequest struct {
 	APIBase          string `json:"api_base"`
 	ConnectorBase    string `json:"connector_base"`
 	ExpectedRevision uint64 `json:"expected_revision"`
+	LinkTenantID     string `json:"link_tenant_id,omitempty"`
+	ForceVerify      bool   `json:"force_verify,omitzero"`
 }
 
 // LinkBindingResponse is the response DTO for binding the daemon's local workspace link.

@@ -19,6 +19,7 @@ import (
 	iam "github.com/felinics/memoh/v2/server/domains/iam/public"
 	ws "github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/e2e/harness"
+	"github.com/felinics/memoh/v2/server/e2e/harness/workspacedevice"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
@@ -219,8 +220,7 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 	asMember := func() context.Context { return harness.BrowserTenantContext(t.Context(), b, tenant) }
 	ar, br := rpckit.NewClient(a.Client, app.Public.URL), rpckit.NewClient(b.Client, app.Public.URL)
 	other, member := workspacev1connect.NewWorkspaceServiceClient(ar), workspacev1connect.NewWorkspaceServiceClient(br)
-	adminCredentials := workspacev1connect.NewMachineCredentialServiceClient(ar)
-	credentials := workspacev1connect.NewMachineCredentialServiceClient(br)
+	adminBindings := workspacev1connect.NewWorkspaceNativeBindingServiceClient(ar)
 	promoted, err := a.UpdateTenantMemberRole(asAdmin(), &iamv1.UpdateTenantMemberRoleRequest{UserId: uid.String(), Role: string(iam.RoleAdmin)})
 	harness.Must(t, promoted, err)
 	created, err := member.RegisterMachine(asMember(), &pb.RegisterMachineRequest{Name: "device", OwnerScope: pb.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT})
@@ -231,13 +231,9 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 	if !proto.Equal(harness.Must(t, detail, err).GetWorkspace(), item) {
 		t.Fatal("members saw different registrations")
 	}
-	issue := &pb.IssueWorkspaceCredentialRequest{WorkspaceId: id}
-	issued, err := credentials.IssueWorkspaceCredential(asMember(), issue)
-	harness.Must(t, issued, err)
 	second, err := other.RegisterMachine(asAdmin(), &pb.RegisterMachineRequest{Name: "other"})
 	secondID := harness.Must(t, second, err).GetWorkspace().GetId()
-	kept, err := adminCredentials.IssueWorkspaceCredential(asAdmin(), &pb.IssueWorkspaceCredentialRequest{WorkspaceId: secondID})
-	harness.Must(t, kept, err)
+	kept, _ := workspacedevice.LinkTicket(t, a, tenant, secondID)
 	page, err := other.ListWorkspaces(asAdmin(), &pb.ListWorkspacesRequest{PageSize: 1})
 	if items := harness.Must(t, page, err).GetItems(); len(items) != 1 || items[0].GetId() != secondID || page.GetNextPageToken() == "" {
 		t.Fatal("missing registration on the first page")
@@ -250,10 +246,10 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 		t.Fatal(err)
 	}
 	f := &memohdFixture{
-		app: app, pg: app.Stack.DB.OpenSuperuser(t), workspaces: member, credentials: credentials,
+		app: app, pg: app.Stack.DB.OpenSuperuser(t), workspaces: member, browser: b,
 		processes: workspacev1connect.NewProcessControlServiceClient(br), executions: workspacev1connect.NewExecutionServiceClient(br),
 		asOwner: asMember, tenant: tenant,
-		workspaceID: id, credential: issued, bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
+		workspaceID: id, bin: buildWorkspaceBinary(t, "./cli/memoh"), stateDir: t.TempDir(),
 	}
 	daemon := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
 	terminal := f.runToEnd(t, daemon, "echo original")
@@ -300,14 +296,24 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 	if items := harness.Must(t, after, err).GetItems(); len(items) != 1 || items[0].GetId() != id || after.GetNextPageToken() != "" {
 		t.Fatal("departure changed workspace pagination")
 	}
-	current, err := adminCredentials.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: id})
-	if got := harness.Must(t, current, err).GetCredential(); got.GetId() != issued.GetCredential().GetId() || got.GetRevokedAt() != nil {
-		t.Fatal("departure revoked the machine credential")
+	current, err := adminBindings.GetWorkspaceNativeBinding(asAdmin(), &pb.GetWorkspaceNativeBindingRequest{WorkspaceId: id})
+	if got := harness.Must(t, current, err); got.GetBound() || got.GetCredentialId() != "" {
+		t.Fatal("departure left a live binding")
 	}
+	workspacedevice.Standby(t, daemon.owner)
 	control := workspacev1connect.NewProcessControlServiceClient(ar)
 	previous, err := control.GetProcess(asAdmin(), &pb.GetProcessRequest{WorkspaceId: id, ExecutionId: terminal.GetExecutionId()})
 	if !proto.Equal(harness.Must(t, previous, err).GetProcess(), terminal) {
 		t.Fatal("departure changed the original result")
+	}
+	if daemon.stop(t) != 0 {
+		t.Fatal("stop unbound daemon")
+	}
+	previousBinding := f.binding
+	f.browser, f.home = a, t.TempDir()
+	replacement := f.startAt(t, app.Public.URL, "--file-root", root, "--workdir", root)
+	if f.binding == previousBinding {
+		t.Fatal("new owner reused a revoked binding")
 	}
 	shared, err := api.Open(otherSession, wid)
 	if err != nil {
@@ -320,22 +326,18 @@ func sharedMachineLifecycle(t *testing.T, action string) {
 		t.Fatal("remaining member could not use the original machine", err)
 	}
 	defer cmd.Process.Detach()
-	revoked, err := adminCredentials.RevokeWorkspaceCredential(asAdmin(), &pb.RevokeWorkspaceCredentialRequest{CredentialId: issued.GetCredential().GetId()})
-	if harness.Must(t, revoked, err).GetCredential().GetRevokedAt() == nil || daemon.wait(t) != memohdExitNoPerm {
-		t.Fatal("explicit revocation did not disconnect the machine")
+	f.binding.Revoke(t, a, tenant)
+	workspacedevice.Standby(t, replacement.owner)
+	newBinding, ticket := workspacedevice.LinkTicket(t, a, tenant, id)
+	if newBinding == f.binding {
+		t.Fatal("reused revoked binding")
 	}
-	replacement, err := adminCredentials.IssueWorkspaceCredential(asAdmin(), issue)
-	if harness.Must(t, replacement, err).GetCredential().GetId() == issued.GetCredential().GetId() {
-		t.Fatal("reissued credential kept the revoked identity")
-	}
-	_, _, err = openWorkspaceLink(t, app, issued.GetToken(), id)
-	harness.AssertCode(t, err, connect.CodeUnauthenticated, ws.CodeCredentialRevoked)
-	_, welcome, err := openWorkspaceLink(t, app, replacement.GetToken(), id)
+	_, welcome, err := openWorkspaceLink(t, app, ticket, id)
 	if err != nil || welcome.GetWelcome().GetStartSequence() == 0 {
 		t.Fatal("new credential failed to reconnect", err)
 	}
-	remaining, err := adminCredentials.GetWorkspaceCredential(asAdmin(), &pb.GetWorkspaceCredentialRequest{WorkspaceId: secondID})
-	if harness.Must(t, remaining, err).GetCredential().GetId() != kept.GetCredential().GetId() {
+	remaining, err := adminBindings.GetWorkspaceNativeBinding(asAdmin(), &pb.GetWorkspaceNativeBindingRequest{WorkspaceId: secondID})
+	if harness.Must(t, remaining, err).GetCredentialId() != kept.CredentialID {
 		t.Fatal("unrelated credential changed")
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	wspub "github.com/felinics/memoh/v2/server/domains/workspace/public"
 )
 
 const (
@@ -358,6 +359,11 @@ func mapNativeSessionErrorDetail(connectErr *connectrpc.Error, rawErr error) err
 			return fmt.Errorf("%w: %w", ownerauth.ErrRemoteSessionExpired, rawErr)
 		case iampub.CodeNativeSessionRevoked, iampub.CodeSessionNotFound, iampub.CodeUserInactive, "auth.invalid_token":
 			return fmt.Errorf("%w: %w", ownerauth.ErrRemoteSessionRevoked, rawErr)
+		case iampub.CodeNativeLinkCredentialInvalid, iampub.CodeNativeLinkNotBound:
+			return fmt.Errorf("%w: %w", ownerauth.ErrRemoteLinkCredentialInvalid, rawErr)
+		case wspub.CodeWorkspaceDisabled:
+			// Temporarily disabled workspace must never clear local LinkBinding or root grant.
+			return rawErr
 		case iampub.CodeTenantForbidden, iampub.CodeTenantNotFound, iampub.CodeMemberNotFound, "auth.forbidden":
 			return fmt.Errorf("%w: %w", ownerauth.ErrRemoteTeamForbidden, rawErr)
 		case iampub.CodeNativeContextGenerationMismatch:

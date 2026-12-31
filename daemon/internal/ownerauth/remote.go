@@ -36,6 +36,9 @@ var (
 	ErrRemoteTeamForbidden = errors.New("ownerauth: remote team forbidden")
 	// ErrRemoteRevisionConflict reports that upstream IAM rejected a stale context generation.
 	ErrRemoteRevisionConflict = errors.New("ownerauth: remote revision conflict")
+	// ErrRemoteLinkCredentialInvalid reports that upstream IAM confirmed the
+	// requested single workspace link credential is no longer bound to this session.
+	ErrRemoteLinkCredentialInvalid = errors.New("ownerauth: remote link credential invalid")
 
 	// ErrLockHeld reports that another daemon instance holds the owner instance lock.
 	ErrLockHeld = errors.New("ownerauth: owner instance lock is held by another daemon")
@@ -43,6 +46,9 @@ var (
 	ErrLinkNotBound = errors.New("ownerauth: link binding is not configured")
 	// ErrLinkBindingMismatch reports that requested link targets drift from the recorded binding.
 	ErrLinkBindingMismatch = errors.New("ownerauth: link binding target mismatch")
+	// ErrLinkCredentialInvalid reports that the recorded single workspace link
+	// binding was revoked or invalidated while the parent native session remained valid.
+	ErrLinkCredentialInvalid = errors.New("ownerauth: workspace link binding is no longer valid")
 	// ErrInvalidState reports a corrupted or schema-incompatible persisted owner state file.
 	ErrInvalidState = errors.New("ownerauth: invalid persisted owner state")
 	// ErrPrivatePath reports that the owner directory or state file lacks private permissions.

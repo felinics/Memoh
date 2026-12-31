@@ -187,7 +187,7 @@ func TestClientConnectorSurfaces(t *testing.T) {
 	if combined.WorkspaceOperations == nil || connector.WorkspaceOperations != nil || api.WorkspaceOperations != nil {
 		t.Fatal("only the combined process may supply the embedded worker port")
 	}
-	if api.Workspace.CredentialAuthenticator() != nil || api.Workspace.InternalListener() != nil || connector.Workspace.CredentialAuthenticator() == nil {
+	if api.Workspace.NativeLinkCredentialAuthenticator() != nil || api.Workspace.InternalListener() != nil || connector.Workspace.NativeLinkCredentialAuthenticator() == nil {
 		t.Fatal("the business API must not own daemon connections")
 	}
 	public := map[string]authctx.Permission{

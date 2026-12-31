@@ -19,10 +19,15 @@ const (
 	PathTeam = "/v1/team"
 	// PathStatus is the bounded auth status and revision wait endpoint.
 	PathStatus = "/v1/status"
+	// PathWorkspaceStatus is the bounded read-only local workspace and link status endpoint.
+	PathWorkspaceStatus = ownercontract.PathWorkspaceStatus
 	// PathLogout is the bounded logout and local cleanup endpoint.
 	PathLogout = "/v1/logout"
 	// PathLinkBinding is the bounded local workspace link-binding endpoint.
 	PathLinkBinding = ownercontract.PathLinkBinding
+	// PathHandoff is the bounded owner-only daemon handoff endpoint invoked when
+	// a newly enrolled workspace daemon is ready to take over owner.lock.
+	PathHandoff = "/v1/handoff"
 
 	// MaxRequestBodyBytes bounds every incoming JSON request payload.
 	MaxRequestBodyBytes = 16 << 10
@@ -72,6 +77,28 @@ const (
 	// RemoteRevocationNotApplicable reports that no remote session required revocation.
 	RemoteRevocationNotApplicable = ownercontract.RemoteRevocationNotApplicable
 
+	// RegistrationStateNone reports no local workspace registration or pending enrollment.
+	RegistrationStateNone = ownercontract.RegistrationStateNone
+	// RegistrationStateRegistered reports a valid local workspace registration.
+	RegistrationStateRegistered = ownercontract.RegistrationStateRegistered
+	// RegistrationStatePendingEnrollment reports an unconfirmed enrollment or replacement attempt.
+	RegistrationStatePendingEnrollment = ownercontract.RegistrationStatePendingEnrollment
+	// RegistrationStateLegacyNoFiles reports an unsupported legacy no-files registration.
+	RegistrationStateLegacyNoFiles = ownercontract.RegistrationStateLegacyNoFiles
+
+	// LinkStateStandby reports that the daemon is running locally without an active link connection.
+	LinkStateStandby = ownercontract.LinkStateStandby
+	// LinkStateConnecting reports that the daemon is establishing a native link connection.
+	LinkStateConnecting = ownercontract.LinkStateConnecting
+	// LinkStateConnected reports that the link transport is connected and awaiting initial readiness ACK.
+	LinkStateConnected = ownercontract.LinkStateConnected
+	// LinkStateReady reports that the active link generation has received its initial heartbeat ACK.
+	LinkStateReady = ownercontract.LinkStateReady
+	// LinkStateReconnecting reports that the daemon is reconnecting the link after a disconnect.
+	LinkStateReconnecting = ownercontract.LinkStateReconnecting
+	// LinkStateStopped reports that the link runner is stopped.
+	LinkStateStopped = ownercontract.LinkStateStopped
+
 	maxFieldBytes = 512
 )
 
@@ -103,6 +130,7 @@ type Handler interface {
 	Access(ctx context.Context, req AccessRequest) (AccessResponse, error)
 	Team(ctx context.Context, req TeamRequest) (TeamResponse, error)
 	Status(ctx context.Context, req StatusRequest) (StatusResponse, error)
+	WorkspaceStatus(ctx context.Context) (WorkspaceStatusResponse, error)
 	Logout(ctx context.Context, req LogoutRequest) (LogoutResponse, error)
 	BindLink(ctx context.Context, req LinkBindingRequest) (LinkBindingResponse, error)
 }
@@ -135,6 +163,9 @@ type StatusRequest = ownercontract.StatusRequest
 // StatusResponse is the response DTO for GET /v1/status.
 type StatusResponse = ownercontract.StatusResponse
 
+// WorkspaceStatusResponse is the read-only response DTO for GET /v1/workspace-status.
+type WorkspaceStatusResponse = ownercontract.WorkspaceStatusResponse
+
 // LocalWorkspaceInfo holds non-secret metadata describing the daemon's locally registered workspace.
 type LocalWorkspaceInfo = ownercontract.LocalWorkspaceInfo
 
@@ -149,6 +180,21 @@ type LogoutRequest = ownercontract.LogoutRequest
 
 // LogoutResponse is the response DTO for POST /v1/logout.
 type LogoutResponse = ownercontract.LogoutResponse
+
+// HandoffRequest is the request DTO for POST /v1/handoff.
+type HandoffRequest struct{}
+
+// HandoffResponse is the response DTO for POST /v1/handoff.
+type HandoffResponse struct {
+	Accepted bool `json:"accepted"`
+}
+
+// HandoffHandler is an optional extension implemented by owner-only daemon
+// hosts that can release owner.lock cleanly when a formal workspace registration
+// takes over.
+type HandoffHandler interface {
+	Handoff(ctx context.Context) error
+}
 
 // PeerFromContext extracts the OS-verified IPC peer attached to a server handler context.
 func PeerFromContext(ctx context.Context) (Peer, bool) {
@@ -209,7 +255,9 @@ func validateLinkBindingRequest(req LinkBindingRequest) error {
 	if strings.TrimSpace(req.WorkspaceID) == "" || !validOptionalString(req.WorkspaceID) ||
 		strings.TrimSpace(req.CredentialID) == "" || !validOptionalString(req.CredentialID) ||
 		strings.TrimSpace(req.APIBase) == "" || !validOptionalString(req.APIBase) ||
-		strings.TrimSpace(req.ConnectorBase) == "" || !validOptionalString(req.ConnectorBase) {
+		strings.TrimSpace(req.ConnectorBase) == "" || !validOptionalString(req.ConnectorBase) ||
+		!validOptionalString(req.LinkTenantID) ||
+		(req.LinkTenantID != "" && strings.TrimSpace(req.LinkTenantID) == "") {
 		return ErrInvalidRequest
 	}
 	return nil

@@ -98,6 +98,7 @@ type harnessConfig struct {
 	permContribs          []iamspi.PermissionContributor
 	middlewares           iamspi.TenantAdmissionMiddlewares
 	memberRemovalHooks    []iamspi.MemberRemovalHook
+	memberAccessHooks     []iamspi.MemberAccessRevocationHook
 	metrics               *metrics.Recorder
 	consumeMFAChallenge   func(ctx context.Context, ticketDigest []byte) (domain.MFAChallengeRecord, error)
 	generateSlug          func(displayName string) (string, error)
@@ -337,6 +338,7 @@ func newIAMServiceHarness(t *testing.T, opts ...harnessOption) *iamServiceHarnes
 
 	h.tenantSvc = tenant.New(tenant.Deps{
 		MemberRemovalHooks: cfg.memberRemovalHooks,
+		MemberRevoker:      shared.MemberAccessRevoker{Policy: h.policy, Hooks: cfg.memberAccessHooks},
 		Tx:                 appPool,
 		SystemReader:       workerPool,
 		GlobalReader:       adminRO,

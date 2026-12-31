@@ -63,36 +63,59 @@ message GetConnectStatusResponse {
   WorkspaceOwnerScope owner_scope = 6;
 }
 
-// RedeemConnectTokenRequest exchanges a one-time enrollment token for a workspace and machine credential.
-message RedeemConnectTokenRequest {
+// RedeemWorkspaceEnrollmentRequest registers a workspace without binding a session.
+message RedeemWorkspaceEnrollmentRequest {
   // One-time enrollment token issued by CreateConnectToken.
   string token = 1;
   // Optional display name or hostname used when no name was preset at issuance.
   string name = 2;
   // Assertion only; the anonymous device cannot override the token scope.
   WorkspaceOwnerScope owner_scope = 3;
+  // Random nonzero UUID saved before redemption for authenticated recovery.
+  string attempt_id = 4;
 }
 
-// RedeemConnectTokenResponse returns the newly registered workspace and one-time machine credential.
-message RedeemConnectTokenResponse {
+// RedeemWorkspaceEnrollmentResponse returns a non-secret registration receipt.
+message RedeemWorkspaceEnrollmentResponse {
   string workspace_id = 1;
   string workspace_name = 2;
   string tenant_id = 3;
-  // Machine credential token (mc_wk_<env>_...) returned once to the daemon.
-  string credential_token = 4;
-  WorkspaceOwnerScope owner_scope = 5;
+  WorkspaceOwnerScope owner_scope = 4;
+  string attempt_id = 5;
 }
 
-// BindWorkspaceNativeSessionRequest explicitly binds an existing workspace to an active parent
-// IAM native session, optionally fencing replacement of a prior active credential.
+// GetWorkspaceEnrollmentReceiptRequest locates a registration in the caller's tenant.
+message GetWorkspaceEnrollmentReceiptRequest {
+  // Correlation only. Knowing this UUID does not grant access.
+  string attempt_id = 1;
+}
+
+// GetWorkspaceEnrollmentReceiptResponse reports the current registration without binding it.
+message GetWorkspaceEnrollmentReceiptResponse {
+  string workspace_id = 1;
+  string workspace_name = 2;
+  string tenant_id = 3;
+  WorkspaceOwnerScope owner_scope = 4;
+  string attempt_id = 5;
+  int64 access_revision = 6;
+}
+
+// BindWorkspaceNativeSessionRequest binds a workspace to the caller's native session.
 message BindWorkspaceNativeSessionRequest {
   // Target workspace TypeID (wks_<base32>) within the caller's active tenant.
   string workspace_id = 1;
-  // Optional expected currently active credential TypeID (wcr_<base32>) for compare-and-swap replacement.
-  // Must be empty when the workspace currently has no active credential.
+  // Expected binding TypeID (wcr_<base32>). Empty asserts that the target is unbound.
   string expected_credential_id = 2;
-  // Parent IAM native session TypeID (ses_<base32>) owned by the authenticated customer.
+  // Must match the authenticated native session TypeID (ses_<base32>).
   string native_session_id = 3;
+  // Scope, session context and access revision confirmed by the caller.
+  WorkspaceOwnerScope expected_owner_scope = 4;
+  int64 expected_context_generation = 5;
+  // Required even for the initial revision (zero).
+  optional int64 expected_access_revision = 6;
+  // Supply both IDs only to move this session from a confirmed prior binding.
+  string replace_session_workspace_id = 7;
+  string replace_session_credential_id = 8;
 }
 
 // BindWorkspaceNativeSessionResponse returns the active native-session credential binding.
@@ -102,10 +125,36 @@ message BindWorkspaceNativeSessionResponse {
   bool bound = 3;
 }
 
-// WorkspacePairingService coordinates workspace enrollment with a single-use token.
-// CreateConnectToken and GetConnectStatus issue and track short-lived enrollment
-// tokens alongside secret-free npm setup commands; RedeemConnectToken exchanges the
-// one-time token for a workspace credential.
+// GetWorkspaceNativeBindingRequest identifies a workspace in the caller's tenant.
+message GetWorkspaceNativeBindingRequest {
+  string workspace_id = 1;
+}
+
+// GetWorkspaceNativeBindingResponse never discloses another session's identity.
+message GetWorkspaceNativeBindingResponse {
+  bool bound = 1;
+  // Binding TypeID, empty when unbound.
+  string credential_id = 2;
+  string workspace_id = 3;
+  google.protobuf.Timestamp created_at = 4;
+  bool bound_to_caller_session = 5;
+  WorkspaceOwnerScope owner_scope = 6;
+  // Current registration revision, whether bound or not.
+  int64 access_revision = 7;
+}
+
+// RevokeWorkspaceNativeBindingRequest targets one exact binding.
+message RevokeWorkspaceNativeBindingRequest {
+  string workspace_id = 1;
+  string expected_credential_id = 2;
+}
+
+// RevokeWorkspaceNativeBindingResponse reports revocation without ending the parent session.
+message RevokeWorkspaceNativeBindingResponse {
+  bool revoked = 1;
+}
+
+// WorkspacePairingService coordinates registration using a single-use token.
 service WorkspacePairingService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
@@ -130,9 +179,20 @@ service WorkspacePairingService {
     };
   }
 
-  // Exchange a single-use enrollment token for a registered workspace and machine credential.
-  rpc RedeemConnectToken(RedeemConnectTokenRequest) returns (RedeemConnectTokenResponse) {
+  // Consume the token and return only the registration receipt.
+  rpc RedeemWorkspaceEnrollment(RedeemWorkspaceEnrollmentRequest) returns (RedeemWorkspaceEnrollmentResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Recover a lost receipt after checking current ownership and permissions.
+  rpc GetWorkspaceEnrollmentReceipt(GetWorkspaceEnrollmentReceiptRequest) returns (GetWorkspaceEnrollmentReceiptResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
   }
 }
 
@@ -142,14 +202,33 @@ service WorkspacePairingService {
 service WorkspaceNativeBindingService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
-  // BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
-  // workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
-  // Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+  // Bind the caller's live native session only if the confirmed state still matches.
   rpc BindWorkspaceNativeSession(BindWorkspaceNativeSessionRequest) returns (BindWorkspaceNativeSessionResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_TENANT
-      allow_machine: true
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Inspect the current binding and registration even if the workspace is unbound.
+  rpc GetWorkspaceNativeBinding(GetWorkspaceNativeBindingRequest) returns (GetWorkspaceNativeBindingResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Revoke only the confirmed binding, retaining the workspace and parent session.
+  rpc RevokeWorkspaceNativeBinding(RevokeWorkspaceNativeBindingRequest) returns (RevokeWorkspaceNativeBindingResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
       permission: "workspace:use"
     };
   }

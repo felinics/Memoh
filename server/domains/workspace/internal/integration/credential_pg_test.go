@@ -3,7 +3,6 @@ package integration_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,14 +11,11 @@ import (
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
-	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 )
@@ -28,12 +24,12 @@ func TestIssuedCredentialAuthenticatesAsItsWorkspaceCredential(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	if !strings.HasPrefix(w.token, "mc_wk_test_") {
+	if !f.devices.Matches(w.token) {
 		t.Fatalf("token has an unexpected prefix")
 	}
-	ac, err := f.svc.AuthenticateCredential(t.Context(), w.token)
+	ac, err := f.devices.Authenticate(t.Context(), w.token)
 	if err != nil {
-		t.Fatalf("AuthenticateCredential: %v", err)
+		t.Fatalf("authenticate LINK: %v", err)
 	}
 	if ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine || ac.IsUserPrincipal() || ac.TenantID != tenantID ||
 		ac.ActorID != w.credentialID.UUID() || ac.CredentialID != w.credentialID.String() {
@@ -42,9 +38,9 @@ func TestIssuedCredentialAuthenticatesAsItsWorkspaceCredential(t *testing.T) {
 	if len(ac.Permissions) != 1 || ac.Permissions[0] != public.PermConnect {
 		t.Fatalf("permissions = %v, want only %s", ac.Permissions, public.PermConnect)
 	}
-	stored, err := f.svc.GetCredential(tenantMember(t.Context(), tenantID), credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
-	if err != nil || stored.ID != w.credentialID || stored.TokenPrefix == w.token || !strings.HasPrefix(w.token, stored.TokenPrefix) {
-		t.Fatalf("GetCredential = (%+v, %v)", stored, err)
+	stored, err := f.svc.GetNativeBinding(w.device.ctx, tenantID, w.ID)
+	if err != nil || stored.CredentialID != w.credentialID || !stored.BoundToCallerSession || ac.SessionID != w.device.input.NativeSessionID.String() {
+		t.Fatalf("GetNativeBinding = (%+v, %v)", stored, err)
 	}
 }
 
@@ -75,12 +71,12 @@ func TestCredentialAuthenticationRejections(t *testing.T) {
 		{name: "empty", tenant: active, wantCode: authctx.CodeInvalidToken},
 		{name: "suspended tenant", token: w.token, tenant: iampub.Tenant{Status: iampub.TenantActive, SuspendedAt: &suspendedAt}, wantCode: authctx.CodeInvalidToken},
 		{name: "tenant pending deletion", token: w.token, tenant: iampub.Tenant{Status: iampub.TenantPendingDeletion}, wantCode: authctx.CodeInvalidToken},
-		{name: "tenant lookup failure", token: w.token, readErr: errors.New("unavailable"), wantCode: public.CodeStoreFailed},
+		{name: "tenant lookup failure", token: w.token, readErr: apperr.New(apperr.KindDependency, public.CodeStoreFailed, "unavailable"), wantCode: public.CodeStoreFailed},
 	} {
 		f.tenants.tenant, f.tenants.err = tc.tenant, tc.readErr
-		ac, err := f.svc.AuthenticateCredential(t.Context(), tc.token)
+		ac, err := f.devices.Authenticate(t.Context(), tc.token)
 		if err == nil || ac.TenantID != uuid.Nil() {
-			t.Fatalf("%s: AuthenticateCredential = (%+v, %v)", tc.name, ac, err)
+			t.Fatalf("%s: authenticate LINK = (%+v, %v)", tc.name, ac, err)
 		}
 		_ = apperrtest.RequireCode(t, err, tc.wantCode)
 	}
@@ -90,21 +86,20 @@ func TestAWorkspaceHasOneActiveCredential(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	issue := credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}
-	_, err := f.svc.IssueCredential(tenantMember(t.Context(), tenantID), issue)
+	other := f.devices.approve(t, tenantID, uuid.NewV7())
+	_, err := f.svc.BindNativeSession(other.ctx, other.target(w.ID, w.OwnerScope, 0))
 	_ = apperrtest.RequireCode(t, err, public.CodeConflict)
 
 	f.revoke(t, tenantID, w)
-	_, err = f.svc.GetCredential(tenantMember(t.Context(), tenantID), credential.GetCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
-	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-	reissued, err := f.svc.IssueCredential(tenantMember(t.Context(), tenantID), issue)
-	if err != nil {
-		t.Fatalf("IssueCredential after revocation: %v", err)
+	info, err := f.svc.GetNativeBinding(other.ctx, tenantID, w.ID)
+	if err != nil || !info.CredentialID.IsZero() || info.AccessRevision != 0 || info.OwnerScope != w.OwnerScope {
+		t.Fatal(info, err)
 	}
-	if _, authErr := f.svc.AuthenticateCredential(t.Context(), reissued.Token); authErr != nil {
+	reissued := f.devices.bind(t, f.svc.credentialService, other, w.ID)
+	if _, authErr := f.devices.Authenticate(t.Context(), reissued.token); authErr != nil {
 		t.Fatalf("authenticate the new credential: %v", authErr)
 	}
-	_, err = f.svc.AuthenticateCredential(t.Context(), w.token)
+	_, err = f.devices.Authenticate(t.Context(), w.token)
 	_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeCredentialRevoked)
 }
 
@@ -112,19 +107,19 @@ func TestCredentialsAreIsolatedBetweenTenants(t *testing.T) {
 	t.Parallel()
 	f, tenantID, otherTenant := newFixture(t), uuid.NewV7(), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
-	_, err := f.svc.IssueCredential(tenantMember(t.Context(), otherTenant), credential.IssueCredentialInput{TenantID: otherTenant, WorkspaceID: w.ID})
+	other := f.devices.approve(t, otherTenant, uuid.NewV7())
+	_, err := f.svc.BindNativeSession(other.ctx, other.target(w.ID, w.OwnerScope, 0))
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
-	_, err = f.svc.RevokeCredential(tenantMember(t.Context(), otherTenant), credential.RevokeCredentialInput{TenantID: otherTenant, CredentialID: w.credentialID})
+	_, err = f.svc.RevokeNativeBinding(other.ctx, otherTenant, w.ID, w.credentialID)
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
 	if len(f.closed.ids) != 0 {
 		t.Fatalf("another tenant closed connections: %v", f.closed.ids)
 	}
-	if _, authErr := f.svc.AuthenticateCredential(t.Context(), w.token); authErr != nil {
+	if _, authErr := f.devices.Authenticate(t.Context(), w.token); authErr != nil {
 		t.Fatalf("credential stopped working: %v", authErr)
 	}
-	digest := crypto.SHA256Sum(w.token)
 	err = f.pools.App.WithinTenantRead(t.Context(), otherTenant, func(ctx context.Context, r db.Reader) error {
-		_, findErr := f.store.FindCredential(ctx, r, digest[:])
+		_, findErr := f.store.GetCredential(ctx, r, otherTenant, w.credentialID)
 		return findErr
 	})
 	_ = apperrtest.RequireCode(t, err, public.CodeNotFound)
@@ -149,11 +144,13 @@ func TestRevocationClosesAccessWithoutManufacturingAnExit(t *testing.T) {
 	if first.RevokedAt == nil {
 		t.Fatal("revoked credential has no revocation time")
 	}
-	if again := f.revoke(t, tenantID, w); !again.RevokedAt.Equal(*first.RevokedAt) {
+	_, stale := f.svc.RevokeNativeBinding(w.device.ctx, tenantID, w.ID, w.credentialID)
+	_ = apperrtest.RequireCode(t, stale, public.CodeConflict)
+	if again := f.bindingRow(t, tenantID, w.credentialID); !again.RevokedAt.Equal(*first.RevokedAt) {
 		t.Fatalf("second revocation changed the time: %v, want %v", again.RevokedAt, first.RevokedAt)
 	}
-	if len(f.closed.ids) != 2 || f.closed.ids[0] != w.credentialID {
-		t.Fatalf("closed credentials = %v, want %s on each call", f.closed.ids, w.credentialID)
+	if len(f.closed.ids) != 1 || f.closed.ids[0] != w.credentialID {
+		t.Fatalf("closed credentials = %v, want %s once", f.closed.ids, w.credentialID)
 	}
 
 	for _, id := range []domain.ExecutionID{running.ID, finished.ID} {
@@ -202,12 +199,9 @@ func TestAReissuedCredentialCannotReopenRevokedObservation(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	execution := f.launchExecution(t, tenantID, w.ID, domain.NewExecutionID())
 	f.revoke(t, tenantID, w)
-	reissued, err := f.svc.IssueCredential(tenantMember(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID})
-	if err != nil {
-		t.Fatalf("IssueCredential: %v", err)
-	}
-	_, err = f.svc.RecordExit(t.Context(), process.RecordExitInput{
-		TenantID: tenantID, WorkspaceID: w.ID, CredentialID: reissued.Credential.ID, ExecutionID: execution.ID, BootSequence: execution.BootSequence, Result: domain.ExecutionResult{Result: domain.ResultExit},
+	reissued := f.devices.bind(t, f.svc.credentialService, w.device, w.ID)
+	_, err := f.svc.RecordExit(t.Context(), process.RecordExitInput{
+		TenantID: tenantID, WorkspaceID: w.ID, CredentialID: reissued.credentialID, ExecutionID: execution.ID, BootSequence: execution.BootSequence, Result: domain.ExecutionResult{Result: domain.ResultExit},
 	})
 	if err == nil {
 		t.Fatal("reissued credential recorded a result for an execution from the revoked credential")
@@ -227,13 +221,13 @@ func TestRevocationRollsBackWhenAnEventCannotBePublished(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	execution := f.launchExecution(t, tenantID, w.ID, domain.NewExecutionID())
 	f.events.Err = errors.New("outbox unavailable")
-	if _, err := f.svc.RevokeCredential(tenantMember(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err == nil {
+	if _, err := f.svc.RevokeNativeBinding(w.device.ctx, tenantID, w.ID, w.credentialID); err == nil {
 		t.Fatal("RevokeCredential succeeded with failed event publication")
 	}
 	if got := f.storedExecution(t, tenantID, w.ID, execution.ID); got.Result != nil {
 		t.Fatalf("execution changed on rollback: %+v", got)
 	}
-	if _, err := f.svc.AuthenticateCredential(t.Context(), w.token); err != nil {
+	if _, err := f.devices.Authenticate(t.Context(), w.token); err != nil {
 		t.Fatalf("credential revocation survived rollback: %v", err)
 	}
 }
@@ -242,7 +236,7 @@ func TestAllocateRequiresAnActiveCredentialBoundToTheWorkspace(t *testing.T) {
 	t.Parallel()
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w, other := f.createWorkspace(t, tenantID), f.createWorkspace(t, tenantID)
-	allocator := connection.New(shared.New(shared.Deps{TenantTx: f.pools.App, Store: f.store}), f.events)
+	allocator := connection.New(f.svc.processService.Base, f.events)
 	input := connection.AllocateInput{TenantID: tenantID, CredentialID: w.credentialID, WorkspaceID: other.ID, InstanceID: "instance"}
 	_, err := allocator.Allocate(t.Context(), input)
 	_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeWorkspaceMismatch)
@@ -259,9 +253,7 @@ func TestLaunchChecksTheCredentialOfTheRoute(t *testing.T) {
 	f, tenantID := newFixture(t), uuid.NewV7()
 	w := f.createWorkspace(t, tenantID)
 	f.revoke(t, tenantID, w)
-	if _, err := f.svc.IssueCredential(tenantMember(t.Context(), tenantID), credential.IssueCredentialInput{TenantID: tenantID, WorkspaceID: w.ID}); err != nil {
-		t.Fatalf("IssueCredential: %v", err)
-	}
+	f.devices.bind(t, f.svc.credentialService, w.device, w.ID)
 	_, err := f.svc.Launch(tenantMember(t.Context(), tenantID), process.LaunchInput{TenantID: tenantID, ExecutionID: domain.NewExecutionID(), WorkspaceID: w.ID, Script: "true"})
 	_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeCredentialRequired)
 	if len(f.daemon.spawns) != 0 {
@@ -306,7 +298,7 @@ func TestRevocationRacingWithResultsAndChecks(t *testing.T) {
 	}
 	wg.Go(func() {
 		<-start
-		if _, err := f.svc.RevokeCredential(tenantMember(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID}); err != nil {
+		if _, err := f.svc.RevokeNativeBinding(w.device.ctx, tenantID, w.ID, w.credentialID); err != nil {
 			t.Errorf("RevokeCredential: %v", err)
 		}
 	})
@@ -346,7 +338,7 @@ func TestRevocationWaitsForTransactionsThatCheckedTheCredential(t *testing.T) {
 	w := f.createWorkspace(t, tenantID)
 	revoked := make(chan error, 1)
 	revoke := func() {
-		_, revokeErr := f.svc.RevokeCredential(tenantMember(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
+		_, revokeErr := f.svc.RevokeNativeBinding(w.device.ctx, tenantID, w.ID, w.credentialID)
 		revoked <- revokeErr
 	}
 	err := f.pools.App.WithinTenantTx(t.Context(), tenantID, nil, func(ctx context.Context, tx db.Tx) error {
@@ -370,17 +362,29 @@ func TestRevocationWaitsForTransactionsThatCheckedTheCredential(t *testing.T) {
 	if revokeErr := <-revoked; revokeErr != nil {
 		t.Fatalf("RevokeCredential: %v", revokeErr)
 	}
-	_, err = f.svc.AuthenticateCredential(t.Context(), w.token)
+	_, err = f.devices.Authenticate(t.Context(), w.token)
 	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
 }
 
 func (f fixture) revoke(t *testing.T, tenantID uuid.UUID, w workspaceFixture) domain.WorkspaceCredential {
 	t.Helper()
-	revoked, err := f.svc.RevokeCredential(tenantMember(t.Context(), tenantID), credential.RevokeCredentialInput{TenantID: tenantID, CredentialID: w.credentialID})
-	if err != nil {
-		t.Fatalf("RevokeCredential: %v", err)
+	if _, err := f.svc.RevokeNativeBinding(w.device.ctx, tenantID, w.ID, w.credentialID); err != nil {
+		t.Fatal(err)
 	}
-	return revoked
+	return f.bindingRow(t, tenantID, w.credentialID)
+}
+
+func (f fixture) bindingRow(t *testing.T, tenant uuid.UUID, id domain.CredentialID) domain.WorkspaceCredential {
+	t.Helper()
+	var row domain.WorkspaceCredential
+	if err := f.pools.App.WithinTenantRead(t.Context(), tenant, func(c context.Context, r db.Reader) error {
+		var e error
+		row, e = f.store.GetCredential(c, r, tenant, id)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return row
 }
 
 func (f fixture) resultNotices() map[string]int {
@@ -393,16 +397,11 @@ func (f fixture) resultNotices() map[string]int {
 	return out
 }
 
-func TestMemberDeparturePreservesSharedMachine(t *testing.T) {
+func TestMemberDeparturePreservesExecutionButRevokesBinding(t *testing.T) {
 	t.Parallel()
 	p := newWorkspaceCase(t)
-	member := tenantMember(t.Context(), p.tenantID)
-	in := credential.GetCredentialInput{TenantID: p.tenantID, WorkspaceID: p.ID}
-	current, err := p.svc.GetCredential(member, in)
-	if err != nil || current.ID != p.credentialID || current.CreatedBy == uuid.Nil() {
-		t.Fatal("missing issuer", err)
-	}
-	issuer := authctxtest.WithCustomer(t.Context(), current.CreatedBy, p.tenantID, public.PermUse)
+	current := p.bindingRow(t, p.tenantID, p.credentialID)
+	issuer := p.device.ctx
 	ws, err := p.svc.Open(issuer, p.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -416,26 +415,18 @@ func TestMemberDeparturePreservesSharedMachine(t *testing.T) {
 	before := p.storedExecution(t, p.tenantID, id)
 	p.events.Reset()
 	p.tenants.removeMember(p.tenantID, current.CreatedBy)
-	_, err = p.svc.GetCredential(issuer, in)
+	_, err = p.svc.GetNativeBinding(issuer, p.tenantID, p.ID)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = p.svc.RevokeCredential(issuer, credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID})
+	_, err = p.svc.RevokeNativeBinding(issuer, p.tenantID, p.ID, p.credentialID)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_ = apperrtest.RequireCode(t, proc.Kill(issuer), authctx.CodeForbidden)
-	if _, err = p.svc.AuthenticateCredential(t.Context(), p.token); err != nil {
-		t.Fatal("departure invalidated the machine", err)
-	}
-	if got, e := p.svc.GetCredential(member, in); e != nil || got != current {
-		t.Fatal("shared credential changed", e)
-	}
 	if got := p.storedExecution(t, p.tenantID, id); got != before || got.Initiator != current.CreatedBy || len(p.closed.ids) != 0 || p.events.Len() != 0 || len(p.daemon.kills) != 0 {
 		t.Fatal("member departure interrupted the shared execution")
 	}
-	if _, err = p.svc.RevokeCredential(member, credential.RevokeCredentialInput{TenantID: p.tenantID, CredentialID: p.credentialID}); err != nil {
-		t.Fatal(err)
-	}
+	p.changeMembership(t, p.tenantID, current.CreatedBy, "")
 	if got := p.storedExecution(t, p.tenantID, id); got.Result != nil || p.events.Len() != 1 || len(p.closed.ids) != 1 {
 		t.Fatal("explicit revocation did not close access without fabricating an exit")
 	}
-	_, err = p.svc.AuthenticateCredential(t.Context(), p.token)
-	_ = apperrtest.RequireCode(t, err, public.CodeCredentialRevoked)
+	_, err = p.devices.Authenticate(t.Context(), p.token)
+	_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
 }

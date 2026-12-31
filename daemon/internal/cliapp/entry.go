@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/cli/clikit/toolipc"
 	"github.com/felinics/memoh/v2/cli/memohcli"
+	memohcliruntime "github.com/felinics/memoh/v2/cli/memohcli/runtime"
 	"github.com/felinics/memoh/v2/cli/toolclient"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
@@ -21,6 +22,7 @@ import (
 )
 
 const (
+	cliAppName      = "memoh"
 	registerCommand = "register"
 	restartCommand  = "restart"
 	statusCommand   = "status"
@@ -58,11 +60,22 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 	}
 	ctx, stop := daemonContext()
 	defer stop()
-	appOpts := make([]memohcli.Option, 0, len(opts)+2)
+	serviceDir := defaultOwnerServiceDir()
+	appOpts := make([]memohcli.Option, 0, len(opts)+4)
 	appOpts = append(appOpts,
 		memohcli.WithLocalCommands(launcherLocalCommands()...),
-		memohcli.WithOwnerProvider(owneripc.NewClient(owneripc.ClientConfig{ServiceDir: defaultOwnerServiceDir()})),
+		memohcli.WithOwnerServiceDir(serviceDir),
+		memohcli.WithOwnerProvider(owneripc.NewClient(owneripc.ClientConfig{ServiceDir: serviceDir})),
 	)
+	if stdinIsControllingTerminal() {
+		appOpts = append(appOpts, memohcli.WithConfirm(func(confirmCtx context.Context, prompt memohcliruntime.ConfirmPrompt) (bool, error) {
+			return promptControllingTerminalYesNo(confirmCtx, confirmationPrompt{
+				Body:       prompt.Body,
+				Question:   prompt.Question,
+				DefaultYes: prompt.DefaultYes,
+			})
+		}))
+	}
 	appOpts = append(appOpts, opts...)
 	app := memohcli.NewApp(appOpts...)
 	app.Stdin = os.Stdin
@@ -85,7 +98,7 @@ func launcherLocalCommands() []*clikit.Command {
 			Name:      daemonCmd,
 			Short:     "Manage the local background service",
 			Usage:     "status | start | stop | restart | register | unregister | run",
-			Long:      daemonUsage + "\n\nRun `memoh daemon run </dev/null` with no flags to reuse the saved registration and credential in the foreground under an external supervisor. Handled directly by memoh.",
+			Long:      daemonUsage + "\n\nRun `memoh daemon run </dev/null` with no flags to run the saved registration in foreground standby mode under an external supervisor. Workspaces connect only after explicit native session binding. Handled directly by memoh.",
 			LocalOnly: true,
 			Run: func(_ context.Context, _ *clikit.Invocation) error {
 				return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
@@ -94,15 +107,15 @@ func launcherLocalCommands() []*clikit.Command {
 		{
 			Name:      setupCommand,
 			Short:     "Register this machine and start its background service",
-			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground] | --resume-replacement WORKSPACE_ID",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nWhen a local registration or saved credential already exists, setup requires interactive terminal confirmation before replacing it and never revokes the old credential on the server.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose new credential is already saved.\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).\nAfter a personal workspace activates in an interactive terminal, setup offers an optional confirmation prompt to sign in and bind the workspace to your native device session (skipped for --scope tenant, --foreground, --resume-replacement, CI, or MEMOH_NO_INPUT=1).",
+			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground] | --resume-replacement WORKSPACE_ID | --resume-enrollment",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nRegistration never stores a static machine credential; the daemon starts in local standby and connects only after you sign in and approve native session binding.\nUse --resume-enrollment to recover an interrupted enrollment receipt after signing in without consuming a new code.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose receipt is already confirmed.\nOn Linux, --foreground runs in standby in the current process without registering a background service; bind it from another terminal using `memoh config login --bind-workspace`.",
 			LocalOnly: true,
 		},
 		{
 			Name:      unpairCommand,
-			Short:     "Remove a saved machine credential locally",
+			Short:     "Remove the local workspace registration and link binding",
 			Usage:     "--server URL (--workspace ID | --pending)",
-			Long:      "Removes the local registration and credential. Revoke it on the server separately.",
+			Long:      "Removes the local registration, local link binding reference, and any legacy static credential slot without deleting project files or signing out your personal session.",
 			LocalOnly: true,
 		},
 	}
@@ -143,7 +156,7 @@ func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stder
 func printVersion(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && args[0] == jsonFlag {
 		payload := cliVersionJSON{
-			Name:          "memoh",
+			Name:          cliAppName,
 			Version:       clientversion.SemVer(),
 			ClientRelease: strconv.FormatUint(clientversion.Number(), 10),
 		}
@@ -158,7 +171,7 @@ func printVersion(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 0 {
 		return clikit.ExitUsage
 	}
-	_, _ = fmt.Fprintln(stdout, "memoh", clientversion.SemVer())
+	_, _ = fmt.Fprintln(stdout, cliAppName, clientversion.SemVer())
 	return clikit.ExitOK
 }
 
@@ -220,6 +233,7 @@ func (i *installation) dispatchNonLinuxStartup(ctx context.Context, args []strin
 	}
 	if args[0] == statusCommand {
 		i.describe(stdout)
+		i.describeOwnerStatus(ctx, stdout)
 		i.describeUpdateState(stdout)
 	}
 	if err = i.manage(cmd, ctx, native, stdout); err != nil {
@@ -286,4 +300,20 @@ func manageLinuxStatus(ctx context.Context, args []string, native string, stdout
 		return daemonFailure(stderr, err)
 	}
 	return clikit.ExitOK
+}
+
+func stdinIsControllingTerminal() bool {
+	if os.Stdin == nil || !hasControllingTerminal() {
+		return false
+	}
+	inInfo, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	ttyInfo, err := os.Stat("/dev/tty")
+	if err != nil {
+		// On Windows, controlling terminal uses CONIN$/CONOUT$ rather than /dev/tty.
+		return inInfo.Mode()&os.ModeCharDevice != 0
+	}
+	return os.SameFile(inInfo, ttyInfo)
 }

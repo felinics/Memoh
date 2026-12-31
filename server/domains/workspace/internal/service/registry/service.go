@@ -97,7 +97,7 @@ func (s *Service) RegisterMachine(ctx context.Context, in RegisterMachineInput) 
 	}); err != nil {
 		return domain.WorkspaceInfo{}, err
 	}
-	// At commit the new ID has no machine credential yet.
+	// At commit the new ID has no native binding yet.
 	// A failed probe must not turn a committed creation into an error.
 	info := workspaceInfo(created)
 	if s.canObserve(created) {
@@ -336,7 +336,7 @@ func (s *Service) verifyMachines(ctx context.Context, r db.Reader, tenant uuid.U
 	if len(ids) == 0 {
 		return nil
 	}
-	active, err := s.Store.ActiveRoutes(ctx, r, tenant, ids)
+	active, err := s.ActiveVerifiedRoutes(ctx, r, tenant, ids)
 	if err != nil {
 		return &routeLookupError{err}
 	}

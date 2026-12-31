@@ -2,6 +2,7 @@ package transport_test
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -138,14 +139,14 @@ func TestRedemptionRejectsIdentifiedAndInvalidBearerWithNoStore(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, info := connect.NewClientContext(t.Context())
 			info.RequestHeader().Set(httpkit.HeaderAuthorization, tc.auth)
-			_, err := client.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{Token: "invalid"})
+			_, err := client.RedeemWorkspaceEnrollment(ctx, &workspacev1.RedeemWorkspaceEnrollmentRequest{Token: "invalid"})
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
 			requireNoStore(t, info)
 		})
 	}
 }
 
-func TestEnrollmentIssuanceAndStatusRequireWorkspaceUse(t *testing.T) {
+func TestEnrollmentIssuanceStatusAndRecoveryRequireWorkspaceUse(t *testing.T) {
 	t.Parallel()
 	tenantID := iampub.NewTenantID()
 	principals := pairingTestPrincipals(tenantID.UUID(), uuid.NewV7())
@@ -176,7 +177,19 @@ func TestEnrollmentIssuanceAndStatusRequireWorkspaceUse(t *testing.T) {
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
 			_, err = client.GetConnectStatus(callCtx(), &workspacev1.GetConnectStatusRequest{})
 			rpckittest.RequireCode(t, err, tc.wantCode, tc.wantErr)
+			wantReceiptErr := tc.wantErr
+			if principals[tc.auth].Plane == authctx.PlaneMachine {
+				wantReceiptErr = authctx.CodeCustomerOnly
+			}
+			_, err = client.GetWorkspaceEnrollmentReceipt(callCtx(), &workspacev1.GetWorkspaceEnrollmentReceiptRequest{})
+			rpckittest.RequireCode(t, err, tc.wantCode, wantReceiptErr)
 		})
+	}
+	for _, auth := range []string{"Bearer pat", "Bearer tenant-key"} {
+		ctx, info := connect.NewClientContext(t.Context())
+		info.RequestHeader().Set(httpkit.HeaderAuthorization, auth)
+		_, err := client.GetWorkspaceEnrollmentReceipt(ctx, &workspacev1.GetWorkspaceEnrollmentReceiptRequest{AttemptId: uuid.NewV7().String()})
+		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeCustomerOnly)
 	}
 }
 
@@ -185,7 +198,9 @@ func TestEnrollmentRejectsInvalidInputsWithoutCachingOrEchoingThem(t *testing.T)
 	client := newPairingEdgeClient(t, pairingEdgeAuth(pairingTestPrincipals(uuid.NewV7(), uuid.NewV7())))
 	const sentinel = "private-input"
 	ctx, info := connect.NewClientContext(t.Context())
-	_, err := client.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{Token: sentinel})
+	_, err := client.RedeemWorkspaceEnrollment(ctx, &workspacev1.RedeemWorkspaceEnrollmentRequest{
+		Token: sentinel, AttemptId: uuid.NewV7().String(), OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+	})
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeInvalidToken)
 	requireNoStore(t, info)
 	if strings.Contains(err.Error(), sentinel) {
@@ -230,11 +245,35 @@ func TestEnrollmentRejectsInvalidInputsWithoutCachingOrEchoingThem(t *testing.T)
 	}
 }
 
+func TestEnrollmentRequiresExplicitScopeAndNonzeroAttempt(t *testing.T) {
+	t.Parallel()
+	client := newPairingEdgeClient(t, pairingEdgeAuth(pairingTestPrincipals(uuid.NewV7(), uuid.NewV7())))
+	ctx, info := connect.NewClientContext(t.Context())
+	_, err := client.RedeemWorkspaceEnrollment(ctx, &workspacev1.RedeemWorkspaceEnrollmentRequest{
+		Token: "invalid", AttemptId: uuid.NewV7().String(),
+	})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+	requireNoStore(t, info)
+	for _, id := range []string{"", uuid.Nil().String(), "not-a-uuid", domain.NewEnrollmentID().String()} {
+		redeemCtx, redeemInfo := connect.NewClientContext(t.Context())
+		_, err = client.RedeemWorkspaceEnrollment(redeemCtx, &workspacev1.RedeemWorkspaceEnrollmentRequest{
+			Token: "invalid", AttemptId: id, OwnerScope: workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT,
+		})
+		rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+		requireNoStore(t, redeemInfo)
+		receiptCtx, receiptInfo := connect.NewClientContext(t.Context())
+		receiptInfo.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer session")
+		_, err = client.GetWorkspaceEnrollmentReceipt(receiptCtx, &workspacev1.GetWorkspaceEnrollmentReceiptRequest{AttemptId: id})
+		rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+		requireNoStore(t, receiptInfo)
+	}
+}
+
 func TestRedemptionRejectsCredentialsWithoutMiddleware(t *testing.T) {
 	t.Parallel()
 	h := transport.NewPairingHandler(nil)
 	for _, principal := range pairingTestPrincipals(uuid.NewV7(), uuid.NewV7()) {
-		_, err := h.RedeemConnectToken(authctx.WithContext(t.Context(), principal), &workspacev1.RedeemConnectTokenRequest{})
+		_, err := h.RedeemWorkspaceEnrollment(authctx.WithContext(t.Context(), principal), &workspacev1.RedeemWorkspaceEnrollmentRequest{})
 		_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	}
 
@@ -247,7 +286,33 @@ func TestRedemptionRejectsCredentialsWithoutMiddleware(t *testing.T) {
 	rawClient := workspacev1connect.NewWorkspacePairingServiceClient(rpckit.NewClient(rawSrv.Client(), rawSrv.URL))
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer unstripped")
-	_, err := rawClient.RedeemConnectToken(ctx, &workspacev1.RedeemConnectTokenRequest{})
+	_, err := rawClient.RedeemWorkspaceEnrollment(ctx, &workspacev1.RedeemWorkspaceEnrollmentRequest{})
 	rpckittest.RequireCode(t, err, connect.CodeUnauthenticated, authctx.CodeInvalidToken)
 	requireNoStore(t, info)
+}
+
+func TestRetiredRedemptionRejectsBeforeReadingBody(t *testing.T) {
+	t.Parallel()
+	router := httpkit.NewRouter()
+	transport.NewPairingHandler(nil).RegisterBusiness(rpckit.NewRegistrar(commonv1.Plane_PLANE_CUSTOMER), router)
+	const path = "/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken"
+	body := strings.NewReader(`{"token":"private-input"}`)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, body)
+	req.Header.Set(httpkit.HeaderContentType, httpkit.MediaTypeJSON)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if int64(body.Len()) != req.ContentLength || rec.Header().Get(httpkit.HeaderCacheControl) != httpkit.CacheControlNoStore {
+		t.Fatal("legacy rejection must not read the body or allow caching")
+	}
+	var envelope struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusBadRequest || envelope.Code != connect.CodeFailedPrecondition.String() ||
+		!strings.Contains(envelope.Message, "upgrade") || strings.Contains(rec.Body.String(), "private-input") {
+		t.Fatalf("unexpected legacy rejection: %d %+v", rec.Code, envelope)
+	}
 }

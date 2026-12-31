@@ -25,20 +25,31 @@ func TestLinuxDirectoryResolution(t *testing.T) {
 		t.Fatalf("default FileDirectory() = %q, %v; want %q", got, err, wantDefault)
 	}
 
-	ctx := t.Context()
-	target, err := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
+	const (
+		origin    = "https://connector.example"
+		workspace = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
+	)
+	key, err := legacyTargetKey(origin, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := pairingToken(t)
-	if err = target.Store(ctx, token); err != nil {
+	if err = os.MkdirAll(wantDefault, PrivateDirMode); err != nil {
 		t.Fatal(err)
 	}
+	targetPath := filepath.Join(wantDefault, key)
+	if err = os.WriteFile(targetPath, []byte("legacy-entry"), PrivateFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
 	t.Setenv("DISPLAY", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	loaded, err := target.Load(ctx)
-	if err != nil || loaded != token {
-		t.Fatalf("Load() after DISPLAY/XDG_CONFIG_HOME change: %v", err)
+	res, err := PurgeLegacyTarget(ctx, origin, workspace)
+	if err != nil || !res.Removed {
+		t.Fatalf("PurgeLegacyTarget() after DISPLAY/XDG_CONFIG_HOME change = (%+v, %v)", res, err)
+	}
+	if _, statErr := os.Lstat(targetPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("target file remained after purge: %v", statErr)
 	}
 
 	custom := filepath.Join(home, "custom-state")
@@ -72,8 +83,8 @@ func TestLinuxRejectsInvalidXDGStateHome(t *testing.T) {
 			if dir != "" || !errors.Is(dirErr, ErrUnavailable) {
 				t.Fatalf("FileDirectory() = %q, %v; want ErrUnavailable", dir, dirErr)
 			}
-			if checkErr := CheckAvailable(t.Context()); !errors.Is(checkErr, ErrUnavailable) {
-				t.Fatalf("CheckAvailable() = %v; want ErrUnavailable", checkErr)
+			if res, purgeErr := PurgeLegacyTarget(t.Context(), "https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"); res.Removed || !errors.Is(purgeErr, ErrUnavailable) {
+				t.Fatalf("PurgeLegacyTarget() = (%+v, %v); want (false, ErrUnavailable)", res, purgeErr)
 			}
 		})
 	}
@@ -88,8 +99,8 @@ func TestLinuxRejectsInvalidXDGStateHome(t *testing.T) {
 			t.Fatal(subErr)
 		}
 		t.Setenv("XDG_STATE_HOME", alias)
-		if checkErr := CheckAvailable(t.Context()); !errors.Is(checkErr, ErrUnavailable) {
-			t.Fatalf("CheckAvailable() on symlink XDG_STATE_HOME = %v; want ErrUnavailable", checkErr)
+		if res, purgeErr := PurgeLegacyTarget(t.Context(), "https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"); res.Removed || !errors.Is(purgeErr, ErrUnavailable) {
+			t.Fatalf("PurgeLegacyTarget() on symlink XDG_STATE_HOME = (%+v, %v); want (false, ErrUnavailable)", res, purgeErr)
 		}
 	})
 }

@@ -16,13 +16,11 @@ import (
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1/forwardingv1connect"
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1/linkv1connect"
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/daemon"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/routing"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/connection"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/terminals"
@@ -126,9 +124,6 @@ func startTerminalHolder(t *testing.T, f fixture, ws workspaceFixture, routes ro
 		Terminals: f.termAdapter, ToolIndex: f.toolIndex, Routes: local.LookupRoute,
 	})
 	connSvc := connection.New(base, f.events)
-	creds := credential.New(credential.Dependencies{
-		Base: base, GlobalRead: f.pools.App, Tenants: f.tenants, Connections: hub, Events: f.events, Environment: iampub.EnvTest,
-	})
 	holderRoutes := routes
 	holderRoutes.MachineCurrent = connSvc.MachineRouteCurrent
 	links := link.NewService(connSvc, holder, hub, link.Timing{})
@@ -147,7 +142,7 @@ func startTerminalHolder(t *testing.T, f fixture, ws workspaceFixture, routes ro
 
 	auth := httpkit.AuthenticatorFunc(func(r *http.Request) (authctx.AuthContext, error) {
 		token := strings.TrimPrefix(r.Header.Get(httpkit.HeaderAuthorization), httpkit.AuthSchemeBearerPrefix)
-		return creds.AuthenticateCredential(r.Context(), token)
+		return f.devices.Authenticate(r.Context(), token)
 	})
 	edge := rpckittest.NewEdgeServer(t, links.RegisterPublic, rpckittest.WithAuthenticator(auth))
 	var closeOnce sync.Once

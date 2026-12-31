@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/workspace.proto.
  */
 export const file_memoh_workspace_v1_workspace: GenFile = /*@__PURE__*/
-  fileDesc("CiJtZW1vaC93b3Jrc3BhY2UvdjEvd29ya3NwYWNlLnByb3RvEhJtZW1vaC53b3Jrc3BhY2UudjEiuQIKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKCWxpZmVjeWNsZRgGIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VMaWZlY3ljbGUSNAoLZW52aXJvbm1lbnQYByABKAsyHy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnQSPAoLb3duZXJfc2NvcGUYCiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIVCg1vd25lcl91c2VyX2lkGAsgASgJSgQIBBAFSgQIBRAGSgQICBAJSgQICRAKUgRraW5kIvYBCgtFbnZpcm9ubWVudBJBCgxhdmFpbGFiaWxpdHkYASABKA4yKy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnRBdmFpbGFiaWxpdHkSCgoCb3MYAiABKAkSDAoEYXJjaBgDIAEoCRINCgVmaWxlcxgEIAEoCBIPCgdwcm9jZXNzGAUgASgIEgsKA3B0eRgGIAEoCBIaChJwcm9jZXNzX2luc3BlY3Rpb24YByABKAgSFgoOb3V0cHV0X2hpc3RvcnkYCCABKAgSEwoLcHR5X3ZpZXdlcnMYCSABKAgSFAoMaW50ZXJwcmV0ZXJzGAogAygJImoKFlJlZ2lzdGVyTWFjaGluZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRI8Cgtvd25lcl9zY29wZRgDIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlSgQIAhADIksKF1JlZ2lzdGVyTWFjaGluZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiKwoTR2V0V29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiSAoUR2V0V29ya3NwYWNlUmVzcG9uc2USMAoJd29ya3NwYWNlGAEgASgLMh0ubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZSI+ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkieAoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIsCgVpdGVtcxgBIAMoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSLBAQoTV29ya3NwYWNlQ3JlZGVudGlhbBIKCgJpZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSFAoMdG9rZW5fcHJlZml4GAMgASgJEi4KCmNyZWF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjMKCnJldm9rZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQFCDQoLX3Jldm9rZWRfYXQiNwofSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkibgogSXNzdWVXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsEg0KBXRva2VuGAIgASgJIjUKHUdldFdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJdCh5HZXRXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2USOwoKY3JlZGVudGlhbBgBIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VDcmVkZW50aWFsIjkKIFJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0EhUKDWNyZWRlbnRpYWxfaWQYASABKAkiYAohUmV2b2tlV29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlEjsKCmNyZWRlbnRpYWwYASABKAsyJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlQ3JlZGVudGlhbCI8ChZSZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJIksKF1JlbmFtZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLwoXRGlzYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIkwKGERpc2FibGVXb3Jrc3BhY2VSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIi4KFkVuYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIksKF0VuYWJsZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLgoWRGVsZXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiGQoXRGVsZXRlV29ya3NwYWNlUmVzcG9uc2UidAodVHJhbnNmZXJXb3Jrc3BhY2VTY29wZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEj0KDHRhcmdldF9zY29wZRgCIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlIlIKHlRyYW5zZmVyV29ya3NwYWNlU2NvcGVSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIjwKDkRpcmVjdG9yeUVudHJ5EgwKBG5hbWUYASABKAkSDAoEcGF0aBgCIAEoCRIOCgZpc19kaXIYAyABKAgiPAoWQnJvd3NlRGlyZWN0b3J5UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEcGF0aBgCIAEoCSKNAQoXQnJvd3NlRGlyZWN0b3J5UmVzcG9uc2USFQoNcmVzb2x2ZWRfcGF0aBgBIAEoCRITCgtwYXJlbnRfcGF0aBgCIAEoCRIzCgdlbnRyaWVzGAMgAygLMiIubWVtb2gud29ya3NwYWNlLnYxLkRpcmVjdG9yeUVudHJ5EhEKCXRydW5jYXRlZBgEIAEoCCK7AQoPV29ya3NwYWNlU2NyaXB0EgwKBG5hbWUYASABKAkSFQoNYmFzZV9leGVjdXRvchgCIAEoCRIOCgZzY3JpcHQYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiMwobTGlzdFdvcmtzcGFjZVNjcmlwdHNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJtChxMaXN0V29ya3NwYWNlU2NyaXB0c1Jlc3BvbnNlEhkKEWJ1aWx0aW5fZXhlY3V0b3JzGAEgAygJEjIKBWl0ZW1zGAIgAygLMiMubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVNjcmlwdCKoAQocVXBzZXJ0V29ya3NwYWNlU2NyaXB0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIVCg1iYXNlX2V4ZWN1dG9yGAMgASgJEg4KBnNjcmlwdBgEIAEoCRITCgtkZXNjcmlwdGlvbhgFIAEoCRITCgtjcmVhdGVfb25seRgGIAEoCBITCgt1cGRhdGVfb25seRgHIAEoCCJUCh1VcHNlcnRXb3Jrc3BhY2VTY3JpcHRSZXNwb25zZRIzCgZzY3JpcHQYASABKAsyIy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlU2NyaXB0IkIKHERlbGV0ZVdvcmtzcGFjZVNjcmlwdFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkiHwodRGVsZXRlV29ya3NwYWNlU2NyaXB0UmVzcG9uc2UiOAogUmVmcmVzaFdvcmtzcGFjZUV4ZWN1dG9yc1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJInIKIVJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXNwb25zZRIZChFidWlsdGluX2V4ZWN1dG9ycxgBIAMoCRIyCgVpdGVtcxgCIAMoCzIjLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VTY3JpcHQy4A4KEFdvcmtzcGFjZVNlcnZpY2USgwEKD1JlbmFtZVdvcmtzcGFjZRIqLm1lbW9oLndvcmtzcGFjZS52MS5SZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLlJlbmFtZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKGAQoQRGlzYWJsZVdvcmtzcGFjZRIrLm1lbW9oLndvcmtzcGFjZS52MS5EaXNhYmxlV29ya3NwYWNlUmVxdWVzdBosLm1lbW9oLndvcmtzcGFjZS52MS5EaXNhYmxlV29ya3NwYWNlUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEoMBCg9FbmFibGVXb3Jrc3BhY2USKi5tZW1vaC53b3Jrc3BhY2UudjEuRW5hYmxlV29ya3NwYWNlUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5FbmFibGVXb3Jrc3BhY2VSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USgwEKD0RlbGV0ZVdvcmtzcGFjZRIqLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLkRlbGV0ZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKaAQoWVHJhbnNmZXJXb3Jrc3BhY2VTY29wZRIxLm1lbW9oLndvcmtzcGFjZS52MS5UcmFuc2ZlcldvcmtzcGFjZVNjb3BlUmVxdWVzdBoyLm1lbW9oLndvcmtzcGFjZS52MS5UcmFuc2ZlcldvcmtzcGFjZVNjb3BlUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UShQEKD1JlZ2lzdGVyTWFjaGluZRIqLm1lbW9oLndvcmtzcGFjZS52MS5SZWdpc3Rlck1hY2hpbmVSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLlJlZ2lzdGVyTWFjaGluZVJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEn8KDEdldFdvcmtzcGFjZRInLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VSZXF1ZXN0GigubWVtb2gud29ya3NwYWNlLnYxLkdldFdvcmtzcGFjZVJlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEoUBCg5MaXN0V29ya3NwYWNlcxIpLm1lbW9oLndvcmtzcGFjZS52MS5MaXN0V29ya3NwYWNlc1JlcXVlc3QaKi5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKGAQoPQnJvd3NlRGlyZWN0b3J5EioubWVtb2gud29ya3NwYWNlLnYxLkJyb3dzZURpcmVjdG9yeVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuQnJvd3NlRGlyZWN0b3J5UmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEpcBChRMaXN0V29ya3NwYWNlU2NyaXB0cxIvLm1lbW9oLndvcmtzcGFjZS52MS5MaXN0V29ya3NwYWNlU2NyaXB0c1JlcXVlc3QaMC5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZVNjcmlwdHNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKXAQoVVXBzZXJ0V29ya3NwYWNlU2NyaXB0EjAubWVtb2gud29ya3NwYWNlLnYxLlVwc2VydFdvcmtzcGFjZVNjcmlwdFJlcXVlc3QaMS5tZW1vaC53b3Jrc3BhY2UudjEuVXBzZXJ0V29ya3NwYWNlU2NyaXB0UmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USlwEKFURlbGV0ZVdvcmtzcGFjZVNjcmlwdBIwLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VTY3JpcHRSZXF1ZXN0GjEubWVtb2gud29ya3NwYWNlLnYxLkRlbGV0ZVdvcmtzcGFjZVNjcmlwdFJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEqMBChlSZWZyZXNoV29ya3NwYWNlRXhlY3V0b3JzEjQubWVtb2gud29ya3NwYWNlLnYxLlJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXF1ZXN0GjUubWVtb2gud29ya3NwYWNlLnYxLlJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRoGirUYAggBMoUEChhNYWNoaW5lQ3JlZGVudGlhbFNlcnZpY2USngEKGElzc3VlV29ya3NwYWNlQ3JlZGVudGlhbBIzLm1lbW9oLndvcmtzcGFjZS52MS5Jc3N1ZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0GjQubWVtb2gud29ya3NwYWNlLnYxLklzc3VlV29ya3NwYWNlQ3JlZGVudGlhbFJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKbAQoWR2V0V29ya3NwYWNlQ3JlZGVudGlhbBIxLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VDcmVkZW50aWFsUmVxdWVzdBoyLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VDcmVkZW50aWFsUmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEqEBChlSZXZva2VXb3Jrc3BhY2VDcmVkZW50aWFsEjQubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXF1ZXN0GjUubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZUNyZWRlbnRpYWxSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UaBoq1GAIIAUJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
+  fileDesc("CiJtZW1vaC93b3Jrc3BhY2UvdjEvd29ya3NwYWNlLnByb3RvEhJtZW1vaC53b3Jrc3BhY2UudjEiuQIKCVdvcmtzcGFjZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEi4KCmNyZWF0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKCWxpZmVjeWNsZRgGIAEoDjImLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VMaWZlY3ljbGUSNAoLZW52aXJvbm1lbnQYByABKAsyHy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnQSPAoLb3duZXJfc2NvcGUYCiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIVCg1vd25lcl91c2VyX2lkGAsgASgJSgQIBBAFSgQIBRAGSgQICBAJSgQICRAKUgRraW5kIvYBCgtFbnZpcm9ubWVudBJBCgxhdmFpbGFiaWxpdHkYASABKA4yKy5tZW1vaC53b3Jrc3BhY2UudjEuRW52aXJvbm1lbnRBdmFpbGFiaWxpdHkSCgoCb3MYAiABKAkSDAoEYXJjaBgDIAEoCRINCgVmaWxlcxgEIAEoCBIPCgdwcm9jZXNzGAUgASgIEgsKA3B0eRgGIAEoCBIaChJwcm9jZXNzX2luc3BlY3Rpb24YByABKAgSFgoOb3V0cHV0X2hpc3RvcnkYCCABKAgSEwoLcHR5X3ZpZXdlcnMYCSABKAgSFAoMaW50ZXJwcmV0ZXJzGAogAygJImoKFlJlZ2lzdGVyTWFjaGluZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRI8Cgtvd25lcl9zY29wZRgDIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlSgQIAhADIksKF1JlZ2lzdGVyTWFjaGluZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiKwoTR2V0V29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiSAoUR2V0V29ya3NwYWNlUmVzcG9uc2USMAoJd29ya3NwYWNlGAEgASgLMh0ubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZSI+ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSEQoJcGFnZV9zaXplGAEgASgFEhIKCnBhZ2VfdG9rZW4YAiABKAkieAoWTGlzdFdvcmtzcGFjZXNSZXNwb25zZRIsCgVpdGVtcxgBIAMoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhcKD3ByZXZfcGFnZV90b2tlbhgDIAEoCSI8ChZSZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJIksKF1JlbmFtZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLwoXRGlzYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIkwKGERpc2FibGVXb3Jrc3BhY2VSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIi4KFkVuYWJsZVdvcmtzcGFjZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIksKF0VuYWJsZVdvcmtzcGFjZVJlc3BvbnNlEjAKCXdvcmtzcGFjZRgBIAEoCzIdLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2UiLgoWRGVsZXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiGQoXRGVsZXRlV29ya3NwYWNlUmVzcG9uc2UidAodVHJhbnNmZXJXb3Jrc3BhY2VTY29wZVJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEj0KDHRhcmdldF9zY29wZRgCIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlIlIKHlRyYW5zZmVyV29ya3NwYWNlU2NvcGVSZXNwb25zZRIwCgl3b3Jrc3BhY2UYASABKAsyHS5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlIjwKDkRpcmVjdG9yeUVudHJ5EgwKBG5hbWUYASABKAkSDAoEcGF0aBgCIAEoCRIOCgZpc19kaXIYAyABKAgiPAoWQnJvd3NlRGlyZWN0b3J5UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEcGF0aBgCIAEoCSKNAQoXQnJvd3NlRGlyZWN0b3J5UmVzcG9uc2USFQoNcmVzb2x2ZWRfcGF0aBgBIAEoCRITCgtwYXJlbnRfcGF0aBgCIAEoCRIzCgdlbnRyaWVzGAMgAygLMiIubWVtb2gud29ya3NwYWNlLnYxLkRpcmVjdG9yeUVudHJ5EhEKCXRydW5jYXRlZBgEIAEoCCK7AQoPV29ya3NwYWNlU2NyaXB0EgwKBG5hbWUYASABKAkSFQoNYmFzZV9leGVjdXRvchgCIAEoCRIOCgZzY3JpcHQYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdXBkYXRlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiMwobTGlzdFdvcmtzcGFjZVNjcmlwdHNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJtChxMaXN0V29ya3NwYWNlU2NyaXB0c1Jlc3BvbnNlEhkKEWJ1aWx0aW5fZXhlY3V0b3JzGAEgAygJEjIKBWl0ZW1zGAIgAygLMiMubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZVNjcmlwdCKoAQocVXBzZXJ0V29ya3NwYWNlU2NyaXB0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIVCg1iYXNlX2V4ZWN1dG9yGAMgASgJEg4KBnNjcmlwdBgEIAEoCRITCgtkZXNjcmlwdGlvbhgFIAEoCRITCgtjcmVhdGVfb25seRgGIAEoCBITCgt1cGRhdGVfb25seRgHIAEoCCJUCh1VcHNlcnRXb3Jrc3BhY2VTY3JpcHRSZXNwb25zZRIzCgZzY3JpcHQYASABKAsyIy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlU2NyaXB0IkIKHERlbGV0ZVdvcmtzcGFjZVNjcmlwdFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkiHwodRGVsZXRlV29ya3NwYWNlU2NyaXB0UmVzcG9uc2UiOAogUmVmcmVzaFdvcmtzcGFjZUV4ZWN1dG9yc1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJInIKIVJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXNwb25zZRIZChFidWlsdGluX2V4ZWN1dG9ycxgBIAMoCRIyCgVpdGVtcxgCIAMoCzIjLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VTY3JpcHQy4A4KEFdvcmtzcGFjZVNlcnZpY2USgwEKD1JlbmFtZVdvcmtzcGFjZRIqLm1lbW9oLndvcmtzcGFjZS52MS5SZW5hbWVXb3Jrc3BhY2VSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLlJlbmFtZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKGAQoQRGlzYWJsZVdvcmtzcGFjZRIrLm1lbW9oLndvcmtzcGFjZS52MS5EaXNhYmxlV29ya3NwYWNlUmVxdWVzdBosLm1lbW9oLndvcmtzcGFjZS52MS5EaXNhYmxlV29ya3NwYWNlUmVzcG9uc2UiF4q1GBMIAhACIg13b3Jrc3BhY2U6dXNlEoMBCg9FbmFibGVXb3Jrc3BhY2USKi5tZW1vaC53b3Jrc3BhY2UudjEuRW5hYmxlV29ya3NwYWNlUmVxdWVzdBorLm1lbW9oLndvcmtzcGFjZS52MS5FbmFibGVXb3Jrc3BhY2VSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USgwEKD0RlbGV0ZVdvcmtzcGFjZRIqLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLkRlbGV0ZVdvcmtzcGFjZVJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKaAQoWVHJhbnNmZXJXb3Jrc3BhY2VTY29wZRIxLm1lbW9oLndvcmtzcGFjZS52MS5UcmFuc2ZlcldvcmtzcGFjZVNjb3BlUmVxdWVzdBoyLm1lbW9oLndvcmtzcGFjZS52MS5UcmFuc2ZlcldvcmtzcGFjZVNjb3BlUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2UShQEKD1JlZ2lzdGVyTWFjaGluZRIqLm1lbW9oLndvcmtzcGFjZS52MS5SZWdpc3Rlck1hY2hpbmVSZXF1ZXN0GisubWVtb2gud29ya3NwYWNlLnYxLlJlZ2lzdGVyTWFjaGluZVJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEn8KDEdldFdvcmtzcGFjZRInLm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VSZXF1ZXN0GigubWVtb2gud29ya3NwYWNlLnYxLkdldFdvcmtzcGFjZVJlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEoUBCg5MaXN0V29ya3NwYWNlcxIpLm1lbW9oLndvcmtzcGFjZS52MS5MaXN0V29ya3NwYWNlc1JlcXVlc3QaKi5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKGAQoPQnJvd3NlRGlyZWN0b3J5EioubWVtb2gud29ya3NwYWNlLnYxLkJyb3dzZURpcmVjdG9yeVJlcXVlc3QaKy5tZW1vaC53b3Jrc3BhY2UudjEuQnJvd3NlRGlyZWN0b3J5UmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEpcBChRMaXN0V29ya3NwYWNlU2NyaXB0cxIvLm1lbW9oLndvcmtzcGFjZS52MS5MaXN0V29ya3NwYWNlU2NyaXB0c1JlcXVlc3QaMC5tZW1vaC53b3Jrc3BhY2UudjEuTGlzdFdvcmtzcGFjZVNjcmlwdHNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRKXAQoVVXBzZXJ0V29ya3NwYWNlU2NyaXB0EjAubWVtb2gud29ya3NwYWNlLnYxLlVwc2VydFdvcmtzcGFjZVNjcmlwdFJlcXVlc3QaMS5tZW1vaC53b3Jrc3BhY2UudjEuVXBzZXJ0V29ya3NwYWNlU2NyaXB0UmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USlwEKFURlbGV0ZVdvcmtzcGFjZVNjcmlwdBIwLm1lbW9oLndvcmtzcGFjZS52MS5EZWxldGVXb3Jrc3BhY2VTY3JpcHRSZXF1ZXN0GjEubWVtb2gud29ya3NwYWNlLnYxLkRlbGV0ZVdvcmtzcGFjZVNjcmlwdFJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEqMBChlSZWZyZXNoV29ya3NwYWNlRXhlY3V0b3JzEjQubWVtb2gud29ya3NwYWNlLnYxLlJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXF1ZXN0GjUubWVtb2gud29ya3NwYWNlLnYxLlJlZnJlc2hXb3Jrc3BhY2VFeGVjdXRvcnNSZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
  * Workspace describes a registered machine scoped either to one owner user or the whole tenant.
@@ -265,156 +265,6 @@ export const ListWorkspacesResponseSchema: GenMessage<ListWorkspacesResponse> = 
   messageDesc(file_memoh_workspace_v1_workspace, 7);
 
 /**
- * WorkspaceCredential describes the credential a Workspace's daemon connects with.
- *
- * @generated from message memoh.workspace.v1.WorkspaceCredential
- */
-export type WorkspaceCredential = Message<"memoh.workspace.v1.WorkspaceCredential"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * @generated from field: string workspace_id = 2;
-   */
-  workspaceId: string;
-
-  /**
-   * Leading characters of the token, for display only.
-   *
-   * @generated from field: string token_prefix = 3;
-   */
-  tokenPrefix: string;
-
-  /**
-   * @generated from field: google.protobuf.Timestamp created_at = 4;
-   */
-  createdAt?: Timestamp | undefined;
-
-  /**
-   * @generated from field: optional google.protobuf.Timestamp revoked_at = 5;
-   */
-  revokedAt?: Timestamp | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.WorkspaceCredential.
- * Use `create(WorkspaceCredentialSchema)` to create a new message.
- */
-export const WorkspaceCredentialSchema: GenMessage<WorkspaceCredential> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 8);
-
-/**
- * @generated from message memoh.workspace.v1.IssueWorkspaceCredentialRequest
- */
-export type IssueWorkspaceCredentialRequest = Message<"memoh.workspace.v1.IssueWorkspaceCredentialRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.IssueWorkspaceCredentialRequest.
- * Use `create(IssueWorkspaceCredentialRequestSchema)` to create a new message.
- */
-export const IssueWorkspaceCredentialRequestSchema: GenMessage<IssueWorkspaceCredentialRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 9);
-
-/**
- * @generated from message memoh.workspace.v1.IssueWorkspaceCredentialResponse
- */
-export type IssueWorkspaceCredentialResponse = Message<"memoh.workspace.v1.IssueWorkspaceCredentialResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspaceCredential credential = 1;
-   */
-  credential?: WorkspaceCredential | undefined;
-
-  /**
-   * The secret token. It is returned only here and cannot be read again.
-   *
-   * @generated from field: string token = 2;
-   */
-  token: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.IssueWorkspaceCredentialResponse.
- * Use `create(IssueWorkspaceCredentialResponseSchema)` to create a new message.
- */
-export const IssueWorkspaceCredentialResponseSchema: GenMessage<IssueWorkspaceCredentialResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 10);
-
-/**
- * @generated from message memoh.workspace.v1.GetWorkspaceCredentialRequest
- */
-export type GetWorkspaceCredentialRequest = Message<"memoh.workspace.v1.GetWorkspaceCredentialRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.GetWorkspaceCredentialRequest.
- * Use `create(GetWorkspaceCredentialRequestSchema)` to create a new message.
- */
-export const GetWorkspaceCredentialRequestSchema: GenMessage<GetWorkspaceCredentialRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 11);
-
-/**
- * @generated from message memoh.workspace.v1.GetWorkspaceCredentialResponse
- */
-export type GetWorkspaceCredentialResponse = Message<"memoh.workspace.v1.GetWorkspaceCredentialResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspaceCredential credential = 1;
-   */
-  credential?: WorkspaceCredential | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.GetWorkspaceCredentialResponse.
- * Use `create(GetWorkspaceCredentialResponseSchema)` to create a new message.
- */
-export const GetWorkspaceCredentialResponseSchema: GenMessage<GetWorkspaceCredentialResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 12);
-
-/**
- * @generated from message memoh.workspace.v1.RevokeWorkspaceCredentialRequest
- */
-export type RevokeWorkspaceCredentialRequest = Message<"memoh.workspace.v1.RevokeWorkspaceCredentialRequest"> & {
-  /**
-   * @generated from field: string credential_id = 1;
-   */
-  credentialId: string;
-};
-
-/**
- * Describes the message memoh.workspace.v1.RevokeWorkspaceCredentialRequest.
- * Use `create(RevokeWorkspaceCredentialRequestSchema)` to create a new message.
- */
-export const RevokeWorkspaceCredentialRequestSchema: GenMessage<RevokeWorkspaceCredentialRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 13);
-
-/**
- * @generated from message memoh.workspace.v1.RevokeWorkspaceCredentialResponse
- */
-export type RevokeWorkspaceCredentialResponse = Message<"memoh.workspace.v1.RevokeWorkspaceCredentialResponse"> & {
-  /**
-   * @generated from field: memoh.workspace.v1.WorkspaceCredential credential = 1;
-   */
-  credential?: WorkspaceCredential | undefined;
-};
-
-/**
- * Describes the message memoh.workspace.v1.RevokeWorkspaceCredentialResponse.
- * Use `create(RevokeWorkspaceCredentialResponseSchema)` to create a new message.
- */
-export const RevokeWorkspaceCredentialResponseSchema: GenMessage<RevokeWorkspaceCredentialResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 14);
-
-/**
  * @generated from message memoh.workspace.v1.RenameWorkspaceRequest
  */
 export type RenameWorkspaceRequest = Message<"memoh.workspace.v1.RenameWorkspaceRequest"> & {
@@ -434,7 +284,7 @@ export type RenameWorkspaceRequest = Message<"memoh.workspace.v1.RenameWorkspace
  * Use `create(RenameWorkspaceRequestSchema)` to create a new message.
  */
 export const RenameWorkspaceRequestSchema: GenMessage<RenameWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 15);
+  messageDesc(file_memoh_workspace_v1_workspace, 8);
 
 /**
  * @generated from message memoh.workspace.v1.RenameWorkspaceResponse
@@ -451,7 +301,7 @@ export type RenameWorkspaceResponse = Message<"memoh.workspace.v1.RenameWorkspac
  * Use `create(RenameWorkspaceResponseSchema)` to create a new message.
  */
 export const RenameWorkspaceResponseSchema: GenMessage<RenameWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 16);
+  messageDesc(file_memoh_workspace_v1_workspace, 9);
 
 /**
  * @generated from message memoh.workspace.v1.DisableWorkspaceRequest
@@ -468,7 +318,7 @@ export type DisableWorkspaceRequest = Message<"memoh.workspace.v1.DisableWorkspa
  * Use `create(DisableWorkspaceRequestSchema)` to create a new message.
  */
 export const DisableWorkspaceRequestSchema: GenMessage<DisableWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 17);
+  messageDesc(file_memoh_workspace_v1_workspace, 10);
 
 /**
  * @generated from message memoh.workspace.v1.DisableWorkspaceResponse
@@ -485,7 +335,7 @@ export type DisableWorkspaceResponse = Message<"memoh.workspace.v1.DisableWorksp
  * Use `create(DisableWorkspaceResponseSchema)` to create a new message.
  */
 export const DisableWorkspaceResponseSchema: GenMessage<DisableWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 18);
+  messageDesc(file_memoh_workspace_v1_workspace, 11);
 
 /**
  * @generated from message memoh.workspace.v1.EnableWorkspaceRequest
@@ -502,7 +352,7 @@ export type EnableWorkspaceRequest = Message<"memoh.workspace.v1.EnableWorkspace
  * Use `create(EnableWorkspaceRequestSchema)` to create a new message.
  */
 export const EnableWorkspaceRequestSchema: GenMessage<EnableWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 19);
+  messageDesc(file_memoh_workspace_v1_workspace, 12);
 
 /**
  * @generated from message memoh.workspace.v1.EnableWorkspaceResponse
@@ -519,7 +369,7 @@ export type EnableWorkspaceResponse = Message<"memoh.workspace.v1.EnableWorkspac
  * Use `create(EnableWorkspaceResponseSchema)` to create a new message.
  */
 export const EnableWorkspaceResponseSchema: GenMessage<EnableWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 20);
+  messageDesc(file_memoh_workspace_v1_workspace, 13);
 
 /**
  * @generated from message memoh.workspace.v1.DeleteWorkspaceRequest
@@ -536,7 +386,7 @@ export type DeleteWorkspaceRequest = Message<"memoh.workspace.v1.DeleteWorkspace
  * Use `create(DeleteWorkspaceRequestSchema)` to create a new message.
  */
 export const DeleteWorkspaceRequestSchema: GenMessage<DeleteWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 21);
+  messageDesc(file_memoh_workspace_v1_workspace, 14);
 
 /**
  * @generated from message memoh.workspace.v1.DeleteWorkspaceResponse
@@ -549,7 +399,7 @@ export type DeleteWorkspaceResponse = Message<"memoh.workspace.v1.DeleteWorkspac
  * Use `create(DeleteWorkspaceResponseSchema)` to create a new message.
  */
 export const DeleteWorkspaceResponseSchema: GenMessage<DeleteWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 22);
+  messageDesc(file_memoh_workspace_v1_workspace, 15);
 
 /**
  * @generated from message memoh.workspace.v1.TransferWorkspaceScopeRequest
@@ -573,7 +423,7 @@ export type TransferWorkspaceScopeRequest = Message<"memoh.workspace.v1.Transfer
  * Use `create(TransferWorkspaceScopeRequestSchema)` to create a new message.
  */
 export const TransferWorkspaceScopeRequestSchema: GenMessage<TransferWorkspaceScopeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 23);
+  messageDesc(file_memoh_workspace_v1_workspace, 16);
 
 /**
  * @generated from message memoh.workspace.v1.TransferWorkspaceScopeResponse
@@ -590,7 +440,7 @@ export type TransferWorkspaceScopeResponse = Message<"memoh.workspace.v1.Transfe
  * Use `create(TransferWorkspaceScopeResponseSchema)` to create a new message.
  */
 export const TransferWorkspaceScopeResponseSchema: GenMessage<TransferWorkspaceScopeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 24);
+  messageDesc(file_memoh_workspace_v1_workspace, 17);
 
 /**
  * @generated from message memoh.workspace.v1.DirectoryEntry
@@ -617,7 +467,7 @@ export type DirectoryEntry = Message<"memoh.workspace.v1.DirectoryEntry"> & {
  * Use `create(DirectoryEntrySchema)` to create a new message.
  */
 export const DirectoryEntrySchema: GenMessage<DirectoryEntry> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 25);
+  messageDesc(file_memoh_workspace_v1_workspace, 18);
 
 /**
  * @generated from message memoh.workspace.v1.BrowseDirectoryRequest
@@ -641,7 +491,7 @@ export type BrowseDirectoryRequest = Message<"memoh.workspace.v1.BrowseDirectory
  * Use `create(BrowseDirectoryRequestSchema)` to create a new message.
  */
 export const BrowseDirectoryRequestSchema: GenMessage<BrowseDirectoryRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 26);
+  messageDesc(file_memoh_workspace_v1_workspace, 19);
 
 /**
  * @generated from message memoh.workspace.v1.BrowseDirectoryResponse
@@ -673,7 +523,7 @@ export type BrowseDirectoryResponse = Message<"memoh.workspace.v1.BrowseDirector
  * Use `create(BrowseDirectoryResponseSchema)` to create a new message.
  */
 export const BrowseDirectoryResponseSchema: GenMessage<BrowseDirectoryResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 27);
+  messageDesc(file_memoh_workspace_v1_workspace, 20);
 
 /**
  * WorkspaceScript describes one custom script derived from a builtin executor.
@@ -717,7 +567,7 @@ export type WorkspaceScript = Message<"memoh.workspace.v1.WorkspaceScript"> & {
  * Use `create(WorkspaceScriptSchema)` to create a new message.
  */
 export const WorkspaceScriptSchema: GenMessage<WorkspaceScript> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 28);
+  messageDesc(file_memoh_workspace_v1_workspace, 21);
 
 /**
  * @generated from message memoh.workspace.v1.ListWorkspaceScriptsRequest
@@ -734,7 +584,7 @@ export type ListWorkspaceScriptsRequest = Message<"memoh.workspace.v1.ListWorksp
  * Use `create(ListWorkspaceScriptsRequestSchema)` to create a new message.
  */
 export const ListWorkspaceScriptsRequestSchema: GenMessage<ListWorkspaceScriptsRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 29);
+  messageDesc(file_memoh_workspace_v1_workspace, 22);
 
 /**
  * @generated from message memoh.workspace.v1.ListWorkspaceScriptsResponse
@@ -760,7 +610,7 @@ export type ListWorkspaceScriptsResponse = Message<"memoh.workspace.v1.ListWorks
  * Use `create(ListWorkspaceScriptsResponseSchema)` to create a new message.
  */
 export const ListWorkspaceScriptsResponseSchema: GenMessage<ListWorkspaceScriptsResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 30);
+  messageDesc(file_memoh_workspace_v1_workspace, 23);
 
 /**
  * @generated from message memoh.workspace.v1.UpsertWorkspaceScriptRequest
@@ -811,7 +661,7 @@ export type UpsertWorkspaceScriptRequest = Message<"memoh.workspace.v1.UpsertWor
  * Use `create(UpsertWorkspaceScriptRequestSchema)` to create a new message.
  */
 export const UpsertWorkspaceScriptRequestSchema: GenMessage<UpsertWorkspaceScriptRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 31);
+  messageDesc(file_memoh_workspace_v1_workspace, 24);
 
 /**
  * @generated from message memoh.workspace.v1.UpsertWorkspaceScriptResponse
@@ -828,7 +678,7 @@ export type UpsertWorkspaceScriptResponse = Message<"memoh.workspace.v1.UpsertWo
  * Use `create(UpsertWorkspaceScriptResponseSchema)` to create a new message.
  */
 export const UpsertWorkspaceScriptResponseSchema: GenMessage<UpsertWorkspaceScriptResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 32);
+  messageDesc(file_memoh_workspace_v1_workspace, 25);
 
 /**
  * @generated from message memoh.workspace.v1.DeleteWorkspaceScriptRequest
@@ -850,7 +700,7 @@ export type DeleteWorkspaceScriptRequest = Message<"memoh.workspace.v1.DeleteWor
  * Use `create(DeleteWorkspaceScriptRequestSchema)` to create a new message.
  */
 export const DeleteWorkspaceScriptRequestSchema: GenMessage<DeleteWorkspaceScriptRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 33);
+  messageDesc(file_memoh_workspace_v1_workspace, 26);
 
 /**
  * @generated from message memoh.workspace.v1.DeleteWorkspaceScriptResponse
@@ -863,7 +713,7 @@ export type DeleteWorkspaceScriptResponse = Message<"memoh.workspace.v1.DeleteWo
  * Use `create(DeleteWorkspaceScriptResponseSchema)` to create a new message.
  */
 export const DeleteWorkspaceScriptResponseSchema: GenMessage<DeleteWorkspaceScriptResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 34);
+  messageDesc(file_memoh_workspace_v1_workspace, 27);
 
 /**
  * @generated from message memoh.workspace.v1.RefreshWorkspaceExecutorsRequest
@@ -880,7 +730,7 @@ export type RefreshWorkspaceExecutorsRequest = Message<"memoh.workspace.v1.Refre
  * Use `create(RefreshWorkspaceExecutorsRequestSchema)` to create a new message.
  */
 export const RefreshWorkspaceExecutorsRequestSchema: GenMessage<RefreshWorkspaceExecutorsRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 35);
+  messageDesc(file_memoh_workspace_v1_workspace, 28);
 
 /**
  * @generated from message memoh.workspace.v1.RefreshWorkspaceExecutorsResponse
@@ -902,7 +752,7 @@ export type RefreshWorkspaceExecutorsResponse = Message<"memoh.workspace.v1.Refr
  * Use `create(RefreshWorkspaceExecutorsResponseSchema)` to create a new message.
  */
 export const RefreshWorkspaceExecutorsResponseSchema: GenMessage<RefreshWorkspaceExecutorsResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_workspace_v1_workspace, 36);
+  messageDesc(file_memoh_workspace_v1_workspace, 29);
 
 /**
  * @generated from service memoh.workspace.v1.WorkspaceService
@@ -919,7 +769,7 @@ export const WorkspaceService: GenService<{
     output: typeof RenameWorkspaceResponseSchema;
   },
   /**
-   * Pause user access. Keep credentials, daemon connections and running processes.
+   * Pause access without deleting the registration or terminating running processes.
    *
    * @generated from rpc memoh.workspace.v1.WorkspaceService.DisableWorkspace
    */
@@ -929,7 +779,7 @@ export const WorkspaceService: GenService<{
     output: typeof DisableWorkspaceResponseSchema;
   },
   /**
-   * Require new handles. Existing valid credentials need not be reissued.
+   * Require new handles and recheck the current session binding.
    *
    * @generated from rpc memoh.workspace.v1.WorkspaceService.EnableWorkspace
    */
@@ -1036,42 +886,4 @@ export const WorkspaceService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_workspace_v1_workspace, 0);
-
-/**
- * @generated from service memoh.workspace.v1.MachineCredentialService
- */
-export const MachineCredentialService: GenService<{
-  /**
-   * IssueWorkspaceCredential creates the credential of a Workspace that has no active one.
-   *
-   * @generated from rpc memoh.workspace.v1.MachineCredentialService.IssueWorkspaceCredential
-   */
-  issueWorkspaceCredential: {
-    methodKind: "unary";
-    input: typeof IssueWorkspaceCredentialRequestSchema;
-    output: typeof IssueWorkspaceCredentialResponseSchema;
-  },
-  /**
-   * GetWorkspaceCredential returns the active credential of a Workspace.
-   *
-   * @generated from rpc memoh.workspace.v1.MachineCredentialService.GetWorkspaceCredential
-   */
-  getWorkspaceCredential: {
-    methodKind: "unary";
-    input: typeof GetWorkspaceCredentialRequestSchema;
-    output: typeof GetWorkspaceCredentialResponseSchema;
-  },
-  /**
-   * RevokeWorkspaceCredential disables the credential and requests termination.
-   * An offline process may still run after this request succeeds.
-   *
-   * @generated from rpc memoh.workspace.v1.MachineCredentialService.RevokeWorkspaceCredential
-   */
-  revokeWorkspaceCredential: {
-    methodKind: "unary";
-    input: typeof RevokeWorkspaceCredentialRequestSchema;
-    output: typeof RevokeWorkspaceCredentialResponseSchema;
-  },
-}> = /*@__PURE__*/
-  serviceDesc(file_memoh_workspace_v1_workspace, 1);
 

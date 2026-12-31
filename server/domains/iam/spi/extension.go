@@ -10,12 +10,13 @@ type Extension struct {
 	// MemberRemovalHooks registers same-transaction cleanup hooks invoked in order inside
 	// RemoveMemberTx while holding the tenant row lock.
 	MemberRemovalHooks []MemberRemovalHook
+	// MemberAccessRevocationHooks run on removal and loss of workspace management access.
+	MemberAccessRevocationHooks []MemberAccessRevocationHook
 	// NativeSessionRevocationHooks registers same-transaction callbacks invoked in order when IAM
 	// revokes one or more native sessions so peer domains can revoke exact native link bindings in
 	// the same transaction and return post-commit WSS close/revocation notifications.
 	NativeSessionRevocationHooks []NativeSessionRevocationHook
-	// NativeLinkCredentialChecker optionally verifies workspace credential ownership inside
-	// IssueNativeTicket(LINK) transactions without introducing cross-domain SQL.
+	// NativeLinkCredentialChecker is required to issue LINK tickets, but not API or CONNECTOR tickets.
 	NativeLinkCredentialChecker NativeLinkCredentialChecker
 	// IdentityProviders registers additional or custom external OAuth/OIDC identity providers.
 	IdentityProviders []IdentityProvider
@@ -32,24 +33,33 @@ type Extension struct {
 	RestrictedSignupRedirectPath string
 }
 
+func (out *Extension) appendHooks(ext Extension) {
+	for _, h := range ext.MemberRemovalHooks {
+		if h != nil {
+			out.MemberRemovalHooks = append(out.MemberRemovalHooks, h)
+		}
+	}
+	for _, h := range ext.MemberAccessRevocationHooks {
+		if h != nil {
+			out.MemberAccessRevocationHooks = append(out.MemberAccessRevocationHooks, h)
+		}
+	}
+	for _, h := range ext.NativeSessionRevocationHooks {
+		if h != nil {
+			out.NativeSessionRevocationHooks = append(out.NativeSessionRevocationHooks, h)
+		}
+	}
+}
+
 // MergeExtensions combines multiple IAM extensions in order.
-// Middleware lists, member removal hooks, native session revocation hooks, identity providers, and
+// Middleware lists, member removal and revocation hooks, identity providers, and
 // permission contributors are concatenated (skipping nil entries), while the last non-nil Mailer,
 // SignupAdmission, and non-empty RestrictedSignupRedirectPath win.
 func MergeExtensions(exts ...Extension) Extension {
 	var out Extension
 	for _, ext := range exts {
 		out.TenantAdmissionMiddlewares = MergeTenantAdmissionMiddlewares(out.TenantAdmissionMiddlewares, ext.TenantAdmissionMiddlewares)
-		for _, h := range ext.MemberRemovalHooks {
-			if h != nil {
-				out.MemberRemovalHooks = append(out.MemberRemovalHooks, h)
-			}
-		}
-		for _, h := range ext.NativeSessionRevocationHooks {
-			if h != nil {
-				out.NativeSessionRevocationHooks = append(out.NativeSessionRevocationHooks, h)
-			}
-		}
+		out.appendHooks(ext)
 		if ext.NativeLinkCredentialChecker != nil {
 			out.NativeLinkCredentialChecker = ext.NativeLinkCredentialChecker
 		}

@@ -15,9 +15,11 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
+	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
 )
 
 const (
@@ -146,6 +148,7 @@ func (i *installation) statusJSON(ctx context.Context, native string, stdout, st
 		UpdatePolicy: string(effectiveSystemUpdatePolicy(i.root, os.LookupEnv)),
 		Update:       loadStatusUpdateState(i.root),
 	}
+	i.populateOwnerWorkspaceStatus(ctx, &payload)
 	data, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
 		return daemonFailure(stderr, marshalErr)
@@ -702,4 +705,79 @@ func readyFileMatches(txDir, txID string) bool {
 func (u *daemonUpdater) recordHandoffFailure(targetVersion, code string) {
 	st := u.scheduler().RecordFailure(targetVersion, code)
 	_ = selfupdate.SaveState(u.serviceRoot, st)
+}
+
+func (i *installation) populateOwnerWorkspaceStatus(ctx context.Context, payload *daemonStatusJSON) {
+	if payload == nil {
+		return
+	}
+	payload.OwnerMode = string(owneripc.ModeSignedOut)
+	payload.RegistrationState = owneripc.RegistrationStateNone
+	payload.LinkState = owneripc.LinkStateStopped
+	if i == nil || i.root == nil {
+		return
+	}
+	serviceDir := i.root.Name()
+	i.populateLocalRegistrationStatus(serviceDir, payload)
+	populateLiveIPCStatus(ctx, serviceDir, payload)
+}
+
+func (i *installation) populateLocalRegistrationStatus(serviceDir string, payload *daemonStatusJSON) {
+	if reg, hasReg, err := i.read(); err == nil && hasReg {
+		payload.WorkspaceID = reg.Workspace
+		switch {
+		case reg.legacyNoFilesDisabled:
+			payload.RegistrationState = owneripc.RegistrationStateLegacyNoFiles
+		case reg.Workspace != "":
+			payload.RegistrationState = owneripc.RegistrationStateRegistered
+		default:
+			payload.RegistrationState = owneripc.RegistrationStatePendingEnrollment
+		}
+	} else if _, hasPending, pErr := i.readPendingEnrollment(); pErr == nil && hasPending {
+		payload.RegistrationState = owneripc.RegistrationStatePendingEnrollment
+	}
+	if sum, found, err := ownerauth.ReadStateSummary(serviceDir); err == nil && found {
+		payload.OwnerMode = string(sum.Mode)
+		payload.Authenticated = sum.Mode == owneripc.ModeActive
+		if sum.Mode == owneripc.ModeActive && sum.LinkBinding != nil && payload.WorkspaceID != "" && sum.LinkBinding.WorkspaceID == payload.WorkspaceID {
+			payload.LinkBound = true
+		}
+	}
+}
+
+func populateLiveIPCStatus(ctx context.Context, serviceDir string, payload *daemonStatusJSON) {
+	probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	client := owneripc.NewClient(owneripc.ClientConfig{
+		ServiceDir:     serviceDir,
+		RequestTimeout: 500 * time.Millisecond,
+	})
+	if st, err := client.Status(probeCtx, owneripc.StatusRequest{}); err == nil {
+		payload.OwnerMode = string(st.Mode)
+		payload.Authenticated = st.Mode == owneripc.ModeActive
+	}
+	if ws, err := client.WorkspaceStatus(probeCtx); err == nil {
+		if ws.WorkspaceID != "" {
+			payload.WorkspaceID = ws.WorkspaceID
+		}
+		if ws.RegistrationState != "" {
+			payload.RegistrationState = ws.RegistrationState
+		}
+		payload.LinkBound = ws.Bound
+		if ws.LinkState != "" {
+			payload.LinkState = ws.LinkState
+		}
+		payload.Ready = ws.Ready
+	}
+}
+
+func (i *installation) describeOwnerStatus(ctx context.Context, out io.Writer) {
+	if out == nil {
+		return
+	}
+	var report daemonStatusJSON
+	i.populateOwnerWorkspaceStatus(ctx, &report)
+	_, _ = fmt.Fprintf(out, "Owner mode: %s (authenticated: %t)\n", report.OwnerMode, report.Authenticated)
+	_, _ = fmt.Fprintf(out, "Registration: %s · Link bound: %t · Link state: %s · Ready: %t\n",
+		report.RegistrationState, report.LinkBound, report.LinkState, report.Ready)
 }

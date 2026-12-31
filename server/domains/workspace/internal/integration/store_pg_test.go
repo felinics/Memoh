@@ -11,11 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/credential"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/registry"
-	"github.com/felinics/memoh/v2/server/domains/workspace/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/terminals"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -63,9 +60,10 @@ func TestWorkspacePagesRecheckMembershipAndBindCursors(t *testing.T) {
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = f.svc.RegisterMachine(ctx, registry.RegisterMachineInput{TenantID: tenant, Name: "unexpected"})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = f.svc.IssueCredential(ctx, credential.IssueCredentialInput{TenantID: tenant, WorkspaceID: first.ID})
+	removed := f.devices.approve(t, tenant, user)
+	_, err = f.svc.BindNativeSession(removed.ctx, removed.target(first.ID, first.OwnerScope, 0))
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
-	_, err = f.svc.RevokeCredential(ctx, credential.RevokeCredentialInput{TenantID: tenant, CredentialID: first.credentialID})
+	_, err = f.svc.RevokeNativeBinding(removed.ctx, tenant, first.ID, first.credentialID)
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	f.tenants.restoreMember(tenant, user)
 	next, err := f.svc.ListWorkspaces(ctx, 1, page.NextPageToken)
@@ -105,18 +103,14 @@ func TestWorkspaceMembersShareUserMachine(t *testing.T) {
 func TestWorkspaceAndExecutionPersistenceOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	dbtest.RequirePostgres(t)
-	pools := workspaceCluster.NewDatabase(t).OpenRolePools(t)
-	st := store.New()
+	f := newFixture(t)
+	pools, st := f.pools, f.store
 	tenantID, otherTenant := uuid.NewV7(), uuid.NewV7()
 	workspace := domain.Registration{OwnerScope: domain.OwnerScopeTenant, ID: public.NewWorkspaceID(), TenantID: tenantID, Name: "builder", CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
-	credential := domain.WorkspaceCredential{
-		ID: domain.NewCredentialID(), TenantID: tenantID, WorkspaceID: workspace.ID,
-		TokenPrefix: "mc_wk_test", Environment: iampub.EnvTest, CreatedBy: uuid.NewV7(), CreatedAt: workspace.CreatedAt,
-	}
 	executionID := domain.NewExecutionID()
 	execution := domain.Execution{
 		Initiator: uuid.NewV7(), InitiatorType: string(authctx.PlaneCustomer),
-		ID: executionID, TenantID: tenantID, WorkspaceID: workspace.ID, CredentialID: credential.ID,
+		ID: executionID, TenantID: tenantID, WorkspaceID: workspace.ID,
 		BootSequence: 3, CreatedAt: workspace.CreatedAt,
 	}
 
@@ -125,14 +119,15 @@ func TestWorkspaceAndExecutionPersistenceOnPostgres(t *testing.T) {
 		if err != nil || created.ID != workspace.ID || created.TenantID != workspace.TenantID || created.Name != workspace.Name || !created.CreatedAt.Equal(workspace.CreatedAt) {
 			t.Fatalf("InsertWorkspace = (%+v, %v)", created, err)
 		}
-		if _, err = st.InsertCredential(txCtx, tx, credential, make([]byte, 32)); err != nil {
-			t.Fatalf("InsertCredential: %v", err)
-		}
 		return nil
 	}); err != nil {
 		t.Fatalf("WithinTenantTx: %v", err)
 	}
 
+	device := f.devices.approve(t, tenantID, uuid.NewV7())
+	bound := f.devices.bind(t, f.svc.credentialService, device, workspace.ID)
+	credential := f.bindingRow(t, tenantID, bound.credentialID)
+	execution.CredentialID = bound.credentialID
 	termStore := terminals.New(redistest.Connect(t).NewClient(t))
 	if _, err := termStore.Register(ctx, terminals.RegisterRequest{
 		Execution: execution, ConnectionEpoch: 1, ExpiresAt: time.Now().Add(time.Minute),
@@ -353,7 +348,13 @@ func (q *pageTrace) requireOrderedSeek(ctx context.Context, t *testing.T, pool *
 		t.Fatal(err)
 	}
 	plan := strings.Join(lines, "\n")
-	if !strings.Contains(plan, "idx_ws_workspaces_user_page") || !strings.Contains(plan, "idx_ws_workspaces_tenant_page") || strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "Sort  (") {
+	for _, index := range []string{"idx_ws_workspaces_user_page", "idx_ws_workspaces_tenant_page"} {
+		if !strings.Contains(plan, "Index Only Scan using "+index+" ") && !strings.Contains(plan, "Index Only Scan Backward using "+index+" ") {
+			t.Fatalf("expected a covering seek on %s:\n%s", index, plan)
+		}
+	}
+	t.Logf("ordered page:\n%s", plan)
+	if strings.Contains(plan, "Seq Scan") || strings.Contains(plan, "Sort  (") {
 		t.Fatalf("catalog must seek the tenant index without a full scan or sort:\n%s", plan)
 	}
 }
