@@ -1,5 +1,5 @@
 // Child processes and temporary files for mise tasks. Arguments are passed as an array, never through a shell.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,8 @@ export async function run(command, args, options) {
 export function capture(command, args, options) {
   return run(command, args, { ...options, capture: true });
 }
+
+export const hasCommand = (command) => !spawnSync(command, ["--version"], { stdio: "ignore" }).error;
 
 /** Prints an error and exits the task. */
 export function fail(message) {
