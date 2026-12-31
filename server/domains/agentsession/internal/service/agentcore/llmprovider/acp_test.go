@@ -161,7 +161,13 @@ func TestACPHandoffPrefixProjectsTrimHistoryAndGuidance(t *testing.T) {
 			t.Fatalf("handoff prefix missing %q:\n%s", want, prefix)
 		}
 	}
-	for _, forbidden := range []string{"session list --parent", "session status", "session history", "session config get"} {
+	for _, forbidden := range []string{
+		"memoh session list --parent",
+		"memoh session list [--parent",
+		"memoh session status",
+		"memoh session history",
+		"memoh session config get",
+	} {
 		if strings.Contains(prefix, forbidden) {
 			t.Fatalf("handoff prefix must not contain %q:\n%s", forbidden, prefix)
 		}

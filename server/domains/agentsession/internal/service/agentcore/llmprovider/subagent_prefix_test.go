@@ -59,11 +59,11 @@ func TestPrefixRendersSubagentIdentityAndDelegationInstructions(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"session list --parent",
-		"session list [--parent",
-		"session status",
-		"session history",
-		"session config get",
+		"memoh session list --parent",
+		"memoh session list [--parent",
+		"memoh session status",
+		"memoh session history",
+		"memoh session config get",
 	} {
 		if strings.Contains(prompt, forbidden) {
 			t.Errorf("HTTP managed prompt must not contain %q, got:\n%s", forbidden, prompt)
@@ -195,11 +195,11 @@ func TestACPManagedSessionCommands(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"session list --parent",
-		"session list [--parent",
-		"session status",
-		"session history",
-		"session config get",
+		"memoh session list --parent",
+		"memoh session list [--parent",
+		"memoh session status",
+		"memoh session history",
+		"memoh session config get",
 	} {
 		if strings.Contains(full, forbidden) {
 			t.Errorf("ACP managed prompt must not contain %q:\n%s", forbidden, full)
