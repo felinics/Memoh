@@ -68,6 +68,16 @@ func TestCreateAskFollowsRevisionNotTurn(t *testing.T) {
 
 func TestManagedProgressFollowsOnlyItsReacquiredOwner(t *testing.T) {
 	t.Parallel()
+	t.Run("client", func(t *testing.T) { checkReacquiredOwner(t, store.ScopeClient) })
+	t.Run("system", func(t *testing.T) { checkReacquiredOwner(t, store.ScopeSystem) })
+}
+
+func checkReacquiredOwner(t *testing.T, scope store.ControlDeduplicationScope) {
+	t.Helper()
+	otherScope := store.ScopeClient
+	if scope == store.ScopeClient {
+		otherScope = store.ScopeSystem
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*turn, *store.TurnControl, *turncontrol.Input)
@@ -82,7 +92,13 @@ func TestManagedProgressFollowsOnlyItsReacquiredOwner(t *testing.T) {
 		{"customer note", func(_ *turn, _ *store.TurnControl, in *turncontrol.Input) { in.ManagedRevertClock = nil }, false},
 		{"reverted", func(_ *turn, _ *store.TurnControl, in *turncontrol.Input) { in.ManagedRevertClock = new(int64(1)) }, false},
 		{"system delivery", func(_ *turn, c *store.TurnControl, _ *turncontrol.Input) { c.Scope = store.ScopeSystem }, false},
-		{"system owner", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.scope = store.ScopeSystem }, false},
+		{"different worker scope", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.scope = otherScope }, false},
+		{"different owner scope", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.mirror.Scope = otherScope }, false},
+		{"different system origin", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) {
+			w.session.SystemOriginTurnClock = new(int64(2))
+		}, false},
+		{"wrong published revision", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.mirror.ActiveTarget.RevertClock++ }, false},
+		{"inactive owner", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.mirror.Running = false }, false},
 		{"different current", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.mirror.MessageID = "other" }, false},
 		{"closed baseline", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.baseline.TurnOpen = false }, false},
 		{"missing clocks", func(w *turn, _ *store.TurnControl, _ *turncontrol.Input) { w.mirror.ActiveTarget = nil }, false},
@@ -92,13 +108,17 @@ func TestManagedProgressFollowsOnlyItsReacquiredOwner(t *testing.T) {
 		}, false},
 	} {
 		w := turn{
-			messageID: "owner", scope: store.ScopeClient,
+			messageID: "owner", scope: scope,
 			session:  domain.Session{TurnClock: 4, TurnOpen: true},
 			baseline: openBaseline{TurnClock: 3, TurnOpen: true},
 			mirror: store.TurnSnapshot{
-				MessageID: "owner", Scope: store.ScopeClient, Running: true,
+				MessageID: "owner", Scope: scope, Running: true,
 				ActiveTarget: &store.InternalTurnTarget{OriginTurnClock: 2, TurnClock: 4},
 			},
+		}
+		if scope == store.ScopeSystem {
+			w.session.SystemOriginTurnClock = new(int64(1))
+			w.mirror.ActiveTarget.OriginTurnClock = 1
 		}
 		c := store.TurnControl{Scope: store.ScopeClient, MessageID: "note", ExpectedTurnClock: 3}
 		in := turncontrol.Input{

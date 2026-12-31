@@ -77,21 +77,27 @@ func (t *turn) staleCommand(c store.TurnControl, in turncontrol.Input) bool {
 
 func (t *turn) carriesManagedProgress(c store.TurnControl, in turncontrol.Input) bool {
 	if in.Command.Kind != turncontrol.CommandProgress || in.ManagedRevertClock == nil || *in.ManagedRevertClock != t.session.RevertClock ||
-		in.Predecessor == "" || in.Predecessor != t.messageID || c.Scope != store.ScopeClient || t.scope != store.ScopeClient {
+		in.Predecessor == "" || in.Predecessor != t.messageID || c.Scope != store.ScopeClient {
 		return false
 	}
 	view := t.controls()
-	return view.Running && view.Scope == store.ScopeClient && view.MessageID == in.Predecessor &&
-		t.reacquiredClientClock(view.ActiveTarget, c.ExpectedTurnClock)
+	return view.Running && view.Scope == t.scope && view.MessageID == in.Predecessor &&
+		t.reacquiredProgressClock(view.ActiveTarget, c.ExpectedTurnClock)
 }
 
-// The first Ack publishes the lower bound. A takeover keeps that bound
-// while publishing the new fence; the note must predate this acquisition.
-func (t *turn) reacquiredClientClock(active *store.InternalTurnTarget, expected int64) bool {
-	return t.baseline.TurnOpen && customerTurnOpen(t.session) && active != nil &&
-		t.baseline.RevertClock == t.session.RevertClock && active.RevertClock == t.session.RevertClock &&
-		active.TurnClock == t.session.TurnClock && active.OriginTurnClock > 0 &&
-		active.OriginTurnClock <= expected && expected <= t.baseline.TurnClock && t.baseline.TurnClock < active.TurnClock
+// A note must predate this acquisition. A client owner's first clock is
+// inclusive. A system origin is the parked clock just before the wakeup.
+func (t *turn) reacquiredProgressClock(active *store.InternalTurnTarget, expected int64) bool {
+	if !t.baseline.TurnOpen || !t.session.TurnOpen || active == nil ||
+		t.baseline.RevertClock != t.session.RevertClock || active.RevertClock != t.session.RevertClock ||
+		active.TurnClock != t.session.TurnClock || active.OriginTurnClock <= 0 ||
+		expected > t.baseline.TurnClock || t.baseline.TurnClock >= active.TurnClock {
+		return false
+	}
+	if origin := t.session.SystemOriginTurnClock; origin != nil {
+		return t.scope == store.ScopeSystem && *origin == active.OriginTurnClock && *origin < expected
+	}
+	return t.scope == store.ScopeClient && active.OriginTurnClock <= expected
 }
 
 func staleReceipt(decision *controlDecision) (string, bool) {
