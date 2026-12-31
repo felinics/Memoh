@@ -94,17 +94,17 @@ func TestOpenDaemonUpdaterVersionAndChannelPolicy(t *testing.T) {
 
 	saveInst(clientdist.ChannelSnapshot, true)
 	clientversion.Build = "0.0.1-SNAPSHOT.1"
-	if u := openDaemonUpdater(native, true, nil); u != nil {
+	if u := openDaemonUpdater(native, updatePolicyManual, nil); u != nil {
 		u.close()
-		t.Fatal("openDaemonUpdater must return nil for pipe launch")
+		t.Fatal("openDaemonUpdater must return nil for manual update policy")
 	}
-	if u := openDaemonUpdater("", false, nil); u != nil {
+	if u := openDaemonUpdater("", updatePolicyAuto, nil); u != nil {
 		u.close()
 		t.Fatal("openDaemonUpdater must return nil for empty native path")
 	}
 	for _, bad := range []string{"dev", "0.0.0"} {
 		clientversion.Build = bad
-		if u := openDaemonUpdater(native, false, nil); u != nil {
+		if u := openDaemonUpdater(native, updatePolicyAuto, nil); u != nil {
 			u.close()
 			t.Fatalf("openDaemonUpdater must return nil for invalid build %q", bad)
 		}
@@ -113,7 +113,7 @@ func TestOpenDaemonUpdaterVersionAndChannelPolicy(t *testing.T) {
 	clientversion.Build = "0.0.1-SNAPSHOT.1"
 	for _, ch := range []string{clientdist.ChannelSnapshot, clientdist.ChannelStable} {
 		saveInst(ch, true)
-		u := openDaemonUpdater(native, false, nil)
+		u := openDaemonUpdater(native, updatePolicyAuto, nil)
 		if u == nil || !u.enabled {
 			if u != nil {
 				u.close()
@@ -123,7 +123,7 @@ func TestOpenDaemonUpdaterVersionAndChannelPolicy(t *testing.T) {
 		u.close()
 	}
 
-	disabled := openDaemonUpdater(native, false, func(k string) (string, bool) {
+	disabled := openDaemonUpdater(native, updatePolicyAuto, func(k string) (string, bool) {
 		return "1", k == selfupdate.NoAutoUpdateEnv
 	})
 	if disabled == nil || disabled.enabled {
@@ -135,7 +135,7 @@ func TestOpenDaemonUpdaterVersionAndChannelPolicy(t *testing.T) {
 	disabled.close()
 
 	saveInst(clientdist.ChannelSnapshot, false)
-	optOut := openDaemonUpdater(native, false, nil)
+	optOut := openDaemonUpdater(native, updatePolicyAuto, nil)
 	if optOut == nil || optOut.enabled {
 		if optOut != nil {
 			optOut.close()
@@ -227,7 +227,7 @@ func TestUpdaterMetadataAndMissingCredentialHealthReceipt(t *testing.T) {
 	if err = selfupdate.Save(root, inst); err != nil {
 		t.Fatal(err)
 	}
-	u := openDaemonUpdater(native, false, nil)
+	u := openDaemonUpdater(native, updatePolicyAuto, nil)
 	if u == nil {
 		t.Fatal("expected openDaemonUpdater to succeed")
 	}
@@ -382,7 +382,7 @@ func TestStartupHealthReceiptRequiresReadyFileRootAndRejectsLegacyNoFiles(t *tes
 	if err = selfupdate.Save(root, inst); err != nil {
 		t.Fatal(err)
 	}
-	u := openDaemonUpdater(native, false, nil)
+	u := openDaemonUpdater(native, updatePolicyAuto, nil)
 	if u == nil {
 		t.Fatal("expected openDaemonUpdater to succeed")
 	}

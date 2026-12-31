@@ -58,9 +58,13 @@ func (d linuxUpdateDriver) StartUpdater(ctx context.Context, tx selfupdate.Trans
 	if !selfupdate.ValidTransactionID(tx.ID) || !validLauncher(updaterExe) {
 		return errInvalid
 	}
+	m := manager{launcher: tx.Installation.Native, unit: d.unit, systemctl: d.systemctl, env: d.env}
+	if _, _, err := m.readActive(); err != nil {
+		return err
+	}
 	unit := updateUnitPref + tx.ID
 	argv := []string{
-		"--user",
+		userFlag,
 		"--unit=" + unit,
 		"--collect",
 		"--property=NoNewPrivileges=yes",
@@ -90,7 +94,7 @@ func (d linuxUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Ins
 			return err
 		}
 		m.launcher = newNative
-	} else if _, err := m.readActive(); err != nil {
+	} else if _, _, err := m.readActive(); err != nil {
 		return err
 	}
 	if _, err := m.control(ctx, reload); err != nil {
@@ -111,25 +115,13 @@ func (d linuxUpdateDriver) CleanupUpdater(ctx context.Context, txID string) erro
 		return nil
 	}
 	unit := updateUnitPref + txID + ".service"
-	stopCmd := exec.CommandContext(ctx, d.systemctl, "--user", "--no-pager", "--no-ask-password", "stop", unit) //nolint:gosec // G204: fixed systemctl path and validated unit name.
+	stopCmd := exec.CommandContext(ctx, d.systemctl, userFlag, "--no-pager", "--no-ask-password", "stop", unit) //nolint:gosec // G204: fixed systemctl path and validated unit name.
 	stopCmd.Env = d.env
 	_ = stopCmd.Run()
-	resetCmd := exec.CommandContext(ctx, d.systemctl, "--user", "--no-pager", "--no-ask-password", "reset-failed", unit) //nolint:gosec // G204: fixed systemctl path and validated unit name.
+	resetCmd := exec.CommandContext(ctx, d.systemctl, userFlag, "--no-pager", "--no-ask-password", "reset-failed", unit) //nolint:gosec // G204: fixed systemctl path and validated unit name.
 	resetCmd.Env = d.env
 	_ = resetCmd.Run()
 	return nil
-}
-
-func (m manager) readActive() (registration, error) {
-	current, info, err := m.read()
-	if err != nil || info == nil {
-		return registration{}, errUnit
-	}
-	r, valid := parseUnit(current, m.launcher)
-	if !valid || !r.activeFileRoot() || !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
-		return registration{}, errUnit
-	}
-	return r, nil
 }
 
 func (m manager) replaceExecutable(ctx context.Context, newNative string) error {

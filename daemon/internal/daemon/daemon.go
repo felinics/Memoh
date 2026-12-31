@@ -70,6 +70,11 @@ type Config struct {
 	// OnLocalReady runs once after the local project root and private boundaries
 	// are pinned, before any server identity check or link handshake.
 	OnLocalReady func()
+	// OnLocalReadyErr runs once after the local project root and private boundaries
+	// are pinned, before any server identity check or link handshake. If it returns
+	// a non-nil error, Run returns immediately without calling confirmIdentity or
+	// dialing the server.
+	OnLocalReadyErr func(context.Context) error
 }
 
 // Daemon supervises in-memory terminal executions for one daemon boot.
@@ -142,6 +147,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.acpMgr.SetWorkDir(d.cfg.WorkDir)
 	if d.cfg.OnLocalReady != nil {
 		d.cfg.OnLocalReady()
+	}
+	if d.cfg.OnLocalReadyErr != nil {
+		if err := d.cfg.OnLocalReadyErr(ctx); err != nil {
+			return err
+		}
 	}
 	if err := d.confirmIdentity(ctx); err != nil {
 		return err

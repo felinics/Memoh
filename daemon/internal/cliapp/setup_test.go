@@ -140,7 +140,11 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 	if code := runPairing(setupCommand, []string{"--help"}, nil, &helpOut, &helpOut); code != clikit.ExitOK || strings.Contains(helpOut.String(), "--no-files") {
 		t.Fatalf("unexpected setup --help output (exit %d): %q", code, helpOut.String())
 	}
-	for _, flag := range []string{"--workspace=untrusted", "--token=mc_enr_private", "--foreground", "--workdir=", "--scope=other", "--no-files", "--no-files=true", "--no-files=false"} {
+	rejectedFlags := []string{"--workspace=untrusted", "--token=mc_enr_private", "--workdir=", "--scope=other", "--no-files", "--no-files=true", "--no-files=false"}
+	if runtime.GOOS != "linux" {
+		rejectedFlags = append(rejectedFlags, "--foreground")
+	}
+	for _, flag := range rejectedFlags {
 		expectSetupRejected(t, []string{"--server", "https://api.example", flag}, clikit.ExitUsage)
 	}
 	t.Run("allows home and rejects invalid workdirs", func(t *testing.T) {

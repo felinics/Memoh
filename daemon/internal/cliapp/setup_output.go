@@ -18,6 +18,7 @@ const cardWidth = 44
 type setupCard struct {
 	name, dir, account string
 	team, online       bool
+	mode               hostingMode
 }
 
 func (c setupCard) warn(out io.Writer) {
@@ -72,9 +73,32 @@ func (c setupCard) print(out io.Writer) {
 	field("Directory", displayValue(c.dir))
 	field("Access", access)
 	field("Run as", displayValue(c.account))
-	field("Auto-start", "Enabled")
+	c.printHostingFields(field)
 	line(blank)
 	_, _ = fmt.Fprintf(out, "  ╰%s╯\n", edge)
+	c.printModeNote(out)
+}
+
+func (c setupCard) printHostingFields(field func(string, string)) {
+	if c.mode == hostingModeDetached {
+		field("Mode", "Detached")
+		field("Auto-start", "Disabled")
+		field("Updates", "Manual")
+		return
+	}
+	field("Auto-start", "Enabled")
+}
+
+func (c setupCard) printModeNote(out io.Writer) {
+	if c.mode == hostingModeDetached {
+		_, _ = fmt.Fprintln(out, "\nNote: systemd user services are unavailable, so Memoh is running in detached mode.")
+		_, _ = fmt.Fprintln(out, "It does not auto-start after reboot and requires manual updates via the official installer.")
+	}
+}
+
+func (c setupCard) printForegroundNotice(out io.Writer) {
+	_, _ = fmt.Fprintf(out, "Registered workspace %s in %s.\n", displayValue(c.name), displayValue(c.dir))
+	_, _ = fmt.Fprintln(out, "Running in foreground mode (auto-start disabled, manual updates). Keep this process managed by your terminal or supervisor.")
 }
 
 // Keep wide characters and combining marks aligned without hiding any of the path.

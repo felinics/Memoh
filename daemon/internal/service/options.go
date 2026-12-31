@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -92,6 +93,25 @@ func CheckAbsent() Command { return Command{action: absent} }
 // Pairing returns the normalized origin, workspace ID and file root, in that order.
 func (cmd Command) Pairing() (string, string, string) {
 	return cmd.server, cmd.workspace, cmd.fileRoot
+}
+
+// CanonicalStateDir returns the canonical per-workspace daemon state directory
+// under the user's configuration directory after validating workspaceID.
+func CanonicalStateDir(workspaceID string) (string, error) {
+	prefix, _, err := typeid.ParseAny(workspaceID)
+	if err != nil || prefix != "wks" {
+		return "", errInvalid
+	}
+	base, err := os.UserConfigDir()
+	if err != nil || !filepath.IsAbs(base) {
+		return "", errInvalid
+	}
+	serviceDir := filepath.Join(base, "memohd", "service")
+	stateDir := filepath.Join(serviceDir, workspaceID)
+	if !validPath(serviceDir) || !validPath(stateDir) {
+		return "", errInvalid
+	}
+	return stateDir, nil
 }
 
 // Only these settings can appear in the startup command. No profile, environment

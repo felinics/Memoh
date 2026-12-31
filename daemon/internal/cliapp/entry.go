@@ -21,6 +21,8 @@ import (
 
 const (
 	registerCommand = "register"
+	restartCommand  = "restart"
+	statusCommand   = "status"
 	daemonCmd       = "daemon"
 	daemonRunCmd    = "run"
 	daemonUsage     = "Usage: memoh daemon status | start | stop | restart | register | unregister | run"
@@ -71,7 +73,7 @@ func launcherLocalCommands() []*clikit.Command {
 			Name:      daemonCmd,
 			Short:     "Manage the local background service",
 			Usage:     "status | start | stop | restart | register | unregister | run",
-			Long:      daemonUsage + "\n\nHandled directly by memoh.",
+			Long:      daemonUsage + "\n\nRun `memoh daemon run </dev/null` with no flags to reuse the saved registration and credential in the foreground under an external supervisor. Handled directly by memoh.",
 			LocalOnly: true,
 			Run: func(_ context.Context, _ *clikit.Invocation) error {
 				return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
@@ -80,8 +82,8 @@ func launcherLocalCommands() []*clikit.Command {
 		{
 			Name:      setupCommand,
 			Short:     "Register this machine and start its background service",
-			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR]",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).",
+			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground]",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode with manual updates.",
 			LocalOnly: true,
 		},
 		{
@@ -102,6 +104,11 @@ func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stder
 			return clikit.ExitConfig, true
 		}
 		return runUpdateCommand(args[1:], stderr), true
+	case detachedRunCommand:
+		if noProfile {
+			return refuseInstallation(stderr), true
+		}
+		return runDetachedChild(args[1:], stderr), true
 	case setupCommand, unpairCommand:
 		if noProfile {
 			return refuseInstallation(stderr), true
@@ -179,17 +186,20 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 		return daemonFailure(stderr, err)
 	}
 	defer local.close()
-	if args[0] == registerCommand || args[0] == "start" || args[0] == "restart" {
+	if local.hosting.nonSystemd {
+		return local.manageLinuxStartup(ctx, args, native, stdout, stderr)
+	}
+	if args[0] == registerCommand || args[0] == "start" || args[0] == restartCommand {
 		return local.resumeInstallation(ctx, args, stdout, stderr)
 	}
-	if args[0] == "status" && len(args) == 2 && args[1] == jsonFlag {
+	if args[0] == statusCommand && len(args) == 2 && args[1] == jsonFlag {
 		return local.statusJSON(ctx, native, stdout, stderr)
 	}
 	cmd, err := service.Parse(args[0], args[1:])
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
-	if args[0] == "status" {
+	if args[0] == statusCommand {
 		local.describe(stdout)
 		local.describeUpdateState(stdout)
 	}
@@ -197,4 +207,43 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 		return daemonFailure(stderr, err)
 	}
 	return clikit.ExitOK
+}
+
+func (i *installation) manageLinuxStartup(ctx context.Context, args []string, native string, stdout, stderr io.Writer) int {
+	if !clientcmd.CleanEnvironment() {
+		return daemonFailure(stderr, clikit.Configf("service management requires a clean user environment"))
+	}
+	switch args[0] {
+	case registerCommand, "start", restartCommand:
+		return i.linuxResumeInstallation(ctx, args, stdout, stderr)
+	case statusCommand:
+		if len(args) == 2 && args[1] == jsonFlag {
+			return i.statusJSON(ctx, native, stdout, stderr)
+		}
+		if len(args) != 1 {
+			return daemonFailure(stderr, clikit.Usagef("unexpected argument for daemon status"))
+		}
+		if err := i.printLinuxStatus(ctx, stdout, os.LookupEnv); err != nil {
+			return daemonFailure(stderr, err)
+		}
+		return clikit.ExitOK
+	case "stop":
+		if len(args) != 1 {
+			return daemonFailure(stderr, clikit.Usagef("unexpected argument for daemon stop"))
+		}
+		if err := i.linuxStop(ctx, stdout); err != nil {
+			return daemonFailure(stderr, err)
+		}
+		return clikit.ExitOK
+	case "unregister":
+		if len(args) != 1 {
+			return daemonFailure(stderr, clikit.Usagef("unexpected argument for daemon unregister"))
+		}
+		if err := i.linuxUnregister(ctx, stdout); err != nil {
+			return daemonFailure(stderr, err)
+		}
+		return clikit.ExitOK
+	default:
+		return daemonFailure(stderr, clikit.Usagef("unsupported daemon command"))
+	}
 }

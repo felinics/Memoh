@@ -33,7 +33,7 @@ func ensureMachineHome() error {
 }
 
 func ensureMachineHomeWith(env machineHomeEnv) error {
-	if env.goos != "darwin" {
+	if env.goos != darwinOS {
 		return nil
 	}
 	if env.uid == 0 || env.euid == 0 || env.uid != env.euid {

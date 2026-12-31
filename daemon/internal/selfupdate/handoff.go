@@ -74,6 +74,21 @@ func RunUpdaterTransaction(
 	driver HandoffDriver,
 	verify Verifier,
 ) error {
+	return RunUpdaterTransactionWithGate(ctx, serviceDir, txID, driver, verify, nil)
+}
+
+// RunUpdaterTransactionWithGate executes the detached one-shot __self-update
+// flow after running eligible under the update lock. If eligible returns a
+// non-nil error, transaction state, backups, and updater cleanup are left
+// untouched without invoking driver.CleanupUpdater.
+func RunUpdaterTransactionWithGate(
+	ctx context.Context,
+	serviceDir string,
+	txID string,
+	driver HandoffDriver,
+	verify Verifier,
+	eligible func(context.Context, Transaction) error,
+) error {
 	if !ValidTransactionID(txID) {
 		return errors.New("invalid transaction id")
 	}
@@ -82,8 +97,10 @@ func RunUpdaterTransaction(
 		return err
 	}
 	defer func() { _ = serviceRoot.Close() }()
+
+	cleanup := eligible == nil
 	defer func() {
-		if driver != nil {
+		if cleanup && driver != nil {
 			_ = driver.CleanupUpdater(context.WithoutCancel(ctx), txID)
 		}
 	}()
@@ -101,6 +118,12 @@ func RunUpdaterTransaction(
 	}
 	if tx.IsExpired(time.Now().UTC()) || (tx.Phase != PhaseHandingOff && tx.Phase != PhaseBackedUp) {
 		return errors.New("transaction is expired or already consumed")
+	}
+	if eligible != nil {
+		if err = eligible(ctx, tx); err != nil {
+			return err
+		}
+		cleanup = true
 	}
 	return executeLockedTransaction(ctx, serviceRoot, txDir, &tx, driver, verify)
 }

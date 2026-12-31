@@ -692,3 +692,133 @@ func TestRunTriggersOnLocalReadyAfterOpenProjectAndBeforeIdentity(t *testing.T) 
 		}
 	})
 }
+
+func TestRunOnLocalReadyErrAbortsBeforeUpstream(t *testing.T) {
+	t.Parallel()
+
+	t.Run("error skips identify and dial", func(t *testing.T) {
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		st, err := store.Open(stateDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+
+		var (
+			mu     sync.Mutex
+			events []string
+		)
+		record := func(ev string) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+		wantErr := errors.New("local host gate rejected startup")
+		dialer := &spyDialer{}
+
+		err = daemon.New(daemon.Config{
+			FileRoot:     projectDir,
+			StateDir:     stateDir,
+			Store:        st,
+			Dialer:       dialer,
+			WorkspaceID:  upstreamtest.DefaultIdentity.WorkspaceID,
+			RedialDelay:  20 * time.Millisecond,
+			OnLocalReady: func() { record("ready") },
+			OnLocalReadyErr: func(context.Context) error {
+				record("ready_err")
+				return wantErr
+			},
+		}).Run(t.Context())
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Run = %v, want %v", err, wantErr)
+		}
+		if !slices.Equal(events, []string{"ready", "ready_err"}) {
+			t.Fatalf("events = %v, want [ready ready_err]", events)
+		}
+		if dialer.idCalls.Load() != 0 || dialer.dCalls.Load() != 0 {
+			t.Fatalf("upstream called despite OnLocalReadyErr failure: identify=%d dial=%d", dialer.idCalls.Load(), dialer.dCalls.Load())
+		}
+		if _, bound := st.Identity(); bound {
+			t.Fatal("state directory bound despite OnLocalReadyErr failure")
+		}
+		if err = os.RemoveAll(projectDir); err != nil {
+			t.Fatalf("project root handle remained held after OnLocalReadyErr failure: %v", err)
+		}
+	})
+
+	t.Run("not called when openProject fails", func(t *testing.T) {
+		stateDir := t.TempDir()
+		st, err := store.Open(stateDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+
+		var readyErrCalls atomic.Int32
+		dialer := &spyDialer{}
+		err = daemon.New(daemon.Config{
+			FileRoot:    filepath.Join(stateDir, "missing"),
+			StateDir:    stateDir,
+			Store:       st,
+			Dialer:      dialer,
+			WorkspaceID: upstreamtest.DefaultIdentity.WorkspaceID,
+			RedialDelay: 20 * time.Millisecond,
+			OnLocalReadyErr: func(context.Context) error {
+				readyErrCalls.Add(1)
+				return nil
+			},
+		}).Run(t.Context())
+		if err == nil {
+			t.Fatal("Run succeeded with missing project root")
+		}
+		if readyErrCalls.Load() != 0 || dialer.idCalls.Load() != 0 || dialer.dCalls.Load() != 0 {
+			t.Fatalf("unexpected calls after openProject failure: readyErr=%d identify=%d dial=%d", readyErrCalls.Load(), dialer.idCalls.Load(), dialer.dCalls.Load())
+		}
+	})
+
+	t.Run("nil error continues to identify", func(t *testing.T) {
+		stateDir := t.TempDir()
+		projectDir := t.TempDir()
+		st, err := store.Open(stateDir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = st.Close() }()
+
+		var (
+			mu     sync.Mutex
+			events []string
+		)
+		record := func(ev string) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+		dialer := &spyDialer{
+			identify: func(context.Context) (upstream.Identity, error) {
+				record("identify")
+				return upstream.Identity{}, upstream.ErrRevoked
+			},
+		}
+		err = daemon.New(daemon.Config{
+			FileRoot:     projectDir,
+			StateDir:     stateDir,
+			Store:        st,
+			Dialer:       dialer,
+			WorkspaceID:  upstreamtest.DefaultIdentity.WorkspaceID,
+			RedialDelay:  20 * time.Millisecond,
+			OnLocalReady: func() { record("ready") },
+			OnLocalReadyErr: func(context.Context) error {
+				record("ready_err")
+				return nil
+			},
+		}).Run(t.Context())
+		if !errors.Is(err, upstream.ErrRevoked) {
+			t.Fatalf("Run = %v, want ErrRevoked", err)
+		}
+		if !slices.Equal(events, []string{"ready", "ready_err", "identify"}) {
+			t.Fatalf("events = %v, want [ready ready_err identify]", events)
+		}
+	})
+}

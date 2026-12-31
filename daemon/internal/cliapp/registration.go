@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
@@ -24,6 +25,7 @@ import (
 const (
 	registrationFile = "registration.json"
 	windowsOS        = "windows"
+	darwinOS         = "darwin"
 )
 
 // The current user's default login service, not an identity of the physical
@@ -52,12 +54,14 @@ type strictLegacyBool struct {
 type installation struct {
 	root        *os.Root
 	lock        *statelock.Lock
+	closeOnce   sync.Once
 	launcher    string
 	installMeta *selfupdate.Installation
 	check       func(context.Context) error
 	save        func(vault.Target, context.Context, string) error
 	load        func(vault.Target, context.Context) (string, error)
 	manage      func(service.Command, context.Context, string, io.Writer) error
+	hosting     hostingOps
 }
 
 func localInstallation(launcher string) (*installation, error) {
@@ -84,7 +88,16 @@ func openInstallation(launcher, dir string) (*installation, error) {
 		_ = root.Close()
 		return nil, clikit.Configf("cannot lock registration; check for another setup or service change")
 	}
-	local := &installation{root: root, lock: lock, launcher: launcher, check: vault.CheckAvailable, save: vault.Target.Store, load: vault.Target.Load, manage: service.Command.Run}
+	local := &installation{
+		root:     root,
+		lock:     lock,
+		launcher: launcher,
+		check:    vault.CheckAvailable,
+		save:     vault.Target.Store,
+		load:     vault.Target.Load,
+		manage:   service.Command.Run,
+		hosting:  defaultHostingOps(),
+	}
 	if !local.valid() {
 		local.close()
 		return nil, clikit.Configf("unsafe registration lock")
@@ -102,8 +115,13 @@ func (i *installation) valid() bool {
 }
 
 func (i *installation) close() {
-	_ = i.lock.Release()
-	_ = i.root.Close()
+	if i == nil {
+		return
+	}
+	i.closeOnce.Do(func() {
+		_ = i.lock.Release()
+		_ = i.root.Close()
+	})
 }
 
 func (b *strictLegacyBool) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -321,7 +339,7 @@ func (i *installation) prepare(r registration) (service.Command, error) {
 }
 
 func usesCredentialFile() bool {
-	return runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	return runtime.GOOS == "linux" || runtime.GOOS == darwinOS
 }
 
 func credentialUnavailableHint() string {
@@ -389,4 +407,22 @@ func (i *installation) activate(ctx context.Context, r registration, plan servic
 			i.launcherCommand()+" daemon status\n  "+i.launcherCommand()+" daemon register")
 	}
 	return nil
+}
+
+func (i *installation) acquireWorkspaceLockForUnpair(r registration) (func() error, error) {
+	if r.Workspace == "" {
+		return func() error { return nil }, nil
+	}
+	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), r.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	if mkErr := os.MkdirAll(wsDir, 0o700); mkErr != nil {
+		return nil, clikit.Configf("cannot access workspace state directory")
+	}
+	wLock, err := statelock.Acquire(wsDir)
+	if err != nil {
+		return nil, clikit.ConfigWithHint("a daemon instance is currently running for this workspace", "stop the daemon before unpairing")
+	}
+	return wLock.Release, nil
 }

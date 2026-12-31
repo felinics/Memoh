@@ -203,9 +203,11 @@ func (i *installation) unpair(ctx context.Context, p pairing) error {
 	if r.Connector != p.connector || r.Workspace != p.workspace {
 		return clikit.Configf("target does not match the local registration")
 	}
-	if err = i.manage(service.CheckAbsent(), ctx, i.launcher, io.Discard); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "run memoh daemon unregister before unpairing")
+	releaseW, err := i.prepareUnpair(ctx, r)
+	if err != nil {
+		return err
 	}
+	defer func() { _ = releaseW() }()
 	if r.Workspace != "" {
 		target, e := vault.NewTarget(r.Connector, r.Workspace)
 		if e != nil {
@@ -219,6 +221,19 @@ func (i *installation) unpair(ctx context.Context, p pairing) error {
 		return clikit.Configf("cannot remove the local registration")
 	}
 	return nil
+}
+
+func (i *installation) prepareUnpair(ctx context.Context, r registration) (func() error, error) {
+	if i.hosting.nonSystemd {
+		return i.verifyLinuxUnpairReady(ctx, r)
+	}
+	if err := checkNoActiveUpdate(i.root); err != nil {
+		return nil, err
+	}
+	if err := i.manage(service.CheckAbsent(), ctx, i.launcher, io.Discard); err != nil {
+		return nil, clikit.ConfigWithHint(err.Error(), "run memoh daemon unregister before unpairing")
+	}
+	return i.acquireWorkspaceLockForUnpair(r)
 }
 
 func (i *installation) describe(out io.Writer) {

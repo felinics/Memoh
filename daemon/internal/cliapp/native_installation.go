@@ -79,7 +79,7 @@ func runUpdateCommand(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "memoh: user service updater is unavailable on this platform")
 		return clikit.ExitUnavailable
 	}
-	err = selfupdate.RunUpdaterTransaction(ctx, serviceDir, *txID, driver, selfupdate.DefaultVerifier)
+	err = selfupdate.RunUpdaterTransactionWithGate(ctx, serviceDir, *txID, driver, selfupdate.DefaultVerifier, resolveUpdateGate(serviceDir))
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "memoh: update failed (%s)\n", err)
 		return clikit.ExitUnavailable
@@ -101,6 +101,18 @@ func (i *installation) describeUpdateState(out io.Writer) {
 }
 
 func (i *installation) statusJSON(ctx context.Context, native string, stdout, stderr io.Writer) int {
+	if i.hosting.nonSystemd {
+		report, _, _ := i.linuxStatusReport(ctx, os.LookupEnv)
+		data, marshalErr := json.Marshal(report)
+		if marshalErr != nil {
+			return daemonFailure(stderr, marshalErr)
+		}
+		_, _ = fmt.Fprintln(stdout, string(data))
+		if report.Service != string(instanceStateRunning) {
+			return clikit.ExitUnavailable
+		}
+		return clikit.ExitOK
+	}
 	cmd, err := service.Parse("status", nil)
 	if err != nil {
 		return daemonFailure(stderr, err)
@@ -110,16 +122,12 @@ func (i *installation) statusJSON(ctx context.Context, native string, stdout, st
 	if runErr != nil {
 		serviceState = "stopped"
 	}
-	updateState, stErr := selfupdate.LoadState(i.root)
-	if stErr != nil {
-		updateState = selfupdate.State{Schema: 1, State: selfupdate.StateInstallationInvalid, ErrorCode: selfupdate.ErrCodeInstallationInvalid}
-	}
-	payload := struct {
-		Service string           `json:"service"`
-		Update  selfupdate.State `json:"update"`
-	}{
-		Service: serviceState,
-		Update:  updateState,
+	payload := daemonStatusJSON{
+		Service:      serviceState,
+		Mode:         platformDefaultHostingMode(),
+		AutoStart:    true,
+		UpdatePolicy: string(effectiveSystemUpdatePolicy(i.root, os.LookupEnv)),
+		Update:       loadStatusUpdateState(i.root),
 	}
 	data, marshalErr := json.Marshal(payload)
 	if marshalErr != nil {
@@ -132,8 +140,16 @@ func (i *installation) statusJSON(ctx context.Context, native string, stdout, st
 	return clikit.ExitOK
 }
 
-func openDaemonUpdater(native string, fromPipe bool, lookupEnv func(string) (string, bool)) *daemonUpdater {
-	if fromPipe || native == "" || clientversion.ValidateBuildVersion(clientversion.Build) != nil {
+func loadStatusUpdateState(root *os.Root) selfupdate.State {
+	st, err := selfupdate.LoadState(root)
+	if err != nil {
+		return selfupdate.State{Schema: 1, State: selfupdate.StateInstallationInvalid, ErrorCode: selfupdate.ErrCodeInstallationInvalid}
+	}
+	return st
+}
+
+func openDaemonUpdater(native string, policy updatePolicy, lookupEnv func(string) (string, bool)) *daemonUpdater {
+	if policy != updatePolicyAuto || native == "" || clientversion.ValidateBuildVersion(clientversion.Build) != nil {
 		return nil
 	}
 	serviceDir, err := defaultServiceDir()

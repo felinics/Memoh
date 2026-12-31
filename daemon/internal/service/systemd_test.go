@@ -6,12 +6,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const fakeManager = `#!/bin/sh
@@ -824,5 +828,618 @@ func TestLegacyUnitWithoutFileRootCanInspectStopUnregisterButNotActivate(t *test
 				t.Fatalf("legacy unit remained after unregister: %v", err)
 			}
 		})
+	}
+}
+
+func TestCanonicalStateDir(t *testing.T) {
+	const validID = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CanonicalStateDir(validID)
+	if err != nil {
+		t.Fatalf("CanonicalStateDir(%q) failed: %v", validID, err)
+	}
+	want := filepath.Join(base, "memohd", "service", validID)
+	if got != want {
+		t.Fatalf("CanonicalStateDir(%q) = %q, want %q", validID, got, want)
+	}
+	project := t.TempDir()
+	plan, err := Prepare("https://example.invalid", project, filepath.Join(base, "memohd", "service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := plan.Bind(validID, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound.stateDir != got {
+		t.Fatalf("Bind stateDir = %q, CanonicalStateDir = %q", bound.stateDir, got)
+	}
+	for _, bad := range []string{
+		"",
+		"usr_01j9bjq7rkf0tbgt3a5c7w2ncd",
+		"wks_invalid",
+		"../escape",
+		validID + "/nested",
+		"mc_wk_01j9bjq7rkf0tbgt3a5c7w2ncd",
+	} {
+		if dir, badErr := CanonicalStateDir(bad); !errors.Is(badErr, errInvalid) || dir != "" {
+			t.Fatalf("CanonicalStateDir(%q) = (%q, %v), want errInvalid", bad, dir, badErr)
+		}
+	}
+}
+
+func probeFixture(t *testing.T) (probeSpec, []string, string) {
+	t.Helper()
+	m, args, root := fixture(t)
+	runtimeDir := filepath.Join(root, "run")
+	return probeSpec{manager: m, runtimeDir: runtimeDir}, args, root
+}
+
+func TestProbeUserManagerAvailableAbsentAndOwned(t *testing.T) {
+	t.Run("absent read only", func(t *testing.T) {
+		spec, _, root := probeFixture(t)
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerAvailable || res.UnitOwnership != UnitAbsent || res.ActiveState != systemdInactive || res.MainPID != "0" || res.Err != nil {
+			t.Fatalf("unexpected probe result: %+v", res)
+		}
+		if _, err := os.Lstat(filepath.Dir(spec.manager.unit)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("probe created unit directory: %v", err)
+		}
+		calls, err := os.ReadFile(filepath.Join(root, "calls"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCall := "show " + showProperties + " " + unitName + "\n"
+		if string(calls) != wantCall {
+			t.Fatalf("probe calls = %q, want %q", calls, wantCall)
+		}
+	})
+
+	t.Run("owned active and inactive", func(t *testing.T) {
+		spec, args, root := probeFixture(t)
+		ctx := t.Context()
+		if err := spec.manager.run(ctx, register, args, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		res := spec.probe(ctx)
+		if res.Status != UserManagerAvailable || res.UnitOwnership != UnitOwned || res.ActiveState != systemdActive || res.MainPID == "" || res.MainPID == "0" || res.Err != nil {
+			t.Fatalf("unexpected active probe result: %+v", res)
+		}
+		if err := os.Remove(filepath.Join(root, "enabled")); err != nil {
+			t.Fatal(err)
+		}
+		res = spec.probe(ctx)
+		if res.Status != UserManagerAvailable || res.UnitOwnership != UnitOwned || res.ActiveState != systemdInactive || res.Err != nil {
+			t.Fatalf("unexpected inactive probe result: %+v", res)
+		}
+	})
+}
+
+func TestProbeUserManagerUnitOwnershipConflicts(t *testing.T) {
+	cases := []struct {
+		name          string
+		setup         func(t *testing.T, spec *probeSpec, args []string, root string)
+		wantOwnership UnitOwnership
+	}{
+		{
+			name:          "foreign content",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, _ string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(spec.manager.unit), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(spec.manager.unit, []byte("[Service]\nExecStart=/bin/true\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "symlink to valid unit",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, args []string, _ string) {
+				t.Helper()
+				if err := spec.manager.run(t.Context(), register, args, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(spec.manager.unit, spec.manager.unit+".real"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(spec.manager.unit+".real", spec.manager.unit); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "dangling symlink",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, _ string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(spec.manager.unit), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(spec.manager.unit+".missing", spec.manager.unit); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "directory at unit path",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, _ string) {
+				t.Helper()
+				if err := os.MkdirAll(spec.manager.unit, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "unreadable unit file",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, args []string, _ string) {
+				t.Helper()
+				if err := spec.manager.run(t.Context(), register, args, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(spec.manager.unit, 0o000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(spec.manager.unit, 0o600) })
+			},
+		},
+		{
+			name:          "legacy unit missing file root",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, args []string, _ string) {
+				t.Helper()
+				legacy := registration{server: args[1], workspace: args[3], workdir: args[5]}
+				if err := publishUnit(spec.manager.unit, legacy.text(spec.manager.launcher)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "legacy unit mismatched file root",
+			wantOwnership: UnitForeign,
+			setup: func(t *testing.T, spec *probeSpec, args []string, _ string) {
+				t.Helper()
+				sub := filepath.Join(args[5], "sub")
+				if err := os.Mkdir(sub, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				legacy := registration{server: args[1], workspace: args[3], workdir: sub, fileRoot: args[5]}
+				if err := publishUnit(spec.manager.unit, legacy.text(spec.manager.launcher)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "unit parent path is regular file",
+			wantOwnership: UnitUnknown,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, _ string) {
+				t.Helper()
+				parent := filepath.Dir(spec.manager.unit)
+				if err := os.MkdirAll(filepath.Dir(parent), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(parent, []byte("not-a-dir"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name:          "unit directory unreadable",
+			wantOwnership: UnitUnknown,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, _ string) {
+				t.Helper()
+				parent := filepath.Dir(spec.manager.unit)
+				if err := os.MkdirAll(parent, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(parent, 0o000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(parent, 0o700) }) //nolint:gosec // G302: restore owner-only directory mode for temp dir cleanup.
+			},
+		},
+		{
+			name:          "invalid launcher",
+			wantOwnership: UnitUnknown,
+			setup: func(t *testing.T, spec *probeSpec, _ []string, root string) {
+				t.Helper()
+				spec.manager.launcher = filepath.Join(root, "bin", "not-memoh")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, args, root := probeFixture(t)
+			tc.setup(t, &spec, args, root)
+			// Even when systemctl is absent, unit conflicts must never degrade to unavailable.
+			_ = os.Remove(spec.manager.systemctl)
+			res := spec.probe(t.Context())
+			if res.Status != UserManagerError || res.UnitOwnership != tc.wantOwnership {
+				t.Fatalf("probe = %+v, want Status=%s UnitOwnership=%s", res, UserManagerError, tc.wantOwnership)
+			}
+		})
+	}
+}
+
+func TestProbeUserManagerSystemctlBinaryAndSockets(t *testing.T) {
+	t.Run("missing systemctl without sockets is unavailable", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerUnavailable || res.Reason != "systemctl_missing" || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("probe = %+v, want unavailable/systemctl_missing", res)
+		}
+	})
+
+	t.Run("missing systemctl with non-socket DBUS path stays unavailable", func(t *testing.T) {
+		spec, _, root := probeFixture(t)
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		regular := filepath.Join(root, "not-a-socket")
+		if err := os.WriteFile(regular, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		spec.dbusAddr = fmt.Sprintf("unix:path=%s;unix:path=%s", filepath.Join(root, "missing.sock"), regular)
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerUnavailable || res.Reason != "systemctl_missing" {
+			t.Fatalf("probe = %+v, want unavailable/systemctl_missing", res)
+		}
+	})
+
+	t.Run("missing systemctl with owned unit is error", func(t *testing.T) {
+		spec, args, _ := probeFixture(t)
+		if err := spec.manager.run(t.Context(), register, args, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitOwned {
+			t.Fatalf("probe = %+v, want error with owned unit", res)
+		}
+	})
+
+	t.Run("missing systemctl with systemd private socket is error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		priv := filepath.Join(spec.runtimeDir, "systemd", "private")
+		if err := os.MkdirAll(filepath.Dir(priv), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(priv, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("probe = %+v, want error when systemd private socket exists", res)
+		}
+	})
+
+	t.Run("missing systemctl with runtime bus socket is error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		bus := filepath.Join(spec.runtimeDir, "bus")
+		if err := os.MkdirAll(filepath.Dir(bus), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bus, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("probe = %+v, want error when runtime bus exists", res)
+		}
+	})
+
+	t.Run("broken symlink and non-executable systemctl are error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(spec.manager.systemctl+".missing", spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		if res := spec.probe(t.Context()); res.Status != UserManagerError {
+			t.Fatalf("broken symlink probe = %+v, want error", res)
+		}
+		if err := os.Remove(spec.manager.systemctl); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(spec.manager.systemctl, []byte("#!/bin/sh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if res := spec.probe(t.Context()); res.Status != UserManagerError {
+			t.Fatalf("non-executable probe = %+v, want error", res)
+		}
+	})
+}
+
+func TestProbeUserManagerShowOutputConflicts(t *testing.T) {
+	t.Run("absent unit conflicts", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			output string
+		}{
+			{"drop-in present", "LoadState=not-found\nDropInPaths=/other/override.conf\nActiveState=inactive\nMainPID=0\n"},
+			{"masked load state", "LoadState=masked\nActiveState=inactive\nMainPID=0\n"},
+			{"empty output", ""},
+			{"not-found needs daemon reload", "LoadState=not-found\nNeedDaemonReload=yes\nActiveState=inactive\nMainPID=0\n"},
+			{"not-found with fragment", "LoadState=not-found\nFragmentPath=/other/memohd.service\nActiveState=inactive\nMainPID=0\n"},
+			{"not-found active", "LoadState=not-found\nActiveState=active\nMainPID=0\n"},
+			{"not-found nonzero pid", "LoadState=not-found\nActiveState=inactive\nMainPID=42\n"},
+			{"loaded with foreign fragment", "LoadState=loaded\nFragmentPath=/other/memohd.service\nNeedDaemonReload=no\nActiveState=active\nMainPID=42\n"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				spec, _, root := probeFixture(t)
+				writeFixture(t, filepath.Join(root, "missing-state"), tc.output)
+				res := spec.probe(t.Context())
+				if res.Status != UserManagerError || res.UnitOwnership != UnitForeign {
+					t.Fatalf("probe = %+v, want error/foreign", res)
+				}
+			})
+		}
+	})
+
+	t.Run("loaded on systemd but missing on disk", func(t *testing.T) {
+		spec, _, root := probeFixture(t)
+		out := fmt.Sprintf("LoadState=loaded\nFragmentPath=%s\nNeedDaemonReload=no\nActiveState=active\nMainPID=42\n", spec.manager.unit)
+		writeFixture(t, filepath.Join(root, "missing-state"), out)
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitForeign {
+			t.Fatalf("probe = %+v, want error/foreign", res)
+		}
+	})
+
+	t.Run("owned unit conflicts", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			output        string
+			wantOwnership UnitOwnership
+		}{
+			{"drop-in override", "LoadState=loaded\nFragmentPath=%s\nDropInPaths=/other/override.conf\nNeedDaemonReload=no\nActiveState=active\nMainPID=42\n", UnitForeign},
+			{"foreign fragment", "LoadState=loaded\nFragmentPath=/other/memohd.service\nNeedDaemonReload=no\nActiveState=active\nMainPID=42\n", UnitForeign},
+			{"needs daemon reload", "LoadState=loaded\nFragmentPath=%s\nNeedDaemonReload=yes\nActiveState=active\nMainPID=42\n", UnitForeign},
+			{"not loaded in systemd", "LoadState=not-found\nActiveState=inactive\nMainPID=0\n", UnitOwned},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				spec, args, root := probeFixture(t)
+				if err := spec.manager.run(t.Context(), register, args, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				out := tc.output
+				if strings.Contains(out, "%s") {
+					out = fmt.Sprintf(out, spec.manager.unit)
+				}
+				writeFixture(t, filepath.Join(root, "missing-state"), out)
+				res := spec.probe(t.Context())
+				if res.Status != UserManagerError || res.UnitOwnership != tc.wantOwnership {
+					t.Fatalf("probe = %+v, want error/%s", res, tc.wantOwnership)
+				}
+			})
+		}
+	})
+}
+
+func TestProbeUserManagerSystemctlErrorsAndStderrClassification(t *testing.T) {
+	allowlisted := []string{
+		"Failed to connect to bus: No medium found",
+		"Failed to connect to bus: No such file or directory",
+		"Failed to connect to user scope bus via local transport: No such file or directory",
+		"Failed to connect to user scope bus via local transport: No medium found",
+		"Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined",
+		"Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=user@.host --user to connect to bus of other user)",
+		"System has not been booted with systemd as init system (PID 1). Can't operate.",
+		"Failed to connect to bus: Host is down",
+		"System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to bus: Host is down",
+	}
+	for _, stderr := range allowlisted {
+		t.Run("allowlisted/"+stderr[:min(len(stderr), 40)], func(t *testing.T) {
+			spec, _, root := probeFixture(t)
+			if err := os.WriteFile(filepath.Join(root, "stderr-msg"), []byte(stderr+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, spec.manager.systemctl, "#!/bin/sh\ncat \"$HOME/stderr-msg\" >&2\nexit 1\n")
+			res := spec.probe(t.Context())
+			if res.Status != UserManagerUnavailable || res.UnitOwnership != UnitAbsent {
+				t.Fatalf("stderr %q -> %+v, want unavailable/absent", stderr, res)
+			}
+		})
+	}
+
+	t.Run("host is down with runtime bus socket is error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		bus := filepath.Join(spec.runtimeDir, "bus")
+		if err := os.MkdirAll(filepath.Dir(bus), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bus, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, spec.manager.systemctl, "#!/bin/sh\necho 'Failed to connect to bus: Host is down' >&2\nexit 1\n")
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("probe = %+v, want error when bus socket exists", res)
+		}
+	})
+
+	t.Run("allowlisted stderr with systemd private socket is error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		priv := filepath.Join(spec.runtimeDir, "systemd", "private")
+		if err := os.MkdirAll(filepath.Dir(priv), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(priv, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, spec.manager.systemctl, "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n")
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("probe = %+v, want error when systemd private socket exists", res)
+		}
+	})
+
+	t.Run("allowlisted stderr with owned unit on disk is error", func(t *testing.T) {
+		spec, args, _ := probeFixture(t)
+		if err := spec.manager.run(t.Context(), register, args, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, spec.manager.systemctl, "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n")
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitOwned {
+			t.Fatalf("probe = %+v, want error/owned", res)
+		}
+	})
+
+	for _, tc := range []struct {
+		name       string
+		stderr     string
+		wantStatus UserManagerStatus
+	}{
+		{"permission denied", "Failed to connect to bus: Permission denied", UserManagerError},
+		{"access denied", "Access denied by policy", UserManagerError},
+		{"operation not permitted", "Operation not permitted", UserManagerError},
+		{"authentication", "Interactive authentication required.", UserManagerError},
+		{"connection refused", "Failed to connect to bus: Connection refused", UserManagerError},
+		{"connection reset", "Failed to connect to bus: Connection reset by peer", UserManagerError},
+		{"mixed allowlisted and denial", "Failed to connect to bus: No medium found\nPermission denied", UserManagerError},
+		{"loose not found", "Unit memohd.service not found.", UserManagerUnknown},
+		{"unrecognized stderr", "unexpected systemctl failure", UserManagerUnknown},
+		{"mixed allowlisted and unrecognized", "Failed to connect to bus: No medium found\nunexpected error", UserManagerUnknown},
+		{"empty stderr", "", UserManagerUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, _, root := probeFixture(t)
+			if err := os.WriteFile(filepath.Join(root, "stderr-msg"), []byte(tc.stderr+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, spec.manager.systemctl, "#!/bin/sh\ncat \"$HOME/stderr-msg\" >&2\nexit 1\n")
+			res := spec.probe(t.Context())
+			if res.Status != tc.wantStatus || res.Status == UserManagerUnavailable {
+				t.Fatalf("stderr %q -> %+v, want Status=%s", tc.stderr, res, tc.wantStatus)
+			}
+		})
+	}
+
+	t.Run("context timeout returns unknown", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		writeFixture(t, spec.manager.systemctl, "#!/bin/sh\nsleep 5\n")
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		res := spec.probe(ctx)
+		if res.Status != UserManagerUnknown || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("timeout probe = %+v, want unknown/absent", res)
+		}
+	})
+
+	t.Run("exec failure returns error", func(t *testing.T) {
+		spec, _, _ := probeFixture(t)
+		writeFixture(t, spec.manager.systemctl, "#!/nonexistent/interpreter/for/memoh-test\n")
+		res := spec.probe(t.Context())
+		if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+			t.Fatalf("exec failure probe = %+v, want error/absent", res)
+		}
+	})
+}
+
+func TestCheckOwnedActive(t *testing.T) {
+	m, args, root := fixture(t)
+	ctx := t.Context()
+	if err := m.checkOwnedActive(ctx, 0); !errors.Is(err, errUnit) {
+		t.Fatalf("absent unit checkOwnedActive = %v, want errUnit", err)
+	}
+	if err := m.run(ctx, register, args, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	pid := os.Getpid()
+	if err := m.checkOwnedActive(ctx, 0); err != nil {
+		t.Fatalf("active unit checkOwnedActive(0) failed: %v", err)
+	}
+	if err := m.checkOwnedActive(ctx, pid); err != nil {
+		t.Fatalf("active unit checkOwnedActive(%d) failed: %v", pid, err)
+	}
+	if err := m.checkOwnedActive(ctx, pid+1); err == nil {
+		t.Fatal("mismatched expectedPID accepted")
+	}
+
+	// Drop-in override rejected.
+	override := filepath.Join(root, "override")
+	writeFixture(t, override, "")
+	if err := m.checkOwnedActive(ctx, pid); !errors.Is(err, errUnit) {
+		t.Fatalf("drop-in override checkOwnedActive = %v, want errUnit", err)
+	}
+	if err := os.Remove(override); err != nil {
+		t.Fatal(err)
+	}
+
+	// Inactive service rejected.
+	if err := os.Remove(filepath.Join(root, "enabled")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.checkOwnedActive(ctx, 0); err == nil {
+		t.Fatal("inactive unit accepted")
+	}
+
+	// Zero MainPID rejected even when ActiveState=active.
+	zeroPID := fmt.Sprintf("LoadState=loaded\nFragmentPath=%s\nNeedDaemonReload=no\nActiveState=active\nMainPID=0\n", m.unit)
+	writeFixture(t, filepath.Join(root, "missing-state"), zeroPID)
+	if err := m.checkOwnedActive(ctx, 0); err == nil {
+		t.Fatal("zero MainPID accepted")
+	}
+	if err := os.Remove(filepath.Join(root, "missing-state")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy unit without file-root rejected.
+	if err := os.WriteFile(filepath.Join(root, "enabled"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := registration{server: args[1], workspace: args[3], workdir: args[5]}
+	if err := os.WriteFile(m.unit, []byte(legacy.text(m.launcher)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.checkOwnedActive(ctx, 0); !errors.Is(err, errUnit) {
+		t.Fatalf("legacy unit checkOwnedActive = %v, want errUnit", err)
+	}
+
+	// Invalid launcher rejected.
+	badLauncher := m
+	badLauncher.launcher = filepath.Join(root, "bin", "other-"+strconv.Itoa(pid))
+	if err := badLauncher.checkOwnedActive(ctx, 0); !errors.Is(err, errInvalid) {
+		t.Fatalf("invalid launcher checkOwnedActive = %v, want errInvalid", err)
+	}
+}
+
+func TestProbeLiveDBusSocket(t *testing.T) {
+	spec, _, _ := probeFixture(t)
+	if err := os.Remove(spec.manager.systemctl); err != nil {
+		t.Fatal(err)
+	}
+	sockPath := filepath.Join(t.TempDir(), "b")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	spec.dbusAddr = "unix:path=" + sockPath + ",guid=1234"
+	res := spec.probe(t.Context())
+	if res.Status != UserManagerError || res.UnitOwnership != UnitAbsent {
+		t.Fatalf("probe = %+v, want error when DBUS unix socket exists", res)
 	}
 }

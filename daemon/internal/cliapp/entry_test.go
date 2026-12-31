@@ -58,6 +58,9 @@ func TestClientCoreCommands(t *testing.T) {
 		if strings.Contains(out.String(), "--no-files") {
 			t.Fatalf("%v must not mention --no-files: %q", helpArgs, out.String())
 		}
+		if len(helpArgs) == 2 && helpArgs[1] == "setup" && !strings.Contains(out.String(), "--foreground") {
+			t.Fatalf("help setup missing --foreground: %q", out.String())
+		}
 	}
 	for _, action := range []string{"register", "unregister", "status"} {
 		if code := Run([]string{"daemon", action}, io.Discard, io.Discard); code != clikit.ExitConfig {
@@ -119,6 +122,7 @@ func TestToolEntryCannotManageDaemon(t *testing.T) {
 			{"unknown"},
 			{"quarantine"},
 			{"__launch"},
+			{"__detached-run"},
 		} {
 			var out, diag strings.Builder
 			if code := Run(args, &out, &diag); code != clikit.ExitUsage || out.Len() != 0 || diag.String() != "Usage: memoh tool <command>\n" {

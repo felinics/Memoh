@@ -505,7 +505,7 @@ Use the installed native `memoh` client, not a standalone source build. Check th
 | --- | --- | --- |
 | macOS | Each pairing uses a `0600` plaintext file in the `0700` directory `~/Library/Application Support/memoh/credentials`. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
 | Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
-| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | `memohd.service` starts with your systemd user manager. Registration does not enable lingering. |
+| Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | Uses `memohd.service` with your systemd user manager by default (without enabling lingering). When systemd user services are unavailable and no unit exists, setup runs in detached mode (no reboot auto-start, manual updates) or in explicit foreground mode with `--foreground`. |
 
 On Linux and macOS, setup checks the private credential directory with a temporary file before redeeming the code.
 On Windows, setup checks Credential Manager with a temporary item. Setup stops if the selected store is unavailable.
@@ -530,6 +530,28 @@ memoh workspace connect --server "$api_origin" --for-setup |
 ```
 
 Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering. Restarting or registering the service again reuses the saved working directory and machine credential.
+
+Use `memoh daemon status --json` to inspect machine-readable status fields including `service` (`running`, `stopped`, `starting`, `stopping`, or `unknown`), `mode`, `auto_start`, `update_policy`, and `update`.
+
+#### Run on Linux without systemd
+
+On Linux hosts where the systemd user manager is unavailable (such as containers or minimal shells) and no `memohd.service` unit exists, `memoh setup` automatically selects detached mode before redeeming the connection code. Detached mode runs the verified native binary directly in its own session without a shell, does not auto-start after reboot, and uses manual updates only.
+
+- Manage a detached daemon with `memoh daemon status`, `memoh daemon start`, `memoh daemon stop`, `memoh daemon restart`, and `memoh daemon unregister`.
+- If systemd user services become available later, `memoh daemon register` keeps detached hosting until you run `memoh daemon unregister` first.
+- If systemd probing reports an error, an unknown state, or an existing unit conflict, setup stops without consuming the code and never falls back to detached mode.
+
+To run under an external process supervisor (such as s6, runit, supervisord, or a container entrypoint) instead of detached mode, enroll once with `--foreground` and then supervise the saved registration with no flags:
+
+```sh
+memoh setup --server "$api_origin" --workdir "$PWD" --foreground
+```
+
+```sh
+exec "$HOME/.local/bin/memoh" daemon run </dev/null
+```
+
+Running `memoh daemon run </dev/null` without flags reuses the verified saved registration, project file root, canonical workspace state directory (`<UserConfigDir>/memohd/service/<workspace-id>`), and saved machine credential in the foreground. Stop or restart foreground processes through your supervisor; `memoh daemon stop` and `memoh daemon restart` refuse to manage foreground processes remotely.
 
 **If setup failed, do not issue another command until you know which step failed.**
 
@@ -568,6 +590,8 @@ A prerelease or snapshot release keeps `client_release` equal to `0` and never s
 Set `MEMOH_NO_AUTO_UPDATE=1` during `setup`, `daemon register`, or daemon startup to disable all automatic installations, including minimum-release-triggered updates.
 When a server minimum still blocks the current version, the daemon drains and enters `manual_update_required`.
 Re-run `memoh daemon register` after changing that setting so the service record reflects it.
+
+Linux detached and foreground hosting modes always use manual updates only. They do not run periodic release checks, write update health receipts, clean update transactions, or hand off to `memoh __self-update`. When the server requires a newer minimum release, the daemon drains active executions, records `manual_update_required`, and exits so you can upgrade manually with the official installer.
 
 Every download uses verified TLS with redirects disabled and checks file size, SHA-256 digest, and `version --json` before the old daemon exits.
 The updater stages the replacement beside the installed binary on the same volume, backs up the old binary, and hands off to a one-shot task (`memoh __self-update --transaction <id>`).

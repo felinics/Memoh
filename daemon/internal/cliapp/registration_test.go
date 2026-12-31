@@ -163,6 +163,7 @@ func testInstallation(t *testing.T) (*installation, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	i.hosting = hostingOps{nonSystemd: false}
 	t.Cleanup(i.close)
 	return i, project
 }
@@ -492,6 +493,7 @@ func openHomeInstallation(t *testing.T, home string) (*installation, string, str
 	if err != nil {
 		t.Fatal(err)
 	}
+	local.hosting = hostingOps{nonSystemd: false}
 	t.Cleanup(local.close)
 	return local, serviceDir, bin
 }

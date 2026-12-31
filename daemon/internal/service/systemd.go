@@ -3,25 +3,52 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
 const (
-	reload        = "daemon-reload"
-	activeState   = "ActiveState"
-	systemdActive = "active"
-	stateHomeEnv  = "XDG_STATE_HOME"
-	maxUnitSize   = 64 << 10
+	reload                       = "daemon-reload"
+	activeState                  = "ActiveState"
+	systemdActive                = "active"
+	systemdInactive              = "inactive"
+	userFlag                     = "--user"
+	stateHomeEnv                 = "XDG_STATE_HOME"
+	maxUnitSize                  = 64 << 10
+	maxProbeOutputSize           = 64 << 10
+	showProperties               = "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,MainPID,NeedDaemonReload"
+	reasonUnitForeign            = "unit_foreign"
+	reasonRuntimeSocketStatError = "runtime_socket_stat_error"
+)
+
+const (
+	UserManagerAvailable   UserManagerStatus = "available"
+	UserManagerUnavailable UserManagerStatus = "unavailable"
+	UserManagerError       UserManagerStatus = "error"
+	UserManagerUnknown     UserManagerStatus = "unknown"
+
+	UnitAbsent  UnitOwnership = "absent"
+	UnitOwned   UnitOwnership = "owned"
+	UnitForeign UnitOwnership = "foreign"
+	UnitUnknown UnitOwnership = "unknown"
+)
+
+const (
+	pathAbsent pathPresence = iota
+	pathPresent
+	pathError
 )
 
 const (
@@ -51,10 +78,46 @@ var (
 	pathWord     = regexp.MustCompile(`^/[a-zA-Z0-9_./+-]*$`)
 )
 
+// UserManagerStatus describes the read-only health of the systemd user manager.
+type UserManagerStatus string
+
+// UnitOwnership describes whether memohd.service belongs to the verified launcher.
+type UnitOwnership string
+
+// UserManagerProbe is the read-only inspection result for the systemd user
+// manager and memohd.service.
+type UserManagerProbe struct {
+	Status        UserManagerStatus
+	Reason        string
+	UnitOwnership UnitOwnership
+	ActiveState   string
+	MainPID       string
+	Err           error
+}
+
+type pathPresence int
+
 type manager struct {
 	launcher, unit, systemctl string
 	env                       []string
 	xdgStateHome              string
+}
+
+type probeSpec struct {
+	manager    manager
+	runtimeDir string
+	dbusAddr   string
+}
+
+type cappedBuffer struct {
+	buf bytes.Buffer
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if remain := maxProbeOutputSize - b.buf.Len(); remain > 0 {
+		_, _ = b.buf.Write(p[:min(len(p), remain)])
+	}
+	return len(p), nil
 }
 
 func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) error {
@@ -93,7 +156,7 @@ func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) err
 
 // Do not use systemctl status: it includes journal entries and process arguments.
 func (m manager) control(ctx context.Context, args ...string) (string, error) {
-	argv := append([]string{"--user", "--no-pager", "--no-ask-password"}, args...)
+	argv := append([]string{userFlag, "--no-pager", "--no-ask-password"}, args...)
 	cmd := exec.CommandContext(ctx, m.systemctl, argv...) //nolint:gosec // G204: fixed systemctl path, actions and unit name, never user arguments.
 	cmd.Env = m.env
 	out, err := cmd.Output()
@@ -103,18 +166,23 @@ func (m manager) control(ctx context.Context, args ...string) (string, error) {
 	return string(out), nil
 }
 
+func (m manager) controlWithOutput(ctx context.Context, args ...string) (string, string, error) {
+	argv := append([]string{userFlag, "--no-pager", "--no-ask-password"}, args...)
+	cmd := exec.CommandContext(ctx, m.systemctl, argv...) //nolint:gosec // G204: fixed systemctl path, actions and unit name, never user arguments.
+	cmd.Env = m.env
+	var outBuf, errBuf cappedBuffer
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	return outBuf.buf.String(), errBuf.buf.String(), err
+}
+
 func (m manager) show(ctx context.Context) (map[string]string, error) {
-	const properties = "--property=LoadState,FragmentPath,DropInPaths,ActiveState,UnitFileState,MainPID,NeedDaemonReload"
-	text, err := m.control(ctx, "show", properties, unitName)
+	text, err := m.control(ctx, "show", showProperties, unitName)
 	if err != nil {
 		return nil, err
 	}
-	state := make(map[string]string)
-	for line := range strings.SplitSeq(text, "\n") {
-		if key, value, ok := strings.Cut(line, "="); ok {
-			state[key] = value
-		}
-	}
+	state := parseShowProperties(text)
 	if state["DropInPaths"] != "" {
 		return nil, errUnit
 	}
@@ -137,7 +205,7 @@ func (m manager) absent(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if state["LoadState"] != "not-found" || state["FragmentPath"] != "" || state[activeState] != "inactive" || state["MainPID"] != "0" {
+	if state["LoadState"] != "not-found" || state["FragmentPath"] != "" || state[activeState] != systemdInactive || state["MainPID"] != "0" {
 		return errUnit
 	}
 	return nil
@@ -263,7 +331,7 @@ func (m manager) remove(ctx context.Context, current string, original os.FileInf
 		if _, err = m.control(ctx, "reset-failed", unitName); err != nil {
 			return err
 		}
-	} else if state[activeState] != "inactive" {
+	} else if state[activeState] != systemdInactive {
 		return errUnit
 	}
 	if !m.unchanged(current, original) || os.Remove(m.unit) != nil {
@@ -303,6 +371,213 @@ func (m manager) read() (string, os.FileInfo, error) {
 		return "", nil, errUnit
 	}
 	return text, info, nil
+}
+
+func (m manager) readActive() (string, os.FileInfo, error) {
+	current, info, err := m.read()
+	if err != nil || info == nil {
+		return "", nil, errUnit
+	}
+	r, valid := parseUnit(current, m.launcher)
+	if !valid || !r.activeFileRoot() || !r.systemdSafe(m.launcher) || !r.safeTarget(m.launcher, m.unit) {
+		return "", nil, errUnit
+	}
+	return current, info, nil
+}
+
+func (m manager) checkOwnedActive(ctx context.Context, expectedPID int) error {
+	if !validLauncher(m.launcher) {
+		return errInvalid
+	}
+	current, info, err := m.readActive()
+	if err != nil {
+		return err
+	}
+	state, err := m.loaded(ctx)
+	if err != nil {
+		return err
+	}
+	if !m.unchanged(current, info) {
+		return errUnit
+	}
+	if state[activeState] != systemdActive {
+		return errors.New("daemon service is not active")
+	}
+	pid, err := strconv.Atoi(state["MainPID"])
+	if err != nil || pid <= 0 {
+		return errors.New("daemon service has no active main process")
+	}
+	if expectedPID > 0 && pid != expectedPID {
+		return fmt.Errorf("daemon service main PID %d does not match expected PID %d", pid, expectedPID)
+	}
+	return nil
+}
+
+func (s probeSpec) probe(ctx context.Context) UserManagerProbe {
+	if !validLauncher(s.manager.launcher) {
+		return UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        "invalid_launcher",
+			UnitOwnership: UnitUnknown,
+			Err:           errInvalid,
+		}
+	}
+	ownership, unitText, unitInfo, unitProbe := s.manager.probeUnitFile()
+	if unitProbe != nil {
+		return *unitProbe
+	}
+	if statProbe := s.probeSystemctlBinary(ownership); statProbe != nil {
+		return *statProbe
+	}
+	stdout, stderr, err := s.manager.controlWithOutput(ctx, "show", showProperties, unitName)
+	if err != nil {
+		return s.probeShowError(ctx, ownership, stderr, err)
+	}
+	return s.probeShowOutput(ownership, unitText, unitInfo, stdout)
+}
+
+func (m manager) probeUnitFile() (UnitOwnership, string, os.FileInfo, *UserManagerProbe) {
+	linfo, lstatErr := os.Lstat(m.unit)
+	if errors.Is(lstatErr, os.ErrNotExist) {
+		return UnitAbsent, "", nil, nil
+	}
+	if lstatErr != nil {
+		return UnitUnknown, "", nil, &UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        "unit_stat_error",
+			UnitOwnership: UnitUnknown,
+			Err:           lstatErr,
+		}
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return UnitForeign, "", nil, &UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        reasonUnitForeign,
+			UnitOwnership: UnitForeign,
+			Err:           errUnit,
+		}
+	}
+	text, info, err := m.readActive()
+	if err != nil {
+		return UnitForeign, "", nil, &UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        reasonUnitForeign,
+			UnitOwnership: UnitForeign,
+			Err:           errUnit,
+		}
+	}
+	return UnitOwned, text, info, nil
+}
+
+func (s probeSpec) probeSystemctlBinary(ownership UnitOwnership) *UserManagerProbe {
+	info, err := os.Stat(s.manager.systemctl)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			res := s.probeSystemctlMissing(ownership, err)
+			return &res
+		}
+		return &UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        "systemctl_stat_error",
+			UnitOwnership: ownership,
+			Err:           err,
+		}
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return &UserManagerProbe{
+			Status:        UserManagerError,
+			Reason:        "systemctl_not_executable",
+			UnitOwnership: ownership,
+			Err:           errManager,
+		}
+	}
+	return nil
+}
+
+func (s probeSpec) probeSystemctlMissing(ownership UnitOwnership, statErr error) UserManagerProbe {
+	if _, lerr := os.Lstat(s.manager.systemctl); lerr == nil {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_broken_symlink", UnitOwnership: ownership, Err: statErr}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_stat_error", UnitOwnership: ownership, Err: lerr}
+	}
+	if ownership != UnitAbsent {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_missing_with_unit", UnitOwnership: ownership, Err: statErr}
+	}
+	privatePresence := inspectRuntimePath(filepath.Join(s.runtimeDir, "systemd", "private"))
+	if privatePresence == pathPresent {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_missing_with_systemd_socket", UnitOwnership: ownership, Err: statErr}
+	}
+	if privatePresence == pathError {
+		return UserManagerProbe{Status: UserManagerError, Reason: reasonRuntimeSocketStatError, UnitOwnership: ownership, Err: statErr}
+	}
+	busPresence := inspectRuntimePath(filepath.Join(s.runtimeDir, "bus"))
+	if busPresence == pathPresent {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_missing_with_bus_socket", UnitOwnership: ownership, Err: statErr}
+	}
+	if busPresence == pathError {
+		return UserManagerProbe{Status: UserManagerError, Reason: reasonRuntimeSocketStatError, UnitOwnership: ownership, Err: statErr}
+	}
+	dbusPresence := inspectDBusSessionAddress(s.dbusAddr)
+	if dbusPresence == pathPresent {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_missing_with_dbus_socket", UnitOwnership: ownership, Err: statErr}
+	}
+	if dbusPresence == pathError {
+		return UserManagerProbe{Status: UserManagerError, Reason: reasonRuntimeSocketStatError, UnitOwnership: ownership, Err: statErr}
+	}
+	return UserManagerProbe{Status: UserManagerUnavailable, Reason: "systemctl_missing", UnitOwnership: UnitAbsent, Err: statErr}
+}
+
+func (s probeSpec) probeShowOutput(ownership UnitOwnership, unitText string, unitInfo os.FileInfo, stdout string) UserManagerProbe {
+	state := parseShowProperties(stdout)
+	if state["DropInPaths"] != "" {
+		return UserManagerProbe{Status: UserManagerError, Reason: "unit_has_dropins", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+	}
+	loadState := state["LoadState"]
+	switch loadState {
+	case "not-found":
+		if state["NeedDaemonReload"] != "" && state["NeedDaemonReload"] != "no" {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_needs_daemon_reload", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		if state["FragmentPath"] != "" || state[activeState] != systemdInactive || state["MainPID"] != "0" {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_state_conflict", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		if ownership != UnitAbsent {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_not_loaded", UnitOwnership: ownership, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		return UserManagerProbe{Status: UserManagerAvailable, Reason: "available", UnitOwnership: UnitAbsent, ActiveState: state[activeState], MainPID: state["MainPID"]}
+	case "loaded":
+		if state["FragmentPath"] != s.manager.unit {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_foreign_fragment", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		if state["NeedDaemonReload"] != "no" {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_needs_daemon_reload", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		if ownership != UnitOwned {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_missing_on_disk", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		if !s.manager.unchanged(unitText, unitInfo) {
+			return UserManagerProbe{Status: UserManagerError, Reason: "unit_modified", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+		}
+		return UserManagerProbe{Status: UserManagerAvailable, Reason: "available", UnitOwnership: UnitOwned, ActiveState: state[activeState], MainPID: state["MainPID"]}
+	default:
+		return UserManagerProbe{Status: UserManagerError, Reason: "unit_unexpected_load_state", UnitOwnership: UnitForeign, ActiveState: state[activeState], MainPID: state["MainPID"], Err: errUnit}
+	}
+}
+
+func (s probeSpec) probeShowError(ctx context.Context, ownership UnitOwnership, stderr string, err error) UserManagerProbe {
+	if ctx.Err() != nil {
+		return UserManagerProbe{Status: UserManagerUnknown, Reason: "probe_context_canceled", UnitOwnership: ownership, Err: ctx.Err()}
+	}
+	if _, isExit := errors.AsType[*exec.ExitError](err); !isExit {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_exec_error", UnitOwnership: ownership, Err: err}
+	}
+	if ownership != UnitAbsent {
+		return UserManagerProbe{Status: UserManagerError, Reason: "systemctl_failed_with_owned_unit", UnitOwnership: ownership, Err: err}
+	}
+	privatePresence := inspectRuntimePath(filepath.Join(s.runtimeDir, "systemd", "private"))
+	busPresence := inspectRuntimePath(filepath.Join(s.runtimeDir, "bus"))
+	st, reason := classifySystemctlStderr(stderr, privatePresence, busPresence)
+	return UserManagerProbe{Status: st, Reason: reason, UnitOwnership: UnitAbsent, Err: err}
 }
 
 func (m manager) resolveStateHome() string {
@@ -414,4 +689,156 @@ func (r registration) text(launcher string) string {
 	b.WriteString(strings.Join(r.flags(), " "))
 	b.WriteString(unitEnd)
 	return b.String()
+}
+
+func parseShowProperties(text string) map[string]string {
+	state := make(map[string]string)
+	for line := range strings.SplitSeq(text, "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			state[key] = value
+		}
+	}
+	return state
+}
+
+func inspectRuntimePath(path string) pathPresence {
+	if path == "" {
+		return pathAbsent
+	}
+	_, err := os.Lstat(path)
+	if err == nil {
+		return pathPresent
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return pathAbsent
+	}
+	return pathError
+}
+
+func inspectDBusSessionAddress(addr string) pathPresence {
+	if strings.TrimSpace(addr) == "" {
+		return pathAbsent
+	}
+	sawErr := false
+	for entry := range strings.SplitSeq(addr, ";") {
+		p := inspectDBusAddressEntry(strings.TrimSpace(entry))
+		if p == pathPresent {
+			return pathPresent
+		}
+		if p == pathError {
+			sawErr = true
+		}
+	}
+	if sawErr {
+		return pathError
+	}
+	return pathAbsent
+}
+
+func inspectDBusAddressEntry(entry string) pathPresence {
+	rest, ok := strings.CutPrefix(entry, "unix:")
+	if !ok {
+		return pathAbsent
+	}
+	for param := range strings.SplitSeq(rest, ",") {
+		key, raw, hasVal := strings.Cut(param, "=")
+		if !hasVal || key != "path" || raw == "" {
+			continue
+		}
+		path, err := url.PathUnescape(raw)
+		if err != nil || !filepath.IsAbs(path) {
+			continue
+		}
+		info, statErr := os.Stat(path)
+		if statErr == nil {
+			if info.Mode()&os.ModeSocket != 0 {
+				return pathPresent
+			}
+			continue
+		}
+		if !errors.Is(statErr, os.ErrNotExist) {
+			return pathError
+		}
+	}
+	return pathAbsent
+}
+
+func classifySystemctlStderr(stderr string, privatePresence, busPresence pathPresence) (UserManagerStatus, string) {
+	lines := nonEmptyTrimmedLines(stderr)
+	if len(lines) == 0 {
+		return UserManagerUnknown, "systemctl_empty_error"
+	}
+	for _, line := range lines {
+		lower := strings.ToLower(line)
+		if isDenialLine(lower) {
+			return UserManagerError, "systemctl_permission_denied"
+		}
+		if isConnectionErrorLine(lower) {
+			return UserManagerError, "systemctl_connection_error"
+		}
+	}
+	if privatePresence == pathPresent {
+		return UserManagerError, "systemd_socket_present"
+	}
+	if privatePresence == pathError {
+		return UserManagerError, reasonRuntimeSocketStatError
+	}
+	reason := ""
+	for _, line := range lines {
+		lineReason, st, ok := matchUnavailableLine(line, busPresence)
+		if !ok {
+			return st, lineReason
+		}
+		if reason == "" || lineReason == "no_systemd_pid1" {
+			reason = lineReason
+		}
+	}
+	return UserManagerUnavailable, reason
+}
+
+func nonEmptyTrimmedLines(text string) []string {
+	var lines []string
+	for raw := range strings.SplitSeq(text, "\n") {
+		if line := strings.TrimSpace(raw); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func isDenialLine(lower string) bool {
+	return strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "access denied") ||
+		strings.Contains(lower, "operation not permitted") ||
+		strings.Contains(lower, "authentication")
+}
+
+func isConnectionErrorLine(lower string) bool {
+	return strings.Contains(lower, "connection refused") ||
+		strings.Contains(lower, "connection reset")
+}
+
+func matchUnavailableLine(line string, busPresence pathPresence) (string, UserManagerStatus, bool) {
+	switch {
+	case line == "System has not been booted with systemd as init system (PID 1). Can't operate.":
+		return "no_systemd_pid1", UserManagerUnavailable, true
+	case line == "Failed to connect to bus: No medium found",
+		line == "Failed to connect to bus: No such file or directory",
+		line == "Failed to connect to user scope bus via local transport: No such file or directory",
+		line == "Failed to connect to user scope bus via local transport: No medium found",
+		line == "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined",
+		strings.HasPrefix(line, "Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined ("):
+		return "user_bus_unavailable", UserManagerUnavailable, true
+	case line == "Failed to connect to bus: Host is down":
+		switch busPresence {
+		case pathAbsent:
+			return "user_bus_unavailable", UserManagerUnavailable, true
+		case pathPresent:
+			return "bus_socket_present", UserManagerError, false
+		default:
+			return reasonRuntimeSocketStatError, UserManagerError, false
+		}
+	default:
+		return "systemctl_unrecognized_error", UserManagerUnknown, false
+	}
 }

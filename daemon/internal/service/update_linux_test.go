@@ -99,3 +99,45 @@ func TestLinuxUpdateDriverRejectsLegacyUnitAndActivatesActiveUnit(t *testing.T) 
 		}
 	})
 }
+
+func TestLinuxUpdateDriverStartUpdaterValidatesActiveUnit(t *testing.T) {
+	m, args, root := fixture(t)
+	runLog := filepath.Join(root, "systemd-run-calls")
+	fakeRun := filepath.Join(root, "systemd-run")
+	writeFixture(t, fakeRun, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \""+runLog+"\"\n")
+
+	tx := selfupdate.Transaction{
+		ID:           selfupdate.NewTransactionID(),
+		Installation: selfupdate.Installation{Native: m.launcher},
+	}
+	driver := linuxUpdateDriver{systemctl: m.systemctl, systemdRun: fakeRun, unit: m.unit, env: m.env}
+
+	// Missing unit must not invoke systemd-run.
+	if err := driver.StartUpdater(t.Context(), tx, m.launcher); !errors.Is(err, errUnit) {
+		t.Fatalf("missing unit StartUpdater = %v, want errUnit", err)
+	}
+	// Legacy unit without file root must not invoke systemd-run.
+	legacy := registration{server: args[1], workspace: args[3], workdir: args[5]}
+	if err := publishUnit(m.unit, legacy.text(m.launcher)); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.StartUpdater(t.Context(), tx, m.launcher); !errors.Is(err, errUnit) {
+		t.Fatalf("legacy unit StartUpdater = %v, want errUnit", err)
+	}
+	if _, err := os.Stat(runLog); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("StartUpdater invoked systemd-run for invalid unit: %v", err)
+	}
+
+	// Active owned unit allows StartUpdater.
+	active := registration{server: args[1], workspace: args[3], workdir: args[5], fileRoot: args[5]}
+	if err := os.WriteFile(m.unit, []byte(active.text(m.launcher)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.StartUpdater(t.Context(), tx, m.launcher); err != nil {
+		t.Fatalf("active unit StartUpdater failed: %v", err)
+	}
+	calls, err := os.ReadFile(runLog)
+	if err != nil || !strings.Contains(string(calls), "--unit="+updateUnitPref+tx.ID) {
+		t.Fatalf("unexpected systemd-run calls: %q (%v)", calls, err)
+	}
+}

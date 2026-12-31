@@ -23,6 +23,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/daemon"
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
@@ -44,6 +45,12 @@ type credentialTransport struct {
 	token string
 }
 
+type serveHooks struct {
+	onLocalReadyErr  func(context.Context, *statelock.Lock) error
+	onManualRequired func(uint64, func() bool)
+	onExit           func(error)
+}
+
 // RoundTrip implements http.RoundTripper.
 func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
@@ -63,6 +70,9 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	if native == "" && !directEntry() {
 		return refuseInstallation(stderr)
 	}
+	if native != "" && len(args) == 0 && !isPipeStdin(stdin) {
+		return runRegisteredForeground(native, stderr, lookupEnv)
+	}
 	cfg, fromPipe, err := startupConfig(native, args, stdin, stderr, lookupEnv)
 	if errors.Is(err, flag.ErrHelp) {
 		return clikit.ExitOK
@@ -70,19 +80,131 @@ func runDaemon(args []string, stdin *os.File, stderr io.Writer, lookupEnv func(s
 	if err != nil {
 		return daemonFailure(stderr, err)
 	}
-	return serveWithUpdates(native, fromPipe, cfg, stderr, lookupEnv)
-}
-
-func serveWithUpdates(native string, fromPipe bool, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
 	ctx, stop := daemonContext()
 	defer stop()
-	updater := openDaemonUpdater(native, fromPipe, lookupEnv)
+	policy := resolveRunPolicy(ctx, native, args, fromPipe)
+	return serveWithUpdatesContext(ctx, native, policy, !fromPipe && native != "", cfg, stderr, lookupEnv)
+}
+
+func isPipeStdin(stdin *os.File) bool {
+	if stdin == nil {
+		return false
+	}
+	info, err := stdin.Stat()
+	return err == nil && info.Mode()&os.ModeNamedPipe != 0
+}
+
+func runRegisteredForeground(native string, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+	if !clientcmd.PersonalAccount() {
+		return daemonFailure(stderr, clikit.Configf("run the paired machine from your unelevated user account"))
+	}
+	if !clientcmd.CleanEnvironment() {
+		return daemonFailure(stderr, clikit.Configf("saved credentials require a clean environment outside a tool session"))
+	}
+	if err := ensureMachineHome(); err != nil {
+		return daemonFailure(stderr, err)
+	}
+	ctx, stop := daemonContext()
+	defer stop()
+	r, err := loadVerifiedSavedRegistration(native)
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	cfg, err := buildRegisteredConfig(ctx, native, r)
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	ops := defaultHostingOps()
+	if !ops.nonSystemd {
+		return serveWithUpdatesContext(ctx, native, runPolicy{mode: hostingModeForeground, update: updatePolicyManual}, true, cfg, stderr, lookupEnv)
+	}
+	return runLinuxRegisteredForeground(ctx, native, r, cfg, stderr, lookupEnv)
+}
+
+func runLinuxRegisteredForeground(ctx context.Context, native string, r registration, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+	local, err := localInstallation(native)
+	if err != nil {
+		return daemonFailure(stderr, err)
+	}
+	defer local.close()
+	if err = local.runForegroundWithSavedConfig(ctx, r, cfg, stderr, lookupEnv); err != nil {
+		return daemonFailure(stderr, err)
+	}
+	return clikit.ExitOK
+}
+
+func (i *installation) runForegroundWithSavedConfig(ctx context.Context, r registration, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) error {
+	if err := checkNoActiveUpdate(i.root); err != nil {
+		return err
+	}
+	res := i.resolveHosting(ctx, r, true)
+	if res.conflict != nil {
+		return res.conflict
+	}
+	if res.foreign {
+		return clikit.Configf("existing hosting belongs to another installation")
+	}
+	switch res.mode {
+	case hostingModeSystemd, hostingModeDetached:
+		return clikit.ConfigWithHint(
+			fmt.Sprintf("cannot start foreground daemon while %s hosting is registered", res.mode),
+			"Run memoh daemon unregister first to switch to foreground execution.",
+		)
+	case hostingModeForeground:
+		state, _, inspectErr := i.inspectResolved(ctx, res)
+		if state != instanceStateStopped {
+			if inspectErr != nil && state == instanceStateUnknown {
+				return inspectErr
+			}
+			return clikit.Configf("a foreground daemon instance is already active")
+		}
+	case hostingModeUnmanaged:
+	default:
+		return clikit.Configf("cannot verify current hosting state")
+	}
+	return i.startForegroundInstance(ctx, r, cfg, stderr, lookupEnv)
+}
+
+func (i *installation) startForegroundInstance(ctx context.Context, r registration, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) error {
+	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), r.Workspace)
+	if err != nil {
+		return err
+	}
+	if lockState, _, _, lockErr := i.hosting.checkLock(wsDir); lockErr != nil || lockState != lockProbeFree {
+		return clikit.Configf("workspace state lock is already held or unverifiable")
+	}
+	instanceID, err := newInstanceID()
+	if err != nil {
+		return clikit.Configf("cannot generate foreground instance identifier")
+	}
+	hostRec := hostingRecord{
+		Schema:     runtimeRecordSchema,
+		Mode:       hostingModeForeground,
+		Workspace:  r.Workspace,
+		Connector:  r.Connector,
+		Workdir:    r.Workdir,
+		Launcher:   i.launcher,
+		Phase:      hostingPhaseStarting,
+		InstanceID: instanceID,
+	}
+	if err = writeHostingRecord(i.root, hostRec); err != nil {
+		return err
+	}
+	if i.hosting.runForeground == nil {
+		return clikit.Configf("foreground hosting runner is unavailable")
+	}
+	return i.hosting.runForeground(ctx, i, r, cfg, instanceID, stderr, lookupEnv)
+}
+
+func serveWithUpdatesContext(ctx context.Context, native string, policy runPolicy, recordManual bool, cfg config, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+	updater := openDaemonUpdater(native, policy.update, lookupEnv)
 	defer updater.close()
 	updater.startPeriodic(ctx)
 
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	hooks := manualUpdateServeHooks(updater, recordManual, policy.mode)
 	for {
-		err := serve(ctx, native, cfg, logger, updater, lookupEnv)
+		err := serveWithHooks(ctx, native, cfg, logger, updater, lookupEnv, hooks)
 		if err == nil {
 			return clikit.ExitOK
 		}
@@ -134,8 +256,27 @@ func commandFailure(stderr io.Writer, command string, err error) int {
 	return exitCode(err)
 }
 
+func manualUpdateServeHooks(updater *daemonUpdater, recordManual bool, mode hostingMode) serveHooks {
+	if updater != nil || !recordManual {
+		return serveHooks{}
+	}
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		return serveHooks{}
+	}
+	return serveHooks{
+		onManualRequired: func(minimum uint64, lockStillHeld func() bool) {
+			recordManualUpdateRequiredIfOwned(serviceDir, "", mode, minimum, lockStillHeld)
+		},
+	}
+}
+
 // serve runs the daemon until ctx ends or it cannot continue.
-func serve(ctx context.Context, native string, cfg config, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool)) (result error) {
+func serve(ctx context.Context, native string, cfg config, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool)) error {
+	return serveWithHooks(ctx, native, cfg, logger, updater, lookupEnv, serveHooks{})
+}
+
+func serveWithHooks(ctx context.Context, native string, cfg config, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool), hooks serveHooks) (result error) {
 	if err := os.MkdirAll(cfg.stateDir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}
@@ -153,32 +294,63 @@ func serve(ctx context.Context, native string, cfg config, logger *slog.Logger, 
 	defer func() {
 		result = afterClose(result, st.Close())
 	}()
-	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
-	dialer.OnReady = setupConfirmation(cfg)
-	var drainSignal <-chan struct{}
-	var onLocalReady func()
-	if updater != nil {
-		drainSignal = updater.drainChan()
-		onLocalReady = updater.recordStartupReceipt
-	}
-	err = daemon.New(daemon.Config{
-		WorkDir:      cfg.workdir,
-		FileRoot:     cfg.fileRoot,
-		ProfilePath:  cfg.profilePath,
-		PrivateDirs:  privateFileDirs(native, cfg, lookupEnv),
-		StateDir:     cfg.stateDir,
-		ServerURL:    cfg.server,
-		Store:        st,
-		Dialer:       dialer,
-		WorkspaceID:  cfg.workspaceID,
-		Logger:       logger,
-		DrainSignal:  drainSignal,
-		OnLocalReady: onLocalReady,
-	}).Run(ctx)
+	dCfg := buildDaemonConfig(native, cfg, st, lock, logger, updater, lookupEnv, hooks)
+	err = daemon.New(dCfg).Run(ctx)
+	finishServeCallbacks(ctx, cfg.stateDir, lock, err, hooks)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return nil
 	}
 	return err
+}
+
+func buildDaemonConfig(
+	native string,
+	cfg config,
+	st *store.Store,
+	lock *statelock.Lock,
+	logger *slog.Logger,
+	updater *daemonUpdater,
+	lookupEnv func(string) (string, bool),
+	hooks serveHooks,
+) daemon.Config {
+	dialer := upstreamconnect.NewDialer(newClient(cfg), cfg.workspaceID)
+	dialer.OnReady = setupConfirmation(cfg)
+	dCfg := daemon.Config{
+		WorkDir:     cfg.workdir,
+		FileRoot:    cfg.fileRoot,
+		ProfilePath: cfg.profilePath,
+		PrivateDirs: privateFileDirs(native, cfg, lookupEnv),
+		StateDir:    cfg.stateDir,
+		ServerURL:   cfg.server,
+		Store:       st,
+		Dialer:      dialer,
+		WorkspaceID: cfg.workspaceID,
+		Logger:      logger,
+	}
+	if updater != nil {
+		dCfg.DrainSignal = updater.drainChan()
+		dCfg.OnLocalReady = updater.recordStartupReceipt
+	}
+	if hooks.onLocalReadyErr != nil {
+		dCfg.OnLocalReadyErr = func(readyCtx context.Context) error {
+			return hooks.onLocalReadyErr(readyCtx, lock)
+		}
+	}
+	return dCfg
+}
+
+func finishServeCallbacks(ctx context.Context, stateDir string, lock *statelock.Lock, err error, hooks serveHooks) {
+	lockPath := filepath.Join(stateDir, statelock.FileName)
+	lockStillHeld := func() bool {
+		info, statErr := os.Lstat(lockPath)
+		return statErr == nil && lock.Matches(info)
+	}
+	if required, ok := errors.AsType[*clientversion.RequiredError](err); ok && required != nil && ctx.Err() == nil && hooks.onManualRequired != nil {
+		hooks.onManualRequired(required.Minimum, lockStillHeld)
+	}
+	if hooks.onExit != nil {
+		hooks.onExit(err)
+	}
 }
 
 func privateFileDirs(native string, cfg config, lookupEnv func(string) (string, bool)) []string {

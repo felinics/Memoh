@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
+	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
@@ -137,6 +138,9 @@ func savedConfig(ctx context.Context, args []string, stderr io.Writer) (config, 
 }
 
 func savedConfigForLauncher(ctx context.Context, launcher string, args []string, stderr io.Writer) (config, error) {
+	if len(args) == 0 {
+		return savedRegisteredConfig(ctx, launcher)
+	}
 	cfg, profile, err := daemonFlags(args, stderr)
 	if err != nil {
 		return config{}, err
@@ -158,17 +162,64 @@ func savedConfigForLauncher(ctx context.Context, launcher string, args []string,
 		return config{}, err
 	}
 	if cfg.stateDir == "" {
-		base, e := os.UserConfigDir()
+		stateDir, e := service.CanonicalStateDir(r.Workspace)
 		if e != nil {
 			return config{}, clikit.Configf("cannot locate the daemon state directory")
 		}
-		cfg.stateDir = filepath.Join(base, appName)
+		cfg.stateDir = stateDir
 	}
 	cfg.token, err = loadSavedCredential(ctx, cfg.server, cfg.workspaceID, cfg.fileRoot)
 	if err != nil {
 		return config{}, err
 	}
 	return cfg, nil
+}
+
+func savedRegisteredConfig(ctx context.Context, launcher string) (config, error) {
+	if !clientcmd.CleanEnvironment() {
+		return config{}, clikit.Configf("saved credentials require a clean environment outside a tool session")
+	}
+	r, err := loadVerifiedSavedRegistration(launcher)
+	if err != nil {
+		return config{}, err
+	}
+	return buildRegisteredConfig(ctx, launcher, r)
+}
+
+func buildRegisteredConfig(ctx context.Context, launcher string, r registration) (config, error) {
+	origin, err := pairingOrigin(r.Connector)
+	if err != nil {
+		return config{}, err
+	}
+	if err = validateSavedFileRoot(r.Workdir); err != nil {
+		return config{}, err
+	}
+	serviceDir, err := defaultServiceDir()
+	if err != nil {
+		return config{}, err
+	}
+	if !projectAllowedWithPrivateDirs(r.Workdir, serviceDir, launcherPrivateDir(launcher)) {
+		return config{}, clikit.Configf("the working directory cannot be the installation or private state directory")
+	}
+	if filesystem.CheckPrivateDirBoundary(r.Workdir, managedPrivateFileDirs(launcher, serviceDir, "", "", os.LookupEnv)...) != nil {
+		return config{}, clikit.Configf("cannot safely exclude client configuration or service directories from file access")
+	}
+	stateDir, err := service.CanonicalStateDir(r.Workspace)
+	if err != nil {
+		return config{}, clikit.Configf("cannot locate the daemon state directory")
+	}
+	token, err := loadSavedCredential(ctx, origin, r.Workspace, r.Workdir)
+	if err != nil {
+		return config{}, err
+	}
+	return config{
+		server:      origin,
+		workspaceID: r.Workspace,
+		workdir:     r.Workdir,
+		fileRoot:    r.Workdir,
+		stateDir:    stateDir,
+		token:       token,
+	}, nil
 }
 
 func requireFileRoot(raw string) error {

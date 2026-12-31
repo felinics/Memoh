@@ -20,17 +20,19 @@ import (
 )
 
 const (
-	setupCommand  = "setup"
-	unpairCommand = "unpair"
-	setupHint     = "paste one enrollment code at the hidden terminal prompt or pipe it on stdin"
-	setupUsage    = "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--connector <connector-origin>] [--workdir <project>]\nUse this workspace name unless preset at issuance (default: system hostname).\n" + setupHint
-	unpairUsage   = "Usage: memoh unpair --server <connector-origin> (--workspace <id> | --pending)\nRemoves the local registration and credential. Revoke it on the server separately."
+	setupCommand    = "setup"
+	unpairCommand   = "unpair"
+	setupHint       = "paste one enrollment code at the hidden terminal prompt or pipe it on stdin"
+	setupUsageBase  = "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--connector <connector-origin>] [--workdir <project>]"
+	setupUsageLinux = setupUsageBase + " [--foreground]\nUse this workspace name unless preset at issuance (default: system hostname).\n" + setupHint
+	setupUsage      = setupUsageBase + "\nUse this workspace name unless preset at issuance (default: system hostname).\n" + setupHint
+	unpairUsage     = "Usage: memoh unpair --server <connector-origin> (--workspace <id> | --pending)\nRemoves the local registration and credential. Revoke it on the server separately."
 )
 
 type pairing struct {
 	scope                                       workspacev1.WorkspaceOwnerScope
 	server, connector, name, workspace, workdir string
-	pending                                     bool
+	pending, foreground                         bool
 }
 
 // Stored credentials require TLS, except for a local development server.
@@ -79,6 +81,9 @@ func parsePairing(action string, args []string) (pairing, error) {
 		option("name", &p.name)
 		option("scope", &scope)
 		option("workdir", &p.workdir)
+		if supportsForegroundSetup() {
+			fs.BoolVar(&p.foreground, "foreground", false, "")
+		}
 	} else {
 		option("workspace", &p.workspace)
 		fs.BoolVar(&p.pending, "pending", false, "")
@@ -123,7 +128,7 @@ func (p pairing) setupOptions(scope string) (pairing, error) {
 }
 
 func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.Writer) int {
-	usage := setupUsage
+	usage := setupUsageText()
 	if action == unpairCommand {
 		usage = unpairUsage
 	}
@@ -151,6 +156,13 @@ func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.
 		installMeta = &discovered
 	}
 	return p.run(ctx, action, native, installMeta, stdin, stdout, stderr)
+}
+
+func setupUsageText() string {
+	if supportsForegroundSetup() {
+		return setupUsageLinux
+	}
+	return setupUsage
 }
 
 func checkPairingEnvironment(action string, stderr io.Writer) (string, int) {
@@ -201,7 +213,7 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 		return err
 	}
 	if exists {
-		return i.reuse(ctx, previous, p, out)
+		return i.reuse(ctx, previous, p, out, diagnostics)
 	}
 	dir, err := projectDir(p.workdir)
 	if err != nil {
@@ -218,8 +230,19 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 	}
 	card := setupCard{dir: dir, account: account.Username, team: p.scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT}
 	card.warn(diagnostics)
-	if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Check the login service and try again.")
+	mode := hostingModeSystemd
+	if i.hosting.nonSystemd {
+		mode, err = i.selectSetupHostingMode(ctx, plan, p.foreground)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err = checkNoActiveUpdate(i.root); err != nil {
+			return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Resolve the pending update before running setup.")
+		}
+		if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
+			return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Check the login service and try again.")
+		}
 	}
 	if err = i.check(ctx); err != nil {
 		return clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
@@ -229,7 +252,7 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 	if readErr != nil || parseErr != nil {
 		return &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
-	return i.enroll(ctx, plan, r, p, code, card, out)
+	return i.enroll(ctx, mode, plan, r, p, code, card, out, diagnostics)
 }
 
 func (i *installation) uncertainExchange(r registration, cause error) error {
@@ -250,7 +273,7 @@ func (i *installation) uncertainExchange(r registration, cause error) error {
 	)}
 }
 
-func (i *installation) enroll(ctx context.Context, plan service.Command, r registration, p pairing, code enrollmentCode, card setupCard, out io.Writer) error {
+func (i *installation) enroll(ctx context.Context, mode hostingMode, plan service.Command, r registration, p pairing, code enrollmentCode, card setupCard, out, diagnostics io.Writer) error {
 	// Reserve before sending, so even process death cannot cause a second exchange.
 	if err := i.write(r); err != nil {
 		return err
@@ -276,8 +299,33 @@ func (i *installation) enroll(ctx context.Context, plan service.Command, r regis
 		}
 	}
 	card.name = workspaceLabel(receipt.GetWorkspaceName(), r.Workspace)
+	card.mode = mode
+	return i.activateEnrolled(ctx, mode, plan, r, target, card, out, diagnostics)
+}
+
+func (i *installation) activateEnrolled(ctx context.Context, mode hostingMode, plan service.Command, r registration, target vault.Target, card setupCard, out, diagnostics io.Writer) error {
+	if i.hosting.nonSystemd && mode == hostingModeForeground {
+		return i.activateSetupForeground(ctx, r, target, card, out, diagnostics)
+	}
+	var err error
+	if i.hosting.nonSystemd && mode == hostingModeDetached {
+		card.online, err = i.startAndConfirm(ctx, r, func() error {
+			return i.launchDetached(ctx, r)
+		})
+		if err != nil {
+			return err
+		}
+		card.print(out)
+		return nil
+	}
 	card.online, err = i.startAndConfirm(ctx, r, func() error {
-		return i.activate(ctx, r, plan, registerCommand)
+		if actErr := i.activate(ctx, r, plan, registerCommand); actErr != nil {
+			return actErr
+		}
+		if i.hosting.nonSystemd {
+			return i.writeSystemdHosting(r)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -286,7 +334,28 @@ func (i *installation) enroll(ctx context.Context, plan service.Command, r regis
 	return nil
 }
 
-func (i *installation) reuse(ctx context.Context, previous registration, p pairing, out io.Writer) error {
+func (i *installation) activateSetupForeground(ctx context.Context, r registration, target vault.Target, card setupCard, out, diagnostics io.Writer) error {
+	token, err := i.load(target, ctx)
+	if err != nil {
+		return clikit.Configf("could not read back saved credentials for foreground startup")
+	}
+	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), r.Workspace)
+	if err != nil {
+		return err
+	}
+	cfg := config{
+		server:      r.Connector,
+		workspaceID: r.Workspace,
+		workdir:     r.Workdir,
+		fileRoot:    r.Workdir,
+		stateDir:    wsDir,
+		token:       token,
+	}
+	card.printForegroundNotice(out)
+	return i.startForegroundInstance(ctx, r, cfg, diagnostics, os.LookupEnv)
+}
+
+func (i *installation) reuse(ctx context.Context, previous registration, p pairing, out, diagnostics io.Writer) error {
 	if previous.Workspace == "" {
 		if previous.legacyNoFilesDisabled {
 			return i.legacyNoFilesError(previous)
@@ -302,7 +371,43 @@ func (i *installation) reuse(ctx context.Context, previous registration, p pairi
 		previous.printDetails(out)
 		return err
 	}
+	if i.hosting.nonSystemd && p.foreground {
+		return i.reuseForeground(ctx, previous, out, diagnostics)
+	}
+	if i.hosting.nonSystemd {
+		return i.linuxResumeFromReuse(ctx, previous, out)
+	}
 	return i.resume(ctx, registerCommand, "", out)
+}
+
+func (i *installation) reuseForeground(ctx context.Context, previous registration, out, diagnostics io.Writer) error {
+	if _, err := i.prepare(previous); err != nil {
+		return err
+	}
+	target, err := vault.NewTarget(previous.Connector, previous.Workspace)
+	if err != nil {
+		return clikit.Configf("missing workspace identity")
+	}
+	token, err := i.load(target, ctx)
+	if err != nil {
+		fallback := clikit.Configf("cannot load the saved credential; check the local store and server registration before pairing again")
+		return credentialLoadError(err, i.launcherCommand(), &previous, fallback)
+	}
+	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), previous.Workspace)
+	if err != nil {
+		return err
+	}
+	cfg := config{
+		server:      previous.Connector,
+		workspaceID: previous.Workspace,
+		workdir:     previous.Workdir,
+		fileRoot:    previous.Workdir,
+		stateDir:    wsDir,
+		token:       token,
+	}
+	previous.printDetails(out)
+	_, _ = fmt.Fprintln(out, "Starting in foreground mode (auto-start disabled, manual updates).")
+	return i.runForegroundWithSavedConfig(ctx, previous, cfg, diagnostics, os.LookupEnv)
 }
 
 func (i *installation) checkExisting(previous registration, p pairing) error {
