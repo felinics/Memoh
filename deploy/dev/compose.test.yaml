@@ -1,6 +1,6 @@
 # Go integration tests use PostgreSQL 18 (primary and events on tmpfs), PgBouncer in transaction mode,
 # standalone Redis 8, and a three-master Redis 8 Cluster.
-# Used identically by CI workflows and local `mise run test:infra:*` / `with_test_infra` tasks.
+# Used identically by CI workflows and local `mise run test:infra:*` and test tasks.
 # Only PostgreSQL, PgBouncer and standalone Redis (25432 / 25433 / 26432 / 26379) accept `0` for random host ports.
 # Keep test ports separate from local development ports (15432 / 15433 / 16379).
 # Cluster nodes advertise their mapped ports (default 26381-26383). Use three distinct ports in 1-65535

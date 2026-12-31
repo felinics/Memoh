@@ -104,10 +104,14 @@ export function runDevsim(config, args) {
 export const scenarioArgs = () => [`-scenario=${env.SCENARIO || "all"}`];
 export const loadArgs = () => ["-continuous", `-rps=${env.RPS || "2"}`, `-duration=${env.DURATION || "5m"}`];
 
-/** Starts the portal's Vite dev server, first installing dependencies in each workspace that has none. */
-export async function startWeb(workspaces) {
+/** Installs frontend dependencies in each workspace that has none. */
+export async function installWebDeps(workspaces = ["."]) {
   for (const dir of workspaces) {
     if (!existsSync(join(dir, "node_modules"))) await run("pnpm", ["--dir", dir, "install", "--frozen-lockfile"]);
   }
+}
+
+export async function startWeb(workspaces) {
+  await installWebDeps(workspaces);
   await run("pnpm", ["--dir", "apps/web", "run", "dev"]);
 }

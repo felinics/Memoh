@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -12,8 +12,8 @@ const mise = join(import.meta.dirname, "../../.mise");
 const runModule = pathToFileURL(join(mise, "lib/run.mjs")).href;
 const posixOnly = { skip: process.platform === "win32" && "needs POSIX signals and scripts" };
 
-function start(args, env = {}) {
-  return spawn(process.execPath, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+function start(args, env = {}, cwd = undefined) {
+  return spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 }
 
 async function finish(child) {
@@ -25,8 +25,23 @@ async function finish(child) {
   return { code, stdout, stderr };
 }
 
-const task = (name, args, env) => finish(start([join(mise, "tasks", name), ...args], env));
+const task = (name, args, env, cwd) => finish(start([join(mise, "tasks", name), ...args], env, cwd));
 const script = (body) => ["--input-type=module", "-e", `import { run, capture } from "${runModule}";\n${body}`];
+
+function tempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), "mise-tasks-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** Returns a PATH on which the named commands run the given shell scripts. */
+function fakeCommands(t, scripts) {
+  const bin = tempDir(t);
+  for (const [name, body] of Object.entries(scripts)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  }
+  return `${bin}${delimiter}${process.env.PATH}`;
+}
 
 test("run passes arguments unchanged and continues after success", async () => {
   const args = ["a b", 'say "hi"', "$HOME", "%PATH%", "", "c&d"];
@@ -99,15 +114,27 @@ test("dev:otp finds the latest code for a recipient", async (t) => {
 });
 
 test("a failing clipboard tool does not hide the code", posixOnly, async (t) => {
-  const bin = mkdtempSync(join(tmpdir(), "mise-tasks-"));
-  t.after(() => rmSync(bin, { recursive: true, force: true }));
-  for (const name of ["pbcopy", "wl-copy", "xclip", "xsel"]) {
-    writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n");
-    chmodSync(join(bin, name), 0o755);
-  }
+  const PATH = fakeCommands(t, { pbcopy: "exit 1", "wl-copy": "exit 1", xclip: "exit 1", xsel: "exit 1" });
   const clipboard = pathToFileURL(join(mise, "lib/clipboard.mjs")).href;
   const body = `import { printCode } from "${clipboard}"; printCode("TOTP", "123456", "valid 9s");`;
-  const env = { PATH: `${bin}${delimiter}${process.env.PATH}`, RAW: "", NO_CLIP: "" };
+  const env = { PATH, RAW: "", NO_CLIP: "" };
   const res = await finish(start(["--input-type=module", "-e", body], env));
   assert.equal(res.stdout, "TOTP: 123456  (valid 9s)\n");
+});
+
+test("a failing test run keeps its exit code and removes the test stack", posixOnly, async (t) => {
+  const log = join(tempDir(t), "log");
+  const PATH = fakeCommands(t, {
+    go: '[ "$1" != test ] || { echo "$MEMOH_TEST_REDIS_ADDR" >>"$LOG"; exit 4; }',
+    docker: 'echo "$3 $6" >>"$LOG"; [ "$6" != port ] || echo 0.0.0.0:4321',
+  });
+  const env = { PATH, LOG: log, MEMOH_REQUIRE_INTEGRATION: "" };
+  for (const key of Object.keys(process.env)) if (key.startsWith("MEMOH_TEST_")) env[key] = "";
+  assert.equal((await task("test.mjs", [], env)).code, 4);
+
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  const project = lines[0].split(" ")[0];
+  assert.match(project, /^memoh-test-\d+-\d+$/);
+  assert.equal(lines[0], `${project} up`);
+  assert.deepEqual(lines.slice(-2), ["127.0.0.1:4321", `${project} down`]);
 });

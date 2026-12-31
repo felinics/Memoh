@@ -1,6 +1,6 @@
 # Standalone task runner and toolchain manifest for Memoh (github.com/felinics/memoh/v2).
 # Works identically inside the monorepo and when exported standalone via `git archive`.
-# Multi-line shell tasks live in `.mise/tasks/` (shared helpers in `.mise/lib/common.sh`);
+# Tasks with logic live in `.mise/tasks/` (shared helpers in `.mise/lib/`);
 # this file keeps the pinned toolchain, environment, cached codegen tasks, and top-level gates.
 
 [tools]
@@ -201,21 +201,6 @@ run = [
 [tasks."test:fast"]
 description = "Run fast -short -race unit, policy, and offline bootstrap tests (no Docker)"
 run = "go test -short -race ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/..."
-
-[tasks.test]
-description = "Build binaries and run full -race test suite (including server/domains/_template and integration tests)"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-# shellcheck source=.mise/lib/test-infra.sh
-source .mise/lib/test-infra.sh
-go build ./server/cmd/... ./cli/... ./daemon/...
-if [ "${MEMOH_REQUIRE_INTEGRATION:-0}" = "1" ]; then
-  with_test_infra node .github/scripts/go-test-zero-skip.mjs -- go test -race -count=1 ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/...
-else
-  with_test_infra go test -race -count=1 ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/...
-fi
-'''
 
 [tasks."web:check"]
 description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
