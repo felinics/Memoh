@@ -487,10 +487,35 @@ try {
 
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   $TargetBin = Join-Path $InstallDir 'memoh.exe'
-  $StagedBin = Join-Path $InstallDir ('.memoh.' + [Guid]::NewGuid().ToString('N') + '.new')
-  Copy-Item -LiteralPath $TempBin -Destination $StagedBin -Force
-  Move-Item -LiteralPath $StagedBin -Destination $TargetBin -Force
-  $StagedBin = $null
+  $ReuseExisting = $false
+  if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
+    try {
+      $TargetSha256 = (Get-FileHash -LiteralPath $TargetBin -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($TargetSha256 -eq $ExpectedSha256) {
+        $ReuseExisting = $true
+      }
+    } catch {
+      $ReuseExisting = $false
+    }
+  }
+  if (-not $ReuseExisting) {
+    $StagedBin = Join-Path $InstallDir ('.memoh.' + [Guid]::NewGuid().ToString('N') + '.new')
+    Copy-Item -LiteralPath $TempBin -Destination $StagedBin -Force
+    try {
+      Move-Item -LiteralPath $StagedBin -Destination $TargetBin -Force
+      $StagedBin = $null
+    } catch {
+      $MoveError = $_.Exception.Message
+      if (Test-Path -LiteralPath $TargetBin -PathType Leaf -ErrorAction SilentlyContinue) {
+        throw (@(
+          "Failed to replace $TargetBin because the file could not be overwritten (it may be in use by a running Memoh background service): $MoveError",
+          'The existing installation and configuration were left untouched.',
+          "Wait for the running service to update automatically, or run \`"$TargetBin\`" daemon stop (or \`"$TargetBin\`" daemon unregister if you need to re-register), then re-run this install command."
+        ) -join [Environment]::NewLine)
+      }
+      throw
+    }
+  }
 
   $Existing = Get-Command memoh -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($null -ne $Existing -and $Existing.Source -and ($Existing.Source -ne $TargetBin)) {

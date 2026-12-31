@@ -79,25 +79,39 @@ type Result struct {
 // Files pins the authorized directory and serializes daemon operations.
 // External writers can still race a replacement.
 type Files struct {
-	root    *os.Root
-	base    string
-	alias   string
-	cwd     string
-	cwdInfo fs.FileInfo
-	state   string
-	profile string
-	homeDir func() (string, error)
-	gate    chan struct{}
+	root        *os.Root
+	base        string
+	alias       string
+	cwd         string
+	cwdInfo     fs.FileInfo
+	state       string
+	profile     string
+	privateDirs []string
+	private     *privateBoundary
+	baseRel     []string
+	homeDir     func() (string, error)
+	gate        chan struct{}
 }
 
-// Open keeps both the private state and the configuration file out of the
-// project. The command directory is also the origin for relative file paths.
-func Open(base, state, workdir, profile string) (*Files, error) {
+// Open keeps private state, profiles, credentials, and configured private
+// directories protected from the project. When base is the current user's
+// physical home directory, those protected paths may live strictly beneath it
+// and remain inaccessible through file operations.
+func Open(base, state, workdir, profile string, privateDirs ...string) (*Files, error) {
 	path, initial, err := physicalDirectory(base)
 	if err != nil {
 		return nil, err
 	}
-	if err = excludePrivate(path, initial, state, profile); err != nil {
+	if isSystemRoot(path) {
+		return nil, fs.ErrPermission
+	}
+	var boundary *privateBoundary
+	if homePath, rawHome, homeInfo, isHome := matchHomeDir(path, initial, os.UserHomeDir); isHome {
+		boundary, err = openHomeBoundary(homePath, rawHome, homeInfo, state, profile, privateDirs)
+	} else {
+		err = excludeNonHomeBoundary(path, initial, state, profile, privateDirs)
+	}
+	if err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(path)
@@ -109,34 +123,75 @@ func Open(base, state, workdir, profile string) (*Files, error) {
 		_ = root.Close()
 		return nil, fs.ErrPermission
 	}
+	if err = boundary.checkRoot(pinned); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
 	f := &Files{
-		root:    root,
-		base:    path,
-		state:   state,
-		profile: profile,
-		homeDir: os.UserHomeDir,
-		gate:    make(chan struct{}, 1),
+		root:        root,
+		base:        path,
+		state:       state,
+		profile:     profile,
+		privateDirs: slices.Clone(privateDirs),
+		private:     boundary,
+		homeDir:     os.UserHomeDir,
+		gate:        make(chan struct{}, 1),
 	}
 	// Support absolute paths through an alias only while it names the same root.
-	if abs, err := filepath.Abs(base); err == nil && abs != path && f.checkRoot(abs) == nil {
+	if abs, absErr := filepath.Abs(base); absErr == nil && abs != path && f.checkRoot(abs) == nil {
 		f.alias = abs
 	}
-	f.cwd = path
-	if workdir != "" {
-		resolved, info, dirErr := physicalDirectory(workdir)
-		if dirErr != nil || !under(resolved, path) {
-			_ = root.Close()
-			return nil, fs.ErrPermission
-		}
-		f.cwd, f.cwdInfo = resolved, info
+	cwd, cwdInfo, err := resolveInitialWorkdir(path, workdir, boundary)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
 	}
+	f.cwd, f.cwdInfo = cwd, cwdInfo
 	return f, nil
+}
+
+func openHomeBoundary(homePath, rawHome string, homeInfo fs.FileInfo, state, profile string, privateDirs []string) (*privateBoundary, error) {
+	credDir, credErr := vault.FileDirectory()
+	if credErr != nil {
+		return nil, credErr
+	}
+	return newPrivateBoundary(homePath, rawHome, homeInfo, state, profile, privateDirs, credDir)
+}
+
+func excludeNonHomeBoundary(path string, initial fs.FileInfo, state, profile string, privateDirs []string) error {
+	if err := excludePrivate(path, initial, state, profile); err != nil {
+		return err
+	}
+	return excludeAdditionalPaths(path, initial, privateDirs)
+}
+
+func resolveInitialWorkdir(base, workdir string, boundary *privateBoundary) (string, fs.FileInfo, error) {
+	if workdir == "" {
+		return base, nil, nil
+	}
+	resolved, info, err := physicalDirectory(workdir)
+	if err != nil || isSystemRoot(resolved) || !under(resolved, base) {
+		return "", nil, fs.ErrPermission
+	}
+	if boundary != nil {
+		rel, ok := relativeParts(resolved, base)
+		if !ok || boundary.relationParts(rel) == relationProtected || boundary.matchesInfo(info) {
+			return "", nil, fs.ErrPermission
+		}
+	}
+	return resolved, info, nil
 }
 
 // WorkingDirectory resolves an explicit initial directory on the target.
 func WorkingDirectory(name string) (string, error) {
 	dir, _, err := physicalDirectory(name)
-	return dir, err
+	if err != nil {
+		return "", err
+	}
+	if isSystemRoot(dir) {
+		return "", fs.ErrPermission
+	}
+	return dir, nil
 }
 
 func physicalDirectory(name string) (string, fs.FileInfo, error) {
@@ -185,15 +240,52 @@ func CheckCredentialBoundary(root string) error {
 	if root == "" {
 		return nil
 	}
-	dir, err := vault.FileDirectory()
-	if err != nil || dir == "" {
-		return err
-	}
 	path, info, err := physicalDirectory(root)
 	if err != nil {
 		return err
 	}
+	if isSystemRoot(path) {
+		return fs.ErrPermission
+	}
+	dir, err := vault.FileDirectory()
+	if err != nil || dir == "" {
+		return err
+	}
+	if homePath, _, _, isHome := matchHomeDir(path, info, os.UserHomeDir); isHome {
+		resolved, resolveErr := resolveProtectedTargets(dir, true, false)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		for _, rp := range resolved {
+			if rejectErr := rejectIfContainsHome(rp, homePath); rejectErr != nil {
+				return rejectErr
+			}
+		}
+		return nil
+	}
 	return excludeCredentials(dir, path, info)
+}
+
+// CheckPrivateDirBoundary rejects roots that overlap configured private
+// directories before spending an enrollment token or registering a service.
+// When root is the current user's physical home directory, privateDirs may
+// live strictly beneath it. Open checks again against the actual root.
+func CheckPrivateDirBoundary(root string, privateDirs ...string) error {
+	if root == "" {
+		return nil
+	}
+	path, initial, err := physicalDirectory(root)
+	if err != nil {
+		return err
+	}
+	if isSystemRoot(path) {
+		return fs.ErrPermission
+	}
+	if homePath, rawHome, homeInfo, isHome := matchHomeDir(path, initial, os.UserHomeDir); isHome {
+		_, err = newPrivateBoundary(homePath, rawHome, homeInfo, "", "", privateDirs, "")
+		return err
+	}
+	return excludeAdditionalPaths(path, initial, privateDirs)
 }
 
 func excludePrivate(base string, project fs.FileInfo, state, profile string) error {
@@ -372,6 +464,9 @@ func (f *Files) checkRoot(name string) error {
 	if err != nil {
 		return err
 	}
+	if err = f.private.checkRoot(pinned); err != nil {
+		return ErrConflict
+	}
 	actual, err := os.Stat(name)
 	if err != nil {
 		return err
@@ -433,13 +528,17 @@ func (f *Files) local(dirs []string, path string) (string, error) {
 	return name, nil
 }
 
-// Win32 normalizes trailing dots and spaces, while handle-relative NT operations
-// can address them literally. Use one spelling for preflight, write and rename.
+// Win32 normalizes trailing dots and spaces and interprets colons as alternate
+// data streams, while handle-relative NT operations can address them literally.
+// Use one spelling for preflight, write and rename.
 func canonicalComponents(name string) bool {
 	if !isWindows {
 		return true
 	}
 	for part := range strings.SplitSeq(name, string(filepath.Separator)) {
+		if strings.ContainsRune(part, ':') {
+			return false
+		}
 		if part != "." && part != ".." && strings.TrimRight(part, ". ") != part {
 			return false
 		}
@@ -452,35 +551,98 @@ func entry(i fs.FileInfo) Entry {
 }
 
 func (f *Files) execute(ctx context.Context, name string, r Request) (Result, error) {
+	mode, ok := actionAccessMode(r.Action)
+	if !ok {
+		return Result{}, errors.ErrUnsupported
+	}
+	rel, checkedInfo, err := f.private.checkAccess(f.root, f.baseRel, name, mode)
+	if err != nil {
+		return Result{}, err
+	}
+	if mode == accessMutate {
+		return Result{}, f.executeMutate(ctx, name, r)
+	}
+	return f.executeRead(ctx, name, rel, checkedInfo, r)
+}
+
+func (f *Files) executeRead(ctx context.Context, name string, rel []string, checkedInfo fs.FileInfo, r Request) (Result, error) {
 	switch r.Action {
 	case Stat, StatTarget:
 		return f.stat(name, r.Action == StatTarget)
 	case Read:
-		return read(f.root, name, r.Offset, r.Limit)
+		return f.readChecked(name, r.Offset, r.Limit)
 	case List:
-		return f.list(name, int(r.Limit), r.Cursor)
+		return f.list(name, rel, checkedInfo, int(r.Limit), r.Cursor)
 	case Readlink:
-		dst, err := f.root.Readlink(name)
-		if !utf8.ValidString(dst) {
-			return Result{}, fs.ErrInvalid
-		}
-		return Result{Path: dst}, err
+		return f.readlink(name)
 	case Canonicalize:
-		dst, err := f.canonical(name)
-		return Result{Path: dst}, err
-	case Mkdir:
-		return Result{}, mkdirAll(f.root, name, r.Mode)
-	case Write, Create:
-		return Result{}, f.write(ctx, name, r)
-	case Rename, Move, Copy:
+		return f.canonicalize(name)
+	case Copy:
 		return Result{}, f.transfer(ctx, name, r)
-	case Remove, RemoveAll:
-		return Result{}, f.remove(name, r.Action == RemoveAll)
-	case Chmod:
-		return Result{}, chmod(f.root, name, r.Mode)
 	default:
 		return Result{}, errors.ErrUnsupported
 	}
+}
+
+func (f *Files) executeMutate(ctx context.Context, name string, r Request) error {
+	switch r.Action {
+	case Mkdir:
+		return f.mkdirAll(name, r.Mode)
+	case Write, Create:
+		return f.write(ctx, name, r)
+	case Rename, Move:
+		return f.transfer(ctx, name, r)
+	case Remove, RemoveAll:
+		return f.remove(name, r.Action == RemoveAll)
+	case Chmod:
+		return f.chmodFile(name, r.Mode)
+	default:
+		return errors.ErrUnsupported
+	}
+}
+
+func (f *Files) readlink(name string) (Result, error) {
+	dst, err := f.root.Readlink(name)
+	if !utf8.ValidString(dst) {
+		return Result{}, fs.ErrInvalid
+	}
+	return Result{Path: dst}, err
+}
+
+func (f *Files) canonicalize(name string) (Result, error) {
+	dst, err := f.canonical(name)
+	if err != nil {
+		return Result{}, err
+	}
+	if err = f.private.checkCanonical(dst); err != nil {
+		return Result{}, err
+	}
+	return Result{Path: dst}, nil
+}
+
+func actionAccessMode(action Action) (accessMode, bool) {
+	switch action {
+	case Stat:
+		return accessStat, true
+	case StatTarget:
+		return accessStatLink, true
+	case Read, Copy:
+		return accessRead, true
+	case List:
+		return accessList, true
+	case Readlink:
+		return accessReadlink, true
+	case Canonicalize:
+		return accessCanon, true
+	case Mkdir, Write, Create, Rename, Move, Remove, RemoveAll, Chmod:
+		return accessMutate, true
+	default:
+		return 0, false
+	}
+}
+
+func (f *Files) readChecked(name string, offset int64, limit int32) (Result, error) {
+	return readWithBoundary(f.root, name, offset, limit, f.private)
 }
 
 func (f *Files) stat(name string, follow bool) (Result, error) {
@@ -492,6 +654,9 @@ func (f *Files) stat(name string, follow bool) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if f.private.matchesInfo(info) {
+		return Result{}, fs.ErrPermission
+	}
 	return Result{Info: entry(info)}, nil
 }
 
@@ -500,15 +665,21 @@ func (f *Files) transfer(ctx context.Context, name string, r Request) error {
 	if err != nil {
 		return err
 	}
+	if _, _, err = f.private.checkAccess(f.root, f.baseRel, dest, accessMutate); err != nil {
+		return err
+	}
 	if r.Action == Copy {
-		parent, leaf, err := parentOf(f.root, name, false)
-		if err != nil {
-			return err
+		parent, leaf, parentRel, pErr := f.parentOf(name, false)
+		if pErr != nil {
+			return pErr
 		}
 		defer func() { _ = parent.Close() }()
-		src, err := read(parent, leaf, 0, 0)
-		if err != nil {
+		if err = f.checkParentAndLeaf(parent, parentRel, leaf, accessRead); err != nil {
 			return err
+		}
+		src, readErr := readWithBoundary(parent, leaf, 0, 0, f.private)
+		if readErr != nil {
+			return readErr
 		}
 		return f.write(ctx, dest, Request{Action: Create, Data: src.Data, Mode: src.Info.Mode.Perm()})
 	}
@@ -516,11 +687,14 @@ func (f *Files) transfer(ctx context.Context, name string, r Request) error {
 }
 
 func (f *Files) remove(name string, recursive bool) error {
-	parent, leaf, err := parentOf(f.root, name, false)
+	parent, leaf, parentRel, err := f.parentOf(name, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
+	if err = f.checkParentAndLeaf(parent, parentRel, leaf, accessMutate); err != nil {
+		return err
+	}
 	if !recursive {
 		return parent.Remove(leaf)
 	}
@@ -530,12 +704,28 @@ func (f *Files) remove(name string, recursive bool) error {
 	return nil
 }
 
+func (f *Files) chmodFile(name string, mode fs.FileMode) error {
+	parent, leaf, parentRel, err := f.parentOf(name, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	if err = f.checkParentAndLeaf(parent, parentRel, leaf, accessMutate); err != nil {
+		return err
+	}
+	return chmodAt(parent, leaf, mode)
+}
+
 func chmod(root *os.Root, name string, mode fs.FileMode) error {
 	parent, leaf, err := parentOf(root, name, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
+	return chmodAt(parent, leaf, mode)
+}
+
+func chmodAt(parent *os.Root, leaf string, mode fs.FileMode) error {
 	file, _, err := openRegular(parent, leaf)
 	if err != nil {
 		return err
@@ -547,12 +737,54 @@ func chmod(root *os.Root, name string, mode fs.FileMode) error {
 	return file.Chmod(mode)
 }
 
+func (f *Files) parentOf(path string, create bool) (*os.Root, string, []string, error) {
+	dir, name := filepath.Split(path)
+	if name == "" || name == "." || name == ".." {
+		return nil, "", nil, fs.ErrInvalid
+	}
+	parent, parentRel, err := editParentChecked(f.root, dir, create, 0o755, f.private, f.baseRel)
+	return parent, name, parentRel, err
+}
+
+func (f *Files) checkParentAndLeaf(parent *os.Root, parentRel []string, leaf string, mode accessMode) error {
+	if f.private == nil {
+		return nil
+	}
+	parentInfo, err := parent.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err = f.private.checkDir(parentRel, parentInfo); err != nil {
+		return err
+	}
+	leafRel := append(slices.Clone(parentRel), leaf)
+	relation := f.private.relationParts(leafRel)
+	if relation == relationProtected || (mode == accessMutate && relation == relationAncestor) {
+		return fs.ErrPermission
+	}
+	leafInfo, statErr := parent.Lstat(leaf)
+	if statErr != nil {
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return nil
+		}
+		return statErr
+	}
+	if f.private.matchesInfo(leafInfo) {
+		return fs.ErrPermission
+	}
+	if isLinkType(leafInfo.Mode()) {
+		_, _, err = f.private.checkAccess(f.root, f.baseRel, joinFromDepth(leafRel, len(f.baseRel)), mode)
+		return err
+	}
+	return nil
+}
+
 func parentOf(root *os.Root, path string, create bool) (*os.Root, string, error) {
 	dir, name := filepath.Split(path)
 	if name == "" || name == "." || name == ".." {
 		return nil, "", fs.ErrInvalid
 	}
-	parent, err := editParent(root, dir, create, 0o755)
+	parent, _, err := editParentChecked(root, dir, create, 0o755, nil, nil)
 	return parent, name, err
 }
 
@@ -588,12 +820,15 @@ func rangeRevision(id string, info fs.FileInfo, data []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func read(root *os.Root, name string, offset int64, limit int32) (Result, error) {
+func readWithBoundary(root *os.Root, name string, offset int64, limit int32, private *privateBoundary) (Result, error) {
 	file, i, err := openRegular(root, name)
 	if err != nil {
 		return Result{}, err
 	}
 	defer func() { _ = file.Close() }()
+	if private.matchesInfo(i) {
+		return Result{}, fs.ErrPermission
+	}
 	if i.Size() > MaxBytes {
 		return Result{}, ErrLimit
 	}
@@ -607,6 +842,9 @@ func read(root *os.Root, name string, offset int64, limit int32) (Result, error)
 	after, err := file.Stat()
 	if err != nil || int64(len(data)) != i.Size() || after.Size() != i.Size() || after.Mode() != i.Mode() || !after.ModTime().Equal(i.ModTime()) {
 		return Result{}, ErrConflict
+	}
+	if private.matchesInfo(after) {
+		return Result{}, fs.ErrPermission
 	}
 	if offset > int64(len(data)) {
 		return Result{}, fs.ErrInvalid
@@ -641,11 +879,14 @@ func (r Request) writeMode(old fs.FileInfo, statErr error) (fs.FileMode, error) 
 }
 
 func (f *Files) write(ctx context.Context, path string, r Request) error {
-	parent, name, err := parentOf(f.root, path, true)
+	parent, name, parentRel, err := f.parentOf(path, true)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
+	if err = f.checkParentAndLeaf(parent, parentRel, name, accessMutate); err != nil {
+		return err
+	}
 	old, statErr := parent.Lstat(name)
 	mode, err := r.writeMode(old, statErr)
 	if err != nil {
@@ -664,6 +905,9 @@ func (f *Files) write(ctx context.Context, path string, r Request) error {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if err = f.checkParentAndLeaf(parent, parentRel, name, accessMutate); err != nil {
+		return err
 	}
 	if r.Action == Create {
 		return parent.Link(tmp, name)
@@ -700,16 +944,22 @@ func (r Request) stage(ctx context.Context, file *os.File, parent *os.Root, name
 }
 
 func (f *Files) rename(src, dst string, exclusive bool) error {
-	from, name, err := parentOf(f.root, src, false)
+	from, name, fromRel, err := f.parentOf(src, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = from.Close() }()
-	to, target, err := parentOf(f.root, dst, false)
+	to, target, toRel, err := f.parentOf(dst, false)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = to.Close() }()
+	if err = f.checkParentAndLeaf(from, fromRel, name, accessMutate); err != nil {
+		return err
+	}
+	if err = f.checkParentAndLeaf(to, toRel, target, accessMutate); err != nil {
+		return err
+	}
 	a, err := from.Open(".")
 	if err != nil {
 		return err
@@ -723,15 +973,8 @@ func (f *Files) rename(src, dst string, exclusive bool) error {
 	return renamePinned(a, name, b, target, exclusive)
 }
 
-func (f *Files) list(name string, limit int, cursor string) (Result, error) {
-	info, err := f.root.Stat(name)
-	if err != nil {
-		return Result{}, err
-	}
-	if !info.IsDir() {
-		return Result{}, fs.ErrInvalid
-	}
-	dir, err := f.root.OpenFile(name, os.O_RDONLY|nonblock, 0)
+func (f *Files) list(name string, dirRel []string, checkedInfo fs.FileInfo, limit int, cursor string) (Result, error) {
+	dir, err := f.openCheckedDir(name, dirRel, checkedInfo)
 	if err != nil {
 		return Result{}, err
 	}
@@ -743,7 +986,7 @@ func (f *Files) list(name string, limit int, cursor string) (Result, error) {
 	if len(items) > maxEntries || limit > maxEntries {
 		return Result{}, ErrLimit
 	}
-	entries, version, err := directorySnapshot(name, items)
+	entries, version, err := directorySnapshot(name, f.filterEntries(dirRel, items))
 	if err != nil {
 		return Result{}, err
 	}
@@ -760,6 +1003,59 @@ func (f *Files) list(name string, limit int, cursor string) (Result, error) {
 		result.NextCursor = version + ":" + strconv.Itoa(end)
 	}
 	return result, nil
+}
+
+func (f *Files) openCheckedDir(name string, dirRel []string, checkedInfo fs.FileInfo) (*os.File, error) {
+	info, err := f.root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fs.ErrInvalid
+	}
+	if err = f.checkListedDir(dirRel, info, checkedInfo); err != nil {
+		return nil, err
+	}
+	dir, err := f.root.OpenFile(name, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return nil, err
+	}
+	if f.private == nil {
+		return dir, nil
+	}
+	opened, statErr := dir.Stat()
+	if statErr != nil || !os.SameFile(info, opened) {
+		_ = dir.Close()
+		return nil, ErrConflict
+	}
+	if err = f.private.checkDir(dirRel, opened); err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
+func (f *Files) checkListedDir(dirRel []string, info, checkedInfo fs.FileInfo) error {
+	if f.private == nil {
+		return nil
+	}
+	if checkedInfo != nil && !os.SameFile(info, checkedInfo) {
+		return ErrConflict
+	}
+	return f.private.checkDir(dirRel, info)
+}
+
+func (f *Files) filterEntries(dirRel []string, items []fs.DirEntry) []fs.DirEntry {
+	if f.private == nil {
+		return items
+	}
+	filtered := make([]fs.DirEntry, 0, len(items))
+	for _, item := range items {
+		if !f.private.shouldHide(f.root, len(f.baseRel), dirRel, item) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
 }
 
 func pageStart(cursor, version string, count int) (int, error) {

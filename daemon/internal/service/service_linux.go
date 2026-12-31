@@ -18,7 +18,8 @@ func (cmd Command) run(ctx context.Context, launcher string, stdout io.Writer) e
 	}
 	m := manager{
 		launcher: launcher, unit: filepath.Join(config, "systemd/user", unitName),
-		systemctl: "/usr/bin/systemctl",
+		systemctl:    "/usr/bin/systemctl",
+		xdgStateHome: os.Getenv(stateHomeEnv),
 		env: []string{
 			"PATH=/usr/bin:/bin", "HOME=" + os.Getenv("HOME"), "XDG_CONFIG_HOME=" + config,
 			"XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(os.Geteuid()),

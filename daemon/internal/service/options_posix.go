@@ -14,8 +14,8 @@ import (
 )
 
 func validPath(path string) bool {
-	return filepath.IsAbs(path) && filepath.Clean(path) == path && utf8.ValidString(path) &&
-		strings.IndexFunc(path, unicode.IsControl) < 0 && !credentialWord.MatchString(path)
+	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != filepath.Dir(path) &&
+		utf8.ValidString(path) && strings.IndexFunc(path, unicode.IsControl) < 0 && !credentialWord.MatchString(path)
 }
 
 func (r registration) safePaths(launcher string) bool {
@@ -27,24 +27,74 @@ func (r registration) safePaths(launcher string) bool {
 		}
 		state = filepath.Join(base, "memohd")
 	}
-	return trustedpath.OutsideProject(launcher, r.workdir, r.fileRoot) && r.outside(filepath.Join(state, "identity"))
+	return trustedpath.ServicePathAllowed(launcher, r.workdir, r.fileRoot) && r.outside(filepath.Join(state, "identity"))
 }
 
 // The state or service directory may not exist yet. Check its nearest
 // existing ancestor before allowing the manager to create anything.
-func (r registration) outside(path string) bool {
-	for filepath.IsAbs(path) {
-		parent := filepath.Dir(path)
-		_, err := os.Lstat(parent)
-		if !errors.Is(err, os.ErrNotExist) {
-			return err == nil && trustedpath.OutsideProject(path, r.workdir, r.fileRoot)
-		}
-		if parent == path {
-			break
-		}
-		path = parent
+func (r registration) outside(target string) bool {
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
+		return false
 	}
-	return false
+	ancestor := target
+	ascended := false
+	for {
+		parent := filepath.Dir(ancestor)
+		info, err := os.Lstat(parent)
+		if !errors.Is(err, os.ErrNotExist) {
+			if err != nil || !info.IsDir() {
+				return false
+			}
+			return r.outsideExisting(ancestor, parent, info, ascended)
+		}
+		if parent == ancestor {
+			return false
+		}
+		ancestor = parent
+		ascended = true
+	}
+}
+
+func (r registration) outsideExisting(ancestor, parent string, parentInfo os.FileInfo, ascended bool) bool {
+	workdir := r.workdir
+	if workdir == "" && r.fileRoot == "" {
+		workdir = "."
+	}
+	for _, dir := range []string{workdir, r.fileRoot} {
+		if dir == "" {
+			continue
+		}
+		if !outsideDir(ancestor, parent, parentInfo, ascended, dir) {
+			return false
+		}
+	}
+	return true
+}
+
+func outsideDir(ancestor, parent string, parentInfo os.FileInfo, ascended bool, dir string) bool {
+	root, err := os.Stat(dir)
+	if err != nil || !root.IsDir() {
+		return false
+	}
+	if !trustedpath.IsUserHome(root) {
+		return trustedpath.OutsideProject(ancestor, dir, "")
+	}
+	if os.SameFile(root, parentInfo) {
+		return ascended && existingAncestorsAreDirs(parent)
+	}
+	return trustedpath.ServicePathAllowed(ancestor, dir, "")
+}
+
+func existingAncestorsAreDirs(path string) bool {
+	for current := path; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		if current == filepath.Dir(current) {
+			return true
+		}
+	}
 }
 
 func validLauncher(path string) bool {

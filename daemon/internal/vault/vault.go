@@ -38,24 +38,37 @@ func NewTarget(origin, workspace string) (Target, error) {
 	return Target{key: hex.EncodeToString(digest[:])}, nil
 }
 
-// FileDirectory identifies the private directory that must stay outside shared
-// file roots. Platforms using an OS-managed store have no such directory.
+// FileDirectory identifies the private directory that must remain inaccessible
+// through workspace file operations. Linux and macOS store credentials in local
+// private files; platforms using an OS-managed store have no such directory.
 func FileDirectory() (string, error) {
-	if runtime.GOOS != "linux" {
-		return "", nil
-	}
-	base := os.Getenv("XDG_STATE_HOME")
-	if base == "" {
+	switch runtime.GOOS {
+	case "linux":
+		base := os.Getenv("XDG_STATE_HOME")
+		if base == "" {
+			home, err := os.UserHomeDir()
+			if err != nil || !validBase(home) {
+				return "", ErrUnavailable
+			}
+			base = filepath.Join(home, ".local", "state")
+		}
+		if !validBase(base) {
+			return "", ErrUnavailable
+		}
+		return filepath.Join(base, "memoh", "credentials"), nil
+	case "darwin":
 		home, err := os.UserHomeDir()
 		if err != nil || !validBase(home) {
 			return "", ErrUnavailable
 		}
-		base = filepath.Join(home, ".local", "state")
+		configDir, err := os.UserConfigDir()
+		if err != nil || !validBase(configDir) {
+			return "", ErrUnavailable
+		}
+		return filepath.Join(configDir, "memoh", "credentials"), nil
+	default:
+		return "", nil
 	}
-	if !validBase(base) {
-		return "", ErrUnavailable
-	}
-	return filepath.Join(base, "memoh", "credentials"), nil
 }
 
 func validBase(path string) bool {

@@ -275,12 +275,131 @@ func TestUserServiceRemovalPreservesConcurrentReplacement(t *testing.T) {
 }
 
 func TestRegistrationRejectsImplicitStateInsideProject(t *testing.T) {
-	m, args, _ := fixture(t)
-	t.Setenv("HOME", args[5])
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(args[5], "config"))
+	m, args, root := fixture(t)
+	// Keep HOME distinct from the project directory so this checks non-HOME
+	// rejection across XDG_CONFIG_HOME (Linux) and ~/Library/Application Support (macOS).
+	project := filepath.Join(root, "Library")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args[5] = project
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, "config"))
 	if err := m.run(t.Context(), register, args, io.Discard); !errors.Is(err, errInvalid) {
 		t.Fatal("unsafe default state", err)
 	}
+}
+
+func homeSystemdFixture(t *testing.T) (manager, string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	if err = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := manager{
+		launcher:  filepath.Join(home, ".local", "bin", "memoh"),
+		unit:      filepath.Join(home, "systemd/user", unitName),
+		systemctl: filepath.Join(home, "systemctl"),
+		env:       []string{"HOME=" + home, "PATH=/usr/bin:/bin"},
+	}
+	writeFixture(t, m.launcher, "#!/bin/sh\nexit 1\n")
+	writeFixture(t, m.systemctl, fakeManager)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", "")
+	return m, home
+}
+
+func TestUserServiceAllowsHomeWorkdirAndFutureState(t *testing.T) {
+	t.Run("implicit future config", func(t *testing.T) {
+		m, home := homeSystemdFixture(t)
+		args := []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", workdirFlag, home, fileRootFlag, home}
+		cmd, err := Parse(register, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func(action string) error { cmd.action = action; return m.execute(t.Context(), cmd, io.Discard) }
+		if err = run(preflight); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = os.Lstat(m.unit); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("preflight created a unit")
+		}
+		for _, action := range []string{register, start, restart} {
+			if err = run(action); err != nil {
+				t.Fatal(action, err)
+			}
+		}
+		unit, err := os.ReadFile(m.unit)
+		want := "ExecStart=" + m.launcher + " daemon run " + strings.Join(args, " ")
+		if err != nil || !strings.Contains(string(unit), want) {
+			t.Fatalf("unexpected unit: %s (%v)", unit, err)
+		}
+	})
+	t.Run("explicit future state", func(t *testing.T) {
+		m, home := homeSystemdFixture(t)
+		stateBase := filepath.Join(home, ".config", "memohd", "service")
+		plan, err := Prepare("https://example.invalid", home, stateBase, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := func(cmd Command) error { return m.execute(t.Context(), cmd, io.Discard) }
+		if err = run(plan); err != nil {
+			t.Fatal(err)
+		}
+		const id = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
+		for _, action := range []string{register, start, restart} {
+			cmd, bindErr := plan.Bind(id, action)
+			if bindErr != nil {
+				t.Fatal(action, bindErr)
+			}
+			if err = run(cmd); err != nil {
+				t.Fatal(action, err)
+			}
+		}
+		want := "ExecStart=" + m.launcher + " daemon run " + strings.Join([]string{
+			serverFlag, "https://example.invalid",
+			workspaceFlag, id,
+			workdirFlag, home,
+			fileRootFlag, home,
+			stateFlag, filepath.Join(stateBase, id),
+		}, " ")
+		unit, err := os.ReadFile(m.unit)
+		if err != nil || !strings.Contains(string(unit), want) {
+			t.Fatalf("unexpected unit: %s (%v)", unit, err)
+		}
+	})
+	t.Run("rejects unsafe home paths", func(t *testing.T) {
+		m, home := homeSystemdFixture(t)
+		args := []string{serverFlag, "https://example.invalid", workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd", workdirFlag, home, fileRootFlag, home}
+		if _, err := Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/")); err == nil {
+			t.Fatal("accepted root as workdir")
+		}
+		if _, err := Parse(register, append(slices.Clone(args[:6]), fileRootFlag, "/")); err == nil {
+			t.Fatal("accepted root as file root")
+		}
+		if err := m.run(t.Context(), register, append(slices.Clone(args), stateFlag, home), io.Discard); !errors.Is(err, errInvalid) {
+			t.Fatal("accepted home itself as state dir", err)
+		}
+		rootUnit := m
+		rootUnit.unit = filepath.Join(home, unitName)
+		if err := rootUnit.run(t.Context(), register, args, io.Discard); !errors.Is(err, errInvalid) {
+			t.Fatal("accepted unit directly in home root", err)
+		}
+		rootLauncher := m
+		rootLauncher.launcher = filepath.Join(home, "memoh")
+		writeFixture(t, rootLauncher.launcher, "#!/bin/sh\nexit 1\n")
+		if err := rootLauncher.run(t.Context(), register, args, io.Discard); !errors.Is(err, errInvalid) {
+			t.Fatal("accepted launcher directly in home root", err)
+		}
+		if _, err := os.Stat(filepath.Join(home, "calls")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("unsafe registration reached systemd")
+		}
+	})
 }
 
 func (m manager) run(ctx context.Context, action string, args []string, stdout io.Writer) error {
@@ -344,5 +463,249 @@ func TestSetupChecksSystemdBeforeRegistration(t *testing.T) {
 		if err = run(plan); !errors.Is(err, errExisting) {
 			t.Fatal("existing service accepted for enrollment", err)
 		}
+	}
+}
+
+func TestUserServiceDefaultUnitOmitsXDGStateHome(t *testing.T) {
+	m, args, root := fixture(t)
+	base := filepath.Dir(root)
+	t.Setenv("HOME", filepath.Join(base, "user-home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "user-config"))
+	t.Setenv("XDG_STATE_HOME", "")
+	ctx := t.Context()
+	if err := m.run(ctx, register, args, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := os.ReadFile(m.unit)
+	want := unitHeader + unitExecPrefix + m.launcher + " daemon run " + strings.Join(args, " ") + unitEnd
+	if err != nil || string(unit) != want || strings.Contains(string(unit), "Environment=") {
+		t.Fatalf("unexpected default unit: %q (want %q, err=%v)", unit, want, err)
+	}
+	parsed, valid := parseUnit(string(unit), m.launcher)
+	if !valid || parsed.xdgStateHome != "" {
+		t.Fatalf("unexpected parsed default unit: valid=%t stateHome=%q", valid, parsed.xdgStateHome)
+	}
+}
+
+func TestUserServiceCustomXDGStateHome(t *testing.T) {
+	const id = "wks_01j9bjq7rkf0tbgt3a5c7w2ncd"
+	for _, tc := range []struct {
+		name string
+		prep func(t *testing.T) (manager, string, string, string)
+	}{
+		{
+			name: "inside home",
+			prep: func(t *testing.T) (manager, string, string, string) {
+				t.Helper()
+				m, home := homeSystemdFixture(t)
+				return m, home, filepath.Join(home, ".config", "memohd", "service"), filepath.Join(home, ".local", "custom-state")
+			},
+		},
+		{
+			name: "outside home",
+			prep: func(t *testing.T) (manager, string, string, string) {
+				t.Helper()
+				m, args, root := fixture(t)
+				base := filepath.Dir(root)
+				t.Setenv("HOME", filepath.Join(base, "user-home"))
+				t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "user-config"))
+				return m, args[5], filepath.Join(root, "state"), filepath.Join(base, "custom-state")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, workdir, stateBase, custom := tc.prep(t)
+			t.Setenv("XDG_STATE_HOME", custom)
+			plan, err := Prepare("https://example.invalid", workdir, stateBase, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			if err = m.execute(ctx, plan, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if _, statErr := os.Lstat(m.unit); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("preflight created unit: %v", statErr)
+			}
+			for _, action := range []string{register, start, restart} {
+				cmd, bindErr := plan.Bind(id, action)
+				if bindErr != nil {
+					t.Fatal(action, bindErr)
+				}
+				if err = m.execute(ctx, cmd, io.Discard); err != nil {
+					t.Fatal(action, err)
+				}
+			}
+			var out bytes.Buffer
+			if err = m.run(ctx, status, nil, &out); err != nil || !strings.Contains(out.String(), ": active (enabled)") {
+				t.Fatalf("unexpected status: %q (%v)", out.String(), err)
+			}
+			unitBytes, err := os.ReadFile(m.unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unit := string(unitBytes)
+			wantFlags := strings.Join([]string{
+				serverFlag, "https://example.invalid",
+				workspaceFlag, id,
+				workdirFlag, workdir,
+				fileRootFlag, workdir,
+				stateFlag, filepath.Join(stateBase, id),
+			}, " ")
+			want := unitHeader + unitEnvPrefix + custom + "\n" + unitExecPrefix + m.launcher + " daemon run " + wantFlags + unitEnd
+			if unit != want || credentialWord.MatchString(unit) {
+				t.Fatalf("unexpected unit: %q (want %q)", unit, want)
+			}
+			readText, info, err := m.read()
+			if err != nil || info == nil || readText != want {
+				t.Fatalf("read round-trip failed: text=%q err=%v", readText, err)
+			}
+			parsed, valid := parseUnit(readText, m.launcher)
+			otherLauncher := filepath.Join(filepath.Dir(m.launcher), "memoh-next")
+			if !valid || parsed.xdgStateHome != custom || !strings.Contains(parsed.text(otherLauncher), unitEnvPrefix+custom+"\n") {
+				t.Fatalf("parseUnit did not preserve XDG_STATE_HOME: valid=%t stateHome=%q", valid, parsed.xdgStateHome)
+			}
+			verifyXDGStateHomeMismatch(t, m, plan, id, want, custom+"-other")
+			t.Setenv("XDG_STATE_HOME", "")
+			out.Reset()
+			if err = m.run(ctx, status, nil, &out); err != nil || !strings.Contains(out.String(), ": active (enabled)") {
+				t.Fatalf("status failed without XDG_STATE_HOME: %q (%v)", out.String(), err)
+			}
+			if err = m.run(ctx, unregister, nil, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if _, statErr := os.Lstat(m.unit); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("unit was not removed: %v", statErr)
+			}
+		})
+	}
+}
+
+func verifyXDGStateHomeMismatch(t *testing.T, m manager, plan Command, id, want, other string) {
+	t.Helper()
+	ctx := t.Context()
+	for _, mismatch := range []string{"", other} {
+		t.Setenv("XDG_STATE_HOME", mismatch)
+		for _, action := range []string{register, start, restart} {
+			cmd, bindErr := plan.Bind(id, action)
+			if bindErr != nil {
+				t.Fatal(action, bindErr)
+			}
+			if m.execute(ctx, cmd, io.Discard) == nil {
+				t.Fatalf("action %s accepted mismatched XDG_STATE_HOME %q", action, mismatch)
+			}
+		}
+		current, err := os.ReadFile(m.unit)
+		if err != nil || string(current) != want {
+			t.Fatalf("mismatched XDG_STATE_HOME %q modified unit: %q (%v)", mismatch, current, err)
+		}
+	}
+}
+
+func TestUserServiceRejectsInvalidXDGStateHome(t *testing.T) {
+	m, args, root := fixture(t)
+	base := filepath.Dir(root)
+	t.Setenv("HOME", filepath.Join(base, "user-home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "user-config"))
+	realDir := filepath.Join(base, "real-state")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(base, "link-state")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	filePath := filepath.Join(base, "not-a-dir")
+	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Prepare(args[1], args[5], filepath.Join(root, "state"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	for _, bad := range []string{
+		"relative/state",
+		"/",
+		filepath.Join(base, "state") + "/",
+		base + "/a/../b",
+		filepath.Join(base, "%h", "state"),
+		filepath.Join(base, "bad state"),
+		filepath.Join(base, `bad"state`),
+		filepath.Join(base, "bad\nEnvironment=FOO=bar"),
+		filepath.Join(base, "mc_wk_dummy"),
+		filepath.Join(base, "mc_enr_dummy"),
+		linkDir,
+		filepath.Join(linkDir, "nested", "state"),
+		filePath,
+		args[5],
+		filepath.Join(args[5], "state"),
+	} {
+		t.Setenv("XDG_STATE_HOME", bad)
+		if execErr := m.execute(ctx, plan, io.Discard); !errors.Is(execErr, errInvalid) || strings.Contains(execErr.Error(), "mc_wk_dummy") || strings.Contains(execErr.Error(), "mc_enr_dummy") {
+			t.Fatalf("preflight accepted or leaked invalid XDG_STATE_HOME %q: %v", bad, execErr)
+		}
+		cmd, bindErr := plan.Bind(args[3], register)
+		if bindErr != nil {
+			t.Fatal(bindErr)
+		}
+		if execErr := m.execute(ctx, cmd, io.Discard); !errors.Is(execErr, errInvalid) || strings.Contains(execErr.Error(), "mc_wk_dummy") || strings.Contains(execErr.Error(), "mc_enr_dummy") {
+			t.Fatalf("register accepted or leaked invalid XDG_STATE_HOME %q: %v", bad, execErr)
+		}
+	}
+	if _, statErr := os.Lstat(m.unit); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("invalid XDG_STATE_HOME wrote unit: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "calls")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("invalid XDG_STATE_HOME called systemd: %v", statErr)
+	}
+}
+
+func TestUserServiceReadRejectsTamperedEnvironment(t *testing.T) {
+	m, args, root := fixture(t)
+	base := filepath.Dir(root)
+	custom := filepath.Join(base, "custom-state")
+	t.Setenv("HOME", filepath.Join(base, "user-home"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "user-config"))
+	t.Setenv("XDG_STATE_HOME", custom)
+	ctx := t.Context()
+	if err := m.run(ctx, register, args, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	origBytes, err := os.ReadFile(m.unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := string(origBytes)
+	envLine := unitEnvPrefix + custom + "\n"
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"wrong key", strings.Replace(orig, envLine, "Environment=FOO=bar\n", 1)},
+		{"second env line", strings.Replace(orig, envLine, envLine+"Environment=FOO=bar\n", 1)},
+		{"duplicate env line", strings.Replace(orig, envLine, envLine+envLine, 1)},
+		{"empty value", strings.Replace(orig, envLine, unitEnvPrefix+"\n", 1)},
+		{"relative value", strings.Replace(orig, envLine, unitEnvPrefix+"relative/state\n", 1)},
+		{"root value", strings.Replace(orig, envLine, unitEnvPrefix+"/\n", 1)},
+		{"trailing slash", strings.Replace(orig, envLine, unitEnvPrefix+custom+"/\n", 1)},
+		{"specifier value", strings.Replace(orig, envLine, unitEnvPrefix+"/tmp/%h\n", 1)},
+		{"space value", strings.Replace(orig, envLine, unitEnvPrefix+"/tmp/bad state\n", 1)},
+		{"quote value", strings.Replace(orig, envLine, unitEnvPrefix+"/tmp/bad\"state\n", 1)},
+		{"credential value", strings.Replace(orig, envLine, unitEnvPrefix+"/tmp/mc_wk_dummy\n", 1)},
+		{"crlf value", strings.Replace(orig, envLine, unitEnvPrefix+custom+"\r\n", 1)},
+		{"env after exec", strings.Replace(orig, unitEnd, "\n"+envLine+"\n[Install]\nWantedBy=default.target\n", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if writeErr := os.WriteFile(m.unit, []byte(tc.text), 0o600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			if _, _, readErr := m.read(); !errors.Is(readErr, errUnit) {
+				t.Fatalf("read accepted tampered unit %s: %v", tc.name, readErr)
+			}
+			if statusErr := m.run(ctx, status, nil, io.Discard); !errors.Is(statusErr, errUnit) {
+				t.Fatalf("status accepted tampered unit %s: %v", tc.name, statusErr)
+			}
+		})
 	}
 }

@@ -58,6 +58,9 @@ func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Wri
 	if !clientcmd.PersonalAccount() {
 		return config{}, false, clikit.Configf("run the paired machine from your unelevated user account")
 	}
+	if homeErr := ensureMachineHome(); homeErr != nil {
+		return config{}, false, homeErr
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 	defer cancel()
 	cfg, err := savedConfig(ctx, args, stderr)
@@ -155,14 +158,17 @@ func loadSavedCredential(ctx context.Context, origin, workspaceID, fileRoot stri
 		return "", clikit.Configf("set --workspace to the paired workspace ID")
 	}
 	if err = filesystem.CheckCredentialBoundary(fileRoot); err != nil {
-		return "", clikit.Configf("choose an accessible file root separate from the credential directory")
+		return "", clikit.Configf("cannot safely exclude machine credentials from file access")
 	}
 	token, err := target.Load(ctx)
 	if err != nil {
+		var fallback error
 		if errors.Is(err, vault.ErrNotFound) {
-			return "", clikit.ConfigWithHint("machine is not paired with this workspace and connector", startupHint)
+			fallback = clikit.ConfigWithHint("machine is not paired with this workspace and connector", startupHint)
+		} else {
+			fallback = clikit.ConfigWithHint("cannot load the saved machine credential", startupHint)
 		}
-		return "", clikit.ConfigWithHint("cannot load the saved machine credential", startupHint)
+		return "", credentialLoadError(err, "", nil, fallback)
 	}
 	return token, nil
 }

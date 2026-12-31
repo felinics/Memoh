@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
@@ -18,7 +20,10 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
 
-const registrationFile = "registration.json"
+const (
+	registrationFile = "registration.json"
+	windowsOS        = "windows"
+)
 
 // The current user's default login service, not an identity of the physical
 // machine. An empty workspace means the exchange could have been committed.
@@ -128,40 +133,141 @@ func (i *installation) write(r registration) error {
 	return nil
 }
 
+func needsHomeExpansion(raw, goos string) bool {
+	return raw == "~" || strings.HasPrefix(raw, "~/") || (goos == windowsOS && strings.HasPrefix(raw, `~\`))
+}
+
+func expandHomePrefix(raw, home, goos string) string {
+	if raw == "~" {
+		return home
+	}
+	isWin := goos == windowsOS
+	rest, ok := strings.CutPrefix(raw, "~/")
+	if !ok && isWin {
+		rest, ok = strings.CutPrefix(raw, `~\`)
+	}
+	if !ok {
+		return raw
+	}
+	if rest == "" {
+		return home
+	}
+	sep := "/"
+	if isWin {
+		sep = `\`
+		rest = strings.ReplaceAll(rest, "/", `\`)
+	}
+	if strings.HasSuffix(home, sep) || (isWin && strings.HasSuffix(home, "/")) {
+		return home + rest
+	}
+	return home + sep + rest
+}
+
 func projectDir(raw string) (string, error) {
 	if raw == "" {
 		raw = "."
+	} else if needsHomeExpansion(raw, runtime.GOOS) {
+		home, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(home) {
+			return "", clikit.Configf("select an accessible project directory with --workdir")
+		}
+		raw = expandHomePrefix(raw, home, runtime.GOOS)
 	}
 	dir, err := filesystem.WorkingDirectory(raw)
 	if err != nil || dir == filepath.Dir(dir) || len(dir) > 4096 {
 		return "", clikit.Configf("select an accessible project directory with --workdir")
 	}
-	home, err := os.UserHomeDir()
-	info, statErr := os.Stat(dir)
-	if err != nil || statErr != nil || !filepath.IsAbs(home) || hasAncestorSameFile(home, info) {
-		return "", clikit.Configf("choose a project directory, not the home directory or its parent")
+	if homeErr := checkNotHomeAncestor(dir); homeErr != nil {
+		return "", homeErr
 	}
 	return dir, nil
 }
 
+func checkNotHomeAncestor(dir string) error {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return clikit.Configf("select an accessible project directory with --workdir")
+	}
+	resolvedHome, homeInfo, ok := resolveDirIdentity(home)
+	if !ok {
+		return clikit.Configf("select an accessible project directory with --workdir")
+	}
+	dirInfo, statErr := os.Stat(dir)
+	if statErr != nil {
+		return clikit.Configf("select an accessible project directory with --workdir")
+	}
+	if os.SameFile(homeInfo, dirInfo) {
+		return nil
+	}
+	homeParent := filepath.Dir(resolvedHome)
+	if homeParent != resolvedHome && hasAncestorSameFile(homeParent, dirInfo) {
+		return clikit.Configf("choose a working directory that does not contain other user homes")
+	}
+	return nil
+}
+
 func (i *installation) prepare(r registration) (service.Command, error) {
 	dir, err := projectDir(r.Workdir)
-	if err != nil || dir != r.Workdir || !disjointFromDirs(dir, i.root.Name(), filepath.Dir(i.launcher)) {
-		return service.Command{}, clikit.Configf("choose a project separate from the installation and private state")
+	if err != nil || dir != r.Workdir || !projectAllowedWithPrivateDirs(dir, i.root.Name(), filepath.Dir(i.launcher)) {
+		return service.Command{}, clikit.Configf("the working directory cannot be the installation or private state directory")
 	}
-	if !r.NoFiles && filesystem.CheckCredentialBoundary(dir) != nil {
-		return service.Command{}, clikit.Configf("choose a project separate from the credential directory")
+	if !r.NoFiles {
+		if filesystem.CheckCredentialBoundary(dir) != nil {
+			return service.Command{}, clikit.Configf("cannot safely exclude the credential directory from file access")
+		}
+		if filesystem.CheckPrivateDirBoundary(dir, managedPrivateFileDirs(i.launcher, i.root.Name(), "", "", os.LookupEnv)...) != nil {
+			return service.Command{}, clikit.Configf("cannot safely exclude client configuration or service directories from file access")
+		}
 	}
 	return service.Prepare(r.Connector, dir, i.root.Name(), !r.NoFiles)
 }
 
-func (i *installation) activate(ctx context.Context, r registration, plan service.Command, action string) error {
+func usesCredentialFile() bool {
+	return runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+}
+
+func credentialUnavailableHint() string {
+	if usesCredentialFile() {
+		return "Your setup code was not used. Check ownership, permissions and available space in the private credential directory, then try again."
+	}
+	return "Your setup code was not used. Check your system credential store and try again."
+}
+
+func credentialLoadError(err error, launcher string, r *registration, systemFallback error) error {
+	if !usesCredentialFile() {
+		return systemFallback
+	}
+	if errors.Is(err, vault.ErrNotFound) {
+		hint := "The existing registration was not replaced. Restore the original private credential file and run memoh daemon register. " +
+			"If it cannot be restored, revoke the old machine credential in Settings > Workspaces, then unregister the service, unpair that workspace and run setup with a new setup code."
+		if launcher != "" && r != nil && r.valid() && r.Workspace != "" &&
+			displayValue(r.Connector) == r.Connector && displayValue(r.Workspace) == r.Workspace {
+			connector := strings.ReplaceAll(r.Connector, "'", `'\''`)
+			hint += fmt.Sprintf("\n  %s daemon unregister\n  %s unpair --server '%s' --workspace %s", launcher, launcher, connector, r.Workspace)
+		}
+		return clikit.ConfigWithHint("the local machine credential file is missing", hint)
+	}
+	return clikit.ConfigWithHint(
+		"cannot safely read the local machine credential file",
+		"Check its ownership, permissions and integrity. The existing registration and credential were not replaced.",
+	)
+}
+
+func (i *installation) requireCredential(ctx context.Context, r registration) error {
 	target, err := vault.NewTarget(r.Connector, r.Workspace)
 	if err != nil {
 		return clikit.Configf("missing workspace identity")
 	}
 	if _, err = i.load(target, ctx); err != nil {
-		return clikit.Configf("cannot load the saved credential; check the local store and server registration before pairing again")
+		fallback := clikit.Configf("cannot load the saved credential; check the local store and server registration before pairing again")
+		return credentialLoadError(err, i.launcherCommand(), &r, fallback)
+	}
+	return nil
+}
+
+func (i *installation) activate(ctx context.Context, r registration, plan service.Command, action string) error {
+	if err := i.requireCredential(ctx, r); err != nil {
+		return err
 	}
 	cmd, err := plan.Bind(r.Workspace, action)
 	if err != nil {

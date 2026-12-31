@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package vault
 
 import (
@@ -41,8 +43,9 @@ func available(ctx context.Context) error {
 	return nil
 }
 
-// Linux relies on file permissions, not encryption. Repeat the target digest
-// in the file so an accidentally renamed entry cannot select a different peer.
+// POSIX backends rely on owner-only file permissions and filesystem checks, not
+// encryption. Repeat the target digest in the file so an accidentally renamed
+// entry cannot select a different peer.
 func put(ctx context.Context, key string, secret []byte) error {
 	dir, err := openVault(ctx, key, true)
 	if err != nil {
@@ -93,15 +96,26 @@ func remove(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	var st unix.Stat_t
-	if ctx.Err() != nil || unix.Fstatat(dir, key, &st, unix.AT_SYMLINK_NOFOLLOW) != nil ||
-		!privateFile(st) || st.Dev != original.Dev || st.Ino != original.Ino {
+	if !verifyTargetFD(ctx, dir, key, original) {
 		return ErrUnavailable
 	}
 	if unix.Unlinkat(dir, key, 0) != nil || unix.Fsync(dir) != nil {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func verifyTargetFD(ctx context.Context, dir int, key string, original unix.Stat_t) bool {
+	fd, err := unix.Openat(dir, key, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if ctx.Err() != nil || unix.Fstat(fd, &st) != nil {
+		return false
+	}
+	return privateFile(st) && secureFileFD(fd) && st.Dev == original.Dev && st.Ino == original.Ino
 }
 
 // Walk from / with pinned descriptors. A sticky ancestor (e.g. /tmp) protects
@@ -119,9 +133,9 @@ func openVault(ctx context.Context, key string, create bool) (int, error) {
 		os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() || ctx.Err() != nil {
 		return -1, ErrUnavailable
 	}
-	dir, err := unix.Open("/", unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_PATH, 0)
+	dir, err := openRootDir()
 	if err != nil {
-		return -1, ErrUnavailable
+		return -1, err
 	}
 	parts := strings.Split(strings.TrimPrefix(base, "/"), "/")
 	for i, part := range parts {
@@ -135,11 +149,21 @@ func openVault(ctx context.Context, key string, create bool) (int, error) {
 	return dir, nil
 }
 
-func openChild(parent int, name string, create, private bool) (int, error) {
-	flags := unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	if !private {
-		flags |= unix.O_PATH
+func openRootDir() (int, error) {
+	dir, err := unix.Open("/", directoryOpenFlags(false), 0)
+	if err != nil {
+		return -1, ErrUnavailable
 	}
+	var st unix.Stat_t
+	if unix.Fstat(dir, &st) != nil || !safeDirectory(st, false) || !secureDirectoryFD(dir, false) {
+		_ = unix.Close(dir)
+		return -1, ErrUnavailable
+	}
+	return dir, nil
+}
+
+func openChild(parent int, name string, create, private bool) (int, error) {
+	flags := directoryOpenFlags(private)
 	fd, err := unix.Openat(parent, name, flags, 0)
 	if create && errors.Is(err, unix.ENOENT) {
 		if err = unix.Mkdirat(parent, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
@@ -151,7 +175,7 @@ func openChild(parent int, name string, create, private bool) (int, error) {
 		return -1, lookupError(err)
 	}
 	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || !safeDirectory(st, private) {
+	if unix.Fstat(fd, &st) != nil || !safeDirectory(st, private) || !secureDirectoryFD(fd, private) {
 		_ = unix.Close(fd)
 		return -1, ErrUnavailable
 	}
@@ -185,7 +209,7 @@ func readFile(dir int, key string) ([]byte, unix.Stat_t, error) {
 	}
 	f := os.NewFile(uintptr(fd), key)
 	defer func() { _ = f.Close() }()
-	if unix.Fstat(fd, &st) != nil || !privateFile(st) {
+	if unix.Fstat(fd, &st) != nil || !privateFile(st) || !secureFileFD(fd) {
 		return nil, st, ErrUnavailable
 	}
 	if st.Size <= 0 || st.Size > maxRecord {
@@ -209,16 +233,14 @@ func publish(ctx context.Context, dir int, key string, data []byte) error {
 	}
 	defer func() { _ = unix.Unlinkat(dir, name, 0) }()
 	var st unix.Stat_t
-	if unix.Fstat(fd, &st) != nil || !privateFile(st) || ctx.Err() != nil {
+	if unix.Fstat(fd, &st) != nil || !privateFile(st) || !secureFileFD(fd) || ctx.Err() != nil {
 		_ = unix.Close(fd)
 		return ErrUnavailable
 	}
-	n, err := unix.Write(fd, data)
-	ok := err == nil && n == len(data) && unix.Fsync(fd) == nil
-	if unix.Close(fd) != nil || !ok || ctx.Err() != nil {
+	if !writePrivateFile(fd, data) || ctx.Err() != nil {
 		return ErrUnavailable
 	}
-	err = unix.Renameat2(dir, name, dir, key, unix.RENAME_NOREPLACE)
+	err = publishExclusive(dir, name, key)
 	if errors.Is(err, unix.EEXIST) {
 		return ErrExists
 	}
@@ -226,4 +248,10 @@ func publish(ctx context.Context, dir int, key string, data []byte) error {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func writePrivateFile(fd int, data []byte) bool {
+	n, err := unix.Write(fd, data)
+	ok := err == nil && n == len(data) && unix.Fsync(fd) == nil
+	return unix.Close(fd) == nil && ok
 }

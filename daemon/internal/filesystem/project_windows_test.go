@@ -98,3 +98,88 @@ func TestWindowsProjectRejectsJunctionToPrivateDirectory(t *testing.T) {
 		t.Fatalf("unexpected private files: %v, %v", entries, err)
 	}
 }
+
+func TestWindowsHomeRejectsJunctionAliasesADSAndTrailingDots(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+
+	state := filepath.Join(home, "state")
+	sshDir := filepath.Join(home, ".ssh")
+	credDir := filepath.Join(home, "AppData", "Roaming", "Microsoft", "Credentials")
+	for _, dir := range []string{state, sshDir, credDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sentinel := filepath.Join(state, "secret")
+	if err := os.WriteFile(sentinel, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "id_rsa"), []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(credDir, "item"), []byte("cred"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(home, ".config", "memohd", "config.json")
+	if err := os.MkdirAll(filepath.Dir(profile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profile, []byte("cfg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "cmd.exe", "/d", "/c", "mklink", "/J", "state-alias", "state")
+	cmd.Dir = home
+	if out, cmdErr := cmd.CombinedOutput(); cmdErr != nil {
+		t.Fatalf("create NTFS junction: %v: %s", cmdErr, out)
+	}
+
+	f, err := files.Open(home, state, home, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	for _, req := range []files.Request{
+		{Action: files.Read, Path: `state-alias\secret`},
+		{Action: files.Write, Path: "state-alias/secret", Data: []byte("bad"), Mode: 0o600},
+		{Action: files.Create, Path: "state-alias/new", Data: []byte("bad"), Mode: 0o600},
+		{Action: files.Mkdir, Path: "state-alias/sub", Mode: 0o700},
+		{Action: files.List, Path: "state-alias"},
+		{Action: files.StatTarget, Path: "state-alias"},
+		{Action: files.Canonicalize, Path: "state-alias"},
+		{Action: files.Remove, Path: "state-alias/secret"},
+		{Action: files.RemoveAll, Path: "state-alias"},
+		{Action: files.Read, Path: `.SSH\id_rsa`},
+		{Action: files.Read, Path: `STATE\secret`},
+		{Action: files.Read, Path: `APPDATA\ROAMING\MICROSOFT\CREDENTIALS\item`},
+		{Action: files.Create, Path: `.CONFIG\GH\hosts.yml`, Data: []byte("bad"), Mode: 0o600},
+		{Action: files.Read, Path: ".ssh:stream"},
+		{Action: files.Write, Path: "state:stream", Mode: 0o600},
+		{Action: files.Read, Path: ".netrc:$DATA"},
+		{Action: files.Read, Path: `.ssh.\id_rsa`},
+		{Action: files.Read, Path: `.ssh \id_rsa`},
+		{Action: files.Read, Path: `state.\secret`},
+		{Action: files.Read, Path: `state \secret`},
+		{Action: files.Write, Path: ".netrc.", Mode: 0o600},
+	} {
+		if _, opErr := f.Do(t.Context(), req); !errors.Is(opErr, fs.ErrPermission) && !errors.Is(opErr, fs.ErrInvalid) {
+			t.Errorf("%s %q = %v, want permission or invalid error", req.Action, req.Path, opErr)
+		}
+	}
+	listRes, err := f.Do(t.Context(), files.Request{Action: files.List, Path: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range listRes.Entries {
+		if e.Name == "state" || e.Name == "state-alias" || e.Name == ".ssh" {
+			t.Fatalf("home listing leaked %q", e.Name)
+		}
+	}
+	if data, readErr := os.ReadFile(sentinel); readErr != nil || string(data) != "original" {
+		t.Fatalf("private file changed: %q, %v", data, readErr)
+	}
+}

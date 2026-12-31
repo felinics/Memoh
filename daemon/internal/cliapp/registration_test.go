@@ -19,6 +19,8 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
+	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
@@ -458,4 +460,764 @@ func TestProjectChangeRequiresExplicitRepairAndReusesIdentity(t *testing.T) {
 	if local.unpair(ctx, pairing{connector: "https://other.example", workspace: r.Workspace}) == nil {
 		t.Fatal("removed a different pairing")
 	}
+}
+
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
+}
+
+func openHomeInstallation(t *testing.T, home string) (*installation, string, string) {
+	t.Helper()
+	bin := filepath.Join(home, ".local", "bin")
+	serviceDir := filepath.Join(home, ".config", "memohd", "service")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	local, err := openInstallation(filepath.Join(bin, "memoh"+exeSuffix), serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(local.close)
+	return local, serviceDir, bin
+}
+
+func TestSetupAllowsHomeDirectoryWorkflow(t *testing.T) {
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	otherProject := filepath.Join(base, "project")
+	noteDir := filepath.Join(home, "notes")
+	notePath := filepath.Join(noteDir, "readme.txt")
+	for _, dir := range []string{noteDir, otherProject} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(notePath, []byte("keep-home-data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	local, serviceDir, bin := openHomeInstallation(t, home)
+	t.Chdir(home)
+
+	for _, bad := range []string{base, serviceDir, bin} {
+		if _, err := local.prepare(registration{Connector: "https://connector.example", Workdir: bad}); err == nil {
+			t.Fatalf("prepare accepted unsafe directory %q", bad)
+		}
+	}
+
+	code, err := parseEnrollmentCode(enrollmentToken(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := machineCredential(t)
+	svc := &fakePairingServer{onRedeem: func(req *workspacev1.RedeemConnectTokenRequest) (*workspacev1.RedeemConnectTokenResponse, error) {
+		if req.GetToken() != code.raw {
+			t.Error("unexpected enrollment token")
+		}
+		return &workspacev1.RedeemConnectTokenResponse{
+			WorkspaceId:     testWorkspace,
+			WorkspaceName:   "Home Mac",
+			CredentialToken: machine,
+		}, nil
+	}}
+	srv := enrollmentServer(t, svc, false)
+	p := pairing{
+		scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		server:    srv.URL,
+		connector: "https://connector.example",
+		name:      "Home Mac",
+	}
+	expected, err := vault.NewTarget(p.connector, testWorkspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.check = func(context.Context) error { return nil }
+	saved := false
+	forbidSave := false
+	local.save = func(target vault.Target, _ context.Context, token string) error {
+		if forbidSave || saved || target != expected || token != machine {
+			t.Fatal("unexpected credential write during home workflow")
+		}
+		saved = true
+		return nil
+	}
+	local.load = func(target vault.Target, _ context.Context) (string, error) {
+		if !saved || target != expected {
+			t.Fatal("unexpected credential lookup")
+		}
+		return machine, nil
+	}
+	calls := 0
+	failStartup := true
+	var lastRoot string
+	local.manage = func(cmd service.Command, _ context.Context, launcher string, _ io.Writer) error {
+		calls++
+		server, id, root := cmd.Pairing()
+		if launcher != local.launcher {
+			t.Fatal("launcher mismatch")
+		}
+		if server != "" {
+			if server != p.connector {
+				t.Fatalf("unexpected connector %q", server)
+			}
+			lastRoot = root
+		}
+		if calls == 2 && id == testWorkspace {
+			confirm := setupConfirmation(config{stateDir: filepath.Join(local.root.Name(), id), workspaceID: id, server: server})
+			if confirm == nil {
+				t.Fatal("missing setup confirmation")
+			}
+			confirm()
+		}
+		if failStartup && calls == 3 {
+			return errors.New("service startup failed")
+		}
+		return nil
+	}
+
+	var out bytes.Buffer
+	if setupErr := local.setup(t.Context(), p, credentialPipe(t, code.raw+"\n"), &out, &out); setupErr == nil {
+		t.Fatal("expected initial service startup failure to surface")
+	}
+	if !saved || svc.calls.Load() != 1 || lastRoot != home {
+		t.Fatalf("unexpected state after startup failure: saved=%t calls=%d root=%q", saved, svc.calls.Load(), lastRoot)
+	}
+	record, exists, readErr := local.read()
+	if readErr != nil || !exists || record.Workdir != home || record.Workspace != testWorkspace || record.NoFiles {
+		t.Fatalf("registration lost after startup failure: %+v exists=%t err=%v", record, exists, readErr)
+	}
+
+	failStartup = false
+	for _, action := range []string{registerCommand, "start", "restart"} {
+		out.Reset()
+		if resumeErr := local.resume(t.Context(), action, "", &out); resumeErr != nil {
+			t.Fatalf("resume(%s) failed for home: %v", action, resumeErr)
+		}
+		if lastRoot != home {
+			t.Fatalf("resume(%s) paired file root %q, want %q", action, lastRoot, home)
+		}
+	}
+
+	out.Reset()
+	if repeatErr := local.setup(t.Context(), p, nil, &out, &out); repeatErr != nil {
+		t.Fatalf("repeat setup failed: %v", repeatErr)
+	}
+	if !strings.Contains(out.String(), "new setup code was not used") || svc.calls.Load() != 1 {
+		t.Fatalf("repeat setup replayed exchange or lost notice: %s (calls=%d)", out.String(), svc.calls.Load())
+	}
+
+	switches := map[string]pairing{
+		"server":    {scope: p.scope, server: "https://other.example", connector: p.connector, name: p.name},
+		"connector": {scope: p.scope, server: p.server, connector: "https://other.example", name: p.name},
+		"no-files":  {scope: p.scope, server: p.server, connector: p.connector, name: p.name, noFiles: true, noFilesSet: true},
+		"project":   {scope: p.scope, server: p.server, connector: p.connector, name: p.name, workdir: otherProject},
+	}
+	for name, changed := range switches {
+		if switchErr := local.setup(t.Context(), changed, nil, io.Discard, io.Discard); switchErr == nil {
+			t.Fatalf("setup implicitly switched %s", name)
+		}
+	}
+	if got, ok, checkErr := local.read(); checkErr != nil || !ok || got != record || svc.calls.Load() != 1 {
+		t.Fatalf("registration changed after rejected switches: %+v ok=%t err=%v calls=%d", got, ok, checkErr, svc.calls.Load())
+	}
+
+	forbidSave = true
+	if moveErr := local.resume(t.Context(), registerCommand, otherProject, io.Discard); moveErr != nil {
+		t.Fatalf("re-register to regular project failed: %v", moveErr)
+	}
+	if got, ok, checkErr := local.read(); checkErr != nil || !ok || got.Workdir != otherProject || got.Workspace != testWorkspace || lastRoot != otherProject {
+		t.Fatalf("unexpected registration after switching to regular project: %+v ok=%t err=%v root=%q", got, ok, checkErr, lastRoot)
+	}
+	if backErr := local.resume(t.Context(), registerCommand, home, io.Discard); backErr != nil {
+		t.Fatalf("re-register back to home failed: %v", backErr)
+	}
+	if got, ok, checkErr := local.read(); checkErr != nil || !ok || got.Workdir != home || got.Workspace != testWorkspace || lastRoot != home {
+		t.Fatalf("unexpected registration after switching back to home: %+v ok=%t err=%v root=%q", got, ok, checkErr, lastRoot)
+	}
+
+	explicitHome := filepath.Join(base, "explicit-home")
+	if mkErr := os.MkdirAll(explicitHome, 0o700); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	localExplicit, _, _ := openHomeInstallation(t, explicitHome)
+	explicitCode, parseErr := parseEnrollmentCode(enrollmentToken(t))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	explicitSvc := &fakePairingServer{}
+	explicitSrv := enrollmentServer(t, explicitSvc, false)
+	explicitPairing := pairing{
+		scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		server:    explicitSrv.URL,
+		connector: "https://connector.example",
+		name:      "Explicit Home",
+		workdir:   explicitHome,
+	}
+	explicitSaved := false
+	explicitRoot := ""
+	localExplicit.check = func(context.Context) error { return nil }
+	localExplicit.save = func(_ vault.Target, _ context.Context, _ string) error { explicitSaved = true; return nil }
+	localExplicit.load = func(vault.Target, context.Context) (string, error) { return machine, nil }
+	localExplicit.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+		server, id, root := cmd.Pairing()
+		if server != "" {
+			explicitRoot = root
+		}
+		if id == testWorkspace {
+			if confirm := setupConfirmation(config{stateDir: filepath.Join(localExplicit.root.Name(), id), workspaceID: id, server: server}); confirm != nil {
+				confirm()
+			}
+		}
+		return nil
+	}
+	if expErr := localExplicit.setup(t.Context(), explicitPairing, credentialPipe(t, explicitCode.raw+"\n"), io.Discard, io.Discard); expErr != nil {
+		t.Fatalf("explicit --workdir home setup failed: %v", expErr)
+	}
+	expRec, expOK, expReadErr := localExplicit.read()
+	if expReadErr != nil || !expOK || !explicitSaved || expRec.Workdir != explicitHome || explicitRoot != explicitHome || explicitSvc.calls.Load() != 1 {
+		t.Fatalf("unexpected explicit home setup result: %+v ok=%t saved=%t root=%q calls=%d err=%v", expRec, expOK, explicitSaved, explicitRoot, explicitSvc.calls.Load(), expReadErr)
+	}
+
+	noteData, noteErr := os.ReadFile(notePath)
+	if noteErr != nil || string(noteData) != "keep-home-data\n" {
+		t.Fatalf("pre-existing home file changed: %q %v", noteData, noteErr)
+	}
+	noteInfo, infoErr := os.Stat(notePath)
+	if infoErr != nil {
+		t.Fatal(infoErr)
+	}
+	if runtime.GOOS != "windows" && noteInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("pre-existing home file mode = %o, want 0600", noteInfo.Mode().Perm())
+	}
+	entries, listErr := os.ReadDir(noteDir)
+	if listErr != nil || len(entries) != 1 || entries[0].Name() != "readme.txt" {
+		t.Fatalf("pre-existing home directory structure changed: %v %v", entries, listErr)
+	}
+}
+
+func assertNoSecretOrKeychainText(t *testing.T, text string, secrets ...string) {
+	t.Helper()
+	lower := strings.ToLower(text)
+	for _, banned := range []string{"keychain", "unlock", "mc_enr_", "mc_wk_"} {
+		if strings.Contains(lower, banned) {
+			t.Fatalf("output contained forbidden text %q: %q", banned, text)
+		}
+	}
+	for _, secret := range secrets {
+		if secret != "" && strings.Contains(text, secret) {
+			t.Fatalf("output leaked secret value: %q", text)
+		}
+	}
+}
+
+func TestMissingAndDamagedCredentialRecovery(t *testing.T) {
+	if !usesCredentialFile() {
+		return
+	}
+	const otherWorkspace = "wks_01j9bjq7rkf0tbgt3a5c7w2nce"
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	otherProject := filepath.Join(base, "other-project")
+	if err := os.MkdirAll(otherProject, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local, serviceDir, _ := openHomeInstallation(t, home)
+	ctx := t.Context()
+
+	svc := &fakePairingServer{}
+	srv := enrollmentServer(t, svc, false)
+	r := registration{
+		Server:    srv.URL,
+		Connector: "https://link.example",
+		Workspace: testWorkspace,
+		Workdir:   home,
+	}
+	if err := local.write(r); err != nil {
+		t.Fatal(err)
+	}
+
+	rawCode := enrollmentToken(t)
+	input := credentialPipe(t, rawCode+"\n")
+	manageCalls := 0
+	serviceExists := false
+	local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+		manageCalls++
+		_, id, _ := cmd.Pairing()
+		if id != "" {
+			t.Fatalf("service start/register ran despite invalid credential: %+v", cmd)
+		}
+		if serviceExists {
+			return errors.New("service exists")
+		}
+		return nil
+	}
+
+	// 1. Missing credential file blocks repeat setup, register, rebind, start, and restart.
+	var out bytes.Buffer
+	setupErr := local.setup(ctx, pairing{server: r.Server, connector: r.Connector}, input, &out, &out)
+	if clikit.ExitCode(setupErr) != clikit.ExitConfig {
+		t.Fatalf("repeat setup with missing file = %v, want config error", setupErr)
+	}
+	hint := hintOf(setupErr)
+	for _, want := range []string{
+		"memoh daemon register",
+		"daemon unregister",
+		"unpair --server '" + r.Connector + "' --workspace " + r.Workspace,
+	} {
+		if !strings.Contains(hint, want) {
+			t.Fatalf("missing recovery guidance %q in hint %q", want, hint)
+		}
+	}
+	unread, readErr := io.ReadAll(input)
+	if readErr != nil || string(unread) != rawCode+"\n" || svc.calls.Load() != 0 {
+		t.Fatalf("repeat setup consumed or redeemed code: readErr=%v calls=%d", readErr, svc.calls.Load())
+	}
+	assertNoSecretOrKeychainText(t, out.String()+setupErr.Error()+hint, rawCode)
+
+	for _, args := range [][]string{
+		{registerCommand},
+		{registerCommand, "--workdir", otherProject},
+		{"start"},
+		{"restart"},
+	} {
+		var stderr bytes.Buffer
+		code := local.resumeInstallation(ctx, args, &out, &stderr)
+		if code != clikit.ExitConfig {
+			t.Fatalf("resumeInstallation(%v) = (code=%d stderr=%q), want ExitConfig", args, code, stderr.String())
+		}
+		assertNoSecretOrKeychainText(t, stderr.String(), rawCode)
+	}
+	if got, ok, err := local.read(); err != nil || !ok || got != r {
+		t.Fatalf("missing credential modified registration: %+v ok=%t err=%v", got, ok, err)
+	}
+	if manageCalls != 0 {
+		t.Fatalf("missing credential reached service manager (%d calls)", manageCalls)
+	}
+	if _, statErr := os.Lstat(filepath.Join(serviceDir, selfupdate.InstallationFile)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("missing credential wrote installation metadata: %v", statErr)
+	}
+
+	_, savedErr := loadSavedCredential(ctx, r.Connector, r.Workspace, home)
+	if clikit.ExitCode(savedErr) != clikit.ExitConfig || hintOf(savedErr) == "" {
+		t.Fatalf("loadSavedCredential missing error = (%v, hint=%q), want config error with hint", savedErr, hintOf(savedErr))
+	}
+	assertNoSecretOrKeychainText(t, savedErr.Error()+hintOf(savedErr), rawCode)
+
+	// 2. Corrupted and world-readable credential files preserve both file and registration.
+	target, err := vault.NewTarget(r.Connector, r.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := machineCredential(t)
+	if err = target.Store(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+	credDir, err := vault.FileDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(credDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 credential file in %q, got %v %v", credDir, entries, err)
+	}
+	credName := entries[0].Name()
+	credFile := filepath.Join(credDir, credName)
+	credRoot, err := os.OpenRoot(credDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = credRoot.Close() }()
+	validBytes, err := credRoot.ReadFile(credName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = credRoot.WriteFile(credName, []byte("corrupted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptErr := local.resume(ctx, registerCommand, "", &out)
+	if clikit.ExitCode(corruptErr) != clikit.ExitConfig || hintOf(corruptErr) == "" {
+		t.Fatalf("corrupted credential error = (%v, hint=%q), want config error with hint", corruptErr, hintOf(corruptErr))
+	}
+	assertNoSecretOrKeychainText(t, corruptErr.Error()+hintOf(corruptErr), machine, rawCode)
+	if _, savedErr = loadSavedCredential(ctx, r.Connector, r.Workspace, home); clikit.ExitCode(savedErr) != clikit.ExitConfig {
+		t.Fatalf("loadSavedCredential corrupted error = %v, want config error", savedErr)
+	}
+	if unpairErr := local.unpair(ctx, pairing{connector: r.Connector, workspace: r.Workspace}); unpairErr == nil {
+		t.Fatal("unpair removed corrupted credential file")
+	}
+	if data, readFileErr := os.ReadFile(credFile); readFileErr != nil || string(data) != "corrupted" {
+		t.Fatalf("corrupted file was modified: %q %v", data, readFileErr)
+	}
+	if got, ok, readRegErr := local.read(); readRegErr != nil || !ok || got != r {
+		t.Fatalf("corrupted file altered registration: %+v ok=%t err=%v", got, ok, readRegErr)
+	}
+
+	if err = credRoot.WriteFile(credName, validBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(credFile, 0o644); err != nil { //nolint:gosec // G302: simulate unsafe credential file mode in temp fixture.
+		t.Fatal(err)
+	}
+	permErr := local.resume(ctx, registerCommand, "", &out)
+	if clikit.ExitCode(permErr) != clikit.ExitConfig || hintOf(permErr) == "" {
+		t.Fatalf("bad-permission credential error = (%v, hint=%q), want config error with hint", permErr, hintOf(permErr))
+	}
+	assertNoSecretOrKeychainText(t, permErr.Error()+hintOf(permErr), machine, rawCode)
+	if unpairErr := local.unpair(ctx, pairing{connector: r.Connector, workspace: r.Workspace}); unpairErr == nil {
+		t.Fatal("unpair removed credential file with unsafe permissions")
+	}
+
+	// 3. Restoring valid permissions and contents allows register to reuse the original identity.
+	if err = os.Chmod(credFile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	activated := false
+	local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+		server, id, _ := cmd.Pairing()
+		if id != "" {
+			if server != r.Connector || id != r.Workspace {
+				t.Fatalf("unexpected service identity: server=%q id=%q", server, id)
+			}
+			activated = true
+		}
+		return nil
+	}
+	out.Reset()
+	if err = local.resume(ctx, registerCommand, "", &out); err != nil || !activated {
+		t.Fatalf("resume after restoring credential failed: activated=%t err=%v", activated, err)
+	}
+	assertNoSecretOrKeychainText(t, out.String(), machine, rawCode)
+
+	// 4. Unpair refuses mismatches or active services, and removes only the missing target's registration.
+	otherTarget, err := vault.NewTarget(r.Connector, otherWorkspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherMachine := machineCredential(t)
+	if err = otherTarget.Store(ctx, otherMachine); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(credFile); err != nil {
+		t.Fatal(err)
+	}
+	if err = local.unpair(ctx, pairing{connector: r.Connector, workspace: otherWorkspace}); err == nil {
+		t.Fatal("unpair accepted mismatched workspace")
+	}
+	if err = local.unpair(ctx, pairing{connector: "https://other.example", workspace: r.Workspace}); err == nil {
+		t.Fatal("unpair accepted mismatched connector")
+	}
+	serviceExists = true
+	local.manage = func(service.Command, context.Context, string, io.Writer) error {
+		return errors.New("service exists")
+	}
+	if err = local.unpair(ctx, pairing{connector: r.Connector, workspace: r.Workspace}); err == nil {
+		t.Fatal("unpair removed registration while service still existed")
+	}
+	serviceExists = false
+	local.manage = func(service.Command, context.Context, string, io.Writer) error { return nil }
+	if err = local.unpair(ctx, pairing{connector: r.Connector, workspace: r.Workspace}); err != nil {
+		t.Fatalf("unpair with absent service and missing credential failed: %v", err)
+	}
+	if _, ok, postUnpairErr := local.read(); postUnpairErr != nil || ok {
+		t.Fatalf("registration still present after unpair: ok=%t err=%v", ok, postUnpairErr)
+	}
+	gotOther, err := otherTarget.Load(ctx)
+	if err != nil || gotOther != otherMachine {
+		t.Fatalf("unpair affected another target credential: err=%v match=%t", err, gotOther == otherMachine)
+	}
+}
+
+func TestSetupRejectsPrivateDirOverlapBeforeRedeem(t *testing.T) {
+	base := connectTestRoot(t)
+	home := filepath.Join(base, "home")
+	cfgDir := filepath.Join(home, ".config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setTestHome(t, home)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+	local, _ := testInstallation(t)
+	svc := &fakePairingServer{}
+	srv := enrollmentServer(t, svc, false)
+	saveCalls := 0
+	manageCalls := 0
+	local.check = func(context.Context) error { return errors.New("unexpected credential probe") }
+	local.save = func(vault.Target, context.Context, string) error {
+		saveCalls++
+		return errors.New("unexpected credential write")
+	}
+	local.load = func(vault.Target, context.Context) (string, error) {
+		return "", errors.New("unexpected credential read")
+	}
+	local.manage = func(service.Command, context.Context, string, io.Writer) error {
+		manageCalls++
+		return errors.New("unexpected service call")
+	}
+
+	rawCode := enrollmentToken(t)
+	input := credentialPipe(t, rawCode+"\n")
+	p := pairing{
+		scope:     workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_USER,
+		server:    srv.URL,
+		connector: "https://connector.example",
+		name:      "Config Dir Box",
+		workdir:   cfgDir,
+	}
+	setupErr := local.setup(t.Context(), p, input, io.Discard, io.Discard)
+	if clikit.ExitCode(setupErr) != clikit.ExitConfig {
+		t.Fatalf("setup(.config with files) = %v, want config error", setupErr)
+	}
+	assertNoSecretOrKeychainText(t, setupErr.Error()+hintOf(setupErr), rawCode)
+	unread, readErr := io.ReadAll(input)
+	if readErr != nil || string(unread) != rawCode+"\n" || svc.calls.Load() != 0 || saveCalls != 0 || manageCalls != 0 {
+		t.Fatalf("private dir overlap had side effects: readErr=%v calls=%d save=%d manage=%d", readErr, svc.calls.Load(), saveCalls, manageCalls)
+	}
+	if _, exists, regErr := local.read(); regErr != nil || exists {
+		t.Fatalf("rejected setup wrote registration: exists=%t err=%v", exists, regErr)
+	}
+
+	// Minimal counter-examples: same path with --no-files and physical HOME with files.
+	noFilesCmd, noFilesErr := local.prepare(registration{Connector: p.connector, Workdir: cfgDir, NoFiles: true})
+	if noFilesErr != nil {
+		t.Fatalf("prepare(.config with --no-files) = %v, want nil", noFilesErr)
+	}
+	if _, _, root := noFilesCmd.Pairing(); root != "" {
+		t.Fatalf("prepare(.config with --no-files) enabled file root %q, want empty", root)
+	}
+	homeCmd, homeErr := local.prepare(registration{Connector: p.connector, Workdir: home})
+	if homeErr != nil {
+		t.Fatalf("prepare(home) failed with private dirs under HOME: %v", homeErr)
+	}
+	if _, _, root := homeCmd.Pairing(); root != home {
+		t.Fatalf("prepare(home) file root = %q, want %q", root, home)
+	}
+}
+
+func TestSetupReusePreservesNoFilesWithoutEscalation(t *testing.T) {
+	local, project := testInstallation(t)
+	ctx := t.Context()
+	svc := &fakePairingServer{}
+	srv := enrollmentServer(t, svc, false)
+	r := registration{
+		Server:    srv.URL,
+		Connector: "https://connector.example",
+		Workspace: testWorkspace,
+		Workdir:   project,
+		NoFiles:   true,
+	}
+	if err := local.write(r); err != nil {
+		t.Fatal(err)
+	}
+	machine := machineCredential(t)
+	local.load = func(vault.Target, context.Context) (string, error) { return machine, nil }
+	lastRoot := "unset"
+	local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+		if server, _, root := cmd.Pairing(); server != "" {
+			lastRoot = root
+		}
+		return nil
+	}
+
+	omitted, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector})
+	if err != nil || omitted.noFiles || omitted.noFilesSet {
+		t.Fatalf("parsePairing without --no-files = (%+v, %v)", omitted, err)
+	}
+	var out bytes.Buffer
+	if setupErr := local.setup(ctx, omitted, nil, &out, &out); setupErr != nil {
+		t.Fatalf("repeat setup without --no-files failed: %v", setupErr)
+	}
+	if lastRoot != "" || svc.calls.Load() != 0 {
+		t.Fatalf("repeat setup escalated file access or redeemed code: root=%q calls=%d", lastRoot, svc.calls.Load())
+	}
+	if got, ok, readErr := local.read(); readErr != nil || !ok || !got.NoFiles {
+		t.Fatalf("repeat setup did not preserve NoFiles=true: %+v ok=%t err=%v", got, ok, readErr)
+	}
+
+	explicitFalse, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector, "--no-files=false"})
+	if err != nil || explicitFalse.noFiles || !explicitFalse.noFilesSet {
+		t.Fatalf("parsePairing with --no-files=false = (%+v, %v)", explicitFalse, err)
+	}
+	if setupErr := local.setup(ctx, explicitFalse, nil, io.Discard, io.Discard); clikit.ExitCode(setupErr) != clikit.ExitConfig {
+		t.Fatalf("explicit --no-files=false against NoFiles=true = %v, want config error", setupErr)
+	}
+
+	explicitTrue, err := parsePairing(setupCommand, []string{"--server", srv.URL, "--connector", r.Connector, "--no-files"})
+	if err != nil || !explicitTrue.noFiles || !explicitTrue.noFilesSet {
+		t.Fatalf("parsePairing with --no-files = (%+v, %v)", explicitTrue, err)
+	}
+	lastRoot = "unset"
+	if setupErr := local.setup(ctx, explicitTrue, nil, io.Discard, io.Discard); setupErr != nil || lastRoot != "" {
+		t.Fatalf("explicit --no-files against NoFiles=true = (err=%v root=%q), want nil and empty root", setupErr, lastRoot)
+	}
+
+	r.NoFiles = false
+	if writeErr := local.write(r); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if setupErr := local.setup(ctx, explicitTrue, nil, io.Discard, io.Discard); clikit.ExitCode(setupErr) != clikit.ExitConfig {
+		t.Fatalf("explicit --no-files against NoFiles=false = %v, want config error", setupErr)
+	}
+}
+
+func TestResumeInstallationPreservesMetadataForForeignService(t *testing.T) {
+	platform, binName, ok := selfupdate.PlatformID(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatalf("unsupported platform %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	statusCmd, err := service.Parse("status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := machineCredential(t)
+	prevDiscover := discoverInstallationFunc
+	t.Cleanup(func() { discoverInstallationFunc = prevDiscover })
+
+	setupCase := func(t *testing.T) (*installation, registration, selfupdate.Installation, selfupdate.Installation) {
+		t.Helper()
+		local, project := testInstallation(t)
+		r := registration{
+			Server:    "https://api.example",
+			Connector: "https://connector.example",
+			Workspace: testWorkspace,
+			Workdir:   project,
+		}
+		if writeErr := local.write(r); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		oldNative := filepath.Join(filepath.Dir(project), "old-install", "bin", binName)
+		oldInst := selfupdate.Installation{
+			Schema:     1,
+			Source:     selfupdate.SourceOSSHTTPS,
+			BaseURL:    "https://old.example/cli",
+			Channel:    "stable",
+			Platform:   platform,
+			Native:     oldNative,
+			AutoUpdate: true,
+		}
+		if saveErr := selfupdate.Save(local.root, oldInst); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		newInst := selfupdate.Installation{
+			Schema:     1,
+			Source:     selfupdate.SourceOSSHTTPS,
+			BaseURL:    "https://new.example/cli",
+			Channel:    "stable",
+			Platform:   platform,
+			Native:     local.launcher,
+			AutoUpdate: true,
+		}
+		discoverInstallationFunc = func(string, string, bool) (selfupdate.Installation, error) {
+			return newInst, nil
+		}
+		local.load = func(vault.Target, context.Context) (string, error) { return machine, nil }
+		return local, r, oldInst, newInst
+	}
+
+	const existingErr = "another daemon service is registered; inspect it with memoh daemon status"
+	for _, tc := range []struct {
+		name      string
+		absentErr error
+		statusErr error
+	}{
+		{
+			name:      "unix foreign unit on absent check",
+			absentErr: errors.New("refusing to manage an unrecognized or modified user unit"),
+		},
+		{
+			name:      "windows foreign task on status check",
+			absentErr: errors.New(existingErr),
+			statusErr: errors.New("refusing to manage a different or modified Memoh task; unregister the original task before changing its settings"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local, r, oldInst, _ := setupCase(t)
+			activated := false
+			local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+				if cmd == service.CheckAbsent() {
+					return tc.absentErr
+				}
+				if cmd == statusCmd {
+					return tc.statusErr
+				}
+				if _, id, _ := cmd.Pairing(); id != "" {
+					activated = true
+				}
+				return errors.New("unexpected service call")
+			}
+			var out, stderr bytes.Buffer
+			code := local.resumeInstallation(t.Context(), []string{registerCommand}, &out, &stderr)
+			if code != clikit.ExitConfig || activated {
+				t.Fatalf("resumeInstallation = (code=%d activated=%t stderr=%q), want refusal before activation", code, activated, stderr.String())
+			}
+			wantCmd := (&installation{launcher: oldInst.Native}).launcherCommand() + " daemon unregister"
+			if !strings.Contains(stderr.String(), wantCmd) {
+				t.Fatalf("stderr = %q, want recovery command %q", stderr.String(), wantCmd)
+			}
+			gotInst, exists, loadErr := selfupdate.Load(local.root)
+			if loadErr != nil || !exists || gotInst != oldInst {
+				t.Fatalf("installation metadata mutated: got=%+v exists=%t err=%v want=%+v", gotInst, exists, loadErr, oldInst)
+			}
+			if gotReg, regOK, readErr := local.read(); readErr != nil || !regOK || gotReg != r {
+				t.Fatalf("registration mutated: got=%+v ok=%t err=%v", gotReg, regOK, readErr)
+			}
+		})
+	}
+
+	t.Run("allows owned stopped service", func(t *testing.T) {
+		local, _, _, newInst := setupCase(t)
+		statusCalls := 0
+		activated := false
+		local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+			if cmd == service.CheckAbsent() {
+				return errors.New(existingErr)
+			}
+			if cmd == statusCmd {
+				statusCalls++
+				if statusCalls == 1 {
+					return errors.New("daemon service is not active")
+				}
+				return nil
+			}
+			if _, id, _ := cmd.Pairing(); id != "" {
+				activated = true
+			}
+			return nil
+		}
+		var out, stderr bytes.Buffer
+		if code := local.resumeInstallation(t.Context(), []string{registerCommand}, &out, &stderr); code != 0 || !activated {
+			t.Fatalf("resumeInstallation for owned stopped service = (code=%d activated=%t stderr=%q)", code, activated, stderr.String())
+		}
+		gotInst, exists, loadErr := selfupdate.Load(local.root)
+		if loadErr != nil || !exists || gotInst != newInst {
+			t.Fatalf("installation metadata not updated: got=%+v exists=%t err=%v want=%+v", gotInst, exists, loadErr, newInst)
+		}
+	})
+
+	t.Run("allows absent service", func(t *testing.T) {
+		local, _, _, newInst := setupCase(t)
+		activated := false
+		local.manage = func(cmd service.Command, _ context.Context, _ string, _ io.Writer) error {
+			if _, id, _ := cmd.Pairing(); id != "" {
+				activated = true
+			}
+			return nil
+		}
+		var out, stderr bytes.Buffer
+		if code := local.resumeInstallation(t.Context(), []string{registerCommand}, &out, &stderr); code != 0 || !activated {
+			t.Fatalf("resumeInstallation for absent service = (code=%d activated=%t stderr=%q)", code, activated, stderr.String())
+		}
+		gotInst, exists, loadErr := selfupdate.Load(local.root)
+		if loadErr != nil || !exists || gotInst != newInst {
+			t.Fatalf("installation metadata not updated: got=%+v exists=%t err=%v want=%+v", gotInst, exists, loadErr, newInst)
+		}
+	})
 }

@@ -63,8 +63,8 @@ func (cmd Command) configureTask(task *scheduledTask) (*scheduledTask, error) {
 		return nil, errTask
 	}
 	r, ok := cmd.forTask(filepath.Join(base, "memohd"))
-	if !ok || !separate(filepath.Dir(launcher), r.stateDir) || !trustedpath.OutsideProject(launcher, r.workdir, r.fileRoot) {
-		return nil, errors.New("expected a trusted server and an absolute local project separate from the installation and state")
+	if !ok || !separate(filepath.Dir(launcher), r.stateDir) || !trustedpath.ServicePathAllowed(launcher, r.workdir, r.fileRoot) {
+		return nil, errors.New("expected a trusted server and a safe absolute local working directory")
 	}
 	if cmd.action == preflight && len(r.stateDir)+32 >= 260 {
 		return nil, errInvalid

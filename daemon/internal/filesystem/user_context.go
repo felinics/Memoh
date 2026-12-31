@@ -34,21 +34,48 @@ func (f *Files) doUserContext(ctx context.Context, r Request) (Result, error) {
 		return Result{}, err
 	}
 	defer func() { _ = userRoot.Close() }()
-	localName := "."
-	if rel != "" {
-		localName = filepath.FromSlash(rel)
-		if !filepath.IsLocal(localName) || !canonicalComponents(localName) {
-			return Result{}, fs.ErrPermission
-		}
+	return f.executeUserContext(userRoot, physical, rel, r)
+}
+
+func (f *Files) executeUserContext(userRoot *os.Root, physical, rel string, r Request) (Result, error) {
+	localName, ok := userContextLocalPath(rel)
+	if !ok {
+		return Result{}, fs.ErrPermission
 	}
 	scoped := &Files{root: userRoot, base: physical}
+	if f.private != nil {
+		if baseRel, inHome := relativeParts(physical, f.private.home); inHome {
+			scoped.private = f.private
+			scoped.baseRel = baseRel
+		}
+	}
+	mode, ok := actionAccessMode(r.Action)
+	if !ok {
+		return Result{}, fs.ErrPermission
+	}
+	relPath, checkedInfo, err := scoped.private.checkAccess(userRoot, scoped.baseRel, localName, mode)
+	if err != nil {
+		return Result{}, fs.ErrPermission
+	}
+	return scoped.dispatchUserContext(localName, relPath, checkedInfo, r)
+}
+
+func userContextLocalPath(rel string) (string, bool) {
+	if rel == "" {
+		return ".", true
+	}
+	localName := filepath.FromSlash(rel)
+	return localName, filepath.IsLocal(localName) && canonicalComponents(localName)
+}
+
+func (f *Files) dispatchUserContext(localName string, relPath []string, checkedInfo fs.FileInfo, r Request) (Result, error) {
 	switch r.Action {
 	case Stat:
-		return scoped.stat(localName, false)
+		return f.stat(localName, false)
 	case List:
-		return scoped.list(localName, int(r.Limit), r.Cursor)
+		return f.list(localName, relPath, checkedInfo, int(r.Limit), r.Cursor)
 	case Read:
-		return read(userRoot, localName, r.Offset, r.Limit)
+		return f.readChecked(localName, r.Offset, r.Limit)
 	default:
 		return Result{}, fs.ErrPermission
 	}
@@ -71,6 +98,12 @@ func (f *Files) openUserContextRoot(rootName string) (*os.Root, string, error) {
 		return nil, "", fs.ErrPermission
 	}
 	if excludePrivate(physical, info, f.state, f.profile) != nil {
+		return nil, "", fs.ErrPermission
+	}
+	if excludeAdditionalPaths(physical, info, f.privateDirs) != nil {
+		return nil, "", fs.ErrPermission
+	}
+	if f.private.checkExternal(physical, info) != nil {
 		return nil, "", fs.ErrPermission
 	}
 	userRoot, err := os.OpenRoot(physical)

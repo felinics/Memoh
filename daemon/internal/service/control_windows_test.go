@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -146,6 +148,59 @@ func TestWindowsRegistrationRejectsSecretsAndAmbiguousPaths(t *testing.T) {
 	for _, omitted := range [][]string{args[1:], args[:3], {args[0], workdirFlag, projectDir}, {args[0], workspaceFlag, "wks_invalid", workdirFlag, projectDir}} {
 		if _, ok = taskRegistration(omitted, stateDir); ok {
 			t.Fatal("accepted incomplete service registration")
+		}
+	}
+}
+
+func TestWindowsRegistrationAllowsHomeState(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	appData := filepath.Join(home, "AppData", "Local", "Memoh")
+	futureState := filepath.Join(home, "AppData", "Roaming", "memohd")
+	nonHome := filepath.Join(home, "Projects")
+	otherState := filepath.Join(base, "state")
+	for _, dir := range []string{appData, nonHome, otherState} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("USERPROFILE", home)
+
+	args := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home}
+	r, ok := taskRegistration(args, appData)
+	want := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, home, stateFlag, appData}
+	if !ok || !slices.Equal(r.flags(), want) {
+		t.Fatalf("unexpected default home flags: ok=%v flags=%v", ok, r.flags())
+	}
+	if r, ok = taskRegistration(args, futureState); !ok || r.stateDir != futureState {
+		t.Fatalf("rejected future state dir inside home: ok=%v state=%q", ok, r.stateDir)
+	}
+	withRoot := append(slices.Clone(args), fileRootFlag, home, stateFlag, appData)
+	if r, ok = taskRegistration(withRoot, futureState); !ok || r.fileRoot != home || r.stateDir != appData {
+		t.Fatalf("rejected explicit home file root and state: ok=%v root=%q state=%q", ok, r.fileRoot, r.stateDir)
+	}
+	repoInsideHome := []string{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, filepath.Join(home, "repo"), fileRootFlag, home, stateFlag, appData}
+	if _, ok = taskRegistration(repoInsideHome, futureState); !ok {
+		t.Fatal("rejected repo workdir inside home file root with home state")
+	}
+	if _, ok = taskRegistration(append(slices.Clone(args), stateFlag, otherState), futureState); !ok {
+		t.Fatal("rejected separate state dir with home workdir")
+	}
+
+	volumeRoot := filepath.VolumeName(home) + `\`
+	for _, bad := range [][]string{
+		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, volumeRoot, stateFlag, otherState},
+		append(slices.Clone(args), stateFlag, home),
+		append(slices.Clone(args), stateFlag, strings.ToLower(home)),
+		append(slices.Clone(args), stateFlag, filepath.Dir(home)),
+		append(slices.Clone(args), fileRootFlag, nonHome, stateFlag, appData),
+		{serverFlag, "https://example.test:9443", workspaceFlag, workspaceID, workdirFlag, nonHome, stateFlag, filepath.Join(nonHome, "state")},
+	} {
+		if _, ok = taskRegistration(bad, futureState); ok {
+			t.Fatalf("accepted invalid home registration: %q", bad)
 		}
 	}
 }

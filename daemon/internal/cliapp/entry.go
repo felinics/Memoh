@@ -137,6 +137,9 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "memoh: manage startup from your unelevated user account")
 		return clikit.ExitConfig
 	}
+	if err := ensureMachineHome(); err != nil {
+		return daemonFailure(stderr, err)
+	}
 	ctx, stop := daemonContext()
 	defer stop()
 	local, err := localInstallation(native)

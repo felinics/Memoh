@@ -485,7 +485,11 @@ Run the command in your target project directory outside any managed shell. `mem
 
 Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. The dialog shows **Workspace connected** once the workspace is online.
 
-The current directory is the project unless you specify `--workdir`. Do not run setup from your home directory, the client install directory, or a private state directory. `--no-files` disables file tools but does not sandbox shell commands. On Linux, use a project path without spaces or systemd expansion characters.
+Setup uses your current directory unless you specify `--workdir`. You can run the installation command from your home directory.
+File tools can access ordinary project files. They cannot access protected credentials, client installation files, or private daemon state.
+Do not select a filesystem root, the client installation directory, or a private state directory.
+`--no-files` disables file tools. It does not sandbox shell commands.
+On Linux, use a project path without spaces or systemd expansion characters.
 
 Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
@@ -497,15 +501,19 @@ Use the installed native `memoh` client, not a standalone source build. Check th
 
 | Platform | Prerequisites and storage | Service startup |
 | --- | --- | --- |
-| macOS | Unlock your default Keychain. The credential stays local and the client does not prompt to unlock it. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
+| macOS | Each pairing uses a `0600` plaintext file in the `0700` directory `~/Library/Application Support/memoh/credentials`. | The `ai.memoh.client` LaunchAgent starts at graphical login. |
 | Windows | Windows Credential Manager stores a generic credential for your account. It persists across logons on this computer only. | Task Scheduler starts the native `memoh.exe` binary at your logon, without elevation or a saved Windows password. |
 | Linux | Each pairing uses a `0600` plaintext file in the `0700` directory `~/.local/state/memoh/credentials` by default. No desktop session is required. | `memohd.service` starts with your systemd user manager. Registration does not enable lingering. |
 
-On macOS and Windows, setup creates, reads and removes a temporary item before redeeming the code. If the store is unavailable, setup stops without switching to a file.
+On Linux and macOS, setup checks the private credential directory with a temporary file before redeeming the code.
+On Windows, setup checks Credential Manager with a temporary item. Setup stops if the selected store is unavailable.
 
-**Linux file permissions do not encrypt the credential.** Processes running under your account can read it. Keep this directory out of repositories and shared backups. Revoke the credential on the server if anyone obtains a copy.
+**File permissions do not encrypt machine credentials on Linux or macOS.** Processes running under your account can read them. Keep these directories out of repositories and shared backups. Revoke the credential on the server if anyone obtains a copy.
 
-If you set `XDG_STATE_HOME`, the client uses `$XDG_STATE_HOME/memoh/credentials`. Use the same absolute state location for setup, the user service and unpairing. The daemon's `--state-dir` does not move the credential files. The client rejects overlapping file roots, links and unsafe permissions.
+On Linux, `XDG_STATE_HOME` selects the user state directory. The default is `~/.local/state`.
+On macOS, the client uses your account's Application Support directory independently of shell settings.
+`--state-dir` does not move machine credentials. File tools cannot access them, even when your home directory is the file root.
+Use the same location for setup, the user service, and unpairing. Unsafe links and permissions remain invalid.
 
 ### Manage the background service
 
@@ -519,14 +527,15 @@ memoh workspace connect --server "$api_origin" --for-setup |
   memoh setup --server "$api_origin" --name 'Build laptop' --workdir "$PWD"
 ```
 
-Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering.
+Check local status with `memoh daemon status`. Use `memoh daemon stop`, `memoh daemon start` or `memoh daemon restart` to control the existing service. Stopping does not disable startup at login. Wait for active work to finish before stopping or unregistering. Restarting or registering the service again reuses the saved working directory and machine credential.
 
 **If setup failed, do not issue another command until you know which step failed.**
 
 - Before redemption, fix the local problem and use the unexpired code.
 - After an uncertain exchange, check the workspace list and revoke any issued credential. Only then clear an unresolved attempt with `memoh unpair --server "$connector_origin" --pending`.
 - If the credential could not be saved, revoke it on the server before unpairing locally.
-- If registration or startup failed after saving the credential, run `memoh daemon register` to repair the service without a new token. Unlock the default Keychain first on macOS. Running setup again never silently changes the destination.
+- If registration or startup failed after saving the credential, run `memoh daemon register` to repair the service without a new token. Running setup again never silently changes the destination.
+- If your saved registration has no local credential file, setup will not replace it or use a new code. Restore the original private file and run `memoh daemon register`. If you cannot restore it, revoke the old machine credential in Settings > Workspaces. Unregister the service, explicitly unpair the workspace, and run setup with a new code. The client does not import or remove credentials from previous storage.
 
 The current user manages one default service. To change only the project, run `memoh daemon unregister`, then `memoh daemon register --workdir /absolute/project`. This reuses the original credential and file access setting. To change the workspace or team, explicitly remove the existing local binding before using a new command:
 

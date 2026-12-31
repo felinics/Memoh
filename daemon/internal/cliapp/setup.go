@@ -30,7 +30,7 @@ const (
 type pairing struct {
 	scope                                       workspacev1.WorkspaceOwnerScope
 	server, connector, name, workspace, workdir string
-	noFiles, pending                            bool
+	noFiles, noFilesSet, pending                bool
 }
 
 // Stored credentials require TLS, except for a local development server.
@@ -87,6 +87,11 @@ func parsePairing(action string, args []string) (pairing, error) {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return pairing{}, vault.ErrInvalid
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "no-files" {
+			p.noFilesSet = true
+		}
+	})
 	var err error
 	p.server, err = pairingOrigin(p.server)
 	if err != nil {
@@ -137,30 +142,45 @@ func runPairing(action string, args []string, stdin *os.File, stdout, stderr io.
 		_, _ = fmt.Fprintln(stderr, usage)
 		return clikit.ExitUsage
 	}
-	if !clientcmd.CleanEnvironment() {
-		_, _ = fmt.Fprintln(stderr, "memoh: unset tool and credential variables before pairing")
-		return clikit.ExitConfig
-	}
-	if !clientcmd.PersonalAccount() {
-		_, _ = fmt.Fprintln(stderr, "memoh: pair machines from your unelevated user account")
-		return clikit.ExitConfig
-	}
-	native := installedExecutable()
-	if native == "" {
-		return refuseInstallation(stderr)
+	native, code := checkPairingEnvironment(action, stderr)
+	if code != clikit.ExitOK {
+		return code
 	}
 	ctx, stop := daemonContext()
 	defer stop()
 	var installMeta *selfupdate.Installation
 	if action == setupCommand {
-		autoUpdate := os.Getenv(selfupdate.NoAutoUpdateEnv) != "1"
-		discovered, discErr := discoverInstallationFunc("", native, autoUpdate)
-		if discErr != nil {
-			return commandFailure(stderr, "memoh setup", discErr)
+		discovered, metaErr := discoverSetupInstallation(native)
+		if metaErr != nil {
+			return commandFailure(stderr, "memoh setup", metaErr)
 		}
 		installMeta = &discovered
 	}
 	return p.run(ctx, action, native, installMeta, stdin, stdout, stderr)
+}
+
+func checkPairingEnvironment(action string, stderr io.Writer) (string, int) {
+	if !clientcmd.CleanEnvironment() {
+		_, _ = fmt.Fprintln(stderr, "memoh: unset tool and credential variables before pairing")
+		return "", clikit.ExitConfig
+	}
+	if !clientcmd.PersonalAccount() {
+		_, _ = fmt.Fprintln(stderr, "memoh: pair machines from your unelevated user account")
+		return "", clikit.ExitConfig
+	}
+	if homeErr := ensureMachineHome(); homeErr != nil {
+		return "", commandFailure(stderr, "memoh "+action, homeErr)
+	}
+	native := installedExecutable()
+	if native == "" {
+		return "", refuseInstallation(stderr)
+	}
+	return native, clikit.ExitOK
+}
+
+func discoverSetupInstallation(native string) (selfupdate.Installation, error) {
+	autoUpdate := os.Getenv(selfupdate.NoAutoUpdateEnv) != "1"
+	return discoverInstallationFunc("", native, autoUpdate)
 }
 
 func (p pairing) run(ctx context.Context, action, native string, installMeta *selfupdate.Installation, stdin *os.File, stdout, stderr io.Writer) int {
@@ -208,7 +228,7 @@ func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out
 		return clikit.ConfigWithHint(err.Error(), "your setup code was not used. Check the login service and try again.")
 	}
 	if err = i.check(ctx); err != nil {
-		return clikit.ConfigWithHint("credential store unavailable", "your setup code was not used. Check your system credential store and try again.")
+		return clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
@@ -288,7 +308,7 @@ func (i *installation) checkExisting(previous registration, p pairing) error {
 				"to change folders, first run memoh daemon unregister, then memoh daemon register --workdir <folder>.")
 		}
 	}
-	if p.noFiles != previous.NoFiles {
+	if p.noFilesSet && p.noFiles != previous.NoFiles {
 		return clikit.Configf("the file access setting differs from the saved one. Nothing was changed.")
 	}
 	return nil

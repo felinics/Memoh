@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -279,5 +280,147 @@ func TestPatchNativeRejectsShellWrapperAndConflictsWithoutWriting(t *testing.T) 
 	snap := snapshotTree(t, dir)
 	if len(snap) != 1 || !strings.HasSuffix(snap["doc.txt"], "first\nsecond\n") {
 		t.Fatalf("preflight conflict mutated tree: %v", snap)
+	}
+}
+
+func TestPatchHomeBoundaryAndMixedRejection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+	state := filepath.Join(home, "state")
+	profile := filepath.Join(home, ".config", "memohd", "config.json")
+	seedTree(t, home, map[string]struct {
+		body string
+		mode fs.FileMode
+	}{
+		"notes.txt":                  {body: "old\n", mode: 0o600},
+		".config/app/cfg.txt":        {body: "v1\n", mode: 0o600},
+		".ssh/id_rsa":                {body: "ssh-key\n", mode: 0o600},
+		".netrc":                     {body: "netrc\n", mode: 0o600},
+		".config/gh/hosts.yml":       {body: "gh\n", mode: 0o600},
+		".config/memohd/config.json": {body: "cfg\n", mode: 0o600},
+		"state/secret.txt":           {body: "state-secret\n", mode: 0o600},
+	})
+	f, err := Open(home, state, home, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	// Ordinary patch targeting HOME (including non-private subtree under .config) succeeds.
+	const okPatch = "*** Begin Patch\n" +
+		"*** Add File: created.txt\n+hello\n" +
+		"*** Update File: notes.txt\n@@\n-old\n+new\n" +
+		"*** Update File: .config/app/cfg.txt\n@@\n-v1\n+v2\n" +
+		"*** End Patch"
+	if res, applyErr := f.Do(t.Context(), Request{Action: ApplyPatch, Data: []byte(okPatch)}); applyErr != nil || res.Patch == nil || !res.Patch.Matches(okPatch) {
+		t.Fatalf("ordinary HOME patch failed: (%+v, %v)", res.Patch, applyErr)
+	}
+
+	// Single private/ancestor operations and mixed patches must be rejected before any write.
+	rejected := []string{
+		"*** Begin Patch\n*** Add File: .ssh/evil\n+x\n*** End Patch",
+		"*** Begin Patch\n*** Update File: .netrc\n@@\n-netrc\n+evil\n*** End Patch",
+		"*** Begin Patch\n*** Delete File: state/secret.txt\n*** End Patch",
+		"*** Begin Patch\n*** Update File: notes.txt\n*** Move to: .config/gh/hosts.yml\n*** End Patch",
+		"*** Begin Patch\n*** Update File: .config/memohd/config.json\n*** Move to: leaked.json\n*** End Patch",
+		"*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Update File: .ssh/id_rsa\n@@\n-ssh-key\n+pwn\n*** End Patch",
+		"*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Delete File: .config\n*** End Patch",
+		"*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Update File: notes.txt\n*** Move to: .netrc\n*** End Patch",
+	}
+	for _, input := range rejected {
+		if res, applyErr := f.Do(t.Context(), Request{Action: ApplyPatch, Data: []byte(input)}); !errors.Is(applyErr, fs.ErrPermission) || res.Patch != nil {
+			t.Fatalf("patch was not rejected before write: res=%+v err=%v patch=%q", res.Patch, applyErr, input)
+		}
+	}
+	for _, absent := range []string{"safe.txt", "leaked.json", ".ssh/evil"} {
+		if _, statErr := os.Lstat(filepath.Join(home, filepath.FromSlash(absent))); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("rejected patch created %s: %v", absent, statErr)
+		}
+	}
+	if data, readErr := os.ReadFile(filepath.Join(home, ".ssh", "id_rsa")); readErr != nil || string(data) != "ssh-key\n" {
+		t.Fatalf(".ssh/id_rsa mutated: (%q, %v)", data, readErr)
+	}
+}
+
+func TestPatchDarwinCredentialBoundaryAndMixedRejection(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	const (
+		credRel     = "Library/Application Support/memoh/credentials"
+		credFileRel = credRel + "/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	profile := filepath.Join(home, "Library", "Application Support", "memohd", "config.json")
+	seedTree(t, home, map[string]struct {
+		body string
+		mode fs.FileMode
+	}{
+		"notes.txt": {body: "old\n", mode: 0o600},
+		"Library/Application Support/memoh/doc.txt": {body: "doc\n", mode: 0o600},
+		credFileRel: {body: "cred-secret\n", mode: 0o600},
+	})
+	f, err := Open(home, state, home, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	rejected := []struct {
+		dirs  []string
+		input string
+	}{
+		{input: "*** Begin Patch\n*** Add File: " + credRel + "/evil\n+x\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Update File: " + credFileRel + "\n@@\n-cred-secret\n+pwn\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Delete File: " + credFileRel + "\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Update File: " + credFileRel + "\n*** Move to: leaked.txt\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: " + credFileRel + "\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Update File: " + credFileRel + "\n@@\n-cred-secret\n+pwn\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Delete File: Library/Application Support/memoh\n*** End Patch"},
+		{input: "*** Begin Patch\n*** Add File: safe.txt\n+should-not-exist\n*** Update File: notes.txt\n*** Move to: " + credRel + "/evil\n*** End Patch"},
+		{
+			dirs:  []string{"Library/Application Support/memoh"},
+			input: "*** Begin Patch\n*** Add File: credentials/evil\n+x\n*** End Patch",
+		},
+		{
+			dirs:  []string{"Library/Application Support/memoh"},
+			input: "*** Begin Patch\n*** Update File: credentials/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n@@\n-cred-secret\n+pwn\n*** End Patch",
+		},
+		{
+			dirs:  []string{"Library/Application Support/memoh"},
+			input: "*** Begin Patch\n*** Delete File: credentials/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n*** End Patch",
+		},
+		{
+			dirs:  []string{"Library/Application Support/memoh"},
+			input: "*** Begin Patch\n*** Update File: credentials/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n*** Move to: leaked.txt\n*** End Patch",
+		},
+		{
+			dirs:  []string{"Library/Application Support/memoh"},
+			input: "*** Begin Patch\n*** Update File: doc.txt\n*** Move to: credentials/evil\n*** End Patch",
+		},
+	}
+	for _, tc := range rejected {
+		res, applyErr := f.Do(t.Context(), Request{Action: ApplyPatch, Directories: tc.dirs, Data: []byte(tc.input)})
+		if !errors.Is(applyErr, fs.ErrPermission) || res.Patch != nil {
+			t.Fatalf("patch was not rejected before write: dirs=%v res=%+v err=%v patch=%q", tc.dirs, res.Patch, applyErr, tc.input)
+		}
+	}
+	for _, absent := range []string{"safe.txt", "leaked.txt", credRel + "/evil", "Library/Application Support/memoh/leaked.txt"} {
+		if _, statErr := os.Lstat(filepath.Join(home, filepath.FromSlash(absent))); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("rejected patch created %s: %v", absent, statErr)
+		}
+	}
+	if data, readErr := os.ReadFile(filepath.Join(home, filepath.FromSlash(credFileRel))); readErr != nil || string(data) != "cred-secret\n" {
+		t.Fatalf("credential sentinel mutated: (%q, %v)", data, readErr)
 	}
 }

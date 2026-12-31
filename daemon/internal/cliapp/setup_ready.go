@@ -11,8 +11,10 @@ import (
 )
 
 // The service manager starts a separate process. Give that process a
-// one-time rendezvous outside the project and the daemon's state directory.
-// Only a directory created by this setup can confirm this installation.
+// one-time rendezvous inside the private registration directory (which may
+// reside beneath the home directory), separate from the daemon's state
+// directory and non-home projects. Only a directory created by this setup
+// can confirm this installation.
 func setupNotice(server, workspace string) string {
 	return fmt.Sprintf(".setup-%x", sha256.Sum256([]byte(server+"\x00"+workspace)))
 }

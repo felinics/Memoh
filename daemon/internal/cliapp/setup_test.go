@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -134,4 +136,110 @@ func TestSetupDefaultsAndExplicitProject(t *testing.T) {
 	for _, flag := range []string{"--workspace=untrusted", "--token=mc_enr_private", "--foreground", "--workdir=", "--scope=other"} {
 		expectSetupRejected(t, []string{"--server", "https://api.example", flag}, clikit.ExitUsage)
 	}
+	t.Run("allows home and rejects invalid workdirs", func(t *testing.T) {
+		parent := connectTestRoot(t)
+		home := filepath.Join(parent, "home")
+		if mkErr := os.MkdirAll(home, 0o700); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		plainFile := filepath.Join(parent, "plain-file")
+		if writeErr := os.WriteFile(plainFile, []byte("file"), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		setTestHome(t, home)
+		t.Chdir(home)
+
+		defaults, parseErr := parsePairing(setupCommand, []string{"--server", "https://api.example"})
+		if parseErr != nil || defaults.workdir != "" || defaults.noFiles || defaults.noFilesSet {
+			t.Fatalf("unexpected default home setup options: %+v %v", defaults, parseErr)
+		}
+		if dir, dirErr := projectDir(defaults.workdir); dirErr != nil || dir != home {
+			t.Fatalf("projectDir(\"\") = (%q, %v), want %q", dir, dirErr, home)
+		}
+		for _, raw := range []string{home, "~", "~/"} {
+			if dir, dirErr := projectDir(raw); dirErr != nil || dir != home {
+				t.Fatalf("projectDir(%q) = (%q, %v), want %q", raw, dir, dirErr, home)
+			}
+		}
+		projects := filepath.Join(home, "Projects")
+		if mkErr := os.MkdirAll(projects, 0o700); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if dir, dirErr := projectDir("~/Projects"); dirErr != nil || dir != projects {
+			t.Fatalf("projectDir(\"~/Projects\") = (%q, %v), want %q", dir, dirErr, projects)
+		}
+		if runtime.GOOS == "windows" {
+			if dir, dirErr := projectDir(`~\Projects`); dirErr != nil || dir != projects {
+				t.Fatalf("projectDir(`~\\Projects`) = (%q, %v), want %q", dir, dirErr, projects)
+			}
+		}
+		for _, tc := range []struct {
+			raw, home, goos, want string
+		}{
+			{"~", "/Users/alice", "darwin", "/Users/alice"},
+			{"~/", "/Users/alice", "darwin", "/Users/alice"},
+			{"~/Projects", "/Users/alice", "darwin", "/Users/alice/Projects"},
+			{"~/Projects ", "/Users/alice", "darwin", "/Users/alice/Projects "},
+			{"~/link/..", "/Users/alice", "darwin", "/Users/alice/link/.."},
+			{`~\Projects`, "/Users/alice", "darwin", `~\Projects`},
+			{"~otheruser", "/Users/alice", "darwin", "~otheruser"},
+			{"~otheruser/Projects", "/Users/alice", "darwin", "~otheruser/Projects"},
+			{"$HOME/Projects", "/Users/alice", "darwin", "$HOME/Projects"},
+			{" ~ ", "/Users/alice", "darwin", " ~ "},
+			{`~\Projects`, `C:\Users\alice`, "windows", `C:\Users\alice\Projects`},
+			{"~/Projects/sub", `C:\Users\alice`, "windows", `C:\Users\alice\Projects\sub`},
+			{"~/Projects", `C:\Users\alice\`, "windows", `C:\Users\alice\Projects`},
+			{`~\`, `C:\Users\alice`, "windows", `C:\Users\alice`},
+			{"~/", `C:\Users\alice`, "windows", `C:\Users\alice`},
+		} {
+			if got := expandHomePrefix(tc.raw, tc.home, tc.goos); got != tc.want {
+				t.Fatalf("expandHomePrefix(%q, %q, %q) = %q, want %q", tc.raw, tc.home, tc.goos, got, tc.want)
+			}
+		}
+		if runtime.GOOS != "windows" {
+			alias := filepath.Join(parent, "home-alias")
+			if linkErr := os.Symlink(home, alias); linkErr != nil {
+				t.Fatal(linkErr)
+			}
+			if dir, dirErr := projectDir(alias); dirErr != nil || dir != home {
+				t.Fatalf("projectDir(alias) = (%q, %v), want %q", dir, dirErr, home)
+			}
+		}
+		explicit, explicitErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--workdir", home})
+		if explicitErr != nil || explicit.noFiles || explicit.workdir != home {
+			t.Fatalf("unexpected explicit home setup options: %+v %v", explicit, explicitErr)
+		}
+		if dir, dirErr := projectDir(explicit.workdir); dirErr != nil || dir != home {
+			t.Fatalf("projectDir(explicit home) = (%q, %v), want %q", dir, dirErr, home)
+		}
+		noFiles, noFilesErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--workdir", "~", "--no-files"})
+		if noFilesErr != nil || !noFiles.noFiles || !noFiles.noFilesSet {
+			t.Fatalf("expected --no-files to stay disabled: %+v %v", noFiles, noFilesErr)
+		}
+		if dir, dirErr := projectDir(noFiles.workdir); dirErr != nil || dir != home {
+			t.Fatalf("projectDir(\"~\") with --no-files = (%q, %v), want %q", dir, dirErr, home)
+		}
+		explicitFalse, falseErr := parsePairing(setupCommand, []string{"--server", "https://api.example", "--no-files=false"})
+		if falseErr != nil || explicitFalse.noFiles || !explicitFalse.noFilesSet {
+			t.Fatalf("expected explicit --no-files=false to record noFilesSet: %+v %v", explicitFalse, falseErr)
+		}
+		sysRoot := filepath.VolumeName(home) + string(filepath.Separator)
+		for name, bad := range map[string]string{
+			"system root":      sysRoot,
+			"regular file":     plainFile,
+			"missing dir":      filepath.Join(parent, "missing"),
+			"other user tilde": "~otheruser",
+			"spaced tilde":     " ~ ",
+			"env syntax":       "$HOME/Projects",
+		} {
+			if dir, dirErr := projectDir(bad); dirErr == nil {
+				t.Fatalf("projectDir accepted %s (%q) -> %q", name, bad, dir)
+			}
+		}
+		for _, badParent := range []string{parent, "~/.."} {
+			if dir, dirErr := projectDir(badParent); clikit.ExitCode(dirErr) != clikit.ExitConfig {
+				t.Fatalf("projectDir(%q) = (%q, %v), want config error", badParent, dir, dirErr)
+			}
+		}
+	})
 }

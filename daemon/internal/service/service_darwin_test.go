@@ -119,6 +119,21 @@ func TestLaunchAgentLifecycle(t *testing.T) {
 		}
 	}
 	checkAgentPlist(t, a, args)
+	plistText := readAgentFile(t, a.plist)
+	for _, forbidden := range []string{
+		"EnvironmentVariables",
+		"XDG_STATE_HOME",
+		"MEMOHD_TOKEN",
+		"MEMOH_SETUP_TOKEN",
+		"MEMOHD_SETUP_TOKEN",
+		"mc_wk_",
+		"mc_enr_",
+		"credentials",
+	} {
+		if strings.Contains(plistText, forbidden) {
+			t.Fatalf("LaunchAgent plist leaked forbidden entry %q", forbidden)
+		}
+	}
 	if err := a.run(ctx, status, nil, &out); err != nil || out.String() != "ai.memoh.client: running\n" {
 		t.Fatalf("unexpected status output %q (%v)", out.String(), err)
 	}
@@ -356,5 +371,103 @@ func TestLoginServicePreflightAndRestart(t *testing.T) {
 		if (err == nil) != (action != stop) {
 			t.Fatal("unexpected agent state", action, err)
 		}
+	}
+}
+
+func TestLaunchAgentAllowsHomeWorkdirAndFutureState(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	a := launchAgent{
+		launcher:  filepath.Join(home, ".local/bin/memoh"),
+		plist:     filepath.Join(home, "Library/LaunchAgents/ai.memoh.client.plist"),
+		domain:    "gui/501",
+		launchctl: filepath.Join(home, "fake-launchctl"),
+	}
+	for _, dir := range []string{filepath.Dir(a.launcher), filepath.Join(home, "Library")} {
+		if err = os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, data := range map[string]string{a.launcher: "#!/bin/sh\nexit 1\n", a.launchctl: fakeLaunchctl} {
+		if err = os.WriteFile(name, []byte(data), 0o700); err != nil { //nolint:gosec // G306: owner-only executable fixtures in a private temporary directory.
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	state := filepath.Join(home, ".config/memohd/service")
+	args := []string{
+		serverFlag, "https://example.invalid",
+		workspaceFlag, "wks_01j9bjq7rkf0tbgt3a5c7w2ncd",
+		workdirFlag, home,
+		fileRootFlag, home,
+		stateFlag, state,
+	}
+	argv := append([]string{a.launcher, "daemon", "run"}, args...)
+	text := fmt.Sprintf("gui/501/ai.memoh.client = {\n\tactive count = 1\n\tpath = %s\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = %s\n\targuments = {\n", a.plist, a.launcher)
+	text += "\t\t" + strings.Join(argv, "\n\t\t") + "\n"
+	writeAgentFile(t, filepath.Join(home, "running"), text+"\t}\n\tenvironment = {\n\t\tEXAMPLE => private-value\n\t}\n}\n")
+
+	cmd, err := Parse(register, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(action string) error { cmd.action = action; return a.execute(t.Context(), cmd, io.Discard) }
+	if err = run(preflight); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(a.plist); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("preflight created an agent")
+	}
+	for _, action := range []string{register, stop, start, restart} {
+		if err = run(action); err != nil {
+			t.Fatal(action, err)
+		}
+		_, err = os.Lstat(filepath.Join(home, "loaded"))
+		if (err == nil) != (action != stop) {
+			t.Fatal("unexpected agent state", action, err)
+		}
+	}
+	checkAgentPlist(t, a, args)
+	plistText := readAgentFile(t, a.plist)
+	for _, forbidden := range []string{
+		"EnvironmentVariables",
+		"XDG_STATE_HOME",
+		"MEMOHD_TOKEN",
+		"MEMOH_SETUP_TOKEN",
+		"MEMOHD_SETUP_TOKEN",
+		"mc_wk_",
+		"mc_enr_",
+		"credentials",
+	} {
+		if strings.Contains(plistText, forbidden) {
+			t.Fatalf("LaunchAgent plist leaked forbidden entry %q", forbidden)
+		}
+	}
+
+	if _, err = Parse(register, append(slices.Clone(args[:4]), workdirFlag, "/")); err == nil {
+		t.Fatal("accepted root as workdir")
+	}
+	if _, err = Parse(register, append(slices.Clone(args[:6]), fileRootFlag, "/")); err == nil {
+		t.Fatal("accepted root as file root")
+	}
+	homeState := append(slices.Clone(args[:8]), stateFlag, home)
+	if err = a.run(t.Context(), register, homeState, io.Discard); err == nil {
+		t.Fatal("accepted home itself as state dir")
+	}
+	rootPlist := a
+	rootPlist.plist = filepath.Join(home, agentLabel+".plist")
+	if err = rootPlist.run(t.Context(), register, args, io.Discard); err == nil {
+		t.Fatal("accepted plist directly in home root")
+	}
+	rootLauncher := a
+	rootLauncher.launcher = filepath.Join(home, "memoh")
+	if err = os.WriteFile(rootLauncher.launcher, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: owner-only executable fixture in a private temporary directory.
+		t.Fatal(err)
+	}
+	if err = rootLauncher.run(t.Context(), register, args, io.Discard); err == nil {
+		t.Fatal("accepted launcher directly in home root")
 	}
 }

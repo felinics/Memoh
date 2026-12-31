@@ -248,3 +248,84 @@ func TestPatchKeepsMoveWhenPermissionsChangeBeforeEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchHomeChildBindingAndParentSwapRace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+
+	state := filepath.Join(home, "state")
+	alpha := filepath.Join(home, "alpha")
+	sshDir := filepath.Join(home, ".ssh")
+	for _, dir := range []string{state, alpha, sshDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "id_rsa"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.ssh/id_rsa", filepath.Join(alpha, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".ssh", filepath.Join(home, "ssh-alias")); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(home, state, home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+
+	// Protected bindings cannot be opened at all.
+	for _, dir := range []string{".ssh", "state", "ssh-alias"} {
+		if _, applyErr := f.Do(t.Context(), Request{Action: ApplyPatch, Directories: []string{dir}, Data: []byte(addPatch)}); !errors.Is(applyErr, fs.ErrPermission) {
+			t.Fatalf("ApplyPatch on protected binding %q = %v, want fs.ErrPermission", dir, applyErr)
+		}
+	}
+	// Child binding inherits owner private boundary even when constructed directly.
+	root, err := f.openProject("alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	child := &patchFiles{owner: f, dir: "alpha", target: Files{root: root}}
+	const escapePatch = "*** Begin Patch\n*** Update File: escape\n@@\n-secret\n+pwn\n*** End Patch"
+	if _, applyErr := patch.Apply(t.Context(), child, escapePatch); !errors.Is(applyErr, fs.ErrPermission) {
+		t.Fatalf("child patchFiles followed escape symlink: %v", applyErr)
+	}
+	if _, applyErr := f.Do(t.Context(), Request{Action: ApplyPatch, Directories: []string{"alpha"}, Data: []byte(escapePatch)}); !errors.Is(applyErr, fs.ErrPermission) {
+		t.Fatalf("ApplyPatch on child binding followed escape symlink: %v", applyErr)
+	}
+
+	// Queued patch refuses parent swapped for a symlink to .ssh while waiting for the gate.
+	synctest.Test(t, func(t *testing.T) {
+		queued, qErr := Open(home, state, home, "")
+		if qErr != nil {
+			t.Fatal(qErr)
+		}
+		defer func() { _ = queued.Close() }()
+		queued.gate <- struct{}{}
+		done := make(chan error, 1)
+		go func() {
+			_, applyErr := queued.Do(t.Context(), Request{Action: ApplyPatch, Directories: []string{"alpha"}, Data: []byte(addPatch)})
+			done <- applyErr
+		}()
+		synctest.Wait()
+		backup := alpha + ".old"
+		if renameErr := os.Rename(alpha, backup); renameErr != nil {
+			t.Fatal(renameErr)
+		}
+		if linkErr := os.Symlink(".ssh", alpha); linkErr != nil {
+			t.Fatal(linkErr)
+		}
+		<-queued.gate
+		patchErr := <-done
+		if !errors.Is(patchErr, fs.ErrPermission) && !errors.Is(patchErr, fileops.ErrRevisionConflict) {
+			t.Fatalf("queued patch accepted swapped private parent: %v", patchErr)
+		}
+		if _, statErr := os.Lstat(filepath.Join(sshDir, "new")); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("queued patch wrote into .ssh: %v", statErr)
+		}
+	})
+}

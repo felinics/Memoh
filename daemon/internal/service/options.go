@@ -42,7 +42,7 @@ type Command struct {
 }
 
 type registration struct {
-	server, workspace, workdir, stateDir, fileRoot string
+	server, workspace, workdir, stateDir, fileRoot, xdgStateHome string
 }
 
 // Parse validates the CLI request once, before looking up a saved credential.

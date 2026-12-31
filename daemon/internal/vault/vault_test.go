@@ -1,7 +1,11 @@
 package vault
 
 import (
+	"errors"
+	"runtime"
 	"testing"
+
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
 )
 
 func TestPairingBindsWorkspaceAndConnector(t *testing.T) {
@@ -26,5 +30,72 @@ func TestPairingBindsWorkspaceAndConnector(t *testing.T) {
 		if (e == nil) != tc.valid || other == first {
 			t.Error("invalid pairing scope")
 		}
+	}
+}
+
+func TestInvalidTargetAndTokenRejectedBeforeStorage(t *testing.T) {
+	// Point storage env vars at an invalid path so any premature filesystem
+	// access surfaces as ErrUnavailable rather than ErrInvalid.
+	t.Setenv("HOME", "relative/home")
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_STATE_HOME", "relative/state")
+	}
+
+	ctx := t.Context()
+	validToken, _, _, err := crypto.GenerateStructuredToken("mc_wk_test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Valid(validToken) {
+		t.Fatal("rejected valid workspace credential token")
+	}
+
+	enrollmentToken, _, _, err := crypto.GenerateStructuredToken("mc_enr_test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKindToken, _, _, err := crypto.GenerateStructuredToken("org_pat", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oversizedToken, _, _, err := crypto.GenerateStructuredToken("mc_wk_test", maxSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target, err := NewTarget("https://connector.example", "wks_01j9bjq7rkf0tbgt3a5c7w2ncd")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{"empty", ""},
+		{"enrollment-code", enrollmentToken},
+		{"other-token-kind", otherKindToken},
+		{"bad-checksum", "mc_wk_invalid"},
+		{"oversized", oversizedToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if Valid(tc.token) {
+				t.Fatalf("Valid accepted %s token", tc.name)
+			}
+			if storeErr := target.Store(ctx, tc.token); !errors.Is(storeErr, ErrInvalid) {
+				t.Fatalf("Store(%s) = %v; want ErrInvalid", tc.name, storeErr)
+			}
+		})
+	}
+
+	var emptyTarget Target
+	if storeErr := emptyTarget.Store(ctx, validToken); !errors.Is(storeErr, ErrInvalid) {
+		t.Fatalf("empty Target.Store = %v; want ErrInvalid", storeErr)
+	}
+	if _, loadErr := emptyTarget.Load(ctx); !errors.Is(loadErr, ErrInvalid) {
+		t.Fatalf("empty Target.Load = %v; want ErrInvalid", loadErr)
+	}
+	if removeErr := emptyTarget.Remove(ctx); !errors.Is(removeErr, ErrInvalid) {
+		t.Fatalf("empty Target.Remove = %v; want ErrInvalid", removeErr)
 	}
 }

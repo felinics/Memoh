@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/felinics/memoh/v2/daemon/internal/selfupdate"
 )
@@ -127,10 +126,8 @@ func (m manager) replaceExecutable(ctx context.Context, newNative string) error 
 	if err != nil || info == nil {
 		return errUnit
 	}
-	oldPrefix := unitStart + m.launcher + " daemon run "
-	argsText := strings.TrimSuffix(strings.TrimPrefix(current, oldPrefix), unitEnd)
-	r, valid := parseRegistration(strings.Fields(argsText))
-	if !valid || !r.systemdSafe(newNative) || !r.safePaths(newNative) || !r.outside(m.unit) {
+	r, valid := parseUnit(current, m.launcher)
+	if !valid || !r.systemdSafe(newNative) || !r.safeTarget(newNative, m.unit) {
 		return errUnit
 	}
 	if !m.unchanged(current, info) {

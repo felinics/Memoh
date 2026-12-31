@@ -5,57 +5,113 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
+
+type pinnedParents struct {
+	current *os.Root
+	parents []*os.Root
+	rel     []string
+	relLens []int
+	private *privateBoundary
+}
 
 // Mutations must not follow a link substituted after preflight, even
 // if it points at an identical file elsewhere inside the authorized tree.
 // Pin each component and check its identity before descending or creating.
-func editParent(root *os.Root, dir string, create bool, mode fs.FileMode) (*os.Root, error) {
+func editParentChecked(root *os.Root, dir string, create bool, mode fs.FileMode, private *privateBoundary, baseRel []string) (*os.Root, []string, error) {
 	current, err := root.OpenRoot(".")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var parents []*os.Root
-	defer func() {
-		for _, p := range parents {
-			_ = p.Close()
-		}
-		if current != nil {
-			_ = current.Close()
-		}
-	}()
+	p := &pinnedParents{current: current, rel: slices.Clone(baseRel), private: private}
+	defer p.closeAll()
+	if err = checkPinnedDir(p.current, p.rel, private); err != nil {
+		return nil, nil, err
+	}
 	for part := range strings.SplitSeq(dir, string(filepath.Separator)) {
-		switch part {
-		case "", ".":
-			continue
-		case "..":
-			if len(parents) == 0 {
-				return nil, fs.ErrPermission
-			}
-			_ = current.Close()
-			current = parents[len(parents)-1]
-			parents = parents[:len(parents)-1]
-			continue
+		if err = p.step(part, create, mode); err != nil {
+			return nil, nil, err
 		}
-		if len(parents) >= 128 {
-			return nil, ErrLimit
-		}
-		next, err := editChild(current, part, create, mode)
-		if err != nil {
-			return nil, err
-		}
-		parents = append(parents, current)
-		current = next
 	}
-	result := current
-	current = nil
-	return result, nil
+	if err = checkPinnedDir(p.current, p.rel, private); err != nil {
+		return nil, nil, err
+	}
+	result := p.current
+	p.current = nil
+	return result, p.rel, nil
 }
 
-func editChild(parent *os.Root, name string, create bool, mode fs.FileMode) (*os.Root, error) {
+func (p *pinnedParents) step(part string, create bool, mode fs.FileMode) error {
+	switch part {
+	case "", ".":
+		return nil
+	case "..":
+		return p.pop()
+	default:
+		return p.descend(part, create, mode)
+	}
+}
+
+func (p *pinnedParents) pop() error {
+	if len(p.parents) == 0 {
+		return fs.ErrPermission
+	}
+	_ = p.current.Close()
+	last := len(p.parents) - 1
+	p.current = p.parents[last]
+	p.parents = p.parents[:last]
+	p.rel = p.rel[:p.relLens[len(p.relLens)-1]]
+	p.relLens = p.relLens[:len(p.relLens)-1]
+	return checkPinnedDir(p.current, p.rel, p.private)
+}
+
+func (p *pinnedParents) descend(part string, create bool, mode fs.FileMode) error {
+	if len(p.parents) >= 128 {
+		return ErrLimit
+	}
+	nextRel := append(slices.Clone(p.rel), part)
+	next, err := editChildChecked(p.current, part, create, mode, p.private, nextRel)
+	if err != nil {
+		return err
+	}
+	p.parents = append(p.parents, p.current)
+	p.relLens = append(p.relLens, len(p.rel))
+	p.current = next
+	p.rel = nextRel
+	return nil
+}
+
+func (p *pinnedParents) closeAll() {
+	for _, parent := range p.parents {
+		_ = parent.Close()
+	}
+	if p.current != nil {
+		_ = p.current.Close()
+	}
+}
+
+func checkPinnedDir(dir *os.Root, rel []string, private *privateBoundary) error {
+	if private == nil {
+		return nil
+	}
+	info, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	return private.checkDir(rel, info)
+}
+
+func editChildChecked(parent *os.Root, name string, create bool, mode fs.FileMode, private *privateBoundary, nextRel []string) (*os.Root, error) {
+	if err := private.checkDescend(nextRel); err != nil {
+		return nil, err
+	}
 	before, err := parent.Lstat(name)
 	if create && errors.Is(err, fs.ErrNotExist) {
+		if private.forbidCreateParent(nextRel) {
+			return nil, fs.ErrPermission
+		}
 		if err = parent.Mkdir(name, mode); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
@@ -65,7 +121,13 @@ func editChild(parent *os.Root, name string, create bool, mode fs.FileMode) (*os
 		return nil, err
 	}
 	if before.Mode().Type() != fs.ModeDir {
+		if private.matchesInfo(before) {
+			return nil, fs.ErrPermission
+		}
 		return nil, ErrConflict
+	}
+	if err = private.checkDir(nextRel, before); err != nil {
+		return nil, err
 	}
 	next, err := parent.OpenRoot(name)
 	if err != nil {
@@ -76,18 +138,25 @@ func editChild(parent *os.Root, name string, create bool, mode fs.FileMode) (*os
 		_ = next.Close()
 		return nil, ErrConflict
 	}
+	if err = private.checkDir(nextRel, after); err != nil {
+		_ = next.Close()
+		return nil, err
+	}
 	return next, nil
 }
 
-func mkdirAll(root *os.Root, name string, mode fs.FileMode) error {
+func (f *Files) mkdirAll(name string, mode fs.FileMode) error {
 	dir, leaf := filepath.Split(strings.TrimRight(name, string(filepath.Separator)))
-	parent, err := editParent(root, dir, true, mode)
+	parent, parentRel, err := editParentChecked(f.root, dir, true, mode, f.private, f.baseRel)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
 	if leaf == "." || leaf == ".." {
 		return nil
+	}
+	if err = f.checkParentAndLeaf(parent, parentRel, leaf, accessMutate); err != nil {
+		return err
 	}
 	// A newly created directory need not grant read access to its creator.
 	if err = parent.Mkdir(leaf, mode); !errors.Is(err, fs.ErrExist) {

@@ -40,8 +40,12 @@ type Config struct {
 	WorkDir string
 	// FileRoot opts in to scoped file operations. When enabled, WorkDir must be inside it.
 	FileRoot string
-	// ProfilePath keeps the daemon configuration outside the shared file tree.
+	// ProfilePath keeps the daemon configuration inaccessible through file
+	// operations; it does not need to live physically outside the home directory.
 	ProfilePath string
+	// PrivateDirs lists additional directories that must remain inaccessible
+	// through file operations.
+	PrivateDirs []string
 	// StateDir is the private directory holding the lock and identity binding.
 	StateDir string
 	// ServerURL is the validated server origin returned to terminal tool calls over IPC.
@@ -193,7 +197,7 @@ func (d *Daemon) openProject() error {
 		}
 	}
 	if d.cfg.FileRoot != "" {
-		files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath)
+		files, err := filesystem.Open(d.cfg.FileRoot, d.cfg.StateDir, d.cfg.WorkDir, d.cfg.ProfilePath, d.cfg.PrivateDirs...)
 		if err != nil {
 			return fmt.Errorf("daemon: open project root: %w", err)
 		}

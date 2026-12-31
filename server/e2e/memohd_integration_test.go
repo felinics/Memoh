@@ -405,11 +405,16 @@ func (f *memohdFixture) start(t *testing.T) *workspaceTestProcess {
 
 func (f *memohdFixture) startAt(t *testing.T, server string, options ...string) *workspaceTestProcess {
 	t.Helper()
+	return f.startAtWithHome(t, t.TempDir(), server, options...)
+}
+
+func (f *memohdFixture) startAtWithHome(t *testing.T, home, server string, options ...string) *workspaceTestProcess {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), f.bin, "daemon", "run") //nolint:gosec // G204: the test runs the binary it built.
 	cmd.Args = append(cmd.Args, options...)
 	cmd.Stdin = strings.NewReader(f.credential.GetToken())
 	cmd.Env = []string{
-		"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(),
+		"PATH=/usr/bin:/bin", "HOME=" + home,
 		"MEMOHD_SERVER=" + server, "MEMOHD_WORKSPACE=" + f.workspaceID, "MEMOHD_STATE_DIR=" + f.stateDir,
 	}
 	return startWorkspaceBinary(t, cmd)

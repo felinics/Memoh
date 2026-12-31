@@ -11,7 +11,6 @@ require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.24
 	github.com/danieljoos/wincred v1.2.3
-	github.com/ebitengine/purego v0.11.3
 	github.com/exaring/otelpgx v0.14.0
 	github.com/getsentry/sentry-go v0.50.1
 	github.com/go-ole/go-ole v1.3.0

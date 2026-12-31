@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/statelock"
 	"github.com/felinics/memoh/v2/daemon/internal/store"
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 	"github.com/felinics/memoh/v2/daemon/internal/upstream"
 	upstreamconnect "github.com/felinics/memoh/v2/daemon/internal/upstream/connect"
 )
@@ -79,7 +82,7 @@ func serveWithUpdates(native string, fromPipe bool, cfg config, stderr io.Writer
 
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	for {
-		err := serve(ctx, cfg, logger, updater)
+		err := serve(ctx, native, cfg, logger, updater, lookupEnv)
 		if err == nil {
 			return clikit.ExitOK
 		}
@@ -132,7 +135,7 @@ func commandFailure(stderr io.Writer, command string, err error) int {
 }
 
 // serve runs the daemon until ctx ends or it cannot continue.
-func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemonUpdater) (result error) {
+func serve(ctx context.Context, native string, cfg config, logger *slog.Logger, updater *daemonUpdater, lookupEnv func(string) (string, bool)) (result error) {
 	if err := os.MkdirAll(cfg.stateDir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)
 	}
@@ -162,6 +165,7 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemon
 		WorkDir:     cfg.workdir,
 		FileRoot:    cfg.fileRoot,
 		ProfilePath: cfg.profilePath,
+		PrivateDirs: privateFileDirs(native, cfg, lookupEnv),
 		StateDir:    cfg.stateDir,
 		ServerURL:   cfg.server,
 		Store:       st,
@@ -174,6 +178,74 @@ func serve(ctx context.Context, cfg config, logger *slog.Logger, updater *daemon
 		return nil
 	}
 	return err
+}
+
+func privateFileDirs(native string, cfg config, lookupEnv func(string) (string, bool)) []string {
+	return managedPrivateFileDirs(native, "", cfg.stateDir, cfg.workspaceID, lookupEnv)
+}
+
+func managedPrivateFileDirs(native, serviceRoot, stateDir, workspaceID string, lookupEnv func(string) (string, bool)) []string {
+	var dirs []string
+	dirs = appendPrivateDir(dirs, launcherPrivateDir(native))
+	if serviceRoot != "" {
+		dirs = appendPrivateDir(dirs, serviceRoot)
+	} else if serviceDir, err := defaultServiceDir(); err == nil {
+		dirs = appendPrivateDir(dirs, serviceDir)
+	}
+	if stateDir != "" && workspaceID != "" && filepath.Base(stateDir) == workspaceID {
+		dirs = appendPrivateDir(dirs, filepath.Dir(stateDir))
+	}
+	if def := service.ServiceDefPath(); def != "" {
+		dirs = appendPrivateDir(dirs, filepath.Dir(def))
+	}
+	dirs = appendPrivateDir(dirs, cliConfigDir(lookupEnv))
+	return dirs
+}
+
+func launcherPrivateDir(native string) string {
+	launcher := native
+	if launcher == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return ""
+		}
+		launcher = exe
+	}
+	if !filepath.IsAbs(launcher) {
+		return ""
+	}
+	return filepath.Dir(launcher)
+}
+
+func cliConfigDir(lookupEnv func(string) (string, bool)) string {
+	getenv := func(name string) string {
+		if lookupEnv == nil {
+			return ""
+		}
+		value, _ := lookupEnv(name)
+		return value
+	}
+	cliStore, err := clikit.NewStore("memoh", getenv)
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(cliStore.Path)
+}
+
+func appendPrivateDir(dirs []string, dir string) []string {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return dirs
+	}
+	clean := filepath.Clean(dir)
+	if clean == filepath.Dir(clean) || isCurrentUserHome(clean) || slices.Contains(dirs, clean) {
+		return dirs
+	}
+	return append(dirs, clean)
+}
+
+func isCurrentUserHome(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && trustedpath.IsUserHome(info)
 }
 
 // Failed cleanup must block a handoff without masking revocation or takeover.

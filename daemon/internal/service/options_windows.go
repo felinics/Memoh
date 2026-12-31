@@ -1,8 +1,11 @@
 package service
 
 import (
+	"os"
 	"regexp"
 	"strings"
+
+	"github.com/felinics/memoh/v2/daemon/internal/trustedpath"
 )
 
 var (
@@ -59,5 +62,19 @@ func (r registration) forTask(defaultState string) (registration, bool) {
 		}
 		project = r.fileRoot
 	}
-	return r, separate(project, r.stateDir)
+	return r, separate(project, r.stateDir) || stateInsideHome(project, r.stateDir)
+}
+
+func stateInsideHome(project, stateDir string) bool {
+	info, err := os.Stat(project)
+	if err != nil || !trustedpath.IsUserHome(info) {
+		return false
+	}
+	if strings.EqualFold(project, stateDir) || !inside(project, stateDir) {
+		return false
+	}
+	if stateInfo, stateErr := os.Stat(stateDir); stateErr == nil && os.SameFile(info, stateInfo) {
+		return false
+	}
+	return true
 }

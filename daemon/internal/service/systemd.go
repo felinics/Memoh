@@ -20,12 +20,13 @@ const (
 	reload        = "daemon-reload"
 	activeState   = "ActiveState"
 	systemdActive = "active"
+	stateHomeEnv  = "XDG_STATE_HOME"
 	maxUnitSize   = 64 << 10
 )
 
 const (
-	unitName  = "memohd.service"
-	unitStart = `[Unit]
+	unitName   = "memohd.service"
+	unitHeader = `[Unit]
 Description=Memoh Workspace client
 
 [Service]
@@ -33,8 +34,10 @@ Type=exec
 NoNewPrivileges=yes
 UMask=0077
 LimitCORE=0
-ExecStart=`
-	unitEnd = `
+`
+	unitEnvPrefix  = "Environment=" + stateHomeEnv + "="
+	unitExecPrefix = "ExecStart="
+	unitEnd        = `
 
 [Install]
 WantedBy=default.target
@@ -51,6 +54,7 @@ var (
 type manager struct {
 	launcher, unit, systemctl string
 	env                       []string
+	xdgStateHome              string
 }
 
 func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) error {
@@ -62,7 +66,8 @@ func (m manager) execute(ctx context.Context, cmd Command, stdout io.Writer) err
 	}
 	switch cmd.action {
 	case register, preflight, start, restart:
-		if !cmd.systemdSafe(m.launcher) || !cmd.safePaths(m.launcher) || !cmd.outside(m.unit) {
+		cmd.xdgStateHome = m.resolveStateHome()
+		if !cmd.systemdSafe(m.launcher) || !cmd.safeTarget(m.launcher, m.unit) {
 			return errInvalid
 		}
 		switch cmd.action {
@@ -199,7 +204,7 @@ func (m manager) install(ctx context.Context, r registration) error {
 	if err != nil {
 		return err
 	}
-	if !m.unchanged(want, original) || !validLauncher(m.launcher) || !r.safePaths(m.launcher) || !r.outside(m.unit) {
+	if !m.unchanged(want, original) || !r.safeTarget(m.launcher, m.unit) {
 		return errUnit
 	}
 	if state[activeState] == systemdActive && state["UnitFileState"] == "enabled" {
@@ -290,12 +295,17 @@ func (m manager) read() (string, os.FileInfo, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxUnitSize+1))
 	text := string(data)
-	args := strings.TrimSuffix(strings.TrimPrefix(text, unitStart+m.launcher+" daemon run "), unitEnd)
-	r, valid := parseRegistration(strings.Fields(args))
-	if err != nil || !valid || !r.systemdSafe(m.launcher) || text != r.text(m.launcher) {
+	if _, valid := parseUnit(text, m.launcher); err != nil || !valid {
 		return "", nil, errUnit
 	}
 	return text, info, nil
+}
+
+func (m manager) resolveStateHome() string {
+	if m.xdgStateHome != "" {
+		return m.xdgStateHome
+	}
+	return os.Getenv(stateHomeEnv)
 }
 
 // Publish only a complete file and never replace an existing entry.
@@ -332,6 +342,50 @@ func makeUnitDir(dir string) bool {
 	return trustedDir(parent) && os.MkdirAll(dir, 0o700) == nil && trustedDir(dir)
 }
 
+func parseUnit(text, launcher string) (registration, bool) {
+	body, ok := strings.CutPrefix(text, unitHeader)
+	if !ok {
+		return registration{}, false
+	}
+	var stateHome string
+	if rest, hasEnv := strings.CutPrefix(body, unitEnvPrefix); hasEnv {
+		value, after, hasNewline := strings.Cut(rest, "\n")
+		if !hasNewline || !validStateHomeSyntax(value) {
+			return registration{}, false
+		}
+		stateHome, body = value, after
+	}
+	execBody, ok := strings.CutPrefix(body, unitExecPrefix+launcher+" daemon run ")
+	if !ok {
+		return registration{}, false
+	}
+	args, ok := strings.CutSuffix(execBody, unitEnd)
+	if !ok {
+		return registration{}, false
+	}
+	r, valid := parseRegistration(strings.Fields(args))
+	if !valid {
+		return registration{}, false
+	}
+	r.xdgStateHome = stateHome
+	if !r.systemdSafe(launcher) || text != r.text(launcher) {
+		return registration{}, false
+	}
+	return r, true
+}
+
+func validStateHomeSyntax(path string) bool {
+	return validPath(path) && pathWord.MatchString(path)
+}
+
+func (r registration) safeStateHome() bool {
+	return r.xdgStateHome == "" || r.outside(filepath.Join(r.xdgStateHome, "memoh", "credentials"))
+}
+
+func (r registration) safeTarget(launcher, unit string) bool {
+	return validLauncher(launcher) && r.safePaths(launcher) && r.outside(unit) && r.safeStateHome()
+}
+
 // ExecStart interprets quoting, variables and specifiers without a shell.
 func (r registration) systemdSafe(launcher string) bool {
 	for _, path := range []string{launcher, r.workdir, r.fileRoot, r.stateDir} {
@@ -339,9 +393,21 @@ func (r registration) systemdSafe(launcher string) bool {
 			return false
 		}
 	}
-	return true
+	return r.xdgStateHome == "" || validStateHomeSyntax(r.xdgStateHome)
 }
 
 func (r registration) text(launcher string) string {
-	return unitStart + launcher + " daemon run " + strings.Join(r.flags(), " ") + unitEnd
+	var b strings.Builder
+	b.WriteString(unitHeader)
+	if r.xdgStateHome != "" {
+		b.WriteString(unitEnvPrefix)
+		b.WriteString(r.xdgStateHome)
+		b.WriteByte('\n')
+	}
+	b.WriteString(unitExecPrefix)
+	b.WriteString(launcher)
+	b.WriteString(" daemon run ")
+	b.WriteString(strings.Join(r.flags(), " "))
+	b.WriteString(unitEnd)
+	return b.String()
 }
