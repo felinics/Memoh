@@ -127,7 +127,8 @@ type ManagedRequest struct {
 	MCPDisabled bool
 	// CanWriteTenant is populated exclusively by ToolService from live member provider-write grants.
 	CanWriteTenant bool
-	// Parent filters `agent list --parent <id>` to direct child subagents of Parent.
+	// Parent selects direct children by conversation UUID or session ID.
+	// Session list also accepts "self" for the authenticated origin.
 	Parent string
 	// Root selects independent root session creation on `agent spawn --root`.
 	Root bool

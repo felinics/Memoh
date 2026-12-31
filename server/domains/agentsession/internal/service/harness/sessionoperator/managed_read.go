@@ -145,7 +145,7 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 	case managedSQL:
 		return store.SessionSQL(ctx, o.svc.pool, o.tenant, o.actor, req.Schema, req.Query)
 	case managedList, managedAgentList:
-		return o.managedDirectory(ctx, req)
+		return o.managedDirectory(ctx, view, req)
 	case managedStatus, managedConfigGet:
 		return o.managedStatus(ctx, view, req)
 	case managedIndex:
@@ -161,12 +161,15 @@ func (o *observer) managedRead(ctx context.Context, view managedAskView, req op.
 	}
 }
 
-func (o *observer) managedDirectory(ctx context.Context, req op.ManagedRequest) ([]byte, error) {
+func (o *observer) managedDirectory(ctx context.Context, origin managedAskView, req op.ManagedRequest) ([]byte, error) {
 	var (
 		parentSessionID *public.SessionID
 		parentKey       string
 	)
-	if req.Parent != "" {
+	if req.Path == managedList && req.Parent == "self" {
+		parentSessionID = &origin.session.ID
+		parentKey = origin.conversation.String()
+	} else if req.Parent != "" {
 		view, err := o.svc.readOwnedManagedSession(ctx, op.ManagedAskCaller{TenantID: o.tenant, ActorID: o.actor}, req.Parent, nil)
 		if err != nil {
 			return nil, err
@@ -320,6 +323,7 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 	if ev, err := eventbuspub.SessionCompleted(sessionID); err == nil {
 		completionEventID = ev.String()
 	}
+	outcome, errorCode := managedTurnResult(state)
 	return json.Marshal(struct {
 		managedHead
 		Now                       time.Time             `json:"now"`
@@ -334,6 +338,8 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 		NextTurnStoppedEventID    string                `json:"next_turn_stopped_event_id,omitzero"`
 		TurnClock                 int64                 `json:"turn_clock"`
 		TurnOpen                  bool                  `json:"turn_open"`
+		Outcome                   string                `json:"outcome,omitzero"`
+		ErrorCode                 string                `json:"error_code,omitzero"`
 		Stage                     op.Stage              `json:"stage"`
 		Phase                     string                `json:"phase,omitzero"`
 		ActiveMessageID           string                `json:"active_message_id,omitzero"`
@@ -356,6 +362,8 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 		NextTurnStoppedEventID:    state.TurnEvents.Next,
 		TurnClock:                 state.TurnClock,
 		TurnOpen:                  state.TurnOpen,
+		Outcome:                   outcome,
+		ErrorCode:                 errorCode,
 		Stage:                     state.Stage,
 		Phase:                     state.Phase,
 		ActiveMessageID:           turnview.CustomerMessageID(state.ActiveMessageID),
@@ -365,6 +373,22 @@ func managedStatusJSON(sessionID public.SessionID, state op.Observation, recorde
 		Config:                    managedSettingsView(state.Settings),
 		ContextWindow:             managedContextWindowView(state.LatestUsage, fallbackWindow),
 	})
+}
+
+func managedTurnResult(state op.Observation) (string, string) {
+	if state.TurnOpen {
+		return "", ""
+	}
+	// Admission can fail before a turn has an outcome. Never relay arbitrary
+	// diagnostics or the customer-facing failure notice to the execution.
+	if state.Outcome == 0 && (state.ErrorCode == "initialization_failed" || state.ErrorCode == "operation_failed") {
+		return "", state.ErrorCode
+	}
+	outcome := managedOutcomeName(state.Outcome)
+	if outcome != "" && state.ErrorCode == turnview.ErrorCode(state.Outcome) {
+		return outcome, state.ErrorCode
+	}
+	return outcome, ""
 }
 
 func managedSettingsView(cfg op.ObservedSettings) *managedSettings {
@@ -771,7 +795,7 @@ func validateManagedPartBounds(req op.ManagedRequest) error {
 		return nil
 	}
 	if req.Path != managedRead || req.Count {
-		return turncontrol.Invalid("from_part", apperr.ViolationNotAllowed, "part bounds are only supported on agent read")
+		return turncontrol.Invalid("from_part", apperr.ViolationNotAllowed, "part bounds are only supported on history reads")
 	}
 	if req.RevertClock == nil {
 		return turncontrol.Invalid("revert_clock", apperr.ViolationRequired, "part bounds require revert_clock")

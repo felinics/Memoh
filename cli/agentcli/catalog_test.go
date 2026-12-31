@@ -26,6 +26,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessions := []string{
+		"session status", "session history", "session config get",
 		"session sql",
 		"session list", "session spawn", "session submit", "session commit", "session rename", "session archive", "session unarchive",
 		"agent list", "agent spawn", "agent read", "agent status", "agent index", "agent usage", "agent sql",
@@ -134,6 +135,14 @@ func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 		{
 			[]string{"agent", "spawn"},
 			"memoh agent spawn (--root [--name NAME] | --name NAME) [--role ROLE] (--message TEXT | --file PATH) [--agent UUID] [--message-id UUID] [--provider ID | --acp-client ID] [--model MODEL] [--acp-config KEY=VALUE]... [--reasoning-effort LEVEL] [--service-tier TIER] [--workspace WORKSPACE_ID] [--workdir DIR]\n",
+		},
+		{
+			[]string{"session", "history"},
+			"memoh session history [UUID|SESSION_ID|self] [--revert-clock N] [--body COMMIT|NEXT_BODY | [--from N [--from-part N]] [--to N [--to-part N]] [--types KIND,...]... [--first N | --last N | --count]]\n",
+		},
+		{
+			[]string{"session", "status"},
+			"memoh session status [UUID|SESSION_ID|self] [(--check-message-id UUID,...)... | --compact-command UUID | --revert-command UUID] [--revert-clock N]\n",
 		},
 		{
 			[]string{"agent", "read"},

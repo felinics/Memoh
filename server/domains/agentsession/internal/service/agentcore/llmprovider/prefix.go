@@ -15,9 +15,9 @@ import (
 	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 )
 
-// Preserve Markdown line breaks in documents, but keep labels on a single line.
 const unknownWorkspaceLabel = "Unknown"
 
+// Preserve Markdown line breaks in documents, but keep labels on a single line.
 var (
 	documentText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	fieldText    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\n", "&#10;", "\r", "&#13;")
@@ -240,7 +240,7 @@ func writeSessionCommandGuidance(b *strings.Builder, sub domain.SubagentContext,
 		b.WriteString("- " + toolcli.AskHintForSession(sub.IsSubagent, dynamicEvents) + "\n")
 	}
 	if canAgent {
-		b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)` (use `--root` only for independent user-facing root sessions). Track children with `memoh agent list --parent <id>`, inspect with `memoh agent status` / `memoh agent read`")
+		b.WriteString("- Delegate work to direct child subagents with `memoh agent spawn --name \"<name>\" (--message TEXT | --file PATH)`. Use `memoh session new --message TEXT` for an independent root session. Track children with `memoh session list --parent self`, inspect with `memoh session status <id>` or `memoh session history <id>`")
 		if canAsk {
 			b.WriteString(", and answer child questions with `memoh ask list` / `memoh ask answer <child>:<ask_id>`")
 		}
@@ -269,7 +269,7 @@ func writeSubagentIdentity(b *strings.Builder, sub domain.SubagentContext, canAs
 		b.WriteString("- If you need clarification or a decision from your parent, use `memoh ask create` (questions route to your direct parent, not the end user).\n")
 	}
 	if canAgent {
-		b.WriteString("- If you are blocked and cannot complete the task, run `memoh agent throw --message \"<reason>\"` to fail explicitly and notify your parent.\n")
+		b.WriteString("- If you are blocked and cannot complete the task, run `memoh session fail --message \"<reason>\"` to fail explicitly and notify your parent.\n")
 		b.WriteString("- Never use `memoh agent submit` or `memoh session submit` to message your parent or any ancestor session.\n")
 	}
 	b.WriteString("</subagent_context>")

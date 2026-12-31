@@ -131,9 +131,6 @@ func (r *Request) resolveSessionAction() {
 		r.Path = agentThrow
 	case sessionStop:
 		r.Path = stop
-		if r.Target == "self" {
-			r.Target = ""
-		}
 	}
 }
 
@@ -154,6 +151,9 @@ func parser(run func(context.Context, *clikit.Invocation) error) *clikit.App {
 		}
 		node.Flags, node.Run = c.flags, run
 		switch {
+		case takesSessionTarget(c.path):
+			node.Args = []clikit.ArgSpec{{Name: "id", Required: c.path == sessionStop}}
+			node.ValidateArgs = validateSessionArgs
 		case c.takesID():
 			node.Args = []clikit.ArgSpec{{Name: "id", Required: true}}
 		case c.takesServer():
@@ -218,15 +218,17 @@ func bind(inv *clikit.Invocation) Request {
 		Events:                    inv.Strings(eventFlag),
 	}
 	req.bindSessionFlags(inv)
-	if req.Path == sessionStop {
-		req.Target = inv.Args[0]
+	req.bindHistoryBounds(inv)
+	if takesSessionTarget(req.Path) {
+		if len(inv.Args) != 0 && inv.Args[0] != self {
+			req.Target = inv.Args[0]
+		}
 		return req
 	}
 	if IsMCPPath(req.Path) {
 		req.bindMCP(inv)
 		return req
 	}
-	req.bindHistoryBounds(inv)
 	req.bindACPClient(inv)
 	req.bindAliases(inv)
 	return req
@@ -263,6 +265,14 @@ func (r *Request) bindACPClient(inv *clikit.Invocation) {
 	case r.Provider == "":
 		r.Provider = acpID
 	}
+}
+
+// An empty shell expansion must not select the caller's session.
+func validateSessionArgs(args []string) error {
+	if len(args) != 0 && args[0] == "" {
+		return errInvalid
+	}
+	return nil
 }
 
 func (r *Request) validControl() bool {
@@ -563,7 +573,7 @@ func (r *Request) validIDs() bool {
 	if !r.validControl() {
 		return false
 	}
-	if !r.validTargetID() || (r.Parent != "" && !validAgentRef(r.Parent)) || (r.MessageID != "" && !validUUID(r.MessageID)) {
+	if !r.validSessionTargets() || (r.MessageID != "" && !validUUID(r.MessageID)) {
 		return false
 	}
 	if (r.Path == scheduleDelete || r.Path == scheduleUpdate) && !validUUID(r.ScheduleID) {
@@ -582,9 +592,10 @@ func (r *Request) validIDs() bool {
 	return true
 }
 
-func (r *Request) validTargetID() bool {
-	if r.Path == sessionStop {
-		return r.Target == "self" || validAgentRef(r.Target)
+func (r *Request) validSessionTargets() bool {
+	ownChildren := r.Path == sessionList && r.Parent == self
+	if r.Parent != "" && !ownChildren && !validAgentRef(r.Parent) {
+		return false
 	}
 	if r.Target == "" {
 		return true
@@ -645,7 +656,7 @@ func (r *Request) validPartBounds() bool {
 	if r.FromPart == nil && r.ToPart == nil {
 		return true
 	}
-	if r.Path != agentRead || r.Count || r.RevertClock == nil {
+	if (r.Path != agentRead && r.Path != sessionHistory) || r.Count || r.RevertClock == nil {
 		return false
 	}
 	if !validPartAnchor(r.From, r.FromPart) || !validPartAnchor(r.To, r.ToPart) {

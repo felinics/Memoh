@@ -23,6 +23,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+	"github.com/felinics/memoh/v2/server/kernel/pagination/paginationtest"
 	"github.com/felinics/memoh/v2/server/kernel/redis/redistest"
 )
 
@@ -164,7 +165,7 @@ func TestManagedAskNeedsTheOriginalDurableCreation(t *testing.T) {
 	svc := New(pool, store.New(), turns, func(context.Context, domain.WakeupRequest) error {
 		wakes++
 		return errors.New("wakeup delivery unknown")
-	}, nil)
+	}, nil).WithCursorSealer(paginationtest.NewSealer())
 	execution := workspace.NewExecutionID()
 	caller := op.ManagedAskCaller{
 		TenantID: uuid.NewV7(), ActorID: uuid.NewV7(),

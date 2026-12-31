@@ -49,6 +49,9 @@ func checkManagedCommandScope(ctx context.Context, t *testing.T, svc *Operator, 
 		{Path: managedConfigGet, CommandID: uuid.NewV7().String()},
 		{Path: managedStatus, CompactCommand: uuid.NewV7().String()},
 		{Path: managedStatus, RevertCommand: uuid.NewV7().String()},
+		{Path: "session config get", CommandID: uuid.NewV7().String(), RevertClock: new(int64(7))},
+		{Path: "session status", CompactCommand: uuid.NewV7().String(), RevertClock: new(int64(7))},
+		{Path: "session status", RevertCommand: uuid.NewV7().String(), RevertClock: new(int64(7))},
 	} {
 		data, readErr := svc.ManagedCommand(ctx, caller, req)
 		if readErr != nil || !bytes.Contains(data, []byte(`"status":"unknown"`)) || bytes.Contains(data, []byte(`"model"`)) {
@@ -95,6 +98,24 @@ func checkManagedCommandScope(ctx context.Context, t *testing.T, svc *Operator, 
 	if err != nil || !bytes.Contains(siblingStatus, []byte(`"model":"sibling-model"`)) {
 		t.Fatalf("same-member sibling status failed: %s, %v", siblingStatus, err)
 	}
+	for path, want := range map[string]string{
+		"session history":    `"text":"sibling hello"`,
+		"session status":     `"model":"sibling-model"`,
+		"session config get": `"model":"sibling-model"`,
+	} {
+		result, readErr := svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: path, Target: siblingID.String()})
+		if readErr != nil || !bytes.Contains(result, []byte(want)) {
+			t.Fatalf("%s on owned session: %s, %v", path, result, readErr)
+		}
+		_, readErr = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: path, Target: foreignID.String()})
+		_ = apperrtest.RequireCode(t, readErr, authctx.CodeForbidden)
+	}
+	children, err := svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "session list", Parent: "self"})
+	if err != nil || bytes.Contains(children, []byte(siblingConv.String())) || bytes.Contains(children, []byte(conversation.String())) {
+		t.Fatalf("listing children returned roots or failed: %s, %v", children, err)
+	}
+	_, err = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "session list", Parent: foreignID.String()})
+	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent read", Target: foreignConv.String()})
 	_ = apperrtest.RequireCode(t, err, authctx.CodeForbidden)
 	_, err = svc.ManagedCommand(ctx, caller, op.ManagedRequest{Path: "agent commit", Target: foreignConv.String(), MessageID: uuid.NewV7().String(), Message: "nope"})

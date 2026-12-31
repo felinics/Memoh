@@ -694,13 +694,30 @@ With all features and permissions, `memoh tool list --json` returns `["acp","age
 The server checks the client feature set and current permissions before running a command and again before returning its result.
 Agent commands require `agentsession:chat:use` and a verified execution in the original conversation, workspace, and history revision.
 
+The default session list shows your unarchived root sessions.
+Use `memoh session list --parent ID` to list direct children with their titles and hierarchy.
+In a managed terminal, use `--parent self` for children of the current session.
+
+Use these commands to inspect a session. History can include message text visible to everyone viewing the terminal.
+
+- `memoh session status [ID]` shows execution state and the history head. It includes known outcomes and public error codes after the turn closes. Queued work hides the previous outcome.
+- `memoh session history [ID]` shows matching history records. Reuse the type filter and revert clock across pages.
+- `memoh session config get [ID]` shows current model settings.
+
+Use `session status` with a command ID to check a compaction or revert.
+Use `session config get` with a command ID to check a model change.
+Use the original command's revision for these lookups.
+
+In a managed terminal, omit the ID or use `self` to inspect the current session.
+You can also pass a conversation UUID or an `asess_` ID for another session you own in this team.
+
 | Command | Scope | Shared result |
 | --- | --- | --- |
 | `memoh agent` | Inspect or control the original conversation or another one owned by the same user in this team, including progress, configuration, and compaction. | Positions, types, identifiers, text, event sources and IDs, metadata, and receipts. |
 | `memoh agent submit` | Submit text or files to an existing conversation. A child cannot submit to its ancestors. | Admission receipt with the message ID. |
 | `memoh agent spawn` | Delegate a task to a direct child of the original conversation. | Admission receipt with the child, parent and root IDs. |
 | `memoh agent spawn --root` | Start an independent root conversation. | Admission receipt with the new conversation and message IDs. |
-| `memoh session list` | The original user's conversations in this team. | IDs, turn clocks, and activity flags, without titles or messages. |
+| `memoh session list` | Your unarchived root conversations by default. | IDs, turn clocks, and activity flags, without titles or messages. |
 | `memoh session submit` | Submit text or files under the same rules as `agent submit`. | Admission receipt with the message ID. |
 | `memoh session sql` | Persisted conversations owned by the original user in this team, including archived ones. | `--schema` describes the public views. Pass one read-only `--query` or a local UTF-8 `--file`. Results may include titles and message previews. |
 | `memoh session spawn` | Start an independent root conversation for the same user with a new `--agent` UUID and first message. The execution stays bound to the original conversation. | Admission receipt with the new conversation and message IDs. No child agent or inherited workspace. |

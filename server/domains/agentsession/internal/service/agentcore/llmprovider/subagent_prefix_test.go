@@ -42,7 +42,11 @@ func TestPrefixRendersSubagentIdentityAndDelegationInstructions(t *testing.T) {
 		"<subagent_context>",
 		"audit-worker",
 		"01950000-0000-7000-8000-000000000001",
-		"memoh agent throw",
+		"run `memoh session fail --message",
+		"Use `memoh session new --message TEXT`",
+		"memoh session list --parent self",
+		"memoh session status <id>",
+		"memoh session history <id>",
 		"memoh ask create",
 		"direct parent agent",
 		"Never use `memoh agent submit`",
@@ -79,7 +83,7 @@ func TestGuidanceGatesCapabilitiesAndDynamicEvents(t *testing.T) {
 	b.Reset()
 	writeACPCLIInstructions(&b, public.WorkspaceCapabilities{CLI: true, CanAsk: false, CanAgent: false}, domain.SubagentContext{IsSubagent: true}, false)
 	out := b.String()
-	for _, forbidden := range []string{"memoh ask create", "memoh agent spawn", "memoh agent throw", "memoh event await"} {
+	for _, forbidden := range []string{"memoh ask create", "memoh agent spawn", "memoh agent throw", "memoh session fail", "memoh session history", "memoh session note", "memoh event await"} {
 		if strings.Contains(out, forbidden) {
 			t.Fatalf("ACP guidance must omit %q without capability:\n%s", forbidden, out)
 		}
@@ -88,7 +92,7 @@ func TestGuidanceGatesCapabilitiesAndDynamicEvents(t *testing.T) {
 	b.Reset()
 	writeSubagentIdentity(&b, domain.SubagentContext{IsSubagent: true}, false, false)
 	idOut := b.String()
-	if strings.Contains(idOut, "memoh ask create") || strings.Contains(idOut, "memoh agent throw") {
+	if strings.Contains(idOut, "memoh ask create") || strings.Contains(idOut, "memoh agent throw") || strings.Contains(idOut, "memoh session fail") {
 		t.Fatalf("subagent identity leaked disallowed commands:\n%s", idOut)
 	}
 
@@ -151,6 +155,18 @@ func TestACPPromptProjectsActionableSubagentEventsWithBoundaries(t *testing.T) {
 	} {
 		if !strings.Contains(doneText, want) {
 			t.Errorf("completed prompt missing %q:\n%s", want, doneText)
+		}
+	}
+}
+
+func TestACPManagedSessionCommands(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	writeACPCLIInstructions(&b, public.WorkspaceCapabilities{CLI: true, CanAgent: true, CanAsk: true}, domain.SubagentContext{}, true)
+	_, instructions, ok := strings.Cut(b.String(), "<built_in_session_runtime_instructions>")
+	for _, command := range []string{"memoh session note --message", "memoh session history", "memoh session new --message", "memoh session list --parent self", "memoh session status <id>"} {
+		if !ok || !strings.Contains(instructions, command) {
+			t.Errorf("missing %q in ACP instructions: %s", command, instructions)
 		}
 	}
 }

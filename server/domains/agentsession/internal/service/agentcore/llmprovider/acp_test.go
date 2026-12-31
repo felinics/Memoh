@@ -156,7 +156,7 @@ func TestACPHandoffPrefixProjectsTrimHistoryAndGuidance(t *testing.T) {
 		{CommitIndex: 4, PartIndex: 0, Payload: domain.UserMessagePayload{Parts: []domain.MessagePart{{Type: domain.MessagePartTypeText, Text: "Now patch it."}}}},
 	}
 	prefix := projectACPHandoffPrefix(snap, rows)
-	for _, want := range []string{"Fix bug", "Investigated auth handler", "Root cause identified.", "memoh agent read"} {
+	for _, want := range []string{"Fix bug", "Investigated auth handler", "Root cause identified.", "memoh session history"} {
 		if !strings.Contains(prefix, want) {
 			t.Fatalf("handoff prefix missing %q:\n%s", want, prefix)
 		}

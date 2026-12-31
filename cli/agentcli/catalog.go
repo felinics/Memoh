@@ -10,6 +10,12 @@ import (
 )
 
 const (
+	sessionList      = "session list"
+	sessionHistory   = "session history"
+	sessionStatus    = "session status"
+	sessionConfigGet = "session config get"
+	sessionSelector  = "UUID|SESSION_ID|self"
+
 	// ProviderTest runs a live probe and can return a completed negative result.
 	ProviderTest = "provider test"
 	// SessionSubmit submits text or a workspace media/file reference to a session.
@@ -128,6 +134,9 @@ const (
 	serverFlag      = "server"
 	toolFlag        = "tool"
 	uuidValue       = "UUID"
+
+	historyUsage = " [--revert-clock N] [--body COMMIT|NEXT_BODY | [--from N [--from-part N]] [--to N [--to-part N]] [--types KIND,...]... [--first N | --last N | --count]]"
+	statusUsage  = " [(--check-message-id UUID,...)... | --compact-command UUID | --revert-command UUID] [--revert-clock N]"
 )
 
 var commands = catalog()
@@ -137,8 +146,10 @@ var customFlagUsage = map[string]string{
 	agentSQL:       " (--query SQL | --file PATH | --schema)",
 	EventAwait:     " ((--event EVENT_ID)... [--timeout SECONDS] | --timeout SECONDS) [--message TEXT]",
 	MCPAdd:         " (--url URL [--bearer BEARER_TOKEN] [--header KEY=VALUE]... | --env WORKSPACE_ID --command CMD [--arg ARG]... [--cwd DIR] [--env-var KEY=VALUE]...) [--description TEXT] [--disabled] [--scope user|tenant]",
-	agentRead:      " [--agent UUID] [--revert-clock N] [--body COMMIT|NEXT_BODY | [--from N [--from-part N]] [--to N [--to-part N]] [--types KIND,...]... [--first N | --last N | --count]]",
-	"agent status": " [--agent UUID] [(--check-message-id UUID,...)... | --compact-command UUID | --revert-command UUID] [--revert-clock N]",
+	agentRead:      " [--agent UUID]" + historyUsage,
+	sessionHistory: historyUsage,
+	"agent status": " [--agent UUID]" + statusUsage,
+	sessionStatus:  statusUsage,
 	"agent index":  " [--agent UUID] [--revert-clock N [--before C:P]] [--limit N]",
 	acpClientUsage: " --provider ID [--cached | --max-age SECONDS]",
 }
@@ -155,7 +166,11 @@ type command struct {
 }
 
 func (c command) takesID() bool {
-	return c.path == scheduleUpdate || c.path == scheduleDelete || c.path == sessionStop
+	return c.path == scheduleUpdate || c.path == scheduleDelete
+}
+
+func takesSessionTarget(path string) bool {
+	return path == sessionStop || path == sessionHistory || path == sessionStatus || path == sessionConfigGet
 }
 
 func (c command) takesServer() bool {
@@ -230,14 +245,18 @@ func catalog() []command {
 	revision, from, to := clikit.FlagSpec{Name: revertFlag, Type: clikit.FlagInt64, ValueName: "N"},
 		clikit.FlagSpec{Name: "from", Type: clikit.FlagInt64, ValueName: "N"},
 		clikit.FlagSpec{Name: "to", Type: clikit.FlagInt64, ValueName: "N"}
-	fromPart := clikit.FlagSpec{Name: fromPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
-	toPart := clikit.FlagSpec{Name: toPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
 	enabled := clikit.FlagSpec{Name: "enabled", Type: clikit.FlagExplicitBool, ValueName: "true|false"}
 	description := clikit.FlagSpec{Name: descriptionFlag, ValueName: "TEXT"}
 	timeout := clikit.FlagSpec{Name: timeoutFlag, Type: clikit.FlagInt64, ValueName: secondsValue, Description: "Positive seconds; required without --event"}
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
+	historyFlags := sessionHistoryFlags(revision, from, to)
+	statusFlags := sessionStatusFlags(revision)
+	configFlags := []clikit.FlagSpec{{Name: "command-id", ValueName: uuidValue}, revision}
 	return slices.Concat([]command{
-		{"session list", session, []clikit.FlagSpec{limit, page}},
+		{sessionList, session, []clikit.FlagSpec{{Name: parentFlag, ValueName: sessionSelector}, limit, page}},
+		{sessionStatus, session, statusFlags},
+		{sessionHistory, session, historyFlags},
+		{sessionConfigGet, session, configFlags},
 		{SessionSQL, session, sqlFlagSpecs(file)},
 		{sessionNew, session, []clikit.FlagSpec{message, file, id, provider, acpClient, model}},
 		{sessionNote, session, []clikit.FlagSpec{message, file, id}},
@@ -247,12 +266,12 @@ func catalog() []command {
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
 	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page), []command{
-		{agentRead, session, readFlagSpecs(agent, revision, from, fromPart, to, toPart)},
-		{"agent status", session, []clikit.FlagSpec{agent, {Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."}, {Name: "compact-command", ValueName: uuidValue}, {Name: "revert-command", ValueName: uuidValue}, revision}},
+		{agentRead, session, append([]clikit.FlagSpec{agent}, historyFlags...)},
+		{"agent status", session, append([]clikit.FlagSpec{agent}, statusFlags...)},
 		{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
 		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
 		{agentSQL, session, sqlFlagSpecs(file)},
-		{"agent config get", session, []clikit.FlagSpec{agent, {Name: "command-id", ValueName: uuidValue}, revision}},
+		{"agent config get", session, append([]clikit.FlagSpec{agent}, configFlags...)},
 		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
 		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
 		{commit, session, []clikit.FlagSpec{agent, id, clock, message, file}},
@@ -270,14 +289,25 @@ func sqlFlagSpecs(file clikit.FlagSpec) []clikit.FlagSpec {
 	return []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}
 }
 
-func readFlagSpecs(agent, revision, from, fromPart, to, toPart clikit.FlagSpec) []clikit.FlagSpec {
+func sessionHistoryFlags(revision, from, to clikit.FlagSpec) []clikit.FlagSpec {
+	fromPart := clikit.FlagSpec{Name: fromPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
+	toPart := clikit.FlagSpec{Name: toPartFlag, Type: clikit.FlagInt32, ValueName: "N"}
 	return []clikit.FlagSpec{
-		agent, revision, from, fromPart, to, toPart,
+		revision, from, fromPart, to, toPart,
 		{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
 		{Name: firstFlag, Type: clikit.FlagInt32, ValueName: "N"},
 		{Name: lastFlag, Type: clikit.FlagInt32, ValueName: "N"},
 		{Name: bodyFlag, ValueName: "COMMIT|NEXT_BODY"},
 		{Name: "count", Type: clikit.FlagBool},
+	}
+}
+
+func sessionStatusFlags(revision clikit.FlagSpec) []clikit.FlagSpec {
+	return []clikit.FlagSpec{
+		{Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."},
+		{Name: "compact-command", ValueName: uuidValue},
+		{Name: "revert-command", ValueName: uuidValue},
+		revision,
 	}
 }
 
@@ -419,7 +449,9 @@ func Help(args []string, access Access) string {
 			out.WriteString("memoh " + c.path)
 			switch {
 			case c.path == sessionStop:
-				out.WriteString(" UUID|SESSION_ID|self")
+				out.WriteString(" " + sessionSelector)
+			case takesSessionTarget(c.path):
+				out.WriteString(" [" + sessionSelector + "]")
 			case c.takesID():
 				out.WriteString(" ID")
 			case c.takesServer():

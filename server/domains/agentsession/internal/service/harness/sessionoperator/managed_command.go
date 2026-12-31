@@ -77,6 +77,7 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 	if !managedToolCredential(ctx, caller, req.Path) {
 		return nil, managedAskDenied()
 	}
+	req.Path = managedQueryPath(req.Path)
 	// A receipt selector pins the original command, not the live execution.
 	live := req
 	if usesControlRevision(req) {
@@ -95,6 +96,20 @@ func (s *Operator) ManagedCommand(ctx context.Context, caller op.ManagedAskCalle
 		return nil, err
 	}
 	return s.dispatchManaged(ctx, caller, origin, view, req)
+}
+
+// Resolve session queries before choosing the revision and authorized target.
+func managedQueryPath(name string) string {
+	switch name {
+	case "session status":
+		return managedStatus
+	case "session history":
+		return managedRead
+	case "session config get":
+		return managedConfigGet
+	default:
+		return name
+	}
 }
 
 func usesControlRevision(req op.ManagedRequest) bool {
