@@ -51,6 +51,7 @@ type Deps struct {
 	TenantSvc       *tenant.Service
 	FactorSvc       *factor.Service
 	Sessions        *shared.SessionHelper
+	NativeRevoker   *shared.NativeRevocationCoordinator
 	Security        *shared.SecurityRecorder
 	Mailer          *shared.OutboundMailer
 	Rates           *shared.RateGuard
@@ -79,6 +80,7 @@ type Service struct {
 	tenantSvc           *tenant.Service
 	factorSvc           *factor.Service
 	sessions            *shared.SessionHelper
+	nativeRevoker       *shared.NativeRevocationCoordinator
 	security            *shared.SecurityRecorder
 	mailer              *shared.OutboundMailer
 	rates               *shared.RateGuard
@@ -107,6 +109,10 @@ func New(d Deps) *Service {
 	if genHandle == nil {
 		genHandle = domain.GenerateUserHandle
 	}
+	nativeRevoker := d.NativeRevoker
+	if nativeRevoker == nil && d.Store != nil {
+		nativeRevoker = shared.NewNativeRevocationCoordinator(d.Store, nil, nil, logger)
+	}
 	return &Service{
 		tx:              d.Tx,
 		globalRead:      d.GlobalRead,
@@ -122,6 +128,7 @@ func New(d Deps) *Service {
 		tenantSvc:       d.TenantSvc,
 		factorSvc:       d.FactorSvc,
 		sessions:        d.Sessions,
+		nativeRevoker:   nativeRevoker,
 		security:        d.Security,
 		mailer:          d.Mailer,
 		rates:           d.Rates,

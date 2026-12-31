@@ -52,6 +52,8 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 	const wsCoreVersion = 20261225204635
 	const wsEnrollmentVersion = 20261229090000
 	const wsScriptsVersion = 20261229120000
+	const wsNativeBindingVersion = 20261231093040
+	const wsNativeBindingValidateVersion = 20261231093041
 	var sources []string
 	var corePath, enrollmentPath, scriptsPath string
 	for _, src := range provider.ListSources() {
@@ -68,10 +70,13 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 6 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") || !strings.HasSuffix(corePath, "_workspace_core.sql") ||
+	if len(sources) != 8 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+		!strings.HasSuffix(sources[6], "_workspace_native_session_binding.sql") ||
+		!strings.HasSuffix(sources[7], "_workspace_native_session_binding_validate.sql") ||
+		!strings.HasSuffix(corePath, "_workspace_core.sql") ||
 		!strings.HasSuffix(enrollmentPath, "_workspace_enrollments.sql") ||
 		!strings.HasSuffix(scriptsPath, "_workspace_scripts.sql") {
-		t.Fatalf("expected workspace core, enrollment, scripts and ownership migrations, got %v", sources)
+		t.Fatalf("expected workspace core, enrollment, scripts, ownership, and native binding migrations, got %v", sources)
 	}
 
 	tenantTables := []string{
@@ -106,6 +111,12 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		{20261229180000, sources[3], true},
 		{20261229180001, sources[4], true},
 		{20261229180002, sources[5], true},
+		{wsNativeBindingVersion, sources[6], true},
+		{wsNativeBindingValidateVersion, sources[7], true},
+		{wsNativeBindingValidateVersion, sources[7], false},
+		{wsNativeBindingVersion, sources[6], false},
+		{wsNativeBindingVersion, sources[6], true},
+		{wsNativeBindingValidateVersion, sources[7], true},
 	} {
 		result, applyErr := provider.ApplyVersion(ctx, step.version, step.up)
 		mustSucceed(t, applyErr)
@@ -127,7 +138,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			if !scriptsAbsent {
 				t.Fatal("ws_workspace_scripts still exists after scripts Down")
 			}
-		case step.version == 20261229180002 && step.up:
+		case step.version == wsNativeBindingValidateVersion && step.up:
 			assertWorkspaceSchema(t, catalog, tenantTables)
 		}
 	}
@@ -662,19 +673,137 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 		return nil
 	}))
 
-	// Neither role_worker nor role_admin_rw has any privilege on remaining workspace tables.
+	// Native-session bindings store NULL token_sha256, obey mutual exclusion, and allow at most
+	// one active binding per native_session_id; role_admin_rw can revoke only within tenant RLS
+	// while token_sha256 remains physically inaccessible.
+	nativeSessionA := uuid.NewV7()
+	nativeCredA := domain.NewCredentialID()
+	mustSucceed(t, pools.App.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		inserted, insErr := s.InsertNativeBindingCredential(txCtx, tx, domain.WorkspaceCredential{
+			ID: nativeCredA, TenantID: tenantA, WorkspaceID: wsA,
+			TokenPrefix: "native_session", Environment: "live", CreatedBy: memberA, CreatedAt: now,
+		}, nativeSessionA)
+		if insErr != nil {
+			return insErr
+		}
+		if !inserted.IsNativeBinding() || *inserted.NativeSessionID != nativeSessionA {
+			t.Fatalf("InsertNativeBindingCredential = %+v, want native_session_id=%s", inserted, nativeSessionA)
+		}
+		var digestIsNull bool
+		if scanErr := raw.UnwrapTx(tx).QueryRow(txCtx, `SELECT token_sha256 IS NULL FROM public.ws_workspace_credentials WHERE id = $1`, nativeCredA.UUID()).Scan(&digestIsNull); scanErr != nil {
+			return scanErr
+		}
+		if !digestIsNull {
+			t.Fatal("expected native binding token_sha256 IS NULL")
+		}
+		bySession, byErr := s.GetActiveCredentialByNativeSession(txCtx, tx, tenantA, nativeSessionA)
+		if byErr != nil || bySession.ID != nativeCredA {
+			t.Fatalf("GetActiveCredentialByNativeSession = (%+v, %v), want %s", bySession, byErr, nativeCredA)
+		}
+		return nil
+	}))
+
+	// role_admin_rw sees zero rows without tenant scope, cannot read token_sha256 or ws_workspaces.name,
+	// cannot cross tenants, and can revoke tenantA's native binding inside tenantA RLS scope.
+	for _, tbl := range []string{"ws_workspaces", "ws_workspace_credentials"} {
+		var count int
+		mustSucceed(t, raw.UnwrapGlobalReader(pools.AdminRW).QueryRow(ctx, `SELECT count(id) FROM public.`+tbl).Scan(&count))
+		if count != 0 {
+			t.Fatalf("bare role_admin_rw saw %d rows in public.%s, want 0", count, tbl)
+		}
+	}
+	var adminRWHasTokenDigest bool
+	mustSucceed(t, sqlDB.QueryRowContext(ctx,
+		`SELECT has_column_privilege('role_admin_rw', 'public.ws_workspace_credentials', 'token_sha256', 'SELECT')`,
+	).Scan(&adminRWHasTokenDigest))
+	if adminRWHasTokenDigest {
+		t.Fatal("role_admin_rw unexpectedly holds SELECT privilege on public.ws_workspace_credentials.token_sha256")
+	}
+	requirePGInsufficientPrivilege(
+		t,
+		pools.AdminRW.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+			var digest []byte
+			return raw.UnwrapTx(tx).QueryRow(txCtx, `SELECT token_sha256 FROM public.ws_workspace_credentials LIMIT 1`).Scan(&digest)
+		}),
+		"role_admin_rw reading ws_workspace_credentials.token_sha256",
+	)
+	requirePGInsufficientPrivilege(
+		t,
+		pools.AdminRW.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+			var name string
+			return raw.UnwrapTx(tx).QueryRow(txCtx, `SELECT name FROM public.ws_workspaces LIMIT 1`).Scan(&name)
+		}),
+		"role_admin_rw reading ws_workspaces.name",
+	)
+	requirePGInsufficientPrivilege(
+		t,
+		pools.AdminRW.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+			_, execErr := raw.UnwrapTx(tx).Exec(txCtx, `UPDATE public.ws_workspace_credentials SET token_prefix = 'tamper' WHERE id = $1`, nativeCredA.UUID())
+			return execErr
+		}),
+		"role_admin_rw updating ws_workspace_credentials.token_prefix",
+	)
+	mustSucceed(t, pools.AdminRW.WithinTenantTx(ctx, tenantB, nil, func(txCtx context.Context, tx db.Tx) error {
+		revoked, changed, revErr := s.RevokeActiveCredentialByNativeSession(txCtx, tx, tenantA, nativeSessionA, now.Add(time.Second))
+		if revErr != nil || changed || !revoked.ID.IsZero() {
+			t.Fatalf("role_admin_rw in tenantB unexpectedly revoked tenantA native binding: (%+v, %t, %v)", revoked, changed, revErr)
+		}
+		return nil
+	}))
+	mustSucceed(t, pools.AdminRW.WithinTenantTx(ctx, tenantA, nil, func(txCtx context.Context, tx db.Tx) error {
+		revoked, changed, revErr := s.RevokeActiveCredentialByNativeSession(txCtx, tx, tenantA, nativeSessionA, now.Add(time.Second))
+		if revErr != nil || !changed || revoked.ID != nativeCredA || revoked.RevokedAt == nil {
+			t.Fatalf("role_admin_rw RevokeActiveCredentialByNativeSession = (%+v, %t, %v), want revoked %s", revoked, changed, revErr, nativeCredA)
+		}
+		return nil
+	}))
+
+	// role_worker has zero privileges on all workspace tables; role_admin_rw has zero privileges
+	// on workspace tables other than its minimal tenant-scoped revocation columns on ws_workspaces
+	// and ws_workspace_credentials.
 	allTables := slices.Concat(tenantTables, []string{"ws_installation"})
-	for _, role := range []string{dbtest.RoleAdminRW, dbtest.RoleWorker} {
-		for _, tbl := range allTables {
-			var allowed bool
-			mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
-				has_any_column_privilege($1::name, $2, 'SELECT') OR
-				has_any_column_privilege($1::name, $2, 'INSERT') OR
-				has_any_column_privilege($1::name, $2, 'UPDATE') OR
-				has_table_privilege($1::name, $2, 'DELETE')`, role, "public."+tbl).Scan(&allowed))
-			if allowed {
-				t.Fatalf("%s unexpectedly holds privileges on public.%s", role, tbl)
-			}
+	for _, tbl := range allTables {
+		var allowed bool
+		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
+			has_any_column_privilege('role_worker', $1, 'SELECT') OR
+			has_any_column_privilege('role_worker', $1, 'INSERT') OR
+			has_any_column_privilege('role_worker', $1, 'UPDATE') OR
+			has_table_privilege('role_worker', $1, 'DELETE')`, "public."+tbl).Scan(&allowed))
+		if allowed {
+			t.Fatalf("role_worker unexpectedly holds privileges on public.%s", tbl)
+		}
+	}
+	for _, tbl := range []string{"ws_daemon_instances", "ws_workspace_enrollments", "ws_workspace_runtime", "ws_workspace_scripts", "ws_installation"} {
+		var allowed bool
+		mustSucceed(t, sqlDB.QueryRowContext(ctx, `SELECT
+			has_any_column_privilege('role_admin_rw', $1, 'SELECT') OR
+			has_any_column_privilege('role_admin_rw', $1, 'INSERT') OR
+			has_any_column_privilege('role_admin_rw', $1, 'UPDATE') OR
+			has_table_privilege('role_admin_rw', $1, 'DELETE')`, "public."+tbl).Scan(&allowed))
+		if allowed {
+			t.Fatalf("role_admin_rw unexpectedly holds privileges on public.%s", tbl)
+		}
+	}
+	for _, check := range []struct {
+		label string
+		sql   string
+	}{
+		{
+			label: "role_admin_rw ws_workspaces write/delete denied",
+			sql: `SELECT has_any_column_privilege('role_admin_rw', 'public.ws_workspaces', 'INSERT') OR
+				has_any_column_privilege('role_admin_rw', 'public.ws_workspaces', 'UPDATE') OR
+				has_table_privilege('role_admin_rw', 'public.ws_workspaces', 'DELETE')`,
+		},
+		{
+			label: "role_admin_rw ws_workspace_credentials insert/delete denied",
+			sql: `SELECT has_any_column_privilege('role_admin_rw', 'public.ws_workspace_credentials', 'INSERT') OR
+				has_table_privilege('role_admin_rw', 'public.ws_workspace_credentials', 'DELETE')`,
+		},
+	} {
+		var unexpected bool
+		mustSucceed(t, sqlDB.QueryRowContext(ctx, check.sql).Scan(&unexpected))
+		if unexpected {
+			t.Fatalf("%s: unexpectedly granted", check.label)
 		}
 	}
 
@@ -689,6 +818,7 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			{`SELECT count(*) FROM public.ws_workspace_runtime`, 2},
 			{`SELECT count(*) FROM public.ws_daemon_instances`, 3},
 			{`SELECT count(id) FROM public.ws_workspace_credentials`, 2},
+			{`SELECT count(native_session_id) FROM public.ws_workspace_credentials`, 1},
 			{`SELECT count(id) FROM public.ws_workspace_enrollments`, 2},
 			{`SELECT count(*) FROM public.ws_workspace_scripts`, 1},
 			{`SELECT count(*) FROM public.ws_installation`, 1},
@@ -810,6 +940,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"pk_ws_workspace_scripts",
 		"uq_ws_daemon_instances_boot",
 		"uq_ws_workspace_credentials_active",
+		"uq_ws_workspace_credentials_active_native_session",
 		"uq_ws_workspace_credentials_token",
 		"uq_ws_workspace_enrollments_token",
 		"uq_ws_workspaces_tenant_id",
@@ -867,6 +998,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		AND c.contype IN ('c', 'f')`, tables).Scan(&constraints, &enforced))
 	wantConstraints := []string{
 		"chk_ws_workspace_credentials_id",
+		"chk_ws_workspace_credentials_kind",
 		"chk_ws_workspace_enrollments_actor",
 		"chk_ws_workspace_enrollments_id", "chk_ws_workspace_enrollments_owner_scope",
 		"chk_ws_workspace_enrollments_redemption",
@@ -909,6 +1041,8 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_daemon_instances_tenant_isolation",
 		"ws_installation_read",
 		"ws_workspace_credentials_admin_read",
+		"ws_workspace_credentials_admin_rw_read",
+		"ws_workspace_credentials_admin_rw_update",
 		"ws_workspace_credentials_insert",
 		"ws_workspace_credentials_read",
 		"ws_workspace_credentials_system_read",
@@ -926,6 +1060,7 @@ func assertWorkspaceSchema(t *testing.T, conn *pgx.Conn, tenantTables []string) 
 		"ws_workspace_scripts_system_read",
 		"ws_workspace_scripts_tenant_isolation",
 		"ws_workspaces_admin_read",
+		"ws_workspaces_admin_rw_read",
 		"ws_workspaces_system_read",
 		"ws_workspaces_tenant_isolation",
 	}

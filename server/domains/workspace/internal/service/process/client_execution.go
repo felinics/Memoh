@@ -263,7 +263,7 @@ func (s *Service) checkClientWorkspaceAndSource(ctx context.Context, execution *
 		if err != nil {
 			return err
 		}
-		sourceErr := s.Store.LockSource(c, tx, record.TenantID, record.ID, credential)
+		sourceErr := s.LockSource(c, tx, record.TenantID, record.ID, credential)
 		if hasCode(sourceErr, public.CodeCredentialRevoked) {
 			return shared.Forbidden()
 		}

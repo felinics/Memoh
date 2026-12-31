@@ -25,7 +25,11 @@ const (
 
 // ErrReplacementDeclined is returned when the user declines, presses Enter,
 // sends EOF, interrupts, or cancels confirmation.
-var ErrReplacementDeclined = errors.New("replacement cancelled")
+var (
+	ErrReplacementDeclined   = errors.New("replacement cancelled")
+	errNoControllingTerminal = errors.New("no interactive controlling terminal")
+	errConfirmationOverflow  = errors.New("response too long")
+)
 
 type replacementExistingKind string
 
@@ -188,7 +192,12 @@ func containsConfirmationSecret(s string) bool {
 		return true
 	}
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "mc_pat_") || strings.Contains(lower, "mc_tk_")
+	return strings.Contains(lower, "mc_pat_") ||
+		strings.Contains(lower, "mc_tk_") ||
+		strings.Contains(lower, "mc_ng_") ||
+		strings.Contains(lower, "mc_nta_") ||
+		strings.Contains(lower, "mc_ntc_") ||
+		strings.Contains(lower, "mc_ntl_")
 }
 
 func isUnsafeTerminalRune(r rune) bool {

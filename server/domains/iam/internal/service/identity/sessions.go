@@ -9,6 +9,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/pagination"
@@ -109,17 +110,28 @@ func (s *Service) revokeSessions(ctx context.Context, userID public.UserID, id u
 	if s.store == nil {
 		return shared.NotConfigured("session repository")
 	}
-	return s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+	var (
+		revoked     []store.RevokedSessionInfo
+		postCommits []iamspi.PostCommitFunc
+	)
+	err := s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		revoked, postCommits = nil, nil
 		at := s.clock.Now()
-		action, skipAudit, revErr := s.revokeSessionScope(txCtx, tx, userID, id, others, logout, at)
+		action, skipAudit, revInfo, cbs, revErr := s.revokeSessionScope(txCtx, tx, userID, id, others, logout, at)
 		if revErr != nil || skipAudit {
 			return revErr
 		}
+		revoked, postCommits = revInfo, cbs
 		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 			ID: uuid.NewV7(), OccurredAt: at, ActorType: shared.SecurityActorCustomer, ActorID: new(userID.UUID()),
 			Action: action, TargetType: shared.AuditTargetSession, TargetID: public.FormatSessionID(id), Outcome: shared.SecurityOutcomeSuccess,
 		})
 	})
+	if err != nil {
+		return err
+	}
+	s.nativeRevoker.RunPostCommit(ctx, revoked, postCommits)
+	return nil
 }
 
 func (s *Service) revokeSessionScope(
@@ -129,41 +141,65 @@ func (s *Service) revokeSessionScope(
 	id uuid.UUID,
 	others, logout bool,
 	at time.Time,
-) (string, bool, error) {
+) (string, bool, []store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
 	if others {
-		if err := s.revokeOtherSessionsTx(ctx, tx, userID, id, at); err != nil {
-			return "", false, err
+		revoked, postCommits, err := s.revokeOtherSessionsTx(ctx, tx, userID, id, at)
+		if err != nil {
+			return "", false, nil, nil, err
 		}
-		return shared.AuditSessionRevokeOthers, false, nil
+		return shared.AuditSessionRevokeOthers, false, revoked, postCommits, nil
 	}
-	_, err := s.store.RevokeSession(ctx, tx, userID, id, at)
-	if logout && shared.HasCode(err, public.CodeSessionNotFound) {
-		return "", true, nil
+	// Acquire iam_users lock before iam_sessions to preserve canonical global lock order.
+	if _, lockErr := s.store.LockCustomer(ctx, tx, userID); lockErr != nil {
+		if logout && shared.HasCode(lockErr, public.CodeUserNotFound) {
+			return "", true, nil, nil, nil
+		}
+		if shared.HasCode(lockErr, public.CodeUserNotFound) {
+			return "", false, nil, nil, apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "session not found")
+		}
+		return "", false, nil, nil, lockErr
 	}
+	revInfo, found, postCommits, err := s.nativeRevoker.RevokeSingleSessionTx(ctx, tx, userID, id, at)
 	if err != nil {
-		return "", false, err
+		return "", false, nil, nil, err
+	}
+	if !found {
+		if logout {
+			return "", true, nil, nil, nil
+		}
+		return "", false, nil, nil, apperr.New(apperr.KindNotFound, public.CodeSessionNotFound, "session not found")
 	}
 	action := shared.AuditSessionRevoke
 	if logout {
 		action = shared.AuditSessionLogout
 	}
-	return action, false, nil
+	return action, false, []store.RevokedSessionInfo{revInfo}, postCommits, nil
 }
 
 // revokeOtherSessionsTx locks the customer row before any session row to preserve the canonical
 // iam_users -> iam_sessions lock order and reject concurrent suspension or caller logout.
-func (s *Service) revokeOtherSessionsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, currentID uuid.UUID, at time.Time) error {
+func (s *Service) revokeOtherSessionsTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	userID public.UserID,
+	currentID uuid.UUID,
+	at time.Time,
+) ([]store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
 	if _, err := s.sessions.ActiveUserForWrite(ctx, tx, userID); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if err := s.sessions.VerifyCallerSessionTx(ctx, tx, userID, currentID, true); err != nil {
-		return err
+		return nil, nil, err
 	}
-	if _, err := s.store.RevokeOtherSessions(ctx, tx, userID, currentID, at); err != nil {
-		return err
+	revoked, postCommits, err := s.nativeRevoker.RevokeOtherSessionsTx(ctx, tx, userID, currentID, at)
+	if err != nil {
+		return nil, nil, err
 	}
 	if s.store == nil {
-		return nil
+		return revoked, postCommits, nil
 	}
-	return s.store.BumpUserCredentialsRevokedAt(ctx, tx, userID, at)
+	if err := s.store.BumpUserCredentialsRevokedAt(ctx, tx, userID, at); err != nil {
+		return nil, nil, err
+	}
+	return revoked, postCommits, nil
 }

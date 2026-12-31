@@ -100,9 +100,21 @@ func (s *Service) ResetPasswordByEmail(ctx context.Context, email, newPassword s
 	if err != nil {
 		return err
 	}
-	return s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		return s.resetPasswordByEmailTx(txCtx, tx, normalizedEmail, newHash)
+	var (
+		revoked     []store.RevokedSessionInfo
+		postCommits []iamspi.PostCommitFunc
+	)
+	err = s.sessions.WithinGlobal(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		revoked, postCommits = nil, nil
+		var txErr error
+		revoked, postCommits, txErr = s.resetPasswordByEmailTx(txCtx, tx, normalizedEmail, newHash)
+		return txErr
 	})
+	if err != nil {
+		return err
+	}
+	s.nativeRevoker.RunPostCommit(ctx, revoked, postCommits)
+	return nil
 }
 
 func (s *Service) registerWithPassword(ctx context.Context, in public.RegisterWithPasswordInput) (public.LoginResult, error) {
@@ -516,7 +528,12 @@ func (s *Service) commitPasswordChange(
 	expectedHash, newHash string,
 	hasExisting, verifyCurrentPass bool,
 ) error {
-	return s.sessions.AuthenticatedFactorTx(ctx, in.Actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+	var (
+		revoked     []store.RevokedSessionInfo
+		postCommits []iamspi.PostCommitFunc
+	)
+	err := s.sessions.AuthenticatedFactorTx(ctx, in.Actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		revoked, postCommits = nil, nil
 		now := s.clock.Now()
 		if err := s.reverifyChangePasswordAuthTx(txCtx, tx, user.ID, session, expectedHash, verifyCurrentPass, now); err != nil {
 			return err
@@ -525,7 +542,9 @@ func (s *Service) commitPasswordChange(
 			return upErr
 		}
 		if in.RevokeOtherSessions {
-			if _, revErr := s.store.RevokeOtherSessions(txCtx, tx, user.ID, session.ID, now); revErr != nil {
+			var revErr error
+			revoked, postCommits, revErr = s.nativeRevoker.RevokeOtherSessionsTx(txCtx, tx, user.ID, session.ID, now)
+			if revErr != nil {
 				return revErr
 			}
 		}
@@ -553,6 +572,11 @@ func (s *Service) commitPasswordChange(
 		)
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	s.nativeRevoker.RunPostCommit(ctx, revoked, postCommits)
+	return nil
 }
 
 func (s *Service) reverifyChangePasswordAuthTx(
@@ -586,27 +610,28 @@ func (s *Service) reverifyChangePasswordAuthTx(
 	return nil
 }
 
-func (s *Service) resetPasswordByEmailTx(txCtx context.Context, tx db.GlobalTx, normalizedEmail, newHash string) error {
+func (s *Service) resetPasswordByEmailTx(txCtx context.Context, tx db.GlobalTx, normalizedEmail, newHash string) ([]store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
 	known, user, findErr := s.sessions.FindUser(txCtx, tx, normalizedEmail)
 	if findErr != nil {
-		return findErr
+		return nil, nil, findErr
 	}
 	if !known {
-		return apperr.New(apperr.KindNotFound, public.CodeUserNotFound, "user not found")
+		return nil, nil, apperr.New(apperr.KindNotFound, public.CodeUserNotFound, "user not found")
 	}
 	locked, lockErr := s.sessions.ActiveUserForWrite(txCtx, tx, user.ID)
 	if lockErr != nil {
-		return lockErr
+		return nil, nil, lockErr
 	}
 	now := s.clock.Now()
 	if upErr := s.store.UpsertUserPassword(txCtx, tx, locked.ID, newHash, now); upErr != nil {
-		return upErr
+		return nil, nil, upErr
 	}
-	if _, revErr := s.store.RevokeOtherSessions(txCtx, tx, locked.ID, uuid.Nil(), now); revErr != nil {
-		return revErr
+	revoked, postCommits, revErr := s.nativeRevoker.RevokeOtherSessionsTx(txCtx, tx, locked.ID, uuid.Nil(), now)
+	if revErr != nil {
+		return nil, nil, revErr
 	}
 	if bumpErr := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, locked.ID, now); bumpErr != nil {
-		return bumpErr
+		return nil, nil, bumpErr
 	}
 	if auditErr := s.security.EmitSecurityAlert(txCtx, tx, locked, domain.AuthSecurityEvent{
 		OccurredAt: now,
@@ -616,10 +641,10 @@ func (s *Service) resetPasswordByEmailTx(txCtx context.Context, tx db.GlobalTx, 
 		TargetID:   locked.ID.String(),
 		Outcome:    shared.SecurityOutcomeSuccess,
 	}, public.SecurityAlertPasswordReset, "", ""); auditErr != nil {
-		return auditErr
+		return nil, nil, auditErr
 	}
 	s.logger.InfoContext(txCtx, "iam customer password reset by operator",
 		slog.String("user_id", locked.ID.String()),
 	)
-	return nil
+	return revoked, postCommits, nil
 }

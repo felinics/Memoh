@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	gucTenantKeyDigest   = "app.api_key_sha256"
-	gucInviteTokenSHA256 = "app.invite_token_sha256"
-	gucIAMErasureEmail   = "app.iam_erasure_email"
-	constraintUserHandle = "uq_iam_users_handle"
+	gucTenantKeyDigest    = "app.api_key_sha256"
+	gucInviteTokenSHA256  = "app.invite_token_sha256"
+	gucNativeTicketDigest = "app.native_ticket_sha256" // #nosec G101 -- PostgreSQL session GUC name, not a secret.
+	gucIAMErasureEmail    = "app.iam_erasure_email"
+	constraintUserHandle  = "uq_iam_users_handle"
 )
 
 // Store adapts sqlcgen.Queries to pure IAM domain models and safe apperr values.

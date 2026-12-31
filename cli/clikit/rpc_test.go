@@ -1,10 +1,15 @@
 package clikit_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,8 +19,37 @@ import (
 
 type originTransport func(*http.Request) (*http.Response, error)
 
+type stubTokenProvider struct {
+	mu       sync.Mutex
+	rejected []string
+	leases   []clikit.AccessLease
+	errAt    int
+	err      error
+	calls    int
+}
+
 func (f originTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func (p *stubTokenProvider) Token(_ context.Context, rejectedLeaseID string) (clikit.AccessLease, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if rejectedLeaseID != "" {
+		p.rejected = append(p.rejected, rejectedLeaseID)
+	}
+	if p.err != nil && p.calls == p.errAt {
+		return clikit.AccessLease{}, p.err
+	}
+	idx := min(p.calls-1, len(p.leases)-1)
+	return p.leases[idx], nil
+}
+
+func (p *stubTokenProvider) snapshot() (int, []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls, slices.Clone(p.rejected)
 }
 
 func TestRPCBindsCredentialsToIDNAHost(t *testing.T) {
@@ -293,5 +327,198 @@ func TestRPCValidatesBaseWithAndWithoutHTTPClient(t *testing.T) {
 				t.Fatal("invalid base URL accepted or exposed")
 			}
 		}
+	}
+}
+
+func TestRPCAccessTokenProviderRetryPolicy(t *testing.T) {
+	t.Parallel()
+
+	readOnlyMethod := func(proc string) bool {
+		return strings.HasSuffix(proc, "/GetItem") || strings.HasSuffix(proc, "/ListItems")
+	}
+
+	t.Run("read_only_401_refreshes_once_with_rejected_lease_and_replays_body", func(t *testing.T) {
+		t.Parallel()
+		var attempts atomic.Int32
+		var seenAuth, seenBodies []string
+		var mu sync.Mutex
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := attempts.Add(1)
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+			seenBodies = append(seenBodies, string(raw))
+			mu.Unlock()
+			if n == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("X-Request-ID", "req-after-retry")
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(srv.Close)
+
+		prov := &stubTokenProvider{
+			leases: []clikit.AccessLease{
+				{AccessToken: "tok_1", LeaseID: "lease_1"},
+				{AccessToken: "tok_2", LeaseID: "lease_2"},
+			},
+		}
+		rpc, err := clikit.NewRPC(clikit.ClientConfig{
+			BaseURL:        srv.URL + "/api",
+			TokenProvider:  prov,
+			MethodReadOnly: readOnlyMethod,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Use io.NopCloser so req.GetBody is nil, exercising body buffering replay.
+		req, err := http.NewRequestWithContext(
+			t.Context(),
+			http.MethodPost,
+			srv.URL+"/api/memoh.demo.v1.DemoService/GetItem",
+			io.NopCloser(strings.NewReader(`{"id":"1"}`)),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := rpc.HTTPClient().Do(req)
+		if err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || attempts.Load() != 2 {
+			t.Fatalf("status=%d attempts=%d, want 200 and 2", resp.StatusCode, attempts.Load())
+		}
+		calls, rejected := prov.snapshot()
+		if calls != 2 || !slices.Equal(rejected, []string{"lease_1"}) {
+			t.Fatalf("provider calls=%d rejected=%v, want 2 and [lease_1]", calls, rejected)
+		}
+		if !slices.Equal(seenAuth, []string{"Bearer tok_1", "Bearer tok_2"}) {
+			t.Fatalf("seenAuth=%v", seenAuth)
+		}
+		if !slices.Equal(seenBodies, []string{`{"id":"1"}`, `{"id":"1"}`}) {
+			t.Fatalf("seenBodies=%v", seenBodies)
+		}
+		if rpc.LastResponse().RequestID != "req-after-retry" || rpc.LastResponse().Status != http.StatusOK {
+			t.Fatalf("unexpected LastResponse: %+v", rpc.LastResponse())
+		}
+	})
+
+	t.Run("read_only_persistent_401_retries_at_most_once", func(t *testing.T) {
+		t.Parallel()
+		var attempts atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			attempts.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		t.Cleanup(srv.Close)
+
+		prov := &stubTokenProvider{
+			leases: []clikit.AccessLease{
+				{AccessToken: "tok_1", LeaseID: "lease_1"},
+				{AccessToken: "tok_2", LeaseID: "lease_2"},
+				{AccessToken: "tok_3", LeaseID: "lease_3"},
+			},
+		}
+		rpc, err := clikit.NewRPC(clikit.ClientConfig{
+			BaseURL:        srv.URL,
+			TokenProvider:  prov,
+			MethodReadOnly: readOnlyMethod,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/memoh.demo.v1.DemoService/ListItems", bytes.NewReader([]byte(`{}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := rpc.HTTPClient().Do(req)
+		if err != nil {
+			t.Fatalf("Do: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized || attempts.Load() != 2 {
+			t.Fatalf("status=%d attempts=%d, want 401 and 2", resp.StatusCode, attempts.Load())
+		}
+		calls, rejected := prov.snapshot()
+		if calls != 2 || !slices.Equal(rejected, []string{"lease_1"}) {
+			t.Fatalf("provider calls=%d rejected=%v, want 2 and [lease_1]", calls, rejected)
+		}
+	})
+
+	noRetryCases := []struct {
+		name       string
+		path       string
+		body       string
+		statusCode int
+		readOnly   *bool
+	}{
+		{
+			name:       "write_401_never_retries_and_never_refreshes",
+			path:       "/memoh.demo.v1.DemoService/SubmitControl",
+			body:       `{"x":1}`,
+			statusCode: http.StatusUnauthorized,
+		},
+		{
+			name:       "read_only_403_never_retries_and_never_refreshes",
+			path:       "/memoh.demo.v1.DemoService/GetItem",
+			body:       `{}`,
+			statusCode: http.StatusForbidden,
+		},
+		{
+			name:       "context_WithReadOnly_false_suppresses_retry",
+			path:       "/memoh.demo.v1.DemoService/GetItem",
+			body:       `{}`,
+			statusCode: http.StatusUnauthorized,
+			readOnly:   new(false),
+		},
+	}
+	for _, tc := range noRetryCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempts.Add(1)
+				w.WriteHeader(tc.statusCode)
+			}))
+			t.Cleanup(srv.Close)
+
+			prov := &stubTokenProvider{
+				leases: []clikit.AccessLease{
+					{AccessToken: "tok_1", LeaseID: "lease_1"},
+					{AccessToken: "tok_2", LeaseID: "lease_2"},
+				},
+			}
+			rpc, err := clikit.NewRPC(clikit.ClientConfig{
+				BaseURL:        srv.URL,
+				TokenProvider:  prov,
+				MethodReadOnly: readOnlyMethod,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			if tc.readOnly != nil {
+				ctx = clikit.WithReadOnly(ctx, *tc.readOnly)
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+tc.path, bytes.NewReader([]byte(tc.body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := rpc.HTTPClient().Do(req)
+			if err != nil {
+				t.Fatalf("Do: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.statusCode || attempts.Load() != 1 {
+				t.Fatalf("status=%d attempts=%d, want %d and 1", resp.StatusCode, attempts.Load(), tc.statusCode)
+			}
+			calls, rejected := prov.snapshot()
+			if calls != 1 || len(rejected) != 0 {
+				t.Fatalf("unexpected token refresh: calls=%d rejected=%v", calls, rejected)
+			}
+		})
 	}
 }

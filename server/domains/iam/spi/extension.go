@@ -10,6 +10,13 @@ type Extension struct {
 	// MemberRemovalHooks registers same-transaction cleanup hooks invoked in order inside
 	// RemoveMemberTx while holding the tenant row lock.
 	MemberRemovalHooks []MemberRemovalHook
+	// NativeSessionRevocationHooks registers same-transaction callbacks invoked in order when IAM
+	// revokes one or more native sessions so peer domains can revoke exact native link bindings in
+	// the same transaction and return post-commit WSS close/revocation notifications.
+	NativeSessionRevocationHooks []NativeSessionRevocationHook
+	// NativeLinkCredentialChecker optionally verifies workspace credential ownership inside
+	// IssueNativeTicket(LINK) transactions without introducing cross-domain SQL.
+	NativeLinkCredentialChecker NativeLinkCredentialChecker
 	// IdentityProviders registers additional or custom external OAuth/OIDC identity providers.
 	IdentityProviders []IdentityProvider
 	// PermissionContributors contributes additional tenant, account, role, and lifeline RBAC rules.
@@ -26,9 +33,9 @@ type Extension struct {
 }
 
 // MergeExtensions combines multiple IAM extensions in order.
-// Middleware lists, member removal hooks, identity providers, and permission contributors are concatenated
-// (skipping nil entries), while the last non-nil Mailer, SignupAdmission, and non-empty
-// RestrictedSignupRedirectPath win.
+// Middleware lists, member removal hooks, native session revocation hooks, identity providers, and
+// permission contributors are concatenated (skipping nil entries), while the last non-nil Mailer,
+// SignupAdmission, and non-empty RestrictedSignupRedirectPath win.
 func MergeExtensions(exts ...Extension) Extension {
 	var out Extension
 	for _, ext := range exts {
@@ -37,6 +44,14 @@ func MergeExtensions(exts ...Extension) Extension {
 			if h != nil {
 				out.MemberRemovalHooks = append(out.MemberRemovalHooks, h)
 			}
+		}
+		for _, h := range ext.NativeSessionRevocationHooks {
+			if h != nil {
+				out.NativeSessionRevocationHooks = append(out.NativeSessionRevocationHooks, h)
+			}
+		}
+		if ext.NativeLinkCredentialChecker != nil {
+			out.NativeLinkCredentialChecker = ext.NativeLinkCredentialChecker
 		}
 		for _, p := range ext.IdentityProviders {
 			if p != nil {

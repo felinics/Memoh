@@ -22,7 +22,8 @@ func TestWorkspaceHostSurfaces(t *testing.T) {
 	t.Parallel()
 	business := []string{
 		workspacev1connect.ExecutionServiceName, workspacev1connect.MachineCredentialServiceName,
-		workspacev1connect.WorkspacePairingServiceName, workspacev1connect.WorkspaceServiceName,
+		workspacev1connect.WorkspaceNativeBindingServiceName, workspacev1connect.WorkspacePairingServiceName,
+		workspacev1connect.WorkspaceServiceName,
 	}
 	streams := []string{linkv1connect.LinkServiceName, workspacev1connect.ProcessControlServiceName, workspacev1connect.ToolServiceName}
 	for _, tc := range []struct {

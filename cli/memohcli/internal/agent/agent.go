@@ -271,6 +271,9 @@ func throwCommand(rt *runtime.Runtime) *clikit.Command {
 					TurnClock:   st.GetTurnClock(),
 				}
 			}
+			if err = rt.VerifyRevision(ctx, inv); err != nil {
+				return err
+			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
 			if err != nil {
 				return err
@@ -742,6 +745,9 @@ func revertCommand(rt *runtime.Runtime) *clikit.Command {
 				}
 				revertClock = stRes.GetState().GetRevertClock()
 			}
+			if err = rt.VerifyRevision(ctx, inv); err != nil {
+				return err
+			}
 			id := inv.String(flagMessageID)
 			if id == "" {
 				id = uuid.NewV7().String()
@@ -800,6 +806,9 @@ func forkCommand(rt *runtime.Runtime) *clikit.Command {
 			if inv.FlagSet("commit-index") {
 				v := inv.Int64("commit-index")
 				req.TargetCommitIndex = &v
+			}
+			if err = rt.VerifyRevision(ctx, inv); err != nil {
+				return err
 			}
 			res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).ForkConversation(ctx, req)
 			if err != nil {
@@ -905,6 +914,9 @@ func stopTurn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, 
 			}
 		}
 	}
+	if err = rt.VerifyRevision(ctx, inv); err != nil {
+		return err
+	}
 	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).StopTurn(ctx, req)
 	if err != nil {
 		return err
@@ -955,6 +967,9 @@ func submitControl(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocat
 			return stErr
 		}
 		clock = stRes.GetState().GetTurnClock()
+	}
+	if err = rt.VerifyRevision(ctx, inv); err != nil {
+		return err
 	}
 	req := &agentsessionv1.SubmitControlRequest{
 		ConversationId:    convID,

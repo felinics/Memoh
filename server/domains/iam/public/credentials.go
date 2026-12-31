@@ -49,8 +49,17 @@ const (
 	// CredentialKindPersonalAccessToken selects user-owned personal access tokens.
 	CredentialKindPersonalAccessToken CredentialKind = "PERSONAL_ACCESS_TOKEN"
 
-	tenantKeyTokenPrefix = "mc_tk_"
-	patTokenPrefix       = "mc_pat_"
+	tenantKeyTokenPrefix       = "mc_tk_"
+	patTokenPrefix             = "mc_pat_"
+	nativeRootGrantTokenPrefix = "mc_ng_" // #nosec G101 -- token prefix discriminator, not secret material.
+	// NativeAPITicketTokenPrefix is the structured token prefix family for short-lived API-plane native tickets.
+	NativeAPITicketTokenPrefix = "mc_nta_" // #nosec G101 -- token prefix discriminator, not secret material.
+	// NativeConnectorTicketTokenPrefix is the structured token prefix family for short-lived Connector-plane native tickets.
+	NativeConnectorTicketTokenPrefix = "mc_ntc_" // #nosec G101 -- token prefix discriminator, not secret material.
+	// NativeLinkTicketTokenPrefix is the structured token prefix family for short-lived Link-handshake native tickets.
+	NativeLinkTicketTokenPrefix = "mc_ntl_" // #nosec G101 -- token prefix discriminator, not secret material.
+	// NativeRootGrantTokenPrefix is the structured token prefix family for native daemon root grant credentials.
+	NativeRootGrantTokenPrefix = nativeRootGrantTokenPrefix
 
 	maxMachineTokenLength = 256
 )
@@ -157,6 +166,55 @@ func MachineCredentialKind(token string) authctx.CredentialKind {
 		return authctx.CredentialPAT
 	}
 	return ""
+}
+
+// NativeRootGrantEnvironment validates the CRC32 structure of a native root grant token
+// ("mc_ng_<env>_<random><crc>") and returns its environment segment, or "" if invalid.
+func NativeRootGrantEnvironment(token string) string {
+	if len(token) > maxMachineTokenLength {
+		return ""
+	}
+	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
+	if !ok {
+		return ""
+	}
+	if env, cut := strings.CutPrefix(prefix, nativeRootGrantTokenPrefix); cut && ValidEnvironment(env) {
+		return env
+	}
+	return ""
+}
+
+// IsNativeRootGrantToken reports whether token is a checksummed native root grant credential.
+func IsNativeRootGrantToken(token string) bool {
+	return NativeRootGrantEnvironment(token) != ""
+}
+
+// NativeTicketAudienceFromToken validates the CRC32 structure of a short-lived native session ticket
+// and returns its strict audience (API, CONNECTOR, or LINK) and environment segment.
+func NativeTicketAudienceFromToken(token string) (NativeTicketAudience, string, bool) {
+	if len(token) > maxMachineTokenLength {
+		return "", "", false
+	}
+	prefix, ok := crypto.VerifyStructuredTokenCRC32(token)
+	if !ok {
+		return "", "", false
+	}
+	if env, cut := strings.CutPrefix(prefix, NativeAPITicketTokenPrefix); cut && ValidEnvironment(env) {
+		return NativeTicketAudienceAPI, env, true
+	}
+	if env, cut := strings.CutPrefix(prefix, NativeConnectorTicketTokenPrefix); cut && ValidEnvironment(env) {
+		return NativeTicketAudienceConnector, env, true
+	}
+	if env, cut := strings.CutPrefix(prefix, NativeLinkTicketTokenPrefix); cut && ValidEnvironment(env) {
+		return NativeTicketAudienceLink, env, true
+	}
+	return "", "", false
+}
+
+// IsNativeLinkTicketToken reports whether token is a checksummed LINK-audience short-lived native ticket.
+func IsNativeLinkTicketToken(token string) bool {
+	aud, _, ok := NativeTicketAudienceFromToken(token)
+	return ok && aud == NativeTicketAudienceLink
 }
 
 // IsSessionTokenShape recognizes only opaque browser session tokens.

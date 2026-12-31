@@ -252,6 +252,9 @@ func runClientAdd(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocati
 	if err != nil {
 		return err
 	}
+	if err = rt.VerifyRevision(ctx, inv); err != nil {
+		return err
+	}
 	enabled := !inv.Bool("disabled")
 	created, err := cli.CreateProvider(ctx, &llmrequestsv1.CreateProviderRequest{
 		DisplayName: inv.String(flagName),
@@ -331,6 +334,9 @@ func runClientUpdate(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invoc
 	}
 	req, err := buildClientUpdateRequest(inv, id, curACP)
 	if err != nil {
+		return err
+	}
+	if err = rt.VerifyRevision(ctx, inv); err != nil {
 		return err
 	}
 	updated, err := cli.UpdateProvider(ctx, req)

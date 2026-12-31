@@ -113,6 +113,9 @@ func (c setupCard) printModeNote(out io.Writer) {
 func (c setupCard) printForegroundNotice(out io.Writer) {
 	_, _ = fmt.Fprintf(out, "Registered workspace %s in %s.\n", displayValue(c.name), displayValue(c.dir))
 	_, _ = fmt.Fprintln(out, "Running in foreground mode (auto-start disabled, manual updates). Keep this process managed by your terminal or supervisor.")
+	if !c.team {
+		_, _ = fmt.Fprintln(out, "For personal terminal commands, run 'memoh config login --bind-workspace' in another terminal.")
+	}
 }
 
 // Keep wide characters and combining marks aligned without hiding any of the path.

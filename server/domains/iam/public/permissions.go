@@ -39,6 +39,9 @@ const (
 	PermTenantTransfer authctx.Permission = "iam:tenant:transfer"
 	// PermTenantKeyManage authorizes issuing and revoking tenant API keys.
 	PermTenantKeyManage authctx.Permission = "iam:tenant_key:manage"
+	// PermNativeSessionManage exclusively authorizes native daemon root grants to mint
+	// short-lived tickets, switch active team context, and revoke their own native session.
+	PermNativeSessionManage authctx.Permission = "iam:native_session:manage"
 )
 
 var rolePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)

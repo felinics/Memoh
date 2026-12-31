@@ -4,7 +4,9 @@ package cliapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -38,52 +40,89 @@ type consoleInputRecord struct {
 }
 
 func confirmReplacement(ctx context.Context, s replacementSummary) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
-	}
-	conIn, oldInMode, err := openConsoleHandle("CONIN$", windows.GENERIC_READ|windows.GENERIC_WRITE)
+	accepted, err := promptControllingTerminalYesNo(ctx, formatReplacementPrompt(s))
 	if err != nil {
-		return nonInteractiveConfirmationError()
+		return mapReplacementPromptErrorWindows(err)
+	}
+	if !accepted {
+		return ErrReplacementDeclined
+	}
+	return nil
+}
+
+func hasControllingTerminal() bool {
+	conIn, _, err := openConsoleHandle("CONIN$")
+	if err != nil {
+		return false
+	}
+	_ = windows.CloseHandle(conIn)
+	conOut, _, err := openConsoleHandle("CONOUT$")
+	if err != nil {
+		return false
+	}
+	_ = windows.CloseHandle(conOut)
+	return true
+}
+
+func promptControllingTerminalYesNo(ctx context.Context, prompt string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, context.Canceled
+	}
+	conIn, oldInMode, err := openConsoleHandle("CONIN$")
+	if err != nil {
+		return false, errNoControllingTerminal
 	}
 	defer func() { _ = windows.CloseHandle(conIn) }()
 
-	conOut, _, err := openConsoleHandle("CONOUT$", windows.GENERIC_READ|windows.GENERIC_WRITE)
+	conOut, _, err := openConsoleHandle("CONOUT$")
 	if err != nil {
-		return nonInteractiveConfirmationError()
+		return false, errNoControllingTerminal
 	}
 	defer func() { _ = windows.CloseHandle(conOut) }()
 
 	newInMode := oldInMode &^ windows.ENABLE_ECHO_INPUT
 	if modeErr := windows.SetConsoleMode(conIn, newInMode); modeErr != nil {
-		return nonInteractiveConfirmationError()
+		return false, errNoControllingTerminal
 	}
 	defer func() {
 		_ = writeConsoleText(conOut, "\r\n")
 		_ = windows.SetConsoleMode(conIn, oldInMode)
 	}()
 
-	prompt := strings.ReplaceAll(formatReplacementPrompt(s), "\n", "\r\n")
-	if writeErr := writeConsoleText(conOut, prompt); writeErr != nil {
-		return fmt.Errorf("%w: console write failed", ErrReplacementDeclined)
+	rawPrompt := strings.ReplaceAll(prompt, "\n", "\r\n")
+	if writeErr := writeConsoleText(conOut, rawPrompt); writeErr != nil {
+		return false, errors.New("console write failed")
 	}
 	line, err := readConfirmationLineWindows(ctx, conIn)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !parseConfirmationAnswer(line) {
-		return ErrReplacementDeclined
-	}
-	return nil
+	return parseConfirmationAnswer(line), nil
 }
 
-func openConsoleHandle(name string, access uint32) (windows.Handle, uint32, error) {
+func mapReplacementPromptErrorWindows(err error) error {
+	switch {
+	case errors.Is(err, errNoControllingTerminal):
+		return nonInteractiveConfirmationError()
+	case errors.Is(err, context.Canceled):
+		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+	case errors.Is(err, io.EOF):
+		return fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
+	case errors.Is(err, errConfirmationOverflow):
+		return fmt.Errorf("%w: response too long", ErrReplacementDeclined)
+	default:
+		return fmt.Errorf("%w: %w", ErrReplacementDeclined, err)
+	}
+}
+
+func openConsoleHandle(name string) (windows.Handle, uint32, error) {
 	pathPtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return 0, 0, err
 	}
 	h, err := windows.CreateFile(
 		pathPtr,
-		access,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
 		nil,
 		windows.OPEN_EXISTING,
@@ -129,7 +168,7 @@ func readConfirmationLineWindows(ctx context.Context, conIn windows.Handle) (str
 		}
 		count, err := readConsoleInputRecord(conIn, &rec)
 		if err != nil {
-			return "", fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
+			return "", io.EOF
 		}
 		if count == 0 || rec.eventType != winConsoleKeyEvent || rec.keyDown == 0 || rec.unicodeChar == 0 {
 			continue
@@ -141,7 +180,7 @@ func readConfirmationLineWindows(ctx context.Context, conIn windows.Handle) (str
 		if overflow {
 			clear(buf)
 			drainOverflowConsole(ctx, conIn)
-			return "", fmt.Errorf("%w: response too long", ErrReplacementDeclined)
+			return "", errConfirmationOverflow
 		}
 		if done {
 			return line, nil
@@ -157,9 +196,9 @@ func applyConsoleKey(buf *[]byte, rec consoleInputRecord) (string, bool, bool, e
 	ch := rec.unicodeChar
 	switch ch {
 	case 0x03:
-		return "", false, false, fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+		return "", false, false, context.Canceled
 	case 0x1a:
-		return "", false, false, fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
+		return "", false, false, io.EOF
 	case '\r', '\n':
 		return string(*buf), true, false, nil
 	case '\b':
@@ -186,11 +225,11 @@ func applyConsoleKey(buf *[]byte, rec consoleInputRecord) (string, bool, bool, e
 func waitConsoleInput(ctx context.Context, conIn windows.Handle) error {
 	for {
 		if ctx.Err() != nil {
-			return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+			return context.Canceled
 		}
 		state, err := windows.WaitForSingleObject(conIn, winConsolePollMS)
 		if err != nil {
-			return fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
+			return io.EOF
 		}
 		switch state {
 		case windows.WAIT_OBJECT_0:
@@ -198,7 +237,7 @@ func waitConsoleInput(ctx context.Context, conIn windows.Handle) error {
 		case uint32(windows.WAIT_TIMEOUT):
 			continue
 		default:
-			return fmt.Errorf("%w: console closed before confirmation", ErrReplacementDeclined)
+			return io.EOF
 		}
 	}
 }

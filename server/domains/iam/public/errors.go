@@ -126,4 +126,18 @@ const (
 	CodeAvatarTooLarge = "iam.avatar_too_large"
 	// CodeAvatarNotFound indicates the requested avatar object does not exist or the path is invalid.
 	CodeAvatarNotFound = "iam.avatar_not_found"
+	// CodeNativeSessionRevoked indicates the parent native session has been revoked.
+	CodeNativeSessionRevoked = "iam.native_session_revoked"
+	// CodeNativeSessionExpired indicates the parent native session has expired.
+	CodeNativeSessionExpired = "iam.native_session_expired"
+	// CodeNativeContextGenerationMismatch indicates the caller's expected context_generation does not match the native session's current generation.
+	CodeNativeContextGenerationMismatch = "iam.native_context_generation_mismatch"
+	// CodeNativeLinkNotBound indicates the native session is not currently bound to a workspace link tenant.
+	CodeNativeLinkNotBound = "iam.native_link_not_bound"
+	// CodeNativeLinkCredentialInvalid indicates the requested workspace credential does not match an active binding for the native session.
+	CodeNativeLinkCredentialInvalid = "iam.native_link_credential_invalid" //nolint:gosec // Error code identifier, not a credential.
+	// CodeNativeLoginInvalidVerifier indicates the submitted PKCE verifier does not match the registered login challenge.
+	CodeNativeLoginInvalidVerifier = "iam.native_login_invalid_verifier"
+	// CodeNativeLoginNotPending indicates the native login authorization is no longer pending approval.
+	CodeNativeLoginNotPending = "iam.native_login_not_pending"
 )

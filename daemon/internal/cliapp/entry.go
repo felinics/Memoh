@@ -17,6 +17,7 @@ import (
 	"github.com/felinics/memoh/v2/daemon/internal/clientversion"
 	"github.com/felinics/memoh/v2/daemon/internal/proc"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
+	"github.com/felinics/memoh/v2/daemon/owneripc"
 )
 
 const (
@@ -57,14 +58,25 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 	}
 	ctx, stop := daemonContext()
 	defer stop()
-	appOpts := make([]memohcli.Option, 0, len(opts)+1)
-	appOpts = append(appOpts, memohcli.WithLocalCommands(launcherLocalCommands()...))
+	appOpts := make([]memohcli.Option, 0, len(opts)+2)
+	appOpts = append(appOpts,
+		memohcli.WithLocalCommands(launcherLocalCommands()...),
+		memohcli.WithOwnerProvider(owneripc.NewClient(owneripc.ClientConfig{ServiceDir: defaultOwnerServiceDir()})),
+	)
 	appOpts = append(appOpts, opts...)
 	app := memohcli.NewApp(appOpts...)
 	app.Stdin = os.Stdin
 	app.Stdout = stdout
 	app.Stderr = stderr
 	return app.Run(ctx, args)
+}
+
+func defaultOwnerServiceDir() string {
+	dir, err := defaultServiceDir()
+	if err != nil {
+		return ""
+	}
+	return dir
 }
 
 func launcherLocalCommands() []*clikit.Command {
@@ -83,7 +95,7 @@ func launcherLocalCommands() []*clikit.Command {
 			Name:      setupCommand,
 			Short:     "Register this machine and start its background service",
 			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground] | --resume-replacement WORKSPACE_ID",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nWhen a local registration or saved credential already exists, setup requires interactive terminal confirmation before replacing it and never revokes the old credential on the server.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose new credential is already saved.\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nWhen a local registration or saved credential already exists, setup requires interactive terminal confirmation before replacing it and never revokes the old credential on the server.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose new credential is already saved.\nOn Linux, --foreground runs in the current process without registering a background service; when systemd user services are unavailable, setup uses detached mode (no reboot auto-start, automatic updates enabled unless MEMOH_NO_AUTO_UPDATE=1).\nAfter a personal workspace activates in an interactive terminal, setup offers an optional confirmation prompt to sign in and bind the workspace to your native device session (skipped for --scope tenant, --foreground, --resume-replacement, CI, or MEMOH_NO_INPUT=1).",
 			LocalOnly: true,
 		},
 		{
@@ -176,7 +188,7 @@ func manageStartup(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "memoh: manage startup from your unelevated user account")
 		return clikit.ExitConfig
 	}
-	if err := ensureMachineHome(); err != nil {
+	if err := checkMachineHome(); err != nil {
 		return daemonFailure(stderr, err)
 	}
 	ctx, stop := daemonContext()

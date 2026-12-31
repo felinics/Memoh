@@ -71,6 +71,9 @@ UPDATE public.iam_tenant_invitations SET status = 'REVOKED', updated_at = now() 
 -- name: EraseCustomerDeviceAuthorizations :exec
 DELETE FROM public.iam_device_authorizations WHERE approved_by_user_id = $1;
 
+-- name: EraseCustomerNativeAuthorizations :exec
+DELETE FROM public.iam_native_authorizations WHERE approved_user_id = $1;
+
 -- name: EraseCustomerPasskeys :exec
 DELETE FROM public.iam_passkey_credentials WHERE user_id = $1;
 

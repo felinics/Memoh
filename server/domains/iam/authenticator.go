@@ -2,6 +2,7 @@ package iam
 
 import (
 	"context"
+	"net/http"
 	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/transport"
@@ -28,12 +29,14 @@ type RouteScopedMachineAuthenticator interface {
 
 // PublicAuthConfig configures the customer and machine public-plane HTTP authenticator.
 type PublicAuthConfig struct {
-	SessionCookieName string
-	TenantHeader      string
-	SingleTenant      bool
-	DefaultTenantID   func(context.Context) (uuid.UUID, bool, error)
-	MachineAuths      []MachineAuthenticator
-	ScopedAuths       []RouteScopedMachineAuthenticator
+	SessionCookieName            string
+	TenantHeader                 string
+	SingleTenant                 bool
+	DefaultTenantID              func(context.Context) (uuid.UUID, bool, error)
+	MachineAuths                 []MachineAuthenticator
+	ScopedAuths                  []RouteScopedMachineAuthenticator
+	NativeTicketAudiences        []public.NativeTicketAudience
+	NativeTicketAudienceResolver func(*http.Request) public.NativeTicketAudience
 }
 
 // NewPublicAuthenticator constructs an httpkit.Authenticator restricted to Customer and Machine principals.
@@ -51,11 +54,13 @@ func NewPublicAuthenticator(cfg PublicAuthConfig, resolver public.CredentialReso
 		}
 	}
 	return transport.NewPublicAuthenticator(transport.PublicAuthenticatorConfig{
-		SessionCookieName: cfg.SessionCookieName,
-		TenantHeader:      cfg.TenantHeader,
-		SingleTenant:      cfg.SingleTenant,
-		DefaultTenantID:   cfg.DefaultTenantID,
-		MachineAuths:      machineAuths,
-		ScopedAuths:       scopedAuths,
+		SessionCookieName:            cfg.SessionCookieName,
+		TenantHeader:                 cfg.TenantHeader,
+		SingleTenant:                 cfg.SingleTenant,
+		DefaultTenantID:              cfg.DefaultTenantID,
+		MachineAuths:                 machineAuths,
+		ScopedAuths:                  scopedAuths,
+		NativeTicketAudiences:        cfg.NativeTicketAudiences,
+		NativeTicketAudienceResolver: cfg.NativeTicketAudienceResolver,
 	}, resolver)
 }

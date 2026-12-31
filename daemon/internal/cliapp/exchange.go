@@ -23,6 +23,7 @@ import (
 
 const (
 	maxPairingResponseBytes = 64 << 10
+	http11ALPNProto         = "http/1.1"
 
 	pairingStageRedeemRequest   = "redeem_request"
 	pairingStageRedeemRPC       = "redeem_rpc"
@@ -105,7 +106,7 @@ func exchangeClient(origin string, transport func(string) http.RoundTripper) *ht
 		} else {
 			base.TLSClientConfig = base.TLSClientConfig.Clone()
 		}
-		base.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		base.TLSClientConfig.NextProtos = []string{http11ALPNProto}
 		if strings.HasPrefix(origin, "http://") && service.LocalOrigin(origin) {
 			// Check the resolved IP even when the configured name is localhost.
 			dialer := &net.Dialer{Timeout: requestTimeout, Control: loopbackOnly}

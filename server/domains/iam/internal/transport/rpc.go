@@ -31,11 +31,12 @@ const (
 	defaultOneTapNonceTTL     = time.Duration(shared.DefaultOAuthStateTTLMinutes) * time.Minute
 	defaultAdmissionTicketTTL = 15 * time.Minute
 
-	serviceNameAuth       = "AuthService"
-	serviceNameAccount    = "AccountService"
-	serviceNameTenant     = "TenantService"
-	serviceNameCredential = "CredentialService"
-	serviceNameAuthz      = "AuthzService"
+	serviceNameAuth          = "AuthService"
+	serviceNameAccount       = "AccountService"
+	serviceNameTenant        = "TenantService"
+	serviceNameCredential    = "CredentialService"
+	serviceNameNativeSession = "NativeSessionService"
+	serviceNameAuthz         = "AuthzService"
 )
 
 // AuthIdentityService is the narrow identity sub-service contract used by AuthHandler
@@ -162,6 +163,18 @@ type AuthzService interface {
 	ResolveAccess(ctx context.Context, in credential.ResolveAccessInput) (credential.ResolveAccessResult, error)
 }
 
+// NativeSessionService is the narrow native-session sub-service contract used by NativeSessionHandler.
+type NativeSessionService interface {
+	StartNativeLogin(ctx context.Context, in public.StartNativeLoginInput) (public.StartNativeLoginResult, error)
+	InspectNativeLogin(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) (public.NativeLoginDetails, error)
+	ApproveNativeLogin(ctx context.Context, actor public.SessionActor, rawUserCode string, selectedTenant *public.TenantID, clientIP string) error
+	DenyNativeLogin(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) error
+	PollNativeLogin(ctx context.Context, rawDeviceCode, rawVerifier, clientIP string) (public.PollNativeLoginResult, error)
+	IssueNativeTicket(ctx context.Context, in public.IssueNativeTicketInput) (public.IssuedNativeTicket, error)
+	SwitchNativeTeam(ctx context.Context, in public.SwitchNativeTeamInput) (public.SwitchedNativeTeam, error)
+	RevokeNativeSession(ctx context.Context, userID public.UserID, callerSessionID, requestedSessionID public.SessionID) (bool, error)
+}
+
 // AvatarReader validates avatar routes and serves immutable avatar objects over HTTP.
 type AvatarReader interface {
 	ValidatePath(kind, id, file string) (string, error)
@@ -179,6 +192,7 @@ type Services struct {
 	AccountFederation AccountFederationService
 	Tenant            TenantService
 	Credential        CredentialService
+	NativeSession     NativeSessionService
 	Authz             AuthzService
 	Providers         *iamspi.IdentityProviderRegistry
 	Avatars           AvatarReader
@@ -211,13 +225,14 @@ type Options struct {
 	Now                      func() time.Time
 }
 
-// Handlers holds the 5 symmetric ConnectRPC handlers and HTTP federation route mounts for IAM.
+// Handlers holds the symmetric ConnectRPC handlers and HTTP federation route mounts for IAM.
 type Handlers struct {
-	Auth       *AuthHandler
-	Account    *AccountHandler
-	Tenant     *TenantHandler
-	Credential *CredentialHandler
-	Authz      *AuthzHandler
+	Auth          *AuthHandler
+	Account       *AccountHandler
+	Tenant        *TenantHandler
+	Credential    *CredentialHandler
+	NativeSession *NativeSessionHandler
+	Authz         *AuthzHandler
 
 	oauth     *customerOAuthRoutes
 	avatars   AvatarReader
@@ -225,23 +240,24 @@ type Handlers struct {
 	providers *iamspi.IdentityProviderRegistry
 }
 
-// New constructs all 5 symmetric IAM ConnectRPC handlers and HTTP OAuth/email route bindings.
+// New constructs all symmetric IAM ConnectRPC handlers and HTTP OAuth/email route bindings.
 func New(svcs Services, opts Options) *Handlers {
 	h := &Handlers{
-		Auth:       &AuthHandler{identity: svcs.AuthIdentity, factor: svcs.AuthFactor, federation: svcs.AuthFederation, options: opts},
-		Account:    &AccountHandler{identity: svcs.AccountIdentity, factor: svcs.AccountFactor, federation: svcs.AccountFederation, options: opts},
-		Tenant:     &TenantHandler{svc: svcs.Tenant, options: opts},
-		Credential: &CredentialHandler{svc: svcs.Credential},
-		Authz:      &AuthzHandler{svc: svcs.Authz, lifecycle: svcs.AuthIdentity},
-		oauth:      &customerOAuthRoutes{federation: svcs.AuthFederation, providers: svcs.Providers, options: opts},
-		avatars:    svcs.Avatars,
-		options:    opts,
-		providers:  svcs.Providers,
+		Auth:          &AuthHandler{identity: svcs.AuthIdentity, factor: svcs.AuthFactor, federation: svcs.AuthFederation, options: opts},
+		Account:       &AccountHandler{identity: svcs.AccountIdentity, factor: svcs.AccountFactor, federation: svcs.AccountFederation, options: opts},
+		Tenant:        &TenantHandler{svc: svcs.Tenant, options: opts},
+		Credential:    &CredentialHandler{svc: svcs.Credential},
+		NativeSession: &NativeSessionHandler{svc: svcs.NativeSession, options: opts},
+		Authz:         &AuthzHandler{svc: svcs.Authz, lifecycle: svcs.AuthIdentity},
+		oauth:         &customerOAuthRoutes{federation: svcs.AuthFederation, providers: svcs.Providers, options: opts},
+		avatars:       svcs.Avatars,
+		options:       opts,
+		providers:     svcs.Providers,
 	}
 	return h
 }
 
-// RegisterPublic mounts the 4 customer-plane memoh.iam.v1 ConnectRPC services plus dynamic OAuth, avatar, and email-change HTTP routes.
+// RegisterPublic mounts the 5 customer-plane memoh.iam.v1 ConnectRPC services plus dynamic OAuth, avatar, and email-change HTTP routes.
 func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if reg == nil {
 		return
@@ -264,6 +280,17 @@ func (h *Handlers) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.
 	})
 	reg.MountRouter(router, iamv1.File_memoh_iam_v1_credential_proto.Services().ByName(serviceNameCredential), func(srv *connect.Server) {
 		iamv1connect.RegisterCredentialServiceHandler(srv, h.Credential)
+	})
+	h.RegisterNativeSessionService(reg, router)
+}
+
+// RegisterNativeSessionService mounts memoh.iam.v1.NativeSessionService onto reg and router.
+func (h *Handlers) RegisterNativeSessionService(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	if reg == nil || h == nil || h.NativeSession == nil {
+		return
+	}
+	reg.MountRouter(router, iamv1.File_memoh_iam_v1_native_session_proto.Services().ByName(serviceNameNativeSession), func(srv *connect.Server) {
+		iamv1connect.RegisterNativeSessionServiceHandler(srv, h.NativeSession)
 	})
 }
 

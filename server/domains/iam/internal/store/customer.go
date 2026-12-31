@@ -309,7 +309,7 @@ func toDomainSession(row sqlcgen.CreateSessionRow) public.Session {
 	return public.Session{
 		ID: row.ID, UserID: public.UserIDFromUUID(row.UserID), UserAgentSummary: row.UserAgentSummary, IPMasked: row.IpMasked,
 		CreatedAt: row.CreatedAt, LastSeenAt: row.LastSeenAt, ExpiresAt: row.ExpiresAt, AbsoluteExpiresAt: row.AbsoluteExpiresAt,
-		RevokedAt: row.RevokedAt, AAL: row.Aal, StepUpVerifiedAt: row.StepUpVerifiedAt,
+		RevokedAt: row.RevokedAt, AAL: row.Aal, StepUpVerifiedAt: row.StepUpVerifiedAt, SessionSource: row.SessionSource,
 	}
 }
 

@@ -113,6 +113,15 @@ func (q *Queries) EraseCustomerEmailChanges(ctx context.Context, db DBTX, arg Er
 	return err
 }
 
+const eraseCustomerNativeAuthorizations = `-- name: EraseCustomerNativeAuthorizations :exec
+DELETE FROM public.iam_native_authorizations WHERE approved_user_id = $1
+`
+
+func (q *Queries) EraseCustomerNativeAuthorizations(ctx context.Context, db DBTX, approvedUserID *uuid.UUID) error {
+	_, err := db.Exec(ctx, eraseCustomerNativeAuthorizations, approvedUserID)
+	return err
+}
+
 const eraseCustomerOAuthIdentities = `-- name: EraseCustomerOAuthIdentities :exec
 DELETE FROM public.iam_oauth_identities WHERE user_id = $1
 `

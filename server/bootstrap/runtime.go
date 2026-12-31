@@ -183,12 +183,20 @@ func buildPublicAuthenticator(cfg APIConfig, asm *Assembly) httpkit.Authenticato
 		TenantHeader:      cfg.Edge.TenantHeader,
 		SingleTenant:      cfg.IAM.Tenancy.Mode == iampub.TenancyModeSingle,
 	}
+	var role app.Role
+	if asm != nil {
+		role = asm.role
+	}
+	applyNativeTicketAudiences(role, &authCfg)
 	if asm == nil || asm.IAM == nil {
 		return iam.NewPublicAuthenticator(authCfg, nil)
 	}
 	authCfg.DefaultTenantID = asm.IAM.DefaultTenantID
 	if asm.Workspace != nil {
 		if auth := asm.Workspace.CredentialAuthenticator(); auth != nil {
+			authCfg.MachineAuths = append(authCfg.MachineAuths, auth)
+		}
+		if auth := asm.Workspace.NativeLinkCredentialAuthenticator(); auth != nil {
 			authCfg.MachineAuths = append(authCfg.MachineAuths, auth)
 		}
 		if auth := asm.Workspace.ToolCredentialAuthenticator(); auth != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
@@ -189,11 +190,13 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 		return public.RotatedSession{}, shared.NotConfigured("email change")
 	}
 	var (
-		out    public.RotatedSession
-		denied bool
+		out         public.RotatedSession
+		denied      bool
+		revoked     []store.RevokedSessionInfo
+		postCommits []iamspi.PostCommitFunc
 	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
-		denied = false
+		denied, revoked, postCommits = false, nil, nil
 		row, lockErr := s.store.LockEmailChange(txCtx, tx, user.ID, proof.RequestID)
 		if shared.HasCode(lockErr, public.CodeEmailChangeInvalid) {
 			return domain.EmailChangeInvalid()
@@ -212,7 +215,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 			return s.store.IncrementEmailChangeAttempts(txCtx, tx, row.RequestID)
 		}
 		var cutErr error
-		out, cutErr = s.cutOverEmailChange(txCtx, tx, user, session, changeAgg.Record, now)
+		out, revoked, postCommits, cutErr = s.cutOverEmailChange(txCtx, tx, user, session, changeAgg.Record, now)
 		return cutErr
 	})
 	if err != nil {
@@ -221,6 +224,7 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, actor public.SessionAc
 	if denied {
 		return public.RotatedSession{}, domain.EmailChangeInvalid()
 	}
+	s.nativeRevoker.RunPostCommit(ctx, revoked, postCommits)
 	return out, nil
 }
 
@@ -231,25 +235,26 @@ func (s *Service) cutOverEmailChange(
 	session public.Session,
 	change domain.EmailChangeRecord,
 	now time.Time,
-) (public.RotatedSession, error) {
+) (public.RotatedSession, []store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
 	if err := s.store.CompleteEmailChange(ctx, tx, change, now); err != nil {
-		return public.RotatedSession{}, err
+		return public.RotatedSession{}, nil, nil, err
 	}
-	if _, err := s.store.RevokeOtherSessions(ctx, tx, user.ID, session.ID, now); err != nil {
-		return public.RotatedSession{}, err
+	revoked, postCommits, err := s.nativeRevoker.RevokeOtherSessionsTx(ctx, tx, user.ID, session.ID, now)
+	if err != nil {
+		return public.RotatedSession{}, nil, nil, err
 	}
 	if s.store != nil {
-		if err := s.store.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
-			return public.RotatedSession{}, err
+		if bumpErr := s.store.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); bumpErr != nil {
+			return public.RotatedSession{}, nil, nil, bumpErr
 		}
 	}
 	token, err := crypto.RandomBase62(public.SessionTokenLength)
 	if err != nil {
-		return public.RotatedSession{}, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate session token")
+		return public.RotatedSession{}, nil, nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to generate session token")
 	}
 	digest := crypto.SHA256Sum(token)
 	if _, err := s.store.RotateSessionDigest(ctx, tx, session.ID, digest[:]); err != nil {
-		return public.RotatedSession{}, err
+		return public.RotatedSession{}, nil, nil, err
 	}
 	maskedNew := public.MaskEmail(change.NewEmail)
 	// Deliver the email-changed security alert directly to the superseded old mailbox because
@@ -264,13 +269,13 @@ func (s *Service) cutOverEmailChange(
 		ExpiresAt:      now.Add(s.settings.SecurityAlertTTLOrDefault()),
 	}
 	if err := s.mailer.EnqueueSecurityAlertTx(ctx, tx, "confirm_email_change", oldAlert); err != nil {
-		return public.RotatedSession{}, err
+		return public.RotatedSession{}, nil, nil, err
 	}
 	if err := s.security.EmitFactorAlert(ctx, tx, user, shared.AuditUserEmailChanged, shared.AuditTargetEmailChange, public.FormatEmailChangeID(change.RequestID),
 		public.SecurityAlertEmailChanged, "", maskedNew, now); err != nil {
-		return public.RotatedSession{}, err
+		return public.RotatedSession{}, nil, nil, err
 	}
-	return public.RotatedSession{Token: token, ExpiresAt: session.ExpiresAt}, nil
+	return public.RotatedSession{Token: token, ExpiresAt: session.ExpiresAt}, revoked, postCommits, nil
 }
 
 // AbortPendingEmailChange cancels the authenticated customer's own pending email change requests
@@ -311,47 +316,74 @@ func (s *Service) CancelEmailChange(ctx context.Context, token, clientIP string)
 		return shared.NotConfigured("email change")
 	}
 	digest := crypto.SHA256Sum(token)
-	return s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
-		id, user, findErr := s.store.FindEmailChangeByCancelDigest(txCtx, tx, digest[:])
-		if shared.HasCode(findErr, public.CodeEmailChangeInvalid) {
-			return nil
-		}
-		if findErr != nil {
-			return findErr
-		}
-		if _, lockErr := s.store.LockCustomer(txCtx, tx, user); lockErr != nil {
-			return lockErr
-		}
-		row, err := s.store.LockEmailChange(txCtx, tx, user, id)
-		if shared.HasCode(err, public.CodeEmailChangeInvalid) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		now := s.clock.Now()
-		changeAgg := domain.RehydrateEmailChange(row)
-		canceled, err := changeAgg.Cancel(now)
-		if err != nil || !canceled {
-			return err
-		}
-		if _, err := s.store.CancelEmailChange(txCtx, tx, row, now); err != nil {
-			return err
-		}
-		if err := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, user, now); err != nil {
-			return err
-		}
-		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
-			ID:         uuid.NewV7(),
-			OccurredAt: now,
-			ActorType:  shared.SecurityActorAnonymous,
-			Action:     shared.AuditUserEmailChangeCanceled,
-			TargetType: shared.AuditTargetUser,
-			TargetID:   user.String(),
-			Outcome:    shared.SecurityOutcomeSuccess,
-			IPMasked:   authctx.MaskIP(clientIP),
-		})
+	var (
+		revoked     []store.RevokedSessionInfo
+		postCommits []iamspi.PostCommitFunc
+	)
+	err := s.sessions.WithinFactors(ctx, func(txCtx context.Context, tx db.GlobalTx) error {
+		revoked, postCommits = nil, nil
+		var txErr error
+		revoked, postCommits, txErr = s.cancelEmailChangeTx(txCtx, tx, digest[:], clientIP)
+		return txErr
 	})
+	if err != nil {
+		return err
+	}
+	s.nativeRevoker.RunPostCommit(ctx, revoked, postCommits)
+	return nil
+}
+
+func (s *Service) cancelEmailChangeTx(
+	txCtx context.Context,
+	tx db.GlobalTx,
+	digest []byte,
+	clientIP string,
+) ([]store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
+	id, user, findErr := s.store.FindEmailChangeByCancelDigest(txCtx, tx, digest)
+	if shared.HasCode(findErr, public.CodeEmailChangeInvalid) {
+		return nil, nil, nil
+	}
+	if findErr != nil {
+		return nil, nil, findErr
+	}
+	if _, lockErr := s.store.LockCustomer(txCtx, tx, user); lockErr != nil {
+		return nil, nil, lockErr
+	}
+	row, err := s.store.LockEmailChange(txCtx, tx, user, id)
+	if shared.HasCode(err, public.CodeEmailChangeInvalid) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	now := s.clock.Now()
+	canceled, cancelErr := domain.RehydrateEmailChange(row).Cancel(now)
+	if cancelErr != nil || !canceled {
+		return nil, nil, cancelErr
+	}
+	revoked, postCommits, revErr := s.nativeRevoker.RevokeOtherSessionsTx(txCtx, tx, user, uuid.Nil(), now)
+	if revErr != nil {
+		return nil, nil, revErr
+	}
+	if _, storeErr := s.store.CancelEmailChange(txCtx, tx, row, now); storeErr != nil {
+		return nil, nil, storeErr
+	}
+	if bumpErr := s.store.BumpUserCredentialsRevokedAt(txCtx, tx, user, now); bumpErr != nil {
+		return nil, nil, bumpErr
+	}
+	if auditErr := s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
+		ID:         uuid.NewV7(),
+		OccurredAt: now,
+		ActorType:  shared.SecurityActorAnonymous,
+		Action:     shared.AuditUserEmailChangeCanceled,
+		TargetType: shared.AuditTargetUser,
+		TargetID:   user.String(),
+		Outcome:    shared.SecurityOutcomeSuccess,
+		IPMasked:   authctx.MaskIP(clientIP),
+	}); auditErr != nil {
+		return nil, nil, auditErr
+	}
+	return revoked, postCommits, nil
 }
 
 func (s *Service) emailChangeHMAC(id uuid.UUID, side, email, code string) []byte {

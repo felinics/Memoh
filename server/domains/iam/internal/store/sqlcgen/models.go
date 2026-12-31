@@ -60,6 +60,26 @@ type IamLegalAcceptance struct {
 	SignupMethod     string
 }
 
+type IamNativeAuthorization struct {
+	ID                      uuid.UUID
+	DeviceCodeSha256        []byte
+	UserCodeNormalized      string
+	ClientName              string
+	VerifierChallengeSha256 []byte
+	Status                  string
+	ApprovedUserID          *uuid.UUID
+	ApprovedTenantID        *uuid.UUID
+	PollIntervalSeconds     int32
+	LastPolledAt            *time.Time
+	ApprovedAt              *time.Time
+	ConsumedAt              *time.Time
+	ExpiresAt               time.Time
+	ClientIpMasked          string
+	UserAgentSummary        string
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
 type IamOauthIdentity struct {
 	ID              uuid.UUID
 	UserID          uuid.UUID

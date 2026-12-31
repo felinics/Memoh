@@ -487,6 +487,15 @@ Run the command in your target project directory (or home directory) outside any
 
 Before redeeming the code, `setup` checks your OS account, native binary install path, project directory, credential store, and user service manager. After redemption, it saves the credential, registers the background service, and starts it. **Registered** means the server issued a credential. The dialog shows **Workspace connected** once the workspace is online.
 
+#### Personal device sign-in after setup
+
+For a personal workspace (`--scope user`, the default), `memoh setup` prompts on your controlling terminal to sign in and bind the workspace after startup.
+
+- Confirmation reads from your controlling terminal (`/dev/tty` on Linux and macOS, `CONIN$`/`CONOUT$` on Windows), even when the enrollment code arrives over a pipe.
+- On SSH or headless hosts, no local browser is required. Open the printed verification URL and user code in any browser, verify the device, account, and team ID (`tnt_*`), and approve sign-in.
+- Team workspaces (`--scope tenant`), foreground setups (`--foreground`), and non-interactive runs (`MEMOH_NO_INPUT=1` or no controlling terminal) skip this prompt. Those workspaces continue running with their saved machine credentials.
+- An online workspace does not mean your personal account is signed in. If you decline, cancel, or skip the prompt, the workspace stays online. Run `memoh config login` and `memoh workspace bind-session` later to sign in and bind it.
+
 Setup uses your current directory unless you specify `--workdir`. You can run the installation command from your home directory.
 File access is always enabled for newly enrolled clients; server-side authorization controls who can use file operations. File tools can access ordinary project files and cannot access protected credentials, client installation files, or private daemon state.
 Do not select a filesystem root, the client installation directory, or a private state directory.

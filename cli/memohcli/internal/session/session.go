@@ -303,6 +303,9 @@ func runSpawn(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) 
 	if err = verifyACPProvider(ctx, rpc.Conn(), input); err != nil {
 		return err
 	}
+	if err = rt.VerifyRevision(ctx, inv); err != nil {
+		return err
+	}
 	res, err := agentsessionv1connect.NewAgentChatServiceClient(rpc.Conn()).SubmitControl(ctx, &agentsessionv1.SubmitControlRequest{
 		ConversationId:    convID,
 		MessageId:         msgID,

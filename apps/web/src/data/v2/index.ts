@@ -1,6 +1,6 @@
 import {
   AccountService, AgentChatService, AgentObservationService, AgentStreamService, AuthService,
-  LlmProviderService, ProcessControlService, SiteService, TenantService,
+  LlmProviderService, NativeSessionService, ProcessControlService, SiteService, TenantService,
   WorkspacePairingService, WorkspaceService, apiErrorInterceptor,
   createClient, createConnectTransport, createErrorTrackingInterceptor, parseApiError,
 } from '@memoh/api-sdk'
@@ -88,6 +88,7 @@ const transport = createV2Transport()
 
 export const siteClient = createClient(SiteService, transport)
 export const authClient = createClient(AuthService, transport)
+export const nativeSessionClient = createClient(NativeSessionService, transport)
 export const accountClient = createClient(AccountService, transport)
 export const tenantClient = createClient(TenantService, transport)
 export const chatClient = createClient(AgentChatService, transport)

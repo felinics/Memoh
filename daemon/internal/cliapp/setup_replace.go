@@ -92,6 +92,9 @@ type replacementContext struct {
 	oldVersion       vault.Version
 	hasOldVersion    bool
 	alreadyPublished bool
+	isResume         bool
+	tenantID         string
+	ownerScope       workspacev1.WorkspaceOwnerScope
 	card             setupCard
 }
 
@@ -230,6 +233,16 @@ func (i *installation) readReplacement() (setupReplacementRecord, bool, error) {
 	return readReplacementFromRoot(i.root)
 }
 
+// stagedCleanupComplete reports true only when no staged replacement record
+// (including OldCleanupPending) exists in the service directory.
+func (i *installation) stagedCleanupComplete() bool {
+	if i == nil || i.root == nil {
+		return false
+	}
+	_, exists, err := i.readReplacement()
+	return err == nil && !exists
+}
+
 func (i *installation) writeReplacement(rec setupReplacementRecord) error {
 	rec.Schema = setupReplacementSchema
 	if !i.valid() || !rec.valid() {
@@ -297,13 +310,13 @@ func (i *installation) takeForegroundOnFirstOnline() func() {
 	return fn
 }
 
-func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) error {
+func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (setupMachineOutcome, error) {
 	if p.resumeReplacement != "" {
 		return i.resumeReplacementSetup(ctx, p.resumeReplacement, stdin, out, diagnostics)
 	}
 	insp, targetReg, plan, card, err := i.inspectForSetup(ctx, p)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	if !insp.needsReplace {
 		return i.runFreshSetup(ctx, plan, targetReg, p, card, stdin, out, diagnostics)
@@ -319,34 +332,34 @@ func (i *installation) runFreshSetup(
 	card setupCard,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) error {
+) (setupMachineOutcome, error) {
 	card.warn(diagnostics)
 	mode := hostingModeSystemd
 	var err error
 	if i.hosting.nonSystemd {
 		mode, err = i.selectSetupHostingMode(ctx, plan, p.foreground)
 		if err != nil {
-			return err
+			return setupMachineOutcome{}, err
 		}
 	} else if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
-		return clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
+		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
 	}
 	if err = i.check(ctx); err != nil {
-		return clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
+		return setupMachineOutcome{}, clikit.ConfigWithHint("credential store unavailable", credentialUnavailableHint())
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
 	if readErr != nil || parseErr != nil {
-		return &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+		return setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return setupMachineOutcome{}, ctx.Err()
 	}
 	if !i.valid() {
-		return clikit.Configf("registration lock lost before enrollment")
+		return setupMachineOutcome{}, clikit.Configf("registration lock lost before enrollment")
 	}
 	if err = checkNoActiveUpdate(i.root); err != nil {
-		return clikit.ConfigWithHint(err.Error(), codeUnusedUpdateHint)
+		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedUpdateHint)
 	}
 	return i.enroll(ctx, mode, plan, r, p, code, card, out, diagnostics)
 }
@@ -756,21 +769,21 @@ func (i *installation) executeReplacementSetup(
 	card setupCard,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) error {
+) (setupMachineOutcome, error) {
 	summary := buildReplacementSummary(insp, scopeString(p.scope), targetReg.Server, targetReg.Connector, targetReg.Workdir, insp.requestedHosting)
 	if err := i.confirmState(ctx, summary); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	if err := i.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
 	if readErr != nil || parseErr != nil {
-		return &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+		return setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
 	if err := i.verifyNoSetupDrift(ctx, insp, p.foreground); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	return i.redeemAndStageReplacement(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
 }
@@ -862,7 +875,7 @@ func (i *installation) redeemAndStageReplacement(
 	code enrollmentCode,
 	card setupCard,
 	out, diagnostics io.Writer,
-) error {
+) (setupMachineOutcome, error) {
 	staged := setupReplacementRecord{
 		Schema:             setupReplacementSchema,
 		Previous:           buildPreviousRecord(insp.prevReg, insp.hasReg, insp.hasOldVersion),
@@ -873,15 +886,15 @@ func (i *installation) redeemAndStageReplacement(
 		RequestedHosting:   insp.requestedHosting,
 	}
 	if err := i.writeReplacement(staged); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	receipt, err := code.redeem(ctx, newPairingClient(targetReg.Server, newTransport), p.name, p.scope)
 	if err != nil {
-		return i.handleReplacementRedeemError(insp, targetReg, err)
+		return setupMachineOutcome{}, i.handleReplacementRedeemError(insp, targetReg, err)
 	}
 	newTarget, err := i.validateAndSaveReplacementCredential(ctx, insp, &staged, targetReg, p.scope, receipt)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	newReg := targetReg
 	newReg.Workspace = receipt.GetWorkspaceId()
@@ -901,6 +914,8 @@ func (i *installation) redeemAndStageReplacement(
 		oldTarget:     insp.oldTarget,
 		oldVersion:    insp.oldVersion,
 		hasOldVersion: insp.hasOldVersion,
+		tenantID:      strings.TrimSpace(receipt.GetTenantId()),
+		ownerScope:    receipt.GetOwnerScope(),
 		card:          card,
 	}
 	return i.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
@@ -1069,34 +1084,58 @@ func (i *installation) handoffAndActivateReplacement(
 	ctx context.Context,
 	rc replacementContext,
 	out, diagnostics io.Writer,
-) error {
+) (setupMachineOutcome, error) {
 	if !i.valid() {
-		return i.resumeReplacementError("registration lock lost before handoff", rc.staged.NewWorkspaceID)
+		return setupMachineOutcome{}, i.resumeReplacementError("registration lock lost before handoff", rc.staged.NewWorkspaceID)
 	}
 	if err := checkNoActiveUpdate(i.root); err != nil {
-		return i.resumeReplacementError(err.Error(), rc.staged.NewWorkspaceID)
+		return setupMachineOutcome{}, i.resumeReplacementError(err.Error(), rc.staged.NewWorkspaceID)
 	}
 	releaseWOld, err := i.handoffOldInstance(ctx, rc)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	defer releaseWOld()
 
 	if !rc.alreadyPublished {
 		if err = i.publishNewRegistration(ctx, rc, releaseWOld); err != nil {
-			return err
+			return setupMachineOutcome{}, err
 		}
 	}
 	if i.hosting.nonSystemd && rc.requestedMode == hostingModeForeground {
-		return i.activateForegroundReplacement(ctx, rc, releaseWOld, out, diagnostics)
+		if fgErr := i.activateForegroundReplacement(ctx, rc, releaseWOld, out, diagnostics); fgErr != nil {
+			return setupMachineOutcome{}, fgErr
+		}
+		return setupMachineOutcome{
+			server:               rc.newReg.Server,
+			connector:            rc.newReg.Connector,
+			workspaceID:          rc.newReg.Workspace,
+			tenantID:             rc.tenantID,
+			ownerScope:           rc.ownerScope,
+			wasReplacement:       true,
+			wasResumeReplacement: rc.isResume,
+			wasForeground:        true,
+		}, nil
 	}
 	online, err := i.activateBackgroundReplacement(ctx, rc)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	rc.card.online = online
 	i.finalizeReplacementCleanup(ctx, rc, out, diagnostics)
-	return nil
+	return setupMachineOutcome{
+		server:                rc.newReg.Server,
+		connector:             rc.newReg.Connector,
+		workspaceID:           rc.newReg.Workspace,
+		tenantID:              rc.tenantID,
+		ownerScope:            rc.ownerScope,
+		machineOnline:         rc.card.online,
+		wasReplacement:        true,
+		wasResumeReplacement:  rc.isResume,
+		wasForeground:         false,
+		stagedCleanupComplete: i.stagedCleanupComplete(),
+		serviceDir:            i.root.Name(),
+	}, nil
 }
 
 func (i *installation) handoffOldInstance(ctx context.Context, rc replacementContext) (func(), error) {
@@ -1227,6 +1266,17 @@ func (i *installation) publishNewRegistration(ctx context.Context, rc replacemen
 			restored = i.tryRestoreOldService(ctx, rc)
 		}
 		return i.publishFailureError("could not durably write the new registration", rc.staged.NewWorkspaceID, restored, false)
+	}
+	if rc.hasOldReg {
+		if freezeErr := freezeOwnerContextForTargetChange(
+			i.root.Name(),
+			rc.oldReg.Server,
+			rc.oldReg.Connector,
+			rc.newReg.Server,
+			rc.newReg.Connector,
+		); freezeErr != nil {
+			return i.resumeReplacementError("could not freeze previous owner link binding for new target", rc.staged.NewWorkspaceID)
+		}
 	}
 	return nil
 }
@@ -1467,36 +1517,36 @@ func (i *installation) resumeReplacementSetup(
 	workspaceID string,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) error {
+) (setupMachineOutcome, error) {
 	if isPipeStdin(stdin) {
-		return clikit.Usagef("cannot pass an enrollment code on stdin with --resume-replacement")
+		return setupMachineOutcome{}, clikit.Usagef("cannot pass an enrollment code on stdin with --resume-replacement")
 	}
 	if !i.valid() {
-		return clikit.Configf("unsafe registration lock")
+		return setupMachineOutcome{}, clikit.Configf("unsafe registration lock")
 	}
 	if err := checkNoActiveUpdate(i.root); err != nil {
-		return clikit.ConfigWithHint(err.Error(), "Resolve the pending update before resuming replacement.")
+		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), "Resolve the pending update before resuming replacement.")
 	}
 	staged, newTarget, newReg, plan, reqMode, card, err := i.loadResumeCandidate(ctx, workspaceID)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	insp, alreadyPublished, err := i.inspectForResume(ctx, staged, newReg, reqMode)
 	if err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	summary := buildReplacementSummary(insp, staged.RequestedScope, staged.RequestedServer, staged.RequestedConnector, staged.RequestedWorkdir, staged.RequestedHosting)
 	if err = i.confirmState(ctx, summary); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	if err = i.preflightReplacement(ctx, reqMode, insp.priorSnap, plan); err != nil {
-		return err
+		return setupMachineOutcome{}, err
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+		return setupMachineOutcome{}, fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
 	}
 	if !i.valid() || checkNoActiveUpdate(i.root) != nil {
-		return clikit.Configf("local registration or update state changed after confirmation")
+		return setupMachineOutcome{}, clikit.Configf("local registration or update state changed after confirmation")
 	}
 	rc := buildResumeContext(staged, newReg, newTarget, plan, reqMode, insp, alreadyPublished, card)
 	return i.handoffAndActivateReplacement(ctx, rc, out, diagnostics)
@@ -1639,6 +1689,7 @@ func buildResumeContext(
 		oldVersion:       insp.oldVersion,
 		hasOldVersion:    insp.hasOldVersion,
 		alreadyPublished: alreadyPublished,
+		isResume:         true,
 		card:             card,
 	}
 }

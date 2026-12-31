@@ -53,7 +53,7 @@ func isMountableMCPServerName(name string) bool {
 }
 
 func newClient(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) (agentsessionv1connect.McpServiceClient, error) {
-	rpc, err := rt.RPC(ctx, inv, true)
+	rpc, err := rt.ConnectorRPC(ctx, inv)
 	if err != nil {
 		return nil, err
 	}

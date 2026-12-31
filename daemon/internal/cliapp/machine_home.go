@@ -10,6 +10,8 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 )
 
+var checkMachineHome = ensureMachineHome
+
 type machineHomeEnv struct {
 	goos      string
 	uid       int

@@ -494,6 +494,7 @@ func buildCoreDomainModules(
 	})
 	iamMod := buildIAMModule(cfgs.iam, deps, infra, iamAvatarStorage, publisher, flagEval, localeMatcher, cursorSealer, notifMod, sessionMod, workspaceMod, overlay)
 	liveIAM.mod = iamMod
+	wireNativeSessionModules(iamMod, workspaceMod)
 	return notifMod, workspaceMod, sessionMod, iamMod, overlay, closeStores, nil
 }
 
@@ -785,6 +786,7 @@ func buildIAMModule(
 
 	iamExt := overlay.IAM
 	iamExt.PermissionContributors = contributors
+	attachWorkspaceNativeHooks(&iamExt, workspaceMod)
 
 	return iam.New(cfg, iam.Dependencies{
 		Pool:           deps.Pool,

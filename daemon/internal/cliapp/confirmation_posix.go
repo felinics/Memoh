@@ -26,62 +26,102 @@ func confirmReplacement(ctx context.Context, s replacementSummary) error {
 }
 
 func confirmOnTTYFile(ctx context.Context, ttyPath string, s replacementSummary) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
-	}
-	fd, err := unix.Open(ttyPath, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	accepted, err := promptControllingTerminalYesNoAt(ctx, ttyPath, formatReplacementPrompt(s))
 	if err != nil {
-		return nonInteractiveConfirmationError()
+		return mapReplacementPromptError(err)
 	}
-	defer func() { _ = unix.Close(fd) }()
-	if err := verifyForegroundTTY(fd); err != nil {
-		return err
-	}
-	return readConfirmationFromFD(ctx, fd, s)
-}
-
-func verifyForegroundTTY(fd int) error {
-	if !term.IsTerminal(fd) {
-		return nonInteractiveConfirmationError()
-	}
-	fgPgrp, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
-	if err != nil || fgPgrp <= 0 || fgPgrp != unix.Getpgrp() {
-		return nonInteractiveConfirmationError()
+	if !accepted {
+		return ErrReplacementDeclined
 	}
 	return nil
 }
 
-func readConfirmationFromFD(ctx context.Context, fd int, s replacementSummary) error {
+func hasControllingTerminal() bool {
+	return hasControllingTerminalAt(ttyDevicePath)
+}
+
+func hasControllingTerminalAt(ttyPath string) bool {
+	fd, err := unix.Open(ttyPath, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return verifyForegroundTTY(fd) == nil
+}
+
+func promptControllingTerminalYesNo(ctx context.Context, prompt string) (bool, error) {
+	return promptControllingTerminalYesNoAt(ctx, ttyDevicePath, prompt)
+}
+
+func promptControllingTerminalYesNoAt(ctx context.Context, ttyPath, prompt string) (bool, error) {
 	if ctx.Err() != nil {
+		return false, context.Canceled
+	}
+	fd, err := unix.Open(ttyPath, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false, errNoControllingTerminal
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err := verifyForegroundTTY(fd); err != nil {
+		return false, errNoControllingTerminal
+	}
+	return readPromptAnswerFromFD(ctx, fd, prompt)
+}
+
+func mapReplacementPromptError(err error) error {
+	switch {
+	case errors.Is(err, errNoControllingTerminal):
+		return nonInteractiveConfirmationError()
+	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+	case errors.Is(err, io.EOF):
+		return fmt.Errorf("%w: terminal closed before confirmation", ErrReplacementDeclined)
+	case errors.Is(err, errConfirmationOverflow):
+		return fmt.Errorf("%w: response too long", ErrReplacementDeclined)
+	default:
+		return fmt.Errorf("%w: %w", ErrReplacementDeclined, err)
+	}
+}
+
+func verifyForegroundTTY(fd int) error {
+	if !term.IsTerminal(fd) {
+		return errNoControllingTerminal
+	}
+	fgPgrp, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	if err != nil || fgPgrp <= 0 || fgPgrp != unix.Getpgrp() {
+		return errNoControllingTerminal
+	}
+	return nil
+}
+
+func readPromptAnswerFromFD(ctx context.Context, fd int, prompt string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, context.Canceled
 	}
 	oldState, err := term.MakeRaw(fd)
 	if err != nil {
-		return nonInteractiveConfirmationError()
+		return false, errNoControllingTerminal
 	}
 	defer func() {
 		_, _ = unix.Write(fd, []byte("\r\n"))
 		_ = term.Restore(fd, oldState)
 	}()
 
-	prompt := strings.ReplaceAll(formatReplacementPrompt(s), "\n", "\r\n")
-	if writeErr := writeAllTTY(ctx, fd, []byte(prompt)); writeErr != nil {
-		return writeErr
+	rawPrompt := strings.ReplaceAll(prompt, "\n", "\r\n")
+	if writeErr := writeAllTTY(ctx, fd, []byte(rawPrompt)); writeErr != nil {
+		return false, writeErr
 	}
 	line, err := readConfirmationLinePOSIX(ctx, fd)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if !parseConfirmationAnswer(line) {
-		return ErrReplacementDeclined
-	}
-	return nil
+	return parseConfirmationAnswer(line), nil
 }
 
 func writeAllTTY(ctx context.Context, fd int, data []byte) error {
 	for len(data) > 0 {
 		if ctx.Err() != nil {
-			return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+			return context.Canceled
 		}
 		n, err := unix.Write(fd, data)
 		if n > 0 {
@@ -97,7 +137,7 @@ func writeAllTTY(ctx context.Context, fd int, data []byte) error {
 			}
 			continue
 		}
-		return fmt.Errorf("%w: terminal write failed", ErrReplacementDeclined)
+		return errors.New("terminal write failed")
 	}
 	return nil
 }
@@ -115,9 +155,9 @@ func readConfirmationLinePOSIX(ctx context.Context, fd int) (string, error) {
 		}
 		switch b {
 		case 0x03:
-			return "", fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+			return "", context.Canceled
 		case 0x04:
-			return "", fmt.Errorf("%w: terminal closed before confirmation", ErrReplacementDeclined)
+			return "", io.EOF
 		case '\r', '\n':
 			return string(buf), nil
 		case 0x7f, 0x08:
@@ -129,7 +169,7 @@ func readConfirmationLinePOSIX(ctx context.Context, fd int) (string, error) {
 			if len(buf) >= maxConfirmationLineBytes {
 				clear(buf)
 				drainOverflowTTY(ctx, fd, one[:])
-				return "", fmt.Errorf("%w: response too long", ErrReplacementDeclined)
+				return "", errConfirmationOverflow
 			}
 			buf = append(buf, b)
 		}
@@ -139,7 +179,7 @@ func readConfirmationLinePOSIX(ctx context.Context, fd int) (string, error) {
 func readTTYByte(ctx context.Context, fd int, one []byte) (byte, error) {
 	for {
 		if ctx.Err() != nil {
-			return 0, fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+			return 0, context.Canceled
 		}
 		n, err := unix.Read(fd, one)
 		if n > 0 {
@@ -154,7 +194,7 @@ func readTTYByte(ctx context.Context, fd int, one []byte) (byte, error) {
 			}
 			continue
 		}
-		return 0, fmt.Errorf("%w: terminal closed before confirmation", ErrReplacementDeclined)
+		return 0, io.EOF
 	}
 }
 
@@ -189,16 +229,16 @@ func drainOverflowTTY(ctx context.Context, fd int, one []byte) {
 }
 
 func wrapTTYReadErr(err error) error {
-	if errors.Is(err, ErrReplacementDeclined) {
-		return err
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
 	}
-	return fmt.Errorf("%w: terminal closed before confirmation", ErrReplacementDeclined)
+	return io.EOF
 }
 
 func waitTTYReady(ctx context.Context, fd int, forWrite bool, slice time.Duration) error {
 	for {
 		if ctx.Err() != nil {
-			return fmt.Errorf("%w: interrupted", ErrReplacementDeclined)
+			return context.Canceled
 		}
 		ready, hangup, err := pollTTYOnce(fd, forWrite, slice)
 		if err != nil {

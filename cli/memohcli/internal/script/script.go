@@ -39,7 +39,7 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		return workspacev1connect.NewExecutionServiceClient(rpc.Conn()), nil
 	}
 	procClient := func(ctx context.Context, inv *clikit.Invocation) (workspacev1connect.ProcessControlServiceClient, error) {
-		rpc, err := rt.RPC(ctx, inv, true)
+		rpc, err := rt.ConnectorRPC(ctx, inv)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +114,7 @@ func spawnCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
-			rpc, err := rt.RPC(ctx, inv, true)
+			rpc, err := rt.ConnectorRPC(ctx, inv)
 			if err != nil {
 				return err
 			}
@@ -176,7 +176,7 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 			if inv.Bool(flagFollow) && inv.FlagSet("limit") {
 				return clikit.Usagef("--follow and --limit are mutually exclusive")
 			}
-			rpc, err := rt.RPC(ctx, inv, true)
+			rpc, err := rt.ConnectorRPC(ctx, inv)
 			if err != nil {
 				return err
 			}
@@ -188,7 +188,9 @@ func readCommand(rt *runtime.Runtime) *clikit.Command {
 				MaxBytes:    inv.Int32("limit"),
 			}
 			if inv.Bool(flagFollow) {
-				return follow(ctx, client, req, inv.Stdout)
+				watchCtx, stop := rt.WatchRevision(ctx, inv)
+				defer stop()
+				return runtime.WatchContextError(watchCtx, follow(watchCtx, client, req, inv.Stdout))
 			}
 			res, err := client.ReadOutput(ctx, req)
 			if err != nil {
@@ -228,7 +230,7 @@ func writeCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
-			rpc, err := rt.RPC(ctx, inv, true)
+			rpc, err := rt.ConnectorRPC(ctx, inv)
 			if err != nil {
 				return err
 			}

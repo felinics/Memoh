@@ -39,6 +39,7 @@ type Deps struct {
 	GlobalReader     db.GlobalReader
 	GlobalTx         db.GlobalTransactor
 	Store            *store.Store
+	NativeRevoker    *shared.NativeRevocationCoordinator
 	Events           events.Publisher
 	Mailer           *shared.OutboundMailer
 	Locale           *i18n.Matcher
@@ -53,6 +54,7 @@ type Service struct {
 	crossRead        db.CrossTenantReader
 	globalTx         db.GlobalTransactor
 	store            *store.Store
+	nativeRevoker    *shared.NativeRevocationCoordinator
 	events           events.Publisher
 	mailer           *shared.OutboundMailer
 	locale           *i18n.Matcher
@@ -72,10 +74,15 @@ func New(d Deps) *Service {
 	if securityAlertTTL <= 0 {
 		securityAlertTTL = shared.DefaultSecurityAlertTTLHours * time.Hour
 	}
+	nativeRevoker := d.NativeRevoker
+	if nativeRevoker == nil && d.Store != nil {
+		nativeRevoker = shared.NewNativeRevocationCoordinator(d.Store, nil, d.NegCache, nil)
+	}
 	return &Service{
 		crossRead:        shared.NewCrossTenantReader(d.SystemReader, d.GlobalReader),
 		globalTx:         d.GlobalTx,
 		store:            d.Store,
+		nativeRevoker:    nativeRevoker,
 		events:           d.Events,
 		mailer:           d.Mailer,
 		locale:           locale,
@@ -241,7 +248,7 @@ func (s *Service) SuspendUserTx(ctx context.Context, tx db.GlobalTx, userID publ
 	if bumpErr := s.store.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
 		return public.User{}, 0, bumpErr
 	}
-	digests, err := s.store.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
+	revokedCount, err := s.nativeRevoker.RevokeAllUserSessionsAdminTx(ctx, tx, userID, ts)
 	if err != nil {
 		return public.User{}, 0, err
 	}
@@ -251,7 +258,7 @@ func (s *Service) SuspendUserTx(ctx context.Context, tx db.GlobalTx, userID publ
 	if _, devErr := s.store.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
 		return public.User{}, 0, devErr
 	}
-	return updated, clampCountInt32(len(digests)), nil
+	return updated, clampCountInt32(revokedCount), nil
 }
 
 // UnsuspendUserTx implements iamspi.HostAdminAdapter.
@@ -333,7 +340,10 @@ func (s *Service) ResetUserMFAByEmail(ctx context.Context, email string, now tim
 		return public.MFAResetResult{}, shared.NotConfigured("global transaction runner and user repository")
 	}
 	var out public.MFAResetResult
+	var collector iamspi.PostCommitCollector
 	err = s.globalTx.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		collector = iamspi.PostCommitCollector{}
+		txCtx = iamspi.WithPostCommitCollector(txCtx, &collector)
 		user, findErr := s.store.GetUserByNormalizedEmail(txCtx, tx, norm)
 		if findErr != nil {
 			return findErr
@@ -345,6 +355,7 @@ func (s *Service) ResetUserMFAByEmail(ctx context.Context, email string, now tim
 	if err != nil {
 		return public.MFAResetResult{}, err
 	}
+	s.nativeRevoker.ExecutePostCommits(ctx, collector.Callbacks())
 	return out, nil
 }
 
@@ -483,14 +494,14 @@ func (s *Service) revokeLockedUserSessionsTx(ctx context.Context, tx db.GlobalTx
 	if bumpErr := s.store.BumpUserCredentialsRevokedAt(ctx, tx, userID, ts); bumpErr != nil {
 		return 0, bumpErr
 	}
-	digests, err := s.store.RevokeOtherSessions(ctx, tx, userID, uuid.Nil(), ts)
+	revokedCount, err := s.nativeRevoker.RevokeAllUserSessionsAdminTx(ctx, tx, userID, ts)
 	if err != nil {
 		return 0, err
 	}
 	if _, devErr := s.store.CancelApprovedDeviceAuthorizationsByApprover(ctx, tx, userID); devErr != nil {
 		return 0, devErr
 	}
-	return clampCountInt32(len(digests)), nil
+	return clampCountInt32(revokedCount), nil
 }
 
 func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, ts time.Time) (public.MFAResetResult, error) {

@@ -197,6 +197,15 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
   assert.ok(customerSdk.AuthService?.method?.registerWithPassword);
   assert.ok(customerSdk.AuthService?.method?.loginWithPassword);
   assert.ok(customerSdk.AuthService?.method?.pollDeviceToken);
+  assert.ok(customerSdk.NativeSessionService?.method?.startNativeLogin);
+  assert.ok(customerSdk.NativeSessionService?.method?.inspectNativeLogin);
+  assert.ok(customerSdk.NativeSessionService?.method?.approveNativeLogin);
+  assert.ok(customerSdk.NativeSessionService?.method?.denyNativeLogin);
+  assert.ok(customerSdk.NativeSessionService?.method?.pollNativeLogin);
+  assert.ok(customerSdk.NativeSessionService?.method?.issueNativeTicket);
+  assert.ok(customerSdk.NativeSessionService?.method?.switchNativeTeam);
+  assert.ok(customerSdk.NativeSessionService?.method?.revokeNativeSession);
+  assert.ok(customerSdk.WorkspaceNativeBindingService?.method?.bindWorkspaceNativeSession);
   assert.ok(customerSdk.AccountService?.method?.getMe);
   assert.ok(customerSdk.AccountService?.method?.uploadMyAvatar);
   assert.ok(customerSdk.AccountService?.method?.deleteMyAvatar);
@@ -575,11 +584,13 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "LlmProviderService",
     "MachineCredentialService",
     "McpService",
+    "NativeSessionService",
     "NotificationService",
     "ProcessControlService",
     "SiteService",
     "TenantService",
     "ToolService",
+    "WorkspaceNativeBindingService",
     "WorkspacePairingService",
     "WorkspaceService",
   ]);
@@ -597,11 +608,13 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "memoh.llmrequests.v1.LlmProviderService",
     "memoh.workspace.v1.MachineCredentialService",
     "memoh.agentsession.v1.McpService",
+      "memoh.iam.v1.NativeSessionService",
     "memoh.notifications.v1.NotificationService",
       "memoh.workspace.v1.ProcessControlService",
       "memoh.site.v1.SiteService",
       "memoh.iam.v1.TenantService",
       "memoh.workspace.v1.ToolService",
+      "memoh.workspace.v1.WorkspaceNativeBindingService",
       "memoh.workspace.v1.WorkspacePairingService",
       "memoh.workspace.v1.WorkspaceService",
     ],
@@ -950,9 +963,11 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
     "ConnectTerminalResponseSchema",
     "SiteService",
     "AuthService",
+    "NativeSessionService",
     "AccountService",
     "TenantService",
     "CredentialService",
+    "WorkspaceNativeBindingService",
     "StaffService",
     "NotificationService",
     "AdminIAMService",

@@ -22,6 +22,8 @@ type (
 	challengePrefix           struct{}
 	deviceAuthorizationPrefix struct{}
 	authSecurityEventPrefix   struct{}
+	nativeAuthorizationPrefix struct{}
+	nativeTicketPrefix        struct{}
 
 	// UserID is a compile-time typed identifier for a user identity ("usr_<base32>").
 	UserID = typeid.ID[userPrefix]
@@ -58,6 +60,12 @@ type (
 
 	// AuthSecurityEventID is a compile-time typed identifier for an authentication security event ("ase_<base32>").
 	AuthSecurityEventID = typeid.ID[authSecurityEventPrefix]
+
+	// NativeAuthorizationID is a compile-time typed identifier for a native device login authorization ("ndva_<base32>").
+	NativeAuthorizationID = typeid.ID[nativeAuthorizationPrefix]
+
+	// NativeTicketID is a compile-time typed identifier for a short-lived native session ticket ("ntk_<base32>").
+	NativeTicketID = typeid.ID[nativeTicketPrefix]
 )
 
 func (userPrefix) Prefix() string                { return "usr" }
@@ -72,6 +80,8 @@ func (emailChangePrefix) Prefix() string         { return "emc" }
 func (challengePrefix) Prefix() string           { return "chl" }
 func (deviceAuthorizationPrefix) Prefix() string { return "dva" }
 func (authSecurityEventPrefix) Prefix() string   { return "ase" }
+func (nativeAuthorizationPrefix) Prefix() string { return "ndva" }
+func (nativeTicketPrefix) Prefix() string        { return "ntk" }
 
 // NewUserID generates a time-ordered UUIDv7-backed UserID.
 func NewUserID() UserID {
@@ -383,6 +393,56 @@ func ParseAuthSecurityEventUUID(s string) (uuid.UUID, error) {
 // FormatAuthSecurityEventID formats u as a canonical "ase_<base32>" wire identifier, returning "" for uuid.Nil().
 func FormatAuthSecurityEventID(u uuid.UUID) string {
 	return AuthSecurityEventIDFromUUID(u).String()
+}
+
+// NewNativeAuthorizationID generates a time-ordered UUIDv7-backed NativeAuthorizationID.
+func NewNativeAuthorizationID() NativeAuthorizationID {
+	return typeid.NewV7[nativeAuthorizationPrefix]()
+}
+
+// ParseNativeAuthorizationID strictly decodes a non-empty, non-zero "ndva_<base32>" string into a NativeAuthorizationID.
+func ParseNativeAuthorizationID(s string) (NativeAuthorizationID, error) {
+	return typeid.ParseStrict[nativeAuthorizationPrefix](s)
+}
+
+// NativeAuthorizationIDFromUUID wraps a raw stdlib uuid.UUID into a NativeAuthorizationID.
+func NativeAuthorizationIDFromUUID(u uuid.UUID) NativeAuthorizationID {
+	return typeid.FromUUID[nativeAuthorizationPrefix](u)
+}
+
+// ParseNativeAuthorizationUUID strictly parses a canonical "ndva_<base32>" NativeAuthorizationID into its underlying non-nil UUID.
+func ParseNativeAuthorizationUUID(s string) (uuid.UUID, error) {
+	return parseStrictTypeID[nativeAuthorizationPrefix](s, "native_authorization_id")
+}
+
+// FormatNativeAuthorizationID formats u as a canonical "ndva_<base32>" wire identifier, returning "" for uuid.Nil().
+func FormatNativeAuthorizationID(u uuid.UUID) string {
+	return NativeAuthorizationIDFromUUID(u).String()
+}
+
+// NewNativeTicketID generates a time-ordered UUIDv7-backed NativeTicketID.
+func NewNativeTicketID() NativeTicketID {
+	return typeid.NewV7[nativeTicketPrefix]()
+}
+
+// ParseNativeTicketID strictly decodes a non-empty, non-zero "ntk_<base32>" string into a NativeTicketID.
+func ParseNativeTicketID(s string) (NativeTicketID, error) {
+	return typeid.ParseStrict[nativeTicketPrefix](s)
+}
+
+// NativeTicketIDFromUUID wraps a raw stdlib uuid.UUID into a NativeTicketID.
+func NativeTicketIDFromUUID(u uuid.UUID) NativeTicketID {
+	return typeid.FromUUID[nativeTicketPrefix](u)
+}
+
+// ParseNativeTicketUUID strictly parses a canonical "ntk_<base32>" NativeTicketID into its underlying non-nil UUID.
+func ParseNativeTicketUUID(s string) (uuid.UUID, error) {
+	return parseStrictTypeID[nativeTicketPrefix](s, "ticket_id")
+}
+
+// FormatNativeTicketID formats u as a canonical "ntk_<base32>" wire identifier, returning "" for uuid.Nil().
+func FormatNativeTicketID(u uuid.UUID) string {
+	return NativeTicketIDFromUUID(u).String()
 }
 
 func parseStrictTypeID[P typeid.Prefix](raw, field string) (uuid.UUID, error) {

@@ -246,7 +246,7 @@ func Unary[C, R any, Req interface {
 				if !ok {
 					return nil, fmt.Errorf("unexpected request type %T", req)
 				}
-				return method(c, ctx, typed)
+				return method(c, WithReadOnly(ctx, ann.ReadOnly), typed)
 			})
 		},
 	}

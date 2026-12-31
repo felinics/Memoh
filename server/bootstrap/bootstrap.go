@@ -166,6 +166,7 @@ type Extension struct {
 // Assembly holds the explicitly wired app.Container, HTTP routers, ConnectRPC service registrars,
 // feature flags, transactional event publisher, and core OSS domain modules for API processes.
 type Assembly struct {
+	role              app.Role
 	connectorServer   *httpkit.ManagedServer
 	workspaceServer   *httpkit.ManagedServer
 	Container         *app.Container
@@ -250,6 +251,7 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		return nil, err
 	}
 	asm := buildAssembly(core, planes, deps)
+	asm.role = ext.Role
 	if ext.Role == app.RoleClientConnector {
 		if err := asm.mountConnector(resolvedCfg, ext.WorkspaceOperationsServer, deps); err != nil {
 			return nil, errors.Join(err, asm.Close())

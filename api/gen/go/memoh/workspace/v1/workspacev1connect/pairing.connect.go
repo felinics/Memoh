@@ -14,6 +14,9 @@ import (
 const (
 	// WorkspacePairingServiceName is the fully-qualified name of the WorkspacePairingService service.
 	WorkspacePairingServiceName = "memoh.workspace.v1.WorkspacePairingService"
+	// WorkspaceNativeBindingServiceName is the fully-qualified name of the
+	// WorkspaceNativeBindingService service.
+	WorkspaceNativeBindingServiceName = "memoh.workspace.v1.WorkspaceNativeBindingService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -33,6 +36,9 @@ const (
 	// WorkspacePairingServiceRedeemConnectTokenProcedure is the procedure name of the
 	// WorkspacePairingService's RedeemConnectToken RPC.
 	WorkspacePairingServiceRedeemConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/RedeemConnectToken"
+	// WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure is the procedure name of the
+	// WorkspaceNativeBindingService's BindWorkspaceNativeSession RPC.
+	WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure = "/memoh.workspace.v1.WorkspaceNativeBindingService/BindWorkspaceNativeSession"
 )
 
 var (
@@ -177,6 +183,85 @@ func (h workspacePairingServiceHandler) redeemConnectToken(ctx context.Context, 
 		return err
 	}
 	res, err := h.svc.RedeemConnectToken(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	workspaceNativeBindingServiceBindWorkspaceNativeSessionSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspaceNativeBindingService").Methods().ByName("BindWorkspaceNativeSession"),
+			Procedure:  WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure,
+		}
+	})
+)
+
+// WorkspaceNativeBindingServiceClient is a client for the
+// memoh.workspace.v1.WorkspaceNativeBindingService service.
+type WorkspaceNativeBindingServiceClient interface {
+	// BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
+	// workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
+	// Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+	BindWorkspaceNativeSession(context.Context, *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error)
+}
+
+// NewWorkspaceNativeBindingServiceClient constructs a client for the
+// memoh.workspace.v1.WorkspaceNativeBindingService service. Multiple service clients may share a
+// single connect.Client.
+func NewWorkspaceNativeBindingServiceClient(client *connect.Client) WorkspaceNativeBindingServiceClient {
+	return &workspaceNativeBindingServiceClient{client: client}
+}
+
+// WorkspaceNativeBindingServiceHandler is an implementation of the
+// memoh.workspace.v1.WorkspaceNativeBindingService service.
+type WorkspaceNativeBindingServiceHandler interface {
+	// BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
+	// workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
+	// Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+	BindWorkspaceNativeSession(context.Context, *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error)
+}
+
+// RegisterWorkspaceNativeBindingServiceHandler registers svc as the
+// memoh.workspace.v1.WorkspaceNativeBindingService implementation on server.
+func RegisterWorkspaceNativeBindingServiceHandler(server *connect.Server, svc WorkspaceNativeBindingServiceHandler) {
+	adapter := workspaceNativeBindingServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: workspaceNativeBindingServiceBindWorkspaceNativeSessionSpec(), Handler: adapter.bindWorkspaceNativeSession},
+	)
+}
+
+// UnimplementedWorkspaceNativeBindingServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedWorkspaceNativeBindingServiceHandler struct{}
+
+func (UnimplementedWorkspaceNativeBindingServiceHandler) BindWorkspaceNativeSession(context.Context, *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession is not implemented")
+}
+
+type workspaceNativeBindingServiceClient struct {
+	client *connect.Client
+}
+
+func (c *workspaceNativeBindingServiceClient) BindWorkspaceNativeSession(ctx context.Context, req *v1.BindWorkspaceNativeSessionRequest) (*v1.BindWorkspaceNativeSessionResponse, error) {
+	var res v1.BindWorkspaceNativeSessionResponse
+	if err := c.client.CallUnary(ctx, workspaceNativeBindingServiceBindWorkspaceNativeSessionSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type workspaceNativeBindingServiceHandler struct {
+	svc WorkspaceNativeBindingServiceHandler
+}
+
+func (h workspaceNativeBindingServiceHandler) bindWorkspaceNativeSession(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.BindWorkspaceNativeSessionRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.BindWorkspaceNativeSession(ctx, &req)
 	if err != nil {
 		return err
 	}

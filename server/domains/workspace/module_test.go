@@ -1,18 +1,26 @@
 package workspace_test
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 	"uuid"
 
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
+	wsspi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
+
+type noopNativeSessionVerifier struct{}
 
 func newTestModule(t *testing.T, cfg workspace.Config, deps workspace.Dependencies) *workspace.Module {
 	t.Helper()
@@ -91,4 +99,38 @@ func TestModuleCredentialAuthenticatorMatches(t *testing.T) {
 	memberCtx := authctxtest.WithCustomer(t.Context(), uuid.NewV7(), tenant, public.PermUse)
 	_, err = mod.API().Open(memberCtx, public.NewWorkspaceID())
 	_ = apperrtest.RequireCode(t, err, public.CodeStoreFailed)
+}
+
+func (noopNativeSessionVerifier) GetNativeSessionTx(context.Context, db.GlobalReader, iampub.SessionID, time.Time) (wsspi.NativeSessionState, error) {
+	return wsspi.NativeSessionState{}, nil
+}
+
+func (noopNativeSessionVerifier) LockAndBindLinkTenantTx(context.Context, db.GlobalTx, iampub.SessionID, iampub.UserID, iampub.TenantID, time.Time) (wsspi.NativeSessionState, error) {
+	return wsspi.NativeSessionState{}, nil
+}
+
+func TestModuleNativeBindingBootstrapExports(t *testing.T) {
+	t.Parallel()
+	combined := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{})
+	if combined.NativeBindingHandler() == nil {
+		t.Fatal("combined host must expose NativeBindingHandler")
+	}
+	if combined.NativeBindingRevoker() == nil {
+		t.Fatal("combined host must expose NativeBindingRevoker")
+	}
+	combined.SetNativeSessionVerifier(noopNativeSessionVerifier{})
+
+	business := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{Role: app.RoleBusinessAPI})
+	if business.NativeBindingHandler() == nil || business.NativeBindingRevoker() == nil {
+		t.Fatal("business host must expose NativeBindingHandler and NativeBindingRevoker")
+	}
+
+	connector := newTestModule(t, workspace.DefaultConfig(), workspace.Dependencies{Role: app.RoleClientConnector})
+	if connector.NativeBindingHandler() != nil {
+		t.Fatal("connector-only host must not expose NativeBindingHandler")
+	}
+	if connector.NativeBindingRevoker() == nil {
+		t.Fatal("connector host must expose NativeBindingRevoker")
+	}
+	connector.SetNativeSessionVerifier(noopNativeSessionVerifier{})
 }

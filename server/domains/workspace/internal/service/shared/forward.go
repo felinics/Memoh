@@ -73,7 +73,7 @@ func (b *Base) LockMachineTarget(ctx context.Context, tx db.Tx, record domain.Re
 	if !access.matchesRegistration(record) {
 		return false, Forbidden()
 	}
-	if err := b.Store.LockSource(ctx, tx, record.TenantID, record.ID, target.Credential); err != nil {
+	if err := b.LockSource(ctx, tx, record.TenantID, record.ID, target.Credential); err != nil {
 		return false, err
 	}
 	active, err := b.Store.LockSpawnTarget(ctx, tx, record.TenantID, record.ID, target.Start, target.Epoch)
@@ -98,7 +98,7 @@ func (b *Base) CheckOperation(ctx context.Context, access ForwardAccess, target 
 		return Forbidden()
 	}
 	return b.WithLockedActiveWorkspace(ctx, access.Tenant, target.Workspace, access.Scope, func(c context.Context, tx db.Tx, record domain.Registration) error {
-		if err := b.Store.LockSource(c, tx, record.TenantID, record.ID, target.Route.Credential); err != nil {
+		if err := b.LockSource(c, tx, record.TenantID, record.ID, target.Route.Credential); err != nil {
 			return err
 		}
 		active, err := b.Store.LockSpawnTarget(c, tx, record.TenantID, record.ID, target.Route.Start, target.Route.Epoch)

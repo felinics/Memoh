@@ -75,6 +75,10 @@ type Config struct {
 	// a non-nil error, Run returns immediately without calling confirmIdentity or
 	// dialing the server.
 	OnLocalReadyErr func(context.Context) error
+	// AuthStopSignal immediately tears down the active link, cancels in-flight tool
+	// delegations and executions, and exits the reconnect loop when closed (used when
+	// a native owner session logs out or is revoked).
+	AuthStopSignal <-chan struct{}
 }
 
 // Daemon supervises in-memory terminal executions for one daemon boot.
@@ -175,6 +179,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	err := d.serve(ctx)
 	stopSweep()
 	wg.Wait()
+	if d.authStopped() {
+		return errors.Join(upstream.ErrRevoked, d.killAll(context.WithoutCancel(ctx)))
+	}
 	if _, ok := errors.AsType[*clientversion.RequiredError](err); ok || errors.Is(err, ErrLocalUpdateDrain) {
 		if drainErr := d.mgr.Drain(ctx); drainErr != nil {
 			return drainErr
@@ -246,37 +253,86 @@ func dispatchStop(ctx, linkCtx context.Context) error {
 }
 
 func (d *Daemon) serve(ctx context.Context) error {
+	linkCtx, cancelLink := d.watchAuthStop(ctx)
+	defer cancelLink()
 	retry := d.newBackoff()
 	for {
-		conn, err := d.cfg.Dialer.Dial(ctx, d.instanceID)
+		if d.authStopped() {
+			return d.handleAuthStop(ctx)
+		}
+		conn, err := d.cfg.Dialer.Dial(linkCtx, d.instanceID)
 		if err == nil {
-			err = d.handle(ctx, conn, retry)
-			err = errors.Join(err, dispatchStop(ctx, conn.Context()))
+			err = d.handle(linkCtx, conn, retry)
+			err = errors.Join(err, dispatchStop(linkCtx, conn.Context()))
 		}
-		if errors.Is(err, upstream.ErrRevoked) {
-			d.log.ErrorContext(ctx, "credential revoked, terminating all running processes", slog.Any("error", err))
-			return errors.Join(upstream.ErrRevoked, d.killAll(context.WithoutCancel(ctx)))
-		}
-		if errors.Is(err, upstream.ErrSuperseded) {
-			d.log.ErrorContext(ctx, "superseded by a newer daemon, terminating all running processes", slog.Any("error", err))
-			return errors.Join(upstream.ErrSuperseded, d.killAll(context.WithoutCancel(ctx)))
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if upgrade := upgradeError(err); upgrade != nil {
-			return upgrade
-		}
-		if errors.Is(err, upstream.ErrIncompatible) || errors.Is(err, store.ErrIdentityMismatch) || errors.Is(err, ErrLocalUpdateDrain) {
-			return err
-		}
-		if d.localUpdateIdle() {
-			return ErrLocalUpdateDrain
+		if stop, terminalErr := d.classifyServeTerminal(ctx, err); stop {
+			return terminalErr
 		}
 		d.log.WarnContext(ctx, "connection ended", slog.Any("error", err))
-		if err := retry.wait(ctx); err != nil {
-			return err
+		if waitErr := retry.wait(linkCtx); waitErr != nil {
+			if d.authStopped() {
+				return d.handleAuthStop(ctx)
+			}
+			return waitErr
 		}
+	}
+}
+
+func (d *Daemon) classifyServeTerminal(ctx context.Context, err error) (bool, error) {
+	if d.authStopped() {
+		return true, d.handleAuthStop(ctx)
+	}
+	if errors.Is(err, upstream.ErrRevoked) {
+		d.log.ErrorContext(ctx, "credential revoked, terminating all running processes", slog.Any("error", err))
+		return true, errors.Join(upstream.ErrRevoked, d.killAll(context.WithoutCancel(ctx)))
+	}
+	if errors.Is(err, upstream.ErrSuperseded) {
+		d.log.ErrorContext(ctx, "superseded by a newer daemon, terminating all running processes", slog.Any("error", err))
+		return true, errors.Join(upstream.ErrSuperseded, d.killAll(context.WithoutCancel(ctx)))
+	}
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	if upgrade := upgradeError(err); upgrade != nil {
+		return true, upgrade
+	}
+	if errors.Is(err, upstream.ErrIncompatible) || errors.Is(err, store.ErrIdentityMismatch) || errors.Is(err, ErrLocalUpdateDrain) {
+		return true, err
+	}
+	if d.localUpdateIdle() {
+		return true, ErrLocalUpdateDrain
+	}
+	return false, nil
+}
+
+func (d *Daemon) watchAuthStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	childCtx, cancel := context.WithCancel(ctx)
+	if d.cfg.AuthStopSignal != nil {
+		go func() {
+			select {
+			case <-d.cfg.AuthStopSignal:
+				cancel()
+			case <-childCtx.Done():
+			}
+		}()
+	}
+	return childCtx, cancel
+}
+
+func (d *Daemon) handleAuthStop(ctx context.Context) error {
+	d.log.InfoContext(ctx, "owner session ended, closing link and terminating all running processes")
+	return errors.Join(upstream.ErrRevoked, d.killAll(context.WithoutCancel(ctx)))
+}
+
+func (d *Daemon) authStopped() bool {
+	if d.cfg.AuthStopSignal == nil {
+		return false
+	}
+	select {
+	case <-d.cfg.AuthStopSignal:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -29,6 +29,7 @@ const (
 	teamLookupPageSize      = int32(100)
 
 	flagNoBrowser      = "no-browser"
+	flagPAT            = "pat"
 	flagPrompt         = "prompt"
 	flagOTP            = "otp"
 	flagEmail          = "email"
@@ -38,12 +39,16 @@ const (
 	flagStdin          = "stdin"
 	flagBackendURL     = "backend-url"
 	flagFile           = "file"
+	flagBindWorkspace  = "bind-workspace"
 
-	fieldProfile = "profile"
-	fieldServer  = "server"
-	fieldSubject = "subject"
-	fieldTeamID  = "team_id"
-	fieldConfig  = "config"
+	fieldAuthSource = "auth_source"
+	fieldProfile    = "profile"
+	fieldServer     = "server"
+	fieldSubject    = "subject"
+	fieldTeamID     = "team_id"
+	fieldSessionID  = "session_id"
+	fieldExpiresAt  = "expires_at"
+	fieldConfig     = "config"
 )
 
 type bindTokenResult struct {
@@ -64,6 +69,7 @@ type loginResult struct {
 }
 
 type statusResult struct {
+	AuthSource    string    `json:"auth_source,omitempty"`
 	Profile       string    `json:"profile"`
 	Server        string    `json:"server"`
 	Authenticated bool      `json:"authenticated"`
@@ -104,31 +110,18 @@ func loginCommand(rt *runtime.Runtime) *clikit.Command {
 			{Name: flagBackendURL, Type: clikit.FlagString, Description: "Backend base URL (alias for --server)"},
 			{Name: flagFile, Type: clikit.FlagString, Description: "Read bearer access token from a local file"},
 			{Name: flagNoBrowser, Type: clikit.FlagBool, Description: "Print the verification URL without opening a browser"},
+			{Name: flagPAT, Type: clikit.FlagBool, Description: "Use legacy personal access token device authorization and save to a local profile"},
 			{Name: flagPrompt, Type: clikit.FlagBool, Description: "Sign in interactively in the terminal and mint a personal access token"},
 			{Name: flagOTP, Type: clikit.FlagBool, Description: "Use email one-time code instead of password with --prompt"},
 			{Name: flagEmail, Type: clikit.FlagString, Description: "Account email address for --prompt sign-in"},
 			{Name: flagName, Type: clikit.FlagString, Default: runtime.AppName, Description: "Display name for the minted personal access token"},
 			{Name: flagScopes, Type: clikit.FlagString, Description: "Comma-separated scopes to request"},
 			{Name: flagScopedTenantID, Type: clikit.FlagString, Description: "Optional tenant ID (tnt_...) to scope the minted token"},
+			{Name: flagBindWorkspace, Type: clikit.FlagBool, Description: "Bind the locally registered workspace to this native device session after signing in"},
 		},
 		Annotations: clikit.Annotations{Interactive: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			backendOverride, err := resolveLoginServerOverride(inv)
-			if err != nil {
-				return err
-			}
-			if tok, ok, tokErr := resolveLoginStaticToken(inv); tokErr != nil {
-				return tokErr
-			} else if ok {
-				return bindStaticToken(ctx, rt, inv, tok, backendOverride)
-			}
-			scopes := clikit.SplitCSV(inv.String(flagScopes))
-			clientName := inv.String(flagName)
-			scopedTenantID := inv.String(flagScopedTenantID)
-			if inv.Bool(flagPrompt) {
-				return loginPrompt(ctx, rt, inv, backendOverride, inv.String(flagEmail), inv.Bool(flagOTP), clientName, scopes, scopedTenantID)
-			}
-			return loginDevice(ctx, rt, inv, backendOverride, inv.Bool(flagNoBrowser), clientName, scopes, scopedTenantID)
+			return runLogin(ctx, rt, inv)
 		},
 	}
 }
@@ -179,6 +172,21 @@ func statusCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func runStatus(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	rc, err := rt.Resolve(ctx, inv)
+	if err != nil {
+		return err
+	}
+	if rc.Source == runtime.AuthSourceManaged {
+		_, storeErr := rt.Store(inv)
+		return storeErr
+	}
+	if rc.Source == runtime.AuthSourceOwnerDaemon {
+		return runNativeStatus(inv, rc)
+	}
+	return runLegacyStatus(ctx, rt, inv, rc)
+}
+
+func runLegacyStatus(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation, rc *runtime.ResolvedContext) error {
 	store, err := rt.Store(inv)
 	if err != nil {
 		return err
@@ -193,10 +201,11 @@ func runStatus(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation)
 	tenantID := rt.TenantID(inv, cfg)
 
 	res := statusResult{
-		Profile:  profileName,
-		Server:   server,
-		TenantID: tenantID,
-		Config:   store.Path,
+		AuthSource: string(rc.Source),
+		Profile:    profileName,
+		Server:     server,
+		TenantID:   tenantID,
+		Config:     store.Path,
 	}
 	if p, ok := cfg.LookupProfile(profileName); ok {
 		res.Subject = p.Subject
@@ -223,12 +232,13 @@ func statusFields(res statusResult) clikit.Fields {
 		expires = res.ExpiresAt.UTC().Format(time.RFC3339)
 	}
 	return clikit.Fields{
+		{Key: fieldAuthSource, Value: res.AuthSource},
 		{Key: fieldProfile, Value: res.Profile},
 		{Key: fieldServer, Value: res.Server},
 		{Key: "authenticated", Value: strconv.FormatBool(res.Authenticated)},
 		{Key: fieldSubject, Value: res.Subject},
 		{Key: fieldTeamID, Value: res.TenantID},
-		{Key: "expires_at", Value: expires},
+		{Key: fieldExpiresAt, Value: expires},
 		{Key: fieldConfig, Value: res.Config},
 	}
 }
@@ -245,6 +255,17 @@ func logoutCommand(rt *runtime.Runtime) *clikit.Command {
 }
 
 func runLogout(ctx context.Context, rt *runtime.Runtime, inv *clikit.Invocation) error {
+	rc, err := rt.Resolve(ctx, inv)
+	if err != nil {
+		return err
+	}
+	if rc.Source == runtime.AuthSourceManaged {
+		_, storeErr := rt.Store(inv)
+		return storeErr
+	}
+	if rc.Source == runtime.AuthSourceOwnerDaemon {
+		return runNativeLogout(ctx, inv, rc)
+	}
 	store, err := rt.Store(inv)
 	if err != nil {
 		return err
@@ -725,7 +746,7 @@ func loginFields(res loginResult) clikit.Fields {
 		fields = append(fields, clikit.Field{Key: "token_id", Value: res.TokenID})
 	}
 	if !res.ExpiresAt.IsZero() {
-		fields = append(fields, clikit.Field{Key: "expires_at", Value: res.ExpiresAt.UTC().Format(time.RFC3339)})
+		fields = append(fields, clikit.Field{Key: fieldExpiresAt, Value: res.ExpiresAt.UTC().Format(time.RFC3339)})
 	}
 	fields = append(fields, clikit.Field{Key: fieldConfig, Value: res.Config})
 	return fields

@@ -22,6 +22,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/federation"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/identity"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/nativesession"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/tenant"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
@@ -89,6 +90,7 @@ type serviceWiringDeps struct {
 	mailer         *shared.OutboundMailer
 	security       *shared.SecurityRecorder
 	sessions       *shared.SessionHelper
+	nativeRevoker  *shared.NativeRevocationCoordinator
 	providers      *iamspi.IdentityProviderRegistry
 	googleVerifier iamspi.IDTokenVerifier
 	avatars        *avatar.Store
@@ -96,12 +98,13 @@ type serviceWiringDeps struct {
 }
 
 type wiredServices struct {
-	tenant     *tenant.Service
-	factor     *factor.Service
-	credential *credential.Service
-	identity   *identity.Service
-	federation *federation.Service
-	directory  *directory.Service
+	tenant        *tenant.Service
+	factor        *factor.Service
+	credential    *credential.Service
+	identity      *identity.Service
+	federation    *federation.Service
+	nativeSession *nativesession.Service
+	directory     *directory.Service
 }
 
 // Dependencies supplies explicit runtime collaborators for constructing the IAM module.
@@ -166,6 +169,7 @@ type Module struct {
 	credSvc                   *credential.Service
 	identitySvc               *identity.Service
 	federationSvc             *federation.Service
+	nativeSessionSvc          *nativesession.Service
 	directorySvc              *directory.Service
 	handlers                  *transport.Handlers
 	jobOpts                   iamjobs.Options
@@ -184,6 +188,7 @@ func New(cfg Config, deps Dependencies) *Module {
 	mailer := shared.NewOutboundMailer(deps.Extension.Mailer, deps.Jobs, deps.Logger)
 	security := shared.NewSecurityRecorder(st, deps.Events, deps.LocaleMatcher, rec, clock)
 	sessions := shared.NewSessionHelper(infra.globalTx, infra.actorRead, st, security, mailer, rates, clock, custSettings)
+	nativeRevoker := shared.NewNativeRevocationCoordinator(st, deps.Extension.NativeSessionRevocationHooks, infra.negCache, deps.Logger)
 	providers, googleVerifier, fedSettings, transportOpts := buildFederationWiring(
 		cfg, deps.Extension.IdentityProviders, deps.MeterProvider, deps.TracerProvider, deps.Logger, deps.Now,
 	)
@@ -204,9 +209,25 @@ func New(cfg Config, deps Dependencies) *Module {
 	svcs := wireServices(serviceWiringDeps{
 		cfg: cfg, deps: deps, infra: infra, store: st, metrics: rec, policy: policy,
 		custSettings: custSettings, fedSettings: fedSettings, rates: rates, mailer: mailer,
-		security: security, sessions: sessions, providers: providers, googleVerifier: googleVerifier, avatars: avatarStore, clock: clock,
+		security: security, sessions: sessions, nativeRevoker: nativeRevoker, providers: providers, googleVerifier: googleVerifier, avatars: avatarStore, clock: clock,
 	})
 	handlers := buildTransportHandlers(svcs, providers, avatarStore, transportOpts)
+	return assembleModule(cfg, deps, custSettings, clock, policy, providers, googleVerifier, avatarStore, emailOTPEnabled, svcs, handlers)
+}
+
+func assembleModule(
+	cfg Config,
+	deps Dependencies,
+	custSettings shared.CustomerSettings,
+	clock shared.Clock,
+	policy *shared.Policy,
+	providers *iamspi.IdentityProviderRegistry,
+	googleVerifier iamspi.IDTokenVerifier,
+	avatarStore *avatar.Store,
+	emailOTPEnabled bool,
+	svcs wiredServices,
+	handlers *transport.Handlers,
+) *Module {
 	return &Module{
 		tenancyMode:               cfg.Tenancy.Mode,
 		admissionPolicy:           cfg.Admission.Policy(),
@@ -229,6 +250,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		credSvc:                   svcs.credential,
 		identitySvc:               svcs.identity,
 		federationSvc:             svcs.federation,
+		nativeSessionSvc:          svcs.nativeSession,
 		directorySvc:              svcs.directory,
 		handlers:                  handlers,
 		jobOpts:                   newModuleJobOptions(cfg, deps, avatarStore),
@@ -241,10 +263,18 @@ func buildTransportHandlers(svcs wiredServices, providers *iamspi.IdentityProvid
 		avatarReader = avatars
 	}
 	return transport.New(transport.Services{
-		AuthIdentity: svcs.identity, AuthFactor: svcs.factor, AuthFederation: svcs.federation,
-		AccountIdentity: svcs.identity, AccountFactor: svcs.factor, AccountFederation: svcs.federation,
-		Tenant: svcs.tenant, Credential: svcs.credential,
-		Authz: svcs.credential, Providers: providers, Avatars: avatarReader,
+		AuthIdentity:      svcs.identity,
+		AuthFactor:        svcs.factor,
+		AuthFederation:    svcs.federation,
+		AccountIdentity:   svcs.identity,
+		AccountFactor:     svcs.factor,
+		AccountFederation: svcs.federation,
+		Tenant:            svcs.tenant,
+		Credential:        svcs.credential,
+		NativeSession:     svcs.nativeSession,
+		Authz:             svcs.credential,
+		Providers:         providers,
+		Avatars:           avatarReader,
 	}, opts)
 }
 
@@ -299,15 +329,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 	ephemeral := redis.NewEphemeralStore(w.deps.Redis, redis.WithEphemeralClock(w.clock.Now))
 	ceremonies := store.NewCeremonyStore(ephemeral, w.clock.Now)
 
-	var (
-		tenantAvatars   tenant.AvatarStore
-		identityAvatars identity.AvatarStore
-	)
-	if w.avatars != nil {
-		tenantAvatars = w.avatars
-		identityAvatars = w.avatars
-	}
-
+	tenantAvatars, identityAvatars := resolveAvatarStorePorts(w.avatars)
 	tenantSvc := tenant.New(tenant.Deps{
 		MemberRemovalHooks: w.deps.Extension.MemberRemovalHooks,
 		Tx:                 w.infra.tenantTx, SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader,
@@ -334,27 +356,67 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		Events: w.deps.Events, Jobs: w.deps.Jobs,
 		SignupAdmission: w.deps.Extension.SignupAdmission,
 		Middlewares:     w.deps.Extension.TenantAdmissionMiddlewares,
-		TenantSvc:       tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, Security: w.security,
+		TenantSvc:       tenantSvc, FactorSvc: factorSvc, Sessions: w.sessions, NativeRevoker: w.nativeRevoker, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
-	fedSvc := federation.New(federation.Deps{
+	return wiredServices{
+		tenant:        tenantSvc,
+		factor:        factorSvc,
+		credential:    credSvc,
+		identity:      identitySvc,
+		federation:    wireFederationService(w, ceremonies, factorSvc, credSvc, identitySvc),
+		nativeSession: wireNativeSessionService(w),
+		directory:     wireDirectoryService(w),
+	}
+}
+
+func resolveAvatarStorePorts(avatars *avatar.Store) (tenant.AvatarStore, identity.AvatarStore) {
+	if avatars == nil {
+		return nil, nil
+	}
+	return avatars, avatars
+}
+
+func wireFederationService(
+	w serviceWiringDeps,
+	ceremonies *store.CeremonyStore,
+	factorSvc *factor.Service,
+	credSvc *credential.Service,
+	identitySvc *identity.Service,
+) *federation.Service {
+	return federation.New(federation.Deps{
 		Store: w.store, Ceremonies: ceremonies,
 		Providers: w.providers, GoogleIDTokenVerifier: w.googleVerifier, FactorSvc: factorSvc, CredSvc: credSvc, IdentitySvc: identitySvc,
 		Sessions: w.sessions, Security: w.security, Mailer: w.mailer, Rates: w.rates, Policy: w.policy, Metrics: w.metrics,
 		Locale: w.deps.LocaleMatcher, Logger: w.deps.Logger, Clock: w.clock, CustomerSettings: w.custSettings, Settings: w.fedSettings,
 	})
-	dirSvc := directory.New(directory.Deps{
+}
+
+func wireNativeSessionService(w serviceWiringDeps) *nativesession.Service {
+	return nativesession.New(nativesession.Deps{
+		Store:            w.store,
+		Sessions:         w.sessions,
+		NativeRevoker:    w.nativeRevoker,
+		LinkCredChecker:  w.deps.Extension.NativeLinkCredentialChecker,
+		Security:         w.security,
+		Rates:            w.rates,
+		Policy:           w.policy,
+		Logger:           w.deps.Logger,
+		Clock:            w.clock,
+		CustomerSettings: w.custSettings,
+		FedSettings:      w.fedSettings,
+	})
+}
+
+func wireDirectoryService(w serviceWiringDeps) *directory.Service {
+	return directory.New(directory.Deps{
 		SystemReader: w.infra.sysReader, GlobalReader: w.deps.GlobalReader, GlobalTx: w.infra.globalTx,
-		Store:  w.store,
+		Store: w.store, NativeRevoker: w.nativeRevoker,
 		Events: w.deps.Events, Mailer: w.mailer, Locale: w.deps.LocaleMatcher, TenancyMode: w.cfg.Tenancy.Mode,
 		SecurityAlertTTL: w.custSettings.SecurityAlertTTLOrDefault(),
 		NegCache:         w.infra.negCache, Security: w.security,
 	})
-	return wiredServices{
-		tenant: tenantSvc, factor: factorSvc, credential: credSvc,
-		identity: identitySvc, federation: fedSvc, directory: dirSvc,
-	}
 }
 
 func initWebAuthn(cfg WebAuthnConfig, challengeTTLMinutes int) factor.WebAuthnProvider {
@@ -695,6 +757,17 @@ func (m *Module) TenantLifecycleTxReader() iamspi.TenantLifecycleTxReader {
 	return m.tenantSvc
 }
 
+// NativeSessionLinkCoordinator returns the same-transaction SPI reader and coordinator for peer domains
+// to verify parent native sessions and bind or clear link_tenant_id in canonical lock order.
+func (m *Module) NativeSessionLinkCoordinator() iamspi.NativeSessionLinkCoordinator {
+	return m.nativeSessionSvc
+}
+
+// NativeLinkTicketResolver returns the short-lived LINK-audience ticket verifier for Workspace Link v8 handshakes.
+func (m *Module) NativeLinkTicketResolver() public.NativeLinkTicketResolver {
+	return m.credSvc
+}
+
 // GetTenantByIDGlobal retrieves any Tenant by ID.
 func (m *Module) GetTenantByIDGlobal(ctx context.Context, tenantID public.TenantID) (public.Tenant, error) {
 	return m.tenantSvc.GetTenantByIDGlobal(ctx, tenantID)
@@ -766,9 +839,14 @@ func (m *Module) GetUserLifecycleState(ctx context.Context, userID public.UserID
 	return m.identitySvc.GetUserLifecycleState(ctx, userID)
 }
 
-// RegisterPublic mounts customer-plane memoh.iam.v1 AuthService, AccountService, TenantService, and CredentialService procedures.
+// RegisterPublic mounts customer-plane memoh.iam.v1 AuthService, AccountService, TenantService, CredentialService, and NativeSessionService procedures.
 func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	m.handlers.RegisterPublic(reg, router)
+}
+
+// RegisterNativeSessionService mounts memoh.iam.v1.NativeSessionService onto reg and router.
+func (m *Module) RegisterNativeSessionService(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
+	m.handlers.RegisterNativeSessionService(reg, router)
 }
 
 // RegisterInternal mounts H2C memoh.iam.authz.v1.AuthzService procedures onto reg and router.

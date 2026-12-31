@@ -13,6 +13,7 @@ import (
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
 	"github.com/felinics/memoh/v2/daemon/internal/filesystem"
+	"github.com/felinics/memoh/v2/daemon/internal/ownerauth"
 	"github.com/felinics/memoh/v2/daemon/internal/service"
 	"github.com/felinics/memoh/v2/daemon/internal/vault"
 )
@@ -45,10 +46,12 @@ const (
 type config struct {
 	fileRoot, workdir, profilePath, serviceDir string
 	server                                     string
+	apiServer                                  string
 	workspaceID                                string
 	token                                      string
 	stateDir                                   string
 	savedRegistration                          bool
+	disableOwnerHost                           bool
 }
 
 // A pipe is an explicit one-shot handoff, including after a verified upgrade.
@@ -62,7 +65,7 @@ func startupConfig(launcher string, args []string, stdin *os.File, stderr io.Wri
 	if !clientcmd.PersonalAccount() {
 		return config{}, false, clikit.Configf("run the paired machine from your unelevated user account")
 	}
-	if homeErr := ensureMachineHome(); homeErr != nil {
+	if homeErr := checkMachineHome(); homeErr != nil {
 		return config{}, false, homeErr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
@@ -169,10 +172,11 @@ func savedConfigForLauncher(ctx context.Context, launcher string, args []string,
 		}
 		cfg.stateDir = stateDir
 	}
-	cfg.token, err = loadSavedCredential(ctx, cfg.server, cfg.workspaceID, cfg.fileRoot)
+	cfg.token, err = loadRegisteredToken(ctx, serviceDir, cfg.server, cfg.workspaceID, cfg.fileRoot)
 	if err != nil {
 		return config{}, err
 	}
+	cfg.apiServer = r.Server
 	cfg.serviceDir = serviceDir
 	cfg.savedRegistration = true
 	return cfg, nil
@@ -211,12 +215,13 @@ func buildRegisteredConfig(ctx context.Context, launcher string, r registration)
 	if err != nil {
 		return config{}, clikit.Configf("cannot locate the daemon state directory")
 	}
-	token, err := loadSavedCredential(ctx, origin, r.Workspace, r.Workdir)
+	token, err := loadRegisteredToken(ctx, serviceDir, origin, r.Workspace, r.Workdir)
 	if err != nil {
 		return config{}, err
 	}
 	return config{
 		server:            origin,
+		apiServer:         r.Server,
 		workspaceID:       r.Workspace,
 		workdir:           r.Workdir,
 		fileRoot:          r.Workdir,
@@ -325,6 +330,17 @@ func loadSavedCredential(ctx context.Context, origin, workspaceID, fileRoot stri
 		return "", credentialLoadError(err, "", nil, fallback)
 	}
 	return token, nil
+}
+
+func loadRegisteredToken(ctx context.Context, serviceDir, origin, workspaceID, fileRoot string) (string, error) {
+	summary, found, err := ownerauth.ReadStateSummary(serviceDir)
+	if err != nil {
+		return "", clikit.Configf("cannot read owner auth state: %v", err)
+	}
+	if found && summary.LinkMigrated {
+		return "", nil
+	}
+	return loadSavedCredential(ctx, origin, workspaceID, fileRoot)
 }
 
 func readCredential(stdin *os.File) (string, error) {

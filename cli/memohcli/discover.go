@@ -12,6 +12,7 @@ import (
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/ownercontract"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
@@ -67,6 +68,9 @@ func newCatalogDiscoverer(rt *runtime.Runtime) clikit.CatalogDiscoverer {
 }
 
 func classifyConfigDiscoveryError(err error) clikit.DiscoveryResult {
+	if res, ok := classifyOwnerDiscoveryError(err); ok {
+		return res
+	}
 	cfgErr, ok := errors.AsType[*clikit.ConfigError](err)
 	if !ok {
 		return clikit.DiscoveryResult{
@@ -90,7 +94,44 @@ func classifyConfigDiscoveryError(err error) clikit.DiscoveryResult {
 	}
 }
 
+func classifyOwnerDiscoveryError(err error) (clikit.DiscoveryResult, bool) {
+	msg := formatDiscoveryErrorMsg(err)
+	switch {
+	case errors.Is(err, ownercontract.ErrDaemonUnavailable):
+		return clikit.DiscoveryResult{State: clikit.DiscoveryStateOffline, Message: msg}, true
+	case errors.Is(err, ownercontract.ErrTeamForbidden):
+		return clikit.DiscoveryResult{State: clikit.DiscoveryStatePermissionDenied, Message: msg}, true
+	case errors.Is(err, ownercontract.ErrInternal):
+		return clikit.DiscoveryResult{State: clikit.DiscoveryStateBackendError, Message: msg}, true
+	case errors.Is(err, ownercontract.ErrSignedOut),
+		errors.Is(err, ownercontract.ErrExpired),
+		errors.Is(err, ownercontract.ErrRevoked),
+		errors.Is(err, ownercontract.ErrPeerRejected),
+		errors.Is(err, ownercontract.ErrRevisionMismatch):
+		return clikit.DiscoveryResult{State: clikit.DiscoveryStateUnauthenticated, Message: msg}, true
+	default:
+		return clikit.DiscoveryResult{}, false
+	}
+}
+
+func formatDiscoveryErrorMsg(err error) string {
+	if ee, ok := errors.AsType[*clikit.ExitError](err); ok {
+		msg := strings.TrimSpace(ee.Error())
+		if hint := strings.TrimSpace(ee.Hint); hint != "" {
+			return msg + "; " + hint
+		}
+		return msg
+	}
+	return strings.TrimSpace(err.Error())
+}
+
 func classifyRPCDiscoveryError(err error, meta clikit.ResponseMeta) clikit.DiscoveryResult {
+	if res, ok := classifyOwnerDiscoveryError(err); ok {
+		return res
+	}
+	if _, isConfig := errors.AsType[*clikit.ConfigError](err); isConfig {
+		return classifyConfigDiscoveryError(err)
+	}
 	ce, isConnect := errors.AsType[*connect.Error](err)
 	if !isConnect {
 		if meta.Status == 0 {

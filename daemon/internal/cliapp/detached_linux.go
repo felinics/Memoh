@@ -41,6 +41,7 @@ type detachedChildRunner struct {
 	instanceID    string
 	cfg           config
 	lock          *statelock.Lock
+	ownerHost     *ownerRuntimeHost
 	updater       *daemonUpdater
 	runningPolicy updatePolicy
 	handshakeConn net.Conn
@@ -377,7 +378,14 @@ func (r *detachedChildRunner) run(outerCtx, runCtx context.Context) int {
 }
 
 func (r *detachedChildRunner) iterationHooks(runCtx context.Context) serveHooks {
-	hooks := serveHooks{skipStartupReceipt: true}
+	hooks := serveHooks{
+		skipStartupReceipt: true,
+		ownerInstanceID:    r.instanceID,
+		deferOwnerIPC:      !r.startupDone,
+		onOwnerHost: func(host *ownerRuntimeHost) {
+			r.ownerHost = host
+		},
+	}
 	if r.startupDone {
 		return hooks
 	}
@@ -406,6 +414,11 @@ func (r *detachedChildRunner) completeStartupHandshake(readyCtx, runCtx context.
 	_ = r.handshakeConn.Close()
 	if settleErr := r.handleCommitActivation(readyCtx, procRec, peer, peerErr, commit); settleErr != nil {
 		return settleErr
+	}
+	if r.ownerHost != nil {
+		if pubErr := publishOwnerIPC(r.ownerHost, nil); pubErr != nil { //nolint:contextcheck // owneripc.StartServer binds the local Unix socket/pipe synchronously without a context parameter.
+			return pubErr
+		}
 	}
 	r.startupDone = true
 	if r.updater != nil {

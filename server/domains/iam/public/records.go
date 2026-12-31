@@ -47,6 +47,12 @@ type CredentialRequest struct {
 	// AllowPendingDeletionTenant permits a tenant owner session to address a pending-deletion tenant
 	// on lifecycle recovery procedures.
 	AllowPendingDeletionTenant bool
+	// NativeTicketAudience selects the expected target audience (API or CONNECTOR) when Token is a short-lived native ticket.
+	NativeTicketAudience NativeTicketAudience
+	// NativeRootGrant indicates Token is a native root grant presented on a native-session management procedure.
+	NativeRootGrant bool
+	// TenantHeaderExplicit reports whether TenantID came from an explicit HTTP tenant header rather than single-tenant defaulting.
+	TenantHeaderExplicit bool
 }
 
 // SessionActivityResult reports the outcome of deferred post-authorization session activity tracking.
@@ -135,6 +141,8 @@ type Session struct {
 	AAL string
 	// StepUpVerifiedAt records the latest step-up MFA verification timestamp in UTC.
 	StepUpVerifiedAt *time.Time
+	// SessionSource classifies whether the session originated from a browser ("browser") or native daemon ("native").
+	SessionSource string
 }
 
 // TenantAPIKey holds metadata for a credential owned by a tenant.

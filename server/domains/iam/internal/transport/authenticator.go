@@ -38,23 +38,34 @@ type RouteScopedMachineAuthenticator interface {
 
 // PublicAuthenticatorConfig configures customer and machine credential resolution on the public HTTP plane.
 type PublicAuthenticatorConfig struct {
-	SessionCookieName string
-	TenantHeader      string
-	SingleTenant      bool
-	DefaultTenantID   func(context.Context) (uuid.UUID, bool, error)
-	MachineAuths      []MachineAuthenticator
-	ScopedAuths       []RouteScopedMachineAuthenticator
+	SessionCookieName            string
+	TenantHeader                 string
+	SingleTenant                 bool
+	DefaultTenantID              func(context.Context) (uuid.UUID, bool, error)
+	MachineAuths                 []MachineAuthenticator
+	ScopedAuths                  []RouteScopedMachineAuthenticator
+	NativeTicketAudiences        []public.NativeTicketAudience
+	NativeTicketAudienceResolver func(*http.Request) public.NativeTicketAudience
 }
 
 // PublicAuthenticator routes browser cookies and structured machine bearer credentials before edge scrubbing.
 type PublicAuthenticator struct {
-	sessionCookieName string
-	tenantHeader      string
-	singleTenant      bool
-	defaultTenantID   func(context.Context) (uuid.UUID, bool, error)
-	resolver          public.CredentialResolver
-	machineAuths      []MachineAuthenticator
-	scopedAuths       []RouteScopedMachineAuthenticator
+	sessionCookieName            string
+	tenantHeader                 string
+	singleTenant                 bool
+	defaultTenantID              func(context.Context) (uuid.UUID, bool, error)
+	resolver                     public.CredentialResolver
+	machineAuths                 []MachineAuthenticator
+	scopedAuths                  []RouteScopedMachineAuthenticator
+	nativeTicketAudiences        []public.NativeTicketAudience
+	nativeTicketAudienceResolver func(*http.Request) public.NativeTicketAudience
+}
+
+type credentialRoute struct {
+	kind                 authctx.CredentialKind
+	matched              MachineAuthenticator
+	nativeRootGrant      bool
+	nativeTicketAudience public.NativeTicketAudience
 }
 
 // NewPublicAuthenticator constructs an Authenticator restricted to Customer and Machine principals.
@@ -75,14 +86,25 @@ func NewPublicAuthenticator(cfg PublicAuthenticatorConfig, resolver public.Crede
 			scopedAuths = append(scopedAuths, sa)
 		}
 	}
+	var nativeAudiences []public.NativeTicketAudience
+	for _, aud := range cfg.NativeTicketAudiences {
+		if aud.IsUserBusinessAudience() && !slices.Contains(nativeAudiences, aud) {
+			nativeAudiences = append(nativeAudiences, aud)
+		}
+	}
+	if len(nativeAudiences) == 0 && cfg.NativeTicketAudienceResolver == nil {
+		nativeAudiences = []public.NativeTicketAudience{public.NativeTicketAudienceAPI}
+	}
 	return &PublicAuthenticator{
-		sessionCookieName: cfg.SessionCookieName,
-		tenantHeader:      tenantHeader,
-		singleTenant:      cfg.SingleTenant,
-		defaultTenantID:   cfg.DefaultTenantID,
-		resolver:          resolver,
-		machineAuths:      machineAuths,
-		scopedAuths:       scopedAuths,
+		sessionCookieName:            cfg.SessionCookieName,
+		tenantHeader:                 tenantHeader,
+		singleTenant:                 cfg.SingleTenant,
+		defaultTenantID:              cfg.DefaultTenantID,
+		resolver:                     resolver,
+		machineAuths:                 machineAuths,
+		scopedAuths:                  scopedAuths,
+		nativeTicketAudiences:        nativeAudiences,
+		nativeTicketAudienceResolver: cfg.NativeTicketAudienceResolver,
 	}
 }
 
@@ -97,23 +119,29 @@ func (a *PublicAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult,
 	if !bearer && token == "" {
 		return httpkit.AuthResult{Context: authctx.AuthContext{Plane: authctx.PlaneAnonymous}}, nil
 	}
-	kind, matched := a.resolveCredentialRoute(r, token, bearer)
-	if kind == "" || (matched == nil && a.resolver == nil) {
+	route := a.resolveCredentialRoute(r, token, bearer)
+	if route.kind == "" || (route.matched == nil && a.resolver == nil) {
 		return httpkit.AuthResult{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
 	}
 	req := public.CredentialRequest{
 		Token:                      token,
-		Kind:                       kind,
+		Kind:                       route.kind,
 		TenantID:                   tenantID,
 		TenantSupplied:             supplied,
+		TenantHeaderExplicit:       supplied,
 		AllowPendingDeletionTenant: r.Method == http.MethodPost && r.URL.Path == iamv1connect.TenantServiceRestoreTenantProcedure,
+		NativeTicketAudience:       route.nativeTicketAudience,
+		NativeRootGrant:            route.nativeRootGrant,
 	}
-	ac, activity, err := a.resolvePublicCredential(r.Context(), req, matched)
+	if route.nativeRootGrant {
+		req.TenantID, req.TenantSupplied, req.TenantHeaderExplicit = uuid.Nil(), false, false
+	}
+	ac, activity, err := a.resolvePublicCredential(r.Context(), req, route.matched)
 	if err != nil {
 		return httpkit.AuthResult{}, err
 	}
 	result := httpkit.AuthResult{Context: ac}
-	if kind == authctx.CredentialSession && activity != nil {
+	if !bearer && route.kind == authctx.CredentialSession && activity != nil {
 		local := httpkit.RequestMetaFromContext(r.Context()).LocalPlainHTTP
 		result.Activity = a.sessionActivity(activity, local, token)
 	}
@@ -121,7 +149,7 @@ func (a *PublicAuthenticator) Authenticate(r *http.Request) (httpkit.AuthResult,
 }
 
 func (a *PublicAuthenticator) resolvePublicCredential(ctx context.Context, req public.CredentialRequest, matched MachineAuthenticator) (authctx.AuthContext, public.SessionActivityRecorder, error) {
-	if !a.singleTenant || a.defaultTenantID == nil {
+	if req.NativeRootGrant || !a.singleTenant || a.defaultTenantID == nil {
 		return a.resolveAndFinalize(ctx, req, matched)
 	}
 	defTenantID, initialized, err := a.defaultTenantID(ctx)
@@ -131,7 +159,7 @@ func (a *PublicAuthenticator) resolvePublicCredential(ctx context.Context, req p
 	if req.TenantSupplied && (!initialized || defTenantID == uuid.Nil() || req.TenantID != defTenantID) {
 		// Authenticate first so invalid credentials never reveal the default tenant
 		// and stale cookies can still fall back to anonymous on public routes.
-		req.TenantID, req.TenantSupplied = uuid.Nil(), false
+		req.TenantID, req.TenantSupplied, req.TenantHeaderExplicit = uuid.Nil(), false, false
 		if _, _, authErr := a.resolveAndFinalize(ctx, req, matched); authErr != nil {
 			return authctx.AuthContext{}, nil, authErr
 		}
@@ -179,30 +207,75 @@ func (a *PublicAuthenticator) resolveCredential(
 	return a.resolver.ResolveCredential(ctx, req)
 }
 
-func (a *PublicAuthenticator) resolveCredentialRoute(r *http.Request, token string, bearer bool) (authctx.CredentialKind, MachineAuthenticator) {
+func (a *PublicAuthenticator) resolveCredentialRoute(r *http.Request, token string, bearer bool) credentialRoute {
+	if route, handled := a.matchScopedRoute(r, token, bearer); handled {
+		return route
+	}
+	if bearer {
+		return a.resolveBearerRoute(r, token)
+	}
+	if public.IsSessionTokenShape(token) {
+		return credentialRoute{kind: authctx.CredentialSession}
+	}
+	return credentialRoute{}
+}
+
+func (a *PublicAuthenticator) matchScopedRoute(r *http.Request, token string, bearer bool) (credentialRoute, bool) {
 	for _, sa := range a.scopedAuths {
 		method, path := sa.AllowedRoute()
 		routeMatch := path != "" && r.URL.Path == path
 		credMatch := bearer && sa.Matches(token)
 		if routeMatch || credMatch {
 			if routeMatch && credMatch && r.Method == method && r.URL.EscapedPath() == r.URL.Path {
-				return authctx.CredentialMachine, sa
+				return credentialRoute{kind: authctx.CredentialMachine, matched: sa}, true
 			}
-			return "", nil
+			return credentialRoute{}, true
 		}
 	}
-	if bearer {
-		for _, ma := range a.machineAuths {
-			if ma.Matches(token) {
-				return authctx.CredentialMachine, ma
-			}
+	return credentialRoute{}, false
+}
+
+func (a *PublicAuthenticator) resolveBearerRoute(r *http.Request, token string) credentialRoute {
+	for _, ma := range a.machineAuths {
+		if ma.Matches(token) {
+			return credentialRoute{kind: authctx.CredentialMachine, matched: ma}
 		}
-		return public.MachineCredentialKind(token), nil
 	}
-	if public.IsSessionTokenShape(token) {
-		return authctx.CredentialSession, nil
+	if public.IsNativeRootGrantToken(token) {
+		if r.Method == http.MethodPost && r.URL.EscapedPath() == r.URL.Path && isNativeSessionManageProcedure(r.URL.Path) {
+			return credentialRoute{kind: authctx.CredentialMachine, nativeRootGrant: true}
+		}
+		return credentialRoute{}
 	}
-	return "", nil
+	if aud, _, ok := public.NativeTicketAudienceFromToken(token); ok {
+		if aud.IsUserBusinessAudience() && a.allowsNativeTicketAudience(r, aud) {
+			return credentialRoute{kind: authctx.CredentialSession, nativeTicketAudience: aud}
+		}
+		return credentialRoute{}
+	}
+	return credentialRoute{kind: public.MachineCredentialKind(token)}
+}
+
+func (a *PublicAuthenticator) allowsNativeTicketAudience(r *http.Request, aud public.NativeTicketAudience) bool {
+	if !aud.IsUserBusinessAudience() {
+		return false
+	}
+	if a.nativeTicketAudienceResolver != nil {
+		expected := a.nativeTicketAudienceResolver(r)
+		return expected.IsUserBusinessAudience() && expected == aud
+	}
+	return slices.Contains(a.nativeTicketAudiences, aud)
+}
+
+func isNativeSessionManageProcedure(path string) bool {
+	switch path {
+	case iamv1connect.NativeSessionServiceIssueNativeTicketProcedure,
+		iamv1connect.NativeSessionServiceSwitchNativeTeamProcedure,
+		iamv1connect.NativeSessionServiceRevokeNativeSessionProcedure:
+		return true
+	default:
+		return false
+	}
 }
 
 func refreshedSessionCookies(secureName, localName string, local bool, token string, expires time.Time) []*http.Cookie {

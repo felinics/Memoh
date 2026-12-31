@@ -29,13 +29,16 @@ import (
 type Option func(*options)
 
 type options struct {
-	version       string
-	extensions    []func(root *clikit.Command, rt *runtime.Runtime)
-	localCommands []*clikit.Command
-	discover      clikit.CatalogDiscoverer
-	browserOpen   clikit.BrowserOpener
-	transport     http.RoundTripper
-	pollInterval  time.Duration
+	version            string
+	extensions         []func(root *clikit.Command, rt *runtime.Runtime)
+	localCommands      []*clikit.Command
+	discover           clikit.CatalogDiscoverer
+	browserOpen        clikit.BrowserOpener
+	transport          http.RoundTripper
+	pollInterval       time.Duration
+	ownerProvider      runtime.OwnerProvider
+	ownerServiceDir    string
+	statusWatchTimeout time.Duration
 }
 
 // WithVersion sets the version string reported by --version and the version command.
@@ -72,6 +75,21 @@ func WithCatalogDiscoverer(discover clikit.CatalogDiscoverer) Option {
 	return func(o *options) { o.discover = discover }
 }
 
+// WithOwnerProvider overrides the local owner IPC client used for native auth (primarily for tests).
+func WithOwnerProvider(provider runtime.OwnerProvider) Option {
+	return func(o *options) { o.ownerProvider = provider }
+}
+
+// WithOwnerServiceDir overrides the daemon service directory used for owner IPC discovery.
+func WithOwnerServiceDir(dir string) Option {
+	return func(o *options) { o.ownerServiceDir = dir }
+}
+
+// WithStatusWatchTimeout overrides the long-poll wait interval for background auth revision watching.
+func WithStatusWatchTimeout(d time.Duration) Option {
+	return func(o *options) { o.statusWatchTimeout = d }
+}
+
 // WithLocalCommands mounts additional local-only commands onto the root command
 // (for example launcher-dispatched commands when invoked through the unified binary).
 func WithLocalCommands(cmds ...*clikit.Command) Option {
@@ -96,10 +114,13 @@ func NewApp(opts ...Option) *clikit.App {
 		}
 	}
 	rt := runtime.New(runtime.Config{
-		Version:      cfg.version,
-		BrowserOpen:  cfg.browserOpen,
-		Transport:    cfg.transport,
-		PollInterval: cfg.pollInterval,
+		Version:            cfg.version,
+		BrowserOpen:        cfg.browserOpen,
+		Transport:          cfg.transport,
+		PollInterval:       cfg.pollInterval,
+		OwnerProvider:      cfg.ownerProvider,
+		OwnerServiceDir:    cfg.ownerServiceDir,
+		StatusWatchTimeout: cfg.statusWatchTimeout,
 	})
 	app := clikit.NewApp(runtime.AppName, "Unified Memoh CLI and Workspace Daemon")
 	app.Root.Long = "Teams map to API tenants (tnt_...)."

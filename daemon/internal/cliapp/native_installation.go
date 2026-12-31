@@ -76,7 +76,7 @@ func runUpdateCommand(args []string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "memoh: updater requires a clean unelevated user account")
 		return clikit.ExitConfig
 	}
-	if err := ensureMachineHome(); err != nil {
+	if err := checkMachineHome(); err != nil {
 		return daemonFailure(stderr, err)
 	}
 	fs := flag.NewFlagSet(updateCommand, flag.ContinueOnError)

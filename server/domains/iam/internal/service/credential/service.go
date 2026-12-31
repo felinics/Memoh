@@ -22,7 +22,10 @@ const (
 	maxCredListPageSize     = pagination.MaxPageSize
 )
 
-var _ public.CredentialResolver = (*Service)(nil)
+var (
+	_ public.CredentialResolver       = (*Service)(nil)
+	_ public.NativeLinkTicketResolver = (*Service)(nil)
+)
 
 type credentialTouches struct {
 	mu        sync.Mutex

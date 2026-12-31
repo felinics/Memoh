@@ -180,7 +180,7 @@ func (s *Service) lockSource(ctx context.Context, tx db.Tx, record domain.Regist
 	if credential.IsZero() {
 		return public.ErrCredentialRevoked()
 	}
-	return s.Store.LockSource(ctx, tx, record.TenantID, record.ID, credential)
+	return s.LockSource(ctx, tx, record.TenantID, record.ID, credential)
 }
 
 func (s *Service) lockRoute(ctx context.Context, tx db.Tx, record domain.Registration, start, epoch uint64) error {

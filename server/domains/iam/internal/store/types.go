@@ -131,6 +131,35 @@ type ErasedCredentials struct {
 	PATs     [][]byte
 }
 
+// RevokedSessionInfo summarizes a single revoked session row for hook dispatch and negative-cache eviction.
+type RevokedSessionInfo struct {
+	ID            uuid.UUID
+	UserID        public.UserID
+	SessionSource string
+	LinkTenantID  *public.TenantID
+	TokenSHA256   []byte
+}
+
+// ResolvedNativeTicket carries a short-lived native ticket joined with its parent native session and owning user.
+type ResolvedNativeTicket struct {
+	ID                       uuid.UUID
+	SessionID                uuid.UUID
+	UserID                   public.UserID
+	TenantID                 *public.TenantID
+	Audience                 public.NativeTicketAudience
+	ContextGeneration        int64
+	WorkspaceCredentialID    *uuid.UUID
+	ExpiresAt                time.Time
+	SessionSource            string
+	SessionActiveTenantID    *public.TenantID
+	SessionLinkTenantID      *public.TenantID
+	SessionContextGeneration int64
+	SessionExpiresAt         time.Time
+	SessionAbsoluteExpiresAt time.Time
+	SessionRevokedAt         *time.Time
+	UserStatus               public.UserStatus
+}
+
 // ListUserMembershipsFilter narrows keyset-paginated actor-scoped tenant membership queries.
 type ListUserMembershipsFilter struct {
 	UserID      public.UserID

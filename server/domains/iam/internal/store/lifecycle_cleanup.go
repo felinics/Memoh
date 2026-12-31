@@ -161,6 +161,9 @@ func (s *Store) EraseCustomerCredentials(ctx context.Context, tx db.GlobalTx, us
 	if err := s.q.EraseCustomerDeviceAuthorizations(ctx, conn, &id); err != nil {
 		return ErasedCredentials{}, storeError(err, "failed to erase credential ceremonies")
 	}
+	if err := s.q.EraseCustomerNativeAuthorizations(ctx, conn, &id); err != nil {
+		return ErasedCredentials{}, storeError(err, "failed to erase native login ceremonies")
+	}
 	for _, erase := range []func(context.Context, sqlcgen.DBTX, uuid.UUID) error{
 		s.q.EraseCustomerPasskeys, s.q.EraseCustomerTOTP, s.q.EraseCustomerRecoveryCodes, s.q.EraseCustomerOAuthIdentities,
 	} {
@@ -226,6 +229,12 @@ func (s *Store) PurgeExpiredOperationalStateBatch(ctx context.Context, exec db.G
 		}},
 		{"expired device authorizations", func() (int64, error) {
 			return s.q.PurgeExpiredDeviceAuthorizations(ctx, conn, sqlcgen.PurgeExpiredDeviceAuthorizationsParams{Before: before, BatchLimit: batchLimit})
+		}},
+		{"expired native authorizations", func() (int64, error) {
+			return s.q.PurgeExpiredNativeAuthorizations(ctx, conn, sqlcgen.PurgeExpiredNativeAuthorizationsParams{Before: before, BatchLimit: batchLimit})
+		}},
+		{"expired native tickets", func() (int64, error) {
+			return s.q.PurgeExpiredNativeTickets(ctx, conn, sqlcgen.PurgeExpiredNativeTicketsParams{Before: before, BatchLimit: batchLimit})
 		}},
 		{"expired email change requests", func() (int64, error) {
 			return s.q.PurgeExpiredEmailChanges(ctx, conn, sqlcgen.PurgeExpiredEmailChangesParams{Before: before, BatchLimit: batchLimit})

@@ -83,6 +83,25 @@ message RedeemConnectTokenResponse {
   WorkspaceOwnerScope owner_scope = 5;
 }
 
+// BindWorkspaceNativeSessionRequest explicitly binds an existing workspace to an active parent
+// IAM native session, optionally fencing replacement of a prior active credential.
+message BindWorkspaceNativeSessionRequest {
+  // Target workspace TypeID (wks_<base32>) within the caller's active tenant.
+  string workspace_id = 1;
+  // Optional expected currently active credential TypeID (wcr_<base32>) for compare-and-swap replacement.
+  // Must be empty when the workspace currently has no active credential.
+  string expected_credential_id = 2;
+  // Parent IAM native session TypeID (ses_<base32>) owned by the authenticated customer.
+  string native_session_id = 3;
+}
+
+// BindWorkspaceNativeSessionResponse returns the active native-session credential binding.
+message BindWorkspaceNativeSessionResponse {
+  string credential_id = 1;
+  string workspace_id = 2;
+  bool bound = 3;
+}
+
 // WorkspacePairingService coordinates workspace enrollment with a single-use token.
 // CreateConnectToken and GetConnectStatus issue and track short-lived enrollment
 // tokens alongside secret-free npm setup commands; RedeemConnectToken exchanges the
@@ -114,5 +133,24 @@ service WorkspacePairingService {
   // Exchange a single-use enrollment token for a registered workspace and machine credential.
   rpc RedeemConnectToken(RedeemConnectTokenRequest) returns (RedeemConnectTokenResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+}
+
+// WorkspaceNativeBindingService binds an existing workspace to an active IAM native session
+// so the single-host daemon can authenticate Link v8 using short-lived LINK tickets without
+// modifying Link v8 wire messages.
+service WorkspaceNativeBindingService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
+  // workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
+  // Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+  rpc BindWorkspaceNativeSession(BindWorkspaceNativeSessionRequest) returns (BindWorkspaceNativeSessionResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "workspace:use"
+    };
   }
 }

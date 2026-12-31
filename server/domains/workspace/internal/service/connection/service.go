@@ -55,10 +55,10 @@ func New(base *shared.Base, publisher events.Publisher) *Service {
 
 // LockDaemon locks the daemon credential against revocation before any runtime lock.
 func LockDaemon(ctx context.Context, tx db.Tx, base *shared.Base, tenant uuid.UUID, credential domain.CredentialID) (public.WorkspaceID, error) {
-	if tenant == uuid.Nil() || credential.IsZero() {
+	if base == nil || tenant == uuid.Nil() || credential.IsZero() {
 		return public.WorkspaceID{}, shared.Forbidden()
 	}
-	return base.Store.LockCredential(ctx, tx, tenant, credential)
+	return base.LockCredential(ctx, tx, tenant, credential)
 }
 
 // Allocate returns the stable start sequence of a daemon instance and a new
@@ -112,7 +112,7 @@ func (s *Service) CredentialRevoked(ctx context.Context, tenant uuid.UUID, works
 	var revoked bool
 	err := s.ReadTx(ctx, tenant, func(readCtx context.Context, r db.Reader) error {
 		var err error
-		revoked, err = s.Store.CredentialRevoked(readCtx, r, tenant, workspace, id)
+		revoked, err = s.Base.CredentialRevoked(readCtx, r, tenant, workspace, id)
 		return err
 	})
 	return revoked, err
@@ -140,7 +140,7 @@ func (s *Service) CheckMachineInput(ctx context.Context, assignment Assignment, 
 	}
 	id := assignment.Identity
 	return s.WriteTx(ctx, id.TenantID, func(c context.Context, tx db.Tx) error {
-		if err := s.Store.LockSource(c, tx, id.TenantID, id.WorkspaceID, credential); err != nil {
+		if err := s.LockSource(c, tx, id.TenantID, id.WorkspaceID, credential); err != nil {
 			return err
 		}
 		current, err := s.Store.LockSpawnTarget(c, tx, id.TenantID, id.WorkspaceID, assignment.StartSequence, assignment.Epoch)

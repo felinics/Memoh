@@ -37,14 +37,16 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 			if err != nil {
 				return err
 			}
+			watchCtx, stop := rt.WatchRevision(ctx, inv)
+			defer stop()
 			client := agentsessionv1connect.NewAgentObservationServiceClient(rpc.Conn())
 			for {
 				if !deadline.IsZero() {
 					req.TimeoutSeconds = new(max(int64(1), int64(math.Ceil(time.Until(deadline).Seconds()))))
 				}
-				res, err := client.AwaitEvent(ctx, req)
+				res, err := client.AwaitEvent(watchCtx, req)
 				if err != nil {
-					return err
+					return runtime.WatchContextError(watchCtx, err)
 				}
 				if res.GetStatus() == "pending" {
 					if deadline.IsZero() || time.Now().Before(deadline) {

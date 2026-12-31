@@ -12,6 +12,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
+	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -236,65 +237,98 @@ func (s *Service) DeleteMyAccount(ctx context.Context, actor public.SessionActor
 	if s.store == nil || s.events == nil {
 		return shared.NotConfigured("account erasure ports")
 	}
-	var avatarKeysToDelete []string
+	var (
+		avatarKeysToDelete []string
+		revokedNative      []store.RevokedSessionInfo
+		postCommits        []iamspi.PostCommitFunc
+	)
 	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		avatarKeysToDelete, revokedNative, postCommits = nil, nil, nil
 		var txErr error
-		avatarKeysToDelete, txErr = s.deleteAccountInTx(txCtx, tx, user, session)
+		avatarKeysToDelete, revokedNative, postCommits, txErr = s.deleteAccountInTx(txCtx, tx, user, session)
 		return txErr
 	})
 	if err != nil {
 		s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeError)
 		return err
 	}
+	s.nativeRevoker.RunPostCommit(ctx, revokedNative, postCommits)
 	s.deleteAvatarsBestEffort(ctx, avatarKeysToDelete)
 	s.metrics.RecordTenantLifecycle(ctx, metricTenantActionUserDelete, metrics.OutcomeSuccess)
 	return nil
 }
 
-func (s *Service) deleteAccountInTx(ctx context.Context, tx db.GlobalTx, user public.User, session public.Session) ([]string, error) {
+func (s *Service) deleteAccountInTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	session public.Session,
+) ([]string, []store.RevokedSessionInfo, []iamspi.PostCommitFunc, error) {
 	now := s.clock.Now()
 	if err := s.sessions.CheckSessionStepUp(ctx, tx, user.ID, session, now); err != nil {
-		return nil, err
+		return nil, nil, nil, err
+	}
+	// Lock and revoke active native sessions BEFORE acquiring iam_tenants locks in removeCustomerMemberships
+	// to strictly preserve iam_users -> iam_sessions -> iam_tenants -> ws_workspaces -> ws_workspace_credentials lock order.
+	revokedNative, nativeTargets, err := s.nativeRevoker.RevokeAllNativeSessionsBeforeEraseTx(ctx, tx, user.ID, now)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	soleOwned, deletedTenantAvatars, err := s.removeCustomerMemberships(ctx, tx, user.ID, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	userAgg := domain.RehydrateUser(user, domain.EnrolledFactors{})
 	evt, err := userAgg.Tombstone(soleOwned, now)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	if err := s.eraseCustomerAdmissionTx(ctx, tx, user); err != nil {
-		return nil, err
+	postCommits, err := s.nativeRevoker.RunNativeRevocationHooksTx(ctx, tx, nativeTargets)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	if _, err := s.store.EraseCustomerCredentials(ctx, tx, user.ID); err != nil {
-		return nil, err
+	if eraseErr := s.finalizeAccountErasureTx(ctx, tx, user, userAgg.Record, now); eraseErr != nil {
+		return nil, nil, nil, eraseErr
 	}
-	if err := s.store.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
-		return nil, err
-	}
-	if err := s.store.TombstoneCustomer(ctx, tx, userAgg.Record, now); err != nil {
-		return nil, err
-	}
-	if err := s.events.PublishTx(ctx, tx, events.Envelope{
+	if pubErr := s.events.PublishTx(ctx, tx, events.Envelope{
 		Source: public.EventSource, Type: public.EventUserDeletedV1, Scope: events.ScopeGlobal, Subject: user.ID.UUID().String(), Time: now,
 		Data: evt,
-	}); err != nil {
-		return nil, err
+	}); pubErr != nil {
+		return nil, nil, nil, pubErr
 	}
-	if err := s.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
+	if auditErr := s.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(user.ID.UUID()),
 		Action: shared.AuditUserDeletedTombstone, TargetType: shared.AuditTargetUser, TargetID: user.ID.String(),
 		Outcome: shared.SecurityOutcomeSuccess,
-	}); err != nil {
-		return nil, err
+	}); auditErr != nil {
+		return nil, nil, nil, auditErr
 	}
-	avatarKeys := make([]string, 0, 1+len(deletedTenantAvatars))
-	if user.AvatarObjectKey != "" {
-		avatarKeys = append(avatarKeys, user.AvatarObjectKey)
+	avatarKeys, err := s.enqueueDeletedAccountAvatarsTx(ctx, tx, user.AvatarObjectKey, deletedTenantAvatars)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	avatarKeys = append(avatarKeys, deletedTenantAvatars...)
+	return avatarKeys, revokedNative, postCommits, nil
+}
+
+func (s *Service) finalizeAccountErasureTx(ctx context.Context, tx db.GlobalTx, user, tombstoned public.User, now time.Time) error {
+	if err := s.eraseCustomerAdmissionTx(ctx, tx, user); err != nil {
+		return err
+	}
+	if _, err := s.store.EraseCustomerCredentials(ctx, tx, user.ID); err != nil {
+		return err
+	}
+	if err := s.store.BumpUserCredentialsRevokedAt(ctx, tx, user.ID, now); err != nil {
+		return err
+	}
+	return s.store.TombstoneCustomer(ctx, tx, tombstoned, now)
+}
+
+func (s *Service) enqueueDeletedAccountAvatarsTx(ctx context.Context, tx db.WriteTx, userKey string, tenantKeys []string) ([]string, error) {
+	avatarKeys := make([]string, 0, 1+len(tenantKeys))
+	if userKey != "" {
+		avatarKeys = append(avatarKeys, userKey)
+	}
+	avatarKeys = append(avatarKeys, tenantKeys...)
 	for _, key := range avatarKeys {
 		if jobErr := s.enqueueAvatarDeleteTx(ctx, tx, key, time.Time{}); jobErr != nil {
 			return nil, jobErr

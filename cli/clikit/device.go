@@ -2,6 +2,7 @@ package clikit
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 )
@@ -17,7 +18,15 @@ const (
 	defaultDeviceSlowDownIncrement = 5 * time.Second
 	defaultDeviceExpiresIn         = 60 * time.Second
 	defaultDeviceTimeoutMessage    = "device authorization timed out"
+	defaultDeviceTimeoutHint       = "restart the sign-in flow to obtain a new verification code"
 )
+
+// ErrDevicePollTimeout reports that device authorization polling exceeded its expiration deadline.
+var ErrDevicePollTimeout = errors.New(defaultDeviceTimeoutMessage)
+
+type devicePollTimeoutError struct {
+	cfg *ConfigError
+}
 
 // DevicePollConfig configures RFC 8628 device authorization polling.
 type DevicePollConfig struct {
@@ -32,6 +41,25 @@ type DevicePollConfig struct {
 	// TimeoutMessage overrides the ConfigError message returned when ExpiresIn elapses.
 	TimeoutMessage string
 }
+
+// NewDevicePollTimeoutError constructs a ConfigError-backed timeout error that
+// matches ErrDevicePollTimeout via errors.Is and ExitConfig via ExitCode.
+func NewDevicePollTimeoutError(message string) error {
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		msg = defaultDeviceTimeoutMessage
+	}
+	return &devicePollTimeoutError{
+		cfg: &ConfigError{
+			Message: msg,
+			Hint:    defaultDeviceTimeoutHint,
+		},
+	}
+}
+
+func (e *devicePollTimeoutError) Error() string { return e.cfg.Error() }
+
+func (e *devicePollTimeoutError) Unwrap() []error { return []error{e.cfg, ErrDevicePollTimeout} }
 
 // PollDeviceToken repeatedly invokes poll until it succeeds, returns a terminal error, ctx is
 // canceled, or cfg.ExpiresIn elapses. The poll callback returns (result, status, err): when
@@ -50,14 +78,14 @@ func PollDeviceToken[T any](
 	for {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return zero, ConfigWithHint(timeoutMsg, "restart the sign-in flow to obtain a new verification code")
+			return zero, NewDevicePollTimeoutError(timeoutMsg)
 		}
 		wait := min(interval, remaining)
 		if err := sleepContext(ctx, wait); err != nil {
 			return zero, err
 		}
 		if !time.Now().Before(deadline) {
-			return zero, ConfigWithHint(timeoutMsg, "restart the sign-in flow to obtain a new verification code")
+			return zero, NewDevicePollTimeoutError(timeoutMsg)
 		}
 		res, status, err := poll(ctx)
 		switch strings.ToLower(strings.TrimSpace(status)) {

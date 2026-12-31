@@ -3,7 +3,6 @@ package credential
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"log/slog"
 	"slices"
 	"strings"
@@ -22,10 +21,8 @@ import (
 )
 
 const (
-	credentialNegativeTTL = 15 * time.Second
-	//nolint:gosec // G101: Redis key prefix, not a credential.
-	credentialCacheKeyPrefix = "iam:credential:v1:"
-	bearerPrefixLower        = "bearer "
+	credentialNegativeTTL = shared.CredentialNegativeTTL
+	bearerPrefixLower     = "bearer "
 )
 
 // ResolveAccessInput configures an internal :19090 bearer verification check.
@@ -54,7 +51,7 @@ type ResolveAccessResult struct {
 }
 
 func credentialCacheKey(kind authctx.CredentialKind, digest []byte) string {
-	return credentialCacheKeyPrefix + string(kind) + ":" + hex.EncodeToString(digest)
+	return shared.CredentialCacheKey(kind, digest)
 }
 
 // ResolveCredential authenticates credentials and resolves current tenant authorization in a single read path,
@@ -69,6 +66,14 @@ func (s *Service) resolveCredentialWithCache(
 	ctx context.Context,
 	in public.CredentialRequest,
 ) (authctx.AuthContext, bool, public.SessionActivityRecorder, error) {
+	if in.NativeRootGrant {
+		ac, negHit, err := s.resolveNativeRootGrant(ctx, in)
+		return ac, negHit, nil, err
+	}
+	if in.NativeTicketAudience != "" {
+		ac, negHit, err := s.resolveNativeUserTicket(ctx, in)
+		return ac, negHit, nil, err
+	}
 	if err := s.validateCredentialRequestShape(in); err != nil {
 		return authctx.AuthContext{}, false, nil, err
 	}
@@ -139,7 +144,7 @@ func normalizeCredentialResolveError(err error) error {
 // for trusted :9090 data-plane gateways without exposing raw secrets or permitting confused-deputy tenant leaks.
 func (s *Service) ResolveAccess(ctx context.Context, in ResolveAccessInput) (ResolveAccessResult, error) {
 	start := time.Now()
-	token, kind, recognized, err := parseAccessTokenKind(in.BearerToken, in.CredentialKind)
+	token, kind, nativeAud, recognized, err := parseAccessTokenKind(in.BearerToken, in.CredentialKind)
 	if err != nil {
 		s.metrics.RecordAccessResolve(ctx, metrics.LabelUnknown, metrics.AccessOutcomeInvalidToken, metrics.AccessCacheSkipped, time.Since(start))
 		return ResolveAccessResult{}, err
@@ -152,17 +157,19 @@ func (s *Service) ResolveAccess(ctx context.Context, in ResolveAccessInput) (Res
 	// Discard any browser session activity recorder so internal data-plane authorization checks
 	// never touch or renew customer browser sessions.
 	ac, negativeHit, _, err := s.resolveCredentialWithCache(ctx, public.CredentialRequest{
-		Token:          token,
-		Kind:           kind,
-		TenantID:       in.TenantID.UUID(),
-		TenantSupplied: in.TenantSupplied,
+		Token:                token,
+		Kind:                 kind,
+		TenantID:             in.TenantID.UUID(),
+		TenantSupplied:       in.TenantSupplied,
+		TenantHeaderExplicit: in.TenantSupplied,
+		NativeTicketAudience: nativeAud,
 	})
 	cachePath := metrics.AccessCacheDBLookup
 	if negativeHit {
 		cachePath = metrics.AccessCacheNegativeHit
 	}
 	if err != nil {
-		if shared.HasCode(err, authctx.CodeInvalidToken) {
+		if shared.HasCode(err, authctx.CodeInvalidToken) || shared.HasCode(err, public.CodeTenantForbidden) {
 			s.metrics.RecordAccessResolve(ctx, string(kind), metrics.AccessOutcomeInvalidToken, cachePath, time.Since(start))
 			return ResolveAccessResult{Valid: false, Allowed: false}, nil
 		}
@@ -190,33 +197,56 @@ func classifyResolveAccessOutcome(res ResolveAccessResult, ac authctx.AuthContex
 	return metrics.AccessOutcomePermDenied
 }
 
-func parseAccessTokenKind(bearerToken, rawKind string) (string, authctx.CredentialKind, bool, error) {
+func parseAccessTokenKind(bearerToken, rawKind string) (string, authctx.CredentialKind, public.NativeTicketAudience, bool, error) {
 	token := strings.TrimSpace(bearerToken)
 	if len(token) > len(bearerPrefixLower) && strings.EqualFold(token[:len(bearerPrefixLower)], bearerPrefixLower) {
 		token = strings.TrimSpace(token[len(bearerPrefixLower):])
 	}
 	if token == "" {
-		return "", "", false, domain.FieldError("bearer_token", apperr.ViolationRequired, "bearer_token is required")
+		return "", "", "", false, domain.FieldError("bearer_token", apperr.ViolationRequired, "bearer_token is required")
 	}
 	if trimmed := strings.TrimSpace(rawKind); trimmed != "" {
-		switch strings.ToLower(trimmed) {
-		case string(authctx.CredentialSession):
-			return token, authctx.CredentialSession, true, nil
-		case string(authctx.CredentialPAT):
-			return token, authctx.CredentialPAT, true, nil
-		case string(authctx.CredentialTenantAPIKey):
-			return token, authctx.CredentialTenantAPIKey, true, nil
-		default:
-			return "", "", false, domain.FieldError("credential_kind", apperr.ViolationInvalidEnum, "unsupported credential_kind")
-		}
+		return parseExplicitAccessTokenKind(token, trimmed)
 	}
+	return inferAccessTokenKind(token)
+}
+
+func parseExplicitAccessTokenKind(token, rawKind string) (string, authctx.CredentialKind, public.NativeTicketAudience, bool, error) {
+	switch strings.ToLower(rawKind) {
+	case string(authctx.CredentialSession):
+		if aud, _, ok := public.NativeTicketAudienceFromToken(token); ok {
+			if aud == public.NativeTicketAudienceAPI {
+				return token, authctx.CredentialSession, aud, true, nil
+			}
+			return "", "", "", false, nil
+		}
+		return token, authctx.CredentialSession, "", true, nil
+	case string(authctx.CredentialPAT):
+		return token, authctx.CredentialPAT, "", true, nil
+	case string(authctx.CredentialTenantAPIKey):
+		return token, authctx.CredentialTenantAPIKey, "", true, nil
+	default:
+		return "", "", "", false, domain.FieldError("credential_kind", apperr.ViolationInvalidEnum, "unsupported credential_kind")
+	}
+}
+
+func inferAccessTokenKind(token string) (string, authctx.CredentialKind, public.NativeTicketAudience, bool, error) {
 	if k := public.MachineCredentialKind(token); k != "" {
-		return token, k, true, nil
+		return token, k, "", true, nil
+	}
+	if aud, _, ok := public.NativeTicketAudienceFromToken(token); ok {
+		if aud == public.NativeTicketAudienceAPI {
+			return token, authctx.CredentialSession, aud, true, nil
+		}
+		return "", "", "", false, nil
+	}
+	if public.IsNativeRootGrantToken(token) {
+		return "", "", "", false, nil
 	}
 	if public.IsSessionTokenShape(token) {
-		return token, authctx.CredentialSession, true, nil
+		return token, authctx.CredentialSession, "", true, nil
 	}
-	return "", "", false, nil
+	return "", "", "", false, nil
 }
 
 func buildResolveAccessResult(ac authctx.AuthContext, in ResolveAccessInput) ResolveAccessResult {

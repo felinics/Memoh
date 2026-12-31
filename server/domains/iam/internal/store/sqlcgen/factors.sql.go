@@ -409,7 +409,7 @@ func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUI
 }
 
 const lockCustomerSession = `-- name: LockCustomerSession :one
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at, session_source
 FROM public.iam_sessions WHERE id = $1 FOR UPDATE
 `
 
@@ -425,6 +425,7 @@ type LockCustomerSessionRow struct {
 	RevokedAt         *time.Time
 	Aal               string
 	StepUpVerifiedAt  *time.Time
+	SessionSource     string
 }
 
 func (q *Queries) LockCustomerSession(ctx context.Context, db DBTX, id uuid.UUID) (LockCustomerSessionRow, error) {
@@ -442,6 +443,7 @@ func (q *Queries) LockCustomerSession(ctx context.Context, db DBTX, id uuid.UUID
 		&i.RevokedAt,
 		&i.Aal,
 		&i.StepUpVerifiedAt,
+		&i.SessionSource,
 	)
 	return i, err
 }

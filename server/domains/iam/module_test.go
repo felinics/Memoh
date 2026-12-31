@@ -132,13 +132,23 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"CreatePersonalAccessToken": reqRule(public.PermPATManage), "ListPersonalAccessTokens": reqRule(authctx.SelfRead),
 		"RotatePersonalAccessToken": reqRule(public.PermPATManage), "RevokePersonalAccessToken": reqRule(authctx.SelfRead),
 	}
+	nativeSessionRules := map[string]expectedRule{
+		"StartNativeLogin":    pubRule,
+		"InspectNativeLogin":  reqRule(""),
+		"ApproveNativeLogin":  reqRule(""),
+		"DenyNativeLogin":     reqRule(""),
+		"PollNativeLogin":     pubRule,
+		"IssueNativeTicket":   reqRule(public.PermNativeSessionManage),
+		"SwitchNativeTeam":    reqRule(public.PermNativeSessionManage),
+		"RevokeNativeSession": reqRule(public.PermNativeSessionManage),
+	}
 	internalRules := map[string]expectedRule{
 		"ResolveAccess":           reqRule(""),
 		"GetTenantLifecycleState": reqRule(""),
 		"GetUserLifecycleState":   reqRule(""),
 	}
 
-	wantPublicTotal := len(authRules) + len(accountRules) + len(tenantRules) + len(credentialRules)
+	wantPublicTotal := len(authRules) + len(accountRules) + len(tenantRules) + len(credentialRules) + len(nativeSessionRules)
 	if total := len(pubReg.Procedures()); total != wantPublicTotal {
 		t.Fatalf("public registrar: got %d procedures, want %d", total, wantPublicTotal)
 	}
@@ -172,6 +182,7 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		{"memoh.iam.v1.AccountService", pubReg, accountRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.v1.TenantService", pubReg, tenantRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.v1.CredentialService", pubReg, credentialRules, commonv1.Plane_PLANE_CUSTOMER},
+		{"memoh.iam.v1.NativeSessionService", pubReg, nativeSessionRules, commonv1.Plane_PLANE_CUSTOMER},
 		{"memoh.iam.authz.v1.AuthzService", internalReg, internalRules, commonv1.Plane_PLANE_INTERNAL},
 	} {
 		for method, rule := range svc.want {
@@ -237,6 +248,13 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
 	if ed, ok := rpckit.ExtractErrorDetail(err); !ok || ed.GetMetadata()["required_permission"] != string(public.PermTenantWrite) {
 		t.Fatalf("expected required_permission=%s on DeleteTenantAvatar, got %+v", public.PermTenantWrite, ed)
+	}
+
+	if mod.NativeSessionLinkCoordinator() == nil {
+		t.Fatal("expected NativeSessionLinkCoordinator to be exported")
+	}
+	if mod.NativeLinkTicketResolver() == nil {
+		t.Fatal("expected NativeLinkTicketResolver to be exported")
 	}
 }
 

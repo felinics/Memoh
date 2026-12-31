@@ -7,6 +7,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
@@ -94,6 +95,29 @@ func TestOSSIAMPrivateGUCResetAndActorPreservationPostgres18(t *testing.T) {
 		return err
 	}))
 
+	nativeSessDigest := sha256.Sum256([]byte("oss-guc-reset-native-session"))
+	nativeTicketDigest := sha256.Sum256([]byte("oss-guc-reset-native-ticket"))
+	nativeSessID := uuid.NewV4()
+	mustSucceed(t, pools.App.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+		if _, createErr := s.CreateNativeSession(
+			txCtx, tx, nativeSessID, ownerID, nativeSessDigest[:], "memoh/1.0", "198.51.100.0/24",
+			&tenantID, at, at.Add(time.Hour), at.Add(24*time.Hour),
+		); createErr != nil {
+			return createErr
+		}
+		return s.InsertNativeTicket(txCtx, tx, domain.NativeTicketRecord{
+			ID:                uuid.NewV7(),
+			TokenSHA256:       nativeTicketDigest[:],
+			SessionID:         nativeSessID,
+			UserID:            ownerID,
+			TenantID:          &tenantID,
+			Audience:          public.NativeTicketAudienceAPI,
+			ContextGeneration: 1,
+			ExpiresAt:         at.Add(5 * time.Minute),
+			CreatedAt:         at,
+		})
+	}))
+
 	readSetting := func(qCtx context.Context, r db.GlobalReader, name string) string {
 		t.Helper()
 		var val *string
@@ -136,6 +160,21 @@ func TestOSSIAMPrivateGUCResetAndActorPreservationPostgres18(t *testing.T) {
 		_ = apperrtest.RequireError(t, missKeyErr, apperr.KindNotFound, public.CodeKeyNotFound)
 		if got := readSetting(txCtx, tx, gucTenantKeyDigest); got != "" {
 			t.Fatalf("app.api_key_sha256 leaked after miss: %q", got)
+		}
+
+		foundTicket, err := s.ResolveNativeTicketByHash(txCtx, tx, nativeTicketDigest[:])
+		mustSucceed(t, err)
+		if foundTicket.SessionID != nativeSessID {
+			t.Fatalf("resolved native ticket session = %s, want %s", foundTicket.SessionID, nativeSessID)
+		}
+		if got := readSetting(txCtx, tx, gucNativeTicketDigest); got != "" {
+			t.Fatalf("app.native_ticket_sha256 leaked after hit: %q", got)
+		}
+
+		_, missTicketErr := s.ResolveNativeTicketByHash(txCtx, tx, missingDigest[:])
+		_ = apperrtest.RequireError(t, missTicketErr, apperr.KindNotFound, public.CodeSessionNotFound)
+		if got := readSetting(txCtx, tx, gucNativeTicketDigest); got != "" {
+			t.Fatalf("app.native_ticket_sha256 leaked after miss: %q", got)
 		}
 		return nil
 	}))

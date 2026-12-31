@@ -20,26 +20,44 @@ func (d *Daemon) confirmIdentity(ctx context.Context) error {
 	if err := d.checkBinding(); err != nil {
 		return err
 	}
+	idCtx, cancelID := d.watchAuthStop(ctx)
+	defer cancelID()
 	retry := d.newBackoff()
 	for {
-		identity, err := d.identify(ctx)
+		if d.authStopped() {
+			return upstream.ErrRevoked
+		}
+		identity, err := d.identify(idCtx)
 		if err == nil {
 			return d.bind(identity)
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if upgrade := upgradeError(err); upgrade != nil {
-			return upgrade
-		}
-		if errors.Is(err, upstream.ErrRevoked) || errors.Is(err, upstream.ErrUnauthorized) || errors.Is(err, upstream.ErrIncompatible) {
-			return err
+		if stop, terminalErr := d.classifyIdentityTerminal(ctx, err); stop {
+			return terminalErr
 		}
 		d.log.WarnContext(ctx, "server not reached", slog.Any("error", err))
-		if waitErr := retry.wait(ctx); waitErr != nil {
+		if waitErr := retry.wait(idCtx); waitErr != nil {
+			if d.authStopped() {
+				return upstream.ErrRevoked
+			}
 			return waitErr
 		}
 	}
+}
+
+func (d *Daemon) classifyIdentityTerminal(ctx context.Context, err error) (bool, error) {
+	if d.authStopped() {
+		return true, upstream.ErrRevoked
+	}
+	if ctx.Err() != nil {
+		return true, ctx.Err()
+	}
+	if upgrade := upgradeError(err); upgrade != nil {
+		return true, upgrade
+	}
+	if errors.Is(err, upstream.ErrRevoked) || errors.Is(err, upstream.ErrUnauthorized) || errors.Is(err, upstream.ErrIncompatible) {
+		return true, err
+	}
+	return false, nil
 }
 
 func (d *Daemon) identify(ctx context.Context) (upstream.Identity, error) {

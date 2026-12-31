@@ -38,6 +38,10 @@ type RevocationPublisher interface {
 // Dependencies carries the credential feature collaborators.
 type Dependencies struct {
 	*shared.Base
+	// GlobalTx executes cross-domain same-transaction native session binding (iam_users -> iam_sessions -> ws_*).
+	GlobalTx db.GlobalTransactor
+	// NativeStore optionally overrides native binding persistence queries for unit tests.
+	NativeStore NativeBindingStore
 	// GlobalRead looks a credential up before its tenant is known.
 	GlobalRead  db.GlobalReadRunner
 	Tenants     TenantReader
@@ -75,6 +79,8 @@ type RevokeCredentialInput struct {
 // Service manages the credentials daemons connect with.
 type Service struct {
 	*shared.Base
+	globalTx    db.GlobalTransactor
+	nativeStore NativeBindingStore
 	globalRead  db.GlobalReadRunner
 	tenants     TenantReader
 	connections Connections
@@ -85,8 +91,13 @@ type Service struct {
 
 // New returns a credential service.
 func New(deps Dependencies) *Service {
+	nativeStore := deps.NativeStore
+	if nativeStore == nil && deps.Base != nil && deps.Store != nil {
+		nativeStore = deps.Store
+	}
 	return &Service{
-		Base: deps.Base, globalRead: deps.GlobalRead, tenants: deps.Tenants,
+		Base: deps.Base, globalTx: deps.GlobalTx, nativeStore: nativeStore,
+		globalRead: deps.GlobalRead, tenants: deps.Tenants,
 		connections: deps.Connections, revocations: deps.Revocations, events: deps.Events, environment: deps.Environment,
 	}
 }

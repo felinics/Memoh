@@ -110,10 +110,10 @@ func (s *e2eLinkServer) Connect(ctx context.Context, stream linkv1connect.LinkSe
 	}
 }
 
-func TestMain(m *testing.M) {
+func RunLinuxDetachedE2EMain() (int, bool) {
 	version, behavior, ok := readSelfE2ESpec()
 	if !ok {
-		os.Exit(m.Run())
+		return 0, false
 	}
 	clientversion.Build = version
 	defaultProbeUserManager = func(context.Context, string) userManagerProbeResult {
@@ -124,7 +124,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 	installE2ETestCAIfPresent()
-	os.Exit(dispatchE2EHelper(os.Args[1:], behavior))
+	return dispatchE2EHelper(os.Args[1:], behavior), true
 }
 
 func dispatchE2EHelper(args []string, behavior string) int {

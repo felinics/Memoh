@@ -2,11 +2,13 @@ package team
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	iamv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	"github.com/felinics/memoh/v2/cli/clikit"
+	"github.com/felinics/memoh/v2/cli/memohcli/ownercontract"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
@@ -17,6 +19,18 @@ type switchResult struct {
 	TenantID    string `json:"tenant_id"`
 	Slug        string `json:"slug"`
 	DisplayName string `json:"display_name"`
+}
+
+type ownerSwitchResult struct {
+	AuthSource        string `json:"auth_source"`
+	TenantID          string `json:"tenant_id"`
+	TeamID            string `json:"team_id"`
+	Slug              string `json:"slug,omitempty"`
+	DisplayName       string `json:"display_name,omitempty"`
+	UserID            string `json:"user_id,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	Revision          uint64 `json:"revision"`
+	ContextGeneration uint64 `json:"context_generation,omitzero"`
 }
 
 type teamClientFn = func(context.Context, *clikit.Invocation) (iamv1connect.TenantServiceClient, error)
@@ -105,44 +119,114 @@ func switchCommand(
 		},
 		Annotations: clikit.Annotations{Idempotent: true, RequiresAuth: true},
 		Run: func(ctx context.Context, inv *clikit.Invocation) error {
-			store, err := rt.Store(inv)
+			rc, err := rt.Resolve(ctx, inv)
 			if err != nil {
 				return err
 			}
-			target := strings.TrimSpace(inv.Args[0])
-			tc, err := client(ctx, inv)
-			if err != nil {
-				return err
+			if rc.Source == runtime.AuthSourceManaged {
+				_, storeErr := rt.Store(inv)
+				return storeErr
 			}
-			matched, err := findMyTeam(ctx, tc, target)
-			if err != nil {
-				return err
+			if rc.Source == runtime.AuthSourceOwnerDaemon {
+				return runOwnerTeamSwitch(ctx, inv, rc, client)
 			}
-			profileName := ""
-			if err := store.Update(func(c *clikit.Config) error {
-				profileName = c.ResolveName(rt.ProfileName(inv))
-				c.Profile(profileName).TenantID = matched.GetId()
-				return nil
-			}); err != nil {
-				return err
-			}
-			res := switchResult{
-				Profile:     profileName,
-				TenantID:    matched.GetId(),
-				Slug:        matched.GetSlug(),
-				DisplayName: matched.GetDisplayName(),
-			}
-			return inv.Print(clikit.Result{
-				Data: res,
-				View: clikit.Fields{
-					{Key: "profile", Value: res.Profile},
-					{Key: "team_id", Value: res.TenantID},
-					{Key: "slug", Value: res.Slug},
-					{Key: "display_name", Value: res.DisplayName},
-				},
-			})
+			return runLegacyTeamSwitch(ctx, rt, inv, client)
 		},
 	}
+}
+
+func runOwnerTeamSwitch(
+	ctx context.Context,
+	inv *clikit.Invocation,
+	rc *runtime.ResolvedContext,
+	client teamClientFn,
+) error {
+	target := strings.TrimSpace(inv.Args[0])
+	tc, err := client(ctx, inv)
+	if err != nil {
+		return err
+	}
+	matched, err := findMyTeam(ctx, tc, target)
+	if err != nil {
+		return err
+	}
+	resp, err := rc.AccessProvider.Team(ctx, ownercontract.TeamRequest{
+		TargetTeamID:     matched.GetId(),
+		ExpectedRevision: rc.Revision,
+	})
+	if err != nil {
+		return runtime.MapOwnerError(err)
+	}
+	confirmedID := strings.TrimSpace(resp.TeamID)
+	if confirmedID == "" {
+		confirmedID = matched.GetId()
+	}
+	res := ownerSwitchResult{
+		AuthSource:        string(runtime.AuthSourceOwnerDaemon),
+		TenantID:          confirmedID,
+		TeamID:            confirmedID,
+		Slug:              matched.GetSlug(),
+		DisplayName:       matched.GetDisplayName(),
+		UserID:            resp.UserID,
+		SessionID:         resp.SessionID,
+		Revision:          resp.Revision,
+		ContextGeneration: resp.ContextGeneration,
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: "auth_source", Value: res.AuthSource},
+			{Key: "team_id", Value: res.TeamID},
+			{Key: "slug", Value: res.Slug},
+			{Key: "display_name", Value: res.DisplayName},
+			{Key: "session_id", Value: res.SessionID},
+			{Key: "revision", Value: strconv.FormatUint(res.Revision, 10)},
+		},
+	})
+}
+
+func runLegacyTeamSwitch(
+	ctx context.Context,
+	rt *runtime.Runtime,
+	inv *clikit.Invocation,
+	client teamClientFn,
+) error {
+	store, err := rt.Store(inv)
+	if err != nil {
+		return err
+	}
+	target := strings.TrimSpace(inv.Args[0])
+	tc, err := client(ctx, inv)
+	if err != nil {
+		return err
+	}
+	matched, err := findMyTeam(ctx, tc, target)
+	if err != nil {
+		return err
+	}
+	profileName := ""
+	if err := store.Update(func(c *clikit.Config) error {
+		profileName = c.ResolveName(rt.ProfileName(inv))
+		c.Profile(profileName).TenantID = matched.GetId()
+		return nil
+	}); err != nil {
+		return err
+	}
+	res := switchResult{
+		Profile:     profileName,
+		TenantID:    matched.GetId(),
+		Slug:        matched.GetSlug(),
+		DisplayName: matched.GetDisplayName(),
+	}
+	return inv.Print(clikit.Result{
+		Data: res,
+		View: clikit.Fields{
+			{Key: "profile", Value: res.Profile},
+			{Key: "team_id", Value: res.TenantID},
+			{Key: "slug", Value: res.Slug},
+			{Key: "display_name", Value: res.DisplayName},
+		},
+	})
 }
 
 func findMyTeam(ctx context.Context, tc iamv1connect.TenantServiceClient, target string) (*iamv1.Tenant, error) {

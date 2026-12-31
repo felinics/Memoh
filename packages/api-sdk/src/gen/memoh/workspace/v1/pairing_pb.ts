@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/pairing.proto.
  */
 export const file_memoh_workspace_v1_pairing: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSJ2ChlSZWRlZW1Db25uZWN0VG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEgwKBG5hbWUYAiABKAkSPAoLb3duZXJfc2NvcGUYAyABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSK1AQoaUmVkZWVtQ29ubmVjdFRva2VuUmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIYChBjcmVkZW50aWFsX3Rva2VuGAQgASgJEjwKC293bmVyX3Njb3BlGAUgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUqoQEKEkNvbm5lY3RUb2tlblN0YXR1cxIkCiBDT05ORUNUX1RPS0VOX1NUQVRVU19VTlNQRUNJRklFRBAAEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX1BFTkRJTkcQARIhCh1DT05ORUNUX1RPS0VOX1NUQVRVU19SRURFRU1FRBACEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX0VYUElSRUQQAzK9AwoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USjgEKEkNyZWF0ZUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5DcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEosBChBHZXRDb25uZWN0U3RhdHVzEisubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ7ChJSZWRlZW1Db25uZWN0VG9rZW4SLS5tZW1vaC53b3Jrc3BhY2UudjEuUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBouLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZSIGirUYAggBGgaKtRgCCAFCSFpGZ2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3dvcmtzcGFjZS92MTt3b3Jrc3BhY2V2MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSJ2ChlSZWRlZW1Db25uZWN0VG9rZW5SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEgwKBG5hbWUYAiABKAkSPAoLb3duZXJfc2NvcGUYAyABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSK1AQoaUmVkZWVtQ29ubmVjdFRva2VuUmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIYChBjcmVkZW50aWFsX3Rva2VuGAQgASgJEjwKC293bmVyX3Njb3BlGAUgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUidAohQmluZFdvcmtzcGFjZU5hdGl2ZVNlc3Npb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIeChZleHBlY3RlZF9jcmVkZW50aWFsX2lkGAIgASgJEhkKEW5hdGl2ZV9zZXNzaW9uX2lkGAMgASgJImAKIkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uUmVzcG9uc2USFQoNY3JlZGVudGlhbF9pZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDQoFYm91bmQYAyABKAgqoQEKEkNvbm5lY3RUb2tlblN0YXR1cxIkCiBDT05ORUNUX1RPS0VOX1NUQVRVU19VTlNQRUNJRklFRBAAEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX1BFTkRJTkcQARIhCh1DT05ORUNUX1RPS0VOX1NUQVRVU19SRURFRU1FRBACEiAKHENPTk5FQ1RfVE9LRU5fU1RBVFVTX0VYUElSRUQQAzK9AwoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USjgEKEkNyZWF0ZUNvbm5lY3RUb2tlbhItLm1lbW9oLndvcmtzcGFjZS52MS5DcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0Gi4ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlIhmKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEosBChBHZXRDb25uZWN0U3RhdHVzEisubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXF1ZXN0GiwubWVtb2gud29ya3NwYWNlLnYxLkdldENvbm5lY3RTdGF0dXNSZXNwb25zZSIckAIBirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRJ7ChJSZWRlZW1Db25uZWN0VG9rZW4SLS5tZW1vaC53b3Jrc3BhY2UudjEuUmVkZWVtQ29ubmVjdFRva2VuUmVxdWVzdBouLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Db25uZWN0VG9rZW5SZXNwb25zZSIGirUYAggBGgaKtRgCCAEy0AEKHVdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdTZXJ2aWNlEqYBChpCaW5kV29ya3NwYWNlTmF0aXZlU2Vzc2lvbhI1Lm1lbW9oLndvcmtzcGFjZS52MS5CaW5kV29ya3NwYWNlTmF0aXZlU2Vzc2lvblJlcXVlc3QaNi5tZW1vaC53b3Jrc3BhY2UudjEuQmluZFdvcmtzcGFjZU5hdGl2ZVNlc3Npb25SZXNwb25zZSIZirUYFQgCEAIYASINd29ya3NwYWNlOnVzZRoGirUYAggBQkhaRmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC93b3Jrc3BhY2UvdjE7d29ya3NwYWNldjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
  * CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
@@ -269,6 +269,72 @@ export const RedeemConnectTokenResponseSchema: GenMessage<RedeemConnectTokenResp
   messageDesc(file_memoh_workspace_v1_pairing, 5);
 
 /**
+ * BindWorkspaceNativeSessionRequest explicitly binds an existing workspace to an active parent
+ * IAM native session, optionally fencing replacement of a prior active credential.
+ *
+ * @generated from message memoh.workspace.v1.BindWorkspaceNativeSessionRequest
+ */
+export type BindWorkspaceNativeSessionRequest = Message<"memoh.workspace.v1.BindWorkspaceNativeSessionRequest"> & {
+  /**
+   * Target workspace TypeID (wks_<base32>) within the caller's active tenant.
+   *
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * Optional expected currently active credential TypeID (wcr_<base32>) for compare-and-swap replacement.
+   * Must be empty when the workspace currently has no active credential.
+   *
+   * @generated from field: string expected_credential_id = 2;
+   */
+  expectedCredentialId: string;
+
+  /**
+   * Parent IAM native session TypeID (ses_<base32>) owned by the authenticated customer.
+   *
+   * @generated from field: string native_session_id = 3;
+   */
+  nativeSessionId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.BindWorkspaceNativeSessionRequest.
+ * Use `create(BindWorkspaceNativeSessionRequestSchema)` to create a new message.
+ */
+export const BindWorkspaceNativeSessionRequestSchema: GenMessage<BindWorkspaceNativeSessionRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 6);
+
+/**
+ * BindWorkspaceNativeSessionResponse returns the active native-session credential binding.
+ *
+ * @generated from message memoh.workspace.v1.BindWorkspaceNativeSessionResponse
+ */
+export type BindWorkspaceNativeSessionResponse = Message<"memoh.workspace.v1.BindWorkspaceNativeSessionResponse"> & {
+  /**
+   * @generated from field: string credential_id = 1;
+   */
+  credentialId: string;
+
+  /**
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: bool bound = 3;
+   */
+  bound: boolean;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.BindWorkspaceNativeSessionResponse.
+ * Use `create(BindWorkspaceNativeSessionResponseSchema)` to create a new message.
+ */
+export const BindWorkspaceNativeSessionResponseSchema: GenMessage<BindWorkspaceNativeSessionResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 7);
+
+/**
  * ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
  *
  * @generated from enum memoh.workspace.v1.ConnectTokenStatus
@@ -342,4 +408,27 @@ export const WorkspacePairingService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_workspace_v1_pairing, 0);
+
+/**
+ * WorkspaceNativeBindingService binds an existing workspace to an active IAM native session
+ * so the single-host daemon can authenticate Link v8 using short-lived LINK tickets without
+ * modifying Link v8 wire messages.
+ *
+ * @generated from service memoh.workspace.v1.WorkspaceNativeBindingService
+ */
+export const WorkspaceNativeBindingService: GenService<{
+  /**
+   * BindWorkspaceNativeSession explicitly binds workspace_id to native_session_id after checking
+   * workspace:use, ownership, expected_credential_id fencing, and parent native session liveness.
+   * Handlers authorize only interactive customer sessions and short-lived native API tickets owned by the same user.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession
+   */
+  bindWorkspaceNativeSession: {
+    methodKind: "unary";
+    input: typeof BindWorkspaceNativeSessionRequestSchema;
+    output: typeof BindWorkspaceNativeSessionResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_memoh_workspace_v1_pairing, 1);
 

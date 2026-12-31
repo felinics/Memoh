@@ -28,6 +28,11 @@ const (
 	darwinOS         = "darwin"
 )
 
+var (
+	defaultServiceManage  = service.Command.Run
+	defaultServiceInspect = service.Inspect
+)
+
 // The current user's default login service, not an identity of the physical
 // machine. An empty workspace means the exchange could have been committed.
 type registration struct {
@@ -100,10 +105,10 @@ func openInstallation(launcher, dir string) (*installation, error) {
 		check:                       vault.CheckAvailable,
 		save:                        vault.Target.Store,
 		load:                        vault.Target.Load,
-		manage:                      service.Command.Run,
+		manage:                      defaultServiceManage,
 		confirm:                     confirmReplacement,
 		inspectVault:                vault.Inspect,
-		inspectService:              service.Inspect,
+		inspectService:              defaultServiceInspect,
 		removeCredentialIfUnchanged: removeVaultCredentialIfUnchanged,
 		hosting:                     defaultHostingOps(),
 	}

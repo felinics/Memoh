@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+package memoh.iam.v1;
+
+import "google/protobuf/timestamp.proto";
+import "memoh/common/v1/options.proto";
+import "memoh/iam/v1/types.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
+
+// NativeLoginPollStatus reports the state of an in-flight native device login ceremony.
+enum NativeLoginPollStatus {
+  NATIVE_LOGIN_POLL_STATUS_UNSPECIFIED = 0;
+  NATIVE_LOGIN_POLL_STATUS_PENDING = 1;
+  NATIVE_LOGIN_POLL_STATUS_SLOW_DOWN = 2;
+  NATIVE_LOGIN_POLL_STATUS_DENIED = 3;
+  NATIVE_LOGIN_POLL_STATUS_EXPIRED = 4;
+  NATIVE_LOGIN_POLL_STATUS_APPROVED = 5;
+}
+
+// NativeTicketAudience identifies the strict target plane for a short-lived native session ticket.
+enum NativeTicketAudience {
+  NATIVE_TICKET_AUDIENCE_UNSPECIFIED = 0;
+  NATIVE_TICKET_AUDIENCE_API = 1;
+  NATIVE_TICKET_AUDIENCE_CONNECTOR = 2;
+  NATIVE_TICKET_AUDIENCE_LINK = 3;
+}
+
+// StartNativeLoginRequest begins an RFC 8628 + PKCE native daemon login authorization ceremony.
+message StartNativeLoginRequest {
+  // Human-readable native client label displayed on the browser approval screen.
+  string client_name = 1;
+  // SHA-256 PKCE verifier challenge bound to this login attempt.
+  string verifier_challenge = 2;
+}
+
+// StartNativeLoginResponse returns the short-lived device code, user verification code, and polling contract.
+message StartNativeLoginResponse {
+  string device_code = 1;
+  string user_code = 2;
+  string verification_uri = 3;
+  string verification_uri_complete = 4;
+  int32 interval_seconds = 5;
+  int32 expires_in_seconds = 6;
+}
+
+// InspectNativeLoginRequest queries a pending native login request by its user-entered verification code.
+message InspectNativeLoginRequest {
+  string user_code = 1;
+}
+
+// InspectNativeLoginResponse describes the pending native login request and the customer's available teams.
+message InspectNativeLoginResponse {
+  string client_name = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  repeated TenantMembership available_teams = 3;
+  TenantMembership current_team = 4;
+  string client_ip_masked = 5;
+  string user_agent_summary = 6;
+}
+
+// ApproveNativeLoginRequest confirms a pending native login request with an optional initial team selection.
+message ApproveNativeLoginRequest {
+  string user_code = 1;
+  // Optional initial tenant TypeID (tnt_<base32>); when empty, IAM selects the default eligible team.
+  string tenant_id = 2;
+}
+
+// ApproveNativeLoginResponse acknowledges native login approval.
+message ApproveNativeLoginResponse {}
+
+// DenyNativeLoginRequest rejects a pending native login request.
+message DenyNativeLoginRequest {
+  string user_code = 1;
+}
+
+// DenyNativeLoginResponse acknowledges native login denial.
+message DenyNativeLoginResponse {}
+
+// PollNativeLoginRequest exchanges an approved device_code and matching PKCE verifier for a native root grant.
+message PollNativeLoginRequest {
+  string device_code = 1;
+  string verifier = 2;
+}
+
+// PollNativeLoginResponse reports polling status and, once approved, returns the native root grant token once.
+message PollNativeLoginResponse {
+  NativeLoginPollStatus status = 1;
+  // Opaque root grant credential returned once when status is NATIVE_LOGIN_POLL_STATUS_APPROVED.
+  // Valid exclusively for IAM native session management RPCs; rejected by business APIs, cookies, and Link.
+  string grant_token = 2;
+  string session_id = 3;
+  string user_id = 4;
+  string tenant_id = 5;
+  int64 context_generation = 6;
+  google.protobuf.Timestamp expires_at = 7;
+}
+
+// IssueNativeTicketRequest mints a short-lived audience-bound ticket from an active native root grant.
+message IssueNativeTicketRequest {
+  NativeTicketAudience audience = 1;
+  // Optimistic concurrency guard that must match the parent native session's current context_generation.
+  int64 expected_context_generation = 2;
+  // Optional tenant TypeID (tnt_<base32>); defaults to the session's active_tenant_id when omitted.
+  string tenant_id = 3;
+  // Required workspace credential TypeID (wcr_<base32>) when audience is NATIVE_TICKET_AUDIENCE_LINK;
+  // must be empty for API and CONNECTOR audiences.
+  string workspace_credential_id = 4;
+}
+
+// IssueNativeTicketResponse returns the short-lived bearer ticket and authoritative scope metadata.
+message IssueNativeTicketResponse {
+  string access_token = 1;
+  string ticket_id = 2;
+  string tenant_id = 3;
+  int64 context_generation = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+// SwitchNativeTeamRequest updates the active team on a native session and increments context_generation.
+message SwitchNativeTeamRequest {
+  string target_tenant_id = 1;
+  // Optimistic concurrency guard that must match the session's current context_generation.
+  int64 expected_context_generation = 2;
+}
+
+// SwitchNativeTeamResponse returns the newly active team and incremented context_generation.
+message SwitchNativeTeamResponse {
+  string tenant_id = 1;
+  int64 context_generation = 2;
+}
+
+// RevokeNativeSessionRequest terminates the caller's native session and cascades any bound workspace link.
+message RevokeNativeSessionRequest {
+  string session_id = 1;
+}
+
+// RevokeNativeSessionResponse reports whether the target native session was revoked.
+message RevokeNativeSessionResponse {
+  bool revoked = 1;
+}
+
+// NativeSessionService coordinates unified single-host daemon authentication, team context switching,
+// short-lived audience-scoped ticket issuance, and native session revocation.
+// Root grant tokens are strictly restricted to IssueNativeTicket, SwitchNativeTeam, and RevokeNativeSession;
+// they are rejected on all ordinary business Bearer, browser cookie, and Link endpoints.
+service NativeSessionService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // StartNativeLogin starts an anonymous RFC 8628 + PKCE native device login ceremony.
+  rpc StartNativeLogin(StartNativeLoginRequest) returns (StartNativeLoginResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // InspectNativeLogin inspects a pending native login request for an authenticated browser customer.
+  rpc InspectNativeLogin(InspectNativeLoginRequest) returns (InspectNativeLoginResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  // ApproveNativeLogin approves a pending native login request for an authenticated browser customer.
+  rpc ApproveNativeLogin(ApproveNativeLoginRequest) returns (ApproveNativeLoginResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  // DenyNativeLogin denies a pending native login request for an authenticated browser customer.
+  rpc DenyNativeLogin(DenyNativeLoginRequest) returns (DenyNativeLoginResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  // PollNativeLogin polls a native login ceremony and redeems an approved request once with the PKCE verifier.
+  rpc PollNativeLogin(PollNativeLoginRequest) returns (PollNativeLoginResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // IssueNativeTicket mints a short-lived API, CONNECTOR, or LINK ticket using the native root grant.
+  rpc IssueNativeTicket(IssueNativeTicketRequest) returns (IssueNativeTicketResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:native_session:manage"
+      skip_session_renewal: true
+    };
+  }
+
+  // SwitchNativeTeam switches the native session's active team and advances context_generation.
+  rpc SwitchNativeTeam(SwitchNativeTeamRequest) returns (SwitchNativeTeamResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:native_session:manage"
+      skip_session_renewal: true
+    };
+  }
+
+  // RevokeNativeSession revokes the caller's native session and any bound workspace credential.
+  rpc RevokeNativeSession(RevokeNativeSessionRequest) returns (RevokeNativeSessionResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:native_session:manage"
+      skip_session_renewal: true
+    };
+  }
+}

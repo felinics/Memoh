@@ -5,7 +5,7 @@ SELECT id, email, email_normalized, display_name, handle, status, locale, creden
 SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1 FOR SHARE;
 
 -- name: LockCustomerSession :one
-SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
+SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at, session_source
 FROM public.iam_sessions WHERE id = $1 FOR UPDATE;
 
 -- name: VerifySessionStepUp :exec

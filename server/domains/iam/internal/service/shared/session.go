@@ -283,6 +283,9 @@ func (h *SessionHelper) AuthenticatedFactorTx(ctx context.Context, actor public.
 		if session.UserID != user.ID {
 			return apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
 		}
+		if session.SessionSource == domain.SessionSourceNative {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeCustomerOnly, "interactive browser session required")
+		}
 		return fn(txCtx, tx, user, session)
 	})
 }

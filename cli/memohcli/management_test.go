@@ -71,12 +71,11 @@ func TestDirectCommandsStillResolveLoginEnvironment(t *testing.T) {
 	svc := &fakeCustomerServer{}
 	srv := newTestServer(t, svc)
 	env := map[string]string{
-		"XDG_CONFIG_HOME":    t.TempDir(),
-		runtime.EnvProfile:   "local",
-		runtime.EnvServer:    srv.URL,
-		runtime.EnvToken:     "mc_pat_test",
-		runtime.EnvTeam:      "tnt_test",
-		"MEMOHD_TOOL_SOCKET": "unused",
+		"XDG_CONFIG_HOME":  t.TempDir(),
+		runtime.EnvProfile: "local",
+		runtime.EnvServer:  srv.URL,
+		runtime.EnvToken:   "mc_pat_test",
+		runtime.EnvTeam:    "tnt_test",
 	}
 	app := memohcli.NewApp()
 	app.Getenv = func(key string) string { return env[key] }
@@ -88,5 +87,25 @@ func TestDirectCommandsStillResolveLoginEnvironment(t *testing.T) {
 	auth, tenant := svc.headers()
 	if strings.TrimSpace(out.String()) != `{"profile":"local"}` || auth != "Bearer mc_pat_test" || tenant != "tnt_test" {
 		t.Fatal("the direct command did not use its login environment")
+	}
+
+	// Managed terminal markers strictly block owner IPC and personal profiles.
+	for _, marker := range []string{"MEMOHD_TOOL_SOCKET", "MEMOHD_EXECUTION_ID"} {
+		before := svc.requests.Load()
+		managedEnv := map[string]string{
+			"XDG_CONFIG_HOME":  env["XDG_CONFIG_HOME"],
+			runtime.EnvProfile: "local",
+			runtime.EnvServer:  srv.URL,
+			runtime.EnvToken:   "mc_pat_test",
+			runtime.EnvTeam:    "tnt_test",
+			marker:             "managed-marker",
+		}
+		managedApp := memohcli.NewApp()
+		managedApp.Getenv = func(key string) string { return managedEnv[key] }
+		managedApp.Stdout = &out
+		err := managedApp.Execute(t.Context(), []string{"auth", "status"})
+		if clikit.ExitCode(err) != clikit.ExitConfig || svc.requests.Load() != before {
+			t.Fatalf("%s must block auth status without network calls: err=%v requests=%d", marker, err, svc.requests.Load()-before)
+		}
 	}
 }
