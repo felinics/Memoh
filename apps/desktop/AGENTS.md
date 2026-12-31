@@ -18,7 +18,7 @@ default dev target is `http://localhost:18080`.
 
 | Category | Technology |
 |----------|-----------|
-| Shell | Electron 34 |
+| Shell | Electron 42 |
 | Bundler | electron-vite 4 |
 | Renderer | Vue 3 + Vite 8 + Tailwind CSS 4 |
 | Packager | electron-builder 26 |
@@ -98,7 +98,6 @@ source aliases just to silence type errors.
 - tray creation and dock/menu focus behavior
 - native menu accelerators
 - external URL handling
-- cache invalidation broadcast
 - renderer `/api` proxy target via `MEMOH_DESKTOP_BASE_URL`
 - encrypted Remote Runtime configuration and `RuntimeSession` lifecycle
 
@@ -109,18 +108,26 @@ behavior. Keep it small and typed in both `src/preload/index.ts` and
 Current Desktop IPC includes:
 
 - `desktop:server-status`
+- `desktop:probe-server`
+- `desktop:connect-server`
 - `desktop:runtime-state`
+- `desktop:runtime-state-changed`
 - `desktop:configure-runtime`
 - `desktop:set-runtime-paused`
 - `desktop:updates:get-info`
 - `desktop:updates:get-state`
 - `desktop:updates:check`
-- `desktop:updates:download`
 - `desktop:updates:install`
+- `desktop:updates:set-auto-update`
 - `desktop:updates:state-changed`
 - `desktop:set-menu-accelerators`
 - `desktop:open-external-url`
-- `desktop:broadcast-invalidate`
+- `desktop:load-remote-icon`
+- `desktop:notify`
+- `desktop:set-badge-count`
+- `desktop:set-tray-bots`
+- `desktop:is-fullscreen`
+- `desktop:fullscreen-changed`
 - `window:close-self`
 - `window:ignore-menu-shortcuts`
 
