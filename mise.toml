@@ -121,19 +121,12 @@ sources = [
 outputs = [
   "packages/api-sdk/src/gen/**/*",
 ]
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-if [ ! -d node_modules ]; then
-  pnpm install --frozen-lockfile
-fi
-pnpm run generate
-'''
+run = "node .mise/lib/generate-web.mjs"
 
 [tasks."proto:descriptor"]
 description = "Build binary Protobuf FileDescriptorSet into tmp/oss-descriptor.binpb"
 run = [
-  "mkdir -p tmp",
+  "node -e \"fs.mkdirSync('tmp', { recursive: true })\"",
   "buf build -o tmp/oss-descriptor.binpb",
 ]
 
@@ -146,11 +139,12 @@ sources = [
   "server/domains/**/queries/**/*.sql",
 ]
 outputs = ["server/domains/**/sqlcgen/**/*.go"]
-run = "(cd server && sqlc generate)"
+run = "sqlc generate -f server/sqlc.yaml"
 
 [tasks."sqlc:check"]
 description = "Verify generated sqlc query code has zero drift"
-run = "(cd server && sqlc diff)"
+dir = "{{config_root}}/server"
+run = "sqlc diff"
 
 [tasks."config-schema:gen"]
 description = "Export config JSON schemas into deploy/configs/schemas"
