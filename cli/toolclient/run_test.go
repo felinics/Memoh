@@ -125,8 +125,12 @@ func TestRunRootPreservesManagedWireArguments(t *testing.T) {
 	}{
 		{[]string{"tool", "list"}, []string{"list"}, ""},
 		{[]string{"tool", "list", "--json"}, []string{"list", "--json"}, ""},
+		{[]string{"tool", "list", "--help"}, []string{"help", "list"}, ""},
 		{[]string{"tool", "help"}, []string{"help"}, ""},
+		{[]string{"tool", "help", "--help"}, []string{"help", "help"}, ""},
 		{[]string{"tool", "help", "ask"}, []string{"help", "ask"}, ""},
+		{[]string{"tool", "help", "ask", "create"}, []string{"help", "ask", "create"}, ""},
+		{[]string{"tool", "help", "github"}, []string{"help", "github"}, ""},
 		{[]string{"session", "new", "--message-id", id, "-m", "first"}, []string{"session", "new", "--message-id", id, "-m", "first"}, ""},
 		{[]string{"session", "note", "--message", "made progress"}, []string{"session", "note", "--message", "made progress"}, ""},
 		{[]string{"session", "fail", "-m", "blocked"}, []string{"session", "fail", "-m", "blocked"}, ""},
@@ -137,10 +141,18 @@ func TestRunRootPreservesManagedWireArguments(t *testing.T) {
 		{[]string{"tool", "--help"}, []string{"--help"}, ""},
 		{[]string{"ask", "--help"}, []string{"help", "ask"}, ""},
 		{[]string{"ask", "-h"}, []string{"help", "ask"}, ""},
+		{[]string{"ask", "create", "--help"}, []string{"help", "ask", "create"}, ""},
+		{[]string{"ask", "wait", "--help"}, []string{"help", "ask", "wait"}, ""},
+		{[]string{"ask", "get", "-h"}, []string{"help", "ask", "get"}, ""},
+		{[]string{"ask", "list", "--help"}, []string{"help", "ask", "list"}, ""},
+		{[]string{"ask", "answer", "--help"}, []string{"help", "ask", "answer"}, ""},
 		{[]string{"ask", "create", "--message-id", id, "--json", form}, []string{"ask", "create", "--message-id", id, "--json", form}, ""},
 		{[]string{"ask", "get", "123"}, []string{"ask", "get", "123"}, ""},
 		{[]string{"ask", "list", "--after", "27"}, []string{"ask", "list", "--after", "27"}, ""},
 		{[]string{"agent", "config", "--help"}, []string{"help", "agent", "config"}, ""},
+		{[]string{"agent", "sql", "--help"}, []string{"help", "agent", "sql"}, ""},
+		{[]string{"session", "sql", "--help"}, []string{"help", "session", "sql"}, ""},
+		{[]string{"agent", "sql", "--schema"}, []string{"agent", "sql", "--schema"}, ""},
 		{[]string{"provider", "-h"}, []string{"help", "provider"}, ""},
 		{[]string{"session", "list"}, []string{"session", "list"}, ""},
 		{[]string{"agent", "submit", "--message-id", id, "--message", "two words"}, []string{"agent", "submit", "--message-id", id, "--message", "two words"}, ""},
@@ -180,7 +192,12 @@ func TestRunRootPreservesManagedWireArguments(t *testing.T) {
 	}{
 		{[]string{"tool", "ask", "list"}, 64},
 		{[]string{"agent", "status", "--token=private-input"}, 64},
-		{[]string{"tool", "help", "private-input"}, 64},
+		{[]string{"tool", "help", "--token=private-input"}, 64},
+		{[]string{"tool", "help", "auth"}, 64},
+		{[]string{"tool", "help", "script"}, 64},
+		{[]string{"tool", "help", "bad/private-input"}, 64},
+		{[]string{"auth", "--help"}, 64},
+		{[]string{"script", "--help"}, 64},
 		{[]string{"agent", "commit", "--message-id", id, "--file", "private-input"}, 65},
 	} {
 		var stderr bytes.Buffer
@@ -245,16 +262,16 @@ func TestManagedOutcomeNeedsAnExactMarkerOrLostReply(t *testing.T) {
 		{write, unknown, unknown},
 		{probe, unknown, unknown},
 		{create, ask, ask},
-		{read, unknown, unavailableMsg},
-		{[]string{"ask", "list"}, ask, unavailableMsg},
-		{write, ask, unavailableMsg},
-		{write, unknown + "private-input", unavailableMsg},
-		{write, "Tool unavailable.\n", unavailableMsg},
+		{read, unknown, backendFailedMsg},
+		{[]string{"ask", "list"}, ask, backendFailedMsg},
+		{write, ask, backendFailedMsg},
+		{write, unknown + "private-input", backendFailedMsg},
+		{write, "Tool unavailable.\n", backendFailedMsg},
 		{write, "", unknown},
 		{probe, "", unknown},
-		{read, "", unavailableMsg},
+		{read, "", backendFailedMsg},
 		{[]string{"schedule", "delete", id, "--message-id", id}, "", unknown},
-		{[]string{"schedule", "list", "--after", "private-input"}, "", unavailableMsg},
+		{[]string{"schedule", "list", "--after", "private-input"}, "", backendFailedMsg},
 	}
 	var calls atomic.Int32
 	svc := &fakeToolService{handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
@@ -450,7 +467,7 @@ func TestRunNoRedirectsNoRetriesAndAuthErrors(t *testing.T) {
 				http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 			},
 			wantCode: exitUnavailable,
-			wantErr:  unavailableMsg,
+			wantErr:  backendFailedMsg,
 		},
 		{
 			name: "503 not retried",
@@ -458,7 +475,7 @@ func TestRunNoRedirectsNoRetriesAndAuthErrors(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			},
 			wantCode: exitUnavailable,
-			wantErr:  unavailableMsg,
+			wantErr:  backendFailedMsg,
 		},
 		{
 			name: "permission denied",
@@ -478,7 +495,7 @@ func TestRunNoRedirectsNoRetriesAndAuthErrors(t *testing.T) {
 				_, _ = io.WriteString(w, `{"code":"unauthenticated","message":"secret detail"}`)
 			},
 			wantCode: exitNoPerm,
-			wantErr:  deniedMsg,
+			wantErr:  unauthenticatedMsg,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -549,9 +566,170 @@ func TestRunIPCDeniedAndUnavailableAndBadResponse(t *testing.T) {
 		stderr.Reset()
 		code := run(t.Context(), []string{"list"}, nil, &stdout, &stderr, envMap(map[string]string{toolipc.SocketEnv: s}))
 		closeSock()
-		if code != exitUnavailable || stdout.Len() != 0 || stderr.String() != unavailableMsg {
+		if code != exitUnavailable || stdout.Len() != 0 || stderr.String() != backendFailedMsg {
 			t.Fatalf("bad response %+v: code=%d stdout=%q stderr=%q", bad.GetExitCode(), code, stdout.String(), stderr.String())
 		}
+	}
+}
+
+func TestRunRootDistinguishesFailureClassesWithoutLocalFallback(t *testing.T) {
+	t.Parallel()
+	for _, helpArgs := range [][]string{{"--help"}, {"ask", "create", "--help"}, {"tool", "help", "agent"}} {
+		wire := managedArgs(helpArgs)
+		if wire == nil {
+			t.Fatalf("expected valid help wire args for %v", helpArgs)
+		}
+
+		// 1. Missing socket (offline / unavailable).
+		var stdout, stderr bytes.Buffer
+		code := run(t.Context(), wire, nil, &stdout, &stderr, envMap(nil))
+		if code != exitUnavailable || stdout.Len() != 0 || stderr.String() != unavailableMsg {
+			t.Fatalf("%v missing socket: code=%d out=%q err=%q", helpArgs, code, stdout.String(), stderr.String())
+		}
+
+		// 2. IPC denied (permission denied).
+		deniedSock, stopDenied, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) {
+			return toolipc.Grant{}, toolipc.ErrDenied
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		code = run(t.Context(), wire, nil, &stdout, &stderr, envMap(map[string]string{toolipc.SocketEnv: deniedSock}))
+		stopDenied()
+		if code != exitNoPerm || stdout.Len() != 0 || stderr.String() != deniedMsg {
+			t.Fatalf("%v ipc denied: code=%d out=%q err=%q", helpArgs, code, stdout.String(), stderr.String())
+		}
+
+		// 3. Backend responses: unauthenticated, permission denied, rate limit/deadline, internal/5xx/bad response, dial offline.
+		for _, tc := range []struct {
+			name     string
+			handler  func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error)
+			closeSrv bool
+			wantCode int
+			wantErr  string
+		}{
+			{
+				name: "unauthenticated",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return nil, connectrpc.NewError(connectrpc.CodeUnauthenticated, "secret-token")
+				},
+				wantCode: exitNoPerm,
+				wantErr:  unauthenticatedMsg,
+			},
+			{
+				name: "permission denied",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return nil, connectrpc.NewError(connectrpc.CodePermissionDenied, "secret-scope")
+				},
+				wantCode: exitNoPerm,
+				wantErr:  deniedMsg,
+			},
+			{
+				name: "resource exhausted",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return nil, connectrpc.NewError(connectrpc.CodeResourceExhausted, "busy")
+				},
+				wantCode: exitUnavailable,
+				wantErr:  unavailableMsg,
+			},
+			{
+				name: "deadline exceeded",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return nil, connectrpc.NewError(connectrpc.CodeDeadlineExceeded, "slow")
+				},
+				wantCode: exitUnavailable,
+				wantErr:  unavailableMsg,
+			},
+			{
+				name: "internal backend error",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return nil, connectrpc.NewError(connectrpc.CodeInternal, "db down")
+				},
+				wantCode: exitUnavailable,
+				wantErr:  backendFailedMsg,
+			},
+			{
+				name: "server tool unavailable",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return &workspacev1.RunResponse{ExitCode: exitUnavailable, Stderr: []byte("Tool unavailable.\n")}, nil
+				},
+				wantCode: exitUnavailable,
+				wantErr:  backendFailedMsg,
+			},
+			{
+				name: "oversized help stream rejected",
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return &workspacev1.RunResponse{Stdout: bytes.Repeat([]byte("h"), toolipc.MaxStream+1)}, nil
+				},
+				wantCode: exitUnavailable,
+				wantErr:  backendFailedMsg,
+			},
+			{
+				name:     "dial offline",
+				closeSrv: true,
+				handler: func(context.Context, *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+					return &workspacev1.RunResponse{Stdout: []byte("unreachable\n")}, nil
+				},
+				wantCode: exitUnavailable,
+				wantErr:  unavailableMsg,
+			},
+		} {
+			svc := &fakeToolService{handler: tc.handler}
+			srv := startLoopbackToolServer(t, svc)
+			grant := testGrant(srv.URL, 0x61)
+			if tc.closeSrv {
+				srv.Close()
+			}
+			sock, stopSock, serveErr := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) {
+				return grant, nil
+			})
+			if serveErr != nil {
+				t.Fatal(serveErr)
+			}
+			stdout.Reset()
+			stderr.Reset()
+			code = run(t.Context(), wire, nil, &stdout, &stderr, envMap(map[string]string{toolipc.SocketEnv: sock}))
+			stopSock()
+			if code != tc.wantCode || stdout.Len() != 0 || stderr.String() != tc.wantErr {
+				t.Fatalf("%v [%s]: code=%d out=%q err=%q (want %d, %q)", helpArgs, tc.name, code, stdout.String(), stderr.String(), tc.wantCode, tc.wantErr)
+			}
+		}
+	}
+}
+
+func TestRunRootAgentSQLFileAndDiagnosticReceipt(t *testing.T) {
+	dir := t.TempDir()
+	sqlFile := dir + "/query.sql"
+	if err := os.WriteFile(sqlFile, []byte("DELETE FROM sessions"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := &fakeToolService{}
+	svc.handler = func(_ context.Context, req *workspacev1.RunRequest) (*workspacev1.RunResponse, error) {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		svc.reqs = append(svc.reqs, req)
+		return &workspacev1.RunResponse{
+			Stdout:   []byte(`{"error":{"code":"DENIED"}}` + "\n"),
+			ExitCode: 1,
+		}, nil
+	}
+	grant := testGrant(startLoopbackToolServer(t, svc).URL, 0x63)
+	sock, stopSock, err := toolipc.Serve(t.Context(), func(context.Context) (toolipc.Grant, error) { return grant, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopSock()
+	t.Setenv(toolipc.SocketEnv, sock)
+
+	var stdout, stderr bytes.Buffer
+	code := RunRoot(t.Context(), []string{"agent", "sql", "--file", sqlFile}, nil, &stdout, &stderr)
+	if code != 1 || stdout.String() != `{"error":{"code":"DENIED"}}`+"\n" || stderr.Len() != 0 {
+		t.Fatalf("agent sql --file failed: code=%d out=%q err=%q", code, stdout.String(), stderr.String())
+	}
+	if got := svc.reqs[0]; !slices.Equal(got.GetArgs(), []string{"agent", "sql", "--file", "-"}) || string(got.GetStdin()) != "DELETE FROM sessions" {
+		t.Fatalf("agent sql --file wire mismatch: args=%v stdin=%q", got.GetArgs(), got.GetStdin())
 	}
 }
 

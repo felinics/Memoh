@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,7 @@ func Parse(ctx context.Context, args []string) (Request, error) {
 	if !toolipc.ValidArgs(args) {
 		return Request{}, errInvalid
 	}
+	args = normalizeManagedArgs(args)
 	var req Request
 	app := parser(func(_ context.Context, inv *clikit.Invocation) error {
 		req = bind(inv)
@@ -104,6 +106,17 @@ func Parse(ctx context.Context, args []string) (Request, error) {
 		return Request{}, errInvalid
 	}
 	return req, nil
+}
+
+// normalizeManagedArgs maps exact managed command synonyms onto their canonical
+// command path before parsing so both share identical validation and permissions.
+func normalizeManagedArgs(args []string) []string {
+	if len(args) >= 2 && args[0] == agentFlag && args[1] == sqlCommand {
+		normalized := slices.Clone(args)
+		normalized[0] = sessionFlag
+		return normalized
+	}
+	return args
 }
 
 // Resolve only after parsing the public command's own flags and target.
@@ -632,7 +645,7 @@ func (r *Request) validPartBounds() bool {
 	if r.FromPart == nil && r.ToPart == nil {
 		return true
 	}
-	if r.Path != "agent read" || r.Count || r.RevertClock == nil {
+	if r.Path != agentRead || r.Count || r.RevertClock == nil {
 		return false
 	}
 	if !validPartAnchor(r.From, r.FromPart) || !validPartAnchor(r.To, r.ToPart) {

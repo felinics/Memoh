@@ -40,6 +40,15 @@ func TestManagedSQLFileAndDiagnostic(t *testing.T) {
 	if r.ExitCode != 1 || !strings.Contains(string(r.Stdout), "DENIED") {
 		t.Fatalf("lost SQL diagnostic: %+v", r)
 	}
+
+	agentArgs := []string{"agent", "sql", "--file", "-"}
+	if denied := toolcli.RunManaged(t.Context(), caller, agentArgs, stdin, nil, agentcli.Access{}, invoke); denied.ExitCode != 77 {
+		t.Fatalf("agent sql must enforce session permission: %+v", denied)
+	}
+	agentRes := toolcli.RunManaged(t.Context(), caller, agentArgs, stdin, nil, agentcli.Access{Session: true}, invoke)
+	if agentRes.ExitCode != 1 || !strings.Contains(string(agentRes.Stdout), "DENIED") {
+		t.Fatalf("agent sql did not share session sql execution path: %+v", agentRes)
+	}
 }
 
 func TestToolListAndHelp(t *testing.T) {
@@ -402,6 +411,118 @@ func TestManagedCommandPreservesIntent(t *testing.T) {
 			if r.ExitCode != 0 || calls != 1 {
 				t.Errorf("%s%s: calls=%d, %+v", command, flag, calls, r)
 			}
+		}
+	}
+}
+
+func TestManagedHelpUnifiedProjectionWithDynamicMCPAndAskLeaves(t *testing.T) {
+	t.Parallel()
+	caller := agentCaller()
+	ask := func(context.Context, op.ManagedAskRequest) (op.ManagedAskResult, error) {
+		t.Fatal("help discovery dispatched an ask call")
+		return op.ManagedAskResult{}, nil
+	}
+	invoke := func(context.Context, op.ManagedRequest) ([]byte, error) {
+		t.Fatal("help discovery dispatched a managed command")
+		return nil, nil
+	}
+	access := agentcli.Access{Session: true, ProvidersRead: true}
+	mcpServers := []string{"linear", "github", "script", "auth", "../bad", "github"}
+	run := func(c toolcli.Caller, acc agentcli.Access, canAsk bool, args ...string) toolcli.Result {
+		var askFn toolcli.AskFunc
+		if canAsk {
+			askFn = ask
+		}
+		return toolcli.RunManagedWithMCP(t.Context(), c, args, nil, askFn, acc, mcpServers, invoke)
+	}
+
+	listPlain := run(caller, access, true, "list")
+	if listPlain.ExitCode != 0 || string(listPlain.Stdout) != "acp\nagent\nask\nevent\ngithub\nhelp\nlinear\nlist\nmcp\nprovider\nschedule\nsession\n" {
+		t.Fatalf("plain list mismatch: %+v", listPlain)
+	}
+	listJSON := run(caller, access, true, "list", "--json")
+	if listJSON.ExitCode != 0 || string(listJSON.Stdout) != `["acp","agent","ask","event","github","help","linear","list","mcp","provider","schedule","session"]`+"\n" {
+		t.Fatalf("JSON list mismatch: %+v", listJSON)
+	}
+
+	rootHelp := run(caller, access, true, "--help")
+	helpCmd := run(caller, access, true, "help")
+	if rootHelp.ExitCode != 0 || string(rootHelp.Stdout) != string(helpCmd.Stdout) {
+		t.Fatalf("root help mismatch: --help=%+v help=%+v", rootHelp, helpCmd)
+	}
+	text := string(rootHelp.Stdout)
+	for _, want := range []string{
+		"memoh tool list [--json]",
+		"memoh ask create",
+		"memoh session sql (--query SQL | --file PATH | --schema)",
+		"memoh agent sql (--query SQL | --file PATH | --schema)",
+		"memoh provider list",
+		"Dynamic MCP servers: github, linear",
+		"memoh tool github (--help | <tool>",
+		"memoh tool linear (--help | <tool>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("root help missing %q:\n%s", want, text)
+		}
+	}
+	for _, forbidden := range []string{"memoh provider test", "memoh script", "memoh auth", "memoh daemon", "memoh environment", "../bad"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("root help must not include %q:\n%s", forbidden, text)
+		}
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help", "ask", "create"}, "Usage: memoh ask create "},
+		{[]string{"help", "ask", "wait"}, "Usage: memoh ask wait <id>"},
+		{[]string{"help", "ask", "get"}, "Usage: memoh ask get (<id> | <child>:<id>)"},
+		{[]string{"help", "ask", "list"}, "Usage: memoh ask list [--agent <child>] [--after <id>]"},
+		{[]string{"help", "ask", "answer"}, "Usage: memoh ask answer <child>:<id>"},
+		{[]string{"help", "agent", "sql"}, "memoh agent sql (--query SQL | --file PATH | --schema)\n"},
+		{[]string{"help", "session", "sql"}, "memoh session sql (--query SQL | --file PATH | --schema)\n"},
+		{[]string{"help", "github"}, "Usage: memoh tool github --help [--scope user|tenant]"},
+	} {
+		got := run(caller, access, true, tc.args...)
+		if got.ExitCode != 0 || !strings.Contains(string(got.Stdout), tc.want) {
+			t.Fatalf("%v: got %+v, want %q", tc.args, got, tc.want)
+		}
+	}
+	stdinMCP := toolcli.RunManagedWithMCP(t.Context(), caller, []string{"help", "--stdin"}, []byte("github\n"), ask, access, mcpServers, invoke)
+	if stdinMCP.ExitCode != 0 || !strings.Contains(string(stdinMCP.Stdout), "Usage: memoh tool github --help") {
+		t.Fatalf("help --stdin github failed: %+v", stdinMCP)
+	}
+
+	// Ask leaf help must be hidden without ask capability.
+	if got := run(caller, access, false, "help", "ask", "create"); got.ExitCode != 64 || len(got.Stdout) != 0 {
+		t.Fatalf("ask leaf help exposed without ask capability: %+v", got)
+	}
+	if got := run(caller, access, true, "help", "ask", "unknown"); got.ExitCode != 64 || len(got.Stdout) != 0 {
+		t.Fatalf("unknown ask leaf accepted: %+v", got)
+	}
+	if got := run(caller, access, true, "help", "script"); got.ExitCode != 64 || len(got.Stdout) != 0 {
+		t.Fatalf("reserved script name exposed in help: %+v", got)
+	}
+
+	// Non-agent origins and mismatched principals must strip business ports and MCP servers.
+	for _, isolated := range []toolcli.Caller{
+		testCaller("session", ""),
+		testCaller("pat", ""),
+		testCaller("tenant_api_key", ""),
+		testCaller("agent", caller.AgentSessionID),
+	} {
+		if got := run(isolated, access, true, "list", "--json"); got.ExitCode != 0 || string(got.Stdout) != "[\"help\",\"list\"]\n" {
+			t.Fatalf("non-agent or mismatched caller saw managed list: %+v", got)
+		}
+		if got := run(isolated, access, true, "--help"); got.ExitCode != 0 || string(got.Stdout) != toolcli.ManagedUsage(false) {
+			t.Fatalf("non-agent or mismatched caller saw managed help: %+v", got)
+		}
+		if got := run(isolated, access, true, "help", "github"); got.ExitCode != 64 || len(got.Stdout) != 0 {
+			t.Fatalf("non-agent or mismatched caller saw dynamic MCP help: %+v", got)
+		}
+		if got := run(isolated, access, true, "help", "ask", "create"); got.ExitCode != 64 || len(got.Stdout) != 0 {
+			t.Fatalf("non-agent or mismatched caller saw ask leaf help: %+v", got)
 		}
 	}
 }

@@ -218,8 +218,12 @@ func CheckAgentCLIEntrypoints(t *testing.T, dir, packaged, server, token, tenant
 	t.Helper()
 	run := newAgentCLIRun(t, dir, packaged, token)
 	help := run(cliUnified, "--help", 0)
-	if !strings.Contains(help, cliUnified) || !strings.Contains(help, "  config ") {
+	if !strings.Contains(help, cliUnified) || !strings.Contains(help, "memoh config ") ||
+		!strings.Contains(help, "Remote Commands (unauthenticated):") {
 		t.Fatal("unified help lost its name or config commands")
+	}
+	if strings.Contains(help, "memoh agent ") || strings.Contains(help, "memoh session ") {
+		t.Fatal("unauthenticated unified help leaked remote commands")
 	}
 	run(cliUnified, "config set-token --stdin --profile e2e", 0, "MEMOH_SERVER="+server)
 	status := RequireCompactJSON[struct {
@@ -241,12 +245,28 @@ func CheckAgentCLIEntrypoints(t *testing.T, dir, packaged, server, token, tenant
 	if ver.Version != agentCLIVersion || ver.ClientRelease != agentCLIRelease {
 		t.Fatalf("unexpected packaged version json: %+v", ver)
 	}
-	checkCLIIsolation(t, run, help, token, tenant)
+	authHelp := run(cliUnified, "--help", 0, "MEMOH_TEAM="+tenant)
+	checkAuthenticatedUnifiedHelp(t, authHelp)
+	checkCLIIsolation(t, run, token, tenant)
 	run(cliUnified, "config logout", 0)
 	run(cliUnified, "config whoami", 78)
 }
 
-func checkCLIIsolation(t *testing.T, run agentCLIRun, help, token, tenant string) {
+func checkAuthenticatedUnifiedHelp(t *testing.T, authHelp string) {
+	t.Helper()
+	for _, allowed := range []string{"memoh team list", "memoh team-key list", "memoh token list", "memoh inbox list"} {
+		if !strings.Contains(authHelp, allowed) {
+			t.Fatalf("authenticated unified help missing authorized command %s", allowed)
+		}
+	}
+	for _, withheld := range []string{"memoh agent status", "memoh provider list"} {
+		if strings.Contains(authHelp, withheld) {
+			t.Fatalf("authenticated unified help leaked out-of-scope command %s", withheld)
+		}
+	}
+}
+
+func checkCLIIsolation(t *testing.T, run agentCLIRun, token, tenant string) {
 	t.Helper()
 	other := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("managed CLI attempted to use a personal login")
@@ -255,9 +275,6 @@ func checkCLIIsolation(t *testing.T, run agentCLIRun, help, token, tenant string
 	other.Start()
 	login := []string{"MEMOH_SERVER=" + other.URL, "MEMOH_TOKEN=" + token, "MEMOH_TEAM=" + tenant}
 	for _, path := range []string{"agent status", "session list", "provider list", "ask list", "schedule list", "tool list"} {
-		if !strings.Contains(help, "  "+strings.Fields(path)[0]+" ") {
-			t.Fatalf("unified help missing %s", path)
-		}
 		checkMissingSocket(t, run, path, login)
 	}
 	managedLogin := append(slices.Clone(login), "MEMOHD_TOOL_SOCKET=")

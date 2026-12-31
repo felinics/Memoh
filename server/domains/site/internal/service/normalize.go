@@ -3,9 +3,19 @@ package service
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+)
+
+const (
+	maxCliCatalogPathSegments   = 8
+	maxCliCatalogClientSurfaces = 32
+	maxCliCatalogTokenRunes     = 128
 )
 
 func normalizeMeta(in sitepub.Meta) sitepub.Meta {
@@ -208,4 +218,75 @@ func normalizeOAuthProviderDisplayNames(in map[string]string) map[string]string 
 		out[key] = label
 	}
 	return out
+}
+
+func validateCliCatalogRequest(req sitepub.CliCatalogRequest) (sitepub.CliCatalogRequest, error) {
+	v := apperr.NewValidator("site.invalid_cli_catalog_request", "invalid CLI catalog request")
+	validateCliCatalogTokens(v, "path", req.Path, maxCliCatalogPathSegments)
+	validateCliCatalogTokens(v, "client_surfaces", req.ClientSurfaces, maxCliCatalogClientSurfaces)
+	if err := v.Err(); err != nil {
+		return sitepub.CliCatalogRequest{}, err
+	}
+	return sitepub.CliCatalogRequest{
+		Path:           slices.Clone(req.Path),
+		ClientSurfaces: dedupOrderedStrings(req.ClientSurfaces),
+	}, nil
+}
+
+func validateCliCatalogTokens(v *apperr.Validator, field string, tokens []string, maxItems int) {
+	if len(tokens) > maxItems {
+		v.AddWithParams(
+			field,
+			apperr.ViolationMaxItems,
+			"too many items",
+			map[string]string{"max": strconv.Itoa(maxItems)},
+		)
+		return
+	}
+	for _, token := range tokens {
+		if strings.TrimSpace(token) == "" {
+			v.Add(field, apperr.ViolationRequired, "value must not be empty")
+			return
+		}
+		if !utf8.ValidString(token) || hasWhitespaceOrControl(token) {
+			v.Add(field, apperr.ViolationInvalidCharacters, "value must not contain whitespace, control characters, or invalid UTF-8")
+			return
+		}
+		if utf8.RuneCountInString(token) > maxCliCatalogTokenRunes {
+			v.AddWithParams(
+				field,
+				apperr.ViolationMaxLength,
+				"value exceeds maximum length",
+				map[string]string{"max": strconv.Itoa(maxCliCatalogTokenRunes)},
+			)
+			return
+		}
+	}
+}
+
+func hasWhitespaceOrControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneCliCatalogResponse(in sitepub.CliCatalogResponse) sitepub.CliCatalogResponse {
+	if len(in.Entries) == 0 {
+		return sitepub.CliCatalogResponse{}
+	}
+	entries := make([]sitepub.CliCatalogEntry, len(in.Entries))
+	for i, e := range in.Entries {
+		entries[i] = sitepub.CliCatalogEntry{
+			Path:    slices.Clone(e.Path),
+			Group:   e.Group,
+			Kind:    e.Kind,
+			Summary: e.Summary,
+			Forms:   slices.Clone(e.Forms),
+			Detail:  e.Detail,
+		}
+	}
+	return sitepub.CliCatalogResponse{Entries: entries}
 }

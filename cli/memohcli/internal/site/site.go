@@ -40,6 +40,7 @@ func NewVersionCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name:        "version",
 		Short:       "Print CLI version information",
+		LocalOnly:   true,
 		Annotations: clikit.Annotations{ReadOnly: true, Idempotent: true},
 		Run: func(_ context.Context, inv *clikit.Invocation) error {
 			res := versionResult{

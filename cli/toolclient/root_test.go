@@ -15,6 +15,8 @@ func TestRunRootRequiresSocketEvenForAskHelp(t *testing.T) {
 		{"ask", "create", "--message-id", "private", "--json", "private"},
 		{"ask", "list"},
 		{"ask", "--help"},
+		{"ask", "create", "--help"},
+		{"agent", "sql", "--help"},
 		{"--help"},
 		{"tool", "list"},
 	} {

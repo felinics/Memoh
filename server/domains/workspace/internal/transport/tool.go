@@ -229,10 +229,12 @@ func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspace
 	if access.commands != nil {
 		access.toolFiles = h.toolFiles
 		invoke = access.invoke
-		if dir, ok := h.asks.(op.ManagedMCPDirectory); ok && len(req.GetArgs()) > 0 && req.GetArgs()[0] == "list" {
-			if names, err := dir.ListManagedMCPNames(ctx, access.bound); err == nil {
-				mcpServers = names
+		if dir, ok := h.asks.(op.ManagedMCPDirectory); ok && access.grants.Session && isDiscoveryRequest(req.GetArgs(), req.GetStdin()) {
+			names, err := dir.ListManagedMCPNames(ctx, access.bound)
+			if err != nil {
+				return toolRefusal(err)
 			}
+			mcpServers = names
 		}
 	}
 	result := toolcli.RunManagedWithMCP(ctx, access.caller, req.GetArgs(), req.GetStdin(), ask, access.grants, mcpServers, invoke)
@@ -245,6 +247,28 @@ func (h *Handler) runTool(ctx context.Context, access toolAccess, req *workspace
 		}
 	}
 	return result
+}
+
+func isDiscoveryRequest(args []string, stdin []byte) bool {
+	if len(args) == 0 {
+		return false
+	}
+	if slices.Equal(args, []string{"help", "--stdin"}) {
+		return true
+	}
+	if len(stdin) != 0 {
+		return false
+	}
+	switch args[0] {
+	case "list":
+		return len(args) == 1 || len(args) == 2 && args[1] == "--json"
+	case "--help":
+		return len(args) == 1
+	case "help":
+		return len(args) == 1 || args[1] != "--stdin"
+	default:
+		return false
+	}
 }
 
 func (a toolAccess) invoke(ctx context.Context, req op.ManagedRequest) ([]byte, error) {

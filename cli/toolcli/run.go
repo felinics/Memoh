@@ -327,7 +327,7 @@ func (d directory) runShared(args []string, stdin []byte) Result {
 	case slices.Equal(args, []string{list}), slices.Equal(args, []string{list, flagJSON}):
 		output = d.list(len(args) == 2)
 	case slices.Equal(args, []string{"--help"}), slices.Equal(args, []string{help}):
-		output = ManagedUsage(d.canAsk, d.access)
+		output = d.usage()
 	case slices.Equal(args, []string{help, "--stdin"}):
 		return d.stdinHelp(string(stdin))
 	case len(args) >= 2 && args[0] == help:
@@ -358,20 +358,26 @@ func (d directory) list(asJSON bool) string {
 	return string(data) + "\n"
 }
 
+func (d directory) mountableMCPServers() []string {
+	if !d.access.Session || len(d.mcpServers) == 0 {
+		return nil
+	}
+	var servers []string
+	for _, srv := range d.mcpServers {
+		if agentcli.IsMountableMCPServerName(srv) && !slices.Contains(servers, srv) {
+			servers = append(servers, srv)
+		}
+	}
+	slices.Sort(servers)
+	return servers
+}
+
 func (d directory) names() []string {
 	names := []string{list, help}
 	if d.canAsk {
 		names = []string{ask, list, help}
 	}
-	names = slices.Concat(names, agentcli.Domains(d.access))
-	if d.access.Session {
-		for _, srv := range d.mcpServers {
-			if agentcli.IsMountableMCPServerName(srv) && !slices.Contains(names, srv) {
-				names = append(names, srv)
-			}
-		}
-	}
-	return names
+	return slices.Concat(names, agentcli.Domains(d.access), d.mountableMCPServers())
 }
 
 func (d directory) helpUsage() string {
@@ -395,11 +401,79 @@ func (d directory) topicHelp(path []string) string {
 		return listUsage + "List available commands, one per line or as a JSON array.\n"
 	case slices.Equal(path, []string{help}):
 		return "Usage: " + d.helpUsage() + "Read one command name from stdin with --stdin.\n"
-	case d.canAsk && slices.Equal(path, []string{ask}):
-		return askHelp
+	case d.canAsk && len(path) >= 1 && path[0] == ask:
+		return askTopicHelp(path[1:])
+	case len(path) == 1 && slices.Contains(d.mountableMCPServers(), path[0]):
+		return mcpServerHelp(path[0])
 	default:
 		return agentcli.Help(path, d.access)
 	}
+}
+
+func (d directory) usage() string {
+	var b strings.Builder
+	b.WriteString(listUsage)
+	b.WriteString("       ")
+	b.WriteString(d.helpUsage())
+	b.WriteString("       memoh tool --help\n")
+	if d.access.Session {
+		b.WriteString(mcpToolUsage)
+	}
+	if d.canAsk {
+		b.WriteString(askUsage)
+	}
+	b.WriteString(agentcli.Usage(d.access))
+	if servers := d.mountableMCPServers(); len(servers) != 0 {
+		b.WriteString("Dynamic MCP servers: ")
+		b.WriteString(strings.Join(servers, ", "))
+		b.WriteByte('\n')
+		for _, srv := range servers {
+			b.WriteString("memoh tool ")
+			b.WriteString(srv)
+			b.WriteString(" (--help | <tool> [--help | --json JSON | --file PATH]) [--scope user|tenant]\n")
+		}
+	}
+	return b.String()
+}
+
+func askTopicHelp(sub []string) string {
+	if len(sub) == 0 {
+		return askHelp
+	}
+	if len(sub) != 1 {
+		return ""
+	}
+	switch sub[0] {
+	case askCreate:
+		return "Usage: memoh ask create [--message-id <UUID>] (--json <AskForm> | --file <PATH>) [--wait]\n" +
+			"AskForm fields: {\"questions\":[{\"id\":\"q1\",\"header\":\"Topic\",\"question\":\"Continue?\"," +
+			"\"options\":[{\"label\":\"Yes\",\"description\":\"Proceed\"}],\"isMultiSelect\":false,\"isSecret\":false}]}\n" +
+			"Snake-case aliases `is_multi_select` and `is_secret` are also accepted.\n" +
+			`Example AskForm: {"questions":[{"id":"q1","question":"Continue?"}]}` + "\n" +
+			"Omit --message-id to auto-generate a UUIDv7, or reuse the original UUID and payload to reconcile an uncertain outcome.\n" +
+			"Pass --wait on create, run `memoh ask wait <id>`, or pass the returned `resolved_event_id` to `await_event` to wait until the user answers. Secret answers are redacted.\n"
+	case askWait:
+		return "Usage: memoh ask wait <id>\n" +
+			"Block until the specified question in the current session is answered.\n"
+	case askGet:
+		return "Usage: memoh ask get (<id> | <child>:<id>)\n" +
+			"Inspect one question and its redacted response in the current session or a direct child session.\n"
+	case list:
+		return "Usage: memoh ask list [--agent <child>] [--after <id>]\n" +
+			"List questions for the current session and pending direct child questions.\n"
+	case askAnswer:
+		return "Usage: memoh ask answer <child>:<id> [--message-id <UUID>] (--json <AskResponse> | --file <PATH>) [--expected-revert-clock <N>]\n" +
+			`Example AskResponse: {"answers":{"q1":{"answers":["Yes"],"user_note":"Proceed"}}}` + "\n" +
+			"ask answer returns an admission receipt (`status: \"admitted\"`) once queued, not proof that the child has committed it; run `memoh ask get <child>:<id>` to confirm `answered` status.\n"
+	default:
+		return ""
+	}
+}
+
+func mcpServerHelp(server string) string {
+	return "Usage: memoh tool " + server + " --help [--scope user|tenant]\n" +
+		"       memoh tool " + server + " <tool> --help [--scope user|tenant]\n" +
+		"       memoh tool " + server + " <tool> [--json JSON | --file PATH] [--scope user|tenant]\n"
 }
 
 // ManagedUsage projects the managed command set without invoking a command.
@@ -409,14 +483,7 @@ func ManagedUsage(canAsk bool, access ...agentcli.Access) string {
 	if len(access) == 1 {
 		d.access = access[0]
 	}
-	usage := listUsage + "       " + d.helpUsage() + "       memoh tool --help\n"
-	if d.access.Session {
-		usage += mcpToolUsage
-	}
-	if canAsk {
-		usage += askUsage
-	}
-	return usage + agentcli.Usage(d.access)
+	return d.usage()
 }
 
 // ManagedHint describes the optional managed memoh CLI available alongside regular shell commands.

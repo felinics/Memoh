@@ -102,8 +102,9 @@ type ProfileDeleteResult struct {
 // plaintext stored tokens.
 func NewProfileCommand(opts ProfileCommandOptions) *Command {
 	cmd := &Command{
-		Name:  "profile",
-		Short: "Inspect and switch stored connection profiles",
+		Name:      "profile",
+		Short:     "Inspect and switch stored connection profiles",
+		LocalOnly: true,
 	}
 	cmd.Add(
 		profileListCommand(opts),

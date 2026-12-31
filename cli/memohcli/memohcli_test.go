@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -245,6 +246,33 @@ func (s *fakeCustomerServer) ResetPreferences(_ context.Context, req *notifv1.Re
 
 func (s *fakeCustomerServer) GetSiteMeta(_ context.Context, _ *sitev1.GetSiteMetaRequest) (*sitev1.GetSiteMetaResponse, error) {
 	return &sitev1.GetSiteMetaResponse{Edition: "oss", DefaultLocale: "en"}, nil
+}
+
+func (s *fakeCustomerServer) GetCliCatalog(_ context.Context, req *sitev1.GetCliCatalogRequest) (*sitev1.GetCliCatalogResponse, error) {
+	entries := []*sitev1.CliCatalogEntry{
+		{
+			Path:    []string{"team", "invite", "accept"},
+			Group:   "team",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+			Summary: "Accept a team invitation token",
+			Forms:   []string{"memoh team invite accept <token>"},
+		},
+		{
+			Path:    []string{"team", "member-remove"},
+			Group:   "team",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+			Summary: "Remove a member from the active team",
+			Forms:   []string{"memoh team member-remove <user_id>"},
+		},
+	}
+	path := req.GetPath()
+	var matched []*sitev1.CliCatalogEntry
+	for _, entry := range entries {
+		if len(entry.GetPath()) >= len(path) && slices.Equal(entry.GetPath()[:len(path)], path) {
+			matched = append(matched, entry)
+		}
+	}
+	return &sitev1.GetCliCatalogResponse{Entries: matched}, nil
 }
 
 func (s *fakeCustomerServer) headers() (string, string) {
@@ -665,7 +693,7 @@ func TestSchemaDryRunNoInputAndFields(t *testing.T) {
 	// 2. --describe on team invite accept shows positional token arg and supports_dry_run without colliding with --token.
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"team", "invite", "accept", "--describe"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), []string{"--server", srv.URL, "--token", "mc_pat_test", "team", "invite", "accept", "--describe"}); code != clikit.ExitOK {
 		t.Fatalf("describe exit=%d stderr=%s", code, stderr.String())
 	}
 	var cmdSchema clikit.CommandSchema
@@ -1051,7 +1079,7 @@ func TestOSSMachineCallableRPCs(t *testing.T) {
 	// 4. Schema annotations check on destructive & read-only new commands.
 	stdout.Reset()
 	stderr.Reset()
-	if code := app.Run(t.Context(), []string{"team", "member-remove", "--describe"}); code != clikit.ExitOK {
+	if code := app.Run(t.Context(), append(base, "team", "member-remove", "--describe")); code != clikit.ExitOK {
 		t.Fatalf("describe team member-remove exit=%d stderr=%s", code, stderr.String())
 	}
 	var rmSchema clikit.CommandSchema

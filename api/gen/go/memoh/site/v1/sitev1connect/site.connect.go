@@ -26,6 +26,8 @@ const (
 const (
 	// SiteServiceGetSiteMetaProcedure is the procedure name of the SiteService's GetSiteMeta RPC.
 	SiteServiceGetSiteMetaProcedure = "/memoh.site.v1.SiteService/GetSiteMeta"
+	// SiteServiceGetCliCatalogProcedure is the procedure name of the SiteService's GetCliCatalog RPC.
+	SiteServiceGetCliCatalogProcedure = "/memoh.site.v1.SiteService/GetCliCatalog"
 )
 
 var (
@@ -37,12 +39,22 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	siteServiceGetCliCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_site_v1_site_proto.Services().ByName("SiteService").Methods().ByName("GetCliCatalog"),
+			Procedure:        SiteServiceGetCliCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
 )
 
 // SiteServiceClient is a client for the memoh.site.v1.SiteService service.
 type SiteServiceClient interface {
 	// GetSiteMeta returns the public deployment edition, cell ID, and enabled capabilities.
 	GetSiteMeta(context.Context, *v1.GetSiteMetaRequest) (*v1.GetSiteMetaResponse, error)
+	// GetCliCatalog returns the caller's authorized CLI command catalog for the active tenant.
+	GetCliCatalog(context.Context, *v1.GetCliCatalogRequest) (*v1.GetCliCatalogResponse, error)
 }
 
 // NewSiteServiceClient constructs a client for the memoh.site.v1.SiteService service. Multiple
@@ -55,6 +67,8 @@ func NewSiteServiceClient(client *connect.Client) SiteServiceClient {
 type SiteServiceHandler interface {
 	// GetSiteMeta returns the public deployment edition, cell ID, and enabled capabilities.
 	GetSiteMeta(context.Context, *v1.GetSiteMetaRequest) (*v1.GetSiteMetaResponse, error)
+	// GetCliCatalog returns the caller's authorized CLI command catalog for the active tenant.
+	GetCliCatalog(context.Context, *v1.GetCliCatalogRequest) (*v1.GetCliCatalogResponse, error)
 }
 
 // RegisterSiteServiceHandler registers svc as the memoh.site.v1.SiteService implementation on
@@ -63,6 +77,7 @@ func RegisterSiteServiceHandler(server *connect.Server, svc SiteServiceHandler) 
 	adapter := siteServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: siteServiceGetSiteMetaSpec(), Handler: adapter.getSiteMeta},
+		connect.Method{Spec: siteServiceGetCliCatalogSpec(), Handler: adapter.getCliCatalog},
 	)
 }
 
@@ -71,6 +86,10 @@ type UnimplementedSiteServiceHandler struct{}
 
 func (UnimplementedSiteServiceHandler) GetSiteMeta(context.Context, *v1.GetSiteMetaRequest) (*v1.GetSiteMetaResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.site.v1.SiteService.GetSiteMeta is not implemented")
+}
+
+func (UnimplementedSiteServiceHandler) GetCliCatalog(context.Context, *v1.GetCliCatalogRequest) (*v1.GetCliCatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.site.v1.SiteService.GetCliCatalog is not implemented")
 }
 
 type siteServiceClient struct {
@@ -85,6 +104,14 @@ func (c *siteServiceClient) GetSiteMeta(ctx context.Context, req *v1.GetSiteMeta
 	return &res, nil
 }
 
+func (c *siteServiceClient) GetCliCatalog(ctx context.Context, req *v1.GetCliCatalogRequest) (*v1.GetCliCatalogResponse, error) {
+	var res v1.GetCliCatalogResponse
+	if err := c.client.CallUnary(ctx, siteServiceGetCliCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type siteServiceHandler struct{ svc SiteServiceHandler }
 
 func (h siteServiceHandler) getSiteMeta(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -93,6 +120,18 @@ func (h siteServiceHandler) getSiteMeta(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.GetSiteMeta(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h siteServiceHandler) getCliCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetCliCatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetCliCatalog(ctx, &req)
 	if err != nil {
 		return err
 	}

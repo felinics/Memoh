@@ -12,14 +12,16 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/site/internal/transport"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 )
 
 var (
-	_ app.PublicMounter    = (*Module)(nil)
-	_ app.Closer           = (*Module)(nil)
-	_ sitepub.MetaProvider = (*Module)(nil)
+	_ app.PublicMounter          = (*Module)(nil)
+	_ app.Closer                 = (*Module)(nil)
+	_ sitepub.MetaProvider       = (*Module)(nil)
+	_ sitepub.CliCatalogProvider = (*Module)(nil)
 )
 
 // AdmissionState carries the three orthogonal customer signup admission booleans advertised by SiteService.
@@ -39,6 +41,8 @@ type Dependencies struct {
 	NeedsInitialSetup func(context.Context) (bool, error)
 	// Captcha optionally resolves public client-side captcha providers and protected action names dynamically per request.
 	Captcha func(context.Context) *sitepub.CaptchaConfig
+	// CliCatalog optionally resolves the caller's authorized CLI command catalog dynamically per request.
+	CliCatalog func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error)
 	// MeterProvider optionally overrides the OpenTelemetry MeterProvider used for site discovery metrics.
 	MeterProvider metric.MeterProvider
 }
@@ -99,6 +103,7 @@ func New(cfg Config, deps Dependencies) *Module {
 		Admission:         resolveAdmission,
 		NeedsInitialSetup: deps.NeedsInitialSetup,
 		Captcha:           deps.Captcha,
+		CliCatalog:        deps.CliCatalog,
 		MeterProvider:     deps.MeterProvider,
 	})
 	return &Module{
@@ -121,6 +126,18 @@ func (m *Module) GetSiteMeta(ctx context.Context) (sitepub.Meta, error) {
 		return sitepub.Meta{}, nil
 	}
 	return m.svc.GetSiteMeta(ctx)
+}
+
+// GetCliCatalog resolves the caller's authorized CLI command catalog snapshot.
+func (m *Module) GetCliCatalog(ctx context.Context, req sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error) {
+	if m == nil || m.svc == nil {
+		return sitepub.CliCatalogResponse{}, apperr.New(
+			apperr.KindDependency,
+			"site.cli_catalog_unavailable",
+			"CLI command catalog is unavailable",
+		)
+	}
+	return m.svc.GetCliCatalog(ctx, req)
 }
 
 // Close satisfies app.Closer for uniform LIFO container shutdown.

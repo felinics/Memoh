@@ -35,8 +35,29 @@ func TestClientCoreCommands(t *testing.T) {
 	}
 	out.Reset()
 	diag.Reset()
-	if code := Run([]string{"--help"}, &out, &diag); code != 0 || !strings.Contains(out.String(), "  agent ") || !strings.Contains(out.String(), "  daemon ") || !strings.Contains(out.String(), "  setup ") || !strings.Contains(out.String(), "  unpair ") {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("MEMOH_TOKEN", "")
+	if code := Run([]string{"--help"}, &out, &diag); code != 0 ||
+		!strings.Contains(out.String(), "Remote Commands (unauthenticated):") ||
+		!strings.Contains(out.String(), "Local Commands:") ||
+		!strings.Contains(out.String(), "memoh daemon ") ||
+		!strings.Contains(out.String(), "memoh setup ") ||
+		!strings.Contains(out.String(), "memoh unpair ") ||
+		!strings.Contains(out.String(), "memoh version") ||
+		strings.Contains(out.String(), "memoh agent") ||
+		strings.Contains(out.String(), "--no-files") {
 		t.Fatalf("root --help should render unified CLI help: code=%d stdout=%q stderr=%q", code, out.String(), diag.String())
+	}
+	// Local launcher help subcommands remain available offline without backend access.
+	for _, helpArgs := range [][]string{{"daemon", "--help"}, {"help", "setup"}, {"help", "unpair"}} {
+		out.Reset()
+		diag.Reset()
+		if code := Run(helpArgs, &out, &diag); code != 0 || diag.Len() != 0 {
+			t.Fatalf("%v exit=%d stdout=%q stderr=%q", helpArgs, code, out.String(), diag.String())
+		}
+		if strings.Contains(out.String(), "--no-files") {
+			t.Fatalf("%v must not mention --no-files: %q", helpArgs, out.String())
+		}
 	}
 	for _, action := range []string{"register", "unregister", "status"} {
 		if code := Run([]string{"daemon", action}, io.Discard, io.Discard); code != clikit.ExitConfig {

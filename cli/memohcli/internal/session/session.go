@@ -41,7 +41,7 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 			clikit.ExtraFlagSpecs(clikit.FlagSpec{Name: flagParent, Type: clikit.FlagString, ValueName: "UUID", Description: "List direct children of this conversation (short for --parent-conversation-id)"}),
 			clikit.Prepare(applyParent),
 		),
-		sqlCommand(rt),
+		agent.NewSQLCommand(rt),
 		spawnCommand(rt),
 		renameCommand(rt),
 		archiveCommand(rt, "archive", "Archive a conversation", true),

@@ -1,0 +1,616 @@
+package bootstrap_test
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"uuid"
+
+	"connectrpc.com/connect/v2"
+
+	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/server/bootstrap"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
+	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
+	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
+	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/httpkit"
+	"github.com/felinics/memoh/v2/server/kernel/rpckit"
+)
+
+type catalogMCPStub struct {
+	servers       []mcppub.Server
+	details       map[mcppub.ServerID]mcppub.ServerDetail
+	listErr       error
+	getErr        error
+	listCalls     atomic.Int32
+	getCalls      atomic.Int32
+	mutationCalls atomic.Int32
+	lastActor     mcppub.Actor
+}
+
+func (s *catalogMCPStub) ListServers(_ context.Context, params mcppub.ListParams) ([]mcppub.Server, error) {
+	s.listCalls.Add(1)
+	s.lastActor = params.Actor
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	var out []mcppub.Server
+	for _, srv := range s.servers {
+		if params.Enabled != nil && srv.Enabled != *params.Enabled {
+			continue
+		}
+		if srv.OwnerScope == mcppub.OwnerScopeUser && params.Actor.UserID == uuid.Nil() {
+			continue
+		}
+		out = append(out, srv)
+	}
+	return out, nil
+}
+
+func (s *catalogMCPStub) GetServer(_ context.Context, actor mcppub.Actor, target mcppub.Target) (mcppub.ServerDetail, error) {
+	s.getCalls.Add(1)
+	s.lastActor = actor
+	if s.getErr != nil {
+		return mcppub.ServerDetail{}, s.getErr
+	}
+	if detail, ok := s.details[target.ServerID]; ok {
+		return detail, nil
+	}
+	return mcppub.ServerDetail{}, apperr.New(apperr.KindNotFound, mcppub.CodeServerNotFound, "MCP server not found")
+}
+
+func (s *catalogMCPStub) CreateServer(context.Context, mcppub.CreateInput) (mcppub.ServerDetail, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.ServerDetail{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) UpdateServer(context.Context, mcppub.UpdateInput) (mcppub.Server, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.Server{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) DeleteServer(context.Context, mcppub.Actor, mcppub.Target) (mcppub.Server, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.Server{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) SetEnabled(context.Context, mcppub.Actor, mcppub.Target, bool) (mcppub.Server, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.Server{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) Reconnect(context.Context, mcppub.Actor, mcppub.Target) (mcppub.ServerDetail, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.ServerDetail{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) TransferScope(context.Context, mcppub.Actor, mcppub.Target, mcppub.OwnerScope) (mcppub.Server, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.Server{}, errors.New("unexpected mutation")
+}
+
+func (s *catalogMCPStub) CallTool(context.Context, mcppub.CallToolInput) (mcppub.CallToolResult, error) {
+	s.mutationCalls.Add(1)
+	return mcppub.CallToolResult{}, errors.New("unexpected mutation")
+}
+
+func memberCatalogPermissions() []authctx.Permission {
+	return []authctx.Permission{
+		iampub.PermSelfRead,
+		iampub.PermTenantRead,
+		iampub.PermMemberRead,
+		sessionpub.PermChatUse,
+		sessionpub.PermProvidersRead,
+		workspacepub.PermUse,
+		notifpub.PermInboxRead,
+		notifpub.PermInboxWrite,
+	}
+}
+
+func adminCatalogPermissions() []authctx.Permission {
+	return append(memberCatalogPermissions(),
+		iampub.PermTenantWrite,
+		iampub.PermMemberWrite,
+		iampub.PermMemberManage,
+		iampub.PermInvitationManage,
+		iampub.PermTenantKeyManage,
+		iampub.PermPATManage,
+		sessionpub.PermProvidersWrite,
+		workspacepub.PermManage,
+	)
+}
+
+func catalogEntryPaths(entries []*sitev1.CliCatalogEntry) []string {
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		paths = append(paths, strings.Join(entry.GetPath(), " "))
+	}
+	return paths
+}
+
+func publicCatalogEntryPaths(entries []sitepub.CliCatalogEntry) []string {
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		paths = append(paths, strings.Join(entry.Path, " "))
+	}
+	return paths
+}
+
+func newCatalogTestToken(t *testing.T, prefix string) string {
+	t.Helper()
+	tok, _, _, err := crypto.GenerateStructuredToken(prefix, 0)
+	if err != nil {
+		t.Fatalf("GenerateStructuredToken(%q): %v", prefix, err)
+	}
+	return tok
+}
+
+func TestGetCliCatalogRPCRolePrincipalAndAuthBoundaryInvariants(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	cfg.Edge.AllowLocalPlainHTTP = true
+	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
+
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	tenantID := uuid.NewV7()
+	memberID := uuid.NewV7()
+	adminID := uuid.NewV7()
+	keyID := uuid.NewV7()
+
+	memberPAT := newCatalogTestToken(t, "mc_pat_test")
+	adminPAT := newCatalogTestToken(t, "mc_pat_test")
+	narrowPAT := newCatalogTestToken(t, "mc_pat_test")
+	noTenantReadPAT := newCatalogTestToken(t, "mc_pat_test")
+	tenantKey := newCatalogTestToken(t, "mc_tk_test")
+	sessionToken := strings.Repeat("S", iampub.SessionTokenLength)
+
+	resolver := credentialResolverFunc(func(_ context.Context, in iampub.CredentialRequest) (authctx.AuthContext, error) {
+		switch in.Token {
+		case memberPAT:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneMachine,
+				CredentialKind: authctx.CredentialPAT,
+				ActorID:        memberID,
+				TenantID:       tenantID,
+				Permissions:    memberCatalogPermissions(),
+			}, nil
+		case adminPAT:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneMachine,
+				CredentialKind: authctx.CredentialPAT,
+				ActorID:        adminID,
+				TenantID:       tenantID,
+				Permissions:    adminCatalogPermissions(),
+			}, nil
+		case narrowPAT:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneMachine,
+				CredentialKind: authctx.CredentialPAT,
+				ActorID:        memberID,
+				TenantID:       tenantID,
+				Permissions:    []authctx.Permission{iampub.PermTenantRead},
+			}, nil
+		case noTenantReadPAT:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneMachine,
+				CredentialKind: authctx.CredentialPAT,
+				ActorID:        memberID,
+				TenantID:       tenantID,
+				Permissions:    []authctx.Permission{iampub.PermSelfRead},
+			}, nil
+		case tenantKey:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneMachine,
+				CredentialKind: authctx.CredentialTenantAPIKey,
+				ActorID:        keyID,
+				TenantID:       tenantID,
+				Permissions:    []authctx.Permission{iampub.PermTenantRead, sessionpub.PermChatUse, sessionpub.PermProvidersRead},
+			}, nil
+		case sessionToken:
+			return authctx.AuthContext{
+				Plane:          authctx.PlaneCustomer,
+				CredentialKind: authctx.CredentialSession,
+				ActorID:        adminID,
+				TenantID:       tenantID,
+				Permissions:    adminCatalogPermissions(),
+			}, nil
+		default:
+			return authctx.AuthContext{}, apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "invalid or expired credential")
+		}
+	})
+
+	srvs := bootstrap.NewHTTPServersWithCredentialResolver(cfg, asm, nil, resolver)
+	pubSrv := httptest.NewTestServer(t, srvs.Public.Handler)
+	pubSrv.Start()
+
+	siteCli := sitev1connect.NewSiteServiceClient(rpckit.NewClient(pubSrv.Client(), pubSrv.URL))
+	tenantHeader := iampub.FormatTenantID(tenantID)
+	callWithBearer := func(token string, path []string) (*sitev1.GetCliCatalogResponse, error) {
+		ctx, info := connect.NewClientContext(t.Context())
+		if token != "" {
+			info.RequestHeader().Set(httpkit.HeaderAuthorization, "Bearer "+token)
+		}
+		info.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantHeader)
+		return siteCli.GetCliCatalog(ctx, &sitev1.GetCliCatalogRequest{Path: path})
+	}
+
+	// 1. Unauthenticated caller is rejected with CodeUnauthenticated.
+	if _, callErr := callWithBearer("", nil); connect.CodeOf(callErr) != connect.CodeUnauthenticated {
+		t.Fatalf("unauthenticated GetCliCatalog code = %v, want unauthenticated (%v)", connect.CodeOf(callErr), callErr)
+	}
+
+	// 2. Caller missing iam:tenant:read is rejected with CodePermissionDenied.
+	if _, callErr := callWithBearer(noTenantReadPAT, nil); connect.CodeOf(callErr) != connect.CodePermissionDenied {
+		t.Fatalf("missing iam:tenant:read code = %v, want permission_denied (%v)", connect.CodeOf(callErr), callErr)
+	}
+
+	// 3. Regular member succeeds WITHOUT admin permission and NEVER sees admin-only or local-only commands.
+	memberResp, err := callWithBearer(memberPAT, nil)
+	if err != nil {
+		t.Fatalf("member GetCliCatalog failed: %v", err)
+	}
+	memberPaths := catalogEntryPaths(memberResp.GetEntries())
+	for _, want := range []string{
+		"agent read", "agent sql", "session sql", "session spawn",
+		"provider list", "provider models list", "acp envs", "acp client list", "acp client usage",
+		"mcp list", "mcp add", "environment list", "environment connect", "script read", "tool list",
+		"team list", "team get", "team members", "team invite list", "token list", "team-key list",
+		"inbox list", "site meta",
+	} {
+		if !slices.Contains(memberPaths, want) {
+			t.Errorf("member catalog missing authorized command %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		// Admin-only commands
+		"provider test", "provider delete", "provider transfer-scope", "provider models refresh",
+		"acp client add", "acp client update", "acp client probe", "acp client delete", "acp client transfer-scope",
+		"mcp transfer-scope",
+		"team update", "team member-role", "team member-remove", "team invite create", "team invite resend", "team invite revoke",
+		"team-key create", "team-key rotate", "team-key revoke",
+		// Session-only (allow_machine=false) commands must not appear for PAT
+		"team create", "team invite accept", "environment rename", "environment enable", "environment disable", "environment remove",
+		// Local-only commands must never appear in remote catalog
+		"config", "config login", "auth", "auth login", "login", "logout", "profile", "profile list",
+		"setup", "unpair", "daemon", "version", "schema", "completion",
+	} {
+		if slices.Contains(memberPaths, forbidden) {
+			t.Errorf("member catalog leaked forbidden/unauthorized command %q", forbidden)
+		}
+	}
+
+	// 4. Admin PAT sees admin commands that member did not see, while still excluding session-only commands.
+	adminResp, err := callWithBearer(adminPAT, nil)
+	if err != nil {
+		t.Fatalf("admin GetCliCatalog failed: %v", err)
+	}
+	adminPaths := catalogEntryPaths(adminResp.GetEntries())
+	for _, want := range []string{
+		"provider test", "provider delete", "provider models refresh",
+		"acp client add", "acp client probe", "acp client delete",
+		"mcp transfer-scope", "team update", "team member-role", "team member-remove",
+		"team invite create", "team-key create", "token create",
+	} {
+		if !slices.Contains(adminPaths, want) {
+			t.Errorf("admin catalog missing admin command %q", want)
+		}
+	}
+	if slices.Contains(adminPaths, "team create") || slices.Contains(adminPaths, "environment rename") {
+		t.Errorf("machine PAT must not see session-only commands: %v", adminPaths)
+	}
+
+	// 5. Interactive admin session DOES see session-only commands including multi-tenant team create.
+	sessCtx, sessInfo := connect.NewClientContext(t.Context())
+	sessInfo.RequestHeader().Set(httpkit.HeaderCookie, cfg.IAM.SessionCookieName+"="+sessionToken)
+	sessInfo.RequestHeader().Set(httpkit.DefaultTenantHeader, tenantHeader)
+	sessResp, err := siteCli.GetCliCatalog(sessCtx, &sitev1.GetCliCatalogRequest{})
+	if err != nil {
+		t.Fatalf("session GetCliCatalog failed: %v", err)
+	}
+	sessPaths := catalogEntryPaths(sessResp.GetEntries())
+	for _, want := range []string{"team create", "team invite accept", "environment rename", "environment remove"} {
+		if !slices.Contains(sessPaths, want) {
+			t.Errorf("interactive session catalog missing session-only command %q", want)
+		}
+	}
+
+	// 6. Narrow PAT (only iam:tenant:read) gets strictly narrow subset.
+	narrowResp, err := callWithBearer(narrowPAT, nil)
+	if err != nil {
+		t.Fatalf("narrow PAT GetCliCatalog failed: %v", err)
+	}
+	narrowPaths := catalogEntryPaths(narrowResp.GetEntries())
+	for _, want := range []string{"team get", "team-key list", "site meta"} {
+		if !slices.Contains(narrowPaths, want) {
+			t.Errorf("narrow PAT missing %q in %v", want, narrowPaths)
+		}
+	}
+	for _, forbidden := range []string{"agent read", "agent sql", "provider list", "environment list", "inbox list", "token list"} {
+		if slices.Contains(narrowPaths, forbidden) {
+			t.Errorf("narrow PAT leaked %q", forbidden)
+		}
+	}
+
+	// 7. Tenant API key excludes user-actor-only commands and personal MCP writes without providers:write.
+	keyResp, err := callWithBearer(tenantKey, nil)
+	if err != nil {
+		t.Fatalf("tenant key GetCliCatalog failed: %v", err)
+	}
+	keyPaths := catalogEntryPaths(keyResp.GetEntries())
+	for _, want := range []string{"agent read", "mcp list", "provider list", "team get"} {
+		if !slices.Contains(keyPaths, want) {
+			t.Errorf("tenant key catalog missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"inbox list", "token list", "team list", "team switch", "team-key scopes", "mcp add", "mcp remove"} {
+		if slices.Contains(keyPaths, forbidden) {
+			t.Errorf("tenant key catalog leaked user-only/unpermitted command %q", forbidden)
+		}
+	}
+
+	// 8. Path filtering and alias normalization return scoped entries with full invocation forms.
+	sqlResp, err := callWithBearer(memberPAT, []string{"agent", "sql"})
+	if err != nil {
+		t.Fatalf("agent sql GetCliCatalog failed: %v", err)
+	}
+	if len(sqlResp.GetEntries()) != 1 || !slices.Contains(sqlResp.GetEntries()[0].GetForms(), "memoh agent sql (--query SQL | --file PATH | --schema)") {
+		t.Fatalf("unexpected agent sql entry: %+v", sqlResp.GetEntries())
+	}
+	wsAliasResp, err := callWithBearer(memberPAT, []string{"workspace", "connect"})
+	if err != nil {
+		t.Fatalf("workspace connect alias GetCliCatalog failed: %v", err)
+	}
+	if len(wsAliasResp.GetEntries()) != 1 || !slices.Equal(wsAliasResp.GetEntries()[0].GetPath(), []string{"environment", "connect"}) {
+		t.Fatalf("unexpected workspace connect alias entries: %+v", wsAliasResp.GetEntries())
+	}
+}
+
+func TestCliCatalogDynamicMCPErrorPropagationFeatureGatingAndIsolation(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	cfg.IAM.Tenancy.Mode = iampub.TenancyModeSingle
+	asm, err := bootstrap.BuildOfflineRoutersAndWorkers(cfg)
+	if err != nil {
+		t.Fatalf("BuildOfflineRoutersAndWorkers: %v", err)
+	}
+	t.Cleanup(func() { _ = asm.Close() })
+
+	tenantID := uuid.NewV7()
+	userID := uuid.NewV7()
+	githubID := mcppub.NewServerID()
+	privateID := mcppub.NewServerID()
+	disabledID := mcppub.NewServerID()
+	reservedID := mcppub.NewServerID()
+
+	mcpStub := &catalogMCPStub{
+		servers: []mcppub.Server{
+			{
+				ID:          githubID,
+				Name:        "github",
+				OwnerScope:  mcppub.OwnerScopeTenant,
+				Description: "GitHub repository tools\nMore detail",
+				Transport:   mcppub.TransportStreamableHTTP,
+				Enabled:     true,
+				Status:      mcppub.ServerStatusHealthy,
+				ToolCount:   2,
+			},
+			{
+				ID:          privateID,
+				Name:        "personal-notes",
+				OwnerScope:  mcppub.OwnerScopeUser,
+				Description: "Private note search",
+				Transport:   mcppub.TransportStdio,
+				Enabled:     true,
+				Status:      mcppub.ServerStatusHealthy,
+				ToolCount:   1,
+			},
+			{
+				ID:          disabledID,
+				Name:        "disabled-srv",
+				OwnerScope:  mcppub.OwnerScopeTenant,
+				Description: "Disabled server must stay hidden",
+				Transport:   mcppub.TransportStreamableHTTP,
+				Enabled:     false,
+				Status:      mcppub.ServerStatusDisabled,
+			},
+			{
+				ID:          reservedID,
+				Name:        "list",
+				OwnerScope:  mcppub.OwnerScopeTenant,
+				Description: "Reserved name must not collide with tool list",
+				Transport:   mcppub.TransportStreamableHTTP,
+				Enabled:     true,
+				Status:      mcppub.ServerStatusHealthy,
+			},
+		},
+		details: map[mcppub.ServerID]mcppub.ServerDetail{
+			githubID: {
+				Server: mcppub.Server{
+					ID:          githubID,
+					Name:        "github",
+					OwnerScope:  mcppub.OwnerScopeTenant,
+					Description: "GitHub repository tools",
+					Transport:   mcppub.TransportStreamableHTTP,
+					Enabled:     true,
+					Status:      mcppub.ServerStatusHealthy,
+					ToolCount:   2,
+				},
+				Tools: []mcppub.Tool{
+					{
+						Name:        "list_issues",
+						Description: "List issues for a repository",
+						InputSchema: jsontext.Value(`{"type":"object","properties":{"repo":{"type":"string"}}}`),
+					},
+					{
+						Name:        "get_pr",
+						Description: "Fetch pull request metadata",
+						InputSchema: jsontext.Value(`{"type":"object","properties":{"number":{"type":"integer"}}}`),
+					},
+				},
+			},
+		},
+	}
+
+	resolver := bootstrap.NewCliCatalogResolverForTest(asm.PublicRegistrar, asm.Container.SiteFeatures(), mcpStub)
+	memberCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        userID,
+		TenantID:       tenantID,
+		Permissions:    adminCatalogPermissions(),
+	})
+
+	// 1. Single-tenant mode omits team create even for interactive admin session.
+	rootResp, err := resolver(memberCtx, sitepub.CliCatalogRequest{})
+	if err != nil {
+		t.Fatalf("root resolve failed: %v", err)
+	}
+	rootPaths := publicCatalogEntryPaths(rootResp.Entries)
+	if slices.Contains(rootPaths, "team create") {
+		t.Fatal("single_tenant mode must omit team create")
+	}
+	// Enabled mountable MCP servers appear; disabled and reserved names do not; root does not call GetServer.
+	for _, want := range []string{"tool github", "tool personal-notes"} {
+		if !slices.Contains(rootPaths, want) {
+			t.Errorf("root catalog missing dynamic MCP server %q in %v", want, rootPaths)
+		}
+	}
+	if slices.Contains(rootPaths, "tool disabled-srv") || slices.Contains(rootPaths, "tool github list_issues") {
+		t.Errorf("root catalog leaked disabled server or expanded tools unexpectedly: %v", rootPaths)
+	}
+	if mcpStub.getCalls.Load() != 0 || mcpStub.mutationCalls.Load() != 0 {
+		t.Fatalf("root catalog caused unexpected GetServer (%d) or mutations (%d)", mcpStub.getCalls.Load(), mcpStub.mutationCalls.Load())
+	}
+
+	// 2. Drill-down on ["tool", "github"] returns cached tools in sorted order with schemas, zero mutations.
+	ghResp, err := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "github"}})
+	if err != nil {
+		t.Fatalf("tool github resolve failed: %v", err)
+	}
+	ghPaths := publicCatalogEntryPaths(ghResp.Entries)
+	if !slices.Equal(ghPaths, []string{"tool github", "tool github get_pr", "tool github list_issues"}) {
+		t.Fatalf("tool github entries = %v, want [tool github tool github get_pr tool github list_issues]", ghPaths)
+	}
+	if ghResp.Entries[0].Kind != sitepub.CliCommandKindMCPServer || ghResp.Entries[1].Kind != sitepub.CliCommandKindMCPTool {
+		t.Fatalf("unexpected MCP kinds: %+v", ghResp.Entries)
+	}
+	if !strings.Contains(ghResp.Entries[2].Detail, "Input schema:") {
+		t.Fatalf("expected input schema in MCP tool detail, got %q", ghResp.Entries[2].Detail)
+	}
+
+	// 3. Drill-down on ["tool", "github", "list_issues"] returns only that tool.
+	toolResp, err := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "github", "list_issues"}})
+	if err != nil {
+		t.Fatalf("tool github list_issues resolve failed: %v", err)
+	}
+	if len(toolResp.Entries) != 1 || !slices.Equal(toolResp.Entries[0].Path, []string{"tool", "github", "list_issues"}) {
+		t.Fatalf("unexpected single MCP tool entries: %+v", toolResp.Entries)
+	}
+
+	// 4. Tenant API key queries MCP with UserID == uuid.Nil() so private user MCP servers are never exposed.
+	tenantKeyCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialTenantAPIKey,
+		ActorID:        uuid.NewV7(),
+		TenantID:       tenantID,
+		Permissions:    []authctx.Permission{iampub.PermTenantRead, sessionpub.PermChatUse},
+	})
+	keyToolResp, err := resolver(tenantKeyCtx, sitepub.CliCatalogRequest{Path: []string{"tool"}})
+	if err != nil {
+		t.Fatalf("tenant key tool resolve failed: %v", err)
+	}
+	keyToolPaths := publicCatalogEntryPaths(keyToolResp.Entries)
+	if !slices.Contains(keyToolPaths, "tool github") || slices.Contains(keyToolPaths, "tool personal-notes") {
+		t.Fatalf("tenant key MCP visibility mismatch: %v", keyToolPaths)
+	}
+	if mcpStub.lastActor.UserID != uuid.Nil() {
+		t.Fatalf("tenant key must query MCP with nil UserID, got %s", mcpStub.lastActor.UserID)
+	}
+
+	// 5. Managed machine credentials are strictly rejected even if permissions include iam:tenant:read.
+	machineCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneMachine,
+		CredentialKind: authctx.CredentialMachine,
+		ActorID:        uuid.NewV7(),
+		TenantID:       tenantID,
+		Permissions:    []authctx.Permission{iampub.PermTenantRead, workspacepub.PermTool},
+	})
+	if _, callErr := resolver(machineCtx, sitepub.CliCatalogRequest{}); callErr == nil {
+		t.Fatal("machine credential must be rejected by customer CLI catalog resolver")
+	}
+
+	// 6. Non-tool path filter skips MCP lookup completely.
+	beforeList := mcpStub.listCalls.Load()
+	if _, callErr := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"agent"}}); callErr != nil {
+		t.Fatalf("agent path resolve failed: %v", callErr)
+	}
+	if mcpStub.listCalls.Load() != beforeList {
+		t.Fatal("non-tool path filter should not query MCP servers")
+	}
+
+	// 7. MCP lookup errors MUST propagate (never swallowed as empty list).
+	mcpStub.listErr = apperr.New(apperr.KindDependency, mcppub.CodeStoreFailed, "mcp store unavailable")
+	if _, callErr := resolver(memberCtx, sitepub.CliCatalogRequest{}); callErr == nil {
+		t.Fatal("expected MCP ListServers error to propagate, got nil")
+	}
+	mcpStub.listErr = nil
+	mcpStub.getErr = apperr.New(apperr.KindDependency, mcppub.CodeStoreFailed, "mcp detail read failed")
+	if _, callErr := resolver(memberCtx, sitepub.CliCatalogRequest{Path: []string{"tool", "github"}}); callErr == nil {
+		t.Fatal("expected MCP GetServer error to propagate, got nil")
+	}
+	if mcpStub.mutationCalls.Load() != 0 {
+		t.Fatalf("catalog discovery performed %d unexpected mutations", mcpStub.mutationCalls.Load())
+	}
+
+	// 8. Missing features & unmounted services gate commands automatically.
+	noFeatureResolver := bootstrap.NewCliCatalogResolverForTest(asm.PublicRegistrar, nil, nil)
+	noFeatResp, err := noFeatureResolver(memberCtx, sitepub.CliCatalogRequest{})
+	if err != nil {
+		t.Fatalf("no-feature resolve failed: %v", err)
+	}
+	noFeatPaths := publicCatalogEntryPaths(noFeatResp.Entries)
+	for _, forbidden := range []string{"environment list", "script read", "inbox list", "team create"} {
+		if slices.Contains(noFeatPaths, forbidden) {
+			t.Errorf("command %q must be hidden when its site feature is absent", forbidden)
+		}
+	}
+
+	// RoleBusinessAPI does not mount McpService; mcp and tool entries must not appear.
+	bizAsm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{Role: app.RoleBusinessAPI})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(RoleBusinessAPI): %v", err)
+	}
+	t.Cleanup(func() { _ = bizAsm.Close() })
+	bizResp, err := bizAsm.Site.GetCliCatalog(memberCtx, sitepub.CliCatalogRequest{})
+	if err != nil {
+		t.Fatalf("RoleBusinessAPI GetCliCatalog failed: %v", err)
+	}
+	bizPaths := publicCatalogEntryPaths(bizResp.Entries)
+	for _, forbidden := range []string{"mcp list", "tool list", "tool call"} {
+		if slices.Contains(bizPaths, forbidden) {
+			t.Errorf("RoleBusinessAPI catalog leaked unmounted MCP command %q", forbidden)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/apperr"
 )
 
 const (
@@ -17,7 +18,10 @@ const (
 	unitRequest        = "{request}"
 )
 
-var _ sitepub.MetaProvider = (*Service)(nil)
+var (
+	_ sitepub.MetaProvider       = (*Service)(nil)
+	_ sitepub.CliCatalogProvider = (*Service)(nil)
+)
 
 // AdmissionState carries the three orthogonal customer signup admission booleans resolved per request.
 type AdmissionState struct {
@@ -32,6 +36,7 @@ type Options struct {
 	Admission         func(context.Context) AdmissionState
 	NeedsInitialSetup func(context.Context) (bool, error)
 	Captcha           func(context.Context) *sitepub.CaptchaConfig
+	CliCatalog        func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error)
 	MeterProvider     metric.MeterProvider
 }
 
@@ -41,6 +46,7 @@ type Service struct {
 	admission         func(context.Context) AdmissionState
 	needsInitialSetup func(context.Context) (bool, error)
 	captcha           func(context.Context) *sitepub.CaptchaConfig
+	cliCatalog        func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error)
 	metaRequests      metric.Int64Counter
 }
 
@@ -53,6 +59,7 @@ func NewService(base sitepub.Meta, opts Options) *Service {
 		admission:         opts.Admission,
 		needsInitialSetup: opts.NeedsInitialSetup,
 		captcha:           opts.Captcha,
+		cliCatalog:        opts.CliCatalog,
 		metaRequests:      newMetaRequestsCounter(opts.MeterProvider),
 	}
 }
@@ -80,6 +87,26 @@ func (s *Service) GetSiteMeta(ctx context.Context) (sitepub.Meta, error) {
 		out.Captcha = normalizeCaptchaConfig(s.captcha(ctx))
 	}
 	return out, nil
+}
+
+// GetCliCatalog validates req and delegates to the injected read-only CLI catalog provider.
+func (s *Service) GetCliCatalog(ctx context.Context, req sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error) {
+	normalized, err := validateCliCatalogRequest(req)
+	if err != nil {
+		return sitepub.CliCatalogResponse{}, err
+	}
+	if s.cliCatalog == nil {
+		return sitepub.CliCatalogResponse{}, apperr.New(
+			apperr.KindDependency,
+			"site.cli_catalog_unavailable",
+			"CLI command catalog is unavailable",
+		)
+	}
+	resp, err := s.cliCatalog(ctx, normalized)
+	if err != nil {
+		return sitepub.CliCatalogResponse{}, err
+	}
+	return cloneCliCatalogResponse(resp), nil
 }
 
 func newMetaRequestsCounter(mp metric.MeterProvider) metric.Int64Counter {

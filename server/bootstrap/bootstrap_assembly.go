@@ -19,6 +19,7 @@ import (
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
+	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 	sessionspi "github.com/felinics/memoh/v2/server/domains/agentsession/spi"
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -1014,6 +1015,7 @@ func buildEventPeerTransports(deps InfraDeps, eventsCfg events.Config) (map[stri
 func buildSiteModule(
 	cfg APIConfig,
 	iamMod *iam.Module,
+	agentSession *agentsession.Module,
 	localeMatcher *i18n.Matcher,
 	container *app.Container,
 	overlay Overlay,
@@ -1051,11 +1053,17 @@ func buildSiteModule(
 	if overlay.Captcha != nil {
 		captchaProviders = overlay.Captcha.Providers
 	}
+	features := container.SiteFeatures()
+	var mcpSvc mcppub.Service
+	if hasDB && agentSession != nil {
+		mcpSvc = agentSession.MCP()
+	}
 	return site.New(siteCfg, site.Dependencies{
-		Features:          container.SiteFeatures(),
+		Features:          features,
 		Admission:         buildSiteAdmissionResolver(iamMod, defaultAdmission),
 		NeedsInitialSetup: needsInitialSetup,
 		Captcha:           buildSiteCaptchaResolver(captchaProviders, publicReg),
+		CliCatalog:        buildSiteCliCatalogResolver(publicReg, features, mcpSvc),
 		MeterProvider:     mp,
 	})
 }

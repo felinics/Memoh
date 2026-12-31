@@ -9,10 +9,56 @@ const (
 	TenancyModeSingle TenancyMode = "single_tenant"
 	// TenancyModeMulti allows users to create and belong to multiple isolated tenants.
 	TenancyModeMulti TenancyMode = "multi_tenant"
+
+	// CliCommandKindLeaf identifies a standard executable CLI leaf command.
+	CliCommandKindLeaf CliCommandKind = "leaf"
+	// CliCommandKindMCPServer identifies a dynamically mounted MCP server namespace.
+	CliCommandKindMCPServer CliCommandKind = "mcp_server"
+	// CliCommandKindMCPTool identifies a dynamically discovered tool on a mounted MCP server.
+	CliCommandKindMCPTool CliCommandKind = "mcp_tool"
 )
 
 // TenancyMode describes whether the deployment operates as a single shared default tenant or multiple isolated tenants.
 type TenancyMode string
+
+// CliCommandKind classifies an entry returned by SiteService.GetCliCatalog.
+type CliCommandKind string
+
+// CliCatalogEntry describes one authorized CLI command or dynamic MCP surface entry.
+type CliCatalogEntry struct {
+	// Path holds the canonical command path tokens relative to the root binary.
+	Path []string
+	// Group is the display heading used to group commands in root help output.
+	Group string
+	// Kind classifies the entry as a leaf command, MCP server, or MCP tool.
+	Kind CliCommandKind
+	// Summary is a concise one-line description of the command or surface.
+	Summary string
+	// Forms lists complete command invocation synopses for help display.
+	Forms []string
+	// Detail provides optional extended help text shown for leaf or detailed help.
+	Detail string
+}
+
+// CliCatalogRequest scopes a CLI catalog query by optional command path prefix and client surfaces.
+type CliCatalogRequest struct {
+	// Path optionally filters returned entries to a command group or exact leaf path.
+	Path []string
+	// ClientSurfaces optionally advertises client-side command surfaces supported by the calling binary.
+	ClientSurfaces []string
+}
+
+// CliCatalogResponse returns authorized CLI catalog entries matching a CliCatalogRequest.
+type CliCatalogResponse struct {
+	// Entries lists the authorized CLI command catalog entries in deterministic display order.
+	Entries []CliCatalogEntry
+}
+
+// CliCatalogProvider resolves the caller's authorized CLI command catalog for the active tenant.
+type CliCatalogProvider interface {
+	// GetCliCatalog returns the authorized CLI command catalog entries matching req.
+	GetCliCatalog(ctx context.Context, req CliCatalogRequest) (CliCatalogResponse, error)
+}
 
 // LegalDocument advertises a public legal agreement required during account signup.
 type LegalDocument struct {
@@ -117,4 +163,9 @@ type MetaProvider interface {
 // Valid reports whether m is a supported site tenancy mode.
 func (m TenancyMode) Valid() bool {
 	return m == TenancyModeSingle || m == TenancyModeMulti
+}
+
+// Valid reports whether k is a supported CLI command catalog kind.
+func (k CliCommandKind) Valid() bool {
+	return k == CliCommandKindLeaf || k == CliCommandKindMCPServer || k == CliCommandKindMCPTool
 }

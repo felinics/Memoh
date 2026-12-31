@@ -52,6 +52,7 @@ func NewCommand(rt *runtime.Runtime) *clikit.Command {
 		readCommand(rt),
 		indexCommand(rt),
 		usageCommand(rt),
+		NewSQLCommand(rt),
 		configCommand(rt),
 		renameCommand(rt),
 		textControlCommand(rt, "submit", "Submit a message to an existing conversation", "Message text", func(text string, req *agentsessionv1.SubmitControlRequest) {

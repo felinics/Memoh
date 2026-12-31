@@ -34,23 +34,23 @@ const (
 	exitUnavailable = 69
 	exitNoPerm      = 77
 
-	maxResponseBytes = 256 << 10
-	unavailableMsg   = "memoh tool is unavailable\n"
-	deniedMsg        = "Tool access denied.\n"
-	helpCommand      = "help"
-	listCommand      = "list"
-	askCommand       = "ask"
-	helpFlag         = "--help"
-	stdinFlag        = "--stdin"
-	fileFlag         = "--file"
-	mediaFlag        = "--media"
-	messageIDFlag    = "--message-id"
-	usageMsg         = "Usage: memoh tool <command>\n"
+	maxResponseBytes   = 256 << 10
+	maxHelpTopicDepth  = 4
+	maxHelpTokenLength = 32
+	unavailableMsg     = "memoh tool is unavailable\n"
+	unauthenticatedMsg = "Tool authentication failed.\n"
+	deniedMsg          = "Tool access denied.\n"
+	backendFailedMsg   = "Tool backend failed.\n"
+	helpCommand        = "help"
+	listCommand        = "list"
+	askCommand         = "ask"
+	helpFlag           = "--help"
+	stdinFlag          = "--stdin"
+	fileFlag           = "--file"
+	mediaFlag          = "--media"
+	messageIDFlag      = "--message-id"
+	usageMsg           = "Usage: memoh tool <command>\n"
 )
-
-// The client recognizes syntax, not permissions. Only the server can project
-// the available commands for this terminal.
-var knownCommands = agentcli.Access{Session: true, ProvidersRead: true, ProvidersWrite: true}
 
 type bearerTransport struct {
 	next       http.RoundTripper
@@ -98,30 +98,37 @@ func managedArgs(args []string) []string {
 	case "tool":
 		return discoveryArgs(args[1:])
 	case askCommand:
-		if helpOnly(args[1:]) {
-			return []string{helpCommand, askCommand}
-		}
-		switch args[1] {
-		case "create", "get", listCommand:
-			return args
-		case "answer":
-			if len(args) >= 4 {
-				return args
-			}
-		case "wait":
-			if len(args) == 3 {
-				return args
-			}
-		}
-		return nil
+		return askManagedArgs(args)
 	case helpCommand, listCommand, helpFlag:
 		return nil
 	}
 	path := args[:len(args)-1]
-	if helpOnly(args[len(path):]) && agentcli.Help(path, knownCommands) != "" {
+	if helpOnly(args[len(path):]) && validManagedHelpPath(path) {
 		return append([]string{helpCommand}, path...)
 	}
 	return args
+}
+
+func askManagedArgs(args []string) []string {
+	if helpOnly(args[1:]) {
+		return []string{helpCommand, askCommand}
+	}
+	if len(args) == 3 && validHelpToken(args[1]) && helpOnly(args[2:]) {
+		return []string{helpCommand, askCommand, args[1]}
+	}
+	switch args[1] {
+	case "create", "get", listCommand:
+		return args
+	case "answer":
+		if len(args) >= 4 {
+			return args
+		}
+	case "wait":
+		if len(args) == 3 {
+			return args
+		}
+	}
+	return nil
 }
 
 // Parse once before IPC. Bind loss handling to the selected operation, never
@@ -297,17 +304,74 @@ func discoveryArgs(args []string) []string {
 	if slices.Equal(args, []string{listCommand}) || slices.Equal(args, []string{listCommand, "--json"}) {
 		return args
 	}
+	if subHelp, ok := toolSubcommandHelp(args); ok {
+		return subHelp
+	}
 	if dynamic, ok := agentcli.TranslateDynamicToolArgs(args); ok {
 		return dynamic
 	}
 	if args[0] != helpCommand {
 		return nil
 	}
-	if len(args) == 1 || len(args) == 2 && slices.Contains([]string{helpCommand, listCommand, askCommand, stdinFlag}, args[1]) ||
-		agentcli.Help(args[1:], knownCommands) != "" {
+	if len(args) == 1 || len(args) == 2 && args[1] == stdinFlag || validToolHelpTopic(args[1:]) {
 		return args
 	}
 	return nil
+}
+
+func toolSubcommandHelp(args []string) ([]string, bool) {
+	if len(args) != 2 || !helpOnly(args[1:]) {
+		return nil, false
+	}
+	if args[0] == listCommand || args[0] == helpCommand {
+		return []string{helpCommand, args[0]}, true
+	}
+	return nil, false
+}
+
+func validHelpToken(tok string) bool {
+	if tok == "" || len(tok) > maxHelpTokenLength {
+		return false
+	}
+	for i := range len(tok) {
+		c := tok[i]
+		if i == 0 && (c < 'a' || c > 'z') {
+			return false
+		}
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isManagedCommandRoot(name string) bool {
+	return name != "tool" && slices.Contains(toolipc.ManagedRoots(), name)
+}
+
+func validManagedHelpPath(path []string) bool {
+	if len(path) == 0 || len(path) > maxHelpTopicDepth || !isManagedCommandRoot(path[0]) {
+		return false
+	}
+	if path[0] == askCommand && len(path) > 2 {
+		return false
+	}
+	for _, tok := range path[1:] {
+		if !validHelpToken(tok) {
+			return false
+		}
+	}
+	return true
+}
+
+func validToolHelpTopic(topic []string) bool {
+	if len(topic) == 1 {
+		if topic[0] == helpCommand || topic[0] == listCommand {
+			return true
+		}
+		return isManagedCommandRoot(topic[0]) || agentcli.IsMountableMCPServerName(topic[0])
+	}
+	return validManagedHelpPath(topic)
 }
 
 func helpOnly(args []string) bool {
@@ -491,17 +555,25 @@ func (call invocation) writeFailure(resp *workspacev1.RunResponse, stderr io.Wri
 		if call.unknown != "" && len(resp.GetStdout()) == 0 && string(resp.GetStderr()) == call.unknown {
 			return call.unconfirmed(stderr)
 		}
+		return writeErr(stderr, backendFailedMsg, exitUnavailable)
 	}
-	return writeErr(stderr, unavailableMsg, exitUnavailable)
+	return writeErr(stderr, backendFailedMsg, exitUnavailable)
 }
 
 func (call invocation) rpcError(stderr io.Writer, err error, sent bool) int {
 	if e, ok := errors.AsType[*connectrpc.Error](err); ok {
 		switch e.Code() {
-		case connectrpc.CodeUnauthenticated, connectrpc.CodePermissionDenied:
+		case connectrpc.CodeUnauthenticated:
+			return writeErr(stderr, unauthenticatedMsg, exitNoPerm)
+		case connectrpc.CodePermissionDenied:
 			return writeErr(stderr, deniedMsg, exitNoPerm)
 		case connectrpc.CodeInvalidArgument:
 			return writeErr(stderr, usageMsg, exitUsage)
+		case connectrpc.CodeResourceExhausted, connectrpc.CodeDeadlineExceeded, connectrpc.CodeCanceled:
+			if sent && call.unknown != "" {
+				return call.unconfirmed(stderr)
+			}
+			return writeErr(stderr, unavailableMsg, exitUnavailable)
 		default:
 		}
 	}
@@ -518,7 +590,7 @@ func (call invocation) unconfirmed(stderr io.Writer) int {
 	if call.unknown != "" {
 		return writeErr(stderr, call.unknown, exitUnavailable)
 	}
-	return writeErr(stderr, unavailableMsg, exitUnavailable)
+	return writeErr(stderr, backendFailedMsg, exitUnavailable)
 }
 
 func validReceipt(data []byte) bool {

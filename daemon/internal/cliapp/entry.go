@@ -55,11 +55,43 @@ func Run(args []string, stdout, stderr io.Writer, opts ...memohcli.Option) int {
 	}
 	ctx, stop := daemonContext()
 	defer stop()
-	app := memohcli.NewApp(opts...)
+	appOpts := make([]memohcli.Option, 0, len(opts)+1)
+	appOpts = append(appOpts, memohcli.WithLocalCommands(launcherLocalCommands()...))
+	appOpts = append(appOpts, opts...)
+	app := memohcli.NewApp(appOpts...)
 	app.Stdin = os.Stdin
 	app.Stdout = stdout
 	app.Stderr = stderr
 	return app.Run(ctx, args)
+}
+
+func launcherLocalCommands() []*clikit.Command {
+	return []*clikit.Command{
+		{
+			Name:      daemonCmd,
+			Short:     "Manage the local background service",
+			Usage:     "status | start | stop | restart | register | unregister | run",
+			Long:      daemonUsage + "\n\nHandled directly by memoh.",
+			LocalOnly: true,
+			Run: func(_ context.Context, _ *clikit.Invocation) error {
+				return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
+			},
+		},
+		{
+			Name:      setupCommand,
+			Short:     "Register this machine and start its background service",
+			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR]",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).",
+			LocalOnly: true,
+		},
+		{
+			Name:      unpairCommand,
+			Short:     "Remove a saved machine credential locally",
+			Usage:     "--server URL (--workspace ID | --pending)",
+			Long:      "Removes the local registration and credential. Revoke it on the server separately.",
+			LocalOnly: true,
+		},
+	}
 }
 
 func runCoreBuiltin(command string, args []string, noProfile bool, stdout, stderr io.Writer) (int, bool) {

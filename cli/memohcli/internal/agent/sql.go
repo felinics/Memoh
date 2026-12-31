@@ -1,4 +1,4 @@
-package session
+package agent
 
 import (
 	"context"
@@ -16,12 +16,11 @@ import (
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
-const (
-	maxQueryBytes = 64 << 10
-	flagFile      = "file"
-)
+const maxQueryBytes = 64 << 10
 
-func sqlCommand(rt *runtime.Runtime) *clikit.Command {
+// NewSQLCommand builds the shared read-only session SQL command mounted under
+// both the agent and session command groups.
+func NewSQLCommand(rt *runtime.Runtime) *clikit.Command {
 	return &clikit.Command{
 		Name: "sql", Short: "Query your own sessions (choose --schema, --query or --file)",
 		Flags: []clikit.FlagSpec{

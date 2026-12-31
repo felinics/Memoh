@@ -3,7 +3,6 @@
 package memohcli
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -30,11 +29,13 @@ import (
 type Option func(*options)
 
 type options struct {
-	version      string
-	extensions   []func(root *clikit.Command, rt *runtime.Runtime)
-	browserOpen  clikit.BrowserOpener
-	transport    http.RoundTripper
-	pollInterval time.Duration
+	version       string
+	extensions    []func(root *clikit.Command, rt *runtime.Runtime)
+	localCommands []*clikit.Command
+	discover      clikit.CatalogDiscoverer
+	browserOpen   clikit.BrowserOpener
+	transport     http.RoundTripper
+	pollInterval  time.Duration
 }
 
 // WithVersion sets the version string reported by --version and the version command.
@@ -61,6 +62,31 @@ func WithPollInterval(d time.Duration) Option {
 	return func(o *options) { o.pollInterval = d }
 }
 
+// WithTransport overrides the HTTP round tripper used for RPC calls.
+func WithTransport(transport http.RoundTripper) Option {
+	return func(o *options) { o.transport = transport }
+}
+
+// WithCatalogDiscoverer overrides the remote command catalog discoverer (primarily for tests).
+func WithCatalogDiscoverer(discover clikit.CatalogDiscoverer) Option {
+	return func(o *options) { o.discover = discover }
+}
+
+// WithLocalCommands mounts additional local-only commands onto the root command
+// (for example launcher-dispatched commands when invoked through the unified binary).
+func WithLocalCommands(cmds ...*clikit.Command) Option {
+	return func(o *options) {
+		for _, cmd := range cmds {
+			if cmd == nil {
+				continue
+			}
+			cp := *cmd
+			cp.LocalOnly = true
+			o.localCommands = append(o.localCommands, &cp)
+		}
+	}
+}
+
 // NewApp constructs a customer-plane clikit.App with all open-source commands and any extensions.
 func NewApp(opts ...Option) *clikit.App {
 	cfg := &options{}
@@ -81,6 +107,11 @@ func NewApp(opts ...Option) *clikit.App {
 	app.GlobalFlags = rt.GlobalFlags()
 	app.OutputEnv = runtime.EnvOutput
 	app.NoInputEnv = runtime.EnvNoInput
+	if cfg.discover != nil {
+		app.Discover = cfg.discover
+	} else {
+		app.Discover = newCatalogDiscoverer(rt)
+	}
 	app.Root.Add(
 		// Kodex-aligned remote/business command domains
 		agent.NewCommand(rt),
@@ -94,24 +125,13 @@ func NewApp(opts ...Option) *clikit.App {
 		workspace.NewCommand(rt),
 		script.NewCommand(rt),
 		mcp.NewToolCommand(app, rt),
-		// Kodex-aligned local config and daemon groups
+		// Local authentication, profile, and version commands
 		auth.NewCommand(rt),
-		daemonHelpCommand(),
-		&clikit.Command{
-			Name:  "setup",
-			Short: "Register this machine and start its background service",
-			Long:  "Usage: memoh setup --server <api-origin> [--scope user|tenant] [--name <name>] [--workdir <dir>] [--connector <connector-origin>]",
-		},
-		&clikit.Command{
-			Name:  "unpair",
-			Short: "Remove a saved machine credential locally (installed client)",
-			Long:  "Usage: memoh unpair --server <connector-origin> --workspace <id>",
-		},
-		// Account, profile, team, credentials, inbox, site, version
 		clikit.NewProfileCommand(clikit.ProfileCommandOptions{
 			Store:       rt.Store,
 			ProfileName: rt.ProfileName,
 		}),
+		// Remote team, credential, inbox, and site domains
 		team.NewCommand(rt),
 		credential.NewTokenCommand(rt),
 		credential.NewTeamKeyCommand(rt),
@@ -119,19 +139,9 @@ func NewApp(opts ...Option) *clikit.App {
 		site.NewSiteCommand(rt),
 		site.NewVersionCommand(rt),
 	)
+	app.Root.Add(cfg.localCommands...)
 	for _, ext := range cfg.extensions {
 		ext(app.Root, rt)
 	}
 	return app
-}
-
-func daemonHelpCommand() *clikit.Command {
-	return &clikit.Command{
-		Name:  "daemon",
-		Short: "Manage the local background service (status | start | stop | restart | register | unregister | run)",
-		Long:  "Usage: memoh daemon status | start | stop | restart | register | unregister | run\n\nHandled directly by memoh.",
-		Run: func(_ context.Context, _ *clikit.Invocation) error {
-			return clikit.Usagef("specify a daemon subcommand: status | start | stop | restart | register | unregister | run")
-		},
-	}
 }

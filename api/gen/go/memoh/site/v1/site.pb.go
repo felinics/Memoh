@@ -72,6 +72,59 @@ func (TenancyMode) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{0}
 }
 
+// CliCommandKind classifies an entry returned by SiteService.GetCliCatalog.
+type CliCommandKind int32
+
+const (
+	CliCommandKind_CLI_COMMAND_KIND_UNSPECIFIED CliCommandKind = 0
+	CliCommandKind_CLI_COMMAND_KIND_LEAF        CliCommandKind = 1
+	CliCommandKind_CLI_COMMAND_KIND_MCP_SERVER  CliCommandKind = 2
+	CliCommandKind_CLI_COMMAND_KIND_MCP_TOOL    CliCommandKind = 3
+)
+
+// Enum value maps for CliCommandKind.
+var (
+	CliCommandKind_name = map[int32]string{
+		0: "CLI_COMMAND_KIND_UNSPECIFIED",
+		1: "CLI_COMMAND_KIND_LEAF",
+		2: "CLI_COMMAND_KIND_MCP_SERVER",
+		3: "CLI_COMMAND_KIND_MCP_TOOL",
+	}
+	CliCommandKind_value = map[string]int32{
+		"CLI_COMMAND_KIND_UNSPECIFIED": 0,
+		"CLI_COMMAND_KIND_LEAF":        1,
+		"CLI_COMMAND_KIND_MCP_SERVER":  2,
+		"CLI_COMMAND_KIND_MCP_TOOL":    3,
+	}
+)
+
+func (x CliCommandKind) Enum() *CliCommandKind {
+	p := new(CliCommandKind)
+	*p = x
+	return p
+}
+
+func (x CliCommandKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CliCommandKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_site_v1_site_proto_enumTypes[1].Descriptor()
+}
+
+func (CliCommandKind) Type() protoreflect.EnumType {
+	return &file_memoh_site_v1_site_proto_enumTypes[1]
+}
+
+func (x CliCommandKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CliCommandKind.Descriptor instead.
+func (CliCommandKind) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{1}
+}
+
 // LegalDocument advertises a public legal agreement required during account signup.
 type LegalDocument struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -603,6 +656,189 @@ func (x *GetSiteMetaResponse) GetCaptcha() *CaptchaConfig {
 	return nil
 }
 
+// CliCatalogEntry describes one authorized CLI command or dynamic MCP surface entry.
+type CliCatalogEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          []string               `protobuf:"bytes,1,rep,name=path,proto3" json:"path,omitempty"`
+	Group         string                 `protobuf:"bytes,2,opt,name=group,proto3" json:"group,omitempty"`
+	Kind          CliCommandKind         `protobuf:"varint,3,opt,name=kind,proto3,enum=memoh.site.v1.CliCommandKind" json:"kind,omitempty"`
+	Summary       string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Forms         []string               `protobuf:"bytes,5,rep,name=forms,proto3" json:"forms,omitempty"`
+	Detail        string                 `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CliCatalogEntry) Reset() {
+	*x = CliCatalogEntry{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CliCatalogEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CliCatalogEntry) ProtoMessage() {}
+
+func (x *CliCatalogEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CliCatalogEntry.ProtoReflect.Descriptor instead.
+func (*CliCatalogEntry) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CliCatalogEntry) GetPath() []string {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
+func (x *CliCatalogEntry) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
+}
+
+func (x *CliCatalogEntry) GetKind() CliCommandKind {
+	if x != nil {
+		return x.Kind
+	}
+	return CliCommandKind_CLI_COMMAND_KIND_UNSPECIFIED
+}
+
+func (x *CliCatalogEntry) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *CliCatalogEntry) GetForms() []string {
+	if x != nil {
+		return x.Forms
+	}
+	return nil
+}
+
+func (x *CliCatalogEntry) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// GetCliCatalogRequest queries the caller's authorized CLI command catalog, optionally filtered by path prefix and client surfaces.
+type GetCliCatalogRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Path           []string               `protobuf:"bytes,1,rep,name=path,proto3" json:"path,omitempty"`
+	ClientSurfaces []string               `protobuf:"bytes,2,rep,name=client_surfaces,json=clientSurfaces,proto3" json:"client_surfaces,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetCliCatalogRequest) Reset() {
+	*x = GetCliCatalogRequest{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCliCatalogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCliCatalogRequest) ProtoMessage() {}
+
+func (x *GetCliCatalogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCliCatalogRequest.ProtoReflect.Descriptor instead.
+func (*GetCliCatalogRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetCliCatalogRequest) GetPath() []string {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
+func (x *GetCliCatalogRequest) GetClientSurfaces() []string {
+	if x != nil {
+		return x.ClientSurfaces
+	}
+	return nil
+}
+
+// GetCliCatalogResponse returns the authorized CLI command catalog entries matching the request.
+type GetCliCatalogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Entries       []*CliCatalogEntry     `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetCliCatalogResponse) Reset() {
+	*x = GetCliCatalogResponse{}
+	mi := &file_memoh_site_v1_site_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetCliCatalogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetCliCatalogResponse) ProtoMessage() {}
+
+func (x *GetCliCatalogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_site_v1_site_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetCliCatalogResponse.ProtoReflect.Descriptor instead.
+func (*GetCliCatalogResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GetCliCatalogResponse) GetEntries() []*CliCatalogEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
 var File_memoh_site_v1_site_proto protoreflect.FileDescriptor
 
 const file_memoh_site_v1_site_proto_rawDesc = "" +
@@ -657,13 +893,31 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\x0edefault_locale\x18\x04 \x01(\tR\rdefaultLocale\x12+\n" +
 	"\x11supported_locales\x18\x05 \x03(\tR\x10supportedLocales\x12I\n" +
 	"\x0eerror_tracking\x18\x06 \x01(\v2\".memoh.site.v1.ErrorTrackingConfigR\rerrorTracking\x126\n" +
-	"\acaptcha\x18\a \x01(\v2\x1c.memoh.site.v1.CaptchaConfigR\acaptcha*\\\n" +
+	"\acaptcha\x18\a \x01(\v2\x1c.memoh.site.v1.CaptchaConfigR\acaptcha\"\xb6\x01\n" +
+	"\x0fCliCatalogEntry\x12\x12\n" +
+	"\x04path\x18\x01 \x03(\tR\x04path\x12\x14\n" +
+	"\x05group\x18\x02 \x01(\tR\x05group\x121\n" +
+	"\x04kind\x18\x03 \x01(\x0e2\x1d.memoh.site.v1.CliCommandKindR\x04kind\x12\x18\n" +
+	"\asummary\x18\x04 \x01(\tR\asummary\x12\x14\n" +
+	"\x05forms\x18\x05 \x03(\tR\x05forms\x12\x16\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\"S\n" +
+	"\x14GetCliCatalogRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x03(\tR\x04path\x12'\n" +
+	"\x0fclient_surfaces\x18\x02 \x03(\tR\x0eclientSurfaces\"Q\n" +
+	"\x15GetCliCatalogResponse\x128\n" +
+	"\aentries\x18\x01 \x03(\v2\x1e.memoh.site.v1.CliCatalogEntryR\aentries*\\\n" +
 	"\vTenancyMode\x12\x1c\n" +
 	"\x18TENANCY_MODE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13TENANCY_MODE_SINGLE\x10\x01\x12\x16\n" +
-	"\x12TENANCY_MODE_MULTI\x10\x022v\n" +
+	"\x12TENANCY_MODE_MULTI\x10\x02*\x8d\x01\n" +
+	"\x0eCliCommandKind\x12 \n" +
+	"\x1cCLI_COMMAND_KIND_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15CLI_COMMAND_KIND_LEAF\x10\x01\x12\x1f\n" +
+	"\x1bCLI_COMMAND_KIND_MCP_SERVER\x10\x02\x12\x1d\n" +
+	"\x19CLI_COMMAND_KIND_MCP_TOOL\x10\x032\xf4\x01\n" +
 	"\vSiteService\x12_\n" +
-	"\vGetSiteMeta\x12!.memoh.site.v1.GetSiteMetaRequest\x1a\".memoh.site.v1.GetSiteMetaResponse\"\t\x8a\xb5\x18\x02\b\x01\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B>Z<github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1;sitev1b\x06proto3"
+	"\vGetSiteMeta\x12!.memoh.site.v1.GetSiteMetaRequest\x1a\".memoh.site.v1.GetSiteMetaResponse\"\t\x8a\xb5\x18\x02\b\x01\x90\x02\x01\x12|\n" +
+	"\rGetCliCatalog\x12#.memoh.site.v1.GetCliCatalogRequest\x1a$.memoh.site.v1.GetCliCatalogResponse\" \x8a\xb5\x18\x19\b\x02\x10\x02\x18\x01\"\x0fiam:tenant:read(\x01\x90\x02\x01\x1a\x06\x8a\xb5\x18\x02\b\x01B>Z<github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1;sitev1b\x06proto3"
 
 var (
 	file_memoh_site_v1_site_proto_rawDescOnce sync.Once
@@ -677,36 +931,44 @@ func file_memoh_site_v1_site_proto_rawDescGZIP() []byte {
 	return file_memoh_site_v1_site_proto_rawDescData
 }
 
-var file_memoh_site_v1_site_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_memoh_site_v1_site_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_memoh_site_v1_site_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_memoh_site_v1_site_proto_goTypes = []any{
-	(TenancyMode)(0),            // 0: memoh.site.v1.TenancyMode
-	(*LegalDocument)(nil),       // 1: memoh.site.v1.LegalDocument
-	(*SiteCapabilities)(nil),    // 2: memoh.site.v1.SiteCapabilities
-	(*ErrorTrackingConfig)(nil), // 3: memoh.site.v1.ErrorTrackingConfig
-	(*CaptchaProvider)(nil),     // 4: memoh.site.v1.CaptchaProvider
-	(*CaptchaConfig)(nil),       // 5: memoh.site.v1.CaptchaConfig
-	(*GetSiteMetaRequest)(nil),  // 6: memoh.site.v1.GetSiteMetaRequest
-	(*GetSiteMetaResponse)(nil), // 7: memoh.site.v1.GetSiteMetaResponse
-	nil,                         // 8: memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
-	nil,                         // 9: memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
+	(TenancyMode)(0),              // 0: memoh.site.v1.TenancyMode
+	(CliCommandKind)(0),           // 1: memoh.site.v1.CliCommandKind
+	(*LegalDocument)(nil),         // 2: memoh.site.v1.LegalDocument
+	(*SiteCapabilities)(nil),      // 3: memoh.site.v1.SiteCapabilities
+	(*ErrorTrackingConfig)(nil),   // 4: memoh.site.v1.ErrorTrackingConfig
+	(*CaptchaProvider)(nil),       // 5: memoh.site.v1.CaptchaProvider
+	(*CaptchaConfig)(nil),         // 6: memoh.site.v1.CaptchaConfig
+	(*GetSiteMetaRequest)(nil),    // 7: memoh.site.v1.GetSiteMetaRequest
+	(*GetSiteMetaResponse)(nil),   // 8: memoh.site.v1.GetSiteMetaResponse
+	(*CliCatalogEntry)(nil),       // 9: memoh.site.v1.CliCatalogEntry
+	(*GetCliCatalogRequest)(nil),  // 10: memoh.site.v1.GetCliCatalogRequest
+	(*GetCliCatalogResponse)(nil), // 11: memoh.site.v1.GetCliCatalogResponse
+	nil,                           // 12: memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	nil,                           // 13: memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
 }
 var file_memoh_site_v1_site_proto_depIdxs = []int32{
-	0, // 0: memoh.site.v1.SiteCapabilities.tenancy_mode:type_name -> memoh.site.v1.TenancyMode
-	1, // 1: memoh.site.v1.SiteCapabilities.required_legal_documents:type_name -> memoh.site.v1.LegalDocument
-	8, // 2: memoh.site.v1.SiteCapabilities.oauth_provider_display_names:type_name -> memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
-	4, // 3: memoh.site.v1.CaptchaConfig.providers:type_name -> memoh.site.v1.CaptchaProvider
-	9, // 4: memoh.site.v1.CaptchaConfig.protected_procedures:type_name -> memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
-	2, // 5: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
-	3, // 6: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
-	5, // 7: memoh.site.v1.GetSiteMetaResponse.captcha:type_name -> memoh.site.v1.CaptchaConfig
-	6, // 8: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
-	7, // 9: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
-	9, // [9:10] is the sub-list for method output_type
-	8, // [8:9] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	0,  // 0: memoh.site.v1.SiteCapabilities.tenancy_mode:type_name -> memoh.site.v1.TenancyMode
+	2,  // 1: memoh.site.v1.SiteCapabilities.required_legal_documents:type_name -> memoh.site.v1.LegalDocument
+	12, // 2: memoh.site.v1.SiteCapabilities.oauth_provider_display_names:type_name -> memoh.site.v1.SiteCapabilities.OauthProviderDisplayNamesEntry
+	5,  // 3: memoh.site.v1.CaptchaConfig.providers:type_name -> memoh.site.v1.CaptchaProvider
+	13, // 4: memoh.site.v1.CaptchaConfig.protected_procedures:type_name -> memoh.site.v1.CaptchaConfig.ProtectedProceduresEntry
+	3,  // 5: memoh.site.v1.GetSiteMetaResponse.capabilities:type_name -> memoh.site.v1.SiteCapabilities
+	4,  // 6: memoh.site.v1.GetSiteMetaResponse.error_tracking:type_name -> memoh.site.v1.ErrorTrackingConfig
+	6,  // 7: memoh.site.v1.GetSiteMetaResponse.captcha:type_name -> memoh.site.v1.CaptchaConfig
+	1,  // 8: memoh.site.v1.CliCatalogEntry.kind:type_name -> memoh.site.v1.CliCommandKind
+	9,  // 9: memoh.site.v1.GetCliCatalogResponse.entries:type_name -> memoh.site.v1.CliCatalogEntry
+	7,  // 10: memoh.site.v1.SiteService.GetSiteMeta:input_type -> memoh.site.v1.GetSiteMetaRequest
+	10, // 11: memoh.site.v1.SiteService.GetCliCatalog:input_type -> memoh.site.v1.GetCliCatalogRequest
+	8,  // 12: memoh.site.v1.SiteService.GetSiteMeta:output_type -> memoh.site.v1.GetSiteMetaResponse
+	11, // 13: memoh.site.v1.SiteService.GetCliCatalog:output_type -> memoh.site.v1.GetCliCatalogResponse
+	12, // [12:14] is the sub-list for method output_type
+	10, // [10:12] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_memoh_site_v1_site_proto_init() }
@@ -719,8 +981,8 @@ func file_memoh_site_v1_site_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_site_v1_site_proto_rawDesc), len(file_memoh_site_v1_site_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   9,
+			NumEnums:      2,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

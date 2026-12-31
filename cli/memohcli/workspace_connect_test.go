@@ -320,7 +320,34 @@ func TestWorkspaceConnectHelpAndAuthRequirement(t *testing.T) {
 	t.Parallel()
 
 	var stdout, stderr bytes.Buffer
-	app := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	// Unauthenticated remote help and --describe must fail closed without leaking remote flags.
+	unauthApp := memohcli.NewApp(memohcli.WithVersion("2.0.0-test"))
+	unauthApp.Stdout = &stdout
+	unauthApp.Stderr = &stderr
+	unauthApp.Getenv = func(string) string { return "" }
+	if code := unauthApp.Run(t.Context(), []string{"workspace", "connect", "--help"}); code != clikit.ExitNoPerm {
+		t.Fatalf("unauthenticated --help exit=%d want %d stderr=%q", code, clikit.ExitNoPerm, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	app := memohcli.NewApp(
+		memohcli.WithVersion("2.0.0-test"),
+		memohcli.WithCatalogDiscoverer(func(_ context.Context, _ *clikit.Invocation, _ []string) (clikit.DiscoveryResult, error) {
+			return clikit.DiscoveryResult{
+				State: clikit.DiscoveryStateOK,
+				Entries: []clikit.DiscoveredEntry{
+					{
+						Path:    []string{"environment", "connect"},
+						Group:   "environment",
+						Kind:    "leaf",
+						Summary: "Show native client setup instructions or issue a one-time connection code",
+						Forms:   []string{"memoh environment connect [--name NAME] [--workdir DIR] [--scope user|tenant] [--powershell] [--for-setup]"},
+					},
+				},
+			}, nil
+		}),
+	)
 	app.Stdout = &stdout
 	app.Stderr = &stderr
 	app.Getenv = func(string) string { return "" }

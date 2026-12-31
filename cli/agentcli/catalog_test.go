@@ -28,7 +28,7 @@ func TestDiscoveryAndPermissionsMatchCommandPaths(t *testing.T) {
 	sessions := []string{
 		"session sql",
 		"session list", "session spawn", "session submit", "session commit", "session rename", "session archive", "session unarchive",
-		"agent list", "agent spawn", "agent read", "agent status", "agent index", "agent usage",
+		"agent list", "agent spawn", "agent read", "agent status", "agent index", "agent usage", "agent sql",
 		"agent config get", "agent config set", "agent submit", "agent commit", "agent resume", "agent stop", "agent throw", "agent compact", "agent revert",
 		"session new", "session note", "session fail", "session stop",
 		"event await", "schedule create", "schedule list", "schedule update", "schedule delete",
@@ -102,5 +102,74 @@ func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 	}
 	if help := Help([]string{"schedule", "create"}, all); !strings.Contains(help, "--description TEXT (--message TEXT | --file PATH) (--delay-seconds SECONDS | --at INSTANT | --cron EXPR)") {
 		t.Fatalf("schedule help: %q", help)
+	}
+	for _, tc := range []struct {
+		topic []string
+		want  string
+	}{
+		{
+			[]string{"session", "sql"},
+			"memoh session sql (--query SQL | --file PATH | --schema)\n",
+		},
+		{
+			[]string{"agent", "sql"},
+			"memoh agent sql (--query SQL | --file PATH | --schema)\n",
+		},
+		{
+			[]string{"session", "spawn"},
+			"memoh session spawn --agent UUID [--message-id UUID] (--provider ID | --acp-client ID) (--message TEXT | --file PATH) [--expected-turn-clock N] [--model MODEL] [--acp-config KEY=VALUE]... [--reasoning-effort LEVEL] [--service-tier TIER]\n",
+		},
+		{
+			[]string{"session", "new"},
+			"memoh session new (--message TEXT | --file PATH) [--message-id UUID] [--provider ID | --acp-client ID] [--model MODEL]\n",
+		},
+		{
+			[]string{"session", "submit"},
+			"memoh session submit [--session UUID] [--message-id UUID] [--expected-turn-clock N] (--message TEXT | [--message TEXT] (--file PATH | --media PATH) [--detail high|original])\n",
+		},
+		{
+			[]string{"agent", "submit"},
+			"memoh agent submit [--agent UUID] [--message-id UUID] [--expected-turn-clock N] (--message TEXT | [--message TEXT] (--file PATH | --media PATH) [--detail high|original])\n",
+		},
+		{
+			[]string{"agent", "spawn"},
+			"memoh agent spawn (--root [--name NAME] | --name NAME) [--role ROLE] (--message TEXT | --file PATH) [--agent UUID] [--message-id UUID] [--provider ID | --acp-client ID] [--model MODEL] [--acp-config KEY=VALUE]... [--reasoning-effort LEVEL] [--service-tier TIER] [--workspace WORKSPACE_ID] [--workdir DIR]\n",
+		},
+		{
+			[]string{"agent", "read"},
+			"memoh agent read [--agent UUID] [--revert-clock N] [--body COMMIT|NEXT_BODY | [--from N [--from-part N]] [--to N [--to-part N]] [--types KIND,...]... [--first N | --last N | --count]]\n",
+		},
+		{
+			[]string{"agent", "status"},
+			"memoh agent status [--agent UUID] [(--check-message-id UUID,...)... | --compact-command UUID | --revert-command UUID] [--revert-clock N]\n",
+		},
+		{
+			[]string{"agent", "index"},
+			"memoh agent index [--agent UUID] [--revert-clock N [--before C:P]] [--limit N]\n",
+		},
+		{
+			[]string{"agent", "config", "set"},
+			"memoh agent config set [--agent UUID] [--message-id UUID] [--expected-turn-clock N] [--resume true|false] [--provider ID | --acp-client ID] [--model MODEL] [--acp-config KEY=VALUE]... [--replace-acp-config] [--reasoning-effort LEVEL] [--thinking-budget-tokens N] [--service-tier TIER]\n",
+		},
+		{
+			[]string{"acp", "client", "add"},
+			"memoh acp client add --name NAME --env WORKSPACE_ID --command CMD [--arg ARG]... [--model MODEL] [--probe] [--scope user|tenant]\n",
+		},
+		{
+			[]string{"acp", "client", "usage"},
+			"memoh acp client usage --provider ID [--cached | --max-age SECONDS]\n",
+		},
+		{
+			[]string{"event", "await"},
+			"memoh event await ((--event EVENT_ID)... [--timeout SECONDS] | --timeout SECONDS) [--message TEXT]\n",
+		},
+		{
+			[]string{"mcp", "add"},
+			"memoh mcp add SERVER (--url URL [--bearer BEARER_TOKEN] [--header KEY=VALUE]... | --env WORKSPACE_ID --command CMD [--arg ARG]... [--cwd DIR] [--env-var KEY=VALUE]...) [--description TEXT] [--disabled] [--scope user|tenant]\n",
+		},
+	} {
+		if got := Help(tc.topic, all); got != tc.want {
+			t.Fatalf("Help(%v) =\n%q\nwant:\n%q", tc.topic, got, tc.want)
+		}
 	}
 }

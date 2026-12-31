@@ -54,7 +54,10 @@ const (
 
 	agentList         = "agent list"
 	agentSpawn        = "agent spawn"
+	agentRead         = "agent read"
 	agentThrow        = "agent throw"
+	agentSQL          = "agent sql"
+	sqlCommand        = "sql"
 	spawn             = "session spawn"
 	submit            = AgentSubmit
 	sessionCommit     = "session commit"
@@ -128,6 +131,17 @@ const (
 )
 
 var commands = catalog()
+
+var customFlagUsage = map[string]string{
+	SessionSQL:     " (--query SQL | --file PATH | --schema)",
+	agentSQL:       " (--query SQL | --file PATH | --schema)",
+	EventAwait:     " ((--event EVENT_ID)... [--timeout SECONDS] | --timeout SECONDS) [--message TEXT]",
+	MCPAdd:         " (--url URL [--bearer BEARER_TOKEN] [--header KEY=VALUE]... | --env WORKSPACE_ID --command CMD [--arg ARG]... [--cwd DIR] [--env-var KEY=VALUE]...) [--description TEXT] [--disabled] [--scope user|tenant]",
+	agentRead:      " [--agent UUID] [--revert-clock N] [--body COMMIT|NEXT_BODY | [--from N [--from-part N]] [--to N [--to-part N]] [--types KIND,...]... [--first N | --last N | --count]]",
+	"agent status": " [--agent UUID] [(--check-message-id UUID,...)... | --compact-command UUID | --revert-command UUID] [--revert-clock N]",
+	"agent index":  " [--agent UUID] [--revert-clock N [--before C:P]] [--limit N]",
+	acpClientUsage: " --provider ID [--cached | --max-age SECONDS]",
+}
 
 // Access is the set of capabilities verified for this execution.
 type Access struct {
@@ -224,7 +238,7 @@ func catalog() []command {
 	eventID := clikit.FlagSpec{Name: eventFlag, Type: clikit.FlagStringList, ValueName: "EVENT_ID"}
 	return slices.Concat([]command{
 		{"session list", session, []clikit.FlagSpec{limit, page}},
-		{SessionSQL, session, []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}},
+		{SessionSQL, session, sqlFlagSpecs(file)},
 		{sessionNew, session, []clikit.FlagSpec{message, file, id, provider, acpClient, model}},
 		{sessionNote, session, []clikit.FlagSpec{message, file, id}},
 		{sessionFail, session, []clikit.FlagSpec{message, file}},
@@ -233,17 +247,11 @@ func catalog() []command {
 		{SessionSubmit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file, media, detail}},
 		{sessionCommit, session, []clikit.FlagSpec{sessionTarget, agent, id, clock, message, file}},
 	}, directoryCatalog(session), subagentCatalog(session, agent, id, provider, model, acpConfig, effort, tier, message, file, limit, page), []command{
-		{"agent read", session, []clikit.FlagSpec{
-			agent, revision, from, fromPart, to, toPart,
-			{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
-			{Name: firstFlag, Type: clikit.FlagInt32, ValueName: "N"},
-			{Name: lastFlag, Type: clikit.FlagInt32, ValueName: "N"},
-			{Name: bodyFlag, ValueName: "COMMIT|NEXT_BODY"},
-			{Name: "count", Type: clikit.FlagBool},
-		}},
+		{agentRead, session, readFlagSpecs(agent, revision, from, fromPart, to, toPart)},
 		{"agent status", session, []clikit.FlagSpec{agent, {Name: checkFlag, Type: clikit.FlagStringList, ValueName: "UUID,..."}, {Name: "compact-command", ValueName: uuidValue}, {Name: "revert-command", ValueName: uuidValue}, revision}},
 		{"agent index", session, []clikit.FlagSpec{agent, revision, {Name: "before", ValueName: "C:P"}, limit}},
 		{"agent usage", session, []clikit.FlagSpec{agent, revision, from, to}},
+		{agentSQL, session, sqlFlagSpecs(file)},
 		{"agent config get", session, []clikit.FlagSpec{agent, {Name: "command-id", ValueName: uuidValue}, revision}},
 		{"agent config set", session, []clikit.FlagSpec{agent, id, clock, resume, provider, acpClient, model, acpConfig, replaceACP, effort, budget, tier}},
 		{submit, session, []clikit.FlagSpec{agent, sessionTarget, id, clock, message, file, media, detail}},
@@ -256,6 +264,21 @@ func catalog() []command {
 	}, providerCatalog(read, write, provider, model, enabled, limit, page), []command{
 		{EventAwait, session, []clikit.FlagSpec{timeout, eventID, message}},
 	}, scheduleCatalog(session, agent, id, clock, description, message, file, enabled), mcpCatalog(session, enabled, description, file))
+}
+
+func sqlFlagSpecs(file clikit.FlagSpec) []clikit.FlagSpec {
+	return []clikit.FlagSpec{{Name: "schema", Type: clikit.FlagBool}, {Name: "query", ValueName: "SQL"}, file}
+}
+
+func readFlagSpecs(agent, revision, from, fromPart, to, toPart clikit.FlagSpec) []clikit.FlagSpec {
+	return []clikit.FlagSpec{
+		agent, revision, from, fromPart, to, toPart,
+		{Name: "types", Type: clikit.FlagStringList, ValueName: "KIND,..."},
+		{Name: firstFlag, Type: clikit.FlagInt32, ValueName: "N"},
+		{Name: lastFlag, Type: clikit.FlagInt32, ValueName: "N"},
+		{Name: bodyFlag, ValueName: "COMMIT|NEXT_BODY"},
+		{Name: "count", Type: clikit.FlagBool},
+	}
 }
 
 func scheduleCatalog(session func(Access) bool, agent, id, clock, description, message, file, enabled clikit.FlagSpec) []command {
@@ -412,8 +435,8 @@ func Help(args []string, access Access) string {
 }
 
 func (c command) writeFlags(out *strings.Builder) {
-	if c.path == SessionSQL {
-		out.WriteString(" [--schema | --query SQL | --file PATH]")
+	if custom, ok := customFlagUsage[c.path]; ok {
+		out.WriteString(custom)
 		return
 	}
 	var triggers []string
@@ -434,22 +457,76 @@ func (c command) writeFlags(out *strings.Builder) {
 	}
 }
 
+func (c command) hasFlag(name string) bool {
+	for _, flag := range c.flags {
+		if flag.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (c command) writeFlag(out *strings.Builder, flag clikit.FlagSpec) {
+	if c.skipFlag(flag) {
+		return
+	}
+	if label, ok := c.pairedFlagUsage(flag); ok {
+		out.WriteString(label)
+		return
+	}
 	switch {
-	case flag.Name == messageFlag && c.requiresTextInput():
-		out.WriteString(" (--message TEXT | --file PATH)")
-	case flag.Name == messageFlag && IsSubmit(c.path):
-		out.WriteString(" [--message TEXT] [--file PATH | --media PATH]")
-	case flag.Name == messageFlag && c.path == scheduleUpdate:
-		out.WriteString(" [--message TEXT | --file PATH]")
-	case flag.Name == fileFlag, flag.Name == mediaFlag:
-	case flag.Name == sessionFlag && c.path == AgentSubmit:
-	case flag.Name == agentFlag && (c.path == SessionSubmit || c.path == sessionCommit):
 	case flag.Required:
 		out.WriteString(" " + formatFlagLabel(flag))
+	case flag.Type == clikit.FlagStringList:
+		out.WriteString(" [" + formatFlagLabel(flag) + "]...")
 	default:
 		out.WriteString(" [" + formatFlagLabel(flag) + "]")
 	}
+}
+
+func (c command) skipFlag(flag clikit.FlagSpec) bool {
+	switch flag.Name {
+	case fileFlag, mediaFlag, acpClientFlag:
+		return true
+	case nameFlag:
+		return c.path == agentSpawn
+	case detailFlag:
+		return IsSubmit(c.path)
+	case sessionFlag:
+		return c.path == AgentSubmit
+	case agentFlag:
+		return c.path == SessionSubmit || c.path == sessionCommit
+	default:
+		return false
+	}
+}
+
+func (c command) pairedFlagUsage(flag clikit.FlagSpec) (string, bool) {
+	switch flag.Name {
+	case rootFlag:
+		if c.path == agentSpawn {
+			return " (--root [--name NAME] | --name NAME)", true
+		}
+	case providerFlag:
+		if !c.hasFlag(acpClientFlag) {
+			return "", false
+		}
+		if c.path == spawn {
+			return " (--provider ID | --acp-client ID)", true
+		}
+		return " [--provider ID | --acp-client ID]", true
+	case messageFlag:
+		if c.requiresTextInput() {
+			return " (--message TEXT | --file PATH)", true
+		}
+		if IsSubmit(c.path) {
+			return " (--message TEXT | [--message TEXT] (--file PATH | --media PATH) [--detail high|original])", true
+		}
+		if c.path == scheduleUpdate {
+			return " [--message TEXT | --file PATH]", true
+		}
+	}
+	return "", false
 }
 
 func formatFlagLabel(flag clikit.FlagSpec) string {

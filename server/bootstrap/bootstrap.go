@@ -259,8 +259,8 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		if err := configurePublicAuth(core.iam, planes.publicReg, overlay.Captcha); err != nil {
 			return nil, errors.Join(err, asm.Close())
 		}
-		asm.Site = buildSiteModule(resolvedCfg, core.iam, core.localeMatcher, core.container,
-			overlay, deps.Pool != nil, deps.MeterProvider, planes.publicReg)
+		asm.Site = buildSiteModule(resolvedCfg, core.iam, core.agentSession, core.localeMatcher,
+			core.container, overlay, deps.Pool != nil, deps.MeterProvider, planes.publicReg)
 		core.container.Add(asm.Site)
 		mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, planes)
 		if ext.Role == app.RoleBusinessAPI {

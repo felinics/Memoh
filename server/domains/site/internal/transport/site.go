@@ -87,6 +87,23 @@ func (h *Handler) GetSiteMeta(
 	return resp, nil
 }
 
+// GetCliCatalog returns the caller's authorized CLI command catalog for the active tenant.
+func (h *Handler) GetCliCatalog(
+	ctx context.Context,
+	req *sitev1.GetCliCatalogRequest,
+) (*sitev1.GetCliCatalogResponse, error) {
+	res, err := h.svc.GetCliCatalog(ctx, sitepub.CliCatalogRequest{
+		Path:           slices.Clone(req.GetPath()),
+		ClientSurfaces: slices.Clone(req.GetClientSurfaces()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &sitev1.GetCliCatalogResponse{
+		Entries: toProtoCliCatalogEntries(res.Entries),
+	}, nil
+}
+
 func toProtoTenancyMode(mode sitepub.TenancyMode) sitev1.TenancyMode {
 	switch mode {
 	case sitepub.TenancyModeSingle:
@@ -128,5 +145,36 @@ func toProtoCaptchaConfig(cfg *sitepub.CaptchaConfig) *sitev1.CaptchaConfig {
 	return &sitev1.CaptchaConfig{
 		Providers:           providers,
 		ProtectedProcedures: maps.Clone(cfg.ProtectedProcedures),
+	}
+}
+
+func toProtoCliCatalogEntries(entries []sitepub.CliCatalogEntry) []*sitev1.CliCatalogEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]*sitev1.CliCatalogEntry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, &sitev1.CliCatalogEntry{
+			Path:    slices.Clone(entry.Path),
+			Group:   entry.Group,
+			Kind:    toProtoCliCommandKind(entry.Kind),
+			Summary: entry.Summary,
+			Forms:   slices.Clone(entry.Forms),
+			Detail:  entry.Detail,
+		})
+	}
+	return out
+}
+
+func toProtoCliCommandKind(kind sitepub.CliCommandKind) sitev1.CliCommandKind {
+	switch kind {
+	case sitepub.CliCommandKindLeaf:
+		return sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF
+	case sitepub.CliCommandKindMCPServer:
+		return sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_SERVER
+	case sitepub.CliCommandKindMCPTool:
+		return sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_TOOL
+	default:
+		return sitev1.CliCommandKind_CLI_COMMAND_KIND_UNSPECIFIED
 	}
 }

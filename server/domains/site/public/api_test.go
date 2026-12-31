@@ -20,3 +20,22 @@ func TestSiteModeValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCliCommandKindValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, valid := range []sitepub.CliCommandKind{
+		sitepub.CliCommandKindLeaf,
+		sitepub.CliCommandKindMCPServer,
+		sitepub.CliCommandKindMCPTool,
+	} {
+		if !valid.Valid() {
+			t.Errorf("CliCommandKind(%q).Valid() = false, want true", valid)
+		}
+	}
+	for _, invalid := range []sitepub.CliCommandKind{"", "LEAF", "group", "mcp"} {
+		if invalid.Valid() {
+			t.Errorf("CliCommandKind(%q).Valid() = true, want false", invalid)
+		}
+	}
+}

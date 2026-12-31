@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,12 +15,15 @@ import (
 
 	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
+	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/cli/memohcli"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
 type fakeMCPServer struct {
 	agentsessionv1connect.UnimplementedMcpServiceHandler
+	sitev1connect.UnimplementedSiteServiceHandler
 	mu           sync.Mutex
 	lastCreate   *agentsessionv1.CreateMcpServerRequest
 	lastTransfer *agentsessionv1.TransferMcpServerScopeRequest
@@ -78,6 +82,52 @@ func (s *fakeMCPServer) CallMcpTool(_ context.Context, req *agentsessionv1.CallM
 	}, nil
 }
 
+func (s *fakeMCPServer) GetCliCatalog(_ context.Context, req *sitev1.GetCliCatalogRequest) (*sitev1.GetCliCatalogResponse, error) {
+	entries := []*sitev1.CliCatalogEntry{
+		{
+			Path:    []string{"tool", "list"},
+			Group:   "tool",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+			Summary: "List available top-level command groups and enabled MCP servers",
+			Forms:   []string{"memoh tool list"},
+		},
+		{
+			Path:    []string{"tool", "call"},
+			Group:   "tool",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF,
+			Summary: "Invoke an MCP tool on demand",
+			Forms:   []string{"memoh tool call <server> <tool> [--args JSON | --file PATH]"},
+		},
+		{
+			Path:    []string{"tool", s.server.GetName()},
+			Group:   "tool",
+			Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_SERVER,
+			Summary: "GitHub MCP server",
+			Forms:   []string{"memoh tool github [<tool> [--args JSON | --file PATH]]"},
+		},
+	}
+	path := req.GetPath()
+	if len(path) >= 2 && path[0] == "tool" && path[1] == s.server.GetName() {
+		for _, tool := range s.tools {
+			entries = append(entries, &sitev1.CliCatalogEntry{
+				Path:    []string{"tool", s.server.GetName(), tool.GetName()},
+				Group:   "tool",
+				Kind:    sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_TOOL,
+				Summary: tool.GetDescription(),
+				Forms:   []string{"memoh tool " + s.server.GetName() + " " + tool.GetName() + " [--args JSON | --file PATH]"},
+				Detail:  tool.GetDescription() + "\n\nInput schema:\n" + tool.GetInputSchemaJson(),
+			})
+		}
+	}
+	var matched []*sitev1.CliCatalogEntry
+	for _, entry := range entries {
+		if len(entry.GetPath()) >= len(path) && slices.Equal(entry.GetPath()[:len(path)], path) {
+			matched = append(matched, entry)
+		}
+	}
+	return &sitev1.GetCliCatalogResponse{Entries: matched}, nil
+}
+
 func newCustomerMCP(t *testing.T) (*fakeMCPServer, func(...string) string) {
 	t.Helper()
 	svc := &fakeMCPServer{
@@ -105,6 +155,7 @@ func newCustomerMCP(t *testing.T) (*fakeMCPServer, func(...string) string) {
 	}
 	srv := connect.NewServer()
 	agentsessionv1connect.RegisterMcpServiceHandler(srv, svc)
+	sitev1connect.RegisterSiteServiceHandler(srv, svc)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, srv)
 	httpSrv := httptest.NewServer(mux)
@@ -161,7 +212,7 @@ func TestCustomerMCPDynamicToolCommands(t *testing.T) {
 	if out := run("tool", "--help"); !strings.Contains(out, "--args") || strings.Contains(out, "List repositories") {
 		t.Fatalf("expected static tool usage: %q", out)
 	}
-	if out := run("tool", "github", "--help"); !strings.Contains(out, "list - List repositories") || !strings.Contains(out, "list_issues") {
+	if out := run("tool", "github", "--help"); !strings.Contains(out, "List repositories") || !strings.Contains(out, "list_issues") {
 		t.Fatalf("expected all discovered tools: %q", out)
 	}
 	if out := run("tool", "github", "list", "--help"); !strings.Contains(out, "list [--args JSON") || !strings.Contains(out, "Input schema:") {

@@ -81,9 +81,10 @@ type logoutResult struct {
 // NewCommand builds the config command group (aliased as auth).
 func NewCommand(rt *runtime.Runtime) *clikit.Command {
 	cmd := &clikit.Command{
-		Name:    "config",
-		Aliases: []string{"auth"},
-		Short:   "Authenticate and manage stored backend credentials",
+		Name:      "config",
+		Aliases:   []string{"auth"},
+		Short:     "Authenticate and manage stored backend credentials",
+		LocalOnly: true,
 	}
 	cmd.Add(
 		loginCommand(rt),

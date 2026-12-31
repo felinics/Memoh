@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/site/v1/site.proto.
  */
 export const file_memoh_site_v1_site: GenFile = /*@__PURE__*/
-  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEiOwoNTGVnYWxEb2N1bWVudBIMCgR0eXBlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSCwoDdXJsGAMgASgJIp4EChBTaXRlQ2FwYWJpbGl0aWVzEhMKC29wZW5fc2lnbnVwGAEgASgIEhgKEHdhaXRsaXN0X2VuYWJsZWQYAiABKAgSIgoaYWxsb3dfdGVuYW50X2ludml0ZV9zaWdudXAYAyABKAgSFAoMYXV0aF9tZXRob2RzGAQgAygJEhAKCGZlYXR1cmVzGAUgAygJEjAKDHRlbmFuY3lfbW9kZRgGIAEoDjIaLm1lbW9oLnNpdGUudjEuVGVuYW5jeU1vZGUSGwoTbmVlZHNfaW5pdGlhbF9zZXR1cBgHIAEoCBIjChtyZXF1aXJlX3NpZ251cF9jb25maXJtYXRpb24YCCABKAgSPgoYcmVxdWlyZWRfbGVnYWxfZG9jdW1lbnRzGAkgAygLMhwubWVtb2guc2l0ZS52MS5MZWdhbERvY3VtZW50EmQKHG9hdXRoX3Byb3ZpZGVyX2Rpc3BsYXlfbmFtZXMYCiADKAsyPi5tZW1vaC5zaXRlLnYxLlNpdGVDYXBhYmlsaXRpZXMuT2F1dGhQcm92aWRlckRpc3BsYXlOYW1lc0VudHJ5EhsKE3ByaW1hcnlfYXV0aF9tZXRob2QYCyABKAkSFgoOd2ViYXV0aG5fcnBfaWQYDCABKAkaQAoeT2F1dGhQcm92aWRlckRpc3BsYXlOYW1lc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEitgEKE0Vycm9yVHJhY2tpbmdDb25maWcSCwoDZHNuGAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJEg8KB3JlbGVhc2UYAyABKAkSEwoLc2FtcGxlX3JhdGUYBCABKAESIgoacmVwbGF5X3Nlc3Npb25fc2FtcGxlX3JhdGUYBSABKAESIwobcmVwbGF5X29uX2Vycm9yX3NhbXBsZV9yYXRlGAYgASgBEg4KBnR1bm5lbBgHIAEoCSJMCg9DYXB0Y2hhUHJvdmlkZXISEAoIcHJvdmlkZXIYASABKAkSEAoIc2l0ZV9rZXkYAiABKAkSFQoNc2NyaXB0X29yaWdpbhgDIAEoCSLTAQoNQ2FwdGNoYUNvbmZpZxIxCglwcm92aWRlcnMYASADKAsyHi5tZW1vaC5zaXRlLnYxLkNhcHRjaGFQcm92aWRlchJTChRwcm90ZWN0ZWRfcHJvY2VkdXJlcxgCIAMoCzI1Lm1lbW9oLnNpdGUudjEuQ2FwdGNoYUNvbmZpZy5Qcm90ZWN0ZWRQcm9jZWR1cmVzRW50cnkaOgoYUHJvdGVjdGVkUHJvY2VkdXJlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiFAoSR2V0U2l0ZU1ldGFSZXF1ZXN0IowCChNHZXRTaXRlTWV0YVJlc3BvbnNlEg8KB2VkaXRpb24YASABKAkSDwoHY2VsbF9pZBgCIAEoCRI1CgxjYXBhYmlsaXRpZXMYAyABKAsyHy5tZW1vaC5zaXRlLnYxLlNpdGVDYXBhYmlsaXRpZXMSFgoOZGVmYXVsdF9sb2NhbGUYBCABKAkSGQoRc3VwcG9ydGVkX2xvY2FsZXMYBSADKAkSOgoOZXJyb3JfdHJhY2tpbmcYBiABKAsyIi5tZW1vaC5zaXRlLnYxLkVycm9yVHJhY2tpbmdDb25maWcSLQoHY2FwdGNoYRgHIAEoCzIcLm1lbW9oLnNpdGUudjEuQ2FwdGNoYUNvbmZpZypcCgtUZW5hbmN5TW9kZRIcChhURU5BTkNZX01PREVfVU5TUEVDSUZJRUQQABIXChNURU5BTkNZX01PREVfU0lOR0xFEAESFgoSVEVOQU5DWV9NT0RFX01VTFRJEAIydgoLU2l0ZVNlcnZpY2USXwoLR2V0U2l0ZU1ldGESIS5tZW1vaC5zaXRlLnYxLkdldFNpdGVNZXRhUmVxdWVzdBoiLm1lbW9oLnNpdGUudjEuR2V0U2l0ZU1ldGFSZXNwb25zZSIJkAIBirUYAggBGgaKtRgCCAFCPlo8Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL3NpdGUvdjE7c2l0ZXYxYgZwcm90bzM", [file_memoh_common_v1_options]);
+  fileDesc("ChhtZW1vaC9zaXRlL3YxL3NpdGUucHJvdG8SDW1lbW9oLnNpdGUudjEiOwoNTGVnYWxEb2N1bWVudBIMCgR0eXBlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSCwoDdXJsGAMgASgJIp4EChBTaXRlQ2FwYWJpbGl0aWVzEhMKC29wZW5fc2lnbnVwGAEgASgIEhgKEHdhaXRsaXN0X2VuYWJsZWQYAiABKAgSIgoaYWxsb3dfdGVuYW50X2ludml0ZV9zaWdudXAYAyABKAgSFAoMYXV0aF9tZXRob2RzGAQgAygJEhAKCGZlYXR1cmVzGAUgAygJEjAKDHRlbmFuY3lfbW9kZRgGIAEoDjIaLm1lbW9oLnNpdGUudjEuVGVuYW5jeU1vZGUSGwoTbmVlZHNfaW5pdGlhbF9zZXR1cBgHIAEoCBIjChtyZXF1aXJlX3NpZ251cF9jb25maXJtYXRpb24YCCABKAgSPgoYcmVxdWlyZWRfbGVnYWxfZG9jdW1lbnRzGAkgAygLMhwubWVtb2guc2l0ZS52MS5MZWdhbERvY3VtZW50EmQKHG9hdXRoX3Byb3ZpZGVyX2Rpc3BsYXlfbmFtZXMYCiADKAsyPi5tZW1vaC5zaXRlLnYxLlNpdGVDYXBhYmlsaXRpZXMuT2F1dGhQcm92aWRlckRpc3BsYXlOYW1lc0VudHJ5EhsKE3ByaW1hcnlfYXV0aF9tZXRob2QYCyABKAkSFgoOd2ViYXV0aG5fcnBfaWQYDCABKAkaQAoeT2F1dGhQcm92aWRlckRpc3BsYXlOYW1lc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEitgEKE0Vycm9yVHJhY2tpbmdDb25maWcSCwoDZHNuGAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJEg8KB3JlbGVhc2UYAyABKAkSEwoLc2FtcGxlX3JhdGUYBCABKAESIgoacmVwbGF5X3Nlc3Npb25fc2FtcGxlX3JhdGUYBSABKAESIwobcmVwbGF5X29uX2Vycm9yX3NhbXBsZV9yYXRlGAYgASgBEg4KBnR1bm5lbBgHIAEoCSJMCg9DYXB0Y2hhUHJvdmlkZXISEAoIcHJvdmlkZXIYASABKAkSEAoIc2l0ZV9rZXkYAiABKAkSFQoNc2NyaXB0X29yaWdpbhgDIAEoCSLTAQoNQ2FwdGNoYUNvbmZpZxIxCglwcm92aWRlcnMYASADKAsyHi5tZW1vaC5zaXRlLnYxLkNhcHRjaGFQcm92aWRlchJTChRwcm90ZWN0ZWRfcHJvY2VkdXJlcxgCIAMoCzI1Lm1lbW9oLnNpdGUudjEuQ2FwdGNoYUNvbmZpZy5Qcm90ZWN0ZWRQcm9jZWR1cmVzRW50cnkaOgoYUHJvdGVjdGVkUHJvY2VkdXJlc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiFAoSR2V0U2l0ZU1ldGFSZXF1ZXN0IowCChNHZXRTaXRlTWV0YVJlc3BvbnNlEg8KB2VkaXRpb24YASABKAkSDwoHY2VsbF9pZBgCIAEoCRI1CgxjYXBhYmlsaXRpZXMYAyABKAsyHy5tZW1vaC5zaXRlLnYxLlNpdGVDYXBhYmlsaXRpZXMSFgoOZGVmYXVsdF9sb2NhbGUYBCABKAkSGQoRc3VwcG9ydGVkX2xvY2FsZXMYBSADKAkSOgoOZXJyb3JfdHJhY2tpbmcYBiABKAsyIi5tZW1vaC5zaXRlLnYxLkVycm9yVHJhY2tpbmdDb25maWcSLQoHY2FwdGNoYRgHIAEoCzIcLm1lbW9oLnNpdGUudjEuQ2FwdGNoYUNvbmZpZyKLAQoPQ2xpQ2F0YWxvZ0VudHJ5EgwKBHBhdGgYASADKAkSDQoFZ3JvdXAYAiABKAkSKwoEa2luZBgDIAEoDjIdLm1lbW9oLnNpdGUudjEuQ2xpQ29tbWFuZEtpbmQSDwoHc3VtbWFyeRgEIAEoCRINCgVmb3JtcxgFIAMoCRIOCgZkZXRhaWwYBiABKAkiPQoUR2V0Q2xpQ2F0YWxvZ1JlcXVlc3QSDAoEcGF0aBgBIAMoCRIXCg9jbGllbnRfc3VyZmFjZXMYAiADKAkiSAoVR2V0Q2xpQ2F0YWxvZ1Jlc3BvbnNlEi8KB2VudHJpZXMYASADKAsyHi5tZW1vaC5zaXRlLnYxLkNsaUNhdGFsb2dFbnRyeSpcCgtUZW5hbmN5TW9kZRIcChhURU5BTkNZX01PREVfVU5TUEVDSUZJRUQQABIXChNURU5BTkNZX01PREVfU0lOR0xFEAESFgoSVEVOQU5DWV9NT0RFX01VTFRJEAIqjQEKDkNsaUNvbW1hbmRLaW5kEiAKHENMSV9DT01NQU5EX0tJTkRfVU5TUEVDSUZJRUQQABIZChVDTElfQ09NTUFORF9LSU5EX0xFQUYQARIfChtDTElfQ09NTUFORF9LSU5EX01DUF9TRVJWRVIQAhIdChlDTElfQ09NTUFORF9LSU5EX01DUF9UT09MEAMy9AEKC1NpdGVTZXJ2aWNlEl8KC0dldFNpdGVNZXRhEiEubWVtb2guc2l0ZS52MS5HZXRTaXRlTWV0YVJlcXVlc3QaIi5tZW1vaC5zaXRlLnYxLkdldFNpdGVNZXRhUmVzcG9uc2UiCZACAYq1GAIIARJ8Cg1HZXRDbGlDYXRhbG9nEiMubWVtb2guc2l0ZS52MS5HZXRDbGlDYXRhbG9nUmVxdWVzdBokLm1lbW9oLnNpdGUudjEuR2V0Q2xpQ2F0YWxvZ1Jlc3BvbnNlIiCQAgGKtRgZCAIQAhgBIg9pYW06dGVuYW50OnJlYWQoARoGirUYAggBQj5aPGdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9zaXRlL3YxO3NpdGV2MWIGcHJvdG8z", [file_memoh_common_v1_options]);
 
 /**
  * LegalDocument advertises a public legal agreement required during account signup.
@@ -283,6 +283,93 @@ export const GetSiteMetaResponseSchema: GenMessage<GetSiteMetaResponse> = /*@__P
   messageDesc(file_memoh_site_v1_site, 6);
 
 /**
+ * CliCatalogEntry describes one authorized CLI command or dynamic MCP surface entry.
+ *
+ * @generated from message memoh.site.v1.CliCatalogEntry
+ */
+export type CliCatalogEntry = Message<"memoh.site.v1.CliCatalogEntry"> & {
+  /**
+   * @generated from field: repeated string path = 1;
+   */
+  path: string[];
+
+  /**
+   * @generated from field: string group = 2;
+   */
+  group: string;
+
+  /**
+   * @generated from field: memoh.site.v1.CliCommandKind kind = 3;
+   */
+  kind: CliCommandKind;
+
+  /**
+   * @generated from field: string summary = 4;
+   */
+  summary: string;
+
+  /**
+   * @generated from field: repeated string forms = 5;
+   */
+  forms: string[];
+
+  /**
+   * @generated from field: string detail = 6;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message memoh.site.v1.CliCatalogEntry.
+ * Use `create(CliCatalogEntrySchema)` to create a new message.
+ */
+export const CliCatalogEntrySchema: GenMessage<CliCatalogEntry> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 7);
+
+/**
+ * GetCliCatalogRequest queries the caller's authorized CLI command catalog, optionally filtered by path prefix and client surfaces.
+ *
+ * @generated from message memoh.site.v1.GetCliCatalogRequest
+ */
+export type GetCliCatalogRequest = Message<"memoh.site.v1.GetCliCatalogRequest"> & {
+  /**
+   * @generated from field: repeated string path = 1;
+   */
+  path: string[];
+
+  /**
+   * @generated from field: repeated string client_surfaces = 2;
+   */
+  clientSurfaces: string[];
+};
+
+/**
+ * Describes the message memoh.site.v1.GetCliCatalogRequest.
+ * Use `create(GetCliCatalogRequestSchema)` to create a new message.
+ */
+export const GetCliCatalogRequestSchema: GenMessage<GetCliCatalogRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 8);
+
+/**
+ * GetCliCatalogResponse returns the authorized CLI command catalog entries matching the request.
+ *
+ * @generated from message memoh.site.v1.GetCliCatalogResponse
+ */
+export type GetCliCatalogResponse = Message<"memoh.site.v1.GetCliCatalogResponse"> & {
+  /**
+   * @generated from field: repeated memoh.site.v1.CliCatalogEntry entries = 1;
+   */
+  entries: CliCatalogEntry[];
+};
+
+/**
+ * Describes the message memoh.site.v1.GetCliCatalogResponse.
+ * Use `create(GetCliCatalogResponseSchema)` to create a new message.
+ */
+export const GetCliCatalogResponseSchema: GenMessage<GetCliCatalogResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_site_v1_site, 9);
+
+/**
  * TenancyMode describes whether the deployment operates as a single shared default tenant or multiple isolated tenants.
  *
  * @generated from enum memoh.site.v1.TenancyMode
@@ -311,7 +398,40 @@ export const TenancyModeSchema: GenEnum<TenancyMode> = /*@__PURE__*/
   enumDesc(file_memoh_site_v1_site, 0);
 
 /**
- * SiteService exposes public capability discovery metadata for clients.
+ * CliCommandKind classifies an entry returned by SiteService.GetCliCatalog.
+ *
+ * @generated from enum memoh.site.v1.CliCommandKind
+ */
+export enum CliCommandKind {
+  /**
+   * @generated from enum value: CLI_COMMAND_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CLI_COMMAND_KIND_LEAF = 1;
+   */
+  LEAF = 1,
+
+  /**
+   * @generated from enum value: CLI_COMMAND_KIND_MCP_SERVER = 2;
+   */
+  MCP_SERVER = 2,
+
+  /**
+   * @generated from enum value: CLI_COMMAND_KIND_MCP_TOOL = 3;
+   */
+  MCP_TOOL = 3,
+}
+
+/**
+ * Describes the enum memoh.site.v1.CliCommandKind.
+ */
+export const CliCommandKindSchema: GenEnum<CliCommandKind> = /*@__PURE__*/
+  enumDesc(file_memoh_site_v1_site, 1);
+
+/**
+ * SiteService exposes deployment capability discovery metadata and authorized CLI catalog discovery for clients.
  *
  * @generated from service memoh.site.v1.SiteService
  */
@@ -325,6 +445,16 @@ export const SiteService: GenService<{
     methodKind: "unary";
     input: typeof GetSiteMetaRequestSchema;
     output: typeof GetSiteMetaResponseSchema;
+  },
+  /**
+   * GetCliCatalog returns the caller's authorized CLI command catalog for the active tenant.
+   *
+   * @generated from rpc memoh.site.v1.SiteService.GetCliCatalog
+   */
+  getCliCatalog: {
+    methodKind: "unary";
+    input: typeof GetCliCatalogRequestSchema;
+    output: typeof GetCliCatalogResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_memoh_site_v1_site, 0);

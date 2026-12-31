@@ -2,6 +2,7 @@ package clikit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -12,13 +13,66 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
 	cmdHelp   = "help"
 	cmdSchema = "schema"
+
+	// DiscoveryStateOK reports that remote catalog discovery succeeded.
+	DiscoveryStateOK DiscoveryState = "ok"
+	// DiscoveryStateUnauthenticated reports that discovery failed because credentials are missing or rejected.
+	DiscoveryStateUnauthenticated DiscoveryState = "unauthenticated"
+	// DiscoveryStateOffline reports that the backend could not be reached for discovery.
+	DiscoveryStateOffline DiscoveryState = "offline"
+	// DiscoveryStateBackendError reports that the backend returned an unexpected discovery failure.
+	DiscoveryStateBackendError DiscoveryState = "backend_error"
+	// DiscoveryStatePermissionDenied reports that the caller lacks permission to discover the catalog.
+	DiscoveryStatePermissionDenied DiscoveryState = "permission_denied"
+
+	discoveredKindLeaf      = "leaf"
+	discoveredKindMCPServer = "mcp_server"
+	discoveredKindMCPTool   = "mcp_tool"
+	maxAlignedFormWidth     = 56
+
+	tokShortHelp    = "-" + shortHelp
+	tokLongHelp     = "--" + flagHelp
+	tokLongDescribe = "--" + flagDescribe
 )
+
+// DiscoveryState classifies the outcome of a per-invocation remote command catalog lookup.
+type DiscoveryState string
+
+// DiscoveredEntry describes one authorized remote command or dynamic MCP surface returned by CatalogDiscoverer.
+type DiscoveredEntry struct {
+	// Path holds the canonical command path tokens relative to the root binary.
+	Path []string
+	// Group names the display section for organizing root help output.
+	Group string
+	// Kind classifies the entry as "leaf", "mcp_server", or "mcp_tool".
+	Kind string
+	// Summary is a concise one-line description of the command or surface.
+	Summary string
+	// Forms lists complete command invocation synopses for help display.
+	Forms []string
+	// Detail holds optional extended help text shown for leaf or detailed help.
+	Detail string
+}
+
+// DiscoveryResult holds the state, optional status message, and entries returned by CatalogDiscoverer.
+type DiscoveryResult struct {
+	// State classifies whether discovery succeeded or why remote commands are unavailable.
+	State DiscoveryState
+	// Message holds an optional human-readable explanation for non-OK states or empty results.
+	Message string
+	// Entries lists the authorized remote command entries in display order.
+	Entries []DiscoveredEntry
+}
+
+// CatalogDiscoverer resolves authorized remote commands for one invocation and optional command path.
+type CatalogDiscoverer func(ctx context.Context, inv *Invocation, path []string) (DiscoveryResult, error)
 
 // Command is an immutable node in a command tree. Group nodes carry Subcommands; leaf nodes
 // carry Run. Do not mutate fields after passing the tree to App.Execute or App.Run.
@@ -52,6 +106,8 @@ type Command struct {
 	HelpArgs func(ctx context.Context, inv *Invocation) error
 	// Subcommands are the child commands of a group node.
 	Subcommands []*Command
+	// LocalOnly marks a command or group that is always available locally without remote discovery.
+	LocalOnly bool
 	// Hidden omits the command from help listings and default schema indexes.
 	Hidden bool
 	// RequestDescriptor holds the Protobuf request descriptor for RPC-backed commands.
@@ -114,6 +170,8 @@ type App struct {
 	NoInputEnv string
 	// Before runs after flag parsing and before command-level Before hooks and Run.
 	Before func(ctx context.Context, inv *Invocation) error
+	// Discover optionally resolves authorized remote commands per invocation for help, schema, and suggestions.
+	Discover CatalogDiscoverer
 	// Stdin is the input stream; defaults to os.Stdin.
 	Stdin io.Reader
 	// Stdout is the primary output stream; defaults to os.Stdout.
@@ -126,9 +184,18 @@ type App struct {
 
 type resolvedCommand struct {
 	path          []string
+	rawPath       []string
 	chain         []*Command
 	rest          []string
 	helpRequested bool
+	dynamicPath   bool
+	unknownParent *Command
+	unknownToken  string
+}
+
+type localHelpEntry struct {
+	form    string
+	summary string
 }
 
 // NewApp returns an App with an empty root command.
@@ -372,6 +439,9 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 	if containsNUL(args) {
 		return nil, UsageWithHint("command arguments must not contain NUL bytes", "remove embedded NUL characters from arguments")
 	}
+	if a.Discover != nil {
+		return a.executeWithDiscovery(ctx, args, prescan)
+	}
 	res, err := a.resolve(args)
 	if err != nil {
 		return nil, err
@@ -395,17 +465,7 @@ func (a *App) execute(ctx context.Context, args []string, prescan prescanOutput)
 	if cmd.Run == nil {
 		return nil, a.missingSubcommandError(res, cmd, cmdFlags, globalFlags, positional, prescan)
 	}
-	if reqErr := checkRequiredFlags(pf); reqErr != nil {
-		return nil, reqErr
-	}
-	if argErr := validatePositionalArgs(cmd, positional, a.Strict); argErr != nil {
-		return nil, argErr
-	}
-	inv, err := a.buildInvocation(res.path, cmd, positional, pf)
-	if err != nil {
-		return nil, err
-	}
-	return inv, a.runChain(ctx, res.chain, inv)
+	return a.executeLeaf(ctx, res, cmd, positional, pf)
 }
 
 func (a *App) argumentHelp(ctx context.Context, res resolvedCommand, cmd *Command, positional []string, pf *parsedFlags) (*Invocation, error) {
@@ -988,4 +1048,981 @@ func writeHelpExamples(w io.Writer, examples []string) {
 	for _, ex := range examples {
 		_, _ = fmt.Fprintf(w, "  %s\n", ex)
 	}
+}
+
+func (a *App) executeWithDiscovery(ctx context.Context, args []string, prescan prescanOutput) (*Invocation, error) {
+	res := a.resolveForDiscovery(args)
+	globalFlags := a.allGlobalFlags()
+	if res.unknownToken != "" {
+		pf := parseKnownGlobalFlags(globalFlags, res.rest, a.getenv, a.Strict)
+		inv, _ := a.buildInvocation(res.path, res.unknownParent, nil, pf)
+		return inv, a.unknownDiscoveredSubcommandError(ctx, inv, res.unknownParent, res.path, res.unknownToken)
+	}
+	var cmd *Command
+	var cmdFlags []FlagSpec
+	if !res.dynamicPath {
+		cmd = res.chain[len(res.chain)-1]
+		cmdFlags = collectChainFlags(res.chain)
+	}
+	table := newFlagTable(slices.Concat(cmdFlags, globalFlags))
+	pf, positional, err := parseFlags(table, res.rest, a.getenv, a.Strict)
+	if err != nil {
+		return nil, err
+	}
+	isLocal := !res.dynamicPath && isLocalChain(res.chain)
+	if isLocal && cmd.HelpArgs != nil && len(positional) > 0 && (res.helpRequested || pf.boolVal(flagHelp)) {
+		return a.argumentHelp(ctx, res, cmd, positional, pf)
+	}
+	inv, handled, err := a.handleDiscoveryModes(ctx, res, cmd, isLocal, cmdFlags, globalFlags, pf, positional, prescan)
+	if handled || err != nil {
+		return inv, err
+	}
+	if cmd == nil || cmd.Run == nil {
+		return a.missingDiscoveredSubcommandError(ctx, res, cmd, isLocal, cmdFlags, globalFlags, pf, positional, prescan)
+	}
+	return a.executeLeaf(ctx, res, cmd, positional, pf)
+}
+
+func (a *App) executeLeaf(
+	ctx context.Context,
+	res resolvedCommand,
+	cmd *Command,
+	positional []string,
+	pf *parsedFlags,
+) (*Invocation, error) {
+	if reqErr := checkRequiredFlags(pf); reqErr != nil {
+		return nil, reqErr
+	}
+	if argErr := validatePositionalArgs(cmd, positional, a.Strict); argErr != nil {
+		return nil, argErr
+	}
+	inv, err := a.buildInvocation(res.path, cmd, positional, pf)
+	if err != nil {
+		return nil, err
+	}
+	return inv, a.runChain(ctx, res.chain, inv)
+}
+
+func (a *App) resolveForDiscovery(args []string) resolvedCommand {
+	cur := a.Root
+	res := resolvedCommand{chain: []*Command{cur}}
+	knownFlags := newFlagTable(a.allGlobalFlags())
+	for i := 0; i < len(args); i++ {
+		stop, nextIdx := a.stepDiscoveryToken(&cur, &res, &knownFlags, args, i, args[i])
+		if stop {
+			break
+		}
+		i = nextIdx
+	}
+	return res
+}
+
+func (a *App) stepDiscoveryToken(
+	cur **Command,
+	res *resolvedCommand,
+	knownFlags **flagTable,
+	args []string,
+	i int,
+	arg string,
+) (bool, int) {
+	if a.Strict && *cur != nil && ((*cur).Run != nil || strings.HasPrefix(arg, "-")) {
+		return a.handleStrictDiscoveryTail(*cur, res, args, i, arg), i
+	}
+	if arg == "--" {
+		res.rest = append(res.rest, args[i:]...)
+		return true, i
+	}
+	if strings.HasPrefix(arg, "-") && arg != "-" {
+		return false, res.collectFlag(*knownFlags, args, i)
+	}
+	if *cur == nil {
+		res.path = append(res.path, arg)
+		res.rawPath = append(res.rawPath, arg)
+		return false, i
+	}
+	return a.stepLocalOrDynamicSubcommand(cur, res, knownFlags, args, i, arg), i
+}
+
+func (a *App) handleStrictDiscoveryTail(cur *Command, res *resolvedCommand, args []string, i int, arg string) bool {
+	res.rest = args[i:]
+	if res.helpRequested || (cur.Run == nil && arg != tokShortHelp && arg != tokLongHelp) {
+		res.unknownParent = cur
+		res.unknownToken = arg
+	}
+	return true
+}
+
+func (a *App) stepLocalOrDynamicSubcommand(
+	cur **Command,
+	res *resolvedCommand,
+	knownFlags **flagTable,
+	args []string,
+	i int,
+	arg string,
+) bool {
+	subs := a.effectiveSubcommands(*cur)
+	if next := findInSlice(subs, arg); next != nil {
+		*cur = next
+		res.chain = append(res.chain, next)
+		res.path = append(res.path, next.Name)
+		res.rawPath = append(res.rawPath, arg)
+		if !a.Strict && len(next.Flags) > 0 {
+			*knownFlags = newFlagTable(slices.Concat((*knownFlags).specs, next.Flags))
+		}
+		return false
+	}
+	if (*cur).Run == nil && arg == cmdHelp && (!a.Strict || (*cur == a.Root && !res.helpRequested)) {
+		res.helpRequested = true
+		return false
+	}
+	if (*cur).Run != nil {
+		if res.helpRequested && !isLocalChain(res.chain) {
+			enterDynamicPath(cur, res, arg)
+			return false
+		}
+		res.rest = append(res.rest, args[i:]...)
+		return true
+	}
+	if !isLocalChain(res.chain) && (res.helpRequested || hasDiscoverableSpecialFlag(*knownFlags, args[i+1:], a.DisableDefaultGlobalFlags)) {
+		enterDynamicPath(cur, res, arg)
+		return false
+	}
+	res.unknownParent = *cur
+	res.unknownToken = arg
+	res.rest = append(res.rest, args[i+1:]...)
+	return true
+}
+
+func enterDynamicPath(cur **Command, res *resolvedCommand, arg string) {
+	*cur = nil
+	res.dynamicPath = true
+	res.path = append(res.path, arg)
+	res.rawPath = append(res.rawPath, arg)
+}
+
+func (a *App) handleDiscoveryModes(
+	ctx context.Context,
+	res resolvedCommand,
+	cmd *Command,
+	isLocal bool,
+	cmdFlags, globalFlags []FlagSpec,
+	pf *parsedFlags,
+	positional []string,
+	prescan prescanOutput,
+) (*Invocation, bool, error) {
+	if res.helpRequested || pf.boolVal(flagHelp) {
+		return a.handleExplicitDiscoveryHelp(ctx, res, cmd, isLocal, cmdFlags, globalFlags, pf, positional)
+	}
+	if inv, handled, err := a.handleDiscoveryDefaultFlags(ctx, res, cmd, pf, positional, prescan); handled {
+		return inv, true, err
+	}
+	if len(res.path) == 0 && len(positional) == 0 {
+		return a.handleDiscoveryRootHelp(ctx, pf, globalFlags)
+	}
+	if a.Strict && cmd != nil && cmd.Run == nil && len(res.rest) == 0 {
+		return a.handleExplicitDiscoveryHelp(ctx, res, cmd, isLocal, cmdFlags, globalFlags, pf, nil)
+	}
+	return nil, false, nil
+}
+
+func (a *App) handleDiscoveryDefaultFlags(
+	ctx context.Context,
+	res resolvedCommand,
+	cmd *Command,
+	pf *parsedFlags,
+	positional []string,
+	prescan prescanOutput,
+) (*Invocation, bool, error) {
+	if a.DisableDefaultGlobalFlags {
+		return nil, false, nil
+	}
+	if a.Version != "" && pf.boolVal(flagVersion) {
+		return nil, true, a.printVersion(pf, prescan)
+	}
+	if pf.boolVal(flagDescribe) {
+		inv, err := a.buildInvocation(res.path, cmd, positional, pf)
+		if err != nil {
+			return nil, true, err
+		}
+		targetPath, targetRawPath := discoveryTargetPath(res, cmd, positional)
+		return inv, true, a.printDiscoveredDescribe(ctx, inv, targetPath, targetRawPath, pf)
+	}
+	return nil, false, nil
+}
+
+func (a *App) handleDiscoveryRootHelp(ctx context.Context, pf *parsedFlags, globalFlags []FlagSpec) (*Invocation, bool, error) {
+	inv, err := a.buildInvocation(nil, a.Root, nil, pf)
+	if err != nil {
+		return nil, true, err
+	}
+	err = a.printDiscoveredRootHelp(ctx, inv, a.stdout(), globalFlags)
+	return inv, true, helpWriteErr(a.Strict, err)
+}
+
+func (a *App) handleExplicitDiscoveryHelp(
+	ctx context.Context,
+	res resolvedCommand,
+	cmd *Command,
+	isLocal bool,
+	cmdFlags, globalFlags []FlagSpec,
+	pf *parsedFlags,
+	positional []string,
+) (*Invocation, bool, error) {
+	if len(res.path) == 0 {
+		return a.handleDiscoveryRootHelp(ctx, pf, globalFlags)
+	}
+	if isLocal {
+		err := a.printLocalHelp(a.stdout(), res.path, cmd, cmdFlags, globalFlags)
+		return nil, true, helpWriteErr(a.Strict, err)
+	}
+	inv, err := a.buildInvocation(res.path, cmd, nil, pf)
+	if err != nil {
+		return nil, true, err
+	}
+	targetPath, targetRawPath := discoveryTargetPath(res, cmd, positional)
+	return inv, true, a.printDiscoveredPathHelp(ctx, inv, a.stdout(), targetPath, targetRawPath, globalFlags)
+}
+
+func discoveryTargetPath(res resolvedCommand, cmd *Command, positional []string) ([]string, []string) {
+	if cmd != nil && cmd.HelpArgs != nil && len(positional) > 0 {
+		return append(slices.Clone(res.path), positional...), append(slices.Clone(res.rawPath), positional...)
+	}
+	return res.path, res.rawPath
+}
+
+func (a *App) missingDiscoveredSubcommandError(
+	ctx context.Context,
+	res resolvedCommand,
+	cmd *Command,
+	isLocal bool,
+	cmdFlags, globalFlags []FlagSpec,
+	pf *parsedFlags,
+	positional []string,
+	prescan prescanOutput,
+) (*Invocation, error) {
+	inv, err := a.buildInvocation(res.path, cmd, positional, pf)
+	if err != nil {
+		return nil, err
+	}
+	if len(positional) > 0 {
+		return inv, a.unknownDiscoveredSubcommandError(ctx, inv, cmd, res.path, positional[0])
+	}
+	full := a.fullPath(res.path)
+	if isLocal {
+		if prescan.format == FormatTable {
+			_ = a.printLocalHelp(a.stderr(), res.path, cmd, cmdFlags, globalFlags)
+		}
+		return inv, UsageWithHint("a subcommand is required", fmt.Sprintf("run %q to list available commands", full+" --help"))
+	}
+	discRes, discErr := a.discoverCatalog(ctx, inv, res.path)
+	if discErr != nil || discRes.State != DiscoveryStateOK {
+		return inv, discoveryError(discRes, discErr)
+	}
+	scoped := filterDiscoveredEntries(discRes.Entries, res.path)
+	if len(scoped) == 0 {
+		return inv, a.unknownDiscoveredPathError(res.path, res.rawPath)
+	}
+	if prescan.format == FormatTable {
+		_ = a.writeDiscoveredPathHelp(a.stderr(), res.path, scoped, globalFlags)
+	}
+	return inv, UsageWithHint("a subcommand is required", fmt.Sprintf("run %q to list available commands", full+" --help"))
+}
+
+func (a *App) discoverCatalog(ctx context.Context, inv *Invocation, path []string) (DiscoveryResult, error) {
+	var queryPath []string
+	if len(path) > 0 {
+		queryPath = slices.Clone(path)
+	}
+	res, err := a.Discover(ctx, inv, queryPath)
+	return normalizeDiscoveryResult(res, err), err
+}
+
+func (a *App) printDiscoveredRootHelp(ctx context.Context, inv *Invocation, dst io.Writer, globalFlags []FlagSpec) error {
+	discRes, _ := a.discoverCatalog(ctx, inv, nil)
+	w := new(strings.Builder)
+	if a.Root.Short != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", a.Root.Short)
+	}
+	if a.Root.Long != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", strings.TrimSpace(a.Root.Long))
+	}
+	_, _ = fmt.Fprintf(w, "Usage:\n  %s <command> [flags]\n", a.Name)
+	a.writeDiscoveredRootSection(w, discRes)
+	a.writeLocalRootSection(w)
+	writeHelpFlagSection(w, "Global Flags", globalFlags)
+	writeHelpExamples(w, a.Root.Examples)
+	_, err := io.WriteString(dst, w.String())
+	return err
+}
+
+func (a *App) writeDiscoveredRootSection(w *strings.Builder, res DiscoveryResult) {
+	if res.State != DiscoveryStateOK {
+		label, fallback := discoveryStatusBanner(res.State)
+		msg := strings.TrimSpace(res.Message)
+		if msg == "" {
+			msg = fallback
+		}
+		_, _ = fmt.Fprintf(w, "\nRemote Commands (%s):\n  %s\n", label, msg)
+		return
+	}
+	if len(res.Entries) == 0 {
+		msg := strings.TrimSpace(res.Message)
+		if msg == "" {
+			msg = "(none authorized)"
+		}
+		_, _ = fmt.Fprintf(w, "\nRemote Commands:\n  %s\n", msg)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nRemote Commands:\n")
+	writeGroupedDiscoveredEntries(w, a, res.Entries)
+}
+
+func (a *App) writeLocalRootSection(w *strings.Builder) {
+	entries := a.collectLocalRootHelpEntries()
+	if len(entries) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nLocal Commands:\n")
+	writeAlignedLocalEntries(w, "  ", entries)
+}
+
+func (a *App) printLocalHelp(dst io.Writer, path []string, cmd *Command, cmdFlags, globalFlags []FlagSpec) error {
+	w := new(strings.Builder)
+	full := a.fullPath(path)
+	if cmd.Short != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", cmd.Short)
+	}
+	if cmd.Long != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", strings.TrimSpace(cmd.Long))
+	}
+	a.writeLocalHelpUsageAndSubs(w, full, path, cmd)
+	writeHelpArgs(w, cmd.Args)
+	writeHelpFlagSection(w, "Command Flags", cmdFlags)
+	writeHelpFlagSection(w, "Global Flags", globalFlags)
+	writeHelpExamples(w, cmd.Examples)
+	_, err := io.WriteString(dst, w.String())
+	return err
+}
+
+func (a *App) writeLocalHelpUsageAndSubs(w io.Writer, full string, path []string, cmd *Command) {
+	subs := visibleLocalSubcommands(a.effectiveSubcommands(cmd))
+	if len(subs) > 0 {
+		_, _ = fmt.Fprintf(w, "Usage:\n  %s <command> [flags]\n\nCommands:\n", full)
+		entries := make([]localHelpEntry, 0, len(subs))
+		for _, sub := range subs {
+			subPath := append(slices.Clone(path), sub.Name)
+			entries = append(entries, localHelpEntry{
+				form:    a.formatLocalCommandForm(subPath, sub),
+				summary: sub.Short,
+			})
+		}
+		writeAlignedLocalEntries(w, "  ", entries)
+		return
+	}
+	form := a.formatLocalCommandForm(path, cmd)
+	if len(cmd.Flags) == 0 {
+		_, _ = fmt.Fprintf(w, "Usage:\n  %s [flags]\n", form)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Usage:\n  %s\n", form)
+}
+
+func (a *App) printDiscoveredPathHelp(
+	ctx context.Context,
+	inv *Invocation,
+	dst io.Writer,
+	path, rawPath []string,
+	globalFlags []FlagSpec,
+) error {
+	discRes, discErr := a.discoverCatalog(ctx, inv, path)
+	if discErr != nil || discRes.State != DiscoveryStateOK {
+		return discoveryError(discRes, discErr)
+	}
+	scoped := filterDiscoveredEntries(discRes.Entries, path)
+	if len(scoped) == 0 {
+		return a.unknownDiscoveredPathError(path, rawPath)
+	}
+	err := a.writeDiscoveredPathHelp(dst, path, scoped, globalFlags)
+	return helpWriteErr(a.Strict, err)
+}
+
+func (a *App) writeDiscoveredPathHelp(
+	dst io.Writer,
+	path []string,
+	scoped []DiscoveredEntry,
+	globalFlags []FlagSpec,
+) error {
+	w := new(strings.Builder)
+	exact, children := splitExactAndChildEntries(scoped, path)
+	if exact != nil && (len(children) == 0 || exact.Kind == discoveredKindLeaf || exact.Kind == discoveredKindMCPTool) {
+		a.writeDiscoveredLeafHelp(w, *exact, globalFlags)
+	} else {
+		a.writeDiscoveredGroupHelp(w, path, exact, children, globalFlags)
+	}
+	_, err := io.WriteString(dst, w.String())
+	return err
+}
+
+func (a *App) writeDiscoveredLeafHelp(w *strings.Builder, entry DiscoveredEntry, globalFlags []FlagSpec) {
+	if entry.Summary != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", entry.Summary)
+	}
+	forms := entryForms(a, entry)
+	_, _ = fmt.Fprintf(w, "Usage:\n")
+	for _, form := range forms {
+		_, _ = fmt.Fprintf(w, "  %s\n", form)
+	}
+	if detail := strings.TrimSpace(entry.Detail); detail != "" {
+		_, _ = fmt.Fprintf(w, "\n%s\n", detail)
+	}
+	writeHelpFlagSection(w, "Global Flags", globalFlags)
+}
+
+func (a *App) writeDiscoveredGroupHelp(
+	w *strings.Builder,
+	path []string,
+	exact *DiscoveredEntry,
+	children []DiscoveredEntry,
+	globalFlags []FlagSpec,
+) {
+	full := a.fullPath(path)
+	if exact != nil && exact.Summary != "" {
+		_, _ = fmt.Fprintf(w, "%s\n\n", exact.Summary)
+	}
+	_, _ = fmt.Fprintf(w, "Usage:\n")
+	if exact != nil && len(exact.Forms) > 0 {
+		for _, form := range exact.Forms {
+			_, _ = fmt.Fprintf(w, "  %s\n", form)
+		}
+	} else {
+		_, _ = fmt.Fprintf(w, "  %s <command> [flags]\n", full)
+	}
+	if exact != nil {
+		if detail := strings.TrimSpace(exact.Detail); detail != "" {
+			_, _ = fmt.Fprintf(w, "\n%s\n", detail)
+		}
+	}
+	if len(children) > 0 {
+		_, _ = fmt.Fprintf(w, "\nCommands:\n")
+		writeDiscoveredEntryLines(w, "  ", a, children)
+	}
+	writeHelpFlagSection(w, "Global Flags", globalFlags)
+}
+
+func (a *App) unknownDiscoveredSubcommandError(
+	ctx context.Context,
+	inv *Invocation,
+	parent *Command,
+	parentPath []string,
+	token string,
+) error {
+	full := a.fullPath(parentPath)
+	if a.Strict {
+		return Usagef("unknown command for %q", full)
+	}
+	cands := a.discoveredSuggestionCandidates(ctx, inv, parent, parentPath)
+	msg := fmt.Sprintf("unknown command %q for %q", token, full)
+	if best := suggestClosest(token, cands); best != "" {
+		return UsageWithHint(msg, fmt.Sprintf("did you mean %q?", best))
+	}
+	return UsageWithHint(msg, fmt.Sprintf("run %q to see available commands", full+" --help"))
+}
+
+func (a *App) unknownDiscoveredPathError(path, rawPath []string) error {
+	display := rawPath
+	if len(display) != len(path) || len(display) == 0 {
+		display = path
+	}
+	parentPath := display[:len(display)-1]
+	token := display[len(display)-1]
+	full := a.fullPath(parentPath)
+	if a.Strict {
+		return Usagef("unknown command for %q", full)
+	}
+	msg := fmt.Sprintf("unknown command %q for %q", token, full)
+	return UsageWithHint(msg, fmt.Sprintf("run %q to see available commands", full+" --help"))
+}
+
+func (a *App) discoveredSuggestionCandidates(
+	ctx context.Context,
+	inv *Invocation,
+	parent *Command,
+	parentPath []string,
+) []string {
+	seen := make(map[string]struct{})
+	var cands []string
+	addCand := func(tok string) {
+		if tok == "" || hasSeenToken(seen, tok) {
+			return
+		}
+		seen[tok] = struct{}{}
+		cands = append(cands, tok)
+	}
+	localParent := parent != nil && parent != a.Root && isLocalCommandPath(a, parentPath)
+	a.collectLocalSuggestionCandidates(parent, localParent, addCand)
+	if localParent || inv == nil {
+		return cands
+	}
+	a.collectRemoteSuggestionCandidates(ctx, inv, parentPath, addCand)
+	return cands
+}
+
+func hasSeenToken(seen map[string]struct{}, tok string) bool {
+	_, ok := seen[tok]
+	return ok
+}
+
+func (a *App) collectLocalSuggestionCandidates(parent *Command, localParent bool, addCand func(string)) {
+	if parent == nil {
+		return
+	}
+	subs := a.effectiveSubcommands(parent)
+	for _, sub := range subs {
+		if sub.Hidden || (!localParent && !hasLocalVisibleCommand(sub)) {
+			continue
+		}
+		addCand(sub.Name)
+		for _, alias := range sub.Aliases {
+			addCand(alias)
+		}
+	}
+	if parent == a.Root && findInSlice(subs, cmdHelp) == nil {
+		addCand(cmdHelp)
+	}
+}
+
+func (a *App) collectRemoteSuggestionCandidates(
+	ctx context.Context,
+	inv *Invocation,
+	parentPath []string,
+	addCand func(string),
+) {
+	discRes, discErr := a.discoverCatalog(ctx, inv, parentPath)
+	if discErr != nil || discRes.State != DiscoveryStateOK {
+		return
+	}
+	for _, entry := range filterDiscoveredEntries(discRes.Entries, parentPath) {
+		if len(entry.Path) > len(parentPath) {
+			addCand(entry.Path[len(parentPath)])
+		}
+	}
+}
+
+func (a *App) collectLocalRootHelpEntries() []localHelpEntry {
+	var entries []localHelpEntry
+	subs := a.effectiveSubcommands(a.Root)
+	if findInSlice(subs, cmdHelp) == nil {
+		entries = append(entries, localHelpEntry{
+			form:    a.Name + " help [command...]",
+			summary: "Show help for a command",
+		})
+	}
+	a.walkLocalHelpEntries(a.Root, nil, false, &entries)
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].form < entries[j].form
+	})
+	return entries
+}
+
+func (a *App) walkLocalHelpEntries(parent *Command, prefix []string, ancestorLocal bool, out *[]localHelpEntry) {
+	for _, sub := range a.effectiveSubcommands(parent) {
+		if sub.Hidden {
+			continue
+		}
+		subLocal := ancestorLocal || sub.LocalOnly
+		path := append(slices.Clone(prefix), sub.Name)
+		visSubs := visibleLocalSubcommands(a.effectiveSubcommands(sub))
+		if subLocal && len(visSubs) == 0 {
+			*out = append(*out, localHelpEntry{
+				form:    a.formatLocalCommandForm(path, sub),
+				summary: sub.Short,
+			})
+			continue
+		}
+		if len(visSubs) > 0 {
+			a.walkLocalHelpEntries(sub, path, subLocal, out)
+		}
+	}
+}
+
+func (a *App) formatLocalCommandForm(path []string, cmd *Command) string {
+	var b strings.Builder
+	b.WriteString(a.fullPath(path))
+	if syn := cmd.Synopsis(); syn != "" {
+		b.WriteByte(' ')
+		b.WriteString(syn)
+	}
+	for _, spec := range cmd.Flags {
+		if spec.Hidden {
+			continue
+		}
+		b.WriteByte(' ')
+		label := formatFlagForm(spec)
+		if spec.Required {
+			b.WriteString(label)
+		} else {
+			b.WriteByte('[')
+			b.WriteString(label)
+			b.WriteByte(']')
+		}
+	}
+	return b.String()
+}
+
+func formatFlagForm(s FlagSpec) string {
+	var b strings.Builder
+	b.WriteString("--")
+	b.WriteString(s.Name)
+	if t := s.EffectiveType(); t != FlagBool {
+		switch {
+		case s.ValueName != "":
+			b.WriteString(" " + s.ValueName)
+		case t == FlagExplicitBool:
+			b.WriteString(" true|false")
+		default:
+			b.WriteString(" <" + string(t) + ">")
+		}
+	}
+	return b.String()
+}
+
+func visibleLocalSubcommands(cmds []*Command) []*Command {
+	out := make([]*Command, 0, len(cmds))
+	for _, sub := range cmds {
+		if !sub.Hidden {
+			out = append(out, sub)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func isLocalChain(chain []*Command) bool {
+	for i := 1; i < len(chain); i++ {
+		if chain[i] != nil && chain[i].LocalOnly {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalCommandPath(app *App, path []string) bool {
+	if len(path) == 0 || app == nil || app.Root == nil {
+		return false
+	}
+	cur := app.Root
+	for _, tok := range path {
+		next := findInSlice(app.effectiveSubcommands(cur), tok)
+		if next == nil {
+			return false
+		}
+		if next.LocalOnly {
+			return true
+		}
+		cur = next
+	}
+	return false
+}
+
+func hasLocalVisibleCommand(cmd *Command) bool {
+	if cmd == nil || cmd.Hidden {
+		return false
+	}
+	if cmd.LocalOnly {
+		return true
+	}
+	return slices.ContainsFunc(cmd.Subcommands, hasLocalVisibleCommand)
+}
+
+func hasDiscoverableSpecialFlag(table *flagTable, rest []string, disableDefaults bool) bool {
+	for i := 0; i < len(rest); i++ {
+		tok := rest[i]
+		if tok == "--" {
+			return false
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			continue
+		}
+		if isHelpFlagToken(tok) || (!disableDefaults && isDescribeFlagToken(tok)) {
+			return true
+		}
+		if table.tokenTakesValue(tok) && i+1 < len(rest) {
+			i++
+		}
+	}
+	return false
+}
+
+func isHelpFlagToken(tok string) bool {
+	if tok == tokShortHelp || tok == tokLongHelp {
+		return true
+	}
+	if val, ok := strings.CutPrefix(tok, tokLongHelp+"="); ok {
+		b, err := parseBoolValue(val)
+		return err == nil && b
+	}
+	return false
+}
+
+func isDescribeFlagToken(tok string) bool {
+	if tok == tokLongDescribe {
+		return true
+	}
+	if val, ok := strings.CutPrefix(tok, tokLongDescribe+"="); ok {
+		b, err := parseBoolValue(val)
+		return err == nil && b
+	}
+	return false
+}
+
+func parseKnownGlobalFlags(specs []FlagSpec, args []string, getenv func(string) string, strict bool) *parsedFlags {
+	table := newFlagTable(specs)
+	pf := newParsedFlags(table.specs, strict)
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			break
+		}
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			continue
+		}
+		if nextIdx, ok := parseOneKnownFlag(table, pf, args, i); ok {
+			i = nextIdx
+		}
+	}
+	_ = applyEnvAndDefaults(pf, getenv)
+	return pf
+}
+
+func parseOneKnownFlag(table *flagTable, pf *parsedFlags, args []string, idx int) (int, bool) {
+	tok := args[idx]
+	if strings.HasPrefix(tok, "--") {
+		name, _, _ := strings.Cut(tok[2:], "=")
+		if _, ok := table.byName[name]; !ok {
+			if target, isNeg := strings.CutPrefix(name, "no-"); !isNeg {
+				return idx, false
+			} else if spec, exists := table.byName[target]; !exists || spec.EffectiveType() != FlagBool {
+				return idx, false
+			}
+		}
+		nextIdx, err := parseLongFlag(table, pf, args, idx)
+		return nextIdx, err == nil
+	}
+	body := tok[1:]
+	if len(body) == 0 {
+		return idx, false
+	}
+	if _, ok := table.byShort[body[:1]]; !ok {
+		return idx, false
+	}
+	nextIdx, err := parseShortFlag(table, pf, args, idx)
+	return nextIdx, err == nil
+}
+
+func normalizeDiscoveryResult(res DiscoveryResult, err error) DiscoveryResult {
+	if err != nil {
+		if res.State == "" || res.State == DiscoveryStateOK {
+			res.State = inferDiscoveryState(err)
+		}
+		if strings.TrimSpace(res.Message) == "" {
+			res.Message = err.Error()
+		}
+		return res
+	}
+	if res.State == "" {
+		res.State = DiscoveryStateOK
+	}
+	return res
+}
+
+func inferDiscoveryState(err error) DiscoveryState {
+	if _, ok := errors.AsType[*ConfigError](err); ok {
+		return DiscoveryStateUnauthenticated
+	}
+	if ce, ok := errors.AsType[*connect.Error](err); ok {
+		switch ce.Code() {
+		case connect.CodeUnauthenticated:
+			return DiscoveryStateUnauthenticated
+		case connect.CodePermissionDenied:
+			return DiscoveryStatePermissionDenied
+		case connect.CodeUnavailable, connect.CodeDeadlineExceeded:
+			return DiscoveryStateOffline
+		default:
+			return DiscoveryStateBackendError
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return DiscoveryStateOffline
+	}
+	return DiscoveryStateBackendError
+}
+
+func discoveryError(res DiscoveryResult, err error) error {
+	if err != nil && isStructuredCLIError(err) {
+		return err
+	}
+	msg := strings.TrimSpace(res.Message)
+	switch res.State {
+	case DiscoveryStateUnauthenticated:
+		if msg == "" {
+			msg = "authentication required to discover remote commands"
+		}
+		return connect.NewError(connect.CodeUnauthenticated, msg)
+	case DiscoveryStatePermissionDenied:
+		if msg == "" {
+			msg = "permission denied while discovering remote commands"
+		}
+		return connect.NewError(connect.CodePermissionDenied, msg)
+	case DiscoveryStateOffline:
+		if msg == "" {
+			msg = "backend is unreachable; cannot discover remote commands"
+		}
+		return connect.NewError(connect.CodeUnavailable, msg)
+	case DiscoveryStateBackendError:
+		if msg == "" {
+			msg = "backend failed while discovering remote commands"
+		}
+		return connect.NewError(connect.CodeInternal, msg)
+	default:
+		if msg == "" {
+			msg = "unable to discover remote commands"
+		}
+		return connect.NewError(connect.CodeUnavailable, msg)
+	}
+}
+
+func isStructuredCLIError(err error) bool {
+	if _, ok := errors.AsType[*connect.Error](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*ConfigError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*UsageError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*ExitError](err); ok {
+		return true
+	}
+	return false
+}
+
+func discoveryStatusBanner(state DiscoveryState) (string, string) {
+	switch state {
+	case DiscoveryStateUnauthenticated:
+		return "unauthenticated", "Not signed in. Sign in to discover authorized remote commands."
+	case DiscoveryStateOffline:
+		return "offline", "Backend unreachable. Check network connectivity and server address to discover remote commands."
+	case DiscoveryStateBackendError:
+		return "backend error", "Backend failed to return the remote command catalog."
+	case DiscoveryStatePermissionDenied:
+		return "permission denied", "Current credentials do not have permission to discover remote commands."
+	default:
+		return "unavailable", "Remote command catalog is currently unavailable."
+	}
+}
+
+func filterDiscoveredEntries(entries []DiscoveredEntry, prefix []string) []DiscoveredEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make([]DiscoveredEntry, 0, len(entries))
+	for _, e := range entries {
+		if len(e.Path) >= len(prefix) && slices.Equal(e.Path[:len(prefix)], prefix) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func splitExactAndChildEntries(entries []DiscoveredEntry, path []string) (*DiscoveredEntry, []DiscoveredEntry) {
+	var exact *DiscoveredEntry
+	var children []DiscoveredEntry
+	for i := range entries {
+		if slices.Equal(entries[i].Path, path) {
+			if exact == nil {
+				cp := entries[i]
+				exact = &cp
+			}
+			continue
+		}
+		children = append(children, entries[i])
+	}
+	return exact, children
+}
+
+func writeGroupedDiscoveredEntries(w *strings.Builder, app *App, entries []DiscoveredEntry) {
+	var order []string
+	groups := make(map[string][]DiscoveredEntry)
+	for _, entry := range entries {
+		g := strings.TrimSpace(entry.Group)
+		if g == "" && len(entry.Path) > 0 {
+			g = entry.Path[0]
+		}
+		if g == "" {
+			g = "commands"
+		}
+		if _, ok := groups[g]; !ok {
+			order = append(order, g)
+		}
+		groups[g] = append(groups[g], entry)
+	}
+	for _, g := range order {
+		_, _ = fmt.Fprintf(w, "\n  %s:\n", g)
+		writeDiscoveredEntryLines(w, "    ", app, groups[g])
+	}
+}
+
+func writeDiscoveredEntryLines(w *strings.Builder, indent string, app *App, entries []DiscoveredEntry) {
+	rows := make([]localHelpEntry, 0, len(entries))
+	for _, entry := range entries {
+		forms := entryForms(app, entry)
+		for i, form := range forms {
+			summary := ""
+			if i == 0 {
+				summary = entry.Summary
+			}
+			rows = append(rows, localHelpEntry{form: form, summary: summary})
+		}
+	}
+	writeAlignedLocalEntries(w, indent, rows)
+}
+
+func entryForms(app *App, entry DiscoveredEntry) []string {
+	var out []string
+	for _, raw := range entry.Forms {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		out = []string{app.fullPath(entry.Path)}
+	}
+	return out
+}
+
+func writeAlignedLocalEntries(w io.Writer, indent string, entries []localHelpEntry) {
+	width := 0
+	for _, e := range entries {
+		if e.summary != "" && len(e.form) <= maxAlignedFormWidth {
+			width = max(width, len(e.form))
+		}
+	}
+	for _, e := range entries {
+		switch {
+		case e.summary == "":
+			_, _ = fmt.Fprintf(w, "%s%s\n", indent, e.form)
+		case len(e.form) <= maxAlignedFormWidth && width > 0:
+			_, _ = fmt.Fprintf(w, "%s%-*s  %s\n", indent, width, e.form, e.summary)
+		default:
+			_, _ = fmt.Fprintf(w, "%s%s  %s\n", indent, e.form, e.summary)
+		}
+	}
+}
+
+func helpWriteErr(strict bool, err error) error {
+	if strict {
+		return err
+	}
+	return nil
 }

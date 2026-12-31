@@ -2,6 +2,7 @@ package transport_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,6 +33,28 @@ type commandTool struct {
 	received     authctx.AuthContext
 	requested    op.ManagedRequest
 	afterCommand func() error
+}
+
+type mcpCommandTool struct {
+	*commandTool
+	mcpNames []string
+	mcpErr   error
+	mcpCalls int
+	afterMCP func()
+}
+
+func (m *mcpCommandTool) ListManagedMCPNames(_ context.Context, caller op.ManagedAskCaller) ([]string, error) {
+	m.mcpCalls++
+	if caller != m.bound {
+		return nil, shared.Forbidden()
+	}
+	if m.afterMCP != nil {
+		m.afterMCP()
+	}
+	if m.mcpErr != nil {
+		return nil, m.mcpErr
+	}
+	return slices.Clone(m.mcpNames), nil
 }
 
 func newCommandTool() *commandTool {
@@ -210,5 +233,87 @@ func TestManagedCommandRechecksBeforeDeliveryWithoutReplay(t *testing.T) {
 		if m.commands != 1 || m.calls != 4 {
 			t.Fatal("command replayed or execution not rechecked")
 		}
+	}
+}
+
+func TestManagedDiscoveryQueriesMCPForHelpAndPropagatesMCPErrors(t *testing.T) {
+	t.Parallel()
+	m := &mcpCommandTool{
+		commandTool: newCommandTool(),
+		mcpNames:    []string{"github", "linear"},
+	}
+	m.handler.SetManagedAsks(m)
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"list", "--json"}, `["agent","ask","event","github","help","linear","list","mcp","schedule","session"]` + "\n"},
+		{[]string{"--help"}, "Dynamic MCP servers: github, linear\n"},
+		{[]string{"help"}, "Dynamic MCP servers: github, linear\n"},
+		{[]string{"help", "help"}, "github|linear"},
+		{[]string{"help", "github"}, "Usage: memoh tool github --help"},
+		{[]string{"help", "ask", "create"}, "Usage: memoh ask create "},
+		{[]string{"help", "agent", "sql"}, "memoh agent sql (--query SQL | --file PATH | --schema)\n"},
+	} {
+		before := m.mcpCalls
+		resp, err := m.call(t.Context(), []string{"1"}, tc.args...)
+		if err != nil || resp == nil || resp.GetExitCode() != 0 || !strings.Contains(string(resp.GetStdout()), tc.want) {
+			t.Fatalf("%v: resp=%v err=%v want %q", tc.args, resp, err, tc.want)
+		}
+		if m.mcpCalls != before+1 {
+			t.Fatalf("%v did not query MCP directory: calls=%d before=%d", tc.args, m.mcpCalls, before)
+		}
+	}
+
+	// Stdin topic help also sees dynamic MCP servers.
+	ctx, info := connect.NewClientContext(authctx.WithContext(t.Context(), m.auth))
+	info.RequestHeader().Set(toolipc.AskCapabilityHeader, "1")
+	info.RequestHeader().Set(toolipc.AgentCapabilityHeader, "1")
+	stdinReq := m.request("help", "--stdin")
+	stdinReq.Stdin = []byte("github\n")
+	stdinResp, err := m.client.Run(ctx, stdinReq)
+	if err != nil || stdinResp == nil || stdinResp.GetExitCode() != 0 || !strings.Contains(string(stdinResp.GetStdout()), "Usage: memoh tool github --help") {
+		t.Fatalf("help --stdin github failed: resp=%v err=%v", stdinResp, err)
+	}
+	if m.commands != 0 || m.runs != 0 {
+		t.Fatal("discovery/help had unexpected business side effects")
+	}
+
+	// Dependency failure on MCP lookup must never be swallowed as an empty list.
+	m.mcpErr = apperr.Wrap(errors.New("mcp store down"), apperr.KindDependency, public.CodeDaemonFailed, "private-mcp-detail")
+	for _, args := range [][]string{{"list"}, {"list", "--json"}, {"--help"}, {"help"}, {"help", "github"}, {"help", "agent"}} {
+		resp, callErr := m.call(t.Context(), []string{"1"}, args...)
+		requireToolResult(t, resp, callErr, toolcli.Unavailable())
+	}
+
+	// Permission failure on MCP lookup must return denied, never an empty list.
+	m.mcpErr = shared.Forbidden()
+	for _, args := range [][]string{{"list"}, {"--help"}, {"help", "github"}} {
+		resp, callErr := m.call(t.Context(), []string{"1"}, args...)
+		requireToolResult(t, resp, callErr, toolcli.Denied())
+	}
+
+	// Delivery recheck after MCP lookup must withhold output if session access is revoked mid-call.
+	m.mcpErr = nil
+	m.afterMCP = func() {
+		m.probe = func(stage string) error {
+			if stage == "session" {
+				return shared.Forbidden()
+			}
+			return nil
+		}
+	}
+	resp, err := m.call(t.Context(), []string{"1"}, "--help")
+	requireToolResult(t, resp, err, toolcli.Denied())
+	m.afterMCP, m.probe = nil, nil
+
+	// Non-agent origin must not query MCP or expose dynamic servers.
+	beforeNonAgent := m.mcpCalls
+	m.caller.Origin, m.caller.AgentSessionID = "session", ""
+	resp, err = m.call(t.Context(), []string{"1"}, "--help")
+	requireToolResult(t, resp, err, toolcli.Result{Stdout: []byte(toolcli.ManagedUsage(false))})
+	if m.mcpCalls != beforeNonAgent || m.commands != 0 || m.runs != 0 {
+		t.Fatalf("non-agent origin queried MCP or ran commands: mcpCalls=%d commands=%d runs=%d", m.mcpCalls, m.commands, m.runs)
 	}
 }

@@ -74,7 +74,36 @@ message GetSiteMetaResponse {
   CaptchaConfig captcha = 7;
 }
 
-// SiteService exposes public capability discovery metadata for clients.
+// CliCommandKind classifies an entry returned by SiteService.GetCliCatalog.
+enum CliCommandKind {
+  CLI_COMMAND_KIND_UNSPECIFIED = 0;
+  CLI_COMMAND_KIND_LEAF = 1;
+  CLI_COMMAND_KIND_MCP_SERVER = 2;
+  CLI_COMMAND_KIND_MCP_TOOL = 3;
+}
+
+// CliCatalogEntry describes one authorized CLI command or dynamic MCP surface entry.
+message CliCatalogEntry {
+  repeated string path = 1;
+  string group = 2;
+  CliCommandKind kind = 3;
+  string summary = 4;
+  repeated string forms = 5;
+  string detail = 6;
+}
+
+// GetCliCatalogRequest queries the caller's authorized CLI command catalog, optionally filtered by path prefix and client surfaces.
+message GetCliCatalogRequest {
+  repeated string path = 1;
+  repeated string client_surfaces = 2;
+}
+
+// GetCliCatalogResponse returns the authorized CLI command catalog entries matching the request.
+message GetCliCatalogResponse {
+  repeated CliCatalogEntry entries = 1;
+}
+
+// SiteService exposes deployment capability discovery metadata and authorized CLI catalog discovery for clients.
 service SiteService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
 
@@ -82,5 +111,17 @@ service SiteService {
   rpc GetSiteMeta(GetSiteMetaRequest) returns (GetSiteMetaResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // GetCliCatalog returns the caller's authorized CLI command catalog for the active tenant.
+  rpc GetCliCatalog(GetCliCatalogRequest) returns (GetCliCatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "iam:tenant:read"
+      skip_session_renewal: true
+    };
   }
 }

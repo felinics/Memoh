@@ -207,3 +207,43 @@ func TestParsePreservesIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentSQLSynonymNormalizesToSessionSQL(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		flags []string
+		want  Request
+	}{
+		{[]string{"--schema"}, Request{Path: SessionSQL, Schema: true}},
+		{[]string{"--query", "SELECT 1"}, Request{Path: SessionSQL, Query: "SELECT 1"}},
+		{[]string{"--file", "q.sql"}, Request{Path: SessionSQL, File: "q.sql"}},
+	} {
+		input := slices.Concat([]string{"agent", "sql"}, tc.flags)
+		before := slices.Clone(input)
+		got, err := Parse(t.Context(), input)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("Parse(%v) = (%+v, %v), want %+v", input, got, err, tc.want)
+		}
+		if got.HasSideEffects() {
+			t.Fatalf("agent sql must remain read-only: %+v", got)
+		}
+		if !slices.Equal(input, before) {
+			t.Fatalf("Parse mutated caller slice: got %v want %v", input, before)
+		}
+	}
+	for _, bad := range [][]string{
+		{"agent", "sql"},
+		{"agent", "sql", "--schema", "--query", "SELECT 1"},
+		{"agent", "sql", "--schema", "--file", "q.sql"},
+		{"agent", "sql", "--query", "SELECT 1", "--file", "q.sql"},
+		{"agent", "sql", "--schema=false"},
+		{"agent", "sql", "--query", "  "},
+		{"agent", "sql", "--unknown"},
+		{"session", "sql"},
+		{"session", "sql", "--schema", "--query", "SELECT 1"},
+	} {
+		if got, err := Parse(t.Context(), bad); !errors.Is(err, errInvalid) || !reflect.DeepEqual(got, Request{}) {
+			t.Fatalf("expected invalid SQL args %v to fail, got (%+v, %v)", bad, got, err)
+		}
+	}
+}

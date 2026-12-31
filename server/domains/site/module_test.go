@@ -6,12 +6,17 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"uuid"
+
+	"connectrpc.com/connect/v2"
 
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
 	"github.com/felinics/memoh/v2/server/domains/site"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 	"github.com/felinics/memoh/v2/server/kernel/telemetry/telemetrytest"
@@ -65,10 +70,14 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	// Mounting onto PLANE_CUSTOMER registrar passes ValidateAllAnnotated with exact 4-axis policy.
 	srv := rpckittest.NewEdgeServer(t, mod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
 	procs := srv.Registrar.Procedures()
-	if len(procs) != 1 {
-		t.Fatalf("mounted procedures = %d, want 1", len(procs))
+	if len(procs) != 2 {
+		t.Fatalf("mounted procedures = %d, want 2", len(procs))
 	}
-	metaProc := procs[0]
+	procsByName := make(map[string]rpckit.ProcedureMeta, len(procs))
+	for _, proc := range procs {
+		procsByName[proc.Procedure] = proc
+	}
+	metaProc := procsByName[sitev1connect.SiteServiceGetSiteMetaProcedure]
 	if sitev1connect.SiteServiceGetSiteMetaProcedure != "/memoh.site.v1.SiteService/GetSiteMeta" {
 		t.Fatalf("SiteServiceGetSiteMetaProcedure = %q, want %q", sitev1connect.SiteServiceGetSiteMetaProcedure, "/memoh.site.v1.SiteService/GetSiteMeta")
 	}
@@ -80,6 +89,20 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 		metaProc.Permission != "" ||
 		!metaProc.Annotated {
 		t.Fatalf("unexpected GetSiteMeta procedure metadata: %+v", metaProc)
+	}
+	catalogProc := procsByName[sitev1connect.SiteServiceGetCliCatalogProcedure]
+	if sitev1connect.SiteServiceGetCliCatalogProcedure != "/memoh.site.v1.SiteService/GetCliCatalog" {
+		t.Fatalf("SiteServiceGetCliCatalogProcedure = %q, want %q", sitev1connect.SiteServiceGetCliCatalogProcedure, "/memoh.site.v1.SiteService/GetCliCatalog")
+	}
+	if catalogProc.Procedure != sitev1connect.SiteServiceGetCliCatalogProcedure ||
+		catalogProc.Plane != commonv1.Plane_PLANE_CUSTOMER ||
+		catalogProc.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_REQUIRED ||
+		catalogProc.Scope != commonv1.AuthScope_AUTH_SCOPE_TENANT ||
+		!catalogProc.AllowMachine ||
+		catalogProc.Permission != authctx.Permission("iam:tenant:read") ||
+		!catalogProc.SkipSessionRenewal ||
+		!catalogProc.Annotated {
+		t.Fatalf("unexpected GetCliCatalog procedure metadata: %+v", catalogProc)
 	}
 
 	// Mounting SiteService (PLANE_CUSTOMER) onto a PLANE_STAFF registrar must fail ValidateAllAnnotated.
@@ -369,5 +392,100 @@ func TestSiteModuleDynamicCaptchaResolverAndDefensiveCloning(t *testing.T) {
 	msg3 := rpckittest.Must(t, resp3, err)
 	if msg3.GetCaptcha() != nil {
 		t.Fatalf("expected nil CaptchaConfig when disabled, got %+v", msg3.GetCaptcha())
+	}
+}
+
+func TestSiteModuleGetCliCatalogAuthUnavailableValidationAndRPC(t *testing.T) {
+	t.Parallel()
+
+	memberAuth := authctxtest.Customer(uuid.NewV7(), uuid.NewV7(), authctx.Permission("iam:tenant:read"))
+
+	// 1. Anonymous caller is rejected by complete mediation on GetCliCatalog.
+	anonMod := site.New(site.DefaultConfig(), site.Dependencies{})
+	t.Cleanup(func() { _ = anonMod.Close() })
+	anonSrv := rpckittest.NewEdgeServer(t, anonMod.RegisterPublic, rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER))
+	anonCli := sitev1connect.NewSiteServiceClient(anonSrv.ConnectClient())
+	if _, err := anonCli.GetCliCatalog(t.Context(), &sitev1.GetCliCatalogRequest{}); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("anonymous GetCliCatalog code = %v (%v), want CodeUnauthenticated", connect.CodeOf(err), err)
+	}
+
+	// 2. Authenticated caller with uninjected provider receives CodeUnavailable (never fabricated static catalog).
+	unavailSrv := rpckittest.NewEdgeServer(
+		t,
+		anonMod.RegisterPublic,
+		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+		rpckittest.WithStaticAuth(memberAuth),
+	)
+	unavailCli := sitev1connect.NewSiteServiceClient(unavailSrv.ConnectClient())
+	if _, err := unavailCli.GetCliCatalog(t.Context(), &sitev1.GetCliCatalogRequest{}); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("uninjected GetCliCatalog code = %v (%v), want CodeUnavailable", connect.CodeOf(err), err)
+	}
+
+	// 3. Invalid request fails with CodeInvalidArgument before hitting provider.
+	var gotReq sitepub.CliCatalogRequest
+	mod := site.New(site.DefaultConfig(), site.Dependencies{
+		CliCatalog: func(_ context.Context, req sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error) {
+			gotReq = req
+			return sitepub.CliCatalogResponse{
+				Entries: []sitepub.CliCatalogEntry{
+					{
+						Path:    []string{"agent", "read"},
+						Group:   "agent",
+						Kind:    sitepub.CliCommandKindLeaf,
+						Summary: "Read agent history",
+						Forms:   []string{"memoh agent read [--agent UUID]"},
+						Detail:  "Read persisted events for an agent.",
+					},
+					{
+						Path:    []string{"github"},
+						Group:   "mcp",
+						Kind:    sitepub.CliCommandKindMCPServer,
+						Summary: "GitHub MCP server",
+						Forms:   []string{"memoh github <tool>"},
+					},
+					{
+						Path:    []string{"github", "list_issues"},
+						Group:   "github",
+						Kind:    sitepub.CliCommandKindMCPTool,
+						Summary: "List repository issues",
+						Forms:   []string{"memoh github list_issues --args JSON"},
+						Detail:  "Input schema: {\"type\":\"object\"}",
+					},
+				},
+			}, nil
+		},
+	})
+	t.Cleanup(func() { _ = mod.Close() })
+
+	srv := rpckittest.NewEdgeServer(
+		t,
+		mod.RegisterPublic,
+		rpckittest.WithPlane(commonv1.Plane_PLANE_CUSTOMER),
+		rpckittest.WithStaticAuth(memberAuth),
+	)
+	cli := sitev1connect.NewSiteServiceClient(srv.ConnectClient())
+
+	if _, err := cli.GetCliCatalog(t.Context(), &sitev1.GetCliCatalogRequest{
+		Path: []string{"bad segment"},
+	}); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("invalid path GetCliCatalog code = %v (%v), want CodeInvalidArgument", connect.CodeOf(err), err)
+	}
+
+	// 4. Valid call forwards request and maps all CliCommandKind variants to proto entries.
+	resp, err := cli.GetCliCatalog(t.Context(), &sitev1.GetCliCatalogRequest{
+		Path:           []string{"agent"},
+		ClientSurfaces: []string{"daemon", "profile", "daemon"},
+	})
+	msg := rpckittest.Must(t, resp, err)
+	if !slices.Equal(gotReq.Path, []string{"agent"}) || !slices.Equal(gotReq.ClientSurfaces, []string{"daemon", "profile"}) {
+		t.Fatalf("unexpected forwarded CliCatalogRequest: %+v", gotReq)
+	}
+	if len(msg.GetEntries()) != 3 ||
+		msg.GetEntries()[0].GetKind() != sitev1.CliCommandKind_CLI_COMMAND_KIND_LEAF ||
+		msg.GetEntries()[1].GetKind() != sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_SERVER ||
+		msg.GetEntries()[2].GetKind() != sitev1.CliCommandKind_CLI_COMMAND_KIND_MCP_TOOL ||
+		!slices.Equal(msg.GetEntries()[0].GetForms(), []string{"memoh agent read [--agent UUID]"}) ||
+		msg.GetEntries()[2].GetDetail() != `Input schema: {"type":"object"}` {
+		t.Fatalf("unexpected GetCliCatalogResponse entries: %+v", msg.GetEntries())
 	}
 }
