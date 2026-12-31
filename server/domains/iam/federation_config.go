@@ -53,6 +53,7 @@ type CustomerOIDCConfig struct {
 	Scopes                  []string      `json:"scopes,omitzero" doc:"Optional OAuth2/OIDC scopes requested during login (defaults to openid, email, profile)"`
 	AllowedAuthorizeOrigins []string      `json:"allowed_authorize_origins,omitzero" doc:"Optional extra allowed authorization endpoint origins beyond the issuer origin"`
 	AllowedSigningAlgs      []string      `json:"allowed_signing_algs,omitzero" doc:"Allowed customer OIDC ID token JWS signing algorithms (defaults to RS384, RS512, PS384, PS512, ES384, ES512, RS256; excludes ES256 and EdDSA by default)"`
+	SkipLocalMFA            bool          `json:"skip_local_mfa,omitzero" doc:"Whether to skip local sign-in MFA for accounts already linked to this generic OIDC provider, trusting upstream authentication even when only a password was used (requires oidc.enabled; default false)"`
 }
 
 // GitHubOAuthConfig configures GitHub's OAuth endpoints and API.
@@ -199,6 +200,9 @@ func (c Config) validateOAuthProviders(opts ValidateOptions) error {
 	g, gh, a, co := c.OAuth.Google, c.OAuth.GitHub, c.OAuth.Apple, c.OAuth.OIDC
 	if g.OneTapEnabled && !g.Enabled {
 		return errors.New("iam: oauth.google.one_tap_enabled requires oauth.google.enabled")
+	}
+	if co.SkipLocalMFA && !co.Enabled {
+		return errors.New("iam: oauth.oidc.skip_local_mfa requires oauth.oidc.enabled")
 	}
 	providers := []struct {
 		enabled                  bool

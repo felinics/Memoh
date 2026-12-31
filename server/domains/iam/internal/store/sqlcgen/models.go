@@ -142,6 +142,7 @@ type IamUser struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	AvatarObjectKey      string
+	RequireLoginMfa      bool
 }
 
 type IamUserPassword struct {

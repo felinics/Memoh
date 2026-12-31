@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json/v2"
 	"errors"
 	"image/color"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -21,6 +24,7 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 )
 
@@ -667,4 +671,282 @@ func TestFederationDeviceFlowDefaultPATTTLAndCustomPollRateLimitWindowPG(t *test
 	if !foundPollIP || !foundPollCode || !foundGeneral {
 		t.Fatalf("expected poll IP/code and general rate limit keys, got %+v", limiter.windows)
 	}
+}
+
+func TestFederationOIDCLoginMFADelegationPG(t *testing.T) {
+	t.Parallel()
+
+	newProvider := func(name, issuer, sub string) *iamtest.StubIdentityProvider {
+		return &iamtest.StubIdentityProvider{
+			ProviderName: name,
+			AuthEmail:    true,
+			AutoLink:     true,
+			ExchangeIdentity: iamspi.ExternalAuthIdentity{
+				Issuer: issuer, Subject: sub,
+				Email: "alice@example.com", EmailVerified: true, AuthoritativeEmail: true,
+			},
+		}
+	}
+
+	signInWith := func(t *testing.T, h *iamServiceHarness, providerName string) public.OAuthLogin {
+		t.Helper()
+		start, err := h.fedSvc.StartOAuth(t.Context(), providerName, "/", "", "", "en-US", "198.51.100.1", "en-US")
+		okResult(t, err)
+		_, state, _ := strings.Cut(start.AuthorizeURL, "state=")
+		state, _, _ = strings.Cut(state, "&")
+		out, consumed, err := h.fedSvc.FinishOAuth(t.Context(), public.OAuthCallbackInput{
+			Provider: providerName, State: state, Code: "auth-code",
+			BrowserBinding: start.BrowserBinding, ClientIP: "198.51.100.1", UserAgent: "OIDCBrowser/1.0",
+		})
+		if err != nil || !consumed {
+			t.Fatalf("FinishOAuth(%s) = (%+v, consumed=%v, err=%v)", providerName, out, consumed, err)
+		}
+		return out
+	}
+
+	sessionEventMeta := func(t *testing.T, h *iamServiceHarness, sessionID uuid.UUID) (*uuid.UUID, map[string]any) {
+		t.Helper()
+		var (
+			actorID *uuid.UUID
+			rawMeta []byte
+		)
+		okResult(t, h.observer.QueryRow(t.Context(), `
+			SELECT actor_id, metadata
+			FROM public.iam_auth_security_events
+			WHERE action = $1 AND target_id = $2
+			ORDER BY occurred_at DESC, id DESC
+			LIMIT 1`,
+			shared.AuditSessionAuthenticated, public.FormatSessionID(sessionID),
+		).Scan(&actorID, &rawMeta))
+		var meta map[string]any
+		okResult(t, json.Unmarshal(rawMeta, &meta))
+		return actorID, meta
+	}
+
+	for _, tc := range []struct {
+		name               string
+		delegate           string
+		provider           string
+		strongFactor       string // "", "totp", "passkey"
+		disableLoginMFA    bool
+		linked             bool
+		wantOutcome        public.AuthOutcome
+		wantStepUpWindow   bool
+		wantDelegatedAudit bool
+	}{
+		{
+			name:         "first_link_with_totp_still_requires_mfa",
+			delegate:     "oidc",
+			provider:     "oidc",
+			strongFactor: "totp",
+			linked:       false,
+			wantOutcome:  public.AuthOutcomeMFARequired,
+		},
+		{
+			name:            "first_link_with_passkey_and_login_mfa_disabled_oidc_still_requires_mfa",
+			delegate:        "oidc",
+			provider:        "oidc",
+			strongFactor:    "passkey",
+			disableLoginMFA: true,
+			linked:          false,
+			wantOutcome:     public.AuthOutcomeMFARequired,
+		},
+		{
+			name:            "first_link_with_passkey_and_login_mfa_disabled_google_still_requires_mfa",
+			delegate:        "oidc",
+			provider:        "google",
+			strongFactor:    "passkey",
+			disableLoginMFA: true,
+			linked:          false,
+			wantOutcome:     public.AuthOutcomeMFARequired,
+		},
+		{
+			name:         "other_provider_does_not_inherit_delegation",
+			delegate:     "oidc",
+			provider:     "google",
+			strongFactor: "totp",
+			linked:       true,
+			wantOutcome:  public.AuthOutcomeMFARequired,
+		},
+		{
+			name:         "disabled_delegation_enforces_local_mfa",
+			delegate:     "",
+			provider:     "oidc",
+			strongFactor: "totp",
+			linked:       true,
+			wantOutcome:  public.AuthOutcomeMFARequired,
+		},
+		{
+			name:               "delegated_oidc_with_totp_issues_aal1_without_step_up",
+			delegate:           "oidc",
+			provider:           "oidc",
+			strongFactor:       "totp",
+			linked:             true,
+			wantOutcome:        public.AuthOutcomeAuthenticated,
+			wantStepUpWindow:   false,
+			wantDelegatedAudit: true,
+		},
+		{
+			name:               "delegated_oidc_with_passkey_issues_aal1_without_step_up",
+			delegate:           "oidc",
+			provider:           "oidc",
+			strongFactor:       "passkey",
+			linked:             true,
+			wantOutcome:        public.AuthOutcomeAuthenticated,
+			wantStepUpWindow:   false,
+			wantDelegatedAudit: true,
+		},
+		{
+			name:               "passkey_login_mfa_disabled_linked_google_issues_aal1_without_step_up_or_delegation",
+			delegate:           "",
+			provider:           "google",
+			strongFactor:       "passkey",
+			disableLoginMFA:    true,
+			linked:             true,
+			wantOutcome:        public.AuthOutcomeAuthenticated,
+			wantStepUpWindow:   false,
+			wantDelegatedAudit: false,
+		},
+		{
+			name:               "passkey_login_mfa_disabled_linked_oidc_issues_aal1_without_step_up_or_delegation_audit",
+			delegate:           "oidc",
+			provider:           "oidc",
+			strongFactor:       "passkey",
+			disableLoginMFA:    true,
+			linked:             true,
+			wantOutcome:        public.AuthOutcomeAuthenticated,
+			wantStepUpWindow:   false,
+			wantDelegatedAudit: false,
+		},
+		{
+			name:               "delegated_oidc_without_strong_factor_keeps_initial_step_up",
+			delegate:           "oidc",
+			provider:           "oidc",
+			strongFactor:       "",
+			linked:             true,
+			wantOutcome:        public.AuthOutcomeAuthenticated,
+			wantStepUpWindow:   true,
+			wantDelegatedAudit: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := []harnessOption{
+				withProviders(
+					newProvider("oidc", "https://idp.example.com", "oidc-sub-1"),
+					newProvider("google", "https://accounts.google.com", "google-sub-1"),
+				),
+				withFedSettings(func(s *shared.FederationSettings) { s.LoginMFADelegate = tc.delegate }),
+			}
+			if tc.strongFactor == "passkey" {
+				opts = append(opts,
+					withWebAuthn(nil),
+					withSettings(func(s *shared.CustomerSettings) { s.WebAuthnEnabled = true }),
+				)
+			}
+			h := newIAMServiceHarness(t, opts...)
+			now := h.currentNow()
+			user := h.seedUser()
+			switch tc.strongFactor {
+			case "totp":
+				h.seedTOTP(user.ID, []byte("totp-ct"), &now)
+			case "passkey":
+				h.seedPasskey(domain.Passkey{UserID: user.ID})
+			}
+			if tc.disableLoginMFA {
+				okResult(t, h.appPool.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
+					return h.store.SetUserRequireLoginMFA(txCtx, tx, user.ID, false, now)
+				}))
+			}
+			if tc.linked {
+				sub := "oidc-sub-1"
+				if tc.provider == "google" {
+					sub = "google-sub-1"
+				}
+				h.seedOAuthIdentity(store.OAuthIdentity{
+					UserID: user.ID, Provider: tc.provider, Subject: sub,
+					ProviderEmail: user.EmailNormalized, EmailVerified: true,
+				})
+			}
+
+			out := signInWith(t, h, tc.provider)
+			if out.Outcome != tc.wantOutcome {
+				t.Fatalf("outcome = %q, want %q (out=%+v)", out.Outcome, tc.wantOutcome, out)
+			}
+			if tc.wantOutcome == public.AuthOutcomeMFARequired {
+				if out.MFATicket == "" {
+					t.Fatalf("expected non-empty MFATicket, got %+v", out)
+				}
+				if !tc.linked && len(h.oauthIdentities()) != 0 {
+					t.Fatalf("first auto-link must defer persistence before MFA, got %d links", len(h.oauthIdentities()))
+				}
+				return
+			}
+
+			if out.Session.AAL != shared.AAL1 || (out.Session.StepUpVerifiedAt != nil) != tc.wantStepUpWindow {
+				t.Fatalf("session = {AAL:%q StepUpVerifiedAt:%v}, want AAL1 and hasStepUp=%v",
+					out.Session.AAL, out.Session.StepUpVerifiedAt, tc.wantStepUpWindow)
+			}
+			_, linkErr := h.fedSvc.BeginOAuthLink(t.Context(), public.SessionActor{UserID: user.ID, SessionID: out.Session.ID}, "google", "/")
+			if tc.wantStepUpWindow {
+				okResult(t, linkErr)
+			} else {
+				_ = apperrtest.RequireCode(t, linkErr, public.CodeStepUpRequired)
+			}
+
+			actorID, meta := sessionEventMeta(t, h, out.Session.ID)
+			if actorID == nil || *actorID != user.ID.UUID() {
+				t.Fatalf("session audit actor_id = %v, want %s", actorID, user.ID.UUID())
+			}
+			if tc.wantDelegatedAudit {
+				if len(meta) != 2 || meta["login_mfa_delegated"] != true || meta["provider"] != "oidc" {
+					t.Fatalf("delegated session audit metadata = %+v, want {login_mfa_delegated:true provider:oidc}", meta)
+				}
+			} else if len(meta) != 0 {
+				t.Fatalf("non-delegated session audit metadata = %+v, want empty", meta)
+			}
+		})
+	}
+
+	t.Run("google_one_tap_unaffected_by_oidc_delegation", func(t *testing.T) {
+		t.Parallel()
+
+		now := iamtest.DefaultNow()
+		googleProv := &stubOneTapPGProvider{
+			ProviderName: "google",
+			AuthEmail:    true,
+			AutoLink:     true,
+			clientID:     "google-web-client.apps.googleusercontent.com",
+			verifyIdentity: iamspi.ExternalAuthIdentity{
+				Issuer: "https://accounts.google.com", Subject: "google-onetap-sub-1",
+				Email: "alice@example.com", EmailVerified: true, AuthoritativeEmail: true,
+				TokenID: "jti-onetap-delegate-check", TokenExpiry: now.Add(time.Hour),
+			},
+		}
+		h := newIAMServiceHarness(t,
+			withNow(now),
+			withProviders(googleProv),
+			withGoogleIDTokenVerifier(googleProv),
+			withFedSettings(func(s *shared.FederationSettings) {
+				s.GoogleOneTapEnabled = true
+				s.LoginMFADelegate = "oidc"
+			}),
+		)
+		user := h.seedUser()
+		h.seedTOTP(user.ID, []byte("totp-ct"), &now)
+		h.seedOAuthIdentity(store.OAuthIdentity{
+			UserID: user.ID, Provider: "google", Subject: "google-onetap-sub-1",
+			ProviderEmail: user.EmailNormalized, EmailVerified: true,
+		})
+
+		cfg, err := h.fedSvc.BeginGoogleOneTap(t.Context(), "", "198.51.100.9")
+		okResult(t, err)
+		res, err := h.fedSvc.CompleteGoogleOneTap(t.Context(), public.CompleteGoogleOneTapInput{
+			Credential: "valid-google-id-token", BrowserBinding: cfg.BrowserBinding, ClientIP: "198.51.100.9",
+		}, "en-US")
+		if err != nil || res.Outcome != public.AuthOutcomeMFARequired || res.MFATicket == "" {
+			t.Fatalf("One Tap with OIDC delegation = (%+v, %v), want MFA_REQUIRED", res, err)
+		}
+	})
 }

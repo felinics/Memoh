@@ -982,7 +982,7 @@ describe('AppShellFrame shell skeleton, composition slots, and lifecycle hooks',
       await waitFor(() => {
         expect(createMock).toHaveBeenCalledWith(expect.objectContaining({ mediation: 'conditional' }));
         expect(mocks.finishPasskeyRegistration).toHaveBeenCalledWith(
-          expect.objectContaining({ challengeId: 'chl_shell_cc_1', nickname: '' }),
+          expect.objectContaining({ challengeId: 'chl_shell_cc_1', nickname: '', requireLoginMfa: false }),
         );
       });
 

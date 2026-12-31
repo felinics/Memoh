@@ -820,6 +820,7 @@ type FinishPasskeyRegistrationRequest struct {
 	ChallengeId                    string                 `protobuf:"bytes,1,opt,name=challenge_id,json=challengeId,proto3" json:"challenge_id,omitempty"`
 	Nickname                       string                 `protobuf:"bytes,2,opt,name=nickname,proto3" json:"nickname,omitempty"`
 	CredentialCreationResponseJson string                 `protobuf:"bytes,3,opt,name=credential_creation_response_json,json=credentialCreationResponseJson,proto3" json:"credential_creation_response_json,omitempty"`
+	RequireLoginMfa                *bool                  `protobuf:"varint,4,opt,name=require_login_mfa,json=requireLoginMfa,proto3,oneof" json:"require_login_mfa,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -873,6 +874,13 @@ func (x *FinishPasskeyRegistrationRequest) GetCredentialCreationResponseJson() s
 		return x.CredentialCreationResponseJson
 	}
 	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetRequireLoginMfa() bool {
+	if x != nil && x.RequireLoginMfa != nil {
+		return *x.RequireLoginMfa
+	}
+	return false
 }
 
 type FinishPasskeyRegistrationResponse struct {
@@ -1233,6 +1241,8 @@ type GetMFAStatusResponse struct {
 	PasskeyCount           int32                  `protobuf:"varint,2,opt,name=passkey_count,json=passkeyCount,proto3" json:"passkey_count,omitempty"`
 	RecoveryCodesRemaining int32                  `protobuf:"varint,3,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
 	HasPassword            bool                   `protobuf:"varint,4,opt,name=has_password,json=hasPassword,proto3" json:"has_password,omitempty"`
+	LoginMfaEnabled        *bool                  `protobuf:"varint,5,opt,name=login_mfa_enabled,json=loginMfaEnabled,proto3,oneof" json:"login_mfa_enabled,omitempty"`
+	LoginRecoveryExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=login_recovery_expires_at,json=loginRecoveryExpiresAt,proto3" json:"login_recovery_expires_at,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1295,6 +1305,196 @@ func (x *GetMFAStatusResponse) GetHasPassword() bool {
 	return false
 }
 
+func (x *GetMFAStatusResponse) GetLoginMfaEnabled() bool {
+	if x != nil && x.LoginMfaEnabled != nil {
+		return *x.LoginMfaEnabled
+	}
+	return false
+}
+
+func (x *GetMFAStatusResponse) GetLoginRecoveryExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LoginRecoveryExpiresAt
+	}
+	return nil
+}
+
+type SetLoginMFARequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Enabled       *bool                  `protobuf:"varint,1,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetLoginMFARequest) Reset() {
+	*x = SetLoginMFARequest{}
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetLoginMFARequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetLoginMFARequest) ProtoMessage() {}
+
+func (x *SetLoginMFARequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetLoginMFARequest.ProtoReflect.Descriptor instead.
+func (*SetLoginMFARequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *SetLoginMFARequest) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
+}
+
+type SetLoginMFAResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RecoveryCodes []string               `protobuf:"bytes,1,rep,name=recovery_codes,json=recoveryCodes,proto3" json:"recovery_codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetLoginMFAResponse) Reset() {
+	*x = SetLoginMFAResponse{}
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetLoginMFAResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetLoginMFAResponse) ProtoMessage() {}
+
+func (x *SetLoginMFAResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetLoginMFAResponse.ProtoReflect.Descriptor instead.
+func (*SetLoginMFAResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *SetLoginMFAResponse) GetRecoveryCodes() []string {
+	if x != nil {
+		return x.RecoveryCodes
+	}
+	return nil
+}
+
+type CompleteLoginMFAWithRecoveryCodeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RecoveryCode  string                 `protobuf:"bytes,1,opt,name=recovery_code,json=recoveryCode,proto3" json:"recovery_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeRequest) Reset() {
+	*x = CompleteLoginMFAWithRecoveryCodeRequest{}
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteLoginMFAWithRecoveryCodeRequest) ProtoMessage() {}
+
+func (x *CompleteLoginMFAWithRecoveryCodeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteLoginMFAWithRecoveryCodeRequest.ProtoReflect.Descriptor instead.
+func (*CompleteLoginMFAWithRecoveryCodeRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeRequest) GetRecoveryCode() string {
+	if x != nil {
+		return x.RecoveryCode
+	}
+	return ""
+}
+
+type CompleteLoginMFAWithRecoveryCodeResponse struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	RecoveryCodesRemaining int32                  `protobuf:"varint,1,opt,name=recovery_codes_remaining,json=recoveryCodesRemaining,proto3" json:"recovery_codes_remaining,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeResponse) Reset() {
+	*x = CompleteLoginMFAWithRecoveryCodeResponse{}
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteLoginMFAWithRecoveryCodeResponse) ProtoMessage() {}
+
+func (x *CompleteLoginMFAWithRecoveryCodeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteLoginMFAWithRecoveryCodeResponse.ProtoReflect.Descriptor instead.
+func (*CompleteLoginMFAWithRecoveryCodeResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *CompleteLoginMFAWithRecoveryCodeResponse) GetRecoveryCodesRemaining() int32 {
+	if x != nil {
+		return x.RecoveryCodesRemaining
+	}
+	return 0
+}
+
 type BeginTOTPEnrollmentRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1303,7 +1503,7 @@ type BeginTOTPEnrollmentRequest struct {
 
 func (x *BeginTOTPEnrollmentRequest) Reset() {
 	*x = BeginTOTPEnrollmentRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[28]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1315,7 +1515,7 @@ func (x *BeginTOTPEnrollmentRequest) String() string {
 func (*BeginTOTPEnrollmentRequest) ProtoMessage() {}
 
 func (x *BeginTOTPEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[28]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1328,7 +1528,7 @@ func (x *BeginTOTPEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginTOTPEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*BeginTOTPEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{28}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{32}
 }
 
 type BeginTOTPEnrollmentResponse struct {
@@ -1341,7 +1541,7 @@ type BeginTOTPEnrollmentResponse struct {
 
 func (x *BeginTOTPEnrollmentResponse) Reset() {
 	*x = BeginTOTPEnrollmentResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[29]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1353,7 +1553,7 @@ func (x *BeginTOTPEnrollmentResponse) String() string {
 func (*BeginTOTPEnrollmentResponse) ProtoMessage() {}
 
 func (x *BeginTOTPEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[29]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1366,7 +1566,7 @@ func (x *BeginTOTPEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginTOTPEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*BeginTOTPEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{29}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *BeginTOTPEnrollmentResponse) GetSecretBase32() string {
@@ -1392,7 +1592,7 @@ type ConfirmTOTPEnrollmentRequest struct {
 
 func (x *ConfirmTOTPEnrollmentRequest) Reset() {
 	*x = ConfirmTOTPEnrollmentRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[30]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1404,7 +1604,7 @@ func (x *ConfirmTOTPEnrollmentRequest) String() string {
 func (*ConfirmTOTPEnrollmentRequest) ProtoMessage() {}
 
 func (x *ConfirmTOTPEnrollmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[30]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1417,7 +1617,7 @@ func (x *ConfirmTOTPEnrollmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmTOTPEnrollmentRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmTOTPEnrollmentRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{30}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ConfirmTOTPEnrollmentRequest) GetCode() string {
@@ -1436,7 +1636,7 @@ type ConfirmTOTPEnrollmentResponse struct {
 
 func (x *ConfirmTOTPEnrollmentResponse) Reset() {
 	*x = ConfirmTOTPEnrollmentResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[31]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1448,7 +1648,7 @@ func (x *ConfirmTOTPEnrollmentResponse) String() string {
 func (*ConfirmTOTPEnrollmentResponse) ProtoMessage() {}
 
 func (x *ConfirmTOTPEnrollmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[31]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1461,7 +1661,7 @@ func (x *ConfirmTOTPEnrollmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmTOTPEnrollmentResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmTOTPEnrollmentResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{31}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ConfirmTOTPEnrollmentResponse) GetRecoveryCodes() []string {
@@ -1479,7 +1679,7 @@ type DisableTOTPRequest struct {
 
 func (x *DisableTOTPRequest) Reset() {
 	*x = DisableTOTPRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[32]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1491,7 +1691,7 @@ func (x *DisableTOTPRequest) String() string {
 func (*DisableTOTPRequest) ProtoMessage() {}
 
 func (x *DisableTOTPRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[32]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1504,7 +1704,7 @@ func (x *DisableTOTPRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableTOTPRequest.ProtoReflect.Descriptor instead.
 func (*DisableTOTPRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{32}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{36}
 }
 
 type DisableTOTPResponse struct {
@@ -1515,7 +1715,7 @@ type DisableTOTPResponse struct {
 
 func (x *DisableTOTPResponse) Reset() {
 	*x = DisableTOTPResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[33]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1727,7 @@ func (x *DisableTOTPResponse) String() string {
 func (*DisableTOTPResponse) ProtoMessage() {}
 
 func (x *DisableTOTPResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[33]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1740,7 @@ func (x *DisableTOTPResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableTOTPResponse.ProtoReflect.Descriptor instead.
 func (*DisableTOTPResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{33}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{37}
 }
 
 type RegenerateRecoveryCodesRequest struct {
@@ -1551,7 +1751,7 @@ type RegenerateRecoveryCodesRequest struct {
 
 func (x *RegenerateRecoveryCodesRequest) Reset() {
 	*x = RegenerateRecoveryCodesRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[34]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1563,7 +1763,7 @@ func (x *RegenerateRecoveryCodesRequest) String() string {
 func (*RegenerateRecoveryCodesRequest) ProtoMessage() {}
 
 func (x *RegenerateRecoveryCodesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[34]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1576,7 +1776,7 @@ func (x *RegenerateRecoveryCodesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegenerateRecoveryCodesRequest.ProtoReflect.Descriptor instead.
 func (*RegenerateRecoveryCodesRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{34}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{38}
 }
 
 type RegenerateRecoveryCodesResponse struct {
@@ -1588,7 +1788,7 @@ type RegenerateRecoveryCodesResponse struct {
 
 func (x *RegenerateRecoveryCodesResponse) Reset() {
 	*x = RegenerateRecoveryCodesResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[35]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1600,7 +1800,7 @@ func (x *RegenerateRecoveryCodesResponse) String() string {
 func (*RegenerateRecoveryCodesResponse) ProtoMessage() {}
 
 func (x *RegenerateRecoveryCodesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[35]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1613,7 +1813,7 @@ func (x *RegenerateRecoveryCodesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegenerateRecoveryCodesResponse.ProtoReflect.Descriptor instead.
 func (*RegenerateRecoveryCodesResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{35}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *RegenerateRecoveryCodesResponse) GetRecoveryCodes() []string {
@@ -1632,7 +1832,7 @@ type BeginStepUpRequest struct {
 
 func (x *BeginStepUpRequest) Reset() {
 	*x = BeginStepUpRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[36]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1644,7 +1844,7 @@ func (x *BeginStepUpRequest) String() string {
 func (*BeginStepUpRequest) ProtoMessage() {}
 
 func (x *BeginStepUpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[36]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1657,7 +1857,7 @@ func (x *BeginStepUpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginStepUpRequest.ProtoReflect.Descriptor instead.
 func (*BeginStepUpRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{36}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *BeginStepUpRequest) GetPreferredMethod() string {
@@ -1678,7 +1878,7 @@ type BeginStepUpResponse struct {
 
 func (x *BeginStepUpResponse) Reset() {
 	*x = BeginStepUpResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[37]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1690,7 +1890,7 @@ func (x *BeginStepUpResponse) String() string {
 func (*BeginStepUpResponse) ProtoMessage() {}
 
 func (x *BeginStepUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[37]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1703,7 +1903,7 @@ func (x *BeginStepUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginStepUpResponse.ProtoReflect.Descriptor instead.
 func (*BeginStepUpResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{37}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BeginStepUpResponse) GetMethods() []string {
@@ -1739,7 +1939,7 @@ type VerifyStepUpRequest struct {
 
 func (x *VerifyStepUpRequest) Reset() {
 	*x = VerifyStepUpRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[38]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1751,7 +1951,7 @@ func (x *VerifyStepUpRequest) String() string {
 func (*VerifyStepUpRequest) ProtoMessage() {}
 
 func (x *VerifyStepUpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[38]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1764,7 +1964,7 @@ func (x *VerifyStepUpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyStepUpRequest.ProtoReflect.Descriptor instead.
 func (*VerifyStepUpRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{38}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *VerifyStepUpRequest) GetChallengeId() string {
@@ -1803,7 +2003,7 @@ type VerifyStepUpResponse struct {
 
 func (x *VerifyStepUpResponse) Reset() {
 	*x = VerifyStepUpResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[39]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1815,7 +2015,7 @@ func (x *VerifyStepUpResponse) String() string {
 func (*VerifyStepUpResponse) ProtoMessage() {}
 
 func (x *VerifyStepUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[39]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1828,7 +2028,7 @@ func (x *VerifyStepUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyStepUpResponse.ProtoReflect.Descriptor instead.
 func (*VerifyStepUpResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{39}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{43}
 }
 
 type ChangePasswordRequest struct {
@@ -1842,7 +2042,7 @@ type ChangePasswordRequest struct {
 
 func (x *ChangePasswordRequest) Reset() {
 	*x = ChangePasswordRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[40]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1854,7 +2054,7 @@ func (x *ChangePasswordRequest) String() string {
 func (*ChangePasswordRequest) ProtoMessage() {}
 
 func (x *ChangePasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[40]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1867,7 +2067,7 @@ func (x *ChangePasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePasswordRequest.ProtoReflect.Descriptor instead.
 func (*ChangePasswordRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{40}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ChangePasswordRequest) GetCurrentPassword() string {
@@ -1899,7 +2099,7 @@ type ChangePasswordResponse struct {
 
 func (x *ChangePasswordResponse) Reset() {
 	*x = ChangePasswordResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[41]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1911,7 +2111,7 @@ func (x *ChangePasswordResponse) String() string {
 func (*ChangePasswordResponse) ProtoMessage() {}
 
 func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[41]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1924,7 +2124,7 @@ func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePasswordResponse.ProtoReflect.Descriptor instead.
 func (*ChangePasswordResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{41}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{45}
 }
 
 type BeginPasskeyStepUpRequest struct {
@@ -1935,7 +2135,7 @@ type BeginPasskeyStepUpRequest struct {
 
 func (x *BeginPasskeyStepUpRequest) Reset() {
 	*x = BeginPasskeyStepUpRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[42]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1947,7 +2147,7 @@ func (x *BeginPasskeyStepUpRequest) String() string {
 func (*BeginPasskeyStepUpRequest) ProtoMessage() {}
 
 func (x *BeginPasskeyStepUpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[42]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1960,7 +2160,7 @@ func (x *BeginPasskeyStepUpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyStepUpRequest.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyStepUpRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{42}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{46}
 }
 
 type BeginPasskeyStepUpResponse struct {
@@ -1973,7 +2173,7 @@ type BeginPasskeyStepUpResponse struct {
 
 func (x *BeginPasskeyStepUpResponse) Reset() {
 	*x = BeginPasskeyStepUpResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[43]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1985,7 +2185,7 @@ func (x *BeginPasskeyStepUpResponse) String() string {
 func (*BeginPasskeyStepUpResponse) ProtoMessage() {}
 
 func (x *BeginPasskeyStepUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[43]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1998,7 +2198,7 @@ func (x *BeginPasskeyStepUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPasskeyStepUpResponse.ProtoReflect.Descriptor instead.
 func (*BeginPasskeyStepUpResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{43}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *BeginPasskeyStepUpResponse) GetChallengeId() string {
@@ -2025,7 +2225,7 @@ type FinishPasskeyStepUpRequest struct {
 
 func (x *FinishPasskeyStepUpRequest) Reset() {
 	*x = FinishPasskeyStepUpRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[44]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2037,7 +2237,7 @@ func (x *FinishPasskeyStepUpRequest) String() string {
 func (*FinishPasskeyStepUpRequest) ProtoMessage() {}
 
 func (x *FinishPasskeyStepUpRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[44]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2050,7 +2250,7 @@ func (x *FinishPasskeyStepUpRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishPasskeyStepUpRequest.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyStepUpRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{44}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FinishPasskeyStepUpRequest) GetChallengeId() string {
@@ -2075,7 +2275,7 @@ type FinishPasskeyStepUpResponse struct {
 
 func (x *FinishPasskeyStepUpResponse) Reset() {
 	*x = FinishPasskeyStepUpResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[45]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2087,7 +2287,7 @@ func (x *FinishPasskeyStepUpResponse) String() string {
 func (*FinishPasskeyStepUpResponse) ProtoMessage() {}
 
 func (x *FinishPasskeyStepUpResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[45]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2100,7 +2300,7 @@ func (x *FinishPasskeyStepUpResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishPasskeyStepUpResponse.ProtoReflect.Descriptor instead.
 func (*FinishPasskeyStepUpResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{45}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{49}
 }
 
 type BeginOAuthLinkRequest struct {
@@ -2113,7 +2313,7 @@ type BeginOAuthLinkRequest struct {
 
 func (x *BeginOAuthLinkRequest) Reset() {
 	*x = BeginOAuthLinkRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[46]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2125,7 +2325,7 @@ func (x *BeginOAuthLinkRequest) String() string {
 func (*BeginOAuthLinkRequest) ProtoMessage() {}
 
 func (x *BeginOAuthLinkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[46]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2138,7 +2338,7 @@ func (x *BeginOAuthLinkRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginOAuthLinkRequest.ProtoReflect.Descriptor instead.
 func (*BeginOAuthLinkRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{46}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *BeginOAuthLinkRequest) GetProvider() string {
@@ -2164,7 +2364,7 @@ type BeginOAuthLinkResponse struct {
 
 func (x *BeginOAuthLinkResponse) Reset() {
 	*x = BeginOAuthLinkResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[47]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2176,7 +2376,7 @@ func (x *BeginOAuthLinkResponse) String() string {
 func (*BeginOAuthLinkResponse) ProtoMessage() {}
 
 func (x *BeginOAuthLinkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[47]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2189,7 +2389,7 @@ func (x *BeginOAuthLinkResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginOAuthLinkResponse.ProtoReflect.Descriptor instead.
 func (*BeginOAuthLinkResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{47}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *BeginOAuthLinkResponse) GetAuthorizeUrl() string {
@@ -2207,7 +2407,7 @@ type ListOAuthIdentitiesRequest struct {
 
 func (x *ListOAuthIdentitiesRequest) Reset() {
 	*x = ListOAuthIdentitiesRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[48]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2219,7 +2419,7 @@ func (x *ListOAuthIdentitiesRequest) String() string {
 func (*ListOAuthIdentitiesRequest) ProtoMessage() {}
 
 func (x *ListOAuthIdentitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[48]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2232,7 +2432,7 @@ func (x *ListOAuthIdentitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOAuthIdentitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListOAuthIdentitiesRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{48}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{52}
 }
 
 type ListOAuthIdentitiesResponse struct {
@@ -2244,7 +2444,7 @@ type ListOAuthIdentitiesResponse struct {
 
 func (x *ListOAuthIdentitiesResponse) Reset() {
 	*x = ListOAuthIdentitiesResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[49]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2256,7 +2456,7 @@ func (x *ListOAuthIdentitiesResponse) String() string {
 func (*ListOAuthIdentitiesResponse) ProtoMessage() {}
 
 func (x *ListOAuthIdentitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[49]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2269,7 +2469,7 @@ func (x *ListOAuthIdentitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOAuthIdentitiesResponse.ProtoReflect.Descriptor instead.
 func (*ListOAuthIdentitiesResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{49}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListOAuthIdentitiesResponse) GetItems() []*OAuthIdentity {
@@ -2288,7 +2488,7 @@ type UnlinkOAuthIdentityRequest struct {
 
 func (x *UnlinkOAuthIdentityRequest) Reset() {
 	*x = UnlinkOAuthIdentityRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[50]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2300,7 +2500,7 @@ func (x *UnlinkOAuthIdentityRequest) String() string {
 func (*UnlinkOAuthIdentityRequest) ProtoMessage() {}
 
 func (x *UnlinkOAuthIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[50]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2313,7 +2513,7 @@ func (x *UnlinkOAuthIdentityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkOAuthIdentityRequest.ProtoReflect.Descriptor instead.
 func (*UnlinkOAuthIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{50}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *UnlinkOAuthIdentityRequest) GetProvider() string {
@@ -2331,7 +2531,7 @@ type UnlinkOAuthIdentityResponse struct {
 
 func (x *UnlinkOAuthIdentityResponse) Reset() {
 	*x = UnlinkOAuthIdentityResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[51]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2343,7 +2543,7 @@ func (x *UnlinkOAuthIdentityResponse) String() string {
 func (*UnlinkOAuthIdentityResponse) ProtoMessage() {}
 
 func (x *UnlinkOAuthIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[51]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2356,7 +2556,7 @@ func (x *UnlinkOAuthIdentityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkOAuthIdentityResponse.ProtoReflect.Descriptor instead.
 func (*UnlinkOAuthIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{51}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{55}
 }
 
 type BeginEmailChangeRequest struct {
@@ -2368,7 +2568,7 @@ type BeginEmailChangeRequest struct {
 
 func (x *BeginEmailChangeRequest) Reset() {
 	*x = BeginEmailChangeRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[52]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2380,7 +2580,7 @@ func (x *BeginEmailChangeRequest) String() string {
 func (*BeginEmailChangeRequest) ProtoMessage() {}
 
 func (x *BeginEmailChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[52]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2393,7 +2593,7 @@ func (x *BeginEmailChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginEmailChangeRequest.ProtoReflect.Descriptor instead.
 func (*BeginEmailChangeRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{52}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *BeginEmailChangeRequest) GetNewEmail() string {
@@ -2413,7 +2613,7 @@ type BeginEmailChangeResponse struct {
 
 func (x *BeginEmailChangeResponse) Reset() {
 	*x = BeginEmailChangeResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[53]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2425,7 +2625,7 @@ func (x *BeginEmailChangeResponse) String() string {
 func (*BeginEmailChangeResponse) ProtoMessage() {}
 
 func (x *BeginEmailChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[53]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2438,7 +2638,7 @@ func (x *BeginEmailChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginEmailChangeResponse.ProtoReflect.Descriptor instead.
 func (*BeginEmailChangeResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{53}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *BeginEmailChangeResponse) GetRequestId() string {
@@ -2463,7 +2663,7 @@ type GetPendingEmailChangeRequest struct {
 
 func (x *GetPendingEmailChangeRequest) Reset() {
 	*x = GetPendingEmailChangeRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[54]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2475,7 +2675,7 @@ func (x *GetPendingEmailChangeRequest) String() string {
 func (*GetPendingEmailChangeRequest) ProtoMessage() {}
 
 func (x *GetPendingEmailChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[54]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2488,7 +2688,7 @@ func (x *GetPendingEmailChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPendingEmailChangeRequest.ProtoReflect.Descriptor instead.
 func (*GetPendingEmailChangeRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{54}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{58}
 }
 
 type GetPendingEmailChangeResponse struct {
@@ -2500,7 +2700,7 @@ type GetPendingEmailChangeResponse struct {
 
 func (x *GetPendingEmailChangeResponse) Reset() {
 	*x = GetPendingEmailChangeResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[55]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2512,7 +2712,7 @@ func (x *GetPendingEmailChangeResponse) String() string {
 func (*GetPendingEmailChangeResponse) ProtoMessage() {}
 
 func (x *GetPendingEmailChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[55]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2525,7 +2725,7 @@ func (x *GetPendingEmailChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPendingEmailChangeResponse.ProtoReflect.Descriptor instead.
 func (*GetPendingEmailChangeResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{55}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *GetPendingEmailChangeResponse) GetPending() *PendingEmailChange {
@@ -2545,7 +2745,7 @@ type ConfirmEmailChangeRequest struct {
 
 func (x *ConfirmEmailChangeRequest) Reset() {
 	*x = ConfirmEmailChangeRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[56]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2557,7 +2757,7 @@ func (x *ConfirmEmailChangeRequest) String() string {
 func (*ConfirmEmailChangeRequest) ProtoMessage() {}
 
 func (x *ConfirmEmailChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[56]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2570,7 +2770,7 @@ func (x *ConfirmEmailChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmEmailChangeRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmEmailChangeRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{56}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ConfirmEmailChangeRequest) GetRequestId() string {
@@ -2595,7 +2795,7 @@ type ConfirmEmailChangeResponse struct {
 
 func (x *ConfirmEmailChangeResponse) Reset() {
 	*x = ConfirmEmailChangeResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[57]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2607,7 +2807,7 @@ func (x *ConfirmEmailChangeResponse) String() string {
 func (*ConfirmEmailChangeResponse) ProtoMessage() {}
 
 func (x *ConfirmEmailChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[57]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2620,7 +2820,7 @@ func (x *ConfirmEmailChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmEmailChangeResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmEmailChangeResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{57}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{61}
 }
 
 type CancelEmailChangeRequest struct {
@@ -2632,7 +2832,7 @@ type CancelEmailChangeRequest struct {
 
 func (x *CancelEmailChangeRequest) Reset() {
 	*x = CancelEmailChangeRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[58]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2644,7 +2844,7 @@ func (x *CancelEmailChangeRequest) String() string {
 func (*CancelEmailChangeRequest) ProtoMessage() {}
 
 func (x *CancelEmailChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[58]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2657,7 +2857,7 @@ func (x *CancelEmailChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelEmailChangeRequest.ProtoReflect.Descriptor instead.
 func (*CancelEmailChangeRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{58}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *CancelEmailChangeRequest) GetCancelToken() string {
@@ -2675,7 +2875,7 @@ type CancelEmailChangeResponse struct {
 
 func (x *CancelEmailChangeResponse) Reset() {
 	*x = CancelEmailChangeResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[59]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2687,7 +2887,7 @@ func (x *CancelEmailChangeResponse) String() string {
 func (*CancelEmailChangeResponse) ProtoMessage() {}
 
 func (x *CancelEmailChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[59]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2700,7 +2900,7 @@ func (x *CancelEmailChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelEmailChangeResponse.ProtoReflect.Descriptor instead.
 func (*CancelEmailChangeResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{59}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{63}
 }
 
 type AbortPendingEmailChangeRequest struct {
@@ -2711,7 +2911,7 @@ type AbortPendingEmailChangeRequest struct {
 
 func (x *AbortPendingEmailChangeRequest) Reset() {
 	*x = AbortPendingEmailChangeRequest{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[60]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2723,7 +2923,7 @@ func (x *AbortPendingEmailChangeRequest) String() string {
 func (*AbortPendingEmailChangeRequest) ProtoMessage() {}
 
 func (x *AbortPendingEmailChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[60]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2736,7 +2936,7 @@ func (x *AbortPendingEmailChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortPendingEmailChangeRequest.ProtoReflect.Descriptor instead.
 func (*AbortPendingEmailChangeRequest) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{60}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{64}
 }
 
 type AbortPendingEmailChangeResponse struct {
@@ -2747,7 +2947,7 @@ type AbortPendingEmailChangeResponse struct {
 
 func (x *AbortPendingEmailChangeResponse) Reset() {
 	*x = AbortPendingEmailChangeResponse{}
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[61]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2759,7 +2959,7 @@ func (x *AbortPendingEmailChangeResponse) String() string {
 func (*AbortPendingEmailChangeResponse) ProtoMessage() {}
 
 func (x *AbortPendingEmailChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_iam_v1_account_proto_msgTypes[61]
+	mi := &file_memoh_iam_v1_account_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2772,7 +2972,7 @@ func (x *AbortPendingEmailChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AbortPendingEmailChangeResponse.ProtoReflect.Descriptor instead.
 func (*AbortPendingEmailChangeResponse) Descriptor() ([]byte, []int) {
-	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{61}
+	return file_memoh_iam_v1_account_proto_rawDescGZIP(), []int{65}
 }
 
 var File_memoh_iam_v1_account_proto protoreflect.FileDescriptor
@@ -2821,11 +3021,13 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\x1fBeginPasskeyRegistrationRequest\"h\n" +
 	" BeginPasskeyRegistrationResponse\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12!\n" +
-	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"\xac\x01\n" +
+	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"\xf3\x01\n" +
 	" FinishPasskeyRegistrationRequest\x12!\n" +
 	"\fchallenge_id\x18\x01 \x01(\tR\vchallengeId\x12\x1a\n" +
 	"\bnickname\x18\x02 \x01(\tR\bnickname\x12I\n" +
-	"!credential_creation_response_json\x18\x03 \x01(\tR\x1ecredentialCreationResponseJson\"{\n" +
+	"!credential_creation_response_json\x18\x03 \x01(\tR\x1ecredentialCreationResponseJson\x12/\n" +
+	"\x11require_login_mfa\x18\x04 \x01(\bH\x00R\x0frequireLoginMfa\x88\x01\x01B\x14\n" +
+	"\x12_require_login_mfa\"{\n" +
 	"!FinishPasskeyRegistrationResponse\x12/\n" +
 	"\apasskey\x18\x01 \x01(\v2\x15.memoh.iam.v1.PasskeyR\apasskey\x12%\n" +
 	"\x0erecovery_codes\x18\x02 \x03(\tR\rrecoveryCodes\"\x15\n" +
@@ -2843,12 +3045,25 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\n" +
 	"passkey_id\x18\x01 \x01(\tR\tpasskeyId\"\x17\n" +
 	"\x15DeletePasskeyResponse\"\x15\n" +
-	"\x13GetMFAStatusRequest\"\xbb\x01\n" +
+	"\x13GetMFAStatusRequest\"\xd9\x02\n" +
 	"\x14GetMFAStatusResponse\x12!\n" +
 	"\ftotp_enabled\x18\x01 \x01(\bR\vtotpEnabled\x12#\n" +
 	"\rpasskey_count\x18\x02 \x01(\x05R\fpasskeyCount\x128\n" +
 	"\x18recovery_codes_remaining\x18\x03 \x01(\x05R\x16recoveryCodesRemaining\x12!\n" +
-	"\fhas_password\x18\x04 \x01(\bR\vhasPassword\"\x1c\n" +
+	"\fhas_password\x18\x04 \x01(\bR\vhasPassword\x12/\n" +
+	"\x11login_mfa_enabled\x18\x05 \x01(\bH\x00R\x0floginMfaEnabled\x88\x01\x01\x12U\n" +
+	"\x19login_recovery_expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x16loginRecoveryExpiresAtB\x14\n" +
+	"\x12_login_mfa_enabled\"?\n" +
+	"\x12SetLoginMFARequest\x12\x1d\n" +
+	"\aenabled\x18\x01 \x01(\bH\x00R\aenabled\x88\x01\x01B\n" +
+	"\n" +
+	"\b_enabled\"<\n" +
+	"\x13SetLoginMFAResponse\x12%\n" +
+	"\x0erecovery_codes\x18\x01 \x03(\tR\rrecoveryCodes\"N\n" +
+	"'CompleteLoginMFAWithRecoveryCodeRequest\x12#\n" +
+	"\rrecovery_code\x18\x01 \x01(\tR\frecoveryCode\"d\n" +
+	"(CompleteLoginMFAWithRecoveryCodeResponse\x128\n" +
+	"\x18recovery_codes_remaining\x18\x01 \x01(\x05R\x16recoveryCodesRemaining\"\x1c\n" +
 	"\x1aBeginTOTPEnrollmentRequest\"c\n" +
 	"\x1bBeginTOTPEnrollmentResponse\x12#\n" +
 	"\rsecret_base32\x18\x01 \x01(\tR\fsecretBase32\x12\x1f\n" +
@@ -2920,7 +3135,7 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\fcancel_token\x18\x01 \x01(\tR\vcancelToken\"\x1b\n" +
 	"\x19CancelEmailChangeResponse\" \n" +
 	"\x1eAbortPendingEmailChangeRequest\"!\n" +
-	"\x1fAbortPendingEmailChangeResponse2\x85\x1b\n" +
+	"\x1fAbortPendingEmailChangeResponse2\x81\x1d\n" +
 	"\x0eAccountService\x12^\n" +
 	"\x05GetMe\x12\x1a.memoh.iam.v1.GetMeRequest\x1a\x1b.memoh.iam.v1.GetMeResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x01\x18\x01\"\riam:self:read\x90\x02\x01\x12h\n" +
 	"\x0fUpdateMyProfile\x12$.memoh.iam.v1.UpdateMyProfileRequest\x1a%.memoh.iam.v1.UpdateMyProfileResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12e\n" +
@@ -2937,7 +3152,9 @@ const file_memoh_iam_v1_account_proto_rawDesc = "" +
 	"\fListPasskeys\x12!.memoh.iam.v1.ListPasskeysRequest\x1a\".memoh.iam.v1.ListPasskeysResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12b\n" +
 	"\rRenamePasskey\x12\".memoh.iam.v1.RenamePasskeyRequest\x1a#.memoh.iam.v1.RenamePasskeyResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12b\n" +
 	"\rDeletePasskey\x12\".memoh.iam.v1.DeletePasskeyRequest\x1a#.memoh.iam.v1.DeletePasskeyResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12b\n" +
-	"\fGetMFAStatus\x12!.memoh.iam.v1.GetMFAStatusRequest\x1a\".memoh.iam.v1.GetMFAStatusResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12t\n" +
+	"\fGetMFAStatus\x12!.memoh.iam.v1.GetMFAStatusRequest\x1a\".memoh.iam.v1.GetMFAStatusResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12\\\n" +
+	"\vSetLoginMFA\x12 .memoh.iam.v1.SetLoginMFARequest\x1a!.memoh.iam.v1.SetLoginMFAResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x9b\x01\n" +
+	" CompleteLoginMFAWithRecoveryCode\x125.memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest\x1a6.memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12t\n" +
 	"\x13BeginTOTPEnrollment\x12(.memoh.iam.v1.BeginTOTPEnrollmentRequest\x1a).memoh.iam.v1.BeginTOTPEnrollmentResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12z\n" +
 	"\x15ConfirmTOTPEnrollment\x12*.memoh.iam.v1.ConfirmTOTPEnrollmentRequest\x1a+.memoh.iam.v1.ConfirmTOTPEnrollmentResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\\\n" +
 	"\vDisableTOTP\x12 .memoh.iam.v1.DisableTOTPRequest\x1a!.memoh.iam.v1.DisableTOTPResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12\x80\x01\n" +
@@ -2969,158 +3186,167 @@ func file_memoh_iam_v1_account_proto_rawDescGZIP() []byte {
 	return file_memoh_iam_v1_account_proto_rawDescData
 }
 
-var file_memoh_iam_v1_account_proto_msgTypes = make([]protoimpl.MessageInfo, 62)
+var file_memoh_iam_v1_account_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
 var file_memoh_iam_v1_account_proto_goTypes = []any{
-	(*GetMeRequest)(nil),                      // 0: memoh.iam.v1.GetMeRequest
-	(*GetMeResponse)(nil),                     // 1: memoh.iam.v1.GetMeResponse
-	(*UpdateMyProfileRequest)(nil),            // 2: memoh.iam.v1.UpdateMyProfileRequest
-	(*UpdateMyProfileResponse)(nil),           // 3: memoh.iam.v1.UpdateMyProfileResponse
-	(*UploadMyAvatarRequest)(nil),             // 4: memoh.iam.v1.UploadMyAvatarRequest
-	(*UploadMyAvatarResponse)(nil),            // 5: memoh.iam.v1.UploadMyAvatarResponse
-	(*DeleteMyAvatarRequest)(nil),             // 6: memoh.iam.v1.DeleteMyAvatarRequest
-	(*DeleteMyAvatarResponse)(nil),            // 7: memoh.iam.v1.DeleteMyAvatarResponse
-	(*DeleteMyAccountRequest)(nil),            // 8: memoh.iam.v1.DeleteMyAccountRequest
-	(*DeleteMyAccountResponse)(nil),           // 9: memoh.iam.v1.DeleteMyAccountResponse
-	(*ListSessionsRequest)(nil),               // 10: memoh.iam.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),              // 11: memoh.iam.v1.ListSessionsResponse
-	(*RevokeSessionRequest)(nil),              // 12: memoh.iam.v1.RevokeSessionRequest
-	(*RevokeSessionResponse)(nil),             // 13: memoh.iam.v1.RevokeSessionResponse
-	(*RevokeOtherSessionsRequest)(nil),        // 14: memoh.iam.v1.RevokeOtherSessionsRequest
-	(*RevokeOtherSessionsResponse)(nil),       // 15: memoh.iam.v1.RevokeOtherSessionsResponse
-	(*BeginPasskeyRegistrationRequest)(nil),   // 16: memoh.iam.v1.BeginPasskeyRegistrationRequest
-	(*BeginPasskeyRegistrationResponse)(nil),  // 17: memoh.iam.v1.BeginPasskeyRegistrationResponse
-	(*FinishPasskeyRegistrationRequest)(nil),  // 18: memoh.iam.v1.FinishPasskeyRegistrationRequest
-	(*FinishPasskeyRegistrationResponse)(nil), // 19: memoh.iam.v1.FinishPasskeyRegistrationResponse
-	(*ListPasskeysRequest)(nil),               // 20: memoh.iam.v1.ListPasskeysRequest
-	(*ListPasskeysResponse)(nil),              // 21: memoh.iam.v1.ListPasskeysResponse
-	(*RenamePasskeyRequest)(nil),              // 22: memoh.iam.v1.RenamePasskeyRequest
-	(*RenamePasskeyResponse)(nil),             // 23: memoh.iam.v1.RenamePasskeyResponse
-	(*DeletePasskeyRequest)(nil),              // 24: memoh.iam.v1.DeletePasskeyRequest
-	(*DeletePasskeyResponse)(nil),             // 25: memoh.iam.v1.DeletePasskeyResponse
-	(*GetMFAStatusRequest)(nil),               // 26: memoh.iam.v1.GetMFAStatusRequest
-	(*GetMFAStatusResponse)(nil),              // 27: memoh.iam.v1.GetMFAStatusResponse
-	(*BeginTOTPEnrollmentRequest)(nil),        // 28: memoh.iam.v1.BeginTOTPEnrollmentRequest
-	(*BeginTOTPEnrollmentResponse)(nil),       // 29: memoh.iam.v1.BeginTOTPEnrollmentResponse
-	(*ConfirmTOTPEnrollmentRequest)(nil),      // 30: memoh.iam.v1.ConfirmTOTPEnrollmentRequest
-	(*ConfirmTOTPEnrollmentResponse)(nil),     // 31: memoh.iam.v1.ConfirmTOTPEnrollmentResponse
-	(*DisableTOTPRequest)(nil),                // 32: memoh.iam.v1.DisableTOTPRequest
-	(*DisableTOTPResponse)(nil),               // 33: memoh.iam.v1.DisableTOTPResponse
-	(*RegenerateRecoveryCodesRequest)(nil),    // 34: memoh.iam.v1.RegenerateRecoveryCodesRequest
-	(*RegenerateRecoveryCodesResponse)(nil),   // 35: memoh.iam.v1.RegenerateRecoveryCodesResponse
-	(*BeginStepUpRequest)(nil),                // 36: memoh.iam.v1.BeginStepUpRequest
-	(*BeginStepUpResponse)(nil),               // 37: memoh.iam.v1.BeginStepUpResponse
-	(*VerifyStepUpRequest)(nil),               // 38: memoh.iam.v1.VerifyStepUpRequest
-	(*VerifyStepUpResponse)(nil),              // 39: memoh.iam.v1.VerifyStepUpResponse
-	(*ChangePasswordRequest)(nil),             // 40: memoh.iam.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),            // 41: memoh.iam.v1.ChangePasswordResponse
-	(*BeginPasskeyStepUpRequest)(nil),         // 42: memoh.iam.v1.BeginPasskeyStepUpRequest
-	(*BeginPasskeyStepUpResponse)(nil),        // 43: memoh.iam.v1.BeginPasskeyStepUpResponse
-	(*FinishPasskeyStepUpRequest)(nil),        // 44: memoh.iam.v1.FinishPasskeyStepUpRequest
-	(*FinishPasskeyStepUpResponse)(nil),       // 45: memoh.iam.v1.FinishPasskeyStepUpResponse
-	(*BeginOAuthLinkRequest)(nil),             // 46: memoh.iam.v1.BeginOAuthLinkRequest
-	(*BeginOAuthLinkResponse)(nil),            // 47: memoh.iam.v1.BeginOAuthLinkResponse
-	(*ListOAuthIdentitiesRequest)(nil),        // 48: memoh.iam.v1.ListOAuthIdentitiesRequest
-	(*ListOAuthIdentitiesResponse)(nil),       // 49: memoh.iam.v1.ListOAuthIdentitiesResponse
-	(*UnlinkOAuthIdentityRequest)(nil),        // 50: memoh.iam.v1.UnlinkOAuthIdentityRequest
-	(*UnlinkOAuthIdentityResponse)(nil),       // 51: memoh.iam.v1.UnlinkOAuthIdentityResponse
-	(*BeginEmailChangeRequest)(nil),           // 52: memoh.iam.v1.BeginEmailChangeRequest
-	(*BeginEmailChangeResponse)(nil),          // 53: memoh.iam.v1.BeginEmailChangeResponse
-	(*GetPendingEmailChangeRequest)(nil),      // 54: memoh.iam.v1.GetPendingEmailChangeRequest
-	(*GetPendingEmailChangeResponse)(nil),     // 55: memoh.iam.v1.GetPendingEmailChangeResponse
-	(*ConfirmEmailChangeRequest)(nil),         // 56: memoh.iam.v1.ConfirmEmailChangeRequest
-	(*ConfirmEmailChangeResponse)(nil),        // 57: memoh.iam.v1.ConfirmEmailChangeResponse
-	(*CancelEmailChangeRequest)(nil),          // 58: memoh.iam.v1.CancelEmailChangeRequest
-	(*CancelEmailChangeResponse)(nil),         // 59: memoh.iam.v1.CancelEmailChangeResponse
-	(*AbortPendingEmailChangeRequest)(nil),    // 60: memoh.iam.v1.AbortPendingEmailChangeRequest
-	(*AbortPendingEmailChangeResponse)(nil),   // 61: memoh.iam.v1.AbortPendingEmailChangeResponse
-	(*User)(nil),                              // 62: memoh.iam.v1.User
-	(*timestamppb.Timestamp)(nil),             // 63: google.protobuf.Timestamp
-	(*Session)(nil),                           // 64: memoh.iam.v1.Session
-	(*Passkey)(nil),                           // 65: memoh.iam.v1.Passkey
-	(*OAuthIdentity)(nil),                     // 66: memoh.iam.v1.OAuthIdentity
-	(*PendingEmailChange)(nil),                // 67: memoh.iam.v1.PendingEmailChange
+	(*GetMeRequest)(nil),                             // 0: memoh.iam.v1.GetMeRequest
+	(*GetMeResponse)(nil),                            // 1: memoh.iam.v1.GetMeResponse
+	(*UpdateMyProfileRequest)(nil),                   // 2: memoh.iam.v1.UpdateMyProfileRequest
+	(*UpdateMyProfileResponse)(nil),                  // 3: memoh.iam.v1.UpdateMyProfileResponse
+	(*UploadMyAvatarRequest)(nil),                    // 4: memoh.iam.v1.UploadMyAvatarRequest
+	(*UploadMyAvatarResponse)(nil),                   // 5: memoh.iam.v1.UploadMyAvatarResponse
+	(*DeleteMyAvatarRequest)(nil),                    // 6: memoh.iam.v1.DeleteMyAvatarRequest
+	(*DeleteMyAvatarResponse)(nil),                   // 7: memoh.iam.v1.DeleteMyAvatarResponse
+	(*DeleteMyAccountRequest)(nil),                   // 8: memoh.iam.v1.DeleteMyAccountRequest
+	(*DeleteMyAccountResponse)(nil),                  // 9: memoh.iam.v1.DeleteMyAccountResponse
+	(*ListSessionsRequest)(nil),                      // 10: memoh.iam.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),                     // 11: memoh.iam.v1.ListSessionsResponse
+	(*RevokeSessionRequest)(nil),                     // 12: memoh.iam.v1.RevokeSessionRequest
+	(*RevokeSessionResponse)(nil),                    // 13: memoh.iam.v1.RevokeSessionResponse
+	(*RevokeOtherSessionsRequest)(nil),               // 14: memoh.iam.v1.RevokeOtherSessionsRequest
+	(*RevokeOtherSessionsResponse)(nil),              // 15: memoh.iam.v1.RevokeOtherSessionsResponse
+	(*BeginPasskeyRegistrationRequest)(nil),          // 16: memoh.iam.v1.BeginPasskeyRegistrationRequest
+	(*BeginPasskeyRegistrationResponse)(nil),         // 17: memoh.iam.v1.BeginPasskeyRegistrationResponse
+	(*FinishPasskeyRegistrationRequest)(nil),         // 18: memoh.iam.v1.FinishPasskeyRegistrationRequest
+	(*FinishPasskeyRegistrationResponse)(nil),        // 19: memoh.iam.v1.FinishPasskeyRegistrationResponse
+	(*ListPasskeysRequest)(nil),                      // 20: memoh.iam.v1.ListPasskeysRequest
+	(*ListPasskeysResponse)(nil),                     // 21: memoh.iam.v1.ListPasskeysResponse
+	(*RenamePasskeyRequest)(nil),                     // 22: memoh.iam.v1.RenamePasskeyRequest
+	(*RenamePasskeyResponse)(nil),                    // 23: memoh.iam.v1.RenamePasskeyResponse
+	(*DeletePasskeyRequest)(nil),                     // 24: memoh.iam.v1.DeletePasskeyRequest
+	(*DeletePasskeyResponse)(nil),                    // 25: memoh.iam.v1.DeletePasskeyResponse
+	(*GetMFAStatusRequest)(nil),                      // 26: memoh.iam.v1.GetMFAStatusRequest
+	(*GetMFAStatusResponse)(nil),                     // 27: memoh.iam.v1.GetMFAStatusResponse
+	(*SetLoginMFARequest)(nil),                       // 28: memoh.iam.v1.SetLoginMFARequest
+	(*SetLoginMFAResponse)(nil),                      // 29: memoh.iam.v1.SetLoginMFAResponse
+	(*CompleteLoginMFAWithRecoveryCodeRequest)(nil),  // 30: memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest
+	(*CompleteLoginMFAWithRecoveryCodeResponse)(nil), // 31: memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse
+	(*BeginTOTPEnrollmentRequest)(nil),               // 32: memoh.iam.v1.BeginTOTPEnrollmentRequest
+	(*BeginTOTPEnrollmentResponse)(nil),              // 33: memoh.iam.v1.BeginTOTPEnrollmentResponse
+	(*ConfirmTOTPEnrollmentRequest)(nil),             // 34: memoh.iam.v1.ConfirmTOTPEnrollmentRequest
+	(*ConfirmTOTPEnrollmentResponse)(nil),            // 35: memoh.iam.v1.ConfirmTOTPEnrollmentResponse
+	(*DisableTOTPRequest)(nil),                       // 36: memoh.iam.v1.DisableTOTPRequest
+	(*DisableTOTPResponse)(nil),                      // 37: memoh.iam.v1.DisableTOTPResponse
+	(*RegenerateRecoveryCodesRequest)(nil),           // 38: memoh.iam.v1.RegenerateRecoveryCodesRequest
+	(*RegenerateRecoveryCodesResponse)(nil),          // 39: memoh.iam.v1.RegenerateRecoveryCodesResponse
+	(*BeginStepUpRequest)(nil),                       // 40: memoh.iam.v1.BeginStepUpRequest
+	(*BeginStepUpResponse)(nil),                      // 41: memoh.iam.v1.BeginStepUpResponse
+	(*VerifyStepUpRequest)(nil),                      // 42: memoh.iam.v1.VerifyStepUpRequest
+	(*VerifyStepUpResponse)(nil),                     // 43: memoh.iam.v1.VerifyStepUpResponse
+	(*ChangePasswordRequest)(nil),                    // 44: memoh.iam.v1.ChangePasswordRequest
+	(*ChangePasswordResponse)(nil),                   // 45: memoh.iam.v1.ChangePasswordResponse
+	(*BeginPasskeyStepUpRequest)(nil),                // 46: memoh.iam.v1.BeginPasskeyStepUpRequest
+	(*BeginPasskeyStepUpResponse)(nil),               // 47: memoh.iam.v1.BeginPasskeyStepUpResponse
+	(*FinishPasskeyStepUpRequest)(nil),               // 48: memoh.iam.v1.FinishPasskeyStepUpRequest
+	(*FinishPasskeyStepUpResponse)(nil),              // 49: memoh.iam.v1.FinishPasskeyStepUpResponse
+	(*BeginOAuthLinkRequest)(nil),                    // 50: memoh.iam.v1.BeginOAuthLinkRequest
+	(*BeginOAuthLinkResponse)(nil),                   // 51: memoh.iam.v1.BeginOAuthLinkResponse
+	(*ListOAuthIdentitiesRequest)(nil),               // 52: memoh.iam.v1.ListOAuthIdentitiesRequest
+	(*ListOAuthIdentitiesResponse)(nil),              // 53: memoh.iam.v1.ListOAuthIdentitiesResponse
+	(*UnlinkOAuthIdentityRequest)(nil),               // 54: memoh.iam.v1.UnlinkOAuthIdentityRequest
+	(*UnlinkOAuthIdentityResponse)(nil),              // 55: memoh.iam.v1.UnlinkOAuthIdentityResponse
+	(*BeginEmailChangeRequest)(nil),                  // 56: memoh.iam.v1.BeginEmailChangeRequest
+	(*BeginEmailChangeResponse)(nil),                 // 57: memoh.iam.v1.BeginEmailChangeResponse
+	(*GetPendingEmailChangeRequest)(nil),             // 58: memoh.iam.v1.GetPendingEmailChangeRequest
+	(*GetPendingEmailChangeResponse)(nil),            // 59: memoh.iam.v1.GetPendingEmailChangeResponse
+	(*ConfirmEmailChangeRequest)(nil),                // 60: memoh.iam.v1.ConfirmEmailChangeRequest
+	(*ConfirmEmailChangeResponse)(nil),               // 61: memoh.iam.v1.ConfirmEmailChangeResponse
+	(*CancelEmailChangeRequest)(nil),                 // 62: memoh.iam.v1.CancelEmailChangeRequest
+	(*CancelEmailChangeResponse)(nil),                // 63: memoh.iam.v1.CancelEmailChangeResponse
+	(*AbortPendingEmailChangeRequest)(nil),           // 64: memoh.iam.v1.AbortPendingEmailChangeRequest
+	(*AbortPendingEmailChangeResponse)(nil),          // 65: memoh.iam.v1.AbortPendingEmailChangeResponse
+	(*User)(nil),                                     // 66: memoh.iam.v1.User
+	(*timestamppb.Timestamp)(nil),                    // 67: google.protobuf.Timestamp
+	(*Session)(nil),                                  // 68: memoh.iam.v1.Session
+	(*Passkey)(nil),                                  // 69: memoh.iam.v1.Passkey
+	(*OAuthIdentity)(nil),                            // 70: memoh.iam.v1.OAuthIdentity
+	(*PendingEmailChange)(nil),                       // 71: memoh.iam.v1.PendingEmailChange
 }
 var file_memoh_iam_v1_account_proto_depIdxs = []int32{
-	62, // 0: memoh.iam.v1.GetMeResponse.user:type_name -> memoh.iam.v1.User
-	63, // 1: memoh.iam.v1.GetMeResponse.step_up_expires_at:type_name -> google.protobuf.Timestamp
-	62, // 2: memoh.iam.v1.UpdateMyProfileResponse.user:type_name -> memoh.iam.v1.User
-	62, // 3: memoh.iam.v1.UploadMyAvatarResponse.user:type_name -> memoh.iam.v1.User
-	62, // 4: memoh.iam.v1.DeleteMyAvatarResponse.user:type_name -> memoh.iam.v1.User
-	64, // 5: memoh.iam.v1.ListSessionsResponse.items:type_name -> memoh.iam.v1.Session
-	65, // 6: memoh.iam.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> memoh.iam.v1.Passkey
-	65, // 7: memoh.iam.v1.ListPasskeysResponse.items:type_name -> memoh.iam.v1.Passkey
-	65, // 8: memoh.iam.v1.RenamePasskeyResponse.passkey:type_name -> memoh.iam.v1.Passkey
-	63, // 9: memoh.iam.v1.BeginStepUpResponse.expires_at:type_name -> google.protobuf.Timestamp
-	66, // 10: memoh.iam.v1.ListOAuthIdentitiesResponse.items:type_name -> memoh.iam.v1.OAuthIdentity
-	63, // 11: memoh.iam.v1.BeginEmailChangeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	67, // 12: memoh.iam.v1.GetPendingEmailChangeResponse.pending:type_name -> memoh.iam.v1.PendingEmailChange
-	0,  // 13: memoh.iam.v1.AccountService.GetMe:input_type -> memoh.iam.v1.GetMeRequest
-	2,  // 14: memoh.iam.v1.AccountService.UpdateMyProfile:input_type -> memoh.iam.v1.UpdateMyProfileRequest
-	4,  // 15: memoh.iam.v1.AccountService.UploadMyAvatar:input_type -> memoh.iam.v1.UploadMyAvatarRequest
-	6,  // 16: memoh.iam.v1.AccountService.DeleteMyAvatar:input_type -> memoh.iam.v1.DeleteMyAvatarRequest
-	8,  // 17: memoh.iam.v1.AccountService.DeleteMyAccount:input_type -> memoh.iam.v1.DeleteMyAccountRequest
-	10, // 18: memoh.iam.v1.AccountService.ListSessions:input_type -> memoh.iam.v1.ListSessionsRequest
-	12, // 19: memoh.iam.v1.AccountService.RevokeSession:input_type -> memoh.iam.v1.RevokeSessionRequest
-	14, // 20: memoh.iam.v1.AccountService.RevokeOtherSessions:input_type -> memoh.iam.v1.RevokeOtherSessionsRequest
-	16, // 21: memoh.iam.v1.AccountService.BeginPasskeyRegistration:input_type -> memoh.iam.v1.BeginPasskeyRegistrationRequest
-	18, // 22: memoh.iam.v1.AccountService.FinishPasskeyRegistration:input_type -> memoh.iam.v1.FinishPasskeyRegistrationRequest
-	20, // 23: memoh.iam.v1.AccountService.ListPasskeys:input_type -> memoh.iam.v1.ListPasskeysRequest
-	22, // 24: memoh.iam.v1.AccountService.RenamePasskey:input_type -> memoh.iam.v1.RenamePasskeyRequest
-	24, // 25: memoh.iam.v1.AccountService.DeletePasskey:input_type -> memoh.iam.v1.DeletePasskeyRequest
-	26, // 26: memoh.iam.v1.AccountService.GetMFAStatus:input_type -> memoh.iam.v1.GetMFAStatusRequest
-	28, // 27: memoh.iam.v1.AccountService.BeginTOTPEnrollment:input_type -> memoh.iam.v1.BeginTOTPEnrollmentRequest
-	30, // 28: memoh.iam.v1.AccountService.ConfirmTOTPEnrollment:input_type -> memoh.iam.v1.ConfirmTOTPEnrollmentRequest
-	32, // 29: memoh.iam.v1.AccountService.DisableTOTP:input_type -> memoh.iam.v1.DisableTOTPRequest
-	34, // 30: memoh.iam.v1.AccountService.RegenerateRecoveryCodes:input_type -> memoh.iam.v1.RegenerateRecoveryCodesRequest
-	36, // 31: memoh.iam.v1.AccountService.BeginStepUp:input_type -> memoh.iam.v1.BeginStepUpRequest
-	38, // 32: memoh.iam.v1.AccountService.VerifyStepUp:input_type -> memoh.iam.v1.VerifyStepUpRequest
-	40, // 33: memoh.iam.v1.AccountService.ChangePassword:input_type -> memoh.iam.v1.ChangePasswordRequest
-	42, // 34: memoh.iam.v1.AccountService.BeginPasskeyStepUp:input_type -> memoh.iam.v1.BeginPasskeyStepUpRequest
-	44, // 35: memoh.iam.v1.AccountService.FinishPasskeyStepUp:input_type -> memoh.iam.v1.FinishPasskeyStepUpRequest
-	46, // 36: memoh.iam.v1.AccountService.BeginOAuthLink:input_type -> memoh.iam.v1.BeginOAuthLinkRequest
-	48, // 37: memoh.iam.v1.AccountService.ListOAuthIdentities:input_type -> memoh.iam.v1.ListOAuthIdentitiesRequest
-	50, // 38: memoh.iam.v1.AccountService.UnlinkOAuthIdentity:input_type -> memoh.iam.v1.UnlinkOAuthIdentityRequest
-	52, // 39: memoh.iam.v1.AccountService.BeginEmailChange:input_type -> memoh.iam.v1.BeginEmailChangeRequest
-	54, // 40: memoh.iam.v1.AccountService.GetPendingEmailChange:input_type -> memoh.iam.v1.GetPendingEmailChangeRequest
-	56, // 41: memoh.iam.v1.AccountService.ConfirmEmailChange:input_type -> memoh.iam.v1.ConfirmEmailChangeRequest
-	58, // 42: memoh.iam.v1.AccountService.CancelEmailChange:input_type -> memoh.iam.v1.CancelEmailChangeRequest
-	60, // 43: memoh.iam.v1.AccountService.AbortPendingEmailChange:input_type -> memoh.iam.v1.AbortPendingEmailChangeRequest
-	1,  // 44: memoh.iam.v1.AccountService.GetMe:output_type -> memoh.iam.v1.GetMeResponse
-	3,  // 45: memoh.iam.v1.AccountService.UpdateMyProfile:output_type -> memoh.iam.v1.UpdateMyProfileResponse
-	5,  // 46: memoh.iam.v1.AccountService.UploadMyAvatar:output_type -> memoh.iam.v1.UploadMyAvatarResponse
-	7,  // 47: memoh.iam.v1.AccountService.DeleteMyAvatar:output_type -> memoh.iam.v1.DeleteMyAvatarResponse
-	9,  // 48: memoh.iam.v1.AccountService.DeleteMyAccount:output_type -> memoh.iam.v1.DeleteMyAccountResponse
-	11, // 49: memoh.iam.v1.AccountService.ListSessions:output_type -> memoh.iam.v1.ListSessionsResponse
-	13, // 50: memoh.iam.v1.AccountService.RevokeSession:output_type -> memoh.iam.v1.RevokeSessionResponse
-	15, // 51: memoh.iam.v1.AccountService.RevokeOtherSessions:output_type -> memoh.iam.v1.RevokeOtherSessionsResponse
-	17, // 52: memoh.iam.v1.AccountService.BeginPasskeyRegistration:output_type -> memoh.iam.v1.BeginPasskeyRegistrationResponse
-	19, // 53: memoh.iam.v1.AccountService.FinishPasskeyRegistration:output_type -> memoh.iam.v1.FinishPasskeyRegistrationResponse
-	21, // 54: memoh.iam.v1.AccountService.ListPasskeys:output_type -> memoh.iam.v1.ListPasskeysResponse
-	23, // 55: memoh.iam.v1.AccountService.RenamePasskey:output_type -> memoh.iam.v1.RenamePasskeyResponse
-	25, // 56: memoh.iam.v1.AccountService.DeletePasskey:output_type -> memoh.iam.v1.DeletePasskeyResponse
-	27, // 57: memoh.iam.v1.AccountService.GetMFAStatus:output_type -> memoh.iam.v1.GetMFAStatusResponse
-	29, // 58: memoh.iam.v1.AccountService.BeginTOTPEnrollment:output_type -> memoh.iam.v1.BeginTOTPEnrollmentResponse
-	31, // 59: memoh.iam.v1.AccountService.ConfirmTOTPEnrollment:output_type -> memoh.iam.v1.ConfirmTOTPEnrollmentResponse
-	33, // 60: memoh.iam.v1.AccountService.DisableTOTP:output_type -> memoh.iam.v1.DisableTOTPResponse
-	35, // 61: memoh.iam.v1.AccountService.RegenerateRecoveryCodes:output_type -> memoh.iam.v1.RegenerateRecoveryCodesResponse
-	37, // 62: memoh.iam.v1.AccountService.BeginStepUp:output_type -> memoh.iam.v1.BeginStepUpResponse
-	39, // 63: memoh.iam.v1.AccountService.VerifyStepUp:output_type -> memoh.iam.v1.VerifyStepUpResponse
-	41, // 64: memoh.iam.v1.AccountService.ChangePassword:output_type -> memoh.iam.v1.ChangePasswordResponse
-	43, // 65: memoh.iam.v1.AccountService.BeginPasskeyStepUp:output_type -> memoh.iam.v1.BeginPasskeyStepUpResponse
-	45, // 66: memoh.iam.v1.AccountService.FinishPasskeyStepUp:output_type -> memoh.iam.v1.FinishPasskeyStepUpResponse
-	47, // 67: memoh.iam.v1.AccountService.BeginOAuthLink:output_type -> memoh.iam.v1.BeginOAuthLinkResponse
-	49, // 68: memoh.iam.v1.AccountService.ListOAuthIdentities:output_type -> memoh.iam.v1.ListOAuthIdentitiesResponse
-	51, // 69: memoh.iam.v1.AccountService.UnlinkOAuthIdentity:output_type -> memoh.iam.v1.UnlinkOAuthIdentityResponse
-	53, // 70: memoh.iam.v1.AccountService.BeginEmailChange:output_type -> memoh.iam.v1.BeginEmailChangeResponse
-	55, // 71: memoh.iam.v1.AccountService.GetPendingEmailChange:output_type -> memoh.iam.v1.GetPendingEmailChangeResponse
-	57, // 72: memoh.iam.v1.AccountService.ConfirmEmailChange:output_type -> memoh.iam.v1.ConfirmEmailChangeResponse
-	59, // 73: memoh.iam.v1.AccountService.CancelEmailChange:output_type -> memoh.iam.v1.CancelEmailChangeResponse
-	61, // 74: memoh.iam.v1.AccountService.AbortPendingEmailChange:output_type -> memoh.iam.v1.AbortPendingEmailChangeResponse
-	44, // [44:75] is the sub-list for method output_type
-	13, // [13:44] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	66, // 0: memoh.iam.v1.GetMeResponse.user:type_name -> memoh.iam.v1.User
+	67, // 1: memoh.iam.v1.GetMeResponse.step_up_expires_at:type_name -> google.protobuf.Timestamp
+	66, // 2: memoh.iam.v1.UpdateMyProfileResponse.user:type_name -> memoh.iam.v1.User
+	66, // 3: memoh.iam.v1.UploadMyAvatarResponse.user:type_name -> memoh.iam.v1.User
+	66, // 4: memoh.iam.v1.DeleteMyAvatarResponse.user:type_name -> memoh.iam.v1.User
+	68, // 5: memoh.iam.v1.ListSessionsResponse.items:type_name -> memoh.iam.v1.Session
+	69, // 6: memoh.iam.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> memoh.iam.v1.Passkey
+	69, // 7: memoh.iam.v1.ListPasskeysResponse.items:type_name -> memoh.iam.v1.Passkey
+	69, // 8: memoh.iam.v1.RenamePasskeyResponse.passkey:type_name -> memoh.iam.v1.Passkey
+	67, // 9: memoh.iam.v1.GetMFAStatusResponse.login_recovery_expires_at:type_name -> google.protobuf.Timestamp
+	67, // 10: memoh.iam.v1.BeginStepUpResponse.expires_at:type_name -> google.protobuf.Timestamp
+	70, // 11: memoh.iam.v1.ListOAuthIdentitiesResponse.items:type_name -> memoh.iam.v1.OAuthIdentity
+	67, // 12: memoh.iam.v1.BeginEmailChangeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	71, // 13: memoh.iam.v1.GetPendingEmailChangeResponse.pending:type_name -> memoh.iam.v1.PendingEmailChange
+	0,  // 14: memoh.iam.v1.AccountService.GetMe:input_type -> memoh.iam.v1.GetMeRequest
+	2,  // 15: memoh.iam.v1.AccountService.UpdateMyProfile:input_type -> memoh.iam.v1.UpdateMyProfileRequest
+	4,  // 16: memoh.iam.v1.AccountService.UploadMyAvatar:input_type -> memoh.iam.v1.UploadMyAvatarRequest
+	6,  // 17: memoh.iam.v1.AccountService.DeleteMyAvatar:input_type -> memoh.iam.v1.DeleteMyAvatarRequest
+	8,  // 18: memoh.iam.v1.AccountService.DeleteMyAccount:input_type -> memoh.iam.v1.DeleteMyAccountRequest
+	10, // 19: memoh.iam.v1.AccountService.ListSessions:input_type -> memoh.iam.v1.ListSessionsRequest
+	12, // 20: memoh.iam.v1.AccountService.RevokeSession:input_type -> memoh.iam.v1.RevokeSessionRequest
+	14, // 21: memoh.iam.v1.AccountService.RevokeOtherSessions:input_type -> memoh.iam.v1.RevokeOtherSessionsRequest
+	16, // 22: memoh.iam.v1.AccountService.BeginPasskeyRegistration:input_type -> memoh.iam.v1.BeginPasskeyRegistrationRequest
+	18, // 23: memoh.iam.v1.AccountService.FinishPasskeyRegistration:input_type -> memoh.iam.v1.FinishPasskeyRegistrationRequest
+	20, // 24: memoh.iam.v1.AccountService.ListPasskeys:input_type -> memoh.iam.v1.ListPasskeysRequest
+	22, // 25: memoh.iam.v1.AccountService.RenamePasskey:input_type -> memoh.iam.v1.RenamePasskeyRequest
+	24, // 26: memoh.iam.v1.AccountService.DeletePasskey:input_type -> memoh.iam.v1.DeletePasskeyRequest
+	26, // 27: memoh.iam.v1.AccountService.GetMFAStatus:input_type -> memoh.iam.v1.GetMFAStatusRequest
+	28, // 28: memoh.iam.v1.AccountService.SetLoginMFA:input_type -> memoh.iam.v1.SetLoginMFARequest
+	30, // 29: memoh.iam.v1.AccountService.CompleteLoginMFAWithRecoveryCode:input_type -> memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest
+	32, // 30: memoh.iam.v1.AccountService.BeginTOTPEnrollment:input_type -> memoh.iam.v1.BeginTOTPEnrollmentRequest
+	34, // 31: memoh.iam.v1.AccountService.ConfirmTOTPEnrollment:input_type -> memoh.iam.v1.ConfirmTOTPEnrollmentRequest
+	36, // 32: memoh.iam.v1.AccountService.DisableTOTP:input_type -> memoh.iam.v1.DisableTOTPRequest
+	38, // 33: memoh.iam.v1.AccountService.RegenerateRecoveryCodes:input_type -> memoh.iam.v1.RegenerateRecoveryCodesRequest
+	40, // 34: memoh.iam.v1.AccountService.BeginStepUp:input_type -> memoh.iam.v1.BeginStepUpRequest
+	42, // 35: memoh.iam.v1.AccountService.VerifyStepUp:input_type -> memoh.iam.v1.VerifyStepUpRequest
+	44, // 36: memoh.iam.v1.AccountService.ChangePassword:input_type -> memoh.iam.v1.ChangePasswordRequest
+	46, // 37: memoh.iam.v1.AccountService.BeginPasskeyStepUp:input_type -> memoh.iam.v1.BeginPasskeyStepUpRequest
+	48, // 38: memoh.iam.v1.AccountService.FinishPasskeyStepUp:input_type -> memoh.iam.v1.FinishPasskeyStepUpRequest
+	50, // 39: memoh.iam.v1.AccountService.BeginOAuthLink:input_type -> memoh.iam.v1.BeginOAuthLinkRequest
+	52, // 40: memoh.iam.v1.AccountService.ListOAuthIdentities:input_type -> memoh.iam.v1.ListOAuthIdentitiesRequest
+	54, // 41: memoh.iam.v1.AccountService.UnlinkOAuthIdentity:input_type -> memoh.iam.v1.UnlinkOAuthIdentityRequest
+	56, // 42: memoh.iam.v1.AccountService.BeginEmailChange:input_type -> memoh.iam.v1.BeginEmailChangeRequest
+	58, // 43: memoh.iam.v1.AccountService.GetPendingEmailChange:input_type -> memoh.iam.v1.GetPendingEmailChangeRequest
+	60, // 44: memoh.iam.v1.AccountService.ConfirmEmailChange:input_type -> memoh.iam.v1.ConfirmEmailChangeRequest
+	62, // 45: memoh.iam.v1.AccountService.CancelEmailChange:input_type -> memoh.iam.v1.CancelEmailChangeRequest
+	64, // 46: memoh.iam.v1.AccountService.AbortPendingEmailChange:input_type -> memoh.iam.v1.AbortPendingEmailChangeRequest
+	1,  // 47: memoh.iam.v1.AccountService.GetMe:output_type -> memoh.iam.v1.GetMeResponse
+	3,  // 48: memoh.iam.v1.AccountService.UpdateMyProfile:output_type -> memoh.iam.v1.UpdateMyProfileResponse
+	5,  // 49: memoh.iam.v1.AccountService.UploadMyAvatar:output_type -> memoh.iam.v1.UploadMyAvatarResponse
+	7,  // 50: memoh.iam.v1.AccountService.DeleteMyAvatar:output_type -> memoh.iam.v1.DeleteMyAvatarResponse
+	9,  // 51: memoh.iam.v1.AccountService.DeleteMyAccount:output_type -> memoh.iam.v1.DeleteMyAccountResponse
+	11, // 52: memoh.iam.v1.AccountService.ListSessions:output_type -> memoh.iam.v1.ListSessionsResponse
+	13, // 53: memoh.iam.v1.AccountService.RevokeSession:output_type -> memoh.iam.v1.RevokeSessionResponse
+	15, // 54: memoh.iam.v1.AccountService.RevokeOtherSessions:output_type -> memoh.iam.v1.RevokeOtherSessionsResponse
+	17, // 55: memoh.iam.v1.AccountService.BeginPasskeyRegistration:output_type -> memoh.iam.v1.BeginPasskeyRegistrationResponse
+	19, // 56: memoh.iam.v1.AccountService.FinishPasskeyRegistration:output_type -> memoh.iam.v1.FinishPasskeyRegistrationResponse
+	21, // 57: memoh.iam.v1.AccountService.ListPasskeys:output_type -> memoh.iam.v1.ListPasskeysResponse
+	23, // 58: memoh.iam.v1.AccountService.RenamePasskey:output_type -> memoh.iam.v1.RenamePasskeyResponse
+	25, // 59: memoh.iam.v1.AccountService.DeletePasskey:output_type -> memoh.iam.v1.DeletePasskeyResponse
+	27, // 60: memoh.iam.v1.AccountService.GetMFAStatus:output_type -> memoh.iam.v1.GetMFAStatusResponse
+	29, // 61: memoh.iam.v1.AccountService.SetLoginMFA:output_type -> memoh.iam.v1.SetLoginMFAResponse
+	31, // 62: memoh.iam.v1.AccountService.CompleteLoginMFAWithRecoveryCode:output_type -> memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse
+	33, // 63: memoh.iam.v1.AccountService.BeginTOTPEnrollment:output_type -> memoh.iam.v1.BeginTOTPEnrollmentResponse
+	35, // 64: memoh.iam.v1.AccountService.ConfirmTOTPEnrollment:output_type -> memoh.iam.v1.ConfirmTOTPEnrollmentResponse
+	37, // 65: memoh.iam.v1.AccountService.DisableTOTP:output_type -> memoh.iam.v1.DisableTOTPResponse
+	39, // 66: memoh.iam.v1.AccountService.RegenerateRecoveryCodes:output_type -> memoh.iam.v1.RegenerateRecoveryCodesResponse
+	41, // 67: memoh.iam.v1.AccountService.BeginStepUp:output_type -> memoh.iam.v1.BeginStepUpResponse
+	43, // 68: memoh.iam.v1.AccountService.VerifyStepUp:output_type -> memoh.iam.v1.VerifyStepUpResponse
+	45, // 69: memoh.iam.v1.AccountService.ChangePassword:output_type -> memoh.iam.v1.ChangePasswordResponse
+	47, // 70: memoh.iam.v1.AccountService.BeginPasskeyStepUp:output_type -> memoh.iam.v1.BeginPasskeyStepUpResponse
+	49, // 71: memoh.iam.v1.AccountService.FinishPasskeyStepUp:output_type -> memoh.iam.v1.FinishPasskeyStepUpResponse
+	51, // 72: memoh.iam.v1.AccountService.BeginOAuthLink:output_type -> memoh.iam.v1.BeginOAuthLinkResponse
+	53, // 73: memoh.iam.v1.AccountService.ListOAuthIdentities:output_type -> memoh.iam.v1.ListOAuthIdentitiesResponse
+	55, // 74: memoh.iam.v1.AccountService.UnlinkOAuthIdentity:output_type -> memoh.iam.v1.UnlinkOAuthIdentityResponse
+	57, // 75: memoh.iam.v1.AccountService.BeginEmailChange:output_type -> memoh.iam.v1.BeginEmailChangeResponse
+	59, // 76: memoh.iam.v1.AccountService.GetPendingEmailChange:output_type -> memoh.iam.v1.GetPendingEmailChangeResponse
+	61, // 77: memoh.iam.v1.AccountService.ConfirmEmailChange:output_type -> memoh.iam.v1.ConfirmEmailChangeResponse
+	63, // 78: memoh.iam.v1.AccountService.CancelEmailChange:output_type -> memoh.iam.v1.CancelEmailChangeResponse
+	65, // 79: memoh.iam.v1.AccountService.AbortPendingEmailChange:output_type -> memoh.iam.v1.AbortPendingEmailChangeResponse
+	47, // [47:80] is the sub-list for method output_type
+	14, // [14:47] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_account_proto_init() }
@@ -3130,14 +3356,17 @@ func file_memoh_iam_v1_account_proto_init() {
 	}
 	file_memoh_iam_v1_types_proto_init()
 	file_memoh_iam_v1_account_proto_msgTypes[2].OneofWrappers = []any{}
-	file_memoh_iam_v1_account_proto_msgTypes[40].OneofWrappers = []any{}
+	file_memoh_iam_v1_account_proto_msgTypes[18].OneofWrappers = []any{}
+	file_memoh_iam_v1_account_proto_msgTypes[27].OneofWrappers = []any{}
+	file_memoh_iam_v1_account_proto_msgTypes[28].OneofWrappers = []any{}
+	file_memoh_iam_v1_account_proto_msgTypes[44].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_account_proto_rawDesc), len(file_memoh_iam_v1_account_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   62,
+			NumMessages:   66,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

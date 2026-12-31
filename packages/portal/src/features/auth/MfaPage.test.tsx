@@ -361,11 +361,14 @@ describe('MfaPage', () => {
     expect(screen.queryByRole('button', { name: 'Verify' })).toBeNull();
     expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('initial');
 
-    // Bottom action row follows Back-left / secondary-right order matching OTP verification.
+    // Bottom action row follows Back-left / secondary-right order matching OTP verification,
+    // with prominent icon + underline affordance on the recovery code toggle.
     const backBtn = screen.getByRole('button', { name: 'Back' });
     const recoveryToggle = screen.getByRole('button', { name: 'Use recovery code instead' });
     expect(Boolean(backBtn.compareDocumentPosition(recoveryToggle) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(backBtn.parentElement?.className).toContain('justify-between');
+    expect(recoveryToggle.querySelector('svg')).toBeTruthy();
+    expect(recoveryToggle.className).toContain('underline');
 
     fireEvent.click(recoveryToggle);
     expect(container.querySelector('.login-flow')?.getAttribute('data-direction')).toBe('forward');

@@ -41,6 +41,11 @@ func buildFederationWiring(
 	googleVerifier := registerBuiltInProviders(reg, cfg, common)
 	registerExtensionProviders(reg, extraProviders)
 
+	var loginMFADelegate string
+	if cfg.OAuth.OIDC.Enabled && cfg.OAuth.OIDC.SkipLocalMFA {
+		loginMFADelegate = providerOIDC
+	}
+
 	fedSettings := shared.FederationSettings{
 		StateTTL:                  time.Duration(cfg.OAuthStateTTLMinutes) * time.Minute,
 		DefaultClientName:         cfg.DefaultCLIClientName,
@@ -48,6 +53,7 @@ func buildFederationWiring(
 		DevicePollInterval:        cfg.DevicePollIntervalSeconds,
 		DevicePollRateLimitWindow: cfg.DevicePollRateLimitWindow,
 		GoogleOneTapEnabled:       cfg.OAuth.Google.Enabled && cfg.OAuth.Google.OneTapEnabled,
+		LoginMFADelegate:          loginMFADelegate,
 	}
 	transportOpts := transport.Options{
 		SessionCookieName:        cfg.SessionCookieName,

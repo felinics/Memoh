@@ -27,70 +27,80 @@ type stubTransportService struct {
 	transport.CredentialService
 	transport.AuthzService
 
-	users                  []public.User
-	tenants                map[public.TenantID]public.Tenant
-	stepUpExpiresAt        *time.Time
-	pendingChange          *public.PendingEmailChange
-	abortedChange          bool
-	resentInviteID         public.TenantInvitationID
-	inviteDeliveryMode     public.InvitationDeliveryMode
-	manualInvitePath       string
-	lastRegisterPWIn       public.RegisterWithPasswordInput
-	lastLoginPWIn          public.LoginWithPasswordInput
-	lastChangePWIn         public.ChangePasswordInput
-	lastStepUpProof        public.StepUpProof
-	lastVerifyOTPIn        public.VerifyEmailOTPInput
-	lastVerifyMagicIn      public.VerifyEmailMagicLinkInput
-	verifyMagicErr         error
-	lastOneTapSecret       string
-	oneTapConfig           public.GoogleOneTapConfig
-	oneTapBeginErr         error
-	lastCompleteOneTapIn   public.CompleteGoogleOneTapInput
-	lastCompleteOneTapLang string
-	completeOneTapErr      error
-	passkeyList            public.PasskeyList
-	mfaStatus              public.MFAStatus
-	passkeyRecoveryCodes   []string
-	declinedToken          string
-	lastMyTenantsIn        public.ListMyTenantsInput
-	lastSessionsIn         public.ListSessionsInput
-	lastMembersIn          public.ListTenantMembersInput
-	lastInvitesIn          public.ListTenantInvitationsInput
-	lastTenantKeysIn       public.ListTenantAPIKeysInput
-	lastPATsIn             public.ListPersonalAccessTokensInput
-	lastGrantableIn        public.GetGrantableScopesInput
-	grantableScopes        []string
-	grantableErr           error
-	transferCalls          int
-	cancelCalls            int
-	lastCancelToken        string
-	cancelErr              error
-	lastOAuthIn            public.OAuthCallbackInput
-	oauthResult            public.OAuthLogin
-	oauthConsumed          *bool
-	oauthErr               error
-	lastMFATicket          string
-	lastPasskeyMFATk       string
-	verifyMFAErr           error
-	loginResult            public.LoginResult
-	pendingSignup          public.PendingSignup
-	pendingSignupErr       error
-	lastSignupTicket       string
-	lastCompleteSignup     public.CompleteSignupInput
-	completeSignupRes      public.CompleteSignupResult
-	completeSignupConsumed bool
-	completeSignupErr      error
-	cancelSignupTicket     string
-	cancelSignupErr        error
-	cancelSignupCalls      int
-	lastUploadMyAvatar     public.UploadMyAvatarInput
-	uploadMyAvatarErr      error
-	deleteMyAvatarCalls    int
-	deleteMyAvatarErr      error
-	lastUploadTenantAvatar public.UploadTenantAvatarInput
-	uploadTenantAvatarErr  error
-	deleteTenantAvatarID   public.TenantID
-	deleteTenantAvatarErr  error
+	users                      []public.User
+	tenants                    map[public.TenantID]public.Tenant
+	stepUpExpiresAt            *time.Time
+	pendingChange              *public.PendingEmailChange
+	abortedChange              bool
+	resentInviteID             public.TenantInvitationID
+	inviteDeliveryMode         public.InvitationDeliveryMode
+	manualInvitePath           string
+	lastRegisterPWIn           public.RegisterWithPasswordInput
+	lastLoginPWIn              public.LoginWithPasswordInput
+	lastChangePWIn             public.ChangePasswordInput
+	lastStepUpProof            public.StepUpProof
+	lastVerifyOTPIn            public.VerifyEmailOTPInput
+	lastVerifyMagicIn          public.VerifyEmailMagicLinkInput
+	verifyMagicErr             error
+	lastOneTapSecret           string
+	oneTapConfig               public.GoogleOneTapConfig
+	oneTapBeginErr             error
+	lastCompleteOneTapIn       public.CompleteGoogleOneTapInput
+	lastCompleteOneTapLang     string
+	completeOneTapErr          error
+	passkeyList                public.PasskeyList
+	mfaStatus                  public.MFAStatus
+	passkeyRecoveryCodes       []string
+	lastPasskeyRequireLoginMFA *bool
+	setLoginMFACalls           int
+	lastSetLoginMFAEnabled     bool
+	setLoginMFARecoveryCodes   []string
+	setLoginMFAErr             error
+	recoveryCompleteCalls      int
+	lastRecoveryCompleteCode   string
+	lastRecoveryCompleteClient public.LoginClient
+	recoveryCompleteRemaining  int32
+	recoveryCompleteErr        error
+	declinedToken              string
+	lastMyTenantsIn            public.ListMyTenantsInput
+	lastSessionsIn             public.ListSessionsInput
+	lastMembersIn              public.ListTenantMembersInput
+	lastInvitesIn              public.ListTenantInvitationsInput
+	lastTenantKeysIn           public.ListTenantAPIKeysInput
+	lastPATsIn                 public.ListPersonalAccessTokensInput
+	lastGrantableIn            public.GetGrantableScopesInput
+	grantableScopes            []string
+	grantableErr               error
+	transferCalls              int
+	cancelCalls                int
+	lastCancelToken            string
+	cancelErr                  error
+	lastOAuthIn                public.OAuthCallbackInput
+	oauthResult                public.OAuthLogin
+	oauthConsumed              *bool
+	oauthErr                   error
+	lastMFATicket              string
+	lastPasskeyMFATk           string
+	verifyMFAErr               error
+	loginResult                public.LoginResult
+	pendingSignup              public.PendingSignup
+	pendingSignupErr           error
+	lastSignupTicket           string
+	lastCompleteSignup         public.CompleteSignupInput
+	completeSignupRes          public.CompleteSignupResult
+	completeSignupConsumed     bool
+	completeSignupErr          error
+	cancelSignupTicket         string
+	cancelSignupErr            error
+	cancelSignupCalls          int
+	lastUploadMyAvatar         public.UploadMyAvatarInput
+	uploadMyAvatarErr          error
+	deleteMyAvatarCalls        int
+	deleteMyAvatarErr          error
+	lastUploadTenantAvatar     public.UploadTenantAvatarInput
+	uploadTenantAvatarErr      error
+	deleteTenantAvatarID       public.TenantID
+	deleteTenantAvatarErr      error
 }
 
 func (s *stubTransportService) SendEmailOTP(_ context.Context, _ public.SendEmailOTPInput, _ string) (public.SendEmailOTPResult, error) {
@@ -168,6 +178,25 @@ func (s *stubTransportService) GetMFAStatus(_ context.Context, _ public.SessionA
 	return s.mfaStatus, nil
 }
 
+func (s *stubTransportService) SetLoginMFA(_ context.Context, _ public.SessionActor, enabled bool) ([]string, error) {
+	s.setLoginMFACalls++
+	s.lastSetLoginMFAEnabled = enabled
+	if s.setLoginMFAErr != nil {
+		return nil, s.setLoginMFAErr
+	}
+	return slices.Clone(s.setLoginMFARecoveryCodes), nil
+}
+
+func (s *stubTransportService) CompleteLoginMFAWithRecoveryCode(_ context.Context, _ public.SessionActor, recoveryCode string, client public.LoginClient) (int32, error) {
+	s.recoveryCompleteCalls++
+	s.lastRecoveryCompleteCode = recoveryCode
+	s.lastRecoveryCompleteClient = client
+	if s.recoveryCompleteErr != nil {
+		return 0, s.recoveryCompleteErr
+	}
+	return s.recoveryCompleteRemaining, nil
+}
+
 func (s *stubTransportService) VerifyStepUp(_ context.Context, _ public.SessionActor, proof public.StepUpProof) error {
 	s.lastStepUpProof = proof
 	return nil
@@ -203,7 +232,13 @@ func (s *stubTransportService) BeginPasskeyRegistration(_ context.Context, _ pub
 	return public.WebAuthnOptions{ChallengeID: public.NewChallengeID().UUID(), OptionsJSON: `{}`}, nil
 }
 
-func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ public.SessionActor, _ uuid.UUID, nickname, _ string) (public.PasskeyRegistrationResult, error) {
+func (s *stubTransportService) FinishPasskeyRegistration(_ context.Context, _ public.SessionActor, _ uuid.UUID, nickname, _ string, requireLoginMFA *bool) (public.PasskeyRegistrationResult, error) {
+	if requireLoginMFA != nil {
+		v := *requireLoginMFA
+		s.lastPasskeyRequireLoginMFA = &v
+	} else {
+		s.lastPasskeyRequireLoginMFA = nil
+	}
 	return public.PasskeyRegistrationResult{
 		Passkey:       public.Passkey{ID: uuid.NewV7(), Nickname: nickname, CreatedAt: time.Now().UTC()},
 		RecoveryCodes: slices.Clone(s.passkeyRecoveryCodes),

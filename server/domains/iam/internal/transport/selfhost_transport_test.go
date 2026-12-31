@@ -108,12 +108,12 @@ func TestPasswordStepUpManualInviteAndDisabledEmailChangeCancelRoute(t *testing.
 		t.Fatalf("unexpected LoginWithPassword MFA response: msg=%+v err=%v", loginResp, err)
 	}
 
-	// 4. GetMFAStatus exposes has_password=true; VerifyStepUp forwards Password; ChangePassword forwards fields.
+	// 4. GetMFAStatus exposes has_password=true and explicit login_mfa_enabled=false; VerifyStepUp forwards Password; ChangePassword forwards fields.
 	mfaCtx, mfaInfo := connect.NewClientContext(t.Context())
 	mfaInfo.RequestHeader().Set("Authorization", "Bearer sess")
 	mfaStatusResp, err := acctClient.GetMFAStatus(mfaCtx, &iamv1.GetMFAStatusRequest{})
-	if err != nil || !mfaStatusResp.GetHasPassword() {
-		t.Fatalf("GetMFAStatus = (%+v, %v), want has_password=true", mfaStatusResp, err)
+	if err != nil || !mfaStatusResp.GetHasPassword() || mfaStatusResp.LoginMfaEnabled == nil || mfaStatusResp.GetLoginMfaEnabled() {
+		t.Fatalf("GetMFAStatus = (%+v, %v), want has_password=true login_mfa_enabled=false", mfaStatusResp, err)
 	}
 
 	stepCtx, stepInfo := connect.NewClientContext(t.Context())

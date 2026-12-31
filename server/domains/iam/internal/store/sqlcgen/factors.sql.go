@@ -125,10 +125,13 @@ func (q *Queries) FindPasskeyOwner(ctx context.Context, db DBTX, credentialID []
 }
 
 const getMFAStatus = `-- name: GetMFAStatus :one
-SELECT EXISTS (SELECT 1 FROM public.iam_totp_factors AS t WHERE t.user_id = $1 AND t.verified_at IS NOT NULL) AS totp_enabled,
-    (SELECT count(*)::int FROM public.iam_passkey_credentials AS p WHERE p.user_id = $1) AS passkey_count,
-    (SELECT count(*)::int FROM public.iam_recovery_codes AS r WHERE r.user_id = $1 AND r.used_at IS NULL) AS recovery_codes_remaining,
-    EXISTS (SELECT 1 FROM public.iam_user_passwords AS pw WHERE pw.user_id = $1) AS has_password
+SELECT EXISTS (SELECT 1 FROM public.iam_totp_factors AS t WHERE t.user_id = u.id AND t.verified_at IS NOT NULL) AS totp_enabled,
+    (SELECT count(*)::int FROM public.iam_passkey_credentials AS p WHERE p.user_id = u.id) AS passkey_count,
+    (SELECT count(*)::int FROM public.iam_recovery_codes AS r WHERE r.user_id = u.id AND r.used_at IS NULL) AS recovery_codes_remaining,
+    EXISTS (SELECT 1 FROM public.iam_user_passwords AS pw WHERE pw.user_id = u.id) AS has_password,
+    u.require_login_mfa
+FROM public.iam_users AS u
+WHERE u.id = $1
 `
 
 type GetMFAStatusRow struct {
@@ -136,6 +139,7 @@ type GetMFAStatusRow struct {
 	PasskeyCount           int32
 	RecoveryCodesRemaining int32
 	HasPassword            bool
+	RequireLoginMfa        bool
 }
 
 func (q *Queries) GetMFAStatus(ctx context.Context, db DBTX, userID uuid.UUID) (GetMFAStatusRow, error) {
@@ -146,6 +150,7 @@ func (q *Queries) GetMFAStatus(ctx context.Context, db DBTX, userID uuid.UUID) (
 		&i.PasskeyCount,
 		&i.RecoveryCodesRemaining,
 		&i.HasPassword,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -356,7 +361,7 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, db DBTX, userID u
 }
 
 const lockCustomer = `-- name: LockCustomer :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR UPDATE
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -374,12 +379,13 @@ func (q *Queries) LockCustomer(ctx context.Context, db DBTX, id uuid.UUID) (IamU
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
 
 const lockCustomerForShare = `-- name: LockCustomerForShare :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR SHARE
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1 FOR SHARE
 `
 
 func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -397,6 +403,7 @@ func (q *Queries) LockCustomerForShare(ctx context.Context, db DBTX, id uuid.UUI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -507,6 +514,24 @@ func (q *Queries) RenamePasskey(ctx context.Context, db DBTX, arg RenamePasskeyP
 		&i.LastUsedAt,
 	)
 	return i, err
+}
+
+const setUserRequireLoginMFA = `-- name: SetUserRequireLoginMFA :exec
+UPDATE public.iam_users
+SET require_login_mfa = $1::bool,
+    updated_at = $2::timestamptz
+WHERE id = $3::uuid
+`
+
+type SetUserRequireLoginMFAParams struct {
+	RequireLoginMfa bool
+	UpdatedAt       time.Time
+	UserID          uuid.UUID
+}
+
+func (q *Queries) SetUserRequireLoginMFA(ctx context.Context, db DBTX, arg SetUserRequireLoginMFAParams) error {
+	_, err := db.Exec(ctx, setUserRequireLoginMFA, arg.RequireLoginMfa, arg.UpdatedAt, arg.UserID)
+	return err
 }
 
 const upsertPendingTOTP = `-- name: UpsertPendingTOTP :execrows

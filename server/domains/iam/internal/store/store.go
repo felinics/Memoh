@@ -346,6 +346,8 @@ func (s *Store) listTenantMembers(ctx context.Context, dbtx sqlcgen.DBTX, tenant
 	return out, nil
 }
 
+// toDomainUser maps sqlcgen.IamUser without exposing require_login_mfa on public.User;
+// login MFA policy is read solely through GetMFAStatus inside locked factor transactions.
 func toDomainUser(row sqlcgen.IamUser) public.User {
 	return public.User{
 		ID:                   public.UserIDFromUUID(row.ID),

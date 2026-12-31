@@ -416,8 +416,38 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     passkeyCount: 1,
     recoveryCodesRemaining: 8,
     hasPassword: true,
+    loginMfaEnabled: true,
   });
   assert.equal(mfaStatus.hasPassword, true);
+  assert.equal(mfaStatus.loginMfaEnabled, true);
+
+  const finishPasskeyReq = create(customerSdk.FinishPasskeyRegistrationRequestSchema, {
+    challengeId: "chg-1",
+    nickname: "My Laptop",
+    credentialCreationResponseJson: "{}",
+    requireLoginMfa: false,
+  });
+  assert.equal(finishPasskeyReq.requireLoginMfa, false);
+
+  const setLoginMfaReq = create(customerSdk.SetLoginMFARequestSchema, {
+    enabled: true,
+  });
+  assert.equal(setLoginMfaReq.enabled, true);
+
+  const setLoginMfaResp = create(customerSdk.SetLoginMFAResponseSchema, {
+    recoveryCodes: ["AAAA-BBBB-CCCC-DDDD"],
+  });
+  assert.deepEqual(setLoginMfaResp.recoveryCodes, ["AAAA-BBBB-CCCC-DDDD"]);
+
+  const completeRecoveryReq = create(customerSdk.CompleteLoginMFAWithRecoveryCodeRequestSchema, {
+    recoveryCode: "AAAA-BBBB-CCCC-DDDD",
+  });
+  assert.equal(completeRecoveryReq.recoveryCode, "AAAA-BBBB-CCCC-DDDD");
+
+  const completeRecoveryResp = create(customerSdk.CompleteLoginMFAWithRecoveryCodeResponseSchema, {
+    recoveryCodesRemaining: 9,
+  });
+  assert.equal(completeRecoveryResp.recoveryCodesRemaining, 9);
 
   const stepUpReq = create(customerSdk.VerifyStepUpRequestSchema, {
     challengeId: "chg-1",

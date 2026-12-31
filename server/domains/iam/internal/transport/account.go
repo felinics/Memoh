@@ -205,7 +205,7 @@ func (h *AccountHandler) FinishPasskeyRegistration(ctx context.Context, req *iam
 	if err != nil {
 		return nil, err
 	}
-	out, err := h.factor.FinishPasskeyRegistration(ctx, actor, id, req.GetNickname(), req.GetCredentialCreationResponseJson())
+	out, err := h.factor.FinishPasskeyRegistration(ctx, actor, id, req.GetNickname(), req.GetCredentialCreationResponseJson(), req.RequireLoginMfa)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +279,41 @@ func (h *AccountHandler) GetMFAStatus(ctx context.Context, _ *iamv1.GetMFAStatus
 		PasskeyCount:           out.PasskeyCount,
 		RecoveryCodesRemaining: out.RecoveryCodesRemaining,
 		HasPassword:            out.HasPassword,
+		// Always populate explicit presence so newer portals can distinguish legacy servers that omit field 5.
+		LoginMfaEnabled:        new(out.LoginMFAEnabled),
+		LoginRecoveryExpiresAt: timestamp(out.LoginRecoveryExpiresAt),
 	}), nil
+}
+
+// SetLoginMFA enables or disables the login MFA policy for non-passkey sign-in.
+func (h *AccountHandler) SetLoginMFA(ctx context.Context, req *iamv1.SetLoginMFARequest) (*iamv1.SetLoginMFAResponse, error) {
+	actor, err := factorActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Reject omitted enabled so an empty proto request can never silently disable login MFA.
+	if req.Enabled == nil {
+		return nil, apperr.FieldError(public.CodeInvalidInput, "enabled is required", "enabled", apperr.ViolationRequired, "enabled is required")
+	}
+	codes, err := h.factor.SetLoginMFA(ctx, actor, req.GetEnabled())
+	if err != nil {
+		return nil, err
+	}
+	return noStore(ctx, &iamv1.SetLoginMFAResponse{RecoveryCodes: codes}), nil
+}
+
+// CompleteLoginMFAWithRecoveryCode verifies a backup recovery code on a fresh AAL1 browser session
+// and upgrades that session to AAL2 with fresh step-up assurance.
+func (h *AccountHandler) CompleteLoginMFAWithRecoveryCode(ctx context.Context, req *iamv1.CompleteLoginMFAWithRecoveryCodeRequest) (*iamv1.CompleteLoginMFAWithRecoveryCodeResponse, error) {
+	actor, err := factorActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	remaining, err := h.factor.CompleteLoginMFAWithRecoveryCode(ctx, actor, req.GetRecoveryCode(), loginClient(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return noStore(ctx, &iamv1.CompleteLoginMFAWithRecoveryCodeResponse{RecoveryCodesRemaining: remaining}), nil
 }
 
 // BeginTOTPEnrollment returns a one-time provisioning secret with caching disabled.

@@ -234,8 +234,8 @@ func testTOTP(t *testing.T, server *httptest.Server, pg *pgx.Conn, rc *redis.Cli
 	_, err = totpBrowser.VerifyMFAChallenge(harness.BrowserContext(ctx, totpBrowser), &iamv1.VerifyMFAChallengeRequest{MfaTicket: totpTicket, RecoveryCode: codes[0]})
 	harness.AssertCode(t, err, connect.CodeUnauthenticated, iampub.CodeMFAInvalid)
 	status, err := owner.GetMFAStatus(harness.BrowserContext(ctx, owner), &iamv1.GetMFAStatusRequest{})
-	if state := harness.Must(t, status, err); !state.GetTotpEnabled() || state.GetRecoveryCodesRemaining() != 9 {
-		t.Fatal("MFA status did not report the consumed recovery code")
+	if state := harness.Must(t, status, err); !state.GetTotpEnabled() || state.GetRecoveryCodesRemaining() != 9 || state.LoginMfaEnabled == nil || !state.GetLoginMfaEnabled() {
+		t.Fatal("MFA status did not report the consumed recovery code and active login MFA policy")
 	}
 
 	// Step up with a newly valid TOTP step, then verify cross-flow replay protection.

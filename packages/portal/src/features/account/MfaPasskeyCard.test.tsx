@@ -2,9 +2,12 @@ import { timestampFromDate } from '@bufbuild/protobuf/wkt';
 import { MemohApiError, TenancyMode } from '@memoh/api-sdk';
 import { UiLabelsProvider } from '@memoh/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { StepUpProvider } from '#features/auth/StepUpProvider';
+import { STEP_UP_REQUIRED_CODE } from '#shared/api/errors';
 import { portalQueryKeys } from '#shared/api/queryKeys';
 import { getMessages, setActiveLocale } from '#shared/i18n';
 import type * as WebAuthnModule from '#shared/lib/webauthn';
@@ -13,6 +16,8 @@ import { MfaPasskeyCard } from './MfaPasskeyCard';
 const mocks = vi.hoisted(() => ({
   getSiteMeta: vi.fn<() => Promise<unknown>>(),
   getMFAStatus: vi.fn<() => Promise<unknown>>(),
+  setLoginMFA: vi.fn<(req: unknown) => Promise<unknown>>(),
+  completeLoginMFAWithRecoveryCode: vi.fn<(req: unknown) => Promise<unknown>>(),
   listPasskeys: vi.fn<() => Promise<unknown>>(),
   beginTOTPEnrollment: vi.fn<() => Promise<unknown>>(),
   confirmTOTPEnrollment: vi.fn<(req: unknown) => Promise<unknown>>(),
@@ -22,9 +27,14 @@ const mocks = vi.hoisted(() => ({
   finishPasskeyRegistration: vi.fn<(req: unknown) => Promise<unknown>>(),
   deletePasskey: vi.fn<(req: unknown) => Promise<unknown>>(),
   renamePasskey: vi.fn<(req: unknown) => Promise<unknown>>(),
+  beginStepUp: vi.fn<(req?: unknown) => Promise<unknown>>(),
+  verifyStepUp: vi.fn<(req: unknown) => Promise<unknown>>(),
+  beginPasskeyStepUp: vi.fn<() => Promise<unknown>>(),
+  finishPasskeyStepUp: vi.fn<(req: unknown) => Promise<unknown>>(),
   qrToDataURL: vi.fn<(value: string, options: unknown) => Promise<string>>(),
   supportsWebAuthn: vi.fn<() => boolean>(),
   performPasskeyRegistration: vi.fn<(optionsJson: string) => Promise<string>>(),
+  performPasskeyAssertion: vi.fn<(optionsJson: string) => Promise<string>>(),
   signalAllAcceptedPasskeyCredentials:
     vi.fn<(rpId: string, userId: string, credentialIds: readonly string[]) => Promise<void>>(),
 }));
@@ -33,6 +43,8 @@ vi.mock('#shared/api/clients', () => ({
   siteClient: { getSiteMeta: mocks.getSiteMeta },
   accountClient: {
     getMFAStatus: mocks.getMFAStatus,
+    setLoginMFA: mocks.setLoginMFA,
+    completeLoginMFAWithRecoveryCode: mocks.completeLoginMFAWithRecoveryCode,
     listPasskeys: mocks.listPasskeys,
     beginTOTPEnrollment: mocks.beginTOTPEnrollment,
     confirmTOTPEnrollment: mocks.confirmTOTPEnrollment,
@@ -42,6 +54,10 @@ vi.mock('#shared/api/clients', () => ({
     finishPasskeyRegistration: mocks.finishPasskeyRegistration,
     deletePasskey: mocks.deletePasskey,
     renamePasskey: mocks.renamePasskey,
+    beginStepUp: mocks.beginStepUp,
+    verifyStepUp: mocks.verifyStepUp,
+    beginPasskeyStepUp: mocks.beginPasskeyStepUp,
+    finishPasskeyStepUp: mocks.finishPasskeyStepUp,
   },
 }));
 
@@ -50,6 +66,7 @@ vi.mock('#shared/lib/webauthn', async () => {
   return {
     supportsWebAuthn: mocks.supportsWebAuthn,
     performPasskeyRegistration: mocks.performPasskeyRegistration,
+    performPasskeyAssertion: mocks.performPasskeyAssertion,
     signalAllAcceptedPasskeyCredentials: mocks.signalAllAcceptedPasskeyCredentials,
     userIdToWebAuthnHandle: actual.userIdToWebAuthnHandle,
   };
@@ -72,11 +89,11 @@ const PASSKEY_SITE_META = {
   },
 };
 
-function makeAntiLockoutError(): MemohApiError {
+function makeApiError(code: string, kind: MemohApiError['kind'], status: number): MemohApiError {
   return new MemohApiError({
-    code: 'iam.anti_lockout',
-    kind: 'failed_precondition',
-    status: 412,
+    code,
+    kind,
+    status,
     message: 'RAW_BACKEND_MESSAGE',
     retryable: false,
     retryAfterMs: null,
@@ -88,11 +105,20 @@ function makeAntiLockoutError(): MemohApiError {
   });
 }
 
+function makeAntiLockoutError(): MemohApiError {
+  return makeApiError('iam.anti_lockout', 'failed_precondition', 412);
+}
+
+function makeStepUpRequiredError(): MemohApiError {
+  return makeApiError(STEP_UP_REQUIRED_CODE, 'permission_denied', 403);
+}
+
 function renderMfaCard(
   props?: {
     readonly autoOpenSetup?: boolean;
     readonly autoOpenPasskeys?: boolean;
     readonly onSetupModalDismiss?: () => void;
+    readonly withStepUp?: boolean;
   },
   queryClient?: QueryClient,
 ) {
@@ -102,12 +128,14 @@ function renderMfaCard(
       defaultOptions: { queries: { retry: false } },
     });
 
+  const content = <MfaPasskeyCard {...props} />;
+
   return {
     qc,
     ...render(
       <QueryClientProvider client={qc}>
         <UiLabelsProvider labels={{ close: 'Close', copy: 'Copy', copied: 'Copied' }}>
-          <MfaPasskeyCard {...props} />
+          {props?.withStepUp ? <StepUpProvider>{content}</StepUpProvider> : content}
         </UiLabelsProvider>
       </QueryClientProvider>,
     ),
@@ -313,16 +341,23 @@ describe('MfaPasskeyCard', () => {
 
     renderMfaCard();
 
+    const en = getMessages('en-US');
     await user.click(await screen.findByRole('button', { name: 'Add Passkey' }));
     const dialog = await screen.findByRole('dialog');
-    expect(
-      within(dialog).getByText(
-        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with a passkey or a recovery code. Save the recovery codes shown next, and consider adding a backup authenticator or second passkey.',
-      ),
-    ).toBeTruthy();
+    expect(within(dialog).getByText(en.account_passkeyFirstFactorNotice())).toBeTruthy();
+    expect(within(dialog).getByText(en.account_passkeyNewPhoneHint())).toBeTruthy();
 
     await user.type(within(dialog).getByLabelText('Passkey nickname'), 'MacBook Touch ID');
     await user.click(within(dialog).getByRole('button', { name: 'Add Passkey' }));
+
+    await waitFor(() => {
+      expect(mocks.finishPasskeyRegistration).toHaveBeenCalledWith({
+        challengeId: 'chl_pk_1',
+        nickname: 'MacBook Touch ID',
+        credentialCreationResponseJson: '{"id":"cred_1"}',
+        requireLoginMfa: false,
+      });
+    });
 
     const firstCode = await screen.findByText('PKRC-1111-2222-3333');
     expect(firstCode.closest('[data-sentry-block]')).toBeTruthy();
@@ -343,6 +378,7 @@ describe('MfaPasskeyCard', () => {
       totpEnabled: false,
       passkeyCount: 1,
       recoveryCodesRemaining: 10,
+      loginMfaEnabled: false,
     });
     mocks.listPasskeys.mockResolvedValue({
       items: [{ id: 'pky_1', nickname: 'MacBook Touch ID', backupState: true }],
@@ -355,18 +391,21 @@ describe('MfaPasskeyCard', () => {
     renderMfaCard();
     await user.click(await screen.findByRole('button', { name: 'Manage' }));
     const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
+    expect(within(manageDialog).getByText(en.account_passkeyNewPhoneHint())).toBeTruthy();
     await user.click(within(manageDialog).getByRole('button', { name: 'Add Passkey' }));
     const secondDialog = await screen.findByRole('dialog', { name: 'Add Passkey' });
-    expect(
-      within(secondDialog).queryByText(
-        'Once added, this passkey signs you in directly, and other sign-in methods will require verifying with a passkey or a recovery code. Save the recovery codes shown next, and consider adding a backup authenticator or second passkey.',
-      ),
-    ).toBeNull();
+    expect(within(secondDialog).queryByText(en.account_passkeyFirstFactorNotice())).toBeNull();
     await user.type(within(secondDialog).getByLabelText('Passkey nickname'), 'YubiKey');
     await user.click(within(secondDialog).getByRole('button', { name: 'Add Passkey' }));
 
     await waitFor(() => {
       expect(mocks.finishPasskeyRegistration).toHaveBeenCalledTimes(2);
+      expect(mocks.finishPasskeyRegistration).toHaveBeenLastCalledWith({
+        challengeId: 'chl_pk_1',
+        nickname: 'YubiKey',
+        credentialCreationResponseJson: '{"id":"cred_1"}',
+        requireLoginMfa: false,
+      });
     });
     expect(screen.queryByText('Save your recovery codes')).toBeNull();
   });
@@ -897,5 +936,516 @@ describe('MfaPasskeyCard', () => {
     await user.click(await screen.findByRole('button', { name: 'Manage' }));
     const manageDialog = await screen.findByRole('dialog', { name: 'Passkeys' });
     expect(within(manageDialog).getByText('YubiKey 5 NFC')).toBeTruthy();
+  });
+
+  it('hides the login MFA toggle and recovery verification entry while loading or when an older server omits loginMfaEnabled', async () => {
+    const en = getMessages('en-US');
+    let resolveMfa!: (val: unknown) => void;
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveMfa = resolve;
+        }),
+    );
+
+    renderMfaCard();
+
+    // While pending, never falsely show the toggle as off.
+    expect(screen.queryByRole('switch', { name: en.account_loginMfaLabel() })).toBeNull();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+
+    // Legacy backend omitting loginMfaEnabled keeps both new controls hidden rather than inferring disabled.
+    resolveMfa({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 6,
+    });
+    expect(await screen.findByText(en.account_recoveryCodesLabel())).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: en.account_loginMfaLabel() })).toBeNull();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+  });
+
+  it('disables the login MFA switch with setup instructions when no usable strong factor exists', async () => {
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+      loginMfaEnabled: false,
+    });
+
+    renderMfaCard();
+
+    const toggle = await screen.findByRole('switch', { name: en.account_loginMfaLabel() });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.getAttribute('aria-disabled') === 'true' || (toggle as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(en.account_loginMfaDescNoFactor())).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+
+    // Stranded passkey when WebAuthn is disabled is also treated as no usable strong factor.
+    cleanup();
+    mocks.getSiteMeta.mockResolvedValue({ edition: 'oss', capabilities: { features: [] } });
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+      loginMfaEnabled: false,
+    });
+    renderMfaCard();
+
+    const strandedToggle = await screen.findByRole('switch', { name: en.account_loginMfaLabel() });
+    await waitFor(() => {
+      expect(
+        strandedToggle.getAttribute('aria-disabled') === 'true' || (strandedToggle as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+    expect(screen.getByText(en.account_loginMfaDescNoFactor())).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+  });
+
+  it('handles enabling login MFA with Step-Up cancel, RPC failure, and Step-Up success without premature UI flips', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+
+    try {
+      mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+      mocks.getMFAStatus.mockResolvedValue({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 0,
+        loginMfaEnabled: false,
+      });
+      mocks.beginStepUp.mockResolvedValue({ methods: ['passkey'], challengeId: '' });
+      mocks.beginPasskeyStepUp.mockResolvedValue({ challengeId: 'pk_stepup_1', optionsJson: '{}' });
+      mocks.performPasskeyAssertion.mockResolvedValue('{"id":"cred_1"}');
+      mocks.finishPasskeyStepUp.mockResolvedValue({});
+
+      // 1. Step-Up cancel keeps switch unchecked and stays silent.
+      mocks.setLoginMFA.mockRejectedValueOnce(makeStepUpRequiredError());
+      renderMfaCard({ withStepUp: true });
+
+      const toggle = await screen.findByRole('switch', { name: en.account_loginMfaLabel() });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(screen.getByText(en.account_loginMfaDescDisabled())).toBeTruthy();
+
+      await user.click(toggle);
+      const stepUpDialog = await screen.findByRole('dialog', { name: en.stepUp_title() });
+      await user.click(within(stepUpDialog).getByRole('button', { name: en.common_cancel() }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: en.stepUp_title() })).toBeNull();
+      });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(mocks.setLoginMFA).toHaveBeenCalledTimes(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 2. Direct RPC failure shows localized toast and keeps switch unchecked.
+      mocks.setLoginMFA.mockRejectedValueOnce(makeApiError('iam.mfa_invalid', 'unauthenticated', 401));
+      await user.click(toggle);
+      await waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith(en.error_code_iam_mfa_invalid());
+      });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+      // 3. Step-Up success completes setLoginMFA({ enabled: true }), shows new recovery codes, and refreshes status.
+      mocks.setLoginMFA
+        .mockRejectedValueOnce(makeStepUpRequiredError())
+        .mockResolvedValueOnce({ recoveryCodes: ['LMFA-1111-2222-3333'] });
+      mocks.getMFAStatus.mockResolvedValue({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 10,
+        loginMfaEnabled: true,
+      });
+
+      await user.click(toggle);
+      const verifyDialog = await screen.findByRole('dialog', { name: en.stepUp_title() });
+      await user.click(within(verifyDialog).getByRole('button', { name: en.stepUp_passkeyButton() }));
+
+      expect(await screen.findByText('LMFA-1111-2222-3333')).toBeTruthy();
+      expect(mocks.setLoginMFA).toHaveBeenLastCalledWith({ enabled: true });
+      await user.click(screen.getByRole('checkbox'));
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => {
+        expect(screen.getByRole('switch', { name: en.account_loginMfaLabel() }).getAttribute('aria-checked')).toBe(
+          'true',
+        );
+      });
+      expect(screen.getByText(en.account_loginMfaDescEnabled())).toBeTruthy();
+      expect(successSpy).toHaveBeenCalledWith(en.common_saved());
+    } finally {
+      errorSpy.mockRestore();
+      successSpy.mockRestore();
+    }
+  });
+
+  it('requires explicit confirmation and Step-Up to turn off login MFA without removing existing factors', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 6,
+      loginMfaEnabled: true,
+    });
+    mocks.beginStepUp.mockResolvedValue({ methods: ['totp'], challengeId: '' });
+    mocks.verifyStepUp.mockResolvedValue({});
+
+    renderMfaCard({ withStepUp: true });
+
+    const toggle = await screen.findByRole('switch', { name: en.account_loginMfaLabel() });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    // Clicking off opens confirmation dialog without calling setLoginMFA.
+    await user.click(toggle);
+    const confirmDialog = await screen.findByRole('alertdialog');
+    expect(within(confirmDialog).getByText(en.account_loginMfaDisableConfirmTitle())).toBeTruthy();
+    expect(within(confirmDialog).getByText(en.account_loginMfaDisableConfirmDesc())).toBeTruthy();
+    expect(mocks.setLoginMFA).not.toHaveBeenCalled();
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    // Canceling confirmation keeps login MFA enabled.
+    await user.click(within(confirmDialog).getByRole('button', { name: en.common_cancel() }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(mocks.setLoginMFA).not.toHaveBeenCalled();
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+    // Confirming triggers Step-Up, then setLoginMFA({ enabled: false }), refreshing status while retaining TOTP & recovery codes.
+    mocks.setLoginMFA.mockRejectedValueOnce(makeStepUpRequiredError()).mockResolvedValueOnce({ recoveryCodes: [] });
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 6,
+      loginMfaEnabled: false,
+    });
+
+    await user.click(toggle);
+    const secondConfirm = await screen.findByRole('alertdialog');
+    await user.click(within(secondConfirm).getByRole('button', { name: en.account_loginMfaDisableConfirmAction() }));
+
+    const stepUpDialog = await screen.findByRole('dialog', { name: en.stepUp_title() });
+    const otpGroup = within(stepUpDialog).getByLabelText(en.stepUp_totpLabel());
+    const [firstSlot] = within(otpGroup).getAllByRole('textbox');
+    if (firstSlot) {
+      await user.click(firstSlot);
+    }
+    await user.paste('123456');
+    await user.click(within(stepUpDialog).getByRole('button', { name: en.stepUp_verify() }));
+
+    await waitFor(() => {
+      expect(mocks.setLoginMFA).toHaveBeenLastCalledWith({ enabled: false });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.getByRole('switch', { name: en.account_loginMfaLabel() }).getAttribute('aria-checked')).toBe(
+        'false',
+      );
+    });
+    expect(screen.getByRole('button', { name: en.account_disableTotp() })).toBeTruthy();
+    expect(screen.getByText('6 remaining')).toBeTruthy();
+  });
+
+  it('warns before removing the last strong factor when login MFA is on even if 0 recovery codes remain', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: true,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 0,
+      loginMfaEnabled: true,
+    });
+
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: en.account_disableTotp() }));
+    const disableDialog = await screen.findByRole('alertdialog');
+    expect(within(disableDialog).getByText(en.account_lastStrongFactorWarning())).toBeTruthy();
+  });
+
+  it('hides the recovery verification entry when loginRecoveryExpiresAt is omitted or already expired', async () => {
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+
+    // Eligible factors + recovery codes, but server omitted loginRecoveryExpiresAt (e.g. already strongly verified).
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+      loginMfaEnabled: false,
+    });
+    renderMfaCard();
+    expect(await screen.findByRole('switch', { name: en.account_loginMfaLabel() })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+
+    // Server returned an already-expired loginRecoveryExpiresAt timestamp -> still hidden.
+    cleanup();
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+      loginMfaEnabled: false,
+      loginRecoveryExpiresAt: timestampFromDate(new Date(Date.now() - 10_000)),
+    });
+    renderMfaCard();
+    expect(await screen.findByRole('switch', { name: en.account_loginMfaLabel() })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+  });
+
+  it('wipes secret and blocks submission when loginRecoveryExpiresAt expires while the recovery dialog is open', async () => {
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    const expiresSoon = new Date(Date.now() + 80);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+      loginMfaEnabled: false,
+      loginRecoveryExpiresAt: timestampFromDate(expiresSoon),
+    });
+
+    renderMfaCard();
+
+    fireEvent.click(await screen.findByRole('button', { name: en.account_recoveryVerifyAction() }));
+    const dialog = await screen.findByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() });
+    const input = within(dialog).getByLabelText<HTMLInputElement>(en.account_recoveryVerifyCodeLabel());
+    fireEvent.change(input, { target: { value: 'ABCD-EFGH-JKLM-NPQR' } });
+    expect(input.value).toBe('ABCD-EFGH-JKLM-NPQR');
+
+    // Entry row is mounted before expiry, then immediately unmounts when the single parent timer fires.
+    expect(screen.getByText(en.account_recoveryVerifyEntryTitle())).toBeTruthy();
+
+    // Once the recovery window elapses, the parent timer immediately hides the entry and the dialog wipes the input, blocks submission, and guides re-login.
+    expect(await within(dialog).findByText(en.account_recoveryVerifyExpiredNotice())).toBeTruthy();
+    expect(screen.queryByText(en.account_recoveryVerifyEntryTitle())).toBeNull();
+    expect(within(dialog).queryByLabelText(en.account_recoveryVerifyCodeLabel())).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: en.account_recoveryVerifySubmit() })).toBeNull();
+    expect(mocks.completeLoginMFAWithRecoveryCode).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: en.common_done() }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() })).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+  });
+
+  it('surfaces localized non-expiry backend rejections in the recovery dialog without leaking raw errors', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    mocks.getMFAStatus.mockResolvedValue({
+      hasPassword: true,
+      totpEnabled: false,
+      passkeyCount: 1,
+      recoveryCodesRemaining: 5,
+      loginMfaEnabled: false,
+      loginRecoveryExpiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    });
+    mocks.completeLoginMFAWithRecoveryCode.mockRejectedValueOnce(makeApiError('common.internal', 'internal', 500));
+
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: en.account_recoveryVerifyAction() }));
+    const dialog = await screen.findByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() });
+    await user.type(within(dialog).getByLabelText(en.account_recoveryVerifyCodeLabel()), 'ABCD-EFGH-JKLM-NPQR');
+    await user.click(within(dialog).getByRole('button', { name: en.account_recoveryVerifySubmit() }));
+
+    expect(await within(dialog).findByText(en.error_kind_internal())).toBeTruthy();
+    expect(within(dialog).queryByText('RAW_BACKEND_MESSAGE')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: en.common_cancel() }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: en.account_recoveryVerifyAction() })).toBeTruthy();
+  });
+
+  it('wipes secret and guides re-login on backend iam.mfa_expired without leaking raw errors', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+    const futureExpiry = timestampFromDate(new Date(Date.now() + 5 * 60_000));
+    mocks.getMFAStatus
+      .mockResolvedValueOnce({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 5,
+        loginMfaEnabled: false,
+        loginRecoveryExpiresAt: futureExpiry,
+      })
+      .mockResolvedValue({
+        hasPassword: true,
+        totpEnabled: false,
+        passkeyCount: 1,
+        recoveryCodesRemaining: 5,
+        loginMfaEnabled: false,
+      });
+    mocks.completeLoginMFAWithRecoveryCode.mockRejectedValueOnce(
+      makeApiError('iam.mfa_expired', 'unauthenticated', 401),
+    );
+
+    renderMfaCard();
+
+    await user.click(await screen.findByRole('button', { name: en.account_recoveryVerifyAction() }));
+    const dialog = await screen.findByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() });
+    await user.type(within(dialog).getByLabelText(en.account_recoveryVerifyCodeLabel()), 'ABCD-EFGH-JKLM-NPQR');
+    await user.click(within(dialog).getByRole('button', { name: en.account_recoveryVerifySubmit() }));
+
+    expect(await within(dialog).findByText(en.account_recoveryVerifyExpiredNotice())).toBeTruthy();
+    expect(within(dialog).queryByText('RAW_BACKEND_MESSAGE')).toBeNull();
+    expect(within(dialog).queryByLabelText(en.account_recoveryVerifyCodeLabel())).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: en.common_done() }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+    });
+  });
+
+  it('supports one-time recovery code session verification without persisting secrets in mutation cache and hides entry on success', async () => {
+    const user = userEvent.setup();
+    const en = getMessages('en-US');
+    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '');
+    const warningSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '');
+
+    try {
+      const futureExpiry = timestampFromDate(new Date(Date.now() + 5 * 60_000));
+      mocks.getSiteMeta.mockResolvedValue(PASSKEY_SITE_META);
+      mocks.getMFAStatus
+        .mockResolvedValueOnce({
+          hasPassword: true,
+          totpEnabled: false,
+          passkeyCount: 1,
+          recoveryCodesRemaining: 5,
+          loginMfaEnabled: false,
+          loginRecoveryExpiresAt: futureExpiry,
+        })
+        .mockResolvedValue({
+          hasPassword: true,
+          totpEnabled: false,
+          passkeyCount: 1,
+          recoveryCodesRemaining: 4,
+          loginMfaEnabled: false,
+        });
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
+      renderMfaCard(undefined, qc);
+
+      expect(await screen.findByText(en.account_recoveryVerifyEntryTitle())).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: en.account_recoveryVerifyAction() }));
+
+      const dialog = await screen.findByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() });
+      const input = within(dialog).getByLabelText<HTMLInputElement>(en.account_recoveryVerifyCodeLabel());
+      expect(input.closest('[data-sentry-block]')).toBeTruthy();
+      const submitBtn = within(dialog).getByRole<HTMLButtonElement>('button', {
+        name: en.account_recoveryVerifySubmit(),
+      });
+      expect(submitBtn.disabled).toBe(true);
+
+      // Incomplete code keeps submit disabled.
+      await user.type(input, 'abc-123');
+      expect(submitBtn.disabled).toBe(true);
+
+      // Invalid code renders localized inline error without leaking raw backend message.
+      mocks.completeLoginMFAWithRecoveryCode.mockRejectedValueOnce(
+        makeApiError('iam.mfa_invalid', 'unauthenticated', 401),
+      );
+      await user.clear(input);
+      await user.type(input, 'abcd–efgh\u00a0jklm—npqr');
+      expect(submitBtn.disabled).toBe(false);
+      await user.click(submitBtn);
+
+      expect(await within(dialog).findByText(en.auth_mfaRecoveryInvalid())).toBeTruthy();
+      expect(within(dialog).queryByText('RAW_BACKEND_MESSAGE')).toBeNull();
+      expect(mocks.completeLoginMFAWithRecoveryCode).toHaveBeenCalledWith({
+        recoveryCode: 'ABCDEFGHJKLMNPQR',
+      });
+      expect(mocks.beginStepUp).not.toHaveBeenCalled();
+
+      // Success closes dialog, refreshes me and mfaStatus, hides the entry, and keeps secrets out of MutationCache.
+      mocks.completeLoginMFAWithRecoveryCode.mockResolvedValueOnce({ recoveryCodesRemaining: 4 });
+      await user.click(submitBtn);
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() })).toBeNull();
+      });
+      expect(screen.queryByRole('button', { name: en.account_recoveryVerifyAction() })).toBeNull();
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.me });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: portalQueryKeys.mfaStatus });
+      expect(
+        qc
+          .getMutationCache()
+          .getAll()
+          .some((mutation) => JSON.stringify(mutation.state.variables).includes('ABCDEFGHJKLMNPQR')),
+      ).toBe(false);
+      expect(successSpy).toHaveBeenCalledWith(
+        en.account_recoveryVerifySuccess({ count: '4' }),
+        expect.objectContaining({
+          duration: 10_000,
+          action: expect.objectContaining({ label: en.account_addPasskey() }),
+        }),
+      );
+      expect(warningSpy).not.toHaveBeenCalled();
+
+      // Triggering the toast action opens Add Passkey dialog with new-phone guidance.
+      const toastAction = successSpy.mock.calls[0]?.[1]?.action;
+      if (toastAction && typeof toastAction === 'object' && 'onClick' in toastAction) {
+        Reflect.apply(toastAction.onClick, undefined, []);
+      }
+      const addPasskeyDialog = await screen.findByRole('dialog', { name: en.account_addPasskey() });
+      expect(within(addPasskeyDialog).getByText(en.account_passkeyNewPhoneHint())).toBeTruthy();
+
+      // Exhausting the last recovery code escalates to a warning toast.
+      cleanup();
+      mocks.getMFAStatus
+        .mockResolvedValueOnce({
+          hasPassword: true,
+          totpEnabled: false,
+          passkeyCount: 1,
+          recoveryCodesRemaining: 1,
+          loginMfaEnabled: false,
+          loginRecoveryExpiresAt: futureExpiry,
+        })
+        .mockResolvedValue({
+          hasPassword: true,
+          totpEnabled: false,
+          passkeyCount: 1,
+          recoveryCodesRemaining: 0,
+          loginMfaEnabled: false,
+        });
+      renderMfaCard();
+      await user.click(await screen.findByRole('button', { name: en.account_recoveryVerifyAction() }));
+      const secondDialog = await screen.findByRole('dialog', { name: en.account_recoveryVerifyDialogTitle() });
+      await user.type(within(secondDialog).getByLabelText(en.account_recoveryVerifyCodeLabel()), 'LAST-CODE-1234-5678');
+      mocks.completeLoginMFAWithRecoveryCode.mockResolvedValueOnce({ recoveryCodesRemaining: 0 });
+      await user.click(within(secondDialog).getByRole('button', { name: en.account_recoveryVerifySubmit() }));
+
+      await waitFor(() => {
+        expect(warningSpy).toHaveBeenCalledWith(
+          en.account_recoveryVerifySuccessExhausted(),
+          expect.objectContaining({ duration: 15_000 }),
+        );
+      });
+    } finally {
+      successSpy.mockRestore();
+      warningSpy.mockRestore();
+    }
   });
 });

@@ -303,7 +303,7 @@ func (s *Service) ResetUserMFATx(ctx context.Context, tx db.GlobalTx, userID pub
 	if activeErr := domain.RehydrateUser(user, domain.EnrolledFactors{}).RequireActive(); activeErr != nil {
 		return public.MFAResetResult{}, activeErr
 	}
-	out, err := s.clearLockedUserMFAFactorsTx(ctx, tx, userID)
+	out, err := s.clearLockedUserMFAFactorsTx(ctx, tx, userID, ts)
 	if err != nil {
 		return public.MFAResetResult{}, err
 	}
@@ -493,7 +493,7 @@ func (s *Service) revokeLockedUserSessionsTx(ctx context.Context, tx db.GlobalTx
 	return clampCountInt32(len(digests)), nil
 }
 
-func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID) (public.MFAResetResult, error) {
+func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalTx, userID public.UserID, ts time.Time) (public.MFAResetResult, error) {
 	var (
 		out public.MFAResetResult
 		err error
@@ -505,6 +505,9 @@ func (s *Service) clearLockedUserMFAFactorsTx(ctx context.Context, tx db.GlobalT
 		return public.MFAResetResult{}, err
 	}
 	if out.RecoveryCodesRevoked, err = s.store.DeleteAllRecoveryCodes(ctx, tx, userID); err != nil {
+		return public.MFAResetResult{}, err
+	}
+	if err = s.store.SetUserRequireLoginMFA(ctx, tx, userID, true, ts); err != nil {
 		return public.MFAResetResult{}, err
 	}
 	return out, nil

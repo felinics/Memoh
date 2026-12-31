@@ -108,6 +108,7 @@ export function PasskeyEnrollPrompt({
           challengeId: beginResp.challengeId,
           nickname: '',
           credentialCreationResponseJson: attestationJson,
+          requireLoginMfa: false,
         });
       }),
     onSuccess(resp) {

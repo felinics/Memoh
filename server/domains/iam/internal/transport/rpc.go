@@ -96,11 +96,13 @@ type AccountIdentityService interface {
 // AccountFactorService is the narrow factor sub-service contract used by AccountHandler.
 type AccountFactorService interface {
 	BeginPasskeyRegistration(ctx context.Context, actor public.SessionActor) (public.WebAuthnOptions, error)
-	FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error)
+	FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, challengeID uuid.UUID, nickname, rawJSON string, requireLoginMFA *bool) (public.PasskeyRegistrationResult, error)
 	ListPasskeys(ctx context.Context, actor public.SessionActor) (public.PasskeyList, error)
 	RenamePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID, name string) (public.Passkey, error)
 	DeletePasskey(ctx context.Context, actor public.SessionActor, id uuid.UUID) error
 	GetMFAStatus(ctx context.Context, actor public.SessionActor) (public.MFAStatus, error)
+	SetLoginMFA(ctx context.Context, actor public.SessionActor, enabled bool) ([]string, error)
+	CompleteLoginMFAWithRecoveryCode(ctx context.Context, actor public.SessionActor, recoveryCode string, client public.LoginClient) (int32, error)
 	BeginTOTPEnrollment(ctx context.Context, actor public.SessionActor) (public.TOTPEnrollment, error)
 	ConfirmTOTPEnrollment(ctx context.Context, actor public.SessionActor, code string) ([]string, error)
 	DisableTOTP(ctx context.Context, actor public.SessionActor) error

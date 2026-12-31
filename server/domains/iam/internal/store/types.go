@@ -62,6 +62,15 @@ type TOTPFactor struct {
 	UpdatedAt        time.Time
 }
 
+// MFAStatus holds raw persisted factor counts and the stored login MFA policy column.
+type MFAStatus struct {
+	TOTPEnabled            bool
+	PasskeyCount           int32
+	RecoveryCodesRemaining int32
+	HasPassword            bool
+	RequireLoginMFA        bool
+}
+
 // UserPassword holds a customer's Argon2id PHC password hash and last update timestamp.
 type UserPassword struct {
 	UserID       public.UserID

@@ -65,8 +65,8 @@ func TestFactorUnifiedPasskeyMFARecoveryDeferredOAuthLinkAndRateLimitPG(t *testi
 		gate, gErr = h.factorSvc.CheckPrimaryLoginMFA(txCtx, tx, user)
 		return gErr
 	}))
-	if !gate.Required() {
-		t.Fatalf("expected pure-Passkey user to require MFA, got %+v", gate)
+	if !gate.HasStrongFactor() {
+		t.Fatalf("expected pure-Passkey user to have strong factor, got %+v", gate)
 	}
 	mfaRes, err := h.factorSvc.IssueMFAChallenge(t.Context(), gate, "OAUTH", public.LoginClient{ClientIP: "198.51.100.1"}, &domain.PendingOAuthLinkRecord{
 		UserID:        user.ID,
@@ -140,7 +140,7 @@ func TestFactorPasskeyRegistrationCOSEMetricRecoveryInitCapCrossSessionAndNoPepp
 		// 1. First passkey enrollment initializes 10 one-time recovery codes + records COSE metric.
 		opts1, err := h.factorSvc.BeginPasskeyRegistration(t.Context(), actor)
 		okResult(t, err)
-		res1, err := h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts1.ChallengeID, "YubiKey PQC", "{}")
+		res1, err := h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts1.ChallengeID, "YubiKey PQC", "{}", nil)
 		okResult(t, err)
 		if len(res1.RecoveryCodes) != domain.DefaultRecoveryCodeCount {
 			t.Fatalf("first passkey RecoveryCodes len = %d, want %d", len(res1.RecoveryCodes), domain.DefaultRecoveryCodeCount)
@@ -154,7 +154,7 @@ func TestFactorPasskeyRegistrationCOSEMetricRecoveryInitCapCrossSessionAndNoPepp
 		wa.RegistrationResult.COSEAlgorithm = "ES256"
 		opts2, err := h.factorSvc.BeginPasskeyRegistration(t.Context(), actor)
 		okResult(t, err)
-		res2, err := h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts2.ChallengeID, "Phone", "{}")
+		res2, err := h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts2.ChallengeID, "Phone", "{}", nil)
 		okResult(t, err)
 		if len(res2.RecoveryCodes) != 0 {
 			t.Fatalf("second passkey unexpectedly reissued %d recovery codes", len(res2.RecoveryCodes))
@@ -219,14 +219,14 @@ func TestFactorPasskeyRegistrationCOSEMetricRecoveryInitCapCrossSessionAndNoPepp
 		okResult(t, err)
 		secondOpts, err := h.factorSvc.BeginPasskeyRegistration(t.Context(), actor)
 		okResult(t, err)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, firstOpts.ChallengeID, "Key 32", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, firstOpts.ChallengeID, "Key 32", "{}", nil)
 		okResult(t, err)
 
 		_, err = h.factorSvc.BeginPasskeyRegistration(t.Context(), actor)
 		_ = apperrtest.RequireError(t, err, apperr.KindResourceExhausted, public.CodePasskeyLimitExceeded)
 
 		wa.RegistrationResult.CredentialID = []byte("passkey-33-cred")
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, secondOpts.ChallengeID, "Key 33", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, secondOpts.ChallengeID, "Key 33", "{}", nil)
 		_ = apperrtest.RequireError(t, err, apperr.KindResourceExhausted, public.CodePasskeyLimitExceeded)
 	})
 
@@ -261,11 +261,11 @@ func TestFactorPasskeyRegistrationCOSEMetricRecoveryInitCapCrossSessionAndNoPepp
 
 		regOpts, err := h.factorSvc.BeginPasskeyRegistration(t.Context(), actorA)
 		okResult(t, err)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actorB, regOpts.ChallengeID, "Cross", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actorB, regOpts.ChallengeID, "Cross", "{}", nil)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), public.SessionActor{UserID: user.ID}, regOpts.ChallengeID, "NilSess", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), public.SessionActor{UserID: user.ID}, regOpts.ChallengeID, "NilSess", "{}", nil)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actorA, regOpts.ChallengeID, "Primary", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actorA, regOpts.ChallengeID, "Primary", "{}", nil)
 		okResult(t, err)
 
 		stepOpts, err := h.factorSvc.BeginPasskeyStepUp(t.Context(), actorA)
@@ -785,7 +785,7 @@ func TestFactorPasskeySignalsDisabledWebAuthnAndEnrolledFactorsPG(t *testing.T) 
 			gate, err = h.factorSvc.CheckPrimaryLoginMFA(txCtx, tx, user)
 			return err
 		}))
-		if gate.Required() {
+		if gate.HasStrongFactor() {
 			t.Fatalf("expected no MFA gate when WebAuthn disabled, got %+v", gate)
 		}
 		opts, err := h.factorSvc.BeginStepUp(ctx, actor, "", "198.51.100.7")
@@ -823,7 +823,7 @@ func TestFactorPasskeySignalsDisabledWebAuthnAndEnrolledFactorsPG(t *testing.T) 
 		opts, err := h.factorSvc.BeginPasskeyRegistration(t.Context(), actor)
 		okResult(t, err)
 		h.advance(2 * time.Minute) // step-up expired (6m > 5m), challenge still alive (2m < 5m)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts.ChallengeID, "Replacement Key", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts.ChallengeID, "Replacement Key", "{}", nil)
 		okResult(t, err)
 
 		// Bump CredentialsRevokedAt after Begin -> Finish rejects with CodePasskeyInvalid.
@@ -835,7 +835,7 @@ func TestFactorPasskeySignalsDisabledWebAuthnAndEnrolledFactorsPG(t *testing.T) 
 		okResult(t, err)
 		h.bumpUserCredentialsRevokedAt(user.ID, h.currentNow())
 		h.advance(time.Second)
-		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts2.ChallengeID, "Stale Key", "{}")
+		_, err = h.factorSvc.FinishPasskeyRegistration(t.Context(), actor, opts2.ChallengeID, "Stale Key", "{}", nil)
 		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodePasskeyInvalid)
 	})
 }
@@ -1074,5 +1074,425 @@ func TestFactorStepUpInvalidationOnDemandOTPAlertsHygieneAndLiveClientMetaPG(t *
 		h.fakeLimiter.SetAllow(false)
 		_, err = h.factorSvc.RegenerateRecoveryCodes(ctx, actor)
 		_ = apperrtest.RequireError(t, err, apperr.KindRateLimited, "")
+	})
+}
+
+func TestFactorLoginMFAPolicyAndRecoveryCodeCompletionPG(t *testing.T) {
+	t.Parallel()
+
+	t.Run("first_passkey_new_vs_legacy_second_key_totp_primary_login_and_cleanup", func(t *testing.T) {
+		t.Parallel()
+		wa := &iamtest.FakeWebAuthnProvider{
+			RegistrationResult: domain.WebAuthnRegistrationResult{
+				CredentialID: []byte("policy-pk-1"), PublicKey: []byte("pub-policy-1"),
+				COSEAlgorithm: "ES256", AttestationType: "none",
+			},
+			RawCredentialID: []byte("policy-pk-1"),
+			AssertionResult: domain.WebAuthnAssertionResult{
+				CredentialID: []byte("policy-pk-1"), AssertedCounter: 1, NewSignCount: 1,
+			},
+		}
+		now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+		h := newIAMServiceHarness(t,
+			withNow(now),
+			withWebAuthn(wa),
+			withMailer(),
+			withTOTPKey(t, "login-mfa-policy-totp-key-32-chars!!"),
+			withSettings(func(s *shared.CustomerSettings) {
+				s.WebAuthnEnabled = true
+				s.LocalPasswordEnabled = true
+				s.OTPPepper = config.NewSecret("login-mfa-policy-otp-pepper-123456")
+			}),
+		)
+		ctx := t.Context()
+		const password = "correct horse battery staple"
+		user := h.seedUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = "policy-new@example.com", "policy-new@example.com"
+		})
+		h.seedPassword(user.ID, password)
+		sess, _ := h.seedSession(user.ID)
+		actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+		// 1. Account without strong factors always reports login_mfa_enabled=false despite DB default TRUE.
+		st0, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || st0.LoginMFAEnabled || st0.PasskeyCount != 0 || st0.TOTPEnabled {
+			t.Fatalf("GetMFAStatus(no strong factors) = (%+v, %v), want LoginMFAEnabled=false", st0, err)
+		}
+
+		// 2. New portal first passkey explicitly passes require_login_mfa=false -> quick sign-in mode.
+		opts1, err := h.factorSvc.BeginPasskeyRegistration(ctx, actor)
+		okResult(t, err)
+		res1, err := h.factorSvc.FinishPasskeyRegistration(ctx, actor, opts1.ChallengeID, "Laptop", "{}", new(false))
+		okResult(t, err)
+		if len(res1.RecoveryCodes) != domain.DefaultRecoveryCodeCount {
+			t.Fatalf("first passkey recovery codes = %d, want %d", len(res1.RecoveryCodes), domain.DefaultRecoveryCodeCount)
+		}
+		st1, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || st1.PasskeyCount != 1 || st1.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(after quick passkey) = (%+v, %v), want PasskeyCount=1 LoginMFAEnabled=false", st1, err)
+		}
+
+		// CheckPrimaryLoginMFA keeps HasStrongFactor()=true (for deferred OAuth links) while RequiredForLogin()=false.
+		var gate factor.MFAGate
+		okResult(t, h.appPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			var gErr error
+			gate, gErr = h.factorSvc.CheckPrimaryLoginMFA(txCtx, tx, user)
+			return gErr
+		}))
+		if !gate.HasStrongFactor() || gate.RequiredForLogin() {
+			t.Fatalf("CheckPrimaryLoginMFA(quick passkey) = (HasStrongFactor=%v, RequiredForLogin=%v), want (true, false)", gate.HasStrongFactor(), gate.RequiredForLogin())
+		}
+
+		// Password, Email OTP, and Magic Link sign-in bypass MFA and issue AAL1 with NO Step-Up.
+		pwLogin, err := h.identitySvc.LoginWithPassword(ctx, public.LoginWithPasswordInput{
+			Email: user.Email, Password: password, Client: public.LoginClient{ClientIP: "198.51.100.1"},
+		})
+		if err != nil || pwLogin.Outcome != public.AuthOutcomeAuthenticated || pwLogin.Session.AAL != shared.AAL1 || pwLogin.Session.StepUpVerifiedAt != nil {
+			t.Fatalf("LoginWithPassword(login_mfa=false) = (%+v, %v), want AUTHENTICATED AAL1 without step-up", pwLogin, err)
+		}
+		otpID := h.seedOTPChallenge(user.EmailNormalized, "LOGIN", "123456", "")
+		otpLogin, err := h.identitySvc.VerifyEmailOTP(ctx, public.VerifyEmailOTPInput{
+			ChallengeID: otpID, Code: "123456", ClientIP: "198.51.100.1",
+		})
+		if err != nil || otpLogin.Outcome != public.AuthOutcomeAuthenticated || otpLogin.Session.AAL != shared.AAL1 || otpLogin.Session.StepUpVerifiedAt != nil {
+			t.Fatalf("VerifyEmailOTP(login_mfa=false) = (%+v, %v), want AUTHENTICATED AAL1 without step-up", otpLogin, err)
+		}
+		const magicTok = "mc_mlk_0123456789abcdefghijklmnopqrstuv"
+		_ = h.seedOTPChallenge(user.EmailNormalized, "LOGIN", "654321", magicTok)
+		magicLogin, err := h.identitySvc.VerifyEmailMagicLink(ctx, public.VerifyEmailMagicLinkInput{
+			MagicToken: magicTok, ClientIP: "198.51.100.1",
+		})
+		if err != nil || magicLogin.Outcome != public.AuthOutcomeAuthenticated || magicLogin.Session.AAL != shared.AAL1 || magicLogin.Session.StepUpVerifiedAt != nil {
+			t.Fatalf("VerifyEmailMagicLink(login_mfa=false) = (%+v, %v), want AUTHENTICATED AAL1 without step-up", magicLogin, err)
+		}
+		// Real Passkey UV login still mints AAL2 with fresh step-up.
+		pkLoginOpts, err := h.factorSvc.BeginPasskeyLogin(ctx, "198.51.100.1")
+		okResult(t, err)
+		pkLogin, err := h.factorSvc.FinishPasskeyLogin(ctx, pkLoginOpts.ChallengeID, "{}", public.LoginClient{ClientIP: "198.51.100.1"})
+		if err != nil || pkLogin.Outcome != public.AuthOutcomeAuthenticated || pkLogin.Session.AAL != shared.AAL2 || pkLogin.Session.StepUpVerifiedAt == nil {
+			t.Fatalf("FinishPasskeyLogin = (%+v, %v), want AUTHENTICATED AAL2 with step-up", pkLogin, err)
+		}
+
+		// 3. Adding a second passkey NEVER alters existing require_login_mfa=false regardless of passed flag.
+		wa.RegistrationResult.CredentialID = []byte("policy-pk-2")
+		opts2, err := h.factorSvc.BeginPasskeyRegistration(ctx, actor)
+		okResult(t, err)
+		res2, err := h.factorSvc.FinishPasskeyRegistration(ctx, actor, opts2.ChallengeID, "Phone", "{}", new(true))
+		okResult(t, err)
+		st2, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || st2.PasskeyCount != 2 || st2.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(after 2nd passkey) = (%+v, %v), want PasskeyCount=2 LoginMFAEnabled=false", st2, err)
+		}
+
+		// 4. ConfirmTOTPEnrollment explicitly sets require_login_mfa=true; password/OTP now require MFA.
+		totpEnroll, err := h.factorSvc.BeginTOTPEnrollment(ctx, actor)
+		okResult(t, err)
+		totpCode, err := totp.GenerateCode(totpEnroll.SecretBase32, now)
+		okResult(t, err)
+		_, err = h.factorSvc.ConfirmTOTPEnrollment(ctx, actor, totpCode)
+		okResult(t, err)
+		st3, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || !st3.TOTPEnabled || !st3.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(after TOTP) = (%+v, %v), want TOTPEnabled=true LoginMFAEnabled=true", st3, err)
+		}
+		pwMFA, err := h.identitySvc.LoginWithPassword(ctx, public.LoginWithPasswordInput{
+			Email: user.Email, Password: password, Client: public.LoginClient{ClientIP: "198.51.100.1"},
+		})
+		if err != nil || pwMFA.Outcome != public.AuthOutcomeMFARequired {
+			t.Fatalf("LoginWithPassword(after TOTP) = (%+v, %v), want MFA_REQUIRED", pwMFA, err)
+		}
+
+		// 5. Adding a third passkey with require_login_mfa=false NEVER downgrades existing true setting.
+		wa.RegistrationResult.CredentialID = []byte("policy-pk-3")
+		opts3, err := h.factorSvc.BeginPasskeyRegistration(ctx, actor)
+		okResult(t, err)
+		res3, err := h.factorSvc.FinishPasskeyRegistration(ctx, actor, opts3.ChallengeID, "Backup", "{}", new(false))
+		okResult(t, err)
+		st4, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || !st4.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(after 3rd passkey) = (%+v, %v), want LoginMFAEnabled=true", st4, err)
+		}
+
+		// 6. SetLoginMFA(false) disables login MFA without deleting factors/codes and audits iam.login_mfa.disable.
+		disCodes, err := h.factorSvc.SetLoginMFA(ctx, actor, false)
+		if err != nil || len(disCodes) != 0 {
+			t.Fatalf("SetLoginMFA(false) = (%v, %v)", disCodes, err)
+		}
+		if !h.hasSecurityAudit(shared.AuditLoginMFADisable) {
+			t.Fatal("expected iam.login_mfa.disable audit event")
+		}
+		// TOTP remains usable for Step-Up even with login_mfa_enabled=false; password Step-Up remains blocked.
+		h.advance(30 * time.Second)
+		freshTOTP, err := totp.GenerateCode(totpEnroll.SecretBase32, h.currentNow())
+		okResult(t, err)
+		okResult(t, h.factorSvc.VerifyStepUp(ctx, actor, public.StepUpProof{TOTPCode: freshTOTP}))
+		err = h.factorSvc.VerifyStepUp(ctx, actor, public.StepUpProof{Password: password})
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
+
+		// 7. Temporary WebAuthn disable during DisableTOTP does NOT wipe require_login_mfa while persistent passkeys remain.
+		noWASettings := h.settings
+		noWASettings.WebAuthnEnabled = false
+		noWASessions := shared.NewSessionHelper(h.appPool, nil, h.store, h.security, h.mailer, h.rates, h.clock, noWASettings)
+		noWASvc := factor.New(factor.Deps{
+			Store: h.store, Ceremonies: h.ceremonies, WebAuthn: nil,
+			Sessions: noWASessions, Security: h.security, Rates: h.rates, Clock: h.clock, Settings: noWASettings,
+		})
+		okResult(t, noWASvc.DisableTOTP(ctx, actor))
+		// Once WebAuthn is enabled again, persisted passkeys still have require_login_mfa=false.
+		stAfterTOTPDisable, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || stAfterTOTPDisable.TOTPEnabled || stAfterTOTPDisable.PasskeyCount != 3 || stAfterTOTPDisable.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(after DisableTOTP with persisted passkeys) = (%+v, %v), want PasskeyCount=3 LoginMFAEnabled=false", stAfterTOTPDisable, err)
+		}
+
+		// 8. Removing the last persistent passkey resets require_login_mfa back to safe default TRUE.
+		okResult(t, h.factorSvc.DeletePasskey(ctx, actor, res3.Passkey.ID))
+		okResult(t, h.factorSvc.DeletePasskey(ctx, actor, res2.Passkey.ID))
+		okResult(t, h.factorSvc.DeletePasskey(ctx, actor, res1.Passkey.ID))
+		var rawAfterDelete store.MFAStatus
+		okResult(t, h.appPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			var getErr error
+			rawAfterDelete, getErr = h.store.GetMFAStatus(txCtx, tx, user.ID)
+			return getErr
+		}))
+		if !rawAfterDelete.RequireLoginMFA || rawAfterDelete.RecoveryCodesRemaining != 0 {
+			t.Fatalf("store.GetMFAStatus(after removing last persistent passkey) = %+v, want RequireLoginMFA=true RecoveryCodesRemaining=0", rawAfterDelete)
+		}
+
+		// 9. Legacy client omitting require_login_mfa on first passkey preserves TRUE; ResetUserMFATx also resets to TRUE.
+		wa.RegistrationResult.CredentialID = []byte("policy-pk-legacy")
+		optsLegacy, err := h.factorSvc.BeginPasskeyRegistration(ctx, actor)
+		okResult(t, err)
+		_, err = h.factorSvc.FinishPasskeyRegistration(ctx, actor, optsLegacy.ChallengeID, "Legacy", "{}", nil)
+		okResult(t, err)
+		stLegacy, err := h.factorSvc.GetMFAStatus(ctx, actor)
+		if err != nil || !stLegacy.LoginMFAEnabled {
+			t.Fatalf("GetMFAStatus(legacy first passkey) = (%+v, %v), want LoginMFAEnabled=true", stLegacy, err)
+		}
+		_, err = h.factorSvc.SetLoginMFA(ctx, actor, false)
+		okResult(t, err)
+		okResult(t, h.appPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			_, resetErr := h.dirSvc.ResetUserMFATx(txCtx, tx, user.ID, h.currentNow())
+			return resetErr
+		}))
+		var rawAfterReset store.MFAStatus
+		okResult(t, h.appPool.WithinGlobalTx(ctx, nil, func(txCtx context.Context, tx db.GlobalTx) error {
+			var getErr error
+			rawAfterReset, getErr = h.store.GetMFAStatus(txCtx, tx, user.ID)
+			return getErr
+		}))
+		if !rawAfterReset.RequireLoginMFA {
+			t.Fatalf("ResetUserMFATx did not reset require_login_mfa to TRUE: %+v", rawAfterReset)
+		}
+	})
+
+	t.Run("set_login_mfa_guards_and_recovery_code_minting", func(t *testing.T) {
+		t.Parallel()
+		wa := &iamtest.FakeWebAuthnProvider{}
+		now := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+		h := newIAMServiceHarness(t, withNow(now), withWebAuthn(wa), withSettings(func(s *shared.CustomerSettings) {
+			s.WebAuthnEnabled = true
+			s.OTPPepper = config.NewSecret("set-login-mfa-guards-pepper-123456")
+		}))
+		ctx := t.Context()
+		user := h.seedUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = "policy-guards@example.com", "policy-guards@example.com"
+		})
+		sess, _ := h.seedSession(user.ID, func(s *public.Session) { s.AAL = shared.AAL2; s.StepUpVerifiedAt = &now })
+		actor := public.SessionActor{UserID: user.ID, SessionID: sess.ID}
+
+		// 1. No strong factors -> generic KindPrecondition (never misleading CodeTOTPNotEnabled).
+		_, err := h.factorSvc.SetLoginMFA(ctx, actor, true)
+		preErr := apperrtest.RequireError(t, err, apperr.KindPrecondition, "")
+		if preErr.Code == public.CodeTOTPNotEnabled || apperr.Resolve(err, "", "").Code != apperr.KindPrecondition.String() {
+			t.Fatalf("SetLoginMFA(no strong factors) code=%q resolved=%q", preErr.Code, apperr.Resolve(err, "", "").Code)
+		}
+
+		// 2. Passkey enrolled while WebAuthn disabled -> no usable strong factor -> KindPrecondition & LoginMFAEnabled=false.
+		h.seedPasskey(domain.Passkey{UserID: user.ID, CredentialID: []byte("guard-pk-1")})
+		noWASvc := factor.New(factor.Deps{
+			Store: h.store, Ceremonies: h.ceremonies, WebAuthn: nil,
+			Sessions: h.sessions, Security: h.security, Rates: h.rates, Clock: h.clock, Settings: h.settings,
+		})
+		stNoWA, err := noWASvc.GetMFAStatus(ctx, actor)
+		if err != nil || stNoWA.LoginMFAEnabled || stNoWA.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(WebAuthn disabled) = (%+v, %v), want LoginMFAEnabled=false LoginRecoveryExpiresAt=nil", stNoWA, err)
+		}
+		_, err = noWASvc.SetLoginMFA(ctx, actor, false)
+		preNoWA := apperrtest.RequireError(t, err, apperr.KindPrecondition, "")
+		if preNoWA.Code == public.CodeTOTPNotEnabled || apperr.Resolve(err, "", "").Code != apperr.KindPrecondition.String() {
+			t.Fatalf("SetLoginMFA(WebAuthn disabled) code=%q resolved=%q", preNoWA.Code, apperr.Resolve(err, "", "").Code)
+		}
+
+		// 3. AAL1 step-up or expired step-up cannot toggle SetLoginMFA.
+		sess.AAL = shared.AAL1
+		sess.StepUpVerifiedAt = &now
+		h.updateSessionRow(sess)
+		_, err = h.factorSvc.SetLoginMFA(ctx, actor, false)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
+
+		sess.AAL = shared.AAL2
+		sess.StepUpVerifiedAt = new(now.Add(-10 * time.Minute))
+		h.updateSessionRow(sess)
+		_, err = h.factorSvc.SetLoginMFA(ctx, actor, false)
+		_ = apperrtest.RequireError(t, err, apperr.KindPermissionDenied, public.CodeStepUpRequired)
+
+		// 4. Fresh AAL2 step-up disables then re-enables; enabling with 0 unused recovery codes mints 10 new codes.
+		sess.StepUpVerifiedAt = &now
+		h.updateSessionRow(sess)
+		_, err = h.factorSvc.SetLoginMFA(ctx, actor, false)
+		okResult(t, err)
+		minted, err := h.factorSvc.SetLoginMFA(ctx, actor, true)
+		if err != nil || len(minted) != domain.DefaultRecoveryCodeCount {
+			t.Fatalf("SetLoginMFA(true with 0 codes) = (%d codes, %v), want %d", len(minted), err, domain.DefaultRecoveryCodeCount)
+		}
+		if !h.hasSecurityAudit(shared.AuditLoginMFAEnable) {
+			t.Fatal("expected iam.login_mfa.enable audit event")
+		}
+		// Idempotent SetLoginMFA(true) returns nil without reissuing codes or recording duplicate audits.
+		beforeCount := len(h.securityEvents())
+		dupCodes, err := h.factorSvc.SetLoginMFA(ctx, actor, true)
+		if err != nil || len(dupCodes) != 0 || len(h.securityEvents()) != beforeCount {
+			t.Fatalf("idempotent SetLoginMFA(true) = (%v, %v, events=%d->%d)", dupCodes, err, beforeCount, len(h.securityEvents()))
+		}
+	})
+
+	t.Run("complete_login_mfa_with_recovery_code_freshness_replay_and_old_device", func(t *testing.T) {
+		t.Parallel()
+		wa := &iamtest.FakeWebAuthnProvider{}
+		now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		h := newIAMServiceHarness(t, withNow(now), withWebAuthn(wa), withSettings(func(s *shared.CustomerSettings) {
+			s.WebAuthnEnabled = true
+			s.FactorChallengeTTL = 5 * time.Minute
+			s.OTPPepper = config.NewSecret("recovery-complete-pepper-123456789")
+		}))
+		ctx := t.Context()
+		client := public.LoginClient{ClientIP: "198.51.100.44", UserAgent: "RecoveryBrowser/1.0"}
+		user := h.seedUser(func(u *public.User) {
+			u.Email, u.EmailNormalized = "recovery-complete@example.com", "recovery-complete@example.com"
+		})
+		// No strong factor -> GetMFAStatus reports nil deadline and redemption rejects with CodeMFAExpired.
+		noFactorSess, _ := h.seedSession(user.ID, func(s *public.Session) { s.CreatedAt = now; s.AAL = shared.AAL1; s.StepUpVerifiedAt = nil })
+		noFactorActor := public.SessionActor{UserID: user.ID, SessionID: noFactorSess.ID}
+		stNoFactor, err := h.factorSvc.GetMFAStatus(ctx, noFactorActor)
+		if err != nil || stNoFactor.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(no strong factor) = (%+v, %v), want LoginRecoveryExpiresAt=nil", stNoFactor, err)
+		}
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, noFactorActor, "AAAA-BBBB-CCCC-DDDD", client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+
+		// Strong factor with 0 remaining recovery codes -> nil deadline and CodeMFAExpired.
+		h.seedPasskey(domain.Passkey{UserID: user.ID, CredentialID: []byte("rec-complete-pk")})
+		stNoCodes, err := h.factorSvc.GetMFAStatus(ctx, noFactorActor)
+		if err != nil || stNoCodes.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(0 recovery codes) = (%+v, %v), want LoginRecoveryExpiresAt=nil", stNoCodes, err)
+		}
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, noFactorActor, "AAAA-BBBB-CCCC-DDDD", client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+
+		// Mint 10 recovery codes: fresh AAL1 session is eligible regardless of login MFA toggle (true or false).
+		adminSess, _ := h.seedSession(user.ID, func(s *public.Session) { s.AAL = shared.AAL2; s.StepUpVerifiedAt = &now })
+		codes, err := h.factorSvc.RegenerateRecoveryCodes(ctx, public.SessionActor{UserID: user.ID, SessionID: adminSess.ID})
+		okResult(t, err)
+		stWithMFAOn, err := h.factorSvc.GetMFAStatus(ctx, noFactorActor)
+		wantOnExp := now.Add(5 * time.Minute)
+		if err != nil || !stWithMFAOn.LoginMFAEnabled || stWithMFAOn.LoginRecoveryExpiresAt == nil || !stWithMFAOn.LoginRecoveryExpiresAt.Equal(wantOnExp) {
+			t.Fatalf("GetMFAStatus(fresh AAL1, login_mfa=true) = (%+v, %v), want LoginRecoveryExpiresAt=%v", stWithMFAOn, err, wantOnExp)
+		}
+		_, err = h.factorSvc.SetLoginMFA(ctx, public.SessionActor{UserID: user.ID, SessionID: adminSess.ID}, false)
+		okResult(t, err)
+
+		// Short-lived fresh AAL1 session clamps LoginRecoveryExpiresAt to session.ExpiresAt.
+		shortExp := now.Add(2 * time.Minute)
+		shortSess, _ := h.seedSession(user.ID, func(s *public.Session) {
+			s.CreatedAt = now
+			s.ExpiresAt = shortExp
+			s.AAL = shared.AAL1
+			s.StepUpVerifiedAt = nil
+		})
+		stShort, err := h.factorSvc.GetMFAStatus(ctx, public.SessionActor{UserID: user.ID, SessionID: shortSess.ID})
+		if err != nil || stShort.LoginRecoveryExpiresAt == nil || !stShort.LoginRecoveryExpiresAt.Equal(shortExp) {
+			t.Fatalf("GetMFAStatus(short session) = (%+v, %v), want LoginRecoveryExpiresAt=%v", stShort, err, shortExp)
+		}
+
+		// Old device session (CreatedAt older than FactorChallengeTTL) reports nil deadline and cannot use recovery code.
+		oldSess, _ := h.seedSession(user.ID, func(s *public.Session) {
+			s.CreatedAt = now.Add(-10 * time.Minute)
+			s.AAL = shared.AAL1
+			s.StepUpVerifiedAt = nil
+		})
+		oldActor := public.SessionActor{UserID: user.ID, SessionID: oldSess.ID}
+		stOld, err := h.factorSvc.GetMFAStatus(ctx, oldActor)
+		if err != nil || stOld.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(old session) = (%+v, %v), want LoginRecoveryExpiresAt=nil", stOld, err)
+		}
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, oldActor, codes[0], client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+
+		// Fresh AAL1 session that already has StepUpVerifiedAt set reports nil deadline and cannot use recovery code.
+		steppedSess, _ := h.seedSession(user.ID, func(s *public.Session) {
+			s.CreatedAt = now
+			s.AAL = shared.AAL1
+			s.StepUpVerifiedAt = &now
+		})
+		steppedActor := public.SessionActor{UserID: user.ID, SessionID: steppedSess.ID}
+		stStepped, err := h.factorSvc.GetMFAStatus(ctx, steppedActor)
+		if err != nil || stStepped.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(stepped AAL1) = (%+v, %v), want LoginRecoveryExpiresAt=nil", stStepped, err)
+		}
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, steppedActor, codes[0], client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+
+		// Fresh AAL1 session without StepUpVerifiedAt (with login_mfa=false): reports exact deadline;
+		// wrong code records failure audit and leaves session AAL1.
+		freshSess, _ := h.seedSession(user.ID, func(s *public.Session) {
+			s.CreatedAt = now.Add(-time.Minute)
+			s.AAL = shared.AAL1
+			s.StepUpVerifiedAt = nil
+		})
+		freshActor := public.SessionActor{UserID: user.ID, SessionID: freshSess.ID}
+		stFresh, err := h.factorSvc.GetMFAStatus(ctx, freshActor)
+		wantFreshExp := now.Add(4 * time.Minute)
+		if err != nil || stFresh.LoginMFAEnabled || stFresh.LoginRecoveryExpiresAt == nil || !stFresh.LoginRecoveryExpiresAt.Equal(wantFreshExp) {
+			t.Fatalf("GetMFAStatus(fresh AAL1, login_mfa=false) = (%+v, %v), want LoginRecoveryExpiresAt=%v", stFresh, err, wantFreshExp)
+		}
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, freshActor, "0000-0000-0000-0000", client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAInvalid)
+		if !h.hasSecurityAudit(shared.AuditMFAVerify) {
+			t.Fatal("expected iam.mfa.verify failure audit on invalid recovery code")
+		}
+		if got := h.getSession(user.ID, freshSess.ID); got.AAL != shared.AAL1 || got.StepUpVerifiedAt != nil {
+			t.Fatalf("failed recovery code mutated session: %+v", got)
+		}
+
+		// Valid recovery code consumes code atomically, upgrades session to AAL2+StepUpVerifiedAt=now,
+		// clears LoginRecoveryExpiresAt on subsequent GetMFAStatus, and emits alert+audit.
+		remaining, err := h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, freshActor, codes[0], client)
+		if err != nil || remaining != 9 {
+			t.Fatalf("CompleteLoginMFAWithRecoveryCode(valid) = (%d, %v), want (9, nil)", remaining, err)
+		}
+		upgraded := h.getSession(user.ID, freshSess.ID)
+		if upgraded.AAL != shared.AAL2 || upgraded.StepUpVerifiedAt == nil || !upgraded.StepUpVerifiedAt.Equal(now) {
+			t.Fatalf("upgraded session = %+v, want AAL2 with StepUpVerifiedAt=%v", upgraded, now)
+		}
+		stAfterUpgrade, err := h.factorSvc.GetMFAStatus(ctx, freshActor)
+		if err != nil || stAfterUpgrade.RecoveryCodesRemaining != 9 || stAfterUpgrade.LoginRecoveryExpiresAt != nil {
+			t.Fatalf("GetMFAStatus(after recovery upgrade) = (%+v, %v), want remaining=9 LoginRecoveryExpiresAt=nil", stAfterUpgrade, err)
+		}
+		if !h.hasSecurityAlert(public.SecurityAlertRecoveryCodeUsed) || !h.hasSecurityAudit(shared.AuditRecoveryCodeConsume) {
+			t.Fatal("expected SecurityAlertRecoveryCodeUsed and iam.recovery_code.consume audit")
+		}
+
+		// Replay on the same (now AAL2) session is rejected with CodeMFAExpired.
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, freshActor, codes[1], client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+
+		// Replay of the already-consumed code on a brand-new fresh AAL1 session is rejected with CodeMFAInvalid.
+		freshSess2, _ := h.seedSession(user.ID, func(s *public.Session) {
+			s.CreatedAt = now
+			s.AAL = shared.AAL1
+			s.StepUpVerifiedAt = nil
+		})
+		_, err = h.factorSvc.CompleteLoginMFAWithRecoveryCode(ctx, public.SessionActor{UserID: user.ID, SessionID: freshSess2.ID}, codes[0], client)
+		_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAInvalid)
 	})
 }

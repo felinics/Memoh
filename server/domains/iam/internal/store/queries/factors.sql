@@ -1,8 +1,8 @@
 -- name: LockCustomer :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR UPDATE;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1 FOR UPDATE;
 
 -- name: LockCustomerForShare :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1 FOR SHARE;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1 FOR SHARE;
 
 -- name: LockCustomerSession :one
 SELECT id, user_id, user_agent_summary, ip_masked, created_at, last_seen_at, expires_at, absolute_expires_at, revoked_at, aal, step_up_verified_at
@@ -51,10 +51,19 @@ DELETE FROM public.iam_passkey_credentials WHERE user_id = $1;
 SELECT EXISTS (SELECT 1 FROM public.iam_oauth_identities WHERE user_id = $1);
 
 -- name: GetMFAStatus :one
-SELECT EXISTS (SELECT 1 FROM public.iam_totp_factors AS t WHERE t.user_id = sqlc.arg(user_id) AND t.verified_at IS NOT NULL) AS totp_enabled,
-    (SELECT count(*)::int FROM public.iam_passkey_credentials AS p WHERE p.user_id = sqlc.arg(user_id)) AS passkey_count,
-    (SELECT count(*)::int FROM public.iam_recovery_codes AS r WHERE r.user_id = sqlc.arg(user_id) AND r.used_at IS NULL) AS recovery_codes_remaining,
-    EXISTS (SELECT 1 FROM public.iam_user_passwords AS pw WHERE pw.user_id = sqlc.arg(user_id)) AS has_password;
+SELECT EXISTS (SELECT 1 FROM public.iam_totp_factors AS t WHERE t.user_id = u.id AND t.verified_at IS NOT NULL) AS totp_enabled,
+    (SELECT count(*)::int FROM public.iam_passkey_credentials AS p WHERE p.user_id = u.id) AS passkey_count,
+    (SELECT count(*)::int FROM public.iam_recovery_codes AS r WHERE r.user_id = u.id AND r.used_at IS NULL) AS recovery_codes_remaining,
+    EXISTS (SELECT 1 FROM public.iam_user_passwords AS pw WHERE pw.user_id = u.id) AS has_password,
+    u.require_login_mfa
+FROM public.iam_users AS u
+WHERE u.id = sqlc.arg(user_id);
+
+-- name: SetUserRequireLoginMFA :exec
+UPDATE public.iam_users
+SET require_login_mfa = sqlc.arg(require_login_mfa)::bool,
+    updated_at = sqlc.arg(updated_at)::timestamptz
+WHERE id = sqlc.arg(user_id)::uuid;
 
 -- name: GetTOTPFactor :one
 SELECT user_id, secret_ciphertext, verified_at, last_used_step, created_at, updated_at FROM public.iam_totp_factors WHERE user_id = $1;

@@ -42,28 +42,28 @@ SET display_name = sqlc.arg(display_name),
     handle = CASE WHEN sqlc.arg(set_handle)::boolean THEN sqlc.arg(handle)::text ELSE handle END,
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa;
 
 -- name: UpdateUserAvatar :one
 UPDATE public.iam_users
 SET avatar_object_key = sqlc.arg(avatar_object_key),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa;
 
 -- name: UpdateUserStatus :one
 UPDATE public.iam_users
 SET status = sqlc.arg(status),
     updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key;
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa;
 
 -- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1;
 
 -- name: ListUsersByIDs :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: SearchTenantsDirectory :many
 SELECT id, slug, display_name, status, suspended_at, delete_after, created_by, created_at, updated_at, avatar_object_key FROM public.iam_tenants
@@ -78,11 +78,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1;
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE email_normalized = $1;
 
 -- name: ListUsersByNormalizedEmails :many
 -- migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE email_normalized = ANY(sqlc.arg(emails)::text[]);
 
 -- name: HasActiveUserByNormalizedEmail :one
 SELECT EXISTS (

@@ -575,7 +575,7 @@ func (s *Service) lockLoginChallengeTx(ctx context.Context, tx db.GlobalTx, chal
 }
 
 func (s *Service) finalizeVerifiedOTPDecision(ctx context.Context, out LoginDecision, in public.VerifyEmailOTPInput) (LoginDecision, error) {
-	if out.MFAGate.Required() {
+	if out.MFAGate.RequiredForLogin() {
 		client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
 		mfaRes, mfaErr := s.factorSvc.IssueMFAChallenge(ctx, out.MFAGate, primaryMethodEmailOTP, client, nil)
 		if mfaErr != nil {
@@ -672,12 +672,12 @@ func (s *Service) completeKnownOTPLogin(ctx context.Context, tx db.GlobalTx, use
 		if gateErr != nil {
 			return LoginDecision{}, gateErr
 		}
-		if gate.Required() {
+		if gate.RequiredForLogin() {
 			return LoginDecision{MFAGate: gate}, nil
 		}
 	}
 	client := public.LoginClient{ClientIP: in.ClientIP, UserAgent: in.UserAgent}
-	result, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.AssuranceAAL1)
+	result, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1})
 	return LoginDecision{Result: result}, err
 }
 
@@ -1185,7 +1185,7 @@ func (s *Service) provisionInTenant(
 	}); pubErr != nil {
 		return public.LoginResult{}, pubErr
 	}
-	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, in.SessionAssurance)
+	result, err := s.sessions.IssueBrowserSession(ctx, tx, user, &membership, in.Client, shared.SessionIssueOptions{Assurance: in.SessionAssurance})
 	result.Tenants = []public.Membership{membership}
 	return result, err
 }

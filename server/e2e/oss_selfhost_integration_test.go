@@ -268,9 +268,9 @@ func testSelfHostLocalPasswordLifecycleAndStepUp(t *testing.T) {
 
 	_ = registerPasswordUser(t, owner, ownerEmail, selfHostInitialPassword, "Owner Password", "")
 
-	// GetMFAStatus reflects has_password=true.
+	// GetMFAStatus reflects has_password=true and explicit login_mfa_enabled=false without strong factors.
 	mfaResp, err := owner.GetMFAStatus(harness.BrowserContext(ctx, owner), &iamv1.GetMFAStatusRequest{})
-	if mfa := harness.Must(t, mfaResp, err); !mfa.GetHasPassword() || mfa.GetTotpEnabled() || mfa.GetPasskeyCount() != 0 {
+	if mfa := harness.Must(t, mfaResp, err); !mfa.GetHasPassword() || mfa.GetTotpEnabled() || mfa.GetPasskeyCount() != 0 || mfa.LoginMfaEnabled == nil || mfa.GetLoginMfaEnabled() {
 		t.Fatalf("unexpected GetMFAStatus: %+v", mfa)
 	}
 

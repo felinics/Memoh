@@ -372,7 +372,9 @@ describe('StepUpProvider', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Run sensitive action' }));
     expect(await screen.findByText(/Passkey verification isn't available here/)).toBeTruthy();
+    expect(screen.getByText(/Use a recovery code in Account settings/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Verify with Passkey' })).toBeNull();
+    expect(screen.queryByPlaceholderText(/XXXX-XXXX/)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => {
@@ -425,6 +427,9 @@ describe('StepUpProvider', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText(/Lost your passkey\?/)).toBeTruthy();
+    expect(screen.getByText(/Just signed in without a two-factor prompt\?/)).toBeTruthy();
+    expect(screen.getByText(/Use a recovery code in Account settings/)).toBeTruthy();
+    expect(screen.queryByPlaceholderText(/XXXX-XXXX/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
 
     await user.click(passkeyButton);

@@ -26,6 +26,18 @@ type MFAChallenge struct {
 	Record MFAChallengeRecord
 }
 
+// LoginRecoveryEligibilityInput captures the session and factor state evaluated for
+// post-login recovery-code completion on a fresh AAL1 browser session.
+type LoginRecoveryEligibilityInput struct {
+	SessionAAL             string
+	StepUpVerifiedAt       *time.Time
+	SessionCreatedAt       time.Time
+	SessionExpiresAt       time.Time
+	HasStrongFactor        bool
+	RecoveryCodesRemaining int32
+	ChallengeTTL           time.Duration
+}
+
 // NewOTPChallenge constructs a new OTP challenge ceremony ticket.
 func NewOTPChallenge(
 	id uuid.UUID,
@@ -209,6 +221,52 @@ func CheckEnrollmentForAssurance(sessionCreatedAt time.Time, sessionAAL string, 
 	return CheckStepUpForAssurance(sessionAAL, stepUpVerifiedAt, hasStrongFactor, stepUpWindow, now)
 }
 
+// boundedWindowExpiresAt computes startAt+window clamped to now+window (for bounded forward clock skew)
+// and sessionExpiresAt in UTC. Callers enforce their own eligibility and boundary rules beforehand.
+func boundedWindowExpiresAt(startAt, sessionExpiresAt time.Time, window time.Duration, now time.Time) *time.Time {
+	exp := startAt.UTC().Add(window)
+	if maxExp := now.UTC().Add(window); exp.After(maxExp) {
+		exp = maxExp
+	}
+	if exp.After(sessionExpiresAt) {
+		exp = sessionExpiresAt.UTC()
+	}
+	return &exp
+}
+
+// LoginRecoveryExpiresAt returns the deadline until which an active AAL1 session may complete
+// second-factor verification with a one-time recovery code, or nil when ineligible.
+// Eligible sessions must be AAL1 without prior step-up verification, unexpired at now, created
+// within ChallengeTTL (allowing bounded forward clock skew), and belong to an account with at
+// least one usable strong factor and remaining unused recovery codes.
+// Strictly expires once now reaches SessionCreatedAt+ChallengeTTL or SessionExpiresAt;
+// forward clock skew is clamped to now+ChallengeTTL, and the deadline never exceeds SessionExpiresAt.
+func LoginRecoveryExpiresAt(in LoginRecoveryEligibilityInput, now time.Time) *time.Time {
+	ts := now.UTC()
+	if !in.HasStrongFactor ||
+		in.RecoveryCodesRemaining <= 0 ||
+		in.SessionAAL != "AAL1" ||
+		in.StepUpVerifiedAt != nil ||
+		in.ChallengeTTL <= 0 ||
+		in.SessionCreatedAt.IsZero() ||
+		!in.SessionExpiresAt.After(ts) ||
+		in.SessionCreatedAt.After(ts.Add(maxClockSkew)) ||
+		!in.SessionCreatedAt.Add(in.ChallengeTTL).After(ts) {
+		return nil
+	}
+	return boundedWindowExpiresAt(in.SessionCreatedAt, in.SessionExpiresAt, in.ChallengeTTL, ts)
+}
+
+// CheckLoginRecoveryEligibility enforces the single domain eligibility rule shared with
+// LoginRecoveryExpiresAt, rejecting ineligible sessions or accounts with CodeMFAExpired so
+// recovery codes cannot be misused as generic step-up proofs.
+func CheckLoginRecoveryEligibility(in LoginRecoveryEligibilityInput, now time.Time) error {
+	if LoginRecoveryExpiresAt(in, now) == nil {
+		return MFAExpired()
+	}
+	return nil
+}
+
 // RecentAt reports whether at is non-nil and falls within [now-window, now+maxClockSkew].
 func RecentAt(at *time.Time, now time.Time, window time.Duration) bool {
 	return at != nil && window > 0 && !at.After(now.Add(maxClockSkew)) && !at.Before(now.Add(-window))
@@ -222,13 +280,5 @@ func StepUpExpiresAt(stepUpVerifiedAt *time.Time, sessionExpiresAt time.Time, wi
 	if !sessionExpiresAt.After(now) || !RecentAt(stepUpVerifiedAt, now, window) {
 		return nil
 	}
-	exp := stepUpVerifiedAt.UTC().Add(window)
-	maxExp := now.UTC().Add(window)
-	if exp.After(maxExp) {
-		exp = maxExp
-	}
-	if exp.After(sessionExpiresAt) {
-		exp = sessionExpiresAt.UTC()
-	}
-	return &exp
+	return boundedWindowExpiresAt(*stepUpVerifiedAt, sessionExpiresAt, window, now)
 }

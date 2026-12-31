@@ -203,7 +203,7 @@ func (q *Queries) GetTenantWithMemberRole(ctx context.Context, db DBTX, arg GetT
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = $1
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUser, error) {
@@ -221,12 +221,13 @@ func (q *Queries) GetUserByID(ctx context.Context, db DBTX, id uuid.UUID) (IamUs
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
 
 const getUserByNormalizedEmail = `-- name: GetUserByNormalizedEmail :one
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = $1
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE email_normalized = $1
 `
 
 func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNormalized string) (IamUser, error) {
@@ -244,6 +245,7 @@ func (q *Queries) GetUserByNormalizedEmail(ctx context.Context, db DBTX, emailNo
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -382,7 +384,7 @@ VALUES ($1, $2, lower(btrim($2::text)), $3,
         $5,
         coalesce(nullif($6::text, ''), 'ACTIVE'),
         coalesce(nullif($7::text, ''), 'en-US'), $8)
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa
 `
 
 type InsertUserParams struct {
@@ -420,6 +422,7 @@ func (q *Queries) InsertUser(ctx context.Context, db DBTX, arg InsertUserParams)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -1169,7 +1172,7 @@ func (q *Queries) ListUserMembershipsFirst(ctx context.Context, db DBTX, arg Lis
 }
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE id = ANY($1::uuid[])
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE id = ANY($1::uuid[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided ID array
@@ -1194,6 +1197,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AvatarObjectKey,
+			&i.RequireLoginMfa,
 		); err != nil {
 			return nil, err
 		}
@@ -1206,7 +1210,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, db DBTX, ids []uuid.UUID) 
 }
 
 const listUsersByNormalizedEmails = `-- name: ListUsersByNormalizedEmails :many
-SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key FROM public.iam_users WHERE email_normalized = ANY($1::text[])
+SELECT id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa FROM public.iam_users WHERE email_normalized = ANY($1::text[])
 `
 
 // migrationlint:allow-unbounded-list batch hydration bounded by caller-provided email array
@@ -1231,6 +1235,7 @@ func (q *Queries) ListUsersByNormalizedEmails(ctx context.Context, db DBTX, emai
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.AvatarObjectKey,
+			&i.RequireLoginMfa,
 		); err != nil {
 			return nil, err
 		}
@@ -1542,7 +1547,7 @@ UPDATE public.iam_users
 SET avatar_object_key = $1,
     updated_at = $2
 WHERE id = $3 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa
 `
 
 type UpdateUserAvatarParams struct {
@@ -1566,6 +1571,7 @@ func (q *Queries) UpdateUserAvatar(ctx context.Context, db DBTX, arg UpdateUserA
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -1577,7 +1583,7 @@ SET display_name = $1,
     handle = CASE WHEN $3::boolean THEN $4::text ELSE handle END,
     updated_at = $5
 WHERE id = $6 AND status = 'ACTIVE'
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa
 `
 
 type UpdateUserProfileParams struct {
@@ -1611,6 +1617,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, db DBTX, arg UpdateUser
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }
@@ -1620,7 +1627,7 @@ UPDATE public.iam_users
 SET status = $1,
     updated_at = $2
 WHERE id = $3
-RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key
+RETURNING id, email, email_normalized, display_name, handle, status, locale, credentials_revoked_at, created_at, updated_at, avatar_object_key, require_login_mfa
 `
 
 type UpdateUserStatusParams struct {
@@ -1644,6 +1651,7 @@ func (q *Queries) UpdateUserStatus(ctx context.Context, db DBTX, arg UpdateUserS
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.AvatarObjectKey,
+		&i.RequireLoginMfa,
 	)
 	return i, err
 }

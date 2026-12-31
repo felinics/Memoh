@@ -156,7 +156,13 @@ func (s *Service) BeginPasskeyRegistration(ctx context.Context, actor public.Ses
 // FinishPasskeyRegistration consumes the WebAuthn challenge outside PG and saves the key, initial recovery codes, session upgrade, and alert.
 // Enrollment assurance is enforced once by BeginPasskeyRegistration: the short-lived challenge is bound to the
 // authorizing session, so finishing it never re-fails when the step-up window lapses during the browser prompt.
-func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.SessionActor, id uuid.UUID, nickname, rawJSON string) (public.PasskeyRegistrationResult, error) {
+func (s *Service) FinishPasskeyRegistration(
+	ctx context.Context,
+	actor public.SessionActor,
+	id uuid.UUID,
+	nickname, rawJSON string,
+	requireLoginMFA *bool,
+) (public.PasskeyRegistrationResult, error) {
 	if s.wa == nil {
 		return public.PasskeyRegistrationResult{}, passkeyDisabled()
 	}
@@ -180,7 +186,7 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, actor public.Se
 			return domain.PasskeyInvalid()
 		}
 		var regErr error
-		out, coseAlg, regErr = s.finishPasskeyRegistrationTx(txCtx, tx, user, session, challenge.SessionJSON, nickname, rawJSON)
+		out, coseAlg, regErr = s.finishPasskeyRegistrationTx(txCtx, tx, user, session, challenge.SessionJSON, nickname, rawJSON, requireLoginMFA)
 		return regErr
 	})
 	if err != nil {
@@ -197,14 +203,16 @@ func (s *Service) finishPasskeyRegistrationTx(
 	session public.Session,
 	stateJSON []byte,
 	nickname, rawJSON string,
+	requireLoginMFA *bool,
 ) (public.PasskeyRegistrationResult, string, error) {
-	keys, _, err := s.customerFactors(ctx, tx, user.ID)
+	keys, totpFactor, err := s.customerFactors(ctx, tx, user.ID)
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
 	}
 	if len(keys) >= maxPasskeysPerUser {
 		return public.PasskeyRegistrationResult{}, "", domain.PasskeyLimitExceeded()
 	}
+	isFirstStrongFactor := len(keys) == 0 && totpFactor.VerifiedAt == nil
 	now := s.clock.Now()
 	cred, err := s.wa.FinishRegistration(user, keys, stateJSON, &session.ID, rawJSON)
 	if err != nil {
@@ -220,6 +228,17 @@ func (s *Service) finishPasskeyRegistrationTx(
 	})
 	if err != nil {
 		return public.PasskeyRegistrationResult{}, "", err
+	}
+	// Only the very first strong-factor enrollment initializes the login MFA preference.
+	// Newer clients pass explicit false for quick passkey sign-in; legacy clients omit the field and keep true.
+	if isFirstStrongFactor {
+		desired := true
+		if requireLoginMFA != nil {
+			desired = *requireLoginMFA
+		}
+		if setErr := s.store.SetUserRequireLoginMFA(ctx, tx, user.ID, desired, now); setErr != nil {
+			return public.PasskeyRegistrationResult{}, "", setErr
+		}
 	}
 	recoveryCodes, err := s.ensureInitialRecoveryCodes(ctx, tx, user.ID, now)
 	if err != nil {
@@ -334,7 +353,7 @@ func (s *Service) verifyPasskeyLoginTx(
 	if recErr := s.recordPasskeyAssertion(ctx, tx, user, keys, res, s.clock.Now(), client); recErr != nil {
 		return public.LoginResult{}, recErr
 	}
-	return s.sessions.CompleteSessionLogin(ctx, tx, user, client, shared.AssuranceAAL2)
+	return s.sessions.CompleteSessionLogin(ctx, tx, user, client, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL2})
 }
 
 func (s *Service) recordPasskeyAssertion(
@@ -471,6 +490,12 @@ func (s *Service) DeletePasskey(ctx context.Context, actor public.SessionActor, 
 		remainingUsable := len(slices.DeleteFunc(slices.Clone(factors.PasskeyIDs), func(k uuid.UUID) bool { return k == id }))
 		if remainingUsable == 0 && !factors.HasVerifiedTOTP {
 			if err := s.store.DeleteRecoveryCodes(txCtx, tx, user.ID, true); err != nil {
+				return err
+			}
+		}
+		// Reset login MFA preference to the safe default only when no persistent strong factor remains.
+		if len(keys)-1 == 0 && !factors.HasVerifiedTOTP {
+			if err := s.store.SetUserRequireLoginMFA(txCtx, tx, user.ID, true, now); err != nil {
 				return err
 			}
 		}

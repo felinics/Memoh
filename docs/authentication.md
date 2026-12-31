@@ -86,7 +86,7 @@ Read-only and worker roles (such as `role_worker` and `role_system_ro`) get `SEL
 
 Local password RPCs enforce standard session and MFA rules:
 
-- `AuthService/LoginWithPassword` applies rate limits and issues `__Host-memoh_sid` opaque session cookies (or plain-HTTP cookies on private local networks). If the account has TOTP or a usable passkey enrolled, it returns `AUTH_OUTCOME_MFA_REQUIRED` and sets an `HttpOnly` MFA ticket cookie alongside the challenge ticket.
+- `AuthService/LoginWithPassword` applies rate limits and issues `__Host-memoh_sid` opaque session cookies (or plain-HTTP cookies on private local networks). If login two-step verification is active and the account has TOTP or a usable passkey, it returns `AUTH_OUTCOME_MFA_REQUIRED` and sets an `HttpOnly` MFA ticket cookie. Otherwise, password sign-in issues an `AAL1` session (with an empty `step_up_verified_at` when strong factors exist).
 - `AccountService/ChangePassword` requires either the current password (when set) or an active AAL1 step-up window when no strong factor is enrolled. Once a passkey (with WebAuthn enabled) or verified TOTP is enrolled, `ChangePassword` always requires an active AAL2 step-up window (and still verifies `current_password` when provided). Pass `revoke_other_sessions: true` to log out other devices.
 - `AccountService/GetMFAStatus` reports `has_password` (masked by `iam.local_password.enabled`) alongside TOTP and passkey enrollment status.
 - Password accounts without strong factors can satisfy `AccountService/VerifyStepUp` with their local password, or request an on-demand Email OTP via `AccountService/BeginStepUp` with `preferred_method: "email_otp"` when a mailer is wired.
@@ -203,11 +203,18 @@ Memoh protects OTP codes, supports one-click magic links for sign-in, and keeps 
 
 ## Passkeys and TOTP MFA
 
-Memoh enforces unified strong-factor MFA. After an account enrolls a passkey (while WebAuthn is enabled) or verified TOTP app, password, Email OTP, and OAuth or OIDC logins require an MFA challenge before issuing a session. The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
+Passkey sign-in requires user verification and always issues an `AAL2` session. Login two-step verification for other methods (password, Email OTP, and OAuth or OIDC) is configured separately:
+
+- **First passkey**: Adding a first passkey in the web portal when no strong factor exists adds direct passkey sign-in only. Clients that omit the explicit setting keep login two-step verification enabled. Existing strong-factor protection stays enabled, and adding more passkeys does not overwrite the setting.
+- **TOTP enrollment**: Binding and confirming TOTP explicitly enables login two-step verification.
+- **Independent toggle**: Accounts with a usable strong factor can turn login two-step verification on or off after recent local `AAL2` verification. Turning it off keeps bound authenticators and recovery codes. Turning it on issues 10 recovery codes if none remain.
+
+The web sign-in form supports explicit passkey sign-in and enables browser passkey autofill (WebAuthn Conditional UI) on supported browsers whenever an email form is displayed directly (Conditional UI stays off on method-chooser landing screens so choosing email sign-in is not intercepted).
 
 Passkey registration, sign-in, MFA, and step-up support local platform authenticators and cross-device options (phone QR over CTAP `hybrid` or roaming security keys):
 
 - Registration leaves `authenticatorAttachment` unset and sends `residentKey: "required"` with `requireResidentKey: true`. Desktops without built-in biometrics can enroll and verify using a nearby phone or security key.
+- To add a passkey on a new phone, open Account Security on a computer that still has a passkey. Select **Add passkey**, choose to save it on a phone when the OS supports it, and scan the QR code with the phone. Do not scan in reverse from the computer.
 - Bound assertion challenges (`allowCredentials`) and registration exclusions (`excludeCredentials`) normalize stored `transports` before sending options. Empty lists omit the `transports` field, and legacy `cable` maps to `hybrid`. Credentials with `internal`, `hybrid`, or backup eligibility emit both `internal` and `hybrid`, preventing `["internal"]`-only records from hiding QR prompts. Device-bound roaming keys (such as `usb` and `nfc`) keep their original hardware transports.
 - Canceling a browser passkey prompt consumes none of the 5 MFA ticket attempts and records no step-up failure.
 
@@ -244,11 +251,12 @@ Configure `iam.webauthn.related_origins` when passkeys for `iam.webauthn.rp_id` 
 
 To support browser password managers and the WebAuthn Signal API, `AccountService/ListPasskeys` exposes each passkey's `credential_id`, `aaguid`, and the account's `webauthn_user_id` alongside `SiteCapabilities.webauthn_rp_id`. When `AuthService/FinishPasskeyLogin` verifies a valid challenge for an unknown or deleted credential, it returns `iam.passkey_not_found` so browsers can remove stale passkeys.
 
-MFA and step-up verification follow five rules:
+MFA and step-up verification follow six rules:
 
-- Accounts with a usable passkey or verified TOTP must use a strong factor for step-up verification. They cannot downgrade to a password or Email OTP. Accounts without strong factors may use their local password or Email OTP (when configured); fresh interactive OAuth and OIDC sign-ins without strong factors also receive an initial AAL1 step-up window (`iam.step_up_window_minutes`) so zero-SMTP SSO-only deployments can complete step-up-gated actions immediately after signing in.
+- Accounts with a usable passkey or verified TOTP always need a local strong factor for step-up and first-time matched-email OAuth linking. Turning off login two-step verification or delegating generic OIDC never relaxes this rule. Accounts without strong factors may use a password or Email OTP, and fresh interactive OAuth or OIDC sign-ins still receive an initial `AAL1` step-up window (`iam.step_up_window_minutes`).
+- When a strong-factor account signs in without local MFA, the session stays `AAL1` with an empty `step_up_verified_at`. Within the login MFA challenge window (`iam.factor_challenge_ttl_minutes`, default `5` minutes), that fresh `AAL1` session can submit one recovery code on Account Security to gain a short `AAL2` window. Once the window expires, sign in again. Recovery codes never replace general step-up verification.
 - TOTP secrets are encrypted at rest with AES-256-GCM using `iam.totp_encryption_key` (or a key derived from `security.secret_key` via HKDF). Rotate keys without downtime using `iam.totp_key_id` and `iam.previous_totp_keys`; backup recovery code verification checks `iam.otp_pepper` (when set) as well as active and previous TOTP keys so key rotation and enabling SMTP never invalidate existing codes.
-- Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes once when the account has none remaining (returned with `Cache-Control: no-store`); enrolling additional passkeys or TOTP preserves existing unused codes. Accounts with any active strong factor can also generate or regenerate recovery codes after step-up verification, and removing the last strong factor purges remaining unused codes.
+- Enrolling the first strong factor (passkey or TOTP) atomically issues 10 one-time hashed recovery codes when none remain (returned with `Cache-Control: no-store`). Additional strong factors keep existing unused codes, turning login two-step verification on issues codes if none remain, and removing the last strong factor purges unused codes. Accounts with any strong factor can regenerate codes after step-up.
 - Users cannot remove their final usable primary login factor (`iam.anti_lockout`). TOTP alone does not count as a primary login factor, disabled WebAuthn passkeys and unregistered OAuth providers are excluded from anti-lockout checks, and passkey-only accounts must retain at least two passkeys so losing a single device cannot make backup recovery codes unreachable. If an account still loses every MFA factor and recovery code, an operator can reset MFA with `memoh-oss reset-mfa -email user@example.com`.
 - If a tenant's sole `OWNER` is permanently unreachable, an operator can transfer ownership to another active tenant member with `memoh-oss transfer-tenant-owner -tenant <tenant_id_or_slug> -email new_owner@example.com` (omit `-tenant` in `single_tenant` mode to target the default tenant).
 
@@ -273,6 +281,7 @@ iam:
     oidc:
       enabled: true
       display_name: "Authelia" # Optional; defaults to "OIDC"
+      skip_local_mfa: false # Optional; requires oidc.enabled
       issuer_url: "https://idp.example.com/realms/main"
       client_id: "memoh-web"
       # Inject client_secret via MEMOH_IAM__OAUTH__OIDC__CLIENT_SECRET_FILE
@@ -297,9 +306,17 @@ iam:
 
 Set `iam.oauth.oidc.display_name` (or `MEMOH_IAM__OAUTH__OIDC__DISPLAY_NAME`) to customize the generic OIDC label on sign-in and account views. When omitted, clients display `OIDC`. Memoh trims non-empty values, enforces at most 64 characters with no control characters, and advertises them in `SiteCapabilities.oauth_provider_display_names` under `"oidc"`.
 
+### Delegating login MFA to generic OIDC
+
+Set `iam.oauth.oidc.skip_local_mfa` (`MEMOH_IAM__OAUTH__OIDC__SKIP_LOCAL_MFA`) to `true` only for an administrator-controlled identity provider. It defaults to `false` and requires `iam.oauth.oidc.enabled: true`.
+
+- **Scope**: Skips local login two-step verification only for accounts already linked to this generic OIDC provider.
+- **Upstream assurance**: Honors delegation even when the provider checks a password only. Memoh ignores upstream `amr` claims.
+- **Unchanged boundaries**: Strong-factor accounts still receive `AAL1` with an empty `step_up_verified_at`. Other sign-in methods, first-time matched-email linking, and step-up stay unchanged, and accounts without strong factors keep their short interactive `AAL1` step-up window.
+
 Keep two OAuth security behaviors in mind:
 
-- If an OAuth or OIDC login matches an existing MFA-protected account, Memoh defers linking the external identity until the user completes the MFA challenge. Deferring the link prevents pre-MFA account takeover.
+- When an OAuth or OIDC login matches an existing strong-factor account, Memoh always defers linking until local MFA passes. Deferring the link prevents pre-MFA account takeover.
 - Apple posts callbacks cross-site using a `SameSite=None; Secure` ceremony cookie (`__Secure-memoh_oauth_ctx`, whose `Max-Age` matches `iam.oauth_state_ttl_minutes`, default `10` minutes), so Apple sign-in requires HTTPS. Issued customer sessions always use `SameSite=Lax` (`__Host-memoh_sid`).
 
 ### Google One Tap (FedCM)

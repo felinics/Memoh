@@ -108,7 +108,7 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 		t.Fatalf("AbortPendingEmailChange failed: aborted=%v err=%v", stub.abortedChange, abortErr)
 	}
 
-	// FinishPasskeyRegistration returns initial recovery codes with Cache-Control: no-store.
+	// FinishPasskeyRegistration returns initial recovery codes with Cache-Control: no-store and forwards optional require_login_mfa.
 	pkCtx, pkInfo := ownerHeaderCtx()
 	pkResp, err := accountClient.FinishPasskeyRegistration(pkCtx, &iamv1.FinishPasskeyRegistrationRequest{
 		ChallengeId:                    public.NewChallengeID().String(),
@@ -117,11 +117,66 @@ func TestIAMConnectTransportRoundTrip(t *testing.T) {
 	})
 	if err != nil || pkResp.GetPasskey().GetNickname() != "Work Laptop" ||
 		!slices.Equal(pkResp.GetRecoveryCodes(), stub.passkeyRecoveryCodes) ||
+		stub.lastPasskeyRequireLoginMFA != nil ||
 		pkInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
-		t.Fatalf("FinishPasskeyRegistration failed: resp=%+v cache=%q err=%v", pkResp, pkInfo.ResponseHeader().Get("Cache-Control"), err)
+		t.Fatalf("FinishPasskeyRegistration failed: resp=%+v reqFlag=%v cache=%q err=%v", pkResp, stub.lastPasskeyRequireLoginMFA, pkInfo.ResponseHeader().Get("Cache-Control"), err)
 	}
 	if _, pkyErr := public.ParsePasskeyID(pkResp.GetPasskey().GetId()); pkyErr != nil {
 		t.Fatalf("FinishPasskeyRegistration passkey id = %q, want pky_: %v", pkResp.GetPasskey().GetId(), pkyErr)
+	}
+	_, err = accountClient.FinishPasskeyRegistration(ownerCtx(), &iamv1.FinishPasskeyRegistrationRequest{
+		ChallengeId:                    public.NewChallengeID().String(),
+		Nickname:                       "Quick Login",
+		CredentialCreationResponseJson: `{}`,
+		RequireLoginMfa:                new(false),
+	})
+	if err != nil || stub.lastPasskeyRequireLoginMFA == nil || *stub.lastPasskeyRequireLoginMFA {
+		t.Fatalf("FinishPasskeyRegistration(require_login_mfa=false) = (%v, %v)", stub.lastPasskeyRequireLoginMFA, err)
+	}
+
+	// GetMFAStatus always explicitly populates optional login_mfa_enabled (both false and true)
+	// and maps login_recovery_expires_at when eligible (nil when ineligible).
+	stub.mfaStatus = public.MFAStatus{PasskeyCount: 1, LoginMFAEnabled: false}
+	mfaFalseCtx, mfaFalseInfo := ownerHeaderCtx()
+	mfaFalseResp, err := accountClient.GetMFAStatus(mfaFalseCtx, &iamv1.GetMFAStatusRequest{})
+	if err != nil || mfaFalseResp.LoginMfaEnabled == nil || mfaFalseResp.GetLoginMfaEnabled() ||
+		mfaFalseResp.GetLoginRecoveryExpiresAt() != nil ||
+		mfaFalseInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("GetMFAStatus(false) = (%+v, cache=%q, err=%v)", mfaFalseResp, mfaFalseInfo.ResponseHeader().Get("Cache-Control"), err)
+	}
+	loginRecoveryExp := now.Add(4 * time.Minute)
+	stub.mfaStatus = public.MFAStatus{TOTPEnabled: true, LoginMFAEnabled: true, RecoveryCodesRemaining: 10, LoginRecoveryExpiresAt: &loginRecoveryExp}
+	mfaTrueResp, err := accountClient.GetMFAStatus(ownerCtx(), &iamv1.GetMFAStatusRequest{})
+	if err != nil || mfaTrueResp.LoginMfaEnabled == nil || !mfaTrueResp.GetLoginMfaEnabled() ||
+		mfaTrueResp.GetLoginRecoveryExpiresAt() == nil || !mfaTrueResp.GetLoginRecoveryExpiresAt().AsTime().Equal(loginRecoveryExp) {
+		t.Fatalf("GetMFAStatus(true) = (%+v, err=%v)", mfaTrueResp, err)
+	}
+
+	// SetLoginMFA rejects omitted enabled field; accepts explicit bool and returns recovery codes with Cache-Control: no-store.
+	_, err = accountClient.SetLoginMFA(ownerCtx(), &iamv1.SetLoginMFARequest{})
+	rpckittest.RequireCode(t, err, connect.CodeInvalidArgument, public.CodeInvalidInput)
+	if stub.setLoginMFACalls != 0 {
+		t.Fatalf("SetLoginMFA with omitted enabled must not invoke service, calls=%d", stub.setLoginMFACalls)
+	}
+	stub.setLoginMFARecoveryCodes = []string{"RRRR-SSSS-TTTT-UUUU"}
+	setMFACtx, setMFAInfo := ownerHeaderCtx()
+	setMFAResp, err := accountClient.SetLoginMFA(setMFACtx, &iamv1.SetLoginMFARequest{Enabled: new(true)})
+	if err != nil || !stub.lastSetLoginMFAEnabled ||
+		!slices.Equal(setMFAResp.GetRecoveryCodes(), stub.setLoginMFARecoveryCodes) ||
+		setMFAInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("SetLoginMFA(true) = (%+v, enabled=%v, cache=%q, err=%v)", setMFAResp, stub.lastSetLoginMFAEnabled, setMFAInfo.ResponseHeader().Get("Cache-Control"), err)
+	}
+
+	// CompleteLoginMFAWithRecoveryCode forwards recovery_code and returns remaining count with Cache-Control: no-store.
+	stub.recoveryCompleteRemaining = 9
+	recCtx, recInfo := ownerHeaderCtx()
+	recResp, err := accountClient.CompleteLoginMFAWithRecoveryCode(recCtx, &iamv1.CompleteLoginMFAWithRecoveryCodeRequest{
+		RecoveryCode: "AAAA-BBBB-CCCC-DDDD",
+	})
+	if err != nil || stub.lastRecoveryCompleteCode != "AAAA-BBBB-CCCC-DDDD" ||
+		recResp.GetRecoveryCodesRemaining() != 9 ||
+		recInfo.ResponseHeader().Get("Cache-Control") != "no-store" {
+		t.Fatalf("CompleteLoginMFAWithRecoveryCode = (%+v, code=%q, cache=%q, err=%v)", recResp, stub.lastRecoveryCompleteCode, recInfo.ResponseHeader().Get("Cache-Control"), err)
 	}
 
 	// ListMyTenants forwards optional status filters and bidirectional keyset pagination.
@@ -506,6 +561,17 @@ func TestGetGrantableScopesTransportAuthBoundaries(t *testing.T) {
 	keyCtx, _ := authCtx("tenant-key")
 	_, err = credClient.GetGrantableScopes(keyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY})
 	rpckittest.RequireCode(t, err, connect.CodePermissionDenied, authctx.CodeForbidden)
+
+	// 4. AccountService login MFA policy and recovery-code completion reject machine credentials (PAT and Tenant API Key).
+	acctClient := iamv1connect.NewAccountServiceClient(srv.ConnectClient())
+	for _, tok := range []string{"pat-self", "tenant-key"} {
+		mCtx, _ := authCtx(tok)
+		_, err = acctClient.SetLoginMFA(mCtx, &iamv1.SetLoginMFARequest{Enabled: new(false)})
+		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
+		rCtx, _ := authCtx(tok)
+		_, err = acctClient.CompleteLoginMFAWithRecoveryCode(rCtx, &iamv1.CompleteLoginMFAWithRecoveryCodeRequest{RecoveryCode: "AAAA-BBBB-CCCC-DDDD"})
+		rpckittest.RequireCode(t, err, connect.CodePermissionDenied, "")
+	}
 
 	directKeyCtx := authctx.WithContext(t.Context(), tenantAPIKey)
 	if _, err = h.Credential.GetGrantableScopes(directKeyCtx, &iamv1.GetGrantableScopesRequest{Kind: iamv1.CredentialKind_CREDENTIAL_KIND_TENANT_API_KEY}); err == nil {

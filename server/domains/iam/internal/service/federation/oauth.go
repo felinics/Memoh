@@ -326,7 +326,7 @@ func (s *Service) completeCustomerOAuthLogin(
 		if err != nil {
 			return public.OAuthLogin{}, err
 		}
-		if mfaGate.Required() {
+		if mfaGate.HasStrongFactor() {
 			mfaRes, mfaErr := s.factorSvc.IssueMFAChallenge(ctx, mfaGate, primaryMethodOAuth, client, pendingLink)
 			if mfaErr != nil {
 				return public.OAuthLogin{}, mfaErr
@@ -449,6 +449,33 @@ func (s *Service) evaluateCustomerOAuthLogin(
 	return out, decision, mfaGate, pendingLink, err
 }
 
+// resolveLinkedOAuthLoginSession decides whether an already-linked OAuth/OIDC sign-in must
+// complete local MFA or can issue a session directly:
+//   - No usable strong factor: preserve defaultAssurance (keeping the initial AAL1 step-up window on interactive OAuth).
+//   - Strong factor enrolled with login MFA toggle disabled: issue AAL1 with no initial step-up and no delegation audit.
+//   - Strong factor enrolled with login MFA required: only the configured built-in OIDC delegate skips the challenge
+//     (issuing AAL1 with no step-up and recording delegation metadata); all other providers return a challenge gate.
+func (s *Service) resolveLinkedOAuthLoginSession(
+	provider string,
+	defaultAssurance shared.SessionAssurance,
+	gate factor.MFAGate,
+) (bool, shared.SessionIssueOptions) {
+	if !gate.HasStrongFactor() {
+		return false, shared.SessionIssueOptions{Assurance: defaultAssurance}
+	}
+	if !gate.RequiredForLogin() {
+		return false, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1}
+	}
+	if s.settings.LoginMFADelegate != "" && provider == s.settings.LoginMFADelegate {
+		// Delegated sign-in skips only the local login MFA challenge and never grants an initial step-up window.
+		return false, shared.SessionIssueOptions{
+			Assurance:                 shared.AssuranceAAL1,
+			DelegatedLoginMFAProvider: provider,
+		}
+	}
+	return true, shared.SessionIssueOptions{}
+}
+
 func (s *Service) loginExistingOAuthLink(
 	ctx context.Context,
 	tx db.GlobalTx,
@@ -465,10 +492,14 @@ func (s *Service) loginExistingOAuthLink(
 		return public.LoginResult{}, factor.MFAGate{}, useErr
 	}
 	gate, err := s.factorSvc.CheckPrimaryLoginMFA(ctx, tx, user)
-	if err != nil || gate.Required() {
-		return public.LoginResult{}, gate, err
+	if err != nil {
+		return public.LoginResult{}, factor.MFAGate{}, err
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, assurance)
+	challengeRequired, issueOpts := s.resolveLinkedOAuthLoginSession(existing.Provider, assurance, gate)
+	if challengeRequired {
+		return public.LoginResult{}, gate, nil
+	}
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, user, client, issueOpts)
 	return res, factor.MFAGate{}, err
 }
 
@@ -489,12 +520,13 @@ func (s *Service) loginMatchedEmailUser(
 	if err != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, err
 	}
-	// Check MFA before inserting the OAuth link so an unverified attacker cannot bind an identity pre-MFA.
+	// First-time auto-linking always checks HasStrongFactor (not RequiredForLogin) so disabling
+	// the login MFA toggle can never downgrade initial external identity binding.
 	gate, err := s.factorSvc.CheckPrimaryLoginMFA(ctx, tx, locked)
 	if err != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, err
 	}
-	if gate.Required() {
+	if gate.HasStrongFactor() {
 		return public.LoginResult{}, false, gate, &domain.PendingOAuthLinkRecord{
 			UserID:        locked.ID,
 			Provider:      provider.Name(),
@@ -524,7 +556,7 @@ func (s *Service) loginMatchedEmailUser(
 	); alertErr != nil {
 		return public.LoginResult{}, false, factor.MFAGate{}, nil, alertErr
 	}
-	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, assurance)
+	res, err := s.sessions.CompleteSessionLogin(ctx, tx, locked, client, shared.SessionIssueOptions{Assurance: assurance})
 	return res, false, factor.MFAGate{}, nil, err
 }
 

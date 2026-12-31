@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
@@ -36,5 +37,29 @@ func TestDetectNewDeviceLoginLogic(t *testing.T) {
 	// 4. Known browser on a new /24 subnet triggers new-device alert.
 	if fp, isNew := detectNewDeviceLogin(prior, chromeMac131, subnetB); !isNew || fp != "Chrome on macOS" {
 		t.Fatalf("different subnet = (%q, %v), want (\"Chrome on macOS\", true)", fp, isNew)
+	}
+}
+
+func TestMarshalSessionAuthMetadata(t *testing.T) {
+	t.Parallel()
+
+	raw, err := marshalSessionAuthMetadata(SessionIssueOptions{Assurance: AssuranceAAL1})
+	if err != nil || raw != nil {
+		t.Fatalf("non-delegated SessionIssueOptions = (%q, %v), want (nil, nil)", string(raw), err)
+	}
+
+	raw, err = marshalSessionAuthMetadata(SessionIssueOptions{
+		Assurance:                 AssuranceAAL1,
+		DelegatedLoginMFAProvider: "oidc",
+	})
+	if err != nil {
+		t.Fatalf("delegated SessionIssueOptions failed: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(%q): %v", string(raw), err)
+	}
+	if len(decoded) != 2 || decoded["login_mfa_delegated"] != true || decoded["provider"] != "oidc" {
+		t.Fatalf("decoded metadata = %+v, want {login_mfa_delegated:true provider:oidc}", decoded)
 	}
 }

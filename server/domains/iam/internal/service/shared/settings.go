@@ -131,6 +131,7 @@ type FederationSettings struct {
 	DevicePollInterval        int32
 	DevicePollRateLimitWindow time.Duration
 	GoogleOneTapEnabled       bool
+	LoginMFADelegate          string
 }
 
 func (s RateLimitSettings) PublicIPOrDefault() int64 {

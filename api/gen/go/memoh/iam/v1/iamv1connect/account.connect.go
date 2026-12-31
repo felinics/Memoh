@@ -65,6 +65,11 @@ const (
 	// AccountServiceGetMFAStatusProcedure is the procedure name of the AccountService's GetMFAStatus
 	// RPC.
 	AccountServiceGetMFAStatusProcedure = "/memoh.iam.v1.AccountService/GetMFAStatus"
+	// AccountServiceSetLoginMFAProcedure is the procedure name of the AccountService's SetLoginMFA RPC.
+	AccountServiceSetLoginMFAProcedure = "/memoh.iam.v1.AccountService/SetLoginMFA"
+	// AccountServiceCompleteLoginMFAWithRecoveryCodeProcedure is the procedure name of the
+	// AccountService's CompleteLoginMFAWithRecoveryCode RPC.
+	AccountServiceCompleteLoginMFAWithRecoveryCodeProcedure = "/memoh.iam.v1.AccountService/CompleteLoginMFAWithRecoveryCode"
 	// AccountServiceBeginTOTPEnrollmentProcedure is the procedure name of the AccountService's
 	// BeginTOTPEnrollment RPC.
 	AccountServiceBeginTOTPEnrollmentProcedure = "/memoh.iam.v1.AccountService/BeginTOTPEnrollment"
@@ -219,6 +224,20 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	accountServiceSetLoginMFASpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_account_proto.Services().ByName("AccountService").Methods().ByName("SetLoginMFA"),
+			Procedure:  AccountServiceSetLoginMFAProcedure,
+		}
+	})
+	accountServiceCompleteLoginMFAWithRecoveryCodeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_account_proto.Services().ByName("AccountService").Methods().ByName("CompleteLoginMFAWithRecoveryCode"),
+			Procedure:  AccountServiceCompleteLoginMFAWithRecoveryCodeProcedure,
+		}
+	})
 	accountServiceBeginTOTPEnrollmentSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -358,6 +377,8 @@ type AccountServiceClient interface {
 	RenamePasskey(context.Context, *v1.RenamePasskeyRequest) (*v1.RenamePasskeyResponse, error)
 	DeletePasskey(context.Context, *v1.DeletePasskeyRequest) (*v1.DeletePasskeyResponse, error)
 	GetMFAStatus(context.Context, *v1.GetMFAStatusRequest) (*v1.GetMFAStatusResponse, error)
+	SetLoginMFA(context.Context, *v1.SetLoginMFARequest) (*v1.SetLoginMFAResponse, error)
+	CompleteLoginMFAWithRecoveryCode(context.Context, *v1.CompleteLoginMFAWithRecoveryCodeRequest) (*v1.CompleteLoginMFAWithRecoveryCodeResponse, error)
 	BeginTOTPEnrollment(context.Context, *v1.BeginTOTPEnrollmentRequest) (*v1.BeginTOTPEnrollmentResponse, error)
 	ConfirmTOTPEnrollment(context.Context, *v1.ConfirmTOTPEnrollmentRequest) (*v1.ConfirmTOTPEnrollmentResponse, error)
 	DisableTOTP(context.Context, *v1.DisableTOTPRequest) (*v1.DisableTOTPResponse, error)
@@ -399,6 +420,8 @@ type AccountServiceHandler interface {
 	RenamePasskey(context.Context, *v1.RenamePasskeyRequest) (*v1.RenamePasskeyResponse, error)
 	DeletePasskey(context.Context, *v1.DeletePasskeyRequest) (*v1.DeletePasskeyResponse, error)
 	GetMFAStatus(context.Context, *v1.GetMFAStatusRequest) (*v1.GetMFAStatusResponse, error)
+	SetLoginMFA(context.Context, *v1.SetLoginMFARequest) (*v1.SetLoginMFAResponse, error)
+	CompleteLoginMFAWithRecoveryCode(context.Context, *v1.CompleteLoginMFAWithRecoveryCodeRequest) (*v1.CompleteLoginMFAWithRecoveryCodeResponse, error)
 	BeginTOTPEnrollment(context.Context, *v1.BeginTOTPEnrollmentRequest) (*v1.BeginTOTPEnrollmentResponse, error)
 	ConfirmTOTPEnrollment(context.Context, *v1.ConfirmTOTPEnrollmentRequest) (*v1.ConfirmTOTPEnrollmentResponse, error)
 	DisableTOTP(context.Context, *v1.DisableTOTPRequest) (*v1.DisableTOTPResponse, error)
@@ -437,6 +460,8 @@ func RegisterAccountServiceHandler(server *connect.Server, svc AccountServiceHan
 		connect.Method{Spec: accountServiceRenamePasskeySpec(), Handler: adapter.renamePasskey},
 		connect.Method{Spec: accountServiceDeletePasskeySpec(), Handler: adapter.deletePasskey},
 		connect.Method{Spec: accountServiceGetMFAStatusSpec(), Handler: adapter.getMFAStatus},
+		connect.Method{Spec: accountServiceSetLoginMFASpec(), Handler: adapter.setLoginMFA},
+		connect.Method{Spec: accountServiceCompleteLoginMFAWithRecoveryCodeSpec(), Handler: adapter.completeLoginMFAWithRecoveryCode},
 		connect.Method{Spec: accountServiceBeginTOTPEnrollmentSpec(), Handler: adapter.beginTOTPEnrollment},
 		connect.Method{Spec: accountServiceConfirmTOTPEnrollmentSpec(), Handler: adapter.confirmTOTPEnrollment},
 		connect.Method{Spec: accountServiceDisableTOTPSpec(), Handler: adapter.disableTOTP},
@@ -514,6 +539,14 @@ func (UnimplementedAccountServiceHandler) DeletePasskey(context.Context, *v1.Del
 
 func (UnimplementedAccountServiceHandler) GetMFAStatus(context.Context, *v1.GetMFAStatusRequest) (*v1.GetMFAStatusResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.GetMFAStatus is not implemented")
+}
+
+func (UnimplementedAccountServiceHandler) SetLoginMFA(context.Context, *v1.SetLoginMFARequest) (*v1.SetLoginMFAResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.SetLoginMFA is not implemented")
+}
+
+func (UnimplementedAccountServiceHandler) CompleteLoginMFAWithRecoveryCode(context.Context, *v1.CompleteLoginMFAWithRecoveryCodeRequest) (*v1.CompleteLoginMFAWithRecoveryCodeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.AccountService.CompleteLoginMFAWithRecoveryCode is not implemented")
 }
 
 func (UnimplementedAccountServiceHandler) BeginTOTPEnrollment(context.Context, *v1.BeginTOTPEnrollmentRequest) (*v1.BeginTOTPEnrollmentResponse, error) {
@@ -695,6 +728,22 @@ func (c *accountServiceClient) DeletePasskey(ctx context.Context, req *v1.Delete
 func (c *accountServiceClient) GetMFAStatus(ctx context.Context, req *v1.GetMFAStatusRequest) (*v1.GetMFAStatusResponse, error) {
 	var res v1.GetMFAStatusResponse
 	if err := c.client.CallUnary(ctx, accountServiceGetMFAStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *accountServiceClient) SetLoginMFA(ctx context.Context, req *v1.SetLoginMFARequest) (*v1.SetLoginMFAResponse, error) {
+	var res v1.SetLoginMFAResponse
+	if err := c.client.CallUnary(ctx, accountServiceSetLoginMFASpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *accountServiceClient) CompleteLoginMFAWithRecoveryCode(ctx context.Context, req *v1.CompleteLoginMFAWithRecoveryCodeRequest) (*v1.CompleteLoginMFAWithRecoveryCodeResponse, error) {
+	var res v1.CompleteLoginMFAWithRecoveryCodeResponse
+	if err := c.client.CallUnary(ctx, accountServiceCompleteLoginMFAWithRecoveryCodeSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1000,6 +1049,30 @@ func (h accountServiceHandler) getMFAStatus(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.GetMFAStatus(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h accountServiceHandler) setLoginMFA(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetLoginMFARequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetLoginMFA(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h accountServiceHandler) completeLoginMFAWithRecoveryCode(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteLoginMFAWithRecoveryCodeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteLoginMFAWithRecoveryCode(ctx, &req)
 	if err != nil {
 		return err
 	}

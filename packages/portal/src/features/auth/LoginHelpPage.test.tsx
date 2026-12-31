@@ -143,7 +143,9 @@ describe('LoginHelpPage', () => {
     const mfaRegion = screen.getByRole('region', { name: m.auth_helpTopicMfaTitle() });
     expect(mfaRegion.textContent).toContain('scan the QR code');
     expect(mfaRegion.textContent).toContain('iCloud Keychain');
+    expect(mfaRegion.textContent).toContain('save on a phone or tablet');
     expect(mfaRegion.textContent).toContain('Use recovery code instead');
+    expect(mfaRegion.textContent).toContain('skips that screen');
     expect(mfaRegion.textContent).toContain('memoh-oss reset-mfa --email <email>');
 
     // 3. Unauthorized email change topic

@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FEATURE_IAM_PASSKEY } from '#shared/auth/capabilities';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { WebAuthnCanceledError } from '#shared/lib/webauthnErrors';
 import { PasskeyEnrollPrompt, getPasskeyNudgeDismissedKey } from './PasskeyEnrollPrompt';
 
@@ -169,12 +169,10 @@ describe('PasskeyEnrollPrompt', () => {
 
     renderPrompt({ userId: 'usr_enroll_1' });
 
+    const en = getMessages('en-US');
     const addBtn = await screen.findByRole('button', { name: 'Add passkey' });
-    expect(
-      screen.getByText(
-        'Once added, sign in directly with this passkey; other sign-in methods will require two-factor verification. Save the recovery codes shown next.',
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(en.account_passkeyEnrollPromptFirstFactorDesc())).toBeTruthy();
+    expect(screen.queryByText(/other sign-in methods will require two-factor verification/)).toBeNull();
     await user.click(addBtn);
 
     await waitFor(() => {
@@ -182,17 +180,14 @@ describe('PasskeyEnrollPrompt', () => {
         challengeId: 'chl_nudge_1',
         nickname: '',
         credentialCreationResponseJson: '{"id":"cred_nudge_1"}',
+        requireLoginMfa: false,
       });
     });
 
     // Even though mfaStatus refetches with passkeyCount: 1 and hides the banner, recovery codes stay open!
     const recoveryCode = await screen.findByText('NUDG-1111-2222-3333');
     expect(recoveryCode.closest('[data-sentry-block]')).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Store these one-time recovery codes in a safe place so you can still sign in if your passkey or authenticator isn't available. They will not be shown again.",
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(en.account_recoveryCodesNotice())).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Not now' })).toBeNull();
 
     const closeBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });

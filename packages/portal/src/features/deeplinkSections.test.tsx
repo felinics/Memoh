@@ -19,7 +19,7 @@ import { AccountSection } from '#features/account/AccountSection';
 import { NotificationsPanel } from '#features/notifications/NotificationsPanel';
 import { AppearanceSection } from '#features/preferences/AppearanceSection';
 import { TenantSection } from '#features/tenant/TenantSection';
-import { setActiveLocale } from '#shared/i18n';
+import { getMessages, setActiveLocale } from '#shared/i18n';
 import { setActiveTenantId } from '#shared/session/tenantStore';
 
 const mocks = vi.hoisted(() => ({
@@ -200,11 +200,15 @@ describe('OSS sections URL-synced deep links and inbox actionPath navigation', (
 
   it('renders all AccountSection cards in a single vertical scroll without sub-tabs, opens ?modal=mfa-setup safely, and opens Passkeys dialog on ?focus=account.security.passkeys', async () => {
     const user = userEvent.setup();
+    const en = getMessages('en-US');
     const { container, router } = renderSectionRouter('/settings/account?modal=mfa-setup');
 
     // ?modal=mfa-setup opens TOTP enrollment intro without firing RPCs on GET.
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/Protect your account with a 6-digit verification code/i)).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: en.account_enableTotp() });
+    expect(within(dialog).getByText(en.account_totpSetupIntroDesc())).toBeTruthy();
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: en.account_enableTotp() }).disabled).toBe(
+      false,
+    );
     expect(mocks.beginTOTPEnrollment).not.toHaveBeenCalled();
 
     // No Account sub-tabs; all cards mount together in deterministic vertical order.

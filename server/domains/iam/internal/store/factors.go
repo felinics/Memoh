@@ -173,20 +173,30 @@ func formatAAGUID(raw []byte) string {
 	return id.String()
 }
 
-// GetMFAStatus reads factor counts without selecting secret verifiers under actor-scoped FORCE RLS.
-func (s *Store) GetMFAStatus(ctx context.Context, tx db.GlobalTx, user public.UserID) (public.MFAStatus, error) {
+// GetMFAStatus reads factor counts and login MFA policy without selecting secret verifiers under actor-scoped FORCE RLS.
+func (s *Store) GetMFAStatus(ctx context.Context, tx db.GlobalTx, user public.UserID) (MFAStatus, error) {
 	var row sqlcgen.GetMFAStatusRow
 	err := db.WithActorScope(ctx, tx, user.UUID(), func(actorCtx context.Context) error {
 		var qErr error
 		row, qErr = s.q.GetMFAStatus(actorCtx, raw.UnwrapGlobalTx(tx), user.UUID())
 		return qErr
 	})
-	return public.MFAStatus{
+	return MFAStatus{
 		TOTPEnabled:            row.TotpEnabled,
 		PasskeyCount:           row.PasskeyCount,
 		RecoveryCodesRemaining: row.RecoveryCodesRemaining,
 		HasPassword:            row.HasPassword,
-	}, storeError(err, "failed to get MFA status")
+		RequireLoginMFA:        row.RequireLoginMfa,
+	}, notFoundOrStoreError(err, public.CodeUserNotFound, "user not found", "failed to get MFA status")
+}
+
+// SetUserRequireLoginMFA updates the account's persisted login MFA policy flag inside a locked write transaction.
+func (s *Store) SetUserRequireLoginMFA(ctx context.Context, tx db.WriteTx, user public.UserID, requireLoginMFA bool, updatedAt time.Time) error {
+	return storeError(s.q.SetUserRequireLoginMFA(ctx, raw.UnwrapWriteTx(tx), sqlcgen.SetUserRequireLoginMFAParams{
+		RequireLoginMfa: requireLoginMFA,
+		UpdatedAt:       updatedAt,
+		UserID:          user.UUID(),
+	}), "failed to update login MFA policy")
 }
 
 // GetUserPasswordHash returns the stored Argon2id PHC hash for user under actor-scoped FORCE RLS,

@@ -2,6 +2,7 @@ package factor
 
 import (
 	"context"
+	"strings"
 	"time"
 	"uuid"
 
@@ -17,19 +18,23 @@ import (
 )
 
 const (
-	mfaTicketPrefix            = "mc_mfa"
-	mfaTicketRandomLen         = 32
-	rateLimitTOTPConfirmUser   = "iam:totp.confirm:user"
-	rateLimitRecoveryRegenUser = "iam:recovery_code.regen:user"
-	rateLimitMFAVerifyIP       = "iam:mfa.verify:ip"
-	rateLimitMFAVerifyTicket   = "iam:mfa.verify:ticket"
+	mfaTicketPrefix               = "mc_mfa"
+	mfaTicketRandomLen            = 32
+	rateLimitTOTPConfirmUser      = "iam:totp.confirm:user"
+	rateLimitLoginMFAPolicyUser   = "iam:login_mfa.policy:user"
+	rateLimitRecoveryRegenUser    = "iam:recovery_code.regen:user"
+	rateLimitRecoveryCompleteIP   = "iam:recovery_code.complete:ip"
+	rateLimitRecoveryCompleteUser = "iam:recovery_code.complete:user"
+	rateLimitMFAVerifyIP          = "iam:mfa.verify:ip"
+	rateLimitMFAVerifyTicket      = "iam:mfa.verify:ticket"
 )
 
 // MFAGate captures the PG-verified strong-factor gate decision before saving an ephemeral MFA ticket outside PG.
 type MFAGate struct {
-	UserID   public.UserID
-	Methods  []string
-	IssuedAt time.Time
+	UserID          public.UserID
+	Methods         []string
+	IssuedAt        time.Time
+	RequireLoginMFA bool
 }
 
 // BeginTOTPEnrollment replaces only an unverified factor and returns its secret once.
@@ -113,6 +118,9 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, actor public.Sessio
 		if err != nil {
 			return err
 		}
+		if err := s.store.SetUserRequireLoginMFA(txCtx, tx, user.ID, true, now); err != nil {
+			return err
+		}
 		if err := s.store.VerifySessionStepUp(txCtx, tx, session.ID, shared.AAL2, now); err != nil {
 			return err
 		}
@@ -155,25 +163,228 @@ func (s *Service) DisableTOTP(ctx context.Context, actor public.SessionActor) er
 				return err
 			}
 		}
+		// Reset login MFA preference to the safe default only when no persistent passkey remains.
+		persistedKeys, keyErr := s.store.ListPasskeys(txCtx, tx, user.ID)
+		if keyErr != nil {
+			return keyErr
+		}
+		if len(persistedKeys) == 0 {
+			if err := s.store.SetUserRequireLoginMFA(txCtx, tx, user.ID, true, now); err != nil {
+				return err
+			}
+		}
 		return s.security.EmitFactorAlert(txCtx, tx, user, shared.AuditTOTPDisable, shared.AuditTargetTOTPFactor, user.ID.String(), public.SecurityAlertTOTPDisabled, "", "", now)
 	})
 }
 
-// GetMFAStatus returns enabled factor metadata without ever returning secrets.
+// GetMFAStatus returns enabled factor metadata, active login MFA policy, and any active
+// post-login recovery-code completion deadline for the caller's current browser session.
 func (s *Service) GetMFAStatus(ctx context.Context, actor public.SessionActor) (public.MFAStatus, error) {
 	if s.store == nil {
 		return public.MFAStatus{}, shared.NotConfigured("MFA repository")
 	}
 	var out public.MFAStatus
-	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, _ public.Session) error {
-		var err error
-		out, err = s.store.GetMFAStatus(txCtx, tx, user.ID)
-		if err == nil {
-			out.HasPassword = out.HasPassword && s.settings.LocalPasswordEnabled
+	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		raw, err := s.store.GetMFAStatus(txCtx, tx, user.ID)
+		if err != nil {
+			return err
 		}
-		return err
+		hasUsableStrong := s.hasStrongFactorStatus(raw)
+		out = public.MFAStatus{
+			TOTPEnabled:            raw.TOTPEnabled,
+			PasskeyCount:           raw.PasskeyCount,
+			RecoveryCodesRemaining: raw.RecoveryCodesRemaining,
+			HasPassword:            raw.HasPassword && s.settings.LocalPasswordEnabled,
+			LoginMFAEnabled:        hasUsableStrong && raw.RequireLoginMFA,
+			LoginRecoveryExpiresAt: domain.LoginRecoveryExpiresAt(s.loginRecoveryEligibilityInput(raw, session), s.clock.Now()),
+		}
+		return nil
 	})
 	return out, err
+}
+
+func (s *Service) hasStrongFactorStatus(status store.MFAStatus) bool {
+	return status.TOTPEnabled || (status.PasskeyCount > 0 && s.passkeysUsable())
+}
+
+func (s *Service) loginRecoveryEligibilityInput(status store.MFAStatus, session public.Session) domain.LoginRecoveryEligibilityInput {
+	return domain.LoginRecoveryEligibilityInput{
+		SessionAAL:             session.AAL,
+		StepUpVerifiedAt:       session.StepUpVerifiedAt,
+		SessionCreatedAt:       session.CreatedAt,
+		SessionExpiresAt:       session.ExpiresAt,
+		HasStrongFactor:        s.hasStrongFactorStatus(status),
+		RecoveryCodesRemaining: status.RecoveryCodesRemaining,
+		ChallengeTTL:           s.settings.FactorChallengeTTLOrDefault(),
+	}
+}
+
+// SetLoginMFA toggles whether non-passkey primary sign-in requires second-factor verification.
+// Requires at least one usable strong factor and a recent local AAL2 step-up on the caller's session.
+// Enabling mints initial backup recovery codes if none remain; disabling preserves all factors and codes.
+func (s *Service) SetLoginMFA(ctx context.Context, actor public.SessionActor, enabled bool) ([]string, error) {
+	if actor.UserID.IsZero() || actor.SessionID == uuid.Nil() {
+		return nil, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitLoginMFAPolicyUser, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
+		return nil, err
+	}
+	var codes []string
+	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		codes = nil
+		now := s.clock.Now()
+		status, err := s.store.GetMFAStatus(txCtx, tx, user.ID)
+		if err != nil {
+			return err
+		}
+		if !s.hasStrongFactorStatus(status) {
+			return apperr.New(apperr.KindPrecondition, "", "no strong authentication factor is enabled")
+		}
+		if stepErr := domain.CheckStepUpForAssurance(session.AAL, session.StepUpVerifiedAt, true, s.settings.StepUpWindow, now); stepErr != nil {
+			return stepErr
+		}
+		if status.RequireLoginMFA == enabled {
+			return nil
+		}
+		if setErr := s.store.SetUserRequireLoginMFA(txCtx, tx, user.ID, enabled, now); setErr != nil {
+			return setErr
+		}
+		action := shared.AuditLoginMFADisable
+		if enabled {
+			action = shared.AuditLoginMFAEnable
+			codes, err = s.ensureInitialRecoveryCodes(txCtx, tx, user.ID, now)
+			if err != nil {
+				return err
+			}
+		}
+		return s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
+			ID:         uuid.NewV7(),
+			OccurredAt: now,
+			ActorType:  shared.SecurityActorCustomer,
+			ActorID:    new(user.ID.UUID()),
+			Action:     action,
+			TargetType: shared.AuditTargetUser,
+			TargetID:   user.ID.String(),
+			Outcome:    shared.SecurityOutcomeSuccess,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
+}
+
+// CompleteLoginMFAWithRecoveryCode redeems a single-use backup recovery code to complete second-factor
+// verification on a fresh AAL1 browser session (created within FactorChallengeTTL with no prior step-up),
+// upgrading that session to AAL2 with StepUpVerifiedAt=now.
+func (s *Service) CompleteLoginMFAWithRecoveryCode(
+	ctx context.Context,
+	actor public.SessionActor,
+	recoveryCode string,
+	client public.LoginClient,
+) (int32, error) {
+	remaining, err := s.completeLoginMFAWithRecoveryCode(ctx, actor, recoveryCode, client)
+	s.metrics.RecordAuthnResult(ctx, metrics.AuthnMethodRecoveryCode, public.AuthOutcomeAuthenticated, err)
+	return remaining, err
+}
+
+func (s *Service) completeLoginMFAWithRecoveryCode(
+	ctx context.Context,
+	actor public.SessionActor,
+	recoveryCode string,
+	client public.LoginClient,
+) (int32, error) {
+	if strings.TrimSpace(recoveryCode) == "" {
+		return 0, domain.FieldError("recovery_code", apperr.ViolationRequired, "recovery_code is required")
+	}
+	if actor.UserID.IsZero() || actor.SessionID == uuid.Nil() {
+		return 0, apperr.New(apperr.KindUnauthenticated, public.CodeSessionNotFound, "session is not active")
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitRecoveryCompleteIP, public.RateIPKey(client.ClientIP), s.rates.PublicIPLimit()); err != nil {
+		return 0, err
+	}
+	if err := s.rates.AllowBucket(ctx, rateLimitRecoveryCompleteUser, actor.UserID.String(), s.rates.AuthActionLimit()); err != nil {
+		return 0, err
+	}
+	var (
+		remaining int32
+		denial    error
+	)
+	err := s.sessions.AuthenticatedFactorTx(ctx, actor, func(txCtx context.Context, tx db.GlobalTx, user public.User, session public.Session) error {
+		var txErr error
+		remaining, denial, txErr = s.completeLoginMFAWithRecoveryCodeTx(txCtx, tx, user, session, recoveryCode, client)
+		return txErr
+	})
+	if err != nil {
+		return 0, err
+	}
+	if denial != nil {
+		return 0, denial
+	}
+	return remaining, nil
+}
+
+func (s *Service) completeLoginMFAWithRecoveryCodeTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	session public.Session,
+	recoveryCode string,
+	client public.LoginClient,
+) (int32, error, error) {
+	now := s.clock.Now()
+	status, statusErr := s.store.GetMFAStatus(ctx, tx, user.ID)
+	if statusErr != nil {
+		return 0, nil, statusErr
+	}
+	if eligErr := domain.CheckLoginRecoveryEligibility(s.loginRecoveryEligibilityInput(status, session), now); eligErr != nil {
+		return 0, nil, eligErr
+	}
+	ok, verErr := s.verifyRecoveryCode(ctx, tx, user.ID, recoveryCode, now)
+	if verErr != nil {
+		return 0, nil, verErr
+	}
+	if !ok {
+		return 0, domain.MFAInvalid(), s.recordProofFailureTx(
+			ctx, tx, user.ID,
+			shared.AuditMFAVerify,
+			authctx.MaskIP(client.ClientIP),
+			authctx.SummarizeUserAgent(client.UserAgent),
+			now,
+		)
+	}
+	if upErr := s.store.VerifySessionStepUp(ctx, tx, session.ID, shared.AAL2, now); upErr != nil {
+		return 0, nil, upErr
+	}
+	remaining, alertErr := s.recordRecoveryCodeUsedTx(ctx, tx, user, client, now)
+	return remaining, nil, alertErr
+}
+
+func (s *Service) recordRecoveryCodeUsedTx(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	client public.LoginClient,
+	now time.Time,
+) (int32, error) {
+	if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, domain.AuthSecurityEvent{
+		OccurredAt:       now,
+		ActorType:        shared.SecurityActorCustomer,
+		ActorID:          new(user.ID.UUID()),
+		Action:           shared.AuditRecoveryCodeConsume,
+		TargetType:       shared.AuditTargetRecoveryCode,
+		TargetID:         user.ID.String(),
+		Outcome:          shared.SecurityOutcomeSuccess,
+		IPMasked:         authctx.MaskIP(client.ClientIP),
+		UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
+	}, public.SecurityAlertRecoveryCodeUsed, "", ""); alertErr != nil {
+		return 0, alertErr
+	}
+	status, statusErr := s.store.GetMFAStatus(ctx, tx, user.ID)
+	if statusErr != nil {
+		return 0, statusErr
+	}
+	return status.RecoveryCodesRemaining, nil
 }
 
 // RegenerateRecoveryCodes invalidates the previous recovery-code set when issuing new codes
@@ -351,9 +562,16 @@ func (s *Service) verifyRecoveryCode(ctx context.Context, tx db.GlobalTx, user p
 	return true, s.store.UseRecoveryCode(ctx, tx, match, now)
 }
 
-// Required reports whether a primary login must complete strong-factor MFA before minting a session.
-func (g MFAGate) Required() bool {
+// HasStrongFactor reports whether the account has at least one usable strong factor available for MFA challenges
+// (such as deferred first-time external identity linking and challenge issuance).
+func (g MFAGate) HasStrongFactor() bool {
 	return len(g.Methods) > 0
+}
+
+// RequiredForLogin reports whether ordinary non-passkey primary sign-in must complete a second-factor MFA challenge.
+// True only when at least one usable strong factor is enrolled and the account login MFA policy is enabled.
+func (g MFAGate) RequiredForLogin() bool {
+	return len(g.Methods) > 0 && g.RequireLoginMFA
 }
 
 // CheckPrimaryLoginMFA inspects enrolled strong factors inside an active PG transaction without performing Redis I/O.
@@ -382,9 +600,10 @@ func (s *Service) CheckPrimaryLoginMFA(ctx context.Context, tx db.GlobalTx, user
 		methods = append(methods, shared.MethodRecovery)
 	}
 	return MFAGate{
-		UserID:   user.ID,
-		Methods:  methods,
-		IssuedAt: s.clock.Now(),
+		UserID:          user.ID,
+		Methods:         methods,
+		IssuedAt:        s.clock.Now(),
+		RequireLoginMFA: status.RequireLoginMFA,
 	}, nil
 }
 
@@ -397,7 +616,7 @@ func (s *Service) IssueMFAChallenge(
 	client public.LoginClient,
 	pendingLink *domain.PendingOAuthLinkRecord,
 ) (public.LoginResult, error) {
-	if !gate.Required() {
+	if !gate.HasStrongFactor() {
 		return public.LoginResult{}, nil
 	}
 	if s == nil || s.ceremonies == nil {
@@ -521,7 +740,7 @@ func (s *Service) finalizeMFAChallengeLogin(
 			return linkErr
 		}
 		var loginErr error
-		out, loginErr = s.sessions.CompleteSessionLogin(txCtx, tx, user, client, shared.AssuranceAAL2)
+		out, loginErr = s.sessions.CompleteSessionLogin(txCtx, tx, user, client, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL2})
 		return loginErr
 	})
 	if err != nil {
@@ -648,26 +867,9 @@ func (s *Service) commitMFAProofTx(
 		return 0, false, domain.MFAInvalid()
 	}
 	if proof.RecoveryCode != "" && proof.TOTPCode == "" {
-		if alertErr := s.security.EmitSecurityAlert(ctx, tx, user, domain.AuthSecurityEvent{
-			OccurredAt:       now,
-			ActorType:        shared.SecurityActorCustomer,
-			ActorID:          new(user.ID.UUID()),
-			Action:           shared.AuditRecoveryCodeConsume,
-			TargetType:       shared.AuditTargetRecoveryCode,
-			TargetID:         user.ID.String(),
-			Outcome:          shared.SecurityOutcomeSuccess,
-			IPMasked:         authctx.MaskIP(client.ClientIP),
-			UserAgentSummary: authctx.SummarizeUserAgent(client.UserAgent),
-		}, public.SecurityAlertRecoveryCodeUsed, "", ""); alertErr != nil {
+		remaining, alertErr := s.recordRecoveryCodeUsedTx(ctx, tx, user, client, now)
+		if alertErr != nil {
 			return 0, false, alertErr
-		}
-		unused, listErr := s.store.ListUnusedRecoveryCodes(ctx, tx, user.ID)
-		if listErr != nil {
-			return 0, false, listErr
-		}
-		var remaining int32
-		for range unused {
-			remaining++
 		}
 		return remaining, true, nil
 	}

@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/iam/v1/account.proto.
  */
 export const file_memoh_iam_v1_account: GenFile = /*@__PURE__*/
-  fileDesc("ChptZW1vaC9pYW0vdjEvYWNjb3VudC5wcm90bxIMbWVtb2guaWFtLnYxIg4KDEdldE1lUmVxdWVzdCJpCg1HZXRNZVJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi5tZW1vaC5pYW0udjEuVXNlchI2ChJzdGVwX3VwX2V4cGlyZXNfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIoQBChZVcGRhdGVNeVByb2ZpbGVSZXF1ZXN0EhkKDGRpc3BsYXlfbmFtZRgBIAEoCUgAiAEBEhMKBmxvY2FsZRgCIAEoCUgBiAEBEhMKBmhhbmRsZRgDIAEoCUgCiAEBQg8KDV9kaXNwbGF5X25hbWVCCQoHX2xvY2FsZUIJCgdfaGFuZGxlIjsKF1VwZGF0ZU15UHJvZmlsZVJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi5tZW1vaC5pYW0udjEuVXNlciJBChVVcGxvYWRNeUF2YXRhclJlcXVlc3QSEgoKaW1hZ2VfZGF0YRgBIAEoDBIUCgxjb250ZW50X3R5cGUYAiABKAkiOgoWVXBsb2FkTXlBdmF0YXJSZXNwb25zZRIgCgR1c2VyGAEgASgLMhIubWVtb2guaWFtLnYxLlVzZXIiFwoVRGVsZXRlTXlBdmF0YXJSZXF1ZXN0IjoKFkRlbGV0ZU15QXZhdGFyUmVzcG9uc2USIAoEdXNlchgBIAEoCzISLm1lbW9oLmlhbS52MS5Vc2VyIhgKFkRlbGV0ZU15QWNjb3VudFJlcXVlc3QiGQoXRGVsZXRlTXlBY2NvdW50UmVzcG9uc2UiPAoTTGlzdFNlc3Npb25zUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEgoKcGFnZV90b2tlbhgCIAEoCSJuChRMaXN0U2Vzc2lvbnNSZXNwb25zZRIkCgVpdGVtcxgBIAMoCzIVLm1lbW9oLmlhbS52MS5TZXNzaW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiKgoUUmV2b2tlU2Vzc2lvblJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCSIXChVSZXZva2VTZXNzaW9uUmVzcG9uc2UiHAoaUmV2b2tlT3RoZXJTZXNzaW9uc1JlcXVlc3QiHQobUmV2b2tlT3RoZXJTZXNzaW9uc1Jlc3BvbnNlIiEKH0JlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlcXVlc3QiTgogQmVnaW5QYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2USFAoMY2hhbGxlbmdlX2lkGAEgASgJEhQKDG9wdGlvbnNfanNvbhgCIAEoCSJ1CiBGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBIUCgxjaGFsbGVuZ2VfaWQYASABKAkSEAoIbmlja25hbWUYAiABKAkSKQohY3JlZGVudGlhbF9jcmVhdGlvbl9yZXNwb25zZV9qc29uGAMgASgJImMKIUZpbmlzaFBhc3NrZXlSZWdpc3RyYXRpb25SZXNwb25zZRImCgdwYXNza2V5GAEgASgLMhUubWVtb2guaWFtLnYxLlBhc3NrZXkSFgoOcmVjb3ZlcnlfY29kZXMYAiADKAkiFQoTTGlzdFBhc3NrZXlzUmVxdWVzdCJWChRMaXN0UGFzc2tleXNSZXNwb25zZRIkCgVpdGVtcxgBIAMoCzIVLm1lbW9oLmlhbS52MS5QYXNza2V5EhgKEHdlYmF1dGhuX3VzZXJfaWQYAiABKAkiPAoUUmVuYW1lUGFzc2tleVJlcXVlc3QSEgoKcGFzc2tleV9pZBgBIAEoCRIQCghuaWNrbmFtZRgCIAEoCSI/ChVSZW5hbWVQYXNza2V5UmVzcG9uc2USJgoHcGFzc2tleRgBIAEoCzIVLm1lbW9oLmlhbS52MS5QYXNza2V5IioKFERlbGV0ZVBhc3NrZXlSZXF1ZXN0EhIKCnBhc3NrZXlfaWQYASABKAkiFwoVRGVsZXRlUGFzc2tleVJlc3BvbnNlIhUKE0dldE1GQVN0YXR1c1JlcXVlc3QiewoUR2V0TUZBU3RhdHVzUmVzcG9uc2USFAoMdG90cF9lbmFibGVkGAEgASgIEhUKDXBhc3NrZXlfY291bnQYAiABKAUSIAoYcmVjb3ZlcnlfY29kZXNfcmVtYWluaW5nGAMgASgFEhQKDGhhc19wYXNzd29yZBgEIAEoCCIcChpCZWdpblRPVFBFbnJvbGxtZW50UmVxdWVzdCJJChtCZWdpblRPVFBFbnJvbGxtZW50UmVzcG9uc2USFQoNc2VjcmV0X2Jhc2UzMhgBIAEoCRITCgtvdHBhdXRoX3VyaRgCIAEoCSIsChxDb25maXJtVE9UUEVucm9sbG1lbnRSZXF1ZXN0EgwKBGNvZGUYASABKAkiNwodQ29uZmlybVRPVFBFbnJvbGxtZW50UmVzcG9uc2USFgoOcmVjb3ZlcnlfY29kZXMYASADKAkiFAoSRGlzYWJsZVRPVFBSZXF1ZXN0IhUKE0Rpc2FibGVUT1RQUmVzcG9uc2UiIAoeUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXNSZXF1ZXN0IjkKH1JlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVzcG9uc2USFgoOcmVjb3ZlcnlfY29kZXMYASADKAkiLgoSQmVnaW5TdGVwVXBSZXF1ZXN0EhgKEHByZWZlcnJlZF9tZXRob2QYASABKAkibAoTQmVnaW5TdGVwVXBSZXNwb25zZRIPCgdtZXRob2RzGAEgAygJEhQKDGNoYWxsZW5nZV9pZBgCIAEoCRIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJiChNWZXJpZnlTdGVwVXBSZXF1ZXN0EhQKDGNoYWxsZW5nZV9pZBgBIAEoCRIQCghvdHBfY29kZRgCIAEoCRIRCgl0b3RwX2NvZGUYAyABKAkSEAoIcGFzc3dvcmQYBCABKAkiFgoUVmVyaWZ5U3RlcFVwUmVzcG9uc2UigAEKFUNoYW5nZVBhc3N3b3JkUmVxdWVzdBIdChBjdXJyZW50X3Bhc3N3b3JkGAEgASgJSACIAQESFAoMbmV3X3Bhc3N3b3JkGAIgASgJEh0KFXJldm9rZV9vdGhlcl9zZXNzaW9ucxgDIAEoCEITChFfY3VycmVudF9wYXNzd29yZCIYChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIhsKGUJlZ2luUGFzc2tleVN0ZXBVcFJlcXVlc3QiSAoaQmVnaW5QYXNza2V5U3RlcFVwUmVzcG9uc2USFAoMY2hhbGxlbmdlX2lkGAEgASgJEhQKDG9wdGlvbnNfanNvbhgCIAEoCSJKChpGaW5pc2hQYXNza2V5U3RlcFVwUmVxdWVzdBIUCgxjaGFsbGVuZ2VfaWQYASABKAkSFgoOYXNzZXJ0aW9uX2pzb24YAiABKAkiHQobRmluaXNoUGFzc2tleVN0ZXBVcFJlc3BvbnNlIjwKFUJlZ2luT0F1dGhMaW5rUmVxdWVzdBIQCghwcm92aWRlchgBIAEoCRIRCglyZXR1cm5fdG8YAiABKAkiLwoWQmVnaW5PQXV0aExpbmtSZXNwb25zZRIVCg1hdXRob3JpemVfdXJsGAEgASgJIhwKGkxpc3RPQXV0aElkZW50aXRpZXNSZXF1ZXN0IkkKG0xpc3RPQXV0aElkZW50aXRpZXNSZXNwb25zZRIqCgVpdGVtcxgBIAMoCzIbLm1lbW9oLmlhbS52MS5PQXV0aElkZW50aXR5Ii4KGlVubGlua09BdXRoSWRlbnRpdHlSZXF1ZXN0EhAKCHByb3ZpZGVyGAEgASgJIh0KG1VubGlua09BdXRoSWRlbnRpdHlSZXNwb25zZSIsChdCZWdpbkVtYWlsQ2hhbmdlUmVxdWVzdBIRCgluZXdfZW1haWwYASABKAkihQEKGEJlZ2luRW1haWxDaGFuZ2VSZXNwb25zZRISCgpyZXF1ZXN0X2lkGAEgASgJEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAhADUh9yZXF1aXJlc19vbGRfZW1haWxfY29uZmlybWF0aW9uIh4KHEdldFBlbmRpbmdFbWFpbENoYW5nZVJlcXVlc3QiUgodR2V0UGVuZGluZ0VtYWlsQ2hhbmdlUmVzcG9uc2USMQoHcGVuZGluZxgBIAEoCzIgLm1lbW9oLmlhbS52MS5QZW5kaW5nRW1haWxDaGFuZ2UiXQoZQ29uZmlybUVtYWlsQ2hhbmdlUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEhYKDm5ld19lbWFpbF9jb2RlGAIgASgJSgQIAxAEUg5vbGRfZW1haWxfY29kZSIcChpDb25maXJtRW1haWxDaGFuZ2VSZXNwb25zZSIwChhDYW5jZWxFbWFpbENoYW5nZVJlcXVlc3QSFAoMY2FuY2VsX3Rva2VuGAEgASgJIhsKGUNhbmNlbEVtYWlsQ2hhbmdlUmVzcG9uc2UiIAoeQWJvcnRQZW5kaW5nRW1haWxDaGFuZ2VSZXF1ZXN0IiEKH0Fib3J0UGVuZGluZ0VtYWlsQ2hhbmdlUmVzcG9uc2UyhRsKDkFjY291bnRTZXJ2aWNlEl4KBUdldE1lEhoubWVtb2guaWFtLnYxLkdldE1lUmVxdWVzdBobLm1lbW9oLmlhbS52MS5HZXRNZVJlc3BvbnNlIhyQAgGKtRgVCAIQARgBIg1pYW06c2VsZjpyZWFkEmgKD1VwZGF0ZU15UHJvZmlsZRIkLm1lbW9oLmlhbS52MS5VcGRhdGVNeVByb2ZpbGVSZXF1ZXN0GiUubWVtb2guaWFtLnYxLlVwZGF0ZU15UHJvZmlsZVJlc3BvbnNlIgiKtRgECAIQARJlCg5VcGxvYWRNeUF2YXRhchIjLm1lbW9oLmlhbS52MS5VcGxvYWRNeUF2YXRhclJlcXVlc3QaJC5tZW1vaC5pYW0udjEuVXBsb2FkTXlBdmF0YXJSZXNwb25zZSIIirUYBAgCEAESZQoORGVsZXRlTXlBdmF0YXISIy5tZW1vaC5pYW0udjEuRGVsZXRlTXlBdmF0YXJSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkRlbGV0ZU15QXZhdGFyUmVzcG9uc2UiCIq1GAQIAhABEmoKD0RlbGV0ZU15QWNjb3VudBIkLm1lbW9oLmlhbS52MS5EZWxldGVNeUFjY291bnRSZXF1ZXN0GiUubWVtb2guaWFtLnYxLkRlbGV0ZU15QWNjb3VudFJlc3BvbnNlIgqKtRgGCAIQASgBEmIKDExpc3RTZXNzaW9ucxIhLm1lbW9oLmlhbS52MS5MaXN0U2Vzc2lvbnNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkxpc3RTZXNzaW9uc1Jlc3BvbnNlIguQAgGKtRgECAIQARJkCg1SZXZva2VTZXNzaW9uEiIubWVtb2guaWFtLnYxLlJldm9rZVNlc3Npb25SZXF1ZXN0GiMubWVtb2guaWFtLnYxLlJldm9rZVNlc3Npb25SZXNwb25zZSIKirUYBggCEAEoARJ0ChNSZXZva2VPdGhlclNlc3Npb25zEigubWVtb2guaWFtLnYxLlJldm9rZU90aGVyU2Vzc2lvbnNSZXF1ZXN0GikubWVtb2guaWFtLnYxLlJldm9rZU90aGVyU2Vzc2lvbnNSZXNwb25zZSIIirUYBAgCEAESgwEKGEJlZ2luUGFzc2tleVJlZ2lzdHJhdGlvbhItLm1lbW9oLmlhbS52MS5CZWdpblBhc3NrZXlSZWdpc3RyYXRpb25SZXF1ZXN0Gi4ubWVtb2guaWFtLnYxLkJlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlc3BvbnNlIgiKtRgECAIQARKGAQoZRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvbhIuLm1lbW9oLmlhbS52MS5GaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBovLm1lbW9oLmlhbS52MS5GaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2UiCIq1GAQIAhABEmIKDExpc3RQYXNza2V5cxIhLm1lbW9oLmlhbS52MS5MaXN0UGFzc2tleXNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkxpc3RQYXNza2V5c1Jlc3BvbnNlIguQAgGKtRgECAIQARJiCg1SZW5hbWVQYXNza2V5EiIubWVtb2guaWFtLnYxLlJlbmFtZVBhc3NrZXlSZXF1ZXN0GiMubWVtb2guaWFtLnYxLlJlbmFtZVBhc3NrZXlSZXNwb25zZSIIirUYBAgCEAESYgoNRGVsZXRlUGFzc2tleRIiLm1lbW9oLmlhbS52MS5EZWxldGVQYXNza2V5UmVxdWVzdBojLm1lbW9oLmlhbS52MS5EZWxldGVQYXNza2V5UmVzcG9uc2UiCIq1GAQIAhABEmIKDEdldE1GQVN0YXR1cxIhLm1lbW9oLmlhbS52MS5HZXRNRkFTdGF0dXNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkdldE1GQVN0YXR1c1Jlc3BvbnNlIguQAgGKtRgECAIQARJ0ChNCZWdpblRPVFBFbnJvbGxtZW50EigubWVtb2guaWFtLnYxLkJlZ2luVE9UUEVucm9sbG1lbnRSZXF1ZXN0GikubWVtb2guaWFtLnYxLkJlZ2luVE9UUEVucm9sbG1lbnRSZXNwb25zZSIIirUYBAgCEAESegoVQ29uZmlybVRPVFBFbnJvbGxtZW50EioubWVtb2guaWFtLnYxLkNvbmZpcm1UT1RQRW5yb2xsbWVudFJlcXVlc3QaKy5tZW1vaC5pYW0udjEuQ29uZmlybVRPVFBFbnJvbGxtZW50UmVzcG9uc2UiCIq1GAQIAhABElwKC0Rpc2FibGVUT1RQEiAubWVtb2guaWFtLnYxLkRpc2FibGVUT1RQUmVxdWVzdBohLm1lbW9oLmlhbS52MS5EaXNhYmxlVE9UUFJlc3BvbnNlIgiKtRgECAIQARKAAQoXUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXMSLC5tZW1vaC5pYW0udjEuUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXNSZXF1ZXN0Gi0ubWVtb2guaWFtLnYxLlJlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVzcG9uc2UiCIq1GAQIAhABElwKC0JlZ2luU3RlcFVwEiAubWVtb2guaWFtLnYxLkJlZ2luU3RlcFVwUmVxdWVzdBohLm1lbW9oLmlhbS52MS5CZWdpblN0ZXBVcFJlc3BvbnNlIgiKtRgECAIQARJfCgxWZXJpZnlTdGVwVXASIS5tZW1vaC5pYW0udjEuVmVyaWZ5U3RlcFVwUmVxdWVzdBoiLm1lbW9oLmlhbS52MS5WZXJpZnlTdGVwVXBSZXNwb25zZSIIirUYBAgCEAESZQoOQ2hhbmdlUGFzc3dvcmQSIy5tZW1vaC5pYW0udjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkNoYW5nZVBhc3N3b3JkUmVzcG9uc2UiCIq1GAQIAhABEnEKEkJlZ2luUGFzc2tleVN0ZXBVcBInLm1lbW9oLmlhbS52MS5CZWdpblBhc3NrZXlTdGVwVXBSZXF1ZXN0GigubWVtb2guaWFtLnYxLkJlZ2luUGFzc2tleVN0ZXBVcFJlc3BvbnNlIgiKtRgECAIQARJ0ChNGaW5pc2hQYXNza2V5U3RlcFVwEigubWVtb2guaWFtLnYxLkZpbmlzaFBhc3NrZXlTdGVwVXBSZXF1ZXN0GikubWVtb2guaWFtLnYxLkZpbmlzaFBhc3NrZXlTdGVwVXBSZXNwb25zZSIIirUYBAgCEAESZQoOQmVnaW5PQXV0aExpbmsSIy5tZW1vaC5pYW0udjEuQmVnaW5PQXV0aExpbmtSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkJlZ2luT0F1dGhMaW5rUmVzcG9uc2UiCIq1GAQIAhABEncKE0xpc3RPQXV0aElkZW50aXRpZXMSKC5tZW1vaC5pYW0udjEuTGlzdE9BdXRoSWRlbnRpdGllc1JlcXVlc3QaKS5tZW1vaC5pYW0udjEuTGlzdE9BdXRoSWRlbnRpdGllc1Jlc3BvbnNlIguQAgGKtRgECAIQARJ0ChNVbmxpbmtPQXV0aElkZW50aXR5EigubWVtb2guaWFtLnYxLlVubGlua09BdXRoSWRlbnRpdHlSZXF1ZXN0GikubWVtb2guaWFtLnYxLlVubGlua09BdXRoSWRlbnRpdHlSZXNwb25zZSIIirUYBAgCEAESawoQQmVnaW5FbWFpbENoYW5nZRIlLm1lbW9oLmlhbS52MS5CZWdpbkVtYWlsQ2hhbmdlUmVxdWVzdBomLm1lbW9oLmlhbS52MS5CZWdpbkVtYWlsQ2hhbmdlUmVzcG9uc2UiCIq1GAQIAhABEn0KFUdldFBlbmRpbmdFbWFpbENoYW5nZRIqLm1lbW9oLmlhbS52MS5HZXRQZW5kaW5nRW1haWxDaGFuZ2VSZXF1ZXN0GisubWVtb2guaWFtLnYxLkdldFBlbmRpbmdFbWFpbENoYW5nZVJlc3BvbnNlIguQAgGKtRgECAIQARJzChJDb25maXJtRW1haWxDaGFuZ2USJy5tZW1vaC5pYW0udjEuQ29uZmlybUVtYWlsQ2hhbmdlUmVxdWVzdBooLm1lbW9oLmlhbS52MS5Db25maXJtRW1haWxDaGFuZ2VSZXNwb25zZSIKirUYBggCEAEoARJsChFDYW5jZWxFbWFpbENoYW5nZRImLm1lbW9oLmlhbS52MS5DYW5jZWxFbWFpbENoYW5nZVJlcXVlc3QaJy5tZW1vaC5pYW0udjEuQ2FuY2VsRW1haWxDaGFuZ2VSZXNwb25zZSIGirUYAggBEoABChdBYm9ydFBlbmRpbmdFbWFpbENoYW5nZRIsLm1lbW9oLmlhbS52MS5BYm9ydFBlbmRpbmdFbWFpbENoYW5nZVJlcXVlc3QaLS5tZW1vaC5pYW0udjEuQWJvcnRQZW5kaW5nRW1haWxDaGFuZ2VSZXNwb25zZSIIirUYBAgCEAEaBoq1GAIIAUI8WjpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL3YxO2lhbXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
+  fileDesc("ChptZW1vaC9pYW0vdjEvYWNjb3VudC5wcm90bxIMbWVtb2guaWFtLnYxIg4KDEdldE1lUmVxdWVzdCJpCg1HZXRNZVJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi5tZW1vaC5pYW0udjEuVXNlchI2ChJzdGVwX3VwX2V4cGlyZXNfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIoQBChZVcGRhdGVNeVByb2ZpbGVSZXF1ZXN0EhkKDGRpc3BsYXlfbmFtZRgBIAEoCUgAiAEBEhMKBmxvY2FsZRgCIAEoCUgBiAEBEhMKBmhhbmRsZRgDIAEoCUgCiAEBQg8KDV9kaXNwbGF5X25hbWVCCQoHX2xvY2FsZUIJCgdfaGFuZGxlIjsKF1VwZGF0ZU15UHJvZmlsZVJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi5tZW1vaC5pYW0udjEuVXNlciJBChVVcGxvYWRNeUF2YXRhclJlcXVlc3QSEgoKaW1hZ2VfZGF0YRgBIAEoDBIUCgxjb250ZW50X3R5cGUYAiABKAkiOgoWVXBsb2FkTXlBdmF0YXJSZXNwb25zZRIgCgR1c2VyGAEgASgLMhIubWVtb2guaWFtLnYxLlVzZXIiFwoVRGVsZXRlTXlBdmF0YXJSZXF1ZXN0IjoKFkRlbGV0ZU15QXZhdGFyUmVzcG9uc2USIAoEdXNlchgBIAEoCzISLm1lbW9oLmlhbS52MS5Vc2VyIhgKFkRlbGV0ZU15QWNjb3VudFJlcXVlc3QiGQoXRGVsZXRlTXlBY2NvdW50UmVzcG9uc2UiPAoTTGlzdFNlc3Npb25zUmVxdWVzdBIRCglwYWdlX3NpemUYASABKAUSEgoKcGFnZV90b2tlbhgCIAEoCSJuChRMaXN0U2Vzc2lvbnNSZXNwb25zZRIkCgVpdGVtcxgBIAMoCzIVLm1lbW9oLmlhbS52MS5TZXNzaW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRIXCg9wcmV2X3BhZ2VfdG9rZW4YAyABKAkiKgoUUmV2b2tlU2Vzc2lvblJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCSIXChVSZXZva2VTZXNzaW9uUmVzcG9uc2UiHAoaUmV2b2tlT3RoZXJTZXNzaW9uc1JlcXVlc3QiHQobUmV2b2tlT3RoZXJTZXNzaW9uc1Jlc3BvbnNlIiEKH0JlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlcXVlc3QiTgogQmVnaW5QYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2USFAoMY2hhbGxlbmdlX2lkGAEgASgJEhQKDG9wdGlvbnNfanNvbhgCIAEoCSKrAQogRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvblJlcXVlc3QSFAoMY2hhbGxlbmdlX2lkGAEgASgJEhAKCG5pY2tuYW1lGAIgASgJEikKIWNyZWRlbnRpYWxfY3JlYXRpb25fcmVzcG9uc2VfanNvbhgDIAEoCRIeChFyZXF1aXJlX2xvZ2luX21mYRgEIAEoCEgAiAEBQhQKEl9yZXF1aXJlX2xvZ2luX21mYSJjCiFGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2USJgoHcGFzc2tleRgBIAEoCzIVLm1lbW9oLmlhbS52MS5QYXNza2V5EhYKDnJlY292ZXJ5X2NvZGVzGAIgAygJIhUKE0xpc3RQYXNza2V5c1JlcXVlc3QiVgoUTGlzdFBhc3NrZXlzUmVzcG9uc2USJAoFaXRlbXMYASADKAsyFS5tZW1vaC5pYW0udjEuUGFzc2tleRIYChB3ZWJhdXRobl91c2VyX2lkGAIgASgJIjwKFFJlbmFtZVBhc3NrZXlSZXF1ZXN0EhIKCnBhc3NrZXlfaWQYASABKAkSEAoIbmlja25hbWUYAiABKAkiPwoVUmVuYW1lUGFzc2tleVJlc3BvbnNlEiYKB3Bhc3NrZXkYASABKAsyFS5tZW1vaC5pYW0udjEuUGFzc2tleSIqChREZWxldGVQYXNza2V5UmVxdWVzdBISCgpwYXNza2V5X2lkGAEgASgJIhcKFURlbGV0ZVBhc3NrZXlSZXNwb25zZSIVChNHZXRNRkFTdGF0dXNSZXF1ZXN0IvABChRHZXRNRkFTdGF0dXNSZXNwb25zZRIUCgx0b3RwX2VuYWJsZWQYASABKAgSFQoNcGFzc2tleV9jb3VudBgCIAEoBRIgChhyZWNvdmVyeV9jb2Rlc19yZW1haW5pbmcYAyABKAUSFAoMaGFzX3Bhc3N3b3JkGAQgASgIEh4KEWxvZ2luX21mYV9lbmFibGVkGAUgASgISACIAQESPQoZbG9naW5fcmVjb3ZlcnlfZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCFAoSX2xvZ2luX21mYV9lbmFibGVkIjYKElNldExvZ2luTUZBUmVxdWVzdBIUCgdlbmFibGVkGAEgASgISACIAQFCCgoIX2VuYWJsZWQiLQoTU2V0TG9naW5NRkFSZXNwb25zZRIWCg5yZWNvdmVyeV9jb2RlcxgBIAMoCSJACidDb21wbGV0ZUxvZ2luTUZBV2l0aFJlY292ZXJ5Q29kZVJlcXVlc3QSFQoNcmVjb3ZlcnlfY29kZRgBIAEoCSJMCihDb21wbGV0ZUxvZ2luTUZBV2l0aFJlY292ZXJ5Q29kZVJlc3BvbnNlEiAKGHJlY292ZXJ5X2NvZGVzX3JlbWFpbmluZxgBIAEoBSIcChpCZWdpblRPVFBFbnJvbGxtZW50UmVxdWVzdCJJChtCZWdpblRPVFBFbnJvbGxtZW50UmVzcG9uc2USFQoNc2VjcmV0X2Jhc2UzMhgBIAEoCRITCgtvdHBhdXRoX3VyaRgCIAEoCSIsChxDb25maXJtVE9UUEVucm9sbG1lbnRSZXF1ZXN0EgwKBGNvZGUYASABKAkiNwodQ29uZmlybVRPVFBFbnJvbGxtZW50UmVzcG9uc2USFgoOcmVjb3ZlcnlfY29kZXMYASADKAkiFAoSRGlzYWJsZVRPVFBSZXF1ZXN0IhUKE0Rpc2FibGVUT1RQUmVzcG9uc2UiIAoeUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXNSZXF1ZXN0IjkKH1JlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVzcG9uc2USFgoOcmVjb3ZlcnlfY29kZXMYASADKAkiLgoSQmVnaW5TdGVwVXBSZXF1ZXN0EhgKEHByZWZlcnJlZF9tZXRob2QYASABKAkibAoTQmVnaW5TdGVwVXBSZXNwb25zZRIPCgdtZXRob2RzGAEgAygJEhQKDGNoYWxsZW5nZV9pZBgCIAEoCRIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJiChNWZXJpZnlTdGVwVXBSZXF1ZXN0EhQKDGNoYWxsZW5nZV9pZBgBIAEoCRIQCghvdHBfY29kZRgCIAEoCRIRCgl0b3RwX2NvZGUYAyABKAkSEAoIcGFzc3dvcmQYBCABKAkiFgoUVmVyaWZ5U3RlcFVwUmVzcG9uc2UigAEKFUNoYW5nZVBhc3N3b3JkUmVxdWVzdBIdChBjdXJyZW50X3Bhc3N3b3JkGAEgASgJSACIAQESFAoMbmV3X3Bhc3N3b3JkGAIgASgJEh0KFXJldm9rZV9vdGhlcl9zZXNzaW9ucxgDIAEoCEITChFfY3VycmVudF9wYXNzd29yZCIYChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIhsKGUJlZ2luUGFzc2tleVN0ZXBVcFJlcXVlc3QiSAoaQmVnaW5QYXNza2V5U3RlcFVwUmVzcG9uc2USFAoMY2hhbGxlbmdlX2lkGAEgASgJEhQKDG9wdGlvbnNfanNvbhgCIAEoCSJKChpGaW5pc2hQYXNza2V5U3RlcFVwUmVxdWVzdBIUCgxjaGFsbGVuZ2VfaWQYASABKAkSFgoOYXNzZXJ0aW9uX2pzb24YAiABKAkiHQobRmluaXNoUGFzc2tleVN0ZXBVcFJlc3BvbnNlIjwKFUJlZ2luT0F1dGhMaW5rUmVxdWVzdBIQCghwcm92aWRlchgBIAEoCRIRCglyZXR1cm5fdG8YAiABKAkiLwoWQmVnaW5PQXV0aExpbmtSZXNwb25zZRIVCg1hdXRob3JpemVfdXJsGAEgASgJIhwKGkxpc3RPQXV0aElkZW50aXRpZXNSZXF1ZXN0IkkKG0xpc3RPQXV0aElkZW50aXRpZXNSZXNwb25zZRIqCgVpdGVtcxgBIAMoCzIbLm1lbW9oLmlhbS52MS5PQXV0aElkZW50aXR5Ii4KGlVubGlua09BdXRoSWRlbnRpdHlSZXF1ZXN0EhAKCHByb3ZpZGVyGAEgASgJIh0KG1VubGlua09BdXRoSWRlbnRpdHlSZXNwb25zZSIsChdCZWdpbkVtYWlsQ2hhbmdlUmVxdWVzdBIRCgluZXdfZW1haWwYASABKAkihQEKGEJlZ2luRW1haWxDaGFuZ2VSZXNwb25zZRISCgpyZXF1ZXN0X2lkGAEgASgJEi4KCmV4cGlyZXNfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSgQIAhADUh9yZXF1aXJlc19vbGRfZW1haWxfY29uZmlybWF0aW9uIh4KHEdldFBlbmRpbmdFbWFpbENoYW5nZVJlcXVlc3QiUgodR2V0UGVuZGluZ0VtYWlsQ2hhbmdlUmVzcG9uc2USMQoHcGVuZGluZxgBIAEoCzIgLm1lbW9oLmlhbS52MS5QZW5kaW5nRW1haWxDaGFuZ2UiXQoZQ29uZmlybUVtYWlsQ2hhbmdlUmVxdWVzdBISCgpyZXF1ZXN0X2lkGAEgASgJEhYKDm5ld19lbWFpbF9jb2RlGAIgASgJSgQIAxAEUg5vbGRfZW1haWxfY29kZSIcChpDb25maXJtRW1haWxDaGFuZ2VSZXNwb25zZSIwChhDYW5jZWxFbWFpbENoYW5nZVJlcXVlc3QSFAoMY2FuY2VsX3Rva2VuGAEgASgJIhsKGUNhbmNlbEVtYWlsQ2hhbmdlUmVzcG9uc2UiIAoeQWJvcnRQZW5kaW5nRW1haWxDaGFuZ2VSZXF1ZXN0IiEKH0Fib3J0UGVuZGluZ0VtYWlsQ2hhbmdlUmVzcG9uc2UygR0KDkFjY291bnRTZXJ2aWNlEl4KBUdldE1lEhoubWVtb2guaWFtLnYxLkdldE1lUmVxdWVzdBobLm1lbW9oLmlhbS52MS5HZXRNZVJlc3BvbnNlIhyQAgGKtRgVCAIQARgBIg1pYW06c2VsZjpyZWFkEmgKD1VwZGF0ZU15UHJvZmlsZRIkLm1lbW9oLmlhbS52MS5VcGRhdGVNeVByb2ZpbGVSZXF1ZXN0GiUubWVtb2guaWFtLnYxLlVwZGF0ZU15UHJvZmlsZVJlc3BvbnNlIgiKtRgECAIQARJlCg5VcGxvYWRNeUF2YXRhchIjLm1lbW9oLmlhbS52MS5VcGxvYWRNeUF2YXRhclJlcXVlc3QaJC5tZW1vaC5pYW0udjEuVXBsb2FkTXlBdmF0YXJSZXNwb25zZSIIirUYBAgCEAESZQoORGVsZXRlTXlBdmF0YXISIy5tZW1vaC5pYW0udjEuRGVsZXRlTXlBdmF0YXJSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkRlbGV0ZU15QXZhdGFyUmVzcG9uc2UiCIq1GAQIAhABEmoKD0RlbGV0ZU15QWNjb3VudBIkLm1lbW9oLmlhbS52MS5EZWxldGVNeUFjY291bnRSZXF1ZXN0GiUubWVtb2guaWFtLnYxLkRlbGV0ZU15QWNjb3VudFJlc3BvbnNlIgqKtRgGCAIQASgBEmIKDExpc3RTZXNzaW9ucxIhLm1lbW9oLmlhbS52MS5MaXN0U2Vzc2lvbnNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkxpc3RTZXNzaW9uc1Jlc3BvbnNlIguQAgGKtRgECAIQARJkCg1SZXZva2VTZXNzaW9uEiIubWVtb2guaWFtLnYxLlJldm9rZVNlc3Npb25SZXF1ZXN0GiMubWVtb2guaWFtLnYxLlJldm9rZVNlc3Npb25SZXNwb25zZSIKirUYBggCEAEoARJ0ChNSZXZva2VPdGhlclNlc3Npb25zEigubWVtb2guaWFtLnYxLlJldm9rZU90aGVyU2Vzc2lvbnNSZXF1ZXN0GikubWVtb2guaWFtLnYxLlJldm9rZU90aGVyU2Vzc2lvbnNSZXNwb25zZSIIirUYBAgCEAESgwEKGEJlZ2luUGFzc2tleVJlZ2lzdHJhdGlvbhItLm1lbW9oLmlhbS52MS5CZWdpblBhc3NrZXlSZWdpc3RyYXRpb25SZXF1ZXN0Gi4ubWVtb2guaWFtLnYxLkJlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlc3BvbnNlIgiKtRgECAIQARKGAQoZRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvbhIuLm1lbW9oLmlhbS52MS5GaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBovLm1lbW9oLmlhbS52MS5GaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2UiCIq1GAQIAhABEmIKDExpc3RQYXNza2V5cxIhLm1lbW9oLmlhbS52MS5MaXN0UGFzc2tleXNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkxpc3RQYXNza2V5c1Jlc3BvbnNlIguQAgGKtRgECAIQARJiCg1SZW5hbWVQYXNza2V5EiIubWVtb2guaWFtLnYxLlJlbmFtZVBhc3NrZXlSZXF1ZXN0GiMubWVtb2guaWFtLnYxLlJlbmFtZVBhc3NrZXlSZXNwb25zZSIIirUYBAgCEAESYgoNRGVsZXRlUGFzc2tleRIiLm1lbW9oLmlhbS52MS5EZWxldGVQYXNza2V5UmVxdWVzdBojLm1lbW9oLmlhbS52MS5EZWxldGVQYXNza2V5UmVzcG9uc2UiCIq1GAQIAhABEmIKDEdldE1GQVN0YXR1cxIhLm1lbW9oLmlhbS52MS5HZXRNRkFTdGF0dXNSZXF1ZXN0GiIubWVtb2guaWFtLnYxLkdldE1GQVN0YXR1c1Jlc3BvbnNlIguQAgGKtRgECAIQARJcCgtTZXRMb2dpbk1GQRIgLm1lbW9oLmlhbS52MS5TZXRMb2dpbk1GQVJlcXVlc3QaIS5tZW1vaC5pYW0udjEuU2V0TG9naW5NRkFSZXNwb25zZSIIirUYBAgCEAESmwEKIENvbXBsZXRlTG9naW5NRkFXaXRoUmVjb3ZlcnlDb2RlEjUubWVtb2guaWFtLnYxLkNvbXBsZXRlTG9naW5NRkFXaXRoUmVjb3ZlcnlDb2RlUmVxdWVzdBo2Lm1lbW9oLmlhbS52MS5Db21wbGV0ZUxvZ2luTUZBV2l0aFJlY292ZXJ5Q29kZVJlc3BvbnNlIgiKtRgECAIQARJ0ChNCZWdpblRPVFBFbnJvbGxtZW50EigubWVtb2guaWFtLnYxLkJlZ2luVE9UUEVucm9sbG1lbnRSZXF1ZXN0GikubWVtb2guaWFtLnYxLkJlZ2luVE9UUEVucm9sbG1lbnRSZXNwb25zZSIIirUYBAgCEAESegoVQ29uZmlybVRPVFBFbnJvbGxtZW50EioubWVtb2guaWFtLnYxLkNvbmZpcm1UT1RQRW5yb2xsbWVudFJlcXVlc3QaKy5tZW1vaC5pYW0udjEuQ29uZmlybVRPVFBFbnJvbGxtZW50UmVzcG9uc2UiCIq1GAQIAhABElwKC0Rpc2FibGVUT1RQEiAubWVtb2guaWFtLnYxLkRpc2FibGVUT1RQUmVxdWVzdBohLm1lbW9oLmlhbS52MS5EaXNhYmxlVE9UUFJlc3BvbnNlIgiKtRgECAIQARKAAQoXUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXMSLC5tZW1vaC5pYW0udjEuUmVnZW5lcmF0ZVJlY292ZXJ5Q29kZXNSZXF1ZXN0Gi0ubWVtb2guaWFtLnYxLlJlZ2VuZXJhdGVSZWNvdmVyeUNvZGVzUmVzcG9uc2UiCIq1GAQIAhABElwKC0JlZ2luU3RlcFVwEiAubWVtb2guaWFtLnYxLkJlZ2luU3RlcFVwUmVxdWVzdBohLm1lbW9oLmlhbS52MS5CZWdpblN0ZXBVcFJlc3BvbnNlIgiKtRgECAIQARJfCgxWZXJpZnlTdGVwVXASIS5tZW1vaC5pYW0udjEuVmVyaWZ5U3RlcFVwUmVxdWVzdBoiLm1lbW9oLmlhbS52MS5WZXJpZnlTdGVwVXBSZXNwb25zZSIIirUYBAgCEAESZQoOQ2hhbmdlUGFzc3dvcmQSIy5tZW1vaC5pYW0udjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkNoYW5nZVBhc3N3b3JkUmVzcG9uc2UiCIq1GAQIAhABEnEKEkJlZ2luUGFzc2tleVN0ZXBVcBInLm1lbW9oLmlhbS52MS5CZWdpblBhc3NrZXlTdGVwVXBSZXF1ZXN0GigubWVtb2guaWFtLnYxLkJlZ2luUGFzc2tleVN0ZXBVcFJlc3BvbnNlIgiKtRgECAIQARJ0ChNGaW5pc2hQYXNza2V5U3RlcFVwEigubWVtb2guaWFtLnYxLkZpbmlzaFBhc3NrZXlTdGVwVXBSZXF1ZXN0GikubWVtb2guaWFtLnYxLkZpbmlzaFBhc3NrZXlTdGVwVXBSZXNwb25zZSIIirUYBAgCEAESZQoOQmVnaW5PQXV0aExpbmsSIy5tZW1vaC5pYW0udjEuQmVnaW5PQXV0aExpbmtSZXF1ZXN0GiQubWVtb2guaWFtLnYxLkJlZ2luT0F1dGhMaW5rUmVzcG9uc2UiCIq1GAQIAhABEncKE0xpc3RPQXV0aElkZW50aXRpZXMSKC5tZW1vaC5pYW0udjEuTGlzdE9BdXRoSWRlbnRpdGllc1JlcXVlc3QaKS5tZW1vaC5pYW0udjEuTGlzdE9BdXRoSWRlbnRpdGllc1Jlc3BvbnNlIguQAgGKtRgECAIQARJ0ChNVbmxpbmtPQXV0aElkZW50aXR5EigubWVtb2guaWFtLnYxLlVubGlua09BdXRoSWRlbnRpdHlSZXF1ZXN0GikubWVtb2guaWFtLnYxLlVubGlua09BdXRoSWRlbnRpdHlSZXNwb25zZSIIirUYBAgCEAESawoQQmVnaW5FbWFpbENoYW5nZRIlLm1lbW9oLmlhbS52MS5CZWdpbkVtYWlsQ2hhbmdlUmVxdWVzdBomLm1lbW9oLmlhbS52MS5CZWdpbkVtYWlsQ2hhbmdlUmVzcG9uc2UiCIq1GAQIAhABEn0KFUdldFBlbmRpbmdFbWFpbENoYW5nZRIqLm1lbW9oLmlhbS52MS5HZXRQZW5kaW5nRW1haWxDaGFuZ2VSZXF1ZXN0GisubWVtb2guaWFtLnYxLkdldFBlbmRpbmdFbWFpbENoYW5nZVJlc3BvbnNlIguQAgGKtRgECAIQARJzChJDb25maXJtRW1haWxDaGFuZ2USJy5tZW1vaC5pYW0udjEuQ29uZmlybUVtYWlsQ2hhbmdlUmVxdWVzdBooLm1lbW9oLmlhbS52MS5Db25maXJtRW1haWxDaGFuZ2VSZXNwb25zZSIKirUYBggCEAEoARJsChFDYW5jZWxFbWFpbENoYW5nZRImLm1lbW9oLmlhbS52MS5DYW5jZWxFbWFpbENoYW5nZVJlcXVlc3QaJy5tZW1vaC5pYW0udjEuQ2FuY2VsRW1haWxDaGFuZ2VSZXNwb25zZSIGirUYAggBEoABChdBYm9ydFBlbmRpbmdFbWFpbENoYW5nZRIsLm1lbW9oLmlhbS52MS5BYm9ydFBlbmRpbmdFbWFpbENoYW5nZVJlcXVlc3QaLS5tZW1vaC5pYW0udjEuQWJvcnRQZW5kaW5nRW1haWxDaGFuZ2VSZXNwb25zZSIIirUYBAgCEAEaBoq1GAIIAUI8WjpnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvaWFtL3YxO2lhbXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
 
 /**
  * @generated from message memoh.iam.v1.GetMeRequest
@@ -349,6 +349,11 @@ export type FinishPasskeyRegistrationRequest = Message<"memoh.iam.v1.FinishPassk
    * @generated from field: string credential_creation_response_json = 3;
    */
   credentialCreationResponseJson: string;
+
+  /**
+   * @generated from field: optional bool require_login_mfa = 4;
+   */
+  requireLoginMfa?: boolean | undefined;
 };
 
 /**
@@ -520,6 +525,16 @@ export type GetMFAStatusResponse = Message<"memoh.iam.v1.GetMFAStatusResponse"> 
    * @generated from field: bool has_password = 4;
    */
   hasPassword: boolean;
+
+  /**
+   * @generated from field: optional bool login_mfa_enabled = 5;
+   */
+  loginMfaEnabled?: boolean | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp login_recovery_expires_at = 6;
+   */
+  loginRecoveryExpiresAt?: Timestamp | undefined;
 };
 
 /**
@@ -528,6 +543,74 @@ export type GetMFAStatusResponse = Message<"memoh.iam.v1.GetMFAStatusResponse"> 
  */
 export const GetMFAStatusResponseSchema: GenMessage<GetMFAStatusResponse> = /*@__PURE__*/
   messageDesc(file_memoh_iam_v1_account, 27);
+
+/**
+ * @generated from message memoh.iam.v1.SetLoginMFARequest
+ */
+export type SetLoginMFARequest = Message<"memoh.iam.v1.SetLoginMFARequest"> & {
+  /**
+   * @generated from field: optional bool enabled = 1;
+   */
+  enabled?: boolean | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.SetLoginMFARequest.
+ * Use `create(SetLoginMFARequestSchema)` to create a new message.
+ */
+export const SetLoginMFARequestSchema: GenMessage<SetLoginMFARequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_account, 28);
+
+/**
+ * @generated from message memoh.iam.v1.SetLoginMFAResponse
+ */
+export type SetLoginMFAResponse = Message<"memoh.iam.v1.SetLoginMFAResponse"> & {
+  /**
+   * @generated from field: repeated string recovery_codes = 1;
+   */
+  recoveryCodes: string[];
+};
+
+/**
+ * Describes the message memoh.iam.v1.SetLoginMFAResponse.
+ * Use `create(SetLoginMFAResponseSchema)` to create a new message.
+ */
+export const SetLoginMFAResponseSchema: GenMessage<SetLoginMFAResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_account, 29);
+
+/**
+ * @generated from message memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest
+ */
+export type CompleteLoginMFAWithRecoveryCodeRequest = Message<"memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest"> & {
+  /**
+   * @generated from field: string recovery_code = 1;
+   */
+  recoveryCode: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeRequest.
+ * Use `create(CompleteLoginMFAWithRecoveryCodeRequestSchema)` to create a new message.
+ */
+export const CompleteLoginMFAWithRecoveryCodeRequestSchema: GenMessage<CompleteLoginMFAWithRecoveryCodeRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_account, 30);
+
+/**
+ * @generated from message memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse
+ */
+export type CompleteLoginMFAWithRecoveryCodeResponse = Message<"memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse"> & {
+  /**
+   * @generated from field: int32 recovery_codes_remaining = 1;
+   */
+  recoveryCodesRemaining: number;
+};
+
+/**
+ * Describes the message memoh.iam.v1.CompleteLoginMFAWithRecoveryCodeResponse.
+ * Use `create(CompleteLoginMFAWithRecoveryCodeResponseSchema)` to create a new message.
+ */
+export const CompleteLoginMFAWithRecoveryCodeResponseSchema: GenMessage<CompleteLoginMFAWithRecoveryCodeResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_account, 31);
 
 /**
  * @generated from message memoh.iam.v1.BeginTOTPEnrollmentRequest
@@ -540,7 +623,7 @@ export type BeginTOTPEnrollmentRequest = Message<"memoh.iam.v1.BeginTOTPEnrollme
  * Use `create(BeginTOTPEnrollmentRequestSchema)` to create a new message.
  */
 export const BeginTOTPEnrollmentRequestSchema: GenMessage<BeginTOTPEnrollmentRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 28);
+  messageDesc(file_memoh_iam_v1_account, 32);
 
 /**
  * @generated from message memoh.iam.v1.BeginTOTPEnrollmentResponse
@@ -562,7 +645,7 @@ export type BeginTOTPEnrollmentResponse = Message<"memoh.iam.v1.BeginTOTPEnrollm
  * Use `create(BeginTOTPEnrollmentResponseSchema)` to create a new message.
  */
 export const BeginTOTPEnrollmentResponseSchema: GenMessage<BeginTOTPEnrollmentResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 29);
+  messageDesc(file_memoh_iam_v1_account, 33);
 
 /**
  * @generated from message memoh.iam.v1.ConfirmTOTPEnrollmentRequest
@@ -579,7 +662,7 @@ export type ConfirmTOTPEnrollmentRequest = Message<"memoh.iam.v1.ConfirmTOTPEnro
  * Use `create(ConfirmTOTPEnrollmentRequestSchema)` to create a new message.
  */
 export const ConfirmTOTPEnrollmentRequestSchema: GenMessage<ConfirmTOTPEnrollmentRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 30);
+  messageDesc(file_memoh_iam_v1_account, 34);
 
 /**
  * @generated from message memoh.iam.v1.ConfirmTOTPEnrollmentResponse
@@ -596,7 +679,7 @@ export type ConfirmTOTPEnrollmentResponse = Message<"memoh.iam.v1.ConfirmTOTPEnr
  * Use `create(ConfirmTOTPEnrollmentResponseSchema)` to create a new message.
  */
 export const ConfirmTOTPEnrollmentResponseSchema: GenMessage<ConfirmTOTPEnrollmentResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 31);
+  messageDesc(file_memoh_iam_v1_account, 35);
 
 /**
  * @generated from message memoh.iam.v1.DisableTOTPRequest
@@ -609,7 +692,7 @@ export type DisableTOTPRequest = Message<"memoh.iam.v1.DisableTOTPRequest"> & {
  * Use `create(DisableTOTPRequestSchema)` to create a new message.
  */
 export const DisableTOTPRequestSchema: GenMessage<DisableTOTPRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 32);
+  messageDesc(file_memoh_iam_v1_account, 36);
 
 /**
  * @generated from message memoh.iam.v1.DisableTOTPResponse
@@ -622,7 +705,7 @@ export type DisableTOTPResponse = Message<"memoh.iam.v1.DisableTOTPResponse"> & 
  * Use `create(DisableTOTPResponseSchema)` to create a new message.
  */
 export const DisableTOTPResponseSchema: GenMessage<DisableTOTPResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 33);
+  messageDesc(file_memoh_iam_v1_account, 37);
 
 /**
  * @generated from message memoh.iam.v1.RegenerateRecoveryCodesRequest
@@ -635,7 +718,7 @@ export type RegenerateRecoveryCodesRequest = Message<"memoh.iam.v1.RegenerateRec
  * Use `create(RegenerateRecoveryCodesRequestSchema)` to create a new message.
  */
 export const RegenerateRecoveryCodesRequestSchema: GenMessage<RegenerateRecoveryCodesRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 34);
+  messageDesc(file_memoh_iam_v1_account, 38);
 
 /**
  * @generated from message memoh.iam.v1.RegenerateRecoveryCodesResponse
@@ -652,7 +735,7 @@ export type RegenerateRecoveryCodesResponse = Message<"memoh.iam.v1.RegenerateRe
  * Use `create(RegenerateRecoveryCodesResponseSchema)` to create a new message.
  */
 export const RegenerateRecoveryCodesResponseSchema: GenMessage<RegenerateRecoveryCodesResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 35);
+  messageDesc(file_memoh_iam_v1_account, 39);
 
 /**
  * @generated from message memoh.iam.v1.BeginStepUpRequest
@@ -669,7 +752,7 @@ export type BeginStepUpRequest = Message<"memoh.iam.v1.BeginStepUpRequest"> & {
  * Use `create(BeginStepUpRequestSchema)` to create a new message.
  */
 export const BeginStepUpRequestSchema: GenMessage<BeginStepUpRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 36);
+  messageDesc(file_memoh_iam_v1_account, 40);
 
 /**
  * @generated from message memoh.iam.v1.BeginStepUpResponse
@@ -696,7 +779,7 @@ export type BeginStepUpResponse = Message<"memoh.iam.v1.BeginStepUpResponse"> & 
  * Use `create(BeginStepUpResponseSchema)` to create a new message.
  */
 export const BeginStepUpResponseSchema: GenMessage<BeginStepUpResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 37);
+  messageDesc(file_memoh_iam_v1_account, 41);
 
 /**
  * @generated from message memoh.iam.v1.VerifyStepUpRequest
@@ -728,7 +811,7 @@ export type VerifyStepUpRequest = Message<"memoh.iam.v1.VerifyStepUpRequest"> & 
  * Use `create(VerifyStepUpRequestSchema)` to create a new message.
  */
 export const VerifyStepUpRequestSchema: GenMessage<VerifyStepUpRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 38);
+  messageDesc(file_memoh_iam_v1_account, 42);
 
 /**
  * @generated from message memoh.iam.v1.VerifyStepUpResponse
@@ -741,7 +824,7 @@ export type VerifyStepUpResponse = Message<"memoh.iam.v1.VerifyStepUpResponse"> 
  * Use `create(VerifyStepUpResponseSchema)` to create a new message.
  */
 export const VerifyStepUpResponseSchema: GenMessage<VerifyStepUpResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 39);
+  messageDesc(file_memoh_iam_v1_account, 43);
 
 /**
  * @generated from message memoh.iam.v1.ChangePasswordRequest
@@ -768,7 +851,7 @@ export type ChangePasswordRequest = Message<"memoh.iam.v1.ChangePasswordRequest"
  * Use `create(ChangePasswordRequestSchema)` to create a new message.
  */
 export const ChangePasswordRequestSchema: GenMessage<ChangePasswordRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 40);
+  messageDesc(file_memoh_iam_v1_account, 44);
 
 /**
  * @generated from message memoh.iam.v1.ChangePasswordResponse
@@ -781,7 +864,7 @@ export type ChangePasswordResponse = Message<"memoh.iam.v1.ChangePasswordRespons
  * Use `create(ChangePasswordResponseSchema)` to create a new message.
  */
 export const ChangePasswordResponseSchema: GenMessage<ChangePasswordResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 41);
+  messageDesc(file_memoh_iam_v1_account, 45);
 
 /**
  * @generated from message memoh.iam.v1.BeginPasskeyStepUpRequest
@@ -794,7 +877,7 @@ export type BeginPasskeyStepUpRequest = Message<"memoh.iam.v1.BeginPasskeyStepUp
  * Use `create(BeginPasskeyStepUpRequestSchema)` to create a new message.
  */
 export const BeginPasskeyStepUpRequestSchema: GenMessage<BeginPasskeyStepUpRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 42);
+  messageDesc(file_memoh_iam_v1_account, 46);
 
 /**
  * @generated from message memoh.iam.v1.BeginPasskeyStepUpResponse
@@ -816,7 +899,7 @@ export type BeginPasskeyStepUpResponse = Message<"memoh.iam.v1.BeginPasskeyStepU
  * Use `create(BeginPasskeyStepUpResponseSchema)` to create a new message.
  */
 export const BeginPasskeyStepUpResponseSchema: GenMessage<BeginPasskeyStepUpResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 43);
+  messageDesc(file_memoh_iam_v1_account, 47);
 
 /**
  * @generated from message memoh.iam.v1.FinishPasskeyStepUpRequest
@@ -838,7 +921,7 @@ export type FinishPasskeyStepUpRequest = Message<"memoh.iam.v1.FinishPasskeyStep
  * Use `create(FinishPasskeyStepUpRequestSchema)` to create a new message.
  */
 export const FinishPasskeyStepUpRequestSchema: GenMessage<FinishPasskeyStepUpRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 44);
+  messageDesc(file_memoh_iam_v1_account, 48);
 
 /**
  * @generated from message memoh.iam.v1.FinishPasskeyStepUpResponse
@@ -851,7 +934,7 @@ export type FinishPasskeyStepUpResponse = Message<"memoh.iam.v1.FinishPasskeySte
  * Use `create(FinishPasskeyStepUpResponseSchema)` to create a new message.
  */
 export const FinishPasskeyStepUpResponseSchema: GenMessage<FinishPasskeyStepUpResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 45);
+  messageDesc(file_memoh_iam_v1_account, 49);
 
 /**
  * @generated from message memoh.iam.v1.BeginOAuthLinkRequest
@@ -873,7 +956,7 @@ export type BeginOAuthLinkRequest = Message<"memoh.iam.v1.BeginOAuthLinkRequest"
  * Use `create(BeginOAuthLinkRequestSchema)` to create a new message.
  */
 export const BeginOAuthLinkRequestSchema: GenMessage<BeginOAuthLinkRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 46);
+  messageDesc(file_memoh_iam_v1_account, 50);
 
 /**
  * @generated from message memoh.iam.v1.BeginOAuthLinkResponse
@@ -890,7 +973,7 @@ export type BeginOAuthLinkResponse = Message<"memoh.iam.v1.BeginOAuthLinkRespons
  * Use `create(BeginOAuthLinkResponseSchema)` to create a new message.
  */
 export const BeginOAuthLinkResponseSchema: GenMessage<BeginOAuthLinkResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 47);
+  messageDesc(file_memoh_iam_v1_account, 51);
 
 /**
  * @generated from message memoh.iam.v1.ListOAuthIdentitiesRequest
@@ -903,7 +986,7 @@ export type ListOAuthIdentitiesRequest = Message<"memoh.iam.v1.ListOAuthIdentiti
  * Use `create(ListOAuthIdentitiesRequestSchema)` to create a new message.
  */
 export const ListOAuthIdentitiesRequestSchema: GenMessage<ListOAuthIdentitiesRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 48);
+  messageDesc(file_memoh_iam_v1_account, 52);
 
 /**
  * @generated from message memoh.iam.v1.ListOAuthIdentitiesResponse
@@ -920,7 +1003,7 @@ export type ListOAuthIdentitiesResponse = Message<"memoh.iam.v1.ListOAuthIdentit
  * Use `create(ListOAuthIdentitiesResponseSchema)` to create a new message.
  */
 export const ListOAuthIdentitiesResponseSchema: GenMessage<ListOAuthIdentitiesResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 49);
+  messageDesc(file_memoh_iam_v1_account, 53);
 
 /**
  * @generated from message memoh.iam.v1.UnlinkOAuthIdentityRequest
@@ -937,7 +1020,7 @@ export type UnlinkOAuthIdentityRequest = Message<"memoh.iam.v1.UnlinkOAuthIdenti
  * Use `create(UnlinkOAuthIdentityRequestSchema)` to create a new message.
  */
 export const UnlinkOAuthIdentityRequestSchema: GenMessage<UnlinkOAuthIdentityRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 50);
+  messageDesc(file_memoh_iam_v1_account, 54);
 
 /**
  * @generated from message memoh.iam.v1.UnlinkOAuthIdentityResponse
@@ -950,7 +1033,7 @@ export type UnlinkOAuthIdentityResponse = Message<"memoh.iam.v1.UnlinkOAuthIdent
  * Use `create(UnlinkOAuthIdentityResponseSchema)` to create a new message.
  */
 export const UnlinkOAuthIdentityResponseSchema: GenMessage<UnlinkOAuthIdentityResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 51);
+  messageDesc(file_memoh_iam_v1_account, 55);
 
 /**
  * @generated from message memoh.iam.v1.BeginEmailChangeRequest
@@ -967,7 +1050,7 @@ export type BeginEmailChangeRequest = Message<"memoh.iam.v1.BeginEmailChangeRequ
  * Use `create(BeginEmailChangeRequestSchema)` to create a new message.
  */
 export const BeginEmailChangeRequestSchema: GenMessage<BeginEmailChangeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 52);
+  messageDesc(file_memoh_iam_v1_account, 56);
 
 /**
  * @generated from message memoh.iam.v1.BeginEmailChangeResponse
@@ -989,7 +1072,7 @@ export type BeginEmailChangeResponse = Message<"memoh.iam.v1.BeginEmailChangeRes
  * Use `create(BeginEmailChangeResponseSchema)` to create a new message.
  */
 export const BeginEmailChangeResponseSchema: GenMessage<BeginEmailChangeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 53);
+  messageDesc(file_memoh_iam_v1_account, 57);
 
 /**
  * @generated from message memoh.iam.v1.GetPendingEmailChangeRequest
@@ -1002,7 +1085,7 @@ export type GetPendingEmailChangeRequest = Message<"memoh.iam.v1.GetPendingEmail
  * Use `create(GetPendingEmailChangeRequestSchema)` to create a new message.
  */
 export const GetPendingEmailChangeRequestSchema: GenMessage<GetPendingEmailChangeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 54);
+  messageDesc(file_memoh_iam_v1_account, 58);
 
 /**
  * @generated from message memoh.iam.v1.GetPendingEmailChangeResponse
@@ -1019,7 +1102,7 @@ export type GetPendingEmailChangeResponse = Message<"memoh.iam.v1.GetPendingEmai
  * Use `create(GetPendingEmailChangeResponseSchema)` to create a new message.
  */
 export const GetPendingEmailChangeResponseSchema: GenMessage<GetPendingEmailChangeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 55);
+  messageDesc(file_memoh_iam_v1_account, 59);
 
 /**
  * @generated from message memoh.iam.v1.ConfirmEmailChangeRequest
@@ -1041,7 +1124,7 @@ export type ConfirmEmailChangeRequest = Message<"memoh.iam.v1.ConfirmEmailChange
  * Use `create(ConfirmEmailChangeRequestSchema)` to create a new message.
  */
 export const ConfirmEmailChangeRequestSchema: GenMessage<ConfirmEmailChangeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 56);
+  messageDesc(file_memoh_iam_v1_account, 60);
 
 /**
  * @generated from message memoh.iam.v1.ConfirmEmailChangeResponse
@@ -1054,7 +1137,7 @@ export type ConfirmEmailChangeResponse = Message<"memoh.iam.v1.ConfirmEmailChang
  * Use `create(ConfirmEmailChangeResponseSchema)` to create a new message.
  */
 export const ConfirmEmailChangeResponseSchema: GenMessage<ConfirmEmailChangeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 57);
+  messageDesc(file_memoh_iam_v1_account, 61);
 
 /**
  * @generated from message memoh.iam.v1.CancelEmailChangeRequest
@@ -1071,7 +1154,7 @@ export type CancelEmailChangeRequest = Message<"memoh.iam.v1.CancelEmailChangeRe
  * Use `create(CancelEmailChangeRequestSchema)` to create a new message.
  */
 export const CancelEmailChangeRequestSchema: GenMessage<CancelEmailChangeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 58);
+  messageDesc(file_memoh_iam_v1_account, 62);
 
 /**
  * @generated from message memoh.iam.v1.CancelEmailChangeResponse
@@ -1084,7 +1167,7 @@ export type CancelEmailChangeResponse = Message<"memoh.iam.v1.CancelEmailChangeR
  * Use `create(CancelEmailChangeResponseSchema)` to create a new message.
  */
 export const CancelEmailChangeResponseSchema: GenMessage<CancelEmailChangeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 59);
+  messageDesc(file_memoh_iam_v1_account, 63);
 
 /**
  * @generated from message memoh.iam.v1.AbortPendingEmailChangeRequest
@@ -1097,7 +1180,7 @@ export type AbortPendingEmailChangeRequest = Message<"memoh.iam.v1.AbortPendingE
  * Use `create(AbortPendingEmailChangeRequestSchema)` to create a new message.
  */
 export const AbortPendingEmailChangeRequestSchema: GenMessage<AbortPendingEmailChangeRequest> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 60);
+  messageDesc(file_memoh_iam_v1_account, 64);
 
 /**
  * @generated from message memoh.iam.v1.AbortPendingEmailChangeResponse
@@ -1110,7 +1193,7 @@ export type AbortPendingEmailChangeResponse = Message<"memoh.iam.v1.AbortPending
  * Use `create(AbortPendingEmailChangeResponseSchema)` to create a new message.
  */
 export const AbortPendingEmailChangeResponseSchema: GenMessage<AbortPendingEmailChangeResponse> = /*@__PURE__*/
-  messageDesc(file_memoh_iam_v1_account, 61);
+  messageDesc(file_memoh_iam_v1_account, 65);
 
 /**
  * AccountService exposes customer self-profile, session, MFA/passkey, step-up, OAuth identity, email-change, and erasure RPCs.
@@ -1229,6 +1312,22 @@ export const AccountService: GenService<{
     methodKind: "unary";
     input: typeof GetMFAStatusRequestSchema;
     output: typeof GetMFAStatusResponseSchema;
+  },
+  /**
+   * @generated from rpc memoh.iam.v1.AccountService.SetLoginMFA
+   */
+  setLoginMFA: {
+    methodKind: "unary";
+    input: typeof SetLoginMFARequestSchema;
+    output: typeof SetLoginMFAResponseSchema;
+  },
+  /**
+   * @generated from rpc memoh.iam.v1.AccountService.CompleteLoginMFAWithRecoveryCode
+   */
+  completeLoginMFAWithRecoveryCode: {
+    methodKind: "unary";
+    input: typeof CompleteLoginMFAWithRecoveryCodeRequestSchema;
+    output: typeof CompleteLoginMFAWithRecoveryCodeResponseSchema;
   },
   /**
    * @generated from rpc memoh.iam.v1.AccountService.BeginTOTPEnrollment

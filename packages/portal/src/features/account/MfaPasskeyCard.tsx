@@ -1,4 +1,4 @@
-import type { GetMeResponse } from '@memoh/api-sdk';
+import type { GetMFAStatusResponse, GetMeResponse } from '@memoh/api-sdk';
 import {
   AlertDialog,
   Badge,
@@ -15,9 +15,20 @@ import {
   SettingsRow,
   SettingsSection,
   Skeleton,
+  Switch,
 } from '@memoh/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Fingerprint, KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Fingerprint,
+  KeyRound,
+  Pencil,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { accountClient } from '#shared/api/clients';
@@ -29,7 +40,7 @@ import { useStepUp } from '#shared/auth/stepUpContext';
 import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { DeepLinkAnchor } from '#shared/deeplink/DeepLinkAnchor';
 import { useLocale, useMessages } from '#shared/i18n';
-import { formatDateTime } from '#shared/lib/format';
+import { formatDateTime, timestampToDate } from '#shared/lib/format';
 import { lookupPasskeyAuthenticator, type PasskeyAuthenticatorVendor } from '#shared/lib/passkeyAaguid';
 import {
   performPasskeyRegistration,
@@ -41,8 +52,11 @@ import { InlineRefreshErrorBanner } from '#shared/ui/InlineRefreshErrorBanner';
 import { OAuthProviderIcon } from '#shared/ui/OAuthProviderIcon';
 import { QueryErrorState } from '#shared/ui/QueryErrorState';
 import { RecoveryCodesDialog } from './RecoveryCodesDialog';
+import { RecoveryVerifyDialog } from './RecoveryVerifyDialog';
 import { isBlockingPreconditionError } from './preconditions';
 import { TotpQrCode } from './TotpQrCode';
+
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 function PasskeyAuthenticatorIcon({ vendor }: { readonly vendor: PasskeyAuthenticatorVendor | null }) {
   let icon: ReactNode;
@@ -93,6 +107,7 @@ export function MfaPasskeyCard({
   const { runWithStepUp } = useStepUp();
   const passkeyNicknameId = useId();
   const renameNicknameId = useId();
+  const loginMfaSwitchId = useId();
   const lastSignaledAcceptedKeyRef = useRef<string | null>(null);
 
   const serverPasskeyEnabled = hasSiteFeature(siteMetaQuery.data?.capabilities, FEATURE_IAM_PASSKEY);
@@ -110,7 +125,10 @@ export function MfaPasskeyCard({
   const [showManualKey, setShowManualKey] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
+  const [disableLoginMfaConfirmOpen, setDisableLoginMfaConfirmOpen] = useState(false);
   const [regenConfirmOpen, setRegenConfirmOpen] = useState(false);
+  const [recoveryVerifyOpen, setRecoveryVerifyOpen] = useState(false);
+  const [expiredRecoveryWindowMs, setExpiredRecoveryWindowMs] = useState<number | null>(null);
 
   const [passkeysManageOpen, setPasskeysManageOpen] = useState(autoOpenPasskeys);
   const [passkeyDialogOpen, setPasskeyDialogOpen] = useState(false);
@@ -198,6 +216,28 @@ export function MfaPasskeyCard({
     },
   });
 
+  const setLoginMfaMutation = useMutation({
+    mutationFn: (enabled: boolean) => runWithStepUp(() => accountClient.setLoginMFA({ enabled })),
+    onSuccess(resp, enabled) {
+      if (!enabled) {
+        setDisableLoginMfaConfirmOpen(false);
+      }
+      if (resp.recoveryCodes.length > 0) {
+        setRecoveryCodes([...resp.recoveryCodes]);
+      }
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+      void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
+      toast.success(m.common_saved());
+    },
+    onError(error, enabled) {
+      if (isStepUpCanceledError(error)) return;
+      if (!enabled && isBlockingPreconditionError(error)) {
+        setDisableLoginMfaConfirmOpen(false);
+      }
+      toast.error(formatError(error, m.common_unknownError()));
+    },
+  });
+
   const registerPasskeyMutation = useMutation({
     // Step-Up wraps the whole ceremony: the server consumes the registration challenge on finish, so a
     // Step-Up window that lapses mid-prompt must replay a fresh begin -> browser prompt -> finish sequence.
@@ -209,6 +249,7 @@ export function MfaPasskeyCard({
           challengeId: beginResp.challengeId,
           nickname: passkeyNickname.trim(),
           credentialCreationResponseJson: attestationJson,
+          requireLoginMfa: false,
         });
       }),
     onSuccess(resp) {
@@ -305,17 +346,38 @@ export function MfaPasskeyCard({
   // strong-factor counts, recovery-code availability, and purge warnings match server enforcement.
   const usablePasskeyCount = !siteMetaQuery.data || serverPasskeyEnabled ? rawPasskeyCount : 0;
   const hasStrongFactor = Boolean(mfa?.totpEnabled) || usablePasskeyCount > 0;
+  const loginMfaSupported = typeof mfa?.loginMfaEnabled === 'boolean';
+  const loginMfaEnabled = mfa?.loginMfaEnabled === true;
   const showFirstPasskeyNotice = Boolean(mfa && !hasStrongFactor);
   const recoveryCodesRemaining = mfa?.recoveryCodesRemaining ?? 0;
+  const recoveryExpiresAtMs = timestampToDate(mfa?.loginRecoveryExpiresAt)?.getTime() ?? null;
+  const recoveryWindowActive =
+    recoveryExpiresAtMs !== null && expiredRecoveryWindowMs !== recoveryExpiresAtMs && recoveryExpiresAtMs > Date.now();
+  const showRecoveryVerifyEntry =
+    loginMfaSupported && hasStrongFactor && recoveryCodesRemaining > 0 && recoveryWindowActive;
   const totpRowBusy = beginTotpMutation.isPending || disableTotpMutation.isPending;
   const passkeyRowBusy =
     deletePasskeyMutation.isPending || registerPasskeyMutation.isPending || renamePasskeyMutation.isPending;
-  // Removing the last strong factor also purges unused recovery codes server-side; warn before confirming.
+  // Removing the last strong factor turns off sign-in two-factor verification and purges unused recovery codes; warn first.
   const deletingLastStrongFactor = Boolean(
-    mfa && !mfa.totpEnabled && usablePasskeyCount === 1 && recoveryCodesRemaining > 0,
+    mfa && !mfa.totpEnabled && usablePasskeyCount === 1 && (recoveryCodesRemaining > 0 || loginMfaEnabled),
   );
-  const disablingLastStrongFactor = Boolean(mfa?.totpEnabled && usablePasskeyCount === 0 && recoveryCodesRemaining > 0);
+  const disablingLastStrongFactor = Boolean(
+    mfa?.totpEnabled && usablePasskeyCount === 0 && (recoveryCodesRemaining > 0 || loginMfaEnabled),
+  );
   const recoveryCodesExhausted = hasStrongFactor && recoveryCodesRemaining === 0;
+
+  useEffect(() => {
+    if (!recoveryWindowActive || recoveryExpiresAtMs === null) return undefined;
+    const remainingMs = recoveryExpiresAtMs - Date.now();
+    const timerId = window.setTimeout(
+      () => {
+        setExpiredRecoveryWindowMs(recoveryExpiresAtMs);
+      },
+      Math.max(0, Math.min(remainingMs, MAX_TIMEOUT_MS)),
+    );
+    return () => window.clearTimeout(timerId);
+  }, [recoveryWindowActive, recoveryExpiresAtMs]);
   const deleteTargetPasskey = passkeys.find((pk) => pk.id === deleteTargetPasskeyId);
   const passkeysLoaded = !passkeysQuery.isPending && !(passkeysQuery.isError && !passkeysQuery.data);
   // Keep the section visible while any passkey exists so lost credentials remain removable.
@@ -416,6 +478,41 @@ export function MfaPasskeyCard({
                   />
                 </div>
               )}
+              {loginMfaSupported && (
+                <SettingsRow
+                  align="start"
+                  leading={<ShieldCheck size={16} className="mt-0.5 text-ink-2" aria-hidden="true" />}
+                  label={
+                    <label htmlFor={loginMfaSwitchId} className="inline-flex min-w-0 cursor-pointer items-center gap-2">
+                      <span data-sentry-unmask="">{m.account_loginMfaLabel()}</span>
+                    </label>
+                  }
+                  description={
+                    <span data-sentry-unmask="">
+                      {!hasStrongFactor
+                        ? m.account_loginMfaDescNoFactor()
+                        : loginMfaEnabled
+                          ? m.account_loginMfaDescEnabled()
+                          : m.account_loginMfaDescDisabled()}
+                    </span>
+                  }
+                >
+                  <Switch
+                    id={loginMfaSwitchId}
+                    checked={loginMfaEnabled}
+                    disabled={!hasStrongFactor || setLoginMfaMutation.isPending}
+                    aria-label={m.account_loginMfaLabel()}
+                    onCheckedChange={(nextChecked) => {
+                      if (!hasStrongFactor || setLoginMfaMutation.isPending) return;
+                      if (nextChecked) {
+                        setLoginMfaMutation.mutate(true);
+                      } else {
+                        setDisableLoginMfaConfirmOpen(true);
+                      }
+                    }}
+                  />
+                </SettingsRow>
+              )}
               <SettingsRow
                 leading={<ShieldCheck size={16} className="text-ink-2" aria-hidden="true" />}
                 label={
@@ -496,6 +593,24 @@ export function MfaPasskeyCard({
                       {m.account_generateRecoveryCodes()}
                     </Button>
                   )}
+                </SettingsRow>
+              )}
+              {showRecoveryVerifyEntry && (
+                <SettingsRow
+                  align="start"
+                  stack="sm"
+                  leading={<ShieldAlert size={16} className="mt-0.5 text-ink-2" aria-hidden="true" />}
+                  label={<span data-sentry-unmask="">{m.account_recoveryVerifyEntryTitle()}</span>}
+                  description={<span data-sentry-unmask="">{m.account_recoveryVerifyEntryDesc()}</span>}
+                >
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-sentry-unmask=""
+                    onClick={() => setRecoveryVerifyOpen(true)}
+                  >
+                    {m.account_recoveryVerifyAction()}
+                  </Button>
                 </SettingsRow>
               )}
             </>
@@ -672,6 +787,11 @@ export function MfaPasskeyCard({
                       {m.account_passkeyUnsupportedBrowserHint()}
                     </p>
                   )}
+                  {passkeyFeatureEnabled && (
+                    <p data-sentry-unmask="" className="mt-3 px-1 text-[12.5px] leading-relaxed text-ink-3">
+                      {m.account_passkeyNewPhoneHint()}
+                    </p>
+                  )}
                 </>
               )}
             </>
@@ -825,6 +945,59 @@ export function MfaPasskeyCard({
       <RecoveryCodesDialog codes={recoveryCodes} onClose={() => setRecoveryCodes(null)} />
 
       <AlertDialog
+        open={disableLoginMfaConfirmOpen}
+        onOpenChange={(next) => {
+          if (!setLoginMfaMutation.isPending) setDisableLoginMfaConfirmOpen(next);
+        }}
+        title={<span data-sentry-unmask="">{m.account_loginMfaDisableConfirmTitle()}</span>}
+        description={<span data-sentry-unmask="">{m.account_loginMfaDisableConfirmDesc()}</span>}
+        confirmLabel={m.account_loginMfaDisableConfirmAction()}
+        cancelLabel={m.common_cancel()}
+        tone="danger"
+        loading={setLoginMfaMutation.isPending}
+        onConfirm={() => setLoginMfaMutation.mutate(false)}
+      />
+
+      <RecoveryVerifyDialog
+        open={recoveryVerifyOpen}
+        onOpenChange={setRecoveryVerifyOpen}
+        expiresAtMs={recoveryExpiresAtMs}
+        windowActive={recoveryWindowActive}
+        canAddPasskey={passkeyFeatureEnabled}
+        onAddPasskey={() => {
+          setPasskeyNickname('');
+          setPasskeyDialogOpen(true);
+        }}
+        onVerified={(remainingCodes) => {
+          queryClient.setQueryData<GetMFAStatusResponse>(portalQueryKeys.mfaStatus, (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  recoveryCodesRemaining: remainingCodes,
+                  loginRecoveryExpiresAt: undefined,
+                }
+              : prev,
+          );
+          void queryClient.invalidateQueries({ queryKey: portalQueryKeys.me });
+          void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+        }}
+        onExpired={() => {
+          if (recoveryExpiresAtMs !== null) {
+            setExpiredRecoveryWindowMs(recoveryExpiresAtMs);
+          }
+          queryClient.setQueryData<GetMFAStatusResponse>(portalQueryKeys.mfaStatus, (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  loginRecoveryExpiresAt: undefined,
+                }
+              : prev,
+          );
+          void queryClient.invalidateQueries({ queryKey: portalQueryKeys.mfaStatus });
+        }}
+      />
+
+      <AlertDialog
         open={disableConfirmOpen}
         onOpenChange={(next) => {
           if (!disableTotpMutation.isPending) setDisableConfirmOpen(next);
@@ -917,6 +1090,11 @@ export function MfaPasskeyCard({
                 placeholder={m.account_passkeyNicknamePlaceholder()}
               />
             </FieldStack>
+            {passkeyFeatureEnabled && (
+              <p data-sentry-unmask="" className="text-[12.5px] leading-relaxed text-ink-3">
+                {m.account_passkeyNewPhoneHint()}
+              </p>
+            )}
           </DialogBody>
           <DialogFooter>
             <Button

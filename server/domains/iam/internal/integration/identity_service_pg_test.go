@@ -327,7 +327,7 @@ func TestIdentitySessionLoginRevokeGuardsNewDeviceAlertAndLiveClientMetaPG(t *te
 		var loginRes public.LoginResult
 		okResult(t, h.appPool.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 			var err error
-			loginRes, err = h.sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1", UserAgent: "Chrome/120"}, shared.AssuranceAAL1)
+			loginRes, err = h.sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "198.51.100.1", UserAgent: "Chrome/120"}, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1})
 			return err
 		}))
 		if loginRes.Membership == nil || loginRes.Membership.Tenant.ID != healthyTenant.ID || len(loginRes.Tenants) != 2 {
@@ -342,7 +342,7 @@ func TestIdentitySessionLoginRevokeGuardsNewDeviceAlertAndLiveClientMetaPG(t *te
 		h.deleteMember(healthyTenant.ID, user.ID)
 		okResult(t, h.appPool.WithinGlobalTx(t.Context(), nil, func(txCtx context.Context, tx db.GlobalTx) error {
 			var err error
-			loginRes, err = h.sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "203.0.113.5", UserAgent: "Safari/17"}, shared.AssuranceAAL1)
+			loginRes, err = h.sessions.CompleteSessionLogin(txCtx, tx, user, public.LoginClient{ClientIP: "203.0.113.5", UserAgent: "Safari/17"}, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1})
 			return err
 		}))
 		if loginRes.Membership != nil || len(loginRes.Tenants) != 0 {

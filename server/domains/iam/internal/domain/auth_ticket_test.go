@@ -180,6 +180,205 @@ func TestCheckStepUp(t *testing.T) {
 	}
 }
 
+func TestLoginRecoveryExpiresAtAndEligibility(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	const ttl = 5 * time.Minute
+	stepped := now.Add(-time.Minute)
+	longSessionExp := now.Add(time.Hour)
+	shortSessionExp := now.Add(2 * time.Minute)
+	wantNowPlusTTL := now.Add(ttl)
+	wantNearExpiry := now.Add(time.Nanosecond)
+
+	cases := []struct {
+		name    string
+		in      domain.LoginRecoveryEligibilityInput
+		wantExp *time.Time
+	}{
+		{
+			name: "fresh_aal1_at_now_allowed",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 10,
+				ChallengeTTL:           ttl,
+			},
+			wantExp: &wantNowPlusTTL,
+		},
+		{
+			name: "fresh_aal1_within_ttl_allowed",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(-ttl + time.Nanosecond),
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 1,
+				ChallengeTTL:           ttl,
+			},
+			wantExp: &wantNearExpiry,
+		},
+		{
+			name: "small_forward_clock_skew_clamped_to_now_plus_ttl",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(5 * time.Second),
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+			wantExp: &wantNowPlusTTL,
+		},
+		{
+			name: "deadline_clamped_to_session_expires_at",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       shortSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+			wantExp: &shortSessionExp,
+		},
+		{
+			name: "exact_ttl_boundary_expired",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(-ttl),
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "stale_old_device_session_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(-2 * time.Hour),
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "past_forward_clock_skew_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(5*time.Second + time.Nanosecond),
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "expired_session_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now.Add(-time.Minute),
+				SessionExpiresAt:       now,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "aal1_with_existing_step_up_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				StepUpVerifiedAt:       &stepped,
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "aal2_session_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL2",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "no_strong_factor_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        false,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "no_remaining_recovery_codes_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 0,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "zero_created_at_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       time.Time{},
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           ttl,
+			},
+		},
+		{
+			name: "non_positive_ttl_rejected",
+			in: domain.LoginRecoveryEligibilityInput{
+				SessionAAL:             "AAL1",
+				SessionCreatedAt:       now,
+				SessionExpiresAt:       longSessionExp,
+				HasStrongFactor:        true,
+				RecoveryCodesRemaining: 5,
+				ChallengeTTL:           0,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotExp := domain.LoginRecoveryExpiresAt(tc.in, now)
+			err := domain.CheckLoginRecoveryEligibility(tc.in, now)
+			if tc.wantExp == nil {
+				if gotExp != nil {
+					t.Fatalf("LoginRecoveryExpiresAt = %v, want nil", *gotExp)
+				}
+				_ = apperrtest.RequireError(t, err, apperr.KindUnauthenticated, public.CodeMFAExpired)
+				return
+			}
+			if gotExp == nil || !gotExp.Equal(*tc.wantExp) || gotExp.Location() != time.UTC {
+				t.Fatalf("LoginRecoveryExpiresAt = %v, want %v (UTC)", gotExp, *tc.wantExp)
+			}
+			if err != nil {
+				t.Fatalf("CheckLoginRecoveryEligibility unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestCheckStepUpForAssurance(t *testing.T) {
 	t.Parallel()
 

@@ -74,7 +74,7 @@ type TOTPEnrollment struct {
 	OTPAuthURI string `json:"-"`
 }
 
-// MFAStatus describes enabled factors and unused recovery codes.
+// MFAStatus describes enabled factors, login MFA policy, and unused recovery codes.
 type MFAStatus struct {
 	// TOTPEnabled reports whether a TOTP authenticator is active on the account.
 	TOTPEnabled bool
@@ -84,6 +84,11 @@ type MFAStatus struct {
 	RecoveryCodesRemaining int32
 	// HasPassword reports whether the account has a local password configured.
 	HasPassword bool
+	// LoginMFAEnabled reports whether non-passkey primary sign-in currently requires second-factor verification.
+	LoginMFAEnabled bool
+	// LoginRecoveryExpiresAt is the deadline until which the caller's current browser session
+	// may complete second-factor verification with a one-time recovery code, or nil when ineligible.
+	LoginRecoveryExpiresAt *time.Time
 }
 
 // StepUpOptions lists eligible methods and the email challenge if one was sent.

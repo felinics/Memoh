@@ -51,6 +51,8 @@ const (
 	AuditDeviceApprove                 = "iam.device.approve"
 	AuditTOTPEnable                    = "iam.totp.enable"
 	AuditTOTPDisable                   = "iam.totp.disable"
+	AuditLoginMFAEnable                = "iam.login_mfa.enable"
+	AuditLoginMFADisable               = "iam.login_mfa.disable"
 	AuditRecoveryCodeConsume           = "iam.recovery_code.consume"
 	AuditRecoveryCodeRegenerate        = "iam.recovery_code.regenerate"
 	AuditMFAVerify                     = "iam.mfa.verify"

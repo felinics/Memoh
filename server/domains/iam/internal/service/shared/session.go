@@ -2,6 +2,8 @@ package shared
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"slices"
 	"time"
 	"uuid"
@@ -36,6 +38,15 @@ const (
 	// AssuranceAAL2 issues an AAL2 session with an initial step-up timestamp after passkey or strong-factor MFA verification.
 	AssuranceAAL2
 )
+
+// SessionIssueOptions selects initial session assurance and optional explicit audit context
+// recorded on the session authentication security event.
+type SessionIssueOptions struct {
+	Assurance SessionAssurance
+	// DelegatedLoginMFAProvider names the identity provider when a local sign-in MFA challenge was
+	// explicitly delegated to that provider during session issuance.
+	DelegatedLoginMFAProvider string
+}
 
 // SessionHelper centralizes customer locking, live session validation, browser session issuance,
 // and enrolled factor snapshots so feature services stay small and consistent.
@@ -374,7 +385,13 @@ func (h *SessionHelper) LoadEnrolledFactors(ctx context.Context, tx db.GlobalTx,
 
 // CompleteSessionLogin lists visible/restorable tenants (matching ListMyTenants), resolves a healthy default landing tenant,
 // and issues a browser session.
-func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx, user public.User, client public.LoginClient, assurance SessionAssurance) (public.LoginResult, error) {
+func (h *SessionHelper) CompleteSessionLogin(
+	ctx context.Context,
+	tx db.GlobalTx,
+	user public.User,
+	client public.LoginClient,
+	opts SessionIssueOptions,
+) (public.LoginResult, error) {
 	if h == nil || h.store == nil {
 		return public.LoginResult{}, NotConfigured("tenant member store")
 	}
@@ -397,7 +414,7 @@ func (h *SessionHelper) CompleteSessionLogin(ctx context.Context, tx db.GlobalTx
 	if resolved, ok := domain.ResolveDefaultMembership(visibleTenants); ok {
 		landing = &resolved
 	}
-	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, assurance)
+	out, err := h.IssueBrowserSession(ctx, tx, user, landing, client, opts)
 	if err != nil {
 		return public.LoginResult{}, err
 	}
@@ -413,7 +430,7 @@ func (h *SessionHelper) IssueBrowserSession(
 	user public.User,
 	membership *public.Membership,
 	client public.LoginClient,
-	assurance SessionAssurance,
+	opts SessionIssueOptions,
 ) (public.LoginResult, error) {
 	if h == nil || h.store == nil {
 		return public.LoginResult{}, NotConfigured("session store")
@@ -436,7 +453,7 @@ func (h *SessionHelper) IssueBrowserSession(
 		AbsoluteExpiresAt: now.Add(maxTTL),
 		AAL:               AAL1,
 	}
-	switch assurance {
+	switch opts.Assurance {
 	case AssuranceAAL2:
 		metadata.AAL = AAL2
 		metadata.StepUpVerifiedAt = &now
@@ -452,7 +469,7 @@ func (h *SessionHelper) IssueBrowserSession(
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	if err := h.recordAndAlertBrowserSession(ctx, tx, user, prior, session, now); err != nil {
+	if err := h.recordAndAlertBrowserSession(ctx, tx, user, prior, session, now, opts); err != nil {
 		return public.LoginResult{}, err
 	}
 	return public.LoginResult{
@@ -471,7 +488,12 @@ func (h *SessionHelper) recordAndAlertBrowserSession(
 	prior []store.SessionDeviceSnapshot,
 	session public.Session,
 	now time.Time,
+	opts SessionIssueOptions,
 ) error {
+	eventMeta, err := marshalSessionAuthMetadata(opts)
+	if err != nil {
+		return err
+	}
 	authEventID := uuid.NewV7()
 	if err := h.security.RecordEvent(ctx, tx, domain.AuthSecurityEvent{
 		ID:               authEventID,
@@ -484,6 +506,7 @@ func (h *SessionHelper) recordAndAlertBrowserSession(
 		Outcome:          SecurityOutcomeSuccess,
 		IPMasked:         session.IPMasked,
 		UserAgentSummary: session.UserAgentSummary,
+		Metadata:         eventMeta,
 	}); err != nil {
 		return err
 	}
@@ -491,6 +514,23 @@ func (h *SessionHelper) recordAndAlertBrowserSession(
 		return h.security.PublishDeviceLoginAlert(ctx, tx, user, authEventID, newFP, session.IPMasked, now)
 	}
 	return nil
+}
+
+func marshalSessionAuthMetadata(opts SessionIssueOptions) (jsontext.Value, error) {
+	if opts.DelegatedLoginMFAProvider == "" {
+		return nil, nil
+	}
+	raw, err := json.Marshal(struct {
+		LoginMFADelegated bool   `json:"login_mfa_delegated"`
+		Provider          string `json:"provider"`
+	}{
+		LoginMFADelegated: true,
+		Provider:          opts.DelegatedLoginMFAProvider,
+	})
+	if err != nil {
+		return nil, apperr.Wrap(err, apperr.KindInternal, public.CodeStoreFailed, "failed to marshal session authentication metadata")
+	}
+	return raw, nil
 }
 
 func detectNewDeviceLogin(prior []store.SessionDeviceSnapshot, userAgentSummary, ipMasked string) (string, bool) {

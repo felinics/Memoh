@@ -228,6 +228,7 @@ export function AppShellFrame({
           challengeId: beginResp.challengeId,
           nickname: '',
           credentialCreationResponseJson: attestationJson,
+          requireLoginMfa: false,
         });
         void queryClient.invalidateQueries({ queryKey: portalQueryKeys.passkeys });
         if (!canceled && finishResp.recoveryCodes.length > 0) {

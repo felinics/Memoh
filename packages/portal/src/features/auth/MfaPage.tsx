@@ -3,7 +3,7 @@ import { AuthOutcome, parseApiError, type VerifyMFAChallengeResponse } from '@me
 import { Button, CalloutBanner, FieldStack, Input, InputOTP } from '@memoh/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from '@tanstack/react-router';
-import { Fingerprint } from 'lucide-react';
+import { Fingerprint, KeyRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -17,6 +17,7 @@ import { useSiteMetaQuery } from '#shared/auth/useAuth';
 import { ossPortalHref } from '#shared/deeplink/catalog';
 import { sanitizeReturnTo } from '#shared/deeplink/safeReturnTo';
 import { useMessages, type PortalMessages } from '#shared/i18n';
+import { isRecoveryCodeComplete, normalizeRecoveryCode } from '#shared/lib/recoveryCode';
 import { performPasskeyAssertion, supportsWebAuthn } from '#shared/lib/webauthn';
 import { clearPendingMfaChallenge, getPendingMfaChallenge } from '#shared/session/mfaSession';
 import { AuthShell, type AuthFlowDirection } from './AuthShell';
@@ -37,18 +38,6 @@ const EXPIRED_MFA_TICKET_CODES: ReadonlySet<string> = new Set([
   'auth.unauthenticated',
   'auth.invalid_token',
 ]);
-
-/** Minimum recovery code characters (excluding separators) before submitting, so typos do not burn attempts. */
-const MIN_RECOVERY_CODE_CHARS = 8;
-const RECOVERY_CODE_SEPARATORS = /[\s\u2010-\u2015\u2212\uFE58\uFE63\uFF0D-]+/gu;
-
-/**
- * Normalizes a pasted recovery code: folds full-width characters, drops whitespace (including tabs and
- * non-breaking spaces) and ASCII or Unicode dashes, and uppercases the result.
- */
-function normalizeRecoveryCode(raw: string): string {
-  return raw.normalize('NFKC').replace(RECOVERY_CODE_SEPARATORS, '').toUpperCase();
-}
 
 function resolveMfaSubtitle(
   m: PortalMessages,
@@ -175,7 +164,7 @@ export function MfaPage() {
   });
 
   const watchedCode = useWatch({ control, name: 'code' }) ?? '';
-  const recoveryCodeComplete = normalizeRecoveryCode(watchedCode).length >= MIN_RECOVERY_CODE_CHARS;
+  const recoveryCodeComplete = isRecoveryCodeComplete(watchedCode);
 
   useEffect(() => {
     if (!showCodeForm || busy) return;
@@ -293,7 +282,7 @@ export function MfaPage() {
   }
 
   async function onSubmitCode(values: MfaCodeFormValues) {
-    if (effectiveRecoveryMode && normalizeRecoveryCode(values.code).length < MIN_RECOVERY_CODE_CHARS) {
+    if (effectiveRecoveryMode && !isRecoveryCodeComplete(values.code)) {
       setError('code', { type: 'validate', message: m.auth_mfaRecoveryIncomplete() }, { shouldFocus: true });
       return;
     }
@@ -498,18 +487,25 @@ export function MfaPage() {
               type="button"
               data-sentry-unmask=""
               disabled={busy}
-              className="login-quiet-btn inline-flex cursor-pointer items-center justify-end"
+              className={
+                useRecovery
+                  ? 'login-quiet-btn inline-flex cursor-pointer items-center justify-end font-medium'
+                  : 'inline-flex min-h-[44px] cursor-pointer items-center justify-end gap-1.5 text-[13px] font-medium text-ink underline decoration-ink-3/60 underline-offset-4 transition-colors hover:text-accent hover:decoration-accent disabled:cursor-not-allowed disabled:opacity-40'
+              }
               onClick={() => {
                 setUseRecovery((prev) => !prev);
                 reset({ code: '' });
                 setCodeFocusTick((prev) => prev + 1);
               }}
             >
-              {useRecovery
-                ? canUseTotp
-                  ? m.auth_mfaTotpToggle()
-                  : m.auth_mfaPasskeyToggle()
-                : m.auth_mfaRecoveryToggle()}
+              {!useRecovery && <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />}
+              <span>
+                {useRecovery
+                  ? canUseTotp
+                    ? m.auth_mfaTotpToggle()
+                    : m.auth_mfaPasskeyToggle()
+                  : m.auth_mfaRecoveryToggle()}
+              </span>
             </button>
           )}
         </div>

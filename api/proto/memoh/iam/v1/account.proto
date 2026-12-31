@@ -76,6 +76,7 @@ message FinishPasskeyRegistrationRequest {
   string challenge_id = 1;
   string nickname = 2;
   string credential_creation_response_json = 3;
+  optional bool require_login_mfa = 4;
 }
 
 message FinishPasskeyRegistrationResponse {
@@ -112,6 +113,24 @@ message GetMFAStatusResponse {
   int32 passkey_count = 2;
   int32 recovery_codes_remaining = 3;
   bool has_password = 4;
+  optional bool login_mfa_enabled = 5;
+  google.protobuf.Timestamp login_recovery_expires_at = 6;
+}
+
+message SetLoginMFARequest {
+  optional bool enabled = 1;
+}
+
+message SetLoginMFAResponse {
+  repeated string recovery_codes = 1;
+}
+
+message CompleteLoginMFAWithRecoveryCodeRequest {
+  string recovery_code = 1;
+}
+
+message CompleteLoginMFAWithRecoveryCodeResponse {
+  int32 recovery_codes_remaining = 1;
 }
 
 message BeginTOTPEnrollmentRequest {}
@@ -343,6 +362,20 @@ service AccountService {
 
   rpc GetMFAStatus(GetMFAStatusRequest) returns (GetMFAStatusResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc SetLoginMFA(SetLoginMFARequest) returns (SetLoginMFAResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+    };
+  }
+
+  rpc CompleteLoginMFAWithRecoveryCode(CompleteLoginMFAWithRecoveryCodeRequest) returns (CompleteLoginMFAWithRecoveryCodeResponse) {
     option (memoh.common.v1.method_auth) = {
       auth: AUTH_REQUIREMENT_REQUIRED
       scope: AUTH_SCOPE_ACCOUNT

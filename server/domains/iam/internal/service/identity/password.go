@@ -371,7 +371,7 @@ func (s *Service) completePasswordLogin(ctx context.Context, userID public.UserI
 	if err != nil {
 		return public.LoginResult{}, err
 	}
-	if gate.Required() {
+	if gate.RequiredForLogin() {
 		out, err = s.factorSvc.IssueMFAChallenge(ctx, gate, primaryMethodPassword, client, nil)
 		if err != nil {
 			return public.LoginResult{}, err
@@ -424,11 +424,11 @@ func (s *Service) completePasswordLoginTx(
 		if mfaErr != nil {
 			return public.LoginResult{}, factor.MFAGate{}, mfaErr
 		}
-		if gate.Required() {
+		if gate.RequiredForLogin() {
 			return public.LoginResult{}, gate, nil
 		}
 	}
-	res, loginErr := s.sessions.CompleteSessionLogin(txCtx, tx, locked, client, shared.AssuranceAAL1)
+	res, loginErr := s.sessions.CompleteSessionLogin(txCtx, tx, locked, client, shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1})
 	return res, factor.MFAGate{}, loginErr
 }
 

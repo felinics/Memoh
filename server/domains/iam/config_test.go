@@ -351,6 +351,7 @@ func TestCustomerConfigDefaultsAndDocTags(t *testing.T) {
 		cfg.PATRotationGraceMinutes == nil || *cfg.PATRotationGraceMinutes != 5 ||
 		cfg.WebAuthn.Enabled() || cfg.WebAuthn.RPID != "" || cfg.WebAuthn.RPDisplayName != "" || len(cfg.WebAuthn.RPOrigins) != 0 ||
 		cfg.WebAuthn.AllowLegacyES256 == nil || !*cfg.WebAuthn.AllowLegacyES256 ||
+		cfg.OAuth.OIDC.SkipLocalMFA ||
 		cfg.TOTPKeyID != "v1" ||
 		!cfg.OTPPepper.IsEmpty() || !cfg.TOTPEncryptionKey.IsEmpty() {
 		t.Fatalf("unexpected IAM customer defaults: %+v", cfg)
@@ -646,6 +647,13 @@ func TestModernAuthConfigValidation(t *testing.T) {
 	valid.OAuth.Google.OneTapEnabled = true
 	valid.OAuth.Google.ClientID = "google-cid"
 	valid.OAuth.Google.ClientSecret = config.NewSecret("google-secret")
+	valid.OAuth.OIDC = iam.CustomerOIDCConfig{
+		Enabled:      true,
+		IssuerURL:    "https://idp.example.com/oauth2/default",
+		ClientID:     "oidc-cid",
+		ClientSecret: config.NewSecret("oidc-secret"),
+		SkipLocalMFA: true,
+	}
 	valid.WebAuthn = iam.WebAuthnConfig{
 		RPID:          "example.com",
 		RPDisplayName: "Memoh",
@@ -695,6 +703,14 @@ func TestModernAuthConfigValidation(t *testing.T) {
 			mutate: func(c *iam.Config) {
 				c.OAuth.Google.Enabled = false
 				c.OAuth.Google.OneTapEnabled = true
+			},
+			opts: iam.ValidateOptions{IsDev: true},
+		},
+		{
+			name: "oidc_skip_local_mfa_without_oidc_enabled",
+			mutate: func(c *iam.Config) {
+				c.OAuth.OIDC.Enabled = false
+				c.OAuth.OIDC.SkipLocalMFA = true
 			},
 			opts: iam.ValidateOptions{IsDev: true},
 		},

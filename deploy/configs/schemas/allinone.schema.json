@@ -1173,6 +1173,11 @@
           "items": {
             "type": "string"
           }
+        },
+        "skip_local_mfa": {
+          "description": "Whether to skip local sign-in MFA for accounts already linked to this generic OIDC provider, trusting upstream authentication even when only a password was used (requires oidc.enabled; default false)",
+          "type": "boolean",
+          "default": false
         }
       }
     },

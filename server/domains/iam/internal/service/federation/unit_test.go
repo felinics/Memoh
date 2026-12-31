@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/iamtest"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/factor"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
@@ -169,5 +170,128 @@ func TestSanitizeExternalAvatarURLAndNormalizeExternalIdentity(t *testing.T) {
 	}
 	if norm.Subject != "sub-1" || norm.Email != "alice@example.com" || norm.DisplayName != "Fallback Name" || norm.AvatarURL != "" {
 		t.Fatalf("normalizeExternalIdentity = %+v", norm)
+	}
+}
+
+func TestResolveLinkedOAuthLoginSession(t *testing.T) {
+	t.Parallel()
+
+	strongLoginMFA := factor.MFAGate{
+		Methods:         []string{shared.MethodPasskey, shared.MethodRecovery},
+		RequireLoginMFA: true,
+	}
+	strongLoginMFADisabled := factor.MFAGate{
+		Methods:         []string{shared.MethodPasskey, shared.MethodRecovery},
+		RequireLoginMFA: false,
+	}
+
+	for _, tc := range []struct {
+		name             string
+		delegate         string
+		provider         string
+		defaultAssurance shared.SessionAssurance
+		gate             factor.MFAGate
+		wantChallenge    bool
+		wantOpts         shared.SessionIssueOptions
+	}{
+		{
+			name:             "no_strong_factor_interactive_oauth_preserves_initial_step_up",
+			delegate:         "oidc",
+			provider:         "oidc",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             factor.MFAGate{RequireLoginMFA: true},
+			wantChallenge:    false,
+			wantOpts:         shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1WithStepUp},
+		},
+		{
+			name:             "no_strong_factor_one_tap_preserves_aal1_without_step_up",
+			delegate:         "oidc",
+			provider:         "google",
+			defaultAssurance: shared.AssuranceAAL1,
+			gate:             factor.MFAGate{},
+			wantChallenge:    false,
+			wantOpts:         shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1},
+		},
+		{
+			name:             "strong_factor_login_mfa_disabled_regular_oauth_issues_aal1_without_step_up_or_delegation",
+			delegate:         "",
+			provider:         "google",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFADisabled,
+			wantChallenge:    false,
+			wantOpts:         shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1},
+		},
+		{
+			name:             "strong_factor_login_mfa_disabled_delegated_oidc_issues_aal1_without_step_up_or_delegation_audit",
+			delegate:         "oidc",
+			provider:         "oidc",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFADisabled,
+			wantChallenge:    false,
+			wantOpts:         shared.SessionIssueOptions{Assurance: shared.AssuranceAAL1},
+		},
+		{
+			name:             "mfa_required_delegation_disabled_challenges",
+			delegate:         "",
+			provider:         "oidc",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    true,
+		},
+		{
+			name:             "mfa_required_matching_oidc_delegates_aal1_with_audit",
+			delegate:         "oidc",
+			provider:         "oidc",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    false,
+			wantOpts: shared.SessionIssueOptions{
+				Assurance:                 shared.AssuranceAAL1,
+				DelegatedLoginMFAProvider: "oidc",
+			},
+		},
+		{
+			name:             "mfa_required_google_does_not_inherit_oidc_delegation",
+			delegate:         "oidc",
+			provider:         "google",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    true,
+		},
+		{
+			name:             "mfa_required_github_does_not_inherit_oidc_delegation",
+			delegate:         "oidc",
+			provider:         "github",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    true,
+		},
+		{
+			name:             "mfa_required_extension_provider_does_not_inherit_oidc_delegation",
+			delegate:         "oidc",
+			provider:         "corp_sso",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    true,
+		},
+		{
+			name:             "mfa_required_empty_provider_never_delegates",
+			delegate:         "oidc",
+			provider:         "",
+			defaultAssurance: shared.AssuranceAAL1WithStepUp,
+			gate:             strongLoginMFA,
+			wantChallenge:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := New(Deps{Settings: shared.FederationSettings{LoginMFADelegate: tc.delegate}})
+			gotChallenge, gotOpts := svc.resolveLinkedOAuthLoginSession(tc.provider, tc.defaultAssurance, tc.gate)
+			if gotChallenge != tc.wantChallenge || gotOpts != tc.wantOpts {
+				t.Fatalf("resolveLinkedOAuthLoginSession(%q, %v, %+v) = (%v, %+v), want (%v, %+v)",
+					tc.provider, tc.defaultAssurance, tc.gate,
+					gotChallenge, gotOpts, tc.wantChallenge, tc.wantOpts)
+			}
+		})
 	}
 }
