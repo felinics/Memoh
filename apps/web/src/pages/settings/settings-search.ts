@@ -1,7 +1,7 @@
 import { keyboardBindings } from '@memohai/core/commands'
 import { getMessages, SUPPORTED_LOCALES, type Messages } from '@/infra/i18n'
 import { notificationTitle } from './appearance/notification-title'
-import { getCommandLabel, isSupportedShortcut, shortcutTarget } from './appearance/shortcut-labels'
+import { getCommandLabel, shortcutTarget } from './appearance/shortcut-labels'
 import keywords from './settings-search-keywords.json'
 
 export interface SearchSection {
@@ -83,7 +83,7 @@ export function searchSettings(query: string, m: Messages, ctx: SearchContext): 
     add('appearance', (t) => t.settings_keyboard_sendKey(), 'settings.general.send-key', keywords.sendKey)
     add('appearance', (t) => t.settings_keyboard_commands_openSearch_label(), shortcutTarget('openSearch'), keywords.shortcut)
     for (const binding of keyboardBindings) {
-      if (binding.hiddenInSettings || !isSupportedShortcut(binding.i18nKey)) continue
+      if (binding.hiddenInSettings) continue
       add('appearance', (t) => getCommandLabel(binding.i18nKey, t), shortcutTarget(binding.i18nKey), keywords.shortcut)
     }
   }

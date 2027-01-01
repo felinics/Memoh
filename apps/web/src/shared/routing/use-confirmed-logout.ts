@@ -2,12 +2,6 @@ import { toast } from 'sonner'
 import { isPlatformApiErrorReason, useCurrentUserQuery, useLogoutMutation } from '@/data'
 import { useMessages } from '@/infra/i18n'
 
-export function useExitDescription({ unsavedFiles, isLogout }: { unsavedFiles: boolean; isLogout: boolean }) {
-  const m = useMessages()
-  if (unsavedFiles) return m.chat_unsaved_files()
-  return isLogout ? m.auth_logoutConfirm() : ''
-}
-
 export function useConfirmedLogout() {
   const user = useCurrentUserQuery({ enabled: false })
   const mutation = useLogoutMutation(user.data?.id ?? '')

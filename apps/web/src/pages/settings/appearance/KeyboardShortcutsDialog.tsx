@@ -42,7 +42,7 @@ import {
 import { getBrowserHost } from '@/infra/browser-host'
 import { OPEN_SEARCH_COMBO, type ConflictKind, type ConflictResult } from '@/infra/keyboard-context'
 import { type Messages, getMessages, useMessages } from '@/infra/i18n'
-import { getCommandLabel, isSupportedShortcut, shortcutTarget } from './shortcut-labels'
+import { getCommandLabel, shortcutTarget } from './shortcut-labels'
 
 function getCommandLabelByCommand(command: AppKeyboardCommand, m: Messages): string {
   const binding = keyboardBindings.find((item) => item.command === command)
@@ -371,7 +371,7 @@ export function KeyboardShortcutsDialog({
     mediaLightbox: [],
   }
   for (const binding of shortcuts.allBindings) {
-    if (binding.hiddenInSettings || !isSupportedShortcut(binding.i18nKey)) continue
+    if (binding.hiddenInSettings) continue
     byScope[binding.scope].push(binding)
   }
   const openSearchTokens = displayKeyCombo(OPEN_SEARCH_COMBO, shortcuts.platform)

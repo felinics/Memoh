@@ -64,7 +64,7 @@ const webRestrictedImports = ({
 
 const INFRA_REVERSE_RESTRICTED_IMPORT = {
   group: [
-    ...layerPatterns(['application', 'pages', 'modules', 'editions', 'embeds', 'shared', 'data']),
+    ...layerPatterns(['application', 'pages', 'modules', 'editions', 'shared', 'data']),
     '@memohai/ui',
     '@memohai/ui/*',
   ],
@@ -171,7 +171,6 @@ export default [
         { type: 'web-pages', pattern: 'apps/web/src/pages/**/*' },
         { type: 'web-modules', pattern: 'apps/web/src/modules/**/*' },
         { type: 'web-editions', pattern: 'apps/web/src/editions/**/*' },
-        { type: 'web-embeds', pattern: 'apps/web/src/embeds/**/*' },
         { type: 'web-shared', pattern: 'apps/web/src/shared/**/*' },
         { type: 'web-data', pattern: 'apps/web/src/data/**/*' },
         { type: 'web-infra', pattern: 'apps/web/src/infra/**/*' },
@@ -205,20 +204,16 @@ export default [
             allow: { to: { element: { types: ['web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
           },
           {
-            from: { element: { type: 'web-embeds' } },
-            allow: { to: { element: { types: ['web-embeds', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
-          },
-          {
             from: { element: { type: 'web-modules' } },
-            allow: { to: { element: { types: ['web-modules', 'web-embeds', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
+            allow: { to: { element: { types: ['web-modules', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
           },
           {
             from: { element: { type: 'web-pages' } },
-            allow: { to: { element: { types: ['web-pages', 'web-modules', 'web-editions', 'web-embeds', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
+            allow: { to: { element: { types: ['web-pages', 'web-modules', 'web-editions', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
           },
           {
             from: { element: { type: 'web-editions' } },
-            allow: { to: { element: { types: ['web-editions', 'web-pages', 'web-modules', 'web-embeds', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
+            allow: { to: { element: { types: ['web-editions', 'web-pages', 'web-modules', 'web-shared', 'web-data', 'web-infra', 'core', 'ui'] } } },
           },
           {
             from: { element: { type: 'web-application' } },
@@ -230,7 +225,6 @@ export default [
                     'web-pages',
                     'web-modules',
                     'web-editions',
-                    'web-embeds',
                     'web-shared',
                     'web-data',
                     'web-infra',
@@ -316,7 +310,7 @@ export default [
     },
   },
 
-  // Hard Guardrail 4a-4f: enforce unidirectional 8-layer imports (covers `@/*` aliases,
+  // Hard Guardrail 4a-4e: enforce unidirectional 7-layer imports (covers `@/*` aliases,
   // extensionless TS imports, and `@memohai/ui` which eslint-plugin-boundaries cannot resolve without a TS resolver).
   {
     files: [
@@ -344,23 +338,12 @@ export default [
     },
   },
   {
-    files: ['apps/web/src/embeds/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': webRestrictedImports({
-        extra: [{
-          group: layerPatterns(['application', 'pages', 'modules', 'editions']),
-          message: 'Layer violation: embeds/ must not import from application/, pages/, modules/, or editions/.',
-        }],
-      }),
-    },
-  },
-  {
     files: ['apps/web/src/shared/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': webRestrictedImports({
         extra: [{
-          group: layerPatterns(['application', 'pages', 'modules', 'editions', 'embeds']),
-          message: 'Layer violation: shared/ must not import from application/, pages/, modules/, editions/, or embeds/.',
+          group: layerPatterns(['application', 'pages', 'modules', 'editions']),
+          message: 'Layer violation: shared/ must not import from application/, pages/, modules/, or editions/.',
         }],
       }),
     },
@@ -371,7 +354,7 @@ export default [
       'no-restricted-imports': webRestrictedImports({
         extra: [{
           group: [
-            ...layerPatterns(['application', 'pages', 'modules', 'editions', 'embeds', 'shared']),
+            ...layerPatterns(['application', 'pages', 'modules', 'editions', 'shared']),
             '@memohai/ui',
             '@memohai/ui/*',
           ],
@@ -460,7 +443,6 @@ export default [
       'apps/web/src/modules/**/*.{ts,tsx}',
       'apps/web/src/shared/**/*.{ts,tsx}',
       'apps/web/src/application/**/*.{ts,tsx}',
-      'apps/web/src/embeds/**/*.{ts,tsx}',
       'apps/web/src/editions/**/*.{ts,tsx}',
     ],
     ignores: [

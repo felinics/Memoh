@@ -5,7 +5,7 @@
 ## Inspect Git history before adding or restoring features
 
 Before adding or restoring a feature, you must inspect prior implementations in Git (`git log --stat --diff-filter=D`).
-Removed modules include file, diff, document and browser previews, context lifecycle diagnostics, media provider settings and legacy portal features.
+Removed modules include file, diff, document and browser previews, the workspace right panel, charts, generative UI, context lifecycle diagnostics, media provider settings and legacy portal features.
 Check current design contracts and reuse proven state semantics, interactions and edge-case handling rather than rewriting from scratch.
 
 ## 1. Directory Ownership & One-Way Dependencies
@@ -15,10 +15,9 @@ Upper layers may only call lower layers (enforced by the root `eslint.config.mjs
 | Directory | Responsibility & State | Allowed Dependencies |
 |---|---|---|
 | `src/application/` | Top-level shell: `wide/` three-column, `compact/` single-screen, router & guards, app-level transient Zustand (`layout`, `shortcuts`) | All layers below + `@memohai/{ui,core}` |
-| `src/pages/` | Self-contained pages (`chat/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/modules/` | Core business domains (`chat/`), including drafts and streaming buffers | `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/embeds/` | Lazy panels and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/pages/` | Self-contained pages (`chat/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/modules/` | Core business domains (`chat/`), including drafts and streaming buffers | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/shared/` | Shared business utilities (Rule of Two) | `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/data/` | Request headers, error unwrapping, 401 dedupe, WS/SSE, TanStack Query hooks | `infra/`, `@memohai/core` |
 | `src/infra/` | Technical glue (BrowserHost, Paraglide i18n, Sentry, file drag guard, tab-isolated storage) | `@memohai/core` |

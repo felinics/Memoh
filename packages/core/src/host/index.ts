@@ -24,8 +24,6 @@ export interface HostCapabilities {
   browserPreview: boolean
   /** Host manages native application auto-updates. */
   desktopUpdates: boolean
-  /** Host exposes a system tray menu that lists bots. */
-  trayBots: boolean
 }
 
 export interface HostRuntimeConfig {
@@ -77,15 +75,6 @@ export interface HostShortcutsBridge {
   setMenuAccelerators?(overrides: Record<string, string>): Promise<void>
   /** Subscribe to native menu / global host keyboard commands. */
   onKeyboardCommand?(listener: (commandId: string) => void): () => void
-}
-
-export interface HostTrayBotItem {
-  id: string
-  displayName: string
-}
-
-export interface HostTrayBridge {
-  setTrayBots(bots: HostTrayBotItem[]): Promise<void>
 }
 
 export type HostLocalRuntimeStatus =
@@ -214,7 +203,6 @@ export interface HostBridge {
   loadRemoteIcon(url: string): Promise<string>
   readonly window: HostWindowControl
   readonly shortcuts: HostShortcutsBridge
-  readonly tray?: HostTrayBridge
   readonly localRuntime?: HostLocalRuntimeBridge
   readonly updates?: HostUpdateBridge
   readonly browserPreview?: HostBrowserPreviewBridge
@@ -233,7 +221,6 @@ export const DEFAULT_HOST_CAPABILITIES: Readonly<HostCapabilities> = Object.free
   nativeMenus: false,
   browserPreview: false,
   desktopUpdates: false,
-  trayBots: false,
 })
 
 export function normalizeOrigin(rawOrigin?: string): string {

@@ -13,16 +13,13 @@ import { ChevronLeft, PanelLeft } from 'lucide-react'
 import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useCurrentTeamId, useSessionPreferences, useTeamSessionsQuery, useWorkspaceSessionKey } from '@/data'
 import { activeEdition, type Edition } from '@/editions'
-import { FileEditGuard, hasFileChanges } from '@/embeds/file-preview/file-edit'
 import { getBrowserHost } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { dismissMobileLayer, hasOpenTransientOverlay, useMobileBackHandler } from '@/infra/mobile-back-stack'
-import { registerPageLeaveGuard } from '@/infra/page-leave'
 import { SessionViewer } from '@/modules/chat'
 import { NewSessionButton } from '@/modules/chat/session-list/NewSessionButton'
 import { ChatPage } from '@/pages/chat'
 import { SettingsOverlay } from '@/pages/settings'
-import { useRetainedValue } from '@/shared/dialog/useRetainedValue'
 import {
   backOrSettingsOverlay,
   buildSessionPath,
@@ -34,10 +31,10 @@ import {
   useSettingsPages,
 } from '@/shared/routing'
 import { canGoBackInApp } from '@/shared/routing/mobile-layer'
-import { useConfirmedLogout, useExitDescription } from '@/shared/routing/use-confirmed-logout'
+import { useConfirmedLogout } from '@/shared/routing/use-confirmed-logout'
 import { useTargetOrchestrator } from '@/shared/targets'
 import { CompactShell } from './compact'
-import { buildLayoutSessionKey, useIsWideViewport, useLayoutStore } from './layout'
+import { useIsWideViewport, useLayoutStore } from './layout'
 import { AttentionNotificationBridge } from './notifications/useAttentionNotifications'
 import { SearchDialog } from './search'
 import { useAppShortcuts } from './shortcuts'
@@ -58,18 +55,6 @@ function sessionFromPath(pathname: string): string {
   } catch {
     return part.trim()
   }
-}
-
-function hasUnsavedFiles(sessionKey?: string): boolean {
-  const { panelTabsBySession } = useLayoutStore.getState()
-  const groups = sessionKey ? [panelTabsBySession[sessionKey] ?? []] : Object.values(panelTabsBySession)
-  return groups.some((tabs) => tabs.some((tab) => tab.kind === 'file' && hasFileChanges(tab)))
-}
-
-function hasOpenPath(botId: string, path: string): boolean {
-  const groups = Object.values(useLayoutStore.getState().panelTabsBySession)
-  return groups.some((tabs) => tabs.some((tab) => tab.kind === 'file' && tab.botId === botId
-    && (tab.path === path || tab.path.startsWith(path + '/'))))
 }
 
 export interface AppShellProps {
@@ -100,7 +85,6 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
   const pathname = useRouterState({ select: ({ location }) => location.pathname })
   const settingsOpen = useRouterState({ select: ({ location }) => Boolean(parseSettingsHash(location.hash)) })
   const mobileHome = useRouterState({ select: ({ location }) => location.state.mobileHome === true })
-  useEffect(() => registerPageLeaveGuard(hasUnsavedFiles), [])
 
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen)
   const sidebarCompact = useLayoutStore((state) => state.sidebarWidth === PUSH_DRAWER_DEFAULTS.left.compactWidth)
@@ -181,26 +165,11 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
     }
   }, [entering])
 
-  const [exit, setExit] = useState<{
-    action: 'logout' | { proceed: () => void }
-    hasFiles: boolean
-  } | null>(null)
-  const isLogout = useRetainedValue(exit?.action === 'logout', exit !== null) ?? false
-  const unsavedFiles = useRetainedValue(exit?.hasFiles ?? false, exit !== null) ?? false
-  const exitDescription = useExitDescription({ unsavedFiles, isLogout })
-  function confirmDiscard(proceed: () => void) {
-    if (hasUnsavedFiles()) setExit({ action: { proceed }, hasFiles: true })
-    else proceed()
-  }
-  async function handleConfirmExit() {
-    if (!exit || logoutMutation.isPending) return
-    if (exit.action !== 'logout') {
-      setExit(null)
-      exit.action.proceed()
-      return
-    }
+  const [logoutOpen, setLogoutOpen] = useState(false)
+  async function handleConfirmLogout() {
+    if (!logoutOpen || logoutMutation.isPending) return
     if (!await logoutMutation.confirm()) return
-    setExit(null)
+    setLogoutOpen(false)
     router.history.replace(edition.authProvider.loginPath)
   }
 
@@ -248,13 +217,6 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
     navigateToChat(null)
   }
   function handleSessionDeleted(botId: string, deletedSessionId: string) {
-    const layout = useLayoutStore.getState()
-    layout.clearSessionPanelState(buildLayoutSessionKey(botId, deletedSessionId))
-    for (const [key, tabs] of Object.entries(layout.panelTabsBySession)) {
-      for (const tab of tabs) {
-        if (tab.kind === 'session' && tab.botId === botId && tab.sessionId === deletedSessionId) layout.closePanelTab(key, tab.id)
-      }
-    }
     const { pathname, hash, state } = router.history.location
     if (sessionFromPath(pathname) !== deletedSessionId || (state.chatSelection && state.chatSelection.scope !== scope)) return
     router.history.replace('/' + hash, {
@@ -291,7 +253,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
         return true
       },
       closeOverlay: () => {
-        if (settingsOpen || searchOpen || exit || hasOpenTransientOverlay()) return false
+        if (settingsOpen || searchOpen || logoutOpen || hasOpenTransientOverlay()) return false
         if (isMobile) return dismissMobileLayer('shortcut')
         if (!compactSidebarOpen) return false
         setCompactSidebarOpen(false)
@@ -348,43 +310,41 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
     onSessionDeleted: handleSessionDeleted,
     onOpenSearch: () => setSearchOpen(true),
     onOpenSettings: handleOpenSettings,
-    onLogout: () => setExit({ action: 'logout' as const, hasFiles: hasUnsavedFiles() }),
+    onLogout: () => setLogoutOpen(true),
   }
   return (
     <>
-      <FileEditGuard value={{ hasChanges: hasUnsavedFiles, hasOpenPath, confirmDiscard }}>
-        <div {...workbenchTarget} className="fixed inset-x-0 top-[var(--app-viewport-top,0px)] h-[var(--app-viewport-height,100dvh)] overflow-clip">
-          <div className={cn(
-            'h-full motion-safe:transition-[opacity,scale] motion-safe:duration-[450ms] motion-safe:ease-out',
-            entering ? 'scale-[1.15] opacity-0' : 'scale-100 opacity-100',
-          )}>
-            {isMobile ? (
-              <CompactShell
-                sidebarProps={sidebarProps}
-                activeSessionId={sidebarProps.activeSessionId}
-                teamId={teamId}
-                sidebarOpen={compactSidebarOpen}
-                onSidebarOpenChange={setCompactSidebarOpen}
-              >
-                {content}
-              </CompactShell>
-            ) : <WideShell isWide={isWide} sidebarProps={sidebarProps}>{content}</WideShell>}
-          </div>
+      <div {...workbenchTarget} className="fixed inset-x-0 top-[var(--app-viewport-top,0px)] h-[var(--app-viewport-height,100dvh)] overflow-clip">
+        <div className={cn(
+          'h-full motion-safe:transition-[opacity,scale] motion-safe:duration-[450ms] motion-safe:ease-out',
+          entering ? 'scale-[1.15] opacity-0' : 'scale-100 opacity-100',
+        )}>
+          {isMobile ? (
+            <CompactShell
+              sidebarProps={sidebarProps}
+              activeSessionId={sidebarProps.activeSessionId}
+              teamId={teamId}
+              sidebarOpen={compactSidebarOpen}
+              onSidebarOpenChange={setCompactSidebarOpen}
+            >
+              {content}
+            </CompactShell>
+          ) : <WideShell isWide={isWide} sidebarProps={sidebarProps}>{content}</WideShell>}
         </div>
-        <SettingsOverlay edition={edition} />
-      </FileEditGuard>
+      </div>
+      <SettingsOverlay edition={edition} />
       <AttentionNotificationBridge viewedSession={viewedSession} onNavigateToSession={handleSelectSession} />
       <ConfirmDialog
-        open={exit !== null}
-        onOpenChange={(open) => { if (!open && !logoutMutation.isPending) setExit(null) }}
-        title={isLogout ? m.auth_logout() : m.chat_unsaved_switchTeam()}
-        description={exitDescription}
+        open={logoutOpen}
+        onOpenChange={(open) => { if (!open && !logoutMutation.isPending) setLogoutOpen(false) }}
+        title={m.auth_logout()}
+        description={m.auth_logoutConfirm()}
         cancelLabel={m.common_cancel()}
-        confirmLabel={isLogout ? m.auth_logout() : m.chat_unsaved_dontSave()}
+        confirmLabel={m.auth_logout()}
         size="sm"
         cancelDisabled={logoutMutation.isPending}
         loading={logoutMutation.isPending}
-        onConfirm={handleConfirmExit}
+        onConfirm={handleConfirmLogout}
       />
       <SearchDialog
         key={teamId}

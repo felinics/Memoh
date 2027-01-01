@@ -2,18 +2,11 @@ export const DESKTOP_KEYBOARD_COMMAND_CHANNEL = 'desktop:keyboard-command'
 
 export const appKeyboardCommands = {
   closeCurrentWorkspaceTab: 'close-current-workspace-tab',
-  saveActiveFile: 'save-active-file',
   toggleSidebar: 'toggle-sidebar',
   openSettings: 'open-settings',
   newChatSession: 'new-chat-session',
   focusChatInput: 'focus-chat-input',
   showSessions: 'show-sessions',
-  showFiles: 'show-files',
-  showSchedule: 'show-schedule',
-  nextWorkspaceTab: 'next-workspace-tab',
-  previousWorkspaceTab: 'previous-workspace-tab',
-  newTerminal: 'new-terminal',
-  newBrowser: 'new-browser',
   closeMediaLightbox: 'close-media-lightbox',
   mediaLightboxPrev: 'media-lightbox-prev',
   mediaLightboxNext: 'media-lightbox-next',

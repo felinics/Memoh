@@ -8,7 +8,7 @@ import {
   handleKeyboardShortcut,
   type AppKeyboardCommand,
 } from '@memohai/core/commands'
-import type { HostBridge, HostTrayBotItem } from '@memohai/core/host'
+import type { HostBridge } from '@memohai/core/host'
 import { createMemoryHistory } from '@tanstack/react-router'
 import { StrictMode, useEffect, type ReactNode } from 'react'
 import {
@@ -18,27 +18,14 @@ import {
   preloadInitialLocale,
   unmountRoot,
 } from '@/application/app-root-providers'
-import {
-  buildLayoutSessionKey,
-  LAUNCHER_TAB_ID,
-  OVERVIEW_TAB_ID,
-  useLayoutStore,
-} from '@/application/layout'
 import { createAppRouter, refreshAccessSession, type CreateAppRouterOptions } from '@/application/router'
 import { resolveEntryRedirect } from '@/application/routing/entry-redirects'
 import { getAppShortcutsController } from '@/application/shortcuts'
 import {
-  appQueryClient,
-  botKeys,
   createUnauthorizedRedirectHandler,
-  getCurrentTeamId,
   invalidateAccessSessionCache,
   notifyAuthSessionCleared,
-  onAuthSessionCleared,
   setupApiClient,
-  subscribeCurrentTeamId,
-  toBotSummaries,
-  type BotsListResult,
 } from '@/data'
 import { activeEdition, type Edition } from '@/editions'
 import { createBackHistoryTracker, setActiveBackHistoryTracker } from '@/infra/back-history'
@@ -64,11 +51,9 @@ import {
   markAppEntryAnimation,
   normalizeLocationHash,
   normalizeLocationSearch,
-  normalizeRouteHandle,
   normalizeRoutePath,
   openSettingsOverlay,
   parseSettingsHash,
-  resolveActiveBot,
   sanitizeReturnTo,
   savePendingReturnTo,
 } from '@/shared/routing'
@@ -264,57 +249,6 @@ export function normalizeDesktopNavigationTarget(
   return entry.href
 }
 
-function tryCloseActiveWorkspaceTab(router: DesktopAppRouter): boolean {
-  const { pathname, state } = router.state.location
-  const match = /^\/@([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname)
-  if (!match?.[1]) return false
-
-  const routeHandle = normalizeRouteHandle(match[1])
-  let routeSessionId = ''
-  if (match[2]) {
-    try {
-      routeSessionId = decodeURIComponent(match[2]).trim()
-    } catch {
-      routeSessionId = match[2].trim()
-    }
-  }
-  const currentTeamId = getCurrentTeamId()
-  const cachedBots = appQueryClient.getQueryData<BotsListResult>(botKeys.list(currentTeamId))
-  const activeBot = resolveActiveBot(toBotSummaries(cachedBots?.items), routeHandle)
-  if (!activeBot?.id) return false
-
-  const layout = useLayoutStore.getState()
-  const isWide = typeof window === 'undefined' ? true : window.innerWidth >= 1024
-  if (!isWide && state.mobileLayer?.kind !== 'workspace') {
-    return false
-  }
-
-  const resolvedSessionId = routeSessionId || null
-  if (!isWide && !resolvedSessionId) {
-    return false
-  }
-
-  const activeSessionKey = buildLayoutSessionKey(activeBot.id, resolvedSessionId)
-  if (isWide && !layout.panelOpenBySession[activeSessionKey]) {
-    return false
-  }
-
-  const activeTabId = layout.activePanelTabBySession[activeSessionKey]
-  if (!activeTabId || activeTabId === OVERVIEW_TAB_ID || activeTabId === LAUNCHER_TAB_ID) {
-    return false
-  }
-
-  const closeEvent = new CustomEvent('memoh:close-workspace-tab', {
-    cancelable: true,
-    detail: { tabId: activeTabId },
-  })
-  window.dispatchEvent(closeEvent)
-  if (!closeEvent.defaultPrevented) {
-    layout.closePanelTab(activeSessionKey, activeTabId)
-  }
-  return true
-}
-
 function dispatchDesktopCommand(
   command: AppKeyboardCommand,
   host: HostBridge,
@@ -326,8 +260,6 @@ function dispatchDesktopCommand(
   }
 
   if (command === appKeyboardCommands.closeCurrentWorkspaceTab) {
-    const closedTab = tryCloseActiveWorkspaceTab(router)
-    if (closedTab) return true
     if (!canDispatchKeyboardCommand(command, route, document, false)) {
       return true
     }
@@ -348,16 +280,6 @@ function dispatchDesktopCommand(
   }
 
   return false
-}
-
-function readCachedTrayBots(): HostTrayBotItem[] {
-  const cached = appQueryClient.getQueryData<BotsListResult>(botKeys.list(getCurrentTeamId()))
-  return toBotSummaries(cached?.items)
-    .map((bot) => ({
-      id: bot.id.trim(),
-      displayName: bot.name.trim() || bot.id.trim(),
-    }))
-    .filter((bot) => Boolean(bot.id))
 }
 
 function DesktopChromeSync({
@@ -522,47 +444,6 @@ function DesktopNavigationSync({
   return null
 }
 
-function DesktopTrayBotsSync({ host }: { readonly host: HostBridge }) {
-  useEffect(() => {
-    const tray = host.tray
-    if (!tray) return
-
-    let lastSignature = ''
-    const pushBots = (bots: HostTrayBotItem[]) => {
-      const signature = JSON.stringify(bots)
-      if (signature === lastSignature) return
-      lastSignature = signature
-      void tray.setTrayBots(bots).catch((error) => {
-        console.warn('failed to push tray bots to desktop host', error)
-      })
-    }
-
-    const syncFromCache = () => {
-      pushBots(readCachedTrayBots())
-    }
-
-    syncFromCache()
-    const unsubscribeCache = appQueryClient.getQueryCache().subscribe((event) => {
-      const head = event.query.queryKey[0]
-      if (head === botKeys.all[0]) {
-        syncFromCache()
-      }
-    })
-    const unsubscribeTeam = subscribeCurrentTeamId(syncFromCache)
-    const unsubscribeAuth = onAuthSessionCleared(() => {
-      pushBots([])
-    })
-
-    return () => {
-      unsubscribeCache()
-      unsubscribeTeam()
-      unsubscribeAuth()
-    }
-  }, [host])
-
-  return null
-}
-
 export function DesktopWebRoot({
   host,
   router,
@@ -585,7 +466,6 @@ export function DesktopWebRoot({
             router={router}
             isNavigationTargetAllowed={isNavigationTargetAllowed}
           />
-          <DesktopTrayBotsSync host={host} />
         </>
       }
     />

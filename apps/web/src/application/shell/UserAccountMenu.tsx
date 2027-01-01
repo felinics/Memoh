@@ -26,7 +26,6 @@ import {
   useWorkspaceSessionKey,
 } from '@/data'
 import { activeEdition, type Edition } from '@/editions'
-import { FileEditGuard } from '@/embeds/file-preview/file-edit'
 import { applyDesktopUpdateState, useDesktopUpdates } from '@/infra/desktop-updates'
 import { useMessages } from '@/infra/i18n'
 import { clearPendingReturnTo } from '@/shared/routing'
@@ -74,7 +73,6 @@ export function BrandAccountMenu({
   const router = useRouter()
   const isMobile = useIsMobileViewport()
   const afterSelect = useContext(UserAccountMenuAfterSelectContext)
-  const { confirmDiscard } = useContext(FileEditGuard)
   const scope = useWorkspaceSessionKey()
   const [open, setOpen] = useState(false)
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null)
@@ -97,13 +95,11 @@ export function BrandAccountMenu({
 
   function switchTeam(id: string) {
     if (id === teamId) return
-    confirmDiscard(() => {
-      if (!scope || scope !== currentWorkspaceSessionKey()) return
-      clearPendingReturnTo()
-      // Let the route guard verify membership before changing the active query scope.
-      void invalidateAccessSessionCache()
-      router.history.replace('/?' + new URLSearchParams({ team_id: id }).toString())
-    })
+    if (!scope || scope !== currentWorkspaceSessionKey()) return
+    clearPendingReturnTo()
+    // Let the route guard verify membership before changing the active query scope.
+    void invalidateAccessSessionCache()
+    router.history.replace('/?' + new URLSearchParams({ team_id: id }).toString())
   }
 
   return (

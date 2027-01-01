@@ -63,6 +63,8 @@ const USER_SCOPED_STORAGE_KEYS = [
   'workspace-working-workdir',
   'memoh:workbench:v1',
   'workspace-layout',
+  'memoh:v15:layout:panel-state',
+  'memoh:v15:layout:panel-width',
   'memoh.onboarding.force',
   'user',
   FORCE_ONBOARDING_STORAGE_KEY,

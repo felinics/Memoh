@@ -1,6 +1,6 @@
 import { Button, Spinner } from '@memohai/ui'
 import { Suspense, createElement, type ComponentType } from 'react'
-import { lazyPanel } from '@/embeds/lazy-panel'
+import { lazyPanel } from '@/shared/lazy-panel'
 import { reloadCurrentPage } from '@/infra/chunk-recovery'
 import { useMessages } from '@/infra/i18n'
 import { SentryErrorBoundary } from '@/infra/sentry'
