@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -673,6 +674,103 @@ func TestUnaryPaginationMaxItemsAndTrueJSONLStreaming(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(streamBuf.String(), "\n"), "\n")
 	if len(lines) != 2 || lines[0] != `{"user_id":"u_stream_1"}` || lines[1] != `{"user_id":"u_stream_2"}` {
 		t.Fatalf("unexpected streamed jsonl output: %v", lines)
+	}
+}
+
+func TestUnaryMaxItemsResume(t *testing.T) {
+	t.Parallel()
+
+	members := []*iamv1.TenantMember{{UserId: "A"}, {UserId: "B"}, {UserId: "C"}, {UserId: "D"}, {UserId: "E"}}
+	client := func(context.Context, *clikit.Invocation) (struct{}, error) { return struct{}{}, nil }
+	var pageSizes []int32
+	// Like the server, anchor the cursor to the last member returned by the RPC.
+	list := func(_ struct{}, _ context.Context, req *iamv1.ListTenantMembersRequest) (*iamv1.ListTenantMembersResponse, error) {
+		pageSizes = append(pageSizes, req.GetPageSize())
+		start := 0
+		if token := req.GetPageToken(); token != "" {
+			start = slices.IndexFunc(members, func(m *iamv1.TenantMember) bool { return m.GetUserId() == token }) + 1
+			if start == 0 {
+				return nil, fmt.Errorf("unexpected cursor %q", token)
+			}
+		}
+		end := len(members)
+		if size := int(req.GetPageSize()); size > 0 {
+			end = min(start+size, end)
+		}
+		page := &iamv1.ListTenantMembersResponse{Items: members[start:end]}
+		if end < len(members) {
+			page.NextPageToken = members[end-1].GetUserId()
+		}
+		return page, nil
+	}
+
+	for _, tc := range []struct {
+		name, format string
+		args         []string
+		wantSizes    []int32
+	}{
+		{"single page", "json", []string{"--page-size", "5"}, []int32{3}},
+		{"server default", "json", []string{"--all"}, []int32{3}},
+		{"buffered", "json", []string{"--page-size", "2", "--all"}, []int32{2, 1}},
+		{"streaming", "jsonl", []string{"--page-size", "2", "--all"}, []int32{2, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pageSizes = nil
+			var stdout, stderr bytes.Buffer
+			app := clikit.NewApp("sample", "sample")
+			app.Stdout, app.Stderr = &stdout, &stderr
+			app.Root.Add(clikit.Unary("members", "List members", client, list))
+			args := append([]string{"members", "--max-items", "3", "-o", tc.format}, tc.args...)
+			if err := app.Execute(t.Context(), args); err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(pageSizes, tc.wantSizes) {
+				t.Fatalf("page sizes = %v, want %v", pageSizes, tc.wantSizes)
+			}
+
+			var token string
+			if tc.format == "jsonl" {
+				_, hint, _ := strings.Cut(stderr.String(), `--page-token "`)
+				token, _, _ = strings.Cut(hint, `"`)
+				if stdout.String() != `{"user_id":"A"}
+{"user_id":"B"}
+{"user_id":"C"}
+` {
+					t.Fatalf("expected A through C with a continuation after C, got %s / %s", stdout.String(), stderr.String())
+				}
+			} else {
+				var out struct {
+					Items []struct {
+						ID string `json:"user_id"`
+					} `json:"items"`
+					Next      string `json:"next_page_token"`
+					Truncated bool   `json:"truncated"`
+				}
+				if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+					t.Fatal(err)
+				}
+				token = out.Next
+				if !out.Truncated || len(out.Items) != 3 || out.Items[0].ID+out.Items[1].ID+out.Items[2].ID != "ABC" {
+					t.Fatalf("expected three members with a continuation after C, got %+v", out)
+				}
+			}
+
+			if token != "C" {
+				t.Fatalf("continuation cursor = %q, want C", token)
+			}
+
+			stdout.Reset()
+			stderr.Reset()
+			if err := app.Execute(t.Context(), []string{"members", "--all", "--page-token", token, "--max-items", "2", "-o", "jsonl"}); err != nil {
+				t.Fatal(err)
+			}
+			if stdout.String() != `{"user_id":"D"}
+{"user_id":"E"}
+` || stderr.Len() != 0 {
+				t.Fatalf("expected D and E with no truncation warning, got %s / %s", stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 

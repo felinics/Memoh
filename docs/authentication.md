@@ -382,7 +382,7 @@ Override profile settings for one command with flags or environment variables:
 | `--token` | `MEMOH_TOKEN` | From active profile | Bearer credential (`mc_pat_*` or `mc_tk_*`). |
 | `--team` | `MEMOH_TEAM` | From active profile | Tenant ID (`tnt_*`) sent in `X-Memoh-Tenant-ID`. Optional in `single_tenant` mode. |
 | `--profile` | `MEMOH_PROFILE` | `default` | Named profile in `config.json`. |
-| `--output` | `MEMOH_OUTPUT` | `table` | Output format, for example `table` or `json` (shorthand `--json`). |
+| `--output` | `MEMOH_OUTPUT` | `table` | Output format (`table`, `json`, `jsonl`, or `auto`). Use `--json` for JSON. |
 
 ### Sign-in methods
 
@@ -420,7 +420,11 @@ To check or end your login:
 
 Table output adapts to your terminal and honors `NO_COLOR`. Command names, `--team`, `MEMOH_TEAM`, help, and the `memoh team switch` view use "team" like the web portal.
 Generic table headers, RPC flags, profiles, and JSON output keep API names such as `TENANT.ID`, `--scoped-tenant-id`, and `tenant_id`.
-List commands page with `--limit`, `--page-token`, or `--all`. Errors print the server error code with `request_id` and `trace_id` for log correlation.
+Errors print the server error code with `request_id` and `trace_id` for log correlation.
+
+Use `--page-size` to limit each request, `--all` to follow pages, and `--max-items` to cap the total output.
+For a team of five, run `team members` with `--all --page-size 2 --max-items 3 --json`. The CLI requests two members and then one.
+Pass the returned `next_page_token` to `--page-token` to resume at the fourth member. With `-o jsonl`, the continuation hint goes to stderr.
 
 ### Exit codes
 
