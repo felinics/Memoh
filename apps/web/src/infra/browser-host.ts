@@ -52,8 +52,6 @@ async function fetchIconDataUrl(safeUrl: string): Promise<string> {
 
 export interface BrowserHostOptions {
   edition?: EditionId
-  apiBaseUrl?: string
-  platformApiBaseUrl?: string
   publicOrigin?: string
   wsAuthMode?: WsAuthMode
 }
@@ -64,8 +62,6 @@ export function createBrowserHostBridge(options: BrowserHostOptions = {}): HostB
   const config: HostRuntimeConfig = createDefaultRuntimeConfig({
     edition,
     hostKind: 'browser',
-    apiBaseUrl: options.apiBaseUrl ?? env.apiUrl ?? (edition === 'oss' ? '/api' : '/api/memoh'),
-    platformApiBaseUrl: options.platformApiBaseUrl ?? env.platformApiUrl ?? '/api/v1',
     publicOrigin: options.publicOrigin ?? env.publicOrigin ?? readBrowserOrigin(),
     wsAuthMode: options.wsAuthMode ?? readWsAuthModeFromEnv(env.wsAuthMode, edition),
     requiresTeamScope: edition !== 'oss',

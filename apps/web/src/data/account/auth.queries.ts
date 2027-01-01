@@ -177,9 +177,6 @@ export async function assertBrowserSessionActor(userId: string, version: number,
   if (user.id !== userId || version !== getAuthRequestVersion()) throw changed()
 }
 
-// Compatibility no-op until remaining callers are cleaned up.
-export async function verifyPlatformActor(_userId?: string): Promise<void> {}
-
 export const OAUTH_SIGNIN_PENDING_KEY = 'memoh:oauth-signin-pending'
 
 export function readBrowserTimezone(): string | null {
@@ -400,14 +397,9 @@ export function useUpdateCurrentUserMutation() {
   })
 }
 
-export type CredentialLoginResult =
-  | { payload: Record<string, unknown>; profile?: PlatformUserProfile }
-  | { pendingUserId: string }
-
-// Compatibility stub: login 200 finalizes immediately without a redundant /users/me check.
-export async function confirmCredentialLogin(_expected?: string, _signal?: AbortSignal): Promise<CredentialLoginResult> {
-  await finalizeLoginSession()
-  return { payload: {} }
+export interface CredentialLoginResult {
+  payload: Record<string, unknown>
+  profile?: PlatformUserProfile
 }
 
 function useCredentialLoginMutation<T extends { signal?: AbortSignal }>(

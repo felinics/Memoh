@@ -3,16 +3,17 @@ import {
   Button,
   CalloutBanner,
   Input,
-  Spinner,
   TargetScope,
   useIsMobileViewport,
 } from '@memohai/ui'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   apiErrorStatus,
   deriveTeamSlug,
   fetchCurrentUser,
   fetchTeams,
+  getAuthRequestVersion,
+  getCurrentTeamId,
   invalidateAccessSessionCache,
   isApiErrorCode,
   normalizeTeamRole,
@@ -32,16 +33,13 @@ import {
   buildLoginRedirectPath,
   clearPendingReturnTo,
   consumeReturnTo,
-  normalizeRoutePath,
   sanitizeReturnTo,
-  markAppEntryAnimation,
   usePageSearch,
 } from '@/shared/routing'
 import { OnboardingLayout } from './OnboardingLayout'
 import { AuthFullscreenLayout } from './AuthFullscreenLayout'
-import { OtherTeamActions, useSetupRequest, useTeamReadiness } from './TeamReadiness'
 
-type SetupMode = 'create' | 'no-team' | 'provisioning' | 'unavailable'
+type SetupMode = 'create' | 'no-team' | 'unavailable'
 
 function readSetupParams(searchStr: string): {
   mode: SetupMode
@@ -51,11 +49,29 @@ function readSetupParams(searchStr: string): {
   const params = new URLSearchParams(searchStr.startsWith('?') ? searchStr.slice(1) : searchStr)
   const rawMode = params.get('mode')?.trim()
   const mode: SetupMode =
-    rawMode === 'no-team' || rawMode === 'provisioning' || rawMode === 'unavailable' ? rawMode : 'create'
+    rawMode === 'no-team' || rawMode === 'unavailable' ? rawMode : 'create'
   return {
     mode,
     returnTo: params.get('return_to')?.trim() ?? '',
     intent: params.get('intent')?.trim() ?? '',
+  }
+}
+
+// The URL and cached profile can stay unchanged while the workspace is hidden
+// or replaced by the account-change screen. Old requests must not navigate it.
+function useSetupRequest(teamId: string) {
+  const router = useRouter()
+  const revision = useRef(0)
+  useLayoutEffect(() => () => { revision.current++ }, [teamId])
+
+  return () => {
+    const entry = router.history.location
+    const authVersion = getAuthRequestVersion()
+    const started = revision.current
+    return {
+      isCurrent: () => started === revision.current && entry === router.history.location
+        && teamId === getCurrentTeamId() && authVersion === getAuthRequestVersion(),
+    }
   }
 }
 
@@ -67,7 +83,6 @@ export function SetupPage() {
 function SetupSession({ searchStr }: { searchStr: string }) {
   const m = useMessages()
   const router = useRouter()
-  const { supportsMultiTeam } = activeEdition.authProvider
   const { mode, returnTo, intent } = readSetupParams(searchStr)
   const explicitCreate = mode === 'create' && intent === 'new'
   const { teamId } = useCurrentTeamId()
@@ -90,24 +105,6 @@ function SetupSession({ searchStr }: { searchStr: string }) {
   const creatingRef = useRef(false)
 
   const [errorMessage, setErrorMessage] = useState('')
-
-  const runtimePollingEnabled = supportsMultiTeam && mode === 'provisioning' && Boolean(teamId)
-  const readiness = useTeamReadiness(teamId, runtimePollingEnabled)
-  const { query: runtimeQuery, failed: runtimeFailed } = readiness
-  const runtimeUnauthorized = readiness.state === 'unauthorized'
-  const runtimeReady = readiness.state === 'active'
-  const runtimeCorrelationError = runtimeQuery.error ?? runtimeQuery.data
-
-  useEffect(() => {
-    if (!runtimeUnauthorized || normalizeRoutePath(router.history.location.pathname) !== '/setup') return
-    router.history.replace(buildLoginRedirectPath(returnTo || '/'))
-  }, [returnTo, router, runtimeUnauthorized])
-
-  useEffect(() => {
-    if (!runtimeReady || normalizeRoutePath(router.history.location.pathname) !== '/setup') return
-    markAppEntryAnimation()
-    router.history.replace(consumeReturnTo(returnTo, '/'))
-  }, [runtimeReady, returnTo, router])
 
   function handleBackFromCreate() {
     const tracker = getActiveBackHistoryTracker()
@@ -346,47 +343,6 @@ function SetupSession({ searchStr }: { searchStr: string }) {
             >
               {m.auth_useAnotherAccount()}
             </Button>
-          </div>
-        </AuthFullscreenLayout>
-      </TargetScope>
-    )
-  }
-
-  if (mode === 'provisioning') {
-    return (
-      <TargetScope prefix="setup">
-        <AuthFullscreenLayout
-          title={readiness.title}
-          subtitle={readiness.subtitle}
-        >
-          <div className="flex flex-col items-center gap-4 py-4 text-center">
-            {!runtimeFailed && (
-              <Spinner size="page" />
-            )}
-            {runtimeFailed && <ErrorCorrelation error={runtimeCorrelationError} compact />}
-            <OtherTeamActions teamId={teamId} />
-            <div className="flex flex-wrap items-center justify-center gap-2 max-md:w-full max-md:flex-col">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="auth-mobile-cta max-md:w-full"
-                onClick={() => void runtimeQuery.refetch()}
-                disabled={runtimeQuery.isFetching}
-              >
-                {m.auth_instance_retry()}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="max-md:h-11 max-md:w-full"
-                onClick={handleLogout}
-                disabled={logout.isPending}
-              >
-                {m.auth_useAnotherAccount()}
-              </Button>
-            </div>
           </div>
         </AuthFullscreenLayout>
       </TargetScope>

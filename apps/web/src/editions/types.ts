@@ -46,7 +46,7 @@ export interface AccessPolicyReturnToBridge {
   resolve: (queryReturnTo?: string, fallback?: string) => string
   consume: (queryReturnTo?: string, fallback?: string) => string
   buildLoginRedirect: (target?: unknown) => string
-  buildSetupRedirect: (mode: 'create' | 'no-team' | 'provisioning', target?: unknown) => string
+  buildSetupRedirect: (mode: 'create' | 'no-team', target?: unknown) => string
 }
 
 export interface AccessPolicyContext {

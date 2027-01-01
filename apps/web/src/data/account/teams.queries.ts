@@ -1,9 +1,8 @@
 import { type Tenant } from '@memoh/api-sdk'
 import { tenantClient } from '../v2'
-import { useMutation, useQuery, useQueryClient, type Query } from '@tanstack/react-query'
-import { getCurrentTeamId, useCurrentTeamId } from '../transport/client'
-import { PlatformApiError, platformJson } from '../transport/platform'
-import { apiErrorStatus } from '../transport/errors'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getCurrentTeamId } from '../transport/client'
+import { PlatformApiError } from '../transport/errors'
 import { invalidateAccessSessionCache } from '../sync/auth-session'
 import { QUERY_KEY_HEADS } from '../sync/query-keys'
 import { assertBrowserSessionActor, isoTime, authKeys, fetchBrowserSessionUser, type PlatformUserProfile } from './auth.queries'
@@ -20,39 +19,6 @@ export function normalizeTeamRole(role?: string): TeamRole {
   if (value === 'ADMIN' || value === 'TEAM_ROLE_ADMIN') return 'TEAM_ROLE_ADMIN'
   if (value === 'MEMBER' || value === 'TEAM_ROLE_MEMBER') return 'TEAM_ROLE_MEMBER'
   return 'TEAM_ROLE_UNSPECIFIED'
-}
-
-export type ClassifiedRuntimeStatus = 'active' | 'provisioning' | 'failed' | 'unavailable' | 'unknown'
-
-export function classifyRuntimeFailure(error: unknown): 'unauthorized' | 'unavailable' | 'unknown' {
-  const status = apiErrorStatus(error)
-  if (status === 401) return 'unauthorized'
-  // The portal answers PENDING before provisioning starts. A 404 can also
-  // mean membership was revoked while the team list was still cached.
-  if (status === 403 || status === 404) return 'unavailable'
-  return 'unknown'
-}
-
-export function classifyRuntimeStatus(status: string | undefined): ClassifiedRuntimeStatus {
-  const upper = (status ?? '').trim().toUpperCase()
-  switch (upper) {
-    case 'READY':
-    case 'ACTIVE':
-      return 'active'
-    case 'PENDING':
-    case 'PROVISIONING':
-    case 'CREATING':
-    case 'INITIALIZING':
-    case 'STARTING':
-      return 'provisioning'
-    case 'FAILED':
-      return 'failed'
-    case 'DELETING':
-    case 'DELETED':
-      return 'unavailable'
-    default:
-      return 'unknown'
-  }
 }
 
 export function deriveTeamSlug(name: string): string {
@@ -100,14 +66,6 @@ export interface CreateTeamInput {
   avatar_url?: string
 }
 
-export interface TeamRuntimeInfo {
-  team_id?: string
-  status?: string
-  ready_at?: string
-  request_id?: string
-  trace_id?: string
-}
-
 export interface ResolveInvitationTokenResponse {
   team: { name: string; slug: string }
   maskedEmail: string
@@ -124,7 +82,6 @@ export interface AcceptInvitationTokenResponse {
 export const teamKeys = {
   all: [QUERY_KEY_HEADS.teams] as const,
   list: () => [...teamKeys.all, 'list'] as const,
-  runtime: (teamId: string) => [...teamKeys.all, 'runtime', teamId] as const,
   members: (teamId: string) => [...teamKeys.all, 'members', teamId] as const,
   invitations: (teamId: string) => [...teamKeys.all, 'invitations', teamId] as const,
   invitationResolve: (token: string) => [...teamKeys.all, 'invitation-resolve', token] as const,
@@ -155,17 +112,6 @@ export async function fetchTeams(signal?: AbortSignal): Promise<TeamSummary[]> {
 export async function createTeam(input: CreateTeamInput): Promise<TeamSummary> {
   const result = await tenantClient.createTenant({ displayName: input.name, slug: input.slug?.trim() || buildAutoTeamSlug(input.name) })
   return summary(result.membership?.tenant, result.membership?.member?.role)
-}
-
-export async function fetchTeamRuntime(teamId: string, signal?: AbortSignal): Promise<TeamRuntimeInfo> {
-  const requestSignal = signal && typeof AbortSignal.any === 'function'
-    ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
-    : signal ?? AbortSignal.timeout(15_000)
-  return platformJson<TeamRuntimeInfo>(
-    `/teams/${encodeURIComponent(teamId)}/runtime`,
-    { signal: requestSignal },
-    { teamId },
-  )
 }
 
 export async function resolveInvitationToken(token: string, signal?: AbortSignal): Promise<ResolveInvitationTokenResponse> {
@@ -204,27 +150,6 @@ export function useTeamsQuery(options: { enabled?: boolean } = {}) {
       return teams
     },
     enabled: options.enabled ?? true,
-  })
-}
-
-export function useTeamRuntimeQuery(
-  teamId?: string,
-  options: {
-    enabled?: boolean
-    refetchInterval?:
-      | number
-      | false
-      | ((query: Query<TeamRuntimeInfo, Error, TeamRuntimeInfo, ReturnType<typeof teamKeys.runtime>>) => number | false | undefined)
-  } = {},
-) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const resolved = teamId ?? activeTeamId
-  return useQuery({
-    queryKey: teamKeys.runtime(resolved),
-    refetchOnMount: 'always',
-    queryFn: ({ signal }) => fetchTeamRuntime(resolved, signal),
-    enabled: (options.enabled ?? true) && Boolean(resolved),
-    refetchInterval: options.refetchInterval,
   })
 }
 

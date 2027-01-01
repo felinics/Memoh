@@ -31,10 +31,6 @@ export interface HostCapabilities {
 export interface HostRuntimeConfig {
   edition: EditionId
   hostKind: HostKind
-  /** Data-plane API prefix or absolute URL (default '/api/memoh'). */
-  apiBaseUrl: string
-  /** Control-plane API prefix or absolute URL (default '/api/v1'). */
-  platformApiBaseUrl: string
   /** Real public deployment origin for WS URLs, OAuth callbacks, and invite links. */
   publicOrigin: string
   /** WebSocket auth transport policy ('ticket' for Cloud/Desktop, 'cookie' when same-origin cookie suffices). */
@@ -305,8 +301,6 @@ export function createDefaultRuntimeConfig(
   return {
     edition,
     hostKind: overrides.hostKind ?? 'browser',
-    apiBaseUrl: overrides.apiBaseUrl?.trim() || '/api/memoh',
-    platformApiBaseUrl: overrides.platformApiBaseUrl?.trim() || '/api/v1',
     publicOrigin: normalizeOrigin(overrides.publicOrigin),
     wsAuthMode: overrides.wsAuthMode ?? (edition === 'oss' ? 'cookie' : 'ticket'),
     requiresTeamScope: overrides.requiresTeamScope ?? edition !== 'oss',

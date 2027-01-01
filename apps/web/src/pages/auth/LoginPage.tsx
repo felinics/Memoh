@@ -23,7 +23,6 @@ import {
   INVITE_TOKEN_STORAGE_KEY,
   OAUTH_SIGNIN_PENDING_KEY,
   authKeys,
-  confirmCredentialLogin,
   type CredentialLoginResult,
   type PlatformUserProfile,
   getAuthRequestVersion,
@@ -82,7 +81,6 @@ const FLOW_DEPTH: Readonly<Record<string, number>> = {
   code: 2,
   mfa: 3,
   notice: 2,
-  'session-check': 2,
 }
 
 function isValidEmail(value: string): boolean {
@@ -230,9 +228,7 @@ export function LoginPage() {
   const [cooldown, setCooldown] = useState<{ email: string; deadline: number; seconds: number } | null>(null)
   const codeCooldown = cooldown?.email === identifier.trim() ? cooldown.seconds : 0
   const [oauthLoadingProvider, setOauthLoadingProvider] = useState<string | null>(null)
-  const [pendingUserId, setPendingUserId] = useState<string | null>(null)
   const [leavingCode, setLeavingCode] = useState(false)
-  const [checkingSession, setCheckingSession] = useState(false)
   const [completingSignIn, setCompletingSignIn] = useState(false)
   const [topbarVisible, setTopbarVisible] = useState(false)
   const [topbarGrown, setTopbarGrown] = useState(false)
@@ -287,8 +283,7 @@ export function LoginPage() {
     },
   })
   const verifying = loginStage === 'code' && !!sentTo && sentTo === identifier.trim()
-  const step = pendingUserId !== null ? 'session-check'
-    : authStep !== 'identifier' ? authStep
+  const step = authStep !== 'identifier' ? authStep
     : verifying ? 'code'
     : pathname === '/login/magic' && !pendingSignup ? 'magic'
     : 'identifier'
@@ -309,7 +304,6 @@ export function LoginPage() {
     || verifyMfa.isPending
     || googleOneTapLogin.isPending
     || leavingCode
-    || checkingSession
     || completingSignIn
   const pageLeaving = oauthLoadingProvider !== null || exiting
   const busy = submitting || pageLeaving
@@ -365,7 +359,6 @@ export function LoginPage() {
     function cancelAttempt() {
       signInRequest.current?.abort()
       resetEmailCode()
-      setPendingUserId(null)
       setCode('')
       setInvalidCode(false)
     }
@@ -498,10 +491,10 @@ export function LoginPage() {
   }, [passwordOpen, isMobile])
 
   useEffect(() => {
-    if (bootReady && !showMethods && step === 'identifier' && pendingUserId === null) {
+    if (bootReady && !showMethods && step === 'identifier') {
       identifierRef.current?.focus({ preventScroll: !isMobile })
     }
-  }, [bootReady, showMethods, step, pendingUserId, isMobile])
+  }, [bootReady, showMethods, step, isMobile])
 
   useEffect(() => {
     mountedRef.current = true
@@ -571,7 +564,6 @@ export function LoginPage() {
   }
 
   function clearCredentials() {
-    setPendingUserId(null)
     setSentTo('')
     setPassword('')
     setCode('')
@@ -608,13 +600,7 @@ export function LoginPage() {
     showNotice(kind)
   }
 
-  function handleAuthPayload(result: CredentialLoginResult) {
-    if ('pendingUserId' in result) {
-      clearCredentials()
-      setPendingUserId(result.pendingUserId)
-      return
-    }
-    const { payload, profile } = result
+  function handleAuthPayload({ payload, profile }: CredentialLoginResult) {
     setRegistering(false)
     if (payload.signup_required) {
       setCode('')
@@ -654,12 +640,11 @@ export function LoginPage() {
     if (busy || signInRequest.current) return
     const attempt = new AbortController()
     signInRequest.current = attempt
-    if (pendingUserId !== null) setCheckingSession(true)
     cancelOneTap.current?.()
     try {
       const result = await request(attempt.signal)
       if (attempt.signal.aborted) return
-      if ('payload' in result && isPendingApprovalPayload(result.payload)) {
+      if (isPendingApprovalPayload(result.payload)) {
         await finishWithNotice('pending', attempt.signal)
         return
       }
@@ -672,7 +657,6 @@ export function LoginPage() {
       else onError(error)
     } finally {
       signInRequest.current = null
-      if (pendingUserId !== null) setCheckingSession(false)
     }
   }
 
@@ -1065,33 +1049,6 @@ export function LoginPage() {
             key={flowKey}
             data-direction={flowTrack.direction}
           >
-            {bootReady && pendingUserId !== null && (
-              <div className="flex w-full flex-col items-center gap-4">
-                <CalloutBanner
-                  tone="danger"
-                  title={m.auth_sessionCheckFailed()}
-                  action={
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      loading={submitting}
-                      onClick={() => void submitCredential(
-                        (signal) => confirmCredentialLogin(pendingUserId, signal),
-                        (error) => toastApiError(error, m.auth_sessionCheckFailed()),
-                      )}
-                    >
-                      {m.common_retry()}
-                    </Button>
-                  }
-                  className="w-full"
-                />
-                <button type="button" disabled={busy} onClick={goBack} className="login-quiet-btn">
-                  {m.auth_notice_backToLogin()}
-                </button>
-              </div>
-            )}
-
             {step === 'magic' && (
               <div className="flex w-full flex-col items-center gap-2.5">
                 {magicToken && (
@@ -1111,7 +1068,7 @@ export function LoginPage() {
               </div>
             )}
 
-            {bootReady && !isUnifiedFlow && pendingUserId === null && step !== 'magic' && step !== 'mfa' && serverAllowsPassword !== false && (
+            {bootReady && !isUnifiedFlow && step !== 'magic' && step !== 'mfa' && serverAllowsPassword !== false && (
               <form
                 className="flex w-full flex-col gap-2.5 max-md:gap-3"
                 onSubmit={(event) => void handleEntrySubmit(event)}

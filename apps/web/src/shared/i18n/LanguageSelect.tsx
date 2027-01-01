@@ -5,9 +5,7 @@ import {
   clearSessionLocaleGuard,
   getAuthSessionVersion,
   invalidateAccessSessionCache,
-  isPlatformApiErrorReason,
   useUpdateCurrentUserMutation,
-  verifyPlatformActor,
   type PlatformUserProfile,
 } from '@/data'
 import {
@@ -34,7 +32,7 @@ function saveLanguage(
   onError: (error: unknown, rollback: Locale) => void,
 ) {
   // Renewing the same account's cookie retires requests, but does not
-  // end its session. The mutation rechecks the cookie before each PATCH.
+  // end its session.
   const version = getAuthSessionVersion()
   const userId = currentUserId()
   const isCurrent = () => version === getAuthSessionVersion() && userId === currentUserId()
@@ -51,15 +49,6 @@ function saveLanguage(
       void invalidateAccessSessionCache()
       return next
     } catch (error) {
-      if (isPlatformApiErrorReason(error, 'ACCOUNT_CHANGED')) {
-        // A same-account renewal can interrupt the preflight itself. Only
-        // restore this tab's previous language after confirming the actor.
-        try {
-          await verifyPlatformActor(userId)
-        } catch {
-          return confirmed
-        }
-      }
       if (isCurrent() && localeWrite?.saved === saved) {
         onError(error, confirmed)
       }

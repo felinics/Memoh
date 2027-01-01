@@ -5,8 +5,6 @@ export interface WebEnv {
   readonly runtimeNpxPackage: string
   readonly webhookPublicBaseUrl?: string
   readonly apiPublicUrl?: string
-  readonly apiUrl?: string
-  readonly platformApiUrl?: string
   readonly publicOrigin?: string
   readonly wsAuthMode?: string
 }
@@ -31,8 +29,6 @@ export function getWebEnv(source: Record<string, unknown> = import.meta.env): We
     runtimeNpxPackage: readOptionalEnv(source.VITE_RUNTIME_NPX_PACKAGE) ?? defaultRuntimeNpxPackage,
     webhookPublicBaseUrl: readOptionalEnv(source.VITE_WEBHOOK_PUBLIC_BASE_URL),
     apiPublicUrl: readOptionalEnv(source.VITE_API_PUBLIC_URL),
-    apiUrl: readOptionalEnv(source.VITE_API_URL),
-    platformApiUrl: readOptionalEnv(source.VITE_PLATFORM_API_URL),
     publicOrigin: readOptionalEnv(source.VITE_PUBLIC_ORIGIN),
     wsAuthMode: readOptionalEnv(source.VITE_WS_AUTH_MODE),
   }

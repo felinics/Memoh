@@ -100,7 +100,7 @@ export function buildLoginRedirectPath(target?: unknown): string {
 
 
 export function buildSetupRedirectPath(
-  mode: 'create' | 'no-team' | 'provisioning',
+  mode: 'create' | 'no-team',
   target?: unknown,
 ): string {
   const params = new URLSearchParams({ mode })
