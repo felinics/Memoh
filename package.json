@@ -11,8 +11,8 @@
     "i18n:check": "pnpm -r --if-present run i18n:check",
     "lint": "pnpm -r --if-present run lint",
     "lint:type": "oxlint -c .oxlintrc.json --type-aware packages/ui/src apps/web/src",
-    "format": "oxfmt -c .oxfmtrc.json --write packages/ui/src packages/ui/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts",
-    "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts apps/web/src apps/web/vite.config.ts apps/web/viteBundleGraph.ts apps/web/vitest.config.ts"
+    "format": "oxfmt -c .oxfmtrc.json --write packages/ui/src packages/ui/vitest.config.ts apps/web/src apps/web/vite.config.ts",
+    "format:check": "oxfmt -c .oxfmtrc.json --check packages/ui/src packages/ui/vitest.config.ts apps/web/src apps/web/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

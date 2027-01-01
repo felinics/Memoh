@@ -1,4 +1,4 @@
-# Memoh 1.5 Web (`apps/web`) Engineering Guidelines
+# Memoh Web (`apps/web`) Engineering Guidelines
 
 `@memohai/web` is the React 19 + Vite product frontend (`private: true`, do not add `exports`).
 
@@ -10,13 +10,13 @@ Check current design contracts and reuse proven state semantics, interactions an
 
 ## 1. Directory Ownership & One-Way Dependencies
 
-Upper layers may only call lower layers (enforced by `eslint.config.mjs`). Do not create global `stores/`, `components/`, `hooks/`, or `utils/`.
+Upper layers may only call lower layers (enforced by the root `eslint.config.mjs`). Do not create global `stores/`, `components/`, `hooks/`, or `utils/`.
 
 | Directory | Responsibility & State | Allowed Dependencies |
 |---|---|---|
 | `src/application/` | Top-level shell: `wide/` three-column, `compact/` single-screen, router & guards, app-level transient Zustand (`layout`, `shortcuts`) | All layers below + `@memohai/{ui,core}` |
-| `src/pages/` | Self-contained pages (`chat/`, `bot-settings/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/modules/` | Core business domains (`chat/`, `bots/`); drafts and streaming buffers live in `modules/chat/` | `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/pages/` | Self-contained pages (`chat/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/modules/` | Core business domains (`chat/`), including drafts and streaming buffers | `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/embeds/` | Lazy panels, charts, and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/shared/` | Shared business utilities (Rule of Two) | `data/`, `infra/`, `@memohai/{ui,core}` |
