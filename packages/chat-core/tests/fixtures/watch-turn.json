@@ -1,0 +1,64 @@
+{
+  "messageId": "owner",
+  "opaqueOffsets": ["+1-0", "1-+1", "000000000000000000001-0", "1-18446744073709551616"],
+  "batches": [
+    {
+      "events": [
+        { "offset": "1700000000000-0", "requestIndex": 1, "requestBaseCommitIndex": "9007199254740993", "reasoningDelta": "look up" },
+        { "offset": "1700000000000-1", "requestIndex": 1, "requestCommitIndex": "9007199254740994" },
+        { "offset": "1700000000000-2", "requestIndex": 1, "tool": { "instanceId": "t", "name": "lookup", "argumentsJson": "{}" } }
+      ],
+      "expected": {
+        "afterOffset": "1700000000000-2",
+        "committedThrough": "9007199254740994",
+        "completedClock": null,
+        "commits": ["9007199254740994", "9007199254740994"],
+        "rows": [["reasoning:owner:1:0", "look up"], ["tool:t", ""]]
+      }
+    },
+    {
+      "events": [
+        { "offset": "1700000000001-0", "requestIndex": 1, "toolCommitIndex": "9007199254740995", "tool": { "instanceId": "t", "name": "lookup", "argumentsJson": "{}", "resultJson": "42" } },
+        { "offset": "1700000000001-1", "requestIndex": 2, "requestBaseCommitIndex": "9007199254740995", "textDelta": "The answer " }
+      ],
+      "expected": {
+        "afterOffset": "1700000000001-1",
+        "committedThrough": "9007199254740995",
+        "completedClock": null,
+        "commits": ["9007199254740994", "9007199254740995", null],
+        "rows": [["reasoning:owner:1:0", "look up"], ["tool:t", "42"], ["reply:owner:2:0", "The answer "]]
+      }
+    },
+    {
+      "events": [
+        { "offset": "1700000000001-2", "requestIndex": 2, "requestBaseCommitIndex": "9007199254740995", "textDelta": "is 42." },
+        { "offset": "1700000000001-3", "requestIndex": 2, "requestCommitIndex": "9007199254740996" }
+      ],
+      "expected": {
+        "afterOffset": "1700000000001-3",
+        "committedThrough": "9007199254740996",
+        "completedClock": null,
+        "commits": ["9007199254740994", "9007199254740995", "9007199254740996"],
+        "rows": [["reasoning:owner:1:0", "look up"], ["tool:t", "42"], ["reply:owner:2:0", "The answer is 42."]]
+      }
+    },
+    {
+      "events": [
+        { "offset": "1700000000001-2", "requestIndex": 2, "textDelta": "is 42." },
+        { "offset": "1700000000001-4", "requestIndex": 3, "outputIndex": "1", "textDelta": "Response" },
+        { "offset": "1700000000001-5", "requestIndex": 3, "outputIndex": "2", "reasoningDelta": "check" },
+        { "offset": "1700000000001-6", "requestIndex": 3, "tool": { "instanceId": "other", "name": "verify", "argumentsJson": "{}" } },
+        { "offset": "1700000000001-7", "requestIndex": 3, "requestCommitIndex": "9007199254740997" },
+        { "offset": "1700000000001-8", "requestIndex": 1, "requestCommitIndex": "9007199254740994" },
+        { "completedTurnClock": "9007199254740993" }
+      ],
+      "expected": {
+        "afterOffset": "1700000000001-8",
+        "committedThrough": "9007199254740997",
+        "completedClock": "9007199254740993",
+        "commits": ["9007199254740994", "9007199254740995", "9007199254740996", "9007199254740997", "9007199254740997", "9007199254740997"],
+        "rows": [["reasoning:owner:1:0", "look up"], ["tool:t", "42"], ["reply:owner:2:0", "The answer is 42."], ["reply:owner:3:1", "Response"], ["reasoning:owner:3:2", "check"], ["tool:other", ""]]
+      }
+    }
+  ]
+}

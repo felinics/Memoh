@@ -1,0 +1,18 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "MemohSDK",
+    platforms: [.iOS(.v16)],
+    products: [.library(name: "MemohSDK", targets: ["MemohSDK"])],
+    targets: [
+        .binaryTarget(name: "MemohCore", path: "ios/MemohCore.xcframework"),
+        .target(
+            name: "MemohSDK",
+            dependencies: ["MemohCore"],
+            path: "ios",
+            exclude: ["MemohCore.xcframework"],
+            sources: ["MemohClient.swift", "MemohKeychain.swift", "MemohCommands.swift"]
+        )
+    ]
+)

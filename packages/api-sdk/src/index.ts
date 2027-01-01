@@ -772,6 +772,18 @@ export {
   type QuerySessionSQLResponse,
 } from "./gen/memoh/agentsession/v1/observe_pb.js";
 
+export {
+  AgentPushService,
+  RegisterPushDeviceRequestSchema,
+  RegisterPushDeviceResponseSchema,
+  UnregisterPushDeviceRequestSchema,
+  UnregisterPushDeviceResponseSchema,
+  type RegisterPushDeviceRequest,
+  type RegisterPushDeviceResponse,
+  type UnregisterPushDeviceRequest,
+  type UnregisterPushDeviceResponse,
+} from "./gen/memoh/agentsession/v1/push_pb.js";
+
 export { AgentStreamService } from "./gen/memoh/agentsession/v1/stream_pb.js";
 
 export {

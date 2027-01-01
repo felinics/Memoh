@@ -111,8 +111,7 @@ type PreviewRow = ChatRow & { commitIndex?: bigint };
 
 interface RequestOutput {
   commitIndex?: bigint;
-  reasoning: Map<bigint, string>;
-  text: Map<bigint, string>;
+  segments: Map<bigint, { reasoningDelta?: string; textDelta?: string }>;
   tools: Map<string, PreviewRow>;
 }
 
@@ -163,17 +162,13 @@ interface LiveTurn extends Pick<Subscription, 'messageId' | 'target' | 'accepted
 export function preview(turn: Subscription, phase: string): LiveTurn {
   const { messageId, target, draft, accepted, outputs } = turn
   const items: PreviewRow[] = []
-  // Requests run sequentially. Only text within one request shares native
-  // indices; tools follow the response in settlement order.
-  for (const [request, { reasoning, text, tools, commitIndex }] of outputs) {
-    for (const [index, value] of [...reasoning].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (value.trim()) {
-        items.push({ key: `reasoning:${messageId}:${request}:${index}`, commitIndex, content: { case: 'reasoning', value } })
+  for (const [request, { segments, tools, commitIndex }] of outputs) {
+    for (const [index, { reasoningDelta, textDelta }] of [...segments].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (reasoningDelta?.trim()) {
+        items.push({ key: `reasoning:${messageId}:${request}:${index}`, commitIndex, content: { case: 'reasoning', value: reasoningDelta } })
       }
-    }
-    for (const [index, value] of [...text].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (value.trim()) {
-        items.push({ key: `reply:${messageId}:${request}:${index}`, commitIndex, content: { case: 'preview', value } })
+      if (textDelta?.trim()) {
+        items.push({ key: `reply:${messageId}:${request}:${index}`, commitIndex, content: { case: 'preview', value: textDelta } })
       }
     }
     items.push(...tools.values())
@@ -192,9 +187,23 @@ export function preview(turn: Subscription, phase: string): LiveTurn {
   }
 }
 
+/** Stream IDs are pairs of unsigned 64-bit integers. Other cursors are opaque. */
+function streamPosition(offset: string) {
+  const parts = /^(\d{1,20})-(\d{1,20})$/.exec(offset)
+  if (!parts) return
+  const time = BigInt(parts[1])
+  const sequence = BigInt(parts[2])
+  if (time < 1n << 64n && sequence < 1n << 64n) return (time << 64n) | sequence
+}
+
 export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
   const { event, requestIndex, outputIndex, offset } = update
-  if (offset && offset === turn.afterOffset) return undefined
+  if (offset && turn.afterOffset) {
+    if (offset === turn.afterOffset) return
+    const next = streamPosition(offset)
+    const last = streamPosition(turn.afterOffset)
+    if (next !== undefined && last !== undefined && next <= last) return
+  }
   let phase: string | undefined
   switch (event.case) {
     case 'controlApplied':
@@ -214,17 +223,20 @@ export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
     case 'textDelta': {
       let output = turn.outputs.get(requestIndex)
       if (!output) {
-        output = { reasoning: new Map(), text: new Map(), tools: new Map() }
+        output = { segments: new Map(), tools: new Map() }
         turn.outputs.set(requestIndex, output)
       }
       if (event.case === 'requestCommitIndex') {
         output.commitIndex = event.value
-        turn.committedThrough = event.value
+        if (event.value > turn.committedThrough) turn.committedThrough = event.value
+        for (const [key, tool] of output.tools) {
+          if (tool.commitIndex === undefined) output.tools.set(key, { ...tool, commitIndex: event.value })
+        }
         phase = 'streaming'
       } else if (event.case === 'tool') {
         const key = `tool:${event.value.instanceId}`
-        const commitIndex = update.toolCommitIndex || output.commitIndex
-        if (update.toolCommitIndex) turn.committedThrough = update.toolCommitIndex
+        const commitIndex = update.toolCommitIndex || output.tools.get(key)?.commitIndex || output.commitIndex
+        if (update.toolCommitIndex > turn.committedThrough) turn.committedThrough = update.toolCommitIndex
         output.tools.set(key, { key, content: event, commitIndex })
         phase = 'executing'
       } else if (event.value) {
@@ -233,8 +245,9 @@ export function applyUpdate(turn: Subscription, update: WatchTurnResponse) {
         if (update.requestBaseCommitIndex > turn.committedThrough) {
           turn.committedThrough = update.requestBaseCommitIndex
         }
-        const target = event.case === 'reasoningDelta' ? output.reasoning : output.text
-        target.set(outputIndex, (target.get(outputIndex) ?? '') + event.value)
+        const segment = output.segments.get(outputIndex) ?? {}
+        segment[event.case] = (segment[event.case] ?? '') + event.value
+        output.segments.set(outputIndex, segment)
         phase = 'streaming'
       }
       break

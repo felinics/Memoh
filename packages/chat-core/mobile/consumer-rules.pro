@@ -1,0 +1,1 @@
+-keep class org.memoh.client.MemohClient { native <methods>; }

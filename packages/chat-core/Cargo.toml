@@ -1,0 +1,35 @@
+[package]
+name = "chat-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[dependencies]
+indexmap = "2"
+form_urlencoded = "1.2.2"
+percent-encoding = "2.3.2"
+pbjson = "0.9"
+base64 = "0.22"
+prost = "0.14"
+prost-types = "0.14"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+
+[dev-dependencies]
+protoc-bin-vendored = "3"
+sha1_smol = "1"
+tempfile = { version = "3", default-features = false }
+
+[build-dependencies]
+pbjson-build = "0.9"
+prost-build = "0.14"
+protoc-bin-vendored = "3"

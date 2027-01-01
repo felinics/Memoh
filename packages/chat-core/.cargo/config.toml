@@ -1,0 +1,3 @@
+[build]
+# Local checks exclude dist from both source scans and working-tree exports.
+target-dir = "dist/cargo"

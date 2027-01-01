@@ -1,0 +1,186 @@
+syntax = "proto3";
+
+package memoh.llmrequests.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1;llmrequestsv1";
+
+// Protocol identifies a supported provider protocol for list filtering.
+enum Protocol {
+  reserved 5;
+  reserved "PROTOCOL_GEMINI_GENERATE_CONTENT";
+
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_RESPONSES = 1;
+  PROTOCOL_CHAT_COMPLETIONS = 2;
+  PROTOCOL_MESSAGES = 3;
+  PROTOCOL_GEMINI_INTERACTIONS = 4;
+  PROTOCOL_ACP = 6;
+  PROTOCOL_DEEP_SEEK_RESPONSES = 7;
+}
+
+// AuthMode identifies the credential policy enforced for a provider.
+enum AuthMode {
+  AUTH_MODE_UNSPECIFIED = 0;
+  AUTH_MODE_API_KEY = 1;
+  AUTH_MODE_NONE = 2;
+  AUTH_MODE_OAUTH = 3;
+}
+
+// ProviderTransport identifies the execution boundary for a provider.
+enum ProviderTransport {
+  PROVIDER_TRANSPORT_UNSPECIFIED = 0;
+  PROVIDER_TRANSPORT_HTTP = 1;
+  PROVIDER_TRANSPORT_DEVICE_ACP = 2;
+}
+
+// CompactionStrategyMode controls automatic summarization. Manual requests remain available.
+enum CompactionStrategyMode {
+  reserved 2, 3;
+  reserved "COMPACTION_STRATEGY_MODE_NATIVE", "COMPACTION_STRATEGY_MODE_SUMMARY";
+
+  COMPACTION_STRATEGY_MODE_UNSPECIFIED = 0;
+  COMPACTION_STRATEGY_MODE_AUTO = 1;
+  COMPACTION_STRATEGY_MODE_DISABLED = 4;
+}
+
+// CompactionStrategy configures provider-level default compaction behavior.
+message CompactionStrategy {
+  CompactionStrategyMode mode = 1;
+  string summary_model = 2;
+}
+
+// ResponsesProviderConfig configures stateless OpenAI Responses requests.
+message ResponsesProviderConfig {
+  reserved 4, 6, 7, 8;
+  reserved "store", "stateless", "disable_native_compact", "text_reasoning";
+
+  string base_url = 1;
+  string default_model = 2;
+  string organization = 3;
+  CompactionStrategy compaction_strategy = 5;
+}
+
+// DeepSeekResponsesProviderConfig configures stateless DeepSeek Responses requests.
+message DeepSeekResponsesProviderConfig {
+  string base_url = 1;
+  string default_model = 2;
+  CompactionStrategy compaction_strategy = 3;
+}
+
+// ChatCompletionsProviderConfig configures a custom Chat Completions endpoint.
+message ChatCompletionsProviderConfig {
+  string base_url = 1;
+  string default_model = 2;
+  string organization = 3;
+  CompactionStrategy compaction_strategy = 4;
+  bool system_for_developer = 5;
+}
+
+// MessagesProviderConfig holds non-secret configuration for an Anthropic Messages API provider.
+message MessagesProviderConfig {
+  string base_url = 1;
+  string default_model = 2;
+  string api_version = 3;
+  repeated string beta_headers = 4;
+  CompactionStrategy compaction_strategy = 5;
+}
+
+// GeminiInteractionsProviderConfig holds non-secret configuration for a Gemini Interactions API provider.
+message GeminiInteractionsProviderConfig {
+  string base_url = 1;
+  string default_model = 2;
+  optional bool store = 3;
+  CompactionStrategy compaction_strategy = 4;
+}
+
+// AcpConfigChoice describes one selectable value for a probed ACP peer option.
+message AcpConfigChoice {
+  string value = 1;
+  string name = 2;
+  string description = 3;
+}
+
+// AcpConfigOption holds one cached configuration option discovered from a remote ACP peer.
+message AcpConfigOption {
+  string id = 1;
+  string name = 2;
+  string category = 3;
+  string current_value = 4;
+  repeated AcpConfigChoice choices = 5;
+}
+
+// AcpProviderConfig holds non-secret launch configuration for a device-bound external ACP agent.
+message AcpProviderConfig {
+  string environment_id = 1;
+  string command = 2;
+  repeated string args = 3;
+  map<string, string> default_config_overrides = 4;
+  repeated AcpConfigOption cached_config_options = 5;
+}
+
+// ModelEffort lists reasoning levels in catalog order and the model's default.
+message ModelEffort {
+  repeated string supported_levels = 1;
+  string default_level = 2;
+}
+
+// ModelSpec describes one addressable model and optional declared capability metadata.
+message ModelSpec {
+  string id = 1;
+  string display_name = 2;
+  optional int64 context_window = 3;
+  optional int64 max_output_tokens = 4;
+  optional bool supports_tools = 5;
+  optional bool supports_reasoning = 6;
+  optional bool supports_vision = 7;
+  ModelEffort effort = 8;
+  // Raw service tier IDs advertised for this exact OpenAI Responses model, e.g. "priority".
+  repeated string service_tiers = 9;
+}
+
+// ModelCatalog lists available HTTP models. An empty catalog permits no models.
+message ModelCatalog {
+  repeated ModelSpec models = 1;
+}
+
+// ProviderCapabilities describes derived execution capabilities for a configured provider.
+message ProviderCapabilities {
+  reserved 3;
+  reserved "supports_native_compact";
+
+  ProviderTransport transport = 1;
+  bool supports_continuation = 2;
+  bool supports_store = 4;
+  bool supports_encrypted_reasoning = 5;
+  bool supports_developer_role = 6;
+}
+
+// LlmProvider represents a tenant-scoped LLM provider configuration returned by read RPCs.
+// Secret API keys are encrypted at rest and never returned over read APIs.
+message LlmProvider {
+  reserved 3, 4, 5, 6, 7, 17, 22;
+  reserved "vendor", "openai", "anthropic", "gemini", "deepseek", "generation", "gemini_generate_content";
+
+  string id = 1;
+  string display_name = 2;
+  oneof protocol_config {
+    ResponsesProviderConfig responses = 18;
+    DeepSeekResponsesProviderConfig deep_seek_responses = 23;
+    ChatCompletionsProviderConfig chat_completions = 19;
+    MessagesProviderConfig messages = 20;
+    GeminiInteractionsProviderConfig gemini_interactions = 21;
+    AcpProviderConfig acp = 13;
+  }
+  bool has_secret = 8;
+  string secret_hint = 9;
+  bool enabled = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  AuthMode auth_mode = 14;
+  repeated ModelSpec models = 15;
+  ProviderCapabilities capabilities = 16;
+  // True for HTTP providers with an authoritative catalog, even when models is empty.
+  bool has_model_catalog = 24;
+}

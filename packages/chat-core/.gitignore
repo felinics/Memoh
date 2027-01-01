@@ -1,0 +1,5 @@
+/target/
+/dist/
+/bindings/*.js
+/bindings/*.wasm
+/bindings/*.wasm.d.ts

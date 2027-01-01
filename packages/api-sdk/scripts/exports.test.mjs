@@ -592,6 +592,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
     "AccountService",
     "AgentChatService",
     "AgentObservationService",
+    "AgentPushService",
     "AgentScheduleService",
     "AgentStreamService",
     "AuthService",
@@ -615,6 +616,7 @@ test("customer barrel exposes only public/customer services and omits Admin/Inte
       "memoh.iam.v1.AccountService",
       "memoh.agentsession.v1.AgentChatService",
       "memoh.agentsession.v1.AgentObservationService",
+      "memoh.agentsession.v1.AgentPushService",
       "memoh.agentsession.v1.AgentScheduleService",
       "memoh.agentsession.v1.AgentStreamService",
       "memoh.iam.v1.AuthService",
@@ -1005,6 +1007,7 @@ test("./internal subpath exposes AuthzService and EventIngressService without cu
   assert.equal(internalSdk.EventScope.GLOBAL, 2);
 
   for (const forbidden of [
+    "AgentPushService",
     "AgentStreamService",
     "WorkspaceOperationsService",
     ...workspaceOperationSchemas,

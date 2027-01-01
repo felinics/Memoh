@@ -1,0 +1,4 @@
+module MemohCore {
+    header "MemohCore.h"
+    export *
+}

@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package memoh.agentsession.v1;
+
+import "memoh/common/v1/options.proto";
+
+option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1;agentsessionv1";
+
+message RegisterPushDeviceRequest {
+  // A random UUID for this installation, tenant and login. Reuse on renewal.
+  string binding_id = 1;
+  // One of apns, apns_sandbox, fcm, hms or honor.
+  string provider = 2;
+  // APNs device token in hex or opaque provider token. At most 4096 bytes,
+  // with no whitespace or control characters.
+  string token = 3;
+}
+
+message RegisterPushDeviceResponse {}
+
+message UnregisterPushDeviceRequest {
+  string binding_id = 1;
+}
+
+message UnregisterPushDeviceResponse {}
+
+// AgentPushService accepts customer sessions and IAM-verified device grants only.
+// Machine transport is needed for PATs. Each call verifies grant origin in IAM.
+service AgentPushService {
+  option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  rpc RegisterPushDevice(RegisterPushDeviceRequest) returns (RegisterPushDeviceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+      skip_session_renewal: true
+    };
+  }
+
+  rpc UnregisterPushDevice(UnregisterPushDeviceRequest) returns (UnregisterPushDeviceResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: true
+      permission: "agentsession:chat:use"
+      skip_session_renewal: true
+    };
+  }
+}
