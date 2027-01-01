@@ -190,10 +190,17 @@ function trimTrailingNewline(raw: string): string {
   return raw.slice(0, end)
 }
 
+/** `gap` marks a jump between two separate parts of the same file. */
+export type CodeLineKind = 'context' | 'add' | 'remove' | 'gap'
+
 export interface ChatCodeBlockProps {
   readonly code: string
   readonly language?: string
   readonly isStreaming?: boolean
+  /** Shows the code as a terminal command followed by this output. */
+  readonly output?: string
+  /** Shows the code as a diff. Each entry describes the line at the same index. */
+  readonly lineKinds?: readonly CodeLineKind[]
   readonly className?: string
 }
 
@@ -209,6 +216,8 @@ export function ChatCodeBlock({
   code,
   language = '',
   isStreaming = false,
+  output,
+  lineKinds,
   className,
 }: ChatCodeBlockProps) {
   const m = useMessages()
@@ -225,7 +234,11 @@ export function ChatCodeBlock({
     readonly html: string
   } | null>(null)
 
+  const isTerminal = output !== undefined
   const trimmedCode = trimTrailingNewline(code)
+  const copyText = (lineKinds
+    ? code.split('\n').filter((_, index) => lineKinds[index] === 'context' || lineKinds[index] === 'add').join('\n')
+    : trimmedCode) || output || ''
   const normalizedLang = language.trim().toLowerCase() || 'text'
   const themesKey = `${shikiThemeLight}\0${shikiThemeDark}`
   const cacheKey = `${normalizedLang}\0${themesKey}\0${trimmedCode}`
@@ -252,6 +265,7 @@ export function ChatCodeBlock({
     && trimmedCode.startsWith(rendered.code)
 
   const displayHtml = exactHtml ?? (canExtendRendered ? rendered.html : undefined)
+  const diffLines = lineKinds ? (displayHtml ?? escapeHtml(trimmedCode)).split('\n') : []
   const trailingPlainText = canExtendRendered ? trimmedCode.slice(rendered.code.length) : ''
 
   useEffect(() => {
@@ -336,7 +350,7 @@ export function ChatCodeBlock({
           title={copied ? m.common_copied() : m.common_copy()}
           className="pointer-events-auto grid size-6 shrink-0 place-items-center rounded-md bg-code/92 text-ink-3 outline-none select-none hover:bg-hover-layer hover:text-ink focus-visible:bg-hover-layer focus-visible:text-ink group-hover/code:backdrop-blur-xs focus-visible:backdrop-blur-xs"
           onClick={() => {
-            void copy(trimmedCode)
+            void copy(copyText)
           }}
         >
           {copied ? (
@@ -347,9 +361,21 @@ export function ChatCodeBlock({
         </button>
       </div>
 
-      <div className="scroll-thin overflow-x-auto overflow-y-hidden">
-        <pre className="memoh-code-pre pr-11">
-          {displayHtml !== undefined ? (
+      <div className={cn('scroll-thin', isTerminal ? 'terminal-scroll max-h-72 overflow-y-auto' : 'overflow-x-auto overflow-y-hidden')}>
+        <pre className={cn('memoh-code-pre pr-11', isTerminal && 'is-terminal', lineKinds && 'is-diff')}>
+          {isTerminal && !lineKinds && trimmedCode && <span className="text-ink-3 select-none">$ </span>}
+          {lineKinds ? (
+            <code>
+              {trimmedCode && lineKinds.map((kind, index) => (
+                <span
+                  key={index}
+                  className="memoh-diff-line"
+                  data-kind={kind}
+                  dangerouslySetInnerHTML={{ __html: diffLines[index] ?? '' }}
+                />
+              ))}
+            </code>
+          ) : displayHtml !== undefined ? (
             trailingPlainText ? (
               <code>
                 <span dangerouslySetInnerHTML={{ __html: displayHtml }} />
@@ -360,6 +386,11 @@ export function ChatCodeBlock({
             )
           ) : (
             <code>{trimmedCode}</code>
+          )}
+          {output && (
+            <span className={cn('text-cop-title', lineKinds && 'memoh-diff-output')}>
+              {trimmedCode && !lineKinds && '\n'}{output}
+            </span>
           )}
         </pre>
       </div>

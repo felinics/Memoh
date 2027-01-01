@@ -32,15 +32,12 @@ function parseToolValue(value: string): unknown {
   }
 }
 
-export function chatToolBlock(tool: ChatTool, id: number) {
-  const result = parseToolValue(tool.resultJson)
-  const block: ToolCallBlock & { isError: boolean } = {
-    type: 'tool', id, name: tool.name, toolName: tool.name,
-    tool_call_id: tool.instanceId, toolCallId: tool.instanceId,
-    input: parseToolValue(tool.argumentsJson), result, output: result,
-    running: !tool.resultJson, done: !!tool.resultJson, isError: tool.isError,
+function chatToolBlock(tool: ChatTool, id: number): ToolCallBlock {
+  return {
+    type: 'tool', id, toolCallId: tool.instanceId, name: tool.name, title: tool.title,
+    input: parseToolValue(tool.argumentsJson), result: parseToolValue(tool.resultJson),
+    done: !!tool.resultJson,
   }
-  return { block }
 }
 
 export function useChatImage(teamId: string, storageKey: string) {
@@ -192,7 +189,7 @@ export function useConversationTranscript(session: ChatSession, turn: ReturnType
         blocks.push({ id, type: 'notice', content: content.value })
         break
       case 'tool':
-        blocks.push(chatToolBlock(content.value, id).block)
+        blocks.push(chatToolBlock(content.value, id))
         break
       case 'failureNotice':
         blocks.push({ id, type: 'error', content: failureMessage(content.value, m) })

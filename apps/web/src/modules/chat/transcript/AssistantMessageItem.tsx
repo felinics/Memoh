@@ -3,11 +3,8 @@ import type {
   ContentBlock,
   ErrorBlock,
   NoticeBlock,
-  UIToolApproval,
-  UIUserInput,
-  WSUserInputAnswer,
 } from '@memohai/core/chat-engine'
-import { BellRing, Check, CircleAlert, Copy, Ellipsis } from 'lucide-react'
+import { Check, CircleAlert, Copy, Ellipsis } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import {
   Button,
@@ -20,7 +17,6 @@ import {
   prefersReducedMotion,
   useCopyFeedback,
 } from '@memohai/ui'
-import { isNotifyNotice } from './notify-notice'
 import { useMessages, type Messages } from '@/infra/i18n'
 import { formatErrorCorrelationText } from '@/shared/feedback/toast-error'
 import { lookupErrorMessage } from '@/shared/i18n/error-messages'
@@ -43,7 +39,6 @@ export interface ReportIssuePayload {
 }
 
 type GroupedAssistantItem =
-  | { readonly kind: 'notification'; readonly key: string }
   | {
       readonly kind: 'process'
       readonly key: string
@@ -84,12 +79,6 @@ function groupAssistantBlocks(blocks: readonly ContentBlock[]): GroupedAssistant
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index]
     if (!block || !isVisibleAssistantBlock(block)) continue
-
-    if (isNotifyNotice(block)) {
-      activeRun = null
-      result.push({ kind: 'notification', key: `notification-${block.id}-${index}` })
-      continue
-    }
 
     if (block.type === 'tool' || block.type === 'reasoning') {
       if (!activeRun) {
@@ -553,19 +542,9 @@ export interface AssistantMessageItemProps {
   readonly managedModel?: boolean
   readonly onOpenFile?: (path: string, source?: 'markdown') => void
   readonly onOpenBrowserPreview?: (address: string) => void
-  readonly onOpenSubSession?: (sessionId: string) => void
   readonly onSendPrompt?: (prompt: string) => void
   readonly onReportIssue?: (payload: ReportIssuePayload) => void
   readonly onOpenProviders?: () => void
-  readonly onRespondApproval?: (
-    approval: UIToolApproval,
-    decision: 'approve' | 'reject',
-    optionId?: string,
-  ) => void
-  readonly onRespondUserInput?: (
-    userInput: UIUserInput,
-    payload: { answers?: WSUserInputAnswer[]; canceled?: boolean },
-  ) => void
 }
 
 // Isolated via React.memo because ChatTranscriptScopedBody opts out of React Compiler (useVirtualizer).
@@ -579,12 +558,9 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   managedModel,
   onOpenFile,
   onOpenBrowserPreview,
-  onOpenSubSession,
   onSendPrompt,
   onReportIssue,
   onOpenProviders,
-  onRespondApproval,
-  onRespondUserInput,
 }: AssistantMessageItemProps) {
   const m = useMessages()
   const openMarkdownFile = useCallback((path: string) => onOpenFile?.(path, 'markdown'), [onOpenFile])
@@ -633,20 +609,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
         )}
 
         {grouped.map((item) => {
-          if (item.kind === 'notification') {
-            return (
-              <div
-                key={item.key}
-                data-slot="notify-notice"
-                className="flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-card-border px-3 py-2 text-[14px]"
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium text-ink-1">
-                  <BellRing size={16} aria-hidden="true" />
-                  {m.chat_notifyNotice_title()}
-                </span>
-              </div>
-            )
-          }
           if (item.kind === 'process') {
             return (
               <ToolCallGroup
@@ -654,10 +616,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 blocks={item.blocks}
                 messageId={message.id}
                 active={isTurnBusy && item.lastBlockIndex === lastVisibleIndex}
-                onOpenFile={onOpenFile}
-                onOpenSubSession={onOpenSubSession}
-                onRespondApproval={onRespondApproval}
-                onRespondUserInput={onRespondUserInput}
               />
             )
           }

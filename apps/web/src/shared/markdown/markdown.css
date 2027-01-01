@@ -307,6 +307,68 @@ html:lang(zh) .memoh-markdown .memoh-table-frame thead th {
   tab-size: 2;
 }
 
+.memoh-code-pre.is-terminal {
+  padding: 0.375rem 0.625rem;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memoh-code-pre.is-diff {
+  width: max-content;
+  min-width: 100%;
+  padding-inline: 0;
+  white-space: pre;
+}
+
+.memoh-diff-line {
+  display: block;
+  padding-right: 0.75rem;
+  border-left: 3px solid transparent;
+}
+
+.memoh-diff-line::before {
+  display: inline-block;
+  width: 1.5rem;
+  text-align: center;
+  content: "";
+}
+
+.memoh-diff-line[data-kind="add"] {
+  border-color: var(--status-ok);
+  background: color-mix(in srgb, var(--status-ok) 14%, transparent);
+}
+
+.memoh-diff-line[data-kind="add"]::before {
+  color: var(--status-ok);
+  content: "+";
+}
+
+.memoh-diff-line[data-kind="remove"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.memoh-diff-line[data-kind="remove"]::before {
+  color: var(--danger);
+  content: "-";
+}
+
+.memoh-diff-line[data-kind="gap"]::before {
+  color: var(--ink-3);
+  content: "⋯";
+}
+
+.memoh-diff-output {
+  display: block;
+  padding-inline: calc(1.5rem + 3px) 0.75rem;
+}
+
+/* The fade is as tall as the padding, so it only shows once content scrolls past an edge. */
+.terminal-scroll {
+  mask-image: linear-gradient(to bottom, transparent, black 0.375rem, black calc(100% - 0.375rem), transparent);
+}
+
 .memoh-code-pre code {
   background: transparent;
   padding: 0;

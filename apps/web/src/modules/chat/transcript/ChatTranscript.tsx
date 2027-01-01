@@ -3,7 +3,6 @@ import { Button, ScrollArea, cn, touchFeedback, type MenuAction } from '@memohai
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, CircleAlert } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { defaultFsBeaconBus } from '@/data'
 import type { HistoryTarget } from '@/data/chat/chatTurn'
 import type { useConversationTranscript } from '@/data/chat/transcript'
 import { useMessages } from '@/infra/i18n'
@@ -152,26 +151,6 @@ function ChatTranscriptScopedBody({
   const isInitialLoading = !messages.length && history.isLoading
   const isInitialError = !messages.length && history.isError
   const latestAssistantIndex = messages.findLastIndex(message => message.role === 'assistant')
-
-  // Streaming deltas must not re-notify the workspace of completed tool calls.
-  const observedToolIdsRef = useRef(new Set<string>())
-  useEffect(() => {
-    const seen = observedToolIdsRef.current
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const msg = messages[i]
-      if (!msg || msg.role !== 'assistant') continue
-      let anyNewInMsg = false
-      for (const block of msg.messages) {
-        if (block.type !== 'tool' || !block.done) continue
-        const key = `${botId}:${block.toolCallId || block.id}`
-        if (seen.has(key)) continue
-        seen.add(key)
-        anyNewInMsg = true
-        defaultFsBeaconBus.observeCompletedToolCall(botId, block)
-      }
-      if (!anyNewInMsg && !msg.streaming) break
-    }
-  }, [messages, botId])
 
   const viewportRef = useRef<HTMLDivElement>(null)
   const listContainerRef = useRef<HTMLDivElement>(null)

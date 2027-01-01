@@ -6,9 +6,6 @@ import type {
   UIReasoningMessage,
   UIReplyRef,
   UITextMessage,
-  UIToolApproval,
-  UIToolMessage,
-  UIUserInput,
 } from './protocol-types'
 
 export const BOT_AGENT_RUNTIME_ACP = 'acp'
@@ -56,14 +53,15 @@ export type AttachmentItem = UIAttachment
 export type ErrorBlock = UIErrorMessage
 export type NoticeBlock = UINoticeMessage
 
-export interface ToolCallBlock extends UIToolMessage {
+export interface ToolCallBlock {
+  type: 'tool'
+  id: number
   toolCallId: string
-  toolName: string
-  result: unknown | null
+  name: string
+  title: string
+  input: unknown
+  result: unknown
   done: boolean
-  approval?: UIToolApproval
-  userInput?: UIUserInput
-  backgroundTask?: BackgroundTask
 }
 
 export type ContentBlock =

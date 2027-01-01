@@ -1,4 +1,4 @@
-export { ChatCodeBlock, type ChatCodeBlockProps } from './ChatCodeBlock'
+export { ChatCodeBlock, type ChatCodeBlockProps, type CodeLineKind } from './ChatCodeBlock'
 export { isFenceClose, parseFenceOpen, type OpenFence } from './fence'
 export { MarkdownBody, type MarkdownBodyProps } from './MarkdownBody'
 export { preprocessMarkdownMath } from './math-preprocess'

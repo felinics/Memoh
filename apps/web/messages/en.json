@@ -30,13 +30,11 @@
   "common_loadFailed": "Failed to load",
   "common_saveFailed": "Failed to save",
   "common_networkError": "Network connection failed. Check your connection and try again.",
-  "common_details": "Details",
   "common_pin": "Pin",
   "common_unpin": "Unpin",
   "common_deleteSuccess": "Deleted successfully",
   "common_deleteFailed": "Failed to delete",
   "common_noData": "No data",
-  "common_actionRequired": "Action required",
   "common_preview": "Preview",
   "common_copyErrorId": "Copy error ID",
   "common_traceId": "Trace ID",
@@ -364,53 +362,8 @@
   "chat_process_thought": "Thought",
   "chat_process_thoughtBriefly": "Thought for a moment",
   "chat_process_thoughtSeconds": "Thought for {seconds}s",
-  "chat_process_phase_browse_ing": "Exploring",
-  "chat_process_phase_browse_done": "Explored",
-  "chat_process_phase_edit_ing": "Editing",
-  "chat_process_phase_edit_done": "Edited",
   "chat_process_phase_run_ing": "Running",
-  "chat_process_phase_run_done": "Ran",
-  "chat_process_phase_message_ing": "Messaging",
-  "chat_process_phase_message_done": "Sent",
-  "chat_process_phase_schedule_ing": "Scheduling",
-  "chat_process_phase_schedule_done": "Scheduled",
-  "chat_process_phase_media_ing": "Generating",
-  "chat_process_phase_media_done": "Generated",
-  "chat_process_phase_agent_ing": "Delegating",
-  "chat_process_phase_agent_done": "Delegated",
-  "chat_process_phase_other_ing": "Working",
-  "chat_process_phase_other_done": "Worked",
-  "chat_process_frag_fileOperations": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "{count} file operation",
-        "countPlural=*": "{count} file operations"
-      }
-    }
-  ],
-  "chat_process_frag_searches": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "{count} search",
-        "countPlural=*": "{count} searches"
-      }
-    }
-  ],
-  "chat_process_frag_commands": [
+  "chat_process_commands": [
     {
       "declarations": [
         "input count",
@@ -425,7 +378,7 @@
       }
     }
   ],
-  "chat_process_frag_messages": [
+  "chat_process_files": [
     {
       "declarations": [
         "input count",
@@ -435,57 +388,12 @@
         "countPlural"
       ],
       "match": {
-        "countPlural=one": "{count} message",
-        "countPlural=*": "{count} messages"
+        "countPlural=one": "{count} file changed",
+        "countPlural=*": "{count} files changed"
       }
     }
   ],
-  "chat_process_frag_schedules": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "{count} schedule",
-        "countPlural=*": "{count} schedules"
-      }
-    }
-  ],
-  "chat_process_frag_media": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "{count} media file",
-        "countPlural=*": "{count} media files"
-      }
-    }
-  ],
-  "chat_process_frag_agents": [
-    {
-      "declarations": [
-        "input count",
-        "local countPlural = count: plural"
-      ],
-      "selectors": [
-        "countPlural"
-      ],
-      "match": {
-        "countPlural=one": "{count} agent",
-        "countPlural=*": "{count} agents"
-      }
-    }
-  ],
-  "chat_process_frag_steps": [
+  "chat_process_steps": [
     {
       "declarations": [
         "input count",
@@ -547,186 +455,17 @@
   "chat_forwardedFrom": "Forwarded from {sender}",
   "chat_replyPhoto": "Photo",
   "chat_unknownMessage": "message",
-  "chat_approval_permissionRequest": "Permission request",
-  "chat_approval_confirmReject": "Reject",
-  "chat_approval_agentOption": "Agent option",
-  "chat_approval_option_allowOnce": "Allow once",
-  "chat_approval_option_allowAlways": "Allow beyond this request",
-  "chat_approval_option_rejectOnce": "Reject once",
-  "chat_approval_option_rejectAlways": "Always reject",
   "chat_panelLoad_reloadPage": "Reload page",
   "chat_panelLoad_saveBeforeReload": "Save your files, copy unsent text and send or remove attachments before reloading.",
   "chat_answers_skipped": "Skipped",
   "chat_answers_cancelled": "Cancelled",
   "chat_answers_unanswered": "No answer",
-  "chat_tools_read": "Read",
-  "chat_tools_read_image": "View image",
-  "chat_tools_read_document": "Read document",
-  "chat_tools_read_range": "Read lines {from}–{to}",
-  "chat_tools_read_from": "Read from line {from}",
-  "chat_tools_write": "Write",
-  "chat_tools_edit": "Edit",
-  "chat_tools_apply_patch": "Patch",
-  "chat_tools_list": "List files in",
-  "chat_tools_list_execution_locations": "Check available computers",
-  "chat_tools_exec": "Run",
-  "chat_tools_exec_background": "Run in background",
-  "chat_tools_exec_left_running": "Left running in the background",
-  "chat_tools_bg_status": "Background",
-  "chat_tools_list_background": "List background tasks",
-  "chat_tools_get_background_status": "Background status",
-  "chat_tools_kill_background": "Kill background task",
-  "chat_tools_web_search": "Search the web",
-  "chat_tools_web_fetch": "Fetch",
-  "chat_tools_web_fetch_as": "Fetch as {format}",
-  "chat_tools_search_memory": "Search memory",
-  "chat_tools_ask_user": "Ask user",
-  "chat_tools_ask_user_choice": "Ask user to choose",
-  "chat_tools_send": "Send message",
-  "chat_tools_send_reply": "Reply",
-  "chat_tools_send_attachments": "Send with attachments",
-  "chat_tools_react": "React",
-  "chat_tools_react_remove": "Remove reaction",
-  "chat_tools_get_contacts": "List contacts",
-  "chat_tools_list_sessions": "List sessions",
-  "chat_tools_list_sessions_chat": "List chat sessions",
-  "chat_tools_list_sessions_schedule": "List scheduled sessions",
-  "chat_tools_get_messages": "Read session messages",
-  "chat_tools_get_messages_one": "Resolve message",
-  "chat_tools_search_messages": "Search history",
-  "chat_tools_search_messages_user": "Search user messages",
-  "chat_tools_search_messages_assistant": "Search assistant messages",
-  "chat_tools_list_schedule": "List schedules",
-  "chat_tools_get_schedule": "Get schedule",
-  "chat_tools_create_schedule": "Create schedule",
-  "chat_tools_update_schedule": "Update schedule",
-  "chat_tools_update_schedule_enable": "Enable schedule",
-  "chat_tools_update_schedule_disable": "Disable schedule",
-  "chat_tools_update_schedule_execution": "Replace schedule execution",
-  "chat_tools_delete_schedule": "Delete schedule",
-  "chat_tools_notify_user": "Notified you",
-  "chat_tools_speak": "Speak",
-  "chat_tools_transcribe_audio": "Transcribe",
-  "chat_tools_generate_image": "Generate image",
-  "chat_tools_generate_video": "Generate video",
-  "chat_tools_spawn_agent": "Spawn agent",
-  "chat_tools_spawn_agent_fork": "Fork agent",
-  "chat_tools_spawn_agent_background": "Spawn agent in background",
-  "chat_tools_spawn_agent_fork_background": "Fork agent in background",
-  "chat_tools_send_message": "Message agent",
-  "chat_tools_send_message_background": "Message agent in background",
-  "chat_tools_wait": "Wait",
-  "chat_tools_wait_until": "Wait for task",
-  "chat_tools_list_agents": "List agents",
-  "chat_tools_use_skill": "Use skill",
-  "chat_tools_list_skills": "List skills",
-  "chat_tools_tool_describe": "Load tools",
-  "chat_tools_get_generative_ui_guide": "Load UI guide",
-  "chat_tools_list_models": "List models",
-  "chat_tools_list_workdirs": "List folders",
-  "chat_tools_list_acp_agents": "List ACP agents",
-  "chat_tools_list_acp_agents_one": "Inspect ACP agent",
-  "chat_tools_mcp_manage": "Manage MCP connection",
-  "chat_tools_mcp_manage_list": "List MCP connections",
-  "chat_tools_mcp_manage_get": "Inspect MCP connection",
-  "chat_tools_mcp_manage_create": "Create MCP connection",
-  "chat_tools_mcp_manage_update": "Update MCP connection",
-  "chat_tools_mcp_manage_delete": "Delete MCP connection",
-  "chat_tools_mcp_manage_probe": "Test MCP connection",
-  "chat_tools_mcp_manage_authorize": "Authorize MCP connection",
-  "chat_tools_app_search": "Search Apps",
-  "chat_tools_app_search_categories": "List App categories",
-  "chat_tools_app_search_get": "Inspect App",
-  "chat_tools_app_manage": "Manage App",
-  "chat_tools_app_manage_list": "List Apps",
-  "chat_tools_app_manage_refresh": "Refresh App status",
-  "chat_tools_app_manage_check_updates": "Check App updates",
-  "chat_tools_app_manage_install": "Install App",
-  "chat_tools_app_manage_update": "Update App",
-  "chat_tools_app_manage_resume": "Resume App installation",
-  "chat_tools_app_manage_uninstall": "Uninstall App",
-  "chat_tools_app_manage_authorize": "Authorize App connector",
-  "chat_tools_browser_action": "Browser {action}",
-  "chat_tools_browser_observe": "Inspect browser {action}",
-  "chat_tools_computer_observe": "Inspect desktop {action}",
-  "chat_tools_computer_action": "Desktop {action}",
-  "chat_tools_browser_remote_session": "Browser session {action}",
-  "chat_tools_browserAction_navigate": "Open web page",
-  "chat_tools_browserAction_click": "Click",
-  "chat_tools_browserAction_double_click": "Double click",
-  "chat_tools_browserAction_focus": "Focus",
-  "chat_tools_browserAction_type": "Type",
-  "chat_tools_browserAction_fill": "Fill",
-  "chat_tools_browserAction_press": "Press key",
-  "chat_tools_browserAction_hover": "Hover",
   "chat_tools_browserAction_select": "Select option",
-  "chat_tools_browserAction_check": "Check",
-  "chat_tools_browserAction_uncheck": "Uncheck",
-  "chat_tools_browserAction_scroll": "Scroll",
-  "chat_tools_browserAction_scroll_into_view": "Scroll into view",
-  "chat_tools_browserAction_scroll_up": "Scroll up",
-  "chat_tools_browserAction_scroll_down": "Scroll down",
-  "chat_tools_browserAction_scroll_left": "Scroll left",
-  "chat_tools_browserAction_scroll_right": "Scroll right",
-  "chat_tools_browserAction_keydown": "Hold key",
-  "chat_tools_browserAction_keyup": "Release key",
-  "chat_tools_browserAction_drag": "Drag",
-  "chat_tools_browserAction_upload": "Upload files to page",
-  "chat_tools_browserAction_wait": "Wait in browser",
-  "chat_tools_browserAction_go_back": "Go to previous page",
-  "chat_tools_browserAction_go_forward": "Go to next page",
-  "chat_tools_browserAction_reload": "Reload current page",
-  "chat_tools_browserAction_tab_new": "Open browser tab",
-  "chat_tools_browserAction_tab_select": "Switch browser tab",
-  "chat_tools_browserAction_tab_close": "Close browser tab",
-  "chat_tools_browserObserve_snapshot": "Inspect page structure",
-  "chat_tools_browserObserve_get_content": "Read page content",
-  "chat_tools_browserObserve_screenshot_annotate": "Capture annotated page screenshot",
-  "chat_tools_browserObserve_screenshot": "Capture page screenshot",
-  "chat_tools_browserObserve_get_html": "Read page HTML",
-  "chat_tools_browserObserve_evaluate": "Run script in browser",
-  "chat_tools_browserObserve_get_url": "Read current page URL",
-  "chat_tools_browserObserve_get_title": "Read current page title",
-  "chat_tools_browserObserve_pdf": "Export page as PDF",
-  "chat_tools_browserObserve_tab_list": "List browser tabs",
-  "chat_tools_computerObserve_snapshot": "Desktop snapshot",
-  "chat_tools_computerObserve_screenshot": "Desktop screenshot",
-  "chat_tools_computerAction_click": "Click",
-  "chat_tools_computerAction_double_click": "Double click",
-  "chat_tools_computerAction_type": "Type",
-  "chat_tools_computerAction_fill": "Fill",
-  "chat_tools_computerAction_key": "Press key",
-  "chat_tools_computerAction_scroll": "Scroll",
-  "chat_tools_computerAction_scroll_up": "Scroll up",
-  "chat_tools_computerAction_scroll_down": "Scroll down",
-  "chat_tools_computerAction_scroll_left": "Scroll left",
-  "chat_tools_computerAction_scroll_right": "Scroll right",
-  "chat_tools_computerAction_click_right": "Right click",
-  "chat_tools_computerAction_click_middle": "Middle click",
-  "chat_tools_computerAction_drag": "Drag",
-  "chat_tools_computerAction_wait": "Wait on computer",
-  "chat_tools_computerAction_mouse_move": "Move pointer",
-  "chat_tools_computerAction_pointer": "Pointer",
-  "chat_tools_remoteSession_create": "Open session",
-  "chat_tools_remoteSession_close": "Close session",
-  "chat_tools_remoteSession_status": "Session status",
-  "chat_tools_permission": "Permission request",
-  "chat_tools_generic": "Tool",
-  "chat_tools_exitCode": "exit {code}",
-  "chat_tools_pendingUserInput": "waiting for input",
-  "chat_tools_userInputSubmitted": "answered",
-  "chat_tools_userInputFailed": "failed",
-  "chat_tools_userInputExpired": "expired",
   "chat_tools_userInputPlaceholder": "Answer",
   "chat_tools_userInputCustomOption": "Other",
   "chat_tools_submitUserInput": "Submit",
-  "chat_tools_cancelUserInput": "Cancel",
   "chat_tools_detail_input": "Input",
-  "chat_tools_detail_leftRunning": "Still running in the background when this turn ended (process {pid})",
-  "chat_tools_detail_leftRunningUnknownProcess": "Still running in the background when this turn ended",
-  "chat_tools_detail_contentTruncated": "Preview truncated. Full write size: {bytes} bytes.",
   "chat_tools_detail_attachments": "Attachments",
-  "chat_tools_detail_refCount": "{count} interactive elements",
   "chat_modelOverride": "Model",
   "chat_modelDefault": "Default",
   "chat_reasoningOn": "On",
@@ -766,7 +505,6 @@
   "chat_slash_modelDescription": "Switch model (current: {model})",
   "chat_slash_noResults": "No matching slash actions",
   "chat_mobileNav_title": "Navigation",
-  "chat_tabs_browser": "Browser",
   "chat_unsaved_files": "You have unsaved files. If you continue, those changes will be lost.",
   "chat_unsaved_switchTeam": "Switch team?",
   "chat_unsaved_dontSave": "Don't save",
@@ -786,7 +524,6 @@
   "chat_goal_sentAsGoal": "Sent as goal",
   "chat_activityTabTerminal": "Terminal",
   "chat_loadOlderFailed": "Failed to load earlier messages",
-  "chat_notifyNotice_title": "Notified you",
   "chat_errorActions_copy": "Copy",
   "chat_errorActions_copied": "Copied",
   "chat_errorActions_feedback": "Report issue",
@@ -1139,9 +876,6 @@
   "v15_terminal_reconnect": "Reconnect",
   "about_serverUrl": "Server URL",
   "inviteAccept_checkAccess": "Refresh status",
-  "chat_tools_create_memory": "Save memory",
-  "chat_tools_update_memory": "Update memory",
-  "chat_tools_delete_memory": "Delete memory",
   "auth_legalDocTypes_terms_of_service": "Terms of Service",
   "auth_legalDocTypes_acceptable_use_policy": "Acceptable Use Policy",
   "auth_legalDocTypes_privacy_policy": "Privacy Policy",
