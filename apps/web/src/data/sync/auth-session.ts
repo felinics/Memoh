@@ -77,13 +77,6 @@ const PENDING_AUTH_FLOW_STORAGE_KEYS: ReadonlySet<string> = new Set([
   RETURN_TO_STORAGE_KEY,
 ])
 
-const PRESERVED_ON_UNAUTHORIZED_STORAGE_KEYS: ReadonlySet<string> = new Set([
-  'chat-draft-intent',
-  'workspace-layout',
-  'pinned-bot-ids',
-  'bot-order',
-])
-
 export interface QueryCachePersistenceHooks {
   cancelPendingSave: () => void
   removeFromDisk: () => void
@@ -159,10 +152,6 @@ export async function invalidateAccessSessionCache(
   }
 }
 
-// Keep `memoh:v15:prefs:*` keys intact across 401/logout because every key is already
-// strictly scoped by `(edition, userId, teamId)`; wiping them on session expiry destroyed
-// bot groups, pinned sessions, and appearance settings and forced re-migration of stale 1.0 values.
-
 export function registerTeamSwitchHook(id: string, fn: TeamSwitchHook): () => void {
   teamSwitchHooks.set(id, fn)
   return () => {
@@ -190,6 +179,9 @@ export function clearPersistedQueryCache(): void {
   safeLocalRemove(LEGACY_QUERY_CACHE_STORAGE_KEY)
 }
 
+// `memoh:v15:prefs:*` keys are deliberately absent from the wipe list: each is
+// strictly scoped by (edition, userId, teamId), so session expiry must not cost
+// bot groups, pinned sessions, or appearance settings.
 export function clearPersistedUserScopedState(reason?: AuthSessionClearReason): void {
   const preservePendingAuthFlow = reason === 'login' || reason === 'unauthorized'
   editionRuntime.clearUserStorage?.(preservePendingAuthFlow)
@@ -198,11 +190,7 @@ export function clearPersistedUserScopedState(reason?: AuthSessionClearReason): 
     if (preservePendingAuthFlow && PENDING_AUTH_FLOW_STORAGE_KEYS.has(key)) {
       continue
     }
-    if (preserveUserDraftsAndPrefs && PRESERVED_ON_UNAUTHORIZED_STORAGE_KEYS.has(key)) {
-      continue
-    }
     // The composer only reads this tab's account- and team-scoped entries.
-    // Keep the 1.0 seed until sign-in, and purge both stores on sign-out.
     if (preservePendingAuthFlow && key === 'chat-input-drafts') {
       if (reason === 'login') safeLocalRemove(key)
       continue
@@ -406,7 +394,6 @@ export function isUnauthorizedRedirectExempt(pathname: unknown): boolean {
     || normalized === '/signup/complete'
     || normalized === '/settings/email-change'
     || normalized === '/invite'
-    || normalized === '/invite/accept'
   )
 }
 

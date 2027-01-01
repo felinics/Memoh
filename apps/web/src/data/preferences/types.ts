@@ -24,7 +24,6 @@ export interface WorkspacePreferencesV1 {
   readonly version: 1
   readonly botGroups: {
     readonly groups: readonly BotGroup[]
-    readonly looseBotOrder: readonly string[]
   }
   readonly sessions: {
     readonly pinned: readonly PinnedSessionRef[]

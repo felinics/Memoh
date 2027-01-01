@@ -26,10 +26,6 @@ import { useCurrentUserQuery } from '../account/auth.queries'
 import { registerSessionResetHook } from '../sync/auth-session'
 import { getCurrentTeamId, useCurrentTeamId } from '@/data/v2'
 import {
-  migrateV10UserPreferences,
-  migrateV10WorkspacePreferences,
-} from '../upgrade/v10-to-v15/preferences'
-import {
   DEFAULT_USER_PREFERENCES,
   DEFAULT_WORKSPACE_PREFERENCES,
   buildUserPrefsKey,
@@ -92,7 +88,6 @@ function getWorkspaceStoreBinding(
       userId: scope.userId,
       teamId: scope.teamId,
     }
-    migrateV10WorkspacePreferences(stableScope, repo)
     binding = {
       subscribe: (listener) => repo.subscribeWorkspacePreferences(stableScope, listener),
       getSnapshot: () => repo.getWorkspacePreferences(stableScope),
@@ -118,7 +113,6 @@ function getUserStoreBinding(
       edition: scope.edition,
       userId: scope.userId,
     }
-    migrateV10UserPreferences(stableScope, repo)
     binding = {
       subscribe: (listener) => repo.subscribeUserPreferences(stableScope, listener),
       getSnapshot: () => repo.getUserPreferences(stableScope),
@@ -148,9 +142,7 @@ export function resolveCurrentPreferencesScope(
   const userId = overrides.userId?.trim() || lastKnownUserId || 'local'
   const rawTeamId = overrides.teamId !== undefined ? overrides.teamId : getCurrentTeamId()
   const teamId = rawTeamId.trim() || 'default'
-  const scope: PreferencesScope = { edition, userId, teamId }
-  migrateV10UserPreferences(scope, getPreferencesRepository())
-  return scope
+  return { edition, userId, teamId }
 }
 
 export function usePreferencesScope(overrides: Partial<PreferencesScope> = {}): PreferencesScope {

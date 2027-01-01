@@ -75,7 +75,6 @@ export const ossEdition: Edition = {
       component: OssSetupRoute,
     },
   ],
-  legacyRedirects: [],
   accessPolicy: ossAccessPolicy,
   authProvider: {
     id: 'oss-local-auth',

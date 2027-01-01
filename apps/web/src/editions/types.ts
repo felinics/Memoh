@@ -31,17 +31,6 @@ export interface EditionAuthProvider {
   loginPath: string
 }
 
-export interface LegacyRedirectLocation {
-  pathname: string
-  search: string
-  hash: string
-}
-
-export interface LegacyRedirectRule {
-  id: string
-  match: (location: LegacyRedirectLocation) => string | null
-}
-
 export interface AccessTeamSummary {
   team_id: string
   role?: string
@@ -82,7 +71,7 @@ export interface Edition {
   readonly displayName: string
   readonly runtime?: EditionRuntime
   readonly routes: readonly EditionRouteDefinition[]
-  readonly legacyRedirects: readonly LegacyRedirectRule[]
+  readonly isHomeEntry?: (pathname: string) => boolean
   readonly accessPolicy: AccessPolicy
   readonly authProvider: EditionAuthProvider
   readonly targetManifest: TargetManifest

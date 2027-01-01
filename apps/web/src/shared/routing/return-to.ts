@@ -86,7 +86,7 @@ export function consumeSignInReturnTo(queryReturnTo: unknown): string {
   const url = new URL(target, 'https://memoh.invalid')
   const path = normalizeRoutePath(url.pathname)
   // The invitation verifies its own binding after sign-in.
-  if (path === '/invite' || path === '/invite/accept') return target
+  if (path === '/invite') return target
   clearProviderReturn()
   return '/'
 }

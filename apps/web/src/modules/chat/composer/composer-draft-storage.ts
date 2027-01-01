@@ -5,7 +5,6 @@ import {
 
 export type ComposerDraftMap = Record<string, string>
 export const DRAFTS_STORAGE_KEY = 'chat-input-drafts'
-// 1.0 still owns the localStorage entry named chat-input-drafts for rollback.
 const BACKUP_PREFIX = 'memoh:v15:composer:'
 // The last successfully backed-up value lets us clear our own copy even
 // after a quota error, without removing another tab's newer edit.

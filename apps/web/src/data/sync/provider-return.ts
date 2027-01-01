@@ -15,7 +15,7 @@ export function isProviderReturn(value: string) {
 }
 
 export function isProviderLink(path: string) {
-  return path === '/connect/provider' || path === '/providers/connect'
+  return path === '/connect/provider'
 }
 
 export function captureProviderReturn(path: string, hash: string) {

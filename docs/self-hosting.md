@@ -505,7 +505,7 @@ Do not select a filesystem root, the client installation directory, or a private
 File root isolation does not sandbox shell commands; commands run as your OS account.
 On Linux, use a project path without spaces or systemd expansion characters.
 
-Manage workspaces in `/settings/workspaces`. Older `/workspace` links redirect before load and preserve a valid `team_id`.
+Manage workspaces in `/settings/workspaces`.
 Leaving a workspace detail view disconnects and clears the screen without stopping the process.
 Reopen it later from execution history by `execution_id`.
 

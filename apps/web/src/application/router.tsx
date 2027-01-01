@@ -63,7 +63,7 @@ import { toastApiError } from '@/shared/feedback/toast-error'
 import { matchesRoutePattern } from '@/shared/routing/route-pattern'
 import { normalizeLocationHash, normalizeRoutePath } from '@/shared/routing/return-to'
 import { evaluateAccessGate } from './routing/access-gate'
-import { resolveLegacyRedirect } from './routing/legacy-redirects'
+import { resolveEntryRedirect } from './routing/entry-redirects'
 import { TargetOrchestrator } from './targets'
 import { WorkspaceAccess } from './WorkspaceAccess'
 
@@ -274,7 +274,6 @@ const ALWAYS_RECHECK_PREFIXES = [
   '/invite',
   '/setup',
   '/connect/provider',
-  '/connect-provider',
 ] as const
 
 function isAlwaysRecheckPath(pathname: string): boolean {
@@ -480,20 +479,17 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
 
   const rootRoute = createRootRouteWithContext<{ readonly edition: Edition }>()({
     beforeLoad: ({ location, abortController }) => {
-      const legacy = resolveLegacyRedirect(
+      const entry = resolveEntryRedirect(
         {
           pathname: location.pathname,
           search: location.searchStr,
           hash: normalizeLocationHash(location.hash),
         },
-        edition.legacyRedirects,
+        edition.isHomeEntry,
       )
-      if (legacy) {
+      if (entry) {
         clearAllowedRouteCache()
-        throw redirect({
-          href: legacy.to,
-          replace: true,
-        })
+        throw redirect(entry)
       }
 
       if (!enableAccessGate) return
@@ -608,7 +604,7 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
     }),
   )
 
-  const legacySplatRoute = createRoute({
+  const notFoundRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '$',
     component: RouteNotFound,
@@ -626,7 +622,7 @@ export function createAppRouter(options: CreateAppRouterOptions = {}) {
     emailChangeRoute,
     connectProviderRoute,
     ...editionRoutes,
-    legacySplatRoute,
+    notFoundRoute,
   ])
 
   return createRouter({

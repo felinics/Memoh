@@ -11,11 +11,10 @@ import {
   useTargetAvailability,
   useUiTarget,
 } from '@memohai/ui'
-import { useRouterState } from '@tanstack/react-router'
 import { ChevronRight, Keyboard, Monitor, Moon, SlidersHorizontal, Sun, X } from 'lucide-react'
 import { useState, type KeyboardEvent } from 'react'
 import { useMessages } from '@/infra/i18n'
-import { isAppearanceAdvancedTarget, parseSettingsHash } from '@/shared/routing'
+import { isAppearanceAdvancedTarget } from '@/shared/routing'
 import { useTargetOrchestrator } from '@/shared/targets'
 import { useAppearance } from './useAppearance'
 import { AppearanceAdvancedDialog } from './AppearanceAdvancedDialog'
@@ -46,25 +45,18 @@ function DesktopAppearanceActions() {
   const m = useMessages()
   const targetOrchestrator = useTargetOrchestrator()
   const activeTarget = targetOrchestrator?.activeTarget ?? null
-  const locationHash = useRouterState({ select: (state) => state.location.hash })
-  const locationSearch = useRouterState({ select: (state) => state.location.searchStr })
-  const hashRequestsShortcuts = parseSettingsHash(locationHash, locationSearch)?.section === 'keyboard'
   const targetRequestsShortcuts =
-    hashRequestsShortcuts
-    || activeTarget === 'settings.general.chat-shortcuts'
+    activeTarget === 'settings.general.chat-shortcuts'
     || activeTarget === 'settings.general.send-key'
     || Boolean(activeTarget?.startsWith('settings.general.chat-shortcuts.'))
 
-  const [shortcutsOpen, setShortcutsOpen] = useState(() => targetRequestsShortcuts)
-  const [prevShortcutsSignal, setPrevShortcutsSignal] = useState<string>(
-    () => `${activeTarget ?? ''}|${hashRequestsShortcuts ? '1' : '0'}`,
-  )
+  const [shortcutsOpen, setShortcutsOpen] = useState(targetRequestsShortcuts)
+  const [previousTarget, setPreviousTarget] = useState(activeTarget)
   const targetRequestsAdvanced = isAppearanceAdvancedTarget(activeTarget)
   const [advancedOpen, setAdvancedOpen] = useState(targetRequestsAdvanced)
 
-  const shortcutsSignal = `${activeTarget ?? ''}|${hashRequestsShortcuts ? '1' : '0'}`
-  if (shortcutsSignal !== prevShortcutsSignal) {
-    setPrevShortcutsSignal(shortcutsSignal)
+  if (activeTarget !== previousTarget) {
+    setPreviousTarget(activeTarget)
     if (targetRequestsAdvanced) setAdvancedOpen(true)
     if (targetRequestsShortcuts) {
       setShortcutsOpen(true)

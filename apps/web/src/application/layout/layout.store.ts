@@ -13,7 +13,6 @@ import {
 import { PUSH_DRAWER_DEFAULTS } from '@memohai/ui'
 import { create } from 'zustand'
 import { getCurrentTeamId, registerSessionResetHook, registerTeamSwitchHook } from '@/data'
-import { migrateV10SidebarWidth } from '@/data/upgrade/v10-to-v15/preferences'
 import { renameFileTab, retainFileEditor } from '@/embeds/file-preview/file-edit'
 import {
   readTabScopedJson,
@@ -390,7 +389,6 @@ export type LayoutStore = LayoutState & LayoutActions
 const initialPanelState = loadStoredPanelState()
 
 function loadInitialSidebarWidth(): number {
-  migrateV10SidebarWidth(LAYOUT_SIDEBAR_WIDTH_STORAGE_KEY, LEFT_DRAWER.minWidth, LEFT_DRAWER.maxWidth)
   if (safeLocalGet(LAYOUT_SIDEBAR_WIDTH_STORAGE_KEY) === String(LEFT_DRAWER.compactWidth)) {
     return LEFT_DRAWER.compactWidth
   }

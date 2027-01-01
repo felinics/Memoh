@@ -33,10 +33,9 @@ export function useWorkspaceSessionKey(): string {
 const INTERRUPTED_WORKSPACE = 'memoh:v15:interrupted-workspace'
 let activeWorkspace = ''
 
-export function rememberWorkspace(teamId: string, userId?: string) {
+export function rememberWorkspace(teamId: string) {
   if (!teamId || !getBrowserHost().getRuntimeConfig().requiresTeamScope) return
-  if (userId && activeWorkspace) return
-  const scope = userId ? workspaceSessionKey(userId, teamId) : currentWorkspaceSessionKey(teamId)
+  const scope = currentWorkspaceSessionKey(teamId)
   if (scope) activeWorkspace = scope
 }
 

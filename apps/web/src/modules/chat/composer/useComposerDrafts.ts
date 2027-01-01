@@ -1,9 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react'
 import {
-  claimV10Draft,
   registerSessionResetHook,
   resolveCurrentPreferencesScope,
-  usePendingV10Draft,
   type PreferencesScope,
 } from '@/data'
 import type { ChatDraft } from '@/data/chat/chatTurn'
@@ -418,21 +416,6 @@ export function useComposerDrafts(
   useLayoutEffect(() => {
     if (pendingMain) moveDraft(pendingMain, key)
   }, [pendingMain, key])
-  const pendingV10 = usePendingV10Draft(
-    // The main session may still be loading. Only a new chat owns an unbound draft.
-    hasScope && (!main || sessionId?.trim()) ? botId : '',
-    sessionId?.trim() || null,
-    { scope },
-  )
-  useLayoutEffect(() => {
-    if (!hasScope || !pendingV10) return
-    claimV10Draft(pendingV10, scope?.teamId, () => {
-      // Existing 1.5 content supersedes the old draft, even after a later clear.
-      if (hasContent(readContent(key))) return true
-      writeText(key, pendingV10.text)
-      return readDraftText(key) === pendingV10.text
-    })
-  }, [hasScope, key, pendingV10, scope?.teamId])
   const { saved } = useDraftParts(key)
   const draft = useSyncExternalStore(
     subscribeDrafts,

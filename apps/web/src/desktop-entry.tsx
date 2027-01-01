@@ -25,7 +25,7 @@ import {
   useLayoutStore,
 } from '@/application/layout'
 import { createAppRouter, refreshAccessSession, type CreateAppRouterOptions } from '@/application/router'
-import { resolveLegacyRedirect } from '@/application/routing/legacy-redirects'
+import { resolveEntryRedirect } from '@/application/routing/entry-redirects'
 import { getAppShortcutsController } from '@/application/shortcuts'
 import {
   appQueryClient,
@@ -36,13 +36,11 @@ import {
   notifyAuthSessionCleared,
   onAuthSessionCleared,
   setupApiClient,
-  stageV10Upgrade,
   subscribeCurrentTeamId,
   toBotSummaries,
   type BotsListResult,
 } from '@/data'
 import { activeEdition, type Edition } from '@/editions'
-import type { LegacyRedirectRule } from '@/editions/types'
 import { createBackHistoryTracker, setActiveBackHistoryTracker } from '@/infra/back-history'
 import { dismissBootSplash } from '@/infra/boot-splash'
 import { getBrowserHost, setBrowserHost } from '@/infra/browser-host'
@@ -234,7 +232,7 @@ function isDesktopUnauthorizedExempt(pathname: string): boolean {
 export function normalizeDesktopNavigationTarget(
   target: string,
   currentLocation: { readonly pathname: string; readonly searchStr: string; readonly hash: string },
-  editionRules: readonly LegacyRedirectRule[] = activeEdition.legacyRedirects,
+  edition: Edition = activeEdition,
 ): string {
   let parsed: URL
   try {
@@ -243,22 +241,10 @@ export function normalizeDesktopNavigationTarget(
     return target
   }
 
-  const legacy = resolveLegacyRedirect(
-    {
-      pathname: parsed.pathname,
-      search: parsed.search,
-      hash: parsed.hash,
-    },
-    editionRules,
-  )
-  if (!legacy) return target
+  const entry = resolveEntryRedirect(parsed, edition.isHomeEntry)
+  if (!entry) return target
 
-  let resolved: URL
-  try {
-    resolved = new URL(legacy.to, 'https://memoh.invalid')
-  } catch {
-    return legacy.to
-  }
+  const resolved = new URL(entry.href, 'https://memoh.invalid')
 
   // Keep the active workbench route mounted beneath the #settings overlay.
   if (
@@ -275,7 +261,7 @@ export function normalizeDesktopNavigationTarget(
     return `${currentLocation.pathname}${qs ? `?${qs}` : ''}${resolved.hash}`
   }
 
-  return legacy.to
+  return entry.href
 }
 
 function tryCloseActiveWorkspaceTab(router: DesktopAppRouter): boolean {
@@ -521,7 +507,7 @@ function DesktopNavigationSync({
       const resolvedHref = normalizeDesktopNavigationTarget(
         target,
         loc,
-        router.options.context.edition.legacyRedirects,
+        router.options.context.edition,
       )
       if (resolvedHref === currentFullPath) return
       void router.navigate({ href: resolvedHref }).catch((error) => {
@@ -624,7 +610,6 @@ export function mountDesktopWebApp(
 
   initSentry()
   const initialLocale = initLocale()
-  stageV10Upgrade()
   applyInitialFontPreferences()
 
   const disposeFileDropGuard = installFileDropGuard()

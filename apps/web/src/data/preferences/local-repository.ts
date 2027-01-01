@@ -43,7 +43,6 @@ export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferencesV1 = {
   version: 1,
   botGroups: {
     groups: [],
-    looseBotOrder: [],
   },
   sessions: {
     pinned: [],
@@ -87,20 +86,6 @@ export function buildWorkspacePrefsKey(scope: PreferencesScope): string {
 export function buildUserPrefsKey(scope: Pick<PreferencesScope, 'edition' | 'userId'>): string {
   const userId = scope.userId.trim() || 'local'
   return `${PREFERENCES_V15_STORAGE_PREFIX}user:v1:${scope.edition}:${userId}`
-}
-
-function parseLooseBotOrder(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const item of raw) {
-    if (typeof item !== 'string') continue
-    const trimmed = item.trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    result.push(trimmed)
-  }
-  return result
 }
 
 function parseBotGroups(raw: unknown): BotGroup[] {
@@ -206,7 +191,6 @@ function parseWorkspacePreferences(raw: string | null): WorkspacePreferencesV1 {
       version: 1,
       botGroups: {
         groups: parseBotGroups(botGroupsRecord.groups),
-        looseBotOrder: parseLooseBotOrder(botGroupsRecord.looseBotOrder),
       },
       sessions: {
         pinned: parsePinned(sessionsRecord.pinned),
@@ -331,7 +315,6 @@ export class LocalPreferencesRepository implements PreferencesRepository {
       version: 1,
       botGroups: {
         groups: normalizeBotGroups(next.botGroups.groups),
-        looseBotOrder: parseLooseBotOrder(next.botGroups.looseBotOrder),
       },
       sessions: {
         pinned: normalizePinnedSessions(next.sessions.pinned, MAX_PINNED_SESSIONS),
