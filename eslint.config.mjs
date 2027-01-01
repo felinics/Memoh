@@ -14,11 +14,6 @@ const BASE_RESTRICTED_IMPORTS = [
   },
 ]
 
-const HEAVY_EMBED_RESTRICTED_IMPORT = {
-  group: ['echarts', 'echarts/*'],
-  message: 'Import ECharts lazily inside apps/web/src/embeds/ only.',
-}
-
 const WEB_BASE_RESTRICTED_IMPORTS = [
   ...BASE_RESTRICTED_IMPORTS,
   {
@@ -52,19 +47,16 @@ const layerPatterns = layers => layers.flatMap(layer => [
 
 /**
  * @param {{
- *   allowHeavyEmbeds?: boolean,
  *   allowParaglide?: boolean,
  *   extra?: Array<{ group: string[], message: string, importNames?: string[] }>,
  * }} [options]
  */
 const webRestrictedImports = ({
-  allowHeavyEmbeds = false,
   allowParaglide = false,
   extra = [],
 } = {}) => ['error', {
   patterns: [
     ...WEB_BASE_RESTRICTED_IMPORTS,
-    ...(allowHeavyEmbeds ? [] : [HEAVY_EMBED_RESTRICTED_IMPORT]),
     ...(allowParaglide ? [] : [PARAGLIDE_MESSAGES_RESTRICTED_IMPORT]),
     ...extra,
   ],
@@ -147,7 +139,6 @@ export default [
       'no-restricted-imports': ['error', {
         patterns: [
           ...BASE_RESTRICTED_IMPORTS,
-          HEAVY_EMBED_RESTRICTED_IMPORT,
         ],
       }],
     },
@@ -273,7 +264,6 @@ export default [
       'no-restricted-imports': ['error', {
         patterns: [
           ...BASE_RESTRICTED_IMPORTS,
-          HEAVY_EMBED_RESTRICTED_IMPORT,
           {
             group: [
               '@memohai/core',
@@ -301,7 +291,6 @@ export default [
       'no-restricted-imports': ['error', {
         patterns: [
           ...BASE_RESTRICTED_IMPORTS,
-          HEAVY_EMBED_RESTRICTED_IMPORT,
           {
             group: [
               'react',
@@ -358,7 +347,6 @@ export default [
     files: ['apps/web/src/embeds/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': webRestrictedImports({
-        allowHeavyEmbeds: true,
         extra: [{
           group: layerPatterns(['application', 'pages', 'modules', 'editions']),
           message: 'Layer violation: embeds/ must not import from application/, pages/, modules/, or editions/.',

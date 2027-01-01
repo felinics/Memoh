@@ -18,7 +18,7 @@ Upper layers may only call lower layers (enforced by the root `eslint.config.mjs
 | `src/pages/` | Self-contained pages (`chat/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/modules/` | Core business domains (`chat/`), including drafts and streaming buffers | `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/embeds/` | Lazy panels, charts, and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/embeds/` | Lazy panels and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/shared/` | Shared business utilities (Rule of Two) | `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/data/` | Request headers, error unwrapping, 401 dedupe, WS/SSE, TanStack Query hooks | `infra/`, `@memohai/core` |
 | `src/infra/` | Technical glue (BrowserHost, Paraglide i18n, Sentry, file drag guard, tab-isolated storage) | `@memohai/core` |

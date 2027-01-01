@@ -1,5 +1,5 @@
 /**
- * CommonMark fenced code block helpers shared by math preprocessing and GenUI splitting.
+ * CommonMark fenced code block helpers for Markdown preprocessing.
  * Rejects backticks inside backtick info strings so inline spans like ```` ```foo``` ````
  * are never misclassified as unclosed fenced blocks.
  */

@@ -351,7 +351,6 @@
   "chat_actions_createFork": "フォークを作成",
   "chat_actions_more": "その他",
   "chat_process_starting": "リクエストに対応しています",
-  "chat_process_generatingUi": "画面を作成しています",
   "chat_process_thought": "思考済み",
   "chat_process_thoughtBriefly": "少し考えた",
   "chat_process_thoughtSeconds": "{seconds}秒考えました",

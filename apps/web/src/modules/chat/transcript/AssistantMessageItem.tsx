@@ -542,7 +542,6 @@ export interface AssistantMessageItemProps {
   readonly managedModel?: boolean
   readonly onOpenFile?: (path: string, source?: 'markdown') => void
   readonly onOpenBrowserPreview?: (address: string) => void
-  readonly onSendPrompt?: (prompt: string) => void
   readonly onReportIssue?: (payload: ReportIssuePayload) => void
   readonly onOpenProviders?: () => void
 }
@@ -558,7 +557,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   managedModel,
   onOpenFile,
   onOpenBrowserPreview,
-  onSendPrompt,
   onReportIssue,
   onOpenProviders,
 }: AssistantMessageItemProps) {
@@ -633,11 +631,9 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                   onOpenBrowserPreview={onOpenBrowserPreview}
                 >
                   <MarkdownContent
-                    genUiKey={JSON.stringify([message.id, item.key])}
                     content={block.content}
                     isStreaming={isTurnBusy && isLastVisibleBlock}
                     dense={dense}
-                    onSendPrompt={onSendPrompt}
                   />
                 </MarkdownRenderContextProvider>
               )

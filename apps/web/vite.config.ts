@@ -220,7 +220,6 @@ export default defineConfig(({ command }) => {
         'lucide-react',
         'sonner',
         'zustand',
-        'zod',
         'clsx',
         'tailwind-merge',
         'class-variance-authority',
@@ -229,7 +228,6 @@ export default defineConfig(({ command }) => {
         '@streamdown/code',
         '@streamdown/math',
         '@streamdown/mermaid',
-        '@json-render/core',
       ],
     },
     server: {

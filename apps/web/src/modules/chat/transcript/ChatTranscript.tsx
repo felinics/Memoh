@@ -9,7 +9,6 @@ import { useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
 import { ScopedErrorBoundary } from '@/shared/feedback/ScopedErrorBoundary'
 import { createSafeVirtualMeasureElement, estimateMessageHeight } from '../messages/estimate-height'
-import { GenUiHistoryProvider } from '../genui/view-state'
 import {
   MediaGalleryProvider,
   resolveFileCardImageItem,
@@ -101,16 +100,14 @@ export function ChatTranscript(props: ChatTranscriptProps) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <GenUiHistoryProvider>
-        <ChatTranscriptScopedBody
-          {...props}
-          dockHeight={dockHeight}
-          dockRef={dockRef}
-          flightLayerRef={flightLayerRef}
-          onMeasureDockHeightNow={measureDockHeightNow}
-          onDockElevatedChange={setDockElevated}
-        />
-      </GenUiHistoryProvider>
+      <ChatTranscriptScopedBody
+        {...props}
+        dockHeight={dockHeight}
+        dockRef={dockRef}
+        flightLayerRef={flightLayerRef}
+        onMeasureDockHeightNow={measureDockHeightNow}
+        onDockElevatedChange={setDockElevated}
+      />
       <div
         ref={dockRef}
         data-dock-elevated={dockElevated}

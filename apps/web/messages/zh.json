@@ -351,7 +351,6 @@
   "chat_actions_createFork": "创建分叉",
   "chat_actions_more": "更多",
   "chat_process_starting": "正在处理你的请求",
-  "chat_process_generatingUi": "正在生成界面",
   "chat_process_thought": "已思考",
   "chat_process_thoughtBriefly": "思考了一会儿",
   "chat_process_thoughtSeconds": "已思考 {seconds} 秒",
