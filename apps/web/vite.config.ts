@@ -230,12 +230,6 @@ export default defineConfig(({ command }) => {
         '@streamdown/math',
         '@streamdown/mermaid',
         '@json-render/core',
-        '@xterm/xterm',
-        '@xterm/addon-fit',
-        '@xterm/addon-web-links',
-        '@novnc/novnc',
-        'monaco-editor',
-        'docx-preview',
       ],
     },
     server: {

@@ -63,5 +63,9 @@ export function restartOnboardingSession(scope: string): void {
 registerSessionResetHook('onboarding', (reason) => {
   // Earlier experimental builds did not record an owner for these fields.
   safeSessionRemove(ONBOARDING_DRAFT_STORAGE_KEY)
-  if (reason === 'logout' || reason === 'token-cleared') safeSessionRemove(STORAGE_KEY)
+  if (reason === 'logout' || reason === 'token-cleared') {
+    safeSessionRemove(STORAGE_KEY)
+    // Earlier versions also stored pending bot creation requests in this tab.
+    safeSessionRemove('memoh:v15:bot-creation')
+  }
 })

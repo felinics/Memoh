@@ -104,7 +104,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   function switchDraft() {
     const [next, ...remaining] = parts.saved
     if (!next || turn.busy) return
-    if (draft || hasFiles) remaining.push({ text: draft, files: parts.files, requestedSkills: [] })
+    if (draft || hasFiles) remaining.push({ text: draft, files: parts.files })
     turn.resetUpload()
     setDraft(next.text)
     updateDraft(filesKey, { files: next.files, saved: remaining })
@@ -125,9 +125,8 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   const slashQuery = hasFiles ? null : extractSlashQuery(draft)
   const commands = [
     ...buildSlashCommandItems({
-      hasSession: !!saved, isExternalAgent: false, showPermission: false, showPlan: false,
       modelName: activeModel?.displayName ?? '', m,
-    }).filter(item => item.id !== 'quick:skill-list' && item.id !== 'quick:steer' && item.id !== 'quick:queue'),
+    }),
     ...(saved ? [{
       id: 'quick:compact',
       group: 'quick' as const,

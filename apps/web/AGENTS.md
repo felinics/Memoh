@@ -2,6 +2,12 @@
 
 `@memohai/web` is the React 19 + Vite product frontend (`private: true`, do not add `exports`).
 
+## Inspect Git history before adding or restoring features
+
+Before adding or restoring a feature, you must inspect prior implementations in Git (`git log --stat --diff-filter=D`).
+Removed modules include file, diff, document and browser previews, context lifecycle diagnostics, media provider settings and legacy portal features.
+Check current design contracts and reuse proven state semantics, interactions and edge-case handling rather than rewriting from scratch.
+
 ## 1. Directory Ownership & One-Way Dependencies
 
 Upper layers may only call lower layers (enforced by `eslint.config.mjs`). Do not create global `stores/`, `components/`, `hooks/`, or `utils/`.
@@ -12,7 +18,7 @@ Upper layers may only call lower layers (enforced by `eslint.config.mjs`). Do no
 | `src/pages/` | Self-contained pages (`chat/`, `bot-settings/`, `settings/`, `auth/`), container-agnostic | `modules/`, `editions/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/modules/` | Core business domains (`chat/`, `bots/`); drafts and streaming buffers live in `modules/chat/` | `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/embeds/` | Lazy-loaded special embeds (xterm / noVNC / echarts / monaco) | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
+| `src/embeds/` | Lazy panels, charts, and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/shared/` | Shared business utilities (Rule of Two) | `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/data/` | Only layer allowed to import `@memohai/sdk`: request headers, error unwrapping, 401 dedupe, WS/SSE, TanStack Query hooks | `infra/`, `@memohai/{sdk,core}` |
 | `src/infra/` | Technical glue (BrowserHost, Paraglide i18n, Sentry, file drag guard, tab-isolated storage) | `@memohai/core` |

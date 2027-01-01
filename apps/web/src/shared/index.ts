@@ -1,7 +1,5 @@
 export * from './avatar-editor'
 export * from './bot-avatar'
-export * from './bot-select'
-export * from './computer-access'
 export * from './dialog/useRetainedValue'
 export * from './errors'
 export * from './format'

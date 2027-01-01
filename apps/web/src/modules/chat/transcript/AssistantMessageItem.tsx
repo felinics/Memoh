@@ -21,12 +21,8 @@ import {
   useCopyFeedback,
 } from '@memohai/ui'
 import { isNotifyNotice } from './notify-notice'
-import { ACP_RESUME_FAILED } from '@/data'
-import { editionRuntime } from '@/infra/edition-runtime'
-import { getBrowserHost } from '@/infra/browser-host'
 import { useMessages, type Messages } from '@/infra/i18n'
 import { formatErrorCorrelationText } from '@/shared/feedback/toast-error'
-import { formatDateTime } from '@/shared/format'
 import { lookupErrorMessage } from '@/shared/i18n/error-messages'
 import { MarkdownRenderContextProvider } from '@/shared/markdown/MarkdownBody'
 import {
@@ -35,7 +31,6 @@ import {
   useTargetOrchestrator,
   type TargetLinkMatchRule,
 } from '@/shared/targets'
-import { FileCard } from '../file-card'
 import { formatTurnTimestamp } from './format-time'
 import { MarkdownContent } from './MarkdownContent'
 import { finalizeReasoning, markReasoningSeen } from './reasoning-timing'
@@ -72,29 +67,10 @@ function resolveNoticeContent(block: NoticeBlock, m: Messages): string {
 }
 
 function isVisibleAssistantBlock(block: ContentBlock): boolean {
-  if (block.type === 'status') return false
   if (block.type === 'tool' || block.type === 'reasoning') return true
-  if (block.type === 'text' || block.type === 'command') {
-    return typeof block.content === 'string' && block.content.length > 0
-  }
-  if (block.type === 'notice') {
-    return Boolean(block.name?.trim() || (typeof block.content === 'string' && block.content.length > 0))
-  }
   if (block.type === 'error') return Boolean(block.code || block.content)
-  if (block.type === 'attachments') {
-    return Array.isArray(block.attachments) && block.attachments.length > 0
-  }
-  return true
-}
-
-function getLastNonStatusIndex(blocks: readonly ContentBlock[]): number {
-  for (let idx = blocks.length - 1; idx >= 0; idx -= 1) {
-    const block = blocks[idx]
-    if (block && block.type !== 'status' && isVisibleAssistantBlock(block)) {
-      return idx
-    }
-  }
-  return -1
+  if (block.type === 'notice' && block.name?.trim()) return true
+  return typeof block.content === 'string' && block.content.length > 0
 }
 
 function groupAssistantBlocks(blocks: readonly ContentBlock[]): GroupedAssistantItem[] {
@@ -107,22 +83,7 @@ function groupAssistantBlocks(blocks: readonly ContentBlock[]): GroupedAssistant
 
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index]
-    if (!block) continue
-
-    if (block.type === 'status') {
-      if (index === blocks.length - 1) {
-        activeRun = null
-        result.push({
-          kind: 'block',
-          key: `status-${block.id}-${index}`,
-          block,
-          blockIndex: index,
-        })
-      }
-      continue
-    }
-
-    if (!isVisibleAssistantBlock(block)) continue
+    if (!block || !isVisibleAssistantBlock(block)) continue
 
     if (isNotifyNotice(block)) {
       activeRun = null
@@ -182,19 +143,6 @@ function extractAssistantCopyText(turn: ChatAssistantTurn): string {
     .join('\n\n')
 }
 
-const SUPPORT_URL = 'https://memoh.ai/help'
-
-const RELAY_USAGE_CODES = new Set([
-  'relay_refusal.included_quota_exhausted',
-  'relay_refusal.overage_cap_reached',
-  'relay_refusal.wallet_balance_insufficient',
-])
-
-const RELAY_SUPPORT_CODES = new Set([
-  'relay_refusal.rate_limited',
-  'relay_refusal.account_suspended',
-])
-
 const BYOK_PROVIDER_CODES = new Set([
   'agent.provider_auth_failed',
   'agent.provider_permission_denied',
@@ -205,16 +153,6 @@ const BYOK_PROVIDER_CODES = new Set([
 
 function resolveErrorTitle(code: string, m: Messages): string {
   switch (code) {
-    case 'relay_refusal.included_quota_exhausted':
-      return m.chat_errorActions_titles_quota()
-    case 'relay_refusal.overage_cap_reached':
-      return m.chat_errorActions_titles_overageCap()
-    case 'relay_refusal.wallet_balance_insufficient':
-      return m.chat_errorActions_titles_walletInsufficient()
-    case 'relay_refusal.rate_limited':
-      return m.chat_errorActions_titles_rateLimited()
-    case 'relay_refusal.account_suspended':
-      return m.chat_errorActions_titles_accountSuspended()
     case 'agent.provider_quota_exhausted':
       return m.chat_errorActions_titles_providerQuota()
     case 'agent.response_timeout':
@@ -234,8 +172,6 @@ function resolveErrorTitle(code: string, m: Messages): string {
       return m.chat_errorActions_titles_interrupted()
     case 'agent.empty_response':
       return m.chat_errorActions_titles_emptyResponse()
-    case 'external_runtime.auth_required':
-      return m.chat_errorActions_titles_agentAuth()
     default:
       if (code.startsWith('agent_credential.') || code.startsWith('agent_authorization.')) {
         return m.chat_errorActions_titles_agentAuth()
@@ -246,13 +182,10 @@ function resolveErrorTitle(code: string, m: Messages): string {
 
 interface ErrorCalloutBlockProps {
   readonly block: ErrorBlock
-  readonly onResetAgentSession?: () => void
   readonly botId?: string
   readonly managedModel?: boolean
-  readonly canManageUsage?: boolean
   readonly reveal?: boolean
   readonly onReportIssue?: (payload: ReportIssuePayload) => void
-  readonly onOpenUsage?: () => void
   readonly onOpenProviders?: () => void
 }
 
@@ -282,13 +215,10 @@ function resolveErrorTargetDescriptor(
 
 function ErrorCalloutBlock({
   block,
-  onResetAgentSession,
   botId,
   managedModel,
-  canManageUsage = false,
   reveal = false,
   onReportIssue,
-  onOpenUsage,
   onOpenProviders,
 }: ErrorCalloutBlockProps) {
   const m = useMessages()
@@ -312,44 +242,14 @@ function ErrorCalloutBlock({
   }, [unrolled])
 
   const code = (block.code ?? '').trim()
-  const isRelaySupport = RELAY_SUPPORT_CODES.has(code)
-  const usageTargets = editionRuntime.usageTargets
-  const isRelayUsage = RELAY_USAGE_CODES.has(code)
-  const relayAction: 'usage' | 'contact-admin' | 'support' | undefined = isRelaySupport
-    ? 'support'
-    : isRelayUsage
-      ? canManageUsage && (onOpenUsage || (usageTargets && targetOrchestrator))
-        ? 'usage'
-        : 'contact-admin'
-      : undefined
-
-  const isUsageWarning = relayAction === 'usage' || relayAction === 'contact-admin'
-  const isByokProviderError =
-    !relayAction && managedModel === false && BYOK_PROVIDER_CODES.has(code)
-
+  const isByokProviderError = managedModel === false && BYOK_PROVIDER_CODES.has(code)
   const title = resolveErrorTitle(code, m)
   const rawContent = typeof block.content === 'string' ? block.content : ''
-  const baseMessage = code
+  const description = code
     ? (lookupErrorMessage(code, block.args, undefined, m) ?? (rawContent.trim() || m.errors_internal()))
     : rawContent
 
-  const resetsAtRaw =
-    code === 'relay_refusal.included_quota_exhausted' ? block.args?.resets_at : undefined
-  const resetsAtFormatted = resetsAtRaw
-    ? formatDateTime(resetsAtRaw, { fallback: '', invalidFallback: '' })
-    : ''
-
-  const description = [
-    baseMessage,
-    resetsAtFormatted ? m.relayRefusal_resetsAt({ time: resetsAtFormatted }) : '',
-    relayAction === 'contact-admin' ? m.relayRefusal_contactAdmin() : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  const errorTarget = !relayAction
-    ? resolveErrorTargetDescriptor(code, m)
-    : null
+  const errorTarget = resolveErrorTargetDescriptor(code, m)
   const inlineRules: readonly TargetLinkMatchRule[] = errorTarget
     ? [
         {
@@ -358,18 +258,7 @@ function ErrorCalloutBlock({
           params: errorTarget.params,
         },
       ]
-    : code === 'relay_refusal.included_quota_exhausted' && relayAction === 'usage' && usageTargets
-      ? [
-          {
-            phrase: m.targets_inlinePhrase_upgradePlan(),
-            target: 'plans',
-          },
-          {
-            phrase: m.targets_inlinePhrase_overageUsage(),
-            target: usageTargets.overage,
-          },
-        ]
-      : []
+    : []
   const hasInlineTarget = Boolean(
     errorTarget
       && targetOrchestrator
@@ -383,7 +272,7 @@ function ErrorCalloutBlock({
 
   const upstreamRaw = (block.args as Record<string, unknown> | undefined)?.upstream
   const upstreamText =
-    !relayAction && managedModel !== true && typeof upstreamRaw === 'string'
+    managedModel !== true && typeof upstreamRaw === 'string'
       ? upstreamRaw.trim()
       : ''
 
@@ -395,8 +284,7 @@ function ErrorCalloutBlock({
     m,
   )
 
-  const showDetailsToggle = !isUsageWarning && Boolean(upstreamText || correlationText)
-  const hasFooterRow = relayAction !== 'contact-admin'
+  const showDetailsToggle = Boolean(upstreamText || correlationText)
 
   const report = [
     description,
@@ -420,12 +308,7 @@ function ErrorCalloutBlock({
           className="w-full max-w-[480px] overflow-hidden rounded-2xl border border-card-border bg-surface px-5 py-4"
         >
           <div className="flex items-start gap-2 text-[15px] leading-[22px] tracking-[-0.01em]">
-            <span
-              className={cn(
-                'flex h-[1lh] shrink-0 items-center',
-                isUsageWarning ? 'text-status-warning' : 'text-danger',
-              )}
-            >
+            <span className="flex h-[1lh] shrink-0 items-center text-danger">
               <CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
             </span>
             <span className="min-w-0 font-semibold text-ink">{title}</span>
@@ -437,146 +320,81 @@ function ErrorCalloutBlock({
             </p>
           )}
 
-          {hasFooterRow && (
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
-              {relayAction === 'usage' ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => {
-                      if (onOpenUsage) {
-                        onOpenUsage()
-                        return
-                      }
-                      if (usageTargets) targetOrchestrator?.invokeTarget({ target: usageTargets.balance })
-                    }}
-                  >
-                    {m.relayRefusal_goToUsage()}
-                  </Button>
-                  {code === 'relay_refusal.included_quota_exhausted' && targetOrchestrator && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => targetOrchestrator.invokeTarget({ target: 'plans' })}
-                    >
-                      {m.targets_actions_viewPlans()}
-                    </Button>
-                  )}
-                  {(onOpenProviders || targetOrchestrator) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        if (onOpenProviders) {
-                          onOpenProviders()
-                          return
-                        }
-                        targetOrchestrator?.invokeTarget({ target: 'settings.providers' })
-                      }}
-                    >
-                      {m.chat_errorActions_useOwnKey()}
-                    </Button>
-                  )}
-                </div>
-              ) : relayAction === 'support' ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      void getBrowserHost().openExternal(SUPPORT_URL).catch(() => {})
-                    }}
-                  >
-                    {m.relayRefusal_contactSupport()}
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {code === ACP_RESUME_FAILED && onResetAgentSession && (
-                    <Button type="button" size="sm" variant="secondary" onClick={onResetAgentSession}>
-                      {m.chat_externalAgent_resetSession()}
-                    </Button>
-                  )}
-                  {showTargetFallbackButton && errorTarget && targetOrchestrator && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        targetOrchestrator.invokeTarget({
-                          target: errorTarget.target,
-                          ...(errorTarget.params ? { params: errorTarget.params } : {}),
-                        })
-                      }}
-                    >
-                      {errorTarget.actionLabel}
-                    </Button>
-                  )}
-                  {isByokProviderError && (onOpenProviders || targetOrchestrator) ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        if (onOpenProviders) {
-                          onOpenProviders()
-                          return
-                        }
-                        targetOrchestrator?.invokeTarget({ target: 'settings.providers' })
-                      }}
-                    >
-                      {m.chat_errorActions_providerSettings()}
-                    </Button>
-                  ) : onReportIssue ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        onReportIssue({
-                          subject: description.split('\n')[0] || title,
-                          body: report,
-                          botId,
-                        })
-                      }
-                    >
-                      {m.chat_errorActions_feedback()}
-                    </Button>
-                  ) : null}
-                  {report && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        void copy(report)
-                      }}
-                    >
-                      {copied ? m.chat_errorActions_copied() : m.chat_errorActions_copy()}
-                    </Button>
-                  )}
-                </div>
-              )}
-
-              {showDetailsToggle && (
-                <button
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {showTargetFallbackButton && errorTarget && targetOrchestrator && (
+                <Button
                   type="button"
-                  aria-expanded={detailsOpen}
-                  onClick={() => setDetailsOpen((prev) => !prev)}
-                  className="shrink-0 whitespace-nowrap text-[13px] font-normal text-ink-3 underline-offset-2 transition-colors hover:text-ink hover:underline"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    targetOrchestrator.invokeTarget({
+                      target: errorTarget.target,
+                      ...(errorTarget.params ? { params: errorTarget.params } : {}),
+                    })
+                  }}
                 >
-                  {detailsOpen
-                    ? m.chat_errorActions_hideDetails()
-                    : m.chat_errorActions_showDetails()}
-                </button>
+                  {errorTarget.actionLabel}
+                </Button>
+              )}
+              {isByokProviderError && (onOpenProviders || targetOrchestrator) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    if (onOpenProviders) {
+                      onOpenProviders()
+                      return
+                    }
+                    targetOrchestrator?.invokeTarget({ target: 'settings.providers' })
+                  }}
+                >
+                  {m.chat_errorActions_providerSettings()}
+                </Button>
+              ) : onReportIssue ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    onReportIssue({
+                      subject: description.split('\n')[0] || title,
+                      body: report,
+                      botId,
+                    })
+                  }
+                >
+                  {m.chat_errorActions_feedback()}
+                </Button>
+              ) : null}
+              {report && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    void copy(report)
+                  }}
+                >
+                  {copied ? m.chat_errorActions_copied() : m.chat_errorActions_copy()}
+                </Button>
               )}
             </div>
-          )}
+
+            {showDetailsToggle && (
+              <button
+                type="button"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((prev) => !prev)}
+                className="shrink-0 whitespace-nowrap text-[13px] font-normal text-ink-3 underline-offset-2 transition-colors hover:text-ink hover:underline"
+              >
+                {detailsOpen
+                  ? m.chat_errorActions_hideDetails()
+                  : m.chat_errorActions_showDetails()}
+              </button>
+            )}
+          </div>
 
           {showDetailsToggle && (
             <Collapse open={detailsOpen} unmountOnClose>
@@ -734,14 +552,11 @@ export interface AssistantMessageItemProps {
   readonly isLatest?: boolean
   readonly isSessionStreaming?: boolean
   readonly managedModel?: boolean
-  readonly canManageUsage?: boolean
-  readonly onResetAgentSession?: () => void
   readonly onOpenFile?: (path: string, source?: 'markdown') => void
   readonly onOpenBrowserPreview?: (address: string) => void
   readonly onOpenSubSession?: (sessionId: string) => void
   readonly onSendPrompt?: (prompt: string) => void
   readonly onReportIssue?: (payload: ReportIssuePayload) => void
-  readonly onOpenUsage?: () => void
   readonly onOpenProviders?: () => void
   readonly onRespondApproval?: (
     approval: UIToolApproval,
@@ -764,14 +579,11 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   isLatest = false,
   isSessionStreaming = false,
   managedModel,
-  canManageUsage = false,
-  onResetAgentSession,
   onOpenFile,
   onOpenBrowserPreview,
   onOpenSubSession,
   onSendPrompt,
   onReportIssue,
-  onOpenUsage,
   onOpenProviders,
   onRespondApproval,
   onRespondUserInput,
@@ -779,7 +591,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   const m = useMessages()
   const openMarkdownFile = useCallback((path: string) => onOpenFile?.(path, 'markdown'), [onOpenFile])
   const grouped = groupAssistantBlocks(message.messages)
-  const lastNonStatusIndex = getLastNonStatusIndex(message.messages)
+  const lastVisibleIndex = message.messages.findLastIndex(isVisibleAssistantBlock)
   const hasRunningTools = message.messages.some((block) => block.type === 'tool' && !block.done)
   const isTurnBusy = message.streaming || hasRunningTools || (isLatest && isSessionStreaming)
   const copyText = extractAssistantCopyText(message)
@@ -789,7 +601,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
       message.messages.forEach((block, index) => {
         if (block.type !== 'reasoning') return
         markReasoningSeen(message.id, block)
-        if (index < lastNonStatusIndex) {
+        if (index < lastVisibleIndex) {
           finalizeReasoning(message.id, block)
         }
       })
@@ -800,31 +612,10 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
         }
       })
     }
-  }, [isTurnBusy, lastNonStatusIndex, message.id, message.messages])
+  }, [isTurnBusy, lastVisibleIndex, message.id, message.messages])
 
-  const hasVisibleContent = message.messages.some((block) => {
-    if (block.type === 'text') return typeof block.content === 'string' && block.content.length > 0
-    if (block.type === 'reasoning') return true
-    if (block.type === 'tool') return true
-    if (block.type === 'attachments') {
-      return Array.isArray(block.attachments) && block.attachments.length > 0
-    }
-    if (block.type === 'error') return Boolean(block.code || block.content)
-    if (block.type === 'notice') {
-      return Boolean(block.name?.trim() || (typeof block.content === 'string' && block.content.length > 0))
-    }
-    if (block.type === 'command') {
-      return typeof block.content === 'string' && block.content.length > 0
-    }
-    return false
-  })
-
-  const activeStatusBlock = message.messages.findLast((block) => block.type === 'status')
+  const hasVisibleContent = lastVisibleIndex >= 0
   const showWaitingStatus = !hasVisibleContent && isTurnBusy
-  const waitingLabel =
-    activeStatusBlock?.name === 'compacting'
-      ? m.chat_runtimeStatus_compacting()
-      : m.chat_process_starting()
 
   return (
     <div
@@ -837,13 +628,13 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
       <div className={cn('flex min-w-0 flex-col', dense ? 'gap-3' : 'gap-[0.85rem]')}>
         {showWaitingStatus && (
           <WaitingStatusSlot
-            label={waitingLabel}
+            label={m.chat_process_starting()}
             delayAfterSend={message.__optimistic === true}
             dense={dense}
           />
         )}
 
-        {grouped.map((item, itemIdx) => {
+        {grouped.map((item) => {
           if (item.kind === 'notification') {
             return (
               <div
@@ -864,7 +655,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 key={item.key}
                 blocks={item.blocks}
                 messageId={message.id}
-                active={isTurnBusy && item.lastBlockIndex === lastNonStatusIndex}
+                active={isTurnBusy && item.lastBlockIndex === lastVisibleIndex}
                 botId={botId}
                 teamId={teamId}
                 onOpenFile={onOpenFile}
@@ -876,8 +667,7 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           }
 
           const { block, blockIndex } = item
-          const isLastVisibleBlock = blockIndex === lastNonStatusIndex
-          const isLastGroupedItem = itemIdx === grouped.length - 1
+          const isLastVisibleBlock = blockIndex === lastVisibleIndex
 
           switch (block.type) {
             case 'text':
@@ -900,22 +690,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 </MarkdownRenderContextProvider>
               )
 
-            case 'attachments':
-              if (!Array.isArray(block.attachments) || block.attachments.length === 0) return null
-              return (
-                <div key={item.key} className="flex flex-wrap gap-2.5">
-                  {block.attachments.map((att, attIdx) => (
-                    <FileCard
-                      key={att.id ?? att.content_hash ?? att.path ?? attIdx}
-                      attachment={att}
-                      botId={botId}
-                      teamId={teamId}
-                      onOpenFile={onOpenFile}
-                    />
-                  ))}
-                </div>
-              )
-
             case 'error':
               return (
                 <ErrorCalloutBlock
@@ -923,11 +697,8 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                   block={block}
                   botId={botId}
                   managedModel={managedModel}
-                  canManageUsage={canManageUsage}
                   reveal={message.settled !== true && isLatest}
-                  onResetAgentSession={onResetAgentSession}
                   onReportIssue={onReportIssue}
-                  onOpenUsage={onOpenUsage}
                   onOpenProviders={onOpenProviders}
                 />
               )
@@ -944,31 +715,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 />
               )
             }
-
-            case 'command':
-              return (
-                <div
-                  key={item.key}
-                  className="rounded-xl border border-card-border bg-rail px-3.5 py-2 font-mono text-[13px] text-ink-2 select-text"
-                >
-                  {block.content}
-                </div>
-              )
-
-            case 'status':
-              if (!isTurnBusy || !isLastGroupedItem) return null
-              return (
-                <div
-                  key={item.key}
-                  className="flex items-center gap-1.5 py-px text-[0.9375rem] text-cop-title select-none"
-                >
-                  <span className="tool-shimmer-text">
-                    {block.name === 'compacting'
-                      ? m.chat_runtimeStatus_compacting()
-                      : m.chat_process_starting()}
-                  </span>
-                </div>
-              )
           }
         })}
       </div>

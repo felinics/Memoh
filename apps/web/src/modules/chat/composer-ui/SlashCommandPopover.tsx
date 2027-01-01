@@ -1,4 +1,3 @@
-import type { RequestedSkillSelection } from '@memohai/core/chat-engine'
 import { Sparkles, Terminal, Zap } from 'lucide-react'
 import { ScrollArea, cn, touchFeedback } from '@memohai/ui'
 import type { SessionCommand } from '@/data'
@@ -15,7 +14,6 @@ export interface SlashCommandItem {
   readonly description?: string
   readonly insertText: string
   readonly submitImmediately?: boolean
-  readonly skill?: RequestedSkillSelection
 }
 
 export function extractSlashQuery(draft: string): string | null {
@@ -25,26 +23,16 @@ export function extractSlashQuery(draft: string): string | null {
 }
 
 export interface BuildSlashCommandItemsParams {
-  readonly hasSession: boolean
-  readonly isExternalAgent: boolean
-  readonly showPermission: boolean
-  readonly showPlan: boolean
   readonly modelName: string
   readonly directCommands?: readonly SessionCommand[]
   readonly acpCommandNames?: readonly string[]
-  readonly skills?: readonly RequestedSkillSelection[]
   readonly m: Messages
 }
 
 export function buildSlashCommandItems({
-  hasSession,
-  isExternalAgent,
-  showPermission,
-  showPlan,
   modelName,
   directCommands,
   acpCommandNames = [],
-  skills = [],
   m,
 }: BuildSlashCommandItemsParams): SlashCommandItem[] {
   const acpSet = new Set(
@@ -54,76 +42,6 @@ export function buildSlashCommandItems({
   )
 
   const items: SlashCommandItem[] = []
-
-  if (hasSession && !acpSet.has('steer')) {
-    items.push({
-      id: 'quick:steer',
-      group: 'quick',
-      name: 'steer',
-      label: '/steer',
-      description: m.chat_queue_steerDescription(),
-      insertText: '/steer ',
-    })
-  }
-
-  if (hasSession && !acpSet.has('queue')) {
-    items.push({
-      id: 'quick:queue',
-      group: 'quick',
-      name: 'queue',
-      label: '/queue',
-      description: m.chat_queue_followUpDescription(),
-      insertText: '/queue ',
-    })
-  }
-
-  if (!acpSet.has('clear')) {
-    items.push({
-      id: 'quick:clear',
-      group: 'quick',
-      name: 'clear',
-      label: '/clear',
-      description: m.chat_slash_newDescription(),
-      insertText: '/clear',
-      submitImmediately: true,
-    })
-  }
-
-  if (!acpSet.has('new')) {
-    items.push({
-      id: 'quick:new',
-      group: 'quick',
-      name: 'new',
-      label: '/new',
-      description: m.chat_slash_newDescription(),
-      insertText: '/new',
-      submitImmediately: true,
-    })
-  }
-
-  if (!acpSet.has('help')) {
-    items.push({
-      id: 'quick:help',
-      group: 'quick',
-      name: 'help',
-      label: '/help',
-      description: m.chat_slash_helpDescription(),
-      insertText: '/help',
-      submitImmediately: true,
-    })
-  }
-
-  if (!isExternalAgent && !acpSet.has('skill')) {
-    items.push({
-      id: 'quick:skill-list',
-      group: 'quick',
-      name: 'skill list',
-      label: '/skill list',
-      description: m.chat_slash_skillListDescription(),
-      insertText: '/skill list',
-      submitImmediately: true,
-    })
-  }
 
   function quick(name: string, description: string) {
     items.push({
@@ -136,9 +54,10 @@ export function buildSlashCommandItems({
       submitImmediately: true,
     })
   }
-  if (!isExternalAgent) quick('model', m.chat_slash_modelDescription({ model: modelName }))
-  if (showPermission) quick('permission', m.chat_permissionMode())
-  if (showPlan) quick('plan', m.chat_planMode_commandLabel())
+  if (!acpSet.has('clear')) quick('clear', m.chat_slash_newDescription())
+  if (!acpSet.has('new')) quick('new', m.chat_slash_newDescription())
+  if (!acpSet.has('help')) quick('help', m.chat_slash_helpDescription())
+  quick('model', m.chat_slash_modelDescription({ model: modelName }))
 
   const seenAgent = new Set(items.map(item => item.name))
   for (const rawName of acpCommandNames) {
@@ -156,24 +75,6 @@ export function buildSlashCommandItems({
       label: `/${normalized}`,
       insertText: `/${normalized} `,
     })
-  }
-
-  if (!isExternalAgent) {
-    const seenSkills = new Set<string>()
-    for (const skill of skills) {
-      const name = skill.name.trim()
-      if (!name || seenSkills.has(name.toLowerCase())) continue
-      seenSkills.add(name.toLowerCase())
-      items.push({
-        id: `skill:${name}`,
-        group: 'skill',
-        name,
-        label: `/${name}`,
-        description: skill.description?.trim() || skill.display_name?.trim() || undefined,
-        insertText: '',
-        skill,
-      })
-    }
   }
 
   return items

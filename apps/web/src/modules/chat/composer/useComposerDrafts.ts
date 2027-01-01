@@ -1,5 +1,4 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react'
-import type { RequestedSkillSelection } from '@memohai/core/chat-engine'
 import {
   claimV10Draft,
   registerSessionResetHook,
@@ -89,7 +88,7 @@ export function changeDraftLocation(key: string, location: DraftLocation) {
   if (!key.endsWith(':draft')) return
   const map = readDraftMap(key)
   const parts = getDraftParts(key)
-  const inMemory = parts.files.length || parts.requestedSkills.length
+  const inMemory = parts.files.length
   if (inMemory) storeParts(key, { ...parts, location })
   const before = map['@location:' + key]
   setLocation(map, key, location)
@@ -109,8 +108,8 @@ export function hasUnsavedDrafts(): boolean {
   for (const drafts of workspaces.values()) {
     if (drafts.hasUnconfirmed()) return true
   }
-  for (const { files, saved, requestedSkills } of extras.values()) {
-    if (files.length || saved.length || requestedSkills.length) return true
+  for (const { files, saved } of extras.values()) {
+    if (files.length || saved.length) return true
   }
   const value = readTabScopedRaw(DRAFTS_STORAGE_KEY)
   return value !== null && value !== '{}' && value !== safeSessionGet(DRAFTS_STORAGE_KEY)
@@ -124,7 +123,6 @@ export interface DraftFile {
 
 interface DraftParts {
   readonly files: readonly DraftFile[]
-  readonly requestedSkills: readonly RequestedSkillSelection[]
 }
 
 interface ComposerDraft extends DraftParts {
@@ -135,7 +133,7 @@ interface ComposerDraft extends DraftParts {
 
 interface DraftExtras extends DraftParts {
   readonly saved: readonly ComposerDraft[]
-  // Files and skills can form a complete draft without text. Their target
+  // Files can form a complete draft without text. Their target
   // lives only as long as those in-memory parts, never as an orphaned override.
   readonly location?: DraftLocation
 }
@@ -143,7 +141,7 @@ interface DraftExtras extends DraftParts {
 // Files never go into Web Storage. Their lifetime is the tab's signed-in session.
 const extras = new Map<string, DraftExtras>()
 const workspaces = new Map<string, ReturnType<typeof createWorkspaceDrafts>>()
-const empty: DraftExtras = { files: [], requestedSkills: [], saved: [] }
+const empty: DraftExtras = { files: [], saved: [] }
 const listeners = new Set<() => void>()
 let generation = 0
 
@@ -291,19 +289,19 @@ export function writeComposerDraft(
 }
 
 function hasContent(draft: ComposerDraft): boolean {
-  return Boolean(draft.text || draft.files.length || draft.requestedSkills.length)
+  return Boolean(draft.text || draft.files.length)
 }
 
 function readContent(key: string, map = readDraftMap(key)): ComposerDraft {
-  const { files, requestedSkills, location } = getDraftParts(key)
+  const { files, location } = getDraftParts(key)
   return {
-    text: readDraftText(key, map), files, requestedSkills,
+    text: readDraftText(key, map), files,
     location: parseLocation(locationValue(key, map)) ?? location, queueRetry: readQueueRetry(key, map),
   }
 }
 
 function storeParts(key: string, next: DraftExtras) {
-  if (next.files.length || next.requestedSkills.length) extras.set(key, next)
+  if (next.files.length) extras.set(key, next)
   else if (next.saved.length) extras.set(key, { ...empty, saved: next.saved })
   else extras.delete(key)
 }
@@ -315,8 +313,8 @@ export function updateDraft(key: string, { text, ...patch }: Partial<ComposerDra
 }
 
 function replaceContent(key: string, content: ComposerDraft, saved: readonly ComposerDraft[], from?: string) {
-  const { text, files, requestedSkills } = content
-  storeParts(key, { files, requestedSkills, saved, location: content.location })
+  const { text, files } = content
+  storeParts(key, { files, saved, location: content.location })
   if (from) extras.delete(from)
   writeText(key, text, from, content.location ?? {}, content.queueRetry)
 }
@@ -336,7 +334,7 @@ function moveDraft(from: string, key: string) {
 }
 
 // Changing the recipient in the welcome composer moves the user's input.
-// Skills and workspace selections are only valid for their original Bot.
+// Workspace selections are only valid for their original Bot.
 export function moveWelcomeDraft(from: string, to: string) {
   if (from === to || !from.endsWith(':draft') || !to.endsWith(':draft')) return
   const { text, files } = readContent(from)
@@ -346,7 +344,7 @@ export function moveWelcomeDraft(from: string, to: string) {
   const saved = getDraftParts(to).saved
   storeParts(from, { ...getDraftParts(from), files: [] })
   storeParts(to, {
-    files, requestedSkills: [],
+    files,
     saved: hasContent(previous) ? [previous, ...saved] : saved,
   })
   writeText(to, text, from, {})
@@ -435,7 +433,7 @@ export function useComposerDrafts(
       return readDraftText(key) === pendingV10.text
     })
   }, [hasScope, key, pendingV10, scope?.teamId])
-  const { saved, requestedSkills } = useDraftParts(key)
+  const { saved } = useDraftParts(key)
   const draft = useSyncExternalStore(
     subscribeDrafts,
     () => (hasScope ? readDraftText(key) : ''),
@@ -463,8 +461,6 @@ export function useComposerDrafts(
     draft,
     setDraft,
     clearDraft: () => setDraft(''),
-    requestedSkills,
-    setRequestedSkills: (skills: readonly RequestedSkillSelection[]) => updateDraft(key, { requestedSkills: skills, location }),
     savedDraft: saved[0],
     switchDraft,
     discardSavedDraft: () => updateDraft(key, { saved: saved.slice(1) }),

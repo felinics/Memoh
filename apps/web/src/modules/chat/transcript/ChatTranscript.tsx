@@ -58,11 +58,6 @@ function collectTranscriptGalleryItems(
   for (const msg of messages) {
     if (msg.role === 'user') {
       for (const att of msg.attachments) appendAttachment(att)
-    } else if (msg.role === 'assistant') {
-      for (const block of msg.messages) {
-        if (block.type !== 'attachments') continue
-        for (const att of block.attachments) appendAttachment(att)
-      }
     }
   }
   return items

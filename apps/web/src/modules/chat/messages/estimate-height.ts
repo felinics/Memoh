@@ -20,7 +20,6 @@ const ASSISTANT_MESSAGE_MAX_ESTIMATE_PX = 14_000
 const ASSISTANT_BASE_CHROME_PX = 48
 const ASSISTANT_REASONING_COLLAPSED_PX = 34
 const ASSISTANT_TOOL_GROUP_PX = 38
-const ASSISTANT_ATTACHMENTS_PX = 76
 const ASSISTANT_CALLOUT_BLOCK_PX = 64
 const SYSTEM_MESSAGE_ESTIMATE_PX = 48
 const DEFAULT_MAX_SCOPES = 12
@@ -181,12 +180,7 @@ export function estimateMessageHeight(
     } else if (block.type === 'reasoning') {
       blocksHeight += ASSISTANT_REASONING_COLLAPSED_PX
       visibleBlocks += 1
-    } else if (block.type === 'attachments') {
-      if (Array.isArray(block.attachments) && block.attachments.length > 0) {
-        blocksHeight += ASSISTANT_ATTACHMENTS_PX
-        visibleBlocks += 1
-      }
-    } else if (block.type === 'error' || block.type === 'notice' || block.type === 'command') {
+    } else if (block.type === 'error' || block.type === 'notice') {
       blocksHeight += ASSISTANT_CALLOUT_BLOCK_PX
       visibleBlocks += 1
     }

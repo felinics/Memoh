@@ -15,15 +15,8 @@ const BASE_RESTRICTED_IMPORTS = [
 ]
 
 const HEAVY_EMBED_RESTRICTED_IMPORT = {
-  group: [
-    '@xterm/*',
-    '@novnc/*',
-    'monaco-editor',
-    'monaco-editor/*',
-    'echarts',
-    'echarts/*',
-  ],
-  message: 'Heavy embeds (@xterm/*, @novnc/*, monaco-editor, echarts) may only be imported lazily inside apps/web/src/embeds/.',
+  group: ['echarts', 'echarts/*'],
+  message: 'Import ECharts lazily inside apps/web/src/embeds/ only.',
 }
 
 const WEB_BASE_RESTRICTED_IMPORTS = [

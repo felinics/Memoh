@@ -28,4 +28,4 @@ All dev, seed, simulation, codegen, and verification tasks live in [`mise.toml`]
 | **Self-Hosting, Auth & Inbox** | [`docs/self-hosting.md`](docs/self-hosting.md) · [`docs/authentication.md`](docs/authentication.md) · [`docs/notifications-and-inbox.md`](docs/notifications-and-inbox.md) |
 | **Domain Layout & Scaffolding** | [`server/domains/_template/AGENTS.md`](server/domains/_template/AGENTS.md) |
 | **IAM, Notifications, Site & Workspace Domains** | [`server/domains/iam/AGENTS.md`](server/domains/iam/AGENTS.md) · [`server/domains/notifications/AGENTS.md`](server/domains/notifications/AGENTS.md) · [`server/domains/site/AGENTS.md`](server/domains/site/AGENTS.md) · [`server/domains/workspace/AGENTS.md`](server/domains/workspace/AGENTS.md) |
-| **Web Portal, SDK & Dev Fixtures** | [`packages/api-sdk/README.md`](packages/api-sdk/README.md) · [`deploy/dev/mock-oidc/config.template.yaml`](deploy/dev/mock-oidc/config.template.yaml) |
+| **Web Portal, SDK & Dev Fixtures** | [`apps/web/AGENTS.md`](apps/web/AGENTS.md) · [`packages/api-sdk/README.md`](packages/api-sdk/README.md) · [`deploy/dev/mock-oidc/config.template.yaml`](deploy/dev/mock-oidc/config.template.yaml) |

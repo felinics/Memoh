@@ -172,7 +172,7 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions = 
     if (mountedVisit.current !== visit) return
     // Clear only the files included in this send, preserving any newer addition.
     const remaining = getDraftParts(key).files.filter((entry) => !files.includes(entry))
-    updateDraft(key, { text: '', files: remaining, requestedSkills: [] })
+    updateDraft(key, { text: '', files: remaining })
     setPreviewId(null)
   }
 

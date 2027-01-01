@@ -1,13 +1,8 @@
 import type {
-  fetchCapabilityQueries,
-  searchCapabilityQueries,
-  speechCapabilityQueries,
-  transcriptionCapabilityQueries,
   useModelsQuery,
   useProviderOAuthStatusQuery,
   useProvidersQuery,
   useProviderTemplatesQuery,
-  videoCapabilityQueries,
 } from '@/data'
 import { getMessages, type Messages } from '@/infra/i18n'
 import { lookupErrorMessage } from '@/shared/i18n/error-messages'
@@ -16,40 +11,6 @@ export type ProviderRecord = NonNullable<ReturnType<typeof useProvidersQuery>['d
 export type ModelRecord = NonNullable<ReturnType<typeof useModelsQuery>['data']>[number]
 export type ProviderTemplateRecord = NonNullable<ReturnType<typeof useProviderTemplatesQuery>['data']>[number]
 export type ProviderOAuthStatusRecord = NonNullable<ReturnType<typeof useProviderOAuthStatusQuery>['data']>
-
-export type SearchProviderRecord = NonNullable<
-  ReturnType<typeof searchCapabilityQueries.useListQuery>['data']
->[number]
-export type SearchProviderMetaRecord = NonNullable<
-  ReturnType<typeof searchCapabilityQueries.useMetaQuery>['data']
->[number]
-export type FetchProviderRecord = NonNullable<
-  ReturnType<typeof fetchCapabilityQueries.useListQuery>['data']
->[number]
-export type FetchProviderMetaRecord = NonNullable<
-  ReturnType<typeof fetchCapabilityQueries.useMetaQuery>['data']
->[number]
-export type SpeechProviderRecord = NonNullable<
-  ReturnType<typeof speechCapabilityQueries.useListQuery>['data']
->[number]
-export type SpeechProviderMetaRecord = NonNullable<
-  ReturnType<typeof speechCapabilityQueries.useMetaQuery>['data']
->[number]
-export type SpeechModelRecord = NonNullable<
-  ReturnType<typeof speechCapabilityQueries.useModelsQuery>['data']
->[number]
-export type TranscriptionModelRecord = NonNullable<
-  ReturnType<typeof transcriptionCapabilityQueries.useModelsQuery>['data']
->[number]
-export type VideoProviderRecord = NonNullable<
-  ReturnType<typeof videoCapabilityQueries.useListQuery>['data']
->[number]
-export type VideoProviderMetaRecord = NonNullable<
-  ReturnType<typeof videoCapabilityQueries.useMetaQuery>['data']
->[number]
-export type VideoModelRecord = NonNullable<
-  ReturnType<typeof videoCapabilityQueries.useModelsQuery>['data']
->[number]
 
 export interface GallerySection<T> {
   readonly key: string
