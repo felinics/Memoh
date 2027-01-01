@@ -2,10 +2,9 @@ import type {
   ChatAssistantTurn,
   ContentBlock,
   ErrorBlock,
-  NoticeBlock,
 } from '@memohai/core/chat-engine'
 import { Check, CircleAlert, Copy, Ellipsis } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useState } from 'react'
 import {
   Button,
   CalloutBanner,
@@ -17,26 +16,11 @@ import {
   prefersReducedMotion,
   useCopyFeedback,
 } from '@memohai/ui'
-import { useMessages, type Messages } from '@/infra/i18n'
-import { formatErrorCorrelationText } from '@/shared/feedback/toast-error'
-import { lookupErrorMessage } from '@/shared/i18n/error-messages'
-import { MarkdownRenderContextProvider } from '@/shared/markdown/MarkdownBody'
-import {
-  hasInlineTargetLinkMatch,
-  TargetLinkedText,
-  useTargetOrchestrator,
-  type TargetLinkMatchRule,
-} from '@/shared/targets'
+import { useMessages } from '@/infra/i18n'
 import { formatTurnTimestamp } from './format-time'
 import { MarkdownContent } from './MarkdownContent'
 import { finalizeReasoning, markReasoningSeen } from './reasoning-timing'
 import { ToolCallGroup, type ProcessBlock } from './ToolCallBlocks'
-
-export interface ReportIssuePayload {
-  readonly subject: string
-  readonly body: string
-  readonly botId?: string
-}
 
 type GroupedAssistantItem =
   | {
@@ -52,20 +36,9 @@ type GroupedAssistantItem =
       readonly blockIndex: number
     }
 
-function resolveNoticeContent(block: NoticeBlock, m: Messages): string {
-  const code = block.name?.trim()
-  if (code) {
-    const localized = lookupErrorMessage(code, m)
-    if (localized) return localized
-  }
-  return typeof block.content === 'string' ? block.content : ''
-}
-
 function isVisibleAssistantBlock(block: ContentBlock): boolean {
   if (block.type === 'tool' || block.type === 'reasoning') return true
-  if (block.type === 'error') return Boolean(block.code || block.content)
-  if (block.type === 'notice' && block.name?.trim()) return true
-  return typeof block.content === 'string' && block.content.length > 0
+  return block.content.length > 0
 }
 
 function groupAssistantBlocks(blocks: readonly ContentBlock[]): GroupedAssistantItem[] {
@@ -124,96 +97,19 @@ function groupAssistantBlocks(blocks: readonly ContentBlock[]): GroupedAssistant
 
 function extractAssistantCopyText(turn: ChatAssistantTurn): string {
   return turn.messages
-    .filter(
-      (block) =>
-        block.type === 'text' && typeof block.content === 'string' && block.content.trim().length > 0,
-    )
-    .map((block) => (block.type === 'text' && typeof block.content === 'string' ? block.content : ''))
+    .filter((block) => block.type === 'text' && block.content.trim().length > 0)
+    .map((block) => (block.type === 'text' ? block.content : ''))
     .join('\n\n')
-}
-
-const BYOK_PROVIDER_CODES = new Set([
-  'agent.provider_auth_failed',
-  'agent.provider_permission_denied',
-  'agent.provider_quota_exhausted',
-  'agent.provider_request_rejected',
-  'agent.provider_unreachable',
-])
-
-function resolveErrorTitle(code: string, m: Messages): string {
-  switch (code) {
-    case 'agent.provider_quota_exhausted':
-      return m.chat_errorActions_titles_providerQuota()
-    case 'agent.response_timeout':
-    case 'agent.tool_timeout':
-      return m.chat_errorActions_titles_timeout()
-    case 'agent.provider_unreachable':
-      return m.chat_errorActions_titles_unreachable()
-    case 'agent.provider_overloaded':
-    case 'agent.provider_rate_limited':
-      return m.chat_errorActions_titles_overloaded()
-    case 'agent.provider_auth_failed':
-    case 'agent.provider_permission_denied':
-      return m.chat_errorActions_titles_auth()
-    case 'agent.provider_request_rejected':
-      return m.chat_errorActions_titles_rejected()
-    case 'agent.response_interrupted':
-      return m.chat_errorActions_titles_interrupted()
-    case 'agent.empty_response':
-      return m.chat_errorActions_titles_emptyResponse()
-    default:
-      if (code.startsWith('agent_credential.') || code.startsWith('agent_authorization.')) {
-        return m.chat_errorActions_titles_agentAuth()
-      }
-      return m.chat_errorActions_titles_default()
-  }
 }
 
 interface ErrorCalloutBlockProps {
   readonly block: ErrorBlock
-  readonly botId?: string
-  readonly managedModel?: boolean
   readonly reveal?: boolean
-  readonly onReportIssue?: (payload: ReportIssuePayload) => void
-  readonly onOpenProviders?: () => void
 }
 
-interface ErrorTargetDescriptor {
-  readonly target: string
-  readonly params?: Readonly<Record<string, string>>
-  readonly inlinePhrase: string
-  readonly actionLabel: string
-}
-
-function resolveErrorTargetDescriptor(
-  code: string,
-  m: Messages,
-): ErrorTargetDescriptor | null {
-  switch (code) {
-    case 'agent.chat_model_not_configured':
-    case 'agent.provider_quota_exhausted':
-      return {
-        target: 'settings.providers',
-        inlinePhrase: m.chat_errorActions_providerSettings(),
-        actionLabel: m.chat_errorActions_providerSettings(),
-      }
-    default:
-      return null
-  }
-}
-
-function ErrorCalloutBlock({
-  block,
-  botId,
-  managedModel,
-  reveal = false,
-  onReportIssue,
-  onOpenProviders,
-}: ErrorCalloutBlockProps) {
+function ErrorCalloutBlock({ block, reveal = false }: ErrorCalloutBlockProps) {
   const m = useMessages()
-  const targetOrchestrator = useTargetOrchestrator()
   const { copied, copy } = useCopyFeedback(1500)
-  const [detailsOpen, setDetailsOpen] = useState(false)
   const [unrolled, setUnrolled] = useState(() => !reveal || prefersReducedMotion())
 
   useEffect(() => {
@@ -230,59 +126,7 @@ function ErrorCalloutBlock({
     }
   }, [unrolled])
 
-  const code = (block.code ?? '').trim()
-  const isByokProviderError = managedModel === false && BYOK_PROVIDER_CODES.has(code)
-  const title = resolveErrorTitle(code, m)
-  const rawContent = typeof block.content === 'string' ? block.content : ''
-  const description = code
-    ? (lookupErrorMessage(code, m) ?? (rawContent.trim() || m.errors_internal()))
-    : rawContent
-
-  const errorTarget = resolveErrorTargetDescriptor(code, m)
-  const inlineRules: readonly TargetLinkMatchRule[] = errorTarget
-    ? [
-        {
-          phrase: errorTarget.inlinePhrase,
-          target: errorTarget.target,
-          params: errorTarget.params,
-        },
-      ]
-    : []
-  const hasInlineTarget = Boolean(
-    errorTarget
-      && targetOrchestrator
-      && hasInlineTargetLinkMatch(description, inlineRules),
-  )
-  const showTargetFallbackButton = Boolean(
-    errorTarget
-      && !hasInlineTarget
-      && targetOrchestrator,
-  )
-
-  const upstreamRaw = (block.args as Record<string, unknown> | undefined)?.upstream
-  const upstreamText =
-    managedModel !== true && typeof upstreamRaw === 'string'
-      ? upstreamRaw.trim()
-      : ''
-
-  const correlationText = formatErrorCorrelationText(
-    {
-      requestId: block.request_id,
-      traceId: block.trace_id,
-    },
-    m,
-  )
-
-  const showDetailsToggle = Boolean(upstreamText || correlationText)
-
-  const report = [
-    description,
-    upstreamText,
-    block.request_id ? `${m.common_requestId()}: ${block.request_id}` : '',
-    block.trace_id ? `${m.common_traceId()}: ${block.trace_id}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n')
+  const description = block.content
 
   return (
     <div
@@ -300,107 +144,31 @@ function ErrorCalloutBlock({
             <span className="flex h-[1lh] shrink-0 items-center text-danger">
               <CircleAlert size={18} strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <span className="min-w-0 font-semibold text-ink">{title}</span>
+            <span className="min-w-0 font-semibold text-ink">{m.chat_errorActions_titles_default()}</span>
           </div>
 
           {description && (
             <p className="mt-1.5 text-[13.5px] leading-5 font-normal break-words whitespace-pre-wrap text-ink-2 select-text">
-              <TargetLinkedText text={description} rules={inlineRules} />
+              {description}
             </p>
           )}
 
           <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              {showTargetFallbackButton && errorTarget && targetOrchestrator && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    targetOrchestrator.invokeTarget({
-                      target: errorTarget.target,
-                      ...(errorTarget.params ? { params: errorTarget.params } : {}),
-                    })
-                  }}
-                >
-                  {errorTarget.actionLabel}
-                </Button>
-              )}
-              {isByokProviderError && (onOpenProviders || targetOrchestrator) ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    if (onOpenProviders) {
-                      onOpenProviders()
-                      return
-                    }
-                    targetOrchestrator?.invokeTarget({ target: 'settings.providers' })
-                  }}
-                >
-                  {m.chat_errorActions_providerSettings()}
-                </Button>
-              ) : onReportIssue ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    onReportIssue({
-                      subject: description.split('\n')[0] || title,
-                      body: report,
-                      botId,
-                    })
-                  }
-                >
-                  {m.chat_errorActions_feedback()}
-                </Button>
-              ) : null}
-              {report && (
+              {description && (
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
                   onClick={() => {
-                    void copy(report)
+                    void copy(description)
                   }}
                 >
                   {copied ? m.chat_errorActions_copied() : m.chat_errorActions_copy()}
                 </Button>
               )}
             </div>
-
-            {showDetailsToggle && (
-              <button
-                type="button"
-                aria-expanded={detailsOpen}
-                onClick={() => setDetailsOpen((prev) => !prev)}
-                className="shrink-0 whitespace-nowrap text-[13px] font-normal text-ink-3 underline-offset-2 transition-colors hover:text-ink hover:underline"
-              >
-                {detailsOpen
-                  ? m.chat_errorActions_hideDetails()
-                  : m.chat_errorActions_showDetails()}
-              </button>
-            )}
           </div>
-
-          {showDetailsToggle && (
-            <Collapse open={detailsOpen} unmountOnClose>
-              <div className="mt-3 space-y-1.5 border-t border-line pt-3">
-                {upstreamText && (
-                  <p className="font-mono text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-ink-2 select-text">
-                    {upstreamText}
-                  </p>
-                )}
-                {correlationText && (
-                  <p className="font-mono text-[12.5px] break-all text-ink-3 tabular-nums select-text">
-                    {correlationText}
-                  </p>
-                )}
-              </div>
-            </Collapse>
-          )}
         </div>
       </div>
     </div>
@@ -492,11 +260,9 @@ function ReplyActions({
 function WaitingStatusSlot({
   label,
   delayAfterSend,
-  dense,
 }: {
   readonly label: string
   readonly delayAfterSend: boolean
-  readonly dense: boolean
 }) {
   const [shouldDelay] = useState(() => delayAfterSend && !prefersReducedMotion())
   const [revealed, setRevealed] = useState(() => !shouldDelay)
@@ -518,12 +284,7 @@ function WaitingStatusSlot({
       className="chat-typing-slot"
     >
       <div>
-        <div
-          className={cn(
-            'flex items-center gap-1.5 py-px text-[0.9375rem] text-cop-title select-none',
-            dense ? 'pb-3' : 'pb-[0.85rem]',
-          )}
-        >
+        <div className="flex items-center gap-1.5 py-px pb-[0.85rem] text-[0.9375rem] text-cop-title select-none">
           <span className="tool-shimmer-text">{label}</span>
         </div>
       </div>
@@ -534,34 +295,18 @@ function WaitingStatusSlot({
 export interface AssistantMessageItemProps {
   readonly historyActions?: MenuAction[]
   readonly message: ChatAssistantTurn
-  readonly botId?: string
-  readonly botHandle?: string
-  readonly dense?: boolean
   readonly isLatest?: boolean
   readonly isSessionStreaming?: boolean
-  readonly managedModel?: boolean
-  readonly onOpenFile?: (path: string, source?: 'markdown') => void
-  readonly onOpenBrowserPreview?: (address: string) => void
-  readonly onReportIssue?: (payload: ReportIssuePayload) => void
-  readonly onOpenProviders?: () => void
 }
 
 // Isolated via React.memo because ChatTranscriptScopedBody opts out of React Compiler (useVirtualizer).
 export const AssistantMessageItem = memo(function AssistantMessageItem({
   historyActions,
   message,
-  botId,
-  dense = false,
   isLatest = false,
   isSessionStreaming = false,
-  managedModel,
-  onOpenFile,
-  onOpenBrowserPreview,
-  onReportIssue,
-  onOpenProviders,
 }: AssistantMessageItemProps) {
   const m = useMessages()
-  const openMarkdownFile = useCallback((path: string) => onOpenFile?.(path, 'markdown'), [onOpenFile])
   const grouped = groupAssistantBlocks(message.messages)
   const lastVisibleIndex = message.messages.findLastIndex(isVisibleAssistantBlock)
   const hasRunningTools = message.messages.some((block) => block.type === 'tool' && !block.done)
@@ -594,15 +339,14 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
       data-msg-row={message.id}
       className={cn(
         'group/turn flex min-w-0 flex-col',
-        showWaitingStatus ? 'min-h-px' : dense ? 'pb-3' : 'pb-[0.85rem]',
+        showWaitingStatus ? 'min-h-px' : 'pb-[0.85rem]',
       )}
     >
-      <div className={cn('flex min-w-0 flex-col', dense ? 'gap-3' : 'gap-[0.85rem]')}>
+      <div className="flex min-w-0 flex-col gap-[0.85rem]">
         {showWaitingStatus && (
           <WaitingStatusSlot
             label={m.chat_process_starting()}
             delayAfterSend={message.__optimistic === true}
-            dense={dense}
           />
         )}
 
@@ -624,18 +368,12 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
           switch (block.type) {
             case 'text':
               return (
-                <MarkdownRenderContextProvider
-                  allowTargets
+                <MarkdownContent
                   key={item.key}
-                  onOpenWorkspaceFile={onOpenFile ? openMarkdownFile : undefined}
-                  onOpenBrowserPreview={onOpenBrowserPreview}
-                >
-                  <MarkdownContent
-                    content={block.content}
-                    isStreaming={isTurnBusy && isLastVisibleBlock}
-                    dense={dense}
-                  />
-                </MarkdownRenderContextProvider>
+                  content={block.content}
+                  isStreaming={isTurnBusy && isLastVisibleBlock}
+                  allowTargets
+                />
               )
 
             case 'error':
@@ -643,22 +381,17 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 <ErrorCalloutBlock
                   key={item.key}
                   block={block}
-                  botId={botId}
-                  managedModel={managedModel}
                   reveal={message.settled !== true && isLatest}
-                  onReportIssue={onReportIssue}
-                  onOpenProviders={onOpenProviders}
                 />
               )
 
             case 'notice': {
-              const description = resolveNoticeContent(block, m)
-              if (!description) return null
+              if (!block.content) return null
               return (
                 <CalloutBanner
                   key={item.key}
                   tone="warning"
-                  description={description}
+                  description={block.content}
                   className="select-text"
                 />
               )

@@ -152,7 +152,7 @@ function Conversation({ session, drafts, draftId, page }: {
                 // In particular an empty failed text can still own attachments.
                 const saved = [...edited.saved, ...getDraftParts(to).saved]
                 if (failed && hasEdit) saved.unshift({ text: turn.draft, files: edited.files })
-                const files = failed ? (failed.files ?? []).map(file => ({ file, id: newChatId(), source: 'upload' as const })) : edited.files
+                const files = failed ? (failed.files ?? []).map(file => ({ file, id: newChatId() })) : edited.files
                 drafts.set(draftId, { draft: failed?.draft ?? turn.draft, unconfirmed: [] })
                 updateDraft(to, { files, saved })
                 drafts.delete(session.conversationId)

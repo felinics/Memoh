@@ -75,23 +75,19 @@ export function useConversationTranscript(session: ChatSession, turn: ReturnType
     enabled: firstCommit !== undefined && lastCommit !== undefined,
     staleTime: Infinity,
     queryFn: async ({ signal }) => {
-      const records = new Map<string, { timestamp: string; thoughts: number }>()
+      const records = new Map<string, { timestamp: string }>()
       if (!firstCommit || !lastCommit) return records
       let range = {
         conversationId: session.conversationId, expectedRevertClock: revision,
         afterCommitIndex: firstCommit - 1n, upToCommitIndex: lastCommit,
       }
-      let thoughts = 0
       for (;;) {
         const page = await readForTenant(session, signal, options =>
           observationClient.getConversationHistory({ range }, options))
         for (const record of page.items) {
-          // Private reasoning exposes its position, never its text or duration.
-          if (record.commitType === 'Work.Reasoning') thoughts++
           if (!record.pos || (!record.message && record.commitType !== 'Work.CompletedTool')) continue
           const timestamp = record.createdAt ? timestampDate(record.createdAt).toISOString() : ''
-          records.set(`${record.pos.commitIndex}:${record.pos.partIndex}`, { timestamp, thoughts })
-          thoughts = 0
+          records.set(`${record.pos.commitIndex}:${record.pos.partIndex}`, { timestamp })
         }
         if (!page.next) return records
         if (page.next.afterCommitIndex <= range.afterCommitIndex) throw new Error('Invalid history cursor')
@@ -145,7 +141,7 @@ export function useConversationTranscript(session: ChatSession, turn: ReturnType
       turnId = messageId || key
       assistant = undefined
       if (text) messages.push({ id: `answer:${key}`, role: 'user', turnId, text, attachments: [],
-        timestamp: record?.timestamp ?? '', isSelf: true, streaming: false })
+        timestamp: record?.timestamp ?? '', streaming: false })
       continue
     }
     if (content.case === 'user') {
@@ -159,7 +155,7 @@ export function useConversationTranscript(session: ChatSession, turn: ReturnType
           type: file.kind, name: file.name, mime: file.mimeType, size: Number(file.sizeBytes), storage_key: file.storageKey,
           url: /^data:image\/(png|jpeg|gif|webp);base64,/i.test(file.url) ? file.url : undefined,
         })),
-        timestamp: record?.timestamp ?? '', isSelf: true, streaming: false,
+        timestamp: record?.timestamp ?? '', streaming: false,
       })
       continue
     }

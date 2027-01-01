@@ -6,7 +6,7 @@ export interface MarkdownContentProps {
   readonly content: string
   readonly isStreaming?: boolean
   readonly dense?: boolean
-  readonly className?: string
+  readonly allowTargets?: boolean
 }
 
 // Isolated via React.memo because ChatTranscriptScopedBody opts out of React Compiler (useVirtualizer).
@@ -14,9 +14,9 @@ export const MarkdownContent = memo(function MarkdownContent({
   content,
   isStreaming = false,
   dense = false,
-  className,
+  allowTargets = false,
 }: MarkdownContentProps) {
   const visible = useStreamingText(content, isStreaming)
   if (!content) return null
-  return <MarkdownBody content={visible} isStreaming={isStreaming} dense={dense} className={className} />
+  return <MarkdownBody content={visible} isStreaming={isStreaming} dense={dense} allowTargets={allowTargets} />
 })

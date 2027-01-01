@@ -1,18 +1,13 @@
-import { Sparkles, Terminal, Zap } from 'lucide-react'
+import { Zap } from 'lucide-react'
 import { ScrollArea, cn, touchFeedback } from '@memohai/ui'
-import { commandDescription, type SessionCommand } from '../composer/runtime-commands'
 import { useMessages, type Messages } from '@/infra/i18n'
-
-export type SlashCommandGroup = 'quick' | 'agent' | 'skill'
 
 export interface SlashCommandItem {
   readonly id: string
-  readonly group: SlashCommandGroup
   readonly name: string
   readonly label: string
   readonly description?: string
   readonly insertText: string
-  readonly submitImmediately?: boolean
 }
 
 export function extractSlashQuery(draft: string): string | null {
@@ -23,60 +18,28 @@ export function extractSlashQuery(draft: string): string | null {
 
 export interface BuildSlashCommandItemsParams {
   readonly modelName: string
-  readonly directCommands?: readonly SessionCommand[]
-  readonly acpCommandNames?: readonly string[]
   readonly m: Messages
 }
 
 export function buildSlashCommandItems({
   modelName,
-  directCommands,
-  acpCommandNames = [],
   m,
 }: BuildSlashCommandItemsParams): SlashCommandItem[] {
-  const acpSet = new Set(
-    acpCommandNames
-      .map((name) => name.trim().replace(/^\/+/, '').toLowerCase())
-      .filter(Boolean),
-  )
-
-  const items: SlashCommandItem[] = []
-
-  function quick(name: string, description: string) {
-    items.push({
+  function quick(name: string, description: string): SlashCommandItem {
+    return {
       id: 'quick:' + name,
-      group: 'quick',
       name,
       label: '/' + name,
       description,
       insertText: '/' + name,
-      submitImmediately: true,
-    })
+    }
   }
-  if (!acpSet.has('clear')) quick('clear', m.chat_slash_newDescription())
-  if (!acpSet.has('new')) quick('new', m.chat_slash_newDescription())
-  if (!acpSet.has('help')) quick('help', m.chat_slash_helpDescription())
-  quick('model', m.chat_slash_modelDescription({ model: modelName }))
-
-  const seenAgent = new Set(items.map(item => item.name))
-  for (const rawName of acpCommandNames) {
-    const normalized = rawName.trim().replace(/^\/+/, '')
-    if (!normalized) continue
-    const lower = normalized.toLowerCase()
-    if (seenAgent.has(lower)) continue
-    seenAgent.add(lower)
-    const command = directCommands?.find((item) => item.name === normalized)
-    items.push({
-      id: `agent:${lower}`,
-      description: command && commandDescription(command, m),
-      group: command?.skill ? 'skill' : 'agent',
-      name: normalized,
-      label: `/${normalized}`,
-      insertText: `/${normalized} `,
-    })
-  }
-
-  return items
+  return [
+    quick('clear', m.chat_slash_newDescription()),
+    quick('new', m.chat_slash_newDescription()),
+    quick('help', m.chat_slash_helpDescription()),
+    quick('model', m.chat_slash_modelDescription({ model: modelName })),
+  ]
 }
 
 export function filterSlashCommandItems(
@@ -110,27 +73,6 @@ export interface SlashCommandPopoverProps {
   readonly onSelect: (item: SlashCommandItem) => void
 }
 
-function GroupIcon({ group }: { readonly group: SlashCommandGroup }) {
-  if (group === 'skill') {
-    return <Sparkles size={13.5} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
-  }
-  if (group === 'agent') {
-    return <Terminal size={13.5} strokeWidth={1.75} className="shrink-0 text-ink-2" aria-hidden="true" />
-  }
-  return <Zap size={13.5} strokeWidth={1.75} className="shrink-0 text-ink-3" aria-hidden="true" />
-}
-
-function resolveGroupTitle(group: SlashCommandGroup, m: Messages): string {
-  switch (group) {
-    case 'quick':
-      return m.chat_slash_quickActions()
-    case 'agent':
-      return m.chat_slash_agentCommands()
-    case 'skill':
-      return m.chat_slash_skills()
-  }
-}
-
 export function SlashCommandPopover({
   open,
   items,
@@ -140,13 +82,6 @@ export function SlashCommandPopover({
 }: SlashCommandPopoverProps) {
   const m = useMessages()
   if (!open) return null
-
-  const groupedOrder: SlashCommandGroup[] = []
-  for (const item of items) {
-    if (!groupedOrder.includes(item.group)) {
-      groupedOrder.push(item.group)
-    }
-  }
 
   return (
     <div
@@ -160,45 +95,39 @@ export function SlashCommandPopover({
           {items.length === 0 ? (
             <div className="px-2.5 py-2 text-[12.5px] text-ink-3">{m.chat_slash_noResults()}</div>
           ) : (
-            groupedOrder.map((group) => {
-              const groupItems = items.filter((item) => item.group === group)
-              return (
-                <div key={group} className="not-first:mt-1">
-                  <div className="px-2.5 py-1 text-[11px] font-medium tracking-wide text-ink-3 select-none">
-                    {resolveGroupTitle(group, m)}
-                  </div>
-                  {groupItems.map((item) => {
-                    const flatIndex = items.indexOf(item)
-                    const isActive = flatIndex === activeIndex
-                    return (
-                      <button
-                        {...touchFeedback}
-                        key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        onMouseEnter={() => onActiveIndexChange(flatIndex)}
-                        onClick={() => onSelect(item)}
-                        className={cn(
-                          'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left outline-none transition-colors max-md:min-h-(--phone-hit-target)',
-                          isActive ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-hover-soft hover:text-ink',
-                        )}
-                      >
-                        <GroupIcon group={item.group} />
-                        <span className="shrink-0 font-mono text-[13px] font-medium text-ink">
-                          {item.label}
-                        </span>
-                        {item.description && (
-                          <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">
-                            {item.description}
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-              )
-            })
+            <div>
+              <div className="px-2.5 py-1 text-[11px] font-medium tracking-wide text-ink-3 select-none">
+                {m.chat_slash_quickActions()}
+              </div>
+              {items.map((item, index) => {
+                const isActive = index === activeIndex
+                return (
+                  <button
+                    {...touchFeedback}
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    onMouseEnter={() => onActiveIndexChange(index)}
+                    onClick={() => onSelect(item)}
+                    className={cn(
+                      'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left outline-none transition-colors max-md:min-h-(--phone-hit-target)',
+                      isActive ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-hover-soft hover:text-ink',
+                    )}
+                  >
+                    <Zap size={13.5} strokeWidth={1.75} className="shrink-0 text-ink-3" aria-hidden="true" />
+                    <span className="shrink-0 font-mono text-[13px] font-medium text-ink">
+                      {item.label}
+                    </span>
+                    {item.description && (
+                      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3">
+                        {item.description}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           )}
         </div>
       </ScrollArea>

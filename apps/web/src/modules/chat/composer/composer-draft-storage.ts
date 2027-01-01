@@ -17,17 +17,16 @@ function canBackUp(key: string) {
 }
 
 function snapshot(map: ComposerDraftMap, key: string) {
-  return JSON.stringify({ text: map[key], location: map['@location:' + key], retry: map['@queue:' + key] })
+  return JSON.stringify({ text: map[key] })
 }
 
 // A new tab takes one copy per conversation. Live tabs keep editing their own
 // sessionStorage, even when a different tab clears or edits the same draft.
-export function readDraftMap(key?: string, mode: 'open' | 'peek' = 'open'): ComposerDraftMap {
+export function readDraftMap(key?: string): ComposerDraftMap {
   const stored = readTabScopedJson<ComposerDraftMap>(DRAFTS_STORAGE_KEY, {})
   const map = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
   if (!key || opened.has(key) || !canBackUp(key)) return map
-  // A welcome-screen check must not freeze the slot before the user opens it.
-  if (mode === 'open') opened.set(key, map[key] ? snapshot(map, key) : null)
+  opened.set(key, map[key] ? snapshot(map, key) : null)
   if (map[key]) return map
   const raw = safeLocalGet(BACKUP_PREFIX + key)
   if (!raw) return map
@@ -35,32 +34,26 @@ export function readDraftMap(key?: string, mode: 'open' | 'peek' = 'open'): Comp
     const backup = JSON.parse(raw)
     if (typeof backup?.text !== 'string' || !backup.text) return map
     map[key] = backup.text
-    if (typeof backup.location === 'string') map['@location:' + key] = backup.location
-    if (typeof backup.retry === 'string') map['@queue:' + key] = backup.retry
-    if (mode === 'open') {
-      opened.set(key, raw)
-      writeTabScopedJson(DRAFTS_STORAGE_KEY, map)
-    }
+    opened.set(key, raw)
+    writeTabScopedJson(DRAFTS_STORAGE_KEY, map)
   } catch {
     // Ignore a damaged backup without disturbing this tab's other drafts.
   }
   return map
 }
 
-export function writeDraftMap(map: ComposerDraftMap, key: string, from?: string) {
+export function writeDraftMap(map: ComposerDraftMap, key: string) {
   writeTabScopedJson(DRAFTS_STORAGE_KEY, map)
-  for (const slot of from && from !== key ? [key, from] : [key]) {
-    if (!canBackUp(slot)) continue
-    const id = BACKUP_PREFIX + slot
-    if (map[slot]) {
-      const value = snapshot(map, slot)
-      safeLocalSet(id, value)
-      if (safeLocalGet(id) === value) opened.set(slot, value)
-    } else {
-      const previous = opened.get(slot)
-      if (previous && safeLocalGet(id) === previous) safeLocalRemove(id)
-      opened.set(slot, null)
-    }
+  if (!canBackUp(key)) return
+  const id = BACKUP_PREFIX + key
+  if (map[key]) {
+    const value = snapshot(map, key)
+    safeLocalSet(id, value)
+    if (safeLocalGet(id) === value) opened.set(key, value)
+  } else {
+    const previous = opened.get(key)
+    if (previous && safeLocalGet(id) === previous) safeLocalRemove(id)
+    opened.set(key, null)
   }
 }
 

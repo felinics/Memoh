@@ -54,40 +54,9 @@ const STREAMDOWN_CONTROLS = false as const
 
 const LANG_CLASS_RE = /language-([a-zA-Z0-9_+#.-]+)/
 
-export interface MarkdownRenderContextValue {
-  readonly allowTargets?: boolean
-  readonly onOpenWorkspaceFile?: (path: string) => void
-  readonly onOpenBrowserPreview?: (address: string) => void
-}
-
 const MarkdownStreamingContext = createContext(false)
 const StreamingTailContext = createContext(false)
-const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({})
-
-export interface MarkdownRenderContextProviderProps extends MarkdownRenderContextValue {
-  readonly children: ReactNode
-}
-
-export function MarkdownRenderContextProvider({
-  allowTargets,
-  onOpenWorkspaceFile,
-  onOpenBrowserPreview,
-  children,
-}: MarkdownRenderContextProviderProps) {
-  const value = useMemo<MarkdownRenderContextValue>(
-    () => ({
-      allowTargets,
-      onOpenWorkspaceFile,
-      onOpenBrowserPreview,
-    }),
-    [allowTargets, onOpenWorkspaceFile, onOpenBrowserPreview],
-  )
-  return (
-    <MarkdownRenderContext.Provider value={value}>
-      {children}
-    </MarkdownRenderContext.Provider>
-  )
-}
+const MarkdownTargetsContext = createContext(false)
 
 function extractPlainText(children: ReactNode): string {
   if (typeof children === 'string') return children
@@ -166,14 +135,13 @@ const LINK_TOOLTIP_PROPS = {
 } as const
 
 function WorkspaceLink({
-  onOpen, children, title, ...props
-}: ComponentPropsWithoutRef<'a'> & { onOpen?: () => void }) {
+  children, title, ...props
+}: ComponentPropsWithoutRef<'a'>) {
   const m = useMessages()
   function open(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button > 1) return
     event.preventDefault()
-    if (onOpen) onOpen()
-    else toast.error(m.chat_workspaceLinkUnavailable())
+    toast.error(m.chat_workspaceLinkUnavailable())
   }
   const anchor = (
     <a {...props} onClick={open} onAuxClick={open}>
@@ -202,7 +170,6 @@ function MarkdownImage({
   ...rest
 }: MarkdownImageProps) {
   const m = useMessages()
-  const { onOpenWorkspaceFile } = useContext(MarkdownRenderContext)
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [lightboxOpen, setLightboxOpen] = useState(false)
 
@@ -234,20 +201,6 @@ function MarkdownImage({
   if (insideLink && (resolved.kind === 'workspace-link' || failed)) {
     return <span>{label}</span>
   }
-  if (resolved.kind === 'workspace-link' && onOpenWorkspaceFile) {
-    const path = resolved.workspacePath
-    return (
-      <WorkspaceLink
-        href={path}
-        onOpen={() => onOpenWorkspaceFile(path)}
-        className="inline-flex items-center gap-1 align-baseline text-accent"
-      >
-        <ImageIcon size={14} strokeWidth={1.65} aria-hidden="true" className="shrink-0" />
-        <span>{label}</span>
-      </WorkspaceLink>
-    )
-  }
-
   if (resolved.kind === 'workspace-link' || failed) {
     return (
       <span
@@ -394,7 +347,7 @@ function MarkdownLink({
   'data-trailing': trailing,
   ...rest
 }: MarkdownLinkProps) {
-  const { allowTargets, onOpenWorkspaceFile, onOpenBrowserPreview } = useContext(MarkdownRenderContext)
+  const allowTargets = useContext(MarkdownTargetsContext)
   const isStreaming = useContext(MarkdownStreamingContext)
   const pendingAutolink = useContext(StreamingTailContext) && trailing
   if (!source || !linkJson || pendingAutolink) return <span className={className}>{children}</span>
@@ -405,7 +358,7 @@ function MarkdownLink({
   if (target) {
     if (isStreaming || !target.key) return <span>{label}</span>
     return (
-      <TargetLink source="agent" targetKey={target.key} params={target.handle ? { handle: target.handle } : undefined}>
+      <TargetLink targetKey={target.key} params={target.handle ? { handle: target.handle } : undefined}>
         {label}
       </TargetLink>
     )
@@ -416,14 +369,11 @@ function MarkdownLink({
   if (link.kind === 'file' || link.kind === 'browser') {
     const file = link.kind === 'file'
     const Icon = file ? FileText : Globe
-    const destination = file ? link.path : link.address
-    const open = file ? onOpenWorkspaceFile : onOpenBrowserPreview
     return (
       <WorkspaceLink
         {...rest}
         href={href}
         title={title || href}
-        onOpen={open && (() => open(destination))}
         className={cn('inline-flex items-baseline gap-1', className)}
       >
         <Icon
@@ -485,8 +435,7 @@ export interface MarkdownBodyProps {
   readonly content: string
   readonly isStreaming?: boolean
   readonly dense?: boolean
-  readonly onOpenWorkspaceFile?: (path: string) => void
-  readonly onOpenBrowserPreview?: (address: string) => void
+  readonly allowTargets?: boolean
   readonly className?: string
 }
 
@@ -681,63 +630,30 @@ export const MarkdownBody = memo(function MarkdownBody({
   content,
   isStreaming = false,
   dense = false,
-  onOpenWorkspaceFile,
-  onOpenBrowserPreview,
+  allowTargets = false,
   className,
 }: MarkdownBodyProps) {
-  const outerContext = useContext(MarkdownRenderContext)
-  const hasContextOverride =
-    onOpenWorkspaceFile !== undefined
-    || onOpenBrowserPreview !== undefined
-
-  const mergedContext = useMemo<MarkdownRenderContextValue>(
-    () => ({
-      allowTargets: outerContext.allowTargets,
-      onOpenWorkspaceFile: onOpenWorkspaceFile ?? outerContext.onOpenWorkspaceFile,
-      onOpenBrowserPreview: onOpenBrowserPreview ?? outerContext.onOpenBrowserPreview,
-    }),
-    [
-      outerContext.allowTargets,
-      outerContext.onOpenWorkspaceFile,
-      outerContext.onOpenBrowserPreview,
-      onOpenWorkspaceFile,
-      onOpenBrowserPreview,
-    ],
-  )
-
-  const activeContext = hasContextOverride ? mergedContext : outerContext
   const chunks = useMemo(() => (content ? splitStableMarkdownChunks(content) : null), [content])
 
   if (!content || !chunks) return null
 
-  const allowTargets = Boolean(activeContext.allowTargets)
   // Always wrap in `.memoh-markdown-chunks` so growing from 1 chunk to N chunks never
   // swaps the root element type or unmounts chunk 0.
-  const body = (
-    <div className={cn('memoh-markdown-chunks', className)}>
-      {chunks.map((chunk, index) => (
-        <MarkdownChunk
-          key={index}
-          content={chunk}
-          isStreaming={isStreaming && index === chunks.length - 1}
-          allowTargets={allowTargets}
-          dense={dense}
-        />
-      ))}
-    </div>
-  )
-
-  const wrapped = (
-    <MarkdownStreamingContext.Provider value={isStreaming}>
-      {body}
-    </MarkdownStreamingContext.Provider>
-  )
-
-  if (!hasContextOverride) return wrapped
-
   return (
-    <MarkdownRenderContext.Provider value={activeContext}>
-      {wrapped}
-    </MarkdownRenderContext.Provider>
+    <MarkdownStreamingContext.Provider value={isStreaming}>
+      <MarkdownTargetsContext.Provider value={allowTargets}>
+        <div className={cn('memoh-markdown-chunks', className)}>
+          {chunks.map((chunk, index) => (
+            <MarkdownChunk
+              key={index}
+              content={chunk}
+              isStreaming={isStreaming && index === chunks.length - 1}
+              allowTargets={allowTargets}
+              dense={dense}
+            />
+          ))}
+        </div>
+      </MarkdownTargetsContext.Provider>
+    </MarkdownStreamingContext.Provider>
   )
 })

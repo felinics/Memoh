@@ -23,14 +23,13 @@ export function useProvidersQuery(options: { enabled?: boolean; teamId?: string 
   return useProviderDirectory(options, providers => providers.map(providerRecord))
 }
 
-function useProviderDirectory<T>(options: { enabled?: boolean; teamId?: string; verifyOnOpen?: boolean }, select: (providers: LlmProvider[]) => T) {
+function useProviderDirectory<T>(options: { enabled?: boolean; teamId?: string }, select: (providers: LlmProvider[]) => T) {
   const { teamId } = useCurrentTeamId()
   const userId = useCurrentUserQuery().data?.id ?? ''
   const tenantId = options.teamId ?? teamId
   return useQuery({
     ...chatCatalogOptions({ tenantId, userId }), select,
     enabled: options.enabled !== false && !!userId && !!tenantId && tenantId === teamId,
-    ...(options.verifyOnOpen ? { staleTime: 0 } : {}),
   })
 }
 
@@ -47,7 +46,7 @@ export function useProviderModelsQuery(id: string, options: { enabled?: boolean;
   })
 }
 
-export function useModelsQuery(options: { enabled?: boolean; teamId?: string; verifyOnOpen?: boolean } = {}) {
+export function useModelsQuery(options: { enabled?: boolean; teamId?: string } = {}) {
   return useProviderDirectory(options, providers => providers.flatMap(provider => provider.models.map(model => modelRecord(provider.id, model))))
 }
 

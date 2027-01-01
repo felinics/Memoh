@@ -17,11 +17,8 @@ import {
 } from '../file-card'
 import { AssistantMessageItem } from './AssistantMessageItem'
 import { escapeAttrValue, useSendFlight, type PendingSendTarget } from './send-flight'
-import { SystemMessageItem } from './SystemMessageItem'
 import { UserMessageItem } from './UserMessageItem'
 import { useTranscriptScroll } from './useTranscriptScroll'
-
-export type { ReportIssuePayload } from './AssistantMessageItem'
 
 const COLUMN_CLASS = 'mx-auto w-full max-w-[860px] px-4 sm:px-6 lg:px-10'
 const INITIAL_VIEWPORT_HEIGHT_ESTIMATE_PX = 760
@@ -344,15 +341,14 @@ function ChatTranscriptScopedBody({
                             teamId={teamId}
                             afterReply={messages[index - 1]?.role === 'assistant'}
                           />
-                        ) : msg.role === 'assistant' ? (
+                        ) : (
                           <AssistantMessageItem
                             message={msg}
                             historyActions={actions}
-                            botId={botId}
                             isLatest={index === latestAssistantIndex}
                             isSessionStreaming={isSessionStreaming}
                           />
-                        ) : <SystemMessageItem message={msg} />}
+                        )}
                       </ScopedErrorBoundary>
                     </div>
                   )

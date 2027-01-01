@@ -1,11 +1,11 @@
-import { basenameOfPath, formatFileSize } from '@memohai/core/sidebar'
+import { formatFileSize } from '@memohai/core/sidebar'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
-import { FileSheetIcon, cn } from '@memohai/ui'
+import { FileSheetIcon } from '@memohai/ui'
 import { getLocationOrigin } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { InlineImage } from '@/shared/InlineImage'
-import { ImageLightboxDialog, type LightboxMediaItem } from '@/shared/dialog/ImageLightboxDialog'
+import type { LightboxMediaItem } from '@/shared/dialog/ImageLightboxDialog'
 import { useMediaGallery } from './MediaGalleryContext'
 
 const IMAGE_EXTENSIONS = new Set([
@@ -21,26 +21,16 @@ const IMAGE_EXTENSIONS = new Set([
 ])
 
 export interface FileCardAttachment {
-  readonly id?: string
+  readonly type?: string
   readonly name?: string
-  readonly path?: string
   readonly url?: string
-  readonly base64?: string
   readonly mime?: string
   readonly size?: number
-  readonly type?: string
 }
 
 export interface FileCardProps {
-  readonly attachment?: FileCardAttachment
-  readonly name?: string
-  readonly path?: string
-  readonly mimeType?: string
-  readonly size?: number | string | null
+  readonly attachment: FileCardAttachment
   readonly url?: string
-  readonly base64?: string
-  readonly onOpenFile?: (path: string) => void
-  readonly className?: string
 }
 
 function extensionOf(name: string): string {
@@ -53,23 +43,6 @@ function isImageAttachment(name: string, mimeType?: string, type?: string): bool
   if (type === 'image') return true
   if (mimeType && mimeType.toLowerCase().startsWith('image/')) return true
   return IMAGE_EXTENSIONS.has(extensionOf(name))
-}
-
-function resolveMediaHref(params: {
-  url?: string
-  base64?: string
-  mimeType?: string
-}): string | null {
-  const directUrl = params.url?.trim()
-  if (directUrl) return directUrl
-
-  const rawBase64 = params.base64?.trim()
-  if (rawBase64) {
-    if (rawBase64.startsWith('data:')) return rawBase64
-    return `data:${params.mimeType?.trim() || 'application/octet-stream'};base64,${rawBase64}`
-  }
-
-  return null
 }
 
 function isInternalDownloadHref(href: string): boolean {
@@ -89,72 +62,35 @@ function isInternalDownloadHref(href: string): boolean {
 }
 
 export function resolveFileCardImageItem(params: {
-  readonly attachment?: FileCardAttachment
-  readonly name?: string
-  readonly path?: string
-  readonly mimeType?: string
-  readonly url?: string
-  readonly base64?: string
+  readonly attachment: FileCardAttachment
   readonly fallbackName?: string
 }): LightboxMediaItem | null {
-  const resolvedPath = (params.path ?? params.attachment?.path ?? '').trim()
-  const resolvedName = (
-    params.name
-    ?? params.attachment?.name
-    ?? (resolvedPath ? basenameOfPath(resolvedPath) : '')
-  ).trim() || (params.fallbackName ?? '')
-  const resolvedMime = (params.mimeType ?? params.attachment?.mime ?? '').trim() || undefined
-  const resolvedType = params.attachment?.type?.trim() || undefined
+  const name = (params.attachment.name ?? '').trim() || (params.fallbackName ?? '')
+  const mime = (params.attachment.mime ?? '').trim() || undefined
+  const type = params.attachment.type?.trim() || undefined
+  const mediaUrl = params.attachment.url?.trim()
 
-  const mediaUrl = resolveMediaHref({
-    url: params.url ?? params.attachment?.url,
-    base64: params.base64 ?? params.attachment?.base64,
-    mimeType: resolvedMime,
-  })
-
-  if (!mediaUrl || !isImageAttachment(resolvedName, resolvedMime, resolvedType)) {
+  if (!mediaUrl || !isImageAttachment(name, mime, type)) {
     return null
   }
 
   return {
     src: mediaUrl,
-    title: resolvedName,
-    downloadName: resolvedName || undefined,
-    kind: 'image',
+    title: name,
+    downloadName: name || undefined,
   }
 }
 
-export function FileCard({
-  attachment,
-  name,
-  path,
-  mimeType,
-  size,
-  url,
-  base64,
-  onOpenFile,
-  className,
-}: FileCardProps) {
+export function FileCard({ attachment, url }: FileCardProps) {
   const m = useMessages()
   const gallery = useMediaGallery()
   const [imageErrorUrl, setImageErrorUrl] = useState<string | null>(null)
-  const [lightboxOpen, setLightboxOpen] = useState(false)
 
-  const resolvedPath = (path ?? attachment?.path ?? '').trim()
-  const resolvedName = (
-    name
-    ?? attachment?.name
-    ?? (resolvedPath ? basenameOfPath(resolvedPath) : '')
-  ).trim() || m.chat_unknownMessage()
-  const resolvedMime = (mimeType ?? attachment?.mime ?? '').trim() || undefined
-  const resolvedSize = formatFileSize(size !== undefined ? size : attachment?.size)
-  const resolvedType = attachment?.type?.trim() || undefined
-
-  const mediaUrl = resolveMediaHref({
-    url: url ?? attachment?.url,
-    base64: base64 ?? attachment?.base64,
-    mimeType: resolvedMime,
-  })
+  const resolvedName = (attachment.name ?? '').trim() || m.chat_unknownMessage()
+  const resolvedMime = (attachment.mime ?? '').trim() || undefined
+  const resolvedSize = formatFileSize(attachment.size)
+  const resolvedType = attachment.type?.trim() || undefined
+  const mediaUrl = (url ?? attachment.url)?.trim() || null
 
   const showImagePreview = Boolean(
     mediaUrl
@@ -164,59 +100,35 @@ export function FileCard({
 
   if (showImagePreview && mediaUrl) {
     return (
-      <>
-        <div
-          className={cn(
-            'group/media relative inline-block max-w-[min(360px,85%)] overflow-hidden rounded-[20px] border border-card-border bg-surface',
-            className,
-          )}
+      <div className="group/media relative inline-block max-w-[min(360px,85%)] overflow-hidden rounded-[20px] border border-card-border bg-surface">
+        <button
+          type="button"
+          onClick={() => gallery?.openMedia({
+            src: mediaUrl,
+            title: resolvedName,
+            downloadName: resolvedName,
+          })}
+          aria-label={`${m.common_preview()}: ${resolvedName}`}
+          className="block w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          <button
-            type="button"
-            onClick={() => {
-              if (gallery) {
-                gallery.openMedia({
-                  src: mediaUrl,
-                  title: resolvedName,
-                  downloadName: resolvedName,
-                  kind: 'image',
-                })
-                return
-              }
-              setLightboxOpen(true)
-            }}
-            aria-label={`${m.common_preview()}: ${resolvedName}`}
-            className="block w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <InlineImage
-              src={mediaUrl}
-              alt={resolvedName}
-              maxHeight={280}
-              onError={() => setImageErrorUrl(mediaUrl)}
-              className="block w-auto max-w-full object-contain"
-            />
-          </button>
-
-          <a
-            href={mediaUrl}
-            download={resolvedName}
-            aria-label={m.bots_files_download()}
-            className="absolute right-2.5 bottom-2.5 grid size-8 place-items-center rounded-full border border-card-border bg-capsule text-ink-2 opacity-0 outline-none transition-opacity duration-150 group-hover/media:opacity-100 hover:bg-capsule-hover hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-          >
-            <Download size={15} strokeWidth={1.65} aria-hidden="true" />
-          </a>
-        </div>
-
-        {!gallery && (
-          <ImageLightboxDialog
-            open={lightboxOpen}
-            onOpenChange={setLightboxOpen}
+          <InlineImage
             src={mediaUrl}
-            title={resolvedName}
-            downloadName={resolvedName}
+            alt={resolvedName}
+            maxHeight={280}
+            onError={() => setImageErrorUrl(mediaUrl)}
+            className="block w-auto max-w-full object-contain"
           />
-        )}
-      </>
+        </button>
+
+        <a
+          href={mediaUrl}
+          download={resolvedName}
+          aria-label={m.bots_files_download()}
+          className="absolute right-2.5 bottom-2.5 grid size-8 place-items-center rounded-full border border-card-border bg-capsule text-ink-2 opacity-0 outline-none transition-opacity duration-150 group-hover/media:opacity-100 hover:bg-capsule-hover hover:text-ink focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <Download size={15} strokeWidth={1.65} aria-hidden="true" />
+        </a>
+      </div>
     )
   }
 
@@ -237,25 +149,8 @@ export function FileCard({
     </>
   )
 
-  const baseCardClass = cn(
-    'inline-flex w-fit min-w-[260px] max-w-[min(400px,85%)] items-center gap-3.5 rounded-[20px] border border-card-border bg-surface py-3 pr-6 pl-3.5 text-left',
-    className,
-  )
-
-  if (resolvedPath && onOpenFile) {
-    return (
-      <button
-        type="button"
-        onClick={() => onOpenFile(resolvedPath)}
-        className={cn(
-          baseCardClass,
-          'outline-none transition-colors duration-150 hover:border-card-border-hover hover:bg-capsule-hover focus-visible:border-card-border-hover focus-visible:bg-capsule-hover',
-        )}
-      >
-        {cardInner}
-      </button>
-    )
-  }
+  const baseCardClass =
+    'inline-flex w-fit min-w-[260px] max-w-[min(400px,85%)] items-center gap-3.5 rounded-[20px] border border-card-border bg-surface py-3 pr-6 pl-3.5 text-left'
 
   if (mediaUrl) {
     const isInternal = isInternalDownloadHref(mediaUrl)
@@ -264,10 +159,7 @@ export function FileCard({
         href={mediaUrl}
         download={resolvedName}
         {...(isInternal ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
-        className={cn(
-          baseCardClass,
-          'no-underline outline-none transition-colors duration-150 hover:border-card-border-hover hover:bg-capsule-hover focus-visible:border-card-border-hover focus-visible:bg-capsule-hover',
-        )}
+        className={`${baseCardClass} no-underline outline-none transition-colors duration-150 hover:border-card-border-hover hover:bg-capsule-hover focus-visible:border-card-border-hover focus-visible:bg-capsule-hover`}
       >
         {cardInner}
         <Download

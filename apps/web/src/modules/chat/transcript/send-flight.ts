@@ -135,7 +135,6 @@ interface ArmedSend {
   readonly startTextY: number
   readonly composerTop: number
   readonly composerBottom: number
-  readonly composerWidth: number
   readonly composerRight: number
   readonly composerCenterX: number
   readonly wasDraft: boolean
@@ -160,11 +159,7 @@ export interface PendingSendTarget {
 export interface SendFlightController {
   setListElement: (el: HTMLElement | null) => void
   capture: (opts: CaptureSendOptions) => void
-  cancel: (scopeKey?: string) => void
   clearActiveGhosts: () => void
-  promoteScopeKey: (fromKey: string, toKey: string) => void
-  isScopePromoted: (fromKey: string, toKey: string) => boolean
-  hasPendingScope: (scopeKey: string) => boolean
   findPendingTarget: (
     scopeKey: string,
     messages: readonly ChatMessage[],
@@ -184,7 +179,6 @@ function nowMs(): number {
 export function createSendFlightController(): SendFlightController {
   let listEl: HTMLElement | null = null
   let armed: ArmedSend | null = null
-  const promotedFromByTo = new Map<string, string>()
   const rowAnims = new WeakMap<HTMLElement, Animation>()
   const activeCleanups = new Set<() => void>()
 
@@ -227,7 +221,6 @@ export function createSendFlightController(): SendFlightController {
         startTextY,
         composerTop: cRect.top,
         composerBottom: cRect.bottom,
-        composerWidth: cRect.width,
         composerRight: cRect.right,
         composerCenterX: cRect.left + cRect.width / 2,
         wasDraft,
@@ -237,46 +230,10 @@ export function createSendFlightController(): SendFlightController {
       }
     },
 
-    cancel(scopeKey) {
-      if (!armed) return
-      if (!scopeKey || armed.scopeKey === scopeKey) {
-        armed = null
-      }
-    },
-
     clearActiveGhosts() {
       for (const cleanup of Array.from(activeCleanups)) {
         cleanup()
       }
-    },
-
-    promoteScopeKey(fromKey, toKey) {
-      const from = fromKey.trim()
-      const to = toKey.trim()
-      if (!from || !to || from === to) return
-      promotedFromByTo.delete(to)
-      promotedFromByTo.set(to, from)
-      while (promotedFromByTo.size > 64) {
-        const oldest = promotedFromByTo.keys().next().value
-        if (oldest === undefined) break
-        promotedFromByTo.delete(oldest)
-      }
-      if (armed && armed.scopeKey === from) {
-        armed = {
-          ...armed,
-          scopeKey: to,
-        }
-      }
-    },
-
-    isScopePromoted(fromKey, toKey) {
-      const from = fromKey.trim()
-      const to = toKey.trim()
-      return Boolean(from && to && promotedFromByTo.get(to) === from)
-    },
-
-    hasPendingScope(scopeKey) {
-      return Boolean(getActiveArmed(scopeKey.trim()))
     },
 
     findPendingTarget(scopeKey, messages) {

@@ -1,11 +1,9 @@
 export {
   ChatTranscript,
   type ChatTranscriptProps,
-  type ReportIssuePayload,
 } from './ChatTranscript'
 export { AssistantMessageItem, type AssistantMessageItemProps } from './AssistantMessageItem'
 export { UserMessageItem, type UserMessageItemProps } from './UserMessageItem'
-export { SystemMessageItem, type SystemMessageItemProps } from './SystemMessageItem'
 export {
   ToolCallGroup,
   ToolCallInline,

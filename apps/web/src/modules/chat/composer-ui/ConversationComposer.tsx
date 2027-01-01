@@ -97,7 +97,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   const draftKey = session.conversationId
   const picker = useRef<HTMLInputElement>(null)
   const filesKey = JSON.stringify([session.tenantId, session.userId, draftKey])
-  const files = useComposerAttachments({ scopeKey: filesKey })
+  const files = useComposerAttachments(filesKey)
   const parts = useDraftParts(filesKey)
   const hasFiles = files.attachments.length > 0
   const canRestore = !!turn.recoverable
@@ -129,12 +129,10 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
     }),
     ...(saved ? [{
       id: 'quick:compact',
-      group: 'quick' as const,
       name: 'compact',
       label: '/compact',
       description: m.runtime_codex_commands_compact_description(),
       insertText: '/compact',
-      submitImmediately: true,
     }] : []),
   ]
   const slashOpen = !dismissed && slashQuery !== null

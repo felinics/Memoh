@@ -8,10 +8,6 @@ const USER_MESSAGE_BASE_CHROME_PX = 46.4
 const USER_AFTER_REPLY_GAP_PX = 10
 const USER_MESSAGE_BUBBLE_PAD_PX = 24
 const USER_MESSAGE_LINE_PX = 23.68
-const USER_DENSE_BASE_CHROME_PX = 40
-const USER_DENSE_AFTER_REPLY_GAP_PX = 4
-const USER_DENSE_BUBBLE_PAD_PX = 16
-const USER_DENSE_LINE_PX = 22.5
 const USER_MESSAGE_CHARS_PER_LINE = 46
 const USER_IMAGE_ATTACHMENT_PX = 200
 const USER_FILE_ATTACHMENT_ROW_PX = 68
@@ -21,7 +17,6 @@ const ASSISTANT_BASE_CHROME_PX = 48
 const ASSISTANT_REASONING_COLLAPSED_PX = 34
 const ASSISTANT_TOOL_GROUP_PX = 38
 const ASSISTANT_CALLOUT_BLOCK_PX = 64
-const SYSTEM_MESSAGE_ESTIMATE_PX = 48
 const DEFAULT_MAX_SCOPES = 12
 
 function estimateUserTextLines(text: string): number {
@@ -130,7 +125,6 @@ function estimateMarkdownHeight(content: string): number {
 
 export interface EstimateMessageHeightOptions {
   readonly afterReply?: boolean
-  readonly dense?: boolean
 }
 
 export function estimateMessageHeight(
@@ -138,25 +132,16 @@ export function estimateMessageHeight(
   options?: EstimateMessageHeightOptions,
 ): number {
   const afterReply = options?.afterReply ?? false
-  const dense = options?.dense ?? false
   if (message.role === 'user') {
     const lines = estimateUserTextLines(message.text)
-    const baseChrome = dense ? USER_DENSE_BASE_CHROME_PX : USER_MESSAGE_BASE_CHROME_PX
-    const afterReplyPad = afterReply
-      ? (dense ? USER_DENSE_AFTER_REPLY_GAP_PX : USER_AFTER_REPLY_GAP_PX)
-      : 0
-    const bubblePad = dense ? USER_DENSE_BUBBLE_PAD_PX : USER_MESSAGE_BUBBLE_PAD_PX
-    const linePx = dense ? USER_DENSE_LINE_PX : USER_MESSAGE_LINE_PX
-    const textHeight = lines > 0 ? lines * linePx + bubblePad : 0
+    const afterReplyPad = afterReply ? USER_AFTER_REPLY_GAP_PX : 0
+    const textHeight = lines > 0 ? lines * USER_MESSAGE_LINE_PX + USER_MESSAGE_BUBBLE_PAD_PX : 0
     const attachmentsHeight = estimateUserAttachmentsHeight(message.attachments)
     const betweenGap = textHeight > 0 && attachmentsHeight > 0 ? USER_ATTACHMENT_GAP_PX : 0
     return Math.max(
       USER_MESSAGE_MIN_PX,
-      Math.round(baseChrome + afterReplyPad + textHeight + attachmentsHeight + betweenGap),
+      Math.round(USER_MESSAGE_BASE_CHROME_PX + afterReplyPad + textHeight + attachmentsHeight + betweenGap),
     )
-  }
-  if (message.role === 'system') {
-    return SYSTEM_MESSAGE_ESTIMATE_PX
   }
   let blocksHeight = 0
   let visibleBlocks = 0

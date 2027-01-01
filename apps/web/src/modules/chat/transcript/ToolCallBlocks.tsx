@@ -248,16 +248,11 @@ export function ReasoningBlock({
     setOpen(getCollapseOpen(collapseKey) ?? false)
   }
 
-  const measuredDurationMs = useSyncExternalStore(
+  const durationMs = useSyncExternalStore(
     (listener) => subscribeReasoningTiming(messageId, block, listener),
     () => getReasoningDurationMs(messageId, block),
     () => 0,
   )
-  const persistedDurationMs = block.reasoning_timing?.duration_ms
-  const durationMs =
-    typeof persistedDurationMs === 'number' && Number.isFinite(persistedDurationMs) && persistedDurationMs >= 0
-      ? persistedDurationMs
-      : measuredDurationMs
 
   const label = active
     ? m.chat_thinkingInProgress()

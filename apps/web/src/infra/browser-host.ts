@@ -7,19 +7,12 @@ import {
   type HostBridge,
   type HostNotificationPayload,
   type HostRuntimeConfig,
-  type WsAuthMode,
 } from '@memohai/core/host'
 import { getWebEnv } from './env'
 
 function readEditionFromEnv(): EditionId {
   const raw = import.meta.env.VITE_EDITION?.trim().toLowerCase()
   return raw === 'oss' ? 'oss' : 'cloud'
-}
-
-function readWsAuthModeFromEnv(rawValue: string | undefined, edition: EditionId): WsAuthMode {
-  const raw = rawValue?.trim().toLowerCase()
-  if (raw === 'cookie' || raw === 'ticket') return raw
-  return edition === 'oss' ? 'cookie' : 'ticket'
 }
 
 function readBrowserOrigin(): string {
@@ -53,7 +46,6 @@ async function fetchIconDataUrl(safeUrl: string): Promise<string> {
 export interface BrowserHostOptions {
   edition?: EditionId
   publicOrigin?: string
-  wsAuthMode?: WsAuthMode
 }
 
 export function createBrowserHostBridge(options: BrowserHostOptions = {}): HostBridge {
@@ -63,7 +55,6 @@ export function createBrowserHostBridge(options: BrowserHostOptions = {}): HostB
     edition,
     hostKind: 'browser',
     publicOrigin: options.publicOrigin ?? env.publicOrigin ?? readBrowserOrigin(),
-    wsAuthMode: options.wsAuthMode ?? readWsAuthModeFromEnv(env.wsAuthMode, edition),
     requiresTeamScope: edition !== 'oss',
     osFamily: detectOsFamily(),
   })

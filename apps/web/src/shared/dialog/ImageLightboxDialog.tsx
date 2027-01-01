@@ -22,7 +22,6 @@ export interface LightboxMediaItem {
   readonly src: string
   readonly title: string
   readonly downloadName?: string
-  readonly kind?: 'image' | 'video'
 }
 
 export interface ImageLightboxDialogProps {
@@ -59,12 +58,10 @@ export function ImageLightboxDialog({
   const resolvedSrc = activeItem ? activeItem.src : src
   const resolvedTitle = activeItem ? activeItem.title : title
   const resolvedDownloadName = activeItem ? activeItem.downloadName : downloadName
-  const resolvedKind = activeItem?.kind ?? 'image'
 
   const displaySrc = useRetainedValue(resolvedSrc, open)
   const displayTitle = useRetainedValue(resolvedTitle, open) ?? ''
   const displayDownloadName = useRetainedValue(resolvedDownloadName, open) ?? undefined
-  const displayKind = useRetainedValue(resolvedKind, open) ?? 'image'
   const displayGalleryTotal = useRetainedValue(galleryLength, open) ?? 0
   const displayGalleryIndex = useRetainedValue(clampedIndex, open) ?? 0
   const showGalleryControls = displayGalleryTotal > 1
@@ -80,10 +77,10 @@ export function ImageLightboxDialog({
 
   // React portals bubble through their parent dialogs. Claim shortcuts
   // only for the front gallery, before the dialog handles Escape (which
-  // was also assignable to navigation in 1.0). Native controls keep playback.
+  // can also be assigned to navigation).
   function handleMediaKey(event: KeyboardEvent<HTMLDivElement>) {
     if (!open || event.defaultPrevented || isImeComposingEvent(event.nativeEvent)) return
-    if (event.target instanceof Element && event.target.closest(TEXT_INPUT_OWNER + ', video, audio')) return
+    if (event.target instanceof Element && event.target.closest(TEXT_INPUT_OWNER)) return
     if (activeKeyboardDialog() !== event.currentTarget) return
 
     const controller = getSharedKeyboardShortcutsController()
@@ -148,7 +145,7 @@ export function ImageLightboxDialog({
           tabIndex={-1}
           className="absolute inset-0 flex cursor-zoom-out items-center justify-center outline-none"
         >
-          {displayKind === 'image' && displaySrc && (
+          {displaySrc && (
             <img
               key={displaySrc}
               src={displaySrc}
@@ -158,9 +155,6 @@ export function ImageLightboxDialog({
             />
           )}
         </DialogClose>
-        {displayKind === 'video' && displaySrc && (
-          <video key={displaySrc} controls src={displaySrc} className="relative max-h-[90%] max-w-[90%] object-contain max-md:max-w-full" />
-        )}
         {showGalleryControls && (
           <>
             <IconButton

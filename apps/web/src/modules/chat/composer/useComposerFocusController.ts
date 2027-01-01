@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, type RefObject } from 'react'
 
 export interface ImeKeyboardLikeEvent {
   isComposing?: boolean
@@ -44,7 +44,7 @@ const PORTALLED_OVERLAY_SELECTOR = [
   '[data-overlay-open="true"]',
 ].join(',')
 
-export function isTextInputOwner(target: EventTarget | null): boolean {
+function isTextInputOwner(target: EventTarget | null): boolean {
   if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
     return false
   }
@@ -67,7 +67,7 @@ export function hasVisiblePortalledOverlay(doc: Document = document): boolean {
   return false
 }
 
-export function shouldRedirectKeydownToComposer(event: KeyboardEvent): boolean {
+function shouldRedirectKeydownToComposer(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return false
   if (isImeComposing(event)) return false
   if (event.ctrlKey || event.metaKey || event.altKey) return false
@@ -88,33 +88,13 @@ export function shouldRedirectKeydownToComposer(event: KeyboardEvent): boolean {
 
 export interface UseComposerFocusControllerOptions {
   textareaRef: RefObject<HTMLTextAreaElement | null>
-  enabled?: boolean
-  onInsertText?: (text: string) => void
-  onPaste?: (event: ClipboardEvent) => void
-  onPasteText?: (text: string) => void
 }
 
 export function useComposerFocusController(options: UseComposerFocusControllerOptions) {
-  const { textareaRef, enabled = true, onInsertText, onPaste, onPasteText } = options
-  const onInsertTextRef = useRef(onInsertText)
-  const onPasteRef = useRef(onPaste)
-  const onPasteTextRef = useRef(onPasteText)
+  const { textareaRef } = options
 
   useEffect(() => {
-    onInsertTextRef.current = onInsertText
-    onPasteRef.current = onPaste
-    onPasteTextRef.current = onPasteText
-  }, [onInsertText, onPaste, onPasteText])
-
-  function focusComposer(): boolean {
-    const el = textareaRef.current
-    if (!el || el.disabled || el.closest('[inert]')) return false
-    el.focus()
-    return true
-  }
-
-  useEffect(() => {
-    if (!enabled || typeof document === 'undefined') return
+    if (typeof document === 'undefined') return
 
     const resolveDestination = (event: Event): HTMLTextAreaElement | null => {
       if (event.defaultPrevented) return null
@@ -128,15 +108,12 @@ export function useComposerFocusController(options: UseComposerFocusControllerOp
       return el
     }
 
+    // Focusing during keydown retargets the pending keypress at the composer.
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!shouldRedirectKeydownToComposer(event)) return
       const el = resolveDestination(event)
       if (!el) return
       el.focus({ preventScroll: true })
-      if (onInsertTextRef.current) {
-        event.preventDefault()
-        onInsertTextRef.current(event.key)
-      }
     }
 
     const handlePaste = (event: ClipboardEvent) => {
@@ -149,21 +126,10 @@ export function useComposerFocusController(options: UseComposerFocusControllerOp
       if (!hasFiles && !text) return
 
       el.focus({ preventScroll: true })
-      // Let composer paste handler consume files/images or oversized text pastes first.
-      onPasteRef.current?.(event)
-      if (event.defaultPrevented) return
-
-      if (text) {
-        event.preventDefault()
-        if (onPasteTextRef.current) {
-          onPasteTextRef.current(text)
-        } else if (onInsertTextRef.current) {
-          onInsertTextRef.current(text)
-        } else {
-          el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
-          el.dispatchEvent(new Event('input', { bubbles: true }))
-        }
-      }
+      if (!text) return
+      event.preventDefault()
+      el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end')
+      el.dispatchEvent(new Event('input', { bubbles: true }))
     }
 
     document.addEventListener('keydown', handleKeyDown)
@@ -172,10 +138,9 @@ export function useComposerFocusController(options: UseComposerFocusControllerOp
       document.removeEventListener('keydown', handleKeyDown)
       document.removeEventListener('paste', handlePaste)
     }
-  }, [enabled, textareaRef])
+  }, [textareaRef])
 
   return {
-    focusComposer,
     isImeComposing,
   }
 }

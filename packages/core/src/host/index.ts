@@ -7,8 +7,6 @@ export type EditionId = 'cloud' | 'oss'
 
 export type HostKind = 'browser' | 'desktop' | 'mobile'
 
-export type WsAuthMode = 'cookie' | 'ticket'
-
 export type OsFamily = 'mac' | 'windows' | 'linux' | 'ios' | 'android' | 'unknown'
 
 export interface HostCapabilities {
@@ -31,8 +29,6 @@ export interface HostRuntimeConfig {
   hostKind: HostKind
   /** Real public deployment origin for WS URLs, OAuth callbacks, and invite links. */
   publicOrigin: string
-  /** WebSocket auth transport policy ('ticket' for Cloud/Desktop, 'cookie' when same-origin cookie suffices). */
-  wsAuthMode: WsAuthMode
   /** Whether data-plane requests require a non-empty team scope header/query. */
   requiresTeamScope: boolean
   osFamily: OsFamily
@@ -289,7 +285,6 @@ export function createDefaultRuntimeConfig(
     edition,
     hostKind: overrides.hostKind ?? 'browser',
     publicOrigin: normalizeOrigin(overrides.publicOrigin),
-    wsAuthMode: overrides.wsAuthMode ?? (edition === 'oss' ? 'cookie' : 'ticket'),
     requiresTeamScope: overrides.requiresTeamScope ?? edition !== 'oss',
     osFamily: overrides.osFamily ?? 'unknown',
     capabilities: {

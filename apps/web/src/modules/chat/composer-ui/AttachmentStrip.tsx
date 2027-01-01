@@ -1,7 +1,6 @@
 import { formatFileSize } from '@memohai/core/sidebar'
 import { Paperclip, X } from 'lucide-react'
 import {
-  Badge,
   FileSheetIcon,
   IconButton,
   cn,
@@ -102,16 +101,7 @@ export function AttachmentStrip({
                 className="h-[28px] w-[24px]"
               />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-ink">
-                    {att.name}
-                  </span>
-                  {att.source === 'paste' && (
-                    <Badge size="xs" variant="surface">
-                      {m.chat_pastedBadge()}
-                    </Badge>
-                  )}
-                </div>
+                <div className="truncate text-[13px] font-medium text-ink">{att.name}</div>
                 {metaText && (
                   <div className="truncate text-[11.5px] text-ink-3 tabular-nums">
                     {metaText}
@@ -144,7 +134,6 @@ export function AttachmentStrip({
           src: item.objectUrl ?? '',
           title: item.name,
           downloadName: item.name,
-          kind: 'image',
         }))}
         activeIndex={previewIndex ?? 0}
         onActiveIndexChange={(nextIndex) => onPreviewChange(nextIndex)}
