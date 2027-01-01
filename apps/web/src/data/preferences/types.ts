@@ -1,5 +1,4 @@
 import type {
-  BotGroup,
   PinnedSessionRef,
   SessionViewPrefs,
 } from '@memohai/core/sidebar'
@@ -16,15 +15,11 @@ export type SidebarSectionId = 'pinned' | 'sessions'
 
 export interface SidebarCollapseState {
   readonly collapsedSections: readonly SidebarSectionId[]
-  readonly unassignedBotsCollapsed: boolean
   readonly collapsedSessionGroups: readonly string[]
 }
 
 export interface WorkspacePreferencesV1 {
   readonly version: 1
-  readonly botGroups: {
-    readonly groups: readonly BotGroup[]
-  }
   readonly sessions: {
     readonly pinned: readonly PinnedSessionRef[]
     readonly viewPrefs: SessionViewPrefs
@@ -63,6 +58,4 @@ export interface PreferencesRepository {
     scope: Pick<PreferencesScope, 'edition' | 'userId'>,
     listener: () => void,
   ): () => void
-
-  clearAll(): void
 }

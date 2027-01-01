@@ -43,10 +43,6 @@ export interface TeamSessionItem {
 export const sessionKeys = {
   all: [QUERY_KEY_HEADS.sessions] as const,
   directory: (teamId: string) => [...sessionKeys.all, 'list', teamId] as const,
-  detail: (teamId: string, botId: string, sessionId: string) =>
-    [...sessionKeys.all, 'detail', teamId, botId, sessionId] as const,
-  status: (teamId: string, botId: string, sessionId: string) =>
-    [...sessionKeys.all, 'status', teamId, botId, sessionId] as const,
 }
 
 function sessionTime(value?: { seconds: bigint; nanos: number }) {
@@ -150,10 +146,7 @@ export const useRenameSessionMutation = createScopedMutation<void, SessionTarget
     void client.invalidateQueries({ queryKey: ['v2', ctx.capturedTeamId, 'chat'],
       predicate: query => query.queryKey.length === 5 && query.queryKey[4] === sessionId })
   },
-  invalidateKeys: (teamId, _, { botId, sessionId }) => [
-    sessionKeys.directory(teamId),
-    sessionKeys.detail(teamId, botId, sessionId),
-  ],
+  invalidateKeys: teamId => [sessionKeys.directory(teamId)],
 })
 
 export const useArchiveSessionMutation = createScopedMutation<void, SessionTarget & { archived: boolean }>({
@@ -185,15 +178,13 @@ export const useDeleteSessionMutation = createScopedMutation<void, SessionTarget
       headers: { 'X-Memoh-Tenant-ID': ctx.capturedTeamId },
     })
   },
-  onCacheWrite: (queryClient, _data, { botId, sessionId }, ctx) => {
+  onCacheWrite: (queryClient, _data, { sessionId }, ctx) => {
     const teamId = ctx.capturedTeamId
     removeSessionFromPreferences(sessionId, { teamId })
     queryClient.setQueriesData<InfiniteData<SessionsListResult>>({ queryKey: sessionKeys.directory(teamId) }, old => old && ({
       ...old,
       pages: old.pages.map(page => ({ ...page, items: page.items.filter(session => session.id !== sessionId) })),
     }))
-    queryClient.removeQueries({ queryKey: sessionKeys.detail(teamId, botId, sessionId) })
-    queryClient.removeQueries({ queryKey: sessionKeys.status(teamId, botId, sessionId) })
   },
   invalidateKeys: teamId => [sessionKeys.directory(teamId)],
 })

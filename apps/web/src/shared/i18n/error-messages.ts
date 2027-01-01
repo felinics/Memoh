@@ -1,5 +1,4 @@
 import type { ApiError } from '@memoh/api-sdk'
-import { editionRuntime } from '@/infra/edition-runtime'
 import { getMessages, type Messages } from '@/infra/i18n'
 
 type Formatter = (m: Messages, error?: ApiError) => string
@@ -60,26 +59,11 @@ const CODE_MESSAGES: Readonly<Record<string, Formatter>> = {
   'llmrequests.upstream_failed': (m, error) => error?.kind === 'rate_limited'
     ? m.errors_llmrequests_upstream_rate_limited()
     : error?.kind === 'timeout' ? m.errors_llmrequests_upstream_timeout() : m.errors_llmrequests_upstream_failed(),
-  'agent.chat_model_not_configured': m => m.errors_agent_chat_model_not_configured(),
-  'agent.empty_response': m => m.errors_agent_empty_response(),
-  'agent.provider_auth_failed': m => m.errors_agent_provider_auth_failed(),
-  'agent.provider_overloaded': m => m.errors_agent_provider_overloaded(),
-  'agent.provider_permission_denied': m => m.errors_agent_provider_permission_denied(),
-  'agent.provider_quota_exhausted': m => m.errors_agent_provider_quota_exhausted(),
-  'agent.provider_rate_limited': m => m.errors_agent_provider_rate_limited(),
-  'agent.provider_request_rejected': m => m.errors_agent_provider_request_rejected(),
-  'agent.provider_unreachable': m => m.errors_agent_provider_unreachable(),
-  'agent.response_interrupted': m => m.errors_agent_response_interrupted(),
-  'agent.response_timeout': m => m.errors_agent_response_timeout(),
-  'agent.tool_timeout': m => m.errors_agent_tool_timeout(),
-  'bot.name_taken': m => m.errors_bot_name_taken(),
   canceled: m => m.errors_canceled(),
-  'http.conflict': m => m.errors_http_conflict(),
   'http.method_not_allowed': m => m.errors_http_method_not_allowed(),
   'http.payload_too_large': m => m.errors_http_payload_too_large(),
   'http.unsupported_media_type': m => m.errors_http_unsupported_media_type(),
   internal: m => m.errors_internal(),
-  'model.not_found': m => m.errors_model_not_found(),
   'workspace.access_revoked': m => m.errors_workspace_access_revoked(),
   'workspace.client_upgrade_required': m => m.errors_workspace_client_upgrade_required(),
   'workspace.conflict': m => m.errors_workspace_conflict(),
@@ -93,7 +77,6 @@ const CODE_MESSAGES: Readonly<Record<string, Formatter>> = {
   'workspace.protocol_unsupported': m => m.errors_workspace_protocol_unsupported(),
   'workspace.store_failed': m => m.errors_workspace_store_failed(),
   'workspace.superseded': m => m.errors_workspace_superseded(),
-  'workspace.file_revision_conflict': m => m.errors_workspace_file_revision_conflict(),
   'workspace.not_found': m => m.errors_workspace_not_found(),
   'workspace.start_failed': m => m.errors_workspace_start_failed(),
 }
@@ -117,7 +100,7 @@ export function lookupErrorMessage(
   error?: ApiError,
 ): string | undefined {
   if (!code) return undefined
-  return editionRuntime.formatError?.(code, m) ?? CODE_MESSAGES[code]?.(m, error)
+  return CODE_MESSAGES[code]?.(m, error)
 }
 
 export function lookupErrorKindMessage(error: ApiError, m: Messages = getMessages()): string | undefined {

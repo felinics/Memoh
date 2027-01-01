@@ -1,16 +1,13 @@
 import {
   DEFAULT_SESSION_VIEW_PREFS,
   MAX_PINNED_SESSIONS,
-  normalizeBotGroups,
   normalizePinnedSessions,
-  type BotGroup,
   type PinnedSessionRef,
   type SessionGroupBy,
   type SessionSortBy,
   type SessionViewPrefs,
 } from '@memohai/core/sidebar'
 import {
-  clearLocalByPrefix,
   safeLocalGet,
   safeLocalSet,
   subscribeLocalStorageKey,
@@ -35,15 +32,11 @@ import type {
 
 export const DEFAULT_SIDEBAR_COLLAPSE_STATE: SidebarCollapseState = {
   collapsedSections: [],
-  unassignedBotsCollapsed: false,
   collapsedSessionGroups: [],
 }
 
 export const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferencesV1 = {
   version: 1,
-  botGroups: {
-    groups: [],
-  },
   sessions: {
     pinned: [],
     viewPrefs: DEFAULT_SESSION_VIEW_PREFS,
@@ -86,25 +79,6 @@ export function buildWorkspacePrefsKey(scope: PreferencesScope): string {
 export function buildUserPrefsKey(scope: Pick<PreferencesScope, 'edition' | 'userId'>): string {
   const userId = scope.userId.trim() || 'local'
   return `${PREFERENCES_V15_STORAGE_PREFIX}user:v1:${scope.edition}:${userId}`
-}
-
-function parseBotGroups(raw: unknown): BotGroup[] {
-  if (!Array.isArray(raw)) return []
-  const candidates: BotGroup[] = []
-  for (const item of raw) {
-    if (!isRecord(item)) continue
-    if (typeof item.id !== 'string' || typeof item.name !== 'string') continue
-    const botIds = Array.isArray(item.botIds)
-      ? item.botIds.filter((id): id is string => typeof id === 'string')
-      : []
-    candidates.push({
-      id: item.id,
-      name: item.name,
-      botIds,
-      collapsed: typeof item.collapsed === 'boolean' ? item.collapsed : undefined,
-    })
-  }
-  return normalizeBotGroups(candidates)
 }
 
 function parsePinned(raw: unknown): PinnedSessionRef[] {
@@ -174,8 +148,6 @@ function normalizeSidebarCollapse(raw: unknown): SidebarCollapseState {
 
   return {
     collapsedSections,
-    unassignedBotsCollapsed:
-      typeof raw.unassignedBotsCollapsed === 'boolean' ? raw.unassignedBotsCollapsed : false,
     collapsedSessionGroups,
   }
 }
@@ -185,13 +157,9 @@ function parseWorkspacePreferences(raw: string | null): WorkspacePreferencesV1 {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!isRecord(parsed) || parsed.version !== 1) return DEFAULT_WORKSPACE_PREFERENCES
-    const botGroupsRecord = isRecord(parsed.botGroups) ? parsed.botGroups : {}
     const sessionsRecord = isRecord(parsed.sessions) ? parsed.sessions : {}
     return {
       version: 1,
-      botGroups: {
-        groups: parseBotGroups(botGroupsRecord.groups),
-      },
       sessions: {
         pinned: parsePinned(sessionsRecord.pinned),
         viewPrefs: parseViewPrefs(sessionsRecord.viewPrefs),
@@ -313,9 +281,6 @@ export class LocalPreferencesRepository implements PreferencesRepository {
     if (next === current) return current
     const normalized: WorkspacePreferencesV1 = {
       version: 1,
-      botGroups: {
-        groups: normalizeBotGroups(next.botGroups.groups),
-      },
       sessions: {
         pinned: normalizePinnedSessions(next.sessions.pinned, MAX_PINNED_SESSIONS),
         viewPrefs: next.sessions.viewPrefs,
@@ -369,13 +334,6 @@ export class LocalPreferencesRepository implements PreferencesRepository {
   }
 
   clearInMemoryCache(): void {
-    this.wsCache.clear()
-    this.userCache.clear()
-    this.emitAll()
-  }
-
-  clearAll(): void {
-    clearLocalByPrefix(PREFERENCES_V15_STORAGE_PREFIX)
     this.wsCache.clear()
     this.userCache.clear()
     this.emitAll()

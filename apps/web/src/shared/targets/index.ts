@@ -1,5 +1,4 @@
 export {
-  hasActiveTargetInvoker,
   invokeRegisteredTarget,
   registerTargetInvoker,
   TargetOrchestratorContext,

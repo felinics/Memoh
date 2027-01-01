@@ -1,7 +1,6 @@
 import { editionRuntime } from '@/infra/edition-runtime'
 import { safeLocalRemove, safeSessionRemove } from '@/infra/tab-storage'
 import { captureProviderReturn, clearProviderReturn, isProviderLink, isProviderReturn } from './provider-return'
-export { EXCLUDED_QUERY_KEY_HEADS } from './query-keys'
 
 export const PREFERENCES_V15_STORAGE_PREFIX = 'memoh:v15:prefs:'
 export const COMPOSER_PAIR_DRAFT_PREFIX = 'memoh:composer-pair:'
@@ -15,8 +14,6 @@ export interface AuthSessionClearedDetail {
 export const AUTH_SESSION_CLEARED_EVENT = 'memoh:auth-session-cleared'
 export const LEGACY_QUERY_CACHE_STORAGE_KEY = 'memoh:query-cache'
 export const QUERY_CACHE_STORAGE_KEY = 'memoh:v15:query-cache'
-export const FORCE_ONBOARDING_STORAGE_KEY = 'memoh:dev:force-onboarding'
-export const ONBOARDING_IN_PROGRESS_STORAGE_KEY = 'memoh:v15:onboarding-in-progress'
 export const CURRENT_TEAM_STORAGE_KEY = 'memoh.current_team_id'
 export const INVITE_TOKEN_STORAGE_KEY = 'memoh.invite_token'
 export const INVITE_TARGET_STORAGE_KEY = 'memoh:v15:pending-invitation'
@@ -67,8 +64,8 @@ const USER_SCOPED_STORAGE_KEYS = [
   'memoh:v15:layout:panel-width',
   'memoh.onboarding.force',
   'user',
-  FORCE_ONBOARDING_STORAGE_KEY,
-  ONBOARDING_IN_PROGRESS_STORAGE_KEY,
+  'memoh:dev:force-onboarding',
+  'memoh:v15:onboarding-in-progress',
   LEGACY_QUERY_CACHE_STORAGE_KEY,
   QUERY_CACHE_STORAGE_KEY,
 ] as const
@@ -183,7 +180,7 @@ export function clearPersistedQueryCache(): void {
 
 // `memoh:v15:prefs:*` keys are deliberately absent from the wipe list: each is
 // strictly scoped by (edition, userId, teamId), so session expiry must not cost
-// bot groups, pinned sessions, or appearance settings.
+// pinned sessions or appearance settings.
 export function clearPersistedUserScopedState(reason?: AuthSessionClearReason): void {
   const preservePendingAuthFlow = reason === 'login' || reason === 'unauthorized'
   editionRuntime.clearUserStorage?.(preservePendingAuthFlow)

@@ -4,30 +4,18 @@ import { apiErrorCorrelation } from '@/data'
 import { useMessages } from '@/infra/i18n'
 
 export interface ErrorCorrelationProps {
-  /** Platform or data-plane error object containing `request_id` / `trace_id`. */
   readonly error?: unknown
-  /** Direct override for Request ID if already extracted. */
-  readonly requestId?: string | null
-  /** Direct override for Trace ID if already extracted. */
-  readonly traceId?: string | null
-  /** Compact inline style for tight callouts or banners. */
-  readonly compact?: boolean
   readonly className?: string
 }
 
 export function ErrorCorrelation({
   error,
-  requestId,
-  traceId,
-  compact = false,
   className,
 }: ErrorCorrelationProps) {
   const m = useMessages()
-  const extracted = error !== undefined && error !== null ? apiErrorCorrelation(error) : {}
-  const resolvedRequestId = requestId?.trim() || extracted.requestId || ''
-  const resolvedTraceId = traceId?.trim() || extracted.traceId || ''
-  const id = resolvedRequestId || resolvedTraceId
-  const label = resolvedRequestId ? m.common_requestId() : m.common_traceId()
+  const { requestId, traceId } = apiErrorCorrelation(error)
+  const id = requestId || traceId
+  const label = requestId ? m.common_requestId() : m.common_traceId()
 
   const [copyFailedForId, setCopyFailedForId] = useState<string | null>(null)
 
@@ -38,11 +26,7 @@ export function ErrorCorrelation({
   return (
     <div
       data-slot="error-correlation"
-      className={cn(
-        'min-w-0 text-ink-3',
-        compact ? 'text-[12px] leading-snug' : 'text-[12.5px] leading-relaxed',
-        className,
-      )}
+      className={cn('min-w-0 text-[12px] leading-snug text-ink-3', className)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="shrink-0">{label}</span>

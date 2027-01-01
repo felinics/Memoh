@@ -82,8 +82,6 @@ export interface AcceptInvitationTokenResponse {
 export const teamKeys = {
   all: [QUERY_KEY_HEADS.teams] as const,
   list: () => [...teamKeys.all, 'list'] as const,
-  members: (teamId: string) => [...teamKeys.all, 'members', teamId] as const,
-  invitations: (teamId: string) => [...teamKeys.all, 'invitations', teamId] as const,
   invitationResolve: (token: string) => [...teamKeys.all, 'invitation-resolve', token] as const,
 }
 

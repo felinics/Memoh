@@ -1,3 +1,4 @@
+import { isApiErrorCode } from '@memoh/api-sdk'
 import { useRouter } from '@tanstack/react-router'
 import {
   Button,
@@ -15,7 +16,6 @@ import {
   getAuthRequestVersion,
   getCurrentTeamId,
   invalidateAccessSessionCache,
-  isApiErrorCode,
   normalizeTeamRole,
   useCreateTeamMutation,
   useCurrentTeamId,
@@ -366,7 +366,7 @@ function SetupSession({ searchStr }: { searchStr: string }) {
             <CalloutBanner
               tone="warning"
               description={m.auth_instance_freeTeamLimitReached()}
-              details={<ErrorCorrelation error={freeLimitError} compact />}
+              details={<ErrorCorrelation error={freeLimitError} />}
             />
           </div>
         )}

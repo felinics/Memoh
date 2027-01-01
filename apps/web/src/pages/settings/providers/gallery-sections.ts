@@ -53,21 +53,3 @@ export function avatarInitials(name: string | null | undefined, fallback = '?'):
   }
   return Array.from(trimmed).slice(0, 2).join('').toUpperCase()
 }
-
-export interface ProviderTestProbeResult {
-  readonly status?: string
-  readonly latency_ms?: number
-  readonly args?: Record<string, unknown>
-}
-
-export function asProviderTestProbeResult(value: unknown): ProviderTestProbeResult | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  return value as ProviderTestProbeResult
-}
-
-export function extractUpstreamError(value: unknown): string {
-  if (!value || typeof value !== 'object') return ''
-  const args = (value as { args?: Record<string, unknown> }).args
-  const upstream = args?.upstream
-  return typeof upstream === 'string' ? upstream.trim() : ''
-}

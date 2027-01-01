@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   LLM_CLIENT_TYPE_LIST,
-  apiErrorCorrelation,
   modelSourceNeedsApiKey,
-  parseMemohError,
   useCreateProviderMutation,
   useDeleteProviderMutation,
   useTestProviderMutation,
@@ -15,12 +13,7 @@ import { getMessages, useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import { form, type FormInput } from '@/shared/settings/form'
 import { useFormAction } from '@/shared/settings/useFormAction'
-import {
-  asProviderTestProbeResult,
-  extractUpstreamError,
-  type ProviderRecord,
-  type ProviderTestProbeResult,
-} from './gallery-sections'
+import type { ProviderRecord } from './gallery-sections'
 import type { ModelsDetailViewProps } from './ModelsDetailView'
 import { isLocalEndpoint } from './endpoint'
 import { useProviderDraft } from './useProviderDraft'
@@ -154,17 +147,15 @@ interface ConfigurationOptions {
 
 interface TestState {
   readonly loading: boolean
-  readonly result: ProviderTestProbeResult | null
+  readonly ok: boolean
   readonly error: string
-  readonly upstreamError: string
   readonly errorDetails: unknown
 }
 
 const EMPTY_TEST_STATE: TestState = {
   loading: false,
-  result: null,
+  ok: false,
   error: '',
-  upstreamError: '',
   errorDetails: undefined,
 }
 
@@ -231,45 +222,20 @@ function useModelConfiguration({
     }
 
     try {
-      const raw = await testProviderMutation.mutateAsync({ id: provider.id })
-      const probe = asProviderTestProbeResult(raw)
-      if (probe?.status === 'ok') {
-        finish({
-          loading: false,
-          result: probe,
-          error: '',
-          upstreamError: '',
-          errorDetails: apiErrorCorrelation(raw),
-        })
-      } else {
-        finish({
-          loading: false,
-          result: probe,
-          error: getMessages().errors_llmrequests_upstream_failed(),
-          upstreamError: extractUpstreamError(probe),
-          errorDetails: apiErrorCorrelation(raw),
-        })
-      }
+      const { status } = await testProviderMutation.mutateAsync({ id: provider.id })
+      const ok = status === 'ok'
+      finish({ ...EMPTY_TEST_STATE, ok, error: ok ? '' : getMessages().errors_llmrequests_upstream_failed() })
     } catch (error) {
       const view = formatLocalizedApiError(error, getMessages().provider_testFailed())
       finish({
-        loading: false,
-        result: null,
+        ...EMPTY_TEST_STATE,
         error: view.message,
-        upstreamError: extractUpstreamError(parseMemohError(error)),
         errorDetails: error,
       })
     }
   }
 
-  const testStatus: 'idle' | 'ok' | 'unverified' | 'error' =
-    testState.result?.status === 'ok'
-      ? 'ok'
-      : testState.result?.status === 'unverified'
-        ? 'unverified'
-        : testState.error || testState.result
-          ? 'error'
-          : 'idle'
+  const testStatus = testState.ok ? 'ok' : testState.error ? 'error' : 'idle'
 
   function configuration() {
     const disabled = editLoading

@@ -20,10 +20,6 @@ export function registerTargetInvoker(
   }
 }
 
-export function hasActiveTargetInvoker(): boolean {
-  return activeTargetInvoker !== null
-}
-
 export function invokeRegisteredTarget(invocation: TargetInvocation): boolean {
   if (!activeTargetInvoker) return false
   activeTargetInvoker(invocation)

@@ -104,8 +104,8 @@ function attachQueryCachePersistence(queryClient: QueryClient): void {
     }, SAVE_DEBOUNCE_MS)
   }
 
-  // Membership in the same team does not imply access to the same bots or
-  // sessions. Do not even mount a cached bot until we have the actual login.
+  // Membership in the same team does not imply access to the same
+  // sessions. Do not even mount a cached one until we have the actual login.
   const restore = (id: string) => {
     if (ownerId === id) return
     cancelPendingSave()

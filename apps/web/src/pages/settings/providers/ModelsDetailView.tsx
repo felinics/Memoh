@@ -116,7 +116,7 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
                 tone="danger"
                 title={m.models_loadFailed()}
                 description={providerModelsErrorDetail || undefined}
-                details={<ErrorCorrelation error={providerModelsQuery.error} compact />}
+                details={<ErrorCorrelation error={providerModelsQuery.error} />}
                 action={
                   <Button
                     variant="secondary"

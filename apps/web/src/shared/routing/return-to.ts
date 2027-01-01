@@ -22,11 +22,6 @@ export {
   sanitizeReturnTo,
 }
 
-export {
-  parseHandleParam,
-  type ParsedHandleParam,
-} from './bot-route'
-
 export function isWorkbenchPathname(pathname: string): boolean {
   const normalized = normalizeRoutePath(pathname)
   return normalized === '/' || normalized.startsWith('/@')

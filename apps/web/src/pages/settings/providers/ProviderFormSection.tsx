@@ -4,23 +4,19 @@ import {
   HoverCardContent,
   HoverCardTrigger,
   Spinner,
-  cn,
   useIsMobileViewport,
 } from '@memohai/ui'
 import {
   AlertCircle,
-  AlertTriangle,
   Check,
   RefreshCw,
 } from 'lucide-react'
-import { useMessages } from '@/infra/i18n'
 import { ErrorCorrelation } from '@/shared/errors'
 import { ProviderConfiguration, ProviderField } from './ProviderEditor'
 import type { ProviderFormState } from './useModelProviderEditor'
 
 export function ProviderFormSection({ state }: { state: ProviderFormState }) {
   const config = state.configuration
-  const m = useMessages()
   const isMobile = useIsMobileViewport()
   const { test, testState, testStatus } = config
   const testButton = (
@@ -36,13 +32,6 @@ export function ProviderFormSection({ state }: { state: ProviderFormState }) {
           <Spinner size="sm" />
         ) : testStatus === 'ok' ? (
           <Check size={14} strokeWidth={2} className="text-status-ok" aria-hidden="true" />
-        ) : testStatus === 'unverified' ? (
-          <AlertTriangle
-            size={14}
-            strokeWidth={1.75}
-            className="text-status-warning"
-            aria-hidden="true"
-          />
         ) : testStatus === 'error' ? (
           <AlertCircle size={14} strokeWidth={1.75} className="text-danger" aria-hidden="true" />
         ) : (
@@ -56,20 +45,8 @@ export function ProviderFormSection({ state }: { state: ProviderFormState }) {
 
   const feedback = testState.error && (
     <>
-      {testStatus === 'unverified' ? (
-        <>
-          <p className="text-ink">{m.provider_testUnverifiedHint()}</p>
-          <p className="mt-1.5 text-ink-3">{testState.error}</p>
-        </>
-      ) : (
-        <p>{testState.error}</p>
-      )}
-      {testState.upstreamError && (
-        <p className="mt-2 border-t border-line pt-2 font-mono text-[11.5px] leading-relaxed text-ink-3 select-text">
-          {testState.upstreamError}
-        </p>
-      )}
-      <ErrorCorrelation error={testState.errorDetails} compact className="mt-2" />
+      <p>{testState.error}</p>
+      <ErrorCorrelation error={testState.errorDetails} className="mt-2" />
     </>
   )
   return (
@@ -89,7 +66,7 @@ export function ProviderFormSection({ state }: { state: ProviderFormState }) {
                 side="top"
                 align="end"
                 width="w-80 max-w-[calc(100vw-2rem)]"
-                className={cn('text-[12.5px] whitespace-pre-wrap break-words', testStatus !== 'unverified' && 'text-danger')}
+                className="text-[12.5px] whitespace-pre-wrap break-words text-danger"
               >
                 {feedback}
               </HoverCardContent>
@@ -98,10 +75,7 @@ export function ProviderFormSection({ state }: { state: ProviderFormState }) {
         </>
       }
       afterSave={isMobile && feedback && (
-        <div className={cn(
-          'col-span-2 rounded-control bg-inset px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words',
-          testStatus !== 'unverified' ? 'text-danger' : 'text-ink-2',
-        )}>
+        <div className="col-span-2 rounded-control bg-inset px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-danger">
           {feedback}
         </div>
       )}

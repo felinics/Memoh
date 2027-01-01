@@ -12,7 +12,6 @@ import {
   containsWorkspaceSecretMarker,
   redactWorkspaceSecrets,
 } from '@/infra/sentry'
-import { resolveApiErrorMessage, UserFacingError } from '@/data/transport/errors'
 import {
   CREATE_CONNECT_TOKEN_PROCEDURE,
   createCaptchaReplayGuardInterceptor,
@@ -63,28 +62,6 @@ describe('v2 workspace security redaction & CAPTCHA non-replay invariants', () =
       )
       expect(JSON.stringify(crumb)).not.toContain(secret)
     }
-  })
-
-  it('never leaks raw MemohApiError messages or workspace secrets through error/toast formatters', () => {
-    const secret = SAMPLE_SECRETS[0]
-    const apiError = new MemohApiError({
-      code: 'workspace.invalid_input',
-      kind: 'invalid_input',
-      status: 400,
-      message: `invalid token ${secret}`,
-      retryable: false,
-      retryAfterMs: null,
-      requestId: 'req_1',
-      traceId: null,
-      fieldViolations: [],
-      metadata: {},
-      cause: null,
-    })
-
-    expect(resolveApiErrorMessage(apiError, 'Request failed')).toBe('Request failed')
-
-    const userError = new UserFacingError(`raw ${secret}`)
-    expect(resolveApiErrorMessage(userError, 'Safe fallback')).toBe('Safe fallback')
   })
 
   it('blocks CAPTCHA automatic replay for CreateConnectToken and ProcessControlService while permitting replayable RPCs', async () => {

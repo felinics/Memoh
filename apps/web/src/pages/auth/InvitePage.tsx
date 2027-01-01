@@ -244,7 +244,7 @@ function InvitationAccess({ teamId, userId, session, pendingToken }: InviteTarge
             <CalloutBanner
               tone="danger"
               description={invitationErrorMessage(access.error, m.inviteAccept_resolveFailed(), m)}
-              details={hasApiErrorCorrelation(access.error) ? <ErrorCorrelation error={access.error} compact /> : undefined}
+              details={hasApiErrorCorrelation(access.error) ? <ErrorCorrelation error={access.error} /> : undefined}
             />
           ) : (
             <CalloutBanner tone="neutral" description={confirmed ? m.inviteAccept_pendingAccess() : m.inviteAccept_loading()} />
@@ -326,7 +326,7 @@ function Invitation({ token, session, pending }: { token: string; session: numbe
       description={invitationErrorMessage(error, readError
         ? m.inviteAccept_resolveFailed()
         : m.inviteAccept_acceptFailed(), m)}
-      details={hasApiErrorCorrelation(error) ? <ErrorCorrelation error={error} compact /> : undefined}
+      details={hasApiErrorCorrelation(error) ? <ErrorCorrelation error={error} /> : undefined}
     />
   ) : null
 

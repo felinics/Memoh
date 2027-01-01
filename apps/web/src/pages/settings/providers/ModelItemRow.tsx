@@ -14,18 +14,10 @@ import {
 } from '@memohai/ui'
 import { MoreHorizontal, Trash2, Zap } from 'lucide-react'
 import { useState } from 'react'
-import {
-  parseMemohError,
-  useTestModelMutation,
-} from '@/data'
+import { useTestModelMutation } from '@/data'
 import { getMessages, useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
-import {
-  asProviderTestProbeResult,
-  extractUpstreamError,
-  type ModelRecord,
-  type ProviderTestProbeResult,
-} from './gallery-sections'
+import type { ModelRecord } from './gallery-sections'
 
 export interface ModelItemRowProps {
   readonly model: ModelRecord
@@ -51,43 +43,28 @@ export function ModelItemRow({
   const testModelMutation = useTestModelMutation()
 
   const [testLoading, setTestLoading] = useState(false)
-  const [testResult, setTestResult] = useState<ProviderTestProbeResult | null>(null)
+  const [testResult, setTestResult] = useState<{ ok: boolean; latencyMs?: number } | null>(null)
   const [testError, setTestError] = useState('')
-  const [testUpstreamError, setTestUpstreamError] = useState('')
   const [actionsOpen, setActionsOpen] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const displayName = model.name?.trim() || model.model_id || ''
   const showModelId = Boolean(model.name?.trim() && model.model_id && model.name.trim() !== model.model_id)
 
-  const statusDotKind =
-    testResult?.status === 'ok'
-      ? 'ok'
-      : testResult?.status === 'auth_error'
-        ? 'warning'
-        : testResult
-          ? 'danger'
-          : 'neutral'
-
   async function handleRunTest() {
     if (remoteDisabled || testLoading) return
     setTestLoading(true)
     setTestResult(null)
     setTestError('')
-    setTestUpstreamError('')
     try {
-      const raw = await testModelMutation.mutateAsync({ id: model.id })
-      const probe = asProviderTestProbeResult(raw)
-      setTestResult(probe)
-      if (probe && probe.status !== 'ok') {
-        setTestError(getMessages().models_testFailed())
-        setTestUpstreamError(extractUpstreamError(probe))
-      }
+      const { status, latency_ms: latencyMs } = await testModelMutation.mutateAsync({ id: model.id })
+      const ok = status === 'ok'
+      setTestResult({ ok, latencyMs })
+      if (!ok) setTestError(getMessages().models_testFailed())
     } catch (error) {
-      setTestResult({ status: 'error' })
+      setTestResult({ ok: false })
       const view = formatLocalizedApiError(error, getMessages().models_testFailed())
       setTestError(view.message)
-      setTestUpstreamError(extractUpstreamError(parseMemohError(error)))
     } finally {
       setTestLoading(false)
     }
@@ -95,10 +72,8 @@ export function ModelItemRow({
 
   const testIndicator = testResult ? (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3 tabular-nums">
-      <StatusDot status={statusDotKind} size="sm" />
-      {typeof testResult.latency_ms === 'number' && testResult.latency_ms > 0 && (
-        <span>{testResult.latency_ms}ms</span>
-      )}
+      <StatusDot status={testResult.ok ? 'ok' : 'danger'} size="sm" />
+      {Boolean(testResult.latencyMs) && <span>{testResult.latencyMs}ms</span>}
     </span>
   ) : null
 
@@ -114,16 +89,11 @@ export function ModelItemRow({
             <span className="truncate text-[13.5px] font-medium text-ink max-md:text-[14.5px]">
               {displayName}
             </span>
-            {testIndicator && (testError || testUpstreamError) ? (
+            {testIndicator && testError ? (
               <HoverCard>
                 <HoverCardTrigger delay={150} render={<span className="inline-flex cursor-help">{testIndicator}</span>} />
                 <HoverCardContent side="top" align="start" width="w-80 max-w-[calc(100vw-2rem)]">
-                  {testError && <p className="text-[12.5px] text-danger">{testError}</p>}
-                  {testUpstreamError && (
-                    <p className="mt-1.5 border-t border-line pt-1.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-ink-3 select-text">
-                      {testUpstreamError}
-                    </p>
-                  )}
+                  <p className="text-[12.5px] text-danger">{testError}</p>
                 </HoverCardContent>
               </HoverCard>
             ) : (
@@ -140,12 +110,6 @@ export function ModelItemRow({
               )}
               {testError && <span className="text-[12px] text-danger">{testError}</span>}
             </div>
-          )}
-
-          {testUpstreamError && (
-            <p className="mt-1 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-ink-3 select-text">
-              {testUpstreamError}
-            </p>
           )}
         </div>
 

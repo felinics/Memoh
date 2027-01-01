@@ -2,35 +2,23 @@ import { useMutation, useQueryClient, type MutationFunctionContext, type QueryCl
 import { getAuthRequestVersion } from './auth-session'
 import { CURRENT_USER_QUERY_KEY } from './query-keys'
 import { getCurrentTeamId } from '../transport/client'
-import { PlatformApiError, shouldPreserveIdempotencyKeyOnError } from '../transport/errors'
+import { PlatformApiError } from '../transport/errors'
 
 export interface ScopedMutationMeta {
   teamId?: string
-  idempotencyKey?: string
-  expectedRevision?: string
 }
 
 export interface ScopedMutationContext {
   capturedTeamId: string
-  idempotencyKey?: string
-  expectedRevision?: string
-  controlPlaneHeaders: Record<string, string>
   isCurrentTeam: () => boolean
 }
 
 export interface ScopedMutationOptions<TData, TVariables> {
-  mutationKey?: readonly unknown[]
   networkMode?: 'online' | 'always'
   gcTime?: number
   resolveMeta?: (variables: TVariables) => ScopedMutationMeta
   mutationFn: (variables: TVariables, context: ScopedMutationContext) => Promise<TData>
   onCacheWrite?: (queryClient: QueryClient, data: TData, variables: TVariables, context: ScopedMutationContext) => void
-  onUiSuccess?: (data: TData, variables: TVariables, context: ScopedMutationContext) => void
-  onError?: (
-    error: unknown,
-    variables: TVariables,
-    context: ScopedMutationContext & { preserveIdempotencyKey: boolean },
-  ) => void
   invalidateKeys?: (
     capturedTeamId: string,
     data: TData | undefined,
@@ -53,7 +41,6 @@ export function createScopedMutation<TData, TVariables = void>(
   return function useScopedMutation() {
     const queryClient = useQueryClient()
     return useMutation<TData, unknown, TVariables, ScopedMutationContext>({
-      mutationKey: options.mutationKey,
       // An interactive confirmation (payment, deletion, permissions) must
       // fail promptly offline, never run for the first time on reconnect.
       // Background sync can opt into TanStack's paused queue explicitly.
@@ -67,14 +54,8 @@ export function createScopedMutation<TData, TVariables = void>(
         const sameAccount = () => version === getAuthRequestVersion() && actor() === userId
         const meta = options.resolveMeta?.(variables) ?? {}
         const capturedTeamId = (meta.teamId ?? activeTeam).trim()
-        const controlPlaneHeaders: Record<string, string> = capturedTeamId
-          ? { 'X-Team-Id': capturedTeamId }
-          : {}
         const context: ScopedMutationContext = {
           capturedTeamId,
-          idempotencyKey: meta.idempotencyKey,
-          expectedRevision: meta.expectedRevision,
-          controlPlaneHeaders,
           isCurrentTeam: () => sameAccount() && getCurrentTeamId() === capturedTeamId,
         }
         submissions.set(execution, { context, activeTeam, sameAccount })
@@ -90,16 +71,6 @@ export function createScopedMutation<TData, TVariables = void>(
       onSuccess: (data, variables, context, execution) => {
         if (!context || !submissions.get(execution)?.sameAccount()) return
         options.onCacheWrite?.(queryClient, data, variables, context)
-        if (context.isCurrentTeam()) {
-          options.onUiSuccess?.(data, variables, context)
-        }
-      },
-      onError: (error, variables, context, execution) => {
-        if (!context || !submissions.get(execution)?.sameAccount()) return
-        options.onError?.(error, variables, {
-          ...context,
-          preserveIdempotencyKey: shouldPreserveIdempotencyKeyOnError(error),
-        })
       },
       onSettled: (data, error, variables, context, execution) => {
         if (!context || !options.invalidateKeys || !submissions.get(execution)?.sameAccount()) return

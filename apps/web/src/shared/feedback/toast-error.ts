@@ -1,34 +1,29 @@
 import { extractApiError, parseApiError, type ApiError } from '@memoh/api-sdk'
 import { toast, type ExternalToast } from 'sonner'
 import {
+  apiErrorCorrelation,
   apiErrorStatus,
-  resolveApiError,
+  PlatformApiError,
   UserFacingError,
-  type ApiErrorView,
   type ErrorCorrelation,
-  type ResolveApiErrorMessageOptions,
 } from '@/data'
 import { getMessages, type Messages } from '@/infra/i18n'
 import { containsWorkspaceSecretMarker } from '@/infra/sentry'
 import { lookupErrorKindMessage, lookupErrorMessage } from '@/shared/i18n/error-messages'
-import { hasActiveTargetInvoker, invokeRegisteredTarget } from '@/shared/targets'
 
 const COMPACT_ID_MAX_LENGTH = 14
 const COMPACT_ID_PREFIX_LENGTH = 13
 
-export interface LocalizedApiError extends ApiErrorView {
+export interface LocalizedApiError extends ErrorCorrelation {
+  message: string
+  status?: number
   canceled: boolean
   correlationText?: string
 }
 
-export interface FormatLocalizedApiErrorOptions extends ResolveApiErrorMessageOptions {
+export interface FormatLocalizedApiErrorOptions {
+  prefixFallback?: boolean
   m?: Messages
-}
-
-export interface ToastApiErrorOptions extends FormatLocalizedApiErrorOptions {
-  toastOptions?: ExternalToast
-  targetParams?: Readonly<Record<string, string>>
-  onCopyCorrelation?: (text: string) => void | Promise<void>
 }
 
 export function formatErrorCorrelationText(
@@ -58,11 +53,10 @@ function formatCompactCorrelationDisplay(
 
 // Anything else, such as a local `new Error()`, says nothing about the server.
 function requestError(error: unknown): ApiError | null {
-  if (error instanceof UserFacingError) return null
   const known = extractApiError(error)
   if (known) return known
   const failedRequest = error instanceof TypeError
-    || apiErrorStatus(error) !== undefined
+    || error instanceof PlatformApiError
     || (error instanceof Error && error.name === 'AbortError')
   return failedRequest ? parseApiError(error) : null
 }
@@ -74,31 +68,24 @@ export function formatLocalizedApiError(
 ): LocalizedApiError {
   const m = options.m ?? getMessages()
   const defaultFallback = fallback ?? m.common_requestFailed()
-  const api = requestError(error)
-  if (api?.kind === 'canceled') {
-    return {
-      message: '',
-      status: apiErrorStatus(error),
-      canceled: true,
-    }
-  }
+  const userFacing = error instanceof UserFacingError
+  const api = userFacing ? null : requestError(error)
+  const status = apiErrorStatus(error)
+  if (api?.kind === 'canceled') return { message: '', status, canceled: true }
 
-  const resolved = resolveApiError(error, defaultFallback, options)
-  const codeOrReason = resolved.code ?? resolved.reason
-  const localized = api ? lookupErrorMessage(codeOrReason, m, api) ?? lookupErrorKindMessage(api, m) : undefined
-  let message = localized ?? (error instanceof UserFacingError ? resolved.message : defaultFallback)
-  if (options.prefixFallback && localized && localized !== defaultFallback) {
-    message = `${defaultFallback}: ${message}`
-  }
-  if (containsWorkspaceSecretMarker(message)) {
-    message = defaultFallback
-  }
+  const specific = userFacing
+    ? error.message.trim()
+    : api ? lookupErrorMessage(api.code, m, api) ?? lookupErrorKindMessage(api, m) : undefined
+  const message = !specific || specific === defaultFallback || containsWorkspaceSecretMarker(specific)
+    ? defaultFallback
+    : options.prefixFallback ? `${defaultFallback}: ${specific}` : specific
 
-  const correlationText = formatErrorCorrelationText(resolved, m)
-
+  const correlation = apiErrorCorrelation(error)
+  const correlationText = formatErrorCorrelationText(correlation, m)
   return {
-    ...resolved,
-    message: message || defaultFallback,
+    ...correlation,
+    message,
+    status,
     canceled: false,
     ...(correlationText ? { correlationText } : {}),
   }
@@ -117,97 +104,32 @@ function copyTextToClipboard(text: string, m: Messages): void {
   }
 }
 
-interface ToastTargetAction {
-  readonly target: string
-  readonly label: string
-  readonly params?: Readonly<Record<string, string>>
-}
-
-function resolveToastTargetAction(
-  view: LocalizedApiError,
-  m: Messages,
-): ToastTargetAction | null {
-  if (!hasActiveTargetInvoker()) return null
-  const code = (view.code ?? view.reason ?? '').trim()
-  switch (code) {
-    case 'agent.chat_model_not_configured':
-    case 'agent.provider_quota_exhausted':
-      return {
-        target: 'settings.providers',
-        label: m.chat_errorActions_providerSettings(),
-      }
-    default:
-      return null
-  }
-}
-
 export function buildApiErrorToastOptions(
   view: LocalizedApiError,
-  options: ToastApiErrorOptions = {},
+  m: Messages = getMessages(),
 ): ExternalToast {
-  const m = options.m ?? getMessages()
-  const base: ExternalToast = { ...options.toastOptions }
-  const targetAction = resolveToastTargetAction(view, m)
-
-  if (!view.correlationText) {
-    if (!targetAction || base.action) return base
-    return {
-      ...base,
-      action: {
-        label: targetAction.label,
-        onClick: () => {
-          invokeRegisteredTarget({
-            target: targetAction.target,
-            ...(targetAction.params ? { params: targetAction.params } : {}),
-          })
-        },
-      },
-    }
-  }
-
-  const copyPayload = view.correlationText
-  const compactDisplay = formatCompactCorrelationDisplay(view, m) ?? copyPayload
-  const copyHandler = options.onCopyCorrelation ?? ((text: string) => copyTextToClipboard(text, m))
-  const hasCustomDescription = base.description !== undefined
-
+  const text = view.correlationText
+  if (!text) return {}
   return {
-    ...base,
-    description: hasCustomDescription ? base.description : compactDisplay,
-    ...(!hasCustomDescription && !base.descriptionClassName
-      ? { descriptionClassName: 'memoh-toast__correlation' }
-      : {}),
-    action: base.action ?? {
+    description: formatCompactCorrelationDisplay(view, m) ?? text,
+    descriptionClassName: 'memoh-toast__correlation',
+    action: {
       label: m.common_copy(),
-      onClick: () => {
-        void copyHandler(copyPayload)
-      },
+      onClick: () => copyTextToClipboard(text, m),
     },
-    ...(targetAction && !base.cancel
-      ? {
-          cancel: {
-            label: targetAction.label,
-            onClick: () => {
-              invokeRegisteredTarget({
-                target: targetAction.target,
-                ...(targetAction.params ? { params: targetAction.params } : {}),
-              })
-            },
-          },
-        }
-      : {}),
   }
 }
 
 export function toastApiError(
   error: unknown,
   fallback?: string,
-  options: ToastApiErrorOptions = {},
+  options: FormatLocalizedApiErrorOptions = {},
 ): LocalizedApiError {
   const view = formatLocalizedApiError(error, fallback, options)
   if (view.canceled || !view.message) {
     return view
   }
 
-  toast.error(view.message, buildApiErrorToastOptions(view, options))
+  toast.error(view.message, buildApiErrorToastOptions(view, options.m))
   return view
 }

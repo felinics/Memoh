@@ -78,7 +78,9 @@ export const useDeleteProviderMutation = createProviderMutation<unknown, { id: s
   invalidateKeys: (teamId, _data, { id }) => catalogKeys(teamId, id),
 })
 
-export const useTestProviderMutation = createProviderMutation<unknown, { id: string; teamId?: string }>({
+type ProviderProbeResult = Awaited<ReturnType<typeof probe>>
+
+export const useTestProviderMutation = createProviderMutation<ProviderProbeResult, { id: string; teamId?: string }>({
   resolveMeta: ({ teamId }) => ({ teamId }),
   mutationFn: async ({ id }, ctx) =>
     probe(ctx.capturedTeamId, id),
@@ -118,7 +120,7 @@ export const useDeleteModelMutation = createProviderMutation<unknown, { id: stri
   invalidateKeys: (teamId, _data, { providerId }) => catalogKeys(teamId, providerId),
 })
 
-export const useTestModelMutation = createProviderMutation<unknown, { id: string; teamId?: string }>({
+export const useTestModelMutation = createProviderMutation<ProviderProbeResult, { id: string; teamId?: string }>({
   resolveMeta: ({ teamId }) => ({ teamId }),
   mutationFn: async ({ id }, ctx) =>
     probe(ctx.capturedTeamId, ...modelIdentity(id)),

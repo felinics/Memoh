@@ -160,23 +160,6 @@ export function reorderPinnedSessions(
   return arrayMove(pinned, fromIndex, toIndex)
 }
 
-export function removePinnedByBotId(
-  pinned: readonly PinnedSessionRef[],
-  botId: string,
-): { readonly pinned: readonly PinnedSessionRef[]; readonly changed: boolean } {
-  const bid = botId.trim()
-  const next = pinned.filter((item) => item.botId !== bid)
-  return { pinned: next, changed: next.length !== pinned.length }
-}
-
-export function prunePinnedByBotIds(
-  pinned: readonly PinnedSessionRef[],
-  validBotIds: ReadonlySet<string>,
-): { readonly pinned: readonly PinnedSessionRef[]; readonly changed: boolean } {
-  const next = pinned.filter((item) => validBotIds.has(item.botId))
-  return { pinned: next, changed: next.length !== pinned.length }
-}
-
 export function removePinnedBySessionIds(
   pinned: readonly PinnedSessionRef[],
   sessionIds: ReadonlySet<string>,

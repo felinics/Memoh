@@ -231,7 +231,7 @@ export function ModelsTabPanel({
             tone="danger"
             title={m.provider_loadFailed()}
             description={providersLoadFailedDetail || undefined}
-            details={<ErrorCorrelation error={providersQuery.error} compact />}
+            details={<ErrorCorrelation error={providersQuery.error} />}
             action={
               <Button
                 variant="secondary"
@@ -378,7 +378,7 @@ export function ModelsTabPanel({
                 tone="danger"
                 title={m.provider_loadFailed()}
                 description={providersLoadFailedDetail || undefined}
-                details={<ErrorCorrelation error={providersQuery.error} compact />}
+                details={<ErrorCorrelation error={providersQuery.error} />}
                 action={
                   <Button
                     variant="secondary"

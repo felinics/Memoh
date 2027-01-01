@@ -380,12 +380,6 @@ export function useSessionPreferences(options: UseSessionPreferencesOptions = {}
     setCompactList(compactList: boolean) {
       updateViewPrefs({ compactList })
     },
-    removePinnedSession(sessionId: string) {
-      removeSessionFromPreferences(sessionId, scope)
-    },
-    prunePinnedSessions(sessionIds: Iterable<string>) {
-      pruneMissingPinnedSessions(sessionIds, scope)
-    },
   }
 }
 
@@ -408,7 +402,6 @@ export function useSidebarCollapse(options: UseSidebarCollapseOptions = {}) {
 
   return {
     collapsedSections: sidebar.collapsedSections,
-    unassignedBotsCollapsed: sidebar.unassignedBotsCollapsed,
     collapsedSessionGroups: sidebar.collapsedSessionGroups,
     isSectionCollapsed(section: SidebarSectionId): boolean {
       return sidebar.collapsedSections.includes(section)
@@ -426,31 +419,6 @@ export function useSidebarCollapse(options: UseSidebarCollapseOptions = {}) {
           sidebar: {
             ...current.sidebar,
             collapsedSections: nextSections,
-          },
-        }
-      })
-    },
-    setUnassignedBotsCollapsed(collapsed: boolean) {
-      repo.setWorkspacePreferences(scope, (current) => {
-        if (current.sidebar.unassignedBotsCollapsed === collapsed) return current
-        return {
-          ...current,
-          sidebar: {
-            ...current.sidebar,
-            unassignedBotsCollapsed: collapsed,
-          },
-        }
-      })
-    },
-    toggleUnassignedBotsCollapsed(collapsed?: boolean) {
-      repo.setWorkspacePreferences(scope, (current) => {
-        const nextCollapsed = collapsed ?? !current.sidebar.unassignedBotsCollapsed
-        if (nextCollapsed === current.sidebar.unassignedBotsCollapsed) return current
-        return {
-          ...current,
-          sidebar: {
-            ...current.sidebar,
-            unassignedBotsCollapsed: nextCollapsed,
           },
         }
       })

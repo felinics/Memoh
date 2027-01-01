@@ -422,7 +422,7 @@ export function LoginPage() {
             ...(oauthTraceId ? { traceId: oauthTraceId } : {}),
             ...(correlationText ? { correlationText } : {}),
           },
-          { m: currentMessages },
+          currentMessages,
         ),
       )
     }
@@ -1121,7 +1121,7 @@ export function LoginPage() {
                 tone="danger"
                 title={m.auth_configLoadFailed()}
                 description={authConfigErrorDetail || undefined}
-                details={<ErrorCorrelation error={authConfigQuery.error} compact />}
+                details={<ErrorCorrelation error={authConfigQuery.error} />}
                 action={
                   <Button
                     type="button"
