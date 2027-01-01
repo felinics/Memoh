@@ -100,13 +100,13 @@ export async function createProvider(teamId: string, body: ProviderInput) {
 export async function updateProvider(teamId: string, providerId: string, body: ProviderUpdate) {
   const apiKey = body.config?.api_key?.trim() ?? ''
   const previous = body.config ? await getProvider(teamId, providerId) : undefined
-  const { provider } = await providerClient.updateProvider({
+  const { provider, discoverModels } = await providerClient.updateProvider({
     providerId, displayName: body.name, enabled: body.enable,
     protocolConfig: body.config ? protocolConfig(body, previous) : undefined,
     ...(apiKey ? { apiKey, authMode: AuthMode.API_KEY } : {}),
   }, options(teamId))
   if (!provider) throw new Error('Missing updated provider')
-  return providerRecord(provider)
+  return { provider: providerRecord(provider), discoverModels }
 }
 
 export async function probe(teamId: string, providerId: string, model?: string) {

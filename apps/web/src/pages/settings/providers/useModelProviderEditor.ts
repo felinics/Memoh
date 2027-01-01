@@ -4,6 +4,7 @@ import {
   LLM_CLIENT_TYPE_LIST,
   modelSourceNeedsApiKey,
   useCreateProviderMutation,
+  useCurrentTeamId,
   useDeleteProviderMutation,
   useTestProviderMutation,
   useSyncProviderMutation,
@@ -27,6 +28,8 @@ export function useModelProviderEditor({
 }: ModelsDetailViewProps) {
   const m = useMessages()
   const isActive = useProviderViewActive()
+  // The workspace can change while a save is in flight; its import must not follow.
+  const { teamId } = useCurrentTeamId()
   const create = useCreateProviderMutation()
   const update = useUpdateProviderMutation()
   const remove = useDeleteProviderMutation()
@@ -35,22 +38,29 @@ export function useModelProviderEditor({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const editLoading = pending !== null || create.isPending || update.isPending
 
-  async function createRecord(body: ProviderInput) {
-    const created = await create.mutateAsync({ body })
-    if (!created.id) throw new Error('provider creation returned no id')
-    if (isActive()) onMaterialized(created)
-    if (!created.enable || body.enable === false) return true
+  async function importModels(id: string) {
     try {
-      return Boolean(appliedCatalogRefresh(await syncProvider.mutateAsync({ id: created.id })))
+      return Boolean(appliedCatalogRefresh(await syncProvider.mutateAsync({ id, teamId })))
     } catch (error) {
       if (isActive()) toastApiError(error, m.models_importFailed())
       return false
     }
   }
 
+  async function createRecord(body: ProviderInput) {
+    const created = await create.mutateAsync({ body, teamId })
+    if (!created.id) throw new Error('provider creation returned no id')
+    if (isActive()) onMaterialized(created)
+    if (!created.enable || body.enable === false) return true
+    return importModels(created.id)
+  }
+
   async function updateRecord(id: string, body: ProviderUpdate) {
-    const saved = await update.mutateAsync({ id, body })
+    const { provider: saved, discoverModels } = await update.mutateAsync({ id, body, teamId })
     if (isActive()) onProviderChange(saved)
+    // The server clears the catalog when the connection changes. A failed import
+    // is reported separately because the provider itself is already saved.
+    if (discoverModels) await importModels(id)
   }
 
   function reportSaveError(error: unknown) {

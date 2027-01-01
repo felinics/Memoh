@@ -61,13 +61,13 @@ export const useCreateProviderMutation = createProviderMutation<
 })
 
 export const useUpdateProviderMutation = createProviderMutation<
-  ReturnType<typeof providerRecord>,
+  Awaited<ReturnType<typeof updateProvider>>,
   { id: string; body: ProviderUpdate; teamId?: string }
 >({
   resolveMeta: ({ teamId }) => ({ teamId }),
   mutationFn: async ({ id, body }, ctx) =>
     updateProvider(ctx.capturedTeamId, id, body),
-  invalidateKeys: teamId => [['v2', teamId, 'chatProviders']],
+  invalidateKeys: (teamId, _data, { id }) => catalogKeys(teamId, id),
 })
 
 export const useDeleteProviderMutation = createProviderMutation<unknown, { id: string; teamId?: string }>({
