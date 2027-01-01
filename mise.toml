@@ -216,13 +216,24 @@ run = [
 ]
 
 [tasks."web:check"]
-description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
+description = "Verify frontend frozen lockfile, typechecks, i18n catalogs, layer and lint rules, production build, and unit tests"
 run = [
   "bash .mise/lib/init-ui.sh",
   "pnpm install --frozen-lockfile",
-  "pnpm run typecheck",
+  # Recursive pnpm runs use --if-present and skip missing scripts, so each package is named here.
+  "pnpm --dir packages/icons run typecheck",
+  "pnpm --dir packages/sdk run typecheck",
+  "pnpm --dir packages/api-sdk run typecheck",
+  "pnpm --dir packages/core run typecheck",
+  "pnpm --dir packages/ui run typecheck",
+  "pnpm --dir apps/web run typecheck",
+  "pnpm --dir apps/web run i18n:check",
+  "pnpm --dir packages/core run lint",
+  "pnpm --dir packages/ui run lint",
+  "pnpm --dir apps/web run lint",
   "pnpm --dir apps/web run build",
-  "pnpm test",
+  "pnpm --dir packages/api-sdk run test",
+  "pnpm --dir apps/web run test",
 ]
 
 [tasks."sec:osv"]

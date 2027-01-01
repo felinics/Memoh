@@ -17,6 +17,7 @@
     "build": "vite build",
     "start": "vite preview",
     "typecheck": "pnpm run i18n:compile && tsc --noEmit",
+    "test": "pnpm run i18n:compile && vitest run",
     "lint": "eslint ."
   },
   "dependencies": {

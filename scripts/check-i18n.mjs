@@ -233,6 +233,10 @@ export function checkMessagesDir(messagesDir, locales = DEFAULT_LOCALES) {
   const baseKeys = keySets.get(baseLocale)
   const baseParams = paramsByLocale.get(baseLocale)
 
+  if (baseKeys?.size === 0) {
+    errors.push(`[${baseLocale}] Catalog has no messages: ${messagesDir}`)
+  }
+
   if (baseKeys && baseParams) {
     for (const locale of locales.slice(1)) {
       const otherKeys = keySets.get(locale)
