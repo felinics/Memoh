@@ -399,8 +399,8 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
 
     const en = getMessages('en')
     expect(en.workspaces_connectConnecting()).toContain('Workspace registered')
-    expect(en.workspaces_disableDescription()).toContain('native session bindings')
-    expect(en.workspaces_deleteDescription()).toContain('native session binding')
+    expect(en.workspaces_disableDescription()).toContain('session bindings are kept')
+    expect(en.workspaces_deleteDescription()).toContain('revokes its active session binding')
     expect(en.errors_workspace_credential_required()).not.toContain('machine credential')
     expect(en.errors_workspace_credential_revoked()).not.toContain('machine credential')
 
