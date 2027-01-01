@@ -86,10 +86,9 @@ function parsePinned(raw: unknown): PinnedSessionRef[] {
   const candidates: PinnedSessionRef[] = []
   for (const item of raw) {
     if (!isRecord(item)) continue
-    if (typeof item.sessionId !== 'string' || typeof item.botId !== 'string') continue
+    if (typeof item.sessionId !== 'string') continue
     candidates.push({
       sessionId: item.sessionId,
-      botId: item.botId,
       pinnedAt: typeof item.pinnedAt === 'number' && Number.isFinite(item.pinnedAt) ? item.pinnedAt : 0,
     })
   }

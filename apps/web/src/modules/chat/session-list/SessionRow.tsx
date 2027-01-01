@@ -18,7 +18,7 @@ export interface SessionRowProps {
   readonly isMenuOpen?: boolean
   readonly isMoreMenuOpen?: boolean
   readonly compactList: boolean
-  readonly onSelect: (botId: string, sessionId: string) => void
+  readonly onSelect: (sessionId: string) => void
   readonly onTogglePin: (item: SidebarSessionView) => void
   readonly onOpenMoreMenu: (item: SidebarSessionView, anchorEl: HTMLButtonElement) => void
   readonly onOpenContextMenu: (
@@ -132,7 +132,7 @@ export function SessionRow({
         tabIndex={isOverlay || isDragging ? -1 : undefined}
         onClick={() => {
           if (!isOverlay && !isDragging) {
-            onSelect(item.botId, item.id)
+            onSelect(item.id)
           }
         }}
         aria-current={isSelected && !isOverlay ? 'page' : undefined}

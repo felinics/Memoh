@@ -27,12 +27,11 @@ interface SessionSearchData {
 export interface SearchDialogProps extends SessionSearchData {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
-  readonly onSelectSession: (botId: string, sessionId: string) => void
+  readonly onSelectSession: (sessionId: string) => void
 }
 
 interface SearchableSession {
   readonly id: string
-  readonly botId: string
   readonly title: string
   readonly updatedAt: number
   readonly session: SessionRecord
@@ -46,7 +45,7 @@ function SearchDialogBody({
 }: SessionSearchData & {
   readonly mobile?: boolean
   readonly onClose: () => void
-  readonly onSelectSession: (botId: string, sessionId: string) => void
+  readonly onSelectSession: (sessionId: string) => void
 }) {
   const m = useMessages()
   const { locale } = useLocale()
@@ -71,7 +70,6 @@ function SearchDialogBody({
       const updatedAt = parseTimestampMs(entry.session.updated_at || entry.session.created_at) ?? 0
       return {
         id: entry.id,
-        botId: entry.botId,
         title,
         updatedAt,
         session: entry.session,
@@ -111,7 +109,7 @@ function SearchDialogBody({
 
   function activateSession(session: SearchableSession) {
     onClose()
-    onSelectSession(session.botId, session.id)
+    onSelectSession(session.id)
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -202,7 +200,7 @@ function SearchDialogBody({
                 )
                 return (
                   <button
-                    key={`${session.botId}:${session.id}`}
+                    key={session.id}
                     id={`search-option-${idx}`}
                     type="button"
                     role="option"
@@ -263,7 +261,7 @@ function SearchDialogBody({
               )
               return (
                 <button
-                  key={`${session.botId}:${session.id}`}
+                  key={session.id}
                   id={`search-option-${idx}`}
                   type="button"
                   role="option"

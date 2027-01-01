@@ -73,9 +73,9 @@ export function CompactShell({
     'headerVisible' | 'drawerActions' | 'trailingHeaderAction' | 'mobile'
   > = {
     ...sidebarProps,
-    onSelectSession(botId, sessionId) {
+    onSelectSession(sessionId) {
       closeSidebar()
-      sidebarProps.onSelectSession(botId, sessionId)
+      sidebarProps.onSelectSession(sessionId)
     },
     onNewSession() {
       closeSidebar()
@@ -106,7 +106,6 @@ export function CompactShell({
         >
           <MobileHome
             sessions={sidebarProps.sessions}
-            activeBotId={sidebarProps.activeBotId}
             activeSessionId={activeSessionId}
             runningSessionIds={sidebarProps.runningSessionIds}
             teamId={teamId}

@@ -39,13 +39,7 @@ export interface HostNotificationPayload {
   title: string
   body?: string
   tag?: string
-  botId?: string
   sessionId?: string
-  attentionAt?: string
-  /** The run notified the user: opening it scrolls to that notice. */
-  notice?: boolean
-  /** The session is a run of this schedule: opening it reveals the run in the schedule panel. */
-  scheduleId?: string
   silent?: boolean
 }
 

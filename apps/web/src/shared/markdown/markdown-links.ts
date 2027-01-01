@@ -1,6 +1,5 @@
 import { isValidTargetKey } from '@memohai/core/targets'
 import { getPublicOrigin } from '@/data'
-import { normalizeRouteHandle } from '@/shared/routing/bot-route'
 
 export interface ParsedLocalhostAddress {
   readonly port: number
@@ -25,11 +24,9 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
 const SAFE_DATA_IMAGE_RE = /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i
 
 // Only assistant Markdown uses this bridge. Ordinary file paths and web
-// previews retain their own query strings and never select a different Bot.
+// previews retain their own query strings.
 export function parseAssistantTarget(href: string | undefined) {
   if (!href?.includes('target=')) return null
-  // Only an explicit /@handle pins a Bot. Generic links use the receiving view's context.
-  let handle: string | undefined
   let key: string
   if (href.startsWith('#target=')) {
     key = href.slice('#target='.length)
@@ -43,15 +40,10 @@ export function parseAssistantTarget(href: string | undefined) {
       return null
     }
     if (url.username || url.password || url.hash || !url.search.startsWith('?target=')) return null
-    if (url.pathname.startsWith('/@')) {
-      handle = normalizeRouteHandle(url.pathname.slice(2))
-      if (!handle || handle.includes('/') || handle.includes('\\')) return null
-    } else if (url.pathname !== '/') {
-      return null
-    }
+    if (url.pathname !== '/' && !/^\/@[^/]+$/.test(url.pathname)) return null
     key = url.search.slice('?target='.length)
   }
-  return { handle, key: isValidTargetKey(key) ? key : null }
+  return { key: isValidTargetKey(key) ? key : null }
 }
 
 export function parseLocalhostHref(raw: string | null | undefined): ParsedLocalhostAddress | null {

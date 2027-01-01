@@ -3,7 +3,6 @@ import { getBrowserHost } from '@/infra/browser-host'
 import { safeLocalGet, safeLocalRemove, safeLocalSet } from '@/infra/tab-storage'
 import {
   deepStripSecrets,
-  LEGACY_QUERY_CACHE_STORAGE_KEY,
   QUERY_CACHE_STORAGE_KEY,
   registerQueryCachePersistenceHooks,
   registerTeamSwitchHook,
@@ -65,7 +64,6 @@ function attachQueryCachePersistence(queryClient: QueryClient): void {
 
   const removeFromDisk = () => {
     safeLocalRemove(QUERY_CACHE_STORAGE_KEY)
-    safeLocalRemove(LEGACY_QUERY_CACHE_STORAGE_KEY)
   }
 
   const saveNow = () => {

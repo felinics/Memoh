@@ -50,10 +50,6 @@
     max-height: min(26rem, var(--available-height), max(var(--phone-row-min-height), var(--available-height) - var(--safe-top, 0px) - var(--phone-bar-height)));
     scrollbar-width: none;
   }
-
-  .composer-menu [data-composer-workspace] button {
-    min-height: var(--phone-hit-target);
-  }
 }
 
 /* Balance the heading and the desktop tool row around the centre of the stage. */
@@ -85,17 +81,6 @@
     min-height: 1lh;
     max-height: var(--composer-text-limit);
     padding-block: 0;
-  }
-
-  .composer-uploads {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  .composer-uploads > div {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
-    margin-bottom: 0;
   }
 }
 

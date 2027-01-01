@@ -12,7 +12,6 @@ import './sidebar-resize.css'
 
 export interface SidebarContentProps {
   readonly sessions: TeamSessionsQuery
-  readonly activeBotId: string | null
   readonly activeSessionId: string | null
   readonly runningSessionIds?: ReadonlySet<string>
   readonly teamId?: string
@@ -21,9 +20,9 @@ export interface SidebarContentProps {
   readonly headerVisible?: boolean
   readonly drawerActions?: boolean
   readonly trailingHeaderAction?: ReactNode
-  readonly onSelectSession: (botId: string, sessionId: string, scheduleId?: string) => void
+  readonly onSelectSession: (sessionId: string) => void
   readonly onNewSession: () => void
-  readonly onSessionDeleted?: (botId: string, sessionId: string) => void
+  readonly onSessionDeleted?: (sessionId: string) => void
   readonly onOpenSearch: () => void
   readonly onOpenSettings: (section?: string) => void
   readonly onLogout: () => void
@@ -32,7 +31,6 @@ export interface SidebarContentProps {
 
 export function SidebarContent({
   sessions,
-  activeBotId,
   activeSessionId,
   runningSessionIds,
   teamId,
@@ -73,7 +71,6 @@ export function SidebarContent({
           <SessionList
             key={teamId}
             className="mt-5"
-            activeBotId={activeBotId}
             activeSessionId={activeSessionId}
             runningSessionIds={runningSessionIds}
             sessions={sessions}
@@ -165,7 +162,6 @@ export function SidebarContent({
             <SessionList
               key={teamId}
               className="mt-5"
-              activeBotId={activeBotId}
               activeSessionId={activeSessionId}
               runningSessionIds={runningSessionIds}
               sessions={sessions}

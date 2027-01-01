@@ -18,7 +18,7 @@ import { buildSessionPath } from '@/shared/routing'
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
-    chatSelection?: { scope: string; botId: string; sessionId: string | null }
+    chatSelection?: { scope: string; sessionId: string | null }
   }
 }
 
@@ -27,9 +27,8 @@ export interface ChatPageProps {
   readonly sessions: TeamSessionsQuery
   readonly onSelectSession: (sessionId: string) => void
   readonly onNewSession: () => void
-  readonly onSessionDeleted?: (botId: string, sessionId: string) => void
+  readonly onSessionDeleted?: (sessionId: string) => void
   readonly reserveLeadingNav?: boolean
-  readonly reserveTrailingNav?: boolean
   readonly headerLeading?: ReactNode
   readonly headerTrailing?: ReactNode
 }
@@ -63,10 +62,10 @@ function Conversation({ session, drafts, draftId, page }: {
   function replaceSession(sessionId: string | null) {
     const { search, hash, state } = router.history.location
     const scope = workspaceSessionKey(session.userId, session.tenantId)
-    const path = sessionId ? buildSessionPath('default', sessionId) : '/'
+    const path = sessionId ? buildSessionPath(sessionId) : '/'
     router.history.replace(path + search + hash, {
       ...state,
-      chatSelection: { scope, botId: 'default', sessionId },
+      chatSelection: { scope, sessionId },
     })
   }
   const turn = useChatTurn(session, drafts, () => {
@@ -91,7 +90,6 @@ function Conversation({ session, drafts, draftId, page }: {
       leading={page.headerLeading}
       trailing={page.headerTrailing}
       reserveLeadingNav={page.reserveLeadingNav}
-      reserveTrailingNav={page.reserveTrailingNav}
       center={
         <SessionCapsuleHeader
           sessions={page.sessions}
@@ -187,7 +185,6 @@ function Conversation({ session, drafts, draftId, page }: {
         ) : (
           <ChatTranscript
             conversation={conversation}
-            botId="default"
             teamId={session.tenantId}
             sessionId={session.conversationId}
             historyActions={turn.canChangeHistory ? historyActions : undefined}

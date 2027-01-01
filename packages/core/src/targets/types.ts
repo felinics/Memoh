@@ -6,7 +6,7 @@ export interface TargetInvocation {
   readonly source?: TargetSource
 }
 
-export type TargetGateLevel = 'public' | 'auth' | 'team' | 'admin' | 'bot'
+export type TargetGateLevel = 'public' | 'auth' | 'team' | 'admin'
 
 export type TargetKind = 'navigate' | 'focus' | 'open'
 

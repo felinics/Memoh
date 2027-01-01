@@ -7,7 +7,6 @@ export const MAX_PINNED_SESSIONS = 30
 
 export interface PinnedSessionRef {
   readonly sessionId: string
-  readonly botId: string
   readonly pinnedAt: number
 }
 
@@ -29,7 +28,6 @@ export const DEFAULT_SESSION_VIEW_PREFS: SessionViewPrefs = {
 
 export interface SidebarSessionItem {
   readonly id: string
-  readonly botId: string
   readonly updatedAt: number
   readonly lastPromptedAt?: number
   readonly unread?: boolean
@@ -74,12 +72,10 @@ export function normalizePinnedSessions(
 
   for (const entry of pinned) {
     const sessionId = entry.sessionId.trim()
-    const botId = entry.botId.trim()
-    if (!sessionId || !botId || seen.has(sessionId)) continue
+    if (!sessionId || seen.has(sessionId)) continue
     seen.add(sessionId)
     result.push({
       sessionId,
-      botId,
       pinnedAt: Number.isFinite(entry.pinnedAt) ? entry.pinnedAt : 0,
     })
     if (result.length >= maxPinned) break
@@ -96,8 +92,7 @@ export function pinSession(
   const maxPinned = options.maxPinned ?? MAX_PINNED_SESSIONS
   const normalized = normalizePinnedSessions(pinned, maxPinned)
   const sessionId = ref.sessionId.trim()
-  const botId = ref.botId.trim()
-  if (!sessionId || !botId) {
+  if (!sessionId) {
     return { pinned: normalized, changed: false, reachedLimit: false }
   }
 
@@ -116,7 +111,6 @@ export function pinSession(
 
   const nextEntry: PinnedSessionRef = {
     sessionId,
-    botId,
     pinnedAt: Number.isFinite(ref.pinnedAt) ? ref.pinnedAt : Date.now(),
   }
 

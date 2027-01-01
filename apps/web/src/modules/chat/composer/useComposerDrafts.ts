@@ -55,10 +55,11 @@ function subscribeDrafts(listener: () => void): () => void {
 
 // Capture the deployment with the sender. A late confirmation must not
 // move old input into the server currently selected in the settings.
-function draftSlot(botId: string, tabId: string, scope: PreferencesScope) {
+// The fixed `default:primary` segments keep drafts saved before this release readable.
+function draftSlot(scope: PreferencesScope) {
   const host = getBrowserHost()
   const owner = host.kind === 'desktop' ? `desktop:${encodeURIComponent(host.serverConnection?.storageScope ?? '')}:` : ''
-  const prefix = owner + [scope.edition, scope.userId, scope.teamId, botId.trim(), tabId.trim()].join(':')
+  const prefix = owner + [scope.edition, scope.userId, scope.teamId, 'default', 'primary'].join(':')
   return (id?: string | null) => prefix + ':' + (id?.trim() || 'draft')
 }
 
@@ -67,7 +68,7 @@ function draftSlot(botId: string, tabId: string, scope: PreferencesScope) {
 // tab as the files, not just the lifetime of a wide or compact shell.
 export function workspaceDrafts(userId: string, teamId: string, newChatId: () => string) {
   const scope = resolveCurrentPreferencesScope({ userId, teamId })
-  const slot = draftSlot('default', 'primary', scope)
+  const slot = draftSlot(scope)
   const key = slot()
   let drafts = workspaces.get(key)
   if (!drafts) {

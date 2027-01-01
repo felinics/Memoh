@@ -30,7 +30,7 @@ export interface SessionCapsuleHeaderProps {
   readonly teamId?: string
   readonly runStartedAt?: string | number | null
   readonly isRunning?: boolean
-  readonly onSessionDeleted?: (botId: string, sessionId: string) => void
+  readonly onSessionDeleted?: (sessionId: string) => void
   readonly className?: string
 }
 
@@ -109,7 +109,7 @@ export function SessionCapsuleHeader({
     ? sessions.items.filter((entry) => entry.id === sessionId)
     : (archivedLookup.data?.items ?? [])
         .filter((s) => s.id === sessionId)
-        .map((s) => ({ id: s.id, botId: 'default', session: s }))
+        .map((s) => ({ id: s.id, session: s }))
   const pinnedIdSet = new Set(pinned.map((ref) => ref.sessionId))
   const item = buildSidebarSessionViews({
     items: sourceItems,
@@ -131,7 +131,7 @@ export function SessionCapsuleHeader({
 
   function togglePin() {
     if (!item || item.session.archived) return
-    const result = togglePinSession({ sessionId: item.id, botId: item.botId })
+    const result = togglePinSession(item.id)
     if (result.changed && !item.isPinned && sidebarCollapse.isSectionCollapsed('pinned')) {
       sidebarCollapse.toggleSectionCollapsed('pinned', false)
     }

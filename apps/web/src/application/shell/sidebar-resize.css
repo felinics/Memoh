@@ -20,7 +20,6 @@
     display: none;
   }
 
-  [data-bot-group-section] > .sidebar-fold,
   > .sidebar-fold {
     overflow: clip;
     max-height: calc(48px * var(--detail));
@@ -33,56 +32,6 @@
       calc(8px + (var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-tile-growth, 0px) / 2 + var(--desktop-rail-tile-offset, 0px)) * var(--compact-ratio))
       calc(8px + (var(--desktop-rail-compact-extra, 0px) - var(--desktop-rail-tile-growth, 0px) / 2 - var(--desktop-rail-tile-offset, 0px)) * var(--compact-ratio));
     overflow-anchor: none;
-  }
-
-  [data-bot-rows-container] {
-    display: flex;
-    flex-direction: column;
-    gap: var(--row-gap);
-  }
-
-  [data-bot-row] {
-    margin-block: 0;
-
-    .bot-row-surface {
-      min-height: var(--row-height);
-      padding-right: calc(10px * (1 - var(--compact-ratio)));
-      border-radius: calc(12px + (2px + var(--desktop-rail-tile-growth, 0px) / 6) * var(--compact-ratio));
-      gap: calc(8px * (1 - var(--compact-ratio)));
-    }
-
-    .bot-row-surface > button {
-      height: var(--row-height);
-      min-height: 0;
-      padding-block: calc(8px - 2px * var(--compact-ratio));
-      padding-left: calc(10px + (var(--desktop-rail-tile-growth, 0px) / 2 - var(--desktop-rail-tile-offset, 0px) - 3px) * var(--compact-ratio));
-      gap: calc(10px * (1 - var(--compact-ratio)));
-    }
-
-    .bot-row-surface > button > :first-child {
-      transform: scale(calc(1 + var(--desktop-rail-avatar-scale, 0) * var(--compact-ratio)));
-      transform-origin: center;
-    }
-
-    .bot-row-label,
-    [data-bot-row-actions] {
-      opacity: var(--detail);
-    }
-
-    .bot-row-label {
-      white-space: nowrap;
-    }
-
-    .bot-row-surface:has(.bot-row-unread) .bot-row-label {
-      padding-right: calc(24px * var(--detail));
-    }
-
-    .bot-row-unread {
-      position: absolute;
-      right: calc(10px - 9px * var(--compact-ratio));
-      top: calc(50% + (15px + var(--desktop-rail-tile-growth, 0px) / 3) * var(--compact-ratio));
-      translate: 0 -50%;
-    }
   }
 
   .sidebar-footer {
@@ -111,12 +60,6 @@
 
   .sidebar-account {
     gap: calc(8px * var(--detail));
-  }
-
-  .sidebar-usage {
-    max-width: calc(40px * var(--detail));
-    translate: calc(-28px * (1 - var(--detail))) 0;
-    opacity: var(--detail);
   }
 
   .sidebar-update-chip {

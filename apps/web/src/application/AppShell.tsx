@@ -143,7 +143,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
     if (!scope || !visit || state.__TSR_key !== visit || pathname !== currentPath || state.chatSelection) return
     history.replace(href, {
       ...state,
-      chatSelection: { scope, botId: 'default', sessionId: routeSessionId || null },
+      chatSelection: { scope, sessionId: routeSessionId || null },
     })
   }, [router, scope, visit, pathname, routeSessionId])
 
@@ -192,7 +192,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
   }, [activeTarget, isMobile, isWide])
 
   function navigateToChat(sessionId: string | null) {
-    const path = sessionId ? buildSessionPath('default', sessionId) : '/'
+    const path = sessionId ? buildSessionPath(sessionId) : '/'
     const { history } = router
     const current = history.location
     const { mobileHome, mobileLayer } = current.state
@@ -204,25 +204,22 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
       document.activeElement.blur()
     }
     startTransition(() => {
-      const state = { chatSelection: { scope, botId: 'default', sessionId } }
+      const state = { chatSelection: { scope, sessionId } }
       if (mobileHome || mobileLayer?.kind === 'chat-switcher') history.replace(path, state)
       else history.push(path, state)
     })
   }
 
-  function handleSelectSession(_botId: string, sessionId: string) {
-    navigateToChat(sessionId)
-  }
   function handleNewSession() {
     navigateToChat(null)
   }
-  function handleSessionDeleted(botId: string, deletedSessionId: string) {
+  function handleSessionDeleted(deletedSessionId: string) {
     const { pathname, hash, state } = router.history.location
     if (sessionFromPath(pathname) !== deletedSessionId || (state.chatSelection && state.chatSelection.scope !== scope)) return
     router.history.replace('/' + hash, {
       ...state,
       chatOrigin: state.chatOrigin ?? state.__TSR_key,
-      chatSelection: { scope, botId, sessionId: null },
+      chatSelection: { scope, sessionId: null },
     })
   }
   function handleOpenSettings(section?: string) {
@@ -288,7 +285,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
       <ChatPage
         routeSessionId={routeSessionId}
         sessions={teamSessionsQuery}
-        onSelectSession={(id) => handleSelectSession('default', id)}
+        onSelectSession={navigateToChat}
         onNewSession={handleNewSession}
         onSessionDeleted={handleSessionDeleted}
         reserveLeadingNav={isWide && (!sidebarOpen || (sidebarCompact && hasMacChrome))}
@@ -300,12 +297,11 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
   )
   const sidebarProps = {
     sessions: teamSessionsQuery,
-    activeBotId: routeSessionId ? 'default' : null,
     activeSessionId: routeSessionId || null,
     runningSessionIds,
     teamId,
     edition,
-    onSelectSession: handleSelectSession,
+    onSelectSession: navigateToChat,
     onNewSession: handleNewSession,
     onSessionDeleted: handleSessionDeleted,
     onOpenSearch: () => setSearchOpen(true),
@@ -333,7 +329,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
         </div>
       </div>
       <SettingsOverlay edition={edition} />
-      <AttentionNotificationBridge viewedSession={viewedSession} onNavigateToSession={handleSelectSession} />
+      <AttentionNotificationBridge viewedSession={viewedSession} onNavigateToSession={navigateToChat} />
       <ConfirmDialog
         open={logoutOpen}
         onOpenChange={(open) => { if (!open && !logoutMutation.isPending) setLogoutOpen(false) }}
@@ -351,9 +347,9 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
         sessions={teamSessionsQuery}
         open={searchOpen}
         onOpenChange={setSearchOpen}
-        onSelectSession={(botId, sessionId) => {
+        onSelectSession={(sessionId) => {
           setTabletSidebarOpen(false)
-          handleSelectSession(botId, sessionId)
+          navigateToChat(sessionId)
         }}
       />
     </>

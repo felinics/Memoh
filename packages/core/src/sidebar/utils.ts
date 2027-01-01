@@ -25,19 +25,6 @@ export function arrayMove<T>(items: readonly T[], fromIndex: number, toIndex: nu
 }
 
 /**
- * Extracts the final path segment (basename) from a POSIX or Windows path.
- * Preserves root `'/'` and returns `''` for empty inputs.
- */
-export function basenameOfPath(path: string): string {
-  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '')
-  if (!normalized) {
-    return path.includes('/') || path.includes('\\') ? '/' : path
-  }
-  const slashIndex = normalized.lastIndexOf('/')
-  return slashIndex >= 0 ? normalized.slice(slashIndex + 1) || normalized : normalized
-}
-
-/**
  * Formats a byte count (or pre-formatted size string) into a compact human-readable label.
  * Returns `''` for nullish, negative, or non-finite values.
  */

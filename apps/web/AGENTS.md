@@ -2,11 +2,14 @@
 
 `@memohai/web` is the React 19 + Vite product frontend (`private: true`, do not add `exports`).
 
-## Inspect Git history before adding or restoring features
+## Look for prior implementations before adding or restoring features
 
-Before adding or restoring a feature, you must inspect prior implementations in Git (`git log --stat --diff-filter=D`).
-Removed modules include file, diff, document and browser previews, the workspace right panel, charts, generative UI, context lifecycle diagnostics, media provider settings and legacy portal features.
-Check current design contracts and reuse proven state semantics, interactions and edge-case handling rather than rewriting from scratch.
+This app was cut down heavily around the turn of 2027. A feature missing from the current tree may well have existed before.
+Removed parts include terminal, usage and announcement screens with their copy, file, diff, document and browser previews, the workspace right panel, charts, generative UI, multi-bot management, context lifecycle diagnostics, media provider settings and legacy portal features.
+
+1. Check that the current backend supports the feature.
+2. Find the old code. `git log --stat --diff-filter=D -- apps/web` lists deleted files, and `git log -S'<keyword>' -- apps/web` finds removed lines and copy. The original 1.0 client lives in [`felinics/Memoh`](https://github.com/felinics/Memoh).
+3. Check current design contracts, then reuse proven state semantics, interactions and edge-case handling instead of rewriting from scratch. Bring back only what the feature needs.
 
 ## 1. Directory Ownership & One-Way Dependencies
 

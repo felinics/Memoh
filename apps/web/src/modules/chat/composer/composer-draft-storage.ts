@@ -11,8 +11,8 @@ const BACKUP_PREFIX = 'memoh:v15:composer:'
 const opened = new Map<string, string | null>()
 
 function canBackUp(key: string) {
-  const [, userId, teamId, botId, tabId] = key.split(':')
-  return !key.startsWith('desktop:') && userId && userId !== 'local' && teamId && botId && tabId
+  const [, userId, teamId] = key.split(':')
+  return !key.startsWith('desktop:') && userId && userId !== 'local' && teamId
     && (teamId !== 'default' || !getBrowserHost().getRuntimeConfig().requiresTeamScope)
 }
 

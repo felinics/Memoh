@@ -358,7 +358,7 @@ function MarkdownLink({
   if (target) {
     if (isStreaming || !target.key) return <span>{label}</span>
     return (
-      <TargetLink targetKey={target.key} params={target.handle ? { handle: target.handle } : undefined}>
+      <TargetLink targetKey={target.key}>
         {label}
       </TargetLink>
     )

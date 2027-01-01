@@ -9,7 +9,6 @@ import {
   togglePinSession as togglePinSessionPure,
   unpinSession as unpinSessionPure,
   type PinSessionResult,
-  type PinnedSessionRef,
   type SessionGroupBy,
   type SessionSortBy,
   type SessionViewPrefs,
@@ -280,14 +279,14 @@ export function useSessionPreferences(options: UseSessionPreferencesOptions = {}
     viewPrefs,
     maxPinned: MAX_PINNED_SESSIONS,
     pinSession(
-      ref: Omit<PinnedSessionRef, 'pinnedAt'> & { pinnedAt?: number },
+      sessionId: string,
       opts?: { atIndex?: number },
     ): PinSessionResult {
       let result: PinSessionResult = { pinned, changed: false, reachedLimit: false }
       repo.setWorkspacePreferences(scope, (current) => {
         result = pinSessionPure(
           current.sessions.pinned,
-          { sessionId: ref.sessionId, botId: ref.botId, pinnedAt: ref.pinnedAt ?? Date.now() },
+          { sessionId, pinnedAt: Date.now() },
           { maxPinned: MAX_PINNED_SESSIONS, atIndex: opts?.atIndex },
         )
         if (!result.changed) return current
@@ -315,13 +314,13 @@ export function useSessionPreferences(options: UseSessionPreferencesOptions = {}
       })
     },
     togglePinSession(
-      ref: Omit<PinnedSessionRef, 'pinnedAt'> & { pinnedAt?: number },
+      sessionId: string,
     ): PinSessionResult {
       let result: PinSessionResult = { pinned, changed: false, reachedLimit: false }
       repo.setWorkspacePreferences(scope, (current) => {
         result = togglePinSessionPure(
           current.sessions.pinned,
-          { sessionId: ref.sessionId, botId: ref.botId, pinnedAt: ref.pinnedAt ?? Date.now() },
+          { sessionId, pinnedAt: Date.now() },
           { maxPinned: MAX_PINNED_SESSIONS },
         )
         if (!result.changed) return current

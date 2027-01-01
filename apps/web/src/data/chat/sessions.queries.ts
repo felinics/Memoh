@@ -36,7 +36,6 @@ interface SessionsListResult {
 
 export interface TeamSessionItem {
   readonly id: string
-  readonly botId: string
   readonly session: SessionRecord
 }
 
@@ -77,7 +76,7 @@ interface UseTeamSessionsQueryOptions {
   readonly teamId?: string
 }
 
-// The directory is scoped to an actor in a team, not to a bot. All pickers
+// The directory is scoped to an actor in a team. All pickers
 // consume the same pages, filter and pinned rows from the workbench.
 export function useTeamSessionsQuery({ pinned = [], teamId = getCurrentTeamId() }: UseTeamSessionsQueryOptions) {
   const scope = useWorkspaceSessionKey()
@@ -105,10 +104,10 @@ export function useTeamSessionsQuery({ pinned = [], teamId = getCurrentTeamId() 
         archived.add(id)
         if (!includeArchived) continue
       }
-      byId.set(id, { id, botId: 'default', session })
+      byId.set(id, { id, session })
     }
   }
-  const removedIds = pinned.filter(ref => ref.botId === 'default' && archived.has(ref.sessionId))
+  const removedIds = pinned.filter(ref => archived.has(ref.sessionId))
     .map(ref => ref.sessionId).join(',')
   useEffect(() => {
     if (removedIds) pruneMissingPinnedSessions(removedIds.split(','), { teamId })
@@ -132,7 +131,7 @@ export function useTeamSessionsQuery({ pinned = [], teamId = getCurrentTeamId() 
   }
 }
 
-type SessionTarget = { botId: string; sessionId: string; teamId?: string }
+type SessionTarget = { sessionId: string; teamId?: string }
 
 export const useRenameSessionMutation = createScopedMutation<void, SessionTarget & { title: string }>({
   resolveMeta: ({ teamId }) => ({ teamId }),

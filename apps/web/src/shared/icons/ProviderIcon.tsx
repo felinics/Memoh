@@ -11,8 +11,6 @@ export interface ProviderIconProps {
   readonly size?: string | number
   /** Paint a URL logo in monochrome (`currentColor` mask when data URL, else `dark:invert`). */
   readonly monochrome?: boolean
-  /** Auto-detect dark monochrome raster/SVG URLs and apply `dark:invert` in dark theme. Defaults to `true`. */
-  readonly autoDarkInvert?: boolean
   readonly className?: string
   readonly style?: CSSProperties
   /** Fallback node rendered when the icon key is unknown or the URL fails to load. */
@@ -31,7 +29,6 @@ function RemoteProviderIcon({
   url,
   size,
   monochrome,
-  autoDarkInvert,
   className,
   style,
   children,
@@ -39,7 +36,6 @@ function RemoteProviderIcon({
   readonly url: string
   readonly size?: string | number
   readonly monochrome: boolean
-  readonly autoDarkInvert: boolean
   readonly className?: string
   readonly style?: CSSProperties
   readonly children?: ReactNode
@@ -47,7 +43,7 @@ function RemoteProviderIcon({
   const preloadedSource = useProviderIconSource(url)
   const [failedSource, setFailedSource] = useState('')
   const shouldInvert = useShouldInvertDarkIcon(
-    !monochrome && autoDarkInvert && preloadedSource ? preloadedSource : null,
+    !monochrome && preloadedSource ? preloadedSource : null,
   )
 
   const numericSize = parseNumericSize(size)
@@ -88,7 +84,7 @@ function RemoteProviderIcon({
       ...style,
     }
     const scheduleDarkCheck = (el: HTMLImageElement) => {
-      if (monochrome || !autoDarkInvert) return
+      if (monochrome) return
       if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
         window.requestIdleCallback(() => handleDarkIconLoad(el, true, preloadedSource), { timeout: 500 })
       } else {
@@ -144,7 +140,6 @@ export function ProviderIcon({
   icon,
   size,
   monochrome = false,
-  autoDarkInvert = true,
   className,
   style,
   children,
@@ -170,7 +165,6 @@ export function ProviderIcon({
       url={trimmed}
       size={size}
       monochrome={monochrome}
-      autoDarkInvert={autoDarkInvert}
       className={className}
       style={style}
     >

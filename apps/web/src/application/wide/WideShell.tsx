@@ -148,9 +148,9 @@ export function WideShell({
     'headerVisible' | 'drawerActions' | 'trailingHeaderAction'
   > = {
     ...sidebarProps,
-    onSelectSession(botId, sessionId, scheduleId) {
+    onSelectSession(sessionId) {
       closeTabletSidebar()
-      sidebarProps.onSelectSession(botId, sessionId, scheduleId)
+      sidebarProps.onSelectSession(sessionId)
     },
     onNewSession() {
       closeTabletSidebar()

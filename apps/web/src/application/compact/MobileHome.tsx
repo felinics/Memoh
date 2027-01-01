@@ -9,15 +9,14 @@ import { SessionList } from '@/modules/chat/session-list'
 
 export interface MobileHomeProps {
   readonly sessions: TeamSessionsQuery
-  readonly activeBotId: string | null
   readonly activeSessionId: string | null
   readonly runningSessionIds?: ReadonlySet<string>
   readonly teamId?: string
   readonly edition?: Edition
   readonly onCloseNav: () => void
-  readonly onSelectSession: (botId: string, sessionId: string) => void
+  readonly onSelectSession: (sessionId: string) => void
   readonly onNewSession: () => void
-  readonly onSessionDeleted?: (botId: string, sessionId: string) => void
+  readonly onSessionDeleted?: (sessionId: string) => void
   readonly onOpenSearch: () => void
   readonly onOpenSettings: () => void
   readonly onLogout: () => void
@@ -25,7 +24,6 @@ export interface MobileHomeProps {
 
 export function MobileHome({
   sessions,
-  activeBotId,
   activeSessionId,
   runningSessionIds,
   teamId,
@@ -71,7 +69,6 @@ export function MobileHome({
         <SessionList
           key={teamId}
           className="mt-5"
-          activeBotId={activeBotId}
           activeSessionId={activeSessionId}
           runningSessionIds={runningSessionIds}
           sessions={sessions}

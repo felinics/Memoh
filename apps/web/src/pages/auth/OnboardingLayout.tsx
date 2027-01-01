@@ -15,13 +15,10 @@ interface OnboardingLayoutProps {
   readonly className?: string
   readonly onBack?: () => void
   readonly backLabel?: string
-  readonly exitDurationMs?: number
-  readonly showPreferences?: boolean
-  readonly syncLanguage?: boolean
   readonly children: ReactNode
 }
 
-function Preferences({ syncLanguage }: { syncLanguage: boolean }) {
+function Preferences() {
   const m = useMessages()
   const { preference, setPreference } = useTheme()
   const themes = [
@@ -31,7 +28,7 @@ function Preferences({ syncLanguage }: { syncLanguage: boolean }) {
   ] as const
   return (
     <div className="ml-auto flex items-center gap-1">
-      <LanguageSelect syncWithAccount={syncLanguage} />
+      <LanguageSelect syncWithAccount={activeEdition.authProvider.supportsPlatformAccount} />
       <Select
         label={m.onboarding_appearance_theme()}
         value={preference}
@@ -44,11 +41,9 @@ function Preferences({ syncLanguage }: { syncLanguage: boolean }) {
 }
 
 export function OnboardingLayout({
-  title, subtitle, hero, className, onBack, backLabel, exitDurationMs = 0, showPreferences = true,
-  syncLanguage = activeEdition.authProvider.supportsPlatformAccount, children,
+  title, subtitle, hero, className, onBack, backLabel, children,
 }: OnboardingLayoutProps) {
   const pageTarget = useUiPageTarget(useTargetScopePrefix() || undefined)
-  const hasToolbar = Boolean(onBack || showPreferences)
   return (
     <main {...pageTarget} className={cn(
       'auth-mobile-surface flex min-h-[var(--app-viewport-height,100dvh)] flex-col items-center bg-surface pt-[var(--safe-top,0px)] pb-[var(--safe-bottom,0px)] text-ink max-md:bg-page dark:bg-page',
@@ -67,16 +62,11 @@ export function OnboardingLayout({
             <span className="max-md:hidden">{backLabel}</span>
           </Button>
         )}
-        <div className={cn('flex-1', hasToolbar ? 'h-14' : 'h-8')} data-desktop-drag-strip="" />
-        {showPreferences && <Preferences syncLanguage={syncLanguage} />}
+        <div className="h-14 flex-1" data-desktop-drag-strip="" />
+        <Preferences />
       </div>
       <section
-        className={cn(
-          'my-auto w-full max-w-[456px] px-5',
-          hasToolbar ? 'pt-5 pb-12 md:pb-20' : 'pt-2 pb-10',
-          exitDurationMs > 0 && 'pointer-events-none motion-safe:scale-[0.88] motion-safe:opacity-0 motion-safe:transition-[opacity,scale] motion-safe:ease-out',
-        )}
-        style={exitDurationMs > 0 ? { transitionDuration: `${exitDurationMs}ms` } : undefined}
+        className="my-auto w-full max-w-[456px] px-5 pt-5 pb-12 md:pb-20"
       >
         {title && (
           <header className="mb-6 text-center">

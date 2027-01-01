@@ -164,7 +164,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
     else if (command) selectCommand(command)
     else if (sendTarget) {
       sendFlight?.capture({
-        scopeKey: `default:${session.conversationId}`,
+        scopeKey: session.conversationId,
         textarea: textareaRef.current,
         composer: cardRef.current,
         wasDraft: welcome,

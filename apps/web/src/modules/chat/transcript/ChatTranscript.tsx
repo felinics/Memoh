@@ -58,7 +58,6 @@ function collectTranscriptGalleryItems(
 
 export interface ChatTranscriptProps {
   readonly conversation: ReturnType<typeof useConversationTranscript>
-  readonly botId: string
   readonly sessionId: string
   readonly teamId: string
   readonly bottomOverlay: ReactNode
@@ -135,11 +134,10 @@ interface ChatTranscriptScopedBodyProps extends ChatTranscriptProps {
 }
 
 function ChatTranscriptScopedBody({
-  botId, sessionId, teamId, conversation, historyActions,
+  sessionId, teamId, conversation, historyActions,
   dockHeight, dockRef, flightLayerRef, onMeasureDockHeightNow, onDockElevatedChange,
 }: ChatTranscriptScopedBodyProps) {
   const m = useMessages()
-  const scopeKey = `${botId}:${sessionId}`
   const { messages, history, loadingOlder, onOlder, loadOlderFailed, loadingWork } = conversation
   const isSessionStreaming = messages.some(item => item.streaming)
   const isInitialLoading = !messages.length && history.isLoading
@@ -151,7 +149,7 @@ function ChatTranscriptScopedBody({
   const sendFlight = useSendFlight()
   const bottomPaddingPx = (dockHeight || 116) + 24
   const [initialOffset] = useState(() => Math.max(0,
-    messages.reduce((total, _, index) => total + estimateRow(messages, index, scopeKey), 0) - INITIAL_VIEWPORT_HEIGHT_ESTIMATE_PX,
+    messages.reduce((total, _, index) => total + estimateRow(messages, index, sessionId), 0) - INITIAL_VIEWPORT_HEIGHT_ESTIMATE_PX,
   ))
   const isPinnedRef = useRef<() => boolean>(() => true)
   // eslint-disable-next-line react-hooks/incompatible-library -- The virtualizer owns its mutable measurements outside React.
@@ -160,11 +158,11 @@ function ChatTranscriptScopedBody({
     getScrollElement: () => viewportRef.current,
     initialOffset,
     initialRect: { width: 0, height: dockHeight > 0 ? INITIAL_VIEWPORT_HEIGHT_ESTIMATE_PX : 0 },
-    estimateSize: index => estimateRow(messages, index, scopeKey),
+    estimateSize: index => estimateRow(messages, index, sessionId),
     getItemKey: index => messages[index]?.id ?? index,
     measureElement: (el, _entry, instance) => {
       const rawIdx = Number(el.getAttribute('data-index') ?? '0')
-      return sharedSafeMeasure.measureElement(el, Number.isFinite(rawIdx) ? rawIdx : 0, scopeKey, instance.options.estimateSize)
+      return sharedSafeMeasure.measureElement(el, Number.isFinite(rawIdx) ? rawIdx : 0, sessionId, instance.options.estimateSize)
     },
     useAnimationFrameWithResizeObserver: false,
     scrollPaddingStart: 80,
@@ -174,7 +172,7 @@ function ChatTranscriptScopedBody({
   const totalSize = virtualizer.getTotalSize()
   const virtualItems = virtualizer.getVirtualItems()
   const scroll = useTranscriptScroll({
-    scopeKey, viewportRef, listContainerRef,
+    scopeKey: sessionId, viewportRef, listContainerRef,
     firstMessageId: messages[0]?.id ?? '',
     lastMessageId: messages.at(-1)?.id ?? '',
     messageCount: messages.length,
@@ -224,7 +222,7 @@ function ChatTranscriptScopedBody({
   const playPendingSendFlight = useEffectEvent((target: PendingSendTarget) => {
     if (!sendFlight || !listContainerRef.current || !viewportRef.current) return
     scroll.pinAndFlushToBottom()
-    sendFlight.play(scopeKey, target.messageId, dockRef.current, flightLayerRef.current)
+    sendFlight.play(sessionId, target.messageId, dockRef.current, flightLayerRef.current)
   })
   const scrollToLastRowForFlight = useEffectEvent(() => {
     scroll.pinAndFlushToBottom()
@@ -235,7 +233,7 @@ function ChatTranscriptScopedBody({
   // Start the send flight only once the dock and virtual row agree on their heights.
   useLayoutEffect(() => {
     if (!sendFlight || messages.length === 0) return
-    const target = sendFlight.findPendingTarget(scopeKey, messages)
+    const target = sendFlight.findPendingTarget(sessionId, messages)
     if (!target) {
       clearFlightFallbackRaf()
       return
@@ -277,7 +275,7 @@ function ChatTranscriptScopedBody({
       }
     }
     playPendingSendFlight(target)
-  }, [scopeKey, messages, totalSize, sendFlight, virtualItems, dockHeight])
+  }, [sessionId, messages, totalSize, sendFlight, virtualItems, dockHeight])
 
   const getGalleryItems = () => collectTranscriptGalleryItems(messages, m.chat_unknownMessage())
   return (

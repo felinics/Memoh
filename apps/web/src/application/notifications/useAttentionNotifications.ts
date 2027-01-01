@@ -6,7 +6,7 @@ import { getMessages } from '@/infra/i18n'
 
 interface ReplyNotificationProps {
   readonly viewedSession: RefObject<string | null>
-  readonly onNavigateToSession: (botId: string, sessionId: string, notice: boolean) => void
+  readonly onNavigateToSession: (sessionId: string) => void
 }
 
 export function AttentionNotificationBridge({ viewedSession, onNavigateToSession }: ReplyNotificationProps) {
@@ -14,7 +14,7 @@ export function AttentionNotificationBridge({ viewedSession, onNavigateToSession
   const { active } = useNotificationSettings()
   const navigate = useEffectEvent((reply: ChatReplyEvent) => {
     if (matchesWorkspaceActor(reply.userId, workspace, reply.teamId)) {
-      onNavigateToSession('default', reply.conversationId, false)
+      onNavigateToSession(reply.conversationId)
     }
   })
 

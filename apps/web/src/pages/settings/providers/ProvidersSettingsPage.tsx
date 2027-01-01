@@ -38,7 +38,6 @@ let catalogPreload: Promise<void> | undefined
 
 export interface ProvidersSettingsPageProps {
   readonly subpath?: readonly string[]
-  readonly initialSubpath?: readonly string[]
   readonly onSubpathChange?: (
     subpath?: readonly string[],
     options?: { readonly replace?: boolean; readonly target?: string },
@@ -52,7 +51,6 @@ export function ProvidersSettingsPage(props: ProvidersSettingsPageProps = {}) {
 
 function ProvidersWorkspace({
   subpath,
-  initialSubpath,
   onSubpathChange,
 }: ProvidersSettingsPageProps) {
   const m = useMessages()
@@ -60,8 +58,7 @@ function ProvidersWorkspace({
   const isMobile = useSettingsPages()
   const queryClient = useQueryClient()
   const { teamId } = useCurrentTeamId()
-  const effectiveSubpath = subpath ?? initialSubpath
-  const parsedRoute = parseProvidersSubpath(effectiveSubpath)
+  const parsedRoute = parseProvidersSubpath(subpath)
 
   useEffect(() => {
     prefetchProvidersWorkspace(queryClient, teamId)

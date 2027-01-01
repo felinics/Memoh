@@ -32,16 +32,6 @@ function computeContentUnderDock(el: HTMLElement | null, hasBottomOverlay: boole
   return bottomGap(el) > 20
 }
 
-function isDraftToSessionPromotion(prevScope: string, nextScope: string): boolean {
-  const prevIdx = prevScope.indexOf(':')
-  const nextIdx = nextScope.indexOf(':')
-  if (prevIdx <= 0 || nextIdx <= 0) return false
-  const prevBot = prevScope.slice(0, prevIdx)
-  const nextBot = nextScope.slice(0, nextIdx)
-  if (prevBot !== nextBot) return false
-  return prevScope.slice(prevIdx + 1) === '__draft__' && nextScope.slice(nextIdx + 1) !== '__draft__'
-}
-
 export interface UseTranscriptScrollOptions {
   readonly scopeKey: string
   readonly viewportRef: RefObject<HTMLDivElement | null>
@@ -419,19 +409,11 @@ export function useTranscriptScroll({
   // Runs in a single useLayoutEffect so scope reset ALWAYS precedes initial scroll positioning.
   useLayoutEffect(() => {
     if (activeScopeRef.current !== scopeKey) {
-      const prevScope = activeScopeRef.current
       activeScopeRef.current = scopeKey
-      const keepPromotedFlightState =
-        isDraftToSessionPromotion(prevScope, scopeKey) && isStreamingRef.current
-      if (keepPromotedFlightState) {
-        initializedScopeRef.current = scopeKey
-        onSyncDockElevated(viewportRef.current)
-      } else {
-        modeRef.current = 'pinned'
-        olderAnchorRef.current = null
-        lastScrollTopRef.current = 0
-        onReset(scopeKey)
-      }
+      modeRef.current = 'pinned'
+      olderAnchorRef.current = null
+      lastScrollTopRef.current = 0
+      onReset(scopeKey)
     }
 
     const el = viewportRef.current

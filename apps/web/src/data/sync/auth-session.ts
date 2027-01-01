@@ -12,7 +12,6 @@ export interface AuthSessionClearedDetail {
 }
 
 export const AUTH_SESSION_CLEARED_EVENT = 'memoh:auth-session-cleared'
-export const LEGACY_QUERY_CACHE_STORAGE_KEY = 'memoh:query-cache'
 export const QUERY_CACHE_STORAGE_KEY = 'memoh:v15:query-cache'
 export const CURRENT_TEAM_STORAGE_KEY = 'memoh.current_team_id'
 export const INVITE_TOKEN_STORAGE_KEY = 'memoh.invite_token'
@@ -49,24 +48,7 @@ const USER_SCOPED_STORAGE_KEYS = [
   INVITE_TOKEN_STORAGE_KEY,
   INVITE_TARGET_STORAGE_KEY,
   RETURN_TO_STORAGE_KEY,
-  'chat-bot-id',
-  'chat-bot-route',
-  'chat-session-id',
-  'chat-explicit-selection',
-  'chat-draft-intent',
   'chat-input-drafts',
-  'pinned-bot-ids',
-  'bot-order',
-  'workspace-working-workdir',
-  'memoh:workbench:v1',
-  'workspace-layout',
-  'memoh:v15:layout:panel-state',
-  'memoh:v15:layout:panel-width',
-  'memoh.onboarding.force',
-  'user',
-  'memoh:dev:force-onboarding',
-  'memoh:v15:onboarding-in-progress',
-  LEGACY_QUERY_CACHE_STORAGE_KEY,
   QUERY_CACHE_STORAGE_KEY,
 ] as const
 
@@ -175,7 +157,6 @@ export function clearPersistedQueryCache(): void {
   persistenceHooks?.cancelPendingSave()
   persistenceHooks?.removeFromDisk()
   safeLocalRemove(QUERY_CACHE_STORAGE_KEY)
-  safeLocalRemove(LEGACY_QUERY_CACHE_STORAGE_KEY)
 }
 
 // `memoh:v15:prefs:*` keys are deliberately absent from the wipe list: each is

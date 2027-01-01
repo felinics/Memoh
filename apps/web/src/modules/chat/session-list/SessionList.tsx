@@ -127,7 +127,6 @@ function captureSessionDragSnapshot(params: SidebarDragCaptureContext & {
     sourceSectionKey,
     sourceIndex,
     draggedId: item.id,
-    draggedBotId: item.botId,
     draggedGroupKey: resolveSessionGroupKey(item, groupBy),
     hasPinned,
     pinnedCollapsed,
@@ -141,7 +140,6 @@ function captureSessionDragSnapshot(params: SidebarDragCaptureContext & {
 }
 
 export function SessionList({
-  activeBotId,
   activeSessionId,
   runningSessionIds,
   pendingSessionIds,
@@ -231,14 +229,12 @@ export function SessionList({
     : null
 
   function isSessionSelected(item: SidebarSessionView): boolean {
-    if (!activeSessionId || activeSessionId !== item.id) return false
-    if (activeBotId && activeBotId !== item.botId) return false
-    return true
+    return activeSessionId === item.id
   }
 
   function handleTogglePin(item: SidebarSessionView) {
     if (item.session.archived) return
-    const result = togglePinSession({ sessionId: item.id, botId: item.botId })
+    const result = togglePinSession(item.id)
     if (result.changed && !item.isPinned && pinnedCollapsed) {
       sidebarCollapse.toggleSectionCollapsed('pinned', false)
     }
@@ -304,18 +300,12 @@ export function SessionList({
           ? pinned.findIndex((ref) => ref.sessionId === beforeItem.id)
           : -1
         if (beforeIndex >= 0 && beforeIndex < pinned.length) {
-          pinSession(
-            { sessionId: snapshot.draggedId, botId: snapshot.draggedBotId },
-            { atIndex: beforeIndex },
-          )
+          pinSession(snapshot.draggedId, { atIndex: beforeIndex })
           return
         }
       }
 
-      const pinResult = pinSession({
-        sessionId: snapshot.draggedId,
-        botId: snapshot.draggedBotId,
-      })
+      const pinResult = pinSession(snapshot.draggedId)
       if (pinResult.changed && pinResult.pinned.length > 1) {
         const lastVisible = projection.pinned[projection.pinned.length - 1]
         const lastVisibleIndex = lastVisible

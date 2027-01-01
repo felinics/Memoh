@@ -1,4 +1,4 @@
-export * from './bot-route'
+export * from './session-path'
 export * from './settings-hash'
 export * from './return-to'
 export * from './use-page-search'

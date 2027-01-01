@@ -4,7 +4,6 @@ import { getActiveBackHistoryTracker } from '@/infra/back-history'
 import { parseSettingsHash } from './settings-hash'
 
 export interface WorkspacePreview {
-  readonly botId: string
   readonly sessionId: string | null
 }
 

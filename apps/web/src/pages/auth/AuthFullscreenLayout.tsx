@@ -1,6 +1,6 @@
 import './auth-mobile.css'
 import type { ReactNode } from 'react'
-import { MobileTopBar, cn, useTargetScopePrefix, useUiPageTarget } from '@memohai/ui'
+import { MobileTopBar, useTargetScopePrefix, useUiPageTarget } from '@memohai/ui'
 
 export interface AuthFullscreenLayoutProps {
   readonly title: string
@@ -10,9 +10,6 @@ export interface AuthFullscreenLayoutProps {
   /** Optional mobile top-bar back button (also keeps desktop clean when omitted). */
   readonly onBack?: () => void
   readonly backLabel?: string
-  /** Optional trailing action rendered in the mobile top bar (e.g. Skip). */
-  readonly topTrailing?: ReactNode
-  readonly maxWidthClassName?: string
   readonly children: ReactNode
 }
 
@@ -23,12 +20,9 @@ export function AuthFullscreenLayout({
   footer,
   onBack,
   backLabel,
-  topTrailing,
-  maxWidthClassName = 'max-w-[420px]',
   children,
 }: AuthFullscreenLayoutProps) {
   const pageTarget = useUiPageTarget(useTargetScopePrefix() || undefined)
-  const hasMobileTopBar = Boolean(onBack || topTrailing)
 
   return (
     <div {...pageTarget} className="auth-mobile-surface relative flex min-h-[var(--app-viewport-height,100dvh)] w-full flex-col bg-page text-ink md:items-center md:justify-center md:px-4 md:py-10">
@@ -38,12 +32,11 @@ export function AuthFullscreenLayout({
         className="pointer-events-none absolute inset-x-0 top-0 z-10 hidden h-[54px] md:block"
       />
 
-      {hasMobileTopBar ? (
+      {onBack ? (
         <MobileTopBar
           surface="page"
           onBack={onBack}
           backLabel={backLabel}
-          trailing={topTrailing}
           className="md:hidden"
         />
       ) : (
@@ -54,10 +47,7 @@ export function AuthFullscreenLayout({
       )}
 
       <div
-        className={cn(
-          'flex w-full flex-1 flex-col px-5 pt-2 pb-[calc(var(--safe-bottom,0px)+20px)] md:flex-none md:rounded-2xl md:border md:border-card-border md:bg-surface md:p-6',
-          maxWidthClassName,
-        )}
+        className="flex w-full max-w-[420px] flex-1 flex-col px-5 pt-2 pb-[calc(var(--safe-bottom,0px)+20px)] md:flex-none md:rounded-2xl md:border md:border-card-border md:bg-surface md:p-6"
       >
         <div className="mb-6 flex flex-col gap-1.5">
           {badge && <div className="mb-1 flex items-center gap-2">{badge}</div>}
@@ -78,10 +68,7 @@ export function AuthFullscreenLayout({
 
       {footer && (
         <div
-          className={cn(
-            'mt-auto w-full px-5 pt-2 pb-[calc(var(--safe-bottom,0px)+14px)] text-center text-[13px] text-ink-3 md:mt-4 md:p-0',
-            maxWidthClassName,
-          )}
+          className="mt-auto w-full max-w-[420px] px-5 pt-2 pb-[calc(var(--safe-bottom,0px)+14px)] text-center text-[13px] text-ink-3 md:mt-4 md:p-0"
         >
           {footer}
         </div>

@@ -22,16 +22,15 @@ import {
 export type SessionDropZone = 'pinned' | 'sessions'
 
 export interface SessionListProps {
-  readonly activeBotId?: string | null
   readonly activeSessionId?: string | null
   readonly runningSessionIds?: ReadonlySet<string>
   readonly pendingSessionIds?: ReadonlySet<string>
   readonly sessions: TeamSessionsQuery
   readonly teamId?: string
   readonly className?: string
-  readonly onSelectSession: (botId: string, sessionId: string) => void
+  readonly onSelectSession: (sessionId: string) => void
   readonly onNewSession: () => void
-  readonly onSessionDeleted?: (botId: string, sessionId: string) => void
+  readonly onSessionDeleted?: (sessionId: string) => void
 }
 
 export type SessionStateKey = 'running' | 'pending' | 'idle'
@@ -79,7 +78,6 @@ export function buildSidebarSessionViews({
 
     result.push({
       id: item.id,
-      botId: item.botId,
       updatedAt,
       unread: false,
       stateKey,
@@ -168,7 +166,6 @@ export interface SessionDragSnapshot extends SidebarDragSnapshotBase {
   readonly sourceSectionKey: string
   readonly sourceIndex: number
   readonly draggedId: string
-  readonly draggedBotId: string
   readonly draggedGroupKey: string
   readonly hasPinned: boolean
   readonly pinnedCollapsed: boolean

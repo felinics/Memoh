@@ -15,17 +15,17 @@ export function useSessionActions({
   onSessionDeleted,
 }: {
   teamId?: string
-  onSessionDeleted?: (botId: string, sessionId: string) => void
+  onSessionDeleted?: (sessionId: string) => void
 }) {
   const m = useMessages()
   const rename = useRenameSessionMutation()
   const archive = useArchiveSessionMutation()
   const remove = useDeleteSessionMutation()
-  const [renaming, setRenaming] = useState<{ sessionId: string; botId: string; title: string } | null>(null)
+  const [renaming, setRenaming] = useState<{ sessionId: string; title: string } | null>(null)
   const [deleting, setDeleting] = useState<SidebarSessionView | null>(null)
 
   function getActions(item: SidebarSessionView) {
-    const target = { sessionId: item.id, botId: item.botId, teamId }
+    const target = { sessionId: item.id, teamId }
     const archived = item.session.archived
     return [
       { id: 'rename', label: m.common_rename(), icon: <PencilLine size={16} />,
@@ -45,11 +45,11 @@ export function useSessionActions({
 
   function confirmDelete() {
     if (!deleting || remove.isPending) return
-    const { botId, id } = deleting
-    remove.mutate({ botId, sessionId: id, teamId }, {
+    const { id } = deleting
+    remove.mutate({ sessionId: id, teamId }, {
       onSuccess: (_data, _variables, ctx) => {
         setDeleting(null)
-        if (ctx?.isCurrentTeam()) onSessionDeleted?.(botId, id)
+        if (ctx?.isCurrentTeam()) onSessionDeleted?.(id)
       },
       onError: () => toast.error(m.common_deleteFailed()),
     })

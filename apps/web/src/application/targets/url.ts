@@ -1,5 +1,5 @@
 import type { TargetDomainEntry, TargetInvocation } from '@memohai/core/targets'
-import { buildSessionPath, parseHandleParam } from '@/shared/routing/bot-route'
+import { buildSessionPath } from '@/shared/routing/session-path'
 import { normalizeLocationHash, normalizeLocationSearch } from '@/shared/routing/return-to'
 import { parseSettingsHash } from '@/shared/routing/settings-hash'
 
@@ -92,33 +92,6 @@ function preserveSearchWithTarget(current: TargetLocationSnapshot): string {
   return qs ? `?${qs}` : ''
 }
 
-function matchesSameBotRoute(
-  pathname: string,
-  handle: string,
-  requestedSession?: string,
-): boolean {
-  const match = /^\/@([^/]+)(?:\/([^/]+))?\/?$/.exec(pathname)
-  if (!match?.[1]) return false
-  const currentParsed = parseHandleParam(match[1])
-  const targetParsed = parseHandleParam(handle)
-  if (
-    !currentParsed.canonicalBotName
-    || currentParsed.canonicalBotName.toLowerCase() !== targetParsed.canonicalBotName.toLowerCase()
-  ) {
-    return false
-  }
-  const trimmedSession = requestedSession?.trim() ?? ''
-  if (!trimmedSession) {
-    return true
-  }
-  if (!match[2]) return false
-  try {
-    return decodeURIComponent(match[2]).trim() === trimmedSession
-  } catch {
-    return match[2].trim() === trimmedSession
-  }
-}
-
 export function buildHostNavigationUrl(
   domain: TargetDomainEntry,
   current: TargetLocationSnapshot,
@@ -140,15 +113,9 @@ export function buildHostNavigationUrl(
   if (domain.hostRoute) {
     const hasSettingsOverlay = Boolean(parseSettingsHash(current.hash))
     if (domain.hostRoute === '/@{$handle}') {
-      const rawHandle = 'default'
-      const requestedSession = params?.session?.trim() ?? ''
-      if (!requestedSession || matchesSameBotRoute(current.pathname, rawHandle, requestedSession)) {
-        return hasSettingsOverlay ? `${current.pathname}${preserveSearchWithTarget(current)}` : null
-      }
-      const nextPath = buildSessionPath(rawHandle, requestedSession || undefined)
-      if (current.pathname === nextPath && !hasSettingsOverlay) {
-        return null
-      }
+      const session = params?.session?.trim()
+      const nextPath = session ? buildSessionPath(session) : current.pathname
+      if (current.pathname === nextPath && !hasSettingsOverlay) return null
       return `${nextPath}${preserveSearchWithTarget(current)}`
     }
 
