@@ -21,10 +21,6 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@capacitor/app": "8.1.2",
-    "@capacitor/core": "8.6.0",
-    "@capacitor/haptics": "8.0.2",
-    "@capacitor/local-notifications": "8.3.1",
     "@fontsource-variable/inter": "^5.3.1",
     "@inlang/paraglide-js": "^3.5.0",
     "@json-render/core": "^0.23.2",

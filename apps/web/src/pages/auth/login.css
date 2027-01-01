@@ -50,10 +50,6 @@
 }
 
 @media (width < 48rem) {
-  :root[data-native-platform='ios'] .login-scope input:not([data-slot='input-otp']) {
-    font: -apple-system-body;
-  }
-
   /* Leave room for the field chrome and the next action when revealing a field. */
   .login-scope input {
     scroll-margin-block-end: calc(2 * var(--phone-hit-target));

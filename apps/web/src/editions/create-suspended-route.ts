@@ -3,11 +3,9 @@ import { Suspense, createElement, type ComponentType } from 'react'
 import { lazyPanel } from '@/embeds/lazy-panel'
 import { reloadCurrentPage } from '@/infra/chunk-recovery'
 import { useMessages } from '@/infra/i18n'
-import { NativePanelError, NativeSectionPanel, useNativePanel } from '@/shared/settings/native-panel'
 import { SentryErrorBoundary } from '@/infra/sentry'
 
 function RouteLoadingFallback() {
-  if (useNativePanel()) return createElement(NativeSectionPanel, { loading: true, groups: [] })
   return createElement(
     'div',
     { className: 'flex min-h-[240px] flex-1 items-center justify-center' },
@@ -21,7 +19,6 @@ function SuspendedRouteErrorFallback({
   readonly resetError: () => void
 }) {
   const m = useMessages()
-  if (useNativePanel()) return createElement(NativePanelError, { retry: resetError, reload: reloadCurrentPage })
   return createElement(
     'div',
     {

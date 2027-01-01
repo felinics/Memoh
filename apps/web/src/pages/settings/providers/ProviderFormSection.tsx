@@ -143,7 +143,7 @@ function Authorization({ auth }: { auth: NonNullable<ProviderFormState['authoriz
         >
           {auth.step === 'connected' ? (
             <ConfirmPopover
-              title={auth.action.confirm?.title}
+              title={auth.action.confirmTitle}
               confirmLabel={auth.action.label}
               cancelLabel={m.common_cancel()}
               destructive

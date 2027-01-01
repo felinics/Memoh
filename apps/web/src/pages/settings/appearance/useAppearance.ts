@@ -7,14 +7,13 @@ import {
 } from '@/data'
 import { activeEdition } from '@/editions'
 import { useMessages } from '@/infra/i18n'
-import type { toastApiError } from '@/shared/feedback/toast-error'
 import { useLanguageSelection } from '@/shared/i18n/LanguageSelect'
 import { useTheme } from '@/shared/theme'
 import { notificationTitle } from './notification-title'
 
-export function useAppearance(reportError?: typeof toastApiError) {
+export function useAppearance() {
   const m = useMessages()
-  const language = useLanguageSelection(activeEdition.authProvider.supportsPlatformAccount, reportError)
+  const language = useLanguageSelection(activeEdition.authProvider.supportsPlatformAccount)
   const { preference, setPreference } = useTheme()
   const notifications = useNotificationSettings()
   const { uiFontFamily, codeFontFamily, setUiFontFamily, setCodeFontFamily } = useUserPreferences()

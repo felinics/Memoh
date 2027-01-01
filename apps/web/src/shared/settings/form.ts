@@ -11,14 +11,13 @@ export interface SettingsOption {
   keywords?: readonly string[]
 }
 
-export interface RowBase {
+interface RowBase {
   label: string
   description?: string
-  target?: string
   disabled?: boolean
 }
 
-export interface TextField extends RowBase {
+interface TextField extends RowBase {
   type: 'field'
   id: string
   value: string
@@ -29,7 +28,7 @@ export interface TextField extends RowBase {
   onChange: (text: string) => void
 }
 
-export interface ChoiceField extends RowBase {
+interface ChoiceField extends RowBase {
   type: 'choice'
   id: string
   value: string
@@ -47,13 +46,9 @@ export interface ToggleField extends RowBase {
   onChange: (checked: boolean) => void
 }
 
-export interface SettingsAction extends RowBase {
-  id: string
-  type: 'action'
-  tone?: 'danger' | 'primary' | 'link' | 'normal'
-  selected?: boolean
-  value?: string
-  confirm?: { title: string; description: string; label?: string }
+export interface SettingsAction {
+  label: string
+  disabled: boolean
   run: () => void
 }
 
@@ -64,7 +59,7 @@ export interface FormNote {
 
 export type FormInput = TextField | ChoiceField
 export type FormControl = FormInput | ToggleField | FormNote
-export type ControlProps<T> = Omit<T, 'id' | 'type' | 'label' | 'onChange' | 'run' | 'value' | 'checked' | 'options'>
+type ControlProps<T> = Omit<T, 'id' | 'type' | 'label' | 'onChange' | 'value' | 'checked' | 'options'>
 type Optional<T> = T | false | null | undefined
 
 type Columns = 'narrow-start' | 'narrow-end' | 'equal'
@@ -83,9 +78,6 @@ export const form = {
   },
   info(label: string): FormNote {
     return { type: 'info', label }
-  },
-  action(id: string, label: string, run: () => void, extra?: ControlProps<SettingsAction> & { value?: string }): SettingsAction {
-    return { type: 'action', id, label, run, ...extra }
   },
   field(
     id: string, label: string, value: string, onChange: TextField['onChange'], extra?: ControlProps<TextField>,

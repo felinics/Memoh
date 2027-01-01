@@ -17,7 +17,6 @@ import { FileEditGuard, hasFileChanges } from '@/embeds/file-preview/file-edit'
 import { getBrowserHost } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { dismissMobileLayer, hasOpenTransientOverlay, useMobileBackHandler } from '@/infra/mobile-back-stack'
-import { bindPickerBack } from '@/infra/mobile-native-bridge'
 import { registerPageLeaveGuard } from '@/infra/page-leave'
 import { SessionViewer } from '@/modules/chat'
 import { NewSessionButton } from '@/modules/chat/session-list/NewSessionButton'
@@ -101,14 +100,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
   const pathname = useRouterState({ select: ({ location }) => location.pathname })
   const settingsOpen = useRouterState({ select: ({ location }) => Boolean(parseSettingsHash(location.hash)) })
   const mobileHome = useRouterState({ select: ({ location }) => location.state.mobileHome === true })
-  const pickerOpen = useRouterState({ select: ({ location }) => {
-    const layer = location.state.mobileLayer
-    return isMobile && Boolean(layer && layer.kind !== 'workspace')
-  } })
   useEffect(() => registerPageLeaveGuard(hasUnsavedFiles), [])
-  useEffect(() => {
-    if (pickerOpen) return bindPickerBack()
-  }, [pickerOpen])
 
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen)
   const sidebarCompact = useLayoutStore((state) => state.sidebarWidth === PUSH_DRAWER_DEFAULTS.left.compactWidth)
@@ -138,7 +130,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
   }
 
   useMobileBackHandler((source) => {
-    if (source !== 'native' || !router.history.canGoBack()) return false
+    if (source !== 'shortcut' || !router.history.canGoBack()) return false
     router.history.back()
     return true
   }, true, -1)
@@ -300,7 +292,7 @@ function ActiveAppShell({ edition = activeEdition, children, scope }: AppShellPr
       },
       closeOverlay: () => {
         if (settingsOpen || searchOpen || exit || hasOpenTransientOverlay()) return false
-        if (isMobile) return dismissMobileLayer()
+        if (isMobile) return dismissMobileLayer('shortcut')
         if (!compactSidebarOpen) return false
         setCompactSidebarOpen(false)
         return true

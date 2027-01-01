@@ -20,8 +20,6 @@ import {
 } from '@/data'
 import { useMessages } from '@/infra/i18n'
 import { preloadProviderIcons } from '@/shared/icons'
-import { NativeProviderContext } from './native-providers'
-import { settings, useNativePanel } from '@/shared/settings/native-panel'
 import { tryBackFromSettings, useSettingsPages } from '@/shared/routing'
 import { useTargetOrchestrator } from '@/shared/targets'
 import { ModelsTabPanel } from './ModelsTabPanel'
@@ -59,7 +57,6 @@ function ProvidersWorkspace({
 }: ProvidersSettingsPageProps) {
   const m = useMessages()
   const router = useRouter()
-  const native = useNativePanel()
   const isMobile = useSettingsPages()
   const queryClient = useQueryClient()
   const { teamId } = useCurrentTeamId()
@@ -68,11 +65,10 @@ function ProvidersWorkspace({
 
   useEffect(() => {
     prefetchProvidersWorkspace(queryClient, teamId)
-    if (native) return
     catalogPreload ??= preloadProviderIcons(MODEL_SOURCES.map(modelSourceLogo)).finally(() => {
       catalogPreload = undefined
     })
-  }, [native, queryClient, teamId])
+  }, [queryClient, teamId])
 
   const targetOrchestrator = useTargetOrchestrator()
   const activeTarget = targetOrchestrator?.activeTarget ?? null
@@ -152,21 +148,6 @@ function ProvidersWorkspace({
       onAddOpenChange={(open) => setAddOpenScope(open ? 'models' : null)}
     />
   )
-
-  if (native) {
-    const page = {
-      name: 'providers',
-      action: showAdd
-        ? settings.action('add', m.provider_addBtn(), () => setAddOpenScope(activeScope))
-        : undefined,
-      groups: [settings.group(undefined,
-        showScopeTabs && settings.choice('scope', m.sidebar_providers(), activeScope, PROVIDER_SCOPES.map(scope => ({
-          label: getProviderScopeLabel(scope.tab, m), value: scope.tab,
-        })), handleSelectScope, { tabs: true }),
-        settings.field('search', m.provider_searchPlaceholder(), searchQuery, setSearchQuery, { format: 'search' }))],
-    }
-    return <NativeProviderContext value={page}>{panels}</NativeProviderContext>
-  }
 
   return (
     <div className="flex flex-col gap-6 max-md:gap-5">

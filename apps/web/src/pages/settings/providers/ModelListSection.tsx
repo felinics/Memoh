@@ -11,7 +11,6 @@ import {
 import { Plus, RefreshCw, Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useMessages } from '@/infra/i18n'
-import { NativePanel, settings, type NativeGroup, type NativePanelProps } from '@/shared/settings/native-panel'
 import { CreateModelDialog } from './CreateModelDialog'
 import type { ModelRecord } from './gallery-sections'
 import { ImportModelsDialog } from './ImportModelsDialog'
@@ -21,8 +20,6 @@ const PAGE_SIZE = 8
 
 export interface ModelListSectionProps {
   readonly fallback?: ReactNode
-  readonly nativePage?: NativePanelProps
-  readonly nativeFallback?: NativeGroup
   readonly providerId?: string
   readonly models: readonly ModelRecord[] | undefined
   readonly deleteModelLoading: boolean
@@ -42,8 +39,6 @@ export interface ModelListSectionProps {
 
 export function ModelListSection({
   fallback,
-  nativePage,
-  nativeFallback,
   providerId,
   models,
   deleteModelLoading,
@@ -63,8 +58,6 @@ export function ModelListSection({
   const m = useMessages()
   const [searchQuery, setSearchQuery] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
-  const [modelId, setModelId] = useState<string>()
-  const [importOpen, setImportOpen] = useState(false)
   const [modelDialogOpen, setModelDialogOpen] = useState(false)
   const [editingModel, setEditingModel] = useState<ModelRecord | null>(null)
 
@@ -123,50 +116,6 @@ export function ModelListSection({
   )
 
   const emptyDescription = previewError ? m.models_sourcePreviewFailedDescription() : undefined
-
-  if (nativePage) {
-    if (modelDialogOpen && canEdit) return editor
-    if (importOpen && providerId && !managed) {
-      return (
-        <ImportModelsDialog
-          disabled={remoteDisabled} providerId={providerId} mode={allModels.length ? 'refresh' : 'import'}
-          clientType={clientType} source={source} onNativeClose={() => setImportOpen(false)}
-        />
-      )
-    }
-    const selected = modelId && availableModels.find(model => model.id === modelId)
-    if (selected && !preview) {
-      return (
-        <ModelItemRow
-          remoteDisabled={remoteDisabled}
-          key={selected.id} model={selected} deleteLoading={deleteModelLoading} managed={managed} readOnly={layeredCatalog}
-          onEdit={handleOpenEdit} onDelete={onDelete} onNativeBack={() => setModelId(undefined)}
-        />
-      )
-    }
-    const modelsGroup = nativeFallback ?? settings.group(m.models_title(),
-      searchVisible && settings.field('searchModels', m.models_searchModelPlaceholder(), searchQuery,
-        handleSearchChange, { format: 'search' }),
-      Boolean(providerId) && managed && settings.action('sync', m.common_refresh(), onSync, { disabled: remoteDisabled || syncModelsLoading }),
-      Boolean(providerId) && !managed && settings.action('import',
-        allModels.length ? m.models_refreshModels() : m.models_importModels(), () => setImportOpen(true), { tone: 'link', disabled: remoteDisabled }),
-      layeredCatalog && settings.info(m.models_layeredCatalogHint()),
-      canEdit && settings.action('add', m.models_addModel(), handleOpenCreate, { tone: 'link' }),
-      previewLoading && settings.info(m.models_sourcePreviewLoading()),
-      !previewLoading && !searchVisible && settings.info(
-        previewError ? m.models_sourcePreviewFailed() : m.models_emptyTitle(),
-        emptyDescription),
-      !previewLoading && searchVisible && !filteredModels.length && settings.info(m.models_searchNoResults()),
-      ...filteredModels.map(model => {
-        const title = model.name?.trim() || model.model_id || ''
-        const description = title !== model.model_id ? model.model_id : undefined
-        if (preview || !model.id) return settings.info(title, description, { value: model.type })
-        return settings.action(`model:${model.id}`, title, () => setModelId(model.id), {
-          tone: 'link', description, value: model.enable !== false ? m.common_enabled() : m.common_disabled(),
-        })
-      }))
-    return <NativePanel {...nativePage} groups={[...nativePage.groups, modelsGroup]} />
-  }
 
   const content = fallback ?? (
     <SettingsSection title={m.models_title()}>

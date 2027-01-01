@@ -1,4 +1,4 @@
-import './auth-native.css'
+import './auth-mobile.css'
 import { PreviousStepIcon } from '@memohai/icon/ui'
 import { Button, Select, cn, useTargetScopePrefix, useUiPageTarget } from '@memohai/ui'
 import { Monitor, Moon, Sun } from 'lucide-react'
@@ -51,7 +51,7 @@ export function OnboardingLayout({
   const hasToolbar = Boolean(onBack || showPreferences)
   return (
     <main {...pageTarget} className={cn(
-      'auth-native-surface flex min-h-[var(--app-viewport-height,100dvh)] flex-col items-center bg-surface pt-[var(--safe-top,0px)] pb-[var(--safe-bottom,0px)] text-ink max-md:bg-page dark:bg-page',
+      'auth-mobile-surface flex min-h-[var(--app-viewport-height,100dvh)] flex-col items-center bg-surface pt-[var(--safe-top,0px)] pb-[var(--safe-bottom,0px)] text-ink max-md:bg-page dark:bg-page',
       className,
     )}>
       <div className="flex w-full items-center gap-2 px-3 md:px-5">

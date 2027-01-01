@@ -114,7 +114,7 @@ export function TargetOrchestrator({ children, manifest }: {
   const registryRef = useRef(new Map<string, HTMLElement>())
   const barriersRef = useRef(new Map<string, string>())
   const gatesRef = useRef(new Map<string, UiTargetGateStatus>())
-  const evaluateRef = useRef<((presented?: string) => void) | null>(null)
+  const evaluateRef = useRef<(() => void) | null>(null)
   const lastSettledTokenRef = useRef<RequestToken | null>(null)
   const navigatedTokenRef = useRef<RequestToken | null>(null)
 
@@ -215,19 +215,14 @@ export function TargetOrchestrator({ children, manifest }: {
     // Check the requested control and its ancestors only. A lazy panel can
     // register its parent well before the requested control becomes visible.
     const candidates = getTargetAncestors(resolvedKey)
-    // A native screen can focus a control without a DOM node. Its acknowledgement
-    // belongs to this request and uses the same gates and URL cleanup as a web target.
-    let presented = false
     const resolve = () => resolveTargetOutcome(candidates, gatesRef.current, (candidate) => {
-      if (presented && candidate === resolvedKey) return true
       const element = registryRef.current.get(candidate)
       if (element && isElementReadyForTarget(element)) return true
       const page = pagesRef.current.get(candidate)
       return !!page && isElementReadyForTarget(page)
     })
-    const evaluate = (nativeTarget?: string) => {
+    const evaluate = () => {
       if (signal.aborted || pendingHostNavHref) return
-      if (nativeTarget === resolvedKey) presented = true
       if (hasBlockingBarrier(barriersRef.current, resolvedKey)) return
       const outcome = resolve()
       if (outcome.status !== 'fallback') {
@@ -319,9 +314,6 @@ export function TargetOrchestrator({ children, manifest }: {
       invokeTarget(invocation: TargetInvocation) {
         setHighlight(null)
         setManual({ ...invocation })
-      },
-      notifyTargetPresented(target: string) {
-        evaluateRef.current?.(target)
       },
     }),
     [],

@@ -10,7 +10,6 @@ import {
 } from '@/data'
 import { getMessages, useMessages } from '@/infra/i18n'
 import { toastApiError } from '@/shared/feedback/toast-error'
-import { form } from '@/shared/settings/form'
 import { useFormAction } from '@/shared/settings/useFormAction'
 import type { ProviderOAuthStatusRecord, ProviderRecord } from './gallery-sections'
 
@@ -131,10 +130,10 @@ export function useProviderAuthorization({
     }
   }
 
-  function revoke() {
+  async function revoke() {
     const id = provider.id
     if (!id) return
-    return run('revoke', async () => {
+    await run('revoke', async () => {
       try {
         await revokeOAuthMutation.mutateAsync({ id })
         if (!isActive()) return
@@ -166,47 +165,52 @@ export function useProviderAuthorization({
         .join(', ')
     : ''
 
-  function authorization() {
-    if (!visible) return null
-    const title = m.provider_oauth_sectionTitle()
-    if (oauthQuery.isLoading && !effectiveOAuthStatus) {
-      return { title, step: 'loading' as const }
-    }
-    if (pollFailed || (oauthQuery.isError && !oauthOverride && !devicePending)) {
-      return {
-        title, step: 'failed' as const, accountLabel, description: m.provider_oauth_statusLoadFailed(),
-        action: form.action('retryAuth', m.common_retry(), () => {
+  if (!visible) return null
+  const title = m.provider_oauth_sectionTitle()
+  if (oauthQuery.isLoading && !effectiveOAuthStatus) {
+    return { title, step: 'loading' as const }
+  }
+  if (pollFailed || (oauthQuery.isError && !oauthOverride && !devicePending)) {
+    return {
+      title, step: 'failed' as const, accountLabel, description: m.provider_oauth_statusLoadFailed(),
+      action: {
+        label: m.common_retry(),
+        disabled: oauthQuery.isFetching,
+        run() {
           setFailedCode('')
           void oauthQuery.refetch()
-        }, { disabled: oauthQuery.isFetching }),
-      }
-    }
-    if (oauthConnected) {
-      const description = connectedIdentity || m.provider_oauth_status_authorizedCurrent()
-      return {
-        title, step: 'connected' as const, accountLabel, description,
-        action: form.action('revoke', m.provider_oauth_revoke(), revoke, {
-          disabled: revokeLoading, tone: 'danger',
-          confirm: { title: m.provider_oauth_revokeConfirm(), description },
-        }),
-      }
-    }
-    if (effectiveOAuthStatus?.configured === false) {
-      return { title, step: 'unavailable' as const, accountLabel, description: m.provider_oauth_status_notConfigured() }
-    }
-    const device = devicePending ? effectiveOAuthStatus?.device : undefined
-    return {
-      title, step: 'connect' as const, accountLabel,
-      description: oauthExpired ? m.provider_oauth_status_expired() : connectDescription,
-      action: device
-        ? form.action('cancel', m.common_close(), closeDeviceCode, { disabled: authorizeLoading })
-        : form.action('connect', authorizeLoading ? m.provider_oauth_connecting() : m.provider_oauth_connect(),
-          authorize, { disabled: authorizeLoading, tone: 'primary' }),
-      device,
-      hint: provider.client_type === 'github-copilot' ? m.provider_oauth_githubDeviceHint() : m.provider_oauth_openaiDeviceHint(),
-      renew: form.action('renew', m.deviceCode_retry(), authorize, { disabled: authorizeLoading }),
+        },
+      },
     }
   }
-
-  return { view: authorization(), busy: pending !== null }
+  if (oauthConnected) {
+    const description = connectedIdentity || m.provider_oauth_status_authorizedCurrent()
+    return {
+      title, step: 'connected' as const, accountLabel, description,
+      action: {
+        label: m.provider_oauth_revoke(),
+        run: revoke,
+        disabled: revokeLoading,
+        confirmTitle: m.provider_oauth_revokeConfirm(),
+      },
+    }
+  }
+  if (effectiveOAuthStatus?.configured === false) {
+    return { title, step: 'unavailable' as const, accountLabel, description: m.provider_oauth_status_notConfigured() }
+  }
+  const device = devicePending ? effectiveOAuthStatus?.device : undefined
+  return {
+    title, step: 'connect' as const, accountLabel,
+    description: oauthExpired ? m.provider_oauth_status_expired() : connectDescription,
+    action: device
+      ? { label: m.common_close(), run: closeDeviceCode, disabled: authorizeLoading }
+      : {
+          label: authorizeLoading ? m.provider_oauth_connecting() : m.provider_oauth_connect(),
+          run: authorize,
+          disabled: authorizeLoading,
+        },
+    device,
+    hint: provider.client_type === 'github-copilot' ? m.provider_oauth_githubDeviceHint() : m.provider_oauth_openaiDeviceHint(),
+    renew: { label: m.deviceCode_retry(), run: authorize, disabled: authorizeLoading },
+  }
 }

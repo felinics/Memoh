@@ -2,7 +2,6 @@ import { MOBILE_VIEWPORT_MEDIA_QUERY, useIsMobileViewport } from '@memohai/ui'
 import type { RouterHistory } from '@tanstack/react-router'
 import { useSyncExternalStore } from 'react'
 import { getActiveBackHistoryTracker } from '@/infra/back-history'
-import { getNativeSettingsPlugin } from '@/infra/native-mobile'
 
 const COMPACT_HEIGHT_MEDIA_QUERY = '(height < 32rem)'
 const SETTINGS_PAGES_MEDIA_QUERY = `${MOBILE_VIEWPORT_MEDIA_QUERY}, ${COMPACT_HEIGHT_MEDIA_QUERY}`
@@ -35,11 +34,11 @@ function useCompactHeightViewport(): boolean {
   )
 }
 
-// Keep the page stack on phones in landscape and in native Android settings hosts.
+// Keep the page stack on phones in landscape.
 export function useSettingsPages() {
   const narrow = useIsMobileViewport()
   const compactHeight = useCompactHeightViewport()
-  return narrow || compactHeight || Boolean(getNativeSettingsPlugin())
+  return narrow || compactHeight
 }
 
 declare module '@tanstack/react-router' {
@@ -171,7 +170,7 @@ export function openSettingsOverlay(
   const target = options.target ? `?target=${encodeURIComponent(options.target)}` : ''
   const nextUrl = `${pathname}${search}${buildSettingsHash(section, subpath)}${target}`
   const replace = options.replace ?? (
-    !getNativeSettingsPlugin() && (typeof window === 'undefined' || !window.matchMedia?.(SETTINGS_PAGES_MEDIA_QUERY).matches)
+    typeof window === 'undefined' || !window.matchMedia?.(SETTINGS_PAGES_MEDIA_QUERY).matches
   )
   return navigateToSettings(router, nextUrl, replace, options.ignoreBlocker)
 }

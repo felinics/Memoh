@@ -11,7 +11,6 @@ export interface ScopedErrorBoundaryProps {
   readonly compact?: boolean
   readonly className?: string
   readonly children: ReactNode
-  readonly fallback?: (retry: () => void) => ReactNode
 }
 
 interface ScopedErrorBoundaryState {
@@ -58,7 +57,6 @@ export class ScopedErrorBoundary extends Component<
     if (!this.state.hasError) {
       return this.props.children
     }
-    if (this.props.fallback) return this.props.fallback(this.handleRetry)
     const m = getMessages()
     if (this.props.compact) {
       return (

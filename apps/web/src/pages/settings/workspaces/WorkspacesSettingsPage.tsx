@@ -43,7 +43,6 @@ import { useLocale, useMessages, type Messages } from '@/infra/i18n'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import { formatDateTime } from '@/shared/format/datetime'
 import { useSettingsPages } from '@/shared/routing'
-import { useSettingsWebContent } from '@/shared/settings/native-panel'
 import { ConnectWorkspaceDialog } from './ConnectWorkspaceDialog'
 
 type PendingAction =
@@ -92,7 +91,6 @@ function formatPlatform(workspace: Workspace): string {
 }
 
 export function WorkspacesSettingsPage() {
-  useSettingsWebContent()
   const scope = useWorkspaceSessionKey()
   return <WorkspacesAccessGate key={scope} />
 }

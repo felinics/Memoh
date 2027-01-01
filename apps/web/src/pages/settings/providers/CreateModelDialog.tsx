@@ -38,7 +38,6 @@ import {
 import { type Messages, useMessages } from '@/infra/i18n'
 import { useRetainedValue } from '@/shared'
 import { toastApiError } from '@/shared/feedback/toast-error'
-import { NativePanel, settings, useNativePanel } from '@/shared/settings/native-panel'
 import { useFormAction } from '@/shared/settings/useFormAction'
 import { formatReasoningEffortLabel } from '@/shared/model-select'
 import type { ModelRecord } from './gallery-sections'
@@ -147,7 +146,6 @@ export function CreateModelDialog({
   onCreated,
 }: CreateModelDialogProps) {
   const m = useMessages()
-  const native = useNativePanel()
   const createModelMutation = useCreateModelMutation()
   const isActive = useProviderViewActive()
   const updateModelMutation = useUpdateModelMutation()
@@ -260,8 +258,8 @@ export function CreateModelDialog({
     })
   }
 
-  function handleSubmit(event?: FormEvent) {
-    event?.preventDefault()
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault()
     setSubmittedOnce(true)
     if (canSubmit) return run('save', saveModel)
   }
@@ -339,74 +337,6 @@ export function CreateModelDialog({
     } catch (error) {
       toastApiError(error, m.common_saveFailed())
     }
-  }
-
-  if (native) {
-    if (!open) return null
-    const patch = (values: Partial<ModelFormState>) => setForm(prev => ({ ...prev, ...values }))
-    const updateReasoning = (values: Partial<ReasoningForm>) => setForm(prev => ({
-      ...prev, reasoning: { ...prev.reasoning, ...values },
-    }))
-    const updateCapabilities = (values: Partial<CapabilityForm>) => setForm(prev => ({
-      ...prev, capabilities: { ...prev.capabilities, ...values },
-    }))
-    const chat = selectedType === 'chat'
-    const { reasoning, capabilities } = form
-    const showReasoning = chat && reasoning.enabled
-    const unstated = { value: '', label: m.models_notStated() }
-    const disabled = isSaving
-    return (
-      <NativePanel
-        name={`providers/model-editor/${editingModel?.id ?? 'new'}`}
-        title={isEdit ? m.models_editModel() : m.models_addModel()}
-        onBack={cancel}
-        loading={isSaving}
-        groups={[
-          settings.group(undefined,
-            !hideType && settings.choice('type', m.common_type(), selectedType, resolvedTypeOptions, type => patch({ type }), { disabled }),
-            settings.field('modelId', m.models_model(), form.modelId, modelId => patch({ modelId }),
-              { disabled, description: submittedOnce ? modelIdError : undefined, hint: m.models_modelPlaceholder() }),
-            settings.field('name', m.models_displayName(), form.name, name => patch({ name }),
-              { disabled, hint: m.models_displayNamePlaceholder() }),
-            !chat && settings.field('description', m.models_description(), form.description, description => patch({ description }),
-              { disabled, format: 'multiline', hint: m.models_descriptionPlaceholder() }),
-            selectedType === 'embedding' && settings.integer('dimensions', m.models_dimensions(), form.dimensions,
-              dimensions => patch({ dimensions }), { disabled, hint: m.models_dimensionsPlaceholder(), description: dimensionsError })),
-          chat && settings.group(m.models_inputModalities(),
-            ...chatInputs.map(value => settings.toggle(`input:${value}`, modalityLabel(value, m),
-              capabilities.input.includes(value), checked => toggleModality('input', value, checked),
-              { disabled: disabled || value === 'text' }))),
-          chat && settings.group(m.models_capabilities(),
-            settings.toggle('tools', m.models_capability_toolCall(), capabilities.toolCall,
-              toolCall => updateCapabilities({ toolCall }), { disabled }),
-            settings.toggle('reasoning', m.models_capability_reasoning(), reasoning.enabled,
-              enabled => updateReasoning({ enabled }), { disabled })),
-          showReasoning && efforts.length > 0 && settings.group(m.models_reasoningEfforts(),
-            reasoningIsUncontrollable(reasoning) && settings.info(m.models_reasoningUncontrollableHint()),
-            ...efforts.map(effort => settings.toggle(`effort:${effort}`, formatReasoningEffortLabel(effort, m),
-              reasoning.efforts.includes(effort), checked => toggleEffort(effort, checked), { disabled })),
-            hasMore && settings.action('more', showMoreReasoning ? m.models_reasoningLess() : m.models_reasoningMore(),
-              () => setShowMoreReasoning(prev => !prev), { disabled })),
-          showReasoning && showMoreReasoning && hasMore && settings.group(undefined,
-            offersOff && settings.choice('off', m.models_reasoningOff(), reasoning.off || 'rejected', [
-              ...offOptions.map(value => ({ value, label: offSupportLabel(value, m) })),
-            ], off => updateReasoning({ off }), { disabled }),
-            defaultLevels.length > 0 && settings.choice('effort', m.models_reasoningDefaultEffort(),
-              defaultLevels.includes(reasoning.defaultEffort) ? reasoning.defaultEffort : '', [
-                unstated, ...defaultLevels.map(value => ({ value, label: formatReasoningEffortLabel(value, m) })),
-              ], defaultEffort => updateReasoning({ defaultEffort }), { disabled })),
-          chat && settings.group(undefined,
-            settings.integer('context', m.models_contextWindow(), form.contextWindow, contextWindow => patch({ contextWindow }),
-              { disabled, description: contextWindowError, hint: m.models_contextWindowPlaceholder() }),
-            settings.integer('maxTokens', m.models_maxOutputTokens(), form.maxOutputTokens, maxOutputTokens => patch({ maxOutputTokens }),
-              { disabled, description: maxOutputTokensError, hint: m.models_maxOutputTokensPlaceholder() })),
-        ]}
-        footer={[{
-          id: 'save', label: isEdit ? m.common_confirm() : m.models_addModel(),
-          tone: 'primary', run: handleSubmit, disabled: !canSubmit || isSaving,
-        }]}
-      />
-    )
   }
 
   const selectedEffortsText =

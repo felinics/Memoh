@@ -353,7 +353,7 @@ function ProviderConfirmation({ scope }: { scope: string }) {
         ) : !payloadResult.ok ? (
           <Button
             variant="secondary"
-            className="auth-native-cta w-full max-md:mt-auto"
+            className="auth-mobile-cta w-full max-md:mt-auto"
             onClick={() => navigateToProviders()}
           >
             {m.providerConnect_backToProviders()}
@@ -395,7 +395,7 @@ function ProviderConfirmation({ scope }: { scope: string }) {
             <div className="flex items-center gap-2 max-md:mt-auto max-md:flex-col-reverse max-md:pt-6">
               <Button
                 variant="secondary"
-                className="auth-native-cta flex-1 max-md:w-full max-md:flex-none"
+                className="auth-mobile-cta flex-1 max-md:w-full max-md:flex-none"
                 disabled={creating}
                 onClick={() => navigateToProviders()}
               >
@@ -403,7 +403,7 @@ function ProviderConfirmation({ scope }: { scope: string }) {
               </Button>
               <Button
                 variant="primary"
-                className="auth-native-cta flex-1 max-md:w-full max-md:flex-none"
+                className="auth-mobile-cta flex-1 max-md:w-full max-md:flex-none"
                 loading={creating}
                 disabled={creating}
                 onClick={() => void handleConfirm()}

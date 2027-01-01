@@ -5,7 +5,6 @@ export interface TargetOrchestratorContextValue {
   readonly activeInvocation: TargetInvocation | null
   readonly activeTarget: string | null
   invokeTarget: (invocation: TargetInvocation) => void
-  notifyTargetPresented: (target: string) => void
 }
 
 let activeTargetInvoker: ((invocation: TargetInvocation) => void) | null = null

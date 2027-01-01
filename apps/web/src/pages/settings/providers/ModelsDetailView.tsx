@@ -21,14 +21,11 @@ import { ErrorCorrelation } from '@/shared/errors'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import type { ModelRecord, ProviderRecord } from './gallery-sections'
 import { form } from '@/shared/settings/form'
-import { settings } from '@/shared/settings/native-panel'
 import { ModelListSection, type ModelListSectionProps } from './ModelListSection'
-import { useNativeProvider } from './native-providers'
-import { NativeProviderForm } from './NativeProviderForm'
 import { ProviderFormSection } from './ProviderFormSection'
 import { appliedCatalogRefresh } from './useProviderModelCatalog'
 import { useModelProviderEditor } from './useModelProviderEditor'
-import { nativeProviderPage, providerDelete, ProviderHeading, type ProviderHeader } from './ProviderEditor'
+import { ProviderHeading, type ProviderHeader } from './ProviderEditor'
 
 export interface ModelsDetailViewProps {
   readonly provider: ProviderRecord
@@ -42,7 +39,6 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
   const { provider } = props
   const editor = useModelProviderEditor(props)
   const m = useMessages()
-  const native = useNativeProvider()
   const deleteModelMutation = useDeleteModelMutation()
   const syncProviderMutation = useSyncProviderMutation()
 
@@ -132,23 +128,12 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     name: provider.name ?? '',
     enable: form.toggle('enable', m.provider_enable(), provider.enable !== false, editor.onToggle,
       { disabled: editor.editLoading }),
-    remove: providerId && !isManaged
-      ? providerDelete(provider.name ?? '', editor.onDelete, editor.editLoading)
-      : undefined,
-  }
-  if (native) {
-    const page = nativeProviderPage(native, header)
-    const models = {
-      ...modelProps,
-      nativeFallback: providerModelsLoading ? settings.group(m.models_title(), settings.info(m.common_loading()))
-        : providerModelsFailed ? settings.group(m.models_title(),
-          settings.info(m.models_loadFailed(), providerModelsErrorDetail),
-          settings.action('retry', m.common_retry(), () => void providerModelsQuery.refetch(),
-            { disabled: providerModelsQuery.isFetching })) : undefined,
-    }
-    return isManaged
-      ? <ModelListSection {...models} nativePage={page} />
-      : <NativeProviderForm page={page} models={models} state={editor.state} />
+    remove: providerId && !isManaged ? {
+      label: m.common_delete(),
+      confirmTitle: m.provider_deleteConfirm(),
+      run: editor.onDelete,
+      disabled: editor.editLoading,
+    } : undefined,
   }
 
   const logo = providerLogo(provider)

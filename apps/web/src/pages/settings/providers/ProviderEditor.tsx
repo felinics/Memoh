@@ -1,10 +1,9 @@
 import { Button, ConfirmPopover, IconButton, SettingsRow, SettingsSection, Switch, cn } from '@memohai/ui'
 import { Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { getMessages, useMessages } from '@/infra/i18n'
+import { useMessages } from '@/infra/i18n'
 import { ProviderIcon } from '@/shared/icons'
-import { form, type FormInput, type SettingsAction, type ToggleField } from '@/shared/settings/form'
-import { settings, type NativePanelProps } from '@/shared/settings/native-panel'
+import type { FormInput, SettingsAction, ToggleField } from '@/shared/settings/form'
 import { SettingsInput } from '@/shared/settings/SettingsInput'
 import { avatarInitials } from './gallery-sections'
 import { ProviderIdentityCard } from './ProviderSectionGroup'
@@ -12,22 +11,7 @@ import { ProviderIdentityCard } from './ProviderSectionGroup'
 export interface ProviderHeader {
   name: string
   enable: ToggleField
-  remove?: SettingsAction
-}
-
-export function providerDelete(name: string, run: () => void, disabled: boolean, title?: string) {
-  const m = getMessages()
-  return form.action('delete', m.common_delete(), run, {
-    disabled, tone: 'danger', confirm: { title: title ?? m.provider_deleteConfirm(), description: name },
-  })
-}
-
-export function nativeProviderPage(page: NativePanelProps, header: ProviderHeader): NativePanelProps {
-  return {
-    ...page, title: header.name || page.title,
-    groups: [settings.group(undefined, header.enable)],
-    footer: [header.remove],
-  }
+  remove?: SettingsAction & { confirmTitle: string }
 }
 
 export function ProviderHeading({ header, icon, monochrome, leading, showEnableLabel }: {
@@ -51,9 +35,9 @@ export function ProviderHeading({ header, icon, monochrome, leading, showEnableL
       ) : initials)}
       actions={
         <>
-          {remove?.confirm && (
+          {remove && (
             <ConfirmPopover
-              title={remove.confirm.title}
+              title={remove.confirmTitle}
               confirmLabel={remove.label}
               cancelLabel={m.common_cancel()}
               destructive
@@ -98,11 +82,6 @@ export function ProviderConfiguration({ id, title, save, saving, beforeSave, aft
         footerClassName={cn('max-md:px-4 max-md:py-3', beforeSave && 'max-md:grid max-md:grid-cols-2 max-md:gap-2.5')}
         footer={
           <>
-            {save.description && (
-              <p role="alert" className="col-span-full w-full text-[12.5px] leading-relaxed text-danger">
-                {save.description}
-              </p>
-            )}
             {beforeSave}
             <Button
               type="submit"

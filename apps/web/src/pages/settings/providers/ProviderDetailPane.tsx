@@ -7,8 +7,6 @@ import {
 import { useRouter } from '@tanstack/react-router'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { currentWorkspaceSessionKey, useWorkspaceSessionKey } from '@/data'
-import { NativePanel, useNativePanel, type NativeGroup } from '@/shared/settings/native-panel'
-import { NativeProviderContext } from './native-providers'
 import { ProviderLeaveContext } from './provider-leave-context'
 import { registerPageLeaveGuard } from '@/infra/page-leave'
 import { parseSettingsHash } from '@/shared/routing/settings-hash'
@@ -16,11 +14,7 @@ import { parseSettingsHash } from '@/shared/routing/settings-hash'
 type LeaveAction = () => void
 type PendingLeave = { proceed: LeaveAction } | { resolve: (blocked: boolean) => void; traversal: boolean }
 
-export function ProviderDetailPane({ nativeKey, nativeEmpty, ...props }: DetailPaneProps & {
-  nativeKey?: string
-  nativeEmpty?: NativeGroup | false
-}) {
-  const native = useNativePanel()
+export function ProviderDetailPane(props: DetailPaneProps) {
   const active = useContext(ProviderLeaveContext)
   const scope = useWorkspaceSessionKey()
   const labels = useUiLabels()
@@ -91,30 +85,9 @@ export function ProviderDetailPane({ nativeKey, nativeEmpty, ...props }: DetailP
     }
   }, [props.dirty, active, router, scope])
 
-  function back() {
-    if (!props.dirty) return props.onBack()
-    requestLeave(() => {
-      props.onDiscard?.()
-      props.onBack()
-    })
-  }
-
-  const page = {
-    name: `providers/${nativeKey}`,
-    title: typeof props.title === 'string' ? props.title : props.backLabel,
-    onBack: back,
-    loading: props.loading,
-    groups: [nativeEmpty],
-  }
   return (
     <>
-      {native ? (
-        <NativeProviderContext value={page}>
-          {props.loading || nativeEmpty ? <NativePanel {...page} groups={props.loading ? [] : page.groups} /> : props.children}
-        </NativeProviderContext>
-      ) : (
-        <DetailPane {...props} onBeforeBack={active ? requestLeave : undefined} />
-      )}
+      <DetailPane {...props} onBeforeBack={active ? requestLeave : undefined} />
       <ConfirmDialog
         open={confirming}
         onOpenChange={(open) => { if (!open) decide(false) }}

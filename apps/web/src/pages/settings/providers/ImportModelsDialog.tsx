@@ -14,7 +14,6 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { useMessages } from '@/infra/i18n'
 import { toastApiError } from '@/shared/feedback/toast-error'
-import { NativePanel, settings } from '@/shared/settings/native-panel'
 import { appliedCatalogRefresh, useProviderModelCatalog } from './useProviderModelCatalog'
 
 export interface ImportModelsDialogProps {
@@ -25,7 +24,6 @@ export interface ImportModelsDialogProps {
   readonly source?: string
   readonly size?: 'xs' | 'sm' | 'md'
   readonly className?: string
-  readonly onNativeClose?: () => void
 }
 
 export function ImportModelsDialog({
@@ -36,7 +34,6 @@ export function ImportModelsDialog({
   source,
   size = 'sm',
   className,
-  onNativeClose,
 }: ImportModelsDialogProps) {
   const m = useMessages()
   const [open, setOpen] = useState(false)
@@ -71,28 +68,9 @@ export function ImportModelsDialog({
             }),
       )
       setOpen(false)
-      onNativeClose?.()
     } catch (error) {
       toastApiError(error, isRefresh ? m.models_refreshFailed() : m.models_importFailed())
     }
-  }
-
-  if (onNativeClose) {
-    const title = isRefresh ? m.models_refreshModels() : m.models_importModels()
-    return (
-      <NativePanel
-        name={`providers/import/${providerId}`} title={title}
-        onBack={() => { if (!isPending) onNativeClose() }}
-        loading={isPending}
-        groups={[settings.group(undefined,
-          Boolean(source) && settings.choice('origin', title, origin, [
-            { value: 'catalog', label: m.models_importFromCatalog() },
-            { value: 'endpoint', label: m.models_importFromEndpoint() },
-          ] as const, setOrigin, { disabled: isPending }),
-          isRefresh && settings.info(m.models_refreshConfirmHint()))]}
-        footer={[{ id: 'confirm', label: isRefresh ? title : m.common_import(), tone: 'primary', run: handleConfirm, disabled: disabled || isPending }]}
-      />
-    )
   }
 
   return (

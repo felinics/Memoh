@@ -114,12 +114,6 @@ function stripMatchingQuotes(value: string): string {
   return first === last && (first === '"' || first === '\'') ? value.slice(1, -1) : value
 }
 
-// Pass the ordered family names to native text renderers without requiring a
-// second CSS font-list parser on each platform.
-export function fontFamilyNames(value: string): string[] {
-  return splitFontFamilyList(value).map(stripMatchingQuotes)
-}
-
 function escapeCssString(value: string): string {
   return value
     .replace(/\\/g, '\\\\')

@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useModelsQuery, useProvidersQuery } from '@/data'
 import { useMessages } from '@/infra/i18n'
-import { useSettingsPages } from '@/shared/routing'
 import { SettingsSearchList } from '@/shared/settings/SettingsSearchList'
 import { searchSettings, type SearchResult, type SearchSection } from './settings-search'
 
@@ -12,14 +11,12 @@ interface Props {
   children: ReactNode
 }
 
-export function useSettingsSearch(
+function useSettingsSearch(
   sections: readonly SearchSection[],
   query: string,
-  mobileOverride?: boolean,
+  mobile: boolean,
 ) {
   const m = useMessages()
-  const detectedMobile = useSettingsPages()
-  const mobile = mobileOverride ?? detectedMobile
   const searching = Boolean(query.trim())
   const providers = useProvidersQuery({ enabled: searching })
   const models = useModelsQuery({ enabled: searching })

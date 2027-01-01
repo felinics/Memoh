@@ -71,7 +71,7 @@ function saveLanguage(
   localeWrite = { version, userId, saved }
 }
 
-export function useLanguageSelection(syncWithAccount: boolean, reportError = toastApiError) {
+export function useLanguageSelection(syncWithAccount: boolean) {
   const m = useMessages()
   const { locale, options, setLocale } = useLocale()
   const queryClient = useQueryClient()
@@ -95,7 +95,7 @@ export function useLanguageSelection(syncWithAccount: boolean, reportError = toa
         () => updateCurrentUserMutation.mutateAsync({ locale: toApiLocale(next) }),
         (error, rollback) => {
           void setLocale(rollback)
-          reportError(error, m.settings_profileUpdateFailed(), { prefixFallback: true })
+          toastApiError(error, m.settings_profileUpdateFailed(), { prefixFallback: true })
         },
       )
     })

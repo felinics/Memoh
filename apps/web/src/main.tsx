@@ -16,7 +16,7 @@ import { dismissBootSplash, showBootFailure } from '@/infra/boot-splash'
 import { installChunkPreloadListener } from '@/infra/chunk-recovery'
 import { installFileDropGuard } from '@/infra/file-drop-guard'
 import { initLocale } from '@/infra/i18n'
-import { installMobileNativeBridge } from '@/infra/mobile-native-bridge'
+import { installMobileViewport } from '@/infra/mobile-viewport'
 import { initSentry } from '@/infra/sentry'
 import { isUnauthorizedRedirectExempt, sanitizeReturnTo, savePendingReturnTo } from '@/shared/routing/return-to'
 import { initTheme } from '@/shared/theme'
@@ -38,7 +38,7 @@ let disposed = false
 applyInitialFontPreferences()
 const disposeFileDropGuard = installFileDropGuard()
 const disposeChunkPreloadListener = installChunkPreloadListener()
-const disposeMobileNativeBridge = installMobileNativeBridge()
+const disposeMobileViewport = installMobileViewport()
 setupApiClient({
   onUnauthorized: createUnauthorizedRedirectHandler(appRouter, {
     isExempt: isUnauthorizedRedirectExempt,
@@ -56,7 +56,7 @@ if (import.meta.hot) {
     disposeBootSplash = undefined
     disposeFileDropGuard()
     disposeChunkPreloadListener()
-    disposeMobileNativeBridge()
+    disposeMobileViewport()
   })
 }
 

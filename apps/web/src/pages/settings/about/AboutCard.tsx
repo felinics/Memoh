@@ -48,7 +48,6 @@ import { getMessages, useMessages, type Messages } from '@/infra/i18n'
 import { MarkdownContent } from '@/modules/chat/transcript/MarkdownContent'
 import { toastApiError } from '@/shared/feedback/toast-error'
 import { markAppEntryAnimation, parseSettingsHash, switchSettingsSection } from '@/shared/routing'
-import { NativePanel, settings, useNativePanel } from '@/shared/settings/native-panel'
 
 const GITHUB_REPO = 'felinics/memoh'
 const SEMVER_PATTERN = /^\d+\.\d+/
@@ -264,7 +263,6 @@ export function AboutCard({
 }: AboutCardProps = {}) {
   const m = useMessages()
   const router = useRouter()
-  const native = useNativePanel()
   const isMobile = useIsMobileViewport()
   const host = getBrowserHost()
   const runtimeConfig = host.getRuntimeConfig()
@@ -389,24 +387,6 @@ export function AboutCard({
     || desktopUpdate?.status === 'checking'
     || desktopUpdate?.status === 'downloading'
     || desktopUpdate?.status === 'installing'
-
-  if (native) {
-    return (
-      <NativePanel
-        name="about"
-        groups={[
-          settings.group(undefined,
-            settings.info('Memoh', undefined, { value: versionBadge, target: 'settings.about' }),
-            currentVersion ? settings.info(currentVersion) : undefined,
-          ),
-          settings.group(undefined, ...resourceLinks.map(link =>
-            settings.action(link.href, link.label, () => handleOpenLink(link.href), { tone: 'link' }),
-          )),
-          settings.group(undefined, settings.info(m.about_license())),
-        ]}
-      />
-    )
-  }
 
   return (
     <section className="flex w-full flex-1 flex-col items-center">

@@ -178,7 +178,7 @@ function Conversation({ session, drafts, draftId, page }: {
   )
   return (
     <SendFlightContext.Provider value={sendFlight}>
-      <main data-chat-stage data-ime-layout={welcome ? 'center' : 'bottom'} data-bot-accent="purple" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page">
+      <main data-chat-stage data-bot-accent="purple" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page">
         {header}
         {welcome ? (
           <div className="composer-start flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-2 md:px-6">

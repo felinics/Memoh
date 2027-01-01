@@ -44,18 +44,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@capacitor/app':
-        specifier: 8.1.2
-        version: 8.1.2(@capacitor/core@8.6.0)
-      '@capacitor/core':
-        specifier: 8.6.0
-        version: 8.6.0
-      '@capacitor/haptics':
-        specifier: 8.0.2
-        version: 8.0.2(@capacitor/core@8.6.0)
-      '@capacitor/local-notifications':
-        specifier: 8.3.1
-        version: 8.3.1(@capacitor/core@8.6.0)
       '@fontsource-variable/inter':
         specifier: ^5.3.1
         version: 5.3.2
@@ -634,24 +622,6 @@ packages:
 
   '@cacheable/utils@2.5.2':
     resolution: {integrity: sha512-tg+/fHidqcD3cDa1n3CzrGjCVL9UzxP4UORvMgNtR1qSa3k95v8qkD3JfigHJwkoyec3ewI4pDlSIvWbs709pQ==}
-
-  '@capacitor/app@8.1.2':
-    resolution: {integrity: sha512-uKBlsrXH0IdvUn69e/KKYbZ32A06pcrUdG8LWuZ/6y33YMXZXLEEdNSwl+jKS/SrsTWqnePs8EqSWaiQM3mUGA==}
-    peerDependencies:
-      '@capacitor/core': '>=8.0.0'
-
-  '@capacitor/core@8.6.0':
-    resolution: {integrity: sha512-9F2zzuGYTJu+wqmQSEmqnFBfGrhC/njjMCfmxbvg9mq8xJT4wNh5pxbMFZxvW/yDhYJWPEBFQxeqzfo1gKrvxg==}
-
-  '@capacitor/haptics@8.0.2':
-    resolution: {integrity: sha512-c2hZzRR5Fk1tbTvhG1jhh2XBAf3EhnIerMIb2sl7Mt41Gxx1fhBJFDa0/BI1IbY4loVepyyuqNC9820/GZuoWQ==}
-    peerDependencies:
-      '@capacitor/core': '>=8.0.0'
-
-  '@capacitor/local-notifications@8.3.1':
-    resolution: {integrity: sha512-F7zu/+p/mIR958YP4axOkeI5hBKRaXDyYjbNPrAil2wWfd7OxScPSTvP9t85NpQ0eULVRu0/sntoxOg6ck477A==}
-    peerDependencies:
-      '@capacitor/core': '>=8.0.0'
 
   '@chevrotain/types@11.1.2':
     resolution: {integrity: sha512-U+HFai5+zmJCkK86QsaJtoITlboZHBqrVketcO2ROv865xfCMSFpELQoz1GkX5GzME8pTa+3kbKrZHQtI0gdbw==}
@@ -4336,22 +4306,6 @@ snapshots:
       hashery: 3.0.6
       keyv: 5.6.0
 
-  '@capacitor/app@8.1.2(@capacitor/core@8.6.0)':
-    dependencies:
-      '@capacitor/core': 8.6.0
-
-  '@capacitor/core@8.6.0':
-    dependencies:
-      tslib: 2.9.1
-
-  '@capacitor/haptics@8.0.2(@capacitor/core@8.6.0)':
-    dependencies:
-      '@capacitor/core': 8.6.0
-
-  '@capacitor/local-notifications@8.3.1(@capacitor/core@8.6.0)':
-    dependencies:
-      '@capacitor/core': 8.6.0
-
   '@chevrotain/types@11.1.2': {}
 
   '@connectrpc/connect-query-core@2.3.1(@bufbuild/protobuf@2.17.0)(@connectrpc/connect@2.4.2(@bufbuild/protobuf@2.17.0))(@tanstack/query-core@5.108.9)':
@@ -7451,7 +7405,8 @@ snapshots:
 
   tslib@2.3.0: {}
 
-  tslib@2.9.1: {}
+  tslib@2.9.1:
+    optional: true
 
   tsx@4.23.16:
     dependencies:

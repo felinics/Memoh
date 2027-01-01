@@ -2,7 +2,7 @@ import { GroupedCard, Skeleton, StatusDot } from '@memohai/ui'
 import { Boxes, ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-export interface MobileProviderListItem {
+interface MobileProviderListItem {
   readonly key: string
   readonly name: string
   readonly subtitle?: string

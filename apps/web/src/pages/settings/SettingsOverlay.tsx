@@ -11,10 +11,10 @@ import {
 } from '@memohai/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Suspense, useState, type ComponentProps } from 'react'
+import { Suspense, useState } from 'react'
 import { prefetchProvidersWorkspace, useCurrentTeamId } from '@/data'
 import type { Edition } from '@/editions'
-import { lazyPanel, PanelLoadFailure, type PanelRetryProps } from '@/embeds/lazy-panel'
+import { lazyPanel } from '@/embeds/lazy-panel'
 import { useMessages } from '@/infra/i18n'
 import { useMobileBackHandler } from '@/infra/mobile-back-stack'
 import { useRetainedValue } from '@/shared/dialog/useRetainedValue'
@@ -27,51 +27,32 @@ import {
   switchSettingsSection,
   useSettingsPages,
 } from '@/shared/routing'
-import { NativePanelError, NativeSectionPanel, useNativePanel } from '@/shared/settings/native-panel'
 import { SettingsNavGroups } from '@/shared/settings/SettingsNavGroups'
-import { useNativeSettings } from './native/native-settings'
 import { SettingsSearch } from './SettingsSearch'
 import type { SearchResult } from './settings-search'
 import { ProviderLeaveContext } from './providers/provider-leave-context'
 import type { ProvidersSettingsPageProps } from './providers/ProvidersSettingsPage'
 import { buildProvidersSubpath, parseProvidersTargetScope } from './providers/provider-scopes'
-import type { NativeSettings as NativeSettingsComponent } from './native/NativeSettings'
-
-type NativeSettingsProps = ComponentProps<typeof NativeSettingsComponent>
-
-function SettingsLoadFailure({ onRetry, retrying }: PanelRetryProps) {
-  if (useNativePanel()) return <NativePanelError retry={onRetry} disabled={retrying} />
-  return <PanelLoadFailure onRetry={onRetry} retrying={retrying} />
-}
 
 function SettingsSectionFallback() {
   useTargetPendingBarrier(true, 'settings')
-  if (useNativePanel()) return <NativeSectionPanel loading groups={[]} />
   return <div className="flex min-h-[240px] flex-1 items-center justify-center"><Spinner size="md" /></div>
 }
 
 const Providers = lazyPanel<ProvidersSettingsPageProps>(
   async () => ({ default: (await import('./providers/ProvidersSettingsPage')).ProvidersSettingsPage }),
-  SettingsLoadFailure,
 )
 const Workspaces = lazyPanel<object>(
   async () => ({ default: (await import('./workspaces/WorkspacesSettingsPage')).WorkspacesSettingsPage }),
-  SettingsLoadFailure,
 )
 const Appearance = lazyPanel<{ onOpenAdvanced?: () => void }>(
   async () => ({ default: (await import('./appearance/AppearanceSettingsPage')).AppearanceSettingsPage }),
-  SettingsLoadFailure,
 )
 const Advanced = lazyPanel<object>(
   async () => ({ default: (await import('./appearance/AppearanceAdvancedDialog')).AppearanceAdvancedContent }),
-  SettingsLoadFailure,
 )
 const About = lazyPanel<object>(
   async () => ({ default: (await import('./about/AboutSettingsPage')).AboutSettingsPage }),
-  SettingsLoadFailure,
-)
-const NativeSettings = lazyPanel<NativeSettingsProps>(
-  async () => ({ default: (await import('./native/NativeSettings')).NativeSettings }),
 )
 
 export function SettingsOverlay({ edition }: { edition: Edition }) {
@@ -94,7 +75,6 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
   else if (!isOpen && latchedMobile !== null) setLatchedMobile(null)
   const isMobile = latchedMobile ?? liveMobile
   const [mobileTopBarStore] = useState(() => createMobileTopBarOverrideStore())
-  const settingsHost = useNativeSettings(isOpen)
   const view = useRetainedValue(parsed)
   const mobileView = isMobile && !view?.section ? 'index' : 'detail'
   const detail = useRetainedValue(mobileView === 'detail' ? view : null)
@@ -175,10 +155,7 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
     </div>
   )
   const sectionContent = detail ? (
-    <ScopedErrorBoundary
-      resetKey={`${activeSection}:${activeSubpath.join('/')}`}
-      fallback={settingsHost.plugin ? retry => <NativePanelError retry={retry} /> : undefined}
-    >
+    <ScopedErrorBoundary resetKey={`${activeSection}:${activeSubpath.join('/')}`}>
       <Suspense fallback={<SettingsSectionFallback />}>
         {activeSection === 'providers' ? (
           <ProviderLeaveContext value={isOpen && mobileView === 'detail'}>
@@ -197,28 +174,6 @@ export function SettingsOverlay({ edition }: { edition: Edition }) {
     </ScopedErrorBoundary>
   ) : null
 
-  if (isMobile && settingsHost.plugin) {
-    const page = mobileView === 'index' ? 'index' : mobileAppearance ? advanced ? 'advanced' : 'appearance' : 'panel'
-    return (
-      <BorderlessFields value>
-        <Suspense fallback={null}>
-          <NativeSettings
-            plugin={settingsHost.plugin}
-            page={isOpen ? page : null}
-            section={activeSection}
-            title={activeNavItem.label}
-            groups={groups}
-            onSelect={selectResult}
-            onBack={handleMobileBack}
-            onAdvanced={openAdvanced}
-            fallback={(error) => settingsHost.fallback(error)}
-          >
-            {page === 'panel' && sectionContent}
-          </NativeSettings>
-        </Suspense>
-      </BorderlessFields>
-    )
-  }
   return (
     <BorderlessFields value>
       <ModalShell

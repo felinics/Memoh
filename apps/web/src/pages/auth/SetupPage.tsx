@@ -342,7 +342,7 @@ function SetupSession({ searchStr }: { searchStr: string }) {
             </Button>
             <Button
               variant="secondary"
-              className="auth-native-cta max-md:mt-auto max-md:w-full"
+              className="auth-mobile-cta max-md:mt-auto max-md:w-full"
               onClick={handleLogout}
               disabled={logout.isPending}
             >
@@ -372,7 +372,7 @@ function SetupSession({ searchStr }: { searchStr: string }) {
                 type="button"
                 variant="secondary"
                 size="sm"
-                className="auth-native-cta max-md:w-full"
+                className="auth-mobile-cta max-md:w-full"
                 onClick={() => void runtimeQuery.refetch()}
                 disabled={runtimeQuery.isFetching}
               >
@@ -461,7 +461,7 @@ function SetupSession({ searchStr }: { searchStr: string }) {
             type="submit"
             variant="primary"
             size="lg"
-            className="auth-native-cta mt-2 w-full"
+            className="auth-mobile-cta mt-2 w-full"
             loading={createTeam.isPending || checking}
             disabled={createTeam.isPending || checking || !teamName.trim() || !teamSlug.trim()}
           >

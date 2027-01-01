@@ -530,7 +530,6 @@ export function AddProviderDialog({
   return (
     <>
       <SettingsForm
-        name={`providers/add/${presetDomain}`}
         open={open}
         onOpenChange={handleDialogOpenChange}
         title={m.provider_add()}
@@ -559,7 +558,7 @@ export function AddProviderDialog({
               autoImport => setFormState(previous => ({ ...previous, autoImport }))),
           ),
         ]}
-        submit={{ id: 'create', label: m.provider_add(), run: handleSubmit, disabled: !isValid }}
+        submit={{ label: m.provider_add(), run: handleSubmit, disabled: !isValid }}
         web={{
           id: 'add-provider-form',
           field: id => ({ id: inputIds[id] }),

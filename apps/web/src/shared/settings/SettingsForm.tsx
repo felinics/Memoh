@@ -18,12 +18,9 @@ import { useMessages } from '@/infra/i18n'
 import type { FormControl, FormRow } from './form'
 import { SettingsInput, type FieldPresentation } from './SettingsInput'
 import { useFormAction } from './useFormAction'
-import { NativePanel, settings, useNativePanel } from './native-panel'
 
 type DataAttributes = Partial<Record<`data-${string}`, string>>
 
-// These DOM bindings and rich content are local to React. They never enter a
-// native page model, even when an option has a custom icon or an error has details.
 interface WebPresentation {
   id?: string
   size?: 'md' | 'lg'
@@ -36,22 +33,20 @@ interface WebPresentation {
 }
 
 interface SettingsFormProps {
-  name: string
   title: string
   description?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   sections: readonly (readonly FormRow[])[]
-  submit: { id: string; label: string; run: () => Promise<void>; disabled?: boolean }
+  submit: { label: string; run: () => Promise<void>; disabled?: boolean }
   error?: string
   web?: WebPresentation
 }
 
 export function SettingsForm({
-  name, title, description, open, onOpenChange, sections, submit, error, web,
+  title, description, open, onOpenChange, sections, submit, error, web,
 }: SettingsFormProps) {
   const m = useMessages()
-  const native = useNativePanel()
   const id = useId()
   const formId = web?.id ?? id
   const { pending, run, isRunning } = useFormAction<'submit'>()
@@ -77,39 +72,8 @@ export function SettingsForm({
     if (disabled) return
     return run('submit', async () => {
       await submit.run()
-      if (!native) setSubmissions(count => count + 1)
+      setSubmissions(count => count + 1)
     })
-  }
-
-  if (native) {
-    if (!open) return null
-    const groups = sections.map((rows, index) => {
-      const fields = rows.flatMap(row => 'controls' in row ? row.controls : row)
-      return settings.group(
-        undefined,
-        index === 0 && description ? settings.info(description) : null,
-        ...fields.map(field => busy ? { ...field, disabled: true } : field),
-      )
-    })
-    // An invalid field may be off screen when the user reaches the save button.
-    const firstError = groups.flatMap(group => group.items)
-      .map(item => 'error' in item && item.error).find(Boolean)
-    return (
-      <NativePanel
-        name={name}
-        title={title}
-        onBack={close}
-        loading={busy}
-        groups={groups}
-        footer={[
-          {
-            id: submit.id, label: submit.label, run: save, tone: 'primary', disabled,
-            description: error || firstError || undefined,
-          },
-          { id: 'cancel', label: m.common_cancel(), run: close, disabled: busy },
-        ]}
-      />
-    )
   }
 
   function renderControl(item: FormControl, index: number) {

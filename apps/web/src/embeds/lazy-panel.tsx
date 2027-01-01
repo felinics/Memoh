@@ -6,12 +6,12 @@ import { getMessages, useMessages } from '@/infra/i18n'
 import { hasPendingPageChanges } from '@/infra/page-leave'
 import { captureException } from '@/infra/sentry'
 
-export interface PanelRetryProps {
+interface PanelRetryProps {
   onRetry: () => void
   retrying: boolean
 }
 
-export function PanelLoadFailure({ onRetry, retrying }: PanelRetryProps) {
+function PanelLoadFailure({ onRetry, retrying }: PanelRetryProps) {
   const m = useMessages()
 
   function handleReload() {
@@ -41,7 +41,6 @@ export function PanelLoadFailure({ onRetry, retrying }: PanelRetryProps) {
 // unmounting the workspace or discarding other tabs' unsaved changes.
 export function lazyPanel<P extends object>(
   loader: () => Promise<{ default: ComponentType<P> }>,
-  LoadFailure?: ComponentType<P & PanelRetryProps>,
 ) {
   const fetchModule = withStylesheetRecovery(loader)
   type PanelModule = Awaited<ReturnType<typeof fetchModule>>
@@ -73,9 +72,7 @@ export function lazyPanel<P extends object>(
       }
     }
 
-    return LoadFailure
-      ? <LoadFailure {...props} onRetry={onRetry} retrying={retrying} />
-      : <PanelLoadFailure onRetry={onRetry} retrying={retrying} />
+    return <PanelLoadFailure onRetry={onRetry} retrying={retrying} />
   }
 
   const Lazy = lazy(async () => {

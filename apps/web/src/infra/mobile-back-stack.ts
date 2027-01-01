@@ -1,11 +1,9 @@
 import { useLayoutEffect, useRef } from 'react'
-import { getActiveBackHistoryTracker } from './back-history'
 
-type BackSource = 'native' | 'browser'
+type BackSource = 'shortcut' | 'browser'
 // A browser pop is already underway. A route-backed view lets it finish
 // without dispatching a second Back or closing a local view underneath.
 export type MobileBackHandler = (source: BackSource) => boolean | 'history'
-export type MobileBackResult = 'handled' | 'exit'
 
 interface RegisteredBackHandler {
   readonly id: number
@@ -94,7 +92,7 @@ export function registerMobileBackHandler(
  * 1. Topmost transient overlay (AlertDialog, BottomSheet, Menu, Popover) via Escape.
  * 2. Registered mobile view handlers ordered by `(priority desc, registration LIFO)`.
  */
-export function dismissMobileLayer(source: BackSource = 'native'): boolean {
+export function dismissMobileLayer(source: BackSource): boolean {
   const overlay = getOpenTransientOverlays().at(-1)
   if (overlay) {
     if (source === 'browser' && overlay.hasAttribute('data-mobile-back-history')) return false
@@ -112,17 +110,6 @@ export function dismissMobileLayer(source: BackSource = 'native'): boolean {
   }
 
   return false
-}
-
-export function handleMobileBack(): MobileBackResult {
-  if (dismissMobileLayer()) return 'handled'
-  const tracker = getActiveBackHistoryTracker()
-  if (tracker?.canGoBack()) {
-    tracker.backOr('/')
-    return 'handled'
-  }
-
-  return 'exit'
 }
 
 /**

@@ -463,7 +463,7 @@ function Invitation({ token, session, pending }: { token: string; session: numbe
                 <Button
                   variant="primary"
                   size="lg"
-                  className="auth-native-cta w-full"
+                  className="auth-mobile-cta w-full"
                   disabled={loading}
                   onClick={goToLogin}
                 >
@@ -473,7 +473,7 @@ function Invitation({ token, session, pending }: { token: string; session: numbe
                 <Button
                   variant="primary"
                   size="lg"
-                  className="auth-native-cta w-full"
+                  className="auth-mobile-cta w-full"
                   loading={acceptMutation.isPending}
                   disabled={loading || !resolvedTeam.name || acceptMutation.isPending || logout.isPending}
                   onClick={handleAccept}

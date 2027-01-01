@@ -152,8 +152,7 @@ export function useModelProviderEditor({
   return {
     state: {
       configuration: manual.configuration,
-      authorization: authorization.view,
-      loading: editLoading || manual.testing || authorization.busy,
+      authorization,
     },
     editLoading,
     onToggle: (next: boolean) => run('enable', () => toggleEnable(next)),
@@ -329,13 +328,8 @@ function useModelConfiguration({
     const notice = provider.id && hasChanges ? m.provider_saveBeforeTest() : undefined
     return {
       title: m.provider_configurationTitle(), fields: inputs, notice, testState, testStatus,
-      test: form.action('test', m.provider_testConnection(), handleRunTest, {
-        disabled: testDisabled, value: testStatus === 'ok' ? '✓' : undefined,
-        description: notice || [testState.error, testState.upstreamError].filter(Boolean).join('\n'),
-      }),
-      save: form.action('save', m.provider_saveChanges(), handleSubmit, {
-        disabled: saveDisabled, tone: 'primary',
-      }),
+      test: { label: m.provider_testConnection(), run: handleRunTest, disabled: testDisabled },
+      save: { label: m.provider_saveChanges(), run: handleSubmit, disabled: saveDisabled },
       saving: editLoading,
     }
   }
@@ -345,6 +339,5 @@ function useModelConfiguration({
     validationError,
     canListModels: editable && (!requiresApiKey || hasStoredKey || Boolean(fields.apiKey.trim())),
     configuration: configuration(),
-    testing: testState.loading,
   }
 }

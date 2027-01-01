@@ -21,7 +21,6 @@ import {
 } from '@/data'
 import { getMessages, useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
-import { NativePanel, settings } from '@/shared/settings/native-panel'
 import { ModelDescriptionTooltip, getModelDescription } from '@/shared/model-select'
 import {
   asProviderTestProbeResult,
@@ -39,7 +38,6 @@ export interface ModelItemRowProps {
   readonly managed?: boolean
   readonly preview?: boolean
   readonly last?: boolean
-  readonly onNativeBack?: () => void
   readonly onEdit: (model: ModelRecord) => void
   readonly onDelete: (id: string) => void
 }
@@ -52,7 +50,6 @@ export function ModelItemRow({
   managed = false,
   preview = false,
   last = false,
-  onNativeBack,
   onEdit,
   onDelete,
 }: ModelItemRowProps) {
@@ -102,33 +99,6 @@ export function ModelItemRow({
     } finally {
       setTestLoading(false)
     }
-  }
-
-  if (onNativeBack) {
-    const latency = testResult?.latency_ms
-    return (
-      <NativePanel
-        name={`providers/model/${model.id}`}
-        title={displayName}
-        onBack={onNativeBack}
-        loading={testLoading || deleteLoading}
-        groups={[
-          settings.group(undefined,
-            settings.info(showModelId ? model.model_id ?? displayName : displayName, modelDescription, { value: model.type })),
-          !managed && !preview && settings.group(undefined,
-            settings.action('test', m.models_testModel(), handleRunTest, {
-              disabled: remoteDisabled || testLoading || !model.id,
-              value: testResult?.status === 'ok' ? (latency ? `✓ ${latency} ms` : '✓') : undefined,
-              description: [testError, testUpstreamError].filter(Boolean).join('\n'),
-            }),
-            !readOnly && settings.action('edit', m.common_edit(), () => onEdit(model), { tone: 'link' }),
-            !readOnly && settings.action('delete', m.common_delete(), () => { if (model.id) onDelete(model.id) }, {
-              disabled: !model.id || deleteLoading, tone: 'danger',
-              confirm: { title: m.models_deleteModelConfirm(), description: displayName },
-            })),
-        ]}
-      />
-    )
   }
 
   const testIndicator = testResult ? (

@@ -10,8 +10,7 @@ export function keepEditorFocus(event: MouseEvent<HTMLElement>) {
   }
 }
 
-// Android Back dismisses the top popup via Escape. Restore keyboard focus
-// only if it left the editor, otherwise focusing the trigger closes the IME.
+// Restore keyboard focus only if it left the editor, otherwise focusing the trigger closes the IME.
 export const mobilePickerContent = {
   'data-mobile-back-history': true,
   onMouseDown: keepEditorFocus,

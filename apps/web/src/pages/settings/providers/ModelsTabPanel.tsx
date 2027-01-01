@@ -1,5 +1,3 @@
-import { NativePanel, settings } from '@/shared/settings/native-panel'
-import { providerGroup, useNativeProvider } from './native-providers'
 import {
   BackendCard,
   BackendCardGrid,
@@ -86,7 +84,6 @@ export function ModelsTabPanel({
   onAddOpenChange,
 }: ModelsTabPanelProps) {
   const m = useMessages()
-  const native = useNativeProvider()
   const isMobile = useSettingsPages()
   const providersQuery = useProvidersQuery()
   const modelsQuery = useModelsQuery()
@@ -197,10 +194,6 @@ export function ModelsTabPanel({
 
     return (
       <ProviderDetailPane
-        nativeKey={stableDetailKey}
-        nativeEmpty={!effectiveDetailProvider && settings.group(undefined,
-          settings.info(providersLoadFailed ? m.provider_loadFailed() : m.provider_emptyTitle(), providersLoadFailedDetail),
-          providersLoadFailed && settings.action('retry', m.common_retry(), () => void providersQuery.refetch()))}
         backLabel={m.models_title()}
         title={isMobile ? (effectiveDetailProvider?.name || undefined) : undefined}
         dirty={detailDirty}
@@ -388,36 +381,6 @@ export function ModelsTabPanel({
     }
   }
 
-  const addDialogs = (
-    <>
-      <AddProviderDialog
-        open={addOpen}
-        onOpenChange={onAddOpenChange}
-        providers={catalogProviders}
-        sources={sources}
-      />
-    </>
-  )
-
-  if (native) {
-    if (addOpen) return addDialogs
-    return (
-      <NativePanel
-        {...native}
-        loading={listLoading}
-        groups={[
-          ...native.groups,
-          providersLoadFailed && settings.group(undefined,
-            settings.info(m.provider_loadFailed(), providersLoadFailedDetail),
-            settings.action('retry', m.common_retry(), () => void providersQuery.refetch())),
-          !listLoading && !cardCount && settings.group(undefined, settings.info(m.provider_searchNoResults())),
-          ...gallerySections.filter(section => section.items.length)
-            .map(section => providerGroup(section.key, section.title, section.items.map(mobileItem))),
-        ]}
-      />
-    )
-  }
-
   return (
     <TargetScope prefix="settings.providers">
       <div className="space-y-6">
@@ -583,7 +546,12 @@ export function ModelsTabPanel({
           />
         )}
 
-        {addDialogs}
+        <AddProviderDialog
+          open={addOpen}
+          onOpenChange={onAddOpenChange}
+          providers={catalogProviders}
+          sources={sources}
+        />
       </div>
     </TargetScope>
   )

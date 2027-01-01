@@ -1,4 +1,4 @@
-import './auth-native.css'
+import './auth-mobile.css'
 import type { ReactNode } from 'react'
 import { MobileTopBar, cn, useTargetScopePrefix, useUiPageTarget } from '@memohai/ui'
 
@@ -7,10 +7,10 @@ export interface AuthFullscreenLayoutProps {
   readonly subtitle?: string
   readonly badge?: ReactNode
   readonly footer?: ReactNode
-  /** Optional mobile native top-bar back button (also keeps desktop clean when omitted). */
+  /** Optional mobile top-bar back button (also keeps desktop clean when omitted). */
   readonly onBack?: () => void
   readonly backLabel?: string
-  /** Optional trailing action rendered in the mobile native top bar (e.g. Skip). */
+  /** Optional trailing action rendered in the mobile top bar (e.g. Skip). */
   readonly topTrailing?: ReactNode
   readonly maxWidthClassName?: string
   readonly children: ReactNode
@@ -31,7 +31,7 @@ export function AuthFullscreenLayout({
   const hasMobileTopBar = Boolean(onBack || topTrailing)
 
   return (
-    <div {...pageTarget} className="auth-native-surface relative flex min-h-[var(--app-viewport-height,100dvh)] w-full flex-col bg-page text-ink md:items-center md:justify-center md:px-4 md:py-10">
+    <div {...pageTarget} className="auth-mobile-surface relative flex min-h-[var(--app-viewport-height,100dvh)] w-full flex-col bg-page text-ink md:items-center md:justify-center md:px-4 md:py-10">
       <div
         aria-hidden="true"
         data-desktop-drag-strip=""

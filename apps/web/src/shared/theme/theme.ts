@@ -12,19 +12,6 @@ export const THEME_STORAGE_KEY = 'theme'
 
 const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)'
 
-interface NativeThemeWindow extends Window {
-  Capacitor?: {
-    readonly Plugins?: {
-      readonly AppCanvas?: {
-        readonly setColor: (options: { readonly color: string }) => Promise<void>
-      }
-      readonly SystemBars?: {
-        readonly setStyle?: (options: { readonly style: 'DARK' | 'LIGHT' }) => Promise<void>
-      }
-    }
-  }
-}
-
 export interface ThemeSnapshot {
   readonly preference: ThemePreference
   readonly resolved: ResolvedTheme
@@ -41,7 +28,7 @@ let cachedSnapshot: ThemeSnapshot | null = null
 let cleanupExternalListeners: (() => void) | null = null
 
 // The page token uses color-mix. Its computed background is serialized as
-// color(srgb ...) in current WebViews, or rgb(...) in older engines.
+// color(srgb ...) in modern browsers, or rgb(...) in older engines.
 function pageColor(): string {
   const raw = getComputedStyle(document.body).backgroundColor
   const srgb = /^color\(srgb ([.\d]+) ([.\d]+) ([.\d]+)\)$/.exec(raw)
@@ -49,18 +36,6 @@ function pageColor(): string {
   if (!channels) return raw
   const scale = srgb ? 255 : 1
   return '#' + channels.slice(1).map(value => Math.round(Number(value) * scale).toString(16).padStart(2, '0')).join('')
-}
-
-async function syncSystemBars(host: NativeThemeWindow, resolved: ResolvedTheme, color: string) {
-  const plugins = host.Capacitor?.Plugins
-  try {
-    await Promise.all([
-      plugins?.SystemBars?.setStyle?.({ style: resolved === 'dark' ? 'DARK' : 'LIGHT' }),
-      plugins?.AppCanvas?.setColor({ color }),
-    ])
-  } catch (error) {
-    console.warn('Could not update system bars', error)
-  }
 }
 
 export function isThemePreference(value: unknown): value is ThemePreference {
@@ -105,9 +80,6 @@ function syncThemeChrome(resolved: ResolvedTheme): void {
   for (const meta of themeColors) {
     if (color && meta.content !== color) meta.content = color
   }
-
-  const host = window as NativeThemeWindow
-  if (host.Capacitor) void syncSystemBars(host, resolved, color)
 }
 
 export function applyThemeToDocument(preference: ThemePreference = getThemePreference()): ResolvedTheme {
@@ -133,7 +105,7 @@ function readSnapshot(): ThemeSnapshot {
 function emitThemeChange(): void {
   const next = readSnapshot()
   // Switching between System and its current color only changes the selected
-  // preference. Avoid a forced style read and native bar update in that case.
+  // preference. Avoid a forced style read in that case.
   if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark') !== (next.resolved === 'dark')) {
     syncThemeChrome(next.resolved)
   }
