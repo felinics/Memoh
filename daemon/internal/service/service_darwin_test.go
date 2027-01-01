@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Work only relative to the fixture executable. Never use HOME, the login
@@ -27,17 +28,39 @@ printf '%s\n' "$1" >> calls
 case "$1" in
   print)
     test "$#" = 2 && test "$2" = "$target" || exit 2
+    if test -e rollback && test -e interrupt_print; then : > cancel_now; exec sleep 30; fi
     if test -e unavailable; then echo 'domain unavailable: private-value' >&2; exit 113; fi
     if test -e conflict; then cp conflict "$plist"; fi
+    if test -e exiting; then
+      if test -e hang_print; then exec sleep 30; fi
+      if test -e print_transient; then rm print_transient; echo private-value >&2; exit 5; fi
+      if test -e print_error; then cat print_error >&2; exit 113; fi
+      if test -e malformed_exit; then cat malformed_exit; exit 0; fi
+      if test -e delay; then mv delay terminating; cat loaded; exit 0; fi
+      test ! -e terminating || {
+        sed 's/state = running/state = terminating/' loaded
+        rm terminating loaded
+        exit 0
+      }
+    fi
+    if test -e rollback && test -e takeover; then mv takeover "$plist"; fi
+    if test -e exiting && test -e fail_rename; then
+      rm "${plist%/*}"/.memoh-upd-*
+      mv fail_rename rollback
+    fi
     if ! test -e loaded; then
+      if test -e swap_absent; then mv swap_absent "$plist"; fi
       echo 'Could not find service "ai.memoh.client" in domain for user gui: 501' >&2
+      if test -e cancel_absent; then : > cancel_now; fi
       exit 113
     fi
     cat loaded ;;
   bootstrap)
     test "$#" = 3 && test "$2" = gui/501 && test "$3" = "$plist" && test ! -e loaded || exit 2
+    if test -e rollback && test -e interrupt_bootstrap; then : > cancel_now; exec sleep 30; fi
     /usr/bin/plutil -lint -- "$plist"
     if test -e fail; then echo 'private-value' >&2; exit 5; fi
+    rm -f exiting
     cp running loaded ;;
   kickstart)
     if test "$2" = -k; then shift; fi
@@ -46,12 +69,30 @@ case "$1" in
   bootout)
     if test "$2" = -k; then shift; fi
     test "$#" = 2 && test "$2" = "$target" && test -f loaded || exit 2
+    : > exiting
+    if test -e hang_bootout; then exec sleep 30; fi
     if test -e fail; then echo 'private-value' >&2; exit 5; fi
     if test -e swap; then mv swap "$plist"; fi
-    if ! test -e pending; then rm loaded; fi ;;
+    if ! test -e pending && ! test -e delay; then rm loaded; fi
+    if test -e bootout_fail_unloaded; then echo private-value >&2; exit 5; fi ;;
   *) exit 2 ;;
 esac
 `
+
+// Cancel on the first context check after the fake publishes a result.
+// This also exercises cancellation after the child has already exited.
+type cancelOnFile struct {
+	context.Context
+	cancel context.CancelFunc
+	path   string
+}
+
+func (c cancelOnFile) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
 
 func writeAgentFile(t *testing.T, path, data string) {
 	t.Helper()
@@ -77,10 +118,14 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 	}
 	root = filepath.Join(root, "private account")
 	a := launchAgent{
-		launcher:  filepath.Join(root, "Client & Co/bin/memoh"),
-		plist:     filepath.Join(root, "Library/LaunchAgents/ai.memoh.client.plist"),
-		domain:    "gui/501",
-		launchctl: filepath.Join(root, "fake-launchctl"),
+		launcher:           filepath.Join(root, "Client & Co/bin/memoh"),
+		plist:              filepath.Join(root, "Library/LaunchAgents/ai.memoh.client.plist"),
+		domain:             "gui/501",
+		launchctl:          filepath.Join(root, "fake-launchctl"),
+		controlTimeout:     2 * time.Second,
+		bootoutTimeout:     250 * time.Millisecond,
+		bootoutPollInitial: 5 * time.Millisecond,
+		bootoutPollMax:     20 * time.Millisecond,
 	}
 	workdir := filepath.Join(root, `a <string> & "quotes" $(false) 'project'`)
 	for _, dir := range []string{filepath.Dir(a.launcher), filepath.Join(root, "Library"), workdir} {
@@ -102,6 +147,198 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 	text += "\t\t" + strings.Join(argv, "\n\t\t") + "\n"
 	writeAgentFile(t, filepath.Join(root, "running"), text+"\t}\n\tenvironment = {\n\t\tEXAMPLE => private-value\n\t}\n}\n")
 	return a, args, root
+}
+
+func TestLaunchAgentTimeoutDefaults(t *testing.T) {
+	var a launchAgent
+	if a.cmdControlTimeout() != 10*time.Second || a.bootoutWaitTimeout() != 10*time.Second ||
+		a.bootoutInitialPoll() != 25*time.Millisecond || a.bootoutMaxPoll() != 200*time.Millisecond {
+		t.Fatal("unexpected launchctl timeout or polling defaults")
+	}
+}
+
+func loadedAgent(t *testing.T) (launchAgent, string) {
+	t.Helper()
+	a, args, root := agentFixture(t)
+	if err := a.run(t.Context(), register, args, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	writeAgentFile(t, filepath.Join(root, "calls"), "")
+	return a, root
+}
+
+func checkBootoutCalls(t *testing.T, root string, wantPolls int) {
+	t.Helper()
+	calls := readAgentFile(t, filepath.Join(root, "calls"))
+	_, after, ok := strings.Cut(calls, "bootout\n")
+	if !ok || strings.Contains(after, "bootout") || (wantPolls >= 0 && after != strings.Repeat("print\n", wantPolls)) {
+		t.Fatalf("unexpected launchctl sequence: %q", calls)
+	}
+}
+
+func checkDelayedReplacement(t *testing.T, root string) {
+	t.Helper()
+	// Three observations until unloaded, then one more before activation.
+	want := "print\nbootout\n" + strings.Repeat("print\n", 4) + "bootstrap\nprint\n"
+	if calls := readAgentFile(t, filepath.Join(root, "calls")); calls != want {
+		t.Fatalf("unexpected replacement sequence: %q", calls)
+	}
+}
+
+func TestLaunchAgentWaitsForAbsence(t *testing.T) {
+	for _, tc := range []struct {
+		action, mode string
+		polls        int
+	}{
+		{stop, "delay", 3},
+		{unregister, "delay", 3},
+		{unregister, "bootout_fail_unloaded", 1},
+		{unregister, "print_transient", 2},
+	} {
+		t.Run(tc.action+"/"+tc.mode, func(t *testing.T) {
+			a, root := loadedAgent(t)
+			before := readAgentFile(t, a.plist)
+			writeAgentFile(t, filepath.Join(root, tc.mode), "")
+			var out bytes.Buffer
+			if err := a.run(t.Context(), tc.action, nil, &out); err != nil || out.Len() != 0 {
+				t.Fatalf("unexpected result: %v, output size %d", err, out.Len())
+			}
+			checkBootoutCalls(t, root, tc.polls)
+			if tc.action == stop {
+				if readAgentFile(t, a.plist) != before {
+					t.Fatal("stop changed the plist")
+				}
+			} else if _, err := os.Stat(a.plist); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unregister left the plist: %v", err)
+			}
+		})
+	}
+}
+
+func TestLaunchAgentUnloadedSnapshotNeedsNoBootout(t *testing.T) {
+	a, root := loadedAgent(t)
+	if err := os.Remove(filepath.Join(root, "loaded")); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := a.inspectSnapshot(t.Context())
+	if err != nil || snap.State != SnapshotOwned || snap.Running {
+		t.Fatalf("unexpected snapshot: %+v, %v", snap, err)
+	}
+	for _, cmd := range []Command{snap.Unregister(), CheckAbsent()} {
+		if err = a.execute(t.Context(), cmd, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := readAgentFile(t, filepath.Join(root, "calls")); calls != strings.Repeat("print\n", 3) {
+		t.Fatalf("unexpected manager calls: %q", calls)
+	}
+}
+
+func TestLaunchAgentBootoutContext(t *testing.T) {
+	for _, tc := range []struct {
+		mode, marker string
+		want         error
+	}{
+		{"delay", "terminating", context.Canceled},
+		{"cancel_absent", "cancel_now", context.Canceled},
+		{"hang_print", "", context.DeadlineExceeded},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			a, root := loadedAgent(t)
+			a.bootoutTimeout = 2 * time.Second
+			before := readAgentFile(t, a.plist)
+			writeAgentFile(t, filepath.Join(root, tc.mode), "")
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			if tc.marker != "" {
+				ctx = cancelOnFile{ctx, cancel, filepath.Join(root, tc.marker)}
+			}
+			if err := a.run(ctx, unregister, nil, io.Discard); !errors.Is(err, tc.want) {
+				t.Fatalf("unregister returned %v, want %v", err, tc.want)
+			}
+			checkBootoutCalls(t, root, 1)
+			if readAgentFile(t, a.plist) != before {
+				t.Fatal("interrupted removal changed the plist")
+			}
+		})
+	}
+}
+
+func TestLaunchAgentInterruptedIdentityCheck(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			a, root := loadedAgent(t)
+			p, err := a.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := readAgentFile(t, a.plist)
+			if changed {
+				swap := filepath.Join(root, "other")
+				writeAgentFile(t, swap, before)
+				if err = os.Rename(swap, a.plist); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The first context check in remove follows the identity read.
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if err = a.remove(cancelOnFile{ctx, cancel, a.plist}, p); !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted unlink returned %v", err)
+			}
+			expired, stop := context.WithDeadline(t.Context(), time.Now())
+			defer stop()
+			if err = a.remove(expired, p); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expired unlink returned %v", err)
+			}
+			if readAgentFile(t, a.plist) != before {
+				t.Fatal("interrupted unlink changed the plist")
+			}
+		})
+	}
+}
+
+func TestLaunchAgentInterruptedFinalObservation(t *testing.T) {
+	a, root := loadedAgent(t)
+	before := readAgentFile(t, a.plist)
+	writeAgentFile(t, filepath.Join(root, "swap_absent"), before)
+	writeAgentFile(t, filepath.Join(root, "cancel_absent"), "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Let the first check after print pass. Interrupt the identity recheck.
+	observed := false
+	ctx = cancelOnFile{ctx, func() {
+		if observed {
+			cancel()
+		}
+		observed = true
+	}, filepath.Join(root, "cancel_now")}
+	if err := a.run(ctx, unregister, nil, io.Discard); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted observation returned %v", err)
+	}
+	checkBootoutCalls(t, root, 1)
+	if readAgentFile(t, a.plist) != before {
+		t.Fatal("interrupted observation changed the plist")
+	}
+}
+
+func TestLaunchAgentControlContext(t *testing.T) {
+	a, root := loadedAgent(t)
+	writeAgentFile(t, filepath.Join(root, "exiting"), "")
+	writeAgentFile(t, filepath.Join(root, "hang_print"), "")
+	a.controlTimeout = 100 * time.Millisecond
+	target := a.domain + "/" + agentLabel
+	if out, err := a.control(t.Context(), "print", target); out != "" || !errors.Is(err, errLaunchctl) {
+		t.Fatalf("command timeout returned %v, output size %d", err, len(out))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if out, err := a.control(ctx, "print", target); out != "" || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled command returned %v, output size %d", err, len(out))
+	}
+	if calls := readAgentFile(t, filepath.Join(root, "calls")); calls != "print\n" {
+		t.Fatalf("unexpected calls: %q", calls)
+	}
 }
 
 func TestLaunchAgentLifecycle(t *testing.T) {
@@ -319,21 +556,48 @@ func TestLaunchAgentPreservesFilesAcrossManagerCalls(t *testing.T) {
 			t.Fatal("overwrote a concurrent installation")
 		}
 	})
-	for _, scenario := range []string{"fail", "pending", "swap"} {
-		t.Run(scenario, func(t *testing.T) {
-			t.Parallel()
-			a, args, root := agentFixture(t)
-			ctx := t.Context()
-			if err := a.run(ctx, register, args, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			// Even a byte-identical replacement while bootout runs belongs
-			// to a different registration and must not be deleted.
+}
+
+func TestLaunchAgentRefusesUncertainRemoval(t *testing.T) {
+	const missing = `Could not find service "ai.memoh.client"`
+	for _, tc := range []struct {
+		name, file, content string
+		want                error
+	}{
+		{"fail", "fail", "", errLaunchctl},
+		{"pending", "pending", "", errLaunchctl},
+		{"swap", "swap", "", errAgent},
+		{"swap at absence", "swap_absent", "", errAgent},
+		{"hang bootout", "hang_bootout", "", errLaunchctl},
+		{"hang print", "hang_print", "", errLaunchctl},
+		{"unavailable", "print_error", "domain unavailable: private-value", errLaunchctl},
+		{"mixed", "print_error", "permission denied: private-value\n" + missing, errLaunchctl},
+		{"wrong label", "print_error", `Could not find service "ai.memoh.client.other"`, errLaunchctl},
+		{"wrong domain", "print_error", missing + " in domain for user gui: 502", errLaunchctl},
+		{"empty", "print_error", "", errLaunchctl},
+		{"incomplete", "malformed_exit", "gui/501/ai.memoh.client = {\n\tstate = exiting\n", errAgent},
+		{"ambiguous", "malformed_exit", "\tstate = terminating\n", errAgent},
+		{"foreign", "malformed_exit", "", errAgent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, root := loadedAgent(t)
 			original := readAgentFile(t, a.plist)
-			writeAgentFile(t, filepath.Join(root, scenario), original)
-			if err := a.run(ctx, unregister, nil, io.Discard); err == nil || strings.Contains(err.Error(), "private-value") {
-				t.Fatalf("unexpected bootout result: %v", err)
+			content := tc.content
+			switch tc.name {
+			case "swap", "swap at absence":
+				content = original
+			case "ambiguous":
+				content = readAgentFile(t, filepath.Join(root, "loaded")) + content
+			case "foreign":
+				content = strings.Replace(readAgentFile(t, filepath.Join(root, "loaded")), a.launcher, "/other", 1)
 			}
+			writeAgentFile(t, filepath.Join(root, tc.file), content)
+			var out bytes.Buffer
+			err := a.run(t.Context(), unregister, nil, &out)
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "private-value") || out.Len() != 0 {
+				t.Fatalf("unexpected bootout result: %v, output size %d", err, out.Len())
+			}
+			checkBootoutCalls(t, root, -1)
 			if readAgentFile(t, a.plist) != original {
 				t.Fatal("lost the file after uncertain removal")
 			}
@@ -695,9 +959,12 @@ func TestLaunchAgentInspectSnapshotReplacingAndUnregister(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	writeAgentFile(t, filepath.Join(root, "calls"), "")
+	writeAgentFile(t, filepath.Join(root, "delay"), "")
 	if err = a.execute(ctx, reg2, io.Discard); err != nil {
 		t.Fatalf("Replacing(snap1) register ws2 failed: %v", err)
 	}
+	checkDelayedReplacement(t, root)
 	snap2, err := a.inspectSnapshot(ctx)
 	if err != nil || snap2.State != SnapshotOwned || !snap2.Running ||
 		!snap2.MatchesBinding("https://replacement.invalid", ws2, project2, state2, false) {

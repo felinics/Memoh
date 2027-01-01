@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,14 +13,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const agentLabel = "ai.memoh.client"
 
 const (
-	darwinPathEnv     = "PATH=/usr/bin:/bin"
-	darwinLocaleEnv   = "LC_ALL=C"
-	agentStateRunning = "running"
+	darwinPathEnv            = "PATH=/usr/bin:/bin"
+	darwinLocaleEnv          = "LC_ALL=C"
+	agentStateRunning        = "running"
+	darwinControlTimeout     = 10 * time.Second
+	darwinBootoutWaitTimeout = 10 * time.Second
+	darwinBootoutPollInitial = 25 * time.Millisecond
+	darwinBootoutPollMax     = 200 * time.Millisecond
 )
 
 var (
@@ -29,6 +35,24 @@ var (
 
 type launchAgent struct {
 	launcher, plist, domain, launchctl string
+	controlTimeout, bootoutTimeout     time.Duration
+	bootoutPollInitial, bootoutPollMax time.Duration
+}
+
+func (a launchAgent) cmdControlTimeout() time.Duration {
+	return cmp.Or(a.controlTimeout, darwinControlTimeout)
+}
+
+func (a launchAgent) bootoutWaitTimeout() time.Duration {
+	return cmp.Or(a.bootoutTimeout, darwinBootoutWaitTimeout)
+}
+
+func (a launchAgent) bootoutInitialPoll() time.Duration {
+	return cmp.Or(a.bootoutPollInitial, darwinBootoutPollInitial)
+}
+
+func (a launchAgent) bootoutMaxPoll() time.Duration {
+	return cmp.Or(a.bootoutPollMax, darwinBootoutPollMax)
 }
 
 // run manages only the GUI login of the unprivileged account running the client.
@@ -242,18 +266,18 @@ func (a launchAgent) removePrior(ctx context.Context, p agentPlist) error {
 	if err != nil {
 		return err
 	}
-	if !a.unchanged(p) {
-		return errAgent
+	if err = a.verifyUnchanged(ctx, p); err != nil {
+		return err
 	}
 	if state != "" {
-		if _, err = a.control(ctx, "bootout", a.domain+"/"+agentLabel); err != nil {
+		if err = a.bootoutAndWait(ctx, p); err != nil {
 			return err
 		}
-		if state, err = a.state(ctx, p); err != nil || state != "" {
-			return errLaunchctl
-		}
 	}
-	return a.remove(p)
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return a.remove(ctx, p)
 }
 
 func (a launchAgent) start(ctx context.Context, p agentPlist, state, action string, fresh bool) error {
@@ -285,7 +309,7 @@ func (a launchAgent) bootstrap(ctx context.Context, p agentPlist, fresh bool) er
 		// Do not schedule a failed first install for the next login. Never
 		// roll back an existing file or an uncertain launchd operation.
 		if fresh {
-			if err = a.remove(p); err != nil {
+			if err = a.remove(ctx, p); err != nil {
 				return err
 			}
 		}
@@ -310,17 +334,17 @@ func (a launchAgent) inspect(ctx context.Context, action string, prior snapshotM
 		return nil
 	}
 	if state != "" {
-		if _, err = a.control(ctx, "bootout", a.domain+"/"+agentLabel); err != nil {
+		if err = a.bootoutAndWait(ctx, p); err != nil {
 			return err
 		}
-		if state, err = a.state(ctx, p); err != nil || state != "" {
-			return errLaunchctl
-		}
+	}
+	if err = ctx.Err(); err != nil {
+		return err
 	}
 	if action == stop {
 		return nil
 	}
-	return a.remove(p)
+	return a.remove(ctx, p)
 }
 
 func (a launchAgent) readVerifiedState(ctx context.Context, action string, prior snapshotMatch) (agentPlist, string, error) {
@@ -338,26 +362,81 @@ func (a launchAgent) readVerifiedState(ctx context.Context, action string, prior
 	if action == unregister && prior.active && p.info != nil && !a.matchesPrior(prior, p) {
 		return agentPlist{}, "", errAgent
 	}
-	if p.info != nil && !a.unchanged(p) {
-		return agentPlist{}, "", errAgent
+	if p.info != nil {
+		if err = a.verifyUnchanged(ctx, p); err != nil {
+			return agentPlist{}, "", err
+		}
 	}
 	return p, state, nil
+}
+
+// Bootout is asynchronous. Even a failed request can race with removal.
+// Only retry observations, never the request against a possibly reused label.
+func (a launchAgent) bootoutAndWait(ctx context.Context, p agentPlist) error {
+	waitCtx, cancel := context.WithTimeout(ctx, a.bootoutWaitTimeout())
+	defer cancel()
+	_, _ = a.control(waitCtx, "bootout", a.domain+"/"+agentLabel)
+	poll := a.bootoutInitialPoll()
+	for waitCtx.Err() == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := a.verifyUnchanged(ctx, p); err != nil {
+			return err
+		}
+		state, stateErr := a.state(waitCtx, p)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if errors.Is(stateErr, errAgent) {
+			return errAgent
+		}
+		if stateErr == nil && state == "" {
+			return a.verifyUnchanged(ctx, p)
+		}
+		select {
+		case <-waitCtx.Done():
+		case <-time.After(poll):
+			poll = min(poll*2, a.bootoutMaxPoll())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errLaunchctl
 }
 
 // Only an explicit missing service means unloaded. A missing GUI domain,
 // permission failure or cancellation cannot establish that the label is free.
 func (a launchAgent) control(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, a.launchctl, args...) //nolint:gosec // G204: fixed /bin/launchctl path, GUI target and plist name; no shell or client options.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	cmdCtx, cancel := context.WithTimeout(ctx, a.cmdControlTimeout())
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, a.launchctl, args...) //nolint:gosec // G204: fixed /bin/launchctl path, GUI target and plist name; no shell or client options.
 	cmd.Env = []string{darwinPathEnv, darwinLocaleEnv}
 	out, err := cmd.CombinedOutput()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if cmdCtx.Err() != nil {
+		return "", errLaunchctl
+	}
 	if err == nil {
 		return string(out), nil
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && args[0] == "print" && exit.ExitCode() == 113 &&
-		strings.Contains(string(out), `Could not find service "`+agentLabel+`"`) {
+		a.missingService(string(out)) {
 		return "", os.ErrNotExist
 	}
 	return "", errLaunchctl
+}
+
+func (a launchAgent) missingService(text string) bool {
+	const missing = `Could not find service "` + agentLabel + `"`
+	line := strings.TrimPrefix(strings.TrimSpace(text), "Bad request.\n")
+	return line == missing || line == missing+" in domain for user gui: "+strings.TrimPrefix(a.domain, "gui/")
 }
 
 // launchctl print is diagnostic text, not a stable API. Fail closed on unknown

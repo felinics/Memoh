@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -25,6 +26,9 @@ type darwinUpdateDriver struct {
 	domain    string
 	launchctl string
 	plist     string
+
+	controlTimeout, bootoutTimeout     time.Duration
+	bootoutPollInitial, bootoutPollMax time.Duration
 }
 
 // UpdateDriver returns the macOS one-shot LaunchAgent updater driver.
@@ -89,7 +93,11 @@ func (d darwinUpdateDriver) WaitOldExit(ctx context.Context, oldPID int) error {
 }
 
 func (d darwinUpdateDriver) ActivateService(ctx context.Context, _ selfupdate.Installation, oldNative, newNative string) error {
-	a := launchAgent{launcher: oldNative, plist: d.plist, domain: d.domain, launchctl: d.launchctl}
+	a := launchAgent{
+		launcher: oldNative, plist: d.plist, domain: d.domain, launchctl: d.launchctl,
+		controlTimeout: d.controlTimeout, bootoutTimeout: d.bootoutTimeout,
+		bootoutPollInitial: d.bootoutPollInitial, bootoutPollMax: d.bootoutPollMax,
+	}
 	p, err := a.read()
 	if err != nil || p.info == nil || !p.reg.activeFileRoot() || !a.safePaths(p.reg) {
 		return errAgent
@@ -148,26 +156,67 @@ func (d darwinUpdateDriver) replaceAgentBinary(ctx context.Context, a launchAgen
 	if err != nil {
 		return errAgent
 	}
-	if !a.unchanged(p) {
+	if err = d.installReplacementPlist(ctx, a, p, tmpName); err != nil {
 		_ = os.Remove(tmpName)
-		return errAgent
 	}
-	bootedOut := false
-	if state, stErr := a.state(ctx, p); stErr == nil && state != "" {
-		if _, bootErr := a.control(ctx, "bootout", d.domain+"/"+agentLabel); bootErr != nil {
-			_ = os.Remove(tmpName)
-			return errAgent
+	return err
+}
+
+func (d darwinUpdateDriver) installReplacementPlist(ctx context.Context, a launchAgent, p agentPlist, tmpName string) error {
+	if err := a.verifyUnchanged(ctx, p); err != nil {
+		return err
+	}
+	state, stErr := a.state(ctx, p)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if stErr != nil {
+		return stErr
+	}
+	bootedOut := state != ""
+	if bootedOut {
+		if err := a.verifyUnchanged(ctx, p); err != nil {
+			return err
 		}
-		bootedOut = true
+		if bootErr := a.bootoutAndWait(ctx, p); bootErr != nil {
+			return bootErr
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err := a.verifyUnchanged(ctx, p); err != nil {
+		return err
 	}
 	if renameErr := os.Rename(tmpName, d.plist); renameErr != nil {
-		_ = os.Remove(tmpName)
 		if bootedOut {
-			_, _ = a.control(ctx, "bootstrap", d.domain, d.plist)
+			return d.rollbackReplacement(ctx, a, p)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
 		}
 		return errAgent
 	}
 	return nil
+}
+
+// A successful rollback still leaves the requested replacement uninstalled.
+func (d darwinUpdateDriver) rollbackReplacement(ctx context.Context, a launchAgent, p agentPlist) error {
+	state, err := a.state(ctx, p)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil || state != "" {
+		return errAgent
+	}
+	if err = a.verifyUnchanged(ctx, p); err != nil {
+		return err
+	}
+	_, _ = a.control(ctx, "bootstrap", d.domain, d.plist)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return errAgent
 }
 
 func writeTempPlist(dir, text string) (string, error) {

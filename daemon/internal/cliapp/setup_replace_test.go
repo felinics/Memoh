@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	connectrpc "connectrpc.com/connect/v2"
+	"github.com/creack/pty"
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clientdist"
@@ -45,6 +47,16 @@ const (
 	replaceOrph2WS = "wks_01j9bjq7rkf0tbgt3a5c7w2nch"
 )
 
+// Release the previous holder when the first failed attempt starts the wait.
+// Cancel as soon as a subsequent attempt has actually acquired the lock.
+type cancelOnReacquire struct {
+	context.Context
+	previous *statelock.Lock
+	dir      string
+	cancel   context.CancelFunc
+	released atomic.Bool
+}
+
 type replaceFixture struct {
 	t          *testing.T
 	base       string
@@ -67,6 +79,24 @@ type replaceFixture struct {
 	failRemoveOldErr error
 	manageCalls      int
 	purgedTargets    []string
+}
+
+func (c *cancelOnReacquire) Deadline() (time.Time, bool) {
+	_ = c.previous.Release()
+	c.released.Store(true)
+	return c.Context.Deadline()
+}
+
+func (c *cancelOnReacquire) Err() error {
+	if c.released.Load() {
+		lock, err := statelock.Acquire(c.dir)
+		if errors.Is(err, statelock.ErrHeld) {
+			c.cancel()
+		} else if err == nil {
+			_ = lock.Release()
+		}
+	}
+	return c.Context.Err()
 }
 
 func newReplaceFixture(t *testing.T) *replaceFixture {
@@ -1132,6 +1162,234 @@ func TestSetupReplaceOwnerBindingDriftAndFailClosedInspection(t *testing.T) {
 	})
 }
 
+func TestResumeUnloadedReplacementPTY(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	const helper = "MEMOH_TEST_RESUME_UNLOADED"
+	if os.Getenv(helper) == "1" {
+		resumeUnloadedReplacement(t)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestResumeUnloadedReplacementPTY$") //nolint:gosec // G204: re-executes only the current test binary.
+	cmd.Env = append(os.Environ(), helper+"=1")
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	master, err := pty.Start(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = master.Close() }()
+	var prompt strings.Builder
+	var buf [512]byte
+	for !strings.Contains(prompt.String(), confirmationPromptLine) {
+		n, readErr := master.Read(buf[:])
+		prompt.Write(buf[:n])
+		if readErr != nil {
+			break
+		}
+	}
+	if _, err = master.WriteString("y\r"); err != nil {
+		cancel()
+	}
+	// Darwin can block closing the slave until the echoed answer is read.
+	_, _ = io.Copy(io.Discard, master)
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil || !strings.Contains(prompt.String(), confirmationPromptLine) {
+		t.Fatalf("PTY resume: write=%v wait=%v, prompt=%q, child=%s", err, waitErr, prompt.String(), log.String())
+	}
+}
+
+func resumeUnloadedReplacement(t *testing.T) {
+	t.Helper()
+	// Keep all service and credential hooks from the fixture across reopen.
+	// Only confirmation uses the real controlling terminal.
+	f := newReplaceFixture(t)
+	f.local.confirm = confirmReplacement
+	svc, srv := newSequencedPairingServer(t, replaceNewWS)
+	old := registration{Server: srv.URL, Connector: "https://connector.example", Workspace: replaceOldWS, Workdir: f.project}
+	f.seedBoundRegistration(old, true)
+	f.serviceSnap.Running = false
+	staged := setupReplacementRecord{
+		Schema: setupReplacementSchema, Previous: buildPreviousRecord(old, true),
+		RequestedServer: old.Server, RequestedConnector: old.Connector,
+		RequestedWorkdir: f.otherProj, RequestedHosting: platformDefaultHostingMode(),
+		RequestedScope: scopeUserValue, NewOwnerScope: scopeUserValue,
+		NewWorkspaceID: replaceNewWS, NewTenantID: testTeamID, ReceiptConfirmed: true,
+	}
+	if err := f.local.writeReplacement(staged); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := service.Prepare(old.Connector, f.otherProj, f.serviceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerNew, err := plan.Bind(replaceNewWS, registerCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := service.Parse("status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Read-only preflight and status surround the entire service handoff.
+	want := []service.Command{plan.Replacing(f.serviceSnap), f.serviceSnap.Unregister(), service.CheckAbsent(), registerNew, status}
+	var calls []service.Command
+	manage := f.local.manage
+	f.local.manage = func(cmd service.Command, ctx context.Context, launcher string, out io.Writer) error {
+		calls = append(calls, cmd)
+		if cmd == registerNew {
+			if lock, lockErr := statelock.Acquire(filepath.Join(f.serviceDir, replaceOldWS)); !errors.Is(lockErr, statelock.ErrHeld) {
+				if lock != nil {
+					_ = lock.Release()
+				}
+				t.Fatalf("old lock not held during activation: %v", lockErr)
+			}
+		}
+		return manage(cmd, ctx, launcher, out)
+	}
+	p, err := parsePairing(setupCommand, []string{"--resume-replacement", replaceNewWS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, outcome, err := f.local.setupMachineReopen(t.Context(), p, os.Stdin, io.Discard, io.Discard)
+	if active != nil {
+		defer active.close()
+	}
+	if err != nil || !outcome.wasResumeReplacement || !outcome.stagedCleanupComplete || outcome.workspaceID != replaceNewWS {
+		t.Fatalf("resume returned %+v, %v", outcome, err)
+	}
+	if svc.calls.Load() != 0 || !slices.Equal(calls, want) {
+		t.Fatalf("unexpected redemption or service actions: redeems=%d events=%v", svc.calls.Load(), f.events)
+	}
+	if reg, ok, readErr := f.readReg(); readErr != nil || !ok || reg.Workspace != replaceNewWS || reg.Workdir != f.otherProj {
+		t.Fatalf("registration after resume: %+v, %v, %v", reg, ok, readErr)
+	}
+	if _, ok, readErr := f.readStaged(); readErr != nil || ok {
+		t.Fatalf("staging record after resume: present=%v, err=%v", ok, readErr)
+	}
+	lock, err := statelock.Acquire(filepath.Join(f.serviceDir, replaceOldWS))
+	if err != nil {
+		t.Fatalf("old lock not released: %v", err)
+	}
+	_ = lock.Release()
+}
+
+func TestReplacementHandoffOwnedService(t *testing.T) {
+	for _, stage := range []string{"wait for exit", "cancel lock", "cancel stop", "cancel inspect"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newReplaceFixture(t)
+			old := registration{Server: "https://api.example", Connector: "https://connector.example", Workspace: replaceOldWS, Workdir: f.project}
+			f.seedBoundRegistration(old, true)
+			f.serviceSnap.Running = false
+			rc := replacementContext{hasOldReg: true, oldReg: old, priorSnap: f.serviceSnap}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var err error
+			switch stage {
+			case "cancel inspect":
+				f.local.inspectService = func(context.Context, string) (service.Snapshot, error) {
+					cancel()
+					return service.Snapshot{State: service.SnapshotUnknown}, errors.New("inspection interrupted")
+				}
+				err = f.local.inspectPlatformServiceForSetup(ctx, &setupInspection{})
+			case "cancel stop":
+				f.local.manage = func(service.Command, context.Context, string, io.Writer) error {
+					cancel()
+					return errors.New("stop interrupted")
+				}
+				_, err = f.local.handoffOldInstance(ctx, rc)
+			default:
+				lock, lockErr := f.local.acquireReplacementOldLock(ctx, replaceOldWS, false)
+				if lockErr != nil {
+					t.Fatal(lockErr)
+				}
+				defer func() { _ = lock.Release() }()
+				f.local.hosting.stopWaitTimeout = time.Second
+				timer := time.AfterFunc(40*time.Millisecond, func() {
+					if stage == "cancel lock" {
+						cancel()
+					} else {
+						_ = lock.Release()
+					}
+				})
+				defer timer.Stop()
+				var release func()
+				release, err = f.local.handoffOldInstance(ctx, rc)
+				if release != nil {
+					defer release()
+				}
+				if !slices.Equal(f.events, []string{"unregister", "check_absent"}) {
+					t.Fatalf("unexpected handoff events: %v", f.events)
+				}
+				if stage == "wait for exit" {
+					if err != nil || release == nil {
+						t.Fatalf("failed to acquire old lock after exit: %v", err)
+					}
+					return
+				}
+			}
+			if !errors.Is(err, context.Canceled) || clikit.ExitCode(err) != exitCodeInterrupted {
+				t.Fatalf("interrupted handoff returned %v, exit %d", err, clikit.ExitCode(err))
+			}
+		})
+	}
+}
+
+func TestCanceledReplacementPreservesRegistration(t *testing.T) {
+	for _, stage := range []string{"free lock", "reacquire", "before write"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newReplaceFixture(t)
+			old := registration{Server: "https://api.example", Connector: "https://connector.example", Workspace: replaceOldWS, Workdir: f.project}
+			f.seedBoundRegistration(old, true)
+			next := old
+			next.Workspace = replaceNewWS
+			rc := replacementContext{hasOldReg: true, oldReg: old, newReg: next, priorSnap: f.serviceSnap}
+			dir := filepath.Join(f.serviceDir, replaceOldWS)
+			lock, err := f.local.acquireReplacementOldLock(t.Context(), replaceOldWS, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = lock.Release() }()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch stage {
+			case "free lock":
+				if err = lock.Release(); err != nil {
+					t.Fatal(err)
+				}
+				cancel()
+				_, err = f.local.handoffAndActivateReplacement(ctx, rc, io.Discard, io.Discard)
+			case "reacquire":
+				waitCtx := &cancelOnReacquire{Context: ctx, previous: lock, dir: dir, cancel: cancel}
+				_, err = f.local.handoffAndActivateReplacement(waitCtx, rc, io.Discard, io.Discard)
+				if !waitCtx.released.Load() {
+					t.Fatal("handoff did not wait for the previous lock")
+				}
+			case "before write":
+				cancel()
+				err = f.local.publishNewRegistration(ctx, &rc, func() { _ = lock.Release() })
+			}
+			if !errors.Is(err, context.Canceled) || clikit.ExitCode(err) != exitCodeInterrupted {
+				t.Fatalf("interrupted handoff returned %v, exit %d", err, clikit.ExitCode(err))
+			}
+			if got, ok, readErr := f.readReg(); readErr != nil || !ok || got != old {
+				t.Fatalf("registration changed after cancellation: %+v, %v", got, readErr)
+			}
+			probe, err := statelock.Acquire(dir)
+			if err != nil {
+				t.Fatalf("old lock leaked: %v", err)
+			}
+			_ = probe.Release()
+		})
+	}
+}
+
 func TestSetupResumeReplacement(t *testing.T) {
 	t.Run("flag validation enforces mutual exclusion and valid workspace ID", func(t *testing.T) {
 		if _, err := parsePairing(setupCommand, []string{"--resume-replacement", replaceNewWS}); err != nil {
@@ -1630,7 +1888,7 @@ func TestSetupReplacementBlocksUnsafeStatesBeforeConfirmAndSerializesUpdates(t *
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = root.Close() })
-		u := newDaemonUpdaterWithDriver(f.serviceDir, root, f.launcher, inst, service.UpdateDriver(f.launcher), service.ServiceDefPath(), "", os.LookupEnv)
+		u := newDaemonUpdaterWithDriver(f.serviceDir, root, f.launcher, inst, &stubHandoffDriver{}, filepath.Join(f.base, "service.def"), "", os.LookupEnv)
 		plan := selfupdate.Plan{
 			TargetVersion: "2.0.1",
 			TargetRelease: 2_000_000_000_001,

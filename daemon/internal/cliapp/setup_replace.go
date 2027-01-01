@@ -541,10 +541,13 @@ func (i *installation) inspectPlatformServiceForSetup(ctx context.Context, insp 
 	insp.requestedMode = hostingModeSystemd
 	insp.requestedHosting = platformDefaultHostingMode()
 	snap, err := i.inspectServiceState(ctx)
+	if err == nil && snap.State == service.SnapshotUnknown {
+		err = snap.Err
+	}
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		return mapSetupContextError(context.Canceled)
+	}
 	if err != nil || snap.State == service.SnapshotUnknown {
-		if err == nil {
-			err = snap.Err
-		}
 		if err == nil {
 			err = errors.New("cannot verify existing background service")
 		}
@@ -1248,23 +1251,41 @@ func buildReplacementOutcome(rc replacementContext, localReady, wasForeground, c
 func (i *installation) handoffOldInstance(ctx context.Context, rc replacementContext) (func(), error) {
 	if !rc.alreadyPublished {
 		if err := i.stopVerifiedOldService(ctx, rc); err != nil {
+			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+				return nil, mapSetupContextError(context.Canceled)
+			}
 			return nil, i.resumeReplacementError(err.Error(), rc.staged.NewWorkspaceID)
 		}
 	}
 	if !rc.hasOldReg || rc.oldReg.Workspace == "" {
+		if err := ctx.Err(); err != nil {
+			return nil, mapSetupContextError(err)
+		}
 		return func() {}, nil
 	}
-	wait := !rc.alreadyPublished && rc.priorRunning
+	// A verified service can still hold the workspace lock while exiting.
+	wait := !rc.alreadyPublished && (rc.priorRunning || rc.priorSnap.State == service.SnapshotOwned)
 	wOld, err := i.acquireReplacementOldLock(ctx, rc.oldReg.Workspace, wait)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, mapSetupContextError(ctxErr)
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, mapSetupContextError(context.Canceled)
+		}
 		return nil, i.resumeReplacementError(
 			"previous workspace lock is still held; refusing to publish the new registration",
 			rc.staged.NewWorkspaceID,
 		)
 	}
-	return sync.OnceFunc(func() {
+	releaseWOld := sync.OnceFunc(func() {
 		_ = wOld.Release()
-	}), nil
+	})
+	if err = ctx.Err(); err != nil {
+		releaseWOld()
+		return nil, mapSetupContextError(err)
+	}
+	return releaseWOld, nil
 }
 
 func (i *installation) stopVerifiedOldService(ctx context.Context, rc replacementContext) error {
@@ -1315,11 +1336,14 @@ func (i *installation) unregisterVerifiedSnapshot(ctx context.Context, snap serv
 }
 
 func (i *installation) acquireReplacementOldLock(ctx context.Context, oldWorkspace string, wait bool) (*statelock.Lock, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), oldWorkspace)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := acquireWorkspaceLockOnce(i.root, oldWorkspace, wsDir)
+	lock, err := acquireWorkspaceLockOnce(ctx, i.root, oldWorkspace, wsDir)
 	if err == nil || !wait || !errors.Is(err, statelock.ErrHeld) {
 		return lock, err
 	}
@@ -1330,9 +1354,12 @@ func (i *installation) acquireReplacementOldLock(ctx context.Context, oldWorkspa
 	for {
 		select {
 		case <-waitCtx.Done():
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			return nil, statelock.ErrHeld
 		case <-ticker.C:
-			lock, err = acquireWorkspaceLockOnce(i.root, oldWorkspace, wsDir)
+			lock, err = acquireWorkspaceLockOnce(ctx, i.root, oldWorkspace, wsDir)
 			if err == nil || !errors.Is(err, statelock.ErrHeld) {
 				return lock, err
 			}
@@ -1340,7 +1367,7 @@ func (i *installation) acquireReplacementOldLock(ctx context.Context, oldWorkspa
 	}
 }
 
-func acquireWorkspaceLockOnce(serviceRoot *os.Root, workspaceID, wsDir string) (*statelock.Lock, error) {
+func acquireWorkspaceLockOnce(ctx context.Context, serviceRoot *os.Root, workspaceID, wsDir string) (*statelock.Lock, error) {
 	if mkErr := serviceRoot.Mkdir(workspaceID, 0o700); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
 		return nil, clikit.Configf("cannot access workspace state directory")
 	}
@@ -1348,7 +1375,18 @@ func acquireWorkspaceLockOnce(serviceRoot *os.Root, workspaceID, wsDir string) (
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !verifyExclusivePrivateDir(wsDir) {
 		return nil, clikit.Configf("unsafe workspace state directory")
 	}
-	return statelock.Acquire(wsDir)
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	lock, err := statelock.Acquire(wsDir)
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		_ = lock.Release()
+		return nil, err
+	}
+	return lock, nil
 }
 
 func (i *installation) publishNewRegistration(ctx context.Context, rc *replacementContext, releaseWOld func()) error {
@@ -1358,6 +1396,10 @@ func (i *installation) publishNewRegistration(ctx context.Context, rc *replaceme
 			restored := i.tryRestoreOldService(ctx, *rc)
 			return i.publishFailureError("cannot save installation metadata", rc.staged.NewWorkspaceID, restored, false)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		releaseWOld()
+		return mapSetupContextError(err)
 	}
 	if err := i.write(rc.newReg); err != nil {
 		return i.handlePublishWriteFailure(ctx, *rc, releaseWOld)

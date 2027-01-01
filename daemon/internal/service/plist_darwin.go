@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"io"
@@ -117,8 +118,23 @@ func (a launchAgent) unchanged(p agentPlist) bool {
 	return err == nil && current.info != nil && os.SameFile(p.info, current.info) && slices.Equal(p.argv, current.argv)
 }
 
-func (a launchAgent) remove(p agentPlist) error {
-	if !a.unchanged(p) || unix.Unlink(a.plist) != nil {
+// Reading the plist can race with cancellation, even when the read fails.
+func (a launchAgent) verifyUnchanged(ctx context.Context, p agentPlist) error {
+	ok := a.unchanged(p)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !ok {
+		return errAgent
+	}
+	return nil
+}
+
+func (a launchAgent) remove(ctx context.Context, p agentPlist) error {
+	if err := a.verifyUnchanged(ctx, p); err != nil {
+		return err
+	}
+	if unix.Unlink(a.plist) != nil {
 		return errAgent
 	}
 	return nil
