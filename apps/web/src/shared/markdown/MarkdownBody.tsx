@@ -184,7 +184,8 @@ function WorkspaceLink({
 }
 
 type MarkdownImageProps = ComponentPropsWithoutRef<'img'> & {
-  readonly node?: HtmlNode
+  readonly node?: unknown
+  readonly 'data-inside-link'?: boolean
 }
 
 // Streamdown preserves its own placeholder scheme through URL sanitization.
@@ -196,12 +197,12 @@ function MarkdownImage({
   alt,
   title,
   className,
-  node,
+  node: _node,
+  'data-inside-link': insideLink,
   ...rest
 }: MarkdownImageProps) {
   const m = useMessages()
   const { onOpenWorkspaceFile } = useContext(MarkdownRenderContext)
-  const insideLink = node?.data?.insideLink
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [lightboxOpen, setLightboxOpen] = useState(false)
 
@@ -333,23 +334,23 @@ interface HtmlNode {
   properties?: Record<string, unknown>
   value?: string
   position?: { start: { offset?: number } }
-  data?: { markdownLink?: MarkdownLinkTarget; insideLink?: boolean; trailingAutolink?: boolean }
   children?: HtmlNode[]
 }
 
-// Classify once after raw HTML expansion. Keep routing metadata on the HAST
-// node so URL sanitization can run normally without losing explicit ports.
+// Classify before hardening, which drops explicit default ports, source positions,
+// and node `data`. Properties survive it, and running after sanitization means
+// a message cannot supply these attributes itself.
 function rehypeWorkspaceLinks() {
   function visit(node: HtmlNode, source: string, insideLink = false) {
-    if (node.tagName === 'a' && typeof node.properties?.href === 'string') {
+    if (node.tagName === 'a') {
       // Markdown encodes brackets in link destinations, including IPv6 hosts.
-      const href = node.properties.href.replace(/^(https?:\/\/)?%5B::1%5D:/i, '$1[::1]:')
+      const href = String(node.properties?.href ?? '').replace(/^(https?:\/\/)?%5B::1%5D:/i, '$1[::1]:')
       const link = classifyMarkdownLink(href)
       if (!link || (link.kind === 'external' && link.href.startsWith('//'))) {
         node.tagName = 'span'
         node.properties = {}
       } else {
-        node.data = { ...node.data, markdownLink: link }
+        node.properties = { ...node.properties, dataLink: JSON.stringify(link) }
         // GFM links partial hosts. Use the visible text because the CJK plugin
         // strips trailing punctuation without adjusting the node's end offset.
         const start = node.position?.start.offset
@@ -357,27 +358,29 @@ function rehypeWorkspaceLinks() {
         if ((link.kind === 'external' || link.kind === 'browser')
           && start !== undefined && text && source.startsWith(text, start)) {
           // A host or port may continue after "." or ":" even in auto-closed emphasis.
-          node.data.trailingAutolink = /^[.:*_~]*$/.test(source.slice(start + text.length))
+          node.properties.dataTrailing = /^[.:*_~]*$/.test(source.slice(start + text.length))
         }
         if (link.kind === 'browser') node.properties.href = `http://${link.address}`
       }
     } else if (insideLink && node.tagName === 'img') {
-      node.data = { ...node.data, insideLink: true }
+      node.properties = { ...node.properties, dataInsideLink: true }
     }
     for (const child of node.children ?? []) visit(child, source, insideLink || node.tagName === 'a')
   }
   return (tree: HtmlNode, file: { value: unknown }) => visit(tree, String(file.value))
 }
 
-const { raw, ...remainingRehypePlugins } = defaultRehypePlugins
-const rehypePlugins = [raw, rehypeWorkspaceLinks, ...Object.values(remainingRehypePlugins)]
+const { raw, sanitize, ...remainingRehypePlugins } = defaultRehypePlugins
+const rehypePlugins = [raw, sanitize, rehypeWorkspaceLinks, ...Object.values(remainingRehypePlugins)]
 
 function LinkGlobe() {
   return <Globe className="pointer-events-none absolute left-0 top-1/2 size-4 -translate-y-1/2" aria-hidden="true" />
 }
 
 type MarkdownLinkProps = ComponentPropsWithoutRef<'a'> & {
-  readonly node?: HtmlNode
+  readonly node?: unknown
+  readonly 'data-link'?: string
+  readonly 'data-trailing'?: boolean
 }
 
 function MarkdownLink({
@@ -385,15 +388,17 @@ function MarkdownLink({
   title,
   children,
   className,
-  node,
+  node: _node,
   target: _target,
+  'data-link': linkJson,
+  'data-trailing': trailing,
   ...rest
 }: MarkdownLinkProps) {
   const { allowTargets, onOpenWorkspaceFile, onOpenBrowserPreview } = useContext(MarkdownRenderContext)
   const isStreaming = useContext(MarkdownStreamingContext)
-  const pendingAutolink = useContext(StreamingTailContext) && node?.data?.trailingAutolink
-  const link = node?.data?.markdownLink
-  if (!source || !link || pendingAutolink) return <span className={className}>{children}</span>
+  const pendingAutolink = useContext(StreamingTailContext) && trailing
+  if (!source || !linkJson || pendingAutolink) return <span className={className}>{children}</span>
+  const link = JSON.parse(linkJson) as MarkdownLinkTarget
   const href = link.kind === 'browser' ? link.href : source
   const label = extractPlainText(children)
   const target = allowTargets && parseAssistantTarget(href)
