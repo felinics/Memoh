@@ -19,6 +19,7 @@ COPY cli/agentcli ./cli/agentcli
 COPY cli/clikit ./cli/clikit
 COPY cli/clientdist ./cli/clientdist
 COPY cli/connectcommand ./cli/connectcommand
+COPY cli/portalenrollment ./cli/portalenrollment
 COPY cli/toolcli ./cli/toolcli
 COPY server ./server
 
