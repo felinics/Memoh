@@ -6,7 +6,8 @@ import {
 } from '@memoh/api-sdk'
 import { getActiveLocale, toApiLocale } from '@/infra/i18n'
 import { webErrorTracker } from '@/infra/sentry'
-import { getCurrentTeamId } from '../transport/client'
+import { getAuthRequestVersion, handleUnauthorized } from '../sync/auth-session'
+import { browserSessionEnded, getCurrentTeamId } from '../transport/client'
 
 export { buildOAuthStartUrl } from './oauth'
 export { performPasskeyAssertion, supportsWebAuthn } from './webauthn'
@@ -29,6 +30,52 @@ export function isNonReplayableProcedure(procedure: string): boolean {
     procedure === CREATE_CONNECT_TOKEN_PROCEDURE
     || procedure.startsWith(`/${ProcessControlService.typeName}/`)
   )
+}
+
+// Other unauthenticated errors reject a submitted code, password, or passkey
+// and say nothing about the current session.
+const SESSION_ENDED_CODES = new Set(['auth.unauthenticated', 'auth.invalid_token'])
+
+// Guests call these before signing in, and their callers decide where to go.
+function handlesOwnSession(request: Parameters<ReturnType<V2Interceptor>>[0]): boolean {
+  return request.service.typeName === AuthService.typeName
+    || request.method === AccountService.method.getMe
+}
+
+let confirming: Promise<void> | undefined
+
+// Ask the server about the cookie before signing out. One rejected procedure
+// must not bounce a live session between the sign-in page and the workspace.
+function confirmSessionEnded(version: number): Promise<void> {
+  confirming ??= browserSessionEnded()
+    .then(ended => { if (ended) handleUnauthorized(version) })
+    .finally(() => { confirming = undefined })
+  return confirming
+}
+
+const sessionEndedInterceptor: V2Interceptor = next => async request => {
+  if (handlesOwnSession(request)) return next(request)
+  const version = getAuthRequestVersion()
+  const report = (error: unknown) => {
+    if (SESSION_ENDED_CODES.has(parseApiError(error).code)) void confirmSessionEnded(version)
+  }
+  try {
+    const response = await next(request)
+    return response.stream ? { ...response, message: reportStreamError(response.message, report) } : response
+  } catch (error) {
+    report(error)
+    throw error
+  }
+}
+
+// A stream delivers its error while it is being read, after the call resolves.
+async function* reportStreamError<T>(messages: AsyncIterable<T>, report: (error: unknown) => void) {
+  try {
+    yield* messages
+  } catch (error) {
+    report(error)
+    throw error
+  }
 }
 
 export interface V2CaptchaReplayHandler {
@@ -76,6 +123,7 @@ export function createV2Transport(options: {
         request.header.set('Accept-Language', toApiLocale(getActiveLocale()))
         return next(request)
       },
+      sessionEndedInterceptor,
       createErrorTrackingInterceptor(webErrorTracker),
       createCaptchaReplayGuardInterceptor(options.captchaReplay),
       ...(options.extraInterceptors ?? []),
